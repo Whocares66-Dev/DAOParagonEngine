@@ -1,0 +1,156 @@
+use super::clip::{gad, record_clip, stop_clip_travel_left, totals};
+use super::frame::{SteppedRecords, apply, step_records};
+use super::placement::{CapsuleBodies, read_capsules};
+use super::sync::{SyncRootMotionOut, apply_sync};
+use crate::vector::ToCore;
+use bevy::prelude::*;
+use paragon_assets::Index;
+use paragon_core::ai::movement::root_motion::{Clip, GobClip, Record};
+use paragon_core::animation::sync_align::SyncRequest;
+use paragon_core::game::combat::CreatureData;
+use paragon_core::math::Vec3 as CoreVec3;
+use paragon_core::world::resources::SyncRequests;
+use paragon_core::world::state::{object::place::Place, object_table::Objects, timer::WorldClock};
+use std::sync::Arc;
+
+use crate::scripting::rules;
+
+use bevy::ecs::system::RunSystemOnce;
+
+/// A one-second clip translating one metre, independent of installed assets.
+struct MovingClip;
+
+impl GobClip for MovingClip {
+    fn length(&self) -> f32 {
+        1.0
+    }
+
+    fn translation_at(&self, seconds: f32) -> Option<CoreVec3> {
+        Some(CoreVec3::X * seconds)
+    }
+
+    fn rotation_at(&self, _: f32) -> Option<paragon_core::math::Quat> {
+        None
+    }
+}
+
+/// A drawn creature playing the fixture clip.
+fn moving_creature() -> (World, Entity, u32) {
+    let mut core = paragon_core::world::World::default();
+    let id = core.add(
+        paragon_core::world::state::object::ObjectType::Creature,
+        "creature",
+        "",
+        core.module(),
+        CoreVec3::ZERO,
+    );
+    core.creature_mut(id).unwrap().root_motion =
+        Record::start(Clip(Arc::new(MovingClip)), CoreVec3::ZERO, CoreVec3::Y, 1.0, 1.0, 1.0);
+    let mut world = World::new();
+    rules::rules_into(&mut world, core);
+    let object = world.resource::<Objects>().entity(id).unwrap();
+    world.spawn((Transform::IDENTITY, crate::scripting::Draws(object)));
+    let mut time = Time::<()>::default();
+    time.advance_by(std::time::Duration::from_millis(100));
+    world.insert_resource(time);
+    world.init_resource::<SteppedRecords>();
+    (world, object, id)
+}
+
+#[test]
+fn records_step_by_the_frame_time_without_an_exclusive_world() {
+    let (mut world, _, _) = moving_creature();
+    world.run_system_once(step_records).unwrap();
+    let records = world.resource::<SteppedRecords>();
+    let (_, pose, _) = records.creatures[0].1.unwrap();
+    assert!((pose.place.unwrap().x - 0.1).abs() < 1e-6);
+}
+
+#[test]
+fn the_placement_system_writes_the_pose_to_the_rules_object() {
+    let (mut world, object, _) = moving_creature();
+    world.init_resource::<CapsuleBodies>();
+    world.init_resource::<SyncRootMotionOut>();
+    let mut schedule = Schedule::default();
+    schedule.add_systems((step_records, read_capsules, apply, apply_sync).chain());
+    schedule.run(&mut world);
+    let place = world.get::<Place>(object).unwrap();
+    assert!((place.position.x - 0.1).abs() < 1e-6);
+}
+
+#[test]
+fn a_throttled_record_hears_its_reset_without_stepping() {
+    let (mut world, object, id) = moving_creature();
+    let drawing = world
+        .query::<(Entity, &crate::scripting::Draws)>()
+        .single(&world)
+        .unwrap()
+        .0;
+    world
+        .entity_mut(drawing)
+        .insert(crate::creature::update_gate::UpdateGate::default());
+    world
+        .resource_mut::<SyncRequests>()
+        .0
+        .push(SyncRequest::ResetRootMotion(id));
+    world.run_system_once(step_records).unwrap();
+    assert!(!world.get::<CreatureData>(object).unwrap().root_motion.runs());
+    assert!(world.resource::<SteppedRecords>().creatures[0].1.is_none());
+    assert!(world.resource::<SyncRequests>().0.is_empty());
+}
+
+#[test]
+fn a_held_world_preserves_requests_and_the_record() {
+    let (mut world, object, id) = moving_creature();
+    world.resource_mut::<WorldClock>().set_held(true);
+    world
+        .resource_mut::<SyncRequests>()
+        .0
+        .push(SyncRequest::ResetRootMotion(id));
+    world.run_system_once(step_records).unwrap();
+    assert!(world.get::<CreatureData>(object).unwrap().root_motion.runs());
+    assert!(world.resource::<SteppedRecords>().creatures.is_empty());
+    assert_eq!(world.resource::<SyncRequests>().0.len(), 1);
+}
+
+/// The walk's stop to the pause, from the install: 0.813 m over 1.033 s, no turn; played from (10, 0) facing -x
+/// (a quarter turn), partway along -x halfway, at the end ~0.81 m out, still facing -x.
+#[test]
+fn a_stop_moves_the_creature_along_its_facing() {
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let t = totals(&install, "mh_m.mov_wf_p_lfoot.ani").expect("a stop moves");
+    assert!((t.travel - 0.813).abs() < 0.02 && t.end_yaw.abs() < 1.0, "{t:?}");
+    assert!(totals(&install, "mh_m.mov_wf.ani").is_none());
+    let gad = gad(&install, "mh_m.mov_wf_p_lfoot.ani").expect("gad");
+    let west = -CoreVec3::X;
+    let mut motion = Record::start(record_clip(gad), Vec3::new(10.0, 0.0, 0.0).core(), west, 1.0, 1.0, 1.0);
+    let half_ms = (t.length * 500.0) as i32;
+    let half = motion.update(half_ms).and_then(|p| p.place).expect("a place");
+    let end = motion.update(half_ms * 2).expect("the end");
+    let (place, facing) = (end.place.expect("a place"), end.orientation.expect("a turn"));
+    assert!(end.ended);
+    assert!(half.x < 10.0 && half.x > place.x, "{half:?} {place:?}");
+    assert!(
+        (place.x - (10.0 - 0.813)).abs() < 0.05 && place.y.abs() < 0.05,
+        "{place:?}"
+    );
+    assert!(facing.angle_between(west) < 1.2, "{facing:?}");
+}
+
+/// The travel left of a clip at its start is its whole travel, and none past its end; none for no clip or speed.
+#[test]
+fn a_clips_travel_left_shrinks_along_it() {
+    let Some(game) = crate::test_support::game() else {
+        return;
+    };
+    let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+    let gad = gad(&install, "mh_m.mov_wf_p_lfoot.ani").expect("gad");
+    let whole = stop_clip_travel_left(true, 3.0, Some((&gad, 0.0)));
+    let half = stop_clip_travel_left(true, 3.0, Some((&gad, gad.length() / 2.0)));
+    assert!((whole - 0.813).abs() < 0.02, "{whole}");
+    assert!(half < whole && half > 0.0, "{half}");
+    assert_eq!(stop_clip_travel_left(true, 0.0, Some((&gad, 0.0))), 0.0);
+    assert_eq!(stop_clip_travel_left(true, 3.0, None), 0.0);
+}
