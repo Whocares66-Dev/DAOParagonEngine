@@ -18,7 +18,8 @@ pub(crate) fn decode_color_as_srgb() -> bool {
     !crate::render::frame_space::vanilla_gamma_enabled()
 }
 
-/// Material slots whose RGB channels carry authored sRGB color. Other slots keep their stored values.
+/// Material slots whose RGB channels carry authored sRGB color. Hardware `*Srgb` formats decode RGB
+/// to linear while keeping alpha linear (preserving `mml_tSpecularMask`'s alpha gloss exponent).
 pub(crate) fn slot_is_color_texture(slot: &str) -> bool {
     matches!(
         slot.to_ascii_lowercase().as_str(),
@@ -29,8 +30,10 @@ pub(crate) fn slot_is_color_texture(slot: &str) -> bool {
             | "mml_tdecal"
             | "mml_trmpdecal"
             | "mml_theraldrymap"
+            | "mml_tspecularmask"
             | "mml_temissive"
             | "mml_temissivemap"
+            | "mml_temissivemask"
             | "mml_tlightmap"
             | "palette"
             | "lowlodmap"
@@ -481,8 +484,10 @@ mod tests {
             "mml_tDecal",
             "mml_tRMPDecal",
             "mml_tHeraldryMap",
+            "mml_tSpecularMask",
             "mml_tEmissive",
             "mml_tEmissiveMap",
+            "mml_tEmissiveMask",
             "mml_tLightmap",
             "Palette",
             "LowLodMap",
@@ -499,11 +504,9 @@ mod tests {
             "mml_tCorneaNormalMap",
             "mat_tNormalMap",
             "Normal",
-            "mml_tSpecularMask",
             "mml_tRoughness",
             "mml_tGlossMap",
             "mml_tTintMask",
-            "mml_tEmissiveMask",
             "mml_tFresnelMask",
             "mml_tPackedTexture",
             "mml_tDistortion",
