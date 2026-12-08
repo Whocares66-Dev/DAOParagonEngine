@@ -47,6 +47,25 @@ fn version_string() -> String {
     format!("v{BUILD_VERSION}")
 }
 
+/// Walk ordinary token paths on the stack, retaining every segment of deeper paths.
+fn with_parts<R>(path: &str, f: impl FnOnce(&[&str]) -> R) -> R {
+    let mut buf = [""; 16];
+    let mut len = 0;
+    let mut iter = path.split('.');
+    for part in iter.by_ref() {
+        if len == buf.len() {
+            let mut rest = Vec::with_capacity(len + 4);
+            rest.extend_from_slice(&buf);
+            rest.push(part);
+            rest.extend(iter);
+            return f(&rest);
+        }
+        buf[len] = part;
+        len += 1;
+    }
+    f(&buf[..len])
+}
+
 /// The front end's value in the game (`Tree::front_end`: 0 the start menu, 1 character creation, 2 the game).
 pub(crate) const IN_GAME: u8 = 2;
 
@@ -355,6 +374,23 @@ pub enum HudCall {
 mod tests {
     use super::*;
     use crate::gui::full_screen::Screen;
+
+    #[test]
+    fn path_parts_preserve_empty_segments_and_deep_paths() {
+        for path in [
+            "",
+            ".",
+            "GUI..SelectedChar.",
+            "GUI.名前",
+            "a.b.c.d.e.f.g.h.i.j.k.l.m.n.o.p",
+            "a.b.c.d.e.f.g.h.i.j.k.l.m.n.o.p.q",
+            "a.b.c.d.e.f.g.h.i.j.k.l.m.n.o.p..q.",
+        ] {
+            with_parts(path, |parts| {
+                assert!(parts.iter().copied().eq(path.split('.')), "{path}");
+            });
+        }
+    }
 
     /// The start menu shows `Client.VersionString` as it is: the exe's build number 13263 (0x33CF, 0x004DF4E0)
     /// formatted with "v%d" (0x00B00968) by `CClientExoApp::Initialize` (0x005DB7F0).

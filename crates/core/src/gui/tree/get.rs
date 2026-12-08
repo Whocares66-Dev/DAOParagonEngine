@@ -36,7 +36,10 @@ impl Tree {
         if let Some(v) = self.creation_creature_path(path) {
             return v;
         }
-        let parts: Vec<&str> = path.split('.').collect();
+        super::with_parts(path, |parts| self.get_parts(parts))
+    }
+
+    fn get_parts(&self, parts: &[&str]) -> Option<String> {
         let (root, rest) = parts.split_first()?;
         if let Some(v) = self.map_path(root, rest) {
             return v;
@@ -99,10 +102,9 @@ impl Tree {
                 _ => None,
             },
             "GameMode" => match rest {
-                ["CloseSceneCompletely"] => Some("1".into()),
                 // The start menu's buttons are shown at once (the movie waits on this; nothing else is loading under
                 // it), and its module list (Other Campaigns) is empty: the add-ins' campaigns are not played.
-                ["ShowStartMenuContents"] => Some("1".into()),
+                ["CloseSceneCompletely" | "ShowStartMenuContents"] => Some("1".into()),
                 _ => None,
             },
             // The titles of the credits' entries (`GameModePregame`'s CreditEntryNames, the list of string attributes
@@ -214,32 +216,36 @@ impl Tree {
     /// How many members a list has (`GetNumMembers`): 0 for a path that is no list.
     pub fn count(&self, path: &str) -> usize {
         let selected_tactics = self.members.get(self.selected).and_then(|m| m.tactics.as_ref());
-        let counts = [
-            self.world_map_count(path),
-            self.map_count(path),
-            (path == "GameModePregame.CreditEntryNames").then_some(self.credit_entries.len()),
-            self.content.count(path),
-            crate::gui::panels::tutorials::count(&self.tutorials, path),
-            crate::gui::panels::chanters::count(self.chanters.as_ref(), path),
-            crate::ai::tactics::screen::member_count(selected_tactics, path),
-            crate::gui::panels::crafting::count(&self.crafting, path),
-            crate::gui::panels::store::count(self.store.as_ref(), &self.backpack_items, path),
-            crate::gui::panels::upgrade::count(self, path),
-            crate::gui::panels::fademap::count(self, path),
-            crate::gui::panels::appearance::count(&self.appearance, path),
-            path.strip_prefix("Journal.")
-                .map(|rest| self.journal_count(rest).unwrap_or(0)),
-            path.strip_prefix("ClientOptions.")
-                .map(|list| self.options.count(list).unwrap_or(0)),
-            self.picker_count(path),
-            self.party_count(path),
-            self.inventory_count(path),
-            self.chains_count(path),
-            self.save_load_count(path),
-            self.conversation_count(path),
-            matches!(path, "GUI.SelectedChar.EffectList" | "SelectedChar.EffectList").then(|| self.effect_count()),
-        ];
-        counts.into_iter().flatten().next().unwrap_or(0)
+        self.world_map_count(path)
+            .or_else(|| self.map_count(path))
+            .or_else(|| (path == "GameModePregame.CreditEntryNames").then_some(self.credit_entries.len()))
+            .or_else(|| self.content.count(path))
+            .or_else(|| crate::gui::panels::tutorials::count(&self.tutorials, path))
+            .or_else(|| crate::gui::panels::chanters::count(self.chanters.as_ref(), path))
+            .or_else(|| crate::ai::tactics::screen::member_count(selected_tactics, path))
+            .or_else(|| crate::gui::panels::crafting::count(&self.crafting, path))
+            .or_else(|| crate::gui::panels::store::count(self.store.as_ref(), &self.backpack_items, path))
+            .or_else(|| crate::gui::panels::upgrade::count(self, path))
+            .or_else(|| crate::gui::panels::fademap::count(self, path))
+            .or_else(|| crate::gui::panels::appearance::count(&self.appearance, path))
+            .or_else(|| {
+                path.strip_prefix("Journal.")
+                    .map(|rest| self.journal_count(rest).unwrap_or(0))
+            })
+            .or_else(|| {
+                path.strip_prefix("ClientOptions.")
+                    .map(|list| self.options.count(list).unwrap_or(0))
+            })
+            .or_else(|| self.picker_count(path))
+            .or_else(|| self.party_count(path))
+            .or_else(|| self.inventory_count(path))
+            .or_else(|| self.chains_count(path))
+            .or_else(|| self.save_load_count(path))
+            .or_else(|| self.conversation_count(path))
+            .or_else(|| {
+                matches!(path, "GUI.SelectedChar.EffectList" | "SelectedChar.EffectList").then(|| self.effect_count())
+            })
+            .unwrap_or(0)
     }
 
     /// How many entries a list of the party picker holds, none for another path.

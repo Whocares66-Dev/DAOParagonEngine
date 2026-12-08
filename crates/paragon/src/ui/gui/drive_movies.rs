@@ -5,7 +5,7 @@ use crate::scripting::rules;
 use crate::ui::gui::hook::Hook;
 use crate::ui::gui::lend::{Lend, Lending};
 use crate::ui::gui::movies::{
-    GUI_MOVIE_CURSOR, HUD, Movie, MovieView, Movies, PAPERDOLL_ART, atlases, blank_image, button_up, converted,
+    GUI_MOVIE_CURSOR, HUD, MovieView, Movies, PAPERDOLL_ART, atlases, blank_image, button_up, converted,
     create_movie_view, gui_movie, play_outro_now, stop_movie,
 };
 use crate::ui::gui::remote_hooks::{GuiInput, RemoteEvent};
@@ -55,6 +55,10 @@ pub(super) struct Kept {
     map_batch: (u64, u64),
     /// The empty world held in the app's place during the lend ([`Lending`]), made once.
     spare: Option<paragon_core::world::World>,
+    /// Per-movie input metadata, reused each frame.
+    infos: Vec<MovieInfo>,
+    with_view: Vec<bool>,
+    illegal: String,
 }
 
 /// What the movies share with the engine's side, in one parameter (a system takes sixteen).
@@ -209,7 +213,7 @@ fn drive_movies(
         })
         .sum();
     let mut button_events: Vec<(u8, bool)> = Vec::new();
-    let mut remote_typed: Vec<char> = Vec::new();
+    let mut typed: Vec<char> = Vec::new();
     for (button, id) in [
         (MouseButton::Left, 0u8),
         (MouseButton::Right, 1),
@@ -222,16 +226,21 @@ fn drive_movies(
             button_events.push((id, false));
         }
     }
-    for event in std::mem::take(&mut remote.events) {
+    let GuiInput {
+        events,
+        down: remote_down,
+        ..
+    } = &mut *remote;
+    for event in events.drain(..) {
         match event {
             RemoteEvent::Button(id, down) => {
                 button_events.push((id, down));
-                if let Some(state) = remote.down.get_mut(usize::from(id)) {
+                if let Some(state) = remote_down.get_mut(usize::from(id)) {
                     *state = down;
                 }
             }
             RemoteEvent::Wheel(n) => notches += n,
-            RemoteEvent::Text(t) => remote_typed.extend(t.chars()),
+            RemoteEvent::Text(t) => typed.extend(t.chars()),
         }
     }
     // The raw input `SendKeysAndText` 0x00514C90 reads: the typed characters (the keys' text, an input method's
@@ -242,7 +251,6 @@ fn drive_movies(
         held(KeyCode::ControlLeft, KeyCode::ControlRight),
         held(KeyCode::AltLeft, KeyCode::AltRight),
     );
-    let mut typed: Vec<char> = remote_typed;
     let mut records: Vec<RawKey> = Vec::new();
     for k in raw.keys.read() {
         if let Some(code) = vk_of(k.key_code) {
@@ -327,40 +335,40 @@ fn drive_movies(
             .iter()
             .rposition(|m| !HUD.contains(&m.name.as_str()) && m.name != popup_layer && t.screen_open(&m.name))
     };
-    // The characters the front movie's text field cannot take (`FilterKeyboardInput`).
-    let illegal = tree.lock().illegal.clone();
+    // Snapshot before movie callbacks can change it, retaining the string's capacity across frames.
+    let illegal = &mut keep.illegal;
+    illegal.clone_from(&tree.lock().illegal);
     // `ScaleformManager::Update` 0x00516760: the keys go to the movie in front under the pointer as it stood at the
     // last update, then the moves (`SendMouseMoves` 0x00515680), then the movies are stepped.
     let keys_to = keep.pointer.front();
-    let infos: Vec<MovieInfo> = movies
-        .0
-        .iter()
-        .map(|m| MovieInfo {
-            flags: pointer::scene_flags(&m.name),
-            state: if m.finished {
-                pointer::STATE_FINISHED
-            } else if m.gui.is_some() && !m.hid {
-                pointer::STATE_SHOWN
-            } else {
-                0
-            },
-        })
-        .collect();
-    let active: Vec<bool> = {
-        let t = tree.lock();
-        movies.0.iter().map(|m| !m.hid && t.screen_open(&m.name)).collect()
-    };
+    let infos = &mut keep.infos;
+    infos.clear();
+    infos.extend(movies.0.iter().map(|m| MovieInfo {
+        flags: pointer::scene_flags(&m.name),
+        state: if m.finished {
+            pointer::STATE_FINISHED
+        } else if m.gui.is_some() && !m.hid {
+            pointer::STATE_SHOWN
+        } else {
+            0
+        },
+    }));
     // `MoviesUnderPoint` 0x00515560: the movies whose view has a visible shape at the point, in the list's order.
     let mut under: Vec<usize> = Vec::new();
     if cursor.is_some() {
-        let with_view: Vec<bool> = movies
-            .0
-            .iter()
-            .enumerate()
-            .map(|(i, m)| active[i] && m.gui.as_ref().is_some_and(Gui::is_ready))
-            .collect();
+        let with_view = &mut keep.with_view;
+        with_view.clear();
+        {
+            let t = tree.lock();
+            with_view.extend(
+                movies
+                    .0
+                    .iter()
+                    .map(|m| !m.hid && t.screen_open(&m.name) && m.gui.as_ref().is_some_and(Gui::is_ready)),
+            );
+        }
         // The view's HitTest (CALL at 0x00515621): the bridge's `daoHit` is the visible-shapes kind.
-        paragon_core::gui::system::movies_under_point(at, &with_view, &mut under, |i, (x, y), _kind| {
+        paragon_core::gui::system::movies_under_point(at, with_view, &mut under, |i, (x, y), _kind| {
             movies.0[i].gui.as_mut().is_some_and(|g| g.hit_test(x, y))
         });
     }
@@ -391,7 +399,7 @@ fn drive_movies(
         }
     }
     keep.pointer.drag = dragging;
-    moves.extend(keep.pointer.send_mouse_moves(at, under, &infos, buttons)); // 0x0051679A
+    moves.extend(keep.pointer.send_mouse_moves(at, under, infos, buttons)); // 0x0051679A
     for (i, m) in movies.0.iter_mut().enumerate() {
         m.over = keep.pointer.hits().contains(&i);
     }
@@ -410,22 +418,19 @@ fn drive_movies(
         .collect();
     // The full-screen scenes closed since the last frame (`CloseScene` 0x00606650 → `GUISystem::CloseScreen`
     // 0x00523FF0): each movie is told below; a scene whose movie is not played has nothing to tell.
-    let closed: Vec<&'static str> = tree
-        .lock()
-        .full_screens
-        .take_closed()
-        .iter()
-        .map(|s| s.movie())
-        .collect();
+    let closed = tree.lock().full_screens.take_closed();
     // The external drag's begin and end (`StartDraggingMessage` 0x0060F3D0, `StopDraggingMessage` 0x0060F5E0) are
     // settled with the movie in front now: the last movie the pointer is over.
     {
-        let front = movies
-            .0
-            .iter()
-            .rfind(|m| m.gui.is_some() && m.over)
-            .map(|m| m.name.clone());
-        tree.lock().drag.settle(front);
+        let mut t = tree.lock();
+        if t.drag.beginning || t.drag.ending {
+            let front = movies
+                .0
+                .iter()
+                .rfind(|m| m.gui.is_some() && m.over)
+                .map(|m| m.name.clone());
+            t.drag.settle(front);
+        }
     }
     // The loading task is the loading screen up, from the load's start until its outro begins.
     let loading_task = {
@@ -460,7 +465,7 @@ fn drive_movies(
             // spells' scene comes up over it, a screen shown alone again) finds its record finished and starts it again
             // (`GuiMovie::Rewind` 0x00518E00: a record not shown has `StartSceneFromGame` called); one that stays
             // closed is dropped below.
-            if closed.contains(&movie.name.as_str()) && movie.started && !movie.finished {
+            if closed.iter().any(|screen| screen.movie() == movie.name) && movie.started && !movie.finished {
                 stop_movie(movie, at);
                 if tree.lock().screen_open(&movie.name) {
                     movie.started = false;
@@ -809,7 +814,24 @@ fn drive_movies(
                 };
                 let pending = (built.serial != *sent).then(|| {
                     *sent = built.serial;
-                    (built.ids.clone(), built.positions.clone(), built.flags.clone())
+                    let list = ExternalValue::List;
+                    (
+                        list(built.ids.iter().map(|&i| ExternalValue::Number(f64::from(i))).collect()),
+                        list(
+                            built
+                                .positions
+                                .iter()
+                                .map(|&f| ExternalValue::Number(f64::from(f)))
+                                .collect(),
+                        ),
+                        list(
+                            built
+                                .flags
+                                .iter()
+                                .map(|&i| ExternalValue::Number(f64::from(i)))
+                                .collect(),
+                        ),
+                    )
                 });
                 (pending, movie.name == "map" && t.mapview.fogged)
             } else {
@@ -820,29 +842,21 @@ fn drive_movies(
             // not make of them what the game's Scaleform does: that clip is drawn normally and the two copies of the
             // picture are hidden. The host's own, set each frame the map's movie is up (no part of the batch).
             if fogged {
-                let map = "Map.cm_MapContainer.Map_mc";
                 gui.set_variable(
-                    &format!("{map}.MapMask_mc.blendMode"),
+                    "Map.cm_MapContainer.Map_mc.MapMask_mc.blendMode",
                     ExternalValue::String("normal".into()),
                 );
-                for clip in ["MapImage_mc", "MapImageAlpha_mc"] {
-                    gui.set_variable(&format!("{map}.{clip}._visible"), ExternalValue::Bool(false));
+                for path in [
+                    "Map.cm_MapContainer.Map_mc.MapImage_mc._visible",
+                    "Map.cm_MapContainer.Map_mc.MapImageAlpha_mc._visible",
+                ] {
+                    gui.set_variable(path, ExternalValue::Bool(false));
                 }
             }
             if let Some((ids, positions, flags)) = pending {
-                let list = |v: Vec<f64>| ExternalValue::List(v.into_iter().map(ExternalValue::Number).collect());
-                gui.set_variable(
-                    "SharedLibrary.SharedMap.BatchCreatureIDs",
-                    list(ids.iter().map(|i| f64::from(*i)).collect()),
-                );
-                gui.set_variable(
-                    "SharedLibrary.SharedMap.BatchCreaturePositionsOrientations",
-                    list(positions.iter().map(|f| f64::from(*f)).collect()),
-                );
-                gui.set_variable(
-                    "SharedLibrary.SharedMap.BatchCreatureFlags",
-                    list(flags.iter().map(|i| f64::from(*i)).collect()),
-                );
+                gui.set_variable("SharedLibrary.SharedMap.BatchCreatureIDs", ids);
+                gui.set_variable("SharedLibrary.SharedMap.BatchCreaturePositionsOrientations", positions);
+                gui.set_variable("SharedLibrary.SharedMap.BatchCreatureFlags", flags);
                 if movie.name == "minimap" {
                     gui.invoke("MiniMap.Instance", "UpdateMinimap", &[]);
                 } else {
@@ -852,7 +866,7 @@ fn drive_movies(
             // The engine's calls into this movie (`InvokeCallbackMessage`, the message box's buttons, a screen's show).
             let calls: Vec<Invoke> = {
                 let mut t = tree.lock();
-                for row in std::mem::take(&mut t.gui_sounds) {
+                for row in t.gui_sounds.drain(..) {
                     sounds.push(row, "Click");
                 }
                 let (mine, rest) = std::mem::take(&mut t.invokes)
@@ -866,8 +880,8 @@ fn drive_movies(
                 if call.is_stop_movie() {
                     continue;
                 }
-                let args: Vec<_> = call.argument.into_iter().map(ExternalValue::String).collect();
-                gui.invoke(&call.object, &call.method, &args);
+                let args = call.argument.map(ExternalValue::String);
+                gui.invoke(&call.object, &call.method, args.as_slice());
             }
             if stopped {
                 stop_movie(movie, at);
@@ -1016,7 +1030,7 @@ fn drive_movies(
                 for (message, result) in &ime_messages {
                     gui.ime(*message, layout, result.clone());
                 }
-                for c in keys::typed_characters(&typed, &illegal) {
+                for c in keys::typed_characters(&typed, illegal) {
                     gui.text_input(c);
                 }
                 for event in keys::key_events(&records) {
@@ -1077,21 +1091,28 @@ fn drive_movies(
     // pointer's.
     {
         let mut t = tree.lock();
-        let cursor_of = |m: &Movie| {
-            t.cursors
-                .get(&m.name)
-                .map_or(GUI_MOVIE_CURSOR, String::as_str)
-                .to_owned()
-        };
-        let live = |m: &&Movie| m.gui.is_some();
-        let of = |at: Option<usize>| at.and_then(|i| movies.0.get(i)).filter(live).map(cursor_of);
-        let capture = of(keep.pointer.capture);
-        let topmost = of(keep.pointer.front());
         // `GUI.Dragging` (StartDraggingMessage 0x0060F3D0 sets it, StopDragging clears it).
         pointer_over.asked.append(&mut t.cursor_asks);
-        let kept = std::mem::take(&mut pointer_over.cursor);
-        pointer_over.cursor =
-            paragon_core::input::cursor::interface_default(pointer_over.over, capture, topmost, t.drag.active, kept);
+        let of = |at: Option<usize>| {
+            let movie = movies.0.get(at?).filter(|m| m.gui.is_some())?;
+            Some(t.cursors.get(&movie.name).map_or(GUI_MOVIE_CURSOR, String::as_str))
+        };
+        let capture = of(keep.pointer.capture);
+        // As `interface_default`: retain the previous cursor when over the interface with no live movie.
+        let asked = if pointer_over.over || capture.is_some() {
+            capture.or_else(|| of(keep.pointer.front()))
+        } else {
+            Some(paragon_core::input::cursor::STANDARD)
+        };
+        if let Some(asked) = asked {
+            let name = if t.drag.active {
+                paragon_core::input::cursor::DRAG_CURSOR
+            } else {
+                asked
+            };
+            pointer_over.cursor.clear();
+            pointer_over.cursor.push_str(name);
+        }
     }
     pointer_over.targeted_player = tree
         .lock()
@@ -1135,8 +1156,8 @@ fn drive_movies(
             .find(|m| m.name == call.movie)
             .and_then(|m| m.gui.as_mut())
         {
-            let args: Vec<_> = call.argument.into_iter().map(ExternalValue::String).collect();
-            gui.invoke(&call.object, &call.method, &args);
+            let args = call.argument.map(ExternalValue::String);
+            gui.invoke(&call.object, &call.method, args.as_slice());
         } else {
             debug!("gui: no movie {} for {}.{}", call.movie, call.object, call.method);
         }
@@ -1153,11 +1174,8 @@ fn drive_movies(
         stops
     };
     for stop in stops {
-        let loaded: Vec<usize> = (0..movies.0.len()).filter(|i| movies.0[*i].gui.is_some()).collect();
-        let names: Vec<&str> = loaded.iter().map(|i| movies.0[*i].name.as_str()).collect();
-        let (found, _handled) = paragon_core::gui::views::handle_message_stop_movie_message(&stop.movie, &names);
-        if let Some(place) = found {
-            stop_movie(&mut movies.0[loaded[place]], at);
+        if let Some(movie) = movies.0.iter_mut().find(|m| m.gui.is_some() && m.name == stop.movie) {
+            stop_movie(movie, at);
         } else {
             debug!("gui: no movie {} to stop", stop.movie);
         }
