@@ -349,6 +349,8 @@ fn set_camera_frame_space(camera: &mut EntityCommands, vanilla_gamma: bool) {
             .remove::<Hdr>()
             .insert((CompositingSpace::Srgb, Tonemapping::None));
     } else {
+        // Tonemapping writes display-referred linear RGB to the Rgba16Float main texture.
+        // The DAO display passes use sRGB views temporarily and hand linear RGB back to Bevy.
         camera
             .remove::<CompositingSpace>()
             .insert((Hdr, Tonemapping::SomewhatBoringDisplayTransform));

@@ -2,7 +2,7 @@
 // (DAOLib dev/FRAME_EFFECTS.md, from vanilla's shaders.erf and patch002.erf through `fxc /dumpbin`: IlluminationMaskMult,
 // TwoPassBlurBloom7 with HorizontalBlur7 and VerticalBlur7, BloomBlend, RadialBlur, FadeDistortion, TwoPassBlur with
 // HorizontalBlur and VerticalBlur, HSLMatrixFade, HSLMatrix, LinearFade). The frame and its named targets share the
-// camera's color space. Vanilla mode operates on stored gamma values. HDR mode carries highlights to tone mapping.
+// colour space of their pass. HDR scene effects carry highlights to tonemapping. The display effects work in sRGB.
 // A pass's blend is its pipeline's.
 //
 // The values come in the order of the pass's row in SEMANTICS (frame_draw.rs).
@@ -23,7 +23,7 @@ const LUMA: vec3<f32> = vec3<f32>(0.2125, 0.7154, 0.0721);
 const BLUR_WEIGHTS: array<f32, 7> = array<f32, 7>(0.05, 0.10, 0.20, 0.30, 0.20, 0.10, 0.05);
 const TAU: f32 = 6.2831853;
 
-// IEC 61966-2-1. The power branch uses a nonnegative base even when select takes the linear branch.
+// IEC 61966-2-1 helpers imported by the display gamma shader.
 fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
     let encoded = 1.055 * pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4)) - 0.055;
     return select(encoded, 12.92 * c, c <= vec3<f32>(0.0031308));
@@ -58,7 +58,7 @@ fn out(c: vec3<f32>) -> vec4<f32> {
 fn bloom_mask(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let c = textureSample(source, point_sampler, in.uv);
     @if(DAO_HDR_FRAME)
-    let mask_rgb = linear_to_srgb(max(c.rgb, vec3<f32>(0.0)));
+    let mask_rgb = max(c.rgb, vec3<f32>(0.0));
     @if(!DAO_HDR_FRAME)
     let mask_rgb = c.rgb;
     let mask = c * (dot(mask_rgb, LUMA) + value(0u)) * (1.0 + value(1u));
@@ -177,14 +177,7 @@ fn book_comp(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let t = saturate(x / fade);
     let original = textureSample(extra, point_sampler, in.uv).rgb;
     let blurred = textureSample(source, linear_sampler, in.uv).rgb;
-    @if(DAO_HDR_FRAME) {
-        let base = saturate(blurred);
-        let headroom = max(blurred - 1.0, vec3<f32>(0.0));
-        let graded = srgb_to_linear(saturate(hsl(linear_to_srgb(base)))) + headroom;
-        return out(original + t * (graded - original));
-    }
-    @if(!DAO_HDR_FRAME)
-    return out(original + t * (hsl(blurred) - original));
+    return vec4<f32>(saturate(original + t * (hsl(blurred) - original)), 1.0);
 }
 
 // HSLMatrix.psh (da_hsvmatrix), from elgara-agent's decompilation (DAOElgaraShaders,
@@ -193,24 +186,12 @@ fn book_comp(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 @fragment
 fn grade(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let input = textureSample(source, linear_sampler, in.uv);
-    @if(DAO_HDR_FRAME)
-    let base = saturate(input.rgb);
-    @if(DAO_HDR_FRAME)
-    let m = saturate(hsl(linear_to_srgb(base)));
-    @if(!DAO_HDR_FRAME)
     let m = hsl(input.rgb);
     let curve_srgb = vec3<f32>(
         textureSampleLevel(extra, linear_sampler, vec2<f32>(m.r, 0.5), 0.0).r,
         textureSampleLevel(extra, linear_sampler, vec2<f32>(m.g, 0.5), 0.0).g,
         textureSampleLevel(extra, linear_sampler, vec2<f32>(m.b, 0.5), 0.0).b,
     );
-    @if(DAO_HDR_FRAME) {
-        // Tint the excess by the curve's whitepoint, measured in linear light.
-        let headroom = max(input.rgb - 1.0, vec3<f32>(0.0));
-        let whitepoint = srgb_to_linear(textureSampleLevel(extra, linear_sampler, vec2<f32>(1.0, 0.5), 0.0).rgb);
-        return vec4<f32>(srgb_to_linear(curve_srgb) + headroom * whitepoint, input.a);
-    }
-    @if(!DAO_HDR_FRAME)
     return vec4<f32>(saturate(curve_srgb), input.a);
 }
 
@@ -221,11 +202,11 @@ fn color_fade(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let t = saturate(value(0u) / value(1u));
     let from_colour = vec4<f32>(value(2u), value(3u), value(4u), value(5u));
     let to_colour = vec4<f32>(value(6u), value(7u), value(8u), value(9u));
-    @if(DAO_HDR_FRAME) {
-        let from_linear = vec4<f32>(srgb_to_linear(from_colour.rgb), from_colour.a);
-        let to_linear = vec4<f32>(srgb_to_linear(to_colour.rgb), to_colour.a);
-        return from_linear + t * (to_linear - from_linear);
-    }
-    @if(!DAO_HDR_FRAME)
     return from_colour + t * (to_colour - from_colour);
+}
+
+// The texture and attachment views handle the transfer at the edges of the display effects.
+@fragment
+fn copy_color(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    return textureLoad(source, vec2<i32>(in.position.xy), 0);
 }

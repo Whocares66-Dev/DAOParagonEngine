@@ -18,6 +18,8 @@ use bevy::asset::embedded_asset;
 use bevy::core_pipeline::FullscreenShader;
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::core_pipeline::tonemapping::tonemapping;
+use bevy::ecs::schedule::ScheduleConfigs;
+use bevy::ecs::system::BoxedSystem;
 use bevy::prelude::*;
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
 use bevy::render::render_resource::binding_types::{
@@ -34,6 +36,8 @@ use bevy::render::renderer::{RenderDevice, RenderQueue};
 use bevy::render::view::{Msaa, ViewTarget};
 use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::{Shader, ShaderDefVal};
+use paragon_core::rendering::frame_effects::PlannedStep;
+use paragon_core::rendering::frame_effects::effect_file::{Surface, Texture};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -102,6 +106,15 @@ pub(crate) struct Semantic {
     pub vertex: Option<fn(&mut [f32; SLOTS])>,
 }
 
+impl Semantic {
+    fn runs_after_tonemapping(&self) -> bool {
+        matches!(
+            self.entry,
+            "book_hblur" | "book_vblur" | "book_comp" | "grade" | "color_fade"
+        )
+    }
+}
+
 #[path = "frame/uniforms.rs"]
 mod uniforms;
 use uniforms::PassValues;
@@ -151,11 +164,16 @@ impl Plugin for FrameDrawPlugin {
                     prepare_frame.in_set(RenderSystems::PrepareResources),
                 ),
             )
-            .add_systems(
-                Core3d,
-                frame_effects.in_set(Core3dSystems::PostProcess).before(tonemapping),
-            );
+            .add_systems(Core3d, frame_effect_systems());
     }
+}
+
+fn frame_effect_systems() -> ScheduleConfigs<BoxedSystem> {
+    (
+        frame_effects.before(tonemapping),
+        dispatch::display_effects.after(tonemapping),
+    )
+        .in_set(Core3dSystems::PostProcess)
 }
 
 fn extract_plan(
@@ -174,6 +192,9 @@ struct FrameLayouts {
     dof: BindGroupLayoutDescriptor,
     dof_msaa: BindGroupLayoutDescriptor,
 }
+
+const DISPLAY_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
+const DISPLAY_SRGB_VIEW: TextureFormat = TextureFormat::Rgba8UnormSrgb;
 
 impl FrameLayouts {
     fn get(&self, family: Family, multisampled_depth: bool) -> &BindGroupLayoutDescriptor {
@@ -205,6 +226,9 @@ pub(crate) struct FramePipelines {
     dof_shader: Handle<Shader>,
     vertex: bevy::render::render_resource::VertexState,
     ids: HashMap<PipelineKey, CachedRenderPipelineId>,
+    transfer_layout: BindGroupLayoutDescriptor,
+    transfer_ids: Option<[CachedRenderPipelineId; 2]>,
+    display_targets: FrameTargets,
     values: DynamicUniformBuffer<PassValues>,
     /// Each draw's offset into `values`, by its place in the plan's steps.
     offsets: Vec<u32>,
@@ -318,6 +342,13 @@ fn init_pipelines(
             view_formats: &[],
         })
         .create_view(&TextureViewDescriptor::default());
+    let transfer_layout = BindGroupLayoutDescriptor::new(
+        "dao_frame_transfer_layout",
+        &BindGroupLayoutEntries::single(
+            ShaderStages::FRAGMENT,
+            texture_2d(TextureSampleType::Float { filterable: false }),
+        ),
+    );
     commands.insert_resource(FramePipelines {
         layouts: FrameLayouts {
             frame: frame_layout,
@@ -333,6 +364,9 @@ fn init_pipelines(
         dof_shader: assets.load("embedded://paragon/render/shaders/dao_dof.wesl"),
         vertex: fullscreen.to_vertex_state(),
         ids: HashMap::new(),
+        transfer_layout,
+        transfer_ids: None,
+        display_targets: FrameTargets::default(),
         values: DynamicUniformBuffer::default(),
         offsets: Vec::new(),
         dispatch: default(),
@@ -363,6 +397,31 @@ fn blend_of(blend: Blend) -> Option<BlendState> {
     }
 }
 
+fn prepare_display_transfers(pipelines: &mut FramePipelines, cache: &PipelineCache) {
+    if pipelines.transfer_ids.is_some() {
+        return;
+    }
+    pipelines.transfer_ids = Some([DISPLAY_SRGB_VIEW, TextureFormat::Rgba16Float].map(|format| {
+        cache.queue_render_pipeline(RenderPipelineDescriptor {
+            label: Some(format!("dao_frame_transfer_{format:?}").into()),
+            layout: vec![pipelines.transfer_layout.clone()],
+            vertex: pipelines.vertex.clone(),
+            fragment: Some(FragmentState {
+                shader: pipelines.frame_shader.clone(),
+                shader_defs: vec![ShaderDefVal::Bool("DAO_HDR_FRAME".into(), true)],
+                entry_point: Some("copy_color".into()),
+                targets: vec![Some(ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: ColorWrites::ALL,
+                })],
+                ..default()
+            }),
+            ..default()
+        })
+    }));
+}
+
 /// The named targets use the view's color format. DoF pipelines also specialize for its depth texture.
 fn prepare_pipelines(
     mut pipelines: ResMut<FramePipelines>,
@@ -370,8 +429,19 @@ fn prepare_pipelines(
     views: Query<(&ViewTarget, &Msaa), With<crate::render::frame::GameFrameEffects>>,
 ) {
     for (view, msaa) in &views {
-        let format = view.main_texture_format();
-        for (at, semantic) in SEMANTICS.iter().enumerate() {
+        let main_format = view.main_texture_format();
+        if main_format == TextureFormat::Rgba16Float {
+            prepare_display_transfers(&mut pipelines, &cache);
+        }
+        // Display effects use the unorm view of the sRGB frame and float named targets.
+        let variants = SEMANTICS.iter().enumerate().flat_map(|(at, semantic)| {
+            let display_format = (main_format == TextureFormat::Rgba16Float && semantic.runs_after_tonemapping())
+                .then_some(DISPLAY_FORMAT);
+            std::iter::once(main_format)
+                .chain(display_format)
+                .map(move |format| (at, semantic, format))
+        });
+        for (at, semantic, format) in variants {
             let multisampled_depth = semantic.family == Family::Dof && msaa.samples() > 1;
             let key = (at, format, multisampled_depth);
             if semantic.workgroup_size().is_some()
@@ -459,6 +529,26 @@ fn prepare_frame(
         return;
     };
     targets.prepare(&plan.targets, view, &device);
+    if view.main_texture_format() == TextureFormat::Rgba16Float {
+        // Shared names such as LightMask and BackBufferCopy have separate contents in the two color spaces.
+        let display_targets: Vec<_> = plan
+            .targets
+            .iter()
+            .filter(|target| {
+                plan.steps.iter().any(|step| {
+                    let PlannedStep::Draw(draw) = step else { return false };
+                    SEMANTICS[draw.semantic].runs_after_tonemapping()
+                        && (matches!(&draw.into, Surface::Target(name) if name == &target.name)
+                            || draw
+                                .inputs
+                                .iter()
+                                .any(|input| matches!(input, Texture::Target(name) if name == &target.name)))
+                })
+            })
+            .cloned()
+            .collect();
+        pipelines.display_targets.prepare(&display_targets, view, &device);
+    }
     pipelines.prepare_values(&plan, &targets, view.main_texture().size(), &device, &queue);
 }
 
@@ -592,14 +682,132 @@ mod tests {
     }
 
     #[test]
-    fn hdr_bloom_uses_the_same_unclamped_srgb_weight_in_raster_and_compute() {
+    fn hdr_bloom_uses_the_same_linear_luminance_in_raster_and_compute() {
         let raster = include_str!("shaders/dao_frame.wesl");
         let compute = include_str!("shaders/dao_frame_compute_hdr.wgsl");
-        let transfer = |shader| crate::render::shader_fn_body(shader, "linear_to_srgb");
-        assert_eq!(transfer(raster), transfer(compute));
-        let hdr_mask = "let mask_rgb = linear_to_srgb(max(c.rgb, vec3<f32>(0.0)));";
-        assert!(crate::render::shader_fn_body(raster, "bloom_mask").contains(hdr_mask));
-        assert!(crate::render::shader_fn_body(compute, "bloom_mask").contains(hdr_mask));
+        for shader in [raster, compute] {
+            let body = crate::render::shader_fn_body(shader, "bloom_mask");
+            assert!(body.contains("let mask_rgb = max(c.rgb, vec3<f32>(0.0));"));
+            assert!(body.contains("let mask = c * (dot(mask_rgb, LUMA) + value(0u)) * (1.0 + value(1u));"));
+            assert!(!body.contains("linear_to_srgb"));
+        }
+    }
+
+    #[test]
+    fn hdr_display_passes_follow_bevy_tonemapping_and_precede_ui() {
+        use bevy::ecs::schedule::IntoSystemSet;
+
+        let display_passes: Vec<_> = SEMANTICS
+            .iter()
+            .filter(|s| s.runs_after_tonemapping())
+            .map(|s| s.entry)
+            .collect();
+        assert_eq!(
+            display_passes,
+            ["book_hblur", "book_vblur", "book_comp", "grade", "color_fade"]
+        );
+
+        let mut schedule = Schedule::new(Core3d);
+        schedule.add_systems((
+            frame_effect_systems(),
+            tonemapping.in_set(Core3dSystems::PostProcess),
+            bevy::ui_render::ui_pass.after(Core3dSystems::PostProcess),
+        ));
+        schedule.initialize(&mut World::new()).expect("valid Core3d schedule");
+        let index = |set| {
+            let systems = schedule.graph().systems_in_set(set).unwrap();
+            schedule
+                .systems()
+                .unwrap()
+                .position(|(key, _)| systems.contains(&key))
+                .unwrap()
+        };
+        let scene = index(frame_effects.into_system_set().intern());
+        let tone = index(tonemapping.into_system_set().intern());
+        let display = index(dispatch::display_effects.into_system_set().intern());
+        let ui = index(bevy::ui_render::ui_pass.into_system_set().intern());
+        let postprocess = schedule
+            .graph()
+            .systems_in_set(Core3dSystems::PostProcess.intern())
+            .unwrap();
+        assert_eq!(postprocess.len(), 3);
+        assert!(scene < tone && tone < display && display < ui);
+    }
+
+    #[test]
+    fn display_effects_use_stored_srgb_values_directly() {
+        let source = include_str!("shaders/dao_frame.wesl");
+        let grade = crate::render::shader_fn_body(source, "grade");
+        assert!(grade.contains("let m = hsl(input.rgb);"));
+        assert!(grade.contains("return vec4<f32>(saturate(curve_srgb), input.a);"));
+        for entry in ["grade", "hsl", "book_comp", "color_fade", "copy_color"] {
+            let body = crate::render::shader_fn_body(source, entry);
+            assert!(
+                !body.contains("linear_to_srgb") && !body.contains("srgb_to_linear"),
+                "{entry}"
+            );
+        }
+        assert_eq!(DISPLAY_SRGB_VIEW.remove_srgb_suffix(), DISPLAY_FORMAT);
+    }
+
+    #[test]
+    fn linked_frame_shader_validates_for_vulkan_and_metal() {
+        use bevy::shader::{ShaderCache, ShaderCacheSource};
+        use naga::back::{msl, spv};
+        use naga::valid::{Capabilities, ValidationFlags, Validator};
+
+        let mut cache = ShaderCache::new((), |_, source, _| match source {
+            ShaderCacheSource::Wgsl(wgsl) => Ok(wgsl),
+            _ => panic!("expected WGSL"),
+        });
+        let mut shaders = Assets::<Shader>::default();
+        let mut register = |source, path| {
+            let shader = Shader::from_wesl(source, path);
+            let handle = shaders.add(shader.clone());
+            cache.set_shader(handle.id(), shader);
+            handle
+        };
+        let _fullscreen = register(
+            "struct FullscreenVertexOutput {
+                @builtin(position) position: vec4<f32>,
+                @location(0) uv: vec2<f32>,
+            }",
+            "embedded://bevy_core_pipeline/fullscreen_vertex_shader.wesl",
+        );
+        let frame = register(
+            include_str!("shaders/dao_frame.wesl"),
+            "embedded://paragon/render/shaders/dao_frame.wesl",
+        );
+        for hdr in [false, true] {
+            let wgsl = cache
+                .get(0, frame.id(), &[ShaderDefVal::Bool("DAO_HDR_FRAME".into(), hdr)])
+                .unwrap();
+            let module =
+                naga::front::wgsl::parse_str(&wgsl).unwrap_or_else(|err| panic!("{}", err.emit_to_string(&wgsl)));
+            let info = Validator::new(ValidationFlags::all(), Capabilities::empty())
+                .validate(&module)
+                .unwrap();
+            let copy = module
+                .entry_points
+                .iter()
+                .position(|entry| entry.name == "copy_color")
+                .unwrap();
+            for (handle, global) in module.global_variables.iter() {
+                assert_eq!(
+                    !info.get_entry_point(copy)[handle].is_empty(),
+                    global.binding == Some(naga::ResourceBinding { group: 0, binding: 0 })
+                );
+            }
+            spv::write_vec(&module, &info, &spv::Options::default(), None).expect("Vulkan SPIR-V");
+            let (_, translation) = msl::write_string(
+                &module,
+                &info,
+                &msl::Options::default(),
+                &msl::PipelineOptions::default(),
+            )
+            .expect("Metal MSL");
+            assert!(translation.entry_point_names.into_iter().all(|entry| entry.is_ok()));
+        }
     }
 
     /// Every row's values fit its uniform, and none but the matrix's reach its slots.

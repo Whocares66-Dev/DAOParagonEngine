@@ -1,13 +1,15 @@
 //! Ordered effect dispatch; GPU resources are resolved independently of uniform packing.
 
-use super::{FadeMasks, Family, FramePipelines, FrameTargets, SEMANTICS};
+use super::{DISPLAY_FORMAT, DISPLAY_SRGB_VIEW, FadeMasks, Family, FramePipelines, FrameTargets, SEMANTICS};
 use crate::render::frame::FramePlan;
-use bevy::prelude::{Handle, Image, Res, With, default};
+use bevy::ecs::system::SystemParam;
+use bevy::prelude::{Handle, Image, Local, Res, With, default};
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::{
-    BindGroup, BindGroupEntries, BufferId, ComputePassDescriptor, LoadOp, Operations, PipelineCache,
-    RenderPassColorAttachment, RenderPassDescriptor, StoreOp, TextureAspect, TextureId, TextureUsages, TextureView,
-    TextureViewDescriptor, TextureViewId,
+    BindGroup, BindGroupEntries, BufferId, ComputePassDescriptor, Extent3d, LoadOp, Operations, PipelineCache,
+    RenderPassColorAttachment, RenderPassDescriptor, RenderPipeline, StoreOp, Texture as GpuTexture, TextureAspect,
+    TextureDescriptor, TextureDimension, TextureFormat, TextureId, TextureUsages, TextureView, TextureViewDescriptor,
+    TextureViewId,
 };
 use bevy::render::renderer::{RenderContext, ViewQuery};
 use bevy::render::texture::GpuImage;
@@ -45,22 +47,162 @@ fn depth_view(depth: &ViewDepthStencilTexture) -> Option<TextureView> {
     })
 }
 
-/// The plan's steps in order, at the frame's end (`trigger endframe`, before the vignette and the interface).
-pub(crate) fn frame_effects(
-    view: ViewQuery<(&ViewTarget, &ViewDepthStencilTexture), With<crate::render::frame::GameFrameEffects>>,
-    plan: Res<FramePlan>,
-    targets: Res<FrameTargets>,
-    pipelines: Res<FramePipelines>,
-    cache: Res<PipelineCache>,
-    images: Res<RenderAssets<GpuImage>>,
-    masks: Option<Res<FadeMasks>>,
+type GameView<'w, 's> = ViewQuery<
+    'w,
+    's,
+    (&'static ViewTarget, &'static ViewDepthStencilTexture),
+    With<crate::render::frame::GameFrameEffects>,
+>;
+
+#[derive(SystemParam)]
+pub(crate) struct Effects<'w> {
+    plan: Res<'w, FramePlan>,
+    targets: Res<'w, FrameTargets>,
+    pipelines: Res<'w, FramePipelines>,
+    cache: Res<'w, PipelineCache>,
+    images: Res<'w, RenderAssets<GpuImage>>,
+    masks: Option<Res<'w, FadeMasks>>,
+}
+
+/// The original EndFrame plan in vanilla mode, or the linear scene effects in HDR mode.
+pub(crate) fn frame_effects(view: GameView, effects: Effects, mut ctx: RenderContext) {
+    let (target, depth) = view.into_inner();
+    draw_effects(
+        &effects,
+        Frame {
+            texture: target.main_texture(),
+            view: target.main_texture_view(),
+            copy: None,
+        },
+        depth,
+        &mut ctx,
+    );
+}
+
+pub(super) struct DisplayFrame {
+    texture: GpuTexture,
+    raw: TextureView,
+    srgb: TextureView,
+}
+
+impl DisplayFrame {
+    fn new(ctx: &RenderContext, size: Extent3d) -> Self {
+        let texture = ctx.render_device().create_texture(&TextureDescriptor {
+            label: Some("dao_display_frame"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: DISPLAY_FORMAT,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[DISPLAY_SRGB_VIEW],
+        });
+        let raw = texture.create_view(&TextureViewDescriptor::default());
+        let srgb = texture.create_view(&TextureViewDescriptor {
+            format: Some(DISPLAY_SRGB_VIEW),
+            ..default()
+        });
+        Self { texture, raw, srgb }
+    }
+}
+
+pub(super) fn display_effects(
+    view: GameView,
+    effects: Effects,
+    mut display: Local<Option<DisplayFrame>>,
     mut ctx: RenderContext,
 ) {
     let (target, depth) = view.into_inner();
+    if target.main_texture_format() != TextureFormat::Rgba16Float
+        || !effects.plan.steps.iter().any(|step| {
+            matches!(step, PlannedStep::Draw(draw)
+            if SEMANTICS[draw.semantic].runs_after_tonemapping())
+        })
+    {
+        return;
+    }
+    let Some(transfers) = effects.pipelines.transfer_ids else {
+        return;
+    };
+    let [encode, decode] = transfers.map(|id| effects.cache.get_render_pipeline(id));
+    let (Some(encode), Some(decode)) = (encode, decode) else {
+        return;
+    };
+    let size = target.main_texture().size();
+    if display.as_ref().is_none_or(|frame| frame.texture.size() != size) {
+        *display = Some(DisplayFrame::new(&ctx, size));
+    }
+    let display = display.as_ref().expect("display frame is allocated");
+    // Bevy tonemapping swaps between the two linear Rgba16Float main textures. Store sRGB once for
+    // all DAO display effects, then sample the sRGB view to return to linear for the UI and final blit.
+    effects.blit(&mut ctx, encode, target.main_texture_view(), &display.srgb);
+    draw_effects(
+        &effects,
+        Frame {
+            texture: &display.texture,
+            view: &display.raw,
+            copy: Some(decode),
+        },
+        depth,
+        &mut ctx,
+    );
+    let output = target.post_process_write();
+    effects.blit(&mut ctx, decode, &display.srgb, output.destination);
+}
+
+struct Frame<'a> {
+    texture: &'a GpuTexture,
+    view: &'a TextureView,
+    /// Display captures copy raw sRGB bytes into the named float targets.
+    copy: Option<&'a RenderPipeline>,
+}
+
+impl Effects<'_> {
+    fn blit(&self, ctx: &mut RenderContext, pipeline: &RenderPipeline, source: &TextureView, into: &TextureView) {
+        let group = ctx.render_device().create_bind_group(
+            "dao_frame_transfer",
+            &self.cache.get_bind_group_layout(&self.pipelines.transfer_layout),
+            &BindGroupEntries::single(source),
+        );
+        let mut pass = ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
+            label: Some("dao_frame_transfer"),
+            color_attachments: &[Some(RenderPassColorAttachment {
+                view: into,
+                depth_slice: None,
+                resolve_target: None,
+                ops: Operations {
+                    load: LoadOp::Clear(default()),
+                    store: StoreOp::Store,
+                },
+            })],
+            ..default()
+        });
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, &group, &[]);
+        pass.draw(0..3, 0..1);
+    }
+}
+
+fn draw_effects(effects: &Effects, frame: Frame, depth: &ViewDepthStencilTexture, ctx: &mut RenderContext) {
+    let Effects {
+        plan,
+        targets,
+        pipelines,
+        cache,
+        images,
+        masks,
+    } = effects;
     let Some(binding) = pipelines.values.binding() else {
         return;
     };
-    let format = target.main_texture_format();
+    let format = frame.texture.format();
+    let display = frame.copy.is_some();
+    let split_frame = display || format == TextureFormat::Rgba16Float;
+    let targets = if display {
+        &pipelines.display_targets
+    } else {
+        &**targets
+    };
     let mut dispatch = pipelines.dispatch.lock().expect("frame dispatch cache");
     let depth_id = depth.texture().id();
     let depth_msaa = depth.texture().sample_count() > 1;
@@ -86,6 +228,8 @@ pub(crate) fn frame_effects(
             Texture::Curve => image(Some(&plan.curve)),
         }
     };
+    let mut current_copies = std::collections::HashSet::new();
+    let mut captured_backbuffer = false;
     for (at, step) in plan.steps.iter().enumerate() {
         match step {
             PlannedStep::Copy { source, destination } => {
@@ -93,10 +237,19 @@ pub(crate) fn frame_effects(
                     continue;
                 };
                 let Some(into) = targets.0.get(name) else { continue };
-                let size = target.main_texture().size();
-                if (size.width, size.height) == into.size {
+                let size = frame.texture.size();
+                if (size.width, size.height) != into.size
+                    || (display && !targets.1.contains_key(name))
+                    || (split_frame && !current_copies.insert(name))
+                {
+                    continue;
+                }
+                if let Some(copy) = frame.copy {
+                    effects.blit(ctx, copy, frame.view, &into.view);
+                    captured_backbuffer |= name.as_ref() == "BackBufferCopy";
+                } else {
                     ctx.command_encoder().copy_texture_to_texture(
-                        target.main_texture().as_image_copy(),
+                        frame.texture.as_image_copy(),
                         into.texture.as_image_copy(),
                         size,
                     );
@@ -104,11 +257,35 @@ pub(crate) fn frame_effects(
             }
             PlannedStep::Draw(draw) => {
                 let semantic = &SEMANTICS[draw.semantic];
+                if split_frame && semantic.runs_after_tonemapping() != display {
+                    continue;
+                }
+                if let Some(copy) = frame.copy {
+                    // The first display effect can also run without a planned scene capture.
+                    if !captured_backbuffer
+                        && draw
+                            .inputs
+                            .iter()
+                            .any(|input| matches!(input, Texture::Target(name) if name.as_ref() == "BackBufferCopy"))
+                        && let Some(into) = targets.0.get("BackBufferCopy")
+                        && into.size == (frame.texture.width(), frame.texture.height())
+                    {
+                        effects.blit(ctx, copy, frame.view, &into.view);
+                        captured_backbuffer = true;
+                    }
+                }
+                // Skipping the other phase's draws can leave several planned captures of the same frame.
+                match &draw.into {
+                    Surface::BackBuffer => current_copies.clear(),
+                    Surface::Target(name) => {
+                        current_copies.remove(name);
+                    }
+                }
                 let (Some(first), Some(second)) = (view_of(&draw.inputs[0]), view_of(&draw.inputs[1])) else {
                     continue;
                 };
                 let (into, output) = match &draw.into {
-                    Surface::BackBuffer => (target.main_texture_view(), None),
+                    Surface::BackBuffer => (frame.view, None),
                     Surface::Target(name) => match targets.0.get(name) {
                         Some(t) => (&t.view, Some(t)),
                         None => continue,
