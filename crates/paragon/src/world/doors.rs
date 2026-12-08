@@ -65,10 +65,10 @@ fn clip_of(
     rest: &HashMap<String, Vec3>,
     sounds: bool,
 ) -> Option<AnimationClip> {
-    let tree = if tree.ends_with(".anb") {
-        tree.to_owned()
+    let tree: std::borrow::Cow<'_, str> = if tree.ends_with(".anb") {
+        tree.into()
     } else {
-        format!("{tree}.anb")
+        format!("{tree}.anb").into()
     };
     let file = install.anim_clip_in_tree(&tree, animation)?;
     let clip = paragon_data::animation_clips::read_clip(install, &file).ok()?;
@@ -100,16 +100,14 @@ fn placeable_looks(world: &mut World, looks: &mut SystemState<Looks>) {
     // each.
     let mut ended: Vec<u32> = Vec::new();
     for (entity, drawn, rest, shown, player) in &mut placeables {
-        let (Some(o), Some(appearance)) = (
+        let (Some(o), Some(appearance), Some(placeable)) = (
             rules.drawn(*drawn),
             rules.drawn_model_state(*drawn).map(|m| m.appearance),
+            rules.drawn_placeable(*drawn),
         ) else {
             continue;
         };
         let object = o.id;
-        let Some(placeable) = rules.drawn_placeable(*drawn) else {
-            continue;
-        };
         let Some((asked, look)) = placeable.look() else {
             continue;
         };
@@ -138,7 +136,7 @@ fn placeable_looks(world: &mut World, looks: &mut SystemState<Looks>) {
                 paragon_data::placeable_types::state_controller_of(&install.0, appearance)
                     .map(|c| (c, paragon_data::placeable_types::blend_tree_of(&install.0, appearance)))
             })
-            .clone()
+            .as_ref()
         else {
             continue;
         };
@@ -150,7 +148,7 @@ fn placeable_looks(world: &mut World, looks: &mut SystemState<Looks>) {
                 .map(|clip| graph.add_clip(clips.add(clip), 1.0, graph.root))
         };
         let idle = add(
-            paragon_data::placeable_types::animation_of(&install.0, &controller, state, state),
+            paragon_data::placeable_types::animation_of(&install.0, controller, state, state),
             false,
         );
         // A model drawn for the first time shows its state's idle at once, whatever was asked before it was drawn.
@@ -160,7 +158,7 @@ fn placeable_looks(world: &mut World, looks: &mut SystemState<Looks>) {
         };
         let transition = from.and_then(|from| {
             add(
-                paragon_data::placeable_types::animation_of(&install.0, &controller, from, state),
+                paragon_data::placeable_types::animation_of(&install.0, controller, from, state),
                 true,
             )
         });
@@ -173,13 +171,10 @@ fn placeable_looks(world: &mut World, looks: &mut SystemState<Looks>) {
         // A state with no transition clip has none to end (INFERRED, #169: the exe reaches the done handler through the
         // state's own animation's end events, which this host does not raise), so the change itself is taken as its
         // end.
-        if from.is_some() && transition.is_none() {
-            ended.push(object);
-        }
         // A state change made before the placeable was first drawn plays no transition here, so its transition byte
         // (+0x6CC) is cleared as the animation's end would (0x0074D200) rather than left to keep the placeable from
         // being picked.
-        if first && placeable.transition_playing() {
+        if (from.is_some() && transition.is_none()) || (first && placeable.transition_playing()) {
             ended.push(object);
         }
         commands.entity(entity).insert((
@@ -286,11 +281,11 @@ pub fn use_spot(
             ray.mask,
         )
     };
-    let patch = paragon_data::placeable_types::patches_of(install, target_model.appearance)
-        .and_then(|p| patch_index(state).and_then(|i| p.get(i).cloned()));
+    let patches = paragon_data::placeable_types::patches_of(install, target_model.appearance);
+    let patch = patches.as_deref().and_then(|p| p.get(patch_index(state)?));
     let scene = crate::movement::walkgrid::SceneOf(ground);
     grid.melee_ring_spot(
-        patch.as_ref(),
+        patch,
         target_place.position,
         facing,
         user.core(),
@@ -428,15 +423,59 @@ mod tests {
         true
     }
 
-    /// The area's placeable `p` added to `world` with its appearance and facing.
-    fn add_placed(world: &mut paragon_core::world::World, p: &Placed, appearance: i32) -> u32 {
-        let id = world.add(ObjectType::Placeable, &p.tag, &p.template, 0, p.at.core());
+    /// The area's placeable `p` added to `world` with its appearance, facing, and `area`.
+    fn add_placed(world: &mut paragon_core::world::World, p: &Placed, appearance: i32, area: u32) -> u32 {
+        let id = world.add(ObjectType::Placeable, &p.tag, &p.template, area, p.at.core());
         world.model_state_mut(id).expect("object").appearance = appearance;
         world
             .place_mut(id)
             .expect("object")
             .set_facing(turn_of(p).0.to_degrees());
         id
+    }
+
+    /// A default-mover route on `grid` from `from` to `to`.
+    fn route(grid: &WalkGrid, from: Vec2, to: Vec2) -> Option<paragon_core::ai::pathfinding::request_path::Route> {
+        grid.find_route(from.core(), to.core(), Mover::default())
+    }
+
+    /// Reads an environment variable parsed as `T`, falling back to `default`.
+    fn env_parse<T: std::str::FromStr>(name: &str, default: T) -> T {
+        std::env::var(name).ok().and_then(|s| s.parse().ok()).unwrap_or(default)
+    }
+
+    /// Adds a world placeable's collision shapes to `ground` when its model has shapes.
+    fn add_placeable_shapes(
+        install: &paragon_assets::Index,
+        world: &paragon_core::world::World,
+        ground: &Ground,
+        id: u32,
+        appearance: i32,
+        sight_only: bool,
+    ) {
+        let Some(place) = world.place(id) else {
+            return;
+        };
+        let Some((phy, mmh)) = install
+            .table_cell("placeable_types.gda", appearance, "ModelName")
+            .ok()
+            .and_then(|c| c.text().map(str::to_ascii_lowercase))
+            .and_then(|m| crate::movement::ground::model_shapes(install, &m))
+        else {
+            return;
+        };
+        let data = crate::scripting::install_data::InstallData::new(install, None);
+        let on = !paragon_core::world::objects::door::is_door(world, Some(&data), id)
+            || paragon_core::world::objects::door::door_blocks(world, Some(&data), id);
+        ground.add_placeable(
+            id,
+            &phy,
+            &mmh,
+            place.position.to_array(),
+            Quat::from_rotation_z(place.facing().to_radians()).to_array(),
+            on,
+            sight_only,
+        );
     }
 
     /// The area's placeable of a tag.
@@ -469,6 +508,29 @@ mod tests {
         )
     }
 
+    /// Steps the hero's controller one frame toward `target` over `ground`.
+    fn step_feet(ground: &Ground, feet: [f32; 3], target: Vec2, slide: &mut Slide) -> [f32; 3] {
+        ground
+            .controller_step(feet, target.to_array(), capsule(), &[], slide, FRAME)
+            .feet
+            .to_array()
+    }
+
+    /// Reads `layout`'s ground and adds `plc_bdoor01_0` at `placed` with `turn`.
+    fn bdoor_ground(
+        install: &std::sync::Arc<paragon_assets::Index>,
+        layout: &str,
+        placed: &Placed,
+        turn: Quat,
+    ) -> (Ground, u32) {
+        let ground = Ground::read(install, layout);
+        let (phy, mmh) = crate::movement::ground::model_shapes(install, "plc_bdoor01_0").expect("shapes");
+        let prop = ground
+            .add_placeable(1, &phy, &mmh, placed.at.to_array(), turn.to_array(), true, false)
+            .expect("the wall's prop");
+        (ground, prop)
+    }
+
     /// The hero's controller run over `ground` from `feet` along `path`, a run's frame at a time for at most `frames`,
     /// a waypoint passed only on it (walk.rs's ARRIVED), so one the controller holds short of is walked toward again,
     /// frame after frame: where the walk ends.
@@ -477,11 +539,7 @@ mod tests {
         for _ in 0..frames {
             let Some(&waypoint) = path.get(next) else { break };
             let here = Vec2::new(feet[0], feet[1]);
-            let step = here + (waypoint - here).clamp_length_max(RUN_STEP);
-            feet = ground
-                .controller_step(feet, step.to_array(), capsule(), &[], slide, FRAME)
-                .feet
-                .to_array();
+            feet = step_feet(ground, feet, here + (waypoint - here).clamp_length_max(RUN_STEP), slide);
             if Vec2::new(feet[0], feet[1]).distance(waypoint) < 0.01 {
                 next += 1;
             }
@@ -516,14 +574,11 @@ mod tests {
         let stairs = placed(&area, "pre410ip_to_tower2");
         let appearance = crate::world::area::placeable_appearance(&install, &stairs.template).expect("appearance");
         let mut world = paragon_core::world::World::default();
-        let id = add_placed(&mut world, stairs, appearance);
+        let id = add_placed(&mut world, stairs, appearance, 0);
         let from = Vec2::new(16.0, -8.0);
         let spot = walker_spot(&install, &grid, &world, id, None, from.extend(stairs.at.z), false).expect("a spot");
         assert!(grid.is_free(spot.core(), Mover::default().stamp_radius()));
-        let route = grid
-            .find_route(from.core(), spot.core(), Mover::default())
-            .expect("an answer");
-        let barred = route.barred.expect("answer 6");
+        let barred = route(&grid, from, spot).expect("an answer").barred.expect("answer 6");
         let (r, c) = grid.cell_of(barred);
         // The first shut door on the way (ambush_door_02, then the first floor's own at (34, -19.7)).
         assert!(
@@ -548,18 +603,17 @@ mod tests {
         let install = crate::test_support::install()?;
         let area = Area::read(&install, area_name).expect("area");
         let mut grid = bare_grid(&install, &area.layout);
+        // The states the running game's saved placeables are in, where they are not the area file's:
+        // `PARAGON_SURVEY_STATES="tag=state,tag=state"`.
+        let states_env = std::env::var("PARAGON_SURVEY_STATES").ok();
+        let overrides: HashMap<&str, i32> = states_env
+            .as_deref()
+            .into_iter()
+            .flat_map(|l| l.split(','))
+            .filter_map(|kv| kv.split_once('=').and_then(|(t, v)| Some((t, v.parse().ok()?))))
+            .collect();
         for p in &area.placeables {
-            // The states the running game's saved placeables are in, where they are not the area file's:
-            // `PARAGON_SURVEY_STATES="tag=state,tag=state"`.
-            let state = std::env::var("PARAGON_SURVEY_STATES")
-                .ok()
-                .and_then(|l| {
-                    l.split(',')
-                        .filter_map(|kv| kv.split_once('='))
-                        .find(|(t, _)| *t == p.tag)
-                        .and_then(|(_, v)| v.parse::<i32>().ok())
-                })
-                .unwrap_or(p.state);
+            let state = overrides.get(p.tag.as_str()).copied().unwrap_or(p.state);
             stamp_placed(&install, &mut grid, p, state);
         }
         // `PARAGON_SURVEY_CREATURES=1`: the area's creatures standing where it places them, stamped as the engine does
@@ -614,20 +668,17 @@ mod tests {
             .expect("the door");
         let appearance = crate::world::area::placeable_appearance(&install, &p.template).expect("appearance");
         let mut world = paragon_core::world::World::default();
-        let id = add_placed(&mut world, p, appearance);
+        let id = add_placed(&mut world, p, appearance, 0);
         let spot =
             |retry| walker_spot(&install, &grid, &world, id, ground.as_ref(), from.extend(0.0), retry).expect("a spot");
         let (near, far) = (spot(false), spot(true));
-        let bar = grid
-            .find_route(from.core(), near.core(), Mover::default())
+        let bar = route(&grid, from, near)
             .and_then(|r| r.barred)
             .expect("the near spot is barred");
         let (r, c) = grid.cell_of(bar);
         assert!(shuts(&install, p, &bare, (r, c)), "the door itself bars it");
-        let route = grid
-            .find_route(from.core(), far.core(), Mover::default())
-            .expect("a route to the far side");
-        assert!(route.barred.is_none() && route.points.len() >= 2, "{far:?}");
+        let far_route = route(&grid, from, far).expect("a route to the far side");
+        assert!(far_route.barred.is_none() && far_route.points.len() >= 2, "{far:?}");
         assert!(near.distance(far) > 1.0, "{near:?} {far:?}");
     }
 
@@ -707,9 +758,7 @@ mod tests {
             paragon_core::ai::pathfinding::placement::WALK_SEGMENT_LIFT,
             grid.clearance
         ));
-        let bare = grid
-            .find_route(from.core(), to.core(), Mover::default())
-            .expect("the line");
+        let bare = route(&grid, from, to).expect("the line");
         assert_eq!(bare.points.len(), 2);
     }
 
@@ -729,10 +778,7 @@ mod tests {
             Ground::read(&install, &layout).walk().cloned()
         };
         if let Ok(out) = std::env::var("PARAGON_SURVEY_DUMP") {
-            let stride: i32 = std::env::var("PARAGON_SURVEY_STRIDE")
-                .ok()
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(40);
+            let stride: i32 = env_parse("PARAGON_SURVEY_STRIDE", 40);
             let mut goals = Vec::new();
             for r in (0..grid.rows).step_by(stride as usize) {
                 for c in (0..grid.columns).step_by(stride as usize) {
@@ -763,10 +809,7 @@ mod tests {
         let mut first = grid.clone();
         std::sync::Arc::make_mut(&mut first.levels).truncate(1);
         // The length a found path may differ from the engine's by, as a fraction (`PARAGON_SURVEY_TOL`, 0.1).
-        let tolerance: f32 = std::env::var("PARAGON_SURVEY_TOL")
-            .ok()
-            .and_then(|t| t.parse().ok())
-            .unwrap_or(0.1);
+        let tolerance: f32 = env_parse("PARAGON_SURVEY_TOL", 0.1);
         println!("levels: {} cell {} base {:?}", grid.levels.len(), grid.cell, grid.base);
         // PARAGON_SURVEY_ALL also runs the first level alone and the one flat search, for the comparison.
         let all = std::env::var("PARAGON_SURVEY_ALL").is_ok();
@@ -789,10 +832,7 @@ mod tests {
         }
         // The sampled walker's personal space (`PARAGON_SURVEY_SIZE`), the stand-in's 0.5 by default.
         let mover = Mover {
-            size: std::env::var("PARAGON_SURVEY_SIZE")
-                .ok()
-                .and_then(|t| t.parse().ok())
-                .unwrap_or(Mover::default().size),
+            size: env_parse("PARAGON_SURVEY_SIZE", Mover::default().size),
             ..Mover::default()
         };
         for (label, grid) in [
@@ -874,8 +914,8 @@ mod tests {
     /// An area's placeables in a script world, in an area whose walk grid is the bare grid of its layout, each with its
     /// appearance (its template's), state, activity and facing as the area places them, its model entered into the
     /// scene (`OnModelReady` 0x00751FB0 with `AddToScene` 0x0074F7A0: its collision mask taken and its patch stamped).
-    /// Returns the app, the bare grid and the placeables' ids by tag (the last of a tag); none without the install.
-    fn area_on_grid(name: &str) -> Option<(App, WalkGrid, HashMap<String, u32>)> {
+    /// Returns the app, the bare grid, the read area, and the placeables' ids by tag (the last of a tag); none without the install.
+    fn area_on_grid(name: &str) -> Option<(App, WalkGrid, Area, HashMap<String, u32>)> {
         let install = crate::test_support::install()?;
         let area = Area::read(&install, name).expect("area");
         let bare = bare_grid(&install, &area.layout);
@@ -886,22 +926,15 @@ mod tests {
         crate::movement::walk::install_level_grid(&mut world, &mut level, &install, Some(area_object));
         let mut ids = HashMap::default();
         for p in &area.placeables {
-            let id = world.add(
-                ObjectType::Placeable,
-                &p.tag,
-                &p.template,
+            let appearance = crate::world::area::placeable_appearance(&install, &p.template).unwrap_or(0);
+            let id = add_placed(
+                &mut world,
+                p,
+                appearance,
                 paragon_core::scripting::value::OBJECT_INVALID,
-                p.at.core(),
             );
             world.activity_mut(id).expect("object").active = p.active;
-            world.model_state_mut(id).unwrap().appearance =
-                crate::world::area::placeable_appearance(&install, &p.template).unwrap_or(0);
-            world.get_mut(id).expect("object");
             world.placeable_mut(id).unwrap().load(p.state);
-            world
-                .place_mut(id)
-                .unwrap()
-                .set_facing(p.turn.to_euler(EulerRot::XYZ).2.to_degrees());
             world.put_in_area(id, area_object);
             crate::scripting::install_data::with_install_data(&mut world, &install, |f| f.on_model_ready(id, false));
             ids.insert(p.tag.clone(), id);
@@ -910,7 +943,7 @@ mod tests {
         app.insert_resource(crate::world::level::Install(install))
             .insert_resource(crate::world::level::ShownArea(Some(area_object)));
         rules::rules_into(app.world_mut(), world);
-        Some((app, bare, ids))
+        Some((app, bare, area, ids))
     }
 
     /// The world's walk grid of the area shown.
@@ -938,8 +971,15 @@ mod tests {
         crate::movement::walk::install_level_grid(world, &mut level, &install, area);
     }
 
-    /// The two grids a stamp must hold on: the area's, then the grid read again ([`read_again`]).
-    const PASSES: [&str; 2] = ["the area's grid", "the grid read again"];
+    /// Runs `check` on the area's grid and then on the grid read again ([`read_again`]).
+    fn check_both_grids(app: &mut App, bare: &WalkGrid, mut check: impl FnMut(&str, &App, &WalkGrid)) {
+        for pass in ["the area's grid", "the grid read again"] {
+            if pass != "the area's grid" {
+                read_again(app, bare);
+            }
+            check(pass, app, grid(app));
+        }
+    }
 
     /// Issue #248: the Gauntlet's three locked doors (state 1, Closed_Locked, whose patch is kind 8: the Guardian's
     /// door, the riddle door and the doppelganger's) hold a walker on the side it comes from, on the area's grid and
@@ -947,7 +987,7 @@ mod tests {
     /// door.
     #[test]
     fn the_gauntlets_locked_doors_hold_on_a_grid_read_again() {
-        let Some((mut app, bare, ids)) = area_on_grid("urn230ar_the_gauntlet") else {
+        let Some((mut app, bare, _, ids)) = area_on_grid("urn230ar_the_gauntlet") else {
             return;
         };
         let doors = [
@@ -956,40 +996,30 @@ mod tests {
             ("urn230ip_dplg_door_2", 79.0, 89.0, -3.3),
         ];
         let holds = |grid: &WalkGrid, door: f32, from: f32, to: f32, y: f32| {
-            let route = grid
-                .find_route(Vec2::new(from, y).core(), Vec2::new(to, y).core(), Mover::default())
-                .expect("an answer");
-            route.points.last().is_some_and(|p| p.x < door)
+            route(grid, Vec2::new(from, y), Vec2::new(to, y))
+                .expect("an answer")
+                .points
+                .last()
+                .is_some_and(|p| p.x < door)
         };
         for (tag, from, to, y) in doors {
-            let id = ids[tag];
-            let door = rules::rules(app.world()).place(id).expect("door").position.x;
+            let door = rules::rules(app.world()).place(ids[tag]).expect("door").position.x;
             assert!(
                 !holds(&bare, door, from, to, y),
                 "{tag}: the bare grid lets the walker through"
             );
         }
-        for pass in PASSES {
-            if pass != PASSES[0] {
-                read_again(&mut app, &bare);
-            }
-            let grid = grid(&app);
+        check_both_grids(&mut app, &bare, |pass, app, grid| {
             for (tag, from, to, y) in doors {
                 let id = ids[tag];
-                assert!(stamped_near(&app, grid, &bare, id), "{pass}: {tag}");
+                assert!(stamped_near(app, grid, &bare, id), "{pass}: {tag}");
                 let door = rules::rules(app.world()).place(id).expect("door").position.x;
                 assert!(holds(grid, door, from, to, y), "{pass}: {tag} lets the walker through");
             }
-            let urn = grid
-                .find_route(
-                    Vec2::new(-50.0, -19.0).core(),
-                    Vec2::new(190.0, -4.0).core(),
-                    Mover::default(),
-                )
-                .expect("an answer");
+            let urn = route(grid, Vec2::new(-50.0, -19.0), Vec2::new(190.0, -4.0)).expect("an answer");
             let end = urn.points.last().expect("an end");
             assert!(end.x < -19.0, "{pass}: the walk to the Urn ends at {end:?}");
-        }
+        });
     }
 
     /// Issue #213: the Circle tower's basement, its shut door 0x4315d (genip_door_tev_lrg, appearance 94, rooms
@@ -998,7 +1028,7 @@ mod tests {
     /// dev/PATHFINDING.md:160, :236).
     #[test]
     fn the_basement_door_bars_the_way_on_a_grid_read_again() {
-        let Some((mut app, bare, _)) = area_on_grid("bhm700ar_tower_basement") else {
+        let Some((mut app, bare, area, _)) = area_on_grid("bhm700ar_tower_basement") else {
             return;
         };
         let at = {
@@ -1015,33 +1045,22 @@ mod tests {
             Vec2::new(door.1.position.x, door.1.position.y)
         };
         let install = app.world().resource::<crate::world::level::Install>().0.clone();
-        let area = Area::read(&install, "bhm700ar_tower_basement").expect("area");
         let door = area
             .placeables
             .iter()
             .find(|p| p.template == "genip_door_tev_lrg" && Vec2::new(p.at.x, p.at.y).distance(at) < 0.5)
             .expect("the door as the area places it");
         let (from, to) = (Vec2::new(-19.2, -14.5), Vec2::new(-19.2, -9.5));
-        assert!(
-            bare.find_route(from.core(), to.core(), Mover::default())
-                .expect("an answer")
-                .barred
-                .is_none()
-        );
-        for pass in PASSES {
-            if pass != PASSES[0] {
-                read_again(&mut app, &bare);
-            }
-            let grid = grid(&app);
-            let barred = grid
-                .find_route(from.core(), to.core(), Mover::default())
+        assert!(route(&bare, from, to).expect("an answer").barred.is_none());
+        check_both_grids(&mut app, &bare, |pass, _, grid| {
+            let barred = route(grid, from, to)
                 .expect("an answer")
                 .barred
                 .unwrap_or_else(|| panic!("{pass}: the doorway walked through"));
             let (r, c) = grid.cell_of(barred);
             assert!(shuts(&install, door, &bare, (r, c)), "{pass}");
             assert!(barred.distance(at.core()) < 2.0, "{pass}: {barred:?}");
-        }
+        });
     }
 
     /// Issue #96: Ostagar's camp at night, the Tower of Ishal's door (pre100ip_to_tower, a double Tevinter door whose
@@ -1063,32 +1082,14 @@ mod tests {
             let Some(appearance) = crate::world::area::placeable_appearance(&install, &p.template) else {
                 continue;
             };
-            let id = add_placed(&mut world, p, appearance);
+            let id = add_placed(&mut world, p, appearance, 0);
             world.placeable_mut(id).expect("placeable").load(p.state);
             stamp_placed(&install, &mut grid, p, p.state);
             // The shapes a sight ray can meet: the placeables that block sight (doors and base type 8).
             if let Some(ground) = &ground
                 && crate::movement::ground::blocks_sight(&install, appearance)
-                && let Some((phy, mmh)) = install
-                    .table_cell("placeable_types.gda", appearance, "ModelName")
-                    .ok()
-                    .and_then(|c| c.text().map(str::to_owned))
-                    .and_then(|m| crate::movement::ground::model_shapes(&install, &m.to_ascii_lowercase()))
             {
-                let half = turn_of(p).0 * 0.5;
-                // As the shapes are put in (`ground::placeable_shapes`): a door's by `DoorBlocks`, any other's on.
-                let data = crate::scripting::install_data::InstallData::new(&install, None);
-                let on = !paragon_core::world::objects::door::is_door(&world, Some(&data), id)
-                    || paragon_core::world::objects::door::door_blocks(&world, Some(&data), id);
-                ground.add_placeable(
-                    id,
-                    &phy,
-                    &mmh,
-                    p.at.to_array(),
-                    [0.0, 0.0, half.sin(), half.cos()],
-                    on,
-                    true,
-                );
+                add_placeable_shapes(&install, &world, ground, id, appearance, true);
             }
             if p.tag == "pre100ip_to_tower" {
                 door = Some(id);
@@ -1124,10 +1125,7 @@ mod tests {
         let Some((grid, door, spot)) = tower_door_spot() else {
             return;
         };
-        let user = Vec2::new(648.0, 278.0);
-        let route = grid
-            .find_route(user.core(), spot.core(), Mover::default())
-            .expect("a route");
+        let route = route(&grid, Vec2::new(648.0, 278.0), spot).expect("a route");
         assert!(route.barred.is_none() && route.points.len() >= 2, "{spot:?} {route:?}");
         let end = route.points.last().expect("an end").xy();
         assert!(end.distance(door.truncate().core()) < 2.0, "{end:?} {door:?}");
@@ -1144,15 +1142,12 @@ mod tests {
     /// down.
     #[test]
     fn the_level_2_landing_is_reached_from_the_hall_once_the_barriers_drop() {
-        let Some((mut app, _, _)) = area_on_grid("cir210ar_tower_level_2") else {
+        let Some((mut app, _, _, _)) = area_on_grid("cir210ar_tower_level_2") else {
             return;
         };
         let (hall, landing) = (Vec2::new(-3.1, 8.1), Vec2::new(4.6, -17.6));
         let end = |app: &App| {
-            let grid = grid(app);
-            let route = grid
-                .find_route(hall.core(), landing.core(), Mover::default())
-                .expect("an answer");
+            let route = route(grid(app), hall, landing).expect("an answer");
             assert!(route.barred.is_none(), "{route:?}");
             *route.points.last().expect("an end")
         };
@@ -1201,7 +1196,7 @@ mod tests {
     /// way back west ends at the shut entrance door (answer 6 naming it).
     #[test]
     fn jarvias_tripwires_leave_the_room_open() {
-        let Some((app, bare, ids)) = area_on_grid("orz230ar_gangsters_hideout") else {
+        let Some((app, bare, area, ids)) = area_on_grid("orz230ar_gangsters_hideout") else {
             return;
         };
         let grid = grid(&app);
@@ -1213,18 +1208,14 @@ mod tests {
             assert!(stamped_near(&app, grid, &bare, ids[tag]), "{tag}");
         }
         let from = Vec2::new(172.0, -97.0);
-        let route = grid
-            .find_route(from.core(), Vec2::new(196.9, -87.0).core(), Mover::default())
-            .expect("a route");
-        assert!(route.barred.is_none(), "{route:?}");
-        let end = route.points.last().expect("an end").xy();
-        assert!(end.distance(Vec2::new(196.9, -87.0).core()) < 1.0, "{end:?}");
-        let out = grid
-            .find_route(from.core(), Vec2::new(158.0, -97.0).core(), Mover::default())
-            .expect("an answer");
+        let to_door = Vec2::new(196.9, -87.0);
+        let door_route = route(grid, from, to_door).expect("a route");
+        assert!(door_route.barred.is_none(), "{door_route:?}");
+        let end = door_route.points.last().expect("an end").xy();
+        assert!(end.distance(to_door.core()) < 1.0, "{end:?}");
+        let out = route(grid, from, Vec2::new(158.0, -97.0)).expect("an answer");
         let (r, c) = grid.cell_of(out.barred.expect("the entrance door bars it"));
         let install = app.world().resource::<crate::world::level::Install>().0.clone();
-        let area = Area::read(&install, "orz230ar_gangsters_hideout").expect("area");
         assert!(shuts(
             &install,
             placed(&area, "orz230ip_jarvia_ent_door"),
@@ -1252,17 +1243,11 @@ mod tests {
         assert!((facing + 90.0).abs() < 0.01, "{facing}");
         let spot = Vec2::new(-8.7599, 6.2532);
         let walk = |degrees: f32| {
-            let ground = Ground::read(&install, &area.layout);
-            let (phy, mmh) = crate::movement::ground::model_shapes(&install, "plc_bdoor01_0").expect("shapes");
-            let half = degrees.to_radians() * 0.5;
-            ground.add_placeable(
-                1,
-                &phy,
-                &mmh,
-                placed.at.to_array(),
-                [0.0, 0.0, half.sin(), half.cos()],
-                true,
-                false,
+            let (ground, _) = bdoor_ground(
+                &install,
+                &area.layout,
+                placed,
+                Quat::from_rotation_z(degrees.to_radians()),
             );
             let path = [Vec2::new(-9.42, 6.4642), Vec2::new(-9.0899, 6.3587), spot];
             run_along(&ground, [-9.75, 6.5697, 0.0], &path, &mut Slide(0.0), 120)
@@ -1310,9 +1295,7 @@ mod tests {
         let mut grid = bare_grid(&install, &area.layout);
         assert!(stamp_placed(&install, &mut grid, placed, 1), "the Open patch");
         let (from, to) = (Vec2::new(-12.0, 6.45), Vec2::new(-4.5, 12.5));
-        let route = grid
-            .find_route(from.core(), to.core(), Mover::default())
-            .expect("an answer");
+        let route = route(&grid, from, to).expect("an answer");
         assert!(route.barred.is_none(), "{route:?}");
         assert!(
             route.points.last().is_some_and(|p| p.xy().distance(to.core()) < 0.05),
@@ -1320,24 +1303,13 @@ mod tests {
         );
         let path: Vec<Vec2> = route.points[1..].iter().map(|p| p.xy().glam()).collect();
         let walk = |shift: f32| {
-            let ground = Ground::read(&install, &area.layout);
-            let (phy, mmh) = crate::movement::ground::model_shapes(&install, "plc_bdoor01_0").expect("shapes");
-            let prop = ground
-                .add_placeable(1, &phy, &mmh, placed.at.to_array(), turn.to_array(), true, false)
-                .expect("the wall's prop");
+            let (ground, prop) = bdoor_ground(&install, &area.layout, placed, turn);
             let keys: Vec<String> = ground.kinematic_nodes(prop).into_iter().map(|n| n.key).collect();
             assert_eq!(keys, ["plc_bdoor01_m"], "the wall's box is kinematic");
             let mut slide = Slide(0.0);
             // The controller scene built first, with the wall closed: the slide then moves the wall's kinematic actor
             // in it, as the node's update does in the game, not a scene built again.
-            ground.controller_step(
-                [from.x, from.y, 0.0],
-                from.to_array(),
-                capsule(),
-                &[],
-                &mut slide,
-                FRAME,
-            );
+            step_feet(&ground, [from.x, from.y, 0.0], from, &mut slide);
             // The node slid along the placeable's x, as the Open idle holds it.
             let node = Transform::from_translation(Vec3::X * shift).mul_transform(rest);
             ground.set_node_pose(prop, "plc_bdoor01_m", node.rotation, node.translation);
@@ -1358,47 +1330,21 @@ mod tests {
     /// AdvanceAlongPath 0x00A63F40). Both walks reach their route's end.
     #[test]
     fn the_hero_walks_from_havens_arrival_to_the_chantry() {
-        let Some((app, _, ids)) = area_on_grid("urn100ar_cultists_village") else {
+        let Some((app, _, area, ids)) = area_on_grid("urn100ar_cultists_village") else {
             return;
         };
         let install = &app.world().resource::<crate::world::level::Install>().0;
         let world = rules::rules(app.world());
         let grid = grid(&app);
-        let area = Area::read(install, "urn100ar_cultists_village").expect("area");
         let ground = Ground::read(install, &area.layout);
         // The placeables' shapes, as ground.rs's `placeable_shapes` puts them in: a door's by its state, the rest on.
         for id in world.ids() {
-            let (Some(o), Some(place), Some(appearance)) = (
-                world.get(id),
-                world.place(id),
-                world.model_state(id).map(|m| m.appearance),
-            ) else {
+            let (Some(o), Some(appearance)) = (world.get(id), world.model_state(id).map(|m| m.appearance)) else {
                 continue;
             };
-            if o.kind != ObjectType::Placeable || appearance <= 0 || !world.activity(id).is_some_and(|a| a.active) {
-                continue;
+            if o.kind == ObjectType::Placeable && appearance > 0 && world.activity(id).is_some_and(|a| a.active) {
+                add_placeable_shapes(install, world, &ground, id, appearance, false);
             }
-            let Some((phy, mmh)) = install
-                .table_cell("placeable_types.gda", appearance, "ModelName")
-                .ok()
-                .and_then(|c| c.text().map(str::to_ascii_lowercase))
-                .and_then(|m| crate::movement::ground::model_shapes(install, &m))
-            else {
-                continue;
-            };
-            let data = crate::scripting::install_data::InstallData::new(install, None);
-            let on = !paragon_core::world::objects::door::is_door(world, None, id)
-                || paragon_core::world::objects::door::door_blocks(world, Some(&data), id);
-            let half = place.facing().to_radians() * 0.5;
-            ground.add_placeable(
-                id,
-                &phy,
-                &mmh,
-                place.position.to_array(),
-                [0.0, 0.0, half.sin(), half.cos()],
-                on,
-                false,
-            );
         }
         // A run's frames along a route, the waypoints passed by `follow`; where the walk ends.
         let walk = |points: &[Vec3]| {
@@ -1419,17 +1365,7 @@ mod tests {
                     RUN_STEP,
                     Vec2::ZERO.core(),
                 );
-                feet = ground
-                    .controller_step(
-                        feet,
-                        advance.position.glam().to_array(),
-                        capsule(),
-                        &[],
-                        &mut slide,
-                        FRAME,
-                    )
-                    .feet
-                    .to_array();
+                feet = step_feet(&ground, feet, advance.position.glam(), &mut slide);
                 if advance.passed {
                     next += 1;
                 }
@@ -1439,9 +1375,7 @@ mod tests {
         let from = Vec2::new(334.0, 135.0);
         let door = world.place(ids["urn100ip_to_chantry"]).expect("the chantry door");
         for to in [Vec2::new(300.0, 180.0), Vec2::new(door.position.x, door.position.y)] {
-            let route = grid
-                .find_route(from.core(), to.core(), Mover::default())
-                .expect("a route");
+            let route = route(grid, from, to).expect("a route");
             assert!(route.barred.is_none(), "{route:?}");
             let end = route.points.last().expect("an end").xy();
             assert!(end.distance(to.core()) < 1.5, "{end:?}");
