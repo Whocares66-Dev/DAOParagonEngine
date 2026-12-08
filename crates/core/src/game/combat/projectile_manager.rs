@@ -9,6 +9,7 @@
 //! drawing's.
 
 use crate::game::Game;
+use crate::game::combat::attack::{RESULT_DEATHBLOW, RESULT_MISS};
 use crate::game::effects::projectiles;
 use crate::world::World;
 
@@ -71,8 +72,8 @@ const HOOKS_RESULT_4: [u32; 2] = [5, 6];
 /// C runtime's `rand()`: a table of one is answered without it, a longer one by `roll % len`.
 pub fn pick_target_hook(result: i32, roll: impl FnOnce() -> u32) -> u32 {
     let table: &[u32] = match result {
-        3 => &HOOKS_RESULT_3,
-        4 => &HOOKS_RESULT_4,
+        RESULT_MISS => &HOOKS_RESULT_3,
+        RESULT_DEATHBLOW => &HOOKS_RESULT_4,
         _ => &HOOKS_DEFAULT,
     };
     if table.len() == 1 {

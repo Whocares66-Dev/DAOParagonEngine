@@ -86,56 +86,39 @@ pub(crate) fn item(world: &mut World, holder: u32, droppable: bool) -> u32 {
     world.insert_part(
         id,
         crate::game::items::ItemData {
-            base_item: 1,
-            variation: 0,
-            material: 0,
-            material_progress: 0,
-            stack: 1,
             owner: holder,
             droppable,
-            stealable: false,
-            indestructible: false,
-            irremovable: false,
-            plot: false,
-            unique: false,
-            damaged: false,
-            made: false,
-            no_template: false,
-            heraldry: 0,
-            newly_acquired: false,
-            value: 0,
-            base_cost: 0,
-            sub_group: 0,
-            store_mark: crate::game::store::StoreMark::Unmarked,
-            ability: 0,
-            props: Default::default(),
-            runes: Vec::new(),
-            reservations: Vec::new(),
-            property_vfx: Default::default(),
+            ..crate::game::items::ItemData::of(&crate::game::items::ItemTemplate {
+                base_item: 1,
+                stack: 1,
+                ..Default::default()
+            })
         },
     );
     world.holdings_mut(holder).unwrap().inventory.push(id);
     id
 }
 
-/// A world whose properties.gda rows hold Mana/Stamina (8) as a depletable, Min 0 and Max 999, or none where
-/// `with_mana` is false (another row stands in, so the table is read); and a creature in it with property 8's base 30.
-fn mana_world(with_mana: bool) -> (World, u32) {
-    use crate::world::properties::definitions::Row;
-    use crate::world::properties::definitions::Rows;
-    use crate::world::properties::property::Kind;
-    let row = |kind| Row {
+fn prop_row(kind: crate::world::properties::property::Kind) -> crate::world::properties::definitions::Row {
+    crate::world::properties::definitions::Row {
         kind,
         min: 0.0,
         max: 999.0,
         link: 0,
         regen: 0,
         regen_combat: 0,
-    };
+    }
+}
+
+/// A world whose properties.gda rows hold Mana/Stamina (8) as a depletable, Min 0 and Max 999, or none where
+/// `with_mana` is false (another row stands in, so the table is read); and a creature in it with property 8's base 30.
+fn mana_world(with_mana: bool) -> (World, u32) {
+    use crate::world::properties::definitions::Rows;
+    use crate::world::properties::property::Kind;
     let mut rows = Rows::new();
-    rows.insert(1, row(Kind::Attribute));
+    rows.insert(1, prop_row(Kind::Attribute));
     if with_mana {
-        rows.insert(MANA_STAMINA, row(Kind::Depletable));
+        rows.insert(MANA_STAMINA, prop_row(Kind::Depletable));
     }
     let mut w = World::default();
     w.set_property_rows(rows);
@@ -175,22 +158,13 @@ const SET_MODIFIER_OTHER: i32 = 1;
 /// (`SET_MODIFIER_OTHER`), each from 0 to 999; and a creature in it with health 50 of 50 and mana 30 of 30. The queue
 /// is left empty.
 fn set_modifier_world() -> (World, u32) {
-    use crate::world::properties::definitions::Row;
     use crate::world::properties::definitions::Rows;
     use crate::world::properties::property::Kind;
     use crate::world::properties::{BASE, CURRENT};
-    let row = |kind| Row {
-        kind,
-        min: 0.0,
-        max: 999.0,
-        link: 0,
-        regen: 0,
-        regen_combat: 0,
-    };
     let mut rows = Rows::new();
-    rows.insert(SET_MODIFIER_OTHER, row(Kind::Attribute));
-    rows.insert(HEALTH, row(Kind::Depletable));
-    rows.insert(MANA_STAMINA, row(Kind::Depletable));
+    rows.insert(SET_MODIFIER_OTHER, prop_row(Kind::Attribute));
+    rows.insert(HEALTH, prop_row(Kind::Depletable));
+    rows.insert(MANA_STAMINA, prop_row(Kind::Depletable));
     let mut w = World::default();
     w.set_property_rows(rows);
     let c = creature(&mut w);

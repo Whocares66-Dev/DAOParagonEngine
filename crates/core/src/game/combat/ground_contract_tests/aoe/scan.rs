@@ -129,25 +129,32 @@ fn a_scan_enters_those_inside_and_exits_those_listed_outside() {
         /// A sphere of radius 5 at x 10.
         Wide,
     }
-    // (case, shape, the centre given, creature at x, listed before, how it stands (0 alive, 1 inactive, 2 dead, 3 a
-    // waypoint), listed after, events)
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Stands {
+        Alive,
+        Inactive,
+        Dead,
+        Waypoint,
+    }
+    // (case, shape, the centre given, creature at x, listed before, how it stands, listed after, events)
     use Shape::{Rect, Sphere, Wide};
+    use Stands::{Alive, Dead, Inactive, Waypoint};
     #[rustfmt::skip]
-    let cases: [(&str, Shape, Option<f32>, f32, bool, u8, bool, &[i32]); 10] = [
-        ("inside, not listed: ENTER", Sphere, None, 0.5, false, 0, true, &[ENTER]),
-        ("outside, not listed: nothing", Sphere, None, 1.5, false, 0, false, &[]),
-        ("outside, listed: EXIT", Sphere, None, 1.2, true, 0, false, &[EXIT]),
-        ("inside, listed: nothing", Sphere, None, 0.5, true, 0, true, &[]),
-        ("a sphere measures from the centre given", Sphere, Some(5.0), 5.0, false, 0, true, &[ENTER]),
-        ("a rectangle asks its own place", Rect, Some(0.0), 10.0, false, 0, true, &[ENTER]),
-        ("a sphere given another centre", Wide, Some(0.0), 10.0, false, 0, false, &[]),
-        ("inactive: passed over", Sphere, None, 0.5, false, 1, false, &[]),
-        ("dead and listed: kept", Sphere, None, 5.0, true, 2, true, &[]),
-        ("a waypoint inside: nothing", Sphere, None, 0.0, false, 3, false, &[]),
+    let cases: [(&str, Shape, Option<f32>, f32, bool, Stands, bool, &[i32]); 10] = [
+        ("inside, not listed: ENTER", Sphere, None, 0.5, false, Alive, true, &[ENTER]),
+        ("outside, not listed: nothing", Sphere, None, 1.5, false, Alive, false, &[]),
+        ("outside, listed: EXIT", Sphere, None, 1.2, true, Alive, false, &[EXIT]),
+        ("inside, listed: nothing", Sphere, None, 0.5, true, Alive, true, &[]),
+        ("a sphere measures from the centre given", Sphere, Some(5.0), 5.0, false, Alive, true, &[ENTER]),
+        ("a rectangle asks its own place", Rect, Some(0.0), 10.0, false, Alive, true, &[ENTER]),
+        ("a sphere given another centre", Wide, Some(0.0), 10.0, false, Alive, false, &[]),
+        ("inactive: passed over", Sphere, None, 0.5, false, Inactive, false, &[]),
+        ("dead and listed: kept", Sphere, None, 5.0, true, Dead, true, &[]),
+        ("a waypoint inside: nothing", Sphere, None, 0.0, false, Waypoint, false, &[]),
     ];
     for (case, shape, centre, x, before, stands, after, events) in cases {
         let (mut w, area) = scan_world();
-        let kind = if stands == 3 {
+        let kind = if stands == Waypoint {
             ObjectType::Waypoint
         } else {
             ObjectType::Creature
@@ -156,12 +163,12 @@ fn a_scan_enters_those_inside_and_exits_those_listed_outside() {
             &mut w,
             kind,
             area,
-            xyz(x, if stands == 3 && before { 3.0 } else { 0.0 }, 0.0),
+            xyz(x, if stands == Waypoint && before { 3.0 } else { 0.0 }, 0.0),
         );
         match stands {
-            1 => w.activity_mut(c).unwrap().active = false,
-            2 => w.set_dead_for_test(c, true),
-            _ => {}
+            Inactive => w.activity_mut(c).unwrap().active = false,
+            Dead => w.set_dead_for_test(c, true),
+            Alive | Waypoint => {}
         }
         let aoe = match shape {
             Sphere => sphere_at(&mut w, area, 0.0, 1.0),

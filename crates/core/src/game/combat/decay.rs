@@ -23,6 +23,10 @@ use crate::world::objects::script_commands;
 use crate::world::placement;
 use crate::world::state::object::ObjectType;
 
+/// `DecayBehaviour` values that decay: default (0) and short body-bag delay (3, e.g. Rage Demon, Shade, Ash Wraith).
+pub(crate) const BEHAVIOUR_DEFAULT: i32 = 0;
+pub(crate) const BEHAVIOUR_SHORT_DELAY: i32 = 3;
+
 /// `[0x00C021C8]`: the fade's length.
 pub const FADE_MS: f64 = 2000.0;
 /// `[0x00C021CC]`: the time left at which the decay step runs.
@@ -154,7 +158,10 @@ pub(crate) fn decayable(world: &World, tables: &dyn Data, creature: u32) -> bool
     {
         return false;
     }
-    matches!(behaviour(world, tables, creature), 0 | 3)
+    matches!(
+        behaviour(world, tables, creature),
+        BEHAVIOUR_DEFAULT | BEHAVIOUR_SHORT_DELAY
+    )
 }
 
 /// `Decay(atEnd)` (0x006B98E0), once (+0x794): not with no bag before 15 s dead, nor for a corpse that may not decay,

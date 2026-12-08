@@ -18,6 +18,7 @@
 //! last picks are the game's, by attacker id, and outlive a creature's figure being built again.
 
 use crate::game::combat::attack::combat_anim_table::{Columns, CombatAnimTable, read_row_columns};
+use crate::game::combat::attack::{RESULT_BACKSTAB, RESULT_HIT, RESULT_MISS};
 use crate::game::swing::{NO_LIST_ANSWER, SWING_TABLE};
 use crate::random::Randoms;
 use crate::world::game::Data;
@@ -115,7 +116,7 @@ pub fn swing_animations(data: &dyn Data) -> Vec<i32> {
         let Some(values) = read_row_columns(data, SWING_TABLE, row, &["WeaponWield", "AttackerResult"]) else {
             continue;
         };
-        if matches!(values[1], 1 | 3 | 9) {
+        if values[1] == RESULT_HIT as u32 || values[1] == RESULT_MISS as u32 || values[1] == RESULT_BACKSTAB as u32 {
             let animation = data.m2da_int(SWING_TABLE, "AttackerAnimation", row, "").unwrap_or(0);
             if !animations.contains(&animation) {
                 animations.push(animation);

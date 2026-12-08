@@ -2,19 +2,18 @@
 
 use crate::ai::ai_slice;
 use crate::game::Game;
-use crate::game::combat::attack::FAILED;
-use crate::game::combat::attack::RESULT_DEATHBLOW;
-use crate::game::combat::attack::TARGET_DESTROYED;
 use crate::game::combat::attack::attack_record::Hand;
 use crate::game::combat::attack::attack_record::Swing;
 use crate::game::combat::attack::line_of_sight;
 use crate::game::combat::attack::reach;
+use crate::game::combat::attack::{
+    FAILED, RESULT_BACKSTAB, RESULT_CRITICAL, RESULT_DEATHBLOW, RESULT_HIT, RESULT_MISS, TARGET_DESTROYED,
+};
 use crate::game::combat::melee_ring;
 use crate::game::effects::queries;
 use crate::game::items::item_props;
 use crate::game::performing;
 use crate::math::Vec3;
-use crate::scripting::delivery;
 use crate::world::World;
 use crate::world::creature::effect_queries;
 use crate::world::game::Data;
@@ -68,7 +67,7 @@ pub fn on_anim_event_attack_impact(game: &mut Game<'_>, attacker: u32, event_tex
 /// 0x006AAE20, `game/performing.rs`), which is for a miss alone. The target that may evade.
 pub fn on_attack_impact_reaction_event(world: &World, attacker: u32, event_text: &str) -> Option<u32> {
     let record = world.creature(attacker)?.attack.hands[impact_hand(event_text)];
-    (record.result == crate::game::combat::attack::RESULT_MISS).then_some(record.target)
+    (record.result == RESULT_MISS).then_some(record.target)
 }
 
 /// `Commands::AttackEnd` (0x00746B30): the pause is played (row 1 through the creature's slot 44) only where the
@@ -143,9 +142,7 @@ pub fn attack_pending(game: &mut Game<'_>, attacker: u32, target: u32, ranged: b
     // scripts write each hand they attack with. `CCCreature::SignalAttackPending` (0x006A4000, from `Swing` 0x007A8949;
     // the same event inline in `ShotPending`): the event, its ints 1 and 1 and its objects the attacker and the target.
     let e = crate::scripting::event_types::command_pending::attack(attacker, target);
-    if let Err(error) = delivery::run_on_object(game, attacker, e) {
-        game.print(format!("COMMAND_PENDING of {attacker}: {error}"));
-    }
+    crate::game::combat::run_object_event(game, attacker, e, format_args!("COMMAND_PENDING of {attacker}"));
     let swing = swing_now(game.world).ok_or(FAILED)?;
     if ranged {
         // ShotPending 0x007A65F0 `CMP dword ptr [ESI + 0x3d4], 0x1`, 0x007A65FC `JZ 0x007a6645` (`OR EAX, 0xffffffff`).
@@ -209,16 +206,15 @@ pub fn forced_result(world: &World, attacker: u32) -> i32 {
 /// 1; anything else 0.
 pub fn merge_attack_results(a: i32, b: i32) -> i32 {
     // `Combat::MergeAttackResults` 0x0069F530: 0x0069F536 `CMP ECX, 0x2`, 0x0069F53B the 1.
-    let fold = |r: i32| if r == 2 { 1 } else { r };
-    let (a, b) = (fold(a), fold(b));
-    match (a, b) {
+    let fold = |r: i32| if r == RESULT_CRITICAL { RESULT_HIT } else { r };
+    match (fold(a), fold(b)) {
         (a, 0) => a,
         (0, b) => b,
         // 0x0069F530: 0x0069F567 `CMP EDX, 0x3`, 0x0069F56F `CMP ECX, 0x3`, 0x0069F582 `CMP ECX, 0x4`, 0x0069F587 the
         // 1.
-        (1, 1 | 3) | (3, 1) | (4, _) => 1,
+        (RESULT_HIT, RESULT_HIT | RESULT_MISS) | (RESULT_MISS, RESULT_HIT) | (RESULT_DEATHBLOW, _) => RESULT_HIT,
         // 0x0069F530: 0x0069F579 `CMP EDX, ECX` with ECX 3, 0x0069F57D `MOV EAX, ECX`.
-        (3, 3) => 3,
+        (RESULT_MISS, RESULT_MISS) => RESULT_MISS,
         _ => 0,
     }
 }
@@ -240,7 +236,7 @@ pub fn swing_results(
     }
     // `CCCreature::GetSwingResults` 0x006A40D0: the folds of 2 (0x006A410B) and the hand bits of 9, 3 and 1
     // (0x006A4137-0x006A416C).
-    let landed = |r: i32| matches!(r, 1 | 2 | 3 | 9);
+    let landed = |r: i32| matches!(r, RESULT_HIT | RESULT_CRITICAL | RESULT_MISS | RESULT_BACKSTAB);
     let mask = performing::swing_hand_mask(weapon_style, [landed(main), landed(off)]);
     Some((merge_attack_results(main, off), mask))
 }
@@ -320,7 +316,7 @@ pub fn swing_lunge(
     // StartRootMotionLunge 0x006A3C5F `CALL GetEffectsFlags`, 0x006A3C64 `TEST AL, 0x1; JNZ 0x006a3ca8` (nothing set);
     // else 0x006A3C86 `MOV byte [EAX + 0xea], 0x1`, 0x006A3C90 the target at +0xD0, 0x006A3C97 +0xE8 = 1, 0x006A3C9E
     // +0xE4 = 0x1f4.
-    if queries::effects_flags(world, Some(tables), attacker) & FLAG_MOVEMENT_DISABLED != 0 {
+    if movement_disabled(world, tables, attacker) {
         return Ok(None);
     }
     if let Some(o) = world.creature_mut(attacker) {
@@ -386,12 +382,7 @@ fn swing_may_strike(game: &mut Game<'_>, attacker: u32, target: u32) -> bool {
         return false;
     }
     // 0x007A8913 `JZ`: the swing's sight, `LineOfSight(attacker, target, targetId, 0)`.
-    let Some(ray) = line_of_sight::attack_sight_ray(game, attacker, target) else {
-        return false;
-    };
-    game.tables()
-        .attack_line_of_sight(ray.from, ray.to, target, ray.end, ray.mask)
-        .unwrap_or(true)
+    line_of_sight::attack_sight_ray(game, attacker, target).is_some_and(|ray| ray.is_clear(game.tables(), target))
 }
 
 // How a melee swing is timed, as the swing's play call `0x006A41A0` (called by `CSSubActionHandler::Swing`,
@@ -432,37 +423,22 @@ pub fn blend_length_ms(ms: i32) -> i32 {
 /// `BlendLength(D)`, the speed `(L - BlendLength(D)) / D` and the swing lasts `D`; without it the fade is
 /// `BlendLength(L)`, the speed 1 and the swing lasts `L - BlendLength(L)` ([`blend_length_ms`]).
 pub fn swing_timing(attack_duration_ms: i32, length: Option<f32>, fallback: f32) -> SwingTiming {
-    let whole = |seconds: f32| ai_slice::ms_of(seconds) as i32;
     let secs = crate::ai::movement::ms_seconds;
-    let asked = Some(attack_duration_ms).filter(|d| *d > 0);
-    match (asked, length.map(whole)) {
+    let asked = (attack_duration_ms > 0).then_some(attack_duration_ms);
+    let clip = length.map(|seconds| ai_slice::ms_of(seconds) as i32);
+    let (seconds, speed, fade) = match (asked, clip) {
         (Some(d), Some(l)) => {
             let blend = blend_length_ms(d);
-            SwingTiming {
-                seconds: secs(d),
-                speed: (l - blend) as f32 / d as f32,
-                fade: Some(secs(blend)),
-            }
+            (secs(d), (l - blend) as f32 / d as f32, Some(secs(blend)))
         }
         (None, Some(l)) => {
             let blend = blend_length_ms(l);
-            SwingTiming {
-                seconds: secs(l - blend),
-                speed: 1.0,
-                fade: Some(secs(blend)),
-            }
+            (secs(l - blend), 1.0, Some(secs(blend)))
         }
-        (Some(d), None) => SwingTiming {
-            seconds: secs(d),
-            speed: 1.0,
-            fade: None,
-        },
-        (None, None) => SwingTiming {
-            seconds: fallback,
-            speed: 1.0,
-            fade: None,
-        },
-    }
+        (Some(d), None) => (secs(d), 1.0, None),
+        (None, None) => (fallback, 1.0, None),
+    };
+    SwingTiming { seconds, speed, fade }
 }
 
 /// The swing's impact (the exe's `0x006A6080`): `EVENT_TYPE_ATTACK_IMPACT` queued, due now, for each hand that attacks,

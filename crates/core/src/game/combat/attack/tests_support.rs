@@ -31,7 +31,7 @@ use crate::world::state::object::ObjectType;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-pub(crate) struct Table(HashMap<String, Arc<Script>>);
+pub(crate) struct Table(pub(crate) HashMap<String, Arc<Script>>);
 
 impl Scripts for Table {
     fn load(&mut self, name: &str) -> Option<Arc<Script>> {

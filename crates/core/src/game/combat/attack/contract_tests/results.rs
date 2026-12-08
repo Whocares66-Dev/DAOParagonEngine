@@ -16,9 +16,7 @@ use crate::random::Randoms;
 use crate::scripting::event_types::command_pending;
 use crate::test_support::TableRows;
 
-/// The scripts' results: a critical and a backstab (COMBAT_RESULT_CRITICAL, COMBAT_RESULT_BACKSTAB).
-const CRITICAL: i32 = 2;
-const BACKSTAB: i32 = 9;
+use crate::game::combat::attack::{RESULT_BACKSTAB as BACKSTAB, RESULT_CRITICAL as CRITICAL};
 /// The weapon style of two weapons, whose mask names the hands that struck (`GetWeaponStyle` 0x006A3C30 answering 2).
 const DUAL: i32 = 2;
 /// The mask of every hand.

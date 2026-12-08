@@ -212,9 +212,6 @@ pub fn set_modal_ability(game: &mut Game<'_>, creature: u32, ability: i32, on: b
     }
     let tree = blend_tree(game.tables(), ability);
     let hands_allow = held_items_allow_tree(game.world, game.tables(), creature);
-    // SetAbilityGuiAttribute's gates (0x00719A48, 0x00719A58): the stats' CreatureAbilities and the ability's instance.
-    let has_party_data = quickbar::has_party_data(game.world, creature);
-    let found = crate::game::combat::ability::find_instance(game.world, game.tables(), creature, ability);
     let Some(c) = game.world.creature_mut(creature) else {
         return;
     };
@@ -229,17 +226,20 @@ pub fn set_modal_ability(game: &mut Game<'_>, creature: u32, ability: i32, on: b
     // the tree to the call, 0x0071DAD2): SetAbilityGuiAttribute (0x00719A40) stores what it is given in the instance's
     // Status (Attribute<int>::Set), so a repeat of the state it is in leaves INT_MIN there.
     let value = if changed { i32::from(on) } else { i32::MIN };
-    if !changed {
-        c.set_ability_gui_attribute(has_party_data, found, ability, value); // CALL 0x0071DCA8
-        return;
-    }
-    if let Some(tree) = tree.filter(|_| hands_allow) {
+    if changed && let Some(tree) = tree.filter(|_| hands_allow) {
         queue_blend_tree(game, creature, tree, on, quiet);
     }
-    let Some(c) = game.world.creature_mut(creature) else {
-        return;
-    };
-    c.set_ability_gui_attribute(has_party_data, found, ability, value); // CALL 0x0071DCA8
+    set_ability_gui_status(game.world, game.tables(), creature, ability, value); // CALL 0x0071DCA8
+}
+
+/// Updates `creature`'s GUI status attribute for `ability` (`CCCreatureStats::SetAbilityGuiAttribute` 0x00719A40) when
+/// its stats hold party data and an instance of `ability`.
+pub(crate) fn set_ability_gui_status(world: &mut World, data: &dyn Data, creature: u32, ability: i32, value: i32) {
+    let has_party_data = quickbar::has_party_data(world, creature);
+    let found = crate::game::combat::ability::find_instance(world, data, creature, ability);
+    if let Some(c) = world.creature_mut(creature) {
+        c.set_ability_gui_attribute(has_party_data, found, ability, value);
+    }
 }
 
 /// Whether the hands let a mode's blend tree play (0x0071DA90's `ok`): each hand counts as 1, an empty one too, and a

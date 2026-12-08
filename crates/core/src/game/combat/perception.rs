@@ -729,8 +729,10 @@ pub(crate) fn group_changed(world: &mut World, creature: u32, old: i32) {
             })
             .collect()
     });
-    for p in mine {
-        put_pending(world, creature, p);
+    if let Some(p) = world.creature_mut(creature) {
+        for id in mine {
+            p.perception.announce_again(id);
+        }
     }
     for id in theirs {
         put_pending(world, id, creature);
@@ -817,7 +819,7 @@ pub fn refresh_survival(world: &mut World, data: &dyn Data) {
         if let Some(r) = (1..=4).rev().find(|r| o.holds(SURVIVAL_ABILITY + r)) {
             rank = rank.max(r);
         }
-        max_level = max_level.max(world.property(m, 15, crate::world::properties::TOTAL) as i32);
+        max_level = max_level.max(world.property(m, combat::LEVEL_PROPERTY, crate::world::properties::TOTAL) as i32);
         darkspawn |= o.holds(SENSE_DARKSPAWN);
     }
     // Without a rank the tracked set is emptied (0x00632097 on: `std::set::clear` of party +0x418).

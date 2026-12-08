@@ -5,6 +5,7 @@
 //! left were read on 2026-10-30 (DAOParagonEngine #169).
 
 use crate::game::Game;
+use crate::game::combat::run_object_event;
 use crate::game::effects::EffectData;
 use crate::game::effects::life;
 use crate::game::effects::life::Notify;
@@ -13,7 +14,6 @@ use crate::game::party::follow;
 use crate::gui::GameMode;
 use crate::math::Vec2;
 use crate::math::Vec3;
-use crate::scripting::delivery;
 use crate::scripting::events;
 use crate::scripting::events::EventData;
 use crate::scripting::value::OBJECT_INVALID;
@@ -41,6 +41,24 @@ pub(crate) const HEARTBEAT: i32 = crate::scripting::event_types::heartbeat::KIND
 
 /// script.ldf's `EFFECT_DURATION_TYPE_PERMANENT` (the timed one is `crate::game::effects::DURATION_TEMPORARY`).
 const PERMANENT: i32 = 3;
+
+/// Internal typed view of [`AoeData::shape`] (`'S'` sphere, `'R'` rectangle, `0` none).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AoeShape {
+    None,
+    Sphere,
+    Rectangle,
+}
+
+impl AoeShape {
+    fn from_byte(byte: u8) -> Self {
+        match byte {
+            b'S' => Self::Sphere,
+            b'R' => Self::Rectangle,
+            _ => Self::None,
+        }
+    }
+}
 
 /// An area of effect's own values, by the exe's offsets (aoe.md "Layout"; its save 0x007E4C70 writes them).
 #[derive(Clone, Debug, PartialEq, bevy_ecs::component::Component)]
@@ -112,6 +130,10 @@ impl Default for AoeData {
 }
 
 impl AoeData {
+    fn shape_kind(&self) -> AoeShape {
+        AoeShape::from_byte(self.shape)
+    }
+
     /// Its shape from its row (0x007E4DA0 with 0x007E4920): `Shape` "C" a sphere of `Radius`; "R" a rectangle of
     /// `Width` and `Length` ([`Self::set_shape`]); anything else no shape. With it the row's `Label` (the column of
     /// hash 0xB49CA166), which 0x007E4DA0 makes the area of effect's tag: 0x00696590 is the tag's setter, the one
@@ -144,7 +166,7 @@ impl AoeData {
     /// the x87 listing, whose argument the decompiler loses: hw = 0.5 * width and hl = 0.5 * length, each stored as a
     /// float (0.5 is the double at 0x00AE70F8), then `_CIsqrt` of hw * hw + hl * hl); a sphere's as it is.
     pub fn set_shape(&mut self) {
-        if self.shape == b'R' {
+        if self.shape_kind() == AoeShape::Rectangle {
             let (hw, hl) = (0.5 * self.width, 0.5 * self.length);
             self.radius = (hw * hw + hl * hl).sqrt();
         }
@@ -157,7 +179,7 @@ impl AoeData {
     /// across the facing, to its right (the local x, (cos a, sin a)), and the width along it (the local y). Only a
     /// rectangle with its corners (+0x4C8) is laid.
     pub fn place_corners(&mut self, centre: Vec3, facing: f32) {
-        if self.shape != b'R' {
+        if self.shape_kind() != AoeShape::Rectangle {
             return;
         }
         let Vec2 { x: fx, y: fy } = follow::forward(facing);
@@ -175,13 +197,13 @@ impl AoeData {
         if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > self.radius * self.radius {
             return false;
         }
-        match self.shape {
-            b'S' => true,
-            b'R' => (0..4).all(|i| {
+        match self.shape_kind() {
+            AoeShape::Sphere => true,
+            AoeShape::Rectangle => (0..4).all(|i| {
                 let (p, q) = (self.corners[i], self.corners[(i + 1) % 4]);
                 (at.y - p.y) * (q.x - p.x) - (q.y - p.y) * (at.x - p.x) <= 0.0
             }),
-            _ => false,
+            AoeShape::None => false,
         }
     }
 }
@@ -551,8 +573,7 @@ pub(crate) fn move_linked_objects(world: &mut World, owner: u32) {
     else {
         return;
     };
-    let attached = owned_areas_of_effect(world, owner);
-    for aoe in attached {
+    for aoe in owned_areas_of_effect(world, owner) {
         set_position(world, aoe, at); // CALL 0x00695540 at 0x00696A4C
     }
 }
@@ -792,10 +813,8 @@ fn exit_listed_inside(game: &mut Game<'_>, aoe: u32) {
             continue;
         }
         list_in(game.world, creature, aoe, false);
-        if let Some(e) = region_event(game.world, aoe, false, creature)
-            && let Err(error) = delivery::run_on_object(game, aoe, e)
-        {
-            game.print(format!("area of effect {aoe}: event {EXIT}: {error}"));
+        if let Some(e) = region_event(game.world, aoe, false, creature) {
+            run_object_event(game, aoe, e, format_args!("area of effect {aoe}: event {EXIT}"));
         }
     }
 }
@@ -989,15 +1008,14 @@ fn area_of_effect_membership(world: &mut World, aoe: u32, creature: u32, from: O
         return false;
     };
     let mut was = listed(world, creature, aoe);
-    let inside = if a.shape == b'S' {
+    let inside = if a.shape_kind() == AoeShape::Sphere {
         if let Some(from) = from
             && !was
             && at.distance(nearest_point_on_segment(centre, from, at + centre)) <= a.radius // 0x007E5B4D, 0x007E5B95
             && at.distance(from) > a.radius
         // 0x007E5BC5
         {
-            list_in(world, creature, aoe, true);
-            queue_region_event(world, aoe, true, creature);
+            mark_membership(world, aoe, creature, true, true);
             was = true;
         }
         at.distance(from.unwrap_or(centre)) <= a.radius // 0x007E5C17 (`from`), 0x007E5CBE (null `from`)
@@ -1005,15 +1023,18 @@ fn area_of_effect_membership(world: &mut World, aoe: u32, creature: u32, from: O
         a.contains(own, at)
     };
     if inside && !was {
-        list_in(world, creature, aoe, true);
-        if !enter_withheld(world, creature) {
-            queue_region_event(world, aoe, true, creature);
-        }
+        mark_membership(world, aoe, creature, true, !enter_withheld(world, creature));
     } else if !inside && was {
-        list_in(world, creature, aoe, false);
-        queue_region_event(world, aoe, false, creature);
+        mark_membership(world, aoe, creature, false, true);
     }
     inside
+}
+
+fn mark_membership(world: &mut World, aoe: u32, creature: u32, enter: bool, queue: bool) {
+    list_in(world, creature, aoe, enter);
+    if queue {
+        queue_region_event(world, aoe, enter, creature);
+    }
 }
 
 /// One area of effect's update at its turn in the world pass (`CCAreaOfEffectObject::Update` 0x007E4AF0, slot 0x15C,
@@ -1049,9 +1070,7 @@ pub fn update_area_of_effect(game: &mut Game<'_>, aoe: u32, frame_ms: f32) -> bo
     let Some(a) = game.world.aoe_mut(aoe) else { return false };
     if std::mem::take(&mut a.heartbeat_pending) {
         let e = crate::scripting::event_types::heartbeat::first_update(a.creator, aoe, a.ability);
-        if let Err(error) = delivery::run_on_object(game, aoe, e) {
-            game.print(format!("area of effect {aoe}: event {HEARTBEAT}: {error}"));
-        }
+        run_object_event(game, aoe, e, format_args!("area of effect {aoe}: event {HEARTBEAT}"));
     }
     let Some(a) = game.world.aoe_mut(aoe) else { return false };
     // 0x007E4BFE `CMP byte [ESI+0x4BC], 0x2`; 0x007E4C16 `CMP EAX, ECX; JA` (time left above the update's: counted

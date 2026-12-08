@@ -21,9 +21,12 @@ pub mod swing_row;
 pub(crate) mod tests_support;
 pub mod turn_toward;
 
-/// script.ldf's `COMBAT_RESULT_MISS` and `COMBAT_RESULT_DEATHBLOW`.
+/// script.ldf's `COMBAT_RESULT_*` constants used by the engine's swing, projectile and deathblow rules.
+pub const RESULT_HIT: i32 = 1;
+pub const RESULT_CRITICAL: i32 = 2;
 pub const RESULT_MISS: i32 = 3;
 pub const RESULT_DEATHBLOW: i32 = 4;
+pub const RESULT_BACKSTAB: i32 = 9;
 
 /// script.ldf's `COMMAND_FAILED` and `COMMAND_FAILED_TARGET_DESTROYED`.
 pub const FAILED: i32 = -1;

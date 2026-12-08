@@ -7,7 +7,6 @@ use crate::game::combat::attack::swing::FLAG_SWING_DISABLED;
 use crate::game::combat::melee_ring;
 use crate::game::effects::queries;
 use crate::math::Vec3;
-use crate::scripting::delivery;
 use crate::world::World;
 use crate::world::game::Data;
 
@@ -146,7 +145,7 @@ pub struct PendingTurn {
 /// less or NaN picks 180 and `Cross(d, UnitZ)` (0x007A363B).
 pub fn attack_pending_turn(game: &mut Game<'_>, owner: u32, target: u32) -> Result<PendingTurn, i32> {
     if !crate::game::combat::is_creature(game.world, owner) {
-        return Err(-3);
+        return Err(crate::game::commands::INVALID_DATA);
     }
     let flags = queries::effects_flags(game.world, Some(game.tables()), owner);
     if flags & (FLAG_SWING_DISABLED | FLAG_TURN_DISABLED) != 0 {
@@ -156,9 +155,7 @@ pub fn attack_pending_turn(game: &mut Game<'_>, owner: u32, target: u32) -> Resu
         return Err(TARGET_DESTROYED);
     }
     let e = crate::scripting::event_types::command_pending::attack(owner, target);
-    if let Err(error) = delivery::run_on_object(game, owner, e) {
-        game.print(format!("COMMAND_PENDING of {owner}: {error}"));
-    }
+    crate::game::combat::run_object_event(game, owner, e, format_args!("COMMAND_PENDING of {owner}"));
     let Some((here, orientation)) = game
         .world
         .orders(owner)

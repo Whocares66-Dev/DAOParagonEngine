@@ -644,12 +644,7 @@ pub(crate) fn run(world: &mut World, caller: u32, ops: Vec<Op>) -> Vec<String> {
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     machine.caller = caller;
-    let mut scripts = Table;
-    let mut functions = crate::scripting::delivery::functions(world);
-    functions.game.scripts = Some(&mut scripts);
-    functions.game.tables = Some(&PERSISTENT);
-    machine.run(&script, &mut functions).unwrap();
-    functions.game.take_printed()
+    with_scripts(world, |f| machine.run(&script, f).unwrap())
 }
 
 /// A [`Functions`] over `world` with the plate's script and [`PERSISTENT`], given to `body`: what the scripts printed.
@@ -709,20 +704,21 @@ pub(crate) fn apply_on(
     )
 }
 
-/// The first area of effect of the world.
-pub(crate) fn the_aoe(world: &World) -> Option<u32> {
+fn aoe_ids(world: &World) -> impl Iterator<Item = u32> + '_ {
     world
         .ids()
         .into_iter()
-        .find(|&id| world.get(id).is_some_and(|o| o.kind == ObjectType::AreaOfEffect))
+        .filter(|&id| world.get(id).is_some_and(|o| o.kind == ObjectType::AreaOfEffect))
+}
+
+/// The first area of effect of the world.
+pub(crate) fn the_aoe(world: &World) -> Option<u32> {
+    aoe_ids(world).next()
 }
 
 /// How many areas of effect the world holds.
 pub(crate) fn areas_of_effect(w: &World) -> usize {
-    w.ids()
-        .into_iter()
-        .filter(|&id| w.get(id).is_some_and(|o| o.kind == ObjectType::AreaOfEffect))
-        .count()
+    aoe_ids(w).count()
 }
 
 /// An EFFECT_TYPE_AOE effect of persistent.gda row `row`, ability [`ABILITY`], no creator, its script "plate", its

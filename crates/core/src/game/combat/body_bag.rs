@@ -79,7 +79,7 @@ pub(crate) fn spawn_body_bag(game: &mut Game<'_>, creature: u32, force: bool) {
     if !crate::game::combat::is_creature(game.world, creature) {
         return;
     }
-    if decay::behaviour(game.world, game.tables(), creature) == 3 {
+    if decay::behaviour(game.world, game.tables(), creature) == decay::BEHAVIOUR_SHORT_DELAY {
         decay::set_decay_delay(game.world, creature, 1000.0);
     }
     let name = bag_name(game.world, creature);

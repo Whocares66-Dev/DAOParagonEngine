@@ -9,13 +9,14 @@ use crate::game::combat::ability::{
     ABILITY_CAST_IMPACT, ABILITY_CORE, Flight, ITEM_TYPE, PROJECTILE_LAUNCHED, animation_impact, cast_impact,
     effect_shown, launch_record, projectile_launched, queue_ability_cast_impact, reset_cast_record,
 };
+use crate::game::combat::attack::tests_support::Table;
 use crate::game::combat::projectile::Flying;
 use crate::game::commands::{CommandData, Location, USE_ABILITY};
 use crate::scripting::commands::names::{GET_CURRENT_EVENT, SET_ABILITY_RESULT, SET_LOCAL_EVENT};
 use crate::scripting::event_types::ability_cast_impact::{
     ABILITY, AT, CASTER, HEADING, HIT, ITEM, NOT_LEFT, RESULT, TARGET,
 };
-use crate::scripting::events::{EventData, Queued, Scripts};
+use crate::scripting::events::{EventData, Queued};
 use crate::scripting::machine::{Op, Script};
 use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::game::Data;
@@ -26,15 +27,6 @@ use std::sync::Arc;
 const ARCANE_BOLT: i32 = 200254;
 /// Fixture: an effect's ability (Overwhelm's id).
 const OVERWHELM: i32 = 90129;
-
-/// Scripts by name.
-struct Table(HashMap<String, Arc<Script>>);
-
-impl Scripts for Table {
-    fn load(&mut self, name: &str) -> Option<Arc<Script>> {
-        self.0.get(name).cloned()
-    }
-}
 
 /// `ability_core` keeping the event it runs on (SetLocalEvent(OBJECT_SELF, "e", GetCurrentEvent())).
 fn keeper() -> Table {

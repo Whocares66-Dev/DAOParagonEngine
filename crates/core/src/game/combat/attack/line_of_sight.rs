@@ -48,6 +48,15 @@ pub struct SightRay {
     pub mask: u32,
 }
 
+impl SightRay {
+    /// Whether `Data::attack_line_of_sight` lets this ray through (defaulting to true without host collision).
+    pub fn is_clear(self, tables: &dyn crate::world::game::Data, ignore: u32) -> bool {
+        tables
+            .attack_line_of_sight(self.from, self.to, ignore, self.end, self.mask)
+            .unwrap_or(true)
+    }
+}
+
 /// `Combat::LineOfSight`'s ray from `attacker` to `target` (0x0067C750; DAOLib dev/COMBAT.md, the attack's sight test),
 /// with the sideways shift `shift` (`CCCombatData::RangedSightOffset` 0x007C3680 of the attacker's,
 /// [`ranged_sight_offset`]).

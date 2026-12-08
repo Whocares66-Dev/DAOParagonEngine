@@ -45,6 +45,7 @@ pub const NOT_A_CREATURE: i32 = -3;
 pub const MAX_RANGE: f32 = 60.0;
 
 use crate::TABLE_ABILITIES;
+use crate::ai::ai_slice::MS_PER_SECOND;
 use crate::game::combat;
 use crate::game::combat::attack::line_of_sight;
 use crate::game::effects;
@@ -54,7 +55,6 @@ use crate::game::items::can_use;
 use crate::game::party::item_abilities;
 use crate::game::party::membership;
 use crate::gui::quickbar;
-use crate::scripting::delivery;
 use crate::scripting::events;
 
 /// m2da_base's numbers of the tables read (the scripts' `TABLE_*`; DAOLib dev/gda_tables.csv):
@@ -185,11 +185,8 @@ pub fn conjure_seconds(start: f32, looped: Option<f32>, loops: i32, command_time
 /// conjure is above 0 (0x007446C7), when it is the start clip's length over the conjure's, so the start clip is played
 /// within a command time shorter than it. `seconds` is [`conjure_seconds`].
 pub fn conjure_speed(start: f32, looped: Option<f32>, seconds: f32) -> f32 {
-    let (start_ms, ms) = (
-        (start * crate::ai::ai_slice::MS_PER_SECOND) as i32,
-        (seconds * crate::ai::ai_slice::MS_PER_SECOND).round() as i32,
-    );
-    let loop_ms = looped.map_or(0, |l| (l * crate::ai::ai_slice::MS_PER_SECOND) as i32);
+    let (start_ms, ms) = ((start * MS_PER_SECOND) as i32, (seconds * MS_PER_SECOND).round() as i32);
+    let loop_ms = looped.map_or(0, |l| (l * MS_PER_SECOND) as i32);
     if start_ms > ms && loop_ms == 0 && ms > 0 {
         start_ms as f32 / ms as f32
     } else {
@@ -200,7 +197,7 @@ pub fn conjure_speed(start: f32, looped: Option<f32>, seconds: f32) -> f32 {
 /// The milliseconds of the conjure's visual effect (0x00744709..0x0074473E): the conjure's ms over its speed, truncated
 /// (the control word's rounding set to 0xC00, chop, around the `FISTP`).
 pub fn conjure_effect_ms(seconds: f32, speed: f32) -> i32 {
-    let ms = (seconds * crate::ai::ai_slice::MS_PER_SECOND).round() as i32;
+    let ms = (seconds * MS_PER_SECOND).round() as i32;
     (ms as f32 / speed) as i32
 }
 
@@ -673,16 +670,15 @@ pub fn ability_pending(
     // The command's result (+0x3D4) is read after the event (0x007A8568) and written nowhere before it: an answer left
     // from an earlier command stands where the script gives none.
     let e = crate::scripting::event_types::command_pending::ability(caster, ability, target, item, at);
-    if let Err(error) = delivery::run_on_object(game, caster, e) {
-        game.print(format!("COMMAND_PENDING (ability {ability}) of {caster}: {error}"));
-    }
+    combat::run_object_event(
+        game,
+        caster,
+        e,
+        format_args!("COMMAND_PENDING (ability {ability}) of {caster}"),
+    );
     // `SetAbilityGuiAttribute(ability, 0)` (0x007A858A, past the event and before the item's reservation): the
     // quickbar's toggle of the ability is reset whatever the answer.
-    let has_party_data = quickbar::has_party_data(game.world, caster);
-    let found = find_instance(game.world, game.tables(), caster, ability);
-    if let Some(c) = game.world.creature_mut(caster) {
-        c.set_ability_gui_attribute(has_party_data, found, ability, 0); // 0x007A8585 (the call at 0x007A858A)
-    }
+    combat::modal::set_ability_gui_status(game.world, game.tables(), caster, ability, 0); // 0x007A8585 (the call at 0x007A858A)
     // An item ability holds its item's place for the caster (0x007A859A..0x007A8640) before the answer is looked at: a
     // refusal leaves it, as the use's end lets it go; an item that is not the caster's or a stack used in full fails
     // the use.
@@ -743,13 +739,30 @@ pub fn queue_aim_fire_if_seen(game: &mut Game<'_>, caster: u32, target: u32, poi
     let ray = if game.world.get(target).is_some() {
         line_of_sight::attack_sight_ray(game, caster, target).map(|r| (r, target))
     } else {
-        line_of_sight::point_sight_ray(game.world, caster, point)
-            .map(|r| (r, crate::game::combat::attack::line_of_sight::NO_IGNORE))
+        line_of_sight::point_sight_ray(game.world, caster, point).map(|r| (r, line_of_sight::NO_IGNORE))
     };
-    let Some((ray, ignore)) = ray else { return false };
-    game.tables()
-        .attack_line_of_sight(ray.from, ray.to, ignore, ray.end, ray.mask)
-        .unwrap_or(true)
+    ray.is_some_and(|(ray, ignore)| ray.is_clear(game.tables(), ignore))
+}
+
+fn deliver_ability_event(game: &mut Game<'_>, caster: u32, event: EventData, script: &str, kind: &str, ability: i32) {
+    if let Err(error) = through_functions(game, |f| f.deliver(caster, event, script)) {
+        game.print(format!("{kind} (ability {ability}) of {caster}: {error}"));
+    }
+}
+
+fn cast_event_payload(
+    caster: u32,
+    record: &CastRecord,
+    item: u32,
+) -> crate::scripting::event_types::ability_cast_impact::Cast {
+    crate::scripting::event_types::ability_cast_impact::Cast {
+        caster,
+        item,
+        target: record.target,
+        ability: record.ability,
+        result: record.resistance,
+        at: record.point,
+    }
 }
 
 /// Sub-action 8, the use (`0x007A7440`): −1 with no caster or no row (0x007A74B6); −8 where the use's disabled flags
@@ -766,7 +779,7 @@ pub fn cast_start(game: &mut Game<'_>, caster: u32, ability: i32, target: u32, i
         return Err(crate::game::commands::INVALID_DATA);
     }
     let row = AbilityRow::read(game.tables(), ability).ok_or(FAILED)?;
-    if queries::effects_flags(game.world, Some(game.tables()), caster) & disabled_mask(row.ability_type) != 0 {
+    if conjure_disabled(game.world, game.tables(), caster, row.ability_type) {
         return Err(DISABLED);
     }
     if row.range == 0
@@ -785,9 +798,7 @@ pub fn cast_start(game: &mut Game<'_>, caster: u32, ability: i32, target: u32, i
     // Delivered on `ability_core` (`CCObject::DeliverEventScript` 0x006985F0 at 0x007A7606): not run where the caster
     // has switched the type off, its target field the caster, then its listeners told.
     let e = crate::scripting::event_types::ability_cast_start::use_ability(caster, ability, item_object, target);
-    if let Err(error) = through_functions(game, |f| f.deliver(caster, e, ABILITY_CORE)) {
-        game.print(format!("ABILITY_CAST_START (ability {ability}) of {caster}: {error}"));
-    }
+    deliver_ability_event(game, caster, e, ABILITY_CORE, "ABILITY_CAST_START", ability);
     Ok(())
 }
 
@@ -807,9 +818,7 @@ pub fn projectile_launched(game: &mut Game<'_>, caster: u32, record: Option<&Cas
     if let Some(record) = record.filter(|r| r.ability != 0) {
         let ability = record.ability;
         let e = crate::scripting::event_types::projectile_launched::launch(caster, ability, record.point);
-        if let Err(error) = through_functions(game, |f| f.deliver(caster, e, ABILITY_CORE)) {
-            game.print(format!("PROJECTILE_LAUNCHED (ability {ability}) of {caster}: {error}"));
-        }
+        deliver_ability_event(game, caster, e, ABILITY_CORE, "PROJECTILE_LAUNCHED", ability);
     }
     game.world
         .loaded_shots_mut(caster)
@@ -838,38 +847,27 @@ pub fn cast_impact(game: &mut Game<'_>, caster: u32) {
     let record = game.world.creature(caster).map_or(CastRecord::RESET, |o| o.cast);
     let item_ability = is_item_ability(game.tables(), record.ability);
     let item_object = if item_ability { record.item } else { OBJECT_INVALID };
-    let e = crate::scripting::event_types::ability_cast_impact::use_ability(
-        crate::scripting::event_types::ability_cast_impact::Cast {
-            caster,
-            item: item_object,
-            target: record.target,
-            ability: record.ability,
-            result: record.resistance,
-            at: record.point,
-        },
-    );
-    let active_member = membership::is_active_party_member(game.world, caster);
-    if !(item_ability && active_member) || game.scripts.is_none() {
-        queue_impact(game.world, caster, e);
-        if item_ability && active_member {
-            can_use::release_for_use(game.world, caster, record.item);
-        }
-        return;
-    }
-    let name = events::event_script(
-        game.world,
-        Some(game.tables()),
+    let e = crate::scripting::event_types::ability_cast_impact::use_ability(cast_event_payload(
         caster,
-        ABILITY_CAST_IMPACT,
-        Some(ABILITY_CORE),
-    );
-    if let Err(error) = through_functions(game, |f| f.deliver(caster, e, &name)) {
-        game.print(format!(
-            "ABILITY_CAST_IMPACT (ability {}) of {caster}: {error}",
-            record.ability
-        ));
+        &record,
+        item_object,
+    ));
+    let item_active = item_ability && membership::is_active_party_member(game.world, caster);
+    if !item_active || game.scripts.is_none() {
+        queue_impact(game.world, caster, e);
+    } else {
+        let name = events::event_script(
+            game.world,
+            Some(game.tables()),
+            caster,
+            ABILITY_CAST_IMPACT,
+            Some(ABILITY_CORE),
+        );
+        deliver_ability_event(game, caster, e, &name, "ABILITY_CAST_IMPACT", record.ability);
     }
-    can_use::release_for_use(game.world, caster, record.item);
+    if item_active {
+        can_use::release_for_use(game.world, caster, record.item);
+    }
 }
 
 /// `CProjectile::QueueAbilityCastImpact` (0x007E71C0): an ability projectile's impact, which `CProjectile::RaiseImpact`
@@ -1004,14 +1002,7 @@ pub fn animation_impact(world: &mut World, data: &dyn Data, creature: u32, event
     let not_left = (!event_text.is_empty()).then(|| i32::from(!event_text.starts_with("Left")));
     let item = if item_ability { record.item } else { OBJECT_INVALID };
     let e = crate::scripting::event_types::ability_cast_impact::animation(
-        crate::scripting::event_types::ability_cast_impact::Cast {
-            caster: creature,
-            item,
-            target: record.target,
-            ability: record.ability,
-            result: record.resistance,
-            at: record.point,
-        },
+        cast_event_payload(creature, &record, item),
         hit,
         not_left,
     );

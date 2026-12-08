@@ -12,6 +12,9 @@ pub const TABLE_SYNC_DEATH: i32 = 102;
 /// The positional rows of table 102 a script may name (CommandDeathBlow's type 19 to 23).
 const POSITIONAL_FIRST: i32 = 19;
 const POSITIONAL_LAST: i32 = 23;
+/// PiercingType table 6 values permitted for automatic deathblows: 1 blade (table 102's 1), 2 blunt (table 102's 0).
+const PIERCING_BLADE: i32 = 1;
+const PIERCING_BLUNT: i32 = 2;
 
 /// Whether a creature is humanoid as combat has it (`IsHumanoid`, `0x00666450`): its apr_base `CombatModelTree`
 /// contains "combat_humanoid" (not its ModelType, so genlocks and hurlocks are).
@@ -96,18 +99,15 @@ pub fn deathblow_choice(
     let piercing = match crate::game::items::equipment::main_hand_piercing(game.world, game.tables(), attacker)
         .or(standin.map(|s| s.0))
     {
-        Some(2) => 0,
-        Some(1) => 1,
+        Some(PIERCING_BLUNT) => 0,
+        Some(PIERCING_BLADE) => 1,
         // The class test (0x00745F29..0x00745F3D): a main hand with no item, or one whose PiercingType (0x007532A0) is
         // neither 1 nor 2, ends the handler there (0x00746456: answer 0), no kill and no clip.
         other => return choice(DEATHBLOW_REFUSED, 0, None, format!("main-hand PiercingType {other:?}")),
     };
-    let style = match (
-        crate::game::items::equipment::weapon_style(game.world, attacker),
-        standin,
-    ) {
-        (0, Some((_, wield))) => wield,
-        (style, _) => style,
+    let style = match crate::game::items::equipment::weapon_style(game.world, attacker) {
+        0 => standin.map_or(0, |(_, wield)| wield),
+        style => style,
     };
     let Some((t, o)) = victim.and_then(|t| Some((t, game.world.model_state(t)?))) else {
         let (row, key) = sync_death_match(game.world, data, 0, piercing, 0, 0, style, rand);

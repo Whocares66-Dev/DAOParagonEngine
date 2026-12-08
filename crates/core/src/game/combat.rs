@@ -36,9 +36,41 @@ use crate::world::creature::life;
 use crate::world::properties;
 use crate::world::state::object::ObjectType;
 
+use crate::TABLE_ABILITIES;
 use crate::game::abilities::gate;
 use crate::gui::chains;
 use crate::world::properties::{BASE, TOTAL};
+
+/// `PROPERTY_ATTRIBUTE_LEVEL`, the creature level property read for ability prerequisites and Survival tracking.
+pub(crate) const LEVEL_PROPERTY: i32 = 15;
+
+/// A creature's movement controller state (+0xB20, `MovementController::sound_state`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MovementState {
+    Standing,
+    Walking,
+    Running,
+    Stopping,
+    StandingTurn,
+    Other(u8),
+}
+
+impl MovementState {
+    pub(crate) fn from_raw(state: u8) -> Self {
+        match state {
+            0 => Self::Standing,
+            1 => Self::Walking,
+            2 => Self::Running,
+            3 => Self::Stopping,
+            4 => Self::StandingTurn,
+            other => Self::Other(other),
+        }
+    }
+
+    pub(crate) fn is_moving(self) -> bool {
+        self != Self::Standing
+    }
+}
 
 /// script.ldf's `PROPERTY_DEPLETABLE_HEALTH` and `PROPERTY_DEPLETABLE_MANA_STAMINA` (a creature
 /// has mana or stamina by its class, one property for both).
@@ -277,6 +309,25 @@ pub struct CreatureData {
     pub lifecycle: crate::world::state::object::Lifecycle,
 }
 
+impl CreatureData {
+    /// Whether the creature's movement controller is outside the standing state (0).
+    pub(crate) fn is_moving(&self) -> bool {
+        MovementState::from_raw(self.movement_state).is_moving()
+    }
+}
+
+/// Runs `event` immediately on `object`'s script, printing any delivery error with `label`.
+pub(crate) fn run_object_event(
+    game: &mut crate::game::Game<'_>,
+    object: u32,
+    event: crate::scripting::events::EventData,
+    label: impl std::fmt::Display,
+) {
+    if let Err(error) = crate::scripting::delivery::run_on_object(game, object, event) {
+        game.print(format!("{label}: {error}"));
+    }
+}
+
 /// Whether `a` and `b` are hostile, as the exe's IsObjectHostile (0x0064B900, DAOLib dev/script_commands/reaction.md)
 /// answers it: never unless both are creatures; of different groups, where either has a reaction override
 /// (SetReactionOverride), hostile if either's is 1 exactly; else, and always within one group, their groups' hostility.
@@ -341,8 +392,10 @@ pub(crate) fn count_abilities(world: &World, tables: &dyn Data, o: u32, kind: i3
         None => c.iter().copied().collect(),
         Some(kind) => c.of_type(kind).to_vec(),
     };
-    let counted =
-        |a: i32| gui == 0 || (gui_ability_record_exists(data, a) && data.m2da_int(1, "GUIType", a, "") == Some(gui));
+    let counted = |a: i32| {
+        gui == 0
+            || (gui_ability_record_exists(data, a) && data.m2da_int(TABLE_ABILITIES, "GUIType", a, "") == Some(gui))
+    };
     held.into_iter().filter(|&a| counted(a)).count() as i32
 }
 
@@ -363,18 +416,22 @@ pub(crate) fn count_abilities(world: &World, tables: &dyn Data, o: u32, kind: i3
 /// and tested by the command's stats getter `CCCreature::GetStats` 0x0069FE20, not by 0x0071BEF0) is not kept: Paragon
 /// makes no such record.
 pub(crate) fn ability_available(world: &mut World, tables: &dyn Data, o: u32, ability: i32) -> bool {
-    let level = life::property(world, tables, o, 15, TOTAL).unwrap_or(0.0);
-    let mut bases = std::collections::HashMap::new();
-    if let Some(attribute) = tables.m2da_int(1, "PrereqAttribute", ability, "").filter(|a| *a != 0) {
-        let base = life::property(world, tables, o, attribute, BASE);
-        bases.insert(attribute, base.unwrap_or(0.0));
-    }
+    let level = life::property(world, tables, o, LEVEL_PROPERTY, TOTAL).unwrap_or(0.0);
+    let prereq_base = tables
+        .m2da_int(TABLE_ABILITIES, "PrereqAttribute", ability, "")
+        .filter(|a| *a != 0)
+        .map(|attribute| {
+            (
+                attribute,
+                life::property(world, tables, o, attribute, BASE).unwrap_or(0.0),
+            )
+        });
     let world = &*world;
     ability_open(
         tables,
         level,
         |id| world.abilities(o).is_some_and(|c| c.holds(id)),
-        |p| bases.get(&p).copied().unwrap_or(0.0),
+        |p| prereq_base.filter(|&(attr, _)| attr == p).map_or(0.0, |(_, v)| v),
         ability,
     )
 }
@@ -448,7 +505,7 @@ pub fn ability_open(
     base: impl Fn(i32) -> f32,
     ability: i32,
 ) -> bool {
-    let column = |c: &str| d.m2da_int(1, c, ability, "");
+    let column = |c: &str| d.m2da_int(TABLE_ABILITIES, c, ability, "");
     if !gui_ability_record_exists(d, ability) {
         return false;
     }
@@ -468,7 +525,7 @@ pub fn ability_open(
     }
     if kind == 1 {
         let gui = column("GUIType").unwrap_or(0);
-        if d.m2da_int(111, "CombatTraining", gui, "").unwrap_or(0) != 0 {
+        if d.m2da_int(GUI_TYPES_TABLE, "CombatTraining", gui, "").unwrap_or(0) != 0 {
             let rank = (0..4).find(|i| has(100_103 - i)).map_or(0, |i| 4 - i);
             if ability_depth(d, ability) > rank {
                 return false;
@@ -487,7 +544,9 @@ pub fn ability_open(
 /// not ported.
 pub fn prereq_root(d: &dyn Data, mut ability: u32, mut steps: i32) -> u32 {
     while steps != 0 && gui_ability_record_exists(d, ability as i32) {
-        let parent = d.m2da_int(1, "PrereqAbility", ability as i32, "").unwrap_or(0);
+        let parent = d
+            .m2da_int(TABLE_ABILITIES, "PrereqAbility", ability as i32, "")
+            .unwrap_or(0);
         if parent == 0 {
             break;
         }
@@ -503,7 +562,7 @@ pub fn prereq_root(d: &dyn Data, mut ability: u32, mut steps: i32) -> u32 {
 /// (AbilityType first, 0x0062C84B) read whenever its GUIType does: the row and its GUIType's guitypes row decide it,
 /// and a row short of a column is not ported.
 pub fn gui_ability_record_exists(d: &dyn Data, ability: i32) -> bool {
-    d.m2da_int(1, "GUIType", ability, "")
+    d.m2da_int(TABLE_ABILITIES, "GUIType", ability, "")
         .is_some_and(|gui| d.m2da_int(GUI_TYPES_TABLE, "CombatTraining", gui, "").is_some())
 }
 
@@ -517,7 +576,7 @@ pub fn gui_ability_record_use_type(d: &dyn Data, ability: i32) -> Option<i32> {
         return None;
     }
     // `CRules::GetInt` answering false for UseType makes no record (`JZ` at 0x0062C871).
-    let use_type = d.m2da_int(1, "UseType", ability, "")?;
+    let use_type = d.m2da_int(TABLE_ABILITIES, "UseType", ability, "")?;
     Some(if RECORD_USE_TYPES.contains(&use_type) {
         use_type
     } else {
@@ -563,14 +622,14 @@ fn ability_depth(d: &dyn Data, ability: i32) -> i32 {
     let mut line = vec![ability];
     let mut at = ability;
     loop {
-        let parent = d.m2da_int(1, "PrereqAbility", at, "").unwrap_or(0);
+        let parent = d.m2da_int(TABLE_ABILITIES, "PrereqAbility", at, "").unwrap_or(0);
         if parent == 0 {
             return depth;
         }
         if !tree.contains(&parent) || line.contains(&parent) {
             return 0;
         }
-        if d.m2da_int(1, "GUIType", parent, "").unwrap_or(0) != GUI_TYPE_HIDDEN {
+        if d.m2da_int(TABLE_ABILITIES, "GUIType", parent, "").unwrap_or(0) != GUI_TYPE_HIDDEN {
             depth += 1;
         }
         line.push(parent);

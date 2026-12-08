@@ -31,6 +31,7 @@
 
 use crate::ai::ai_level;
 use crate::game::Game;
+use crate::game::combat::CreatureData;
 use crate::game::combat::attack::deathblow_start;
 use crate::game::combat::combat_data::CombatState;
 use crate::game::commands;
@@ -114,7 +115,7 @@ impl Readiness {
             weapons_drawn: x.is_some_and(|x| x.combat.weapons_drawn()),
             keeps_weapons_drawn: x.is_some_and(|x| x.combat.keeps_weapons_drawn()),
             busy: commands::current_command_type(world, o) != 0,
-            moving: x.is_some_and(|x| x.movement_state != 0),
+            moving: x.is_some_and(CreatureData::is_moving),
         }
     }
 }
@@ -129,17 +130,9 @@ fn enter(game: &mut Game<'_>, o: u32) {
         }
     } else if !me.weapons_drawn {
         if !me.busy {
-            let draw = weapon_command(true, || game.world.random_mut().crt_rand()); // `rand()` at 0x006ABAB2
-            game.world.add_command(o, draw); // 0x006ABB0F
+            queue_weapon_command(game, o, true); // `rand()` at 0x006ABAB2, queued at 0x006ABB0F
         } else if me.moving {
-            ask(
-                game.world,
-                o,
-                BodyChange::Overlay {
-                    row: OVERLAY_DRAW,
-                    unless: [ENTER, OVERLAY_SHEATHE],
-                },
-            ); // 0x006ABB30
+            ask_overlay(game.world, o, OVERLAY_DRAW, [ENTER, OVERLAY_SHEATHE]); // 0x006ABB30
         }
     }
     ask(game.world, o, BodyChange::Trees(true));
@@ -160,17 +153,9 @@ fn leave(game: &mut Game<'_>, o: u32) {
         return; // 0x006ABC3B
     } else if me.weapons_drawn {
         if me.moving {
-            ask(
-                game.world,
-                o,
-                BodyChange::Overlay {
-                    row: OVERLAY_SHEATHE,
-                    unless: [EXIT, OVERLAY_DRAW],
-                },
-            ); // 0x006ABC85
+            ask_overlay(game.world, o, OVERLAY_SHEATHE, [EXIT, OVERLAY_DRAW]); // 0x006ABC85
         } else {
-            let sheathe = weapon_command(false, || game.world.random_mut().crt_rand()); // `rand()` at 0x006ABCB1
-            game.world.add_command(o, sheathe); // 0x006ABD15
+            queue_weapon_command(game, o, false); // `rand()` at 0x006ABCB1, queued at 0x006ABD15
         }
         return;
     }
@@ -179,6 +164,15 @@ fn leave(game: &mut Game<'_>, o: u32) {
 
 fn ask(world: &mut World, o: u32, change: BodyChange) {
     world.combat_body.push((o, change));
+}
+
+fn ask_overlay(world: &mut World, o: u32, row: i32, unless: [i32; 2]) {
+    ask(world, o, BodyChange::Overlay { row, unless });
+}
+
+fn queue_weapon_command(game: &mut Game<'_>, o: u32, draw: bool) {
+    let command = weapon_command(draw, || game.world.random_mut().crt_rand());
+    game.world.add_command(o, command);
 }
 
 /// A row of anim_combat played as a command put in front of the queue (`QueueNewCommand(0xE, data, 1, 1, 0, -1, 1)`
@@ -200,14 +194,14 @@ fn play_in_front(game: &mut Game<'_>, o: u32, row: i32) {
 /// it draws, int 1 its delay in ms; queued at the back, not static, with override 0 (it clears nothing), and its end
 /// sends no COMMAND_COMPLETE. `rand` is the C runtime's shared stream (`Randoms::crt_rand`).
 pub fn weapon_command(draw: bool, rand: impl FnMut() -> u32) -> CommandData {
-    let delay = if draw {
-        weapon_delay(WEAPON_DRAW_DELAY_MIN_MS, WEAPON_DRAW_DELAY_MAX_MS, rand)
+    let (min, max) = if draw {
+        (WEAPON_DRAW_DELAY_MIN_MS, WEAPON_DRAW_DELAY_MAX_MS)
     } else {
-        weapon_delay(WEAPON_SHEATHE_DELAY_MIN_MS, WEAPON_SHEATHE_DELAY_MAX_MS, rand)
+        (WEAPON_SHEATHE_DELAY_MIN_MS, WEAPON_SHEATHE_DELAY_MAX_MS)
     };
     CommandData {
         kind: SHEATHING,
-        ints: vec![i32::from(draw), delay],
+        ints: vec![i32::from(draw), weapon_delay(min, max, rand)],
         silent: true,
         ..CommandData::default()
     }

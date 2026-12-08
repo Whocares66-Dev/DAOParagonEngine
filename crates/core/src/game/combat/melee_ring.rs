@@ -239,17 +239,21 @@ impl Ring {
         self.claimants.retain(|h| *h != attacker);
     }
 
+    /// Marks `MARGIN` places outward from `low` downward and `high` upward where `slot` is still `OBJECT_INVALID`.
+    fn mark_edge_places(&mut self, low: i32, high: i32, id: u32, slot: impl Fn(&mut Place) -> &mut u32) {
+        for p in (0..MARGIN).map(|k| low - k).chain((0..MARGIN).map(|k| high + k)) {
+            let field = slot(&mut self.places[wrap_place_index(p) as usize]);
+            if *field == OBJECT_INVALID {
+                *field = id;
+            }
+        }
+    }
+
     /// `MeleeRing::MarkClaimMargin` (0x007CB870): `id` as the margin (+0x1C) of `MARGIN` places from `from` downward,
     /// then of `MARGIN` from `to` upward (each loop 0 to `s_claimMarginPlaces`, 1 at 0x00C111CC, inclusive), each index
     /// through `WrapPlaceIndex` (0x007CAFF0), written only where the margin is free (-1, 0x007CB89C and 0x007CB8EF).
     fn mark_claim_margin(&mut self, from: i32, to: i32, id: u32) {
-        let places = (0..MARGIN).map(|k| from - k).chain((0..MARGIN).map(|k| to + k));
-        for p in places {
-            let place = &mut self.places[wrap_place_index(p) as usize];
-            if place.margin == OBJECT_INVALID {
-                place.margin = id;
-            }
-        }
+        self.mark_edge_places(from, to, id, |place| &mut place.margin);
     }
 
     /// A perceived body on place `p` at `distance` from the centre (`MarkPerceivedBody` 0x007CC870): it takes a place
@@ -343,13 +347,7 @@ impl Ring {
     /// 0x00C111CC, both 1, plus one each side), each index through `WrapPlaceIndex` (0x007CAFF0), written only where
     /// the guard is free (-1, 0x007CB95C and 0x007CB9AF).
     fn mark_margin(&mut self, low: i32, high: i32, id: u32) {
-        let places = (0..MARGIN).map(|k| low - k).chain((0..MARGIN).map(|k| high + k));
-        for p in places {
-            let place = &mut self.places[wrap_place_index(p) as usize];
-            if place.guard == OBJECT_INVALID {
-                place.guard = id;
-            }
-        }
+        self.mark_edge_places(low, high, id, |place| &mut place.guard);
     }
 
     /// `MeleeRing::Claim` (0x007CC2B0) up to its marks: the place under the attacker, then -1, +1, -2, +2, ..., the
@@ -539,13 +537,18 @@ fn vertex_direction(angle: f32) -> Vec2 {
     Quat::from_yaw_pitch_roll(-angle, 0.0, 0.0).rotate(Vec3::Y).xy()
 }
 
+/// The world-space vertex `index` of a ring at `centre` with `radius`.
+fn ring_vertex(centre: Vec2, radius: f32, index: usize) -> Vec2 {
+    centre + vertex_direction(index as f32 * STEP) * radius
+}
+
 /// `MeleeRing::PlaceMiddle` (0x007CB620): the middle of `place`'s chord, in the world. The place's two vertices
 /// (`BuildPlaces` 0x007CB400: `place` and the next, the last place's second being vertex 0), each the unit direction
 /// times the ring's stored `radius`, are each added to the ring's `centre` (`Math::Vector4f::Add` 0x00A38A20, CALL
 /// 0x007CB650 and 0x007CB672), the two summed (`ADDPS` 0x007CB690) and the sum taken through `Vector3::DivideScalar` by
 /// 2 (0x007CB699: times the reciprocal).
 fn place_middle(centre: Vec3, radius: f32, place: usize) -> Vec3 {
-    let vertex = |i: usize| (vertex_direction(i as f32 * STEP) * radius).extend(0.0) + centre;
+    let vertex = |i: usize| ring_vertex(centre.xy(), radius, i).extend(centre.z);
     (vertex(place) + vertex((place + 1) % PLACES)).divide_scalar(2.0)
 }
 
@@ -869,8 +872,10 @@ fn width_in_places(centre: Vec3, radius: f32, width: f32) -> u32 {
 /// [`touches_edge`]), then the triangle (`Geometry::PointInTriangle` 0x004EB070, CALL 0x007CB84E,
 /// [`point_in_triangle`]).
 fn place_covered_by_circle(centre: Vec2, radius: f32, place: usize, point: Vec2, width: f32) -> bool {
-    let vertex = |i: usize| centre + vertex_direction(i as f32 * STEP) * radius;
-    let (e0, e1) = (vertex(place), vertex((place + 1) % PLACES));
+    let (e0, e1) = (
+        ring_vertex(centre, radius, place),
+        ring_vertex(centre, radius, (place + 1) % PLACES),
+    );
     let (c, q) = (centre.extend(0.0), point.extend(0.0));
     [
         (c, e0.extend(0.0)),
@@ -1183,7 +1188,6 @@ const SLOPE_DEGREES: f32 = 60.0;
 fn mark_near(ring: &mut Ring, walls: &RingWalls<'_>) {
     let (centre3, radius) = (ring.centre, ring.radius);
     let centre = centre3.xy();
-    let vertex = |i: usize| centre + vertex_direction(i as f32 * STEP) * radius;
     if (walls.ring_clear)(centre, radius) {
         for place in &mut ring.places {
             place.near_only = false;
@@ -1191,7 +1195,11 @@ fn mark_near(ring: &mut Ring, walls: &RingWalls<'_>) {
     } else {
         for (p, place) in ring.places.iter_mut().enumerate() {
             if !place.disabled {
-                place.near_only = !(walls.wedge_clear)([centre, vertex(p), vertex((p + 1) % PLACES)]);
+                place.near_only = !(walls.wedge_clear)([
+                    centre,
+                    ring_vertex(centre, radius, p),
+                    ring_vertex(centre, radius, (p + 1) % PLACES),
+                ]);
             }
         }
     }
