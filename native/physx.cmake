@@ -1,17 +1,12 @@
-# Standalone, CPU-only PhysX 5.9.1. The archive and revision are both pinned;
-# no Packman, CUDA, GPU DLLs or Omniverse runtime are needed.
+# Standalone, CPU-only PhysX 5.9.1 (Whocares66-Dev/PhysX branch dao-paragon: upstream 5.9.1
+# with macOS arm64 fixes, PARAGON.md lists every change). The archive and revision are both
+# pinned; no Packman, CUDA, GPU DLLs or Omniverse runtime are needed.
 include(FetchContent)
-if(APPLE)
-    set(_paragon_physx_patch PATCH_COMMAND python3 "${CMAKE_CURRENT_LIST_DIR}/macos/patch_physx.py" .)
-else()
-    set(_paragon_physx_patch "")
-endif()
 FetchContent_Declare(paragon_physx
-    URL https://codeload.github.com/NVIDIA-Omniverse/PhysX/tar.gz/4f5f47733d72bc0966af6b1e469eb76acbae7d69
-    URL_HASH SHA256=44f5d3349db4107335cf8acf3178fe6d398393e70e6ea3bd059765ab4e353510
+    URL https://codeload.github.com/Whocares66-Dev/PhysX/tar.gz/b889e0a25311a6c3114a4778853afe776f950eed
+    URL_HASH SHA256=52f2915056e1b59da392f59612b377b7d788e7c04b507d4d3987526635c42435
     SOURCE_SUBDIR physx
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
-    ${_paragon_physx_patch}
 )
 set(PX_GENERATE_GPU_PROJECTS OFF CACHE BOOL "" FORCE)
 set(PX_GENERATE_STATIC_LIBRARIES ON CACHE BOOL "" FORCE)
@@ -25,7 +20,6 @@ if(APPLE)
     set(TARGET_BUILD_PLATFORM "linux" CACHE STRING "" FORCE)
     if(CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64")
         set(PX_OUTPUT_ARCH "arm" CACHE STRING "" FORCE)
-        add_compile_definitions(PX_SIMD_DISABLED)
     else()
         set(PX_OUTPUT_ARCH "x86" CACHE STRING "" FORCE)
     endif()
