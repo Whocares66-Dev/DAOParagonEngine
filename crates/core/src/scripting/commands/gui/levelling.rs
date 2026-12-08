@@ -47,9 +47,13 @@ impl Functions<'_> {
         // Max cell read (0x0063B78D-0x0063B7AD); then the rows from index 0, each passed while its XP cell is read
         // (0x0063B7DD) and at most the cap truncated (`_ftol2_sse`, `JG` at 0x0063B7F2), the last passed kept.
         let d = self.game.tables();
-        let level = match (crate::tables::properties::max(d, EXPERIENCE), exptable::ids(d)) {
-            (Some(cap), Some(rows)) => {
+        let level = match (
+            crate::tables::properties::max(d, EXPERIENCE),
+            d.m2da_rows(exptable::ID, ""),
+        ) {
+            (Some(cap), Some(count)) => {
                 let cap = cap as i32;
+                let rows = (0..count).filter_map(|i| d.m2da_row_id(exptable::ID, i, ""));
                 (0..)
                     .zip(rows)
                     .take_while(|&(_, id)| exptable::xp(d, id).is_some_and(|xp| xp <= cap))

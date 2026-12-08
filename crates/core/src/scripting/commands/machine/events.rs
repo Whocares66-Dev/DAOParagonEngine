@@ -1,7 +1,7 @@
 //! The event script commands' handlers (Event, SignalEvent, DelayEvent, HandleEvent, the event's getters and setters),
 //! each a slot of the exe's `CVirtualMachineCommands` table.
 
-use crate::scripting::commands::machine::helpers::{opt_bool, opt_string};
+use crate::scripting::commands::machine::helpers::opt_bool;
 use crate::scripting::commands::names::{
     GET_EVENT_CREATOR, GET_EVENT_FLOAT, GET_EVENT_INTEGER, GET_EVENT_OBJECT, GET_EVENT_TYPE, SET_EVENT_CREATOR,
     SET_EVENT_FLOAT, SET_EVENT_INTEGER, SET_EVENT_OBJECT, SET_EVENT_STRING,
@@ -11,8 +11,46 @@ use crate::scripting::events::EventData;
 use crate::scripting::machine::Machine;
 use crate::scripting::strings::text;
 use crate::scripting::value::{Engine, Value};
+use crate::world::state::engine_structures::EngineData;
 use crate::world::state::object::ObjectType;
 use crate::world::state::timer;
+use std::sync::{Arc, LazyLock};
+
+/// Pop the handle without copying its payload. An event cell with no event payload is a null event.
+fn pop_event_handle(m: &mut Machine) -> Result<Engine, String> {
+    match m.pop()? {
+        Value::Engine(Engine { kind: EVENT, data }) => Ok(Engine {
+            kind: EVENT,
+            data: data.filter(|data| matches!(data.as_ref(), EngineData::Event(_))),
+        }),
+        v => Err(format!("an event wanted, {v:?} found")),
+    }
+}
+
+fn event_data(event: &Engine) -> Option<&EventData> {
+    match event.data() {
+        Some(EngineData::Event(data)) => Some(data),
+        _ => None,
+    }
+}
+
+fn into_event_data(event: Engine) -> EventData {
+    match event.data.map(Arc::unwrap_or_clone) {
+        Some(EngineData::Event(data)) => data,
+        _ => EventData::new(0),
+    }
+}
+
+/// An owned handle can edit its payload in place until another cell shares it.
+fn event_data_mut(event: &mut Engine) -> &mut EventData {
+    let data = event
+        .data
+        .get_or_insert_with(|| Arc::new(EngineData::Event(EventData::new(0))));
+    let EngineData::Event(data) = Arc::make_mut(data) else {
+        unreachable!("event handles contain only event data");
+    };
+    data
+}
 
 #[expect(
     clippy::unused_self,
@@ -37,7 +75,7 @@ impl Functions<'_> {
         // undefined event variable holds, read as the empty event (`pop_event`). The freed event's destructor
         // (0x00657F18): its drop here.
         let object = m.pop_object()?;
-        let e = Self::pop_event(m)?;
+        let event = pop_event_handle(m)?;
         // SIGNALEVENT 0x00657E40 (command 105): bProcessImmediate is popped for more than 2 arguments alone (`00657e84
         // CMP argc,2 / JLE 0x00657e9f`), else it stays 0, queued (zeroed at 0x00657E51).
         let immediate = opt_bool(m, args, 3, false)?;
@@ -46,6 +84,7 @@ impl Functions<'_> {
         if self.game.world.get(object).is_none_or(|o| o.kind == ObjectType::Party) {
             return Ok(());
         }
+        let e = into_event_data(event);
         if immediate {
             self.run_event_script(object, e);
         } else {
@@ -67,8 +106,8 @@ impl Functions<'_> {
 
     // IsEventValid 0x006581B0: handler (DAOLib dev/script_commands)
     pub(in crate::scripting::commands) fn is_event_valid(&self, m: &mut Machine) -> Result<(), String> {
-        let e = Self::pop_event(m)?;
-        m.push(Value::Int((e.kind != 0).into()));
+        let event = pop_event_handle(m)?;
+        m.push(Value::Int(event_data(&event).is_some_and(|e| e.kind != 0).into()));
         Ok(())
     }
 
@@ -100,7 +139,9 @@ impl Functions<'_> {
         m: &mut Machine,
         command: u16,
     ) -> Result<(), String> {
-        let e = Self::pop_event(m)?;
+        let event = pop_event_handle(m)?;
+        let empty = EventData::new(0);
+        let e = event_data(&event).unwrap_or(&empty);
         m.push(match command {
             GET_EVENT_CREATOR => Value::Object(e.creator),
             GET_EVENT_TYPE => Value::Int(e.kind),
@@ -117,19 +158,19 @@ impl Functions<'_> {
     // pointer pushed back as it is (0x00658441): the null event stays null, its type still 0.
     /// The handler of `SET_EVENT_CREATOR | SET_EVENT_TYPE`.
     pub(in crate::scripting::commands) fn set_event_field(&self, m: &mut Machine, command: u16) -> Result<(), String> {
-        let mut event = Self::pop_event_or_null(m)?;
+        let mut event = pop_event_handle(m)?;
         if command == SET_EVENT_CREATOR {
             let creator = m.pop_object()?;
-            if let Some(e) = event.as_mut() {
-                e.creator = creator;
+            if event.data.is_some() {
+                event_data_mut(&mut event).creator = creator;
             }
         } else {
             let kind = m.pop_int()?;
-            if let Some(e) = event.as_mut() {
-                e.kind = kind;
+            if event.data.is_some() {
+                event_data_mut(&mut event).kind = kind;
             }
         }
-        m.push(event.map_or_else(|| Value::Engine(Engine::null(EVENT)), Self::event_value));
+        m.push(Value::Engine(event));
         Ok(())
     }
 
@@ -142,14 +183,15 @@ impl Functions<'_> {
         command: u16,
     ) -> Result<(), String> {
         // GetEventInteger (handler 0x00650740) answers -1 for the null event, without reading its array (0x0065077F).
-        let integer = command == GET_EVENT_INTEGER;
-        let e = Self::pop_event_or_null(m)?;
+        let event = pop_event_handle(m)?;
+        let e = event_data(&event);
         let index = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
-        if integer && e.is_none() {
+        if command == GET_EVENT_INTEGER && e.is_none() {
             m.push(Value::Int(-1));
             return Ok(());
         }
-        let e = e.unwrap_or_else(|| EventData::new(0));
+        let empty = EventData::new(0);
+        let e = e.unwrap_or(&empty);
         m.push(match command {
             GET_EVENT_INTEGER => Value::Int(e.data.ints().get(index).copied().unwrap_or(0)),
             GET_EVENT_FLOAT => Value::Float(e.data.floats().get(index).copied().unwrap_or(0.0)),
@@ -162,7 +204,13 @@ impl Functions<'_> {
             // shared s_default (0x00C1D23C) SetEventString(-1) overwrites: always "". Left: the null event, which
             // the handler hands GetString unchecked (ECX from [ESP+4] at 0x00650B35), a fault in the exe; here
             // it reads as the empty event.
-            _ => text(e.data.strings().get(index).cloned().unwrap_or_default()),
+            _ => match e.data.strings().get(index).map(String::as_str) {
+                Some(value) if !value.is_empty() => text(value),
+                _ => {
+                    static EMPTY_STRING: LazyLock<Arc<str>> = LazyLock::new(|| Arc::from(""));
+                    text(Arc::clone(&EMPTY_STRING))
+                }
+            },
         });
         Ok(())
     }
@@ -190,29 +238,25 @@ impl Functions<'_> {
         // SetEventInteger (handler 0x006507C0) leaves the null event as it is: the index and the value are popped
         // (StackPopInteger at 0x006507EE and 0x00650802), SetInteger is skipped (`JZ` at 0x00650810), and the null
         // handle is pushed back, a copy of null being null (CopyGameDefinedStructure 0x00674AF0, type 0).
-        if command == SET_EVENT_INTEGER {
-            let event = Self::pop_event_or_null(m)?;
-            let index = m.pop_int()?;
-            let value = m.pop_int()?;
-            let Some(mut e) = event else {
-                m.push(Value::Engine(Engine::null(EVENT)));
-                return Ok(());
-            };
-            e.data.set_int_at(index, value);
-            let v = Self::event_value(e);
-            m.push(v);
-            return Ok(());
-        }
-        let mut e = Self::pop_event(m)?;
+        let mut event = pop_event_handle(m)?;
         let index = m.pop_int()?;
-        match (command, m.pop()?) {
-            (SET_EVENT_FLOAT, Value::Float(v)) => e.data.set_float_at(index, v),
-            (SET_EVENT_OBJECT, Value::Object(v)) => e.data.set_object_at(index, v),
-            (SET_EVENT_STRING, Value::String(v)) => e.data.set_string_at(index, v.to_string()),
-            (_, v) => return Err(format!("SetEvent ({command}) given {v:?}")),
+        if command == SET_EVENT_INTEGER {
+            let value = m.pop_int()?;
+            if event.data.is_some() {
+                event_data_mut(&mut event).data.set_int_at(index, value);
+            }
+        } else {
+            match (command, m.pop()?) {
+                (SET_EVENT_FLOAT, Value::Float(v)) => event_data_mut(&mut event).data.set_float_at(index, v),
+                (SET_EVENT_OBJECT, Value::Object(v)) => event_data_mut(&mut event).data.set_object_at(index, v),
+                (SET_EVENT_STRING, Value::String(v)) => {
+                    let value = if index >= 0 { v.to_string() } else { String::new() };
+                    event_data_mut(&mut event).data.set_string_at(index, value);
+                }
+                (_, v) => return Err(format!("SetEvent ({command}) given {v:?}")),
+            }
         }
-        let v = Self::event_value(e);
-        m.push(v);
+        m.push(Value::Engine(event));
         Ok(())
     }
 
@@ -233,7 +277,24 @@ impl Functions<'_> {
         // `CCModule::RunEventScript` (0x00658886) and `CCObject::DeliverEventScript` (0x0065880E) return nothing,
         // each dropping `CVirtualMachine::RunScript`'s EAX (0x0067BFDF, 0x005FE86F, 0x006986A0), and HANDLEEVENT
         // answers 0 (`XOR EAX,EAX` at 0x006588BF). A handed script that fails ends alone; this one goes on.
-        self.dispatch_handle_event(m, true, "HandleEvent")
+        let event = pop_event_handle(m)?;
+        let raw = m.stack_pop_resource()?;
+        let stem = raw.split_once('.').map_or(&*raw, |(stem, _)| stem);
+        let own_script;
+        let name = if stem.is_empty() {
+            own_script = self
+                .game
+                .world
+                .script_state(m.caller)
+                .map_or_default(|o| o.script.clone());
+            &own_script
+        } else {
+            stem
+        };
+        if let Err(error) = self.hand_on(m.caller, into_event_data(event), name) {
+            self.game.note(format!("HandleEvent {name}: {error}"));
+        }
+        Ok(())
     }
 
     pub(in crate::scripting::commands) fn delay_event(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
@@ -251,11 +312,10 @@ impl Functions<'_> {
         // their drops here.
         let seconds = m.pop_float()?;
         let object = m.pop_object()?;
-        let e = Self::pop_event(m)?;
+        let event = pop_event_handle(m)?;
         // DELAYEVENT 0x00657F30 (command 128): the script name is popped for 4 or more arguments alone (`00657faa CMP
         // argc,4 / JL 0x00657fe8`), else it stays the empty string (constructed at 0x00657FA5): none given.
-        let script = opt_string(m, args, 4)?;
-        let script = (!script.is_empty()).then(|| script.to_string());
+        let script = if args >= 4 { Some(m.pop_string()?) } else { None };
         // AddEventDeltaTime even at 0 s: delivered by AIMaster::Update alone, held with the world. The object receives
         // it; the event's own target field is left as it was (see SignalEvent). The delay goes in as the timer's whole
         // days and milliseconds of the seconds (`SecondsToDays` 0x00A35D80, `SecondsToDayMilliseconds` 0x00A35CF0, as
@@ -269,10 +329,11 @@ impl Functions<'_> {
         // GetGameObjectById answers null, 0x00658076); the script name is not assigned either. The party is
         // among them: the object array does not hold it (as IsObjectValid finds).
         if self.game.world.get(object).is_some_and(|o| o.kind != ObjectType::Party) {
+            let script = script.filter(|name| !name.is_empty()).map(|name| name.to_string());
             // The entry's caller is the running script's object (`MOV ECX, [EBP+8]` at 0x00658064).
             self.game
                 .world
-                .add_event_delta_time_by(m.caller, object, days, ms, e, script); // CALL 0x0065806F
+                .add_event_delta_time_by(m.caller, object, days, ms, into_event_data(event), script); // CALL 0x0065806F
         }
         Ok(())
     }

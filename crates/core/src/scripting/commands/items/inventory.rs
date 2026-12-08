@@ -2,7 +2,7 @@
 //! stored), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::game::effects::shimmer;
-use crate::game::items::inventory::InventoryList;
+use crate::game::items::inventory::{self, InventoryList};
 use crate::game::items::script_commands::MAX_INVENTORY;
 use crate::game::items::{NO_ALERT, NO_CAN_ADD, NO_WRAPPER_CHECK, OPTION_BACKPACK, OPTION_EQUIPPED, active_set};
 use crate::game::party::selection;
@@ -22,6 +22,45 @@ fn or_controlled(world: &World, o: u32) -> u32 {
     } else {
         o
     }
+}
+
+fn carried_items(world: &World, owner: u32) -> &[u32] {
+    if world.holdings(owner).is_some() {
+        world.backpack(owner)
+    } else {
+        &[]
+    }
+}
+
+fn equipped_items(world: &World, owner: u32) -> impl Iterator<Item = u32> + '_ {
+    world
+        .holdings(owner)
+        .into_iter()
+        .flat_map(|h| h.equipped.values().chain(h.weapon_sets.values()))
+        .copied()
+}
+
+/// Walk the backpack, then the plot list, keeping the order within each location.
+fn inventory_items(world: &World, owner: u32, ignore_plot: bool) -> impl Iterator<Item = u32> + '_ {
+    let carried = carried_items(world, owner);
+    let inventory = world.is_inventory(owner);
+    let backpack = carried.iter().copied().filter(move |&item| {
+        (!inventory && !ignore_plot)
+            || world
+                .item(item)
+                .is_none_or(|data| InventoryList::of(data) == InventoryList::Backpack)
+    });
+    let plot = (inventory && !ignore_plot)
+        .then_some(carried)
+        .into_iter()
+        .flatten()
+        .copied()
+        .filter(|&item| {
+            world
+                .item(item)
+                .is_some_and(|data| InventoryList::of(data) == InventoryList::PlotItems)
+        });
+    backpack.chain(plot)
 }
 
 impl Functions<'_> {
@@ -73,50 +112,31 @@ impl Functions<'_> {
         // GetItemsInInventory 180 (0x00672410): bIgnorePlotItems is popped for more than 4 arguments alone
         // (`006724F7`), else 0.
         let ignore_plot = opt_bool(m, args, 5, false)?;
+        let world = &*self.game.world;
         let matches_tag = |object: &crate::world::state::object::Object| tag.is_empty() || *object.tag == *tag;
-        let found: Vec<u32> = match self.game.world.get(o).map(|o| o.kind) {
+        let items = match world.get(o).map(|o| o.kind) {
             Some(ObjectType::Creature) => {
-                let equipped = if option > 0 {
-                    crate::game::items::inventory::held(self.game.world, o, OPTION_EQUIPPED)
-                } else {
-                    Vec::new()
-                };
-                let backpack = if option == OPTION_EQUIPPED {
-                    Vec::new()
-                } else {
-                    // The Inventory attribute (+0xBF0, 0x00672660). Without bIgnorePlotItems its iterator
-                    // (`Inventory::CreateIterator` 0x00740530): the Backpack's items, then the PlotItems', no Money.
-                    let mut listed = crate::game::items::inventory::location_items(self.game.world, o);
-                    if ignore_plot {
-                        // The Inventory's Backpack (+0x8) alone, iterated by itself (0x00672676).
-                        listed.retain(|&i| {
-                            self.game
-                                .world
-                                .item(i)
-                                .is_none_or(|d| InventoryList::of(d) == InventoryList::Backpack)
-                        });
-                    }
-                    listed
-                };
-                // Each item: the base type (the item's +0x464 as a word, 0x006725D1) when one is asked, then the tag.
-                let wanted = |i: u32| {
-                    let Some(object) = self.game.world.get(i) else {
-                        return false;
-                    };
-                    let data = self.game.world.item(i);
-                    (base == 0 || data.is_some_and(|d| d.base_item == base)) && matches_tag(object)
-                };
-                equipped.into_iter().chain(backpack).filter(|&i| wanted(i)).collect()
-            }
-            Some(ObjectType::Placeable | ObjectType::Store) => {
-                crate::game::items::inventory::held(self.game.world, o, OPTION_BACKPACK)
+                let equipped = (option > 0).then(|| equipped_items(world, o)).into_iter().flatten();
+                let backpack = (option != OPTION_EQUIPPED)
+                    .then(|| inventory_items(world, o, ignore_plot))
                     .into_iter()
-                    .filter(|&i| self.game.world.get(i).is_some_and(matches_tag))
-                    .collect()
+                    .flatten();
+                // Each item: the base type (the item's +0x464 as a word, 0x006725D1) when one is asked, then the tag.
+                objects_array(equipped.chain(backpack).filter(|&i| {
+                    world.get(i).is_some_and(|object| {
+                        (base == 0 || world.item(i).is_some_and(|d| d.base_item == base)) && matches_tag(object)
+                    })
+                }))
             }
-            _ => Vec::new(),
+            Some(ObjectType::Placeable | ObjectType::Store) => objects_array(
+                carried_items(world, o)
+                    .iter()
+                    .copied()
+                    .filter(|&i| world.get(i).is_some_and(matches_tag)),
+            ),
+            _ => objects_array([]),
         };
-        m.push(objects_array(found));
+        m.push(items);
         Ok(())
     }
 
@@ -195,19 +215,22 @@ impl Functions<'_> {
             items.retain(|&i| f.game.world.get(i).is_some_and(|i| *i.tag == *tag));
             items
         };
-        let matches = exact(self, OPTION_BACKPACK); // the slot-8 call at 0x006661A1
+        let mut matches = exact(self, OPTION_BACKPACK); // the slot-8 call at 0x006661A1
         let moved = if self.game.world.is_inventory(o) {
             // `Inventory::RemoveByTag` (0x00740430), a creature's or the party's: the Backpack's (+0x8) first
             // (0x007404A1); the PlotItems' (+0x18) where that one fell short or for all (0x007404A3..0x007404BE), asked
             // the whole count again (0x007404CF), its items appended (0x007404ED) but not its count. The Money (+0x28)
             // is never walked.
-            let list = |f: &Self, i: u32| f.game.world.item(i).map(InventoryList::of);
-            let (backpack, plot): (Vec<u32>, Vec<u32>) = matches
-                .into_iter()
-                .filter(|&i| list(self, i) != Some(InventoryList::Money))
-                .partition(|&i| list(self, i) == Some(InventoryList::Backpack));
-            let (mut moved, taken, success) =
-                crate::game::items::inventory::remove_by_tag(&mut self.game, &backpack, n);
+            let mut plot = Vec::new();
+            matches.retain(|&i| match self.game.world.item(i).map(InventoryList::of) {
+                Some(InventoryList::Backpack) => true,
+                Some(InventoryList::Money) => false,
+                _ => {
+                    plot.push(i);
+                    false
+                }
+            });
+            let (mut moved, taken, success) = inventory::remove_by_tag(&mut self.game, &matches, n);
             if !success || n == -1 {
                 moved.extend(crate::game::items::inventory::remove_by_tag(&mut self.game, &plot, n).0);
             }
@@ -253,7 +276,7 @@ impl Functions<'_> {
             return Ok(());
         }
         // The match is exact and case-sensitive: `Backpack::FindByTag` tests `std::operator==` of the item's tag
-        // (+0xB8) with the string (0x0065CC62), where `held_by_tag_in` ignores case. A creature's search
+        // (+0xB8) with the string (0x0065CC62). A creature's search
         // (`CCCreature::FindItemByTag` 0x006A2E60) walks its Inventory (+0x7B0) by the Inventory's iterator
         // (`ItemIteratorHandle` 0x007641D0, slot +0x5C, `Inventory::CreateIterator` 0x00740530): the Backpack's items,
         // then the PlotItems', so a plot item is found after every other; only then its equipment (+0x7A0, 0x006A2E7F).
@@ -264,28 +287,11 @@ impl Functions<'_> {
         // +0x19C is the party's +0x20C, the Inventory itself (stored at 0x0063A9AC). A placeable's
         // (`CCPlaceable::FindItemByTag` 0x0074CFA0) and a store's (`Store::FindItemByTag` 0x007EB4E0) walk their one
         // list as it is.
-        let backpack = crate::game::items::inventory::held_by_tag_in(self.game.world, o, &tag, OPTION_BACKPACK);
-        let backpack = if self.game.world.is_inventory(o) {
-            let mut listed = crate::game::items::inventory::backpack_then_plot(self.game.world, backpack);
-            listed.retain(|&i| {
-                self.game
-                    .world
-                    .item(i)
-                    .is_none_or(|i| InventoryList::of(i) != InventoryList::Money)
-            });
-            listed
-        } else {
-            backpack
-        };
-        let first = backpack
-            .into_iter()
-            .chain(crate::game::items::inventory::held_by_tag_in(
-                self.game.world,
-                o,
-                &tag,
-                OPTION_EQUIPPED,
-            ))
-            .find(|&i| self.game.world.get(i).is_some_and(|i| *i.tag == *tag));
+        let world = &*self.game.world;
+        let matches_tag = |&i: &u32| world.get(i).is_some_and(|object| *object.tag == *tag);
+        let first = inventory_items(world, o, false)
+            .chain(equipped_items(world, o))
+            .find(matches_tag);
         m.push(Value::Object(first.unwrap_or(OBJECT_INVALID)));
         Ok(())
     }
@@ -462,193 +468,4 @@ impl Functions<'_> {
 }
 
 #[cfg(test)]
-mod tests {
-    use crate::game::items::ItemData;
-    use crate::game::items::ItemTemplate;
-    use crate::game::items::loot::COPPER;
-    use crate::math::Vec3;
-    use crate::scripting::commands::names::COUNT_ITEMS_BY_TAG;
-    use crate::scripting::commands::names::GET_ITEMS_IN_INVENTORY;
-    use crate::scripting::value::Value;
-    use crate::scripting::value::Value::{Int as I, Object as O, String as S};
-    use crate::test_support::{call, creature, world};
-    use crate::world::World;
-    use crate::world::state::object::ObjectType;
-
-    /// 0x006A2EB7: the tag is matched exactly, by `std::operator==`: not lowered, and not the item's resref.
-    #[test]
-    fn count_items_by_tag_0x006a2ea0_matches_the_tag_exactly() {
-        let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, Vec3::ZERO);
-        // Tagged "Foo", its resref "foo": the lowercase query is the resref, which is not matched.
-        let item = w.add(ObjectType::Item, "Foo", "foo", c, Vec3::ZERO);
-        let mut data = ItemData::of(&ItemTemplate {
-            base_item: 1,
-            stack: 1,
-            ..Default::default()
-        });
-        data.owner = c;
-        w.insert_part(item, data);
-        let pack = w.pack_of(c);
-        w.holdings_mut(pack).unwrap().inventory.push(item);
-        assert_eq!(call(&mut w, c, COUNT_ITEMS_BY_TAG, &[O(c), S("Foo".into())]), [I(1)]);
-        assert_eq!(call(&mut w, c, COUNT_ITEMS_BY_TAG, &[O(c), S("foo".into())]), [I(0)]);
-    }
-
-    /// An item of `base` tagged `tag` held by `holder`, its plot flag `plot`.
-    fn item(w: &mut World, holder: u32, tag: &str, base: i32, plot: bool) -> u32 {
-        let item = w.add(ObjectType::Item, tag, "i", holder, Vec3::ZERO);
-        let mut data = ItemData::of(&ItemTemplate {
-            base_item: base,
-            stack: 1,
-            ..Default::default()
-        });
-        data.owner = holder;
-        data.plot = plot;
-        w.insert_part(item, data);
-        item
-    }
-
-    /// An item of `base` tagged `tag` in `holder`'s pack, its plot flag `plot`.
-    fn carried(w: &mut World, holder: u32, tag: &str, base: i32, plot: bool) -> u32 {
-        let item = item(w, holder, tag, base, plot);
-        let pack = w.pack_of(holder);
-        w.holdings_mut(pack).unwrap().inventory.push(item);
-        item
-    }
-
-    /// An item of `base` tagged `tag` worn by `c` in `slot`.
-    fn worn(w: &mut World, c: u32, slot: i32, tag: &str, base: i32) -> u32 {
-        let item = item(w, c, tag, base, false);
-        w.holdings_mut(c).unwrap().equipped.insert(slot, item);
-        item
-    }
-
-    /// GetItemsInInventory's list for `of`, with the option, base type, tag and bIgnorePlotItems given.
-    fn list(w: &mut World, of: u32, option: i32, base: i32, tag: &str, ignore_plot: i32) -> Vec<Value> {
-        let got = call(
-            w,
-            of,
-            GET_ITEMS_IN_INVENTORY,
-            &[O(of), I(option), I(base), S(tag.into()), I(ignore_plot)],
-        );
-        let [Value::Array(_, items)] = got.as_slice() else {
-            panic!("{got:?}")
-        };
-        items.to_vec()
-    }
-
-    /// By the option: 0 or below skips the equipment (0x0067255C, `JLE`) and lists the Inventory, its Backpack's
-    /// items before its PlotItems' (`Inventory::CreateIterator` 0x00740530); 1 lists the equipment, then the Inventory
-    /// (0x0067255C then 0x00672655); 2 lists the equipment and ends before the Inventory (0x00672655).
-    #[test]
-    fn get_items_in_inventory_0x00672410_lists_by_the_option() {
-        let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, Vec3::ZERO);
-        let wearing = worn(&mut w, c, 1, "w", 1);
-        let plot = carried(&mut w, c, "p", 1, true);
-        let plain = carried(&mut w, c, "b", 1, false);
-        for (option, listed) in [
-            (0, vec![O(plain), O(plot)]),
-            (-1, vec![O(plain), O(plot)]),
-            (1, vec![O(wearing), O(plain), O(plot)]),
-            (2, vec![O(wearing)]),
-        ] {
-            assert_eq!(list(&mut w, c, option, 0, "", 0), listed, "option {option}");
-        }
-    }
-
-    /// The Inventory's iterator (0x00740530) is the Backpack's and the PlotItems' alone: a copper item, in the Money,
-    /// is not listed, with bIgnorePlotItems or without.
-    #[test]
-    fn get_items_in_inventory_0x00672410_never_lists_money_copper() {
-        let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, Vec3::ZERO);
-        carried(&mut w, c, "c", COPPER, false);
-        let plain = carried(&mut w, c, "b", 1, false);
-        assert_eq!(list(&mut w, c, 0, 0, "", 0), [O(plain)]);
-        assert_eq!(list(&mut w, c, 0, 0, "", 1), [O(plain)]);
-        assert!(list(&mut w, c, 0, COPPER, "", 0).is_empty());
-    }
-
-    /// `Inventory::FindLocationFor` (0x0073F710) tests the plot byte first: a plot copper item is a PlotItems' item,
-    /// and is listed after the Backpack's without bIgnorePlotItems.
-    #[test]
-    fn get_items_in_inventory_0x00672410_lists_plot_copper_with_the_plot_items() {
-        let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, Vec3::ZERO);
-        let coin = carried(&mut w, c, "c", COPPER, true);
-        let plain = carried(&mut w, c, "b", 1, false);
-        assert_eq!(list(&mut w, c, 0, 0, "", 0), [O(plain), O(coin)]);
-        assert_eq!(list(&mut w, c, 0, 0, "", 1), [O(plain)]);
-    }
-
-    /// 0x0067266B, 0x00672676: with bIgnorePlotItems the Inventory's Backpack (+0x8) alone is walked; the equipment is
-    /// listed as ever.
-    #[test]
-    fn get_items_in_inventory_0x00672410_ignore_plot_walks_the_backpack_alone() {
-        let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, Vec3::ZERO);
-        let plain = carried(&mut w, c, "b", 1, false);
-        carried(&mut w, c, "p", 1, true);
-        let wearing = worn(&mut w, c, 1, "w", 1);
-        assert_eq!(list(&mut w, c, 1, 0, "", 1), [O(wearing), O(plain)]);
-    }
-
-    /// 0x006725B3..0x006725DC: a base type of 0 matches anything, another only an item of that base type, worn or
-    /// carried.
-    #[test]
-    fn get_items_in_inventory_0x00672410_filters_by_base_type() {
-        let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, Vec3::ZERO);
-        let a = carried(&mut w, c, "a", 3, false);
-        let b = carried(&mut w, c, "b", 4, false);
-        let wa = worn(&mut w, c, 1, "w", 3);
-        let wb = worn(&mut w, c, 2, "x", 4);
-        assert_eq!(list(&mut w, c, 1, 0, "", 0), [O(wa), O(wb), O(a), O(b)]);
-        assert_eq!(list(&mut w, c, 1, 3, "", 0), [O(wa), O(a)]);
-        assert!(list(&mut w, c, 1, 5, "", 0).is_empty());
-    }
-
-    /// 0x006725DE and `std::operator==` (0x004C0DE0): an empty tag matches anything, another only that tag, case and
-    /// all.
-    #[test]
-    fn get_items_in_inventory_0x00672410_matches_the_tag_exactly() {
-        let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, Vec3::ZERO);
-        let upper = carried(&mut w, c, "Bag", 1, false);
-        let lower = carried(&mut w, c, "bag", 1, false);
-        let wearing = worn(&mut w, c, 1, "Bag", 1);
-        assert_eq!(list(&mut w, c, 1, 0, "Bag", 0), [O(wearing), O(upper)]);
-        assert_eq!(list(&mut w, c, 0, 0, "bag", 0), [O(lower)]);
-        assert_eq!(list(&mut w, c, 0, 0, "", 0), [O(upper), O(lower)]);
-    }
-
-    /// 0x0067283A..0x006729FF: a placeable's and a store's items are filtered by the tag alone, whatever the option,
-    /// base type and bIgnorePlotItems; a plot item and copper are listed too.
-    #[test]
-    fn get_items_in_inventory_0x00672410_lists_a_placeable_or_store_by_tag_alone() {
-        let (mut w, area) = world();
-        for kind in [ObjectType::Placeable, ObjectType::Store] {
-            let o = w.add(kind, "o", "o", area, Vec3::ZERO);
-            let plot = carried(&mut w, o, "t", 1, true);
-            let coin = carried(&mut w, o, "t", COPPER, false);
-            carried(&mut w, o, "T", 1, false);
-            assert_eq!(list(&mut w, o, 2, 99, "t", 1), [O(plot), O(coin)], "{kind:?}");
-            assert_eq!(list(&mut w, o, 0, 0, "", 0).len(), 3, "{kind:?}");
-        }
-    }
-
-    /// 0x00672A12: an object that is no creature, placeable or store, or no object at all, gets an empty array.
-    #[test]
-    fn get_items_in_inventory_0x00672410_lists_nothing_for_any_other_object() {
-        let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, Vec3::ZERO);
-        let item = carried(&mut w, c, "b", 1, false);
-        let module = w.module();
-        assert!(list(&mut w, area, 1, 0, "", 0).is_empty());
-        assert!(list(&mut w, module, 1, 0, "", 0).is_empty());
-        assert!(list(&mut w, item, 1, 0, "", 0).is_empty());
-        assert!(list(&mut w, 0x7FFF_0000, 1, 0, "", 0).is_empty());
-    }
-}
+mod tests;

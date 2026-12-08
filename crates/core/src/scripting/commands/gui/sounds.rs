@@ -15,12 +15,16 @@ impl Functions<'_> {
     /// (a [`SoundRequest`] told), asked for here as the exe's handler calls the sound manager: at once, in the call.
     pub(crate) fn play_sound(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        let event = m.pop_string()?.to_string();
+        let event = m.pop_string()?;
         let at = self.placed_object(o).map(|x| (x.area, x.position));
         if let Some((area, position)) = at
             && !event.is_empty()
         {
-            self.game.world.tell(SoundRequest::Play { event, area, position });
+            self.game.world.tell(SoundRequest::Play {
+                event: event.to_string(),
+                area,
+                position,
+            });
         }
         Ok(())
     }
