@@ -17,6 +17,8 @@
 pub mod camera_rig;
 #[cfg(test)]
 mod contract;
+#[cfg(test)]
+mod contract_tests;
 pub mod controller;
 pub mod look_latch;
 
@@ -329,7 +331,11 @@ pub fn wheel_notch(notch: i32, zoom_in_held: bool) -> i32 {
 
 /// Where the screen's edge pans (`ReadInput` 0x007EE515-0x007EE5D6, its own test of the cursor against the client
 /// rectangle): x -1 within the pixels of the left edge, 1 of the right; y 1 of the top, -1 of the bottom.
+/// Either coordinate equal to the unavailable-cursor sentinel -1 clears both axes (0x007EE5B0..0x007EE671).
 pub fn edge_pan(at: [f32; 2], size: [f32; 2]) -> [f32; 2] {
+    if at.contains(&-1.0) {
+        return [0.0; 2];
+    }
     let near = |v: f32, max: f32| {
         if v < EDGE_PIXELS {
             -1.0
