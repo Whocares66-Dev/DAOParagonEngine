@@ -5,7 +5,7 @@ use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::Performer;
 use crate::scripting::performer::clips::{clip_event_ms, load_row, row_file};
 use crate::scripting::{Draws, rules};
-use bevy::ecs::system::{SystemParam, SystemState};
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::animation::body_animation_loops;
 use paragon_core::animation::playing::PlayingRows;
@@ -496,7 +496,7 @@ impl RowRules<'_, '_> {
     }
 
     /// `animation::play::play` over the row player's direct resources and components.
-    fn play(
+    pub(super) fn play(
         &mut self,
         commands: &mut Commands,
         data: &dyn paragon_core::world::game::Data,
@@ -704,57 +704,170 @@ pub(in crate::scripting) struct RequestBodies<'w, 's> {
 ///
 /// Exclusive, at the creature's turn in the world pass: the countdown and the commands it queues are core's.
 pub(in crate::scripting) fn idle_twitch(
-    world: &mut World,
-    bodies: &mut SystemState<(
-        Query<'static, 'static, (&'static Draws, &'static Performer, &'static ClipSet)>,
-        crate::creature::clipset::Rows<'static, 'static>,
-    )>,
+    install: Option<Res<crate::world::level::Install>>,
+    time: Option<Res<Time>>,
+    pass: Option<Res<crate::scripting::world_pass::PassCreature>>,
+    mut commands: Commands,
+    If(mut twitch): If<IdleTwitch>,
 ) {
-    let (Some(install), Some(dt), Some((pass_id, pass_entity))) = (
-        crate::world::level::Install::of(world),
-        world.get_resource::<Time>().map(Time::delta_secs),
-        world
-            .get_resource::<crate::scripting::world_pass::PassCreature>()
-            .map(|p| (p.id, p.entity)),
-    ) else {
+    use paragon_core::animation::idle_twitch as idle;
+    use paragon_core::game::commands::{CommandData, SHEATHING};
+    let (Some(install), Some(time), Some(pass)) = (install, time, pass) else {
         return;
     };
-    if !rules::has_rules(world) {
+    let ended = twitch.table.entity(pass.id).is_some_and(|entity| {
+        let due = twitch.resets.contains(entity);
+        if due {
+            commands.entity(entity).remove::<idle::TwitchReset>();
+        }
+        due
+    });
+    let Some((entity, object, playing, combat_trees)) = pass.entity.and_then(|drawing| {
+        let (draws, performer) = twitch.bodies.get(drawing).ok()?;
+        let object = draws.id_in(&twitch.ids)?;
+        Some((
+            twitch.table.entity(object)?,
+            object,
+            twitch.rows.of(drawing)?.current(),
+            performer.clips.combat_trees(),
+        ))
+    }) else {
         return;
+    };
+    let data = InstallData::new(&install.0, None);
+    let mode = twitch.mode.mode();
+    let base = |twitch: &IdleTwitch| {
+        let controlled = paragon_core::game::party::selection::controlled(&twitch.party);
+        let hostile = twitch_hostile(twitch, entity, controlled);
+        (
+            idle::base_ms(&data, mode, twitch.party.membership.active().contains(&object), hostile),
+            hostile,
+        )
+    };
+    let mut countdown = if let Ok(left) = twitch.countdowns.get(entity) {
+        *left
+    } else {
+        let (base, hostile) = base(&twitch);
+        idle::initial_countdown(&data, base, hostile, &mut twitch.random)
+    };
+    if ended {
+        countdown = idle::reset_countdown(base(&twitch).0, &mut twitch.random);
     }
-    // The creature's body as its turn reads it: its object, the recorded row playing (+0x13C, 0x006956B8) and whether
-    // its combat trees are on.
-    let body = {
-        let Ok((creatures, rows)) = bodies.get(world) else {
-            return;
-        };
-        // The creature's entity where it is not of this query (no performer) is passed by.
-        pass_entity.and_then(|e| {
-            let (draws, performer, _) = creatures.get(e).ok()?;
-            Some((draws.id(world)?, rows.of(e)?.current(), performer.clips.combat_trees()))
+    let elapsed = twitch
+        .slice
+        .update_ms(object, paragon_core::ai::ai_slice::ms_of(time.delta_secs())) as i32;
+    if let Ok((_, Some(place), activity, creature, _)) = twitch.parts.get(entity)
+        && idle::can_tick_countdown(creature, twitch.orders.get(entity).ok(), Some(playing))
+        && (activity.is_some_and(|a| a.ai_level.level >= 2) || twitch.party_near(place.position))
+        && idle::tick_countdown(&mut countdown, elapsed)
+        && let Some(creature) = creature
+    {
+        use paragon_core::world::game::Data;
+        let drawn = creature.combat.weapons_drawn();
+        let template = creature.combat.keeps_weapons_drawn();
+        if !idle::has_blend_tree_ability(&creature.modal, |a| {
+            data.m2da_string(idle::ABILITIES_TABLE, "BlendTree", a, "")
+        }) {
+            if drawn != template {
+                let command = CommandData {
+                    kind: SHEATHING,
+                    ints: vec![if template { 1 } else { 2 }, 0],
+                    silent: true,
+                    ..default()
+                };
+                twitch.queue(entity, command);
+            } else if !drawn {
+                let row = idle::pick_pause_twitch_animation(mode, &mut twitch.random);
+                for command in idle::queued_commands(combat_trees, row) {
+                    twitch.queue(entity, command);
+                }
+                if row != 0 {
+                    if let Ok(mut look) = twitch.looks.get_mut(entity) {
+                        look.disable();
+                    } else {
+                        commands
+                            .entity(entity)
+                            .entry::<paragon_core::animation::looking::LookAtWrites>()
+                            .or_default()
+                            .and_modify(|mut look| look.disable());
+                    }
+                }
+            }
+        }
+        countdown = idle::reset_countdown(base(&twitch).0, &mut twitch.random);
+    }
+    if let Ok(mut left) = twitch.countdowns.get_mut(entity) {
+        *left = countdown;
+    } else {
+        commands.entity(entity).insert(countdown);
+    }
+}
+
+type TwitchParts = (
+    &'static paragon_core::world::state::object::Object,
+    Option<&'static paragon_core::world::state::object::place::Place>,
+    Option<&'static paragon_core::world::state::activity::Activity>,
+    Option<&'static paragon_core::game::combat::CreatureData>,
+    Option<&'static paragon_core::world::state::standing::Standing>,
+);
+
+#[derive(SystemParam)]
+pub(in crate::scripting) struct IdleTwitch<'w, 's> {
+    table: Res<'w, paragon_core::world::state::object_table::Objects>,
+    party: Res<'w, paragon_core::game::party::PartyData>,
+    mode: Res<'w, paragon_core::game_modes::game_mode_controller::GameModeController>,
+    hostility: Res<'w, paragon_core::world::creature::group_hostility::GroupHostility>,
+    slice: Res<'w, paragon_core::ai::ai_slice::SliceState>,
+    random: ResMut<'w, paragon_core::random::Randoms>,
+    sequence: ResMut<'w, paragon_core::world::resources::CommandSequence>,
+    bodies: Query<'w, 's, (&'static Draws, &'static Performer), With<ClipSet>>,
+    ids: Query<'w, 's, &'static ObjectId>,
+    rows: crate::creature::clipset::Rows<'w, 's>,
+    parts: Query<'w, 's, TwitchParts>,
+    countdowns: Query<'w, 's, &'static mut paragon_core::animation::idle_twitch::TwitchCountdown>,
+    resets: Query<'w, 's, (), With<paragon_core::animation::idle_twitch::TwitchReset>>,
+    orders: Query<'w, 's, &'static mut paragon_core::game::commands::queue::Orders>,
+    looks: Query<'w, 's, &'static mut paragon_core::animation::looking::LookAtWrites>,
+}
+
+impl IdleTwitch<'_, '_> {
+    fn party_near(&self, at: paragon_core::math::Vec3) -> bool {
+        self.party.membership.active().iter().any(|&member| {
+            self.table
+                .entity(member)
+                .and_then(|e| self.parts.get(e).ok())
+                .is_some_and(|(o, place, ..)| {
+                    o.kind == paragon_core::world::state::object::ObjectType::Creature
+                        && place.is_some_and(|place| {
+                            let d = at - place.position;
+                            d.x * d.x + d.y * d.y < 2500.0
+                        })
+                })
         })
+    }
+
+    fn queue(&mut self, entity: Entity, mut command: paragon_core::game::commands::CommandData) {
+        command.id = self.sequence.next_id();
+        if let Ok(mut orders) = self.orders.get_mut(entity) {
+            orders.commands.push_back(command);
+        }
+    }
+}
+
+fn twitch_hostile(twitch: &IdleTwitch, entity: Entity, controlled: u32) -> bool {
+    use paragon_core::world::state::object::ObjectType::Creature;
+    let allegiance = |entity| {
+        let (object, _, _, _, standing) = twitch.parts.get(entity).ok()?;
+        (object.kind == Creature).then_some(&standing?.allegiance)
     };
-    let frame_ms = paragon_core::ai::ai_slice::ms_of(dt);
-    let w = rules::rules_mut(world);
-    let party = paragon_core::animation::idle_twitch::Party {
-        controlled: paragon_core::game::party::selection::controlled(w.party_state()),
-        mode: w.game_mode_controller().mode(),
+    let (Some(a), Some(b)) = (allegiance(entity), twitch.table.entity(controlled).and_then(allegiance)) else {
+        return false;
     };
-    // The creature's command ends since its last turn (`EndShared` rolls the countdown again at once).
-    let ended = w.take_twitch_reset(pass_id);
-    let data = InstallData::new(&install, None);
-    let Some((object, playing, combat_trees)) = body else {
-        return;
-    };
-    // The update's `ObjectTimer` milliseconds (0x006BE58D): a creature sliced out of frames is given them at its turn.
-    let elapsed_ms = w.update_ms(object, frame_ms) as i32;
-    let frame = paragon_core::animation::idle_twitch::Frame {
-        elapsed_ms,
-        playing: Some(playing),
-        combat_trees,
-        command_ended: ended,
-    };
-    paragon_core::animation::idle_twitch::update(w, object, &party, &frame, &data);
+    if a.group != b.group && (a.reaction_set == 1 || b.reaction_set == 1) {
+        a.reaction_value == 1 || b.reaction_value == 1
+    } else {
+        twitch.hostility.hostile(a.group as u32, b.group as u32)
+    }
 }
 
 #[cfg(test)]
@@ -824,9 +937,10 @@ mod tests {
     /// once: the pass after it owes none.
     #[test]
     fn a_creatures_twitch_pass_takes_the_roll_its_command_end_owes_it() {
-        let Some(install) = crate::test_support::install() else {
-            return;
-        };
+        let install =
+            paragon_assets::Index::build(&std::env::temp_dir().join("paragon-empty-twitch-install"), None, None)
+                .unwrap();
+        let install = std::sync::Arc::new(install);
         let mut made = paragon_core::world::World::default();
         let area = made.add(ObjectType::Area, "a", "a", made.module(), Vec3::ZERO);
         let id = made.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);

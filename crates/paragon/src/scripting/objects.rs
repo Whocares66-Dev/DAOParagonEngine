@@ -223,6 +223,7 @@ mod tests {
     use super::*;
     use crate::scripting::rules;
     use paragon_core::math::Vec3;
+    use paragon_core::world::objects::placeable::Placeable;
     use paragon_core::world::state::activity::Activity;
     use paragon_core::world::state::effects_holder::Effects;
     use paragon_core::world::state::object::ObjectType;
@@ -230,18 +231,22 @@ mod tests {
 
     /// An app with the rules' world installed, the despawn's observer and the end of the frame's let-go, as the script
     /// plugin has them.
-    fn app() -> App {
+    fn app<const N: usize>(objects: [(ObjectType, &str); N]) -> (App, [u32; N]) {
+        let mut world = paragon_core::world::World::default();
+        let ids = objects.map(|(kind, tag)| world.add(kind, tag, "", world.module(), Vec3::ZERO));
         let mut app = App::new();
-        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        rules::rules_into(app.world_mut(), world);
         app.add_observer(mark_gone).add_systems(Last, despawn_gone);
-        app
+        (app, ids)
     }
 
-    /// A placeable made in the rules' world, in its module.
-    fn placeable(app: &mut App, tag: &str) -> u32 {
-        let w = rules::rules_mut(app.world_mut());
-        let area = w.module();
-        w.add(ObjectType::Placeable, tag, "", area, Vec3::ZERO)
+    fn destroy(ids: impl IntoIterator<Item = u32> + Send + 'static) -> impl bevy::ecs::system::Command {
+        move |world: &mut World| {
+            let rules = paragon_core::world::World::from_ecs_mut(world);
+            for id in ids {
+                rules.destroy(id);
+            }
+        }
     }
 
     /// The drawing a system finds for the object of id `id`.
@@ -256,8 +261,7 @@ mod tests {
     /// shall be the one found.
     #[test]
     fn an_objects_drawing_is_found_by_its_id_while_it_draws_it() {
-        let mut app = app();
-        let id = placeable(&mut app, "drawn");
+        let (mut app, [id]) = app([(ObjectType::Placeable, "drawn")]);
         let first = spawn_drawing(app.world_mut(), id, ());
         assert_eq!(found(&mut app, id), Some(first));
         let object = app.world().resource::<Table>().entity(id).expect("the object's entity");
@@ -274,8 +278,7 @@ mod tests {
     /// neither shall, and it shall draw no entity.
     #[test]
     fn a_drawing_that_draws_another_object_is_found_by_the_new_id_only() {
-        let mut app = app();
-        let (old, new) = (placeable(&mut app, "old"), placeable(&mut app, "new"));
+        let (mut app, [old, new]) = app([(ObjectType::Placeable, "old"), (ObjectType::Placeable, "new")]);
         let walked = spawn_drawing(app.world_mut(), old, ());
         draw(&mut app.world_mut().entity_mut(walked), new);
         assert_eq!(found(&mut app, old), None);
@@ -298,21 +301,18 @@ mod tests {
     /// entity kept; the hero's walked entity shall be kept when the hero is destroyed, for the hero made again.
     #[test]
     fn a_destroyed_objects_entity_is_gone_in_the_frame_of_the_destroy() {
-        let mut app = app();
-        let (first, second, kept) = (
-            placeable(&mut app, "first"),
-            placeable(&mut app, "second"),
-            placeable(&mut app, "kept"),
-        );
+        let (mut app, [first, second, kept]) = app([
+            (ObjectType::Placeable, "first"),
+            (ObjectType::Placeable, "second"),
+            (ObjectType::Placeable, "kept"),
+        ]);
         let hero = rules::rules(app.world()).hero();
         let first_e = spawn_drawing(app.world_mut(), first, ());
         let second_e = spawn_drawing(app.world_mut(), second, ());
         let kept_e = spawn_drawing(app.world_mut(), kept, ());
         let hero_e = spawn_drawing(app.world_mut(), hero, crate::world::level::hero::Player);
-        app.add_systems(Update, move |world: &mut World| {
-            for id in [second, first, hero] {
-                rules::rules_mut(world).destroy(id);
-            }
+        app.add_systems(Update, move |mut commands: Commands| {
+            commands.queue(destroy([second, first, hero]));
         });
         app.update();
         assert!(app.world().get_entity(first_e).is_err());
@@ -332,14 +332,13 @@ mod tests {
     /// 0x0069A440).
     #[test]
     fn a_destroyed_owners_drawing_is_found_by_its_id_through_the_frame_of_the_destroy() {
-        let mut app = app();
+        let (mut app, [owner]) = app([(ObjectType::Placeable, "owner")]);
         app.init_resource::<Found>();
-        let owner = placeable(&mut app, "owner");
         let drawing = spawn_drawing(app.world_mut(), owner, ());
-        let destroy_once = move |world: &mut World, mut done: Local<bool>| {
+        let destroy_once = move |mut commands: Commands, mut done: Local<bool>| {
             if !*done {
                 *done = true;
-                rules::rules_mut(world).destroy(owner);
+                commands.queue(destroy([owner]));
             }
         };
         let look_up = move |objects: ObjectDrawings, mut found: ResMut<Found>| found.0.push(objects.entity(owner));
@@ -359,18 +358,18 @@ mod tests {
     fn a_drawing_reads_its_objects_effects_in_the_frame_they_are_listed() {
         /// Fixture: the id of the effect listed.
         const LISTED: i32 = 7;
-        let mut app = app();
+        let (mut app, [lit]) = app([(ObjectType::Placeable, "lit")]);
         app.init_resource::<EffectsRead>();
-        let lit = placeable(&mut app, "lit");
         spawn_drawing(app.world_mut(), lit, ());
-        let list_once = move |world: &mut World, mut done: Local<bool>| {
+        let entity = app.world().resource::<Table>().entity(lit).unwrap();
+        let list_once = move |mut parts: Query<&mut Effects>, mut done: Local<bool>| {
             if !*done {
                 *done = true;
                 let listed = paragon_core::game::effects::EffectData {
                     id: LISTED,
                     ..Default::default()
                 };
-                if let Some(effects) = rules::rules_mut(world).effects_mut(lit) {
+                if let Ok(mut effects) = parts.get_mut(entity) {
                     effects.with_invalid_mut().push(listed);
                 }
             }
@@ -397,14 +396,14 @@ mod tests {
     fn a_drawing_reads_its_objects_place_in_the_frame_it_is_moved() {
         /// Fixture: where the object is moved.
         const MOVED: Vec3 = Vec3::new(3.0, -4.0, 5.0);
-        let mut app = app();
+        let (mut app, [moved]) = app([(ObjectType::Placeable, "moved")]);
         app.init_resource::<PlacesRead>();
-        let moved = placeable(&mut app, "moved");
         spawn_drawing(app.world_mut(), moved, ());
-        let move_once = move |world: &mut World, mut done: Local<bool>| {
+        let entity = app.world().resource::<Table>().entity(moved).unwrap();
+        let move_once = move |mut parts: Query<&mut Place>, mut done: Local<bool>| {
             if !*done {
                 *done = true;
-                if let Some(place) = rules::rules_mut(world).place_mut(moved) {
+                if let Ok(mut place) = parts.get_mut(entity) {
                     place.position = MOVED;
                 }
             }
@@ -433,27 +432,20 @@ mod tests {
     fn a_drawing_reads_its_placeables_part_in_the_frame_it_changes() {
         /// Fixture: the health the rules give the placeable.
         const HEALTH: i32 = 12;
-        let mut app = app();
+        let (mut app, [chest, other]) = app([(ObjectType::Placeable, "chest"), (ObjectType::Waypoint, "wp")]);
         app.init_resource::<PlaceablesRead>();
-        let chest = placeable(&mut app, "chest");
         spawn_drawing(app.world_mut(), chest, ());
-        let other = {
-            let w = rules::rules_mut(app.world_mut());
-            let area = w.module();
-            w.add(ObjectType::Waypoint, "wp", "", area, Vec3::ZERO)
-        };
         spawn_drawing(app.world_mut(), other, ());
-        let hurt_once = move |world: &mut World, mut done: Local<bool>| {
+        let entity = app.world().resource::<Table>().entity(chest).unwrap();
+        let hurt_once = move |mut parts: Query<&mut Placeable>, mut done: Local<bool>| {
             if !*done {
                 *done = true;
-                if let Some(p) = rules::rules_mut(world).placeable_mut(chest) {
+                if let Ok(mut p) = parts.get_mut(entity) {
                     p.durability.health = HEALTH;
                 }
             }
         };
-        let read = |drawings: Query<&Draws>,
-                    placeables: Query<&paragon_core::world::objects::placeable::Placeable>,
-                    mut seen: ResMut<PlaceablesRead>| {
+        let read = |drawings: Query<&Draws>, placeables: Query<&Placeable>, mut seen: ResMut<PlaceablesRead>| {
             for draws in &drawings {
                 seen.0.push(placeables.get(draws.0).ok().map(|p| p.durability.health));
             }
@@ -474,14 +466,14 @@ mod tests {
     /// object's id.
     #[test]
     fn a_drawing_reads_its_objects_activity_in_the_frame_it_changes() {
-        let mut app = app();
+        let (mut app, [lever]) = app([(ObjectType::Placeable, "lever")]);
         app.init_resource::<ActivityRead>();
-        let lever = placeable(&mut app, "lever");
         spawn_drawing(app.world_mut(), lever, ());
-        let switch_off_once = move |world: &mut World, mut done: Local<bool>| {
+        let entity = app.world().resource::<Table>().entity(lever).unwrap();
+        let switch_off_once = move |mut parts: Query<&mut Activity>, mut done: Local<bool>| {
             if !*done {
                 *done = true;
-                if let Some(activity) = rules::rules_mut(world).activity_mut(lever) {
+                if let Ok(mut activity) = parts.get_mut(entity) {
                     activity.active = false;
                 }
             }
@@ -510,14 +502,14 @@ mod tests {
         use paragon_core::world::state::object::model_state::ModelState;
         /// Fixture: the appearance row the object is given.
         const GIVEN: i32 = 7;
-        let mut app = app();
+        let (mut app, [crate_]) = app([(ObjectType::Placeable, "crate")]);
         app.init_resource::<ModelStatesRead>();
-        let crate_ = placeable(&mut app, "crate");
         spawn_drawing(app.world_mut(), crate_, ());
-        let give_once = move |world: &mut World, mut done: Local<bool>| {
+        let entity = app.world().resource::<Table>().entity(crate_).unwrap();
+        let give_once = move |mut parts: Query<&mut ModelState>, mut done: Local<bool>| {
             if !*done {
                 *done = true;
-                if let Some(model) = rules::rules_mut(world).model_state_mut(crate_) {
+                if let Ok(mut model) = parts.get_mut(entity) {
                     model.appearance = GIVEN;
                 }
             }
@@ -545,14 +537,14 @@ mod tests {
     fn a_drawing_reads_its_objects_commands_in_the_frame_they_are_queued() {
         use paragon_core::game::commands::queue::Orders;
         use paragon_core::game::commands::{CommandData, WAIT};
-        let mut app = app();
+        let (mut app, [waiter]) = app([(ObjectType::Placeable, "waiter")]);
         app.init_resource::<OrdersRead>();
-        let waiter = placeable(&mut app, "waiter");
         spawn_drawing(app.world_mut(), waiter, ());
-        let queue_once = move |world: &mut World, mut done: Local<bool>| {
+        let entity = app.world().resource::<Table>().entity(waiter).unwrap();
+        let queue_once = move |mut parts: Query<&mut Orders>, mut done: Local<bool>| {
             if !*done {
                 *done = true;
-                if let Some(orders) = rules::rules_mut(world).orders_mut(waiter) {
+                if let Ok(mut orders) = parts.get_mut(entity) {
                     orders.commands.push_back(CommandData {
                         kind: WAIT,
                         ..Default::default()

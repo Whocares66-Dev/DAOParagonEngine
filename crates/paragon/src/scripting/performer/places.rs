@@ -283,12 +283,30 @@ mod acting_places {
     use crate::vector::ToCore;
 
     use super::*;
+    use paragon_core::world::World as RulesWorld;
+    use paragon_core::world::state::object_table::Objects;
+
+    fn object_entity(app: &App, id: u32) -> Entity {
+        app.world().resource::<Objects>().entity(id).unwrap()
+    }
+
+    fn place(app: &App, id: u32) -> &Place {
+        app.world().get::<Place>(object_entity(app, id)).unwrap()
+    }
+
+    fn script_place(app: &mut App, id: u32, at: Vec3) {
+        let object = object_entity(app, id);
+        app.world_mut().get_mut::<Place>(object).unwrap().position = at.core();
+        app.world_mut()
+            .resource_mut::<Messages<Placed>>()
+            .write(Placed { object: id });
+    }
 
     /// An app with the rules' world and the frame's drawing of the places after the world's frame, as the script plugin
     /// has them: the teleports, the places drawn, the poses read.
-    fn drawn_places() -> App {
+    fn drawn_places(world: RulesWorld) -> App {
         let mut app = App::new();
-        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        rules::rules_into(app.world_mut(), world);
         app.add_message::<crate::render::vfx::PlaceTeleport>()
             .add_message::<Placed>()
             .add_systems(Update, (teleport_drawings, draw_places, places_to_world).chain());
@@ -296,8 +314,7 @@ mod acting_places {
     }
 
     /// A creature made in an area of the rules' world at `at`, by its tag.
-    fn creature(app: &mut App, tag: &str, at: Vec3) -> u32 {
-        let w = rules::rules_mut(app.world_mut());
+    fn creature(w: &mut RulesWorld, tag: &str, at: Vec3) -> u32 {
         let area = w.add(
             ObjectType::Area,
             "area",
@@ -313,9 +330,10 @@ mod acting_places {
     /// same; and the drawing of one no cut plays stands where its place is, not its place where its drawing is (#218).
     #[test]
     fn an_acting_creature_keeps_its_own_place() {
-        let mut app = drawn_places();
-        let acting = creature(&mut app, "teagan", Vec3::new(1.0, 2.0, 3.0));
-        let walking = creature(&mut app, "perth", Vec3::new(1.0, 2.0, 3.0));
+        let mut world = RulesWorld::default();
+        let acting = creature(&mut world, "teagan", Vec3::new(1.0, 2.0, 3.0));
+        let walking = creature(&mut world, "perth", Vec3::new(1.0, 2.0, 3.0));
+        let mut app = drawn_places(world);
         let moved = Transform::from_xyz(9.0, 9.0, 0.0);
         let drawn = crate::scripting::objects::spawn_drawing(
             app.world_mut(),
@@ -324,20 +342,15 @@ mod acting_places {
         );
         let walked = crate::scripting::objects::spawn_drawing(app.world_mut(), walking, moved);
         app.update();
-        let place = |app: &App, o: u32| rules::rules(app.world()).place(o).unwrap().position;
         let drawing = |app: &App, e: Entity| app.world().get::<Transform>(e).unwrap().translation;
-        assert_eq!(place(&app, acting), Vec3::new(1.0, 2.0, 3.0).core());
+        assert_eq!(place(&app, acting).position, Vec3::new(1.0, 2.0, 3.0).core());
         assert_eq!(drawing(&app, drawn), Vec3::new(9.0, 9.0, 0.0), "the cut's place");
-        assert_eq!(place(&app, walking), Vec3::new(1.0, 2.0, 3.0).core());
+        assert_eq!(place(&app, walking).position, Vec3::new(1.0, 2.0, 3.0).core());
         assert_eq!(drawing(&app, walked), Vec3::new(1.0, 2.0, 3.0), "its place's");
         // A script's SetPosition on the acting creature: its place is the script's, and its drawing goes there.
-        {
-            let w = rules::rules_mut(app.world_mut());
-            w.place_mut(acting).unwrap().position = Vec3::new(5.0, 6.0, 7.0).core();
-            w.mark_placed(acting);
-        }
+        script_place(&mut app, acting, Vec3::new(5.0, 6.0, 7.0));
         app.update();
-        assert_eq!(place(&app, acting), Vec3::new(5.0, 6.0, 7.0).core());
+        assert_eq!(place(&app, acting).position, Vec3::new(5.0, 6.0, 7.0).core());
         assert_eq!(drawing(&app, drawn), Vec3::new(5.0, 6.0, 7.0));
     }
 
@@ -358,20 +371,26 @@ mod acting_places {
         /// Where a reader after the movement found the drawing.
         #[derive(Resource, Default)]
         struct Seen(Option<Transform>);
+        let mut world = RulesWorld::default();
+        let id = creature(&mut world, "c", STOOD);
         let mut app = App::new();
-        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        rules::rules_into(app.world_mut(), world);
         app.init_resource::<Seen>()
             .add_schedule(schedule(ClientPass))
             .add_plugins(RootMotionPlugin);
-        let id = creature(&mut app, "c", STOOD);
         let drawn = crate::scripting::objects::spawn_drawing(app.world_mut(), id, Transform::from_translation(STOOD));
         let facing = paragon_core::math::Vec3::from_angle(FACING);
+        let object = object_entity(&app, id);
         app.add_systems(
             ClientPass,
             (
                 // The walk's step, as it leaves the creature (`leave`).
-                (move |world: &mut World| {
-                    crate::movement::walk::walk_system::leave(world, drawn, Some(id), Some(STEPPED), Some(facing));
+                (move |mut places: Query<&mut Place>| {
+                    crate::movement::walk::walk_system::write_place(
+                        places.get_mut(object).unwrap(),
+                        Some(STEPPED),
+                        Some(facing),
+                    );
                 })
                 .before(RootMotionSet),
                 (move |at: Query<&Transform>, mut seen: ResMut<Seen>| seen.0 = at.get(drawn).ok().copied())
@@ -403,18 +422,16 @@ mod acting_places {
         /// The objects whose place a reader after the frame's drawing found changed, a frame at a time.
         #[derive(Resource, Default)]
         struct ChangedSeen(Vec<usize>);
-        let mut app = drawn_places();
+        let mut world = RulesWorld::default();
+        let still = creature(&mut world, "still", AT);
+        let area = world.place(still).unwrap().area;
+        let chest = world.add(ObjectType::Placeable, "chest", "chest", area, AT.core());
+        let mut app = drawn_places(world);
         app.init_resource::<ChangedSeen>().add_systems(
             Update,
             (|changed: Query<(), Changed<Place>>, mut seen: ResMut<ChangedSeen>| seen.0.push(changed.iter().count()))
                 .after(places_to_world),
         );
-        let still = creature(&mut app, "still", AT);
-        let chest = {
-            let w = rules::rules_mut(app.world_mut());
-            let area = w.place(still).unwrap().area;
-            w.add(ObjectType::Placeable, "chest", "chest", area, AT.core())
-        };
         let turned = Transform::from_translation(AT).with_rotation(Quat::from_rotation_x(0.25));
         let walked = crate::scripting::objects::spawn_drawing(app.world_mut(), still, Transform::from_translation(AT));
         let drawn = crate::scripting::objects::spawn_drawing(app.world_mut(), chest, turned);
@@ -449,9 +466,12 @@ mod acting_places {
         /// Where the creature's step found its drawing as it began.
         #[derive(Resource, Default)]
         struct Began(Option<Vec3>);
+        let mut world = RulesWorld::default();
+        let id = creature(&mut world, "c", PARKED);
         let mut app = App::new();
-        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        rules::rules_into(app.world_mut(), world);
         app.add_message::<crate::render::vfx::PlaceTeleport>()
+            .add_message::<Placed>()
             .init_resource::<Began>()
             .add_schedule(schedule(CreatureStep))
             .add_systems(
@@ -464,14 +484,9 @@ mod acting_places {
                 )
                     .chain(),
             );
-        let id = creature(&mut app, "c", PARKED);
         let drawn = crate::scripting::objects::spawn_drawing(app.world_mut(), id, Transform::from_translation(PARKED));
         // The script's SetPosition, in the frame, before the creature's turn.
-        {
-            let w = rules::rules_mut(app.world_mut());
-            w.place_mut(id).unwrap().position = PUT.core();
-            w.mark_placed(id);
-        }
+        script_place(&mut app, id, PUT);
         app.world_mut().insert_resource(PassCreature {
             id,
             entity: Some(drawn),
@@ -492,11 +507,12 @@ mod acting_places {
     /// 0x0055DDF0 reads +0x6C, +0x7C, +0x8C), not at its local offset from its parent.
     #[test]
     fn a_crust_node_is_placed_at_its_world_translation() {
+        let mut world = RulesWorld::default();
+        let id = creature(&mut world, "c", Vec3::ZERO);
         let mut app = App::new();
-        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        rules::rules_into(app.world_mut(), world);
         app.add_message::<crate::render::vfx::PlaceTeleport>()
             .add_systems(Update, places_to_world);
-        let id = creature(&mut app, "c", Vec3::ZERO);
         let creature = crate::scripting::objects::spawn_drawing(
             app.world_mut(),
             id,
@@ -527,11 +543,12 @@ mod acting_places {
     fn the_head_of_a_model_drawn_this_frame_gives_its_height() {
         // Fixture: the head node's height over the model's place, metres.
         const HEIGHT: f32 = 1.7;
+        let mut world = RulesWorld::default();
+        let id = creature(&mut world, "c", Vec3::ZERO);
         let mut app = App::new();
-        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        rules::rules_into(app.world_mut(), world);
         app.add_message::<crate::render::vfx::PlaceTeleport>()
             .add_systems(Update, places_to_world);
-        let id = creature(&mut app, "c", Vec3::ZERO);
         let creature =
             crate::scripting::objects::spawn_drawing(app.world_mut(), id, Transform::from_xyz(1.0, 2.0, 3.0));
         let head = app

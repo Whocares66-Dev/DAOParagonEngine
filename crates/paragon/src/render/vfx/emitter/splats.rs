@@ -41,7 +41,8 @@ pub(crate) fn draw_splats(
         .map(|c| c.map(|x| f32::from(x) / f32::from(u8::MAX)))
         .collect();
     let pool = splat_object_vertex_pool(splat.samples_width, splat.samples_height, records.len() as u32);
-    let (mut positions, mut frames) = (Vec::new(), Vec::new());
+    let mut positions = Vec::with_capacity(colours.len());
+    let mut frames = Vec::with_capacity(colours.len());
     for record in records {
         for (place, _) in &record.vertices {
             positions.push(place.to_array());
@@ -117,7 +118,7 @@ mod tests {
     /// mesh.
     fn draw(emitter: &Emitter, records: Vec<SplatRecord>, shown: Visibility) -> (World, Entity, Handle<Mesh>) {
         use bevy::asset::RenderAssetUsages;
-        use bevy::ecs::system::SystemState;
+        use bevy::ecs::system::RunSystemOnce;
         use bevy::mesh::PrimitiveTopology;
         let mut world = World::new();
         world.init_resource::<Assets<Mesh>>();
@@ -125,19 +126,30 @@ mod tests {
             .resource_mut::<Assets<Mesh>>()
             .add(Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()));
         let entity = world.spawn(shown).id();
-        let mesh = (entity, handle.clone());
-        let mut state: SystemState<(ResMut<Assets<Mesh>>, Query<&mut Visibility>)> = SystemState::new(&mut world);
-        let (mut meshes, mut visibility) = state.get_mut(&mut world).unwrap();
-        draw_splats(
-            &records,
-            paragon_core::rendering::emitter::sim::Live::of(emitter).splat_colour,
-            Some(&mesh),
-            emitter,
-            &mut meshes,
-            &mut VertexWrites::default(),
-            &mut visibility,
-        );
-        (world, entity, handle)
+        let mesh = (entity, handle);
+        world
+            .run_system_once_with(
+                |(InRef(emitter), InRef(records), InRef(mesh)): (
+                    InRef<Emitter>,
+                    InRef<[SplatRecord]>,
+                    InRef<(Entity, Handle<Mesh>)>,
+                ),
+                 mut meshes: ResMut<Assets<Mesh>>,
+                 mut visibility: Query<&mut Visibility>| {
+                    draw_splats(
+                        records,
+                        paragon_core::rendering::emitter::sim::Live::of(emitter).splat_colour,
+                        Some(mesh),
+                        emitter,
+                        &mut meshes,
+                        &mut VertexWrites::default(),
+                        &mut visibility,
+                    );
+                },
+                (emitter, records.as_slice(), &mesh),
+            )
+            .unwrap();
+        (world, entity, mesh.1)
     }
 
     /// The splats `records` of `emitter` drawn: each vertex's frame and colour.
