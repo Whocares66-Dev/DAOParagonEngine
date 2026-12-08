@@ -5,7 +5,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
 
-/// A particle vertex's TEXCOORD0.zw: the particle's frame (a share of its contact sheet's frames)
+/// A particle vertex's frame attributes: the particle's frame (a share of its contact sheet's frames)
 /// and the alternate decal's weight (vfx.rs, `shaders/dao_vfx.wesl`).
 pub const ATTRIBUTE_VFX_FRAME: bevy::mesh::MeshVertexAttribute = bevy::mesh::MeshVertexAttribute::new(
     "Vfx_Frame",
@@ -13,8 +13,7 @@ pub const ATTRIBUTE_VFX_FRAME: bevy::mesh::MeshVertexAttribute = bevy::mesh::Mes
     bevy::render::render_resource::VertexFormat::Float32x2,
 );
 
-/// A particle vertex's BINORMAL: the 68-byte vertex's +0x2C, the particle's axis B as `SetParticleVertexTangent`
-/// (0x005506B0) copies it (vfx emitter fill.rs, `shaders/dao_distortion.wesl`).
+/// The particle's axis B, used by `shaders/dao_distortion.wesl` (emitter `fill.rs`).
 pub const ATTRIBUTE_VFX_BINORMAL: bevy::mesh::MeshVertexAttribute = bevy::mesh::MeshVertexAttribute::new(
     "Vfx_Binormal",
     988_540_932,
@@ -24,15 +23,14 @@ pub const ATTRIBUTE_VFX_BINORMAL: bevy::mesh::MeshVertexAttribute = bevy::mesh::
 /// The uniform block of [`DaoVfx`], laid out as `shaders/dao_vfx.wesl`'s `DaoVfx`.
 #[derive(ShaderType, Clone, Copy, Debug, PartialEq)]
 pub struct DaoVfxParams {
-    /// mml_vUserColorMultiplier.
+    /// RGBA tint applied by the material family.
     pub user_colour: Vec4,
-    /// mml_vContactSheetParams (columns, rows, columns times rows), w 1 for a contact sheet.
+    /// Atlas columns, rows, frame count, and contact-sheet enable flag.
     pub contact_sheet: Vec4,
-    /// mml_vFogParams[0]: rgb, and w the intensity squared (0 where the level has no fog).
+    /// Fog RGB and squared intensity (zero disables distance fog).
     pub fog_colour: Vec4,
-    /// x one less the fog's cap (mml_vFogParams[1].x); y the family: 0 vfx0.psh, 1 vfx0_addv.psh, 2 SM2_VFX0.psh (no
-    /// fog); z 1 for a volume texture's (vfx0_volumetexture.psh, vfx0_vt_addv.psh); w 1 where alpha is tested above 0
-    /// (the VolTex families' states).
+    /// Fog floor, sprite family (0 blend, 1 additive, 2 unfogged), volume-texture flag,
+    /// and alpha-test flag. Kept in this order to preserve the shader's uniform ABI.
     pub misc: Vec4,
 }
 
@@ -117,18 +115,17 @@ impl Material for DaoVfx {
 /// The uniform block of [`DaoVfxMesh`], laid out as `shaders/dao_vfx_mesh.wesl`'s `DaoVfxMesh`.
 #[derive(ShaderType, Clone, Copy, Debug, PartialEq)]
 pub struct DaoVfxMeshParams {
-    /// mml_vUserColorMultiplier.
+    /// RGBA tint applied by the material family.
     pub user_colour: Vec4,
     /// aur_vExternalColor: the object's colour, a VFX mesh node's own (its MaterialColor, driven by its clips:
     /// vfx/playing.rs `drive_material_colour`), a mesh particle's from its age map, 1 for a plain mesh node.
     pub external_colour: Vec4,
-    /// mml_vFogParams[0]: rgb, and w the intensity squared (0 where the level has no fog).
+    /// Fog RGB and squared intensity (zero disables distance fog).
     pub fog_colour: Vec4,
-    /// x one less the fog's cap (mml_vFogParams[1].x); y mml_fOpacityMultiplier; z mml_fStartAlphaFresnel;
-    /// w mml_fEndAlphaFresnel.
+    /// Fog floor, opacity multiplier, and Fresnel fade start/end.
     pub misc: Vec4,
-    /// x mml_fInvertAlphaFresnel; y the family: 0 VFXChunky0.psh, 1 Reticle.psh (the texture alone), 2
-    /// ReticleTint.psh (the texture times the multiplier); z 1 where alpha is tested above 0 (Reticle.sta).
+    /// Fresnel inversion, mesh family (0 Chunky, 1 Reticle, 2 ReticleTint), alpha-test flag,
+    /// and an unused component. Reticles keep their original pass state.
     pub family: Vec4,
 }
 
@@ -203,3 +200,14 @@ impl Material for DaoVfxMesh {
         Ok(())
     }
 }
+
+// Kept here because the emitter module declaration is outside the compute integration scope.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "The scoped compute plugin is registered by the later VfxPlugin integration"
+    )
+)]
+#[path = "../vfx/emitter/compute.rs"]
+pub mod compute;
