@@ -4,7 +4,7 @@
 //! [`DaoTerrain`] Terrain.mat's "HighLod", Terrain1 (`shaders/dao_terrain.wesl`); [`DaoTree`] the
 //! SpeedTree materials' branches, fronds and leaf cards (`shaders/dao_tree.wesl`).
 
-use crate::render::material::character::face_heads;
+use crate::render::material::character::{CharacterLights, face_heads, sync_character_lights};
 use crate::render::material::effects::{DaoVfx, DaoVfxMesh};
 use crate::render::material::sky::{DaoClouds, DaoSky};
 use crate::render::material::static_mesh::{SceneLights, StaticInstances, upload_static_lighting, write_scene_lights};
@@ -12,7 +12,7 @@ use crate::render::material::terrain::{DaoTerrain, DaoVista};
 use crate::render::material::tree::DaoTree;
 use crate::render::material::water::{DaoFlowingWater, DaoLava, DaoWater};
 use crate::render::state::Draw;
-use bevy::asset::{RenderAssetUsages, embedded_asset};
+use bevy::asset::{AssetEventSystems, RenderAssetUsages, embedded_asset};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::render::{ExtractSchedule, RenderApp};
@@ -94,7 +94,9 @@ impl Plugin for DaoMaterialPlugin {
         embedded_asset!(app, "shaders/dao_vfx.wesl");
         embedded_asset!(app, "shaders/dao_vfx_mesh.wesl");
         embedded_asset!(app, "shaders/dao_tree.wesl");
-        app.init_resource::<StaticInstances>().init_resource::<SceneLights>();
+        app.init_resource::<StaticInstances>()
+            .init_resource::<SceneLights>()
+            .init_resource::<CharacterLights>();
         app.add_plugins((
             MaterialPlugin::<DaoStatic>::default(),
             MaterialPlugin::<DaoCharacter>::default(),
@@ -115,7 +117,13 @@ impl Plugin for DaoMaterialPlugin {
             PostUpdate,
             upload_static_lighting.after(crate::render::lights::flicker_statics),
         )
-        .add_systems(PostUpdate, face_heads.after(TransformSystems::Propagate));
+        .add_systems(PostUpdate, face_heads.after(TransformSystems::Propagate))
+        .add_systems(
+            PostUpdate,
+            sync_character_lights
+                .after(crate::render::lights::flicker_statics)
+                .before(AssetEventSystems),
+        );
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
             render.add_systems(ExtractSchedule, write_scene_lights);
         }
@@ -357,7 +365,7 @@ fn fragment() -> @location(0) vec4<f32> {
     }
 
     #[test]
-    fn static_fragment_links_and_validates_with_read_only_storage() {
+    fn fragments_link_and_validate_with_read_only_storage() {
         use bevy::asset::Assets;
         use bevy::shader::{Shader, ShaderCache, ShaderCacheSource, ShaderDefVal};
 
@@ -401,29 +409,52 @@ fn fragment() -> @location(0) vec4<f32> {
             let shader = Shader::from_wesl(source, path);
             cache.set_shader(shaders.add(shader.clone()).id(), shader);
         }
-        let shader = Shader::from_wesl(
-            include_str!("shaders/dao_static.wesl"),
-            "embedded://paragon/render/shaders/dao_static.wesl",
-        );
-        let id = shaders.add(shader.clone()).id();
-        cache.set_shader(id, shader);
-        let wgsl = cache
-            .get(0, id, &[ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3)])
-            .unwrap();
-        let module =
-            naga::front::wgsl::parse_str(&wgsl).unwrap_or_else(|error| panic!("{}", error.emit_to_string(&wgsl)));
-        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
-            .validate(&module)
-            .unwrap();
+        for (path, source, storage_bindings) in [
+            (
+                "embedded://paragon/render/shaders/dao_static.wesl",
+                include_str!("shaders/dao_static.wesl"),
+                15..=17,
+            ),
+            (
+                "embedded://paragon/render/shaders/dao_character.wesl",
+                include_str!("shaders/dao_character.wesl"),
+                31..=31,
+            ),
+        ] {
+            let shader = Shader::from_wesl(source, path);
+            let id = shaders.add(shader.clone()).id();
+            cache.set_shader(id, shader);
+            let wgsl = cache
+                .get(0, id, &[ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3)])
+                .unwrap();
+            let module =
+                naga::front::wgsl::parse_str(&wgsl).unwrap_or_else(|error| panic!("{}", error.emit_to_string(&wgsl)));
+            let info =
+                naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
+                    .validate(&module)
+                    .unwrap();
 
-        for binding in 15..=17 {
-            assert!(module.global_variables.iter().any(|(_, var)| {
-                var.binding == Some(naga::ResourceBinding { group: 3, binding })
-                    && var.space
-                        == naga::AddressSpace::Storage {
-                            access: naga::StorageAccess::LOAD,
-                        }
-            }));
+            for binding in storage_bindings {
+                assert!(module.global_variables.iter().any(|(_, var)| {
+                    var.binding == Some(naga::ResourceBinding { group: 3, binding })
+                        && var.space
+                            == naga::AddressSpace::Storage {
+                                access: naga::StorageAccess::LOAD,
+                            }
+                }));
+            }
+
+            let spirv = naga::back::spv::write_vec(&module, &info, &naga::back::spv::Options::default(), None).unwrap();
+            assert_eq!(spirv[0], 0x0723_0203);
+            let (_, translation) = naga::back::msl::write_string(
+                &module,
+                &info,
+                &naga::back::msl::Options::default(),
+                &Default::default(),
+            )
+            .unwrap();
+            assert_eq!(translation.entry_point_names.len(), 1);
+            assert!(translation.entry_point_names[0].is_ok());
         }
     }
 

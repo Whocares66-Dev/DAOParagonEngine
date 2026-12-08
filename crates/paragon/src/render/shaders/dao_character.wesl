@@ -13,9 +13,9 @@
 // - the fog (TEXCOORD7.x): exp(-d^2 I^2), at most 1, against one less the fog's cap.
 //
 // The pixel shader, in the game's gamma space as the game draws: the normal map (x in alpha, y in
-// green) along the tangent and binormal; up to four point lights, the figure's (g_vLightParams
-// [0]/[1], [5]/[6], [7]/[8]: elgara-agent's notes, the area's three fills, never the level's
-// lamps), each cos^2 of a quarter turn over its reach, by N.L, with a Blinn highlight of
+// green) along the tangent and binormal; the figure's point lights from the shared storage buffer
+// (the original registers were g_vLightParams [0]/[1], [5]/[6], [7]/[8]), each cos^2 of a quarter
+// turn over its reach, by N.L, with a Blinn highlight of
 // exponent the specular mask's alpha x 255 + 1; the sun (g_vLightParams[2]/[3]). Ch1ArmTnt's
 // colour is the diffuse texture times the skin's colour by the tint mask's alpha (1 to C8, by
 // the mask's alpha times C0's), then lerped to the tint's colour (C2, C4, C6 by the mask's red,
@@ -80,11 +80,8 @@ struct DaoCharacter {
     sun_color: vec4<f32>,     // g_vLightParams[3]
     tint: vec4<f32>,          // mml_vTintColor
     falloff: vec4<f32>,       // mml_vFalloffParams
-    // x mml_fOpacityMultiplier, y mml_fSpecularReflectionMult, z the point lights given,
-    // w g_vCameraPosition.w
+    // x mml_fOpacityMultiplier, y mml_fSpecularReflectionMult, w g_vCameraPosition.w
     misc: vec4<f32>,
-    light_position_reach: array<vec4<f32>, 4>, // in Bevy's space
-    light_color: array<vec4<f32>, 4>,
     // x: 0 Ch1ArmTnt, 1 Ch1NoTnt, 2 a colour baked in its family's way; y 1 where cut out below
     // half the texture's alpha; z 1 where the alpha written is the decal's times the opacity (Ch1Alph); w 1
     // where the emissive mask is added
@@ -112,6 +109,12 @@ struct DaoCharacter {
     age_normal: array<vec4<f32>, 3>,    // mml_fAgeBlendWeight[3] to [5] (variant 4)
     family: vec4<f32>,                  // x 1 for Ch2: the vertex's normal, no normal map
     alpha_test: vec4<f32>,              // the pass state's alpha test: x the function (26 to 33), y the reference, z 1 if tested
+    light_slice: vec4<u32>,            // x first row, y row count
+};
+
+struct CharacterLightData {
+    pos_reach: vec4<f32>,
+    color: vec4<f32>,
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoCharacter;
@@ -141,6 +144,7 @@ struct DaoCharacter {
 @group(constants::MATERIAL_BIND_GROUP) @binding(28) var gore_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(29) var remote_decal_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(30) var remote_decal_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(31) var<storage, read> character_lights: array<CharacterLightData>;
 
 // Read rows directly from the uniform buffer; no 192-byte array argument or uniform pointer.
 // n^T M n, with the rows of the red, green and blue matrices in that order.
@@ -257,12 +261,12 @@ fn face_lit(p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, to_eye: vec3<f32>, strengt
     var total: Lit;
     total.diffuse = vec3<f32>(0.0);
     total.specular = vec3<f32>(0.0);
-    let count = u32(material.misc.z);
-    for (var i = 0u; i < count; i++) {
-        let to_light = material.light_position_reach[i].xyz - p;
+    for (var i = 0u; i < material.light_slice.y; i++) {
+        let light = character_lights[material.light_slice.x + i];
+        let to_light = light.pos_reach.xyz - p;
         let d = max(length(to_light), 0.001);
-        let f = lamp_falloff(to_light, material.light_position_reach[i].w);
-        let lit = face_light(p, n, v, to_light / d, material.light_color[i].rgb, f, strength, rim_view, m);
+        let f = lamp_falloff(to_light, light.pos_reach.w);
+        let lit = face_light(p, n, v, to_light / d, light.color.rgb, f, strength, rim_view, m);
         total.diffuse += lit.diffuse;
         total.specular += lit.specular;
     }
@@ -314,14 +318,13 @@ fn hair(in: VertexOutput) -> vec4<f32> {
     var diffuse = vec3<f32>(0.0);
     var first = vec3<f32>(0.0);
     var second = vec3<f32>(0.0);
-    // The three point lights ([0]/[1], [5]/[6], [7]/[8]; Hair0.psh has no fourth and no effect's light).
-    let count = min(u32(material.misc.z), 3u);
-    for (var i = 0u; i < count; i++) {
-        let to_light = material.light_position_reach[i].xyz - p;
+    for (var i = 0u; i < material.light_slice.y; i++) {
+        let light = character_lights[material.light_slice.x + i];
+        let to_light = light.pos_reach.xyz - p;
         let d = max(length(to_light), 0.001);
         let l = to_light / d;
-        let fall = lamp_falloff(to_light, material.light_position_reach[i].w);
-        let colour = material.light_color[i].rgb;
+        let fall = lamp_falloff(to_light, light.pos_reach.w);
+        let colour = light.color.rgb;
         let along = dot(strand, normalize(v + l));
         let s = sqrt(max(1.0 - along * along, 1e-6));
         diffuse += fall * max(dot(n, l) * 0.75 + 0.25, 0.0) * colour;
@@ -379,7 +382,7 @@ fn probe_ambient(geometric: vec3<f32>) -> vec3<f32> {
 // Eye.mat's Default semantic (variant 6): Eye0.vsh with Eye0.psh (DAOElgaraShaders listings, eye0.vsh.asm and
 // eye0.psh.asm, read 2026-10-23), in the game's gamma space. Two normals from two maps (x in alpha, y in green),
 // the iris's and sclera's (smpNormalMap) and the cornea's (smpCorneaNormalMap, bound in the specular mask's slot).
-// The diffuse: the three point lights ([0]/[1], [5]/[6], [7]/[8]; the shader has no fourth and no effect's light),
+// The diffuse: the figure's point lights (Eye0.psh originally used [0]/[1], [5]/[6], [7]/[8]),
 // each cos^2 of a quarter turn over its reach by max(N.L, 0) with the iris's normal, and the sun the same, plus the
 // probe's ambient; the colour: the diffuse texture lerped to the tint's C2, C4, C6 by the tint mask's channels
 // times C0 (unclamped, `lrp_pp`). The highlight is white and needs no light: (N.V)^z x (1 - a) x w for the sclera
@@ -399,12 +402,12 @@ fn eye(in: VertexOutput) -> vec4<f32> {
     let cornea = normalize(cm.x * t + cm.y * b + sqrt(max(1.0 - dot(cm, cm), 0.0)) * geometric);
 
     var diffuse = vec3<f32>(0.0);
-    let count = min(u32(material.misc.z), 3u);
-    for (var i = 0u; i < count; i++) {
-        let to_light = material.light_position_reach[i].xyz - p;
+    for (var i = 0u; i < material.light_slice.y; i++) {
+        let light = character_lights[material.light_slice.x + i];
+        let to_light = light.pos_reach.xyz - p;
         let d = max(length(to_light), 0.001);
-        let f = lamp_falloff(to_light, material.light_position_reach[i].w);
-        diffuse += f * max(dot(n, to_light / d), 0.0) * material.light_color[i].rgb;
+        let f = lamp_falloff(to_light, light.pos_reach.w);
+        diffuse += f * max(dot(n, to_light / d), 0.0) * light.color.rgb;
     }
     if (material.sun_direction.w > 0.0) {
         diffuse += max(dot(n, -material.sun_direction.xyz), 0.0) * material.sun_color.rgb;
@@ -442,8 +445,8 @@ fn eyelash(in: VertexOutput) -> vec4<f32> {
 
 // HairAlpha.mat's LOD2 and LOD3 semantics (variant 8): Hair2.vsh with Hair2.psh (hair2.vsh.asm, hair2.psh.asm, read
 // 2026-10-23), drawn in one pass by Character.sta (opaque: no blending, no alpha test, depth written; "the low-LOD hair
-// only renders the opaque bits", the .mat says), where Hair0's are four. No highlight: the three point lights ([0]/[1],
-// [5]/[6], [7]/[8]; no effect's light), each cos^2 of a quarter turn over its reach by max(N.L x 0.75 + 0.25, 0), and
+// only renders the opaque bits", the .mat says), where Hair0's are four. No highlight: the figure's point lights,
+// each cos^2 of a quarter turn over its reach by max(N.L x 0.75 + 0.25, 0), and
 // the sun the same with no fall-off, plus Hair2.vsh's COLOR (the probe's irradiance and g_vLightParams[4], no rim
 // raise), times the colour Hair0 takes: C2 x green + C4 x noise + C6 x (1 - green) of the packed texture and the tint
 // noise at the coordinates times mml_vHairParameters.w. Then the remote material, the tint's divide and the fog; the
@@ -455,12 +458,12 @@ fn hair2(in: VertexOutput) -> vec4<f32> {
     let n = normalize(in.world_normal);
     let packed = textureSample(decal_texture, decal_sampler, in.uv);
     var lit = vec3<f32>(0.0);
-    let count = min(u32(material.misc.z), 3u);
-    for (var i = 0u; i < count; i++) {
-        let to_light = material.light_position_reach[i].xyz - p;
+    for (var i = 0u; i < material.light_slice.y; i++) {
+        let light = character_lights[material.light_slice.x + i];
+        let to_light = light.pos_reach.xyz - p;
         let d = max(length(to_light), 0.001);
-        let f = lamp_falloff(to_light, material.light_position_reach[i].w);
-        lit += f * max(dot(n, to_light / d) * 0.75 + 0.25, 0.0) * material.light_color[i].rgb;
+        let f = lamp_falloff(to_light, light.pos_reach.w);
+        lit += f * max(dot(n, to_light / d) * 0.75 + 0.25, 0.0) * light.color.rgb;
     }
     if (material.sun_direction.w > 0.0) {
         lit += max(dot(n, -material.sun_direction.xyz) * 0.75 + 0.25, 0.0) * material.sun_color.rgb;
@@ -544,12 +547,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     var diffuse = vec3<f32>(0.0);
     var specular = vec3<f32>(0.0);
-    let count = u32(material.misc.z);
-    for (var i = 0u; i < count; i++) {
-        let to_light = material.light_position_reach[i].xyz - p;
+    for (var i = 0u; i < material.light_slice.y; i++) {
+        let light = character_lights[material.light_slice.x + i];
+        let to_light = light.pos_reach.xyz - p;
         let d = max(length(to_light), 0.001);
-        let fall = lamp_falloff(to_light, material.light_position_reach[i].w);
-        let lit = blinn_phong_light(n, v, to_light / d, material.light_color[i].rgb, exponent);
+        let fall = lamp_falloff(to_light, light.pos_reach.w);
+        let lit = blinn_phong_light(n, v, to_light / d, light.color.rgb, exponent);
         diffuse += fall * lit.diffuse;
         specular += fall * lit.specular;
     }
