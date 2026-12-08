@@ -43,7 +43,7 @@
 // The sun's shadow maps (smpShadowPartition1 and 2) are read as the game reads them (dao_shadow.wesl),
 // drawn from the figures alone and fitted to them as the game's are (shadow.rs). Not yet: the depth for depth of field (oC1).
 
-import paragon::render::shaders::dao_common::{game_axes, blinn_phong_light, probe_irradiance, apply_fog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, half_lambert_squared};
+import paragon::render::shaders::dao_common::{game_axes, blinn_phong_light, apply_fog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, half_lambert_squared};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_functions::get_tag;
 import bevy_pbr::render::mesh_view_bindings::view;
@@ -87,7 +87,6 @@ struct StaticInstance {
     lamp_count: vec4<f32>, // x: the point lights given
 };
 @group(constants::MATERIAL_BIND_GROUP) @binding(15) var<storage, read> instances: array<StaticInstance>;
-var<private> inst: StaticInstance;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var decal_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var decal_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var lightmap_texture: texture_2d<f32>;
@@ -144,9 +143,17 @@ fn relief_uv(uv: vec2<f32>, eye: vec4<f32>, depth: f32) -> vec2<f32> {
     return found;
 }
 
+// Evaluate the room probe's 3x(4x4) irradiance directly from read-only storage without copying 192 bytes into private registers.
+fn instance_irradiance(inst: ptr<storage, StaticInstance, read>, n: vec4<f32>) -> vec3<f32> {
+    let r = dot(n.x * (*inst).irradiance[0] + n.y * (*inst).irradiance[1] + n.z * (*inst).irradiance[2] + (*inst).irradiance[3], n);
+    let g = dot(n.x * (*inst).irradiance[4] + n.y * (*inst).irradiance[5] + n.z * (*inst).irradiance[6] + (*inst).irradiance[7], n);
+    let b = dot(n.x * (*inst).irradiance[8] + n.y * (*inst).irradiance[9] + n.z * (*inst).irradiance[10] + (*inst).irradiance[11], n);
+    return vec3<f32>(r, g, b);
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    inst = instances[get_tag(in.instance_index)];
+    let inst = &instances[get_tag(in.instance_index)];
     let variant = u32(material.variant.x);
     let prop = variant == 4u || variant == 5u || variant == 6u;
     if (variant == 3u) {
@@ -190,20 +197,20 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // Static3.psh: lightmap, ambient, and the lamps' and sun's diffuse (Static3.vsh's COLOR0) by
         // the lightmap's alpha, times the diffuse texture; the tint is a lerp towards its colour. Static3_Alpha.psh
         // writes the texture's alpha times the opacity, not the opacity.
-        let lm = textureSample(lightmap_texture, lightmap_sampler, in.uv_b * inst.lightmap_offset_scale.zw + inst.lightmap_offset_scale.xy);
+        let lm = textureSample(lightmap_texture, lightmap_sampler, in.uv_b * (*inst).lightmap_offset_scale.zw + (*inst).lightmap_offset_scale.xy);
         var vertex = vec3<f32>(0.0);
         let sun_on = select(0.0, 1.0, material.sun_direction.w > 0.0);
         if (sm2) {
             // SM2_Static3.vsh: the first lamp and the sun, each by the half-lambert squared.
-            if (inst.lamp_count.x >= 1.0) {
-                let to_light = inst.light_position_reach[0].xyz - p;
-                vertex += half_lambert_squared(dot(geometric, normalize(to_light))) * lamp_falloff(to_light, inst.light_position_reach[0].w) * inst.light_color[0].rgb;
+            if ((*inst).lamp_count.x >= 1.0) {
+                let to_light = (*inst).light_position_reach[0].xyz - p;
+                vertex += half_lambert_squared(dot(geometric, normalize(to_light))) * lamp_falloff(to_light, (*inst).light_position_reach[0].w) * (*inst).light_color[0].rgb;
             }
             vertex += half_lambert_squared(dot(geometric, -material.sun_direction.xyz)) * material.sun_color.rgb * sun_on;
         } else {
-            for (var i = 0u; i < min(u32(inst.lamp_count.x), 2u); i++) {
-                let to_light = inst.light_position_reach[i].xyz - p;
-                vertex += saturate(dot(geometric, normalize(to_light))) * lamp_falloff(to_light, inst.light_position_reach[i].w) * inst.light_color[i].rgb;
+            for (var i = 0u; i < min(u32((*inst).lamp_count.x), 2u); i++) {
+                let to_light = (*inst).light_position_reach[i].xyz - p;
+                vertex += saturate(dot(geometric, normalize(to_light))) * lamp_falloff(to_light, (*inst).light_position_reach[i].w) * (*inst).light_color[i].rgb;
             }
             vertex += saturate(dot(geometric, -material.sun_direction.xyz)) * material.sun_color.rgb * sun_on;
         }
@@ -221,9 +228,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let mask = textureSample(specular_texture, specular_sampler, uv);
         let power = mask.a * 255.0 + 1.0;
         var lights = vec3<f32>(0.0);
-        if (inst.lamp_count.x >= 1.0) {
-            let to_light = inst.light_position_reach[0].xyz - p;
-            lights += half_lambert_squared(dot(geometric, normalize(to_light))) * lamp_falloff(to_light, inst.light_position_reach[0].w) * inst.light_color[0].rgb;
+        if ((*inst).lamp_count.x >= 1.0) {
+            let to_light = (*inst).light_position_reach[0].xyz - p;
+            lights += half_lambert_squared(dot(geometric, normalize(to_light))) * lamp_falloff(to_light, (*inst).light_position_reach[0].w) * (*inst).light_color[0].rgb;
         }
         if (material.sun_direction.w > 0.0) {
             lights += half_lambert_squared(dot(geometric, -material.sun_direction.xyz)) * material.sun_color.rgb;
@@ -233,11 +240,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         if (prop) {
             // Prop1.vsh's COLOR (v1): the ambient and the probe's irradiance, no lightmap, the lights whole.
             let g = vec4<f32>(geometric.x, -geometric.z, geometric.y, 1.0);
-            let probe = probe_irradiance(inst.irradiance, g);
+            let probe = instance_irradiance(inst, g);
             lit = lights + material.ambient.rgb + probe;
             emissive = textureSample(emissive_texture, emissive_sampler, in.uv).rgb;
         } else {
-            let lightmap = textureSample(lightmap_texture, lightmap_sampler, in.uv_b * inst.lightmap_offset_scale.zw + inst.lightmap_offset_scale.xy);
+            let lightmap = textureSample(lightmap_texture, lightmap_sampler, in.uv_b * (*inst).lightmap_offset_scale.zw + (*inst).lightmap_offset_scale.xy);
             lit = lights * lightmap.a + lightmap.rgb + material.ambient.rgb;
         }
         let rim_edge = 1.0 - dot(geometric, v);
@@ -265,12 +272,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // The point lights: cos^2 of a quarter turn over the reach, by N.L, and a Blinn highlight.
     var diffuse = vec3<f32>(0.0);
     var specular = vec3<f32>(0.0);
-    let count = min(u32(inst.lamp_count.x), 16u);
+    let count = min(u32((*inst).lamp_count.x), 16u);
     for (var i = 0u; i < count; i++) {
-        let to_light = inst.light_position_reach[i].xyz - p;
+        let to_light = (*inst).light_position_reach[i].xyz - p;
         let d = max(length(to_light), 0.001);
-        let fall = lamp_falloff(to_light, inst.light_position_reach[i].w);
-        let lit = blinn_phong_light(n, v, to_light / d, inst.light_color[i].rgb, exponent);
+        let fall = lamp_falloff(to_light, (*inst).light_position_reach[i].w);
+        let lit = blinn_phong_light(n, v, to_light / d, (*inst).light_color[i].rgb, exponent);
         diffuse += fall * lit.diffuse;
         // Static1_Fast.psh works out no highlight for the lamps.
         if (!fast) {
@@ -297,9 +304,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     // The dynamic shadow, from the sun's maps, is 1 until they're drawn; the game never shadows a
-    // surface facing away from the sun (r2.x = max(shadow, 1 - saturate(N.-sun * 10))).
-    let shadow = max(sun_shadow_taps(p, fast), 1.0 - saturate(dot(n, -material.sun_direction.xyz) * 10.0));
-    let lightmap_uv = in.uv_b * inst.lightmap_offset_scale.zw + inst.lightmap_offset_scale.xy;
+    // surface facing away from the sun (r2.x = max(shadow, 1 - saturate(N.-sun * 10))). Skip the
+    // shadow map lookup entirely when the surface faces away from the sun.
+    let back_face = 1.0 - saturate(dot(n, -material.sun_direction.xyz) * 10.0);
+    var shadow = 1.0;
+    if (back_face < 1.0) {
+        shadow = max(sun_shadow_taps(p, fast), back_face);
+    }
+    let lightmap_uv = in.uv_b * (*inst).lightmap_offset_scale.zw + (*inst).lightmap_offset_scale.xy;
     // A prop has no lightmap: its lamps and sun count whole, as under a lightmap of alpha 1 and no
     // colour (Prop1.psh adds them to the ambient straight, and its highlight is not lowered).
     let lightmap = select(textureSample(lightmap_texture, lightmap_sampler, lightmap_uv), vec4<f32>(0.0, 0.0, 0.0, 1.0), prop);
@@ -313,7 +325,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // The probe in the game's space: Bevy's (x, y, z) is the game's (x, -z, y). Prop1.vsh works
         // per vertex on the vertex's normal; per pixel on the same normal here.
         let g = vec4<f32>(geometric.x, -geometric.z, geometric.y, 1.0);
-        ambient += probe_irradiance(inst.irradiance, g);
+        ambient += instance_irradiance(inst, g);
     }
     let total_diffuse = diffuse * shadow * lightmap.a + lightmap.rgb * lightmap_kept + ambient;
 
