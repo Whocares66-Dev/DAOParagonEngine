@@ -34,15 +34,15 @@ use crate::scripting::rules;
 use bevy::animation::{ActiveAnimation, AnimationPlayer, RepeatAnimation, graph::AnimationNodeIndex};
 use bevy::app::{AnimationSystems, PostUpdate};
 use bevy::ecs::lifecycle::HookContext;
-use bevy::ecs::system::{SystemParam, SystemState};
+use bevy::ecs::system::SystemParam;
 use bevy::ecs::world::DeferredWorld;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::animation::clip_end::{AnimationDone, EndedClip, clip_done};
 use paragon_core::animation::clip_set::{Sampling, WeightTween, normal_weight, share_weight};
 use paragon_core::animation::playing::PlayingRows;
-use paragon_core::world::game::Data;
 use paragon_core::world::state::object_table::ObjectId;
+use paragon_core::world::{WorldState, game::Data};
 
 /// The blend the animation set's Done plays the next clip at: the blend code 3.0, a third of a second
 /// (`OnAnimEventAnimationDone` 0x00696C50).
@@ -645,62 +645,59 @@ fn ended_clip(
 /// are its performer's (the graph it plays); a player with none plays every clip as the normal tree's. A set whose body
 /// has no rows yet (put on its drawing in this frame's commands, not yet applied) waits a frame.
 ///
-/// Exclusive: the main clip's end raises its Done once (0x00696C50) for a script object, which core carries out over
-/// the whole world (a deactivation pending: nothing is handed on then; a clip still current has its root motion's end
-/// time and flags cleared after). A set whose Done is raised this frame has the rest of its frame after core's Done, in
-/// the sets' order.
-pub fn advance(world: &mut World, frame: &mut SystemState<Advancing>) {
-    let has_rules = rules::has_rules(world);
-    let install = crate::world::level::Install::of(world);
+/// A main clip's Done can deactivate its script object. Apply that rule before handing off to the next clip, in
+/// the order the sets raised Done and before Bevy advances the players.
+pub fn advance(
+    mut commands: Commands,
+    mut frame: Advancing,
+    rules: Option<Res<WorldState>>,
+    install: Option<Res<crate::world::level::Install>>,
+) {
     let plain = ClipKinds::default();
-    let (dt, raised) = {
-        let Ok(mut f) = frame.get_mut(world) else { return };
-        let dt = f.time.delta_secs();
-        let mut raised = Vec::new();
-        for (entity, mut set, mut player, performer, naming) in &mut f.sets {
-            let Some(mut rows) = f.rows.of_mut(entity) else {
-                continue;
-            };
-            let kinds = performer.map_or(&plain, |p| &p.kinds);
-            // The main clip's end raises its Done once (0x00696C50).
-            if !set.done_raised
-                && set.done(&player)
-                && let (Some(object), true) = (crate::scripting::objects::named_in(&f.ids, naming), has_rules)
-            {
-                set.done_raised = true;
-                raised.push((
-                    entity,
-                    object,
-                    ended_clip(&set, &rows, &player, kinds, install.as_deref()),
-                ));
-                continue;
-            }
-            advance_set(&mut set, &mut rows, &mut player, kinds, dt);
-        }
-        (dt, raised)
-    };
-    for (entity, object, ended) in raised {
-        // The Done's deactivation runs over the rules' game, its effects taken off inside the call with the tables.
-        let done = match ended {
-            Some((clip, playing)) => rules::with_tables(world, |game| clip_done(game, object, clip, playing)),
-            None => AnimationDone::Handled,
+    let dt = frame.time.delta_secs();
+    let install = install.as_deref().map(|i| i.0.as_ref());
+    for (entity, mut set, mut player, performer, naming) in &mut frame.sets {
+        let Some(mut rows) = frame.rows.of_mut(entity) else {
+            continue;
         };
-        let Ok(mut f) = frame.get_mut(world) else { continue };
-        if let Ok((_, mut set, mut player, performer, _)) = f.sets.get_mut(entity)
-            && let Some(mut rows) = f.rows.of_mut(entity)
+        let kinds = performer.map_or(&plain, |p| &p.kinds);
+        if rules.is_some()
+            && !set.done_raised
+            && set.done(&player)
+            && let Some(object) = crate::scripting::objects::named_in(&frame.ids, naming)
         {
-            if done == AnimationDone::Deactivated {
-                // Deactivated in place of the next play (0x00696CC7): nothing is handed on.
-                set.next.clear();
-            }
-            advance_set(
-                &mut set,
-                &mut rows,
-                &mut player,
-                performer.map_or(&plain, |p| &p.kinds),
-                dt,
-            );
+            set.done_raised = true;
+            let ended = ended_clip(&set, &rows, &player, kinds, install);
+            commands.queue(move |world: &mut World| -> Result {
+                let done = match ended {
+                    Some((clip, playing)) => rules::with_tables(world, |game| clip_done(game, object, clip, playing)),
+                    None => AnimationDone::Handled,
+                };
+                world.run_system_cached_with(finish_done, (entity, done, dt))?;
+                Ok(())
+            });
+            continue;
         }
+        advance_set(&mut set, &mut rows, &mut player, kinds, dt);
+    }
+}
+
+fn finish_done(In((entity, done, dt)): In<(Entity, AnimationDone, f32)>, mut frame: Advancing) {
+    if let Ok((_, mut set, mut player, performer, _)) = frame.sets.get_mut(entity)
+        && let Some(mut rows) = frame.rows.of_mut(entity)
+    {
+        if done == AnimationDone::Deactivated {
+            // Deactivated in place of the next play (0x00696CC7).
+            set.next.clear();
+        }
+        let plain = ClipKinds::default();
+        advance_set(
+            &mut set,
+            &mut rows,
+            &mut player,
+            performer.map_or(&plain, |p| &p.kinds),
+            dt,
+        );
     }
 }
 

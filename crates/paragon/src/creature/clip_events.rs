@@ -30,11 +30,15 @@ use crate::scripting::performer::Performer;
 use crate::scripting::rules;
 use crate::scripting::{Draws, ObjectDrawings, ScriptTrace};
 use crate::world::level::Install;
-use bevy::ecs::system::{SystemParam, SystemState};
+use bevy::ecs::system::SystemParam;
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use paragon_core::animation::clip_events::{ClipEvent, ClipEventBody, ClipEventKind, hand_out_clip_events};
+use paragon_core::game::combat::CreatureData;
+use paragon_core::game_modes::game_mode_controller::GameModeController;
+use paragon_core::world::WorldState;
 use paragon_core::world::state::object_table::ObjectId;
+use paragon_core::world::state::timer::WorldClock;
 use std::sync::Arc;
 
 /// A playhead of `entity` crossed a mark of a clip: the mark's number in the clip's `.evt` file, the clip's file, and
@@ -98,95 +102,80 @@ pub fn add_events(file: &str, events: &[paragon_assets::ClipEvent], clip: &mut A
 /// entity that is no object of the script world has no game to tell, and a cutscene's actor tells the game nothing
 /// (0x007CE560).
 ///
-/// Exclusive, in the client pass: core's hand-out runs over the whole world, so the body answers it from what was read
-/// of the creatures before the call and makes its writes after it, in the order they were asked ([`EventBody`]). The
-/// one answer core waits on, whether a figure has a head part's node, is read before the call for every creature with a
-/// decapitation waiting.
+/// The rule can change the script world, so dispatch it through a command. Its synchronous head lookup uses a
+/// snapshot of the named nodes for pending decapitations. Body writes run in dispatch order before movement.
 pub(crate) fn hand_out(
-    world: &mut World,
-    frame: &mut SystemState<HandOutFrame>,
-    bodies: &mut SystemState<Bodies>,
+    mut commands: Commands,
+    mut frame: HandOutFrame,
+    state: Option<ResMut<WorldState>>,
+    clock: Option<Res<WorldClock>>,
+    mode: Option<Res<GameModeController>>,
     mut decapitating: Local<HashSet<u32>>,
 ) {
-    let has_rules = rules::has_rules(world);
-    let waiting = has_rules && rules::rules(world).clip_events.waiting() > 0;
-    let (raised, install, heads) = {
-        let Ok(mut f) = frame.get_mut(world) else { return };
-        if !has_rules {
-            f.crossed.clear();
-            return;
-        }
-        let (objects, ids) = (&f.objects, &f.ids);
-        let raised: Vec<ClipEvent> = f
-            .crossed
-            .read()
-            .filter_map(|mark| {
-                let Ok((draws, false)) = objects.get(mark.entity) else {
-                    return None;
-                };
-                Some(ClipEvent {
-                    owner: ids.get(draws.0).ok()?.0,
-                    kind: ClipEventKind::of(mark.id),
-                    clip: mark.clip.clone(),
-                    text: mark.text.clone(),
-                })
-            })
-            .collect();
-        if raised.is_empty() && !waiting {
-            return;
-        }
-        decapitating.extend(
-            raised
-                .iter()
-                .filter(|e| e.kind == ClipEventKind::Decapitate)
-                .map(|e| e.owner),
-        );
-        // The names of the nodes of each figure a decapitation waiting may walk (`UpdateHeadPartVisibility`
-        // 0x006A6B90's lookup), by its object.
-        let heads: HashMap<u32, Vec<String>> = decapitating
-            .iter()
-            .filter_map(|&owner| {
-                let figure = f.figures.get(f.drawings.entity(owner)?).ok()?.entity();
-                let names = f
-                    .children
-                    .iter_descendants(figure)
-                    .filter_map(|n| f.names.get(n).ok().map(|n| n.as_str().to_owned()))
-                    .collect();
-                Some((owner, names))
-            })
-            .collect();
-        (raised, f.install.as_deref().map(|i| i.0.clone()), heads)
+    let Some(mut state) = state else {
+        frame.crossed.clear();
+        return;
     };
-    if !raised.is_empty() {
-        let w = rules::rules_mut(world);
-        for event in raised {
-            w.clip_events.raise(event);
+    for mark in frame.crossed.read() {
+        let Ok((draws, false)) = frame.objects.get(mark.entity) else {
+            continue;
+        };
+        let Ok(&ObjectId(owner)) = frame.ids.get(draws.0) else {
+            continue;
+        };
+        let kind = ClipEventKind::of(mark.id);
+        if kind == ClipEventKind::Decapitate {
+            decapitating.insert(owner);
         }
+        state.clip_events.raise(ClipEvent {
+            owner,
+            kind,
+            clip: mark.clip.clone(),
+            text: mark.text.clone(),
+        });
     }
-    if rules::rules(world).clip_events.waiting() == 0 {
+    if state.clip_events.waiting() == 0
+        || clock.is_some_and(|c| c.world_held() || c.paused())
+        || mode.is_some_and(|m| !m.runs_world())
+    {
         return;
     }
-    // Core's hand-out hears every waiting event unless the world's clocks are stopped (it returns first then).
-    let handed_out = !rules::rules(world).client_update_held();
-    let mut body = EventBody {
-        heads: &heads,
-        asked: Vec::new(),
-    };
-    match install.as_deref() {
-        Some(install) => crate::scripting::install_data::with_install_data(rules::rules_mut(world), install, |f| {
-            hand_out_clip_events(f, &mut body);
-        }),
-        None => {
-            rules::rules_mut(world).with_installed_tables(|f| hand_out_clip_events(f, &mut body));
+    let heads = decapitating
+        .drain()
+        .filter_map(|owner| {
+            let figure = frame.figures.get(frame.drawings.entity(owner)?).ok()?.entity();
+            let names = frame
+                .children
+                .iter_descendants(figure)
+                .filter_map(|n| frame.names.get(n).ok().map(|n| n.as_str().to_owned()))
+                .collect();
+            Some((owner, names))
+        })
+        .collect();
+
+    commands.queue(move |world: &mut World| -> Result {
+        let mut body = EventBody {
+            heads: &heads,
+            asked: Vec::new(),
+        };
+        match Install::of(world) {
+            Some(install) => {
+                crate::scripting::install_data::with_install_data(rules::rules_mut(world), &install, |f| {
+                    hand_out_clip_events(f, &mut body);
+                });
+            }
+            None => rules::rules_mut(world).with_installed_tables(|f| hand_out_clip_events(f, &mut body)),
         }
-    }
-    if handed_out {
-        decapitating.clear();
-    }
-    let asked = body.asked;
-    let Ok(mut of) = bodies.get_mut(world) else { return };
+        if !body.asked.is_empty() {
+            world.run_system_cached_with(write_body, body.asked)?;
+        }
+        Ok(())
+    });
+}
+
+fn write_body(In(asked): In<Vec<Asked>>, install: Option<Res<Install>>, mut of: Bodies) {
     let mut writes = BodyWrites {
-        install: install.as_deref(),
+        install: install.as_deref().map(|i| i.0.as_ref()),
         of: &mut of,
     };
     for asked in asked {
@@ -194,12 +183,10 @@ pub(crate) fn hand_out(
     }
 }
 
-/// What the hand-out reads of the app: the marks crossed, the objects the creatures' entities draw (and their ids),
-/// each object's drawing, and their figures' nodes.
+/// The marks crossed and the drawings and named figure nodes they refer to.
 #[derive(SystemParam)]
 pub(crate) struct HandOutFrame<'w, 's> {
     crossed: MessageReader<'w, 's, ClipEventCrossed>,
-    install: Option<Res<'w, Install>>,
     objects: Query<'w, 's, (&'static Draws, Has<Acting>)>,
     ids: Query<'w, 's, &'static ObjectId>,
     drawings: ObjectDrawings<'w, 's>,
@@ -500,16 +487,15 @@ fn set_head_node(
 /// built: `SetupHeadParts` calls `UpdateHeadPartVisibility` (0x006A6B90) after `ApplyModelScale` for the model kinds s,
 /// w, h and p (the CALL at 0x006C0424).
 fn hide_heads_of_the_decapitated(
-    rules: Option<rules::Rules>,
+    creatures: Query<&CreatureData>,
     fresh: Query<(&Draws, &HasFigure), Added<HasFigure>>,
     figures: Query<&ModelLods>,
     children: Query<&Children>,
     names: Query<&Name>,
     mut visibility: Query<&mut Visibility>,
 ) {
-    let Some(rules) = rules else { return };
     for (draws, figure) in &fresh {
-        if rules.drawn_creature(*draws).is_some_and(|o| o.decapitated) {
+        if creatures.get(draws.0).is_ok_and(|o| o.decapitated) {
             let figure = figure.entity();
             update_head_part_visibility(
                 figure,
@@ -654,6 +640,35 @@ mod tests {
         assert_eq!(app.world().get::<Visibility>(node), Some(&Visibility::Hidden));
         cross(&mut app, creature, SHOW_NODE, "HOOD");
         assert_eq!(app.world().get::<Visibility>(node), Some(&Visibility::Inherited));
+    }
+
+    /// A paused client pass keeps its marks until the next running pass. Systems ordered after the hand-out
+    /// see the body writes on that pass.
+    #[test]
+    fn pending_marks_are_handed_out_before_the_next_client_system() {
+        use crate::scripting::world_pass::ClientPass;
+
+        #[derive(Resource, Default)]
+        struct Observed(Option<Visibility>);
+
+        let (mut app, creature, node) = creature_with_a_hood();
+        app.init_resource::<Observed>().add_systems(
+            ClientPass,
+            (move |visibility: Query<&Visibility>, mut observed: ResMut<Observed>| {
+                observed.0 = visibility.get(node).ok().copied();
+            })
+            .after(hand_out),
+        );
+
+        rules::rules_mut(app.world_mut()).set_paused(true);
+        cross(&mut app, creature, HIDE_NODE, "hood");
+        assert_eq!(app.world().resource::<Observed>().0, Some(Visibility::Inherited));
+        assert_eq!(rules::rules(app.world()).clip_events.waiting(), 1);
+
+        rules::rules_mut(app.world_mut()).set_paused(false);
+        app.world_mut().run_schedule(ClientPass);
+        assert_eq!(app.world().resource::<Observed>().0, Some(Visibility::Hidden));
+        assert_eq!(rules::rules(app.world()).clip_events.waiting(), 0);
     }
 
     /// While a cutscene maps a creature, its clips' events go to their sounds alone

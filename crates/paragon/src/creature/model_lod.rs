@@ -35,9 +35,13 @@
 //! world creature's levels are its object's (`ModelState::unavailable_levels`), which [`show_lod`] reads.
 
 use crate::scripting::{Draws, rules};
-use bevy::ecs::system::{SystemParam, SystemState};
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use paragon_core::game::combat::CreatureData;
+use paragon_core::rendering::model_lod_level::ModelLevel;
 use paragon_core::rendering::model_node::{level_bit, lod_of_band_unavailable};
+use paragon_core::world::state::object::model_state::ModelState;
+use paragon_core::world::state::object_table::{ObjectId, Objects};
 
 pub struct ModelLodPlugin;
 
@@ -102,7 +106,7 @@ impl ModelLods {
     }
 
     /// The model's first mesh: another each time the model is built (its meshes are made again).
-    #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+    #[cfg(any(feature = "gui", test))]
     pub fn first_mesh(&self) -> Option<Entity> {
         self.meshes.first().map(|&(mesh, _)| mesh)
     }
@@ -124,96 +128,87 @@ impl ModelLods {
 /// argument, whether the game is not loading (0x00A669E8), which only chooses how `ReloadModel` asks for a file not yet
 /// loaded (`RequestLodLikeCurrent` 0x00A68640 where it is 1): every level's files are spawned with the creature.
 ///
-/// Exclusive: a swap calls core's `OnModelLoaded` back over the whole world. The levels are chosen first (the bands
-/// read), then kept in the world, then drawn, then the swaps called back, in the figures' order.
-fn show_lod(world: &mut World, frame: &mut SystemState<LodFrame>, writes: &mut SystemState<LodWrites>) {
-    if !rules::has_rules(world) {
-        return;
-    }
-    let levels: Vec<(Entity, Option<u32>, usize)> = {
-        let Ok(f) = frame.get(world) else { return };
-        let w = rules::rules(world);
-        f.figures
-            .iter()
-            .map(|(figure, of)| {
-                let object = f.objects.get(of.0).ok().and_then(|d| d.id(world));
-                // The band's choice with the model's unavailable levels (slot 0x44, 0x00A5D5D0 reading
-                // `UnavailableLevels` 0x00A5CB10).
-                let unavailable = object
-                    .and_then(|o| w.model_state(o))
-                    .map_or(0, |o| o.unavailable_levels);
-                // A cut's own figure is no object and has no band: it keeps the level its actor's bind forced
-                // (`ForceModelLevel` 0x007CD160, core's `force_model_level`).
-                let forced = f.cut_figures.get(of.0).ok().and_then(|c| c.level);
-                let lod = forced.unwrap_or_else(|| {
-                    lod_of_band_unavailable(
-                        object.and_then(|o| paragon_core::rendering::lod_band::band(w, o)),
-                        unavailable,
-                    ) // CALL 0x00A5CB10 at 0x00A5D5D5
-                });
-                (figure, object, lod)
-            })
-            .collect()
-    };
-    // `GetModelLodLevel` (0x00695DE0) as the world's effects ask it (`World::model_level`, `ShouldStartEffectVisual`
-    // 0x007C4A60): the world is written, and marked changed, only where a level moved.
-    for &(_, object, lod) in &levels {
-        if let Some(o) = object
-            && rules::rules(world).model_level(o).map(|l| l.0) != Some(lod as i32)
-        {
-            rules::rules_mut(world).insert_model_level(o, lod as i32);
-        }
-    }
-    let swapped = {
-        let Ok(mut f) = writes.get_mut(world) else { return };
-        let mut swapped = Vec::new();
-        for (figure, object, lod) in levels {
-            let Ok(mut lods) = f.lods.get_mut(figure) else {
-                continue;
-            };
-            let first = !std::mem::replace(&mut lods.activated, true);
-            if lod == lods.lod {
-                continue;
-            }
-            lods.lod = lod;
-            if !first && let Some(o) = object {
-                swapped.push(o);
-            }
-            for &(mesh, levels) in &lods.meshes {
-                if let Ok(mut shown) = f.visibility.get_mut(mesh) {
-                    *shown = if levels & level_bit(lod) != 0 {
-                        Visibility::Inherited
-                    } else {
-                        Visibility::Hidden
-                    };
+/// Each swap calls core's `OnModelLoaded` after every level has been recorded and drawn.
+fn show_lod(mut commands: Commands, objects: Option<Res<Objects>>, mut frame: LodFrame, mut swapped: Local<Vec<u32>>) {
+    let Some(objects) = objects else { return };
+    for (of, mut lods) in &mut frame.figures {
+        let object = frame
+            .draws
+            .get(of.0)
+            .ok()
+            .and_then(|draws| frame.ids.get(draws.0).ok())
+            .and_then(|&ObjectId(id)| objects.entity(id).map(|entity| (id, entity)));
+        // A cut's own figure keeps the level its actor's bind forced (0x007CD160).
+        let lod = frame
+            .cut_figures
+            .get(of.0)
+            .ok()
+            .and_then(|c| c.level)
+            .unwrap_or_else(|| {
+                let (unavailable, band) = object.and_then(|(_, entity)| frame.models.get(entity).ok()).map_or(
+                    (0, None),
+                    |(model, creature)| {
+                        (
+                            model.map_or(0, |m| m.unavailable_levels),
+                            creature.and_then(|c| c.model_levels.level),
+                        )
+                    },
+                );
+                lod_of_band_unavailable(band, unavailable)
+            });
+        // Effects read `GetModelLodLevel` (0x00695DE0) from the script object.
+        if let Some((_, entity)) = object {
+            if let Ok(mut level) = frame.levels.get_mut(entity) {
+                if level.0 != lod as i32 {
+                    level.0 = lod as i32;
                 }
+            } else {
+                commands.entity(entity).insert(ModelLevel(lod as i32));
             }
         }
-        swapped
-    };
-    for object in swapped {
-        rules::rules_mut(world).with_installed_tables(|f| {
-            paragon_core::world::creature::model_loaded::on_model_loaded(
-                &mut f.game,
-                object,
-                paragon_core::world::creature::model_loaded::MODEL_LEVEL_SWAPPED,
-            );
-        }); // CALL [+0x160] at 0x00A5D6A7
+
+        let first = !lods.activated;
+        if first {
+            lods.activated = true;
+        }
+        if lod == lods.lod {
+            continue;
+        }
+        lods.lod = lod;
+        if !first && let Some((id, _)) = object {
+            swapped.push(id);
+        }
+        for &(mesh, levels) in &lods.meshes {
+            if let Ok(mut shown) = frame.visibility.get_mut(mesh) {
+                *shown = if levels & level_bit(lod) != 0 {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                };
+            }
+        }
+    }
+    for object in swapped.drain(..) {
+        commands.queue(move |world: &mut World| {
+            rules::rules_mut(world).with_installed_tables(|f| {
+                paragon_core::world::creature::model_loaded::on_model_loaded(
+                    &mut f.game,
+                    object,
+                    paragon_core::world::creature::model_loaded::MODEL_LEVEL_SWAPPED,
+                );
+            }); // CALL [+0x160] at 0x00A5D6A7
+        });
     }
 }
 
-/// What the levels' choice reads of the app: each figure with its levels, its creature's object, a cut's forced level.
 #[derive(SystemParam)]
 struct LodFrame<'w, 's> {
-    figures: Query<'w, 's, (Entity, &'static crate::creature::figure::FigureOf), With<ModelLods>>,
-    objects: Query<'w, 's, &'static Draws>,
+    figures: Query<'w, 's, (&'static crate::creature::figure::FigureOf, &'static mut ModelLods)>,
+    draws: Query<'w, 's, &'static Draws>,
+    ids: Query<'w, 's, &'static ObjectId>,
     cut_figures: Query<'w, 's, &'static crate::conversation::cutscene::Figure>,
-}
-
-/// What the levels' drawing writes: the levels held and the meshes' visibility.
-#[derive(SystemParam)]
-struct LodWrites<'w, 's> {
-    lods: Query<'w, 's, &'static mut ModelLods>,
+    models: Query<'w, 's, (Option<&'static ModelState>, Option<&'static CreatureData>)>,
+    levels: Query<'w, 's, &'static mut ModelLevel>,
     visibility: Query<'w, 's, &'static mut Visibility>,
 }
 

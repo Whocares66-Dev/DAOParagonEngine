@@ -58,8 +58,10 @@ impl<D: QueryData + 'static> Figured<'_, '_, D> {
 /// A creature's figure taken away: the creature's children (the figure with everything on it, what is bound to its
 /// bones) go, and the animation that played on them with them. The creature's entity stays with what it is doing.
 pub fn take_away(world: &mut World, creature: Entity) {
-    world.entity_mut(creature).despawn_related::<Children>();
-    world.entity_mut(creature).remove::<Animation>();
+    world
+        .entity_mut(creature)
+        .despawn_related::<Children>()
+        .remove::<Animation>();
 }
 
 /// The app's error handler: a command queued for an entity that is gone by the time it applies is logged, and anything
@@ -192,14 +194,14 @@ mod tests {
     use crate::world::level::creature_spawn::Weapons;
 
     #[derive(Component)]
-    struct Marks(#[allow(dead_code)] Vec<Entity>);
+    struct Marks(Entity);
 
-    /// A figure under a creature, with a component of its own naming its bones.
+    /// A figure under a creature, with a component of its own naming its bone.
     fn creature_with_figure(world: &mut World) -> (Entity, Entity, Entity) {
         let creature = world.spawn_empty().id();
         let figure = world.spawn((FigureOf(creature), ChildOf(creature))).id();
         let bone = world.spawn(ChildOf(figure)).id();
-        world.entity_mut(figure).insert(Marks(vec![bone]));
+        world.entity_mut(figure).insert(Marks(bone));
         (creature, figure, bone)
     }
 
@@ -208,6 +210,7 @@ mod tests {
         let mut world = World::new();
         let (creature, figure, bone) = creature_with_figure(&mut world);
         assert_eq!(world.get::<HasFigure>(creature).map(HasFigure::entity), Some(figure));
+        assert_eq!(world.get::<Marks>(figure).map(|marks| marks.0), Some(bone));
         take_away(&mut world, creature);
         assert!(world.get_entity(figure).is_err());
         assert!(world.get_entity(bone).is_err());

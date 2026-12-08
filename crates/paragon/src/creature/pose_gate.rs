@@ -24,8 +24,10 @@ use crate::creature::clipset::ClipSet;
 use crate::creature::figure::FigureOf;
 use bevy::animation::{AnimatedBy, AnimationPlayer};
 use bevy::app::{AnimationSystems, PostUpdate};
+use bevy::ecs::relationship::RelationshipTarget;
 use bevy::prelude::*;
 use paragon_core::animation::pose_gate_step;
+use std::collections::VecDeque;
 
 /// A figure's pose state: a component of the figure's entity (figure.rs: it holds the figure's bones and meshes).
 #[derive(Component, Default)]
@@ -64,6 +66,7 @@ fn gate_poses(
     children: Query<&Children>,
     meshes: Query<&ViewVisibility, With<Mesh3d>>,
     targets: Query<&AnimatedBy>,
+    mut pending: Local<VecDeque<Entity>>,
 ) {
     for (figure, of, gate) in &mut figures {
         // The creature's player poses the bones of its figure.
@@ -77,10 +80,9 @@ fn gate_poses(
         };
         gate.age = gate.age.saturating_add(1);
         if gate.meshes.is_empty() || gate.age >= REFRESH || gate.meshes.iter().any(|&e| meshes.get(e).is_err()) {
-            gate.meshes = children
-                .iter_descendants(figure)
-                .filter(|&e| meshes.get(e).is_ok())
-                .collect();
+            gate.meshes.clear();
+            gate.meshes
+                .extend(descendants(&children, &mut pending, figure).filter(|&e| meshes.get(e).is_ok()));
             gate.age = 0;
         }
         let seen = gate.meshes.iter().any(|&e| meshes.get(e).is_ok_and(|v| v.get()));
@@ -89,16 +91,15 @@ fn gate_poses(
         gate.unseen = unseen;
         match change {
             Some(true) => {
-                gate.held = children
-                    .iter_descendants(figure)
+                for bone in descendants(&children, &mut pending, figure)
                     .filter(|&e| targets.get(e).is_ok_and(|by| by.0 == player))
-                    .collect();
-                for &bone in &gate.held {
+                {
                     commands.entity(bone).remove::<AnimatedBy>();
+                    gate.held.push(bone);
                 }
             }
             Some(false) => {
-                for bone in std::mem::take(&mut gate.held) {
+                for bone in gate.held.drain(..) {
                     if let Ok(mut e) = commands.get_entity(bone) {
                         e.insert(AnimatedBy(player));
                     }
@@ -107,6 +108,23 @@ fn gate_poses(
             None => {}
         }
     }
+}
+
+/// Breadth-first traversal with one queue reused for every figure.
+fn descendants<'a>(
+    children: &'a Query<&Children>,
+    pending: &'a mut VecDeque<Entity>,
+    root: Entity,
+) -> impl Iterator<Item = Entity> + 'a {
+    pending.clear();
+    pending.extend(children.get(root).into_iter().flat_map(RelationshipTarget::iter));
+    std::iter::from_fn(move || {
+        let entity = pending.pop_front()?;
+        if let Ok(children) = children.get(entity) {
+            pending.extend(children.iter());
+        }
+        Some(entity)
+    })
 }
 
 #[cfg(test)]
