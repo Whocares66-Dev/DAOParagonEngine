@@ -8,7 +8,7 @@ pub(crate) mod fill;
 pub(crate) mod mesh_particles;
 pub(crate) mod splats;
 use crate::render::dynamic_mesh::VertexWrites;
-use crate::render::material::effects::DaoVfxMesh;
+use crate::render::material::effects::{DaoVfxMesh, compute::GpuVfx};
 use crate::render::render_path::PathCamera;
 use crate::render::vfx::emitter::fill::{QuadBudget, write_quads};
 use crate::render::vfx::emitter::mesh_particles::draw_mesh_particles;
@@ -23,8 +23,7 @@ use bevy::camera::primitives::{Aabb, Frustum, Sphere};
 use bevy::ecs::entity::EntityHashSet;
 use bevy::math::Affine3A;
 use bevy::prelude::*;
-use paragon_core::rendering::emitter::blueprint::Emitter;
-use paragon_core::rendering::emitter::blueprint::ShapeKind;
+use paragon_core::rendering::emitter::blueprint::{Emitter, NodeKind, ShapeKind};
 use paragon_core::rendering::emitter::emitter_cutoff_opacity;
 use paragon_core::rendering::emitter::instancing::Target;
 use paragon_core::rendering::emitter::orientation::Eye;
@@ -271,6 +270,7 @@ thread_local! {
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct EmitterDraw<'w, 's> {
     budget: ResMut<'w, QuadBudget>,
+    gpu: Option<ResMut<'w, GpuVfx>>,
     scratch: Local<'s, EmitterScratch>,
     mesh_materials: ResMut<'w, Assets<DaoVfxMesh>>,
     meshes: ResMut<'w, Assets<Mesh>>,
@@ -344,6 +344,7 @@ pub(crate) fn simulate_emitters(
     };
     let EmitterDraw {
         budget,
+        gpu,
         mesh_materials,
         meshes,
         writes,
@@ -365,6 +366,7 @@ pub(crate) fn simulate_emitters(
     teleported.clear();
     teleported.extend(teleports.read().map(|t| t.0));
     budget.next_frame();
+    let gpu_ready = gpu.as_mut().is_some_and(|gpu| gpu.begin_frame(meshes));
     let scene = ground
         .as_deref()
         .and_then(crate::movement::ground::Ground::walk)
@@ -487,7 +489,8 @@ pub(crate) fn simulate_emitters(
                 writes,
                 &mut visibility,
             );
-            if let Some(VfxMaterial::Mesh(chunks, base)) = asset.materials.get(sim.item()).and_then(Option::as_ref) {
+            let material = asset.materials.get(sim.item()).and_then(Option::as_ref);
+            if let Some(VfxMaterial::Mesh(chunks, base)) = material {
                 draw_mesh_particles(
                     &mut commands,
                     sim,
@@ -503,13 +506,22 @@ pub(crate) fn simulate_emitters(
                 );
                 continue;
             }
-            let written = sim
-                .sim
-                .fill(emitter, &frame, &mut budget.0)
-                .and_then(|quads| write_quads(&sim.mesh, quads, meshes, writes, &mut sim.scratch));
+            let written = if gpu_ready
+                && sim.kind() == NodeKind::Sprite
+                && matches!(material, Some(VfxMaterial::Sprite(_) | VfxMaterial::Distortion(_)))
+                && let Some(gpu) = gpu.as_mut()
+            {
+                let tangents = matches!(material, Some(VfxMaterial::Distortion(_)));
+                gpu.draw(sim, emitter, &frame, reach, tangents, (meshes, &mut budget.0))
+            } else {
+                sim.sim
+                    .fill(emitter, &frame, &mut budget.0)
+                    .and_then(|quads| write_quads(&sim.mesh, quads, meshes, writes, &mut sim.scratch))
+                    .map(|(aabb, _)| aabb)
+            };
             // The emitter sorts as one, by the centre of its quads (#380); an Aabb set only when it moves, or Bevy
             // extracts the mesh anew each frame.
-            if let Some((aabb, _)) = written
+            if let Some(aabb) = written
                 && let Ok(mut current) = bounds.get_mut(sim.mesh_entity)
             {
                 current.set_if_neq(aabb);
