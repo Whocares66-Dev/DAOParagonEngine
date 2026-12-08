@@ -266,7 +266,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let lightmap = textureSample(lightmap_texture, lightmap_sampler, clamped(lightmap_uv, textureDimensions(lightmap_texture))); // r3
     // Terrain1.psh's Sh: the maps' shadow, none on what faces away from the sun; it lowers the sun's light
     // and the bake by 15 percent of itself (0.15 + 0.35 sat(g_vCameraPosition.w), whose w is 0).
-    let shadow = max(sun_shadow(p), 1.0 - saturate(dot(n, -material.sun_direction.xyz) * 10.0));
+    let back_face = 1.0 - saturate(dot(n, -material.sun_direction.xyz) * 10.0);
+    var shadow = 1.0;
+    if (back_face < 1.0) {
+        shadow = max(sun_shadow(p), back_face);
+    }
     let lit_shadow = shadow * lightmap.a;
     var colour = (lit * lightmap.a * lit_shadow + lightmap.rgb * mix(1.0, shadow, 0.15) + material.ambient.rgb) * albedo.rgb;
 

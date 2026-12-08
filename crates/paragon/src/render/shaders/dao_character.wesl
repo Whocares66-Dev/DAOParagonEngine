@@ -69,7 +69,7 @@
 // light in [9]/[11] (g_bShaderControlBooleans[0]),
 // the remote material decal (g_bShaderControlBooleans[4]), the depth for depth of field (oC1).
 
-import paragon::render::shaders::dao_common::{game_axes, Lit, blinn_phong_light, probe_irradiance, apply_fog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide};
+import paragon::render::shaders::dao_common::{game_axes, Lit, blinn_phong_light, apply_fog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_functions::get_tag;
@@ -141,6 +141,16 @@ struct DaoCharacter {
 @group(constants::MATERIAL_BIND_GROUP) @binding(28) var gore_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(29) var remote_decal_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(30) var remote_decal_sampler: sampler;
+
+// Read rows directly from the uniform buffer; no 192-byte array argument or uniform pointer.
+// n^T M n, with the rows of the red, green and blue matrices in that order.
+// The final row is added directly, matching the original homogeneous normal (n.w == 1).
+fn probe_irradiance(n: vec4<f32>) -> vec3<f32> {
+    let red = n.x * material.irradiance[0] + n.y * material.irradiance[1] + n.z * material.irradiance[2] + material.irradiance[3];
+    let green = n.x * material.irradiance[4] + n.y * material.irradiance[5] + n.z * material.irradiance[6] + material.irradiance[7];
+    let blue = n.x * material.irradiance[8] + n.y * material.irradiance[9] + n.z * material.irradiance[10] + material.irradiance[11];
+    return vec3<f32>(dot(red, n), dot(green, n), dot(blue, n));
+}
 
 // The creature's gore on this mesh (`gore::tag`): x the body's depth, y the face's, 0 for none.
 fn gore_depths(in: VertexOutput) -> vec2<f32> {
@@ -328,7 +338,7 @@ fn hair(in: VertexOutput) -> vec4<f32> {
         second += pow(s, material.hair.z) * colour;
     }
     let g = vec4<f32>(n.x, -n.z, n.y, 1.0);
-    let ambient = probe_irradiance(material.irradiance, g) + material.ambient.rgb;
+    let ambient = probe_irradiance(g) + material.ambient.rgb;
     let tm = material.tint_mask;
     let noise = textureSample(noise_texture, noise_sampler, in.uv * material.hair.w).r;
     let green = packed.g;
@@ -363,7 +373,7 @@ fn remote(colour: vec3<f32>, n: vec3<f32>, v: vec3<f32>, uv: vec2<f32>) -> vec3<
 // game's space, plus the area's ambient (g_vLightParams[4]).
 fn probe_ambient(geometric: vec3<f32>) -> vec3<f32> {
     let g = vec4<f32>(geometric.x, -geometric.z, geometric.y, 1.0);
-    return probe_irradiance(material.irradiance, g) + material.ambient.rgb;
+    return probe_irradiance(g) + material.ambient.rgb;
 }
 
 // Eye.mat's Default semantic (variant 6): Eye0.vsh with Eye0.psh (DAOElgaraShaders listings, eye0.vsh.asm and
@@ -562,7 +572,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // game's space: Bevy's (x, y, z) is the game's (x, -z, y).
     let edge = 1.0 - dot(geometric, v);
     let g = vec4<f32>(geometric.x, -geometric.z, geometric.y, 1.0);
-    let probe = probe_irradiance(material.irradiance, g);
+    let probe = probe_irradiance(g);
     let raise = rim(edge, material.falloff.x) * material.falloff.y * material.misc.w;
     let ambient = probe * (1.0 + raise) + material.ambient.rgb;
     let falloff = rim(edge, material.falloff.z) * material.falloff.w;

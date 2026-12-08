@@ -392,8 +392,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let w = material.color_multiplier.w;
         // The shadow lerped toward lit by minus the geometric normal's N.L (lrp r1.x, -r0.z, 1, r0.x),
         // and what it takes from the darkening again, half of its lack (c21.w).
-        let shadow = sun_shadow(in.world_position);
-        let sh = -dot(geometric, l) + (1.0 + dot(geometric, l)) * shadow;
+        let n_dot_l = dot(geometric, l);
+        var shadow = 1.0;
+        // Unlike static/terrain, this is a lerp, not max(shadow, back_face).
+        // Only a zero shadow coefficient permits an exact lookup early-out.
+        if (1.0 + n_dot_l != 0.0) {
+            shadow = sun_shadow(in.world_position);
+        }
+        let sh = -n_dot_l + (1.0 + n_dot_l) * shadow;
         let d = darkening(in.height, sh);
         let up_trunk = (in.height - 0.5) * 0.157142863 + 0.45;
         kept = max(saturate(w * (d * up_trunk - d) + d) - 0.5 * (1.0 - sh), 0.25);

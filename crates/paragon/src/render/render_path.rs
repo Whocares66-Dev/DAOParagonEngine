@@ -11,8 +11,10 @@ use crate::render::material::terrain::{DaoTerrain, DaoVista};
 use crate::render::material::tree::DaoTree;
 use crate::render::material::water::{DaoFlowingWater, DaoLava, DaoWater};
 use bevy::camera::{CameraMainTextureUsages, CompositingSpace};
+use bevy::core_pipeline::prepass::DepthPrepass;
 use bevy::light::ShadowFilteringMethod;
 use bevy::prelude::*;
+use bevy::render::occlusion_culling::OcclusionCulling;
 use bevy::render::render_resource::TextureUsages;
 use bevy::render::view::{Msaa, Tonemapping};
 
@@ -334,6 +336,12 @@ fn game_msaa() -> Msaa {
     }
 }
 
+/// GPU two-phase Hi-Z culling, enabled unless explicitly disabled for A/B benchmarking.
+fn occlusion_culling_enabled() -> bool {
+    std::env::var("PARAGON_OCCLUSION_CULLING")
+        .map_or(true, |value| value != "0" && !value.eq_ignore_ascii_case("false"))
+}
+
 /// The game's LDR frame, forward, no tonemapping.
 fn set_up_cameras(mut commands: Commands, added: Query<Entity, Added<PathCamera>>) {
     for camera in &added {
@@ -349,6 +357,14 @@ fn set_up_cameras(mut commands: Commands, added: Query<Entity, Added<PathCamera>
             // The game's frame effects, the grade among them (frame.rs).
             crate::render::frame::GameFrameEffects,
         ));
+        if occlusion_culling_enabled() {
+            // Bevy 0.20's experimental/depth.rs selects a multisampled Hi-Z pipeline,
+            // reducing all samples conservatively. prepass/node.rs copies depth to a
+            // texture with the same sample count (core_3d/mod.rs). Keep game_msaa():
+            // dao_dof.wesl reads the main depth as texture_depth_multisampled_2d.
+            // Forward rendering is required; do not combine with DeferredPrepass.
+            commands.entity(camera).insert((DepthPrepass, OcclusionCulling));
+        }
     }
 }
 
