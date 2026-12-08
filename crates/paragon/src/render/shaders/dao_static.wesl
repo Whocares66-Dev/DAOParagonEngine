@@ -43,12 +43,11 @@
 // The sun's shadow maps (smpShadowPartition1 and 2) are read as the game reads them (dao_shadow.wesl),
 // drawn from the figures alone and fitted to them as the game's are (shadow.rs). Not yet: the depth for depth of field (oC1).
 
+import paragon::render::shaders::dao_common::{game_axes, blinn_phong_light, probe_irradiance, apply_fog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, half_lambert_squared};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_functions::get_tag;
-import bevy_pbr::render::mesh_view_bindings::{view, lights};
+import bevy_pbr::render::mesh_view_bindings::view;
 import paragon::render::shaders::dao_shadow::sun_shadow_taps;
-
-const PI: f32 = 3.14159274;
 
 struct DaoStatic {
     ambient: vec4<f32>,               // g_vLightParams[4]: the area's ambient colour
@@ -80,9 +79,9 @@ struct DaoStatic {
 struct StaticInstance {
     lightmap_offset_scale: vec4<f32>, // mml_vLightmapOffsetAndScale: u and v offset, u and v scale
     // The point lights the engine chose for this object: place and reach, colour
-    // (g_vLightParams[0]/[1], [5]/[6], [7]/[8]).
-    light_position_reach: array<vec4<f32>, 4>,
-    light_color: array<vec4<f32>, 4>,
+    // (formerly DX9 constant registers; the storage buffer supports sixteen local lights).
+    light_position_reach: array<vec4<f32>, 16>,
+    light_color: array<vec4<f32>, 16>,
     // The probe's irradiance, rows of the red, then green, then blue matrix (g_mLightParams).
     irradiance: array<vec4<f32>, 12>,
     lamp_count: vec4<f32>, // x: the point lights given
@@ -104,65 +103,12 @@ var<private> inst: StaticInstance;
 @group(constants::MATERIAL_BIND_GROUP) @binding(13) var relief_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(14) var relief_sampler: sampler;
 
-// What a light adds: diffuse in xyz of the first, the highlight in the second. The game's
-// highlight counts only where the surface faces the light (its cmp on N.L).
-struct Lit {
-    diffuse: vec3<f32>,
-    specular: vec3<f32>,
-};
-
-fn light(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, colour: vec3<f32>, exponent: f32) -> Lit {
-    var out: Lit;
-    let n_dot_l = dot(n, l);
-    if (n_dot_l >= 0.0) {
-        let h = normalize(v + l);
-        out.diffuse = n_dot_l * colour;
-        out.specular = pow(max(dot(n, h), 0.0), exponent) * colour;
-    } else {
-        out.diffuse = vec3<f32>(0.0);
-        out.specular = vec3<f32>(0.0);
-    }
-    return out;
-}
-
-// n^T M n for one of the probe's matrices, rows at `first`; n = (normal, 1) in the game's space.
-fn irradiance(first: u32, n: vec4<f32>) -> f32 {
-    let m = inst.irradiance;
-    let row = n.x * m[first] + n.y * m[first + 1u] + n.z * m[first + 2u] + m[first + 3u];
-    return dot(row, n);
-}
-
-// The fog a surface takes (Static1.psh's and Static3.psh's last lines).
-fn fogged(colour: vec3<f32>, to_eye: vec3<f32>) -> vec3<f32> {
-    if (material.fog.y > 0.0) {
-        let d2 = dot(to_eye, to_eye);
-        let kept = max(min(exp(-d2 * material.fog_colour.w), 1.0), material.fog.x);
-        return material.fog_colour.rgb + kept * (colour - material.fog_colour.rgb);
-    }
-    return colour;
-}
-
-// SM2's diffuse term: the half-lambert squared (`mad_pp x, 0.5, 0.5` then `mul_sat_pp x, x`; SM2_Static3.vsh's `min` 1).
-fn half_lambert_squared(n_dot_l: f32) -> f32 {
-    let h = n_dot_l * 0.5 + 0.5;
-    return saturate(h * h);
-}
-
-// The lamp's reach falloff, cos^2 of a quarter turn over it (every listing's sincos).
-fn lamp_fall(i: u32, p: vec3<f32>) -> f32 {
-    let to_light = inst.light_position_reach[i].xyz - p;
-    let d = max(length(to_light), 0.001);
-    let fall = cos(saturate(d / inst.light_position_reach[i].w) * PI * 0.5);
-    return fall * fall;
-}
-
 // The tint, the fog and the alpha test at the end of every listing: a divide by one less the tint's colour, then its
 // alpha takes away; the fog; the opacity or the texture's alpha as the alpha.
 fn finish(colour_in: vec3<f32>, to_eye: vec3<f32>, out_alpha: f32) -> vec4<f32> {
-    var colour = saturate(colour_in / (vec3<f32>(1.0) - material.tint.rgb));
-    colour = colour * (1.0 - material.tint.a);
-    colour = fogged(colour, to_eye);
-    if (alpha_test_discards(out_alpha)) {
+    var colour = tint_divide(colour_in, material.tint);
+    colour = apply_fog(colour, to_eye, material.fog_colour, material.fog);
+    if (alpha_test_discard(out_alpha, material.alpha_test)) {
         discard;
     }
     return vec4<f32>(colour, out_alpha);
@@ -198,41 +144,13 @@ fn relief_uv(uv: vec2<f32>, eye: vec4<f32>, depth: f32) -> vec2<f32> {
     return found;
 }
 
-// The pixel shader's alpha test (the render state's, after the shader's own texkill): the alpha as 8 bits against the
-// reference.
-fn alpha_test_discards(alpha: f32) -> bool {
-    if (material.alpha_test.z == 0.0) {
-        return false;
-    }
-    let a = u32(round(saturate(alpha) * 255.0));
-    let r = u32(round(material.alpha_test.y * 255.0));
-    let function = u32(material.alpha_test.x);
-    var passes = true;
-    if (function == 26u) {
-        passes = false;
-    } else if (function == 27u) {
-        passes = a < r;
-    } else if (function == 28u) {
-        passes = a == r;
-    } else if (function == 29u) {
-        passes = a <= r;
-    } else if (function == 30u) {
-        passes = a > r;
-    } else if (function == 31u) {
-        passes = a != r;
-    } else if (function == 32u) {
-        passes = a >= r;
-    }
-    return !passes;
-}
-
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     inst = instances[get_tag(in.instance_index)];
     let variant = u32(material.variant.x);
     let prop = variant == 4u || variant == 5u || variant == 6u;
     if (variant == 3u) {
-        if (alpha_test_discards(1.0)) {
+        if (alpha_test_discard(1.0, material.alpha_test)) {
             discard;
         }
         return vec4<f32>(0.0, 0.0, 0.0, 1.0); // Black.psh
@@ -279,23 +197,23 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             // SM2_Static3.vsh: the first lamp and the sun, each by the half-lambert squared.
             if (inst.lamp_count.x >= 1.0) {
                 let to_light = inst.light_position_reach[0].xyz - p;
-                vertex += half_lambert_squared(dot(geometric, normalize(to_light))) * lamp_fall(0u, p) * inst.light_color[0].rgb;
+                vertex += half_lambert_squared(dot(geometric, normalize(to_light))) * lamp_falloff(to_light, inst.light_position_reach[0].w) * inst.light_color[0].rgb;
             }
             vertex += half_lambert_squared(dot(geometric, -material.sun_direction.xyz)) * material.sun_color.rgb * sun_on;
         } else {
             for (var i = 0u; i < min(u32(inst.lamp_count.x), 2u); i++) {
                 let to_light = inst.light_position_reach[i].xyz - p;
-                vertex += saturate(dot(geometric, normalize(to_light))) * lamp_fall(i, p) * inst.light_color[i].rgb;
+                vertex += saturate(dot(geometric, normalize(to_light))) * lamp_falloff(to_light, inst.light_position_reach[i].w) * inst.light_color[i].rgb;
             }
             vertex += saturate(dot(geometric, -material.sun_direction.xyz)) * material.sun_color.rgb * sun_on;
         }
         var lit = (lm.rgb + material.ambient.rgb + lm.a * vertex) * decal.rgb;
         lit = mix(lit, material.tint.rgb, material.tint.a);
         let out_alpha = select(material.misc.x, alpha, variant == 9u);
-        if (alpha_test_discards(out_alpha)) {
+        if (alpha_test_discard(out_alpha, material.alpha_test)) {
             discard;
         }
-        return vec4<f32>(fogged(lit, to_eye), out_alpha);
+        return vec4<f32>(apply_fog(lit, to_eye, material.fog_colour, material.fog), out_alpha);
     }
 
     if (sm2) {
@@ -305,7 +223,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         var lights = vec3<f32>(0.0);
         if (inst.lamp_count.x >= 1.0) {
             let to_light = inst.light_position_reach[0].xyz - p;
-            lights += half_lambert_squared(dot(geometric, normalize(to_light))) * lamp_fall(0u, p) * inst.light_color[0].rgb;
+            lights += half_lambert_squared(dot(geometric, normalize(to_light))) * lamp_falloff(to_light, inst.light_position_reach[0].w) * inst.light_color[0].rgb;
         }
         if (material.sun_direction.w > 0.0) {
             lights += half_lambert_squared(dot(geometric, -material.sun_direction.xyz)) * material.sun_color.rgb;
@@ -315,7 +233,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         if (prop) {
             // Prop1.vsh's COLOR (v1): the ambient and the probe's irradiance, no lightmap, the lights whole.
             let g = vec4<f32>(geometric.x, -geometric.z, geometric.y, 1.0);
-            let probe = vec3<f32>(irradiance(0u, g), irradiance(4u, g), irradiance(8u, g));
+            let probe = probe_irradiance(inst.irradiance, g);
             lit = lights + material.ambient.rgb + probe;
             emissive = textureSample(emissive_texture, emissive_sampler, in.uv).rgb;
         } else {
@@ -326,8 +244,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let rim_start = 1.0 - material.falloff.z;
         let rim_s = saturate((rim_edge - rim_start) / (1.0 - rim_start));
         let rim_sm2 = rim_s * rim_s * (3.0 - 2.0 * rim_s) * material.falloff.w;
-        let n_game = vec3<f32>(geometric.x, -geometric.z, geometric.y);
-        let v_game = vec3<f32>(v.x, -v.z, v.y);
+        let n_game = game_axes(geometric);
+        let v_game = game_axes(v);
         let r_game = 2.0 * dot(n_game, v_game) * n_game - v_game;
         let cube = textureSampleBias(reflection_texture, reflection_sampler, r_game, 8.49435329 - log2(power)).rgb * material.misc.y;
         let colour_sm2 = lit * decal.rgb + emissive + mask.rgb * cube * rim_sm2 * 1.5;
@@ -338,10 +256,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // The normal map keeps x in alpha and y in green (r1.xy = r1.wy * 2 - 1), z made up to length 1;
     // x runs along the tangent (v3) and y along the binormal (v2).
     let nm = textureSample(normal_texture, normal_sampler, uv);
-    let nx = nm.a * 2.0 - 1.0;
-    let ny = nm.g * 2.0 - 1.0;
-    let nz = sqrt(max(1.0 - nx * nx - ny * ny, 0.0));
-    let n = normalize(nz * geometric + nx * t + ny * b);
+    let normal = unpack_dx9_normal(nm);
+    let n = normalize(normal.z * geometric + normal.x * t + normal.y * b);
 
     let mask = textureSample(specular_texture, specular_sampler, uv);
     let exponent = mask.a * 255.0 + 1.0;           // r1.w
@@ -349,20 +265,20 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // The point lights: cos^2 of a quarter turn over the reach, by N.L, and a Blinn highlight.
     var diffuse = vec3<f32>(0.0);
     var specular = vec3<f32>(0.0);
-    let count = u32(inst.lamp_count.x);
+    let count = min(u32(inst.lamp_count.x), 16u);
     for (var i = 0u; i < count; i++) {
         let to_light = inst.light_position_reach[i].xyz - p;
         let d = max(length(to_light), 0.001);
-        let fall = cos(saturate(d / inst.light_position_reach[i].w) * PI * 0.5);
-        let lit = light(n, v, to_light / d, inst.light_color[i].rgb, exponent);
-        diffuse += fall * fall * lit.diffuse;
+        let fall = lamp_falloff(to_light, inst.light_position_reach[i].w);
+        let lit = blinn_phong_light(n, v, to_light / d, inst.light_color[i].rgb, exponent);
+        diffuse += fall * lit.diffuse;
         // Static1_Fast.psh works out no highlight for the lamps.
         if (!fast) {
-            specular += fall * fall * lit.specular;
+            specular += fall * lit.specular;
         }
     }
     if (material.sun_direction.w > 0.0) {
-        let lit = light(n, v, -material.sun_direction.xyz, material.sun_color.rgb, exponent);
+        let lit = blinn_phong_light(n, v, -material.sun_direction.xyz, material.sun_color.rgb, exponent);
         diffuse += lit.diffuse;
         specular += lit.specular;
     }
@@ -372,11 +288,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (material.dynamic_light[0].w > 0.0) {
         let to_light = material.dynamic_light[0].xyz - p;
         let d = max(length(to_light), 0.001);
-        let fall = cos(saturate(d / material.dynamic_light[0].w) * PI * 0.5);
-        let lit = light(n, v, to_light / d, material.dynamic_light[1].rgb, exponent);
-        dynamic_diffuse = fall * fall * lit.diffuse;
+        let fall = lamp_falloff(to_light, material.dynamic_light[0].w);
+        let lit = blinn_phong_light(n, v, to_light / d, material.dynamic_light[1].rgb, exponent);
+        dynamic_diffuse = fall * lit.diffuse;
         if (!fast) {
-            dynamic_specular = fall * fall * lit.specular;
+            dynamic_specular = fall * lit.specular;
         }
     }
 
@@ -397,7 +313,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // The probe in the game's space: Bevy's (x, y, z) is the game's (x, -z, y). Prop1.vsh works
         // per vertex on the vertex's normal; per pixel on the same normal here.
         let g = vec4<f32>(geometric.x, -geometric.z, geometric.y, 1.0);
-        ambient += vec3<f32>(irradiance(0u, g), irradiance(4u, g), irradiance(8u, g));
+        ambient += probe_irradiance(inst.irradiance, g);
     }
     let total_diffuse = diffuse * shadow * lightmap.a + lightmap.rgb * lightmap_kept + ambient;
 
@@ -410,8 +326,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // The room probe's cube by the eye reflected about the normal in the level's axes (Bevy's
     // (x, y, z) is the game's (x, -z, y)), at a picture of (1 - exponent / 255) x 9 (Static1's and
     // Prop1's texldl), times mml_fSpecularReflectionMult.
-    let n_game = vec3<f32>(n.x, -n.z, n.y);
-    let v_game = vec3<f32>(v.x, -v.z, v.y);
+    let n_game = game_axes(n);
+    let v_game = game_axes(v);
     let r_game = 2.0 * dot(n_game, v_game) * n_game - v_game;
     let lod = (1.0 - exponent / 255.0) * 9.0;
     let reflection = textureSampleLevel(reflection_texture, reflection_sampler, r_game, lod).rgb * material.misc.y;
@@ -423,13 +339,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     // The tint: a divide by one less its colour, then its alpha takes away.
-    colour = saturate(colour / (vec3<f32>(1.0) - material.tint.rgb));
-    colour = colour * (1.0 - material.tint.a);
-    colour = fogged(colour, to_eye);
+    colour = tint_divide(colour, material.tint);
+    colour = apply_fog(colour, to_eye, material.fog_colour, material.fog);
 
     // Static1 writes the opacity multiplier as its alpha; the variants the texture's alpha by it.
     let out_alpha = select(alpha, material.misc.x, variant == 0u || variant == 4u || variant == 7u);
-    if (alpha_test_discards(out_alpha)) {
+    if (alpha_test_discard(out_alpha, material.alpha_test)) {
         discard;
     }
     return vec4<f32>(colour, out_alpha);

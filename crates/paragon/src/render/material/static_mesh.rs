@@ -8,7 +8,10 @@ use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 
-/// A point light given to an object, as the engine gives up to four (g_vLightParams).
+/// Maximum local lights per static draw in the storage buffer.
+pub const MAX_STATIC_LIGHTS: usize = 16;
+
+/// A point light given to an object (g_vLightParams).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PointLight {
     /// In Bevy's world space.
@@ -73,8 +76,8 @@ pub struct StaticInstance {
     /// mml_vLightmapOffsetAndScale: u and v offset, u and v scale.
     pub lightmap_offset_scale: Vec4,
     /// The point lights the engine chose for the object (g_vLightParams[0], [5], [7]): place and reach, then colour.
-    pub light_position_reach: [Vec4; 4],
-    pub light_color: [Vec4; 4],
+    pub light_position_reach: [Vec4; MAX_STATIC_LIGHTS],
+    pub light_color: [Vec4; MAX_STATIC_LIGHTS],
     /// The room probe's irradiance: the red, green and blue matrices' rows (g_mLightParams).
     pub irradiance: [Vec4; 12],
     /// x: the point lights given.
@@ -86,8 +89,8 @@ impl Default for StaticInstance {
     fn default() -> Self {
         Self {
             lightmap_offset_scale: Vec4::new(0.0, 0.0, 1.0, 1.0),
-            light_position_reach: [Vec4::ZERO; 4],
-            light_color: [Vec4::ZERO; 4],
+            light_position_reach: [Vec4::ZERO; MAX_STATIC_LIGHTS],
+            light_color: [Vec4::ZERO; MAX_STATIC_LIGHTS],
             irradiance: [Vec4::ZERO; 12],
             lamp_count: Vec4::ZERO,
         }
@@ -95,12 +98,12 @@ impl Default for StaticInstance {
 }
 
 impl StaticInstance {
-    /// A row's size in the buffer: 22 vectors.
-    const BYTES: usize = 22 * 16;
+    /// Lightmap, two arrays of local lights, twelve probe rows and the light count.
+    const BYTES: usize = (1 + 2 * MAX_STATIC_LIGHTS + 12 + 1) * 16;
 
-    /// Gives the object its lights, the first four.
+    /// Gives the object its lights, up to the storage buffer limit.
     pub fn set_lights(&mut self, lights: &[PointLight]) {
-        let given = lights.len().min(4);
+        let given = lights.len().min(MAX_STATIC_LIGHTS);
         for (i, light) in lights.iter().take(given).enumerate() {
             self.light_position_reach[i] = light.position.extend(light.reach);
             self.light_color[i] = light.colour.extend(1.0);
@@ -166,7 +169,7 @@ impl StaticInstances {
             let (Some(colours), Some(row)) = (colours_of(fed_by.as_slice()), rows.get_mut(*at as usize)) else {
                 continue;
             };
-            for (register, colour) in colours.iter().take(4).enumerate() {
+            for (register, colour) in colours.iter().take(MAX_STATIC_LIGHTS).enumerate() {
                 if row.light_color[register] != *colour {
                     row.light_color[register] = *colour;
                     *dirty = true;
@@ -263,8 +266,7 @@ impl TakesDynamicLight for DaoStatic {
 mod static_instance_tests {
     use super::*;
 
-    /// A row is 22 vectors in the order the shader's `StaticInstance` declares them: the lightmap's place, four lamps'
-    /// place and reach, four colours, twelve rows of irradiance, the lamp count.
+    /// The serialized row matches the shader's storage layout, including both sixteen-light arrays.
     #[test]
     fn a_row_is_laid_out_as_the_shader_reads_it() {
         let mut row = StaticInstance {
@@ -286,9 +288,34 @@ mod static_instance_tests {
             .collect();
         assert_eq!(&floats[0..4], &[0.25, 0.5, 0.125, 0.0625]);
         assert_eq!(&floats[4..8], &[1.0, 2.0, 3.0, 4.0]);
-        assert_eq!(&floats[20..24], &[0.5, 0.25, 0.125, 1.0]);
-        assert_eq!(&floats[4 * 20..4 * 21], &[7.0; 4]);
-        assert_eq!(floats[4 * 21], 1.0);
+        assert_eq!(&floats[4 * 17..4 * 18], &[0.5, 0.25, 0.125, 1.0]);
+        assert_eq!(&floats[4 * 44..4 * 45], &[7.0; 4]);
+        assert_eq!(floats[4 * 45], 1.0);
+    }
+
+    #[test]
+    fn lights_are_capped_at_sixteen_and_flicker_updates_the_last_slot() {
+        let lights: Vec<_> = (0..20)
+            .map(|i| PointLight {
+                position: Vec3::splat(i as f32),
+                reach: 10.0,
+                colour: Vec3::ONE,
+            })
+            .collect();
+        let mut row = StaticInstance::default();
+        row.set_lights(&lights);
+        assert_eq!(row.lamp_count.x, 16.0);
+        assert_eq!(row.light_position_reach[15], Vec4::new(15.0, 15.0, 15.0, 10.0));
+        let mut instances = StaticInstances::default();
+        let index = instances.add(row, (0..16).collect());
+        instances.buffer();
+        instances.feed(|_| Some(vec![Vec4::splat(0.5); 16]));
+        assert!(instances.dirty);
+        assert_eq!(instances.rows[index as usize].light_color[15], Vec4::splat(0.5));
+        for count in 0..=4 {
+            row.set_lights(&lights[..count]);
+            assert_eq!(row.lamp_count.x, count as f32);
+        }
     }
 
     /// The buffer is padded to a power of two rows, so that adding a row to it does not make it a new buffer (each

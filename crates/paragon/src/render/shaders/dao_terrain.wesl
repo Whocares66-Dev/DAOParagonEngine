@@ -42,6 +42,7 @@
 // drawn from the figures alone and fitted to them as the game's are (shadow.rs). Not yet: the depth for depth of
 // field (oC1).
 
+import paragon::render::shaders::dao_common::{game_axes, apply_fog, half_lambert_squared};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
 import paragon::render::shaders::dao_shadow::sun_shadow;
@@ -201,8 +202,7 @@ fn terrain3(in: VertexOutput, sm2: bool) -> vec4<f32> {
     if (material.sun_direction.w > 0.0) {
         let n_dot_l = dot(n, -material.sun_direction.xyz);
         if (sm2) {
-            let half_lambert = n_dot_l * 0.5 + 0.5;
-            sun = min(half_lambert * half_lambert, 1.0) * material.sun_color.rgb;
+            sun = half_lambert_squared(n_dot_l) * material.sun_color.rgb;
         } else {
             sun = saturate(n_dot_l) * material.sun_color.rgb;
         }
@@ -217,11 +217,7 @@ fn terrain3(in: VertexOutput, sm2: bool) -> vec4<f32> {
         lit = lightmap.rgb * mix(1.0, shadow, 0.15) + sun * shadow * lightmap.a;
     }
     var colour = lit * albedo;
-    if (material.fog.y > 0.0) {
-        let to_eye = view.world_position - p;
-        let kept = max(min(exp(-dot(to_eye, to_eye) * material.fog_colour.w), 1.0), material.fog.x);
-        colour = material.fog_colour.rgb + kept * (colour - material.fog_colour.rgb);
-    }
+    colour = apply_fog(colour, view.world_position - p, material.fog_colour, material.fog);
     return vec4<f32>(colour, 1.0);
 }
 
@@ -287,16 +283,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // (x, -z, y)), at the lod 9 (1 - power / 255).
     let reflected = 2.0 * dot(n, to_eye_unit) * n - to_eye_unit;
     let cube_lod = 9.0 * (1.0 - power / 255.0);
-    let cube = textureSampleLevel(reflection_texture, reflection_sampler, vec3<f32>(reflected.x, -reflected.z, reflected.y), cube_lod).rgb;
+    let cube = textureSampleLevel(reflection_texture, reflection_sampler, game_axes(reflected), cube_lod).rgb;
     let fade = 1.0 - saturate((distance(view.world_position, p) - 32.0) * 0.03125); // Terrain2.vsh's o8.w
     let specular = (lobe * 3.0 * material.sun_color.rgb + cube) * (s.rgb * albedo.a)
         * (lit_shadow * 0.75 + 0.25) * fade;
     colour += specular;
 
-    if (material.fog.y > 0.0) {
-        let to_eye = view.world_position - p;
-        let kept = max(min(exp(-dot(to_eye, to_eye) * material.fog_colour.w), 1.0), material.fog.x);
-        colour = material.fog_colour.rgb + kept * (colour - material.fog_colour.rgb);
-    }
+    colour = apply_fog(colour, view.world_position - p, material.fog_colour, material.fog);
     return vec4<f32>(colour, 1.0);
 }

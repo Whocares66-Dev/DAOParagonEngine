@@ -16,6 +16,7 @@
 // disc is drawn only on the side facing the sun (the projection has none of its own; its texture's
 // border colour, 0, is kept by testing the coordinates). The clouds are dao_clouds.wesl.
 
+import paragon::render::shaders::dao_common::game_axes;
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 
@@ -38,7 +39,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // The dome's own place (TEXCOORD1, v0), in the game's axes: Bevy's (x, y, z) is the game's
     // (x, -z, y).
     let rel = (in.world_position.xyz - view.world_position) / material.fog.w;
-    let p = vec3<f32>(rel.x, -rel.z, rel.y);
+    let p = game_axes(rel);
     let d = normalize(p);
 
     // The path's length: 170000 (0.39 + 0.09 cos(2 phi) + 1 / (1 + 25 gamma^2)), phi = atan(z^2 /

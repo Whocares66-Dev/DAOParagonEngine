@@ -134,10 +134,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // over by the invert, times the modifier's alpha, the vertex's alpha, the fade, the magnitude
     // and 0.1; the offset its components along the tangent, binormal and normal.
     let nm = textureSample(distortion_texture, distortion_sampler, in.uv);
-    let x = nm.a * 2.0 - 1.0;
-    let y = nm.g * 2.0 - 1.0;
+    let xy = nm.ag * 2.0 - 1.0;
     // (the z by rsq, which takes the absolute value)
-    var n = vec3<f32>(x, y, sqrt(abs(1.0 - x * x - y * y)));
+    var n = vec3<f32>(xy, sqrt(abs(1.0 - xy.x * xy.x - xy.y * xy.y)));
     let modifier = textureSample(modifier_texture, modifier_sampler, in.uv).a;
     // The alpha test: `mad r0.w, r0.w, v2.w, c5.y` then `cmp oC0.w, r0.w, 0.707107, 0` with the state's ALPHATEST
     // GREATER 0: the pixel is written only where modifier * colour alpha * fade - 0.0001 >= 0.

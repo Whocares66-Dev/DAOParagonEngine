@@ -25,10 +25,7 @@ struct Varyings {
 // vignette::build_vignette_mesh, its layout vignette.rs's).
 @vertex
 fn vertex(@location(0) position: vec4<f32>, @location(1) uv: vec2<f32>) -> Varyings {
-    var out: Varyings;
-    out.position = position;
-    out.uv = uv;
-    return out;
+    return Varyings(position, uv);
 }
 
 @fragment

@@ -61,8 +61,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let s_c = textureSample(decal_texture, decal_sampler, uv0);
     let s_d = textureSample(decal_texture, decal_sampler, uv1);
-    let b1 = tinted * pow(max(s_c.x, 1.0e-30), contrast);
-    let b2 = tinted * pow(max(s_d.y, 1.0e-30), contrast);
+    let powers = pow(max(vec2<f32>(s_c.x, s_d.y), vec2<f32>(1.0e-30)), vec2<f32>(contrast));
+    let b1 = tinted * powers.x;
+    let b2 = tinted * powers.y;
     var colour = power(b1 * b2, half_contrast) * brightness + term1;
     colour += vertex_colour.rgb;
 

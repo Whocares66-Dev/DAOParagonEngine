@@ -20,6 +20,7 @@
 // Not yet: oC1, the constant (0.345, 0.996, 0.996, 1) the pixel shader writes to the second target
 // (depth of field).
 
+import paragon::render::shaders::dao_common::apply_fog;
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 
@@ -51,10 +52,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let lit = sun * lightmap.a + lightmap.rgb + material.ambient.rgb;       // mad_pp, add_pp v0
     let diffuse = textureSample(diffuse_texture, diffuse_sampler, uv);      // r1
     var colour = lit * diffuse.rgb;
-    if (material.fog.y > 0.0) {
-        let to_eye = view.world_position - in.world_position.xyz;
-        let kept = max(min(exp(-dot(to_eye, to_eye) * material.fog_colour.w), 1.0), material.fog.x);
-        colour = material.fog_colour.rgb + kept * (colour - material.fog_colour.rgb);
-    }
+    colour = apply_fog(colour, view.world_position - in.world_position.xyz, material.fog_colour, material.fog);
     return vec4<f32>(colour, material.opacity.x);
 }

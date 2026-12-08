@@ -67,10 +67,21 @@ pub(crate) use character::DaoCharacter;
 pub(crate) use character::DaoCharacterParams;
 pub(crate) use static_mesh::DaoStatic;
 
+/// Holds the shared module alive so Bevy can resolve imports from every world material.
+#[derive(Resource, Deref)]
+struct CommonShaderLibrary(Handle<Shader>);
+
+fn load_common_library(mut commands: Commands, assets: Res<AssetServer>) {
+    commands.insert_resource(CommonShaderLibrary(
+        assets.load("embedded://paragon/render/shaders/dao_common.wesl"),
+    ));
+}
+
 pub struct DaoMaterialPlugin;
 
 impl Plugin for DaoMaterialPlugin {
     fn build(&self, app: &mut App) {
+        embedded_asset!(app, "shaders/dao_common.wesl");
         embedded_asset!(app, "shaders/dao_static.wesl");
         embedded_asset!(app, "shaders/dao_character.wesl");
         embedded_asset!(app, "shaders/dao_terrain.wesl");
@@ -107,6 +118,7 @@ impl Plugin for DaoMaterialPlugin {
             MaterialPlugin::<DaoTree>::default(),
         ))
         .add_systems(PreStartup, make_defaults)
+        .add_systems(Startup, load_common_library)
         .add_systems(PostUpdate, upload_static_instances)
         .add_systems(PostUpdate, face_heads.after(TransformSystems::Propagate));
     }
@@ -293,13 +305,57 @@ mod shader_tests {
     /// a shader would otherwise show only when its family first draws. Names and types are not checked; wgpu does that.
     #[test]
     fn every_shader_of_ours_parses() {
+        let shaders = shaders();
+        assert!(shaders.iter().any(|(path, _)| path.ends_with("dao_common.wesl")));
         let mut bad = Vec::new();
-        for (path, text) in shaders() {
+        for (path, text) in shaders {
             if let Err(e) = wgsl_parse::parse_str(&text) {
                 bad.push(format!("{}: {e}", path.file_name().unwrap().to_string_lossy()));
             }
         }
         assert!(bad.is_empty(), "shaders that do not parse: {bad:#?}");
+    }
+
+    /// Exercise Bevy's real WESL linker with the embedded module path and all shared helpers.
+    #[test]
+    fn common_library_resolves_and_links() {
+        use bevy::asset::Assets;
+        use bevy::shader::{Shader, ShaderCache, ShaderCacheSource};
+
+        let mut cache = ShaderCache::new((), |_, source, _| match source {
+            ShaderCacheSource::Wgsl(wgsl) => Ok(wgsl),
+            _ => panic!("expected WGSL"),
+        });
+        let mut shaders = Assets::<Shader>::default();
+        let library = Shader::from_wesl(
+            include_str!("shaders/dao_common.wesl"),
+            "embedded://paragon/render/shaders/dao_common.wesl",
+        );
+        let library_id = shaders.add(library.clone()).id();
+        cache.set_shader(library_id, library);
+        let caller = Shader::from_wesl(
+            r#"
+import paragon::render::shaders::dao_common::{PI, Lit, blinn_phong_light, half_lambert_squared, probe_irradiance, apply_fog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, game_axes};
+
+@fragment
+fn fragment() -> @location(0) vec4<f32> {
+    let n = unpack_dx9_normal(vec4<f32>(0.5));
+    let lit: Lit = blinn_phong_light(n, n, n, vec3<f32>(1.0), PI);
+    let probe = probe_irradiance(array<vec4<f32>, 12>(), vec4<f32>(n, 1.0));
+    let diffuse = lit.diffuse * half_lambert_squared(1.0) * lamp_falloff(n, 2.0);
+    let tinted = tint_divide(diffuse + lit.specular + probe, vec4<f32>(0.0));
+    let colour = apply_fog(tinted, game_axes(n), vec4<f32>(0.0), vec4<f32>(0.0));
+    if (alpha_test_discard(1.0, vec4<f32>(33.0, 0.0, 1.0, 0.0))) { discard; }
+    return vec4<f32>(colour, 1.0);
+}
+"#,
+            "shaders/common_caller.wesl",
+        );
+        let caller_id = shaders.add(caller.clone()).id();
+        cache.set_shader(caller_id, caller);
+        let compiled = cache.get(0, caller_id, &[]).unwrap();
+        assert!(compiled.contains("fn fragment"));
+        wgsl_parse::parse_str(&compiled).unwrap();
     }
 
     /// A shader's `import paragon::<path>::<module>::<item>` is the embedded file `src/<path>/<module>.wesl`
@@ -316,10 +372,14 @@ mod shader_tests {
                     continue;
                 };
                 // The path up to the item: the last segment, or a `{...}` list of items, is not part of the file's.
-                let import = import.split(['{', ';']).next().unwrap_or("").trim_end_matches("::");
-                let segments: Vec<&str> = import.split("::").collect();
-                let module = &segments[..segments.len().saturating_sub(1)];
-                let file = module.iter().fold(src.clone(), |p, s| p.join(s)).with_extension("wesl");
+                let module = import
+                    .split_once("::{")
+                    .or_else(|| import.rsplit_once("::"))
+                    .map_or("", |(module, _)| module);
+                let file = module
+                    .split("::")
+                    .fold(src.clone(), |p, s| p.join(s))
+                    .with_extension("wesl");
                 if !file.exists() {
                     missing.push(format!(
                         "{}: paragon::{import}",

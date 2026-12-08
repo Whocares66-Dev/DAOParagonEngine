@@ -17,6 +17,7 @@
 // Not here: the pass of distortion FlowingWater has beside it (mml_fdistortion_*), and the second
 // render target (oC1, the depth for depth of field).
 
+import paragon::render::shaders::dao_common::{unpack_dx9_normal, game_axes};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
 
@@ -45,21 +46,13 @@ struct DaoFlowingWater {
 
 // One copy of the normal map as the shader unpacks it: x in alpha, y in green, z made up, less (0, 0, 1).
 fn unpack(uv: vec2<f32>) -> vec3<f32> {
-    let t = textureSample(normal_texture, normal_sampler, uv);
-    let x = t.a * 2.0 - 1.0;
-    let y = t.g * 2.0 - 1.0;
-    return vec3<f32>(x, y, sqrt(max(1.0 - x * x - y * y, 0.0)) - 1.0);
-}
-
-// Bevy's axes to the game's: (x, y, z) is the game's (x, -z, y).
-fn game(v: vec3<f32>) -> vec3<f32> {
-    return vec3<f32>(v.x, -v.z, v.y);
+    return unpack_dx9_normal(textureSample(normal_texture, normal_sampler, uv)) - vec3<f32>(0.0, 0.0, 1.0);
 }
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    let world = game(in.world_position.xyz);
-    let eye = game(view.world_position);
+    let world = game_axes(in.world_position.xyz);
+    let eye = game_axes(view.world_position);
     let to_eye = eye - world;                                  // v1.xyz (o2.xyz)
     let d2 = dot(to_eye, to_eye);
     let fog_kept = min(exp(-d2 * material.water_fog.x), 1.0);  // v6.w (o7.w)
@@ -88,8 +81,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let depth_alpha = pow(alpha_in, material.psh[1].w);        // r1.y
 
     // To the world: y along the tangent (v6), x along the binormal (v7), z along the normal (v0).
-    let geometric = game(normalize(in.world_normal));
-    let tangent = game(normalize(in.world_tangent.xyz));
+    let geometric = game_axes(normalize(in.world_normal));
+    let tangent = game_axes(normalize(in.world_tangent.xyz));
     let binormal = cross(geometric, tangent) * in.world_tangent.w;
     let n = normalize(n_tangent.y * tangent + n_tangent.x * binormal + n_tangent.z * geometric);
 

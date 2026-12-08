@@ -69,11 +69,10 @@
 // light in [9]/[11] (g_bShaderControlBooleans[0]),
 // the remote material decal (g_bShaderControlBooleans[4]), the depth for depth of field (oC1).
 
+import paragon::render::shaders::dao_common::{game_axes, Lit, blinn_phong_light, probe_irradiance, apply_fog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_functions::get_tag;
-
-const PI: f32 = 3.14159274;
 
 struct DaoCharacter {
     ambient: vec4<f32>,       // g_vLightParams[4]
@@ -185,34 +184,6 @@ fn gore_factor(in: VertexOutput, face: bool, weapon: bool) -> vec3<f32> {
     return vec3<f32>(0.56, 0.09, 0.0) + t * vec3<f32>(0.44, 0.91, 1.0);
 }
 
-// n^T M n for one of the probe's matrices, rows at `first`; n = (normal, 1) in the game's space.
-fn irradiance(first: u32, n: vec4<f32>) -> f32 {
-    let m = material.irradiance;
-    let row = n.x * m[first] + n.y * m[first + 1u] + n.z * m[first + 2u] + m[first + 3u];
-    return dot(row, n);
-}
-
-struct Lit {
-    diffuse: vec3<f32>,
-    specular: vec3<f32>,
-};
-
-// A light's diffuse (N.L) and highlight (N.H to the exponent), only where the surface faces it
-// (the shader's cmp on N.L).
-fn light(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, colour: vec3<f32>, exponent: f32) -> Lit {
-    var out: Lit;
-    let n_dot_l = dot(n, l);
-    if (n_dot_l >= 0.0) {
-        let h = normalize(v + l);
-        out.diffuse = n_dot_l * colour;
-        out.specular = pow(max(dot(n, h), 0.0), exponent) * colour;
-    } else {
-        out.diffuse = vec3<f32>(0.0);
-        out.specular = vec3<f32>(0.0);
-    }
-    return out;
-}
-
 fn smooth3(x: f32) -> f32 {
     return x * x * (3.0 - 2.0 * x);
 }
@@ -280,8 +251,8 @@ fn face_lit(p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, to_eye: vec3<f32>, strengt
     for (var i = 0u; i < count; i++) {
         let to_light = material.light_position_reach[i].xyz - p;
         let d = max(length(to_light), 0.001);
-        let f = cos(saturate(d / material.light_position_reach[i].w) * PI * 0.5);
-        let lit = face_light(p, n, v, to_light / d, material.light_color[i].rgb, f * f, strength, rim_view, m);
+        let f = lamp_falloff(to_light, material.light_position_reach[i].w);
+        let lit = face_light(p, n, v, to_light / d, material.light_color[i].rgb, f, strength, rim_view, m);
         total.diffuse += lit.diffuse;
         total.specular += lit.specular;
     }
@@ -289,8 +260,8 @@ fn face_lit(p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, to_eye: vec3<f32>, strengt
     if (material.dynamic_light[0].w > 0.0) {
         let to_light = material.dynamic_light[0].xyz - p;
         let d = max(length(to_light), 0.001);
-        let f = cos(saturate(d / material.dynamic_light[0].w) * PI * 0.5);
-        let lit = face_light(p, n, v, to_light / d, material.dynamic_light[1].rgb, f * f, strength, rim_view, m);
+        let f = lamp_falloff(to_light, material.dynamic_light[0].w);
+        let lit = face_light(p, n, v, to_light / d, material.dynamic_light[1].rgb, f, strength, rim_view, m);
         total.diffuse += lit.diffuse;
         total.specular += lit.specular;
     }
@@ -339,8 +310,7 @@ fn hair(in: VertexOutput) -> vec4<f32> {
         let to_light = material.light_position_reach[i].xyz - p;
         let d = max(length(to_light), 0.001);
         let l = to_light / d;
-        let f = cos(saturate(d / material.light_position_reach[i].w) * PI * 0.5);
-        let fall = f * f;
+        let fall = lamp_falloff(to_light, material.light_position_reach[i].w);
         let colour = material.light_color[i].rgb;
         let along = dot(strand, normalize(v + l));
         let s = sqrt(max(1.0 - along * along, 1e-6));
@@ -358,20 +328,16 @@ fn hair(in: VertexOutput) -> vec4<f32> {
         second += pow(s, material.hair.z) * colour;
     }
     let g = vec4<f32>(n.x, -n.z, n.y, 1.0);
-    let ambient = vec3<f32>(irradiance(0u, g), irradiance(4u, g), irradiance(8u, g)) + material.ambient.rgb;
+    let ambient = probe_irradiance(material.irradiance, g) + material.ambient.rgb;
     let tm = material.tint_mask;
     let noise = textureSample(noise_texture, noise_sampler, in.uv * material.hair.w).r;
     let green = packed.g;
     let diffuse_of = tm[2].rgb * green + tm[4].rgb * noise + tm[6].rgb * (1.0 - green);
     let highlight_of = tm[3].rgb * green + tm[5].rgb * noise + tm[7].rgb * (1.0 - green);
     var colour = (diffuse + ambient) * diffuse_of + packed.a * (first * material.hair.x + second * highlight_of);
-    colour = saturate(colour / (vec3<f32>(1.0) - material.tint.rgb)) * (1.0 - material.tint.a);
+    colour = tint_divide(colour, material.tint);
     colour = remote(colour, n, v, in.uv);
-    if (material.fog.y > 0.0) {
-        let d2 = dot(to_eye, to_eye);
-        let kept = max(min(exp(-d2 * material.fog_colour.w), 1.0), material.fog.x);
-        colour = material.fog_colour.rgb + kept * (colour - material.fog_colour.rgb);
-    }
+    colour = apply_fog(colour, to_eye, material.fog_colour, material.fog);
     // The cover (oC0.w): the packed texture's blue times mml_fOpacityMultiplier (Hair0.vsh's COLOR.w).
     return vec4<f32>(colour, packed.b * material.misc.x);
 }
@@ -397,7 +363,7 @@ fn remote(colour: vec3<f32>, n: vec3<f32>, v: vec3<f32>, uv: vec2<f32>) -> vec3<
 // game's space, plus the area's ambient (g_vLightParams[4]).
 fn probe_ambient(geometric: vec3<f32>) -> vec3<f32> {
     let g = vec4<f32>(geometric.x, -geometric.z, geometric.y, 1.0);
-    return vec3<f32>(irradiance(0u, g), irradiance(4u, g), irradiance(8u, g)) + material.ambient.rgb;
+    return probe_irradiance(material.irradiance, g) + material.ambient.rgb;
 }
 
 // Eye.mat's Default semantic (variant 6): Eye0.vsh with Eye0.psh (DAOElgaraShaders listings, eye0.vsh.asm and
@@ -427,8 +393,8 @@ fn eye(in: VertexOutput) -> vec4<f32> {
     for (var i = 0u; i < count; i++) {
         let to_light = material.light_position_reach[i].xyz - p;
         let d = max(length(to_light), 0.001);
-        let f = cos(saturate(d / material.light_position_reach[i].w) * PI * 0.5);
-        diffuse += f * f * max(dot(n, to_light / d), 0.0) * material.light_color[i].rgb;
+        let f = lamp_falloff(to_light, material.light_position_reach[i].w);
+        diffuse += f * max(dot(n, to_light / d), 0.0) * material.light_color[i].rgb;
     }
     if (material.sun_direction.w > 0.0) {
         diffuse += max(dot(n, -material.sun_direction.xyz), 0.0) * material.sun_color.rgb;
@@ -449,34 +415,6 @@ fn eye(in: VertexOutput) -> vec4<f32> {
     return vec4<f32>(remote(colour, geometric, v, in.uv), material.misc.x);
 }
 
-// The pass state's alpha test (the render state's, after the shader's own texkill): the alpha as 8 bits against the
-// reference, by the engine's comparison codes (26 never to 33 always).
-fn alpha_test_discards(alpha: f32) -> bool {
-    if (material.alpha_test.z == 0.0) {
-        return false;
-    }
-    let a = u32(round(saturate(alpha) * 255.0));
-    let r = u32(round(material.alpha_test.y * 255.0));
-    let function = u32(material.alpha_test.x);
-    var passes = true;
-    if (function == 26u) {
-        passes = false;
-    } else if (function == 27u) {
-        passes = a < r;
-    } else if (function == 28u) {
-        passes = a == r;
-    } else if (function == 29u) {
-        passes = a <= r;
-    } else if (function == 30u) {
-        passes = a > r;
-    } else if (function == 31u) {
-        passes = a != r;
-    } else if (function == 32u) {
-        passes = a >= r;
-    }
-    return !passes;
-}
-
 // Eye.mat's Eyelash semantic (variant 7): Eye0.vsh with Eyelash0.psh (eyelash0.psh.asm, read 2026-10-23): the diffuse
 // read a mip and a half sharper (`texldb` at -2.5) times the probe's ambient alone, no light, no highlight, no fog; the
 // alpha the diffuse's times mml_fOpacityMultiplier. EyelashPnch.sta blends it (source alpha, one less it), keeps what is
@@ -484,7 +422,7 @@ fn alpha_test_discards(alpha: f32) -> bool {
 fn eyelash(in: VertexOutput) -> vec4<f32> {
     let decal = textureSampleBias(decal_texture, decal_sampler, in.uv, -2.5);
     let alpha = decal.a * material.misc.x;
-    if (alpha_test_discards(alpha)) {
+    if (alpha_test_discard(alpha, material.alpha_test)) {
         discard;
     }
     let geometric = normalize(in.world_normal);
@@ -511,8 +449,8 @@ fn hair2(in: VertexOutput) -> vec4<f32> {
     for (var i = 0u; i < count; i++) {
         let to_light = material.light_position_reach[i].xyz - p;
         let d = max(length(to_light), 0.001);
-        let f = cos(saturate(d / material.light_position_reach[i].w) * PI * 0.5);
-        lit += f * f * max(dot(n, to_light / d) * 0.75 + 0.25, 0.0) * material.light_color[i].rgb;
+        let f = lamp_falloff(to_light, material.light_position_reach[i].w);
+        lit += f * max(dot(n, to_light / d) * 0.75 + 0.25, 0.0) * material.light_color[i].rgb;
     }
     if (material.sun_direction.w > 0.0) {
         lit += max(dot(n, -material.sun_direction.xyz) * 0.75 + 0.25, 0.0) * material.sun_color.rgb;
@@ -522,13 +460,9 @@ fn hair2(in: VertexOutput) -> vec4<f32> {
     let green = packed.g;
     let colour_of = tm[2].rgb * green + tm[4].rgb * noise + tm[6].rgb * (1.0 - green);
     var colour = colour_of * (lit + probe_ambient(n));
-    colour = saturate(colour / (vec3<f32>(1.0) - material.tint.rgb)) * (1.0 - material.tint.a);
+    colour = tint_divide(colour, material.tint);
     colour = remote(colour, n, v, in.uv);
-    if (material.fog.y > 0.0) {
-        let d2 = dot(to_eye, to_eye);
-        let kept = max(min(exp(-d2 * material.fog_colour.w), 1.0), material.fog.x);
-        colour = material.fog_colour.rgb + kept * (colour - material.fog_colour.rgb);
-    }
+    colour = apply_fog(colour, to_eye, material.fog_colour, material.fog);
     return vec4<f32>(colour, packed.b * material.misc.x);
 }
 
@@ -550,7 +484,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // equal to that (CMP_EQUAL), and passes 3 and 4 blend the rest by the cover (source alpha, one less it), the
         // back faces and then the front. The tests are the states', here and in the pipeline.
         let cover = textureSample(decal_texture, decal_sampler, in.uv).b * material.misc.x;
-        if (alpha_test_discards(cover)) {
+        if (alpha_test_discard(cover, material.alpha_test)) {
             discard;
         }
         return hair(in);
@@ -588,14 +522,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let bristle = textureSample(brow_stubble_normal_texture, emotions_mask0_sampler, in.uv).ag - vec2<f32>(0.5);
         raw += bristle * hair;
     }
-    let nx = raw.x * 2.0 - 1.0;
-    let ny = raw.y * 2.0 - 1.0;
-    let nz = sqrt(max(1.0 - nx * nx - ny * ny, 0.0));
+    let normal = unpack_dx9_normal(vec4<f32>(0.0, raw.y, 0.0, raw.x));
     // Ch2 (ch2armtnt.psh.asm line 69, `nrm r1.xyz, v2`): the vertex's normal. Face2 (face2.psh.asm: `dp3 r2.w, v2, r5`)
     // takes it as it was interpolated.
     let lower = select(geometric, in.world_normal, face);
     let cloth = material.variant.x > 8.5 && material.variant.x < 9.5;
-    let n = select(normalize(nz * geometric + nx * t + ny * b), lower, material.family.x > 0.5 || cloth);
+    let n = select(normalize(normal.z * geometric + normal.x * t + normal.y * b), lower, material.family.x > 0.5 || cloth);
 
     let mask = textureSample(specular_texture, specular_sampler, in.uv);
     let exponent = mask.a * 255.0 + 1.0;
@@ -606,22 +538,22 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     for (var i = 0u; i < count; i++) {
         let to_light = material.light_position_reach[i].xyz - p;
         let d = max(length(to_light), 0.001);
-        let fall = cos(saturate(d / material.light_position_reach[i].w) * PI * 0.5);
-        let lit = light(n, v, to_light / d, material.light_color[i].rgb, exponent);
-        diffuse += fall * fall * lit.diffuse;
-        specular += fall * fall * lit.specular;
+        let fall = lamp_falloff(to_light, material.light_position_reach[i].w);
+        let lit = blinn_phong_light(n, v, to_light / d, material.light_color[i].rgb, exponent);
+        diffuse += fall * lit.diffuse;
+        specular += fall * lit.specular;
     }
     // A mesh with no dynamic light has both registers zeroed (LightState::Fill, 0x0046B504-0x0046B53E): no reach.
     if (material.dynamic_light[0].w > 0.0) {
         let to_light = material.dynamic_light[0].xyz - p;
         let d = max(length(to_light), 0.001);
-        let fall = cos(saturate(d / material.dynamic_light[0].w) * PI * 0.5);
-        let lit = light(n, v, to_light / d, material.dynamic_light[1].rgb, exponent);
-        diffuse += fall * fall * lit.diffuse;
-        specular += fall * fall * lit.specular;
+        let fall = lamp_falloff(to_light, material.dynamic_light[0].w);
+        let lit = blinn_phong_light(n, v, to_light / d, material.dynamic_light[1].rgb, exponent);
+        diffuse += fall * lit.diffuse;
+        specular += fall * lit.specular;
     }
     if (material.sun_direction.w > 0.0) {
-        let lit = light(n, v, -material.sun_direction.xyz, material.sun_color.rgb, exponent);
+        let lit = blinn_phong_light(n, v, -material.sun_direction.xyz, material.sun_color.rgb, exponent);
         diffuse += lit.diffuse;
         specular += lit.specular;
     }
@@ -630,7 +562,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // game's space: Bevy's (x, y, z) is the game's (x, -z, y).
     let edge = 1.0 - dot(geometric, v);
     let g = vec4<f32>(geometric.x, -geometric.z, geometric.y, 1.0);
-    let probe = vec3<f32>(irradiance(0u, g), irradiance(4u, g), irradiance(8u, g));
+    let probe = probe_irradiance(material.irradiance, g);
     let raise = rim(edge, material.falloff.x) * material.falloff.y * material.misc.w;
     let ambient = probe * (1.0 + raise) + material.ambient.rgb;
     let falloff = rim(edge, material.falloff.z) * material.falloff.w;
@@ -692,8 +624,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // The room probe's cube, by the reflection of the eye about the normal in the level's axes (z
     // up; Bevy's (x, y, z) is the game's (x, -z, y)), at a picture as rough as the highlight is
     // broad: (1 - exponent / 255) x 9 (Ch1ArmTnt's texldl), times mml_fSpecularReflectionMult.
-    let n_game = vec3<f32>(n.x, -n.z, n.y);
-    let v_game = vec3<f32>(v.x, -v.z, v.y);
+    let n_game = game_axes(n);
+    let v_game = game_axes(v);
     let r_game = 2.0 * dot(n_game, v_game) * n_game - v_game;
     let lod = (1.0 - exponent / 255.0) * 9.0;
     let reflection = textureSampleLevel(reflection_texture, reflection_sampler, r_game, lod).rgb * material.misc.y;
@@ -725,16 +657,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // ch1.asm lines 245-262), the rim for an inversion of 0.
     colour = remote(colour, n, v, in.uv);
 
-    colour = saturate(colour / (vec3<f32>(1.0) - material.tint.rgb)) * (1.0 - material.tint.a);
-    if (material.fog.y > 0.0) {
-        let d2 = dot(to_eye, to_eye);
-        let kept = max(min(exp(-d2 * material.fog_colour.w), 1.0), material.fog.x);
-        colour = material.fog_colour.rgb + kept * (colour - material.fog_colour.rgb);
-    }
+    colour = tint_divide(colour, material.tint);
+    colour = apply_fog(colour, to_eye, material.fog_colour, material.fog);
     // Ch1Alph's alpha: the decal's times the opacity; the state (Character_alpha.sta) blends it and tests it, GREATEREQUAL 8.
     if (material.variant.z > 0.5) {
         let alpha = decal.a * material.misc.x;
-        if (alpha_test_discards(alpha)) { discard; }
+        if (alpha_test_discard(alpha, material.alpha_test)) { discard; }
         return vec4<f32>(colour, alpha);
     }
     return vec4<f32>(colour, material.misc.x);

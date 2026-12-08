@@ -21,6 +21,6 @@ fn shown(byte: u32) -> f32 {
 @fragment
 fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let colour = textureLoad(frame, vec2<i32>(in.position.xy), 0);
-    let byte = vec3<u32>(round(clamp(colour.rgb, vec3<f32>(0.0), vec3<f32>(1.0)) * 255.0));
+    let byte = vec3<u32>(round(saturate(colour.rgb) * 255.0));
     return vec4<f32>(shown(byte.r), shown(byte.g), shown(byte.b), colour.a);
 }

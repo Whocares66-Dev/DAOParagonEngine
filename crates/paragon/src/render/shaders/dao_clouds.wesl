@@ -34,6 +34,7 @@
 // Not ported: FadeClouds (the other semantic: a tilt in its vertex shader and a different
 // thickness), and the second target (c19, the far depth).
 
+import paragon::render::shaders::dao_common::game_axes;
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
 
@@ -74,7 +75,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // v1.xyz, the dome's own place (Clouds.vsh's o2.xyz = v0), in the game's axes: Bevy's
     // (x, y, z) is the game's (x, -z, y). v1.w = v0.z / |v0|.
     let rel = (in.world_position.xyz - view.world_position) / material.sky.fog.w;
-    let p = vec3<f32>(rel.x, -rel.z, rel.y);
+    let p = game_axes(rel);
     let up = p.z / length(p);
 
     // The thickness: the two cloud textures and the noise, scrolling.

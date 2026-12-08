@@ -18,6 +18,7 @@
 // taken from the world's; the cube is the level's nearest probe's, as Static1's.
 // Not yet: the second render target (oC1, the depth for depth of field).
 
+import paragon::render::shaders::dao_common::{unpack_dx9_normal, game_axes};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
 
@@ -42,18 +43,15 @@ struct DaoWater {
 
 // One copy of the normal map as the shader unpacks it: x in alpha, y in green, z made up, less (0, 0, 1).
 fn unpack(uv: vec2<f32>) -> vec3<f32> {
-    let t = textureSample(normal_texture, normal_sampler, uv);
-    let x = t.a * 2.0 - 1.0;
-    let y = t.g * 2.0 - 1.0;
-    return vec3<f32>(x, y, sqrt(max(1.0 - x * x - y * y, 0.0)) - 1.0);
+    return unpack_dx9_normal(textureSample(normal_texture, normal_sampler, uv)) - vec3<f32>(0.0, 0.0, 1.0);
 }
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // The game's axes: Bevy's (x, y, z) is the game's (x, -z, y).
     let wp = in.world_position.xyz;
-    let world = vec3<f32>(wp.x, -wp.z, wp.y);
-    let eye = vec3<f32>(view.world_position.x, -view.world_position.z, view.world_position.y);
+    let world = game_axes(wp);
+    let eye = game_axes(view.world_position);
     let to_eye = eye - world;                                  // v0.xyz (o2.xyz)
     let d2 = dot(to_eye, to_eye);
     let fog_kept = min(exp(-d2 * material.water_fog.x), 1.0);  // v4.w (o6.w)

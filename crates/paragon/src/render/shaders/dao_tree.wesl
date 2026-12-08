@@ -34,6 +34,7 @@
 // Not yet: the branches' fade near the eye (oC0.w), the depth for depth of field
 // (oC1), the billboards' own normals per image (g_amBBNormals), leaf meshes (spt_leafmeshes).
 
+import paragon::render::shaders::dao_common::{game_axes, apply_fog, alpha_test_discard};
 import bevy_pbr::render::mesh_functions::{get_world_from_local, get_tag, mesh_normal_local_to_world, mesh_tangent_local_to_world};
 import bevy_pbr::render::mesh_view_bindings::{view, lights, globals};
 import paragon::render::shaders::dao_shadow::sun_shadow;
@@ -113,7 +114,7 @@ struct VertexOutput {
 
 // The alpha test of the SpeedTree states: the alpha written, as a byte, above the reference.
 fn alpha_passes(alpha: f32, reference: f32) -> bool {
-    return round(saturate(alpha) * 255.0) > round(reference * 255.0);
+    return !alpha_test_discard(alpha, vec4<f32>(30.0, reference, 1.0, 0.0));
 }
 
 // A billboard's image's fade term (spt_billboards0.vsh and 1, o1.z): whole while the eye's angle is
@@ -177,10 +178,6 @@ fn wind_move(p: vec3<f32>, vertex_wind: vec4<f32>, tag: u32) -> vec3<f32> {
 }
 
 // Bevy's axes (Y up) in the game's (Z up) and back, for the wind matrices are the game's.
-fn to_game(v: vec3<f32>) -> vec3<f32> {
-    return vec3<f32>(v.x, -v.z, v.y);
-}
-
 fn from_game(v: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(v.x, v.z, -v.y);
 }
@@ -195,8 +192,8 @@ fn leaf_angles(tag: u32, index: u32) -> vec2<f32> {
 // and its up (cos a sin t, sin a sin t, cos t), in the game's axes; INFERRED (#169) from the cards having faced the eye
 // by its right and up before the angles (0x0052D810 fills the constant; its convention is not read).
 fn eye_angles() -> vec2<f32> {
-    let right = to_game(view.world_from_view[0].xyz);
-    let up = to_game(view.world_from_view[1].xyz);
+    let right = game_axes(view.world_from_view[0].xyz);
+    let up = game_axes(view.world_from_view[1].xyz);
     let a = atan2(-right.x, right.y);
     let pitch = atan2(dot(up.xy, vec2<f32>(cos(a), sin(a))), up.z);
     return vec2<f32>(a, pitch);
@@ -247,7 +244,7 @@ fn leaf_mesh_world(in: Vertex, world_from_local: mat4x4<f32>, scale: f32, tag: u
     let v = m.x * in.tangent.xyz + m.y * in.frame_b + m.z * in.frame_n;
     let foot = world_from_local[3].xyz;
     let at = world_from_local * vec4<f32>(in.centre, 1.0);
-    let moved = wind_move(to_game(at.xyz - foot) / scale, in.wind, tag);
+    let moved = wind_move(game_axes(at.xyz - foot) / scale, in.wind, tag);
     let offset = (world_from_local * vec4<f32>(v, 0.0)).xyz;
     return vec4<f32>(foot + from_game(moved * scale) + offset, (in.centre.z + v.z) * scale);
 }
@@ -309,7 +306,7 @@ fn vertex(in: Vertex) -> VertexOutput {
         let foot = world_from_local[3].xyz;
         let at = world_from_local * vec4<f32>(centre, 1.0);
         // The centre is moved by the wind before the scale and the corner added to it (the vsh's r1, then r0 * c55).
-        let moved = wind_move(to_game(at.xyz - foot) / scale, in.wind, get_tag(in.instance_index));
+        let moved = wind_move(game_axes(at.xyz - foot) / scale, in.wind, get_tag(in.instance_index));
         let game = moved + card_corner(corner_of(in), in.leaf, get_tag(in.instance_index));
         world = vec4<f32>(foot + from_game(game * scale), 1.0);
         out.height = (centre.z + corner_of(in).y) * scale;
@@ -317,7 +314,7 @@ fn vertex(in: Vertex) -> VertexOutput {
         world = world_from_local * vec4<f32>(in.position, 1.0);
         // The branch and frond vsh scale, turn and then move the point by the wind, about the foot.
         let foot = world_from_local[3].xyz;
-        world = vec4<f32>(foot + from_game(wind_move(to_game(world.xyz - foot), in.wind, get_tag(in.instance_index))), 1.0);
+        world = vec4<f32>(foot + from_game(wind_move(game_axes(world.xyz - foot), in.wind, get_tag(in.instance_index))), 1.0);
         out.height = in.position.z * scale;
     }
     out.world_position = world.xyz;
@@ -409,12 +406,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         kept = max(darkening(in.height, sh) - 0.5 * (1.0 - sh), 0.25);
     }
     var colour = saturate(decal.rgb * lit * kept);
-    if (material.fog.y > 0.0) {
-        let to_eye = view.world_position - in.world_position;
-        let d2 = dot(to_eye, to_eye);
-        let fogged = max(min(exp(-d2 * material.fog_colour.w), 1.0), material.fog.x);
-        colour = material.fog_colour.rgb + fogged * (colour - material.fog_colour.rgb);
-    }
+    colour = apply_fog(colour, view.world_position - in.world_position, material.fog_colour, material.fog);
     // The branch writes g_fAlphaMultiplier as its alpha (1 but in the faded draw); fronds and cards the texture's by it.
     let alpha = select(decal.a * material.variant.w, material.variant.w, part == 0u);
     return vec4<f32>(colour, alpha);

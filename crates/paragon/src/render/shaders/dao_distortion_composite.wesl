@@ -34,6 +34,6 @@ fn composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let shift = (here * 2.0 - 1.0) * values.scale;
     let moved = in.uv + vec2<f32>(shift.x * values.aspect, shift.y);
     let there = textureSampleLevel(mask, mask_sampler, moved, 0.0).xy - values.neutral;
-    let undistorted = abs(there.x) < values.tolerance && abs(there.y) < values.tolerance;
+    let undistorted = all(abs(there) < vec2<f32>(values.tolerance));
     return textureSampleLevel(scene, scene_sampler, select(moved, in.uv, undistorted), 0.0);
 }
