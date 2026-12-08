@@ -216,16 +216,16 @@ pub(in crate::scripting) fn move_weapons(
         if due.is_empty() && playing {
             continue;
         }
-        let mut creature = objects.get_mut(draws.0).ok();
-        if let Some(c) = creature.as_deref_mut() {
+        let has_equip = due.iter().any(|&(_, id)| (3..=6).contains(&id));
+        if has_equip && let Ok(mut creature) = objects.get_mut(draws.0) {
             for &(_, id) in due {
-                paragon_core::world::creature::drawn_weapons::equip_animation_event(c, id);
+                paragon_core::world::creature::drawn_weapons::equip_animation_event(&mut creature, id);
             }
         }
         let fired = fired + due.len();
         performer.drawing = playing.then_some((began, row, fired));
         if performer.drawing.is_none() {
-            let (state, unsheathed) = creature.as_deref().map_or(
+            let (state, unsheathed) = objects.get(draws.0).map_or(
                 (paragon_core::game::combat::combat_data::CombatState::Out, false),
                 |c| (c.combat.state(), c.combat.weapons_drawn()),
             );
@@ -650,5 +650,53 @@ mod figure_tests {
         hands(&mut app, id, false);
         app.update();
         assert_eq!(at(&app), at_sheathed);
+    }
+
+    /// Finishing a draw clip or passing a non-equip event (BlendStart, 11) must not spuriously mark `CreatureData`
+    /// changed.
+    #[test]
+    fn move_weapons_does_not_dirty_creature_data_without_equip_events() {
+        let (mut app, entity, id) = creature_app(move_weapons, false);
+        {
+            let mut performer = app.world_mut().get_mut::<Performer>(entity).unwrap();
+            performer.clips.insert(108, (AnimationNodeIndex::new(2), 1.0));
+            performer.events.insert(108, vec![(0.23, 11)]);
+            performer.drawing = Some((0.0, 108, 0));
+        }
+        app.update();
+        let object_entity = app
+            .world()
+            .resource::<paragon_core::world::state::object_table::Objects>()
+            .entity(id)
+            .unwrap();
+        let tick_before = app
+            .world()
+            .entity(object_entity)
+            .get_ref::<CreatureData>()
+            .unwrap()
+            .last_changed();
+        // Cross BlendStart (11) without any equip event 3..=6.
+        app.world_mut().resource_mut::<WorldClock>().now = 0.5;
+        app.update();
+        assert_eq!(
+            app.world()
+                .entity(object_entity)
+                .get_ref::<CreatureData>()
+                .unwrap()
+                .last_changed(),
+            tick_before
+        );
+        // Finish the clip with no remaining events.
+        app.world_mut().resource_mut::<WorldClock>().now = 1.5;
+        app.update();
+        assert_eq!(
+            app.world()
+                .entity(object_entity)
+                .get_ref::<CreatureData>()
+                .unwrap()
+                .last_changed(),
+            tick_before
+        );
+        assert!(app.world().get::<Performer>(entity).unwrap().drawing.is_none());
     }
 }

@@ -92,7 +92,7 @@ pub struct FaceRig {
     /// Of each actor bone, whether its node is the skeleton's `headBase` or under it (core's `head_base_subtree`): the
     /// nodes `Object::ResetHeadBaseNodeToRest` (0x00543410) puts at rest.
     head_base: Vec<bool>,
-    applied: HashMap<Entity, Applied>,
+    applied: Vec<(Entity, Applied)>,
 }
 
 impl FaceRig {
@@ -229,7 +229,19 @@ type Cache<T> = OnceLock<Mutex<std::collections::HashMap<String, Option<T>>>>;
 /// A value of the install read once a run, by a name without case.
 fn cached<T: Clone>(cache: &'static Cache<T>, name: &str, read: impl FnOnce() -> Option<T>) -> Option<T> {
     let mut map = cache.get_or_init(Default::default).lock().ok()?;
+    if name.bytes().all(|b| !b.is_ascii_uppercase())
+        && let Some(hit) = map.get(name)
+    {
+        return hit.clone();
+    }
     map.entry(name.to_ascii_lowercase()).or_insert_with(read).clone()
+}
+
+fn contains_ignore_ascii_case(haystack: &str, needle: &[u8]) -> bool {
+    haystack
+        .as_bytes()
+        .windows(needle.len())
+        .any(|w| w.eq_ignore_ascii_case(needle))
 }
 
 /// An actor of the install by its file name.
@@ -266,31 +278,15 @@ pub fn rig(
 ) -> Option<FaceRig> {
     let name = models
         .iter()
-        .filter(|m| {
-            let m = m.to_ascii_lowercase();
-            m.contains("_hed_") || m.contains("_uhm_")
-        })
+        .filter(|m| contains_ignore_ascii_case(m, b"_hed_") || contains_ignore_ascii_case(m, b"_uhm_"))
         .find_map(|m| blueprint(install, m))?;
     let actor = actor(install, &name)?;
-    let found: Vec<Option<Entity>> = actor
-        .bone_names()
-        .iter()
-        .map(|b| {
-            let b = b.to_ascii_lowercase();
-            bones.get(b.strip_prefix("default_").unwrap_or(&b)).copied()
-        })
-        .collect();
-    info!(
-        "face {name}: {} of {} bones found",
-        found.iter().flatten().count(),
-        found.len()
-    );
     // The skeleton's nodes (lower case) and their parents, for the three bind passes, which take the names as written.
     let names: Vec<&String> = bones.keys().collect();
-    let index: HashMap<&String, usize> = names.iter().enumerate().map(|(i, n)| (*n, i)).collect();
+    let index: HashMap<&str, usize> = names.iter().enumerate().map(|(i, n)| (n.as_str(), i)).collect();
     let parents: Vec<Option<usize>> = names
         .iter()
-        .map(|n| parent_of.get(*n).and_then(|p| index.get(p).copied()))
+        .map(|n| parent_of.get(*n).and_then(|p| index.get(p.as_str()).copied()))
         .collect();
     let as_written: Vec<&String> = names.iter().map(|n| written.get(*n).unwrap_or(n)).collect();
     let Some(node_levels) = bind_levels(&as_written, &parents) else {
@@ -298,25 +294,30 @@ pub fn rig(
         return None;
     };
     let node_under_head_base = head_base_subtree(&as_written, &parents);
-    let nodes: Vec<Option<usize>> = actor
-        .bone_names()
-        .iter()
-        .map(|b| {
-            let b = b.to_ascii_lowercase();
-            index.get(&b.strip_prefix("default_").unwrap_or(&b).to_owned()).copied()
-        })
-        .collect();
-    let levels: Vec<Option<i32>> = nodes.iter().map(|node| node_levels[(*node)?]).collect();
-    let head_base = nodes
-        .iter()
-        .map(|node| node.is_some_and(|n| node_under_head_base[n]))
-        .collect();
+    let actor_bones = actor.bone_names();
+    let mut found = Vec::with_capacity(actor_bones.len());
+    let mut levels = Vec::with_capacity(actor_bones.len());
+    let mut head_base = Vec::with_capacity(actor_bones.len());
+    let mut found_count = 0usize;
+    for b in actor_bones {
+        let lower = b.to_ascii_lowercase();
+        let key = lower.strip_prefix("default_").unwrap_or(&lower);
+        let entity = bones.get(key).copied();
+        if entity.is_some() {
+            found_count += 1;
+        }
+        found.push(entity);
+        let node = index.get(key).copied();
+        levels.push(node.and_then(|n| node_levels[n]));
+        head_base.push(node.is_some_and(|n| node_under_head_base[n]));
+    }
+    info!("face {name}: {found_count} of {} bones found", found.len());
     Some(FaceRig {
         actor,
         bones: found,
         pose: FacePose::new(levels),
         head_base,
-        applied: HashMap::default(),
+        applied: Vec::new(),
     })
 }
 
@@ -399,6 +400,7 @@ fn begin(
     mut speaks: MessageReader<Speak>,
     mut hushes: MessageReader<Hush>,
     mut cancels: MessageReader<CancelFadeOut>,
+    mut cancelled: Local<Vec<VoiceSlot>>,
     mut starts: MessageWriter<StartVoice>,
     speakers: Query<(Entity, &HasFigure)>,
     objects: crate::scripting::ObjectDrawings,
@@ -410,7 +412,9 @@ fn begin(
     }
     // StopVO: `StopAnimation(0, 1)` (slot 0x1C, CALL EAX at 0x00A5D396), then `CancelFadeOut` (slot 0x20) where its
     // resetFace is set (0x00A5D39D to 0x00A5D3AB), which ends the fade: the face is left as it was last put on.
-    let cancelled: Vec<VoiceSlot> = cancels.read().map(|c| c.0).collect();
+    cancelled.clear();
+    cancelled.extend(cancels.read().map(|c| c.0));
+    let cancelled = cancelled.as_slice();
     let stop = |commands: &mut Commands, e: Entity, p: &FacePlay| {
         let cancel_fade = p.slot.is_some_and(|slot| cancelled.contains(&slot));
         // The stop's voice argument is set, but the voice is the one this Hush already stops.
@@ -505,10 +509,13 @@ fn clock(
 ) {
     let now = time.elapsed_secs_f64();
     for (of, mut rig) in &mut rigs {
-        let rig = &mut *rig;
         let mut play = playing.get_mut(of.0).ok().map(|(_, play)| play);
         let instance_playing = play.as_ref().is_some_and(|p| p.instance.is_playing());
-        let (what, w) = rig.pose.update(now, instance_playing);
+        let (what, w) = rig.bypass_change_detection().pose.update(now, instance_playing);
+        if what == PlayerUpdate::Nothing {
+            continue;
+        }
+        let rig = &mut *rig;
         // `ApplyPose`'s gate (0x0084F56D, `Object::MarkDirtyIfShown` 0x00542980: the object shown and not suppressed):
         // the creature's own `Visibility`, which `show_active` and a cut's ChangeVisibility hide it by. Paragon keeps
         // no flag word of the object: a creature hidden is one whose nodes `OnFlagsChanged` (0x005489A0) hides, flag 1
@@ -577,12 +584,15 @@ fn clock(
 /// Last frame's face taken off the bones the animation did not write anew.
 fn restore(mut rigs: Query<&mut FaceRig>, mut bones: Query<&mut Transform, Without<FaceRig>>) {
     for mut rig in &mut rigs {
-        for (bone, applied) in rig.applied.drain() {
+        if rig.applied.is_empty() {
+            continue;
+        }
+        for (bone, applied) in rig.bypass_change_detection().applied.drain(..).rev() {
             let Ok(mut t) = bones.get_mut(bone) else { continue };
-            if t.rotation == applied.out.1 {
+            if applied.out.1 != applied.base.1 && t.rotation == applied.out.1 {
                 t.rotation = applied.base.1;
             }
-            if t.translation == applied.out.0 {
+            if applied.out.0 != applied.base.0 && t.translation == applied.out.0 {
                 t.translation = applied.base.0;
             }
         }
@@ -594,7 +604,7 @@ fn restore(mut rigs: Query<&mut FaceRig>, mut bones: Query<&mut Transform, Witho
 /// playing or not; a bone with none (never handed a face, or put at rest since: no turn, no move) is left as it is.
 fn apply(mut rigs: Query<&mut FaceRig>, mut bones: Query<&mut Transform, Without<FaceRig>>) {
     for mut rig in &mut rigs {
-        let rig = &mut *rig;
+        let rig = rig.bypass_change_detection();
         for (bone, entry) in rig.bones.iter().zip(rig.pose.bones()) {
             let Some(bone) = *bone else { continue };
             if entry.node == HandedBone::UNSET {
@@ -606,9 +616,16 @@ fn apply(mut rigs: Query<&mut FaceRig>, mut bones: Query<&mut Transform, Without
             // take it as they are. The turn in the actor's own axes (`rotation_delta`) turned the head about the
             // wrong axis when tried (Jowan's head swung sideways, its mouth hardly opened).
             let out = (base.0 + entry.node.moved.glam(), entry.node.turn.glam() * base.1);
-            t.translation = out.0;
-            t.rotation = out.1;
-            rig.applied.insert(bone, Applied { base, out });
+            if out == base {
+                continue;
+            }
+            if out.0 != base.0 {
+                t.translation = out.0;
+            }
+            if out.1 != base.1 {
+                t.rotation = out.1;
+            }
+            rig.applied.push((bone, Applied { base, out }));
         }
     }
 }
@@ -639,5 +656,59 @@ mod tests {
             .filter_map(|i| actor.evaluate(&set, anim, i as f32 * 0.1))
             .any(|f| f.bones[jaw].node_rotation[..3].iter().any(|v| v.abs() > 0.01));
         assert!(moved, "the jaw never turned");
+    }
+
+    #[test]
+    fn contains_ignore_ascii_case_matches_mixed_case_substrings() {
+        assert!(contains_ignore_ascii_case("HM_HED_basa_0", b"_hed_"));
+        assert!(contains_ignore_ascii_case("hm_UhM_basa_0", b"_uhm_"));
+        assert!(!contains_ignore_ascii_case("hm_arm_basa_0", b"_hed_"));
+        assert!(!contains_ignore_ascii_case("hed", b"_hed_"));
+    }
+
+    /// Idle face rigs must not be spuriously marked changed by `clock`, `restore`, or `apply`.
+    #[test]
+    fn idle_face_rig_is_not_dirtied_each_frame() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let actor = actor(&install, "humanmale.fxa").expect("actor");
+        let bone_count = actor.bone_names().len();
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .add_message::<StartVoice>()
+            .add_message::<RestartVoice>()
+            .add_systems(Update, (clock, restore, apply).chain());
+        let bone = app.world_mut().spawn(Transform::IDENTITY).id();
+        let creature = app.world_mut().spawn(Visibility::Inherited).id();
+        let mut bones = vec![None; bone_count];
+        if !bones.is_empty() {
+            bones[0] = Some(bone);
+        }
+        let figure = app
+            .world_mut()
+            .spawn((
+                FigureOf(creature),
+                FaceRig {
+                    actor,
+                    bones,
+                    pose: FacePose::new(vec![Some(0); bone_count]),
+                    head_base: vec![false; bone_count],
+                    applied: Vec::new(),
+                },
+            ))
+            .id();
+        app.update();
+        let rig_tick = app.world().entity(figure).get_ref::<FaceRig>().unwrap().last_changed();
+        let bone_tick = app.world().entity(bone).get_ref::<Transform>().unwrap().last_changed();
+        app.update();
+        assert_eq!(
+            app.world().entity(figure).get_ref::<FaceRig>().unwrap().last_changed(),
+            rig_tick
+        );
+        assert_eq!(
+            app.world().entity(bone).get_ref::<Transform>().unwrap().last_changed(),
+            bone_tick
+        );
     }
 }
