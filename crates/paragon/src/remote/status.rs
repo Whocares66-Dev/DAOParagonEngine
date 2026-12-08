@@ -1,11 +1,14 @@
 //! The remote control's status, answered while an area load holds the main thread too.
 
-use crate::conversation::dialogue::open_conversation::Dialogue;
+use crate::conversation::dialogue::open_conversation::{Dialogue, RepliesHeld};
 use crate::remote::bad;
-use crate::remote::talk::{cutscene_status, replies_held};
+use crate::remote::talk::cutscene_status;
 use crate::scripting::rules;
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
+use paragon_core::conversation::dialog_participant::Frozen;
+use paragon_core::game_modes::game_mode_controller::GameModeController;
+use paragon_core::world::state::{object_table::Objects, timer::WorldClock};
 use serde_json::{Value, json};
 
 /// The frame, the time, whether paused, the area, whether a conversation plays and the game mode.
@@ -13,7 +16,7 @@ use serde_json::{Value, json};
     clippy::unnecessary_wraps,
     reason = "a remote method's handler, registered with Bevy's remote plugin, answers a BrpResult whether or not it can fail"
 )]
-pub(super) fn status(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
+pub(super) fn status(In(_): In<Option<Value>>, world: &World) -> BrpResult {
     let shown = loading(world);
     Ok(status_of(world, shown))
 }
@@ -32,8 +35,7 @@ fn loading(world: &World) -> bool {
 /// while the load is still shown ([`loading`]).
 fn status_of(world: &World, loading: bool) -> Value {
     let time = world.resource::<Time<Virtual>>();
-    let state = rules::rules(world);
-    let (elapsed, paused) = (time.elapsed_secs_f64(), state.paused());
+    let (elapsed, paused) = (time.elapsed_secs_f64(), world.resource::<WorldClock>().paused());
     let area = world
         .resource::<crate::world::level::AreaToShow>()
         .0
@@ -41,12 +43,16 @@ fn status_of(world: &World, loading: bool) -> Value {
         .map(|a| a.tag.clone());
     let talking = world.resource::<Dialogue>().is_playing();
     // sf-creatures: the scripts' game mode (GM_*: 2 GM_DEAD once the party is dead).
-    let mode = state.game_mode_controller().mode() as i32;
+    let mode = world.resource::<GameModeController>().mode() as i32;
     // A conversation's participants, whose update stops (`Frozen`).
-    let frozen = state.frozen_ids();
+    let frozen: Vec<_> = world
+        .resource::<Objects>()
+        .iter()
+        .filter_map(|(id, entity)| world.get::<Frozen>(entity).map(|_| id))
+        .collect();
     let cutscene = cutscene_status(
         world.resource::<crate::conversation::cutscene::Cutscenes>(),
-        replies_held(world),
+        world.get_resource::<RepliesHeld>().is_some_and(|held| held.0),
     );
     json!({ "seconds": elapsed, "paused": paused, "area": area, "conversation": talking, "gameMode": mode,
         "frozen": frozen, "cutscene": cutscene, "loading": loading, "interfaceHidden": interface_hidden(world) })

@@ -2,6 +2,7 @@
 
 use crate::remote::{bad, float3, game, object_of, param, param_f64, param_i64, param_str, param_u64};
 use crate::scripting::{Draws, ScriptTrace, rules};
+use crate::world::level::hero::Walker;
 use bevy::ecs::component::Mutable;
 use bevy::prelude::*;
 use bevy::remote::{BrpError, BrpResult};
@@ -14,15 +15,17 @@ use paragon_core::game::{
     party::PartyData,
 };
 use paragon_core::game_modes::game_mode_controller::GameModeController;
-use paragon_core::gui::GameMode;
+use paragon_core::gui::{GameMode, Interface};
 use paragon_core::world::objects::placeable::Placeable;
 use paragon_core::world::{
-    WorldState,
+    World as RulesWorld, WorldState,
     plots::Plots,
     properties::set::CreatureProperties,
     state::{
         activity::Activity,
+        death_effect::Deaths,
         effects_holder::Effects,
+        movement_controller::Placed,
         object::{Object, ObjectType, model_state::ModelState, place::Place},
         object_table::Objects,
         script_variables::ScriptState,
@@ -51,15 +54,18 @@ pub(super) fn object_component_mut<T: Component<Mutability = Mutable>>(
     clippy::unnecessary_wraps,
     reason = "a remote method's handler, registered with Bevy's remote plugin, answers a BrpResult whether or not it can fail"
 )]
-pub(super) fn creatures(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+pub(super) fn creatures(
+    In(params): In<Option<Value>>,
+    world: &World,
+    placed: Query<(&Draws, Option<&Walker>)>,
+) -> BrpResult {
     let near = float3(param(params.as_ref(), "near"));
     let radius = param_f64(params.as_ref(), "radius").map(|r| r as f32);
-    let mut placed = world.query::<(&Draws, Option<&crate::world::level::hero::Walker>)>();
     let script = rules::rules(world);
     let ground = crate::movement::ground::Ground::walk_of(world);
     let rooms = world.resource::<crate::world::rooms::RoomVisibility>();
     let mut out = Vec::new();
-    for (draws, walker) in placed.iter(world) {
+    for (draws, walker) in &placed {
         let (Some(id), Some(o), Some(place), Some(state)) = (
             draws.id(world),
             world.get::<Object>(draws.0),
@@ -126,17 +132,16 @@ pub(super) fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
     }
     // With `state` ({name: int}), those of its state are set first (combat_state, for trying a
     // creature's stance); only the combat record's words and the records' paths.
-    if let Some(Value::Object(states)) = param(params.as_ref(), "state") {
-        let script = rules::rules_mut(world);
+    if let Some(Value::Object(states)) = param(params.as_ref(), "state")
+        && let Some(entity) = world.resource::<Objects>().entity(id)
+        && world.get::<Object>(entity).is_some()
+    {
         for (name, value) in states {
-            if script.get(id).is_none() {
-                break;
-            }
+            let Some(v) = value.as_i64() else { continue };
             // The combat record's words (combat_state, drawn_main, ...) are its own, written as given.
-            if let Some(v) = value.as_i64()
-                && script
-                    .creature_mut(id)
-                    .is_some_and(|c| c.combat.set_word(name, v as i32))
+            if world
+                .get_mut::<CreatureData>(entity)
+                .is_some_and(|mut c| c.combat.set_word(name, v as i32))
             {
                 continue;
             }
@@ -144,29 +149,37 @@ pub(super) fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
             // records of where it is (`placement.manual`), of its model's (`scene.always_visible`), of its holdings'
             // (`purse.money`) or of its activity's (`ai_level.level`), stored as it is; any other name is none of the
             // object's.
-            let Some(v) = value.as_i64() else { continue };
             let v = paragon_core::world::state::record::Value::Int(v as i32);
-            if script.set_object_field(id, name, v.clone())
-                || script.place_mut(id).is_some_and(|at| at.set_field(name, v.clone()))
-                || script.model_state_mut(id).is_some_and(|m| m.set_field(name, v.clone()))
+            if world
+                .get_mut::<Standing>(entity)
+                .is_some_and(|mut s| s.set_field(name, v.clone()))
+                || world
+                    .get_mut::<Object>(entity)
+                    .is_some_and(|mut o| o.set_field(name, v.clone()))
+                || RulesWorld::from_ecs_mut(world).set_kind_part_field(id, name, v.clone())
+                || world
+                    .get_mut::<Place>(entity)
+                    .is_some_and(|mut at| at.set_field(name, v.clone()))
+                || world
+                    .get_mut::<ModelState>(entity)
+                    .is_some_and(|mut m| m.set_field(name, v.clone()))
+                || world
+                    .get_mut::<Holdings>(entity)
+                    .is_some_and(|mut h| h.set_field(name, v.clone()))
             {
                 continue;
             }
-            if script.holdings_mut(id).is_some_and(|h| h.set_field(name, v.clone())) {
-                continue;
-            }
-            if let Some(a) = script.activity_mut(id) {
+            if let Some(mut a) = world.get_mut::<Activity>(entity) {
                 a.set_field(name, v);
             }
         }
     }
     // With `at` ([x, y, z], the game's), it is put there at once (for trying places, as the room visibility's).
-    if let Some(at) = float3(param(params.as_ref(), "at")) {
-        let script = rules::rules_mut(world);
-        if let Some(o) = script.place_mut(id) {
-            o.position = paragon_core::math::Vec3::from_array(at);
-            script.mark_placed(id);
-        }
+    if let Some(at) = float3(param(params.as_ref(), "at"))
+        && let Some(mut place) = object_component_mut::<Place>(world, id)
+    {
+        place.position = paragon_core::math::Vec3::from_array(at);
+        world.write_message(Placed { object: id });
     }
     // With `appearance`, its apr_base row is set first, as SetAppearanceType does (a shape taken).
     if let Some(appearance) = param_i64(params.as_ref(), "appearance")
@@ -274,7 +287,7 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
         "modal": creature.map(|c| &c.modal),
         // The command queue (kind, id) behind the current one, and whether the current one is finished.
         "queue": orders.map(|q| q.commands.iter().map(|c| json!([c.kind, c.id])).collect::<Vec<_>>()),
-        "finished": script.finished(id),
+        "finished": orders.is_some_and(|q| q.current.is_some() && q.sub_actions.is_empty()),
         "effects": listed.with_invalid().len(),
         // Each effect's type and source ability, for looking at what the AI's conditions see.
         "effect_kinds": listed.valid().map(|e| json!([e.kind, e.ability])).collect::<Vec<_>>(),
@@ -313,18 +326,18 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
         "equipped": held
             .equipped
             .iter()
-            .map(|(slot, i)| (slot.to_string(), json!({ "id": i, "template": script.get(*i).map(|i| &i.resref) })))
+            .map(|(slot, i)| (slot.to_string(), json!({ "id": i, "template": object_component::<Object>(world, *i).map(|i| &i.resref) })))
             .collect::<serde_json::Map<_, _>>(),
         "weaponSets": held.weapon_sets.iter().map(|((set, slot), i)| json!([set, slot, i])).collect::<Vec<_>>(),
         // A member of the party pool's backpack is the party's (`World::pack_of`), its purse too.
         "inventory": script
             .backpack(o.id)
             .iter()
-            .map(|i| json!({ "id": i, "template": script.get(*i).map(|i| &i.resref) }))
+            .map(|i| json!({ "id": i, "template": object_component::<Object>(world, *i).map(|i| &i.resref) }))
             .collect::<Vec<_>>(),
-        "money": script.holdings(script.pack_of(o.id)).map_or(0, |p| p.purse.money),
+        "money": object_component::<Holdings>(world, script.pack_of(o.id)).map_or(0, |p| p.purse.money),
         // The corpse decay (paragon-core's decay.rs): ms since death, whether the step ran, the fade alpha.
-        "decay": json!({ "deadMs": creature.map(|c| c.decay.dead_ms), "stepped": creature.map(|c| c.decay.stepped), "fade": creature.and_then(|c| c.decay.fade), "destroyAt": paragon_core::world::destroy::due_at(script, o.id), "totalMs": script.deaths().decay.total_ms, "limit": paragon_core::game::combat::decay::get_corpse_limit(script.interface().graphics_detail_level) }),
+        "decay": json!({ "deadMs": creature.map(|c| c.decay.dead_ms), "stepped": creature.map(|c| c.decay.stepped), "fade": creature.and_then(|c| c.decay.fade), "destroyAt": paragon_core::world::destroy::due_at(script, o.id), "totalMs": world.resource::<Deaths>().decay.total_ms, "limit": paragon_core::game::combat::decay::get_corpse_limit(world.resource::<Interface>().graphics_detail_level) }),
         "maxInventory": script.max_slots(o.id),
         "sharedInventory": script.pack_of(o.id) != o.id,
         "item": object.get::<ItemData>().map(|i| json!({ "owner": i.owner, "baseItem": i.base_item, "material": i.material, "stack": i.stack })),
@@ -596,9 +609,8 @@ pub(super) fn log_lines(In(params): In<Option<Value>>) -> BrpResult {
     clippy::unnecessary_wraps,
     reason = "a remote method's handler, registered with Bevy's remote plugin, answers a BrpResult whether or not it can fail"
 )]
-pub(super) fn trace(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+pub(super) fn trace(In(params): In<Option<Value>>, trace: Res<ScriptTrace>) -> BrpResult {
     let after = param_u64(params.as_ref(), "after").unwrap_or(0);
-    let trace = world.resource::<ScriptTrace>();
     let lines: Vec<Value> = trace
         .since(after)
         .map(|(n, line)| json!({ "n": n, "line": line }))
@@ -619,6 +631,22 @@ mod tests {
         assert_eq!(mirror_facing(-90.0), -90.0);
         assert_eq!(mirror_facing(90.0), 90.0);
         assert!((mirror_facing(30.0) - 150.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn remote_object_placement_updates_the_component_and_notifies_the_host() {
+        let mut world = World::new();
+        let id = RulesWorld::install(&mut world).hero();
+        world.resource_mut::<Messages<Placed>>().clear();
+        let at = [1.0, 2.0, 3.0];
+        let answer = object(In(Some(json!({ "id": id, "at": at }))), &mut world).unwrap();
+
+        assert_eq!(answer["position"], json!(at));
+        let place = object_component::<Place>(&world, id).unwrap();
+        assert_eq!(place.position.to_array(), at);
+        let placed = world.resource::<Messages<Placed>>();
+        assert_eq!(placed.len(), 1);
+        assert_eq!(placed.iter_current_update_messages().next().unwrap().object, id);
     }
 
     #[test]

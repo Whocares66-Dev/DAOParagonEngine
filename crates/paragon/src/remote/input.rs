@@ -16,6 +16,9 @@
 //! - `wheel`: notches (positive away from the player: in toward the close view), as lines.
 
 use crate::remote::{bad, float3, param, param_f64, param_str, param_u64};
+#[cfg(feature = "gui")]
+use crate::ui::gui::remote_hooks::GuiInput;
+use bevy::ecs::system::SystemParam;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
 use bevy::input::mouse::{MouseButtonInput, MouseMotion, MouseScrollUnit, MouseWheel};
@@ -111,13 +114,10 @@ fn button(name: &str) -> Option<MouseButton> {
     }
 }
 
-fn send_key(world: &mut World, window: Entity, code: KeyCode, name: &str, state: ButtonState) {
+fn key_message(window: Entity, code: KeyCode, name: &str, state: ButtonState, shift: bool) -> KeyboardInput {
     // The key's logical value: its character for a letter or digit (with its text when pressed), else unidentified
     // (Paragon reads the key codes; the interface's text fields read the text). A letter is a capital while a Shift is
     // held (pressed by an earlier call), as the system's keyboard layout gives it.
-    let shift = world
-        .get_resource::<ButtonInput<KeyCode>>()
-        .is_some_and(|keys| keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]));
     let c = name
         .strip_prefix("Key")
         .or_else(|| name.strip_prefix("Digit"))
@@ -136,44 +136,62 @@ fn send_key(world: &mut World, window: Entity, code: KeyCode, name: &str, state:
         ),
         None => (Key::Unidentified(NativeKey::Unidentified), None),
     };
-    send(
-        world,
-        KeyboardInput {
-            key_code: code,
-            logical_key,
-            state,
-            text,
-            repeat: false,
-            window,
-        },
-    );
+    KeyboardInput {
+        key_code: code,
+        logical_key,
+        state,
+        text,
+        repeat: false,
+        window,
+    }
 }
 
-fn send_button(world: &mut World, window: Entity, button: MouseButton, state: ButtonState) {
-    send(world, MouseButtonInput { button, state, window });
+/// A typed input message and its record in the window's ordered stream, as bevy_winit writes the two.
+fn send<M: Message + Clone + Into<WindowEvent>>(
+    records: &mut MessageWriter<WindowEvent>,
+    messages: &mut MessageWriter<M>,
+    message: M,
+) {
+    records.write(message.clone().into());
+    messages.write(message);
 }
 
-/// A typed input message and its record in the window's ordered stream, as bevy_winit writes the two
-/// (`bevy_winit::system`'s pairs of writes).
-fn send<M: Message + Clone + Into<WindowEvent>>(world: &mut World, message: M) {
-    let record: WindowEvent = message.clone().into();
-    world.write_message(record);
-    world.write_message(message);
+#[derive(SystemParam)]
+pub(super) struct InputMessages<'w> {
+    records: MessageWriter<'w, WindowEvent>,
+    keys: MessageWriter<'w, KeyboardInput>,
+    buttons: MessageWriter<'w, MouseButtonInput>,
+    cursor: MessageWriter<'w, CursorMoved>,
+    wheel: MessageWriter<'w, MouseWheel>,
 }
 
 /// `paragon/input`: see the module's head.
-pub fn input(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+pub(super) fn input(
+    In(params): In<Option<Value>>,
+    windows: Query<(Entity, Option<&Window>), With<PrimaryWindow>>,
+    time: Res<Time<Real>>,
+    mut pending: ResMut<PendingInput>,
+    keys: Option<Res<ButtonInput<KeyCode>>>,
+    mut messages: InputMessages,
+    #[cfg(feature = "gui")] gui: Option<ResMut<GuiInput>>,
+    #[cfg(feature = "gui")] mut commands: Commands,
+) -> BrpResult {
     let params = params.as_ref();
     let get = |name: &str| param(params, name);
-    let Some(window) = world.query_filtered::<Entity, With<PrimaryWindow>>().iter(world).next() else {
+    let Some((window, _window)) = windows.iter().next() else {
         return Err(bad("no window"));
     };
-    let now = world.resource::<Time<Real>>().elapsed_secs_f64();
+    let now = time.elapsed_secs_f64();
     let seconds = param_f64(params, "seconds").unwrap_or(0.0).max(0.0);
     let action = param_str(params, "action").unwrap_or("tap");
     if !matches!(action, "tap" | "press" | "release") {
         return Err(bad("action: tap, press or release"));
     }
+    let state = if action == "release" {
+        ButtonState::Released
+    } else {
+        ButtonState::Pressed
+    };
     let mut done = Vec::new();
 
     if let Some(at @ Value::Array(_)) = get("cursor") {
@@ -185,14 +203,19 @@ pub fn input(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         // The interface reads this pointer first; without the interface there is none to give it to.
         #[cfg(feature = "gui")]
         {
-            let scale = world.get::<Window>(window).map_or(1.0, Window::scale_factor);
-            world.init_resource::<crate::ui::gui::remote_hooks::GuiInput>();
-            world
-                .resource_mut::<crate::ui::gui::remote_hooks::GuiInput>()
-                .point(f64::from(x * scale), f64::from(y * scale));
+            let scale = _window.map_or(1.0, Window::scale_factor);
+            let (x, y) = (f64::from(x * scale), f64::from(y * scale));
+            if let Some(mut gui) = gui {
+                gui.point(x, y);
+            } else {
+                let mut gui = GuiInput::default();
+                gui.point(x, y);
+                commands.insert_resource(gui);
+            }
         }
         send(
-            world,
+            &mut messages.records,
+            &mut messages.cursor,
             CursorMoved {
                 window,
                 position: Vec2::new(x, y),
@@ -202,6 +225,7 @@ pub fn input(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         done.push(json!({ "cursor": [x, y] }));
     }
 
+    let shift = keys.is_some_and(|keys| keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]));
     let keys = get("keys")
         .and_then(Value::as_array)
         .into_iter()
@@ -209,37 +233,31 @@ pub fn input(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         .filter_map(Value::as_str);
     for name in param_str(params, "key").into_iter().chain(keys) {
         let code = key_code(name).ok_or_else(|| bad(format!("unknown key {name}")))?;
-        if action != "release" {
-            send_key(world, window, code, name, ButtonState::Pressed);
-        }
-        match action {
-            "release" => send_key(world, window, code, name, ButtonState::Released),
-            "tap" => world
-                .resource_mut::<PendingInput>()
-                .releases
-                .push((now + seconds, Release::Key(code))),
-            _ => {}
+        send(
+            &mut messages.records,
+            &mut messages.keys,
+            key_message(window, code, name, state, shift),
+        );
+        if action == "tap" {
+            pending.releases.push((now + seconds, Release::Key(code)));
         }
         done.push(json!({ "key": name, "action": action, "seconds": seconds }));
     }
 
     if let Some(name) = param_str(params, "button") {
-        let b = button(name).ok_or_else(|| bad("button: Left, Right or Middle"))?;
-        let with_cursor = get("cursor").is_some();
-        match action {
-            "release" => send_button(world, window, b, ButtonState::Released),
-            _ if with_cursor => {
-                let hold = (action == "tap").then_some(seconds);
-                world.resource_mut::<PendingInput>().presses.push((b, hold));
+        let button = button(name).ok_or_else(|| bad("button: Left, Right or Middle"))?;
+        let hold = (action == "tap").then_some(seconds);
+        if action != "release" && get("cursor").is_some() {
+            pending.presses.push((button, hold));
+        } else {
+            send(
+                &mut messages.records,
+                &mut messages.buttons,
+                MouseButtonInput { button, state, window },
+            );
+            if let Some(seconds) = hold {
+                pending.releases.push((now + seconds, Release::Button(button)));
             }
-            "tap" => {
-                send_button(world, window, b, ButtonState::Pressed);
-                world
-                    .resource_mut::<PendingInput>()
-                    .releases
-                    .push((now + seconds, Release::Button(b)));
-            }
-            _ => send_button(world, window, b, ButtonState::Pressed),
         }
         done.push(json!({ "button": name, "action": action, "seconds": seconds }));
     }
@@ -249,13 +267,14 @@ pub fn input(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             return Err(bad("motion: [dx, dy]"));
         };
         let frames = param_u64(params, "frames").unwrap_or(1).clamp(1, 600) as u32;
-        world.resource_mut::<PendingInput>().motion = Some((Vec2::new(x, y), frames));
+        pending.motion = Some((Vec2::new(x, y), frames));
         done.push(json!({ "motion": [x, y], "frames": frames }));
     }
 
     if let Some(n) = param_f64(params, "wheel") {
         send(
-            world,
+            &mut messages.records,
+            &mut messages.wheel,
             MouseWheel {
                 unit: MouseScrollUnit::Line,
                 x: 0.0,
@@ -302,8 +321,7 @@ pub fn drain_input(
                     repeat: false,
                     window,
                 };
-                records.write(WindowEvent::KeyboardInput(key.clone()));
-                keys.write(key);
+                send(&mut records, &mut keys, key);
             }
             Release::Button(button) => {
                 let button = MouseButtonInput {
@@ -311,8 +329,7 @@ pub fn drain_input(
                     state: ButtonState::Released,
                     window,
                 };
-                records.write(button.into());
-                buttons.write(button);
+                send(&mut records, &mut buttons, button);
             }
         }
         false
@@ -324,8 +341,7 @@ pub fn drain_input(
             state: ButtonState::Pressed,
             window,
         };
-        records.write(press.into());
-        buttons.write(press);
+        send(&mut records, &mut buttons, press);
         if let Some(seconds) = hold {
             pending.releases.push((now + seconds, Release::Button(button)));
         }
@@ -333,8 +349,7 @@ pub fn drain_input(
     if let Some((left, frames)) = pending.motion.take() {
         let share = left / frames as f32;
         let moved = MouseMotion { delta: share };
-        records.write(moved.into());
-        motion.write(moved);
+        send(&mut records, &mut motion, moved);
         if frames > 1 {
             pending.motion = Some((left - share, frames - 1));
         }
@@ -344,6 +359,7 @@ pub fn drain_input(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::ecs::system::RunSystemOnce;
 
     #[test]
     fn keys_are_found_by_their_names() {
@@ -353,5 +369,45 @@ mod tests {
         assert_eq!(key_code("F13"), None);
         assert_eq!(key_code("Space"), Some(KeyCode::Space));
         assert_eq!(key_code("Nonsense"), None);
+    }
+
+    #[test]
+    fn remote_input_keeps_message_order_and_delays_the_click_after_a_cursor_move() {
+        let mut app = App::new();
+        app.init_resource::<Time<Real>>()
+            .init_resource::<PendingInput>()
+            .add_message::<WindowEvent>()
+            .add_message::<CursorMoved>()
+            .add_message::<KeyboardInput>()
+            .add_message::<MouseButtonInput>()
+            .add_message::<MouseMotion>()
+            .add_message::<MouseWheel>();
+        let world = app.world_mut();
+        world.spawn((Window::default(), PrimaryWindow));
+        world
+            .run_system_once_with(
+                input,
+                Some(json!({ "cursor": [10, 20], "key": "KeyW", "button": "Left" })),
+            )
+            .unwrap()
+            .unwrap();
+
+        {
+            let records = world.resource::<Messages<WindowEvent>>();
+            let mut before = records.iter_current_update_messages();
+            assert!(matches!(before.next(), Some(WindowEvent::CursorMoved(_))));
+            assert!(matches!(before.next(), Some(WindowEvent::KeyboardInput(key)) if key.state.is_pressed()));
+            assert!(before.next().is_none());
+        }
+        assert_eq!(world.resource::<Messages<CursorMoved>>().len(), 1);
+        assert_eq!(world.resource::<Messages<KeyboardInput>>().len(), 1);
+        assert!(world.resource::<Messages<MouseButtonInput>>().is_empty());
+
+        world.run_system_once(drain_input).unwrap();
+        let records = world.resource::<Messages<WindowEvent>>();
+        let mut after = records.iter_current_update_messages().skip(2);
+        assert!(matches!(after.next(), Some(WindowEvent::KeyboardInput(key)) if !key.state.is_pressed()));
+        assert!(matches!(after.next(), Some(WindowEvent::MouseButtonInput(button)) if button.state.is_pressed()));
+        assert!(after.next().is_none());
     }
 }

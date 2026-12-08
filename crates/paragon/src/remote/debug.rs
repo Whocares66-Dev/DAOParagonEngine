@@ -6,7 +6,6 @@ use crate::remote::{
     bad, float3, game, named_object, object_of, param, param_bool, param_f64, param_i64, param_str, param_u64, scripts,
     tagged,
 };
-use crate::scripting::rules;
 use crate::vector::ToCore;
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
@@ -14,6 +13,7 @@ use paragon_core::ai::pathfinding::{area_grids::AreaGrids, grid::WalkGrid};
 use paragon_core::gui::Interface;
 use paragon_core::scripting::value::OBJECT_INVALID;
 use paragon_core::world::{
+    World as RulesWorld,
     state::{effects_holder::Effects, object::place::Place, object_table::Objects, timer::WorldClock},
     worldmap::{Pin, PinStatus, WorldMap},
 };
@@ -48,18 +48,16 @@ pub(super) fn property(In(params): In<Option<Value>>, world: &mut World) -> BrpR
     let value = param_f64(params.as_ref(), "value").ok_or_else(|| bad("property wants a value"))? as f32;
     let kind = paragon_core::world::properties::PropertyValue::from_script(kind)
         .ok_or_else(|| bad("property wants a kind of 1 to 4"))?;
-    rules::rules_mut(world).store_property(object, property, kind, value);
+    // Core routes the write to the creature's properties or the shared party set.
+    RulesWorld::from_ecs_mut(world).store_property(object, property, kind, value);
     Ok(json!({ "object": object }))
 }
 
 pub(super) fn shown_grid(world: &World) -> Option<&WalkGrid> {
-    if !rules::has_rules(world) {
-        return None;
-    }
     let area = world
         .get_resource::<crate::world::level::ShownArea>()
         .and_then(|shown| shown.0);
-    world.resource::<AreaGrids>().get(area.unwrap_or(OBJECT_INVALID))
+    world.get_resource::<AreaGrids>()?.get(area.unwrap_or(OBJECT_INVALID))
 }
 
 /// Issue #130, debug: the creatures' stamps on the walk grid: how many, what the sync system has cost, and with `at`
@@ -148,7 +146,7 @@ pub(super) fn immortal(In(params): In<Option<Value>>, world: &mut World) -> BrpR
     let value = param_bool(params.as_ref(), "value").unwrap_or(true);
     // As Engine_SetImmortal sets it (0x006AD130: the flag +0x2C0 and, on a creature, its Health's minimum 1), so a
     // blow's damage keeps it at 1 health as the scripts' own SetImmortal does.
-    paragon_core::world::creature::immortal::set_immortal(rules::rules_mut(world), object, value.into());
+    paragon_core::world::creature::immortal::set_immortal(RulesWorld::from_ecs_mut(world), object, value.into());
     Ok(json!({ "object": object, "immortal": value }))
 }
 
@@ -293,7 +291,7 @@ pub(super) fn tutorials(
     {
         // BRP flushes the command before replying. SetPaused refreshes the popup if training keeps the game paused.
         commands.queue(|world: &mut World| {
-            rules::rules_mut(world).set_paused(false);
+            RulesWorld::from_ecs_mut(world).set_paused(false);
         });
         training != 0
     } else {

@@ -48,6 +48,7 @@ pub(super) fn spawn(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     let (area, here) = (place.area, place.position);
     let at = float3(param(params.as_ref(), "at")).unwrap_or(here.to_array());
     let kind = if placeable { 512 } else { 32 };
+    let hostile = param(params.as_ref(), "hostile").and_then(Value::as_array);
     let id = game(world, |f| {
         let l = paragon_core::game::commands::Location {
             area,
@@ -56,7 +57,7 @@ pub(super) fn spawn(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
             orientation: None,
         };
         // As the script's CreateObject does (no bNoPermDeath):
-        paragon_core::world::objects::create::create_object(
+        let id = paragon_core::world::objects::create::create_object(
             &mut f.game,
             kind,
             template,
@@ -64,13 +65,14 @@ pub(super) fn spawn(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
             "",
             true,
             NO_PERM_DEATH_CLEAR,
-        ) // CALL 0x00687830 at 0x00669705
+        ); // CALL 0x00687830 at 0x00669705
+        if let Some(h) = hostile {
+            let n = |i: usize| h.get(i).and_then(Value::as_i64).unwrap_or(0) as i32;
+            let on = h.get(2).and_then(Value::as_bool).unwrap_or(true);
+            f.game.world.set_group_hostility(n(0), n(1), i32::from(on));
+        }
+        id
     })?;
-    if let Some(h) = param(params.as_ref(), "hostile").and_then(Value::as_array) {
-        let n = |i: usize| h.get(i).and_then(Value::as_i64).unwrap_or(0) as i32;
-        let on = h.get(2).and_then(Value::as_bool).unwrap_or(true);
-        RulesWorld::from_ecs_mut(world).set_group_hostility(n(0), n(1), i32::from(on));
-    }
     if let Some(g) = group
         && let Some(mut standing) = object_component_mut::<Standing>(world, id)
     {

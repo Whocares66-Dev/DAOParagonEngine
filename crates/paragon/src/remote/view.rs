@@ -2,6 +2,7 @@
 
 use crate::remote::inspection::object_component;
 use crate::remote::{bad, bevy_space, float3, game_space, param, param_f64, param_str};
+use crate::{camera::GameCamera, render::render_path::PathCamera};
 use bevy::camera_controller::free_camera::FreeCameraState;
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
@@ -31,9 +32,9 @@ pub(super) fn pick(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
 }
 
 /// Saves the window's next frame to `path` (a PNG); the file appears a frame or two later.
-pub(super) fn screenshot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+pub(super) fn screenshot(In(params): In<Option<Value>>, mut commands: Commands) -> BrpResult {
     let path = param_str(params.as_ref(), "path").ok_or_else(|| bad("screenshot wants a path"))?;
-    world
+    commands
         .spawn(Screenshot::primary_window())
         .observe(save_to_disk(std::path::PathBuf::from(path)));
     Ok(json!({ "path": path }))
@@ -51,12 +52,16 @@ pub(super) struct Recording {
 
 /// Saves the window's frames for `seconds` (default 10) at `fps` (default 15) as `<prefix>NNNNN.png`,
 /// for making a video of (ffmpeg); the frames are written a frame or two after they are taken.
-pub(super) fn record(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+pub(super) fn record(
+    In(params): In<Option<Value>>,
+    time: Res<Time<Real>>,
+    mut recording: ResMut<Recording>,
+) -> BrpResult {
     let prefix = param_str(params.as_ref(), "prefix").ok_or_else(|| bad("record wants a prefix"))?;
     let fps = param_f64(params.as_ref(), "fps").unwrap_or(15.0).max(1.0);
     let seconds = param_f64(params.as_ref(), "seconds").unwrap_or(10.0);
-    let now = world.resource::<Time<Real>>().elapsed_secs_f64();
-    *world.resource_mut::<Recording>() = Recording {
+    let now = time.elapsed_secs_f64();
+    *recording = Recording {
         prefix: prefix.to_owned(),
         every: 1.0 / fps,
         next: now,
@@ -83,7 +88,11 @@ pub(super) fn record_frames(mut commands: Commands, time: Res<Time<Real>>, mut r
 }
 
 /// Reads the camera, or with `position` and `target` (game coordinates) places it.
-pub(super) fn camera(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+pub(super) fn camera(
+    In(params): In<Option<Value>>,
+    mut game_camera: ResMut<GameCamera>,
+    mut cameras: Query<(&mut Transform, &mut Projection, Option<&mut FreeCameraState>), With<PathCamera>>,
+) -> BrpResult {
     // With yaw, pitch (degrees) or zoom (the controller's setting, -1 tactical to 1 close, as Eluvian's camera zoom),
     // the game's camera is set and drives the camera; with a position and target, the camera is placed and the game's
     // let go.
@@ -92,7 +101,7 @@ pub(super) fn camera(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
         .any(|k| param(params.as_ref(), k).is_some())
     {
         let degrees = |k: &str| param_f64(params.as_ref(), k).map(|v| v as f32);
-        world.resource_mut::<crate::camera::GameCamera>().set_view(
+        game_camera.set_view(
             degrees("yaw").map(f32::to_radians),
             degrees("pitch").map(f32::to_radians),
             degrees("zoom"),
@@ -100,13 +109,9 @@ pub(super) fn camera(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
         return Ok(json!({ "game": true }));
     }
     if param(params.as_ref(), "position").is_some() {
-        world.resource_mut::<crate::camera::GameCamera>().set_on(false);
+        game_camera.set_on(false);
     }
-    let mut cameras = world.query_filtered::<
-        (&mut Transform, &mut Projection, Option<&mut FreeCameraState>),
-        With<crate::render::render_path::PathCamera>,
-    >();
-    let Some((mut at, mut projection, state)) = cameras.iter_mut(world).next() else {
+    let Some((mut at, mut projection, state)) = cameras.iter_mut().next() else {
         return Err(bad("no camera"));
     };
     // The vertical field of view, in degrees: as given, else where a position is given PARAGON_FOV or

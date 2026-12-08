@@ -22,14 +22,14 @@ use serde_json::{Value, json};
 pub(super) fn gift(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let follower = named_object(world, params.as_ref())?.ok_or_else(|| bad("gift wants a follower tag or id"))?;
     let item = param_u64(params.as_ref(), "item").ok_or_else(|| bad("gift wants an item id"))? as u32;
-    let script = rules::rules(world);
     if object_component::<Object>(world, item).is_none() {
         return Err(bad("no such item"));
     }
-    let before = paragon_core::game::party::approval::for_script_get_follower_approval(script, follower); // 0x006341C0
     // GiftItemMessage's handler (0x00718210), as the screen's message runs it; its DeliverNow CALL is 0x007182A6.
-    game(world, |f| {
+    let before = game(world, |f| {
+        let before = paragon_core::game::party::approval::for_script_get_follower_approval(f.game.world, follower);
         paragon_core::gui::gift::gift_item(f, follower, item); // the handler's work, 0x007182A6
+        before
     })?;
     Ok(json!({ "follower": follower, "item": item, "approval_before": before }))
 }
@@ -59,7 +59,7 @@ pub(super) fn store(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     let count = param_i64(params.as_ref(), "count").unwrap_or(1) as i32;
     let mark = |name: &str| param_i64(params.as_ref(), name).map(|v| v as i32);
     let (markup, markdown) = (mark("markup"), mark("markdown"));
-    let trades = game(world, |f| {
+    let (sold, bought, purse) = game(world, |f| {
         if let Some(s) = f.game.world.store_mut(store) {
             if let Some(percent) = markup {
                 s.set_markup(percent);
@@ -81,9 +81,9 @@ pub(super) fn store(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
                 paragon_core::game::store::trade::buy(&mut f.game, store, buyer, i, count)
             )
         });
-        (sold, bought)
+        let purse = f.game.world.money(f.game.world.hero());
+        (sold, bought, purse)
     })?;
-    let script = rules::rules(world);
     let o = object_component::<Object>(world, store).ok_or_else(|| bad("no such store"))?;
     let stock: Vec<Value> = object_component::<Holdings>(world, store)
         .ok_or_else(|| bad("no such store"))?
@@ -101,8 +101,8 @@ pub(super) fn store(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
         "markup": d.markup, "markdown": d.markdown, "gold": d.money, "maxBuyPrice": d.max_buy_price,
         "willNotBuy": d.will_not_buy, "willOnlyBuy": d.will_only_buy,
         "items": stock.len(), "stock": stock,
-        "purse": script.money(script.hero()),
-        "sold": trades.0, "bought": trades.1,
+        "purse": purse,
+        "sold": sold, "bought": bought,
     }))
 }
 
