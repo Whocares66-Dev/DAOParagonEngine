@@ -127,10 +127,23 @@ pub fn attach_effect_object<'a>(names: impl IntoIterator<Item = &'a str>) -> Opt
 /// have as many nodes in each (0x00562F80); an id the other lacks is not compared (0x00562F52). A map with no id
 /// answers true.
 pub fn has_same_node_counts<T: PartialEq>(own: &[T], other: &[T]) -> bool {
-    own.iter().all(|id| {
+    if own.is_empty() || other.is_empty() {
+        return true;
+    }
+    for (i, id) in own.iter().enumerate() {
+        if own[..i].contains(id) {
+            continue;
+        }
         let theirs = other.iter().filter(|o| *o == id).count();
-        theirs == 0 || theirs == own.iter().filter(|o| *o == id).count()
-    })
+        if theirs == 0 {
+            continue;
+        }
+        let ours = 1 + own[i + 1..].iter().filter(|o| *o == id).count();
+        if theirs != ours {
+            return false;
+        }
+    }
+    true
 }
 
 /// An object's place as the game holds it: its position (`CCObject` +0x120) and its orientation (+0x130), the direction

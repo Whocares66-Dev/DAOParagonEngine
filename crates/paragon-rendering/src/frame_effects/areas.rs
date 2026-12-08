@@ -58,6 +58,12 @@ pub struct AreaEffects {
     curve: String,
 }
 
+impl AreaEffects {
+    pub(super) fn list(&self) -> &EffectList {
+        &self.list
+    }
+}
+
 /// The curve `SetCurrentFrameEffects` 0x0067B1B0 puts in force for an area whose curve has this name: the area's own
 /// (`SetAreaColorCurve` 0x00458990) where the name is not empty (+0x6CC), else none and the default is drawn
 /// (`ClearAreaColorCurve` 0x00458A10).
@@ -126,8 +132,13 @@ impl FrameEffects {
     /// 0x0067C3B0): its list current and its curve in force; nothing eases. An area with no list made changes nothing.
     pub fn set_scene_active(&mut self, area: &str) {
         let Some(own) = self.areas.get(area) else { return };
-        self.curve = curve_in_force(Some(&own.curve)).map(str::to_owned);
-        self.current = Some(area.to_owned());
+        let next_curve = curve_in_force(Some(&own.curve));
+        if self.curve.as_deref() != next_curve {
+            self.curve = next_curve.map(str::to_owned);
+        }
+        if self.current.as_deref() != Some(area) {
+            self.current = Some(area.to_owned());
+        }
     }
 
     /// The controlled creature placed in the area, or changing room in it, or the explore mode entered
@@ -137,9 +148,10 @@ impl FrameEffects {
     /// not changed. A room's own list is never filled in the shipped game, so the area's is always the one chosen.
     pub fn select_for_focus(&mut self, area: &str) {
         let Some(own) = self.areas.get(area) else { return };
-        if self.current.as_deref() != Some(area)
-            && let Some(old) = self.current_list()
-        {
+        if self.current.as_deref() == Some(area) {
+            return;
+        }
+        if let Some(old) = self.current_list() {
             let pairs: Vec<(EffectId, EffectId)> = own
                 .list
                 .ids()
@@ -150,8 +162,15 @@ impl FrameEffects {
                 })
                 .collect();
             for (id, from) in pairs {
-                let from = self.effects[&from].clone();
-                self.effect_mut(id).blend_from(&from, AREA_BLEND_SECONDS);
+                if id == from {
+                    let snapshot = self.effects[&from].clone();
+                    self.effect_mut(id).blend_from(&snapshot, AREA_BLEND_SECONDS);
+                } else if let Some(mut target) = self.effects.remove(&id) {
+                    if let Some(source) = self.effects.get(&from) {
+                        target.blend_from(source, AREA_BLEND_SECONDS);
+                    }
+                    self.effects.insert(id, target);
+                }
             }
         }
         self.current = Some(area.to_owned());
@@ -172,13 +191,15 @@ impl FrameEffects {
 
     /// Every area destroyed, as a game's load or a module's unload does (`DestroyContents` 0x00684760 on each).
     pub fn drop_area_lists(&mut self) {
-        let mut areas: Vec<String> = self.areas.keys().cloned().collect();
-        areas.sort();
-        for area in areas {
-            self.destroy_area(&area);
-        }
         self.current = None;
         self.curve = None;
+        let mut drained: Vec<(String, AreaEffects)> = self.areas.drain().collect();
+        drained.sort_by(|(a, _), (b, _)| a.cmp(b));
+        for (_, mut own) in drained {
+            for id in own.list.take_all().into_iter().rev() {
+                self.let_go(id);
+            }
+        }
     }
 
     /// The area whose list is current.
@@ -210,10 +231,8 @@ impl FrameEffects {
     /// name without regard to case, its float of exactly that name set as given (`SetValue` 0x0045ED90: unclamped, a
     /// ramp stopped). A name that finds nothing, or a resource that is no float, changes nothing.
     pub fn set_effect_resource(&mut self, effect: &str, resource: &str, value: f32) {
-        if let Some(id) = self.current_effect(effect)
-            && self.effect(id).float(resource).is_some()
-        {
-            self.effect_mut(id).set_value(resource, value);
+        if let Some(id) = self.current_effect(effect) {
+            self.effect_mut(id).set_float(resource, value);
         }
     }
 
@@ -229,8 +248,8 @@ impl FrameEffects {
     /// current list's switch (0x007E214E), and its teardown (0x007E10A0) stores 1 (0x007E17C4). No list current:
     /// nothing.
     pub fn set_level_effects(&mut self, on: bool) {
-        if let Some(area) = self.current.clone()
-            && let Some(own) = self.areas.get_mut(&area)
+        if let Some(area) = self.current.as_deref()
+            && let Some(own) = self.areas.get_mut(area)
         {
             own.list.switch(on);
         }

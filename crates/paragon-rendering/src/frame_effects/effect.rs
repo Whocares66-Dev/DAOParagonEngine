@@ -78,6 +78,8 @@ pub struct Effect {
     /// +0x04.
     enabled: bool,
     floats: Vec<Float>,
+    /// Whether any entry in `floats` currently has an active blend ramp.
+    has_ramps: bool,
     vectors: Vec<[f32; 4]>,
     /// `effect_time`: real seconds since it was switched on, while it ran.
     time: f32,
@@ -99,6 +101,7 @@ impl Effect {
                     ramp: None,
                 })
                 .collect(),
+            has_ramps: false,
             vectors: program.vectors.iter().map(|(_, v)| *v).collect(),
             program,
             enabled: false,
@@ -142,8 +145,11 @@ impl Effect {
 
     /// The vector of exactly that name.
     pub fn vector(&self, name: &str) -> Option<[f32; 4]> {
-        let at = self.program.vectors.iter().position(|(n, _)| n == name)?;
-        Some(self.vectors[at])
+        self.vector_at(name).map(|at| self.vectors[at])
+    }
+
+    pub(super) fn vector_at(&self, name: &str) -> Option<usize> {
+        self.program.vectors.iter().position(|(n, _)| n == name)
     }
 
     /// The float at its place in the file, as a draw reads it.
@@ -159,12 +165,20 @@ impl Effect {
         self.program.floats.iter().position(|f| f.name == name)
     }
 
+    /// Sets the float parameter of exactly `name` at once, stopping any running ramp, without touching engine `Time`.
+    pub(super) fn set_float(&mut self, name: &str, value: f32) -> bool {
+        let Some(at) = self.float_at(name) else {
+            return false;
+        };
+        self.floats[at] = Float { value, ramp: None };
+        true
+    }
+
     /// `FBFloat32Resource::SetValue` 0x0045ED90 on the float of exactly that name: the value at once, unclamped, a
     /// running ramp stopped. A `Time` that is an engine value is written directly (+0x30), as `ScreenFade` 0x0064C420
     /// and a cut's action write it. Any other name is passed over. Whether a float of that name took it.
     pub fn set_value(&mut self, name: &str, value: f32) -> bool {
-        if let Some(at) = self.float_at(name) {
-            self.floats[at] = Float { value, ramp: None };
+        if self.set_float(name, value) {
             return true;
         }
         if name == "Time" {
@@ -175,9 +189,13 @@ impl Effect {
 
     /// The vector of exactly that name written whole (`FBVector4fResource` +0x2C); any other name is passed over.
     pub(super) fn set_vector(&mut self, name: &str, value: [f32; 4]) {
-        if let Some(at) = self.program.vectors.iter().position(|(n, _)| n == name) {
+        if let Some(at) = self.vector_at(name) {
             self.vectors[at] = value;
         }
+    }
+
+    pub(super) fn set_vector_at(&mut self, at: usize, value: [f32; 4]) {
+        self.vectors[at] = value;
     }
 
     /// The owner holds `Time` from now on, where `Time` is the effect time ([`Program::holds_time`]).
@@ -212,13 +230,20 @@ impl Effect {
         if !self.time_held {
             self.time += real;
         }
+        if !self.has_ramps {
+            return;
+        }
+        let mut any_ramp = false;
         for float in &mut self.floats {
-            if let Some(ramp) = float.ramp.as_mut()
-                && !ramp.advance(real)
-            {
-                float.ramp = None;
+            if let Some(ramp) = float.ramp.as_mut() {
+                if ramp.advance(real) {
+                    any_ramp = true;
+                } else {
+                    float.ramp = None;
+                }
             }
         }
+        self.has_ramps = any_ramp;
     }
 
     /// `FBFloat32Resource::BlendFrom` 0x0045EDC0 for each float, from the other effect's float of the same name
@@ -230,8 +255,13 @@ impl Effect {
         if other.program.id != self.program.id {
             return;
         }
+        let same_program = Arc::ptr_eq(&self.program, &other.program);
         for (at, resource) in self.program.floats.iter().enumerate() {
-            let Some(there) = other.float_at(&resource.name) else {
+            let there = if same_program || other.program.floats.get(at).is_some_and(|f| f.name == resource.name) {
+                at
+            } else if let Some(found) = other.float_at(&resource.name) {
+                found
+            } else {
                 continue;
             };
             let from = other.floats[there].get_value();
@@ -241,6 +271,9 @@ impl Effect {
                     duration,
                     elapsed: 0.0,
                 });
+                if duration > 0.0 {
+                    self.has_ramps = true;
+                }
             }
         }
     }

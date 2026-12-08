@@ -194,37 +194,51 @@ impl LightGroup {
     }
 
     /// Choose from a manager list, retaining only the ranked prefix and the scores of any previously held lights.
-    /// The second-ranked light is returned for the low-detail figure sun, even when it scores zero.
+    /// When `need_second` is set, the second-ranked light is returned for the low-detail figure sun, even when it
+    /// scores zero.
     pub(super) fn choose_scored(
         &mut self,
-        candidates: impl Iterator<Item = Candidate>,
+        mut candidates: impl Iterator<Item = Candidate>,
         capacity: usize,
         pace: Pace,
+        need_second: bool,
         alive: impl Fn(LightId) -> bool,
         dt: f32,
     ) -> Option<LightId> {
         debug_assert!(capacity <= MAX_GROUP_LIGHTS && self.slots().len() <= MAX_GROUP_LIGHTS);
-        let mut candidates = candidates.peekable();
-        let Some(&first) = candidates.peek() else {
+        let Some(first) = candidates.next() else {
             self.slots.clear();
             return None;
         };
+        let limit = if need_second { capacity.max(2) } else { capacity.max(1) };
         let mut top = [first; MAX_GROUP_LIGHTS];
-        let limit = capacity.max(2);
-        let mut count = 0;
-        let mut positive = 0;
+        let mut count = 1usize;
+        let mut positive = usize::from(first.score > 0.0);
+        let track_held = pace != Pace::AtOnce && !self.slots().is_empty();
         let mut held = [None; MAX_GROUP_LIGHTS];
-        for candidate in candidates {
+        if track_held {
             for (slot, rank) in self.slots().iter().zip(&mut held) {
-                if slot.light == candidate.light {
-                    *rank = Some(candidate);
+                if slot.light == first.light {
+                    *rank = Some(first);
+                }
+            }
+        }
+        for candidate in candidates {
+            if track_held {
+                for (slot, rank) in self.slots().iter().zip(&mut held) {
+                    if slot.light == candidate.light {
+                        *rank = Some(candidate);
+                    }
                 }
             }
             // Insert after equal ranks to keep the list's order.
-            let len = count.min(limit);
-            let position = top[..len].partition_point(|other| !ranks_before(&candidate, other));
-            if position < limit {
-                top.copy_within(position..len.min(limit - 1), position + 1);
+            if count < limit {
+                let position = top[..count].partition_point(|other| !ranks_before(&candidate, other));
+                top.copy_within(position..count, position + 1);
+                top[position] = candidate;
+            } else if ranks_before(&candidate, &top[limit - 1]) {
+                let position = top[..limit - 1].partition_point(|other| !ranks_before(&candidate, other));
+                top.copy_within(position..limit - 1, position + 1);
                 top[position] = candidate;
             }
             positive += usize::from(candidate.score > 0.0);
@@ -240,7 +254,7 @@ impl LightGroup {
                 .find(|c| c.light == id)
                 .copied()
         });
-        (count > 1).then_some(top[1].light)
+        (need_second && count > 1).then_some(top[1].light)
     }
 
     fn update_slots(
@@ -293,12 +307,37 @@ impl LightGroup {
 
     /// `LightGroup::Sort` (0x0046AE60): the slots in the lights' rank, the order of the registers.
     fn sort_slots(&mut self, rank: impl Fn(LightId) -> Option<Candidate>) {
-        self.slots
-            .as_mut_slice()
-            .sort_by(|a, b| match (rank(a.light), rank(b.light)) {
+        let slots = self.slots.as_mut_slice();
+        let len = slots.len();
+        if len <= 1 {
+            return;
+        }
+        if len == 2 {
+            if let (Some(a), Some(b)) = (rank(slots[0].light), rank(slots[1].light))
+                && order(&a, &b) == std::cmp::Ordering::Greater
+            {
+                slots.swap(0, 1);
+            }
+            return;
+        }
+        if len <= MAX_GROUP_LIGHTS {
+            let mut paired = [(slots[0], None); MAX_GROUP_LIGHTS];
+            for (pair, &slot) in paired[..len].iter_mut().zip(slots.iter()) {
+                *pair = (slot, rank(slot.light));
+            }
+            paired[..len].sort_by(|a, b| match (a.1, b.1) {
                 (Some(a), Some(b)) => order(&a, &b),
                 _ => std::cmp::Ordering::Equal,
             });
+            for (slot, (sorted, _)) in slots.iter_mut().zip(paired[..len].iter()) {
+                *slot = *sorted;
+            }
+            return;
+        }
+        slots.sort_by(|a, b| match (rank(a.light), rank(b.light)) {
+            (Some(a), Some(b)) => order(&a, &b),
+            _ => std::cmp::Ordering::Equal,
+        });
     }
 }
 
@@ -479,7 +518,7 @@ mod tests {
         let mut bounded = LightGroup::default();
         let mut full = LightGroup::default();
         for &(candidates, capacity, pace, dt) in frames {
-            let second = bounded.choose_scored(candidates.iter().copied(), capacity, pace, |_| true, dt);
+            let second = bounded.choose_scored(candidates.iter().copied(), capacity, pace, true, |_| true, dt);
             let ranked = full.choose(candidates, capacity, pace, |_| true, dt);
             assert_eq!(second, ranked.get(1).map(|c| c.light));
             assert_eq!(bounded, full);

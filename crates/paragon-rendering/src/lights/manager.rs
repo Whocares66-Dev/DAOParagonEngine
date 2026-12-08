@@ -18,66 +18,22 @@
 //!    on; both raise the layout stamp, so every state chooses again at once ([`LightManager::begin_cut`],
 //!    [`LightManager::end_cut`]).
 
+mod renderable;
+mod storage;
+
+pub use renderable::{
+    LIT_AS_FIGURE, LightsChoice, OWNER_PROP, RENDERABLE_CLOTH, RENDERABLE_KIND_8, RENDERABLE_MESH, choice_for,
+};
+pub use storage::ListKind;
+
 use super::LightId;
-use super::choice::{Candidate, LightGroup, MAX_GROUP_LIGHTS, Pace};
+use super::choice::{Candidate, LightGroup, Pace};
 use super::flicker::{Wave, WaveSeed};
-use super::node::{Body, Domain, LightKind, RoomLights, SceneLight};
+use super::node::{Body, RoomLights, SceneLight};
 use super::state::{LightState, SunRegister};
 use super::sun::{DynShadow, STRAIGHT_DOWN, SceneLayout, Sun, shadow_direction, sun_of};
 use paragon_math::math::Vec3;
-use std::collections::BTreeMap;
-
-/// The lists a light joins (`LightManagerDefault` +0x0C to +0x84), by `AddLights` (0x00464E30).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum ListKind {
-    /// The level's point lights that are not static (+0x0C): an effect's, a layout's that is not static.
-    LevelDynamic,
-    /// The level's static point lights (+0x24): a layout's lamps.
-    LevelStatic,
-    /// The probes (+0x3C).
-    Probes,
-    /// The ambient lights (+0x54).
-    Ambient,
-    /// The figures' static point lights (+0x6C): a room's figure lamps.
-    FigureStatic,
-    /// The figures' point lights that are not static (+0x84): an effect's figure lights.
-    FigureDynamic,
-}
-
-impl ListKind {
-    /// The list a light joins (`AddLights` 0x00464E30): a point light by its domain and staticness; an ambient light or
-    /// a probe of the level to its own list; an ambient light or a probe of the figures' domain to none.
-    pub fn of(light: &SceneLight) -> Option<Self> {
-        match (light.domain, &light.kind) {
-            (Domain::Figures, LightKind::Point(p)) if p.is_static => Some(Self::FigureStatic),
-            (Domain::Figures, LightKind::Point(_)) => Some(Self::FigureDynamic),
-            (Domain::Figures, _) => None,
-            (Domain::Level, LightKind::Point(p)) if p.is_static => Some(Self::LevelStatic),
-            (Domain::Level, LightKind::Point(_)) => Some(Self::LevelDynamic),
-            (Domain::Level, LightKind::Ambient { .. }) => Some(Self::Ambient),
-            (Domain::Level, LightKind::Probe) => Some(Self::Probes),
-        }
-    }
-
-    /// Whether a light joining this list changes what a level renderable's static, probe or ambient groups may hold
-    /// (0x00465165): the level's static lights, its ambient lights and its probes.
-    fn raises_lights_stamp(self) -> bool {
-        matches!(self, Self::LevelStatic | Self::Ambient | Self::Probes)
-    }
-
-    /// The most lights a group chosen from this list holds (`ApplyQuality` 0x00462210): three static and two dynamic
-    /// lights above graphics detail 0, one and none at it; one probe and one ambient light at any detail.
-    pub fn capacity(self, detail: i32) -> usize {
-        let lowest = detail == 0;
-        match self {
-            Self::LevelStatic | Self::FigureStatic if lowest => 1,
-            Self::LevelStatic | Self::FigureStatic => MAX_GROUP_LIGHTS,
-            Self::LevelDynamic | Self::FigureDynamic if lowest => 0,
-            Self::LevelDynamic | Self::FigureDynamic => 2,
-            Self::Probes | Self::Ambient => 1,
-        }
-    }
-}
+use storage::{LightStore, SubsetRef, SubsetTable};
 
 /// A light's flicker, as its blueprint gives it (`IntensityVariation`, `IntensityPeriod`, `IntensityPeriodDelta`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -96,12 +52,10 @@ pub struct NewLight {
 
 /// Whether a figure's static choice keeps only the lights its subset lets in (`ChooseFor`'s last argument, 0x00463EDA):
 /// an occludable light not listed in the subset scores nothing.
-type Subset<'a> = Option<&'a [i32]>;
+type Subset<'a> = Option<SubsetRef<'a>>;
 
 /// The share of the figures' sun a figure in the sun's shade keeps (0x00AE7BD8).
 pub const SHADED_SUN: f32 = 0.1;
-/// The first entry of a light subset that lets the sun in (`CMP dword ptr [EAX], -1` at 0x00462491).
-const SUBSET_LETS_SUN_IN: i32 = -1;
 /// How far apart on an axis, strictly, a figure's centre and the lamp must be for the low-detail sun to point from one
 /// to the other (the float at 0x00AE7110).
 const LOW_DETAIL_SUN_APART: f32 = 0.001;
@@ -109,11 +63,8 @@ const LOW_DETAIL_SUN_APART: f32 = 0.001;
 /// The scene's light manager.
 #[derive(Clone, Debug)]
 pub struct LightManager {
-    lights: BTreeMap<LightId, SceneLight>,
-    waves: BTreeMap<LightId, Wave>,
+    store: LightStore,
     seed: WaveSeed,
-    lists: BTreeMap<ListKind, Vec<LightId>>,
-    next_id: u64,
     detail: i32,
     /// The lights stamp (+0xD0), the layout stamp (+0xD4) and the frame stamp (+0xD8), each 1 from the constructor.
     lights_stamp: u32,
@@ -123,7 +74,7 @@ pub struct LightManager {
     rooms: RoomLights,
     /// The layout's light subsets (`LvlLightSubsetList`, field 3800, the layout's +0x4A0): each a sorted list of light
     /// ids, the sun let in where it starts with -1.
-    subsets: Vec<Vec<i32>>,
+    subsets: SubsetTable,
     /// The light-subset switch (+0x121): on from the constructor (0x00464D88).
     subsets_on: bool,
     sun: Sun,
@@ -139,18 +90,15 @@ impl LightManager {
     /// A scene's manager at that graphics detail, with no lights and no layout.
     pub fn new(detail: i32) -> Self {
         Self {
-            lights: BTreeMap::new(),
-            waves: BTreeMap::new(),
+            store: LightStore::default(),
             seed: WaveSeed::default(),
-            lists: BTreeMap::new(),
-            next_id: 0,
             detail,
             lights_stamp: FIRST_STAMP,
             layout_stamp: FIRST_STAMP,
             frame: FIRST_STAMP,
             layout: SceneLayout::None,
             rooms: RoomLights::default(),
-            subsets: Vec::new(),
+            subsets: SubsetTable::default(),
             subsets_on: true,
             sun: sun_of(&SceneLayout::None, STRAIGHT_DOWN),
             shadow: STRAIGHT_DOWN,
@@ -162,7 +110,7 @@ impl LightManager {
     pub fn set_layout(&mut self, layout: SceneLayout, rooms: RoomLights, subsets: Vec<Vec<i32>>) {
         self.layout = layout;
         self.rooms = rooms;
-        self.subsets = subsets;
+        self.subsets = SubsetTable::from_vecs(subsets);
         self.sun = sun_of(&self.layout, self.shadow);
     }
 
@@ -181,23 +129,18 @@ impl LightManager {
     /// drawing from the waves' generator in this order). Answers the ids the model's lights have, to take them out
     /// again.
     pub fn add_model(&mut self, lights: impl IntoIterator<Item = NewLight>) -> Vec<LightId> {
-        let mut ids = Vec::new();
+        let iter = lights.into_iter();
+        let mut ids = Vec::with_capacity(iter.size_hint().0);
         let mut raises = false;
-        for NewLight { light, flicker } in lights {
+        for NewLight { light, flicker } in iter {
             let Some(list) = ListKind::of(&light) else {
                 continue;
             };
-            let id = LightId(self.next_id);
-            self.next_id += 1;
-            if light.point().is_some()
-                && let Some(wave) = Wave::of(flicker.variation, flicker.period, flicker.period_delta, &mut self.seed)
-            {
-                self.waves.insert(id, wave);
-            }
+            let wave = light
+                .point()
+                .and_then(|_| Wave::of(flicker.variation, flicker.period, flicker.period_delta, &mut self.seed));
             raises |= list.raises_lights_stamp();
-            self.lists.entry(list).or_default().push(id);
-            self.lights.insert(id, light);
-            ids.push(id);
+            ids.push(self.store.insert(list, light, wave));
         }
         if raises {
             self.lights_changed();
@@ -208,16 +151,11 @@ impl LightManager {
     /// `RemoveLights` (0x00465190): a model's lights leave the scene; a slot that held one drops when its group's fades
     /// next run. The lights stamp rises whenever the model had a light.
     pub fn remove_model(&mut self, ids: &[LightId]) {
-        for id in ids {
-            self.lights.remove(id);
-            self.waves.remove(id);
-            for list in self.lists.values_mut() {
-                list.retain(|l| l != id);
-            }
+        if ids.is_empty() {
+            return;
         }
-        if !ids.is_empty() {
-            self.lights_changed();
-        }
+        self.store.remove_batch(ids);
+        self.lights_changed();
     }
 
     /// `MarkChanged` (0x00461F40).
@@ -231,17 +169,17 @@ impl LightManager {
     }
 
     pub fn light(&self, id: LightId) -> Option<&SceneLight> {
-        self.lights.get(&id)
+        self.store.get(id)
     }
 
     /// A light to write its values to: a clip's channel, a cutscene's action, the shown flag of its model.
     pub fn light_mut(&mut self, id: LightId) -> Option<&mut SceneLight> {
-        self.lights.get_mut(&id)
+        self.store.get_mut(id)
     }
 
     /// The lights of a list, in the order they joined it.
     pub fn list(&self, kind: ListKind) -> &[LightId] {
-        self.lists.get(&kind).map_or(&[], Vec::as_slice)
+        self.store.list(kind)
     }
 
     /// `CutscenePlayer::Update` (0x007E3D30) as a cut goes to playing: the subset switch takes the cut's
@@ -285,12 +223,7 @@ impl LightManager {
 
     /// Every light's wave one update on (`Wave::update`, from each model's controllers): its flicker multiplier.
     pub fn advance_flicker(&mut self, dt: f32) {
-        for (id, wave) in &mut self.waves {
-            let flicker = wave.update(dt, &mut self.seed);
-            if let Some(point) = self.lights.get_mut(id).and_then(SceneLight::point_mut) {
-                point.flicker = flicker;
-            }
-        }
+        self.store.advance_flicker(dt, &mut self.seed);
     }
 
     /// The way the shadows fall (`GetShadowDirection` 0x00462290).
@@ -307,7 +240,7 @@ impl LightManager {
     /// or any while the switch is off, has none. An index past the layout's table names an empty subset.
     fn subset_of(&self, index: Option<usize>) -> Subset<'_> {
         let index = index.filter(|_| self.subsets_on)?;
-        Some(self.subsets.get(index).map_or(&[], Vec::as_slice))
+        Some(self.subsets.get(index))
     }
 
     /// The candidates of a list for a body (`ChooseFor` 0x00463E40's scoring): every light of the list with its score;
@@ -319,10 +252,10 @@ impl LightManager {
         subset: Subset<'a>,
     ) -> impl Iterator<Item = Candidate> + 'a {
         let dynamic = matches!(kind, ListKind::LevelDynamic | ListKind::FigureDynamic);
-        self.list(kind).iter().filter_map(move |&id| {
-            let light = self.lights.get(&id)?;
+        self.store.list(kind).iter().filter_map(move |&id| {
+            let light = self.store.get(id)?;
             let shut_out =
-                (dynamic && !light.shown) || subset.is_some_and(|ids| light.occludable && !ids.contains(&light.id));
+                (dynamic && !light.shown) || subset.is_some_and(|ids| light.occludable && !ids.contains(light.id));
             Some(Candidate {
                 light: id,
                 priority: light.priority,
@@ -332,7 +265,7 @@ impl LightManager {
         })
     }
 
-    /// One group's choice from one list (`ChooseFor` 0x00463E40), returning its second-ranked light.
+    /// One group's choice from one list (`ChooseFor` 0x00463E40), optionally returning its second-ranked light.
     fn choose(
         &self,
         group: &mut LightGroup,
@@ -340,27 +273,29 @@ impl LightManager {
         body: &Body,
         subset: Subset<'_>,
         pace: Pace,
+        need_second: bool,
         dt: f32,
     ) -> Option<LightId> {
         group.choose_scored(
             self.candidates(kind, body, subset),
             kind.capacity(self.detail),
             pace,
-            |id| self.lights.contains_key(&id),
+            need_second,
+            |id| self.store.contains(id),
             dt,
         )
     }
 
     /// A group's fades run on with no choice (`LightList::AdvanceGroupFades` 0x00461F20).
     fn advance(&self, group: &mut LightGroup, dt: f32) {
-        group.advance_fades(|id| self.lights.contains_key(&id), false, dt);
+        group.advance_fades(|id| self.store.contains(id), false, dt);
     }
 
     /// `SetSunOf` (0x00462470): the state's share of the sun eased toward 1, or toward [`SHADED_SUN`] where the sun can
     /// be occluded and the subset is empty or does not begin with -1; then the state given the sun, its colour's rgb
     /// times the share.
     fn set_sun_of(&self, state: &mut LightState, subset: Subset<'_>, colour: [f32; 4], at_once: bool, dt: f32) {
-        let shaded = self.sun.occludable && subset.is_some_and(|s| s.first() != Some(&SUBSET_LETS_SUN_IN));
+        let shaded = self.sun.occludable && subset.is_some_and(|s| !s.lets_sun_in());
         state.ease_sun(if shaded { SHADED_SUN } else { 1.0 }, at_once, dt);
         let share = state.sun_share();
         state.sun = SunRegister {
@@ -388,9 +323,18 @@ impl LightManager {
         let pace = if at_once { Pace::AtOnce } else { Pace::Fading };
         let subset = self.subset_of(subset);
         self.set_sun_of(state, subset, self.sun.figure_colour, at_once, dt);
-        self.choose(&mut state.dynamic, ListKind::FigureDynamic, body, None, pace, dt);
-        let second_static = self.choose(&mut state.statics, ListKind::FigureStatic, body, subset, pace, dt);
-        self.choose(&mut state.probe, ListKind::Probes, body, None, pace, dt);
+        self.choose(&mut state.dynamic, ListKind::FigureDynamic, body, None, pace, false, dt);
+        let need_low_detail_sun = self.wants_low_detail_sun();
+        let second_static = self.choose(
+            &mut state.statics,
+            ListKind::FigureStatic,
+            body,
+            subset,
+            pace,
+            need_low_detail_sun,
+            dt,
+        );
+        self.choose(&mut state.probe, ListKind::Probes, body, None, pace, false, dt);
         if let Some(sun) = self.low_detail_sun(body, second_static) {
             state.sun = sun;
         }
@@ -398,16 +342,22 @@ impl LightManager {
         state.seen_layout = self.layout_stamp;
     }
 
+    fn wants_low_detail_sun(&self) -> bool {
+        let [r, g, b, _] = self.sun.figure_colour;
+        self.detail == 0 && [r, g, b] == [0.0; 3]
+    }
+
     /// The low-detail sun of [`Self::choose_for_figure`] (0x0046471D to 0x004648BD), if this frame has one: from the
     /// figure static lights as their choice just ranked them (`figureStatic.references.At(1)`).
     fn low_detail_sun(&self, body: &Body, second_static: Option<LightId>) -> Option<SunRegister> {
-        let [r, g, b, _] = self.sun.figure_colour;
-        if self.detail != 0 || [r, g, b] != [0.0; 3] {
+        if !self.wants_low_detail_sun() {
             return None;
         }
-        let light = self.lights.get(&second_static?)?;
+        let light = self.store.get(second_static?)?;
         let way = body.centre - light.place;
-        let apart = [way.x, way.y, way.z].iter().any(|c| c.abs() > LOW_DETAIL_SUN_APART);
+        let apart = way.x.abs() > LOW_DETAIL_SUN_APART
+            || way.y.abs() > LOW_DETAIL_SUN_APART
+            || way.z.abs() > LOW_DETAIL_SUN_APART;
         let [r, g, b, _] = light.colour();
         Some(SunRegister {
             direction: if apart { way.normalized() } else { Vec3::Y },
@@ -434,17 +384,17 @@ impl LightManager {
         let subset = self.subset_of(subset).filter(|_| prop);
         self.set_sun_of(state, subset, self.sun.level_colour, at_once, dt);
         let afresh = at_once || state.seen_lights != self.lights_stamp;
-        self.choose(&mut state.dynamic, ListKind::LevelDynamic, body, None, pace, dt);
+        self.choose(&mut state.dynamic, ListKind::LevelDynamic, body, None, pace, false, dt);
         if !still || afresh {
-            self.choose(&mut state.statics, ListKind::LevelStatic, body, subset, pace, dt);
-            self.choose(&mut state.probe, ListKind::Probes, body, None, pace, dt);
+            self.choose(&mut state.statics, ListKind::LevelStatic, body, subset, pace, false, dt);
+            self.choose(&mut state.probe, ListKind::Probes, body, None, pace, false, dt);
         } else {
             self.advance(&mut state.statics, dt);
             self.advance(&mut state.probe, dt);
         }
         if prop {
             if afresh {
-                self.choose(&mut state.ambient, ListKind::Ambient, body, None, pace, dt);
+                self.choose(&mut state.ambient, ListKind::Ambient, body, None, pace, false, dt);
             } else {
                 self.advance(&mut state.ambient, dt);
             }
@@ -454,46 +404,10 @@ impl LightManager {
     }
 }
 
-/// A renderable's kind that takes lights, what its slot 0x1C answers (`ChooseLightsOf` 0x004654E0): a mesh node.
-pub const RENDERABLE_MESH: u32 = 1;
-/// A cloth node's kind (`ObjectNodeCloth::GetKind` 0x00564940).
-pub const RENDERABLE_CLOTH: u32 = 10;
-/// The third kind lit as a mesh is (`CMP EAX, 0x8` at 0x004654FE).
-pub const RENDERABLE_KIND_8: u32 = 8;
-/// The renderable's flag (+0x24) of a mesh whose material class is `character`
-/// (`ObjectNodeMesh::CreateMaterialInstance` 0x0055A050): it is lit as a figure.
-pub const LIT_AS_FIGURE: u32 = 0x4000;
-/// The owner object's flag (slot 0xA4) a mesh whose material class is `prop` gives it: its level renderables are lit as
-/// props, with an ambient light and the subset's say over the sun.
-pub const OWNER_PROP: u32 = crate::scene_object::KEEPS_SPHERE;
-
-/// Which of the manager's two choices lights a renderable.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LightsChoice {
-    /// [`LightManager::choose_for_level`], a prop's or not.
-    Level { prop: bool },
-    /// [`LightManager::choose_for_figure`].
-    Figure,
-}
-
-/// `ChooseLightsOf` (0x004654E0): the choice that lights a visible renderable of that kind (slot 0x1C), flags (+0x24)
-/// and owner's flags (slot 0xA4); a renderable of another kind takes no lights.
-pub fn choice_for(kind: u32, flags: u32, owner_flags: u32) -> Option<LightsChoice> {
-    if !matches!(kind, RENDERABLE_MESH | RENDERABLE_CLOTH | RENDERABLE_KIND_8) {
-        return None;
-    }
-    if flags & LIT_AS_FIGURE != 0 {
-        return Some(LightsChoice::Figure);
-    }
-    Some(LightsChoice::Level {
-        prop: owner_flags & OWNER_PROP != 0,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lights::node::PointLight;
+    use crate::lights::node::{Domain, LightKind, PointLight};
     use crate::lights::sun::LayoutSun;
 
     fn fill(at: Vec3, colour: [f32; 4]) -> NewLight {
@@ -523,53 +437,6 @@ mod tests {
             figure_colour: [0.0, 0.0, 0.0, 1.0],
             occludable: false,
         })
-    }
-
-    /// `ChooseLightsOf` (0x004654E0): a mesh, a cloth and kind 8 take lights; the flag 0x4000 lights it as a figure,
-    /// else as the level's, a prop where its owner has the flag 0x10000; any other kind takes none.
-    #[test]
-    fn a_renderable_is_lit_by_its_kind_and_flags() {
-        let cases = [
-            (
-                "a mesh",
-                RENDERABLE_MESH,
-                0,
-                0,
-                Some(LightsChoice::Level { prop: false }),
-            ),
-            (
-                "a cloth",
-                RENDERABLE_CLOTH,
-                0,
-                0,
-                Some(LightsChoice::Level { prop: false }),
-            ),
-            (
-                "kind 8",
-                RENDERABLE_KIND_8,
-                0,
-                0,
-                Some(LightsChoice::Level { prop: false }),
-            ),
-            ("another kind", 2, LIT_AS_FIGURE, OWNER_PROP, None),
-            (
-                "a figure's mesh",
-                RENDERABLE_MESH,
-                LIT_AS_FIGURE,
-                OWNER_PROP,
-                Some(LightsChoice::Figure),
-            ),
-            (
-                "a prop's mesh",
-                RENDERABLE_MESH,
-                0,
-                OWNER_PROP,
-                Some(LightsChoice::Level { prop: true }),
-            ),
-        ];
-        for (case, kind, flags, owner, choice) in cases {
-            assert_eq!(choice_for(kind, flags, owner), choice, "{case}");
-        }
     }
 
     /// `AddLights` (0x00464E30): only a level static point light, an ambient light or a probe raises the lights stamp;
@@ -647,5 +514,47 @@ mod tests {
         let flicker = |id| manager.light(id).and_then(SceneLight::point).map(|p| p.flicker);
         assert_ne!(flicker(ids[0]), Some(1.0));
         assert_eq!(flicker(ids[1]), Some(1.0));
+    }
+
+    /// Removing and re-adding lights reuses slab slots without stale ids ever resolving to newly inserted lights.
+    #[test]
+    fn removed_light_ids_do_not_alias_reused_slots() {
+        let mut manager = LightManager::new(3);
+        let first = manager.add_model([fill(Vec3::X, [1.0; 4])]);
+        manager.remove_model(&first);
+        let second = manager.add_model([fill(Vec3::Y, [0.5; 4])]);
+        assert_ne!(first[0], second[0]);
+        assert!(manager.light(first[0]).is_none());
+        assert_eq!(manager.light(second[0]).map(|l| l.place), Some(Vec3::Y));
+        assert_eq!(manager.list(ListKind::FigureStatic), &[second[0]]);
+    }
+
+    /// Flattened subsets preserve the first-element sun test and binary-search sorted light ids even if given unsorted.
+    #[test]
+    fn subset_table_preserves_sun_flag_and_finds_unsorted_ids() {
+        let mut manager = LightManager::new(3);
+        manager.set_layout(
+            SceneLayout::Terrain(LayoutSun {
+                direction: Vec3::new(0.0, 0.0, -1.0),
+                level_colour: [1.0; 4],
+                figure_colour: [1.0; 4],
+                occludable: true,
+            }),
+            RoomLights::default(),
+            vec![vec![9, -1, 2], vec![-1, 9, 2]],
+        );
+        let mut occludable = fill(Vec3::X, [1.0; 4]);
+        occludable.light.occludable = true;
+        occludable.light.id = 2;
+        let lamp = manager.add_model([occludable])[0];
+        manager.prepare_frame(None);
+        let mut shaded = LightState::default();
+        manager.choose_for_figure(&mut shaded, &body(Vec3::ZERO), Some(0), 0.0);
+        assert_eq!(shaded.sun_share(), SHADED_SUN, "first entry != -1 shades sun");
+        assert_eq!(shaded.held()[1].slots()[0].light, lamp);
+        let mut lit = LightState::default();
+        manager.choose_for_figure(&mut lit, &body(Vec3::ZERO), Some(1), 0.0);
+        assert_eq!(lit.sun_share(), 1.0, "first entry == -1 lets sun in");
+        assert_eq!(lit.held()[1].slots()[0].light, lamp);
     }
 }

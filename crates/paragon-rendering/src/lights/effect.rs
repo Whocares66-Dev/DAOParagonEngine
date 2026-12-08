@@ -37,14 +37,30 @@ impl LightSim {
     /// intensity, and the colour unless a clip's channel is bound to it (`SetColor` 0x0053CE10 skips the store with a
     /// track row, 0x0053CE28), with alpha 1.
     pub fn apply_cut(&mut self, cut: &Light, bound: &[(usize, u32)]) {
-        let has = |tag: u32| bound.contains(&(self.item, tag));
-        if let Some(r) = cut.radius.filter(|_| !has(tag::LIGHT_RADIUS)) {
-            self.radius = r;
-        }
         if let Some(i) = cut.intensity {
             self.intensity = i;
         }
-        if let Some(c) = cut.colour.filter(|_| !has(tag::LIGHT_COLOUR)) {
+        let mut radius_bound = cut.radius.is_none();
+        let mut colour_bound = cut.colour.is_none();
+        if !(radius_bound && colour_bound) {
+            for &(item, tag) in bound {
+                if item != self.item {
+                    continue;
+                }
+                if tag == tag::LIGHT_RADIUS {
+                    radius_bound = true;
+                } else if tag == tag::LIGHT_COLOUR {
+                    colour_bound = true;
+                }
+                if radius_bound && colour_bound {
+                    break;
+                }
+            }
+        }
+        if !radius_bound && let Some(r) = cut.radius {
+            self.radius = r;
+        }
+        if !colour_bound && let Some(c) = cut.colour {
             self.colour = [c[0], c[1], c[2], 1.0];
         }
     }
@@ -97,6 +113,9 @@ impl LightSim {
 /// `LightSim`, so its tags 24 and 25 drive nothing (only `ObjectNodePointLight::GetExportValue`, 0x0053C890, maps
 /// them).
 pub fn drive_lights(lights: &mut [LightSim], item: usize, parameter: u32, value: [f32; 4]) {
+    if !matches!(parameter, tag::LIGHT_COLOUR | tag::LIGHT_RADIUS) {
+        return;
+    }
     for l in lights.iter_mut().filter(|l| l.item == item) {
         l.get_export_value(parameter, value);
     }

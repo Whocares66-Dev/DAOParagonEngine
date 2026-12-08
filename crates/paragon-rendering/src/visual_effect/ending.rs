@@ -15,8 +15,6 @@
 //! Paragon departs in one point of shape: the exe's callers end an effect inside their own call; here core gathers a
 //! frame's requests ([`Endings`]) and the host asks each effect's ending at its turn in the frame.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 /// The objects a visual effect is held against: its owner (+0x450) and its crust target (+0x454). None for an effect
 /// no game object placed (a room's model, a projectile's model).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -59,12 +57,20 @@ impl EffectObjects {
     /// How the effect ends by the objects' ends asked, each an object and whether gracefully: where any is its object
     /// ([`Self::is_of`]), else none.
     pub fn ending_by(&self, object_ends: &[(u32, bool)]) -> Option<Ending> {
-        Ending::strongest(
-            object_ends
-                .iter()
-                .filter(|&&(object, _)| self.is_of(object))
-                .map(|&(_, gracefully)| gracefully),
-        )
+        if object_ends.is_empty() || (self.owner.is_none() && self.crust_target.is_none()) {
+            return None;
+        }
+        let mut strongest = None;
+        for &(object, gracefully) in object_ends {
+            if !self.is_of(object) {
+                continue;
+            }
+            if !gracefully {
+                return Some(Ending::Destroy);
+            }
+            strongest = Some(Ending::Stop);
+        }
+        strongest
     }
 }
 
@@ -83,10 +89,14 @@ impl Ending {
     /// The ending of an effect matched by object ends of these `stopGracefully`s (the `TEST BL,BL` at 0x0079EC74): a
     /// destroy wins over a stop; none, no ending.
     pub fn strongest(stop_gracefully: impl IntoIterator<Item = bool>) -> Option<Self> {
-        stop_gracefully
-            .into_iter()
-            .map(|gracefully| if gracefully { Self::Stop } else { Self::Destroy })
-            .max()
+        let mut strongest = None;
+        for gracefully in stop_gracefully {
+            if !gracefully {
+                return Some(Self::Destroy);
+            }
+            strongest = Some(Self::Stop);
+        }
+        strongest
     }
 }
 
@@ -100,10 +110,12 @@ pub type EffectKey = (u32, i32);
 pub struct Endings {
     /// Objects ended, each with `stopGracefully`.
     object_ends: Vec<(u32, bool)>,
-    /// Objects made inactive.
-    deactivated: BTreeSet<u32>,
-    /// The holders' own stops, by effect: whether immediate.
-    stops: BTreeMap<EffectKey, bool>,
+    /// Sorted unique object ids made inactive.
+    deactivated: Vec<u32>,
+    /// Sorted unique holders' own stops, by effect: `Some(immediate)` while unclaimed, `None` once claimed.
+    stops: Vec<(EffectKey, Option<bool>)>,
+    /// Number of unclaimed entries remaining in `stops`.
+    remaining_stops: usize,
     /// The area left, whose located effects go.
     left_area: Option<u32>,
 }
@@ -117,22 +129,58 @@ impl Endings {
         stops: impl IntoIterator<Item = (EffectKey, bool)>,
         left_area: Option<u32>,
     ) -> Self {
+        let mut deactivated: Vec<u32> = activity.iter().filter(|a| !a.1).map(|a| a.0).collect();
+        if deactivated.len() > 1 {
+            deactivated.sort_unstable();
+            deactivated.dedup();
+        }
+        let mut stops: Vec<(EffectKey, Option<bool>)> = stops.into_iter().map(|(k, v)| (k, Some(v))).collect();
+        if stops.len() > 1 {
+            stops.sort_by_key(|&(k, _)| k);
+            // Keep the last entry for each duplicate key, matching BTreeMap::from_iter.
+            let mut write = 0;
+            for read in 0..stops.len() {
+                if read + 1 < stops.len() && stops[read].0 == stops[read + 1].0 {
+                    continue;
+                }
+                stops[write] = stops[read];
+                write += 1;
+            }
+            stops.truncate(write);
+        }
+        let remaining_stops = stops.len();
         Self {
             object_ends,
-            deactivated: activity.iter().filter(|a| !a.1).map(|a| a.0).collect(),
-            stops: stops.into_iter().collect(),
+            deactivated,
+            stops,
+            remaining_stops,
             left_area,
         }
     }
 
     /// Whether nothing is asked.
     pub fn is_empty(&self) -> bool {
-        self.object_ends.is_empty() && self.deactivated.is_empty() && self.stops.is_empty() && self.left_area.is_none()
+        self.object_ends.is_empty()
+            && self.deactivated.is_empty()
+            && self.remaining_stops == 0
+            && self.left_area.is_none()
     }
 
     /// The objects ended, each with `stopGracefully`.
     pub fn object_ends(&self) -> &[(u32, bool)] {
         &self.object_ends
+    }
+
+    fn is_deactivated(&self, objects: EffectObjects) -> bool {
+        if self.deactivated.is_empty() {
+            return false;
+        }
+        objects
+            .owner
+            .is_some_and(|id| self.deactivated.binary_search(&id).is_ok())
+            || objects
+                .crust_target
+                .is_some_and(|id| self.deactivated.binary_search(&id).is_ok())
     }
 
     /// How an effect held against `objects` and keyed `key` ends this frame, in the order of the module's head;
@@ -144,8 +192,11 @@ impl Endings {
         key: Option<EffectKey>,
         drawn_on: Option<Ending>,
     ) -> Option<Ending> {
+        if drawn_on == Some(Ending::Destroy) {
+            return Some(Ending::Destroy);
+        }
         let by_object = objects.ending_by(&self.object_ends).max(drawn_on);
-        if by_object == Some(Ending::Destroy) || self.deactivated.iter().any(|&id| objects.is_of(id)) {
+        if by_object == Some(Ending::Destroy) || self.is_deactivated(objects) {
             return Some(Ending::Destroy);
         }
         if by_object.is_some() {
@@ -155,14 +206,20 @@ impl Endings {
         if self.left_area == Some(key.0) {
             return Some(Ending::Destroy);
         }
-        self.stops
-            .remove(&key)
-            .map(|immediate| if immediate { Ending::Destroy } else { Ending::Stop })
+        if self.remaining_stops == 0 {
+            return None;
+        }
+        let idx = self.stops.binary_search_by_key(&key, |&(k, _)| k).ok()?;
+        let immediate = self.stops[idx].1.take()?;
+        self.remaining_stops -= 1;
+        Some(if immediate { Ending::Destroy } else { Ending::Stop })
     }
 
     /// The holders' stops no effect has taken: those of effects not yet drawn, which the host keeps for the next frame.
     pub fn unclaimed_stops(self) -> impl Iterator<Item = (EffectKey, bool)> {
-        self.stops.into_iter()
+        self.stops
+            .into_iter()
+            .filter_map(|(key, immediate)| immediate.map(|immediate| (key, immediate)))
     }
 }
 
@@ -332,5 +389,23 @@ mod tests {
             "its entity's end"
         );
         assert!(Endings::default().is_empty());
+    }
+
+    #[test]
+    fn duplicate_stops_keep_last_and_sorted_deactivations_match_crust_targets() {
+        let key_a = (WEARER, 2);
+        let key_b = (ITEM, 1);
+        let mut endings = Endings::new(
+            vec![],
+            &[(OTHER, false), (WEARER, false), (OTHER, false), (ITEM, true)],
+            [(key_a, false), (key_b, false), (key_a, true)],
+            None,
+        );
+        let crust = EffectObjects::create(ITEM, true, Some(WEARER));
+        assert_eq!(endings.ending(crust, None, None), Some(Ending::Destroy));
+        let other = EffectObjects::create(AREA, false, None);
+        assert_eq!(endings.ending(other, Some(key_a), None), Some(Ending::Destroy));
+        assert_eq!(endings.ending(other, Some(key_a), None), None);
+        assert_eq!(endings.unclaimed_stops().collect::<Vec<_>>(), [(key_b, false)]);
     }
 }

@@ -111,21 +111,27 @@ impl LightState {
     /// (a light gone from the scene gives none, and its slot nothing).
     pub fn registers<'a>(&self, light: impl Fn(LightId) -> Option<&'a SceneLight>) -> Registers {
         let lit = |group: &LightGroup| {
-            group
-                .slots()
-                .iter()
-                .filter_map(|slot| {
-                    let node = light(slot.light)?;
-                    let point = node.point()?;
-                    let colour = node.colour();
-                    let factor = point.flicker * point.intensity * slot.weight();
-                    Some(LitBy {
-                        place: node.place,
-                        reach: point.radius,
-                        colour: [colour[0] * factor, colour[1] * factor, colour[2] * factor, colour[3]],
-                    })
-                })
-                .collect()
+            let slots = group.slots();
+            if slots.is_empty() {
+                return Vec::new();
+            }
+            let mut out = Vec::with_capacity(slots.len());
+            for slot in slots {
+                let Some(node) = light(slot.light) else { continue };
+                let Some(point) = node.point() else { continue };
+                let factor = point.flicker * point.intensity * slot.weight();
+                out.push(LitBy {
+                    place: node.place,
+                    reach: point.radius,
+                    colour: [
+                        (point.colour[0] * node.tint[0]) * factor,
+                        (point.colour[1] * node.tint[1]) * factor,
+                        (point.colour[2] * node.tint[2]) * factor,
+                        point.colour[3] * node.tint[3],
+                    ],
+                });
+            }
+            out
         };
         let ambient = self
             .ambient

@@ -59,6 +59,23 @@ const UNLISTED_ELEMENT_CURVE: Option<usize> = Some(0);
 
 /// The vector's elements an action can name (0x007DBE4F).
 const VECTOR_ELEMENTS: usize = 4;
+/// Stack capacity for per-frame vector writes before spilling to the heap.
+const INLINE_VECTORS: usize = 4;
+
+#[derive(Clone, Copy)]
+struct VectorWrite {
+    index: usize,
+    values: [f32; VECTOR_ELEMENTS],
+    curves: [Option<usize>; VECTOR_ELEMENTS],
+}
+
+impl VectorWrite {
+    const EMPTY: Self = Self {
+        index: 0,
+        values: [0.0; VECTOR_ELEMENTS],
+        curves: [UNLISTED_ELEMENT_CURVE; VECTOR_ELEMENTS],
+    };
+}
 
 impl CutEffect {
     fn key(&self) -> CutAction {
@@ -73,13 +90,19 @@ impl FrameEffects {
     /// The cut's live actions this frame, each with its instance in the screen list (see the module's order). An action
     /// whose effect's file is not found has no instance (+0x28 null, 0x007D4516) and does nothing.
     pub fn update_cut_actions(&mut self, live: &[CutEffect], files: &mut dyn EffectFiles) {
-        let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.cut_actions)
-            .into_iter()
-            .partition(|(key, _)| !live.iter().any(|e| e.key() == *key));
-        self.cut_actions = kept;
-        for (_, id) in gone {
-            self.screen.remove(id);
-            self.let_go(id);
+        if self.cut_actions.is_empty() && live.is_empty() {
+            return;
+        }
+        let mut idx = 0;
+        while idx < self.cut_actions.len() {
+            let (key, id) = self.cut_actions[idx];
+            if live.iter().any(|e| e.key() == key) {
+                idx += 1;
+            } else {
+                self.cut_actions.remove(idx);
+                self.screen.remove(id);
+                self.let_go(id);
+            }
         }
         for action in live {
             let key = action.key();
@@ -115,34 +138,49 @@ impl FrameEffects {
 /// - Then the effect's `Time` is the action's local time (0x007D4782 to 0x007D47AA).
 fn update_values(effect: &mut Effect, action: &CutEffect) {
     let curve = |c: usize| action.curves.get(c).copied().unwrap_or(0.0);
+    let has_vectors = !effect.program().vectors.is_empty();
+    let mut inline = [VectorWrite::EMPTY; INLINE_VECTORS];
+    let mut inline_len = 0usize;
+    let mut overflow: Vec<VectorWrite> = Vec::new();
     for p in &action.parameters {
-        if effect.float(&p.name).is_some() {
-            effect.set_value(&p.name, p.curve.map_or(p.value, curve));
+        effect.set_float(&p.name, p.curve.map_or(p.value, curve));
+        if !has_vectors {
+            continue;
         }
-    }
-    let mut vectors: Vec<(&str, [f32; 4], [Option<usize>; 4])> = Vec::new();
-    for p in &action.parameters {
-        let Some(element) = p.element.filter(|e| *e < VECTOR_ELEMENTS) else {
+        let Some(element) = p.element.filter(|&e| e < VECTOR_ELEMENTS) else {
             continue;
         };
-        if effect.vector(&p.name).is_none() {
+        let Some(index) = effect.vector_at(&p.name) else {
             continue;
-        }
-        let at = if let Some(at) = vectors.iter().position(|(name, ..)| *name == p.name) {
-            at
+        };
+        let entry = if let Some(found) = inline[..inline_len].iter_mut().find(|v| v.index == index) {
+            found
+        } else if let Some(found) = overflow.iter_mut().find(|v| v.index == index) {
+            found
+        } else if inline_len < INLINE_VECTORS {
+            let slot = &mut inline[inline_len];
+            *slot = VectorWrite {
+                index,
+                ..VectorWrite::EMPTY
+            };
+            inline_len += 1;
+            slot
         } else {
-            vectors.push((&p.name, [0.0; 4], [UNLISTED_ELEMENT_CURVE; 4]));
-            vectors.len() - 1
+            overflow.push(VectorWrite {
+                index,
+                ..VectorWrite::EMPTY
+            });
+            overflow.last_mut().expect("just pushed")
         };
-        vectors[at].1[element] = p.value;
-        vectors[at].2[element] = p.curve;
+        entry.values[element] = p.value;
+        entry.curves[element] = p.curve;
     }
-    for (name, values, curves) in vectors {
-        let mut out = values;
-        for c in curves.into_iter().flatten().filter(|c| *c < VECTOR_ELEMENTS) {
+    for write in inline[..inline_len].iter().chain(&overflow) {
+        let mut out = write.values;
+        for c in write.curves.into_iter().flatten().filter(|&c| c < VECTOR_ELEMENTS) {
             out[c] = curve(c);
         }
-        effect.set_vector(name, out);
+        effect.set_vector_at(write.index, out);
     }
     effect.set_value("Time", action.time);
 }
@@ -325,5 +363,41 @@ mod tests {
             Some(0.5),
             "a float Time holds nothing"
         );
+    }
+
+    #[test]
+    fn cut_actions_handle_more_than_inline_vectors_and_in_place_removal() {
+        struct ManyVectors;
+        impl EffectFiles for ManyVectors {
+            fn load_effect_file(&mut self, name: &str, _: &mut SharedTargets) -> Option<Arc<Program>> {
+                let mut file = Program::clone(&program(name, &[]));
+                file.vectors = (0..6).map(|i| (format!("V{i}"), [0.0; 4])).collect();
+                Some(Arc::new(file))
+            }
+        }
+        let mut e = FrameEffects::default();
+        let params: Vec<CutParameter> = (0..6)
+            .map(|i| parameter(&format!("V{i}"), (i + 1) as f32, None, Some((i % 3) + 1)))
+            .collect();
+        let a = CutEffect {
+            effect: "many".to_owned(),
+            ..cut(params, vec![9.0], 0.0)
+        };
+        let b = CutEffect {
+            action: 1,
+            effect: "other".to_owned(),
+            ..cut(Vec::new(), Vec::new(), 0.0)
+        };
+        e.update_cut_actions(&[a, b.clone()], &mut ManyVectors);
+        let eff = e.screen_effect("many").expect("effect");
+        for i in 0..6 {
+            let v = eff.vector(&format!("V{i}")).expect("vector");
+            assert_eq!(v[0], 9.0, "unlisted element defaults to curve 0");
+            assert_eq!(v[(i % 3) + 1], (i + 1) as f32);
+        }
+        e.update_cut_actions(&[b], &mut ManyVectors);
+        assert_eq!(e.running_names(), ["other"]);
+        e.update_cut_actions(&[], &mut ManyVectors);
+        assert!(e.running_names().is_empty());
     }
 }

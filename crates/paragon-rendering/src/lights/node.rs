@@ -155,9 +155,14 @@ impl SceneLight {
     pub fn score(&self, body: &Body, rooms: &RoomLights) -> f32 {
         match &self.kind {
             // `ObjectNodeAmbientLight::Score` 0x0053D040: no room test.
-            LightKind::Ambient { .. } => brightness(self.colour()),
+            LightKind::Ambient { colour } => brightness([
+                colour[0] * self.tint[0],
+                colour[1] * self.tint[1],
+                colour[2] * self.tint[2],
+                colour[3] * self.tint[3],
+            ]),
             _ if !rooms.passes(self.room, body.room) => 0.0,
-            LightKind::Point(point) => point_score(point, self.colour(), self.place, body),
+            LightKind::Point(point) => point_score_tinted(point, self.tint, self.place, body),
             LightKind::Probe => probe_score(self.place, body.centre),
         }
     }
@@ -184,17 +189,76 @@ impl Body {
     }
 }
 
+/// Direct lookup limit for non-negative room ids; larger or negative ids use the sorted sparse list.
+const DENSE_ROOM_LIMIT: usize = 512;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum RoomReach {
+    #[default]
+    OwnOnly,
+    Every,
+    Listed {
+        start: u32,
+        len: u32,
+    },
+}
+
 /// The rooms' light lists: each room's `EnvRoomLightVisList` (field 3164, `CRoom` +0xC0, read at 0x005D3C73), the other
 /// rooms its lights reach. A room with no list reaches none but its own; a list of the one entry -1 reaches every room.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct RoomLights(HashMap<i32, Vec<i32>>);
+pub struct RoomLights {
+    dense: Vec<RoomReach>,
+    sparse: Vec<(i32, RoomReach)>,
+    targets: Vec<i32>,
+}
 
 /// The one entry of a room's list that reaches every room (`CMP dword ptr [...], -1` in 0x0053D210).
 const EVERY_ROOM: i32 = -1;
 
 impl RoomLights {
     pub fn new(lists: HashMap<i32, Vec<i32>>) -> Self {
-        Self(lists)
+        if lists.is_empty() {
+            return Self::default();
+        }
+        let mut entries: Vec<(i32, Vec<i32>)> = lists.into_iter().collect();
+        entries.sort_unstable_by_key(|&(room, _)| room);
+        let mut dense_len = 0usize;
+        let mut sparse_count = 0usize;
+        let mut total_targets = 0usize;
+        for (room, list) in &entries {
+            if list.is_empty() {
+                continue;
+            }
+            if list.as_slice() != [EVERY_ROOM] {
+                total_targets += list.len();
+            }
+            match usize::try_from(*room) {
+                Ok(idx) if idx < DENSE_ROOM_LIMIT => dense_len = dense_len.max(idx + 1),
+                _ => sparse_count += 1,
+            }
+        }
+        let mut dense = vec![RoomReach::OwnOnly; dense_len];
+        let mut sparse = Vec::with_capacity(sparse_count);
+        let mut targets = Vec::with_capacity(total_targets);
+        for (room, mut list) in entries {
+            let reach = if list.as_slice() == [EVERY_ROOM] {
+                RoomReach::Every
+            } else if list.is_empty() {
+                continue;
+            } else {
+                list.sort_unstable();
+                list.dedup();
+                let start = u32::try_from(targets.len()).expect("room visibility table fits u32");
+                let len = u32::try_from(list.len()).expect("room visibility list fits u32");
+                targets.extend_from_slice(&list);
+                RoomReach::Listed { start, len }
+            };
+            match usize::try_from(room) {
+                Ok(idx) if idx < DENSE_ROOM_LIMIT => dense[idx] = reach,
+                _ => sparse.push((room, reach)),
+            }
+        }
+        Self { dense, sparse, targets }
     }
 
     /// The room test (0x0053D210): whether a light of `light_room` may light a body of `body_room`. It passes for a
@@ -207,10 +271,20 @@ impl RoomLights {
         if body == light {
             return true;
         }
-        match self.0.get(&light).map(Vec::as_slice) {
-            Some([EVERY_ROOM]) => true,
-            Some(list) => list.contains(&body),
-            None => false,
+        let reach = match usize::try_from(light) {
+            Ok(idx) if idx < self.dense.len() => self.dense[idx],
+            _ => match self.sparse.binary_search_by_key(&light, |&(room, _)| room) {
+                Ok(idx) => self.sparse[idx].1,
+                Err(_) => RoomReach::OwnOnly,
+            },
+        };
+        match reach {
+            RoomReach::OwnOnly => false,
+            RoomReach::Every => true,
+            RoomReach::Listed { start, len } => {
+                let start = start as usize;
+                self.targets[start..start + len as usize].binary_search(&body).is_ok()
+            }
         }
     }
 }
@@ -246,6 +320,30 @@ pub fn point_score(light: &PointLight, colour: [f32; 4], place: Vec3, body: &Bod
     match light.version {
         0 => intensity * (reach - distance),
         1 => (reach - distance) / reach * intensity * brightness(colour),
+        _ => 0.0,
+    }
+}
+
+/// Same as [`point_score`], deferring the tint multiply until a version-1 light is actually within reach.
+fn point_score_tinted(light: &PointLight, tint: [f32; 4], place: Vec3, body: &Body) -> f32 {
+    let reach = light.radius + body.radius;
+    let squared = place.distance_squared(body.centre);
+    if squared > reach * reach {
+        return 0.0;
+    }
+    let distance = squared.sqrt();
+    let intensity = light.intensity.abs();
+    match light.version {
+        0 => intensity * (reach - distance),
+        1 => {
+            let colour = [
+                light.colour[0] * tint[0],
+                light.colour[1] * tint[1],
+                light.colour[2] * tint[2],
+                light.colour[3] * tint[3],
+            ];
+            (reach - distance) / reach * intensity * brightness(colour)
+        }
         _ => 0.0,
     }
 }
@@ -296,5 +394,30 @@ mod tests {
                 room: None,
             }
         );
+    }
+
+    #[test]
+    fn room_lights_handles_dense_sparse_every_and_duplicate_entries() {
+        let rooms = RoomLights::new(HashMap::from([
+            (1, vec![4, 2, 4]),
+            (5, vec![-1]),
+            (6, vec![-1, 2]),
+            (7, vec![]),
+            (-3, vec![9, 1]),
+            (900, vec![-1]),
+            (901, vec![12, 3]),
+        ]));
+        assert!(rooms.passes(Some(1), Some(2)));
+        assert!(rooms.passes(Some(1), Some(4)));
+        assert!(!rooms.passes(Some(1), Some(3)));
+        assert!(rooms.passes(Some(5), Some(999)));
+        assert!(rooms.passes(Some(6), Some(2)));
+        assert!(!rooms.passes(Some(6), Some(999)), "[-1, 2] is not EVERY_ROOM");
+        assert!(!rooms.passes(Some(7), Some(1)));
+        assert!(rooms.passes(Some(-3), Some(9)));
+        assert!(!rooms.passes(Some(-3), Some(2)));
+        assert!(rooms.passes(Some(900), Some(42)));
+        assert!(rooms.passes(Some(901), Some(3)));
+        assert!(!rooms.passes(Some(901), Some(4)));
     }
 }

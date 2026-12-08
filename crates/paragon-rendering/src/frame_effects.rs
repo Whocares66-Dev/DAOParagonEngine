@@ -180,13 +180,23 @@ impl FrameEffects {
     /// An effect's file by its name, for one instance: the file read once and kept ([`EffectFiles::load_effect_file`]),
     /// each load with its own unshared targets ([`loaded`]). None where the game has no such file.
     fn program(&mut self, name: &str, files: &mut dyn EffectFiles) -> Option<Arc<Program>> {
-        let key = name.to_ascii_lowercase();
-        let read = if let Some(found) = self.library.get(&key) {
-            found.clone()
+        let read = if name.bytes().all(|b| !b.is_ascii_uppercase()) {
+            if let Some(found) = self.library.get(name) {
+                found.clone()
+            } else {
+                let read = files.load_effect_file(name, &mut self.shared_targets);
+                self.library.insert(name.to_owned(), read.clone());
+                read
+            }
         } else {
-            let read = files.load_effect_file(name, &mut self.shared_targets);
-            self.library.insert(key, read.clone());
-            read
+            let key = name.to_ascii_lowercase();
+            if let Some(found) = self.library.get(&key) {
+                found.clone()
+            } else {
+                let read = files.load_effect_file(name, &mut self.shared_targets);
+                self.library.insert(key, read.clone());
+                read
+            }
         };
         read.map(|program| loaded(program, &mut self.shared_targets))
     }
@@ -240,16 +250,12 @@ impl FrameEffects {
     }
 
     /// The effects that run this frame, in the order they run.
-    fn running_ids(&self) -> impl Iterator<Item = EffectId> {
+    fn running(&self) -> impl Iterator<Item = &Effect> {
         let (on, detail) = (self.on, self.detail);
         self.sending_lists()
-            .flat_map(|list| list.ids().iter().copied())
-            .filter(move |id| self.effects[id].runs(on, detail))
-    }
-
-    /// [`Self::running_ids`]' effects.
-    fn running(&self) -> impl Iterator<Item = &Effect> {
-        self.running_ids().map(move |id| &self.effects[&id])
+            .flat_map(|list| list.ids().iter())
+            .map(|id| &self.effects[id])
+            .filter(move |effect| effect.runs(on, detail))
     }
 
     /// The names of the effects that run this frame, in the order they draw.
@@ -265,9 +271,21 @@ impl FrameEffects {
         if !paused {
             self.engine.application_time += f64::from(real);
         }
-        let running: Vec<EffectId> = self.running_ids().collect();
-        for id in running {
-            self.effect_mut(id).begin_frame(real);
+        let (on, detail) = (self.on, self.detail);
+        let area = self
+            .current
+            .as_deref()
+            .and_then(|tag| self.areas.get(tag))
+            .map(areas::AreaEffects::list)
+            .filter(|list| list.switched_on());
+        let effects = &mut self.effects;
+        for list in [Some(&self.loaded), area, Some(&self.screen)].into_iter().flatten() {
+            for &id in list.ids() {
+                let effect = effects.get_mut(&id).expect("an effect kept");
+                if effect.runs(on, detail) {
+                    effect.begin_frame(real);
+                }
+            }
         }
     }
 
@@ -331,9 +349,13 @@ impl FrameEffects {
         for effect in self.running() {
             let program = effect.program();
             // An effect with no end-of-frame steps (da_distortion here) makes no target of this plan.
-            for target in program.targets.iter().filter(|_| !program.steps.is_empty()) {
+            if program.steps.is_empty() {
+                continue;
+            }
+            for target in &program.targets {
                 plan.name_target(target);
             }
+            plan.steps.reserve(program.steps.len());
             for step in &program.steps {
                 plan.steps.push(match step {
                     Step::Copy { source, destination } => PlannedStep::Copy {
@@ -341,7 +363,12 @@ impl FrameEffects {
                         destination: destination.clone(),
                     },
                     Step::Draw(draw) => {
-                        let mut values = Vec::with_capacity(draw.values.len());
+                        let value_count: usize = draw
+                            .values
+                            .iter()
+                            .map(|source| if matches!(source, Source::Vector(_)) { 4 } else { 1 })
+                            .sum();
+                        let mut values = Vec::with_capacity(value_count);
                         for source in &draw.values {
                             self.value_of(effect, source, &mut values);
                         }
