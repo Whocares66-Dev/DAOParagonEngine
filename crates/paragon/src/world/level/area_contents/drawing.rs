@@ -1,0 +1,295 @@
+//! Draw the shown area and attach its rules objects after they are created.
+
+use crate::render::material::DefaultTextures;
+use crate::render::render_path::{AreaLight, AreaLook};
+use crate::save::savegame::SavedObject;
+use crate::world::area::Area;
+use crate::world::level::MaterialDefinitions;
+use crate::world::level::creature_spawn::Creature;
+use crate::world::level::drawing::{DrawAssets, Drawing};
+use crate::world::level::lights::LevelLights;
+use crate::world::level::loader::Cache;
+use bevy::ecs::system::SystemParam;
+use bevy::ecs::world::CommandQueue;
+use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
+use bevy::prelude::*;
+use paragon_assets::Index;
+use std::sync::Arc;
+
+/// What the area's load draws with: the commands, the install's materials, the level's light and the asset stores.
+#[derive(SystemParam)]
+pub struct AreaDraw<'w, 's> {
+    commands: Commands<'w, 's>,
+    definitions: Res<'w, MaterialDefinitions>,
+    defaults: Res<'w, DefaultTextures>,
+    light: Res<'w, AreaLight>,
+    look: Res<'w, AreaLook>,
+    level_lights: Option<Res<'w, LevelLights>>,
+    assets: DrawAssets<'w>,
+    bindposes: ResMut<'w, Assets<SkinnedMeshInverseBindposes>>,
+    clips: crate::audio::creature_sound::NamedClips<'w>,
+    graphs: ResMut<'w, Assets<AnimationGraph>>,
+}
+
+/// The drawing of the area shown carried between its turns, the rules changed between them: the loader's files read and
+/// made ready, its pictures and clips under way on the pool, the level's lamps and probes.
+pub(super) struct Pen {
+    root: Entity,
+    // These commands must wait until the rules have built the entire list.
+    queue: CommandQueue,
+    cache: Cache,
+    pending: Vec<crate::world::level::pictures::Pending>,
+    made_clips: Vec<(Handle<AnimationClip>, crate::world::pool::Waiting<AnimationClip>)>,
+    lamps: Vec<crate::world::level::lights::LevelLamp>,
+    probes: Vec<crate::world::level::lights::LevelProbe>,
+    fills_from: usize,
+}
+
+impl Pen {
+    /// Prepare the level's lamps, probes, and creature files, and start a fresh clip cache for the list.
+    pub(super) fn begin(
+        (In(root), InRef(area), InRef(creature_looks)): (
+            In<Entity>,
+            InRef<Area>,
+            InRef<[Option<paragon_assets::Look>]>,
+        ),
+        install: Res<super::Install>,
+        mut params: AreaDraw,
+    ) -> Self {
+        // The list's clips made anew: the cache's are let go with the areas whose figures held them.
+        params.clips.cache.clear();
+        let (lamps, fills_from, probes) = params.level_lights.as_ref().map_or_else(
+            || (Vec::new(), 0, Vec::new()),
+            |lights| {
+                let (lamps, fills_from) = lights.lamps_and_fills();
+                (lamps, fills_from, lights.probes.clone())
+            },
+        );
+        let mut pen = Self {
+            root,
+            queue: CommandQueue::default(),
+            cache: Cache::default(),
+            pending: Vec::new(),
+            made_clips: Vec::new(),
+            lamps,
+            probes,
+            fills_from,
+        };
+        pen.turn(params, &install.0, false, |d| {
+            d.loader.prepare_creatures(
+                area.creatures
+                    .iter()
+                    .zip(creature_looks)
+                    .map(|(placed, look)| (placed.template.clone(), look.clone())),
+            );
+        });
+        pen
+    }
+
+    /// Wait for the pool's clips and pictures and put them in the assets.
+    pub(super) fn finish(InMut(pen): InMut<Self>, install: Res<super::Install>, params: AreaDraw) {
+        pen.turn(params, &install.0, true, |_| ());
+    }
+
+    pub(super) fn apply(mut self, world: &mut World) {
+        self.queue.apply(world);
+    }
+
+    /// One turn of the drawing; at the `last`, what is under way on the pool is put in the assets as the drawing and
+    /// its loader end (their `Drop`s).
+    fn turn<T>(
+        &mut self,
+        params: AreaDraw<'_, '_>,
+        install: &Arc<Index>,
+        last: bool,
+        call: impl FnOnce(&mut Drawing<'_, '_, '_, '_>) -> T,
+    ) -> T {
+        let AreaDraw {
+            commands,
+            definitions,
+            defaults,
+            light,
+            look,
+            level_lights,
+            mut assets,
+            mut bindposes,
+            mut clips,
+            mut graphs,
+        } = params;
+        let mut commands = commands.rebound_to(&mut self.queue);
+        let (mut loader, _) = assets.loader(install, &definitions.0, &defaults, *look, None);
+        loader.lamps = std::mem::take(&mut self.lamps);
+        loader.probes = std::mem::take(&mut self.probes);
+        loader.cache = std::mem::take(&mut self.cache);
+        loader.pending = std::mem::take(&mut self.pending);
+        let mut d = Drawing {
+            loader: &mut loader,
+            commands: &mut commands,
+            bindposes: &mut bindposes,
+            clips: &mut clips.assets,
+            names: &mut clips.names,
+            graphs: &mut graphs,
+            cache: &mut clips.cache,
+            lights: level_lights.as_deref(),
+            ambient: light.ambient,
+            fills_from: self.fills_from,
+            root: self.root,
+            made_clips: std::mem::take(&mut self.made_clips),
+        };
+        let answer = call(&mut d);
+        if !last {
+            self.made_clips = std::mem::take(&mut d.made_clips);
+            drop(d);
+            self.cache = std::mem::take(&mut loader.cache);
+            self.pending = std::mem::take(&mut loader.pending);
+            self.lamps = std::mem::take(&mut loader.lamps);
+            self.probes = std::mem::take(&mut loader.probes);
+        }
+        answer
+    }
+}
+
+/// Each saved creature whose id the world already holds (a party member), which the area's load does not make again
+/// (core's `saved_creature_is_made`, `CCArea::ReadCreatureList` 0x00683820).
+pub(super) fn creatures_made_already(world: &paragon_core::world::World, area: &Area) -> Vec<bool> {
+    area.creatures
+        .iter()
+        .map(|placed| {
+            matches!(&placed.saved, Some(SavedObject::Creature(c))
+                if !paragon_core::world::area_index::saved_creature_is_made(world, c.id))
+        })
+        .collect()
+}
+
+/// What the drawing of the area shown made before its objects are: each placeable's entity (none for one not placed)
+/// and each creature's figure (none for one not made), with the meshes drawn.
+pub(super) struct AreaDrawn {
+    pub(super) placeables: Vec<Option<Entity>>,
+    pub(super) creatures: Vec<Option<(Entity, Creature)>>,
+    pub(super) drawn: usize,
+}
+
+/// Draw the figures first, reserving entities in the queue until their rules objects are built.
+pub(super) fn draw(
+    (InMut(pen), InRef(area), InRef(models), InRef(looks), InRef(skipped)): (
+        InMut<Pen>,
+        InRef<Area>,
+        InRef<[Option<String>]>,
+        InRef<[Option<paragon_assets::Look>]>,
+        InRef<[bool]>,
+    ),
+    install: Res<super::Install>,
+    params: AreaDraw,
+) -> AreaDrawn {
+    pen.turn(params, &install.0, false, |d| {
+        draw_area(d, area, models, looks, skipped)
+    })
+}
+
+/// Queue the links, visibility, and animation now that the rules objects exist.
+pub(super) fn attach(
+    (InMut(pen), InRef(area), In((drawn, finished))): (InMut<Pen>, InRef<Area>, In<(AreaDrawn, Vec<Finish>)>),
+    install: Res<super::Install>,
+    params: AreaDraw,
+) {
+    pen.turn(params, &install.0, false, |d| finish_area(d, area, drawn, finished));
+}
+
+/// The area shown drawn, in its load's order: its placeables by their models (one with none that a save kept as an
+/// entity with no mesh; one with none the area alone places is not placed), then its creatures not made already.
+fn draw_area(
+    d: &mut Drawing,
+    area: &Area,
+    models: &[Option<String>],
+    creature_looks: &[Option<paragon_assets::Look>],
+    skipped: &[bool],
+) -> AreaDrawn {
+    let mut drawn = 0;
+    let mut placeables = Vec::with_capacity(area.placeables.len());
+    for (placed, model) in area.placeables.iter().zip(models) {
+        placeables.push(match model {
+            Some(model) => {
+                let (entity, count) = d.draw_placeable_as(placed, model);
+                drawn += count;
+                Some(entity)
+            }
+            None if placed.saved.is_some() => Some(d.place(format!("placeable {}", placed.template), placed)),
+            None => None,
+        });
+    }
+    let mut creatures = Vec::with_capacity(area.creatures.len());
+    for ((placed, look), &skip) in area.creatures.iter().zip(creature_looks).zip(skipped) {
+        creatures.push((!skip).then(|| {
+            let (entity, built) = d.draw_creature(placed, look.as_ref());
+            drawn += built.drawn;
+            (entity, built)
+        }));
+    }
+    AreaDrawn {
+        placeables,
+        creatures,
+        drawn,
+    }
+}
+
+/// What the drawing of the area shown is given once its objects are made: each drawn object's link to its object, a
+/// placeable's hiding and use, a creature's first row, hiding and clips.
+pub(super) enum Finish {
+    Placeable {
+        entity: Entity,
+        object: u32,
+        hidden: bool,
+        usable: bool,
+    },
+    Creature {
+        /// Its index among the area's creatures.
+        index: usize,
+        object: u32,
+        row: Option<i32>,
+    },
+}
+
+/// The drawing of the area shown given what its objects are ([`Finish`]), in the order they were made.
+fn finish_area(d: &mut Drawing, area: &Area, drawn: AreaDrawn, finish: Vec<Finish>) {
+    let mut creatures = drawn.creatures;
+    for f in finish {
+        match f {
+            Finish::Placeable {
+                entity,
+                object,
+                hidden,
+                usable,
+            } => {
+                if hidden {
+                    d.commands.entity(entity).insert(Visibility::Hidden);
+                }
+                d.commands
+                    .entity(entity)
+                    .queue(crate::scripting::objects::drawing_of(object));
+                // One with no model is not drawn as a placeable is: a body bag whose corpse has decayed is drawn by
+                // `draw_made` once the save's LootableCreatureAppearanceType (+0x668) names its model
+                // (`corpse_model_of`), which it does for an entity that is not `Usable`.
+                if usable {
+                    d.commands.entity(entity).insert(crate::world::interact::Usable);
+                }
+            }
+            Finish::Creature { index, object, row } => {
+                let (Some((entity, built)), Some(placed)) = (creatures[index].take(), area.creatures.get(index)) else {
+                    continue;
+                };
+                if let Some(row) = row {
+                    d.commands
+                        .entity(entity)
+                        .insert(crate::scripting::performer::play_rows::StartRow(row));
+                }
+                d.commands
+                    .entity(entity)
+                    .queue(crate::scripting::objects::drawing_of(object));
+                if !placed.active {
+                    d.commands.entity(entity).insert(Visibility::Hidden);
+                }
+                d.animate_creature(entity, placed, &built);
+            }
+        }
+    }
+}

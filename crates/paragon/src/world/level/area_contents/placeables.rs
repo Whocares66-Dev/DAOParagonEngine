@@ -1,0 +1,162 @@
+//! Build an area’s placeables and restore saved state.
+
+use super::drawing::{AreaDrawn, Finish};
+use super::objects::{ContentsEnv, add_placed_waiting};
+use crate::save::savegame::saved_objects;
+use crate::scripting::install_data::with_install_data;
+use crate::vector::ToCore;
+use crate::world::area::{Area, Placed};
+use bevy::prelude::*;
+use paragon_assets::Index;
+use paragon_core::world::state::object::ObjectType;
+
+/// Each placeable's model (`placeable_model`), none for one that has none.
+pub(super) fn placeable_models(install: &Index, area: &Area) -> Vec<Option<String>> {
+    area.placeables
+        .iter()
+        .map(|placed| crate::world::area::placeable_model(install, &placed.template))
+        .collect()
+}
+
+/// The area's placeables: inactive too, hidden (`show_active`), as creatures are: a script wakes them with
+/// `SetObjectActive` (the Fade's exit, `bhm600ip_exit_fade`, by `bhm600pt_harrowing`'s
+/// `DEMON_FIGHTS_MOUSE_ENDING`).
+pub(super) fn make_placeables(
+    world: &mut paragon_core::world::World,
+    env: &ContentsEnv<'_>,
+    placeables: &[Placed],
+    models: &[Option<String>],
+    drawn: Option<&AreaDrawn>,
+    finish: &mut Vec<Finish>,
+) -> usize {
+    let install = env.install;
+    let mut count = 0;
+    for (index, (placed, model)) in placeables.iter().zip(models).enumerate() {
+        // A placeable with no model (a body bag: its appearance's ModelName is empty) is an object all the same: one
+        // the save kept comes back with what it held and its link to its corpse (the area's struct lists every object
+        // of the area, 0x00683C80); an entity with no mesh stands for it, as `draw_made`'s does.
+        let bare = model.is_none();
+        if bare && placed.saved.is_none() {
+            warn!("placeable {}: no model", placed.template);
+            continue;
+        }
+        // Drawn where the area is shown ([`draw_area`]); an area of the list not shown holds its objects alone, which
+        // `draw_made` draws when it is.
+        let entity = drawn.and_then(|d| d.placeables[index]);
+        // As an object of the script world: its template's script and variables, its own ints
+        // over them, usable with E.
+        let object = add_placed_waiting(world, env.area_object, ObjectType::Placeable, placed);
+        if let Some(o) = world.place_mut(object) {
+            // Its facing from the area's orientation, as a waypoint's above, before anything reads it (#284). Its
+            // shapes go into the physics scene turned by it once, the first frame `ground::placeable_shapes` sees the
+            // object (the engine's AddToScene 0x0074F7A0, DAOLib dev/PLACEABLES.md); `places_to_world`, which then gave
+            // a placeable its facing from its drawn turn (no longer: the drawing follows the place), ran in that frame
+            // in no set order. So Haven's bricked doorway (facing -90, a wall-wide box) could be put in with facing 0,
+            // its box laid along the alcove, where it held the hero's walk to the use spot. The walk grid's patch was
+            // right: `doors::placeable_patches` stamps again when the facing changes (#80).
+            // INFERRED: the engine's load sets the orientation before AddToScene (CCPlaceable's load order not read).
+            o.load_rotation(placed.turn.core());
+        }
+        let utp = format!("{}.utp", placed.template);
+        let template = {
+            let _phase = paragon_assets::profile::phase("template_script utp");
+            paragon_data::templates::template_script(install, &utp)
+        };
+        // Its Appearance, for its state controller (paragon-core's objects.rs).
+        let appearance = template.as_ref().map(|t| t.appearance.unwrap_or(0));
+        if let (Some(m), Some(appearance)) = (world.model_state_mut(object), appearance) {
+            m.appearance = appearance;
+        }
+        if let Some(h) = world.placeable_mut(object) {
+            // Its state from the area's InitialState, as the engine's load sets it
+            // (SetPlaceableState(InitialState, 1): no transition, the state's idle and patch).
+            h.load(placed.state.max(0));
+            // The rooms it stands between (RoomIDs): a door's registration for the room visibility (rooms.rs).
+            h.rooms.room_1 = placed.rooms.0;
+            h.rooms.room_2 = placed.rooms.1;
+            if bare {
+                h.no_model = true;
+            }
+            // Its BaseType, read at the template's load into the byte +0x638 (`GetPlaceableBaseType` 0x0065EFC0): the
+            // door test of slot 33's arrival (0x0074D0A0's caller 0x007AA893) and of `HasLosMask` (0x0074D28E) read it.
+            if let Some(appearance) = appearance
+                && let Some(base) = paragon_data::placeable_types::base_type(install, appearance)
+            {
+                h.base_type = Some(base);
+            }
+        }
+        if let Some(t) = template {
+            if let Some(o) = world.get_mut(object) {
+                // sf-creatures: its conversation (the template's Conversation, the object's +0x3D8, in lower case:
+                // `CCObject::ReadFields` 0x0069AAD0, `CopyLowered` at 0x0069B21F), which BeginConversation with none
+                // named plays and HasConversation asks, which placeable_core asks before BeginConversation (the
+                // basement's talking statue).
+                paragon_core::world::area::load_template_dialog(o, &t.dialog);
+            }
+            if let Some(s) = world.script_state_mut(object) {
+                s.script = t.script;
+                s.locals = t.locals;
+                placed.set_vars(&mut s.locals);
+            }
+        }
+        // Its fields as the engine's load reads them (`CCPlaceable::LoadFromAreaInstance` 0x0074EFE0): the template's
+        // (slot +0x1C0 at 0x0074F0BE) by its class's reader (`CCPlaceable::ReadFields` 0x00750370, core's
+        // `placeable::saved::read_fields`), with the template's items at its end (0x007503A0 calling 0x00761EC0: a
+        // restored one's inventory is the save's), then the .are instance's struct by the same reader (slot +0x5C, flag
+        // 2, 0x0074F0FA), each field with the current value as the default: a field the instance has replaces the
+        // template's and one it lacks leaves it (#275). The Circle tower's second floor's barriers are team 134 in the
+        // .are and -1 in cir210ip_barrier.utp; the area script drops them on the blood mages' TEAM_DESTROYED with
+        // UT_TeamAppears(134, FALSE, OBJECT_TYPE_PLACEABLE), which finds them by GetTeam (#268). Useable is the
+        // engine's interactive flag (+0x42C), which a script reads with GetObjectInteractive (the Fade's portal, fire
+        // and weapon racks are 0 in the .are; Eluvian's GetObjectInteractive agrees): the portal's spawn script picks
+        // its effect on it (cir000ip_raw_fade_jump: 4045 active, 4046 inactive).
+        with_install_data(world, install, |f| {
+            f.game.tables().with_template_fields(&utp, &mut |s| {
+                paragon_core::world::objects::placeable::saved::read_fields(&mut f.game, object, s);
+            });
+            if placed.saved.is_none() {
+                paragon_core::game::items::give_placeable_items(&mut f.game, object, &placed.template);
+            }
+            let instance = paragon_data::fields::InstanceFields(&placed.fields);
+            paragon_core::world::objects::placeable::saved::read_fields(&mut f.game, object, &instance); // CALL 0x0074F0FA
+        });
+        // The rest of CCObject's part of the reader (0x0069AAD0, called by the placeable's ReadFields at 0x007503C9)
+        // over the template's values just set: EventScript, IsDestroyable, Plot, Immortal, EnabledEvents, the
+        // listeners, the reaction block, GroupId, AILevel and Conversation, each only where the instance has it.
+        world.read_instance_reactions(object, &placed.instance_reactions()); // call 0x007503C9
+        // One a save restored: `CCPlaceable::LoadFromAreaInstance` (0x0074EFE0) with the save's struct loads the
+        // template (slot +0x1C0 at 0x0074F193), then the saved state over it (`LoadFromStruct` 0x0074FE30, slot +0x88
+        // at 0x0074F1A3), and only then `FinishLoad` (slot +0x1C4 at 0x0074F1D2): its action labels are those of the
+        // state as saved (a chest opened, a lock picked), not the template's.
+        // `CCPlaceable::FinishLoad` (0x007528D0, slot +0x1C4 at 0x0074F1D2) ends with `RefreshActionLabels(true)`
+        // (0x0075298B).
+        with_install_data(world, install, |f| {
+            if let Some(saved) = &placed.saved {
+                saved_objects::apply_saved(f, object, saved); // CALL 0x0074F1A3
+            }
+            f.refresh_action_labels(object, true); // CALL 0x0075298B in 0x007528D0
+        });
+        // One restored gets no SPAWN; the rest get theirs, once, when the area's waiting list is entered (lib-agent-2:
+        // placed objects are added from the area's waiting list before the party is placed,
+        // `World::enter_waiting_objects`), after its load (0x0074EFE0) is done: an instance whose EnabledEvents
+        // switches SPAWN off gets none.
+        if placed.saved.is_some() {
+            world.mark_spawned(object);
+        }
+        count += 1;
+        let Some(entity) = entity else {
+            continue;
+        };
+        finish.push(Finish::Placeable {
+            entity,
+            object,
+            hidden: !world.activity(object).is_some_and(|o| o.active),
+            usable: !bare,
+        });
+        if !bare {
+            // Its model made: `CCPlaceable::OnModelReady` (0x00751FB0), which the model's load calls back.
+            with_install_data(world, install, |f| f.on_model_ready(object, false));
+        }
+    }
+    count
+}
