@@ -519,7 +519,8 @@ pub fn read(file: &[u8]) -> Option<Script> {
 
 /// Returns a script's instructions one a line: the offset in hex, the name and type, the operands, and where a jump goes.
 pub fn disassemble(script: &Script) -> String {
-    let mut out = String::new();
+    // Eight offset digits, two spaces, and a newline per instruction.
+    let mut out = String::with_capacity(script.code.len() * 11);
     for i in &script.code {
         let _ = write!(out, "{:08x}  {}", i.offset, i.opcode.name());
         if matches!(i.opcode, Op::StoreState | Op::StoreStateAll) {
