@@ -1,0 +1,369 @@
+use std::time::Duration;
+
+use bevy::animation::{ActiveAnimation, AnimationPlayer, RepeatAnimation, graph::AnimationNodeIndex};
+use bevy::prelude::*;
+use paragon_core::animation::clip_set::WeightTween;
+use paragon_core::animation::playing::PlayingRows;
+use paragon_core::world::game::Data;
+
+use super::{ClipSet, DONE_BLEND, MOVEMENT_ANIMATION, Next, PAUSE_ROW};
+
+impl ClipSet {
+    /// The set's animation table as [`Data`], if one was attached.
+    fn table_ref(&self) -> Option<&dyn Data> {
+        self.table.as_ref().map(|t| t.0.as_ref() as &dyn Data)
+    }
+
+    /// Plays the animation table's `row` as the main clip, `node` its clip, fading out the one before it over `blend`
+    /// (zero: at once), the row recorded in the body's `rows` by
+    /// [`set_current_animation`](Self::set_current_animation). It does not loop unless the caller asks; what was asked
+    /// of [`ClipSet::then`] for the clip before is let go.
+    pub fn play<'p>(
+        &mut self,
+        rows: &mut PlayingRows,
+        player: &'p mut AnimationPlayer,
+        row: i32,
+        node: AnimationNodeIndex,
+        blend: Duration,
+    ) -> &'p mut ActiveAnimation {
+        self.set_current_animation(rows, row); // PlayOnAnimBase's call at 0x00695932
+        self.play_node(player, node, blend)
+    }
+
+    /// The row a creature restored from a save was saved looping, `node` its clip, played as the main clip over `blend`
+    /// (`CCObject::LoadFromStruct` 0x00698ED0), the rows recorded as core's
+    /// [`load_saved`](paragon_core::animation::playing::PlayingRows::load_saved) has it: made the next row, then
+    /// played. It does not loop unless the caller asks.
+    pub fn load_saved<'p>(
+        &mut self,
+        rows: &mut PlayingRows,
+        player: &'p mut AnimationPlayer,
+        row: i32,
+        node: AnimationNodeIndex,
+        blend: Duration,
+    ) -> &'p mut ActiveAnimation {
+        rows.load_saved(row, self.table_ref());
+        self.play_node(player, node, blend)
+    }
+
+    /// A clip the movement controller plays as its tree's own (a cycle): recorded as the movement tree,
+    /// [`MOVEMENT_ANIMATION`]. A transition clip (a start, a stop, a standing turn) is
+    /// [`play_transition`](Self::play_transition)'s.
+    pub fn play_movement<'p>(
+        &mut self,
+        rows: &mut PlayingRows,
+        player: &'p mut AnimationPlayer,
+        node: AnimationNodeIndex,
+        blend: Duration,
+    ) -> &'p mut ActiveAnimation {
+        self.play(rows, player, MOVEMENT_ANIMATION, node, blend)
+    }
+
+    /// `MovementAnimController::EnterIdle` (0x00A6ABF0) on the clip set, as core's
+    /// [`enter_idle`](paragon_core::ai::movement::transition::enter_idle) rules: where the current animation is the
+    /// movement tree (+0x13C 0, the test before the call at 0x00A6AC81), the pause (row 1, `pause` its clip) is played
+    /// over `blend` (the tree's, +0x50) and made the next animation too (+0x140 = 1, 0x00A6ACA8, whatever the play's
+    /// own `SetCurrentAnimation` read for it); any other animation the creature plays is left as it is.
+    ///
+    /// Left:
+    /// - the null lean controller (+0x14, 0x00A6AC1B): the lean is a field of core's movement controller, always there;
+    ///   its reset (0x00A6AC1D) is the controller's (`MovementController::hard_stop`, the walk's idle and stopping
+    ///   frames);
+    /// - the empty clip and tree names, the speed 1 and the start 0 handed to `SetCurrentAnimation` (0x00A6AC32 on): a
+    ///   play here starts the row's clip from its start at speed 1 ([`play`](Self::play));
+    /// - the tree's weight to 0 over the blend (slot 0x88 at 0x00A6ACD5) and `DeactivateWhenFaded` (0x00A69DF0): the
+    ///   clip set weighs clips, not trees. The movement tree's clip is the main one, which the pause's play fades out
+    ///   over the same blend; over another animation the tree's clip was faded by that animation's play. The tree's
+    ///   weights are zeroed by core's `MovementController::set_move_weights`.
+    pub fn enter_idle<'p>(
+        &mut self,
+        rows: &mut PlayingRows,
+        player: &'p mut AnimationPlayer,
+        pause: AnimationNodeIndex,
+        blend: Duration,
+    ) -> Option<&'p mut ActiveAnimation> {
+        let idle = paragon_core::ai::movement::transition::enter_idle(rows.current())?;
+        let active = self.play(rows, player, idle.row, pause, blend);
+        rows.set_next(idle.next);
+        Some(active)
+    }
+
+    /// `MovementAnimController::PlayTransition` (0x00A6A300) once the transition clip at `node` is found: the clip is
+    /// played up to weight 1 over `blend` (the tree's, +0x50; the animation base's slot 0x58 at 0x00A6A388) and the
+    /// tree handed to it as [`play_transition`](paragon_core::ai::movement::transition::play_transition) rules, by the
+    /// weight of the next animation (+0x140), `next` its clip where the creature has one:
+    /// - the movement tree's row 0 is made the current animation once, or twice with the next animation wholly in
+    ///   (0x00A6A417 and 0x00A6A744), which leaves row 0 the previous one too;
+    /// - the next animation is set to 0 over `blend` (`SetWeightById` 0x00A5C840 at 0x00A6A6CE);
+    /// - the animation that was current goes out over `blend` or at the rate
+    ///   [`LEFT_ANIMATION_RATE`](paragon_core::ai::movement::transition::LEFT_ANIMATION_RATE).
+    ///
+    /// The tree's `Motion` weight to 0 and its `Transition` weight to 1 over the blend (0x00A6A795, 0x00A6A7B8, after
+    /// `ActivateTree` 0x00A69CC0) are the main clip changing hands here: the transition clip is the main one, and the
+    /// move's cycles are weighed by their shares of it.
+    ///
+    /// Left:
+    /// - the `FindBlendCurve` (0x00A5F350) branches at 0x00A6A44A, 0x00A6A571 and 0x00A6A689, with their
+    ///   `SetBlendCurveById`, `SetRootBlendCurveById` and slot 0x84 calls: no curve is found in the shipped game
+    ///   (`play_transition`). The exe chooses the pair's first row by `GetWeight` (0x00A5EFA0) of the tree's nodes:
+    ///   with `Motion` over 0.999999, row 0x46 where `Run` is over it too (0x00A6A517), else, with `Walk` over it, row
+    ///   0x38 where `WalkForward` weighs more than `WalkBackward` and 0x37 where not (0x00A6A56B, 0x00A6A56F); with
+    ///   `Motion` under it, the transition row held before (0x00A6A688). Each pair's curve is null, and the path goes
+    ///   to the tail (0x00A6A6B9);
+    /// - `SetRootWeightById` (0x00A5F2A0 at 0x00A6A6E6): a clip here has one weight, its root's with it;
+    /// - the fade of the left animation's tree and the rise of the empty-named one (`PlayCurrentAnimation` 0x00A5FBD4,
+    ///   0x00A5FBF5): the clip set weighs clips, not trees.
+    pub fn play_transition<'p>(
+        &mut self,
+        rows: &mut PlayingRows,
+        player: &'p mut AnimationPlayer,
+        node: AnimationNodeIndex,
+        blend: Duration,
+        next: Option<AnimationNodeIndex>,
+    ) -> &'p mut ActiveAnimation {
+        use paragon_core::ai::movement::transition::{LEFT_ANIMATION_RATE, LeftFade, play_transition};
+        let next_row = rows.next();
+        // The next animation's clip: the main one where the current animation is its own next (a loop), else the
+        // caller's; row 0 has none (`GetWeightById` 0x00A5F810 answers 0 for it).
+        let next = match next_row {
+            MOVEMENT_ANIMATION => None,
+            row if row == rows.current() => self.main,
+            _ => next,
+        };
+        let next_weight = next.map_or(0.0, |n| self.weight_of(player, n));
+        let handover = play_transition(rows.current(), next_row, next_weight);
+        for _ in 0..handover.records {
+            self.set_current_animation(rows, MOVEMENT_ANIMATION);
+        }
+        // The next animation to 0 over the tree's blend (0x00A6A6CE); the main clip's fade is the play's below.
+        if let Some(next) = next.filter(|&n| Some(n) != self.main && n != node) {
+            self.release_active(player, next, blend);
+        }
+        let left = match handover.left {
+            LeftFade::Tree => blend,
+            LeftFade::Animation => Duration::from_secs_f32(1.0 / LEFT_ANIMATION_RATE),
+        };
+        self.next.clear();
+        self.play_node_leaving(player, node, blend, left)
+    }
+
+    /// A clip's weight as the animation base answers it (`AnimBase::GetWeight` 0x00A5EFA0): its tween's, 0 for a clip
+    /// not played.
+    fn weight_of(&self, player: &AnimationPlayer, node: AnimationNodeIndex) -> f32 {
+        player
+            .animation(node)
+            .filter(|a| !a.is_paused())
+            .map_or(0.0, |a| self.tweens.get(&node).map_or(a.weight(), WeightTween::weight))
+    }
+
+    /// The clip itself: the main one replaced, the one before faded out over `blend`.
+    fn play_node<'p>(
+        &mut self,
+        player: &'p mut AnimationPlayer,
+        node: AnimationNodeIndex,
+        blend: Duration,
+    ) -> &'p mut ActiveAnimation {
+        self.next.clear();
+        self.play_node_leaving(player, node, blend, blend)
+    }
+
+    /// [`play_node`](Self::play_node) with the clip before the main one faded out over `left`.
+    fn play_node_leaving<'p>(
+        &mut self,
+        player: &'p mut AnimationPlayer,
+        node: AnimationNodeIndex,
+        blend: Duration,
+        left: Duration,
+    ) -> &'p mut ActiveAnimation {
+        // A looping clip asked for again is not restarted nor blended again (AnimBase's switch 0x00A5F9C0, returning at
+        // 0x00A5FA21; the ids it compares are the same clip's here: DAOLib dev/ANIMATION.md). A one-shot always
+        // restarts.
+        let looping_again = self.main == Some(node)
+            && player
+                .animation(node)
+                .is_some_and(|a| !a.is_paused() && a.repeat_mode() == RepeatAnimation::Forever);
+        if looping_again {
+            return player.animation_mut(node).expect("checked above");
+        }
+        // The clip before it is let go and this one taken up, both over the blend, from the weights they have
+        // (0x00A5F9C0: `SetWeightById(previous, 0, blend)`, the node's own `SetLinear(1, blend)`).
+        if let Some(old) = self.main.replace(node)
+            && old != node
+        {
+            self.release_active(player, old, left); // the previous clip to 0 over the blend, 0x00A5F9C0
+        }
+        self.releasing.retain(|&n| n != node);
+        self.tweens
+            .entry(node)
+            .or_insert_with(|| WeightTween::at(WeightTween::START))
+            .set_linear(1.0, blend);
+        self.done_raised = false;
+        self.ended_early = false;
+        // A node played again keeps no repeat mode nor speed of its last play.
+        let active = player.start(node);
+        active.set_repeat(RepeatAnimation::Never).set_speed(1.0);
+        active
+    }
+
+    /// A play recorded in the game's rows (`AnimBase::SetCurrentAnimation` 0x00A5FCC0, which every play of the exe goes
+    /// through, whether or not the clip is started again), the next row read from the set's table and the body's trees
+    /// (the rows' own, [`PlayingRows::trees`]).
+    fn set_current_animation(&self, rows: &mut PlayingRows, row: i32) {
+        rows.play(row, self.table_ref());
+    }
+
+    /// The main clip at `node` reached its BlendStart mark (`CCObject::OnAnimEventBlendStart` 0x00696BD0 on a normal
+    /// clip, which is that clip's Done): its Done is raised now, while it still plays, so the next row blends in over
+    /// it. A mark of any other clip does nothing here: a clip played over the body fades by its own layer's weight
+    /// (scripting/performer/combat_moves.rs), and a clip that is not the main one is not the row playing (the body's
+    /// `rows`).
+    pub fn end_at_blend_start(&mut self, node: AnimationNodeIndex, rows: &PlayingRows) {
+        if self.main == Some(node) && rows.current() != MOVEMENT_ANIMATION {
+            self.ended_early = true;
+        }
+    }
+
+    /// `AnimBase::ReleaseClipAttachments` (0x00A603C0) for the clip at `node`: the sounds its events kept are let go
+    /// with the clips [`take_released`](Self::take_released) gives.
+    pub fn release_attachments(&mut self, node: AnimationNodeIndex) {
+        self.released.push(node);
+    }
+
+    /// `AnimBase::StopClipGroup` (0x00A60740), which `MovementAnimController::StopLeafClips` (0x00A69AA0, slot 0x70)
+    /// calls on the movement loops: the clips are stopped on their tree together (the model's slot 0x44, the call at
+    /// 0x00A6078E: each node leaves the player), then the sounds each one's events kept are let go in the group's order
+    /// (`ReleaseClipAttachments` 0x00A603C0, the loop at 0x00A607A1), as
+    /// [`release_attachments`](Self::release_attachments) does. The tree is the first clip's (`FindTreeNameForClip`
+    /// 0x00A5E730, 0x00A6077C); a node is a clip on the creature's graph, so it always has one.
+    ///
+    /// Not ported: the answers of false for a base with no model (0x00A60753) or no animation system (0x00A60765),
+    /// which a creature with a clip set and a player never is; the `s_default` name for an index past the group's end
+    /// (0x00A607A6), which the loop's own bound (0x00A607E7) rules out; and the bool the tree's stop answers
+    /// (0x00A607EE), which `StopLeafClips`, the only caller, drops (0x00A69AC6).
+    pub fn stop_clip_group(&mut self, player: &mut AnimationPlayer, clips: &[AnimationNodeIndex]) {
+        for &node in clips {
+            player.stop(node);
+        }
+        for &node in clips {
+            self.release_attachments(node);
+        }
+    }
+
+    /// The clips let go since the last call, whose attached sounds are to be released
+    /// (`AnimBase::ReleaseClipAttachments` 0x00A603C0: each kept event stopped, with the 400 ms fade of `StopEvent`
+    /// 0x005BE650).
+    pub fn take_released(&mut self) -> Vec<AnimationNodeIndex> {
+        std::mem::take(&mut self.released)
+    }
+
+    /// Visits the pending releases and keeps their buffer for the next frame.
+    pub(crate) fn with_released(&mut self, handle: impl FnOnce(&[AnimationNodeIndex])) {
+        if !self.released.is_empty() {
+            let mut released = self.take_released();
+            handle(&released);
+            released.clear();
+            self.released = released;
+        }
+    }
+
+    /// The main clip.
+    pub fn main(&self) -> Option<AnimationNodeIndex> {
+        self.main
+    }
+
+    /// What the main clip hands to when it is done (its TransitionTo, 0x00696C50); replaces what was asked before.
+    pub fn then(&mut self, next: Next) {
+        self.next.clear();
+        self.next.push(next);
+    }
+
+    /// Play Done's next clip without clearing the rest of its transition chain.
+    pub(super) fn play_next(&mut self, rows: &mut PlayingRows, player: &mut AnimationPlayer) {
+        if !self.next.is_empty() && self.done(player) {
+            let next = self.next.remove(0);
+            self.set_current_animation(rows, next.row);
+            let active = self.play_node_leaving(player, next.node, DONE_BLEND, DONE_BLEND);
+            if next.repeat {
+                active.repeat();
+            }
+        }
+    }
+
+    /// What follows what [`then`](Self::then) asked: a one-shot's TransitionTo is itself a one-shot with its own (an
+    /// enter clip on to its loop).
+    pub fn and_then(&mut self, next: Next) {
+        self.next.push(next);
+    }
+
+    /// Whether the main clip is done: not looping, and played to its end, or gone from the player (the Done rule's
+    /// test).
+    pub fn done(&self, player: &AnimationPlayer) -> bool {
+        self.main
+            .is_some_and(|m| self.ended_early || player.animation(m).is_none_or(ActiveAnimation::is_finished))
+    }
+
+    /// Asks the main clip to hand on through the TransitionTo of `from` to the first loop, as Done does clip by clip
+    /// (0x00696C50): a row whose TransitionTo is 0 goes to the pause (row 1); `loops` is the rows' loop test and
+    /// `node_of` finds the clip of a row (none ends the chain there). Whether the chain ends in a loop.
+    pub fn follow(
+        &mut self,
+        from: i32,
+        pause: AnimationNodeIndex,
+        transition: impl Fn(i32) -> i32,
+        loops: impl Fn(i32) -> bool,
+        mut node_of: impl FnMut(i32) -> Option<AnimationNodeIndex>,
+    ) -> bool {
+        self.next.clear();
+        let mut row = from;
+        for _ in 0..4 {
+            let next = match transition(row) {
+                n if n > 0 => n,
+                _ => PAUSE_ROW,
+            };
+            let node = if next == PAUSE_ROW { Some(pause) } else { node_of(next) };
+            let Some(node) = node else { return false };
+            let repeat = next == PAUSE_ROW || loops(next);
+            self.next.push(Next {
+                node,
+                row: next,
+                repeat,
+            });
+            if repeat {
+                return true;
+            }
+            row = next;
+        }
+        false
+    }
+}
+
+/// `AnimBase::StopAnimation` (0x00A606B0) on a creature (its animation set's slot 25, +0x64; the cutscene actor's
+/// `RemoveAnimation` 0x007CE290 calls it on its mapped creature at 0x007CE2CD and on its own set at 0x007CE31E): `clip`
+/// is the stopped clip's name (its animation tree node's), `node` the clip it plays as. In the exe's order:
+/// - the root motion is reset where it holds that clip (core's `RootMotion::stop_animation`, by the row's name in the
+///   set's table); a reset root motion runs nothing, so the component goes, as at the clip's end;
+/// - the clip is stopped on its tree (the model's slot 0x24, `StopAnimationNode`, at 0x00A60723): the node leaves the
+///   player;
+/// - the sounds its events kept are let go (`ReleaseClipAttachments` 0x00A603C0, called at 0x00A6072A), with the clips
+///   a play lets go ([`ClipSet::release_attachments`]).
+///
+/// The tree is the one the caller gives, or the clip's own (`FindTreeNameForClip` 0x00A5E730) where it gives none; the
+/// stop and the release run only where there is one (0x00A60716). A node is a clip on the creature's graph, so it
+/// always has its tree.
+pub fn stop_animation(creature: &mut EntityWorldMut, clip: &str, node: AnimationNodeIndex) {
+    let table = creature.get::<ClipSet>().and_then(|s| s.table.clone());
+    if let Some(table) = table {
+        let entity = creature.id();
+        creature.world_scope(|world| {
+            crate::creature::root_motion::write_record(world, entity, |record| {
+                record.stop_animation(table.0.as_ref(), clip);
+            });
+        });
+    }
+    if let Some(mut player) = creature.get_mut::<AnimationPlayer>() {
+        player.stop(node);
+    }
+    if let Some(mut set) = creature.get_mut::<ClipSet>() {
+        set.release_attachments(node);
+    }
+}

@@ -1,0 +1,332 @@
+use bevy::animation::graph::{AnimationGraph, AnimationNodeType};
+use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
+use paragon_core::audio::clip_sounds::release_clip_attachments;
+use paragon_core::audio::emitters::{emitter_start, plays_on_weapon_emitter};
+use paragon_core::audio::materials::{self as sound_tables, set_sound_materials};
+use paragon_core::audio::movement_sound_state::MovementSoundState;
+use paragon_core::audio::movement_sounds::{
+    FOLEY_GAP_MS, STEP_GAP_MS, gap_passed, movement_sound_parameters, play_movement_sound_slot,
+};
+use paragon_core::game::combat::CreatureData;
+use paragon_core::game::creature_update::{build_foot_down_sound_key, should_play_movement_sound};
+use paragon_core::game::party::{PartyData, selection::controlled};
+use paragon_core::game_modes::game_mode_controller::GameModeController;
+use paragon_core::rendering::model_lod_level::{ModelLevel, NO_MODEL_LEVEL};
+use paragon_core::world::WorldState;
+use paragon_core::world::state::{object::model_state::ModelState, object_table::ObjectId};
+
+use super::emitters::game_at;
+use super::events::PLACEABLE_SOUND;
+use super::{CLIP_RELEASE_FADE, ClipNames, ClipSound, ModelCentre, Voices, play_event, start_event};
+use crate::audio::mixer::{Listener, Mixer, VoiceId};
+use crate::coords::to_game;
+use crate::creature::clipset::ClipSet;
+use crate::scripting::install_data::InstallData;
+use crate::scripting::{Draws, rules};
+use crate::vector::ToCore;
+use crate::world::level::Install;
+
+/// The ground's sound byte under the creatures (set by the level; the game's coordinates).
+fn surface_byte(grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>, at: Vec3) -> u8 {
+    grid.map_or(0, |g| g.sound_byte(at.truncate().core()))
+}
+
+/// A clip let go lets go the sounds its events kept: each fades out over 0.4 s (`AnimBase::ReleaseClipAttachments`
+/// 0x00A603C0, called from `SetWeight` 0x00A605E0 with weight 0 and from `StopClipGroup` 0x00A60740); a clip under 1 ms
+/// drops them unstopped (core's `release_clip_attachments`).
+pub(super) fn release_clip_sounds(
+    mut mixer: ResMut<Mixer>,
+    mut voices: ResMut<Voices>,
+    graphs: Res<Assets<AnimationGraph>>,
+    names: Res<ClipNames>,
+    mut sets: Query<(Entity, &mut ClipSet, &AnimationGraphHandle)>,
+) {
+    for (entity, mut set, graph) in &mut sets {
+        set.with_released(|released| {
+            let (Some(voice), Some(graph)) = (voices.0.get_mut(&entity), graphs.get(&graph.0)) else {
+                return;
+            };
+            for &node in released {
+                let named = graph.get(node).and_then(|n| match &n.node_type {
+                    AnimationNodeType::Clip(clip) => names.of(clip.id()),
+                    _ => None,
+                });
+                if let Some((name, length)) = named {
+                    for id in release_clip_attachments(&mut voice.attached, name, length) {
+                        mixer.fade_out(id, CLIP_RELEASE_FADE);
+                    }
+                }
+            }
+        });
+    }
+}
+
+#[derive(SystemParam)]
+pub(super) struct ClipInputs<'w, 's> {
+    state: Option<Res<'w, WorldState>>,
+    party: Option<Res<'w, PartyData>>,
+    mode: Option<Res<'w, GameModeController>>,
+    drawings: Query<
+        'w,
+        's,
+        (
+            &'static GlobalTransform,
+            &'static Draws,
+            Option<&'static Name>,
+            Option<&'static ModelCentre>,
+        ),
+    >,
+    objects: Query<
+        'w,
+        's,
+        (
+            &'static ObjectId,
+            Option<&'static ModelState>,
+            Option<&'static CreatureData>,
+            Option<&'static ModelLevel>,
+            Option<&'static MovementSoundState>,
+        ),
+    >,
+}
+
+#[derive(SystemParam)]
+pub(super) struct SoundOutput<'w> {
+    mixer: ResMut<'w, Mixer>,
+    voices: ResMut<'w, Voices>,
+}
+
+fn weapon_action_spec(id: u32, left: bool) -> Option<(bool, &'static str, &'static str)> {
+    match id {
+        19 => Some((left, "Swish", "swish")),
+        9 => Some((left, "LoadProjectile", "load")),
+        10 => Some((left, "Fire", "fire")),
+        3 => Some((false, "Sheath", "draw")),
+        4 => Some((true, "Sheath", "draw")),
+        5 => Some((false, "Unsheath", "sheathe")),
+        6 => Some((true, "Unsheath", "sheathe")),
+        _ => None,
+    }
+}
+
+/// The creature's sounds for each sound event its clips raised (0x006B6290). Only hit sounds call a core rule
+/// that follows the attack record through the world to the object it struck.
+pub(super) fn clip_sounds(
+    mut access: ParamSet<(&World, SoundOutput)>,
+    mut events: MessageReader<ClipSound>,
+    real: Res<Time<Real>>,
+    install: Res<Install>,
+    listener: Res<Listener>,
+    inputs: ClipInputs,
+    mut to_stop: Local<Vec<VoiceId>>,
+) {
+    let _phase = paragon_assets::profile::phase("sys creature_sound::clip_sounds");
+    if inputs.state.is_none() || access.p1().mixer.off {
+        events.clear();
+        return;
+    }
+    let now = real.elapsed().as_millis() as u32;
+    let data = InstallData::new(&install.0, None);
+    let controlled = inputs.party.as_deref().map(controlled);
+    // The layout's sound bytes, of the world's grid of the area shown.
+    let grid = crate::movement::walk::current();
+    for ev in events.read() {
+        let Ok((g, draws, name, centre)) = inputs.drawings.get(ev.entity) else {
+            continue;
+        };
+        debug!(
+            "sound: clip event {} {:?} of {:?} {:?} (weight {:.2})",
+            ev.id, ev.text, ev.entity, name, ev.weight
+        );
+        let Ok((&ObjectId(object), model, creature, level, movement_state)) = inputs.objects.get(draws.0) else {
+            continue;
+        };
+        if ev.id == PLACEABLE_SOUND {
+            if let Some(path) = model.and_then(|model| sound_tables::placeable_sound(&data, model.appearance, &ev.text))
+            {
+                // 0x0074C64C: the sound is at the centre of the model's bounds, else at the object's own place
+                // (+0x120).
+                let at = centre.map_or_else(|| game_at(g), |c| to_game(g.transform_point(c.0)));
+                let mut output = access.p1();
+                // 0x0074C6A9: `ForScript_PlaySound(event, position, 0, 0)` (0x005BC7F0): no volume, pitch or
+                // parameter block, the 3-D position set (`Set3DPosition`), so the event's own rolloff applies:
+                // `attenuated` follows its 3-D mode.
+                play_event(&mut output.mixer, &listener, &path, at, true, &[], "placeable");
+            } else {
+                debug!("sound: placeable {object} has no {:?}", ev.text);
+            }
+            continue;
+        }
+        let (Some(model), Some(creature)) = (model, creature) else {
+            continue;
+        };
+        let Some(m) = set_sound_materials(&data, creature, model) else {
+            continue;
+        };
+        let is_movement = matches!(ev.id, 14 | 17);
+        // The footsteps and the foley, and the vegetation's rustle, are the movement sounds the gate refuses for a far
+        // model.
+        if is_movement
+            && !inputs.mode.as_ref().is_some_and(|mode| {
+                should_play_movement_sound(&m.size, level.map_or(NO_MODEL_LEVEL, |l| l.0), mode.mode())
+            })
+        {
+            continue;
+        }
+        let ground = game_at(g);
+        // A spider's foot downs each take a new instance on the body's emitter, not a foot's slot (0x006B6445).
+        let new_step = ev.id == 14 && sound_tables::steps_take_new_instances(&m);
+        // The footsteps and the foley play in the movement slots (`PlayMovementSoundInstance` 0x006AA940), whose
+        // `IsControlled` (0x006A7D30) is the party's controlled creature.
+        let movement = is_movement && !new_step;
+        let party_controlled = controlled == Some(object);
+        // The parameter block the other sounds are started with by `PlayOnEmitter` (0x005BC940); a slot's start and a
+        // spider's step pass the cutscene scale (0x006AAA39, 0x006B6596) and leave the occlusion to the slot's own
+        // rule.
+        let emitter_start = (!is_movement).then(|| emitter_start(ev.id, party_controlled));
+        let cutscene_scale = emitter_start.is_none_or(|s| s.cutscene_scale);
+        // `CCCreature::SwingIsMainHand` (0x0069E690), as `PlayAnimationEventSound` (0x006B6290) asks it of the event.
+        let left = !paragon_core::game::combat::attack::swing::swing_is_main_hand(&ev.text);
+        let hit = if matches!(ev.id, 1 | 7) {
+            // An attack's impact (1) or a cast's hit (7 with `|PlayHit`).
+            sound_tables::hit(&data, rules::rules(access.p0()), object, &m, ev.id, &ev.text, left)
+        } else {
+            None
+        };
+        let SoundOutput { mut mixer, mut voices } = access.p1();
+        let surface = sound_tables::surface_of(surface_byte(grid.as_deref(), ground));
+        let gait = movement_state.map_or(0.0, |state| state.gait);
+        let stealthed = creature.concealment.stealth_mode != 0;
+        let state = voices.0.entry(ev.entity).or_default();
+        // The emitter the event's sound plays on, where `update_sound_emitters` last put it (an object that is no
+        // creature has none: its own place).
+        let on_weapon = plays_on_weapon_emitter(ev.id);
+        let (body, weapon) = state.places.unwrap_or((ground, ground));
+        let at = if on_weapon { weapon } else { body };
+        // `sound_settings` row 0, through the manager's settings (audio/mixer.rs): none where the table lacks it.
+        let stealth_db = mixer.settings.stealth_db.unwrap_or(0.0);
+        let mut play = |path: Option<&str>, values: &[(&str, f32)], what: &str| -> Option<Vec<VoiceId>> {
+            let Some(p) = path else {
+                debug!("sound: {what} of {object} has no event (surface {surface}, {m:?})");
+                return None;
+            };
+            // Every clip sound is 3-D at its emitter, whoever the creature is; for the controlled creature a
+            // movement slot's instance (`PlayMovementSoundInstance` 0x006AA940, +0xBD) and a table's sound (the
+            // block's flag 8) only have their occlusion test refused.
+            let voices = start_event(&mut mixer, &listener, p, at, true, false, cutscene_scale, values, what);
+            let refused = if movement {
+                Some(party_controlled)
+            } else {
+                emitter_start.map(|s| s.occlusion_refused)
+            };
+            // A stealthed creature's footsteps and foley are quieter (`SetStealthEnabled` 0x006A2400 sets the
+            // four movement emitters' volume to `sound_settings` row 0). Its sounds are the ones those emitters
+            // play (ids 14 and 17). A sound started after the change keeps the volume: the slot instances persist,
+            // and the content's gain (+0x68) is written only by its constructor and `SetVolume` (0x005BF570), which
+            // `ApplyVolumeAndPitch` 0x005C3D10 applies.
+            for &v in &voices {
+                if let Some(refused) = refused {
+                    mixer.set_movement_instance_occludable(v, refused);
+                }
+                if stealthed && movement {
+                    mixer.add_decibels(v, stealth_db);
+                }
+            }
+            Some(voices)
+        };
+        // A sound kept in a slot stops the one before it (always, as `PlayMovementSoundInstance` stops it first), and
+        // is attached to the clip that played it (`PlayMovementSoundInstance` 0x006AA940, `KeepClipEventHandle`
+        // 0x00A60260; only ids 14 and 17 fill the handle).
+        let mut keep = |slot: &mut Vec<VoiceId>, new| {
+            play_movement_sound_slot(slot, &mut state.attached, &ev.clip, new, &mut to_stop)
+        };
+        // `SoundEmitter::AttachInstance` (0x005B9520, from `PlayOnEmitter`): the instance joins the emitter's list.
+        let held = if on_weapon { &mut state.weapon } else { &mut state.body };
+        match ev.id {
+            14 => {
+                // `BuildFootDownSoundKey` (0x006AAAA0) builds no key for the controlled creature of appearance 12 while
+                // its gait is up (0x006AAB15); the sound is not played. `IsControlled` (0x006A7D30) is the party's
+                // controlled creature, not the hero.
+                if !build_foot_down_sound_key(party_controlled, model.appearance, gait) {
+                    continue;
+                }
+                let foot = usize::from(left);
+                if !new_step && !gap_passed(state.last_foot[foot], now, STEP_GAP_MS) {
+                    continue;
+                }
+                let path = sound_tables::footstep(&data, &m, surface, &ev.text);
+                let parameters = movement_sound_parameters(gait);
+                let started = play(path.as_deref(), &parameters, "footstep");
+                if new_step {
+                    // The spider's step (0x006B64F2..0x006B65CF): the body's emitter holds it, nothing keeps it, no
+                    // foot is stamped.
+                    held.extend(started.into_iter().flatten());
+                } else {
+                    // The foot down's sound plays in a movement slot (`PlayMovementSoundInstance` 0x006AA940, from
+                    // `PlayAnimationEventSound` 0x006B6290), which no emitter holds; the stamp is taken only when a
+                    // sound started (`PlayMovementSoundInstance`'s answer, 0x006B6290).
+                    if let Some(new) = started
+                        && keep(&mut state.feet[foot], new)
+                    {
+                        state.last_foot[foot] = now;
+                    }
+                }
+            }
+            17 => {
+                if !gap_passed(state.last_foley, now, FOLEY_GAP_MS) || ev.text.trim().is_empty() {
+                    continue;
+                }
+                let parameters = movement_sound_parameters(gait);
+                // The foley takes a movement slot as well (0x006B6290 -> `PlayMovementSoundInstance`), not an emitter.
+                // The two slots take it in turn, the turn passing when the sound played (0x006B6290).
+                let slot = usize::from(state.foley_flip);
+                if let Some(new) = play(
+                    sound_tables::foley(&data, &m, &ev.text).as_deref(),
+                    &parameters,
+                    "foley",
+                ) && keep(&mut state.foley[slot], new)
+                {
+                    state.last_foley = now;
+                    state.foley_flip = !state.foley_flip;
+                }
+            }
+            18 => {
+                for (path, what) in sound_tables::bodyfall(&data, &m, surface)
+                    .into_iter()
+                    .zip(["bodyfall", "bodyfall foley"])
+                {
+                    held.extend(play(path.as_deref(), &[], what).into_iter().flatten());
+                }
+            }
+            20 | 28 => {
+                let text = ev.text.trim();
+                held.extend(
+                    play((!text.is_empty()).then_some(text), &[], "clip sound")
+                        .into_iter()
+                        .flatten(),
+                );
+            }
+            1 | 7 => {
+                let Some(path) = hit else { continue };
+                held.extend(play(path.as_deref(), &[], "hit").into_iter().flatten());
+            }
+            id => {
+                if let Some((hand, column, what)) = weapon_action_spec(id, left) {
+                    held.extend(
+                        play(
+                            sound_tables::weapon_action(&data, &m, hand, column).as_deref(),
+                            &[],
+                            what,
+                        )
+                        .into_iter()
+                        .flatten(),
+                    );
+                }
+            }
+        }
+        for old in to_stop.drain(..) {
+            mixer.stop_event(old);
+        }
+        state.unregister_ended(&mixer);
+    }
+}

@@ -1,0 +1,131 @@
+use std::time::Duration;
+
+use bevy::animation::{AnimationPlayer, graph::AnimationNodeIndex};
+use bevy::prelude::*;
+use paragon_core::animation::clip_set::{Sampling, WeightTween, normal_weight, share_weight};
+
+use super::ClipSet;
+use crate::creature::anim::ClipKinds;
+
+impl ClipSet {
+    /// Sets a node's weight tween to 0 over `blend` from the weight it has (`SetWeightById(node, 0, blend)`,
+    /// 0x00A5F9C0), the sounds released where `AnimBase::SetWeight` (0x00A605E0, core's
+    /// [`set_weight`](paragon_core::animation::clip_set::set_weight)) lets them go.
+    fn fade_to_zero(&mut self, node: AnimationNodeIndex, weight: f32, blend: Duration) {
+        let tween = self.tweens.entry(node).or_insert_with(|| WeightTween::at(weight));
+        if paragon_core::animation::clip_set::set_weight(tween, 0.0, blend) {
+            // ReleaseClipAttachments, called at 0x00A60675.
+            self.release_attachments(node);
+        }
+    }
+
+    /// If `node` is actively playing (not paused), marks it releasing and fades its weight to 0 over `blend`.
+    pub(super) fn release_active(&mut self, player: &AnimationPlayer, node: AnimationNodeIndex, blend: Duration) {
+        let Some(active) = player.animation(node).filter(|a| !a.is_paused()) else {
+            return;
+        };
+        if !self.releasing.contains(&node) {
+            self.releasing.push(node);
+        }
+        self.fade_to_zero(node, active.weight(), blend);
+    }
+
+    /// Lets a clip played beside the main one go over `blend`, as a play lets the clip before it go: its weight fades
+    /// from what it has to 0 and it is stopped when out (`expire`). Not the main clip (a play replaces that).
+    pub fn let_go(&mut self, player: &AnimationPlayer, node: AnimationNodeIndex, blend: Duration) {
+        if self.main != Some(node) && !self.is_releasing(node) {
+            self.release_active(player, node, blend); // a clip to 0 over a blend, as the play switch does, 0x00A5F9C0
+        }
+    }
+
+    /// Whether a clip is being let go: faded out by a play after it, its weight on its way to 0 (it is stopped when
+    /// out).
+    pub fn is_releasing(&self, node: AnimationNodeIndex) -> bool {
+        self.releasing.contains(&node)
+    }
+
+    /// An override row's clip's weight for this frame (set every frame; a row of State 1 or 2, played over the main
+    /// clip), played as its clip's own list takes it ([`Sampling::layer_weight`]): a clip flagged override
+    /// (`mh_o.arms`, `mh_o.rct_odmg_v1`, the equip overlays) replaces the normal pose by its weight, the override alone
+    /// at 1 or more (the sampler 0x00549E30); a clip with neither flag is a ratio of the normal tree's (0x008149D0).
+    pub fn set_override(&mut self, node: AnimationNodeIndex, weight: f32) {
+        self.overrides.push((node, weight));
+    }
+
+    /// The shares of the clips played together under the main one, for this frame ([`ClipSet`]'s `shares`).
+    pub fn set_shares(&mut self, shares: &[(AnimationNodeIndex, f32)]) {
+        self.shares.clear();
+        self.shares.extend_from_slice(shares);
+    }
+
+    /// More shares for this frame beside those set ([`set_shares`](Self::set_shares)): the movement cycles', weighed by
+    /// the movement tree's weights once they are stepped (movement/walk.rs `step_move_weights`).
+    pub fn add_shares(&mut self, shares: impl IntoIterator<Item = (AnimationNodeIndex, f32)>) {
+        self.shares.extend(shares);
+    }
+
+    /// The shares asked for this frame.
+    #[cfg(test)]
+    pub(crate) fn shares(&self) -> &[(AnimationNodeIndex, f32)] {
+        &self.shares
+    }
+}
+
+/// The weights of a set's clips from their tweens, advanced a frame (`WeightTween::Update`). Bevy's blend weighs by a
+/// ratio, as the exe's normal tree does, so the weights need not total anything; a clip flagged override (`kinds`, the
+/// graph's) is played at its share of the pose instead ([`Sampling::layer_weight`]), whether it is the main clip or an
+/// overlay.
+pub(super) fn advance_weights(set: &mut ClipSet, player: &mut AnimationPlayer, kinds: &ClipKinds, dt: f32) {
+    let main = set.main;
+    let mut main_weight = 1.0;
+    for (&node, tween) in &mut set.tweens {
+        let weight = tween.update(dt);
+        if Some(node) == main {
+            main_weight = weight;
+        }
+        if let Some(active) = player.animation_mut(node) {
+            active.set_weight(match kinds.of(node) {
+                // An additive clip of no weight is in no list (0x008149D0): no `MIN_WEIGHT` floor adds a trace of it.
+                sampling @ (Sampling::Override | Sampling::Additive) => sampling.layer_weight(weight),
+                // A normal clip of no weight is played at a weight its marks are not raised at (0x00811D10).
+                Sampling::Normal => normal_weight(weight),
+            });
+        }
+    }
+    if let Some(main) = main {
+        // The clips played with the main one are weighed against its share, to total what it has.
+        // With the main clip not among them, their shares are their weights.
+        let main_share = set.shares.iter().find(|(n, _)| *n == main).map(|&(_, s)| s);
+        for &(node, share) in set.shares.iter().filter(|(n, _)| *n != main) {
+            if let Some(active) = player.animation_mut(node) {
+                active.set_weight(share_weight(share, main_share, main_weight));
+            }
+        }
+    }
+    apply_overrides(set, player, kinds);
+}
+
+/// The override rows' clips' weights, each as its clip's list plays it: an override clip's against the normal layer
+/// ([`crate::creature::anim::Layers`], which the normal clips come to as a whole whatever they total).
+fn apply_overrides(set: &ClipSet, player: &mut AnimationPlayer, kinds: &ClipKinds) {
+    for &(node, weight) in &set.overrides {
+        if let Some(active) = player.animation_mut(node) {
+            active.set_weight(kinds.layer_weight(node, weight));
+        }
+    }
+}
+
+/// The clips whose weight has gone to nothing are stopped (they leave the player); their tweens stay, at 0.
+pub fn expire(mut sets: Query<(&mut ClipSet, &mut AnimationPlayer)>) {
+    for (mut set, mut player) in &mut sets {
+        let set = &mut *set;
+        let tweens = &set.tweens;
+        set.releasing.retain(|&node| {
+            let out = tweens.get(&node).is_none_or(WeightTween::is_out);
+            if out {
+                player.stop(node);
+            }
+            !out
+        });
+    }
+}

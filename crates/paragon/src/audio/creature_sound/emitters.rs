@@ -1,0 +1,269 @@
+use std::sync::Arc;
+
+use bevy::camera::primitives::Aabb;
+use bevy::platform::collections::HashMap;
+use bevy::prelude::*;
+use paragon_core::audio::emitters::{body_emitter_at, weapon_emitter_at};
+use paragon_core::audio::movement_sound_state::EmitterReverb;
+use paragon_core::world::state::object::ObjectType;
+
+use crate::audio::mixer::{Mixer, VoiceId};
+use crate::coords::to_game;
+use crate::scripting::install_data::InstallData;
+use crate::scripting::objects::Drawing;
+use crate::scripting::{Draws, rules};
+use crate::vector::{ToCore, ToGlam};
+use crate::world::level::Install;
+
+/// Each creature's state for its sounds.
+#[derive(Default)]
+pub(super) struct Voice {
+    /// The last step of each foot (right, left) and the last foley that played, in the wall clock's milliseconds.
+    pub(super) last_foot: [u32; 2],
+    pub(super) last_foley: u32,
+    /// The sound instances the footsteps and the foley keep, a slot each (CCCreature +0x948 and +0x94C the left and
+    /// right foot, +0x95C and +0x960 the foley's two, 0x006B6290): a sound started in a slot stops the one that was in
+    /// it (`PlayMovementSoundInstance` 0x006AA940, `SoundEventInstance::Stop`). The four instances are the body
+    /// emitter's, attached to it as the creature is made (`InitMembers` 0x006B4070, `SoundEmitter::AttachInstance`
+    /// 0x005B9520 on +0x870).
+    pub(super) feet: [Vec<VoiceId>; 2],
+    pub(super) foley: [Vec<VoiceId>; 2],
+    /// Which foley slot the next sound takes (+0x968, flipped after each one that played).
+    pub(super) foley_flip: bool,
+    /// The sounds kept by the clip that raised them, by its name, released with it (`AnimBase::KeepClipEventHandle`
+    /// 0x00A60260).
+    pub(super) attached: Vec<(Arc<str>, VoiceId)>,
+    /// The sounds `PlayOnEmitter` (0x005BC940) started on the creature's two emitters, the body's (CCCreature +0x870)
+    /// and the weapon's (+0x8D0): every clip sound but the footsteps and the foley, which play in the slots above
+    /// (`PlayAnimationEventSound` 0x006B6290: ids 14 and 17 go to `PlayMovementSoundInstance` 0x006AA940; ids 1, 3 to
+    /// 7, 9, 10 and 19 to the weapon's emitter, the rest to the body's). A spider's step is a new instance the body's
+    /// holds (0x006B6584). [`Voice::held_by_body`] is all the body's emitter holds.
+    pub(super) body: Vec<VoiceId>,
+    pub(super) weapon: Vec<VoiceId>,
+    /// Where the two emitters are (+0x8A0 and +0x900), none before the first update has placed them.
+    pub(super) places: Option<(Vec3, Vec3)>,
+    /// The reverb preset name the body's emitter holds (its first member, which `SoundEmitter::SetReverbPresetName`
+    /// 0x005B76B0 writes at 0x005B7704 after handing it to the instances): empty until `update_sound_emitters` gives
+    /// one.
+    pub(super) body_reverb_preset: String,
+    /// The place its last position change was heard at ([`super::movement_sound_turns`]), none before its first turn.
+    pub(super) heard_at: Option<paragon_core::math::Vec3>,
+}
+
+impl Voice {
+    /// Every sound the body's emitter holds: the movement slots' (attached at `InitMembers` 0x006B4070) and those
+    /// `PlayOnEmitter` started on it.
+    fn held_by_body(&self) -> impl Iterator<Item = VoiceId> + '_ {
+        self.feet.iter().chain(&self.foley).flatten().chain(&self.body).copied()
+    }
+
+    /// `SoundEmitter::SetReverbPresetName` (0x005B76B0) on both the creature's emitters, the body's (CALL 0x006AA787 on
+    /// +0x870) and the weapon's (CALL 0x006AA796 on +0x8D0): every sound each holds now is given the name
+    /// (`SoundEventInstance::SetReverbPresetName` 0x005B69A0, CALL 0x005B76F5), and the body's keeps it (0x005B7704),
+    /// whether or not it holds any. The weapon's kept name is not held: nothing reads it.
+    pub(crate) fn set_reverb_preset_name(&mut self, mixer: &mut Mixer, name: &str) {
+        for v in self.held_by_body().chain(self.weapon.iter().copied()) {
+            mixer.set_reverb_preset_name(v, name);
+        }
+        name.clone_into(&mut self.body_reverb_preset);
+    }
+
+    /// `SoundManager::UnregisterInstance` (0x005B7AC0, from `~SoundEventInstance` 0x005BA350): an instance that has
+    /// ended leaves the list of every emitter that holds it (`VectorRemoveValue` 0x004E9640 on +0x20, CALL 0x005B7B9D).
+    /// Every copy goes, and the others stay in their order. Its leaving the manager's own list (+0xA8, CALL 0x005B7AD6)
+    /// is the voice leaving the [`Mixer`] ([`Mixer::alive`]). The movement slots' instances are replaced where they are
+    /// kept, and one that has ended is no longer in the mixer, so nothing reaches it.
+    pub(crate) fn unregister_ended(&mut self, mixer: &Mixer) {
+        self.body.retain(|&v| mixer.alive(v));
+        self.weapon.retain(|&v| mixer.alive(v));
+    }
+}
+
+#[derive(Resource, Default)]
+pub(crate) struct Voices(pub(super) HashMap<Entity, Voice>);
+
+impl Voices {
+    /// The reverb preset name a creature's body emitter holds (CCCreature +0x870), which a sound-set line's voice is
+    /// given (`CCCreature::PlaySoundSetVoice` 0x0069FE50, pushed at 0x0069FF3F): empty for a creature whose emitter has
+    /// none.
+    pub(crate) fn body_reverb_preset(&self, creature: Entity) -> &str {
+        self.0.get(&creature).map_or("", |v| v.body_reverb_preset.as_str())
+    }
+}
+
+/// `CCCreature::StopAllSounds` (0x0069E590): the creature's emitters stop every sound they hold
+/// (`SoundEmitter::StopAllInstances` 0x005B95C0: `SoundEventInstance::Stop(instance, 0)` on each, the event's own
+/// fade-out), the movement slots' with the body's.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct StopAllSounds(pub Entity);
+
+/// The messages of [`StopAllSounds`]: the two emitters' calls (0x0069E599, the tail jump 0x0069E5A5) are one list here.
+pub(crate) fn stop_all_sounds(
+    mut stops: MessageReader<StopAllSounds>,
+    mut mixer: ResMut<Mixer>,
+    mut voices: ResMut<Voices>,
+) {
+    for StopAllSounds(entity) in stops.read() {
+        if let Some(voice) = voices.0.get_mut(entity) {
+            for id in voice.held_by_body().chain(voice.weapon.iter().copied()) {
+                mixer.stop_event(id);
+            }
+            voice.body.clear();
+            voice.weapon.clear();
+        }
+    }
+}
+/// The centre of a model's bounding box in its owner's own space, kept the first time the model's boxes are known: the
+/// exe's box is the model's cached static one (`Object::GetWorldBoundingBoxCorners` 0x00543010 reads the box fields it
+/// holds), so a node an animation moves later does not move it.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct ModelCentre(pub(super) Vec3);
+
+/// Keeps each animated model's [`ModelCentre`] once its meshes have boxes (the first frames after it is drawn, before a
+/// clip can have moved a node far: a placeable's sound is a clip's event).
+pub(super) fn cache_model_centres(
+    mut commands: Commands,
+    roots: Query<(Entity, &GlobalTransform), (Drawing, With<AnimationPlayer>, Without<ModelCentre>)>,
+    children: Query<&Children>,
+    boxes: Query<(&GlobalTransform, &Aabb)>,
+) {
+    for (entity, root) in &roots {
+        let places = children
+            .iter_descendants(entity)
+            .filter_map(|e| boxes.get(e).ok())
+            .map(|(gt, aabb)| (*gt, *aabb));
+        // `CCPlaceable::OnAnimationEvent` asks the model for its box corners at 0x0074C609 (slot 0xB0, 0x00543010).
+        let centre = model_centre(root, places); // 0x0074C609
+        if let Some(centre) = centre {
+            commands
+                .entity(entity)
+                .insert(ModelCentre(root.affine().inverse().transform_point3(centre)));
+        }
+    }
+}
+
+/// Where a placeable's sound is played: the centre of its model's bounding box, in the placeable's own space (the
+/// model's boxes joined) taken through the placeable's transform. `CCPlaceable::OnAnimationEvent` (0x0074C360) takes
+/// two of the corners `Object::GetWorldBoundingBoxCorners` (0x00543010) gives, the first and the seventh, which are
+/// opposite corners of the box, and puts the sound at half of the way from the one to the other (`ScaledXYZ` by 0.5,
+/// the `s = 0.5` of 0x0074C360). None where the model has no box, as the exe plays at the object's own position
+/// (+0x120) then.
+pub(super) fn model_centre(
+    root: &GlobalTransform,
+    boxes: impl IntoIterator<Item = (GlobalTransform, Aabb)>,
+) -> Option<Vec3> {
+    let into_root = root.affine().inverse();
+    let (mut least, mut most) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
+    let mut any = false;
+    for (gt, aabb) in boxes {
+        let (centre, half) = (Vec3::from(aabb.center), Vec3::from(aabb.half_extents));
+        for x in [-1.0, 1.0] {
+            for y in [-1.0, 1.0] {
+                for z in [-1.0, 1.0] {
+                    let corner = into_root.transform_point3(gt.transform_point(centre + half * Vec3::new(x, y, z)));
+                    least = least.min(corner);
+                    most = most.max(corner);
+                    any = true;
+                }
+            }
+        }
+    }
+    // 0x0074C360: the half way (`ScaledXYZ` by `s = 0.5`) from the one corner to the other.
+    any.then(|| root.transform_point((least + most) * 0.5))
+}
+
+/// The game's position of an entity, metres.
+pub(super) fn game_at(g: &GlobalTransform) -> Vec3 {
+    to_game(g.translation())
+}
+
+/// `CCCreature::UpdateSoundEmitters` (0x006AA4D0), each creature's update: its two emitters placed
+/// ([`paragon_core::audio::emitters`]), the body's at the creature raised by half its height, the weapon's at its main
+/// hand's model; and the reverb preset of the body's place given to every sound either holds where the creature's turn
+/// asked it (core's [`EmitterReverb`], every 0.3 to 0.5 s for a creature in an area that is not the controlled one: the
+/// countdown, its draw and the test are core's, [`super::movement_sound_turns`]).
+///
+/// A sound an emitter holds is moved with it: the emitter keeps its place and marks itself changed (+0x1D, 0x006AA65B
+/// and 0x006AA6D4), and the sound manager's update hands a changed place to every instance it holds
+/// (`SoundEmitter::FlushTransformToInstances` 0x005B7710, from `SoundManager::Update` 0x005BD880).
+///
+/// The body's emitter is at the creature's place as it stands this frame (+0x120, the object's own), its transforms brought up to date
+/// ([`crate::transforms::world_transform`]: this runs in `Update`, before the frame's propagation); the main hand's
+/// model is read as the graphics last placed it (`GetPlace` 0x0054F6F0). The preset asked is of the place core's turn
+/// gave (the body's emitter as the turn found it). The asks are read every frame.
+pub(super) fn update_sound_emitters(
+    rules: Option<rules::Rules>,
+    install: Option<Res<Install>>,
+    mut asked: MessageReader<EmitterReverb>,
+    drawings: crate::scripting::objects::ObjectDrawings,
+    shown: Res<crate::world::level::AreaToShow>,
+    mut mixer: ResMut<Mixer>,
+    mut voices: ResMut<Voices>,
+    creatures: Query<(Entity, Option<&Draws>), (Drawing, With<GlobalTransform>)>,
+    transforms: bevy::transform::helper::TransformHelper,
+    weapons: crate::creature::figure::Figured<&crate::world::level::creature_spawn::Weapons>,
+    models: Query<&GlobalTransform>,
+) {
+    let _phase = paragon_assets::profile::phase("sys creature_sound::update_sound_emitters");
+    voices.0.retain(|e, _| creatures.contains(*e));
+    let data = install.as_ref().map(|install| InstallData::new(&install.0, None));
+    for (entity, draws) in &creatures {
+        let (Some(rules), Some(data), Some(&draws)) = (&rules, &data, draws) else {
+            continue;
+        };
+        let Some(object) = rules.drawn(draws).filter(|o| o.kind == ObjectType::Creature) else {
+            continue;
+        };
+        let Some(g) = crate::transforms::world_transform(&transforms, entity) else {
+            continue;
+        };
+        let height = match rules.drawn_model_state(draws) {
+            Some(model) if rules.place(object.id).is_some() => {
+                let creature = rules.drawn_creature(draws);
+                creature.and_then(|c| c.appearance_height).unwrap_or_else(|| {
+                    paragon_core::world::area::apr_base_height(
+                        data,
+                        model.appearance,
+                        paragon_core::world::creature::appearance::gender(creature),
+                    )
+                })
+            }
+            _ => 0.0,
+        };
+        let body = body_emitter_at(game_at(&g).core(), Some(height)).glam();
+        // `AnimBaseWield::GetWeapon(3)` (0x006AA690): the model in the main hand's slot, where the figure wields.
+        let main_hand = weapons
+            .of(entity)
+            .and_then(|held| {
+                held.0
+                    .iter()
+                    .find(|h| h.slot == crate::world::level::creature_spawn::MAIN_HAND_SLOT)
+            })
+            .and_then(|h| models.get(h.holder).ok())
+            .map(|m| game_at(m).core());
+        let weapon = weapon_emitter_at(body.core(), main_hand).glam();
+        let state = voices.0.entry(entity).or_default();
+        state.places = Some((body, weapon));
+        state.unregister_ended(&mixer);
+        for v in state.held_by_body() {
+            mixer.set_at(v, body);
+        }
+        for &v in &state.weapon {
+            mixer.set_at(v, weapon);
+        }
+    }
+    for ask in asked.read() {
+        // `CCArea::GetReverbPresetAtPoint` (CALL 0x006AA776) at the body's place, then `SetReverbPresetName` on both
+        // emitters (CALL 0x006AA787 on +0x870, CALL 0x006AA796 on +0x8D0).
+        let (Some(area), Some(entity)) = (shown.0.as_ref(), drawings.entity(ask.creature)) else {
+            continue;
+        };
+        let preset = crate::audio::ambience::area_reverb_preset_at(area, ask.at.glam().truncate());
+        // The body's emitter keeps the name, which a sound-set line's voice takes from it (0x0069FF3F).
+        voices
+            .0
+            .entry(entity)
+            .or_default()
+            .set_reverb_preset_name(&mut mixer, preset);
+    }
+}
