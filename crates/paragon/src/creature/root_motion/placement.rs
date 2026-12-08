@@ -7,6 +7,7 @@ use crate::vector::{ToCore, ToGlam};
 use crate::world::level::hero::Walker;
 use bevy::ecs::system::{Deferred, SystemBuffer, SystemMeta, SystemParam};
 use bevy::ecs::world::DeferredWorld;
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::ai::movement::controller::{capsule_included, walk_without_capsule};
 use paragon_core::ai::movement::path_search::{MIN_RADIUS, RADIUS_FACTOR};
@@ -20,7 +21,6 @@ use paragon_core::world::state::{
     object_table::Objects,
     timer::WorldClock,
 };
-use std::collections::HashMap;
 
 /// The capsule metadata that stays fixed while this pass places creatures. Core still supplies the controller
 /// eligibility, extents, and appearance rules; each sweep and snap reads the current positions from `Place`.
@@ -58,16 +58,37 @@ impl CapsuleBody {
 }
 
 #[derive(Default)]
-pub(super) struct CapsuleBuffer(CapsuleBodies);
+pub(super) struct CapsuleBuffer {
+    bodies: CapsuleBodies,
+    populated: bool,
+}
 
 impl SystemBuffer for CapsuleBuffer {
     fn apply(&mut self, _: &SystemMeta, world: &mut World) {
-        std::mem::swap(&mut self.0, &mut world.resource_mut::<CapsuleBodies>());
+        if self.populated {
+            std::mem::swap(&mut self.bodies, &mut world.resource_mut::<CapsuleBodies>());
+            self.populated = false;
+        } else if !world.resource::<CapsuleBodies>().in_order.is_empty() {
+            let mut bodies = world.resource_mut::<CapsuleBodies>();
+            bodies.by_id.clear();
+            bodies.in_order.clear();
+        }
     }
 
     fn queue(&mut self, _: &SystemMeta, mut world: DeferredWorld) {
-        let bodies = std::mem::take(&mut self.0);
-        world.commands().insert_resource(bodies);
+        if self.populated {
+            let bodies = std::mem::take(&mut self.bodies);
+            self.populated = false;
+            world.commands().insert_resource(bodies);
+        } else {
+            world.commands().queue(|world: &mut World| {
+                if !world.resource::<CapsuleBodies>().in_order.is_empty() {
+                    let mut bodies = world.resource_mut::<CapsuleBodies>();
+                    bodies.by_id.clear();
+                    bodies.in_order.clear();
+                }
+            });
+        }
     }
 }
 
@@ -81,12 +102,13 @@ pub(super) fn read_capsules(
     objects: Res<Objects>,
     mut buffer: Deferred<CapsuleBuffer>,
 ) {
-    let bodies = &mut buffer.0;
-    bodies.by_id.clear();
-    bodies.in_order.clear();
+    buffer.populated = false;
     if clock.world_held() || (!stepped.has_pose() && !aligns.iter().any(sync_running)) {
         return;
     }
+    let bodies = &mut buffer.bodies;
+    bodies.by_id.clear();
+    bodies.in_order.clear();
     let rules = paragon_core::world::World::from_ecs(world);
     let data = InstallData::of(install.as_ref().map(|i| &*i.0));
     let tables = as_data(data.as_ref()).unwrap_or(&paragon_core::game::NoTables);
@@ -122,6 +144,7 @@ pub(super) fn read_capsules(
         bodies.by_id.insert(id, body);
         bodies.in_order.push(id);
     }
+    buffer.populated = true;
 }
 
 #[derive(SystemParam)]
@@ -309,8 +332,10 @@ impl Move<'_> {
     }
 }
 
-pub(super) fn turn_walker(walker: Option<&mut Walker>, orientation: CoreVec3) {
-    if let Some(walker) = walker {
+pub(super) fn turn_walker(walker: Option<&mut Mut<'_, Walker>>, orientation: CoreVec3) {
+    if let Some(walker) = walker
+        && walker.orientation != orientation
+    {
         walker.orientation = orientation;
     }
 }

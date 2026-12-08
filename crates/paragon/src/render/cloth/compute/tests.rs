@@ -306,10 +306,29 @@ fn a_sheet_upload_uses_this_frames_wind_and_anchor_transform() {
         ),
     );
     let mesh = AssetId::default();
-    let paused = state.update(mesh, &solver, Mat4::IDENTITY, Vec3::X, 0);
+    let mut out = ClothComputeFrames::default();
+    state.push_update(
+        &mut out,
+        Entity::PLACEHOLDER,
+        mesh,
+        &solver,
+        Affine3A::IDENTITY,
+        Vec3::X,
+        0,
+    );
+    let world_from_node = Affine3A::from_rotation_translation(Quat::from_rotation_z(0.4), Vec3::splat(2.0));
+    state.push_update(
+        &mut out,
+        Entity::PLACEHOLDER,
+        mesh,
+        &solver,
+        world_from_node,
+        Vec3::Y,
+        2,
+    );
+    let paused = &out.frames[0].1;
+    let moving = &out.frames[1].1;
     assert!(paused.anchors.is_empty());
-    let world_from_node = Mat4::from_rotation_translation(Quat::from_rotation_z(0.4), Vec3::splat(2.0));
-    let moving = state.update(mesh, &solver, world_from_node, Vec3::Y, 2);
     assert!(Arc::ptr_eq(&moving.initial, &paused.initial));
     assert_eq!(
         paused.uniforms.acceleration,
@@ -320,8 +339,9 @@ fn a_sheet_upload_uses_this_frames_wind_and_anchor_transform() {
         Vec3::new(0.0, 1.0, super::super::SCENE_GRAVITY_Z).extend(0.0)
     );
     assert_eq!(moving.steps, 2);
-    assert_eq!(moving.anchors.len(), state.initial.anchor_count);
-    for (&anchor, local) in moving.anchors.iter().zip(sheet.held.iter().flatten()) {
+    let moving_anchors = &out.anchors[moving.anchors.clone()];
+    assert_eq!(moving_anchors.len(), state.initial.anchor_count);
+    for (&anchor, local) in moving_anchors.iter().zip(sheet.held.iter().flatten()) {
         assert_eq!(anchor, world_from_node.transform_point3(*local).extend(0.0));
         assert!(
             moving

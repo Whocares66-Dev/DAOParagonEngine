@@ -1,3 +1,4 @@
+use std::ops::DerefMut;
 use std::time::Duration;
 
 use bevy::animation::{AnimationPlayer, graph::AnimationNodeIndex};
@@ -71,53 +72,98 @@ impl ClipSet {
     }
 }
 
+fn tween_target_weight(kinds: &ClipKinds, node: AnimationNodeIndex, weight: f32) -> f32 {
+    match kinds.of(node) {
+        // An additive clip of no weight is in no list (0x008149D0): no `MIN_WEIGHT` floor adds a trace of it.
+        sampling @ (Sampling::Override | Sampling::Additive) => sampling.layer_weight(weight),
+        // A normal clip of no weight is played at a weight its marks are not raised at (0x00811D10).
+        Sampling::Normal => normal_weight(weight),
+    }
+}
+
+fn set_weight_if_changed<P: DerefMut<Target = AnimationPlayer>>(player: &mut P, node: AnimationNodeIndex, target: f32) {
+    if player.animation(node).is_some_and(|active| active.weight() != target)
+        && let Some(active) = player.animation_mut(node)
+    {
+        active.set_weight(target);
+    }
+}
+
 /// The weights of a set's clips from their tweens, advanced a frame (`WeightTween::Update`). Bevy's blend weighs by a
 /// ratio, as the exe's normal tree does, so the weights need not total anything; a clip flagged override (`kinds`, the
 /// graph's) is played at its share of the pose instead ([`Sampling::layer_weight`]), whether it is the main clip or an
 /// overlay.
+pub(super) fn advance_weights_mut(
+    set: &mut Mut<'_, ClipSet>,
+    player: &mut Mut<'_, AnimationPlayer>,
+    kinds: &ClipKinds,
+    dt: f32,
+) {
+    advance_weights_inner(set.reborrow(), player.reborrow(), kinds, dt);
+}
+
+#[cfg(test)]
 pub(super) fn advance_weights(set: &mut ClipSet, player: &mut AnimationPlayer, kinds: &ClipKinds, dt: f32) {
+    advance_weights_inner(set, player, kinds, dt);
+}
+
+fn advance_weights_inner<S, P>(mut set: S, mut player: P, kinds: &ClipKinds, dt: f32)
+where
+    S: DerefMut<Target = ClipSet>,
+    P: DerefMut<Target = AnimationPlayer>,
+{
     let main = set.main;
     let mut main_weight = 1.0;
-    for (&node, tween) in &mut set.tweens {
-        let weight = tween.update(dt);
-        if Some(node) == main {
-            main_weight = weight;
+    let any_moving = set.tweens.values().any(|t| *t != WeightTween::at(t.weight()));
+    if any_moving {
+        for (&node, tween) in &mut set.tweens {
+            let weight = tween.update(dt);
+            if Some(node) == main {
+                main_weight = weight;
+            }
+            set_weight_if_changed(&mut player, node, tween_target_weight(kinds, node, weight));
         }
-        if let Some(active) = player.animation_mut(node) {
-            active.set_weight(match kinds.of(node) {
-                // An additive clip of no weight is in no list (0x008149D0): no `MIN_WEIGHT` floor adds a trace of it.
-                sampling @ (Sampling::Override | Sampling::Additive) => sampling.layer_weight(weight),
-                // A normal clip of no weight is played at a weight its marks are not raised at (0x00811D10).
-                Sampling::Normal => normal_weight(weight),
-            });
+    } else {
+        for (&node, tween) in &set.tweens {
+            let weight = tween.weight();
+            if Some(node) == main {
+                main_weight = weight;
+            }
+            set_weight_if_changed(&mut player, node, tween_target_weight(kinds, node, weight));
         }
     }
-    if let Some(main) = main {
+    if let Some(main) = main
+        && !set.shares.is_empty()
+    {
         // The clips played with the main one are weighed against its share, to total what it has.
         // With the main clip not among them, their shares are their weights.
         let main_share = set.shares.iter().find(|(n, _)| *n == main).map(|&(_, s)| s);
         for &(node, share) in set.shares.iter().filter(|(n, _)| *n != main) {
-            if let Some(active) = player.animation_mut(node) {
-                active.set_weight(share_weight(share, main_share, main_weight));
-            }
+            set_weight_if_changed(&mut player, node, share_weight(share, main_share, main_weight));
         }
     }
-    apply_overrides(set, player, kinds);
+    apply_overrides(&set, &mut player, kinds);
 }
 
 /// The override rows' clips' weights, each as its clip's list plays it: an override clip's against the normal layer
 /// ([`crate::creature::anim::Layers`], which the normal clips come to as a whole whatever they total).
-fn apply_overrides(set: &ClipSet, player: &mut AnimationPlayer, kinds: &ClipKinds) {
+fn apply_overrides<P: DerefMut<Target = AnimationPlayer>>(set: &ClipSet, player: &mut P, kinds: &ClipKinds) {
     for &(node, weight) in &set.overrides {
-        if let Some(active) = player.animation_mut(node) {
-            active.set_weight(kinds.layer_weight(node, weight));
-        }
+        set_weight_if_changed(player, node, kinds.layer_weight(node, weight));
     }
 }
 
 /// The clips whose weight has gone to nothing are stopped (they leave the player); their tweens stay, at 0.
 pub fn expire(mut sets: Query<(&mut ClipSet, &mut AnimationPlayer)>) {
     for (mut set, mut player) in &mut sets {
+        if set.releasing.is_empty()
+            || !set
+                .releasing
+                .iter()
+                .any(|&node| set.tweens.get(&node).is_none_or(WeightTween::is_out))
+        {
+            continue;
+        }
         let set = &mut *set;
         let tweens = &set.tweens;
         set.releasing.retain(|&node| {

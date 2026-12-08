@@ -113,6 +113,43 @@ fn a_held_world_preserves_requests_and_the_record() {
     assert_eq!(world.resource::<SyncRequests>().0.len(), 1);
 }
 
+#[test]
+fn idle_record_does_not_dirty_creature_data() {
+    #[derive(Resource, Default)]
+    struct Seen(usize);
+    let mut core = paragon_core::world::World::default();
+    let id = core.add(
+        paragon_core::world::state::object::ObjectType::Creature,
+        "idle",
+        "",
+        core.module(),
+        CoreVec3::ZERO,
+    );
+    let mut app = App::new();
+    rules::rules_into(app.world_mut(), core);
+    let object = app.world().resource::<Objects>().entity(id).unwrap();
+    app.world_mut()
+        .spawn((Transform::IDENTITY, crate::scripting::Draws(object)));
+    let mut time = Time::<()>::default();
+    time.advance_by(std::time::Duration::from_millis(16));
+    app.insert_resource(time);
+    app.init_resource::<SteppedRecords>();
+    app.init_resource::<Seen>();
+    app.add_systems(
+        Update,
+        (
+            step_records,
+            |changed: Query<(), Changed<CreatureData>>, mut seen: ResMut<Seen>| {
+                seen.0 = changed.iter().count();
+            },
+        )
+            .chain(),
+    );
+    app.update();
+    app.update();
+    assert_eq!(app.world().resource::<Seen>().0, 0);
+}
+
 /// The walk's stop to the pause, from the install: 0.813 m over 1.033 s, no turn; played from (10, 0) facing -x
 /// (a quarter turn), partway along -x halfway, at the end ~0.81 m out, still facing -x.
 #[test]

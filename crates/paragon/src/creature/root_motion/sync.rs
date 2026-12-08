@@ -4,6 +4,7 @@ use crate::movement::ground::Ground;
 use crate::scripting::install_data::{InstallData, as_data};
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::hero::Walker;
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::ai::movement::plain_placement;
 use paragon_core::animation::sync_align::{HOOK_ID, NodePlace, SyncAlign, SyncRequest};
@@ -11,7 +12,6 @@ use paragon_core::game::combat::CreatureData;
 use paragon_core::math::{Quat as CoreQuat, Vec3 as CoreVec3};
 use paragon_core::world::resources::SyncRequests;
 use paragon_core::world::state::{object::model_state::ModelState, object_table::ObjectId, timer::WorldClock};
-use std::collections::HashMap;
 
 /// What `RootMotion::Update` (0x00A65ED0, the call at 0x006A3298) gave this frame to a creature whose sync-align has a
 /// rate, handed from [`super::frame::apply`] to [`apply_sync`] by the creature's id: the place (its first out-parameter,
@@ -40,13 +40,16 @@ pub(super) fn apply_sync(
     mut creatures: Local<Vec<Creature>>,
     mut sweep: Local<Sweep>,
 ) {
-    let updated = &mut output.0;
     let Some(time) = time else {
-        updated.clear();
+        if !output.0.is_empty() {
+            output.0.clear();
+        }
         return;
     };
     if clock.world_held() || !aligns.iter().any(sync_running) {
-        updated.clear();
+        if !output.0.is_empty() {
+            output.0.clear();
+        }
         return;
     }
     let install = frame.install.take();
@@ -77,7 +80,7 @@ pub(super) fn apply_sync(
         let mut walker = walkers.get_mut(c.entity).ok();
         let start = c.at.translation;
         let model = (start.core(), c.at.rotation.core());
-        let (left, facing) = updated.get(&c.object).copied().unwrap_or_default();
+        let (left, facing) = output.0.get(&c.object).copied().unwrap_or_default();
         let left = left.unwrap_or(start).core();
         let facing = facing
             .or(c.facing)
@@ -134,7 +137,7 @@ pub(super) fn apply_sync(
             goal
         };
         let turned = paragon_core::ai::movement::root_motion::applied_orientation(CoreVec3::from_angle(rotation.yaw()));
-        turn_walker(walker.as_deref_mut(), turned);
+        turn_walker(walker.as_mut(), turned);
         sweep.positions.insert(c.object, placed.core());
         let ground_z = ground.map_or(placed.z, |g| g.height(placed.to_array()));
         frame.write(c.held, Some(placed), turned);
@@ -154,5 +157,7 @@ pub(super) fn apply_sync(
             }
         }
     }
-    updated.clear();
+    if !output.0.is_empty() {
+        output.0.clear();
+    }
 }

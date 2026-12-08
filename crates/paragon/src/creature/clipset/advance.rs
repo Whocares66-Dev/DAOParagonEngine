@@ -6,7 +6,7 @@ use paragon_core::animation::playing::PlayingRows;
 use paragon_core::world::state::object_table::ObjectId;
 use paragon_core::world::state::object_table::Objects;
 
-use super::weights::advance_weights;
+use super::weights::advance_weights_mut;
 use super::{ClipSet, MOVEMENT_ANIMATION, RowsMut};
 use crate::creature::anim::ClipKinds;
 use crate::scripting::rules;
@@ -61,7 +61,7 @@ pub fn advance(
     let dt = frame.time.delta_secs();
     let install = install.as_deref().map(|i| i.0.as_ref());
     for (entity, mut set, mut player, performer, naming) in &mut frame.sets {
-        let Some(mut rows) = frame.rows.of_mut(entity) else {
+        let Some(rows) = frame.rows.of(entity) else {
             continue;
         };
         let kinds = performer.map_or(&*frame.plain, |p| &p.kinds);
@@ -71,7 +71,7 @@ pub fn advance(
             && let Some(object) = crate::scripting::objects::named_in(&frame.ids, naming)
         {
             set.done_raised = true;
-            let ended = ended_clip(&set, &rows, &player, kinds, install);
+            let ended = ended_clip(&set, rows, &player, kinds, install);
             commands.queue(move |world: &mut World| -> Result {
                 let done = match ended {
                     Some((clip, playing)) => rules::with_tables(world, |game| clip_done(game, object, clip, playing)),
@@ -82,21 +82,22 @@ pub fn advance(
             });
             continue;
         }
-        advance_set(&mut set, &mut rows, &mut player, kinds, dt);
+        advance_set(entity, &mut set, &mut frame.rows, &mut player, kinds, dt);
     }
 }
 
 fn finish_done(In((entity, done, dt)): In<(Entity, AnimationDone, f32)>, mut frame: super::Advancing) {
     if let Ok((_, mut set, mut player, performer, _)) = frame.sets.get_mut(entity)
-        && let Some(mut rows) = frame.rows.of_mut(entity)
+        && frame.rows.of(entity).is_some()
     {
-        if done == AnimationDone::Deactivated {
+        if done == AnimationDone::Deactivated && !set.next.is_empty() {
             // Deactivated in place of the next play (0x00696CC7).
             set.next.clear();
         }
         advance_set(
+            entity,
             &mut set,
-            &mut rows,
+            &mut frame.rows,
             &mut player,
             performer.map_or(&*frame.plain, |p| &p.kinds),
             dt,
@@ -127,9 +128,25 @@ pub struct Advancing<'w, 's> {
 
 /// A set's frame after its Done: the Done rule (0x00696C50: the main clip finished, its next played at 3.0), the fades
 /// advanced, and the shares and the overrides cleared, as they are asked for every frame.
-fn advance_set(set: &mut ClipSet, rows: &mut PlayingRows, player: &mut AnimationPlayer, kinds: &ClipKinds, dt: f32) {
-    set.play_next(rows, player);
-    advance_weights(set, player, kinds, dt);
-    set.shares.clear();
-    set.overrides.clear();
+fn advance_set(
+    entity: Entity,
+    set: &mut Mut<'_, ClipSet>,
+    rows: &mut RowsMut<'_, '_>,
+    player: &mut Mut<'_, AnimationPlayer>,
+    kinds: &ClipKinds,
+    dt: f32,
+) {
+    if !set.next.is_empty()
+        && set.done(player)
+        && let Some(mut body_rows) = rows.of_mut(entity)
+    {
+        set.play_next(&mut body_rows, player);
+    }
+    advance_weights_mut(set, player, kinds, dt);
+    if !set.shares.is_empty() {
+        set.shares.clear();
+    }
+    if !set.overrides.is_empty() {
+        set.overrides.clear();
+    }
 }

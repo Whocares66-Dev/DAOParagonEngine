@@ -6,7 +6,16 @@ use bevy::math::Affine3A;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_assets::{PhysicsShape, ShapeKind};
+use std::borrow::Cow;
 use std::sync::Arc;
+
+fn lowercase_ascii(text: &str) -> Cow<'_, str> {
+    if text.bytes().any(|b| b.is_ascii_uppercase()) {
+        Cow::Owned(text.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(text)
+    }
+}
 
 /// The mask the Creatures flag of a .phy shape sets (DAOLib dev/COLLISION.md section 1).
 pub(crate) const BODY_MASK: u32 = 0x2;
@@ -36,32 +45,41 @@ pub(crate) fn body_shapes(
     }
     found.sort_by_key(|p| p.order);
     let mut by_node: HashMap<String, Vec<(Entity, Affine3A, PhysicsShape)>> = HashMap::new();
+    let mut nodes: HashMap<String, Entity> = HashMap::new();
+    let mut own: HashMap<String, Vec<(Entity, Affine3A, PhysicsShape)>> = HashMap::new();
     for part in found {
-        let model = part.model.to_ascii_lowercase();
-        let shapes = read
-            .entry(model.clone())
-            .or_insert_with(|| {
-                Arc::new(
-                    install
-                        .read(&format!("{model}.phy"))
-                        .map_or_default(|b| paragon_assets::physics_shapes(&b)),
-                )
-            })
-            .clone();
+        let model = lowercase_ascii(&part.model);
+        let shapes: &[PhysicsShape] = if let Some(cached) = read.get(model.as_ref()) {
+            cached
+        } else {
+            let loaded = Arc::new(
+                install
+                    .read(&format!("{model}.phy"))
+                    .map_or_default(|b| paragon_assets::physics_shapes(&b)),
+            );
+            read.entry(model.into_owned()).or_insert(loaded)
+        };
         if shapes.is_empty() {
             continue;
         }
-        let mut nodes: HashMap<String, Entity> = HashMap::new();
+        nodes.clear();
         for e in children.iter_descendants(part.scope) {
             if let Ok(name) = names.get(e) {
-                nodes.entry(name.as_str().to_ascii_lowercase()).or_insert(e);
+                let key = lowercase_ascii(name.as_str());
+                if !nodes.contains_key(key.as_ref()) {
+                    nodes.insert(key.into_owned(), e);
+                }
             }
         }
-        let mut own: HashMap<String, Vec<_>> = HashMap::new();
-        for shape in shapes.iter() {
-            let key = shape.node.to_ascii_lowercase();
-            let Some(&node) = nodes.get(&key) else { continue };
-            let list = own.entry(key).or_default();
+        own.clear();
+        for shape in shapes {
+            let key = lowercase_ascii(&shape.node);
+            let Some(&node) = nodes.get(key.as_ref()) else { continue };
+            let list = if let Some(existing) = own.get_mut(key.as_ref()) {
+                existing
+            } else {
+                own.entry(key.into_owned()).or_default()
+            };
             if shape.mask & BODY_MASK != 0 && shape.kind != ShapeKind::Other {
                 let q = shape.rotation;
                 let local = Affine3A::from_rotation_translation(
@@ -71,7 +89,7 @@ pub(crate) fn body_shapes(
                 list.push((node, local, shape.clone()));
             }
         }
-        by_node.extend(own);
+        by_node.extend(own.drain());
     }
     Some(by_node.into_values().flatten().collect())
 }

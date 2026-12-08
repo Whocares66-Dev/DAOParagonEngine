@@ -181,11 +181,14 @@ fn show_lod(mut commands: Commands, objects: Option<Res<Objects>>, mut frame: Lo
         }
         for &(mesh, levels) in &lods.meshes {
             if let Ok(mut shown) = frame.visibility.get_mut(mesh) {
-                *shown = if levels & level_bit(lod) != 0 {
+                let next = if levels & level_bit(lod) != 0 {
                     Visibility::Inherited
                 } else {
                     Visibility::Hidden
                 };
+                if *shown != next {
+                    *shown = next;
+                }
             }
         }
     }

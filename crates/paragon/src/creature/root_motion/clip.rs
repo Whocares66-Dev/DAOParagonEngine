@@ -1,9 +1,9 @@
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_assets::{Gad, Index};
 use paragon_core::ai::movement::root_motion::{Clip, GobClip};
 use paragon_core::math::Vec3 as CoreVec3;
 use std::borrow::Cow;
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// A clip's root motion as the controller needs it before the clip plays.

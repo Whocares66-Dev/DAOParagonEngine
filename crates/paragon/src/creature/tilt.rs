@@ -74,6 +74,7 @@ impl Plugin for TiltPlugin {
 pub struct Body {
     tilt: Tilt,
     seen_at: Option<Vec3>,
+    seen_rot: Quat,
     seen_yaw: f32,
     seen_plays: u32,
 }
@@ -84,6 +85,7 @@ impl Default for Body {
         Self {
             tilt: Tilt::built(),
             seen_at: None,
+            seen_rot: Quat::IDENTITY,
             seen_yaw: 0.0,
             seen_plays: 0,
         }
@@ -171,11 +173,6 @@ fn tilt(
     };
     let mode = mode.mode();
     let data = InstallData::new(&install.0, None);
-    let mut state_of = |row: i32| {
-        *states
-            .entry(row)
-            .or_insert_with(|| paragon_core::animation::rows::get_anim_state(&data, row))
-    };
     let frame_dt = frame.time.delta_secs();
     for (parent, mut body, mut transform) in &mut frame.bodies {
         let parent = parent.parent();
@@ -184,26 +181,37 @@ fn tilt(
         };
         let clips = clips.and_then(|_| frame.rows.of(parent));
         // Watch placement and animation state changes even on throttled frames.
-        let yaw = place.rotation.to_euler(EulerRot::ZXY).0;
-        if body.seen_at.is_some_and(|was| was != place.translation) || (body.seen_at.is_some() && body.seen_yaw != yaw)
-        {
-            body.tilt.mark_placement_dirty(false);
+        let rot_changed = body.seen_at.is_none() || body.seen_rot != place.rotation;
+        let yaw = if rot_changed {
+            place.rotation.to_euler(EulerRot::ZXY).0
+        } else {
+            body.seen_yaw
+        };
+        let pos_changed = body.seen_at.is_some_and(|was| was != place.translation);
+        let yaw_changed = body.seen_at.is_some() && body.seen_yaw != yaw;
+        if body.seen_at.is_none() || pos_changed || rot_changed || yaw_changed {
+            if pos_changed || yaw_changed {
+                body.tilt.mark_placement_dirty(false);
+            }
+            body.seen_at = Some(place.translation);
+            body.seen_rot = place.rotation;
+            body.seen_yaw = yaw;
         }
-        (body.seen_at, body.seen_yaw) = (Some(place.translation), yaw);
         if let Some(rows) = clips
             && rows.plays() != body.seen_plays
         {
+            let prev = *states
+                .entry(rows.previous())
+                .or_insert_with(|| paragon_core::animation::rows::get_anim_state(&data, rows.previous()));
+            let curr = *states
+                .entry(rows.current())
+                .or_insert_with(|| paragon_core::animation::rows::get_anim_state(&data, rows.current()));
             body.seen_plays = rows.plays();
-            body.tilt
-                .mark_placement_on_state_change(state_of(rows.previous()), state_of(rows.current()));
+            body.tilt.mark_placement_on_state_change(prev, curr);
         }
         let Some(dt) = crate::creature::update_gate::UpdateGate::dt(gate, frame_dt) else {
             continue;
         };
-        let lying = clips.is_some_and(|rows| state_of(rows.current()) == paragon_core::animation::rows::STATE_LYING);
-        let p = *known
-            .entry(drawn.0)
-            .or_insert_with(|| params(&install.0, &data, drawn.0));
         let object = object.and_then(|draws| frame.objects.get(draws.0).ok());
         let rate = rate(
             walker.map_or(tilt_rules::STATE_STANDING, |w| w.sound_state()),
@@ -212,7 +220,17 @@ fn tilt(
                 .and_then(|o| o.creature)
                 .is_some_and(|c| c.root_motion.is_root_motion_clip_held()),
         );
-        if let Some((pitch, roll)) = body.tilt.update(mode, true, rate, dt, || {
+        let mut tilt = body.tilt;
+        let moved = tilt.update(mode, true, rate, dt, || {
+            let lying = clips.is_some_and(|rows| {
+                let state = *states
+                    .entry(rows.current())
+                    .or_insert_with(|| paragon_core::animation::rows::get_anim_state(&data, rows.current()));
+                state == paragon_core::animation::rows::STATE_LYING
+            });
+            let p = *known
+                .entry(drawn.0)
+                .or_insert_with(|| params(&install.0, &data, drawn.0));
             let (limits, precision) = limits_of(&p, lying);
             // Limits of 0 hold both angles to 0 without probing the ground (0x006A78F4).
             if limits == (0.0, 0.0) {
@@ -228,8 +246,15 @@ fn tilt(
                 limits,
                 precision,
             )
-        }) {
-            transform.rotation = Quat::from_rotation_x(pitch.to_radians()) * Quat::from_rotation_y(roll.to_radians());
+        });
+        if tilt != body.tilt {
+            body.tilt = tilt;
+        }
+        if let Some((pitch, roll)) = moved {
+            let rotation = Quat::from_rotation_x(pitch.to_radians()) * Quat::from_rotation_y(roll.to_radians());
+            if transform.rotation != rotation {
+                transform.rotation = rotation;
+            }
         }
     }
 }

@@ -1067,3 +1067,43 @@ fn a_one_shots_done_reaches_the_world_after_the_next_frames_world_pass() {
         "heard by the world's pass a frame after that"
     );
 }
+
+#[test]
+fn settled_clip_set_does_not_dirty_components() {
+    #[derive(Resource, Default)]
+    struct Dirty {
+        sets: usize,
+        players: usize,
+        rows: usize,
+    }
+    let mut app = App::new();
+    let mut time = Time::<()>::default();
+    time.advance_by(Duration::from_millis(16));
+    app.insert_resource(time);
+    app.init_resource::<Dirty>();
+    app.add_systems(
+        Update,
+        (
+            advance,
+            expire,
+            |sets: Query<(), Changed<ClipSet>>,
+             players: Query<(), Changed<AnimationPlayer>>,
+             rows: Query<(), Changed<PlayingRows>>,
+             mut dirty: ResMut<Dirty>| {
+                dirty.sets = sets.iter().count();
+                dirty.players = players.iter().count();
+                dirty.rows = rows.iter().count();
+            },
+        )
+            .chain(),
+    );
+    let (a, _) = nodes();
+    let (mut set, mut player) = body();
+    set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
+    app.world_mut().spawn((set.set, set.rows, player));
+    // First frame settles initial weights and advances the observer's change tick past spawn.
+    app.update();
+    app.update();
+    let dirty = app.world().resource::<Dirty>();
+    assert_eq!((dirty.sets, dirty.players, dirty.rows), (0, 0, 0));
+}

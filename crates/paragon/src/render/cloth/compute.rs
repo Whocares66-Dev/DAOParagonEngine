@@ -1,7 +1,9 @@
 //! Persistent GPU cloth simulation and copies into Bevy's mesh vertex slabs.
 use super::{Sheet, Solver};
 use bevy::asset::AssetId;
+use bevy::math::Affine3A;
 use bevy::mesh::MeshVertexBufferLayoutRef;
+use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use bevy::render::mesh::RenderMesh;
 use bevy::render::mesh::allocator::MeshAllocator;
@@ -10,8 +12,8 @@ use bevy::render::render_resource::binding_types::{storage_buffer, storage_buffe
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderDevice, RenderQueue};
 use bevy::render::{ExtractSchedule, GpuResourceAppExt, MainWorld, Render, RenderApp, RenderStartup, RenderSystems};
-use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
+use std::ops::Range;
 use std::sync::Arc;
 
 const WORKGROUP_SIZE: u32 = 64;
@@ -112,23 +114,27 @@ impl Topology {
     }
 
     fn from_sheet(sheet: &Sheet, solver: &Solver) -> Self {
-        let mut constraints = Vec::new();
+        let mut constraints =
+            Vec::with_capacity(sheet.stretch.len() + if solver.bending { sheet.bend.len() } else { 0 });
         let mut batches = Vec::new();
+        let mut edges_buf = Vec::new();
         for (edges, stiffness) in [(&sheet.stretch, solver.stretch), (&sheet.bend, solver.bend)]
             .into_iter()
             .take(if solver.bending { 2 } else { 1 })
         {
-            let edges: Vec<_> = edges
-                .iter()
-                .filter(|(a, b, _)| a != b)
-                .map(|&(a, b, rest_len)| ClothConstraint {
-                    a: a as u32,
-                    b: b as u32,
-                    rest_len,
-                    stiffness,
-                })
-                .collect();
-            for batch in color_constraints(&edges) {
+            edges_buf.clear();
+            edges_buf.extend(
+                edges
+                    .iter()
+                    .filter(|(a, b, _)| a != b)
+                    .map(|&(a, b, rest_len)| ClothConstraint {
+                        a: a as u32,
+                        b: b as u32,
+                        rest_len,
+                        stiffness,
+                    }),
+            );
+            for batch in color_constraints(&edges_buf) {
                 batches.push((constraints.len() as u32, batch.len() as u32));
                 constraints.extend(batch);
             }
@@ -142,24 +148,36 @@ impl Topology {
                 vertices: UVec4::new(t[0], t[1], t[2], 0),
             })
             .collect();
-        let mut adjacent = vec![Vec::new(); sheet.places.len()];
-        for (i, t) in triangles.iter().enumerate() {
+        let vertex_count = sheet.places.len();
+        let mut counts = vec![0u32; vertex_count];
+        for t in &triangles {
             for vertex in [t.vertices.x, t.vertices.y, t.vertices.z] {
-                adjacent[vertex as usize].push(UVec4::new(i as u32, 0, 0, 0));
+                counts[vertex as usize] += 1;
             }
         }
-        let mut adjacency = Vec::new();
-        let normals = adjacent
-            .into_iter()
-            .map(|list| {
-                let range = UVec4::new(adjacency.len() as u32, list.len() as u32, 0, 0);
-                adjacency.extend(list);
+        let mut offsets = Vec::with_capacity(vertex_count);
+        let mut total = 0u32;
+        let normals = counts
+            .iter()
+            .map(|&count| {
+                let start = total;
+                offsets.push(start);
+                total += count;
                 ClothNormalAccum {
                     normal: Vec4::Z,
-                    adjacency: range,
+                    adjacency: UVec4::new(start, count, 0, 0),
                 }
             })
             .collect();
+        let mut adjacency = vec![UVec4::ZERO; total as usize];
+        for (i, t) in triangles.iter().enumerate() {
+            let entry = UVec4::new(i as u32, 0, 0, 0);
+            for vertex in [t.vertices.x, t.vertices.y, t.vertices.z] {
+                let slot = &mut offsets[vertex as usize];
+                adjacency[*slot as usize] = entry;
+                *slot += 1;
+            }
+        }
         Self {
             particles: sheet
                 .places
@@ -244,37 +262,47 @@ impl ClothState {
         }
     }
 
-    pub(super) fn update(
+    pub(super) fn push_update(
         &self,
+        out: &mut ClothComputeFrames,
+        entity: Entity,
         mesh: AssetId<Mesh>,
         solver: &Solver,
-        world_from_node: Mat4,
+        world_from_node: Affine3A,
         wind: Vec3,
         steps: u32,
-    ) -> SheetUpdate {
-        SheetUpdate {
-            mesh,
-            initial: self.initial.clone(),
-            anchors: if steps == 0 {
-                Vec::new()
-            } else {
+    ) {
+        let anchor_start = out.anchors.len();
+        let local_from_game = if steps == 0 {
+            Mat4::IDENTITY
+        } else {
+            out.anchors.extend(
                 self.anchors
                     .iter()
-                    .map(|p| world_from_node.transform_point3(*p).extend(0.0))
-                    .collect()
+                    .map(|p| world_from_node.transform_point3(*p).extend(0.0)),
+            );
+            Mat4::from(world_from_node.inverse())
+        };
+        let anchors = anchor_start..out.anchors.len();
+        out.frames.push((
+            entity,
+            SheetUpdate {
+                mesh,
+                initial: self.initial.clone(),
+                anchors,
+                uniforms: ClothUniforms::new(self.initial.topology.particles.len() as u32, solver, wind),
+                local_from_game,
+                steps,
+                iterations: solver.iterations,
             },
-            uniforms: ClothUniforms::new(self.initial.topology.particles.len() as u32, solver, wind),
-            local_from_game: world_from_node.inverse(),
-            steps,
-            iterations: solver.iterations,
-        }
+        ));
     }
 }
 
 pub(super) struct SheetUpdate {
     mesh: AssetId<Mesh>,
     initial: Arc<InitialSheet>,
-    anchors: Vec<Vec4>,
+    anchors: Range<usize>,
     uniforms: ClothUniforms,
     local_from_game: Mat4,
     steps: u32,
@@ -284,6 +312,18 @@ pub(super) struct SheetUpdate {
 #[derive(Resource, Default)]
 pub(super) struct ClothComputeFrames {
     pub(super) frames: Vec<(Entity, SheetUpdate)>,
+    pub(super) anchors: Vec<Vec4>,
+}
+
+impl ClothComputeFrames {
+    pub(super) fn is_empty(&self) -> bool {
+        self.frames.is_empty() && self.anchors.is_empty()
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.frames.clear();
+        self.anchors.clear();
+    }
 }
 
 #[derive(Clone, Copy, ShaderType)]
@@ -307,6 +347,7 @@ struct GpuSheet {
     batches: Vec<(u32, u32)>,
     uniforms: UniformBuffer<DispatchUniforms>,
     anchors: StorageBuffer<Vec<Vec4>>,
+    anchors_uploaded: bool,
     output: Buffer,
     layout: MeshVertexBufferLayoutRef,
     stride: u64,
@@ -376,11 +417,9 @@ fn extract_frames(
             .and_then(|cloth| cloth.gpu_sheet.as_ref())
             .is_some_and(|cloth| Arc::ptr_eq(&cloth.initial, &sheet.initial))
     });
-    std::mem::swap(
-        &mut frames.frames,
-        &mut main.resource_mut::<ClothComputeFrames>().frames,
-    );
-    main.resource_mut::<ClothComputeFrames>().frames.clear();
+    let mut main_frames = main.resource_mut::<ClothComputeFrames>();
+    std::mem::swap(&mut *frames, &mut *main_frames);
+    main_frames.clear();
 }
 
 impl GpuSheet {
@@ -467,6 +506,7 @@ impl GpuSheet {
             batches,
             uniforms,
             anchors,
+            anchors_uploaded: false,
             output,
             layout: mesh.layout.clone(),
             stride,
@@ -479,6 +519,7 @@ impl GpuSheet {
     fn dispatch(
         &mut self,
         frame: &mut SheetUpdate,
+        frame_anchors: &[Vec4],
         pipelines: [&ComputePipeline; 4],
         queue: &RenderQueue,
         device: &RenderDevice,
@@ -493,9 +534,12 @@ impl GpuSheet {
             local_from_game: frame.local_from_game,
         });
         self.uniforms.write_buffer(device, queue);
-        if !frame.anchors.is_empty() {
-            self.anchors.set(std::mem::take(&mut frame.anchors));
+        if !frame_anchors.is_empty() && (!self.anchors_uploaded || self.anchors.get().as_slice() != frame_anchors) {
+            let anchors = self.anchors.get_mut();
+            anchors.clear();
+            anchors.extend_from_slice(frame_anchors);
             self.anchors.write_buffer(device, queue);
+            self.anchors_uploaded = true;
         }
 
         let groups = frame.uniforms.counts.x.div_ceil(WORKGROUP_SIZE);
@@ -547,13 +591,17 @@ fn dispatch_sheets(
     extracted_meshes: Res<ExtractedAssets<RenderMesh>>,
     allocator: Res<MeshAllocator>,
 ) {
+    if frames.frames.is_empty() {
+        return;
+    }
     let [Some(verlet), Some(solve), Some(normals), Some(write_mesh)] =
         pipelines.ids.map(|id| cache.get_compute_pipeline(id))
     else {
         return;
     };
+    let ClothComputeFrames { frames, anchors } = &mut *frames;
     let mut encoder = None;
-    for (entity, frame) in &mut frames.frames {
+    for (entity, frame) in frames {
         // An asset upload can replace the contents of a slice without changing its address.
         // Retain the invalidation if the render asset is deferred to a later frame.
         if extracted_meshes.added.contains(&frame.mesh)
@@ -573,8 +621,8 @@ fn dispatch_sheets(
         }
 
         let sheet = match sheets.0.entry(*entity) {
-            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::hash_map::Entry::Vacant(entry) => {
+            bevy::platform::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            bevy::platform::collections::hash_map::Entry::Vacant(entry) => {
                 if frame.steps == 0 {
                     continue;
                 }
@@ -603,7 +651,15 @@ fn dispatch_sheets(
             })
         });
         if dispatch {
-            sheet.dispatch(frame, [verlet, solve, normals, write_mesh], &queue, &device, encoder);
+            let frame_anchors = &anchors[frame.anchors.clone()];
+            sheet.dispatch(
+                frame,
+                frame_anchors,
+                [verlet, solve, normals, write_mesh],
+                &queue,
+                &device,
+                encoder,
+            );
         }
         // Bevy's vertex slabs are COPY_DST, and their slices are measured in vertices.
         encoder.copy_buffer_to_buffer(&sheet.output, 0, slice.buffer, offset, sheet.output.size());

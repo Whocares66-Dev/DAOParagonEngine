@@ -41,16 +41,31 @@ pub fn held_vertices(rest: &[Vec3], attachments: &[Attachment]) -> Vec<usize> {
     vertices
 }
 
+/// Opposite vertices seen across a triangle mesh edge while building bend constraints.
+enum EdgeOpposites {
+    One(usize),
+    Two(usize, usize),
+    Many,
+}
+
 impl Sheet {
     /// A sheet at rest over a mesh's places (the game's frame) and triangle indices, holding `held`.
     pub fn new(rest: &[Vec3], indices: &[u32], held: &[usize]) -> Self {
-        use std::collections::HashMap;
-        let mut edges: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+        let mut edges: bevy::platform::collections::HashMap<(usize, usize), EdgeOpposites> =
+            bevy::platform::collections::HashMap::with_capacity(indices.len());
         for triangle in indices.as_chunks::<3>().0 {
             let t = [triangle[0] as usize, triangle[1] as usize, triangle[2] as usize];
             for k in 0..3 {
                 let (a, b, c) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
-                edges.entry((a.min(b), a.max(b))).or_default().push(c);
+                edges
+                    .entry((a.min(b), a.max(b)))
+                    .and_modify(|seen| {
+                        *seen = match *seen {
+                            EdgeOpposites::One(first) => EdgeOpposites::Two(first, c),
+                            EdgeOpposites::Two(_, _) | EdgeOpposites::Many => EdgeOpposites::Many,
+                        };
+                    })
+                    .or_insert(EdgeOpposites::One(c));
             }
         }
         let mut keys: Vec<_> = edges.keys().copied().collect();
@@ -59,19 +74,21 @@ impl Sheet {
         let stretch = keys.iter().map(|&(a, b)| (a, b, length(a, b))).collect();
         let bend = keys
             .iter()
-            .filter_map(|key| match edges[key].as_slice() {
-                [c, d] if c != d => Some((*c, *d, length(*c, *d))),
+            .filter_map(|key| match edges[key] {
+                EdgeOpposites::Two(c, d) if c != d => Some((c, d, length(c, d))),
                 _ => None,
             })
             .collect();
+        let mut held_places = vec![None; rest.len()];
+        for &i in held {
+            if let Some(slot) = held_places.get_mut(i) {
+                *slot = Some(rest[i]);
+            }
+        }
         Self {
             places: rest.to_vec(),
             before: rest.to_vec(),
-            held: rest
-                .iter()
-                .enumerate()
-                .map(|(i, p)| held.contains(&i).then_some(*p))
-                .collect(),
+            held: held_places,
             stretch,
             bend,
             indices: indices.to_vec(),
@@ -110,6 +127,7 @@ impl Sheet {
             accel += Vec3::new(0.0, 0.0, SCENE_GRAVITY_Z);
         }
         let keep = if solver.damped { 1.0 - solver.damping } else { 1.0 };
+        let accel_step = accel * dt * dt;
         for ((place, before), held) in self.places.iter_mut().zip(&mut self.before).zip(&self.held) {
             if let Some(at) = *held {
                 *place = at;
@@ -117,7 +135,7 @@ impl Sheet {
                 continue;
             }
             let now = *place;
-            *place = now + (now - *before) * keep + accel * dt * dt;
+            *place = now + (now - *before) * keep + accel_step;
             *before = now;
         }
         for _ in 0..solver.iterations {
@@ -139,10 +157,11 @@ impl Sheet {
         let list = if bending { bend } else { stretch };
         for &(a, b, length) in list.iter() {
             let delta = places[b] - places[a];
-            let distance = delta.length();
-            if distance < 1e-6 {
+            let dist_sq = delta.length_squared();
+            if dist_sq < 1e-12 {
                 continue;
             }
+            let distance = dist_sq.sqrt();
             let correction = delta * ((distance - length) / distance * stiffness);
             let (wa, wb) = (held[a].is_none(), held[b].is_none());
             match (wa, wb) {

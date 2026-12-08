@@ -79,16 +79,34 @@ fn gate_poses(
             continue;
         };
         gate.age = gate.age.saturating_add(1);
-        if gate.meshes.is_empty() || gate.age >= REFRESH || gate.meshes.iter().any(|&e| meshes.get(e).is_err()) {
+        let mut seen = false;
+        let mut stale = gate.meshes.is_empty() || gate.age >= REFRESH;
+        if !stale {
+            for &e in &gate.meshes {
+                if let Ok(v) = meshes.get(e) {
+                    seen |= v.get();
+                } else {
+                    stale = true;
+                    break;
+                }
+            }
+        }
+        if stale {
             gate.meshes.clear();
-            gate.meshes
-                .extend(descendants(&children, &mut pending, figure).filter(|&e| meshes.get(e).is_ok()));
+            seen = false;
+            for e in descendants(&children, &mut pending, figure) {
+                if let Ok(v) = meshes.get(e) {
+                    seen |= v.get();
+                    gate.meshes.push(e);
+                }
+            }
             gate.age = 0;
         }
-        let seen = gate.meshes.iter().any(|&e| meshes.get(e).is_ok_and(|v| v.get()));
         let held = !gate.held.is_empty();
         let (unseen, change) = pose_gate_step(gate.unseen, seen, held);
-        gate.unseen = unseen;
+        if gate.unseen != unseen {
+            gate.unseen = unseen;
+        }
         match change {
             Some(true) => {
                 for bone in descendants(&children, &mut pending, figure)

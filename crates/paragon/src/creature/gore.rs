@@ -62,9 +62,10 @@ pub fn drive_gore(
     children: Query<&Children>,
     paths: Query<&PathMaterials>,
     mut last: Local<HashMap<Entity, f32>>,
+    mut dirty: Local<HashSet<Entity>>,
 ) {
     let show = interface.show_gore;
-    let mut dirty: HashSet<Entity> = HashSet::default();
+    dirty.clear();
     for entity in &fresh {
         if let Some(owner) = std::iter::successors(Some(entity), |e| parents.get(*e).ok().map(ChildOf::parent))
             .find(|e| creatures.contains(*e))
@@ -83,11 +84,12 @@ pub fn drive_gore(
         };
         let wanted = threshold(show, o.gore);
         let known = last.get(&entity).copied();
+        let is_dirty = !dirty.is_empty() && dirty.contains(&entity);
         // A creature never touched and clean needs no tag.
-        if known.is_none() && wanted == 0.0 && !dirty.contains(&entity) {
+        if known.is_none() && wanted == 0.0 && !is_dirty {
             continue;
         }
-        if known == Some(wanted) && !dirty.contains(&entity) {
+        if known == Some(wanted) && !is_dirty {
             continue;
         }
         last.insert(entity, wanted);

@@ -47,11 +47,17 @@ impl Plugin for RootMotionPlugin {
 #[derive(Resource, Default)]
 pub(super) struct SteppedRecords {
     pub(super) creatures: Vec<(Creature, Option<(f32, Pose, CoreVec3)>)>,
+    has_pose: bool,
 }
 
 impl SteppedRecords {
     pub(super) fn has_pose(&self) -> bool {
-        self.creatures.iter().any(|(_, step)| step.is_some())
+        self.has_pose
+    }
+
+    fn clear(&mut self) {
+        self.creatures.clear();
+        self.has_pose = false;
     }
 }
 
@@ -65,15 +71,26 @@ pub(super) fn step_records(
     mut stepped_records: ResMut<SteppedRecords>,
     mut requests: Local<Vec<SyncRequest>>,
 ) {
-    stepped_records.creatures.clear();
     let Some(time) = frame.time else {
+        if !stepped_records.creatures.is_empty() || stepped_records.has_pose {
+            stepped_records.clear();
+        }
         return;
     };
     if clock.as_ref().is_none_or(|clock| clock.world_held()) {
+        if !stepped_records.creatures.is_empty() || stepped_records.has_pose {
+            stepped_records.clear();
+        }
         return;
     }
     // SyncAlign::SetRate requests flags, rebasing or a reset before RootMotion::Update.
-    std::mem::swap(&mut *requests, &mut sync_requests.0);
+    if !sync_requests.0.is_empty() {
+        std::mem::swap(&mut *requests, &mut sync_requests.0);
+    }
+    if !stepped_records.creatures.is_empty() || stepped_records.has_pose {
+        stepped_records.clear();
+    }
+    let mut has_pose = false;
     for (entity, drawn, draws, gate) in &frame.creatures {
         let Ok(place) = frame.places.get(draws.0) else { continue };
         let Ok(id) = frame.ids.get(draws.0) else { continue };
@@ -88,6 +105,16 @@ pub(super) fn step_records(
         let transform = creature.at;
         let dt = creature.dt;
         let held = creature.held;
+        let has_request = !requests.is_empty()
+            && requests.iter().any(|request| {
+                matches!(
+                    request,
+                    SyncRequest::ClearRootMotionFlags(id)
+                        | SyncRequest::RebaseRootMotion(id)
+                        | SyncRequest::ResetRootMotion(id)
+                        if *id == object
+                )
+            });
         // `ApplyRootMotion` (0x006A3150) steps by the dt its caller `CCCreature::UpdateMovement` (0x006BB890, slot
         // 0x110 of `RefreshIsInParty` 0x006BD4D0) was given: the creature's own, after `ThrottleUpdate` (0x006A5200). A
         // throttled frame returns before the movement (0x006BD4D0 dispatches the clip events and ends), so the root
@@ -99,13 +126,20 @@ pub(super) fn step_records(
         // so the clip's whole travel is made. A lunge holds no clip (0x00A65ED0 runs on +0x6A with +0x40 null, its time
         // never held): it ends with its flags, at its command's end.
         let stepped = records.get_mut(held).ok().and_then(|mut c| {
+            if !has_request && (!c.root_motion.runs() || dt.is_none()) {
+                return None;
+            }
             let record = &mut c.root_motion;
-            for request in &*requests {
-                match request {
-                    SyncRequest::ClearRootMotionFlags(id) if *id == object => record.clear_flags(),
-                    SyncRequest::RebaseRootMotion(id) if *id == object => record.rebase(transform.translation.core()),
-                    SyncRequest::ResetRootMotion(id) if *id == object => record.reset(),
-                    _ => {}
+            if has_request {
+                for request in &*requests {
+                    match request {
+                        SyncRequest::ClearRootMotionFlags(id) if *id == object => record.clear_flags(),
+                        SyncRequest::RebaseRootMotion(id) if *id == object => {
+                            record.rebase(transform.translation.core());
+                        }
+                        SyncRequest::ResetRootMotion(id) if *id == object => record.reset(),
+                        _ => {}
+                    }
                 }
             }
             if !record.runs() {
@@ -116,7 +150,11 @@ pub(super) fn step_records(
             // The root motion's own place (+0), which `MoveTo` (0x006BBB70) measures a walker's step from.
             Some((dt, pose, record.origin()))
         });
+        has_pose |= stepped.is_some();
         stepped_records.creatures.push((creature, stepped));
+    }
+    if has_pose {
+        stepped_records.has_pose = true;
     }
     requests.clear();
 }
@@ -158,7 +196,7 @@ pub(super) fn apply(
                 .unwrap_or_else(|| crate::vector::orientation_of(c.at.rotation)),
         );
         let Some(goal) = pose.place.map(ToGlam::glam) else {
-            turn_walker(walker.as_deref_mut(), orientation);
+            turn_walker(walker.as_mut(), orientation);
             frame.write(c.held, None, orientation);
             continue;
         };
@@ -167,7 +205,7 @@ pub(super) fn apply(
         let placed = if frame.plain(c.object, c.held) {
             if frame.spawn_dead(c.object) {
                 if walker.is_some() {
-                    turn_walker(walker.as_deref_mut(), orientation);
+                    turn_walker(walker.as_mut(), orientation);
                     frame.write(c.held, None, orientation);
                 }
                 continue;
@@ -192,7 +230,7 @@ pub(super) fn apply(
         } else {
             Some(goal)
         };
-        turn_walker(walker.as_deref_mut(), orientation);
+        turn_walker(walker.as_mut(), orientation);
         frame.write(c.held, placed, orientation);
     }
 }

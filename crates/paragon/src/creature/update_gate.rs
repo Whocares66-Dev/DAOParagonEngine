@@ -120,7 +120,7 @@ fn microseconds() -> i64 {
 }
 
 /// A creature's `+0xD00` and this frame's answer.
-#[derive(Component, Default)]
+#[derive(Component, Clone, Copy, Default, PartialEq)]
 pub struct UpdateGate {
     throttle: UpdateThrottle,
     /// The time this frame's update runs with, or `None` when the frame is throttled or the creature is off the list.
@@ -173,10 +173,13 @@ pub(crate) fn gate(
                 let lods = figure.and_then(|fig| f.figures.get(fig.entity()).ok());
                 let drawn_view = |e: Entity| f.views.get(e).is_ok_and(|v| v.get());
                 let flag_0x20 = lods.is_some_and(|l| l.mesh_entities().any(drawn_view));
-                let ring_flag = ring.is_some_and(|r| {
-                    let effect = r.effect();
-                    drawn_view(effect) || f.children.iter_descendants(effect).any(drawn_view)
-                });
+                let apr_base = drawn.map_or(0, |d| d.0);
+                let ring_flag = lods.is_some()
+                    && !byte_0xcfc_set(true, flag_0x20, apr_base, false)
+                    && ring.is_some_and(|r| {
+                        let effect = r.effect();
+                        drawn_view(effect) || f.children.iter_descendants(effect).any(drawn_view)
+                    });
                 Some(Seen {
                     entity,
                     object,
@@ -187,7 +190,7 @@ pub(crate) fn gate(
                             .is_newer_than(last_run, ticks.this_run())
                             .then_some(*store)
                     }),
-                    flagged: byte_0xcfc_set(lods.is_some(), flag_0x20, drawn.map_or(0, |d| d.0), ring_flag),
+                    flagged: byte_0xcfc_set(lods.is_some(), flag_0x20, apr_base, ring_flag),
                     lod: lods.map_or(-1, ModelLods::level),
                 })
             }),
@@ -256,14 +259,15 @@ impl PendingGate {
                 continue;
             }
             let listed = world.get::<ModelState>(entity).is_some_and(|m| m.scene.listed());
-            let Some(mut gate) = world.get_mut::<UpdateGate>(seen.entity) else {
+            let Some(&gate) = world.get::<UpdateGate>(seen.entity) else {
                 continue;
             };
+            let mut next = gate;
             if let Some(store) = seen.store {
-                gate.take_store(store); // SetVisible's store at 0x006AA8BC, SetShownInRoom's at 0x006A0EC0
+                next.take_store(store); // SetVisible's store at 0x006AA8BC, SetShownInRoom's at 0x006A0EC0
             }
-            let was_listed = gate.listed;
-            gate.dt = gate.throttle.frame_dt(
+            let was_listed = next.listed;
+            next.dt = next.throttle.frame_dt(
                 dt,
                 held,
                 listed,
@@ -272,8 +276,13 @@ impl PendingGate {
                 self.party.contains(&object),
                 seen.lod,
             );
-            gate.listed = listed;
-            let runs = gate.dt;
+            next.listed = listed;
+            let runs = next.dt;
+            if next != gate
+                && let Some(mut gate) = world.get_mut::<UpdateGate>(seen.entity)
+            {
+                *gate = next;
+            }
             self.pass.push((object, runs));
             // The update that runs (slot 0x160 past the throttle): core's rest of it, from the room the host finds it in.
             if let (Some(dt), false) = (runs, held) {
