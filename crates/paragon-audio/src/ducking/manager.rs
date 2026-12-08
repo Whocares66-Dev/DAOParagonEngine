@@ -1,0 +1,189 @@
+//! Active ducking manager (`SoundManager::UpdateDucking` 0x005BD220, `CClientExoApp::SetPaused` 0x005D6740).
+
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+
+use paragon_types::GameMode;
+
+use crate::categories::ALL_CATEGORIES;
+use crate::categories::set_category;
+use crate::categories::set_paused_categories;
+use crate::music_ducks::MusicDucks;
+
+use super::{DuckEnvelope, DuckOrder, ON_CUTSCENE, ON_DEATH, ON_GAME_LOADING, ON_GAME_PAUSE};
+
+/// The ducks running, by their source (the host's key: an instance of the manager's ducking events by its number, a
+/// voice), each with its envelopes.
+#[derive(Debug)]
+pub struct Ducking<K> {
+    pub(super) running: HashMap<K, (bool, Vec<DuckEnvelope>)>,
+    pub music: MusicDucks,
+    /// The mode `update_ducking` last ran with (+0x60, the manager's mode before this frame's: 0x005BD8C5); before any,
+    /// the mode the mixer's own starts at.
+    last_mode: GameMode,
+    /// The game's pause flag (`CClientExoApp` +0xD8) as [`Ducking::set_paused`] last saw it: the host's world keeps the
+    /// flag itself, and its change is what the sounds are made at.
+    game_paused: bool,
+}
+
+impl<K> Default for Ducking<K> {
+    fn default() -> Self {
+        Self {
+            running: HashMap::new(),
+            music: MusicDucks::default(),
+            last_mode: GameMode::default(),
+            game_paused: false,
+        }
+    }
+}
+
+impl<K: Eq + std::hash::Hash + Clone> Ducking<K> {
+    /// `SoundManager::UpdateDucking` (0x005BD220), with the frame's mode (+0x5C), the music's track sounding and its
+    /// options gain. Only as the mode changes from the last frame's (+0x60, 0x005BD265):
+    /// - the mode entered plays its event (the table at 0x005BD618): `OnDeath` for death (2, 0x005BD30D), `OnCutscene`
+    ///   for a conversation (4) unless it comes from a cutscene (0x005BD286) and for a cutscene (5) unless it comes
+    ///   from a conversation (0x005BD2CB), `OnGameLoading` for a load (9, 0x005BD33E); no other mode has one;
+    /// - then the mode left stops its own (the table at 0x005BD638): `OnDeath` (0x005BD3FF), `OnCutscene` unless the
+    ///   other of the two is entered (0x005BD39C, 0x005BD3CF), `OnGameLoading` (0x005BD433).
+    ///
+    /// A play is a new instance with its own ducks (`ForScript_PlaySound` 0x005BC7F0), a stop ends every instance of
+    /// the event (`ForScript_StopSound` 0x005BA100), whose ducks then hold and release on their own. Then, every frame,
+    /// the music's ducks ([`MusicDucks::update_ducks`], 0x005BD481). The rest of the frame is [`Ducking::step`].
+    ///
+    /// Then the category ducking events (0x005BD486..0x005BD52C) are the host's to play while
+    /// [`super::CategoryDucking::sounding`] names them, as the sources it hands [`Ducking::step`].
+    pub fn update_ducking(&mut self, mode: GameMode, track: Option<&str>, music_gain: f32) {
+        let last = std::mem::replace(&mut self.last_mode, mode);
+        if last != mode {
+            let entered = match mode {
+                GameMode::Dead => Some(ON_DEATH),
+                GameMode::Dialog if last != GameMode::Cutscene => Some(ON_CUTSCENE),
+                GameMode::Cutscene if last != GameMode::Dialog => Some(ON_CUTSCENE),
+                GameMode::Loading => Some(ON_GAME_LOADING),
+                _ => None,
+            };
+            if let Some(path) = entered {
+                self.music.play_sound(path);
+            }
+            let left = match last {
+                GameMode::Dead => Some(ON_DEATH),
+                GameMode::Dialog if mode != GameMode::Cutscene => Some(ON_CUTSCENE),
+                GameMode::Cutscene if mode != GameMode::Dialog => Some(ON_CUTSCENE),
+                GameMode::Loading => Some(ON_GAME_LOADING),
+                _ => None,
+            };
+            if let Some(path) = left {
+                self.music.stop_sound(path);
+            }
+        }
+        self.music.update_ducks(track, music_gain);
+    }
+
+    /// `CClientExoApp::SetPaused` (0x005D6740), what it does to the sound once the pause is let (the flag itself, the
+    /// training mode's refusal and the clocks are [`crate::world::World::set_paused`]'s): given the game's flag and the
+    /// mode it is in, nothing where the flag is as it was (0x005D677A). The sounds are made at the change, not held by
+    /// the state:
+    /// - a pause in explore, combat, death, a conversation or a cutscene (modes 0, 1, 2, 4, 5: 0x005D67FC..0x005D6812)
+    ///   plays `OnGamePause` (`ForScript_PlaySound` at 0x005D683C: a new instance with its own ducks, as the modes'
+    ///   events are played by [`Ducking::update_ducking`]), and in the GUI mode (3, 0x005D684E) holds the speech
+    ///   categories; in any other mode it does neither;
+    /// - an unpause, whatever the mode then is, stops every instance of `OnGamePause` (`ForScript_StopSound` at
+    ///   0x005D691D) and lets the speech go.
+    ///
+    /// So a pause held into another mode (a screen opened over the player's pause, whose own `SetPaused(1)` changes
+    /// nothing) keeps its duck until the unpause, and one begun in a screen starts none on the way back. The answer is
+    /// the categories and the flag for the host to give `SoundManager::SetCategoryPaused` ([`set_paused_categories`]).
+    ///
+    /// Left: the `UserPaused` attribute (+0xE8, set to byPlayer at 0x005D69FA), which only a binding reads, and the
+    /// paused ticks (+0xF8 and +0xFC, 0x005D6A07 and 0x005D6A1D), which only the shutdown telemetry (0x005D5640) reads.
+    pub fn set_paused(&mut self, paused: bool, mode: GameMode) -> Option<(&'static [&'static str], bool)> {
+        if self.game_paused == paused {
+            return None;
+        }
+        self.game_paused = paused;
+        if !paused {
+            self.music.stop_sound(ON_GAME_PAUSE);
+        } else if matches!(
+            mode,
+            GameMode::Explore | GameMode::Combat | GameMode::Dead | GameMode::Dialog | GameMode::Cutscene
+        ) {
+            self.music.play_sound(ON_GAME_PAUSE);
+        }
+        set_paused_categories(paused, mode)
+    }
+
+    /// Whether the source has ducks (playing, or released and kept for its next start).
+    pub fn is_running(&self, source: &K) -> bool {
+        self.running.contains_key(source)
+    }
+
+    /// Whether the source's event was playing at the last step.
+    pub fn is_playing(&self, source: &K) -> bool {
+        self.running.get(source).is_some_and(|(playing, _)| *playing)
+    }
+
+    /// A source started (again): its orders from its event, the attack from 0 (0x005B9170 → 0x005B6240). A duck the
+    /// event already made is restarted by `OnStart`; else the orders are made as the instance is (`orders`, asked only
+    /// then). How many envelopes it has.
+    pub fn start(&mut self, source: K, orders: impl FnOnce() -> Vec<DuckOrder>) -> usize {
+        match self.running.entry(source) {
+            Entry::Occupied(mut entry) => {
+                let (playing, envelopes) = entry.get_mut();
+                *playing = true;
+                if envelopes.is_empty() {
+                    *envelopes = orders().into_iter().map(DuckEnvelope::new).collect();
+                } else {
+                    envelopes.iter_mut().for_each(DuckEnvelope::on_start);
+                }
+                envelopes.len()
+            }
+            Entry::Vacant(entry) => {
+                let envelopes: Vec<DuckEnvelope> = orders().into_iter().map(DuckEnvelope::new).collect();
+                let count = envelopes.len();
+                entry.insert((true, envelopes));
+                count
+            }
+        }
+    }
+
+    /// The end of `SoundManager::UpdateDucking` (0x005BD52E..0x005BD5D2): every category's duck back to 1
+    /// (`SetCategory` of the empty name with gain 1, 0x005BD56C), then each instance's ducks updated by dt
+    /// (`SoundEventInstance::UpdateDucks` 0x005B90E0, called at 0x005BD5C8), the sources in `on` playing and the others
+    /// stopped; each duck's gain stored by [`set_category`] (0x005C3A80): of several ducks on a category the smallest
+    /// gain wins. The frame's gains by category.
+    ///
+    /// `SoundEventInstance::UpdateDucks` (0x005B90E0, daodecomp SoundManager.cpp) stores every duck of every live
+    /// instance each frame, a finished one too (its gain 1 and pitch 0 from the release's end, `SoundDuck::Update`
+    /// 0x005B6270), the instances in the manager's order (+0xAC, appended at their start). Here the sources are walked
+    /// in no kept order and a finished duck stores nothing: the same frame, as a named category keeps the smaller gain
+    /// whatever the order and a stored 1 lowers nothing. They would differ only for a duck with no category name, which
+    /// writes over every category; none of the install's 7,880 `#duck:` orders has an empty category (a census of every
+    /// `.fev`).
+    pub fn step(&mut self, on: &[K], dt: f32) -> HashMap<String, f32> {
+        let mut gains: HashMap<String, f32> = HashMap::with_capacity(self.running.len().min(16) + 1);
+        set_category(&mut gains, ALL_CATEGORIES, 1.0); // 0x005BD56C
+        self.running.retain(|source, (playing, envelopes)| {
+            *playing = on.contains(source);
+            let still = *playing;
+            let mut any_unfinished = false;
+            // A released duck stays (its stage 4) for the event's next start to revive.
+            for e in envelopes.iter_mut() {
+                if let Some(g) = e.step(dt, still) {
+                    any_unfinished = true;
+                    let category = &e.order.category;
+                    if category != ALL_CATEGORIES
+                        && let Some(held) = gains.get_mut(category)
+                    {
+                        if g < *held {
+                            *held = g;
+                        }
+                    } else {
+                        set_category(&mut gains, category, g);
+                    }
+                }
+            }
+            still || any_unfinished
+        });
+        gains
+    }
+}
