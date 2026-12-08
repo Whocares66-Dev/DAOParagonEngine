@@ -130,8 +130,7 @@ pub fn post_campaign_save(world: &mut bevy::ecs::world::World) {
     let character = {
         let w = rules::rules(world);
         w.get(w.hero())
-            .map(|h| h.name.text.clone().unwrap_or_else(|| h.tag.clone()))
-            .unwrap_or_default()
+            .map_or_default(|h| h.name.text.clone().unwrap_or_else(|| h.tag.clone()))
     };
     if world.get_resource::<crate::save::saving::Saving>().is_some() {
         // SaveGameMessage slot -1, kind 3 (`case 3` of 0x006D1C60); the proxy's +0x9C as its listing leaves it, the one
@@ -174,8 +173,7 @@ pub fn autosave(world: &mut bevy::ecs::world::World) {
     let character = {
         let w = rules::rules(world);
         w.get(w.hero())
-            .map(|h| h.name.text.clone().unwrap_or_else(|| h.tag.clone()))
-            .unwrap_or_default()
+            .map_or_default(|h| h.name.text.clone().unwrap_or_else(|| h.tag.clone()))
     };
     // The slot's file by its stem, in the format saves are written in now (saving.rs).
     let file = |stem: &str| {

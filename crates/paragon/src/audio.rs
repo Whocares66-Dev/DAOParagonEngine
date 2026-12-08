@@ -413,7 +413,7 @@ pub(crate) fn speak(
     // The voices of each slot, those spawned this frame too (not yet in the query).
     let mut voices: Vec<(VoiceSlot, Entity, Vec<crate::audio::mixer::VoiceId>)> = playing
         .iter()
-        .map(|(e, s, m)| (s.0, e, m.map(|m| m.voices.clone()).unwrap_or_default()))
+        .map(|(e, s, m)| (s.0, e, m.map_or_default(|m| m.voices.clone())))
         .collect();
     // A voice stopped is stopped as its event is (`StopVO` 0x00A5D360 deletes the content, which stops the event by its
     // own fade-out): the mixer's voices of it fade out, the others end with their entity.

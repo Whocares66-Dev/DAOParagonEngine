@@ -113,8 +113,7 @@ pub(super) fn subtitle_text(
     Some(Some(
         wanted
             .and_then(|id| talks.as_ref().and_then(|t| t.string(id)))
-            .map(|line| paragon_core::conversation::text::plain_line(&tags, world, &line))
-            .unwrap_or_default(),
+            .map_or_default(|line| paragon_core::conversation::text::plain_line(&tags, world, &line)),
     ))
 }
 

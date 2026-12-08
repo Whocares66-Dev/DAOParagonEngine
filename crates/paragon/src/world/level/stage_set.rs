@@ -67,7 +67,7 @@ pub(crate) fn spawn_stage_set(
         .ok();
     // The stage's scene draws with its own atmosphere, not the area played's: the set's materials are made with its
     // look.
-    let look = layout.as_ref().map(area_look).unwrap_or_default();
+    let look = layout.as_ref().map_or_default(area_look);
     let mut loader = Loader {
         install: &install.0,
         shared: install.0.clone(),
@@ -93,15 +93,13 @@ pub(crate) fn spawn_stage_set(
         cache: Cache::default(),
         pending: Vec::new(),
     };
-    let effects = layout.as_ref().map(|l| l.effects.clone()).unwrap_or_default();
-    let room_ids: HashMap<String, i32> = layout
-        .map(|l| {
-            l.rooms
-                .into_iter()
-                .map(|(id, file)| (file.to_ascii_lowercase(), id))
-                .collect()
-        })
-        .unwrap_or_default();
+    let effects = layout.as_ref().map_or_default(|l| l.effects.clone());
+    let room_ids: HashMap<String, i32> = layout.map_or_default(|l| {
+        l.rooms
+            .into_iter()
+            .map(|(id, file)| (file.to_ascii_lowercase(), id))
+            .collect()
+    });
     let id_of = |name: &str| {
         room_ids
             .get(&name.strip_suffix(".rml").unwrap_or(name).to_ascii_lowercase())

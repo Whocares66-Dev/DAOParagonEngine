@@ -170,10 +170,6 @@ pub struct CastsShadow;
 #[derive(Component)]
 struct Sorted;
 
-/// A mesh of the sky dome, which casts none (it is about the eye, and would shade the world).
-#[derive(Component)]
-struct Dome;
-
 /// Each room's dynamic shadow (EnvRoomDynShadowEnabled, DynamicShadowVectorGame), read from its `.rml`: the focus
 /// room's is what a room level's shadows follow.
 pub fn dyn_shadow_of(rml: &[u8]) -> Option<paragon_core::rendering::lights::sun::DynShadow> {
@@ -231,18 +227,21 @@ pub fn vanilla_sun(direction: Vec3) -> impl Bundle {
     )
 }
 
-/// Sorts each new mesh: the sky dome's meshes cast none.
+/// Sorts each new mesh once, after its hierarchy is built: only flagged meshes outside the sky dome cast.
 fn classify(
     mut commands: Commands,
-    meshes: Query<Entity, (With<Mesh3d>, Without<Sorted>)>,
+    meshes: Query<(Entity, Has<CastsShadow>), (With<Mesh3d>, Without<Sorted>)>,
     parents: Query<&ChildOf>,
     domes: Query<(), With<crate::render::sky::SkyDome>>,
 ) {
-    for mesh in &meshes {
-        if parents.iter_ancestors(mesh).any(|a| domes.contains(a)) {
-            commands.entity(mesh).insert((Sorted, Dome, NotShadowCaster));
+    for (mesh, casts) in &meshes {
+        let dome = parents.iter_ancestors(mesh).any(|a| domes.contains(a));
+        let mut entity = commands.entity(mesh);
+        entity.insert(Sorted);
+        if dome || !casts {
+            entity.insert(NotShadowCaster);
         } else {
-            commands.entity(mesh).insert(Sorted);
+            entity.remove::<NotShadowCaster>();
         }
     }
 }
@@ -284,15 +283,13 @@ fn far_reach(
     }
 }
 
-/// Only a mesh with [`CastsShadow`] casts, and the maps are the options' size (or there are none).
+/// The maps are the options' size (or there are none).
 fn apply(
-    mut commands: Commands,
     quality: Res<Quality>,
     library: Res<ShadowLibrary>,
     mut shaders: ResMut<Assets<Shader>>,
     mut map: ResMut<DirectionalLightShadowMap>,
     mut suns: Query<(&mut DirectionalLight, &mut CascadeShadowConfig, Ref<VanillaSun>)>,
-    added: Query<(Entity, Has<CastsShadow>), (Added<Sorted>, Without<Dome>)>,
 ) {
     let maps = quality.0.maps();
     for (mut sun, mut cascades, vanilla) in &mut suns {
@@ -315,13 +312,6 @@ fn apply(
     if quality.is_changed() {
         // 512 is the side with no maps (0x00455580), as the level 1 and 2 give.
         map.size = maps.map_or(SIDE, |m| m.size);
-    }
-    for (entity, casts) in &added {
-        if casts {
-            commands.entity(entity).remove::<NotShadowCaster>();
-        } else {
-            commands.entity(entity).insert(NotShadowCaster);
-        }
     }
 }
 
@@ -584,6 +574,37 @@ mod tests {
         let high = c.clip_from_world.project_point3(world(3.0, 2.0, 1.0));
         assert!((low.truncate() - Vec2::new(-1.0, -1.0)).length() < 1e-5, "{low}");
         assert!((high.truncate() - Vec2::new(1.0, 1.0)).length() < 1e-5, "{high}");
+    }
+
+    #[test]
+    fn mesh_classification_uses_the_completed_hierarchy_once() {
+        let mut app = App::new();
+        app.add_systems(PostUpdate, classify);
+        let dome = app.world_mut().spawn(crate::render::sky::SkyDome).id();
+        let parent = app.world_mut().spawn(ChildOf(dome)).id();
+        let sky = app.world_mut().spawn((Mesh3d::default(), CastsShadow)).id();
+        // The hierarchy can be supplied after the mesh is inserted, before PostUpdate.
+        app.world_mut().entity_mut(sky).insert(ChildOf(parent));
+        let caster = app
+            .world_mut()
+            .spawn((Mesh3d::default(), CastsShadow, NotShadowCaster))
+            .id();
+        let receiver = app.world_mut().spawn(Mesh3d::default()).id();
+        app.update();
+        assert!(app.world().get::<NotShadowCaster>(sky).is_some());
+        assert!(app.world().get::<NotShadowCaster>(caster).is_none());
+        assert!(app.world().get::<NotShadowCaster>(receiver).is_some());
+        // Classification is not repeated on reparenting or a later change of the caster flag.
+        app.world_mut().entity_mut(sky).remove::<ChildOf>();
+        app.world_mut().entity_mut(receiver).insert(CastsShadow);
+        app.update();
+        assert!(app.world().get::<NotShadowCaster>(sky).is_some());
+        assert!(app.world().get::<NotShadowCaster>(receiver).is_some());
+        // Meshes created on a later frame are classified too.
+        let later = app.world_mut().spawn((Mesh3d::default(), CastsShadow)).id();
+        app.update();
+        assert!(app.world().get::<Sorted>(later).is_some());
+        assert!(app.world().get::<NotShadowCaster>(later).is_none());
     }
 
     /// The body of `map_place` in dao_shadow.wesl, where the receivers' matrix (+0x80) is applied.

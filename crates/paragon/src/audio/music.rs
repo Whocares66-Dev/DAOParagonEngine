@@ -483,8 +483,7 @@ impl MusicHost for ThemePlayer<'_> {
             .events
             .get(&event)
             .and_then(|e| e.voice)
-            .map(|v| self.mixer.sync_points_ms(v))
-            .unwrap_or_default()
+            .map_or_default(|v| self.mixer.sync_points_ms(v))
     }
 
     fn set_music_state(&mut self, event: MusicEvent, value: f32) {

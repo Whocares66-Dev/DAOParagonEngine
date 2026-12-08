@@ -187,9 +187,8 @@ pub fn unordered_world_writers(
             return Vec::new();
         }
         // Each system's name, and whether it reaches the rules: exclusive, or with access to one of their components.
-        let systems: bevy::platform::collections::HashMap<_, (String, bool)> = schedule
-            .systems_with_access()
-            .map(|systems| {
+        let systems: bevy::platform::collections::HashMap<_, (String, bool)> =
+            schedule.systems_with_access().map_or_default(|systems| {
                 systems
                     .map(|(key, system)| {
                         let reaches = match system.access() {
@@ -202,11 +201,9 @@ pub fn unordered_world_writers(
                         (key, (system.name().to_string(), reaches))
                     })
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         let reaches = |key: &bevy::ecs::schedule::SystemKey| systems.get(key).is_some_and(|(_, reaches)| *reaches);
-        let name =
-            |key: &bevy::ecs::schedule::SystemKey| systems.get(key).map(|(name, _)| name.clone()).unwrap_or_default();
+        let name = |key: &bevy::ecs::schedule::SystemKey| systems.get(key).map_or_default(|(name, _)| name.clone());
         schedule
             .graph()
             .conflicting_systems()

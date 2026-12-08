@@ -78,7 +78,7 @@ pub(crate) fn area_of(
                     active: world.activity(id).is_some_and(|a| a.active),
                     event_script: state.script.clone(),
                     // Each point less the trigger's place, x, y and z, as the engine's writer keeps it (0x00799E10).
-                    geometry: shape.map(|s| s.geometry.clone()).unwrap_or_default(),
+                    geometry: shape.map_or_default(|s| s.geometry.clone()),
                     vars: script_variable_table_write_to_save(&state.locals),
                     trigger_type: shape.map(|s| s.trigger_type),
                     // The audio regions' fields are the audio host's (`AudioNow`).

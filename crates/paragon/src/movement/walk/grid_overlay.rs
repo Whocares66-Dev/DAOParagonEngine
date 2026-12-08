@@ -95,8 +95,7 @@ pub fn read_grid(
     // a look without clicking.
     let ends: Vec<f32> = std::env::var("PARAGON_ROUTE")
         .ok()
-        .map(|s| s.split(',').filter_map(|v| v.trim().parse().ok()).collect())
-        .unwrap_or_default();
+        .map_or_default(|s| s.split(',').filter_map(|v| v.trim().parse().ok()).collect());
     if let [x1, y1, x2, y2] = ends[..] {
         let (from, to) = (Vec2::new(x1, y1), Vec2::new(x2, y2));
         let ground = walk_scene();

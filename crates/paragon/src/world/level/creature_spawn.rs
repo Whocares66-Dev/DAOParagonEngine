@@ -370,8 +370,7 @@ pub(super) fn spawn_creature(
                         models
                             .first()
                             .and_then(|m| loader.model(m))
-                            .map(|m| m.nodes().into_iter().map(|n| n.name).collect())
-                            .unwrap_or_default()
+                            .map_or_default(|m| m.nodes().into_iter().map(|n| n.name).collect())
                     } else {
                         Vec::new()
                     };

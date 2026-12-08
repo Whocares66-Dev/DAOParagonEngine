@@ -71,7 +71,7 @@ impl Plugin for TreesPlugin {
 /// The baker this crate's build made, unless PARAGON_SPT_BAKE names another; empty where the build
 /// had no x86 compiler.
 fn baker() -> Option<PathBuf> {
-    let path = std::env::var("PARAGON_SPT_BAKE").unwrap_or_else(|_| env!("PARAGON_SPT_BAKE").to_owned());
+    let path = std::env::var("PARAGON_SPT_BAKE").unwrap_or_else(|_| String::new());
     (!path.is_empty()).then(|| PathBuf::from(path))
 }
 

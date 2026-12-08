@@ -314,8 +314,7 @@ fn attach_effect_object(
     let mut nodes = Vec::new();
     let mut stack: Vec<Entity> = children
         .get(effect.owner)
-        .map(|below| below.iter().rev().collect())
-        .unwrap_or_default();
+        .map_or_default(|below| below.iter().rev().collect());
     while let Some(node) = stack.pop() {
         nodes.push(node);
         if let Ok(below) = children.get(node) {
@@ -1380,14 +1379,12 @@ pub(crate) fn spawn_effect(
 fn skipped_emitter(name: &str) -> bool {
     static SKIP: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     SKIP.get_or_init(|| {
-        std::env::var("PARAGON_VFX_SKIP")
-            .map(|v| {
-                v.split(',')
-                    .map(|s| s.trim().to_ascii_lowercase())
-                    .filter(|s| !s.is_empty())
-                    .collect()
-            })
-            .unwrap_or_default()
+        std::env::var("PARAGON_VFX_SKIP").map_or_default(|v| {
+            v.split(',')
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
     })
     .iter()
     .any(|s| s.eq_ignore_ascii_case(name))

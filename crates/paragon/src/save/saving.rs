@@ -290,8 +290,7 @@ fn quicksave_file(world: &World) -> String {
     let w = rules::rules(world);
     let character = w
         .get(w.hero())
-        .map(|h| h.name.text.clone().unwrap_or_else(|| h.tag.clone()))
-        .unwrap_or_default();
+        .map_or_default(|h| h.name.text.clone().unwrap_or_else(|| h.tag.clone()));
     paragon_core::gui::panels::saves::quicksave_name(&character)
 }
 

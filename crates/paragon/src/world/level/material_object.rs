@@ -79,8 +79,7 @@ impl MaterialObject {
             let theirs: Vec<f32> = self
                 .parameters
                 .get(name)
-                .map(|v| v.split_whitespace().filter_map(|n| n.parse().ok()).collect())
-                .unwrap_or_default();
+                .map_or_default(|v| v.split_whitespace().filter_map(|n| n.parse().ok()).collect());
             let numbers: &[f32] = match (kind, value) {
                 (ParameterKind::Float, MorphValue::Float(value)) => std::slice::from_ref(value),
                 (ParameterKind::Vector4 | ParameterKind::Vector4Array, MorphValue::Vectors(v)) => v.as_flattened(),
@@ -446,8 +445,7 @@ impl Loader<'_> {
         let numbers: Vec<f32> = object
             .parameters
             .get(name)
-            .map(|v| v.split_whitespace().filter_map(|s| s.parse().ok()).collect())
-            .unwrap_or_default();
+            .map_or_default(|v| v.split_whitespace().filter_map(|s| s.parse().ok()).collect());
         (0..count)
             .map(|i| {
                 let at = |j: usize| numbers.get(i * 4 + j).copied().unwrap_or(0.0);

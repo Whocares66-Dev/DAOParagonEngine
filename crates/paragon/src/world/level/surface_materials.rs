@@ -185,8 +185,7 @@ impl Loader<'_> {
             ambient: ambient.to_array().map(f32::to_bits),
             cube: lighting
                 .probe
-                .map(|i| self.probes[i].cube.to_ascii_lowercase())
-                .unwrap_or_default(),
+                .map_or_default(|i| self.probes[i].cube.to_ascii_lowercase()),
         };
         if let Some(found) = self.cache.statics.get(&cache_key) {
             return (found.clone(), self.instances.add(row, fed_by));
@@ -305,9 +304,7 @@ impl Loader<'_> {
         .unwrap_or_else(|| self.defaults.white.clone());
         let parameter = |name: &str| object.parameters.get(name).map(String::as_str);
         let numbers = |name: &str| -> Vec<f32> {
-            parameter(name)
-                .map(|v| v.split_whitespace().filter_map(|n| n.parse().ok()).collect())
-                .unwrap_or_default()
+            parameter(name).map_or_default(|v| v.split_whitespace().filter_map(|n| n.parse().ok()).collect())
         };
         let four = |v: &[f32], from: usize| {
             Vec4::new(
@@ -563,8 +560,7 @@ impl Loader<'_> {
             let numbers: Vec<f32> = object
                 .parameters
                 .get(name)
-                .map(|v| v.split_whitespace().filter_map(|s| s.parse().ok()).collect())
-                .unwrap_or_default();
+                .map_or_default(|v| v.split_whitespace().filter_map(|s| s.parse().ok()).collect());
             (0..count)
                 .map(|i| {
                     let at = |j: usize| numbers.get(i * 4 + j).copied().unwrap_or(0.0);

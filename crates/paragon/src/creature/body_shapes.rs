@@ -44,8 +44,7 @@ pub(crate) fn body_shapes(
                 Arc::new(
                     install
                         .read(&format!("{model}.phy"))
-                        .map(|b| daolib_sys::physics_shapes(&b))
-                        .unwrap_or_default(),
+                        .map_or_default(|b| daolib_sys::physics_shapes(&b)),
                 )
             })
             .clone();

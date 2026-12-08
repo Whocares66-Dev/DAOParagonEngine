@@ -46,7 +46,7 @@ impl Dialogue {
     pub(crate) fn follow_conversation(&mut self, world: &paragon_core::world::World, install: &daolib_sys::Index) {
         self.follow_source(install);
         if let Some(owner) = self.owner() {
-            self.owner_tag = world.get(owner).map(|o| o.tag.clone()).unwrap_or_default();
+            self.owner_tag = world.get(owner).map_or_default(|o| o.tag.clone());
         }
     }
 

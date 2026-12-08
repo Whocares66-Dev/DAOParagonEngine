@@ -140,10 +140,7 @@ pub fn spawn_level(
     commands.insert_resource(crate::render::render_path::AreaLayout(level_layout.clone()));
     // The area's world wind (core's `Wind::load_wind`, `ChunkManager::LoadWind` 0x005C8830): its file's cloth block,
     // which each cloth takes at its first update (render/cloth.rs), replacing the earlier area's.
-    let wind_name = level_layout
-        .as_ref()
-        .map(|l| l.wind.to_ascii_lowercase())
-        .unwrap_or_default();
+    let wind_name = level_layout.as_ref().map_or_default(|l| l.wind.to_ascii_lowercase());
     commands.insert_resource(crate::render::cloth::LevelClothWind(
         paragon_core::physics::cloth_wind::world_wind(&wind_name, |w| {
             install
@@ -205,15 +202,12 @@ pub fn spawn_level(
     }
     let lightmaps = std::env::var_os("PARAGON_NO_LIGHTMAPS").is_none();
     // Each room's number in the layout's room list, by its definition's name (rooms.rs).
-    let room_ids: HashMap<String, i32> = level_layout
-        .as_ref()
-        .map(|l| {
-            l.rooms
-                .iter()
-                .map(|(id, file)| (file.to_ascii_lowercase(), *id))
-                .collect()
-        })
-        .unwrap_or_default();
+    let room_ids: HashMap<String, i32> = level_layout.as_ref().map_or_default(|l| {
+        l.rooms
+            .iter()
+            .map(|(id, file)| (file.to_ascii_lowercase(), *id))
+            .collect()
+    });
     let rooms_phase = daolib_sys::profile::phase("rooms read");
     let mut light_vis: HashMap<i32, Vec<i32>> = HashMap::default();
     let mut shadow_rooms = HashMap::default();

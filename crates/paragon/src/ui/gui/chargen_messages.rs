@@ -130,7 +130,7 @@ fn appearance_sliders(
         }
     }
     let preset = loaded.as_ref().and_then(|p| p.compose(install).ok());
-    let models = loaded.as_mut().map(daolib_sys::HeadPreset::models).unwrap_or_default();
+    let models = loaded.as_mut().map_or_default(daolib_sys::HeadPreset::models);
     let name = |id: u32| talks.string(id).unwrap_or_default();
     tree.appearance = paragon_core::gui::panels::appearance::AppearanceView {
         groups: paragon_core::gui::panels::appearance::groups(&name),

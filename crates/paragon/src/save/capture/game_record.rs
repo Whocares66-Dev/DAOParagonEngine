@@ -63,7 +63,7 @@ pub fn capture_of_kind(
         .and_then(|e| world.place(e.creature))
         .or_else(|| world.place(paragon_core::game::party::selection::controlled(world.party_state())))
         .unwrap_or(h);
-    let here = world.get(h.area).map(|a| a.tag.clone()).unwrap_or_default();
+    let here = world.get(h.area).map_or_default(|a| a.tag.clone());
     // The areas the script world has objects of: each as a saved struct, the list's in its order (`WriteNextAreaToSave`
     // 0x006FA5C0, the worker's step 3), any other by id; the base's others kept.
     let mut areas: Vec<SavedArea> = Vec::new();
@@ -99,16 +99,15 @@ pub fn capture_of_kind(
     let journal_lists = world.plots().journal.write_to_save();
     let mut campaign = SavedCampaign {
         id: world.module(),
-        resource: base.map(|b| b.campaign.resource.clone()).unwrap_or_default(),
+        resource: base.map_or_default(|b| b.campaign.resource.clone()),
         creature_time_before_decay: decay_total(world, base),
         vars: module
             // Only the changed ones, as for every object (`script_variable_table_write_to_save`).
-            .map(|m| script_variable_table_write_to_save(&m.locals)) // CALL 0x005FEF26
-            .unwrap_or_default(),
+            .map_or_default(|m| script_variable_table_write_to_save(&m.locals)),
         entry_area: entry.as_ref().map_or(here, |e| e.area.clone()),
         entry_area_list: match &entry {
             Some(e) => e.area_list.clone(),
-            None => base.map(|b| b.campaign.entry_area_list.clone()).unwrap_or_default(),
+            None => base.map_or_default(|b| b.campaign.entry_area_list.clone()),
         },
         // The controlled character's place, not the hero's: an original save (Brecilian Forest, the
         // hero leading and Morrigan selected, SavegameSelectedCharacter 26306) keeps hers here, 0.8 m

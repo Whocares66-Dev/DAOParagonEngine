@@ -574,8 +574,7 @@ pub(crate) fn update_look_at(world: &mut World, frame: &mut SystemState<LookFram
             .cutscenes
             .as_ref()
             .and_then(|c| c.playing.as_ref())
-            .map(crate::conversation::cutscene::Playing::headtracks)
-            .unwrap_or_default()
+            .map_or_default(crate::conversation::cutscene::Playing::headtracks)
             .into_iter()
             .map(|(entity, track, target)| {
                 // The target actor's eyes (`GetModelPlacement` 0x007D07A0 on the target, the CALL at 0x007D0E13, its

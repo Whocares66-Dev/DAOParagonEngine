@@ -230,8 +230,7 @@ fn every_system_taking_the_randoms_is_ordered_against_the_world_pass() {
         // The other side must take the streams itself: a system reading the whole world conflicts with every write
         // but draws nothing, and is the world-writers check's, as the sentence says.
         let takes = |key: &bevy::ecs::schedule::SystemKey| systems.get(key).is_some_and(|(.., takes)| *takes);
-        let name =
-            |key: &bevy::ecs::schedule::SystemKey| systems.get(key).map(|(name, ..)| name.clone()).unwrap_or_default();
+        let name = |key: &bevy::ecs::schedule::SystemKey| systems.get(key).map_or_default(|(name, ..)| name.clone());
         let unordered: Vec<String> = schedule
             .graph()
             .conflicting_systems()

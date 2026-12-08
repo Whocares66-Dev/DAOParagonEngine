@@ -909,7 +909,7 @@ impl DrawAssets<'_> {
             images: &mut self.images,
             defaults,
             lamps,
-            probes: lights.map(|l| l.probes.clone()).unwrap_or_default(),
+            probes: lights.map_or_default(|l| l.probes.clone()),
             look,
             cache: Cache::default(),
             pending: Vec::new(),

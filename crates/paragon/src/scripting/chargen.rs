@@ -345,8 +345,7 @@ mod chargen_tests {
         let resref = |i: u32| {
             w.get(i)
                 .filter(|_| !w.item(i).is_some_and(|d| d.made))
-                .map(|o| o.resref.clone())
-                .unwrap_or_default()
+                .map_or_default(|o| o.resref.clone())
         };
         let mut abilities: Vec<i32> = w.abilities(hero).unwrap().iter().copied().collect();
         abilities.sort_unstable();

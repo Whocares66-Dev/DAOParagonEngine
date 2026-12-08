@@ -113,8 +113,7 @@ pub(crate) fn show(
                     .ok()
                     .and_then(|c| c.number())
                     .filter(|n| *n > 0.0)
-                    .map(|label| text(label as i32))
-                    .unwrap_or_default()
+                    .map_or_default(|label| text(label as i32))
             });
         }
     }

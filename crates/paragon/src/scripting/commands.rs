@@ -249,10 +249,7 @@ fn with_body<T>(
     let placeholder = Performer::new(AnimationNodeIndex::default(), Default::default());
     let holder = crate::creature::clipset::rows_holder(entity, world.get::<Draws>(entity));
     // The rows held out leave the body's trees in their place, which the rules ask whether a row of the object loops.
-    let rows_left = world
-        .get::<PlayingRows>(holder)
-        .map(PlayingRows::held_out)
-        .unwrap_or_default();
+    let rows_left = world.get::<PlayingRows>(holder).map_or_default(PlayingRows::held_out);
     rules::body_scope_or(world, entity, placeholder, |world, performer| {
         rules::body_scope(world, entity, |world, player: &mut AnimationPlayer| {
             rules::body_scope(world, entity, |world, transitions: &mut ClipSet| {

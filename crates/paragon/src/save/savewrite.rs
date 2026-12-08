@@ -381,32 +381,28 @@ use paragon_core::gui::panels::saves::{hero_folder, save_file_stem, slot_folder_
 fn meta_of(world: &World, save: &Save) -> Meta {
     let w = crate::scripting::rules::rules(world);
     let h = w.hero();
-    let character = w
-        .get(h)
-        .map(|o| {
-            o.name.text.clone().unwrap_or_else(|| {
-                let id = o.name.strref.filter(|id| *id > 0);
-                id.zip(world.get_resource::<crate::conversation::dialogue::talks::Talks>())
-                    .and_then(|(id, talks)| talks.string(id as u32))
-                    .unwrap_or_default()
-            })
+    let character = w.get(h).map_or_default(|o| {
+        o.name.text.clone().unwrap_or_else(|| {
+            let id = o.name.strref.filter(|id| *id > 0);
+            id.zip(world.get_resource::<crate::conversation::dialogue::talks::Talks>())
+                .and_then(|(id, talks)| talks.string(id as u32))
+                .unwrap_or_default()
         })
-        .unwrap_or_default();
+    });
     let (modules, module_overrides) = module_lists(world, save);
     // The area the player's controlled creature is in (`GetControlledCreatureAreaId` 0x0069D320, then `GetAreaById`):
     // the text of its name LocString, empty with no area (the local `LocString` left as made).
     let area = w
         .get(paragon_core::game::party::player::controlled_area(w))
         .filter(|a| a.kind == paragon_core::world::state::object::ObjectType::Area)
-        .map(|a| {
+        .map_or_default(|a| {
             a.name.text.clone().unwrap_or_else(|| {
                 let id = a.name.strref.filter(|id| *id > 0);
                 id.zip(world.get_resource::<crate::conversation::dialogue::talks::Talks>())
                     .and_then(|(id, talks)| talks.string(id as u32))
                     .unwrap_or_default()
             })
-        })
-        .unwrap_or_default();
+        });
     Meta {
         area,
         character,

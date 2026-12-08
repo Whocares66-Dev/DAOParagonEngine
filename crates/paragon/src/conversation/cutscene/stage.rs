@@ -15,7 +15,7 @@ use paragon_formats::stage::Stage;
 /// is no henchman's actor; with CutsceneActionStageCameraDefault (5570) the default camera of the
 /// place the action's tag names (0x007D1E10, "" where no place has it); else the tag itself.
 pub(super) fn camera_tag(x: &JumpToCamera, file: &Stage, cut: &Cutscene, henchman: Option<usize>) -> String {
-    let default_of = |place: &str| file.place(place).map(|p| p.default_camera.clone()).unwrap_or_default();
+    let default_of = |place: &str| file.place(place).map_or_default(|p| p.default_camera.clone());
     if x.henchman {
         let Some(actor) = henchman.and_then(|i| cut.actors.get(i)) else {
             return String::new();
@@ -203,18 +203,16 @@ pub(super) fn set_stage_by_tag(
 ) -> Option<(Vec3, Quat)> {
     // The area's StageList as `ReadAreaFields` keeps it: each entry's facing is its orientation's `GetYAxis`
     // (0x00682A70).
-    let entries: Vec<paragon_core::game_modes::staging::StageEntry> = area
-        .map(|a| {
-            a.stages
-                .iter()
-                .map(|s| paragon_core::game_modes::staging::StageEntry {
-                    tag: &s.tag,
-                    at: s.at.core(),
-                    facing: paragon_core::math::Quat::from_xyzw(s.turn.x, s.turn.y, s.turn.z, s.turn.w).y_axis(),
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let entries: Vec<paragon_core::game_modes::staging::StageEntry> = area.map_or_default(|a| {
+        a.stages
+            .iter()
+            .map(|s| paragon_core::game_modes::staging::StageEntry {
+                tag: &s.tag,
+                at: s.at.core(),
+                facing: paragon_core::math::Quat::from_xyzw(s.turn.x, s.turn.y, s.turn.z, s.turn.w).y_axis(),
+            })
+            .collect()
+    });
     let stage = paragon_core::game_modes::staging::set_stage_by_tag(
         stage_res_ref,
         stage_name,

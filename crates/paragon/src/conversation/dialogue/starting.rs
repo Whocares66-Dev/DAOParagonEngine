@@ -127,7 +127,7 @@ pub(super) fn talk_key(
         .filter(|(_, d, _)| *d < 4.0)
         .min_by(|a, b| a.1.total_cmp(&b.1));
     if let Some((id, _, file)) = nearest {
-        let tag = world.get(id).map(|o| o.tag.clone()).unwrap_or_default();
+        let tag = world.get(id).map_or_default(|o| o.tag.clone());
         Some(StartConversation {
             owner: id,
             other: paragon_core::scripting::value::OBJECT_INVALID,

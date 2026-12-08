@@ -124,8 +124,7 @@ impl AudioNow {
                     Some((_, regions)) => regions
                         .iter()
                         .find(|(r, _)| *r == i)
-                        .map(|(_, l)| l.iter().map(sound_of).collect())
-                        .unwrap_or_default(),
+                        .map_or_default(|(_, l)| l.iter().map(sound_of).collect()),
                     None => t.sounds.iter().map(sound_of).collect(),
                 };
                 let music = (t.kind == 5).then(|| {
@@ -184,16 +183,14 @@ impl AudioNow {
         let shown = world.get_resource::<crate::world::level::AreaToShow>()?.0.as_ref()?;
         let music = world
             .get_resource::<crate::audio::music::Music>()
-            .map(crate::audio::music::Music::saved_regions)
-            .unwrap_or_default();
+            .map_or_default(crate::audio::music::Music::saved_regions);
         // Its own sound objects, the ones its load made (the area object shown, while it is this area).
         let objects = world
             .get_resource::<crate::world::level::ShownArea>()
             .and_then(|s| s.0)
             .and_then(|id| world.get_resource::<crate::world::area::KeptAreas>()?.0.get(&id))
             .filter(|k| k.area.tag.eq_ignore_ascii_case(&shown.tag))
-            .map(|k| k.sounds.clone())
-            .unwrap_or_default();
+            .map_or_default(|k| k.sounds.clone());
         Some(Self::of_area(world, shown, &music, &objects))
     }
 

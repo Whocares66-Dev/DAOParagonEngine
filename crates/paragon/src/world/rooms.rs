@@ -154,8 +154,7 @@ fn update_area_rooms(world: &mut World, objects: &mut QueryState<&'static Draws>
     if ground.is_changed() {
         let name = world
             .get_resource::<LevelName>()
-            .map(|l| l.0.to_ascii_lowercase())
-            .unwrap_or_default();
+            .map_or_default(|l| l.0.to_ascii_lowercase());
         let (sees, connects) = ground.room_lists();
         let lists = |m: &HashMap<i32, Vec<i32>>| m.iter().map(|(k, v)| (*k, v.clone())).collect();
         **vis = RoomVisibility(paragon_core::world::rooms::RoomVisibility::for_level(

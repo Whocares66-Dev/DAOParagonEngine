@@ -84,15 +84,13 @@ pub(in crate::scripting) fn apply_mode_trees(world: &mut World, trees: &mut Syst
             }
             let mut orders = w
                 .creature_mut(id)
-                .map(paragon_core::game::performing::due_tree_orders)
-                .unwrap_or_default();
+                .map_or_default(paragon_core::game::performing::due_tree_orders);
             if new_figure {
                 orders.extend(paragon_core::game::abilities::held::reapply_animation_trees(w, id));
             }
             orders.extend(
                 w.creature_mut(id)
-                    .map(paragon_core::game::performing::due_blend_tree_changes)
-                    .unwrap_or_default()
+                    .map_or_default(paragon_core::game::performing::due_blend_tree_changes)
                     .into_iter()
                     .map(|(name, kind)| TreeOrder::Apply { kind, name }),
             );

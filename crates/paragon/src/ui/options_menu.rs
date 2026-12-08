@@ -327,7 +327,7 @@ pub fn key_remap(
     if t.key_descriptions.is_empty() && talks.is_some() {
         t.key_descriptions = Action::ALL
             .into_iter()
-            .map(|a| (a.name().to_owned(), a.description().map(string).unwrap_or_default()))
+            .map(|a| (a.name().to_owned(), a.description().map_or_default(string)))
             .collect();
     }
     let records = &*records.get_or_insert_with(|| key_records(&install.0));
@@ -346,7 +346,7 @@ pub fn key_remap(
     }
     if remap.is_changed() {
         t.remapping = remap.0.clone();
-        t.remapping_error = remap.error.map(|r| r.text(string)).unwrap_or_default();
+        t.remapping_error = remap.error.map_or_default(|r| r.text(string));
     }
 }
 

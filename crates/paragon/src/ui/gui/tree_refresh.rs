@@ -192,7 +192,7 @@ pub(super) fn refresh_tree(
         paragon_core::gui::tree::ContainerView {
             id: c,
             tag: o.map_or_else(String::new, |o| o.tag.clone()),
-            name: o.map(|o| o.name.get_text(|id| talks.string(id))).unwrap_or_default(),
+            name: o.map_or_default(|o| o.name.get_text(|id| talks.string(id))),
             items,
             can_add,
             has_plot_items,
@@ -278,7 +278,7 @@ pub(super) fn refresh_tree(
         .map(|s| {
             let (markup, markdown) = paragon_core::game::store::marks(w, s);
             let o = w.get(s);
-            let name = o.map(|o| o.name.get_text(|id| talks.string(id))).unwrap_or_default();
+            let name = o.map_or_default(|o| o.name.get_text(|id| talks.string(id)));
             paragon_core::gui::tree::StoreView {
                 id: s,
                 name,
@@ -614,8 +614,7 @@ pub(super) fn refresh_tree(
                 .quickbars
                 .get(&selected_id)
                 .and_then(|bar| bar.slots.get(&(bar.current, n as i32)))
-                .map(|record| record.tag.clone())
-                .unwrap_or_default();
+                .map_or_default(|record| record.tag.clone());
             slot.cooling = cooling(slot.ability, &tag);
             slot.pending = slot.ability != 0 && pending(slot.ability, &tag);
             // The slot's ability instance's IsError and Error, as the quickbar's step last published them
@@ -661,7 +660,7 @@ pub(super) fn refresh_tree(
                 .clone();
             if let Some(view) = item_view(w, &install.0, &talks, &mut item_names, source) {
                 slot.icon = view.icon.clone();
-                slot.ref_template = w.get(source).map(|o| o.resref.clone()).unwrap_or_default();
+                slot.ref_template = w.get(source).map_or_default(|o| o.resref.clone());
                 slot.source = Some(view);
             }
             slot.cooling = cooling(ability, tag);

@@ -391,8 +391,7 @@ fn playing_hero(
 /// The creature's name as typed, which a save's sidecar keeps and the engine's folder name is made from.
 fn hero_raw_name(w: &paragon_core::world::World) -> String {
     w.get(w.hero())
-        .map(|h| h.name.text.clone().unwrap_or_else(|| h.tag.clone()))
-        .unwrap_or_default()
+        .map_or_default(|h| h.name.text.clone().unwrap_or_else(|| h.tag.clone()))
 }
 
 /// Which character [`refresh`] chooses once the hero list is made again.
@@ -839,8 +838,7 @@ pub fn write_meta(world: &World, name: &str, save_name: String) {
     let h = w.hero();
     let area = world
         .get_resource::<crate::ui::gui::SharedTree>()
-        .map(|t| t.0.lock().unwrap().area.clone())
-        .unwrap_or_default();
+        .map_or_default(|t| t.0.lock().unwrap().area.clone());
     let meta = OwnMeta {
         name: save_name,
         hero: hero_raw_name(w),

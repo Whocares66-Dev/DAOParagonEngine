@@ -1445,7 +1445,7 @@ mod tests {
             assert!(route.barred.is_none(), "{route:?}");
             let end = route.points.last().expect("an end").xy();
             assert!(end.distance(to.core()) < 1.5, "{end:?}");
-            let points = route.points.clone().glam();
+            let points = route.points.glam();
             let walked = walk(&points);
             assert!(walked.distance(end.glam()) < 0.05, "to {to:?}: {walked:?}");
         }

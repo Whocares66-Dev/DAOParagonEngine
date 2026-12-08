@@ -173,14 +173,14 @@ pub fn map_view(
     if front_end != 2 {
         return told;
     }
-    let layout = level.map(|l| l.0.clone()).unwrap_or_default();
+    let layout = level.map_or_default(|l| l.0.clone());
     if layout.is_empty() {
         return told;
     }
     let hero = world.place(world.hero());
     let hero_area = hero.and_then(|h| world.get(h.area));
     // The area's resref (+0x80), which names the map's picture where the level has no `_mmi.gff`.
-    let resref = hero_area.map(|a| a.resref.clone()).unwrap_or_default();
+    let resref = hero_area.map_or_default(|a| a.resref.clone());
     if cache
         .as_ref()
         .is_none_or(|(l, r, m)| *l != layout || *r != resref || m.is_none())
@@ -190,7 +190,7 @@ pub fn map_view(
     }
     let map = cache.as_ref().and_then(|(_, _, m)| m.clone()).unwrap_or_default();
     // The fog: the grid of the player's area, the cell of the controlled creature marked as it changes (0x007C9D20).
-    let tag = hero_area.map(|a| a.tag.to_ascii_lowercase()).unwrap_or_default();
+    let tag = hero_area.map_or_default(|a| a.tag.to_ascii_lowercase());
     if !tag.is_empty() && (fog.tag != tag || fog.layout != layout || fog.grid.is_none() && !map.texture.is_empty()) {
         // The save tree's record of an area is what it kept before this session.
         let saved = |tag: &str| saves.as_deref().and_then(|t| t.area(tag)).map(|a| a.explored);
@@ -437,8 +437,7 @@ pub fn world_map_view(
             .copied()
             .find(|r| *r == kind)
             .and_then(|r| install.0.worksheet_cell(171, r, "Map").ok()?.text().map(str::to_owned))
-            .map(|n| map_image_name(&n, &daolib_sys::language(), |file| install.0.has(file)))
-            .unwrap_or_default()
+            .map_or_default(|n| map_image_name(&n, &daolib_sys::language(), |file| install.0.has(file)))
     };
     // What the movie wrote: a pin's RecentlyActivated, kept on the pin (it clears it once the flash is shown).
     paragon_core::gui::panels::world_map::take_recently_activated(&mut t, &mut world_map);

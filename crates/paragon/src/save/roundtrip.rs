@@ -108,9 +108,7 @@ fn put_area(world: &mut World, saved: &SavedArea, install: &daolib_sys::Index) -
         paragon_core::math::Vec3::ZERO,
     );
     // The area's own variables from its `.are`, the file's over them, as the host's spawn_area does.
-    let declared = crate::world::area::Area::read(install, &saved.tag)
-        .map(|a| a.declared_locals())
-        .unwrap_or_default();
+    let declared = crate::world::area::Area::read(install, &saved.tag).map_or_default(|a| a.declared_locals());
     if let Some(a) = world.script_state_mut(area) {
         a.locals = declared.clone();
     }
@@ -284,15 +282,13 @@ fn keep(name: &str, bytes: &[u8]) {
 
 /// The saves PARAGON_TEST_SAVE names (comma separated).
 fn names() -> Vec<String> {
-    std::env::var("PARAGON_TEST_SAVE")
-        .map(|v| {
-            v.split(',')
-                .map(str::trim)
-                .filter(|n| !n.is_empty())
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default()
+    std::env::var("PARAGON_TEST_SAVE").map_or_default(|v| {
+        v.split(',')
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .map(str::to_owned)
+            .collect()
+    })
 }
 
 /// Written over the file it was read from, with no play: nothing differs.

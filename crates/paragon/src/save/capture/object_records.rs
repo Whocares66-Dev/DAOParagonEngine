@@ -296,7 +296,7 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         roam_center: c.roam.as_ref().map_or([0.0; 3], |r| r.position.to_array()),
         // The pool reference (+0xB60): the name (0x405E) is the resource's, with its extension, as the exe's CreatePool
         // keeps it.
-        pool_name: c.pool.as_ref().map(|p| p.name.clone()).unwrap_or_default(),
+        pool_name: c.pool.as_ref().map_or_default(|p| p.name.clone()),
         pool_available: c.pool.as_ref().map(|p| p.available),
         has_stats: !own_properties.is_empty(),
         spells,
@@ -385,7 +385,7 @@ pub(super) fn placeable_of(world: &World, id: u32, o: &Object, place: &Place, li
         plot: standing.protection.plot,
         health: h.durability.health as f32,
         max_health: h.durability.max_health as f32,
-        event_script: world.script_state(id).map(|s| s.script.clone()).unwrap_or_default(),
+        event_script: world.script_state(id).map_or_default(|s| s.script.clone()),
         items: items_of(world, world.holdings(id).map_or(&[][..], |h| &h.inventory[..])),
         max_items: Some(world.max_slots(id)), // CALL 0x007CA82B
         treasure_group: h.container.treasure_category,
@@ -415,11 +415,10 @@ pub(super) fn placeable_of(world: &World, id: u32, o: &Object, place: &Place, li
         // The object's +0x3CC, written wherever the struct has the field (`HasField` tested at 0x0074D7B3, SetFloat
         // 0x3F86 at 0x0074D7C3).
         interaction_radius: Some(place.interaction_radius),
-        effects: world.effects(id).map(effects_of).unwrap_or_default(),
+        effects: world.effects(id).map_or_default(effects_of),
         vars: world
             .script_state(id)
-            .map(|s| script_variable_table_write_to_save(&s.locals))
-            .unwrap_or_default(), // CALL 0x006980E8
+            .map_or_default(|s| script_variable_table_write_to_save(&s.locals)), // CALL 0x006980E8
         commands,
         current_command,
         current_subactions,
@@ -432,17 +431,14 @@ pub(super) fn placeable_of(world: &World, id: u32, o: &Object, place: &Place, li
 /// +0x478), its buy lists in their order (16154 +0x480, 16155 +0x490), and its stock with the repository's MaxItems
 /// (16156). Its variables are not saved (the struct has none), nor its items' trade state (item +0x5C0).
 pub(super) fn store_of(world: &World, id: u32, o: &Object, place: &Place) -> SavedStore {
-    let d = world
-        .store(id)
-        .map(paragon_core::game::store::Store::fields)
-        .unwrap_or_default();
+    let d = world.store(id).map_or_default(paragon_core::game::store::Store::fields);
     let rows = |l: &[i32]| l.iter().map(|r| *r as u32).collect();
     SavedStore {
         id,
         template: o.resref.clone(),
         tag: o.tag.clone(),
         position: place.position.to_array(),
-        event_script: world.script_state(id).map(|s| s.script.clone()).unwrap_or_default(),
+        event_script: world.script_state(id).map_or_default(|s| s.script.clone()),
         markup: d.markup,
         markdown: d.markdown,
         gold: d.money,

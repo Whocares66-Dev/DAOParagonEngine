@@ -350,7 +350,7 @@ impl Pen {
             (
                 lamps,
                 fills_from,
-                level_lights.as_ref().map(|l| l.probes.clone()).unwrap_or_default(),
+                level_lights.as_ref().map_or_default(|l| l.probes.clone()),
             )
         };
         let mut pen = Self {

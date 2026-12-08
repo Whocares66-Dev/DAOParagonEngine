@@ -132,8 +132,7 @@ pub(super) fn spawn_model_tree(
             .install
             .read(&format!("{}.mmh", file.to_ascii_lowercase()))
             .and_then(|bytes| daolib_sys::Effect::parse(&bytes))
-            .map(|e| e.items.iter().map(|i| i.crust_hook).collect())
-            .unwrap_or_default()
+            .map_or_default(|e| e.items.iter().map(|i| i.crust_hook).collect())
     } else {
         Vec::new()
     };
@@ -354,7 +353,7 @@ pub(super) fn spawn_model_tree(
                             .map_or(Vec4::ZERO, |v| Vec4::from_array(*v))
                     }),
                     tattoo: {
-                        let mut parameters = vector("mml_vTattooParameters").map(<[_]>::to_vec).unwrap_or_default();
+                        let mut parameters = vector("mml_vTattooParameters").map_or_default(<[_]>::to_vec);
                         if let Some(block) = assembly.tattoo_colours
                             && node.name.eq_ignore_ascii_case("facem1")
                         {

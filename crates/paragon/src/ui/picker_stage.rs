@@ -296,10 +296,7 @@ fn clone_looks(
                 .map(|(_, row)| row)
                 .collect()
         });
-        let worn = look
-            .as_mut()
-            .map(|l| std::mem::take(&mut l.equipment))
-            .unwrap_or_default();
+        let worn = look.as_mut().map_or_default(|l| std::mem::take(&mut l.equipment));
         let made = create_stage_clone(
             worn,
             |item: &daolib_sys::LookItem| item.slot,

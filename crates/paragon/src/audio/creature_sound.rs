@@ -638,8 +638,7 @@ pub(crate) fn movement_sound_turns(world: &mut World, frame: &mut bevy::ecs::sys
     let _phase = daolib_sys::profile::phase("sys creature_sound::movement_sound_turns");
     let turns = world
         .get_resource_mut::<crate::creature::update_gate::ClientAiMaster>()
-        .map(|mut client| std::mem::take(&mut client.turns))
-        .unwrap_or_default();
+        .map_or_default(|mut client| std::mem::take(&mut client.turns));
     if !rules::has_rules(world) {
         return;
     }

@@ -759,8 +759,7 @@ impl Playing {
         self.actors
             .iter_mut()
             .find(|a| a.entity == Some(entity))
-            .map(|a| std::mem::take(&mut a.state.head_steps))
-            .unwrap_or_default()
+            .map_or_default(|a| std::mem::take(&mut a.state.head_steps))
     }
 
     /// What `RealignOrientation` (0x007D0850) asks of the look-at of the entity that is a head-tracking actor's (an

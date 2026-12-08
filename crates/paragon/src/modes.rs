@@ -240,8 +240,7 @@ mod tests {
                 }
                 let names: bevy::platform::collections::HashMap<_, String> = schedule
                     .systems()
-                    .map(|systems| systems.map(|(key, system)| (key, system.name().to_string())).collect())
-                    .unwrap_or_default();
+                    .map_or_default(|systems| systems.map(|(key, system)| (key, system.name().to_string())).collect());
                 schedule
                     .graph()
                     .conflicting_systems()

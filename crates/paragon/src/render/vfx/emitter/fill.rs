@@ -170,7 +170,7 @@ pub(crate) fn write_quads(
             binormals.push(binormal.to_array());
         }
     }
-    let bounds = bounds_of(&positions)?;
+    let bounds = bounds_of(positions)?;
     positions.resize(vertices, UNUSED_POSITION);
     uvs.resize(vertices, UNUSED_UV);
     frames.resize(vertices, UNUSED_FRAME);

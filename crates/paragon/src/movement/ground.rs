@@ -371,7 +371,7 @@ impl Ground {
             .read(&format!("{level}.arl"))
             .and_then(|bytes| daolib_sys::LevelLayout::parse(&bytes))
             .ok();
-        let (sees, connects) = layout.as_ref().map(|l| room_visibility(install, l)).unwrap_or_default();
+        let (sees, connects) = layout.as_ref().map_or_default(|l| room_visibility(install, l));
         let list: Vec<i32> = layout.iter().flat_map(|l| l.rooms.iter()).map(|(id, _)| *id).collect();
         let chunked = layout.as_ref().is_some_and(|l| l.chunked);
         let (collision, static_physics) = match ground {
@@ -934,7 +934,7 @@ impl Ground {
     /// the layout's list, whether or not a room's `.rml` was read), else the layout chunk (`GetLayoutChunk`
     /// 0x005CA100), whose id is [`paragon_core::world::rooms::LAYOUT_CHUNK`]. Always a room.
     pub fn room_at(&self, at: [f32; 3]) -> i32 {
-        let hits = self.0.collision.read().map(|c| c.room_hits(at)).unwrap_or_default();
+        let hits = self.0.collision.read().map_or_default(|c| c.room_hits(at));
         paragon_core::world::rooms::room_from_hits(&hits, &|room| self.0.room_masks.contains_key(&room))
     }
 
@@ -1259,7 +1259,7 @@ pub(crate) fn placeable_shapes(
             Some((prop, _)) => {
                 // The model its shapes were made from, kept since.
                 let model = models
-                    .get(&(appearance, corpse.clone().unwrap_or_default()))
+                    .get(&(appearance, corpse.unwrap_or_default()))
                     .and_then(|m| m.as_deref());
                 ground.apply_shapes(prop, shapes, model);
                 added.insert(id, (prop, shapes));

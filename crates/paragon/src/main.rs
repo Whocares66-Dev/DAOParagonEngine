@@ -56,15 +56,16 @@ pub(crate) fn default_game_install() -> PathBuf {
 }
 
 /// When the process began its work, for the load report.
-static PROCESS_START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+#[derive(Resource)]
+struct ProcessStart(std::time::Instant);
 
 /// PARAGON_PROFILE: the load phases' table once the first frame has begun, and each frame over a quarter of a second
 /// in the first minute (the pipelines compiling, the assets reaching the GPU).
-fn load_report(mut frames: Local<u32>, time: Res<Time<Real>>, images: Res<Assets<Image>>) {
+fn load_report(mut frames: Local<u32>, time: Res<Time<Real>>, images: Res<Assets<Image>>, start: Res<ProcessStart>) {
     if !daolib_sys::profile::enabled() {
         return;
     }
-    let at = PROCESS_START.get().map_or(0.0, |s| s.elapsed().as_secs_f32());
+    let at = start.0.elapsed().as_secs_f32();
     if *frames == 0 {
         info!(
             "first frame begins {at:.2} s after the index began
@@ -101,31 +102,33 @@ fn load_report(mut frames: Local<u32>, time: Res<Time<Real>>, images: Res<Assets
 #[derive(bevy::ecs::schedule::ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
 struct Mark(&'static str);
 
+/// Timing shared by the profiling schedules within one app.
+#[derive(Resource, Default)]
+struct StageTimings {
+    last: Option<std::time::Instant>,
+    sums: Vec<(&'static str, f64)>,
+    frames: u32,
+}
+
 /// PARAGON_PROFILE: logs a main schedule that took over a quarter of a second, by the marks about it.
 fn stage_marks(app: &mut App) {
     use bevy::app::{First, Last, PostUpdate, PreUpdate, Update};
     use bevy::ecs::schedule::ScheduleLabel;
-    static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
-    // The steady state: each stage's average time between marks, and the frame's, logged every 120 frames.
-    static SUMS: std::sync::Mutex<Vec<(&'static str, f64)>> = std::sync::Mutex::new(Vec::new());
-    static FRAMES: std::sync::Mutex<u32> = std::sync::Mutex::new(0);
     fn mark(app: &mut App, after: impl ScheduleLabel + Clone, name: &'static str) {
         app.add_schedule(Schedule::new(Mark(name)));
-        app.add_systems(Mark(name), move || {
+        app.add_systems(Mark(name), move |mut timings: ResMut<StageTimings>| {
+            let StageTimings { last, sums, frames } = &mut *timings;
             let now = std::time::Instant::now();
-            let mut last = LAST.lock().unwrap();
             if let Some(before) = last.replace(now) {
                 let took = now.duration_since(before).as_secs_f32();
                 if took > 0.25 {
                     info!("{name} came {took:.2} s after the mark before");
                 }
-                let mut sums = SUMS.lock().unwrap();
                 match sums.iter_mut().find(|(n, _)| *n == name) {
                     Some(entry) => entry.1 += f64::from(took),
                     None => sums.push((name, f64::from(took))),
                 }
                 if name == "after Last" {
-                    let mut frames = FRAMES.lock().unwrap();
                     *frames += 1;
                     if *frames >= 120 {
                         let line: Vec<String> = sums
@@ -143,6 +146,7 @@ fn stage_marks(app: &mut App) {
             .resource_mut::<bevy::app::MainScheduleOrder>()
             .insert_after(after, Mark(name));
     }
+    app.init_resource::<StageTimings>();
     mark(app, First, "after First");
     mark(app, PreUpdate, "after PreUpdate");
     mark(app, Update, "after Update");
@@ -206,7 +210,6 @@ fn build_app() -> Result<App, String> {
         .unwrap_or_else(|| if start.front_end { "char_stage" } else { "den000d" }.into());
     let game = std::env::var("PARAGON_GAME").map_or_else(|_| default_game_install(), PathBuf::from);
     let began = std::time::Instant::now();
-    let _ = PROCESS_START.set(began);
     let mut options = ui::options::load();
     let index = read_install(&game, &mut options)?;
     let warm = warm_up(index.clone());
@@ -227,6 +230,7 @@ fn build_app() -> Result<App, String> {
         );
     }
     let mut app = App::new();
+    app.insert_resource(ProcessStart(began));
     app.set_error_handler(creature::figure::entity_gone_is_not_fatal);
     // The world's clock steps at most 0.1 s a frame, as the engine's (EC::WorldTimer::Update 0x00A358F0): below 10 fps
     // its world runs slow rather than leaping. Bevy's own cap is 0.25 s; TimePlugin keeps a Time<Virtual> already
@@ -728,14 +732,18 @@ fn insert_start(app: &mut App, loaded: Option<save::savegame::LoadedGame>, start
 /// app's plugins made, the renderer waited for, the start-up schedules run.
 fn add_start_marks(app: &mut App) {
     stage_marks(app);
-    let at = || PROCESS_START.get().map_or(0.0, |s| s.elapsed().as_secs_f32());
-    app.add_systems(PreStartup, move || {
-        info!("start-up schedules begin {:.2} s after the index began", at());
+    let at = |start: Res<ProcessStart>| start.0.elapsed().as_secs_f32();
+    app.add_systems(PreStartup, move |start: Res<ProcessStart>| {
+        info!("start-up schedules begin {:.2} s after the index began", at(start));
     });
-    app.add_systems(PostStartup, move || {
-        info!("start-up schedules end {:.2} s after the index began", at());
+    app.add_systems(PostStartup, move |start: Res<ProcessStart>| {
+        info!("start-up schedules end {:.2} s after the index began", at(start));
     });
-    info!("the app's plugins built {:.2} s after the index began", at());
+    let start = app.world().resource::<ProcessStart>();
+    info!(
+        "the app's plugins built {:.2} s after the index began",
+        start.0.elapsed().as_secs_f32()
+    );
 }
 
 /// The main window's title, the string at 0x00AE0758: `Eclipse::PlatformWin32::CreateMainWindow` sets it with
@@ -1179,6 +1187,28 @@ fn screenshot_and_quit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profiling_marks_share_state_within_each_app() {
+        let mut first = App::new();
+        stage_marks(&mut first);
+        let mut second = App::new();
+        stage_marks(&mut second);
+        first.update();
+        let timings = first.world().resource::<StageTimings>();
+        assert_eq!(timings.frames, 1);
+        assert_eq!(timings.sums.len(), 4);
+        assert!(second.world().resource::<StageTimings>().last.is_none());
+        second.update();
+        assert_eq!(second.world().resource::<StageTimings>().frames, 1);
+        for _ in 1..120 {
+            first.update();
+        }
+        let timings = first.world().resource::<StageTimings>();
+        assert_eq!(timings.frames, 0);
+        assert!(timings.sums.is_empty());
+        assert_eq!(second.world().resource::<StageTimings>().frames, 1);
+    }
 
     fn platform(full_screen: bool, clipped: bool) -> Platform {
         Platform(paragon_core::app::platform::Platform { full_screen, clipped })

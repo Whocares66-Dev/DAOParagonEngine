@@ -157,16 +157,13 @@ pub(crate) fn gate(world: &mut World, frame: &mut SystemState<GateFrame>, stores
     }
     // `CCCreature::SetVisible` (0x006AA890) and `SetShownInRoom` (0x006A0EA0) store the throttle's accumulator inside
     // the rule's call: each store made since the last pass, the last of each creature's.
-    let stored: HashMap<u32, ThrottleStore> = stores
-        .get(world)
-        .map(|stores| {
-            stores
-                .iter()
-                .filter(|(_, store)| store.is_changed())
-                .map(|(id, store)| (id.0, *store))
-                .collect()
-        })
-        .unwrap_or_default();
+    let stored: HashMap<u32, ThrottleStore> = stores.get(world).map_or_default(|stores| {
+        stores
+            .iter()
+            .filter(|(_, store)| store.is_changed())
+            .map(|(id, store)| (id.0, *store))
+            .collect()
+    });
     let install = crate::world::level::Install::of(world);
     let data = InstallData::of(install.as_deref());
     let w = rules::rules(world);
