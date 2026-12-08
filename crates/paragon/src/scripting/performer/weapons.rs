@@ -202,16 +202,20 @@ pub(in crate::scripting) fn move_weapons(
     };
     let now = clock.now as f32;
     for (draws, mut performer) in &mut creatures {
-        if ids.get(draws.0).is_err() {
-            continue;
-        }
         let Some((began, row, fired)) = performer.drawing else {
             continue;
         };
+        if ids.get(draws.0).is_err() {
+            continue;
+        }
         let length = performer.clips.get(&row).map_or(0.0, |c| c.1);
         let seen = now - began;
         let events = performer.events.get(&row).map_or(&[][..], Vec::as_slice);
         let due = paragon_core::game::performing::events_due(events, fired, seen);
+        let playing = seen < length;
+        if due.is_empty() && playing {
+            continue;
+        }
         let mut creature = objects.get_mut(draws.0).ok();
         if let Some(c) = creature.as_deref_mut() {
             for &(_, id) in due {
@@ -219,7 +223,7 @@ pub(in crate::scripting) fn move_weapons(
             }
         }
         let fired = fired + due.len();
-        performer.drawing = (seen < length).then_some((began, row, fired));
+        performer.drawing = playing.then_some((began, row, fired));
         if performer.drawing.is_none() {
             let (state, unsheathed) = creature.as_deref().map_or(
                 (paragon_core::game::combat::combat_data::CombatState::Out, false),
@@ -258,7 +262,10 @@ pub(in crate::scripting) fn hang_weapons(
             continue;
         }
         performer.hung = drawn;
-        for w in weapons.of(entity).iter().flat_map(|w| &w.0).filter(|_| !acting) {
+        if acting {
+            continue;
+        }
+        for w in weapons.of(entity).iter().flat_map(|w| &w.0) {
             let (node, at) = if w.of_hands(drawn) {
                 w.drawn.unwrap_or(w.sheathed)
             } else {
@@ -317,7 +324,7 @@ mod figure_tests {
             Performer::new(AnimationNodeIndex::new(1), HashMap::default()),
         );
         let mut player = std::mem::take(&mut *world.get_mut::<AnimationPlayer>(entity).unwrap());
-        set_weapon_state(rules::rules_mut(world), &mut performer, &mut player, id, 1, 0.0);
+        set_weapon_state(rules::rules(world), &mut performer, &mut player, id, 1, 0.0);
         *world.get_mut::<Performer>(entity).unwrap() = performer;
         *world.get_mut::<AnimationPlayer>(entity).unwrap() = player;
     }
@@ -416,9 +423,9 @@ mod figure_tests {
         // host's `apply_mode_trees`); the frames after, and the clip's end, take nothing back: it writes no combat
         // flag.
         {
-            let w = rules::rules_mut(app.world_mut());
+            let mut creature = creature_data(&mut app, id);
             for event in [3, 4] {
-                paragon_core::world::creature::drawn_weapons::equip_animation_event(w.creature_mut(id).unwrap(), event);
+                paragon_core::world::creature::drawn_weapons::equip_animation_event(&mut creature, event);
             }
         }
         for _ in 0..5 {
@@ -465,7 +472,7 @@ mod figure_tests {
             draw_on_the_move(&mut app, entity, id);
             // Frames of a tenth of a second to well past the clip's end.
             for frame in 1..=20 {
-                rules::rules_mut(app.world_mut()).clock_mut().now = f64::from(frame) * 0.1;
+                app.world_mut().resource_mut::<WorldClock>().now = f64::from(frame) * 0.1;
                 app.update();
                 if frame >= 3 {
                     assert!(
@@ -492,7 +499,7 @@ mod figure_tests {
         app.update();
         assert_eq!(holder_parent(&app, &drawn), drawn.bones[0]);
         let drawn = change_shape(app.world_mut(), entity, true);
-        rules::rules_mut(app.world_mut()).tick(1.0);
+        app.world_mut().resource_mut::<WorldClock>().advance(1.0);
         app.update();
         assert_eq!(
             holder_parent(&app, &drawn),
@@ -500,7 +507,7 @@ mod figure_tests {
             "the second event sheathes the new figure's"
         );
         let drawn = change_shape(app.world_mut(), entity, false);
-        rules::rules_mut(app.world_mut()).tick(2.0);
+        app.world_mut().resource_mut::<WorldClock>().advance(2.0);
         app.update();
         assert!(dangling(app.world_mut()).is_empty());
         assert!(app.world().get::<Weapons>(drawn.figure).is_none());
@@ -531,20 +538,28 @@ mod figure_tests {
             let w = rules::rules(app.world());
             w.creature(id).unwrap().combat.weapons_drawn()
         };
-        rules::rules_mut(app.world_mut()).tick(0.4);
+        app.world_mut().resource_mut::<WorldClock>().advance(0.4);
         app.update();
         assert_eq!(parents(&app), (drawn.bones[1], drawn.bones[0]), "the shield first");
         assert!(!counted(&app));
-        rules::rules_mut(app.world_mut()).tick(0.7);
+        app.world_mut().resource_mut::<WorldClock>().advance(0.7);
         app.update();
         assert_eq!(parents(&app), (drawn.bones[0], drawn.bones[0]));
         assert!(counted(&app));
     }
 
+    fn creature_data(app: &mut App, id: u32) -> Mut<'_, CreatureData> {
+        let world = app.world_mut();
+        let entity = world
+            .resource::<paragon_core::world::state::object_table::Objects>()
+            .entity(id)
+            .unwrap();
+        world.get_mut::<CreatureData>(entity).unwrap()
+    }
+
     /// One hand's drawn byte, the other's left as it is.
     fn hand(app: &mut App, id: u32, which: DrawnHand, drawn: bool) {
-        let w = rules::rules_mut(app.world_mut());
-        w.creature_mut(id).unwrap().combat.set_weapons_drawn(drawn, which);
+        creature_data(app, id).combat.set_weapons_drawn(drawn, which);
     }
 
     /// An app that only hangs the weapons, and a creature in it.

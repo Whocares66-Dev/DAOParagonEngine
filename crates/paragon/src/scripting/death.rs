@@ -15,19 +15,27 @@
 use super::install_data::InstallData;
 use super::objects::Draws;
 use super::performer::{BLEND, Performer, TRANSITION_BLEND, clips::load_row};
-use super::{creature_clock, rules};
+use super::rules;
 use crate::creature::clipset::{ClipSet, Next, PAUSE_ROW};
-use bevy::ecs::system::{SystemParam, SystemState};
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use paragon_core::animation::{StepRows, animation_step_length, body_animation_loops};
+use paragon_core::animation::playing::PlayingRows;
+use paragon_core::animation::sync_align::SyncAlign;
+use paragon_core::animation::{StateRows, StepRows, animation_step_length, body_animation_loops};
 use paragon_core::game::combat::CreatureData;
-use paragon_core::game::effects::death::{DeathNotice, DeathPlay, DeathRestart};
+use paragon_core::game::effects::animation::object_animation_loops;
+use paragon_core::game::effects::death::{self, DeathNotice, DeathPlay, DeathRestart};
 use paragon_core::game::performing::row_transition;
-use paragon_core::world::state::object::Object;
+use paragon_core::game::sync;
+use paragon_core::world::game::Data;
+use paragon_core::world::state::death_effect::Deaths;
+use paragon_core::world::state::effects_holder::Effects;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object::place::Place;
+use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::ObjectId;
 use paragon_core::world::state::timer::WorldClock;
+use std::sync::Arc;
 
 /// A figure's mesh while its corpse fades (`fade_corpses`): its material made its own, and the pass's own state, which
 /// the fade's end gives back (`MaterialStateOverride::End` 0x004F3200).
@@ -38,13 +46,13 @@ pub(crate) struct Fading(crate::render::state::Draw);
 /// mml_fOpacityMultiplier over its character materials, which blend while it is below 1 (the corpse is destroyed when
 /// the fade ends, so nothing is put back). The character materials are the figure's own (level.rs makes one per part).
 pub(super) fn fade_corpses(
-    In(fades): In<Vec<(Entity, f32)>>,
+    In(fades): In<Arc<Vec<(Entity, f32)>>>,
     mut commands: Commands,
     children: Query<&Children>,
     mut meshes: Query<(&mut crate::render::render_path::PathMaterials, Option<&Fading>)>,
     mut characters: ResMut<Assets<crate::render::material::DaoCharacter>>,
 ) {
-    for (entity, alpha) in fades {
+    for &(entity, alpha) in fades.iter() {
         for part in children.iter_descendants(entity) {
             if let Ok((mut materials, fading)) = meshes.get_mut(part) {
                 fade_part(&mut commands, part, &mut materials, fading, alpha, &mut characters);
@@ -57,15 +65,17 @@ pub(super) fn fade_corpses(
 pub(super) fn corpse_fades(
     creatures: Query<(Entity, &Draws)>,
     objects: Query<(&Object, &CreatureData, &ModelState)>,
-) -> Vec<(Entity, f32)> {
-    creatures
-        .iter()
-        .filter_map(|(entity, draws)| {
-            let (_, creature, model) = objects.get(draws.0).ok()?;
-            // ApplyFade multiplies the stored corpse fade by the object's alpha-effects scale.
-            Some((entity, creature.decay.fade? * model.fade_scale))
-        })
-        .collect()
+    mut fades: Local<Arc<Vec<(Entity, f32)>>>,
+) -> Arc<Vec<(Entity, f32)>> {
+    // The pipe consumes its share before the next run, so the collection keeps its capacity.
+    let buffer = Arc::make_mut(&mut fades);
+    buffer.clear();
+    buffer.extend(creatures.iter().filter_map(|(entity, draws)| {
+        let (_, creature, model) = objects.get(draws.0).ok()?;
+        // ApplyFade multiplies the stored corpse fade by the object's alpha-effects scale.
+        Some((entity, creature.decay.fade? * model.fade_scale))
+    }));
+    Arc::clone(&fades)
 }
 
 /// One mesh given the model's opacity `alpha` (`AnimBase::ApplyModelOpacity` 0x00A61280,
@@ -235,7 +245,9 @@ pub(super) struct DeathBodies<'w, 's> {
     restarted: Query<'w, 's, (Entity, &'static Draws), With<DeathRestarted>>,
     graphs: ResMut<'w, Assets<AnimationGraph>>,
     clip_assets: crate::audio::creature_sound::NamedClips<'w>,
-    commands: Commands<'w, 's>,
+    deaths: Option<ResMut<'w, Deaths>>,
+    effects: Query<'w, 's, &'static mut Effects>,
+    alignment: Query<'w, 's, &'static mut SyncAlign>,
     creatures: Query<
         'w,
         's,
@@ -259,59 +271,59 @@ pub(super) struct DeathBodies<'w, 's> {
     rows: crate::creature::clipset::RowsMut<'w, 's>,
 }
 
-/// Exclusive: each creature's death is decided by the rules over the whole world (core's `death_step`, the sync death's
-/// record, `play_death`) between its body's reads and writes, the rules' part of each creature made where its reads are
-/// in, in the order of the creatures and of the rules' calls within each.
-pub(super) fn die(world: &mut World, bodies: &mut SystemState<DeathBodies>) {
-    if !rules::has_rules(world) {
-        return;
-    }
-    let Some(install) = crate::world::level::Install::of(world) else {
+#[derive(Default)]
+pub(super) struct DeathScratch {
+    restarted: Vec<u32>,
+    drawings: Vec<(Entity, u32, bool)>,
+}
+
+/// Plays the death step in drawing order. Core's read-only rules observe each preceding play before the next one.
+pub(super) fn die(
+    install: Option<Res<crate::world::level::Install>>,
+    clock: Option<Res<WorldClock>>,
+    mut commands: Commands,
+    mut access: ParamSet<(&World, DeathBodies)>,
+    mut scratch: Local<DeathScratch>,
+) {
+    let (Some(install), Some(clock)) = (install, clock) else {
         return;
     };
-    let now = creature_clock(rules::rules(world));
-    let data = InstallData::new(&install, None);
-    // The deaths whose ExecuteEffect began again after a clear (core `death_command_started`, marked by
-    // [`death_restarted`]): its first tick is played again. Taken at the start of every run, nearly always none.
-    let (restarted, list): (Vec<(Entity, Option<u32>)>, Vec<(Entity, u32, bool)>) = match bodies.get_mut(world) {
-        Ok(b) => (
-            b.restarted
-                .iter()
-                .map(|(entity, draws)| (entity, b.ids.get(draws.0).ok().map(|id| id.0)))
-                .collect(),
-            b.creatures
-                .iter()
-                .filter_map(|(entity, draws, _, _, _, _, dying, ..)| {
-                    Some((entity, b.ids.get(draws.0).ok()?.0, dying.is_some()))
-                })
-                .collect(),
-        ),
-        Err(_) => return,
-    };
-    for &(entity, _) in &restarted {
-        world.entity_mut(entity).remove::<DeathRestarted>();
+    if !rules::has_rules(access.p0()) {
+        return;
     }
-    let restarted: Vec<u32> = restarted.into_iter().filter_map(|(_, object)| object).collect();
-    for (entity, object, dying) in list {
-        let dead = rules::rules(world).creature_dead(object);
+    let now = clock.now as f32;
+    let data = InstallData::new(&install.0, None);
+    let DeathScratch { restarted, drawings } = &mut *scratch;
+    restarted.clear();
+    drawings.clear();
+    let bodies = access.p1();
+    // A restarted ExecuteEffect plays its first tick again on every drawing of that object.
+    for (entity, draws) in &bodies.restarted {
+        if let Ok(id) = bodies.ids.get(draws.0) {
+            restarted.push(id.0);
+        }
+        commands.entity(entity).remove::<DeathRestarted>();
+    }
+    drawings.extend(
+        bodies
+            .creatures
+            .iter()
+            .filter_map(|(entity, draws, _, _, _, _, dying, ..)| {
+                Some((entity, bodies.ids.get(draws.0).ok()?.0, dying.is_some()))
+            }),
+    );
+    for &(entity, object, dying) in drawings.iter() {
+        let dead = rules::rules(access.p0()).creature_dead(object);
         match (dying, dead) {
             (false, false) => {}
             (true, false) => {
-                let Ok(DeathBodies {
-                    mut commands,
-                    mut creatures,
-                    mut rows,
-                    ..
-                }) = bodies.get_mut(world)
-                else {
-                    continue;
-                };
-                let Ok((_, _, performer, mut player, mut transitions, ..)) = creatures.get_mut(entity) else {
+                let mut bodies = access.p1();
+                let Ok((_, _, performer, mut player, mut transitions, ..)) = bodies.creatures.get_mut(entity) else {
                     continue;
                 };
                 commands.entity(entity).remove::<Dying>();
                 let pause = performer.pause;
-                if let Some(mut recorded) = rows.of_mut(entity) {
+                if let Some(mut recorded) = bodies.rows.of_mut(entity) {
                     transitions
                         .play(&mut recorded, &mut player, PAUSE_ROW, pause, BLEND)
                         .repeat();
@@ -322,40 +334,26 @@ pub(super) fn die(world: &mut World, bodies: &mut SystemState<DeathBodies>) {
             // looping at the blend code -2.0, a fifth of its own length (a looping row's step, 0x006957A0), where the
             // rule asks. A looping Dead asked for again is not started again (the clip set's play).
             (true, true) if !restarted.contains(&object) => {
-                let Some(playing) = bodies.get_mut(world).ok().and_then(|b| {
-                    b.creatures
-                        .get(entity)
-                        .ok()
-                        .and(b.rows.of(entity))
-                        .map(paragon_core::animation::playing::PlayingRows::current)
-                }) else {
+                let Some(playing) = access.p1().rows.of(entity).map(PlayingRows::current) else {
                     continue;
                 };
-                if !paragon_core::game::effects::death::execute_effect_holds_dead(
-                    rules::rules_mut(world),
-                    &data,
-                    object,
-                    playing,
-                ) {
+                if !death::execute_effect_holds_dead(rules::rules(access.p0()), &data, object, playing) {
                     continue;
                 }
-                let Ok(DeathBodies {
+                let DeathBodies {
                     mut graphs,
                     mut clip_assets,
                     mut creatures,
                     mut rows,
                     ..
-                }) = bodies.get_mut(world)
-                else {
-                    continue;
-                };
+                } = access.p1();
                 let Ok((_, _, mut performer, mut player, mut transitions, _, _, _, figure)) = creatures.get_mut(entity)
                 else {
                     continue;
                 };
                 let clip = match figure {
                     Some((graph, rest, tree)) => load_row(
-                        &install,
+                        &install.0,
                         &mut graphs,
                         &mut clip_assets,
                         graph,
@@ -383,15 +381,9 @@ pub(super) fn die(world: &mut World, bodies: &mut SystemState<DeathBodies>) {
                 // hard-stops its movement controller (`SEffectsHolder_OnDeath` 0x006B3620 calls
                 // `MovementController::HardStop` 0x00A63AF0, state 0 at once).
                 let current = {
-                    let Ok(DeathBodies {
-                        mut commands,
-                        mut creatures,
-                        rows,
-                        ..
-                    }) = bodies.get_mut(world)
-                    else {
-                        continue;
-                    };
+                    let DeathBodies {
+                        mut creatures, rows, ..
+                    } = access.p1();
                     let Ok((_, _, _, _, _, mut walker, ..)) = creatures.get_mut(entity) else {
                         continue;
                     };
@@ -404,39 +396,43 @@ pub(super) fn die(world: &mut World, bodies: &mut SystemState<DeathBodies>) {
                 // Sub-action 51's first tick (`paragon_core::game::effects::death::death_step`): the death's row
                 // through SkipToStateLoop from the creature's current row, and how it plays; a creature dead with no
                 // death effect (its health set to 0 alone) plays Die.
-                let (row, play) =
-                    paragon_core::game::effects::death::death_step(rules::rules_mut(world), &data, object, current)
-                        .unwrap_or((DIE, DeathPlay::Once));
+                let world = rules::rules(access.p0());
+                let (row, play) = death_step(world, &data, object, current).unwrap_or((DIE, DeathPlay::Once));
+                let holder = world.entity_of(object);
+                let killer = death::killer_rows(world, object);
                 let sync = play == DeathPlay::Sync;
-                let killer = paragon_core::game::effects::death::killer_rows(rules::rules(world), object);
-                // A sync death is placed by its partner (`PlayEffectOneShotPlaced` 0x007A7290: `SyncEffectPlacement`
-                // 0x007A6DA0 fills the record, `PlayClipTimed` 0x007A4D50 plays the clip with it through
-                // `ApplyAnimationPlacement` 0x007A3370): the killer's grab puts the victim where the ability's sync row
-                // says, and the clip's share of the lerp decides its blend (3.0 from 0.01, else -1.0, 0x007A4D83), as
-                // for any placed clip. (`ExecuteEffect` calls `PlayEffectOneShotPlaced` at 0x007AB1C7, which calls
-                // `SyncEffectPlacement` at 0x007A72CE and `PlayClipTimed` at 0x007A72E8, which calls
-                // `ApplyAnimationPlacement` at 0x007A4D6D.)
-                if sync {
-                    // The holder bound to its partner (0x007AB181-0x007AB186) and the record's side of the placement
-                    // (0x007A6DA0).
-                    paragon_core::game::sync::sync_death_shown(rules::rules_mut(world), &data, object); // CALL 0x007A7290 at 0x007AB1C7
+                let placement = sync.then(|| death::death_placement(world, &data, object)).flatten();
+                if sync
+                    && let Some(holder) = holder
+                    && let Some(update) = sync_death_record(world, &data, object)
+                {
+                    if let Ok(mut alignment) = access.p1().alignment.get_mut(holder) {
+                        update.apply(&mut alignment);
+                    } else {
+                        // The first bind creates the component. Apply any later bind to the same record.
+                        commands
+                            .entity(holder)
+                            .entry::<SyncAlign>()
+                            .or_insert_with(move || SyncAlign::new(object))
+                            .and_modify(move |mut alignment| update.apply(&mut alignment));
+                    }
                 }
-                let placed = sync
-                    .then(|| paragon_core::game::effects::death::death_placement(rules::rules(world), &data, object)) // 0x007AB1C7
-                    .flatten();
+                if play == DeathPlay::Held
+                    && let Some(holder) = holder
+                    && let Ok(mut effects) = access.p1().effects.get_mut(holder)
+                    && let Some(effect) = effects.valid_mut().find(|effect| effect.kind == DEATH_EFFECT)
+                {
+                    effect.engine.set_flag(DEATH_HELD_FLAG, 0);
+                }
                 // The death's step time the rules are given (`play_death`), once the body's plays are made.
                 let told = {
-                    let Ok(DeathBodies {
+                    let DeathBodies {
                         mut graphs,
                         mut clip_assets,
-                        mut commands,
                         mut creatures,
                         mut rows,
                         ..
-                    }) = bodies.get_mut(world)
-                    else {
-                        continue;
-                    };
+                    } = access.p1();
                     let Ok((_, _, mut performer, mut player, mut transitions, walker, _, place, figure)) =
                         creatures.get_mut(entity)
                     else {
@@ -451,7 +447,7 @@ pub(super) fn die(world: &mut World, bodies: &mut SystemState<DeathBodies>) {
                     let trees = recorded.trees().clone();
                     let mut clip_of = |performer: &mut Performer, row: i32| match figure {
                         Some((graph, rest, tree)) => load_row(
-                            &install,
+                            &install.0,
                             &mut graphs,
                             &mut clip_assets,
                             graph,
@@ -469,19 +465,28 @@ pub(super) fn die(world: &mut World, bodies: &mut SystemState<DeathBodies>) {
                     // The death's time: AnimationStepLength of the row (0x006957A0, the sub-action's timer at
                     // 0x007AB1D4), its chain of lengths to the first loop, or a clip with the event 0x1F or 0x20 (a
                     // sync death's) its length with the killer's row's added.
-                    let lengths = paragon_core::game::performing::death_chain_lengths(&data, shown, |r| {
-                        clip_of(&mut performer, r).map(|c| c.1)
+                    let mut at = shown;
+                    let lengths: [_; 6] = std::array::from_fn(|_| {
+                        let entry = (at, clip_of(&mut performer, at).map(|clip| (clip.1 * 1000.0) as i32));
+                        at = row_transition(&data, at);
+                        entry
                     });
+                    let length_ms = |row| {
+                        lengths
+                            .iter()
+                            .rev()
+                            .find_map(|&(r, ms)| (r == row).then_some(ms).flatten())
+                    };
                     let row_event_ms = |id: u32| {
                         figure.and_then(|(_, _, tree)| {
-                            super::performer::clips::row_file(&install, *tree, &performer, shown)
-                                .and_then(|(file, _)| super::performer::clips::clip_event_ms(&install, &file, id))
+                            super::performer::clips::row_file(&install.0, *tree, &performer, shown)
+                                .and_then(|(file, _)| super::performer::clips::clip_event_ms(&install.0, &file, id))
                         })
                     };
                     let step_ms = animation_step_length(
                         &StepRows {
-                            length_ms: &|r| lengths.get(&r).copied().unwrap_or(0),
-                            has_node: &|r| lengths.contains_key(&r),
+                            length_ms: &|r| length_ms(r).unwrap_or(0),
+                            has_node: &|r| length_ms(r).is_some(),
                             loops: &|r| body_animation_loops(&data, Some(&trees), r),
                             transition_to: &|r| row_transition(&data, r),
                             event_ms: &|r, id| if r == shown { row_event_ms(id as u32) } else { None },
@@ -504,8 +509,8 @@ pub(super) fn die(world: &mut World, bodies: &mut SystemState<DeathBodies>) {
                     let blend = match play {
                         DeathPlay::Loop => code(paragon_core::game::performing::BLEND_CODE_FIFTH),
                         DeathPlay::OnceShort => code(paragon_core::game::performing::BLEND_CODE_TWENTIETH),
-                        DeathPlay::Sync => match placed {
-                            Some(p) if !paragon_core::game::sync::placed_clip_fades(&p) => std::time::Duration::ZERO, // 0x007A4D83
+                        DeathPlay::Sync => match placement {
+                            Some(p) if !sync::placed_clip_fades(&p) => std::time::Duration::ZERO, // 0x007A4D83
                             _ => TRANSITION_BLEND,
                         },
                         DeathPlay::Once | DeathPlay::Held => BLEND,
@@ -569,14 +574,14 @@ pub(super) fn die(world: &mut World, bodies: &mut SystemState<DeathBodies>) {
                     {
                         commands.queue(super::performer::effects::start_motion(
                             entity,
-                            &install,
+                            &install.0,
                             tree,
                             &performer,
                             shown,
                             length,
                             place.translation,
                             walker.orientation,
-                            placed,
+                            placement,
                         ));
                     }
                     // The clip's event 0x23 (35) turns the controller off when the clip reaches it (`OnAnimationEvent`
@@ -589,11 +594,106 @@ pub(super) fn die(world: &mut World, bodies: &mut SystemState<DeathBodies>) {
                     commands.entity(entity).insert(Dying);
                     told
                 };
-                paragon_core::game::effects::death::play_death(rules::rules_mut(world), object, told);
+                if let Some(mut deaths) = access.p1().deaths
+                    && let Some(death) = deaths.dying.iter_mut().find(|death| death.creature == object)
+                {
+                    death.due = Some(clock.now + f64::from(told));
+                }
             }
         }
     }
-    bodies.apply(world);
+}
+
+/// Type 7's engine flag 0 is consumed by the first tick that holds its animation.
+const DEATH_EFFECT: i32 = 7;
+const DEATH_HELD_FLAG: usize = 0;
+/// The death effect's script integer 0 is a positive row for the engine's IsSync test.
+const DEATH_ROW: usize = 0;
+const SHORT_BLEND_APPEARANCE: i32 = 0x4E29;
+
+struct SyncDeathRecord {
+    bound: Option<u32>,
+    dwarf_offset: Option<(bool, Option<f32>)>,
+}
+
+impl SyncDeathRecord {
+    fn apply(self, alignment: &mut SyncAlign) {
+        if let Some(partner) = self.bound {
+            alignment.bound = Some(partner);
+        }
+        if let Some((is_dwarf, offset)) = self.dwarf_offset {
+            if let Some(record) = alignment.record_mut_if_made() {
+                record.dwarf_offset = 1.0;
+            }
+            alignment.set_dwarf_offset_from_table(is_dwarf, offset);
+        }
+    }
+}
+
+/// The binding and dwarf offset that core's sync_death_shown writes before the placed clip starts.
+fn sync_death_record(world: &paragon_core::world::World, data: &dyn Data, object: u32) -> Option<SyncDeathRecord> {
+    use paragon_core::game::combat::deathblow::{COLUMN_DWARF_OFFSET, DWARF_APPEARANCE};
+    let effect = world
+        .effects(object)?
+        .valid()
+        .find(|effect| effect.kind == DEATH_EFFECT)?;
+    let partner = paragon_core::game::effects::sync_pair::partner(object, effect);
+    let bound = (effect.script.ints().get(DEATH_ROW).copied().unwrap_or(0) > 0).then_some(partner);
+    let dwarf_offset = (effect.creator == object && !sync::dont_interpolate(effect)).then(|| {
+        let is_dwarf = world.get(partner).is_some_and(|o| o.kind == ObjectType::Creature)
+            && world
+                .model_state(partner)
+                .is_some_and(|model| model.appearance == DWARF_APPEARANCE);
+        let offset = data.m2da_float(sync::TABLE_SYNC_ABILITIES, COLUMN_DWARF_OFFSET, effect.ability, "");
+        (is_dwarf, offset)
+    });
+    (bound.is_some() || dwarf_offset.is_some()).then_some(SyncDeathRecord { bound, dwarf_offset })
+}
+
+/// Read the first tick of ExecuteEffect. The system clears the held flag through its Effects query.
+fn death_step(
+    world: &paragon_core::world::World,
+    data: &dyn Data,
+    object: u32,
+    current: i32,
+) -> Option<(i32, DeathPlay)> {
+    let effect = world
+        .effects(object)?
+        .valid()
+        .find(|effect| effect.kind == DEATH_EFFECT)?;
+    let (animation, sync) = death::death_shown(world, object)?;
+    let held = effect.engine.is_flag_set(DEATH_HELD_FLAG);
+    let loops = |row| object_animation_loops(world, data, object, row);
+    let state = |row| paragon_core::animation::rows::get_anim_state(data, row);
+    let flags = paragon_core::game::effects::queries::effects_flags(world, Some(data), object);
+    // IsSync for a death effect uses script int 0. The placement branch uses death_shown's sync flag.
+    let row = if effect.script.ints().get(DEATH_ROW).copied().unwrap_or(0) <= 0
+        && flags & 5 != 0
+        && state(current) == paragon_core::animation::rows::STATE_LYING
+    {
+        DEAD
+    } else if held {
+        animation
+    } else {
+        let rows = StateRows {
+            state: &state,
+            loops: &loops,
+            transition_to: &|row| row_transition(data, row),
+        };
+        paragon_core::animation::skip_to_state_loop(&rows, current, animation)
+    };
+    let play = if loops(row) {
+        DeathPlay::Loop
+    } else if held {
+        DeathPlay::Held
+    } else if sync {
+        DeathPlay::Sync
+    } else if world.model_state(object)?.appearance == SHORT_BLEND_APPEARANCE {
+        DeathPlay::OnceShort
+    } else {
+        DeathPlay::Once
+    };
+    Some((row, play))
 }
 
 #[cfg(test)]
@@ -605,6 +705,92 @@ mod tests {
     use crate::render::state::{Draw, FadeMode};
     use bevy::ecs::system::RunSystemOnce;
     use paragon_core::rendering::material_instance::MODEL_OPACITY_FLOOR;
+
+    struct DeathTables;
+
+    impl Data for DeathTables {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            if table != paragon_core::tables::anim_base::ID {
+                return None;
+            }
+            match (column, row) {
+                ("Type", DEAD) | ("State", DEAD | DIE) => Some(1),
+                ("TransitionTo", DIE) => Some(DEAD),
+                _ => None,
+            }
+        }
+
+        fn m2da_string(&self, table: i32, column: &str, _: i32, _: &str) -> Option<String> {
+            (table == paragon_core::tables::anim_base::ID && column == "AnimName").then(|| "death".into())
+        }
+
+        fn m2da_float(&self, table: i32, column: &str, _: i32, _: &str) -> Option<f32> {
+            (table == sync::TABLE_SYNC_ABILITIES && column == "DwarfOffset").then_some(1.25)
+        }
+    }
+
+    #[test]
+    fn the_host_death_step_matches_core_for_held_placed_and_looping_deaths() {
+        let mut world = paragon_core::world::World::default();
+        let object = world.add(ObjectType::Creature, "dying", "", 0, paragon_core::math::Vec3::ZERO);
+        for (appearance, death_row, sync, held, flags, current, expected) in [
+            (0, 0, 0, 0, 0, PAUSE_ROW, (DIE, DeathPlay::Once)),
+            (
+                SHORT_BLEND_APPEARANCE,
+                0,
+                0,
+                0,
+                0,
+                PAUSE_ROW,
+                (DIE, DeathPlay::OnceShort),
+            ),
+            (0, 0, 1, 0, 0, PAUSE_ROW, (DIE, DeathPlay::Sync)),
+            (0, 0, 1, 2, 0, PAUSE_ROW, (DIE, DeathPlay::Held)),
+            (0, 0, 0, 1, 4, DIE, (DEAD, DeathPlay::Loop)),
+            (0, 1, 0, 1, 4, DIE, (DIE, DeathPlay::Held)),
+        ] {
+            let mut effect = paragon_core::game::effects::EffectData {
+                kind: DEATH_EFFECT,
+                animation: DIE,
+                flags,
+                ..default()
+            };
+            effect.script.set_int(DEATH_ROW, death_row);
+            effect.script.set_int(1, sync);
+            effect.engine.set_flag(DEATH_HELD_FLAG, held);
+            *world.effects_mut(object).unwrap() = vec![effect].into();
+            world.model_state_mut(object).unwrap().appearance = appearance;
+            assert_eq!(death_step(&world, &DeathTables, object, current), Some(expected));
+            assert_eq!(
+                death::death_step(&mut world, &DeathTables, object, current),
+                Some(expected)
+            );
+        }
+    }
+
+    #[test]
+    fn the_host_sync_death_record_matches_core_for_the_creator_and_victim() {
+        let mut world = paragon_core::world::World::default();
+        let creator = world.add(ObjectType::Creature, "creator", "", 0, paragon_core::math::Vec3::ZERO);
+        let victim = world.add(ObjectType::Creature, "victim", "", 0, paragon_core::math::Vec3::ZERO);
+        world.model_state_mut(victim).unwrap().appearance = paragon_core::game::combat::deathblow::DWARF_APPEARANCE;
+        let mut effect = paragon_core::game::effects::EffectData {
+            kind: DEATH_EFFECT,
+            creator,
+            ..default()
+        };
+        effect.script.set_int(DEATH_ROW, 1);
+        effect.script.set_object(1, victim);
+        for object in [creator, victim] {
+            *world.effects_mut(object).unwrap() = vec![effect.clone()].into();
+            let mut alignment = SyncAlign::new(object);
+            sync_death_record(&world, &DeathTables, object)
+                .unwrap()
+                .apply(&mut alignment);
+            sync::sync_death_shown(&mut world, &DeathTables, object);
+            assert_eq!(world.sync_align(object), Some(&alignment));
+        }
+    }
 
     fn world() -> World {
         let mut world = World::new();
@@ -778,7 +964,7 @@ mod tests {
 
 #[cfg(test)]
 mod controller_off_tests {
-    use super::{ControllerOffAt, controller_off};
+    use super::{ControllerOffAt, WorldClock, controller_off};
     use crate::scripting::{objects::spawn_drawing, rules};
     use bevy::prelude::*;
     use paragon_core::world::state::object::ObjectType;
@@ -810,7 +996,7 @@ mod controller_off_tests {
                 .interaction_count,
             7
         );
-        rules::rules_mut(app.world_mut()).clock_mut().now = 2.0;
+        app.world_mut().resource_mut::<WorldClock>().now = 2.0;
         app.update();
         assert!(app.world().get::<ControllerOffAt>(drawing).is_none());
         let w = rules::rules(app.world());
