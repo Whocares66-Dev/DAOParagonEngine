@@ -1,0 +1,13 @@
+[package]
+name = "paragon-anim"
+description = "Dragon Age: Origins animation overlays, clip weights and timing, controllers, and facial poses"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+paragon-math = { workspace = true }
+
+[lints]
+workspace = true

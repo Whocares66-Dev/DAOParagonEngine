@@ -19,23 +19,22 @@
 
 use crate::world::game::Data;
 
-pub mod body_overlay;
+pub use paragon_anim::{body_overlay, clip_set, clip_time, controllers, face};
+
 pub mod character;
 pub mod clip_end;
 pub mod clip_events;
-pub mod clip_set;
-pub mod clip_time;
 #[cfg(test)]
 mod contract_tests;
 #[cfg(test)]
 mod controller_contract_tests;
-pub mod controllers;
-pub mod face;
 pub mod idle_twitch;
 pub mod look_at;
 pub mod looking;
 pub mod play;
 pub mod playing;
+#[cfg(test)]
+mod primitive_contract_tests;
 pub mod rows;
 pub mod sync_align;
 pub mod tilt;

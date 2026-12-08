@@ -3,9 +3,9 @@
 //! from the clips playing on it, the normal tree's clips meant by weight, the override list over them and the additive
 //! list added after. A visual effect's phase clips are blended so (render/vfx's `advance_effects`).
 
-use crate::animation::clip_set::Sampling;
-use crate::math::Quat;
-use crate::rendering::emitter::tag;
+use crate::clip_set::Sampling;
+use paragon_math::math::Quat;
+use paragon_math::tag;
 
 /// One channel of a clip: the item and the export it drives, and its keys in time's order.
 #[derive(Clone, Debug, PartialEq)]

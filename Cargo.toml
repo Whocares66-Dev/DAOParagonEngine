@@ -13,6 +13,7 @@ rust-version = "1.99"
 # Pinned (the user, 2026-10-17): a move to a later release is a step of its own.
 bevy = { version = "=0.20.0", features = ["dds", "jpeg", "free_camera", "mp3"] }
 daolib-sys = { path = "crates/daolib-sys" }
+paragon-anim = { path = "crates/paragon-anim" }
 paragon-audio = { path = "crates/paragon-audio" }
 paragon-camera = { path = "crates/paragon-camera" }
 paragon-core = { path = "crates/core" }
@@ -94,6 +95,9 @@ opt-level = 3
 [profile.dev.package.paragon-physics]
 opt-level = 3
 
+[profile.dev.package.paragon-anim]
+opt-level = 3
+
 [profile.dev.package.paragon-audio]
 opt-level = 3
 
@@ -116,6 +120,9 @@ opt-level = 1
 opt-level = 1
 
 [profile.test.package.paragon-physics]
+opt-level = 1
+
+[profile.test.package.paragon-anim]
 opt-level = 1
 
 [profile.test.package.paragon-audio]

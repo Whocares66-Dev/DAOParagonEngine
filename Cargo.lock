@@ -5211,6 +5211,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "paragon-anim"
+version = "0.1.0"
+dependencies = [
+ "paragon-math",
+]
+
+[[package]]
 name = "paragon-audio"
 version = "0.1.0"
 dependencies = [
@@ -5241,6 +5248,7 @@ version = "0.1.0"
 dependencies = [
  "bevy_ecs",
  "bevy_state",
+ "paragon-anim",
  "paragon-audio",
  "paragon-camera",
  "paragon-input",

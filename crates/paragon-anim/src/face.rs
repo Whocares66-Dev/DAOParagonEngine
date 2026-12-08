@@ -2,7 +2,7 @@
 //! dev/ANIMATION.md "The face" reads it (PlayVO 0x00A5DA60, the face player 0x0084EEF0, `StopAnimation` 0x0084EC40, the
 //! player's `Update` 0x00850FB0), and the pose it puts on the bones ([`FacePose`], `ApplyPose` 0x0084F550, #470).
 
-use crate::math::{Quat, Vec3};
+use paragon_math::math::{Quat, Vec3};
 
 /// How long a stopped face takes to ease to rest (0x00B2B56C).
 pub const FADE: f32 = 2.0;
@@ -463,8 +463,8 @@ impl FacePose {
     /// or the rest pose where `face` is none (its rest argument), with the snapshot times `w` added where `w` is above
     /// 0 (a NaN or 0 or less adds nothing, 0x0084F706 and 0x00850414).
     /// - `shown` is its animatable's answer (slot +0x10 of the object's face interface, the call at 0x0084F56D:
-    ///   `Object::MarkDirtyIfShown` 0x00542980, the object's flag word having [`crate::rendering::scene_object::SHOWN`]
-    ///   and not [`crate::rendering::scene_object::SUPPRESSED`]). Of an object not shown the material and the bones are
+    ///   `Object::MarkDirtyIfShown` 0x00542980, the object's flag word having `SHOWN`
+    ///   and not `SUPPRESSED`). Of an object not shown the material and the bones are
     ///   left as they are and nothing becomes the snapshot (the jump at 0x0084F571 passes both), but the tail below
     ///   still runs: a face that finishes on a hidden figure begins its fade from the snapshot it had.
     /// - The emotion weights (0x0084F5DC to 0x0084F96A): the face's, or 0 at rest; plus `w` times the snapshot's; what

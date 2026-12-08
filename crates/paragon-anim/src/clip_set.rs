@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use crate::math::Quat;
+use paragon_math::math::Quat;
 
 /// A node's weight and where it is going: the exe's `WeightTween` (0x008150F0 starts a node's entry at weight 0, kept
 /// in the entry; `SetLinear` 0x00815130 starts from the weight it has and goes to the target at `blend` a second, a
@@ -395,23 +395,6 @@ mod tests {
     const EPSILON: f32 = 1e-6;
 
     use super::*;
-
-    /// While a playing clip's entry has no weight, the animation shall raise none of the marks its playhead crosses;
-    /// with any weight above 0, the 1e-6 a BlendStart leaves a clip at included, it shall raise them, whichever of the
-    /// three lists the clip is played in. [ModelAnimationTree::Entry::FireEvents 0x00811D10;
-    /// ModelAnimation::SweepEvents 0x00815990]
-    #[test]
-    fn a_clips_marks_are_raised_only_while_its_entry_has_weight() {
-        let trace = crate::animation::clip_end::BLEND_START_WEIGHT;
-        assert!(!marks_raised(normal_weight(0.0)));
-        assert!(!marks_raised(normal_weight(f32::NAN)));
-        assert!(marks_raised(normal_weight(trace)));
-        assert!(marks_raised(normal_weight(1.0)));
-        for list in [Sampling::Override, Sampling::Additive] {
-            assert!(!marks_raised(list.layer_weight(0.0)), "{list:?}");
-            assert!(marks_raised(list.layer_weight(trace)), "{list:?}");
-        }
-    }
 
     /// `ModelAnimationTree::SetWeight` 0x00813740: a blend of -1.0 is `SetImmediate` (0x008137B8): the weight is the
     /// target at once and stays there.
@@ -1225,7 +1208,7 @@ mod tests {
     /// clip) and the tween is done.
     #[test]
     fn weight_tween_update_0x008151f0_curve_search_runs_only_for_a_long_step() {
-        use crate::animation::clip_set::WeightTween;
+        use crate::clip_set::WeightTween;
         // A blend curve that is the straight line y = x over 0.3 s, four (time, weight) points.
         /// Fixture: line.
         const LINE: [(f32, f32); 4] = [(0.0, 0.0), (0.1, 0.1), (0.2, 0.2), (0.3, 0.3)];
