@@ -183,7 +183,7 @@ pub(crate) use compile::compile;
 pub(crate) struct FramePlan {
     pub targets: Vec<TargetSize>,
     pub steps: Vec<PlannedStep>,
-    pub curve: Handle<Image>,
+    pub curve: ColourCurve,
 }
 
 impl FramePlan {
@@ -212,17 +212,62 @@ pub fn apply_changed_options(
 /// changes.
 #[derive(Resource, Default)]
 pub struct ColourCurves {
-    default: Handle<Image>,
+    default: ColourCurve,
     /// The curve core names now and its texture; none for the default.
-    area: Option<(String, Handle<Image>)>,
+    area: Option<(String, ColourCurve)>,
 }
 
 impl ColourCurves {
-    fn in_force(&self) -> Handle<Image> {
+    fn in_force(&self) -> ColourCurve {
         self.area
             .as_ref()
-            .map_or_else(|| self.default.clone(), |(_, h)| h.clone())
+            .map_or_else(|| self.default.clone(), |(_, curve)| curve.clone())
     }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ColourCurve {
+    pub image: Handle<Image>,
+    pub white: Vec3,
+}
+
+impl Default for ColourCurve {
+    fn default() -> Self {
+        Self {
+            image: Handle::default(),
+            white: Vec3::ONE,
+        }
+    }
+}
+
+/// Find the first input each channel maps to white, using the same texel centres and linear
+/// filtering as the shader at v = 0.5. A channel with no white keeps the full input range.
+fn curve_white(picture: &paragon_assets::Picture) -> Vec3 {
+    let width = picture.width as usize;
+    let row = picture.height as usize / 2;
+    let other_row = (picture.height as usize - 1) / 2;
+    let sample = |x, channel| {
+        let offset = x * 4 + channel;
+        let a = picture.rgba[row * width * 4 + offset];
+        let b = picture.rgba[other_row * width * 4 + offset];
+        (f32::from(a) + f32::from(b)) * 0.5
+    };
+    Vec3::from_array(std::array::from_fn(|channel| {
+        const WHITE: f32 = 254.5;
+        let mut previous = sample(0, channel);
+        if previous >= WHITE {
+            return 0.5 / width as f32;
+        }
+        for x in 1..width {
+            let next = sample(x, channel);
+            if next >= WHITE {
+                let fraction = (WHITE - previous) / (next - previous);
+                return (x as f32 - 0.5 + fraction) / width as f32;
+            }
+            previous = next;
+        }
+        1.0
+    }))
 }
 
 /// A colour curve out of the install (`cc_<area>.dds`, `da_defaultcc.dds`; 256 by 1 in the game's files), as stored and
@@ -231,9 +276,21 @@ impl ColourCurves {
 /// So an area naming a curve the game lacks draws through default_missing, not the default curve
 /// (GetColorCurveTextureRef 0x004560D0 takes the default only for no area curve), and so does the start-up's default
 /// curve where da_defaultcc is missing.
-fn load_curve(install: &Index, images: &mut Assets<Image>, name: &str) -> Option<Handle<Image>> {
+fn load_curve(install: &Index, images: &mut Assets<Image>, name: &str) -> Option<ColourCurve> {
     let file = texture_manager_load_file(name, |f| install.has(f))?;
-    crate::render::stored_texture(&file, install.read_shipped(&file), images)
+    match install
+        .read_shipped(&file)
+        .and_then(|bytes| paragon_assets::Picture::decode(&bytes, false))
+    {
+        Ok(picture) => Some(ColourCurve {
+            white: curve_white(&picture),
+            image: images.add(crate::render::stored_image(&picture)),
+        }),
+        Err(e) => {
+            warn!("{file}: {e}");
+            None
+        }
+    }
 }
 
 /// The default colour curve's texture, the string 0x00AE74EC Startup 0x00458B10 loads at 0x00458CDA.

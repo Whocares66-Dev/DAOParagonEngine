@@ -82,11 +82,16 @@ fn target_format(vanilla_gamma: bool) -> TextureFormat {
 /// Camera components paired with [`gamma_target`]. The caller adds `Hdr` in HDR mode for a linear
 /// `Rgba16Float` main pass.
 pub(crate) fn figure_camera(image: &Handle<Image>, fov: f32, near: f32, far: f32) -> impl Bundle {
+    let (tonemapping, dither) = if vanilla_gamma_enabled() {
+        (Tonemapping::None, DebandDither::Disabled)
+    } else {
+        (Tonemapping::SomewhatBoringDisplayTransform, DebandDither::Enabled)
+    };
     (
         Camera3d::default(),
         RenderTarget::Image(image.clone().into()),
-        figure_tonemapping(vanilla_gamma_enabled()),
-        DebandDither::Disabled,
+        tonemapping,
+        dither,
         Projection::Perspective(PerspectiveProjection {
             fov: fov.to_radians(),
             near,
@@ -94,14 +99,6 @@ pub(crate) fn figure_camera(image: &Handle<Image>, fov: f32, near: f32, far: f32
             ..default()
         }),
     )
-}
-
-fn figure_tonemapping(vanilla_gamma: bool) -> Tonemapping {
-    if vanilla_gamma {
-        Tonemapping::None
-    } else {
-        Tonemapping::SomewhatBoringDisplayTransform
-    }
 }
 
 /// The light from a figure's camera for the materials Bevy lights (the stand-ins), on the camera's layer alone.
@@ -143,13 +140,16 @@ mod tests {
         let mut world = World::new();
         let camera = world.spawn(figure_camera(&target, 45.0, 0.1, 20.0));
         let tonemapping = camera.get::<Tonemapping>().unwrap();
+        let dither = camera.get::<DebandDither>().unwrap();
 
         if vanilla_gamma_enabled() {
             assert_eq!(image.texture_descriptor.format, TextureFormat::Rgba8Unorm);
             assert_eq!(*tonemapping, Tonemapping::None);
+            assert_eq!(*dither, DebandDither::Disabled);
         } else {
             assert_eq!(image.texture_descriptor.format, TextureFormat::Rgba8UnormSrgb);
             assert_eq!(*tonemapping, Tonemapping::SomewhatBoringDisplayTransform);
+            assert_eq!(*dither, DebandDither::Enabled);
         }
         assert!(
             image

@@ -1,13 +1,14 @@
 // The game's frame effects (frame.rs, frame_draw.rs): its semantics' shaders, ported from lib-agent-2's reading of them
 // (DAOLib dev/FRAME_EFFECTS.md, from vanilla's shaders.erf and patch002.erf through `fxc /dumpbin`: IlluminationMaskMult,
 // TwoPassBlurBloom7 with HorizontalBlur7 and VerticalBlur7, BloomBlend, RadialBlur, FadeDistortion, TwoPassBlur with
-// HorizontalBlur and VerticalBlur, HSLMatrixFade, HSLMatrix, LinearFade). The frame and its named targets share the
-// colour space of their pass. HDR scene effects carry highlights to tonemapping. The display effects work in sRGB.
+// HorizontalBlur and VerticalBlur, HSLMatrixFade, HSLMatrix, LinearFade). In HDR, the frame and its named targets share the
+// linear view format. The HSL matrix, LUT and authored fade colours are evaluated in sRGB.
 // A pass's blend is its pipeline's.
 //
 // The values come in the order of the pass's row in SEMANTICS (frame_draw.rs).
 
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
+import paragon::render::shaders::dao_common::{linear_to_srgb_extended, srgb_to_linear_extended};
 
 struct PassValues {
     v: array<vec4<f32>, 6>,
@@ -23,15 +24,13 @@ const LUMA: vec3<f32> = vec3<f32>(0.2125, 0.7154, 0.0721);
 const BLUR_WEIGHTS: array<f32, 7> = array<f32, 7>(0.05, 0.10, 0.20, 0.30, 0.20, 0.10, 0.05);
 const TAU: f32 = 6.2831853;
 
-// IEC 61966-2-1 helpers imported by the display gamma shader.
+// The display gamma shader imports these names.
 fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
-    let encoded = 1.055 * pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4)) - 0.055;
-    return select(encoded, 12.92 * c, c <= vec3<f32>(0.0031308));
+    return linear_to_srgb_extended(c);
 }
 
 fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
-    let decoded = pow(max((c + 0.055) / 1.055, vec3<f32>(0.0)), vec3<f32>(2.4));
-    return select(decoded, c / 12.92, c <= vec3<f32>(0.04045));
+    return srgb_to_linear_extended(c);
 }
 
 fn value(i: u32) -> f32 {
@@ -188,7 +187,35 @@ fn book_comp(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let t = saturate(x / fade);
     let original = textureSample(extra, point_sampler, in.uv).rgb;
     let blurred = textureSample(source, linear_sampler, in.uv).rgb;
-    return vec4<f32>(saturate(original + t * (hsl(blurred) - original)), 1.0);
+    @if(DAO_HDR_FRAME) {
+        let original_srgb = linear_to_srgb_extended(original);
+        let blurred_srgb = linear_to_srgb_extended(blurred);
+        return out(srgb_to_linear_extended(mix(original_srgb, hsl(blurred_srgb), t)));
+    }
+    @if(!DAO_HDR_FRAME)
+    return out(original + t * (hsl(blurred) - original));
+}
+
+// A per-channel rational shoulder. In units of each channel's white, its slope
+// matches the linear segment at the knee and reaches zero at the 1.5 white point.
+@if(DAO_HDR_FRAME)
+fn shoulder(colour: vec3<f32>, white: vec3<f32>) -> vec3<f32> {
+    const KNEE: f32 = 0.76;
+    const RANGE: f32 = 1.5;
+    let normalized = colour / white;
+    let t = saturate((normalized - KNEE) / (RANGE - KNEE));
+    let remaining = 1.0 - t;
+    let shape = (RANGE - KNEE) / (1.0 - KNEE) - 2.0;
+    let rolled = 1.0 - (1.0 - KNEE) * remaining * remaining / (1.0 + shape * t);
+    return clamp(select(rolled * white, colour, normalized <= vec3<f32>(KNEE)), vec3<f32>(0.0), white);
+}
+
+@if(DAO_HDR_FRAME)
+fn lift_shadows(linear: vec3<f32>) -> vec3<f32> {
+    let luma = dot(linear, LUMA);
+    let stops = log2(max(luma, 1.0 / 4096.0));
+    let amount = 1.0 - smoothstep(-4.0, -2.0, stops);
+    return linear * exp2(0.5 * amount);
 }
 
 // HSLMatrix.psh (da_hsvmatrix), from elgara-agent's decompilation (DAOElgaraShaders,
@@ -197,12 +224,18 @@ fn book_comp(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 @fragment
 fn grade(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let input = textureSample(source, linear_sampler, in.uv);
+    @if(DAO_HDR_FRAME)
+    let m = shoulder(hsl(linear_to_srgb_extended(lift_shadows(input.rgb))), values.v[5].xyz);
+    @if(!DAO_HDR_FRAME)
     let m = hsl(input.rgb);
     let curve_srgb = vec3<f32>(
         textureSampleLevel(extra, linear_sampler, vec2<f32>(m.r, 0.5), 0.0).r,
         textureSampleLevel(extra, linear_sampler, vec2<f32>(m.g, 0.5), 0.0).g,
         textureSampleLevel(extra, linear_sampler, vec2<f32>(m.b, 0.5), 0.0).b,
     );
+    @if(DAO_HDR_FRAME)
+    return vec4<f32>(srgb_to_linear_extended(curve_srgb), input.a);
+    @if(!DAO_HDR_FRAME)
     return vec4<f32>(saturate(curve_srgb), input.a);
 }
 
@@ -213,11 +246,18 @@ fn color_fade(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let t = saturate(value(0u) / value(1u));
     let from_colour = vec4<f32>(value(2u), value(3u), value(4u), value(5u));
     let to_colour = vec4<f32>(value(6u), value(7u), value(8u), value(9u));
-    return from_colour + t * (to_colour - from_colour);
+    let colour = from_colour + t * (to_colour - from_colour);
+    @if(DAO_HDR_FRAME)
+    return vec4<f32>(srgb_to_linear_extended(colour.rgb), saturate(colour.a));
+    @if(!DAO_HDR_FRAME)
+    return colour;
 }
 
-// The texture and attachment views handle the transfer at the edges of the display effects.
+// The same shoulder for a view with no area grade.
+@if(DAO_HDR_FRAME)
 @fragment
-fn copy_color(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    return textureLoad(source, vec2<i32>(in.position.xy), 0);
+fn highlight_shoulder(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    let colour = textureLoad(source, vec2<i32>(in.position.xy), 0);
+    let rolled = shoulder(linear_to_srgb_extended(colour.rgb), vec3<f32>(1.0));
+    return vec4<f32>(srgb_to_linear_extended(rolled), colour.a);
 }

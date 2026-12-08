@@ -17,7 +17,7 @@ use bevy::light::ShadowFilteringMethod;
 use bevy::prelude::*;
 use bevy::render::occlusion_culling::OcclusionCulling;
 use bevy::render::render_resource::TextureUsages;
-use bevy::render::view::{Msaa, Tonemapping};
+use bevy::render::view::{DebandDither, Msaa, Tonemapping};
 
 pub struct RenderPathPlugin;
 
@@ -347,13 +347,12 @@ fn set_camera_frame_space(camera: &mut EntityCommands, vanilla_gamma: bool) {
     if vanilla_gamma {
         camera
             .remove::<Hdr>()
-            .insert((CompositingSpace::Srgb, Tonemapping::None));
+            .insert((CompositingSpace::Srgb, Tonemapping::None, DebandDither::Disabled));
     } else {
-        // Tonemapping writes display-referred linear RGB to the Rgba16Float main texture.
-        // The DAO display passes use sRGB views temporarily and hand linear RGB back to Bevy.
+        // DAO rolls off highlights before Bevy's linear pass, which applies native dithering.
         camera
             .remove::<CompositingSpace>()
-            .insert((Hdr, Tonemapping::SomewhatBoringDisplayTransform));
+            .insert((Hdr, Tonemapping::Linear, DebandDither::Enabled));
     }
 }
 
@@ -363,7 +362,6 @@ fn set_up_cameras(mut commands: Commands, added: Query<Entity, Added<PathCamera>
         set_camera_frame_space(&mut camera, vanilla_gamma_enabled());
         camera.insert((
             CameraMainTextureUsages::default().with(TextureUsages::COPY_DST),
-            bevy::render::view::DebandDither::Disabled,
             game_msaa(),
             ShadowFilteringMethod::Hardware2x2,
             // The game's frame effects, the grade among them (frame.rs).
@@ -397,12 +395,13 @@ mod tests {
                 camera.get::<CompositingSpace>(),
                 vanilla.then_some(&CompositingSpace::Srgb)
             );
-            let tonemapping = if vanilla {
-                Tonemapping::None
+            let (tonemapping, dither) = if vanilla {
+                (Tonemapping::None, DebandDither::Disabled)
             } else {
-                Tonemapping::SomewhatBoringDisplayTransform
+                (Tonemapping::Linear, DebandDither::Enabled)
             };
             assert_eq!(camera.get::<Tonemapping>(), Some(&tonemapping));
+            assert_eq!(camera.get::<DebandDither>(), Some(&dither));
         }
     }
 

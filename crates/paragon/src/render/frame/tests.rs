@@ -1355,3 +1355,27 @@ fn renderer_cache_frame_parameters_0x00455d50_steps_the_effects_by_the_frame_tim
     app.update();
     assert_eq!(time(&app), 0.75);
 }
+
+#[test]
+fn curve_white_follows_each_channels_filtered_white_point() {
+    let picture = paragon_assets::Picture {
+        width: 4,
+        height: 1,
+        rgba: [0, 0, 255, 0, 254, 128, 255, 0, 255, 254, 255, 0, 255, 255, 255, 0].into(),
+    };
+    assert_eq!(curve_white(&picture), Vec3::new(0.5, 0.75, 0.125));
+}
+
+#[test]
+fn curve_white_samples_the_middle_and_keeps_full_range_without_white() {
+    let picture = paragon_assets::Picture {
+        width: 2,
+        height: 2,
+        rgba: [0, 255, 0, 255, 255, 255, 240, 255, 0, 0, 0, 255, 254, 255, 250, 255].into(),
+    };
+    assert_eq!(
+        curve_white(&picture),
+        Vec3::new(0.75, 0.25 + 0.5 * (127.0 / 127.5), 1.0)
+    );
+    assert_eq!(ColourCurve::default().white, Vec3::ONE);
+}

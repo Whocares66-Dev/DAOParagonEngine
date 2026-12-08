@@ -35,10 +35,21 @@ fn probe_irradiance(m: array<vec4<f32>, 12>, n: vec4<f32>) -> vec3<f32> {
     return vec3<f32>(dot(red, n), dot(green, n), dot(blue, n));
 }
 
-// Squaring the fog amount preserves dark surfaces through light fog in linear HDR.
+// IEC 61966-2-1 transfer, with the same power law above display white.
+fn linear_to_srgb_extended(c: vec3<f32>) -> vec3<f32> {
+    let encoded = 1.055 * pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4)) - 0.055;
+    return select(encoded, 12.92 * c, c <= vec3<f32>(0.0031308));
+}
+
+fn srgb_to_linear_extended(c: vec3<f32>) -> vec3<f32> {
+    let decoded = pow(max((c + 0.055) / 1.055, vec3<f32>(0.0)), vec3<f32>(2.4));
+    return select(decoded, c / 12.92, c <= vec3<f32>(0.04045));
+}
+
+// The game blends fog in sRGB. The transfer keeps values above white through the blend.
 fn mix_hdr_fog(colour: vec3<f32>, fog: vec3<f32>, kept: f32) -> vec3<f32> {
     let fog_t = 1.0 - kept;
-    return mix(colour, fog, fog_t * fog_t);
+    return srgb_to_linear_extended(mix(linear_to_srgb_extended(colour), linear_to_srgb_extended(fog), fog_t));
 }
 
 fn apply_fog(colour: vec3<f32>, to_eye: vec3<f32>, fog_colour: vec4<f32>, fog_params: vec4<f32>) -> vec3<f32> {

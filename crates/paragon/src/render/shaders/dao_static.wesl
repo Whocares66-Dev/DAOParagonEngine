@@ -127,7 +127,7 @@ fn finish(colour_in: vec3<f32>, to_eye: vec3<f32>, out_alpha: f32) -> vec4<f32> 
     if (alpha_test_discard(out_alpha, material.alpha_test)) {
         discard;
     }
-    return vec4<f32>(colour, out_alpha);
+    return vec4<f32>(colour, saturate(out_alpha));
 }
 
 // Static1_Relief.psh's walk (lines 83-118 of its listing): where the surface is seen through the
@@ -240,7 +240,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         if (alpha_test_discard(out_alpha, material.alpha_test)) {
             discard;
         }
-        return vec4<f32>(apply_fog(lit, to_eye, material.fog_colour, material.fog), out_alpha);
+        return vec4<f32>(apply_fog(lit, to_eye, material.fog_colour, material.fog), saturate(out_alpha));
     }
 
     if (sm2) {
@@ -376,5 +376,5 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (alpha_test_discard(out_alpha, material.alpha_test)) {
         discard;
     }
-    return vec4<f32>(colour, out_alpha);
+    return vec4<f32>(colour, saturate(out_alpha));
 }

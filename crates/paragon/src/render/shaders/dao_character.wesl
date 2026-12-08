@@ -69,7 +69,7 @@
 // light in [9]/[11] (g_bShaderControlBooleans[0]),
 // the remote material decal (g_bShaderControlBooleans[4]), the depth for depth of field (oC1).
 
-import paragon::render::shaders::dao_common::{game_axes, Lit, blinn_phong_light, apply_fog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide};
+import paragon::render::shaders::dao_common::{game_axes, Lit, blinn_phong_light, apply_fog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, srgb_to_linear_extended};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_functions::get_tag;
@@ -347,12 +347,16 @@ fn hair(in: VertexOutput) -> vec4<f32> {
     let green = packed.g;
     let diffuse_of = tm[2].rgb * green + tm[4].rgb * noise + tm[6].rgb * (1.0 - green);
     let highlight_of = tm[3].rgb * green + tm[5].rgb * noise + tm[7].rgb * (1.0 - green);
-    var colour = (diffuse + ambient) * diffuse_of + packed.a * (first * material.hair.x + second * highlight_of);
+    // The packed alpha and primary highlight strength are authored as sRGB intensities.
+    var specular = vec3<f32>(packed.a, material.hair.x, 0.0);
+    @if(DAO_HDR_FRAME)
+    specular = srgb_to_linear_extended(specular);
+    var colour = (diffuse + ambient) * diffuse_of + specular.x * (first * specular.y + second * highlight_of);
     colour = tint_divide(colour, material.tint);
     colour = remote(colour, n, v, in.uv);
     colour = apply_fog(colour, to_eye, material.fog_colour, material.fog);
     // The cover (oC0.w): the packed texture's blue times mml_fOpacityMultiplier (Hair0.vsh's COLOR.w).
-    return vec4<f32>(colour, packed.b * material.misc.x);
+    return vec4<f32>(colour, saturate(packed.b * material.misc.x));
 }
 
 // The remote material's lerp (Ch1.psh's block under g_bShaderControlBooleans[4]; Eye0.psh's and Eyelash0.psh's are
@@ -425,7 +429,7 @@ fn eye(in: VertexOutput) -> vec4<f32> {
     let sclera = pow(max(dot(n, v), 0.0), e.z) * (1.0 - decal.a) * e.w;
     let shine = pow(max(dot(cornea, v), 0.0), e.x) * decal.a * e.y;
     let colour = colour_of * (diffuse + probe_ambient(geometric)) + (sclera + shine) * fade;
-    return vec4<f32>(remote(colour, geometric, v, in.uv), material.misc.x);
+    return vec4<f32>(remote(colour, geometric, v, in.uv), saturate(material.misc.x));
 }
 
 // Eye.mat's Eyelash semantic (variant 7): Eye0.vsh with Eyelash0.psh (eyelash0.psh.asm, read 2026-10-23): the diffuse
@@ -440,7 +444,7 @@ fn eyelash(in: VertexOutput) -> vec4<f32> {
     }
     let geometric = normalize(in.world_normal);
     let v = normalize(view.world_position - in.world_position.xyz);
-    return vec4<f32>(remote(decal.rgb * probe_ambient(geometric), geometric, v, in.uv), alpha);
+    return vec4<f32>(remote(decal.rgb * probe_ambient(geometric), geometric, v, in.uv), saturate(alpha));
 }
 
 // HairAlpha.mat's LOD2 and LOD3 semantics (variant 8): Hair2.vsh with Hair2.psh (hair2.vsh.asm, hair2.psh.asm, read
@@ -472,11 +476,12 @@ fn hair2(in: VertexOutput) -> vec4<f32> {
     let noise = textureSample(noise_texture, noise_sampler, in.uv * material.hair.w).r;
     let green = packed.g;
     let colour_of = tm[2].rgb * green + tm[4].rgb * noise + tm[6].rgb * (1.0 - green);
+    // Hair2 has diffuse and ambient lighting only.
     var colour = colour_of * (lit + probe_ambient(n));
     colour = tint_divide(colour, material.tint);
     colour = remote(colour, n, v, in.uv);
     colour = apply_fog(colour, to_eye, material.fog_colour, material.fog);
-    return vec4<f32>(colour, packed.b * material.misc.x);
+    return vec4<f32>(colour, saturate(packed.b * material.misc.x));
 }
 
 @fragment
@@ -676,7 +681,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (material.variant.z > 0.5) {
         let alpha = decal.a * material.misc.x;
         if (alpha_test_discard(alpha, material.alpha_test)) { discard; }
-        return vec4<f32>(colour, alpha);
+        return vec4<f32>(colour, saturate(alpha));
     }
-    return vec4<f32>(colour, material.misc.x);
+    return vec4<f32>(colour, saturate(material.misc.x));
 }

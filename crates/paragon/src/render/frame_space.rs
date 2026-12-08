@@ -1,5 +1,5 @@
-//! The scene camera uses Bevy's linear HDR target and tone maps after the frame effects and vignette.
-//! Bevy's UI pass and the player's display gamma ramp follow tone mapping, before the output blit.
+//! The scene camera runs the DAO effects and highlight roll-off in Bevy's linear HDR target.
+//! Bevy dithers the result after the vignette, before UI, display gamma and the output blit.
 //!
 //! In vanilla gamma mode the 3D camera draws directly into an 8-bit `Rgba8Unorm` target. As in the game's
 //! A8R8G8B8 back buffer, the blend units operate on stored gamma values and clamp after each blend.
@@ -105,6 +105,49 @@ mod tests {
             let encoded = srgb_to_linear_rgb(srgb).map(bevy::color::Srgba::gamma_function_inverse);
             assert!(encoded.abs_diff_eq(srgb, 5e-7), "{encoded}");
         }
+    }
+
+    #[test]
+    fn perceptual_hdr_fog_matches_the_vanilla_blend_and_keeps_headroom() {
+        let shader = include_str!("shaders/dao_common.wesl");
+        let fog = crate::render::shader_fn_body(shader, "mix_hdr_fog");
+        assert!(fog.contains("let fog_t = 1.0 - kept"));
+        assert!(fog.contains(
+            "srgb_to_linear_extended(mix(linear_to_srgb_extended(colour), linear_to_srgb_extended(fog), fog_t))"
+        ));
+
+        let surface = Vec3::new(0.01, 0.20, 0.65);
+        let haze = Vec3::new(0.60, 0.38, 0.025);
+        let encode = |c: Vec3| c.map(bevy::color::Srgba::gamma_function_inverse);
+        let hdr_fog = |surface: Vec3, haze: Vec3, t: f32| srgb_to_linear_rgb(encode(surface).lerp(encode(haze), t));
+        for fog_t in [0.0, 0.1, 0.25, 0.5, 0.9, 1.0] {
+            let actual = hdr_fog(srgb_to_linear_rgb(surface), srgb_to_linear_rgb(haze), fog_t);
+            let vanilla = haze + (1.0 - fog_t) * (surface - haze);
+            assert!(encode(actual).abs_diff_eq(vanilla, 5e-7), "{fog_t}: {actual}");
+        }
+        assert!(hdr_fog(Vec3::splat(4.0), srgb_to_linear_rgb(haze), 0.25).min_element() > 1.0);
+    }
+
+    #[test]
+    fn hdr_hair_decodes_both_authored_specular_intensities() {
+        let shader = include_str!("shaders/dao_character.wesl");
+        let hair = crate::render::shader_fn_body(shader, "hair");
+        assert!(hair.contains("vec3<f32>(packed.a, material.hair.x, 0.0)"));
+        assert!(hair.contains(
+            "@if(DAO_HDR_FRAME)
+    specular = srgb_to_linear_extended(specular)"
+        ));
+        assert!(hair.contains("specular.x * (first * specular.y + second * highlight_of)"));
+        let hair2 = crate::render::shader_fn_body(shader, "hair2");
+        assert!(hair2.contains("colour_of * (lit + probe_ambient(n))"));
+        assert!(!hair2.contains("material.hair.x") && !hair2.contains("packed.a"));
+
+        let highlight = srgb_to_linear_rgb(Vec3::new(0.4, 0.2, 0.1));
+        let weights = srgb_to_linear_rgb(Vec3::new(0.5, 0.25, 0.0));
+        let result = weights.x * (Vec3::splat(weights.y) + highlight);
+        assert!(result.abs_diff_eq(Vec3::new(0.039_329, 0.017_975, 0.013_035), 2e-6));
+        assert!(result.x > result.y && result.y > result.z);
+        assert!(result.max_element() < (0.5 * (Vec3::splat(0.25) + highlight)).min_element());
     }
 
     #[test]
