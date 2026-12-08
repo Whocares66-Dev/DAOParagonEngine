@@ -6,10 +6,12 @@ use crate::remote::{
     bad, float3, game, named_object, object_of, param, param_bool, param_f64, param_i64, param_str, param_u64, scripts,
     tagged,
 };
-use crate::scripting::rules;
+use crate::ui::hud::Selected;
+use crate::world::level::Install;
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
-use paragon_core::game::party::{PartyData, selection::controlled};
+use paragon_core::game::combat::CreatureData;
+use paragon_core::game::party::{PartyData, membership::PARTY_GROUP, selection::controlled};
 use paragon_core::game_modes::{
     game_mode_controller::GameModeController,
     game_mode_loading::{ArrivalPoint, LoadingRequest},
@@ -17,7 +19,8 @@ use paragon_core::game_modes::{
 use paragon_core::gui::{GameMode, Interface, ModeData};
 use paragon_core::scripting::commands::NO_PERM_DEATH_CLEAR;
 use paragon_core::world::{
-    WorldState,
+    World as RulesWorld, WorldState,
+    creature::group_hostility::GroupHostility,
     state::{object::place::Place, standing::Standing, timer::WorldClock},
 };
 use serde_json::{Value, json};
@@ -27,8 +30,8 @@ use serde_json::{Value, json};
     clippy::unnecessary_wraps,
     reason = "a remote method's handler, registered with Bevy's remote plugin, answers a BrpResult whether or not it can fail"
 )]
-pub(super) fn quit(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
-    world.write_message(AppExit::Success);
+pub(super) fn quit(In(_): In<Option<Value>>, mut exit: MessageWriter<AppExit>) -> BrpResult {
+    exit.write(AppExit::Success);
     Ok(json!({ "quitting": true }))
 }
 
@@ -66,43 +69,50 @@ pub(super) fn spawn(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     if let Some(h) = param(params.as_ref(), "hostile").and_then(Value::as_array) {
         let n = |i: usize| h.get(i).and_then(Value::as_i64).unwrap_or(0) as i32;
         let on = h.get(2).and_then(Value::as_bool).unwrap_or(true);
-        rules::rules_mut(world).set_group_hostility(n(0), n(1), i32::from(on));
+        RulesWorld::from_ecs_mut(world).set_group_hostility(n(0), n(1), i32::from(on));
     }
     if let Some(g) = group
         && let Some(mut standing) = object_component_mut::<Standing>(world, id)
     {
         standing.allegiance.group = g as i32;
-        paragon_core::game::combat::perception::cache_hostility(rules::rules_mut(world), id);
+        let hostile = world.resource::<GroupHostility>().hostile(PARTY_GROUP as u32, g as u32);
+        if let Some(mut creature) = object_component_mut::<CreatureData>(world, id) {
+            creature.hostility.is_hostile = hostile;
+        }
     }
     Ok(json!({ "object": id }))
 }
 
 /// Selects a creature, as a left click on it does (hud.rs): by `id`, or `tag`; none with neither.
-pub(super) fn select(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let id = named_object(world, params.as_ref())?;
-    world.resource_mut::<crate::ui::hud::Selected>().0 = id;
+pub(super) fn select(In(params): In<Option<Value>>, mut access: ParamSet<(&World, ResMut<Selected>)>) -> BrpResult {
+    let id = named_object(access.p0(), params.as_ref())?;
+    access.p1().0 = id;
     Ok(json!({ "selected": id }))
 }
 
 /// An area transition to `area` at the waypoint tagged `waypoint`, as DoAreaTransition asks one (with `hint`, as
 /// SetLoadHint before it).
-pub(super) fn travel(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+pub(super) fn travel(
+    In(params): In<Option<Value>>,
+    install: Res<Install>,
+    mut interface: ResMut<Interface>,
+    mut modes: ResMut<GameModeController>,
+) -> BrpResult {
     let area = param_str(params.as_ref(), "area").ok_or_else(|| bad("travel wants an area"))?;
     let waypoint = param_str(params.as_ref(), "waypoint").unwrap_or("");
     // `hint`: a row of the load hints' 2DA (`table`, 206 by default), as the scripts' SetLoadHint gives one before a
     // transition.
     let hint = param_i64(params.as_ref(), "hint");
     let table = param_i64(params.as_ref(), "table").unwrap_or(206);
-    let install = &world.resource::<crate::world::level::Install>().0;
     if let Some(hint) = hint {
         // As SetLoadHint resolves it at the call (core's `set_load_hint`, 0x00660EE0): the row's StrRef, the earlier
         // hint kept for a table or row not found.
-        let data = crate::scripting::install_data::InstallData::new(install, None);
+        let data = crate::scripting::install_data::InstallData::new(&install.0, None);
         if let Some(strref) = paragon_core::gui::script_commands::set_load_hint(&data, table as i32, hint as i32) {
-            world.resource_mut::<Interface>().load_hint = Some(strref);
+            interface.load_hint = Some(strref);
         }
     }
-    world.resource_mut::<GameModeController>().set_game_mode(
+    modes.set_game_mode(
         GameMode::Loading,
         true,
         Some(ModeData::Loading(LoadingRequest::AreaTransition(ArrivalPoint {
@@ -172,11 +182,7 @@ pub(super) fn script_command(In(params): In<Option<Value>>, world: &mut World) -
     });
     ops.push(Op::Retn);
     let script = std::sync::Arc::new(Script::assemble("remote", ops));
-    let caller = if rules::has_rules(world) {
-        controlled(world.resource::<PartyData>())
-    } else {
-        0
-    };
+    let caller = world.get_resource::<PartyData>().map_or(0, controlled);
     let result = game(world, |f| {
         let mut machine = Machine::default();
         machine.caller = caller;
@@ -203,7 +209,7 @@ pub(super) fn event(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     if let Some(c) = param(params.as_ref(), "creator") {
         e.creator = match (c.as_u64(), c.as_str()) {
             (Some(id), _) => id as u32,
-            (_, Some(tag)) => rules::rules(world)
+            (_, Some(tag)) => RulesWorld::from_ecs(world)
                 .by_tag(tag, 0)
                 .ok_or_else(|| bad(format!("no object tagged {tag}")))?,
             _ => e.creator,
@@ -217,10 +223,10 @@ pub(super) fn event(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     if delay == 0.0 {
         // As a script's SignalEvent with its immediate flag (`AIMaster::DeliverNow` 0x0064AD80): the handler has run
         // when this answers, in a paused game and in a mode that does not run the world too.
-        rules::rules_mut(world).deliver_now(object, e, None);
+        RulesWorld::from_ecs_mut(world).deliver_now(object, e, None);
     } else {
         let at = world.resource::<WorldClock>().world_ms() + (delay * 1000.0) as i64;
-        rules::rules_mut(world).queue_to(
+        RulesWorld::from_ecs_mut(world).queue_to(
             object,
             paragon_core::scripting::events::Queued {
                 at,
@@ -240,9 +246,11 @@ pub(super) fn event(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
 )]
 pub(super) fn pause(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let asked = param_bool(params.as_ref(), "paused").unwrap_or(true);
-    let script = rules::rules_mut(world);
-    script.set_paused(asked);
-    Ok(json!({ "paused": script.paused() }))
+    // Core handles training's refused unpause and the clock and tutorial updates on a change.
+    if world.resource::<WorldClock>().paused() != asked {
+        RulesWorld::from_ecs_mut(world).set_paused(asked);
+    }
+    Ok(json!({ "paused": world.resource::<WorldClock>().paused() }))
 }
 
 /// Makes the hero as character creation does: `race` (1 dwarf, 2 elf, 3 human), `gender` (1 male, 2

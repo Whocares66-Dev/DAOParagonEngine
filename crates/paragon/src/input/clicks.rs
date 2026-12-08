@@ -20,7 +20,9 @@ use crate::scripting::rules;
 use crate::ui::hud::GuiTaken;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use paragon_core::input::explore::MoveClick;
+use paragon_core::game_modes::game_mode_controller::GameModeController;
+use paragon_core::input::{InputState, explore::MoveClick};
+use paragon_core::world::World as RulesWorld;
 
 /// The click messages' handling, after the frame's dispatch and before the mode's update.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
@@ -87,24 +89,24 @@ fn apply_click(world: &mut World, message: KeyMessage, under: UnderCursor, portr
     // An aim begun in the GUI mode lives on there (`GameModeGUI::PerformAbility` 0x00718110), and Escape cancels
     // it.
     if message == KeyMessage::CancelAbilityTargeting {
-        let (row, column) = rules::rules_mut(world).input_mut().aim.cancel();
+        let (row, column) = world.resource_mut::<InputState>().aim.cancel();
         world
             .resource::<crate::audio::gamesound::InterfaceSounds>()
             .push(row, column);
         return;
     }
-    if !rules::rules(world).game_mode_controller().mode().is_explore_or_combat() {
+    if !world.resource::<GameModeController>().mode().is_explore_or_combat() {
         return;
     }
     let object = under.object();
     match message {
-        KeyMessage::PreMoveCharacterToLocation => rules::rules_mut(world).pre_move_character_to_location(),
+        KeyMessage::PreMoveCharacterToLocation => RulesWorld::from_ecs_mut(world).pre_move_character_to_location(),
         KeyMessage::MoveCharacterToLocation => {
             let record = match under {
                 UnderCursor::Ground { at, walkable } => Some((at.to_array(), walkable)),
                 _ => None,
             };
-            match rules::rules_mut(world).move_character_to_location(record) {
+            match RulesWorld::from_ecs_mut(world).move_character_to_location(record) {
                 MoveClick::Click => world.resource::<crate::audio::gamesound::InterfaceSounds>().push(
                     paragon_core::game::party::follow::CLICK_SOUND_INDEX,
                     paragon_core::game::party::follow::CLICK_SOUND,
@@ -117,7 +119,7 @@ fn apply_click(world: &mut World, message: KeyMessage, under: UnderCursor, portr
         }
         KeyMessage::PerformPrimaryActionUnderCursor => {
             if let Some(target) = object {
-                let talkers = paragon_core::conversation::asking::with_conversation(rules::rules(world));
+                let talkers = paragon_core::conversation::asking::with_conversation(RulesWorld::from_ecs(world));
                 rules::with_scripts(world, |rules, install, cache, talks| {
                     crate::input::controls::act_on(rules, install, cache, talks, target, talkers);
                 });
@@ -125,7 +127,7 @@ fn apply_click(world: &mut World, message: KeyMessage, under: UnderCursor, portr
         }
         KeyMessage::SelectPartyMemberUnderCursor { inclusive } => {
             if let Some(target) = object {
-                let mut f = paragon_core::scripting::delivery::functions(rules::rules_mut(world));
+                let mut f = paragon_core::scripting::delivery::functions(RulesWorld::from_ecs_mut(world));
                 paragon_core::game::party::selection::handle_message_select_party_member_under_cursor_message(
                     &mut f.game,
                     target,
@@ -148,7 +150,7 @@ fn apply_click(world: &mut World, message: KeyMessage, under: UnderCursor, portr
         }
         KeyMessage::CenterOnObjectUnderCursor => {
             if let Some(target) = object {
-                let snap = crate::ui::hud::center_on_object(rules::rules_mut(world), target);
+                let snap = crate::ui::hud::center_on_object(RulesWorld::from_ecs_mut(world), target);
                 world.write_message(snap);
             }
         }

@@ -14,18 +14,18 @@
 
 use crate::input::controls::{DragBox, Orbit, UnderCursor};
 use crate::scripting::install_data::{InstallData, as_data};
-use crate::scripting::rules;
 use bevy::prelude::*;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
-use paragon_core::gui::GameMode;
 use paragon_core::gui::mode_effects::{enter_clears_pull_in, loading_enter_retargets_camera};
+use paragon_core::gui::{GameMode, Interface};
 use paragon_core::input::InputState;
 use paragon_core::input::contexts::{
     ContextCommand, ExploreCursor, apply, explore_update_input_context, training_group, update_input_context,
 };
 use paragon_core::input::modes::Slot;
 use paragon_core::input::tables::Group;
-use paragon_core::world::WorldState;
+use paragon_core::world::state::{object::Object, object_table::Objects};
+use paragon_core::world::{World as RulesWorld, WorldState};
 use std::sync::{Arc, Mutex};
 
 /// The movies' commands since the last frame, shared with the interface's hosts (gui.rs), which run apart.
@@ -79,7 +79,7 @@ pub struct ModeContext {
 /// (0x006C59BB). Run in `StateTransition`, after the mode's enter hooks.
 pub fn mode_changed(
     mut switches: MessageReader<StateTransitionEvent<GameMode>>,
-    interface: Res<paragon_core::gui::Interface>,
+    interface: Res<Interface>,
     mut camera: MessageWriter<crate::camera::CameraTarget>,
     mut clip: ResMut<crate::camera::projection::SceneClip>,
 ) {
@@ -109,7 +109,7 @@ pub fn mode_changed(
 /// `SetTrainingMode` (0x00692E90): a session begun in explore or combat pushes `TrainingTutorialMode` (0x00692FBE), its
 /// end pops it (0x006930A2), as the world's training session changes ([`training_group`]).
 pub fn training(
-    interface: Res<paragon_core::gui::Interface>,
+    interface: Res<Interface>,
     controller: Res<GameModeController>,
     mut input: ResMut<InputState>,
     mut context: ResMut<ModeContext>,
@@ -130,24 +130,11 @@ pub fn training(
 /// `World::refresh_input_effect_groups`), with the install's tables. Every frame, its list nearly always empty.
 pub fn effect_groups(mut commands: Commands, state: Option<Res<WorldState>>) {
     if state.is_some() {
-        // Core keeps the pending refreshes private to the party's selection state.
+        // The pending refreshes and their effect queries are owned by core.
         commands.queue(|world: &mut World| {
-            let refreshes = paragon_core::game::party::selection::take_input_group_refreshes(rules::rules_mut(world));
-            if refreshes.is_empty() {
-                return;
-            }
             let install = crate::world::level::Install::of(world);
             let data = InstallData::of(install.as_deref());
-            let mut modes = std::mem::take(&mut world.resource_mut::<InputState>().modes);
-            for id in refreshes {
-                paragon_core::game::creature_update::refresh_input_effect_groups(
-                    rules::rules(world),
-                    as_data(data.as_ref()),
-                    id,
-                    &mut modes,
-                );
-            }
-            world.resource_mut::<InputState>().modes = modes;
+            RulesWorld::from_ecs_mut(world).refresh_input_effect_groups(as_data(data.as_ref()));
         });
     }
 }
@@ -169,9 +156,16 @@ pub fn cursor(
         return;
     }
     let under = *scene.under;
-    let w = rules::rules(access.p0());
-    let portrait = scene.over.targeted_player.filter(|id| w.get(*id).is_some());
-    let aim = w.input().aim.aim().map(|aim| {
+    let world = access.p0();
+    let objects = world.resource::<Objects>();
+    let portrait = scene.over.targeted_player.filter(|&id| {
+        objects
+            .entity(id)
+            .is_some_and(|entity| world.get::<Object>(entity).is_some())
+    });
+    let input = world.resource::<InputState>();
+    let w = RulesWorld::from_ecs(world);
+    let aim = input.aim.aim().map(|aim| {
         let record = paragon_core::gui::explore_targeting::aim_record_valid(
             w,
             aim.target_type,
@@ -189,9 +183,9 @@ pub fn cursor(
         aim,
     };
     let next = explore_update_input_context(w, &context);
-    if next.disarm && w.input().explore.move_armed() {
+    if next.disarm && input.explore.move_armed() {
         // Core's update also clears its private move-pressed state.
-        commands.queue(move |world: &mut World| rules::rules_mut(world).update_cursor_input_context(&context));
+        commands.queue(move |world: &mut World| RulesWorld::from_ecs_mut(world).update_cursor_input_context(&context));
     } else {
         access.p1().modes.activate(Slot::Cursor, next.group);
     }
@@ -211,6 +205,7 @@ mod tests {
     use super::*;
     use crate::camera::CameraTarget;
     use crate::camera::projection::SceneClip;
+    use crate::scripting::rules;
     use paragon_core::gui::mode_effects::fly_cam_clip;
 
     /// The camera's messages the switches sent.
@@ -272,17 +267,17 @@ mod tests {
         rules::rules_into(app.world_mut(), paragon_core::world::World::default());
         app.init_resource::<ModeContext>().add_systems(Update, training);
         let pushed = |app: &App| {
-            rules::rules(app.world())
-                .input()
+            app.world()
+                .resource::<InputState>()
                 .modes
                 .is_pushed(Group::TrainingTutorialMode)
         };
         app.update();
         assert!(!pushed(&app));
-        rules::rules_mut(app.world_mut()).interface_mut().training_mode = SESSION;
+        app.world_mut().resource_mut::<Interface>().training_mode = SESSION;
         app.update();
         assert!(pushed(&app));
-        rules::rules_mut(app.world_mut()).interface_mut().training_mode = 0;
+        app.world_mut().resource_mut::<Interface>().training_mode = 0;
         app.update();
         assert!(!pushed(&app));
     }

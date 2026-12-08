@@ -27,7 +27,6 @@ use crate::creature::figure::HasFigure;
 use crate::creature::model_lod::ModelLods;
 use crate::movement::transition::{MvmtLock, SetOffset, SetTransition};
 use crate::scripting::performer::Performer;
-use crate::scripting::rules;
 use crate::scripting::{Draws, ObjectDrawings, ScriptTrace};
 use crate::world::level::Install;
 use bevy::ecs::system::SystemParam;
@@ -36,6 +35,7 @@ use bevy::prelude::*;
 use paragon_core::animation::clip_events::{ClipEvent, ClipEventBody, ClipEventKind, ClipEvents, hand_out_clip_events};
 use paragon_core::game::combat::CreatureData;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
+use paragon_core::world::World as RulesWorld;
 use paragon_core::world::state::object_table::ObjectId;
 use paragon_core::world::state::timer::WorldClock;
 use std::sync::Arc;
@@ -157,13 +157,13 @@ pub(crate) fn hand_out(
             heads: &heads,
             asked: Vec::new(),
         };
-        match Install::of(world) {
-            Some(install) => {
-                crate::scripting::install_data::with_install_data(rules::rules_mut(world), &install, |f| {
-                    hand_out_clip_events(f, &mut body);
-                });
-            }
-            None => rules::rules_mut(world).with_installed_tables(|f| hand_out_clip_events(f, &mut body)),
+        let install = Install::of(world);
+        let rules = RulesWorld::from_ecs_mut(world);
+        let dispatch = |f: &mut paragon_core::scripting::commands::Functions<'_>| hand_out_clip_events(f, &mut body);
+        if let Some(install) = install {
+            crate::scripting::install_data::with_install_data(rules, &install, dispatch);
+        } else {
+            rules.with_installed_tables(dispatch);
         }
         if !body.asked.is_empty() {
             world.run_system_cached_with(write_body, body.asked)?;
@@ -511,6 +511,7 @@ fn hide_heads_of_the_decapitated(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scripting::rules;
     use paragon_core::world::objects::scene::{set_visibility_immediate, set_visible};
     use paragon_core::world::state::object::ObjectType;
 
@@ -659,12 +660,12 @@ mod tests {
             .after(hand_out),
         );
 
-        rules::rules_mut(app.world_mut()).set_paused(true);
+        RulesWorld::from_ecs_mut(app.world_mut()).set_paused(true);
         cross(&mut app, creature, HIDE_NODE, "hood");
         assert_eq!(app.world().resource::<Observed>().0, Some(Visibility::Inherited));
         assert_eq!(app.world().resource::<ClipEvents>().waiting(), 1);
 
-        rules::rules_mut(app.world_mut()).set_paused(false);
+        RulesWorld::from_ecs_mut(app.world_mut()).set_paused(false);
         app.world_mut().run_schedule(ClientPass);
         assert_eq!(app.world().resource::<Observed>().0, Some(Visibility::Hidden));
         assert_eq!(app.world().resource::<ClipEvents>().waiting(), 0);

@@ -34,12 +34,13 @@
 //! `Actor::Bind` 0x007E39C6): every level but its CutsceneActorLod unavailable (`ModelState::force_model_level`). A
 //! world creature's levels are its object's (`ModelState::unavailable_levels`), which [`show_lod`] reads.
 
-use crate::scripting::{Draws, rules};
+use crate::scripting::Draws;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::game::combat::CreatureData;
 use paragon_core::rendering::model_lod_level::ModelLevel;
 use paragon_core::rendering::model_node::{level_bit, lod_of_band_unavailable};
+use paragon_core::world::World as RulesWorld;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object_table::{ObjectId, Objects};
 
@@ -190,7 +191,7 @@ fn show_lod(mut commands: Commands, objects: Option<Res<Objects>>, mut frame: Lo
     }
     for object in swapped.drain(..) {
         commands.queue(move |world: &mut World| {
-            rules::rules_mut(world).with_installed_tables(|f| {
+            RulesWorld::from_ecs_mut(world).with_installed_tables(|f| {
                 paragon_core::world::creature::model_loaded::on_model_loaded(
                     &mut f.game,
                     object,
@@ -216,6 +217,7 @@ struct LodFrame<'w, 's> {
 mod tests {
     use super::*;
     use crate::creature::figure::FigureOf;
+    use crate::scripting::rules;
 
     /// A creature's figure: its body's level 0 and level 2 meshes, and the same of its two held items (main and off
     /// hand, AnimBaseWield +0x230 and +0x234), all in the figure's one `ModelLods`, as `spawn_creature` puts a weapon's
@@ -230,10 +232,9 @@ mod tests {
 
     fn fixture() -> Fixture {
         let mut app = App::new();
-        rules::rules_into(app.world_mut(), Default::default());
         app.add_systems(Update, show_lod);
+        let mut w = RulesWorld::default();
         let object = {
-            let w = rules::rules_mut(app.world_mut());
             let here = w.place(w.hero()).unwrap().area;
             w.add(
                 paragon_core::world::state::object::ObjectType::Creature,
@@ -243,6 +244,7 @@ mod tests {
                 Default::default(),
             )
         };
+        rules::rules_into(app.world_mut(), w);
         let creature = crate::scripting::objects::spawn_drawing(app.world_mut(), object, ());
         let figure = app.world_mut().spawn((FigureOf(creature), Visibility::default())).id();
         let mut mesh = |shown: bool| {
@@ -270,7 +272,7 @@ mod tests {
     impl Fixture {
         fn band(&mut self, band: i32) {
             paragon_core::rendering::lod_band::set_band(
-                rules::rules_mut(self.app.world_mut()),
+                RulesWorld::from_ecs_mut(self.app.world_mut()),
                 self.object,
                 Some(band),
             );
@@ -286,8 +288,9 @@ mod tests {
         }
 
         fn unavailable(&mut self, mask: u8) {
-            let w = rules::rules_mut(self.app.world_mut());
-            w.model_state_mut(self.object).unwrap().unavailable_levels = mask;
+            let world = self.app.world_mut();
+            let entity = world.resource::<Objects>().entity(self.object).unwrap();
+            world.get_mut::<ModelState>(entity).unwrap().unavailable_levels = mask;
         }
     }
 
@@ -347,7 +350,9 @@ mod tests {
         assert_eq!(f.level(), 0);
         f.band(3);
         assert_eq!(f.level(), 3);
-        assert_eq!(rules::rules(f.app.world()).get_model_lod_level(f.object), 3);
+        let world = f.app.world();
+        let entity = world.resource::<Objects>().entity(f.object).unwrap();
+        assert_eq!(world.get::<ModelLevel>(entity).unwrap().0, 3);
         f.unavailable(level_bit(2) | level_bit(3));
         f.band(2);
         assert_eq!(f.level(), 0);
@@ -360,6 +365,7 @@ mod tests {
 mod figure_tests {
     use super::*;
     use crate::creature::figure::fixture::{change_shape, dangling, draw};
+    use crate::scripting::rules;
 
     /// The level of detail is shown on the meshes of the figure the creature has, and a figure made again has its own.
     #[test]
