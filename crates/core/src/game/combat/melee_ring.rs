@@ -35,13 +35,16 @@
 use crate::math::{Quat, Vec2, Vec3};
 use crate::world::objects::shapes::touches_edge;
 
+use crate::game::combat::CreatureData;
 use crate::game::combat::attack::reach::MELEE_REACH;
 use crate::game::combat::hostile_to;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
+use crate::world::state::object::model_state::ModelState;
 use crate::world::state::object::place::Place as ObjectPlace;
+use crate::world::state::object_table::ObjectId;
 
 /// `WithinBand` (`0x007A3090`, DAOLib dev/TURN_BASED.md, "Why an attacker with a ring offset is never in reach at its
 /// place"): the flat distance between `a` and `b` (z ignored) lies from `least` less 0.05 (not below 0) to `most` plus
@@ -638,17 +641,17 @@ fn ring_datas(world: &World, tables: &dyn Data, object: u32) -> Vec<RingData> {
 /// the build (CALL 0x006AC4F9). Nothing for a creature whose rings were never built, nor for an object that is no
 /// creature.
 pub fn update_melee_ring_centre(world: &mut World, creature: u32) {
-    let Some(&ObjectPlace {
-        position, orientation, ..
-    }) = world.place(creature)
-    else {
+    let Some(entity) = world.entity_of(creature) else {
         return;
     };
-    let Some(crust_nodes) = world.model_state(creature).map(|m| m.posed.crust_nodes.clone()) else {
+    let ecs = world.ecs_mut();
+    let mut query = ecs.query::<(&ObjectPlace, &ModelState, &mut CreatureData)>();
+    let Ok((place, model, mut creature)) = query.get_mut(ecs, entity) else {
         return;
     };
-    let Some(c) = world.creature_mut(creature) else { return };
-    let melee_rings = &mut c.melee_rings;
+    let (position, orientation) = (place.position, place.orientation);
+    let crust_nodes = &model.posed.crust_nodes;
+    let melee_rings = &mut creature.melee_rings;
     for ring in &mut melee_rings.rings {
         let node = crust_nodes
             .iter()
@@ -670,7 +673,11 @@ pub fn update_melee_ring_centre(world: &mut World, creature: u32) {
 /// `ClientAIMaster`'s list and past its throttle) has its rings' centres made again from where it stands now. A shown
 /// creature's rings follow it only here, so a claim on them stands about the creature, not where its model was loaded.
 pub fn update_melee_ring_centres_shown(world: &mut World, seconds: f32) {
-    for id in world.ids() {
+    let ecs = world.ecs_mut();
+    let mut query = ecs.query::<(&ObjectId, &CreatureData)>();
+    let mut creatures: Vec<_> = query.iter(ecs).map(|(id, _)| id.0).collect();
+    creatures.sort_unstable();
+    for id in creatures {
         if world.client_secs(id, seconds).is_some() {
             update_melee_ring_centre(world, id);
         }
@@ -1265,12 +1272,12 @@ pub fn refresh_melee_ring(world: &mut World, tables: &dyn Data, owner: u32, wall
 /// id after it is not marked. The order is seen: a body marked earlier keeps a place against a later one at the same
 /// distance, and keeps a guard mark the later one would have made.
 fn perceived_bodies(world: &World, tables: &dyn Data, owner: u32) -> Vec<(u32, Vec3, f32)> {
-    let mut perceived = world
-        .creature(owner)
-        .map_or_else(Vec::new, |o| o.perception.perceived().collect::<Vec<_>>());
-    perceived.sort_unstable();
-    perceived
-        .into_iter()
+    let Some(creature) = world.creature(owner) else {
+        return Vec::new();
+    };
+    creature
+        .perception
+        .perceived()
         .take_while(|&who| who != owner)
         .filter_map(|who| {
             world.get(who).filter(|o| o.kind == ObjectType::Creature)?;
@@ -1327,12 +1334,12 @@ pub fn melee_place(world: &mut World, tables: &dyn Data, attacker: u32, target: 
 /// what a test of the rings runs in place of the whole loop ([`crate::world_update`]).
 #[cfg(test)]
 pub(crate) fn refresh_bodies(f: &mut crate::scripting::commands::Functions<'_>, walls: &RingWalls<'_>) {
-    let mut owners: Vec<u32> = f
-        .game
-        .world
-        .ids()
-        .into_iter()
-        .filter(|&id| rings_of(f.game.world, id).is_some())
+    let ecs = f.game.world.ecs_mut();
+    let mut query = ecs.query::<(&ObjectId, &CreatureData)>();
+    let mut owners: Vec<u32> = query
+        .iter(ecs)
+        .filter(|(_, creature)| creature.melee_rings.built())
+        .map(|(id, _)| id.0)
         .collect();
     owners.sort_unstable();
     for owner in owners {

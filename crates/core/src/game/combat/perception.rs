@@ -33,6 +33,11 @@
 //! `OnGroupChanged` 0x006B8250 and `QueuePerceivedOfGroup` 0x006B8470 (the pending list); DAOLib dev/COMBAT.md,
 //! "Perception".
 
+use crate::world::properties::set::CreatureProperties;
+use crate::world::state::activity::Activity;
+use crate::world::state::object::place::Place;
+use crate::world::state::object::{Object, ObjectType};
+use crate::world::state::object_table::ObjectId;
 use std::collections::BTreeSet;
 
 use crate::game::combat;
@@ -46,7 +51,6 @@ use crate::scripting::events::EventData;
 use crate::world::World;
 use crate::world::area::creature_tree::{RoomsSeen, creatures_near, rebuild_creature_trees};
 use crate::world::game::Data;
-use crate::world::state::object::ObjectType;
 
 /// script.ldf's `EVENT_TYPE_PERCEPTION_APPEAR` and `_DISAPPEAR`.
 pub const APPEAR: i32 = crate::scripting::event_types::perception::APPEAR;
@@ -237,12 +241,14 @@ pub fn begin_perception(
         return None;
     }
     let tracking = world.tracking().survival;
-    let mut candidates: Vec<u32> = world
-        .ids()
-        .into_iter()
-        .filter(|&id| {
-            combat::is_creature(world, id) && world.activity(id).is_some_and(|a| a.active) && !world.creature_dead(id)
+    let ecs = world.ecs_mut();
+    let mut query = ecs.query::<(&ObjectId, &Object, &Activity, &CreatureProperties)>();
+    let mut candidates: Vec<u32> = query
+        .iter(ecs)
+        .filter(|(_, object, activity, properties)| {
+            object.kind == ObjectType::Creature && activity.active && properties.current(combat::HEALTH) as i32 > 0
         })
+        .map(|(id, ..)| id.0)
         .collect();
     candidates.sort_unstable();
     Some(PerceptionFrame {
@@ -301,8 +307,7 @@ pub fn perceive_one(world: &mut World, frame: &PerceptionFrame, perceiver: u32, 
 fn announce_hostility_changes(world: &mut World, perceiver: u32) {
     let pending = world
         .creature_mut(perceiver)
-        .map(|p| p.perception.take_pending())
-        .unwrap_or_default();
+        .map_or_default(|p| p.perception.take_pending());
     for o in pending {
         if combat::is_creature(world, o) {
             send_perception_appear(world, perceiver, o, true, false);
@@ -646,14 +651,15 @@ pub(crate) fn group_hostility_changed(world: &mut World, a: i32, b: i32) {
         .map(|o| o.area)
         .filter(|&area| world.get(area).is_some_and(|o| o.kind == ObjectType::Area));
     let Some(area) = area else { return };
-    for id in world.ids() {
-        if !world
-            .get(id)
-            .zip(world.place(id))
-            .is_some_and(|(o, place)| o.kind == ObjectType::Creature && place.area == area)
-        {
-            continue;
-        }
+    let ecs = world.ecs_mut();
+    let mut query = ecs.query::<(&ObjectId, &Object, &Place)>();
+    let mut creatures: Vec<_> = query
+        .iter(ecs)
+        .filter(|(_, object, place)| object.kind == ObjectType::Creature && place.area == area)
+        .map(|(id, _, _)| id.0)
+        .collect();
+    creatures.sort_unstable();
+    for id in creatures {
         let other = match group(world, id) {
             g if g == a => b,
             g if g == b => a,

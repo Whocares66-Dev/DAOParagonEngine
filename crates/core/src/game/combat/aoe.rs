@@ -22,7 +22,14 @@ use crate::world::area_index;
 use crate::world::destroy;
 use crate::world::game::Data;
 use crate::world::interact;
-use crate::world::state::object::ObjectType;
+use crate::world::objects::trigger::TriggerOutline;
+use crate::world::state::effects_holder::Effects;
+use crate::world::state::object::place::Place;
+use crate::world::state::object::{Object, ObjectType};
+use crate::world::state::object_table::ObjectId;
+use bevy_ecs::entity::Entity;
+use bevy_ecs::query::With;
+use bevy_ecs::world::EntityRef;
 
 /// m2da_base's `VFX PERSISTENT`, `persistent.gda`: an area's shape by its row.
 const TABLE_PERSISTENT: i32 = 96;
@@ -307,20 +314,27 @@ pub fn regions_at(world: &World, creature: u32) -> Vec<u32> {
 }
 
 /// The regions that could hold a creature: every area of effect and every trigger walked, whatever their area.
-fn region_candidates(world: &World) -> Vec<u32> {
-    world
-        .ids()
-        .into_iter()
-        .filter(|&id| {
-            world.get(id).is_some_and(|o| {
-                world.aoe(id).is_some() || o.kind == ObjectType::Trigger && world.trigger_outline(id).is_some()
-            })
-        })
-        .collect()
+fn region_candidates(world: &World) -> Vec<(u32, Entity)> {
+    let ecs = world.ecs();
+    // Query each component separately: either type may not have been registered in this world yet.
+    let mut candidates = Vec::new();
+    if let Some(mut query) = ecs.try_query::<(Entity, &ObjectId, &Object, &AoeData)>() {
+        candidates.extend(query.iter(ecs).map(|(entity, id, ..)| (id.0, entity)));
+    }
+    if let Some(mut query) = ecs.try_query::<(EntityRef, &ObjectId, &Object, &TriggerOutline)>() {
+        candidates.extend(
+            query
+                .iter(ecs)
+                .filter(|(entity, _, object, _)| object.kind == ObjectType::Trigger && !entity.contains::<AoeData>())
+                .map(|(entity, id, ..)| (id.0, entity.id())),
+        );
+    }
+    candidates.sort_unstable_by_key(|&(id, _)| id);
+    candidates
 }
 
 /// [`regions_at`] among `candidates` only: those of the world that may be regions.
-fn regions_among(world: &World, creature: u32, candidates: &[u32]) -> Vec<u32> {
+fn regions_among(world: &World, creature: u32, candidates: &[(u32, Entity)]) -> Vec<u32> {
     let (Some(_), Some(c_place)) = (world.get(creature), world.place(creature)) else {
         return Vec::new();
     };
@@ -333,23 +347,25 @@ fn regions_among(world: &World, creature: u32, candidates: &[u32]) -> Vec<u32> {
         return Vec::new();
     }
     let at = c_place.position;
+    let ecs = world.ecs();
+    let Some(mut query) = ecs.try_query::<(EntityRef, &Object, &Place)>() else {
+        return Vec::new();
+    };
     let mut set: Vec<u32> = candidates
         .iter()
-        .copied()
-        .filter(|&id| {
-            world.get(id).zip(world.place(id)).is_some_and(|(o, place)| {
-                place.area == c_place.area
-                    && match world.aoe(id) {
-                        Some(a) => a.contains(place.position, at),
-                        None => {
-                            o.kind == ObjectType::Trigger
-                                && world
-                                    .trigger_outline(id)
-                                    // The call through slot 0x180 of the trigger's vftable (0x0073F07B).
-                                    .is_some_and(|outline| interact::contains_point(Vec2::new(at.x, at.y), outline))
-                        }
+        .filter_map(|&(id, entity)| {
+            let (entity, object, place) = query.get(ecs, entity).ok()?;
+            (place.area == c_place.area
+                && match entity.get::<AoeData>() {
+                    Some(a) => a.contains(place.position, at),
+                    None => {
+                        object.kind == ObjectType::Trigger
+                            && entity
+                                .get::<TriggerOutline>()
+                                .is_some_and(|outline| interact::contains_point(Vec2::new(at.x, at.y), &outline.0))
                     }
-            })
+                })
+            .then_some(id)
         })
         .collect();
     if set.len() > 1 {
@@ -369,10 +385,14 @@ fn regions_among(world: &World, creature: u32, candidates: &[u32]) -> Vec<u32> {
 /// those whose owner it is, in id order (the attach order is not kept, and shows only in which of two scans of one
 /// centre runs first).
 pub(crate) fn owned_areas_of_effect(world: &World, creature: u32) -> Vec<u32> {
-    let mut owned: Vec<u32> = world
-        .ids()
-        .into_iter()
-        .filter(|&id| world.aoe(id).is_some_and(|a| a.owner == creature))
+    let ecs = world.ecs();
+    let Some(mut query) = ecs.try_query::<(&ObjectId, &AoeData)>() else {
+        return Vec::new();
+    };
+    let mut owned: Vec<u32> = query
+        .iter(ecs)
+        .filter(|(_, aoe)| aoe.owner == creature)
+        .map(|(id, _)| id.0)
         .collect();
     owned.sort_unstable();
     owned
@@ -531,12 +551,7 @@ pub(crate) fn move_linked_objects(world: &mut World, owner: u32) {
     else {
         return;
     };
-    let mut attached: Vec<u32> = world
-        .ids()
-        .into_iter()
-        .filter(|&id| world.aoe(id).is_some_and(|a| a.owner == owner))
-        .collect();
-    attached.sort_unstable();
+    let attached = owned_areas_of_effect(world, owner);
     for aoe in attached {
         set_position(world, aoe, at); // CALL 0x00695540 at 0x00696A4C
     }
@@ -550,10 +565,12 @@ pub(crate) fn move_linked_objects(world: &mut World, owner: u32) {
 /// for itself, so the diff of every creature each frame finds what those calls find. The triggers are those the host
 /// gave the world (`World::trigger_outline`), with their outlines.
 pub fn creatures_moved(world: &mut World) {
-    let creatures: Vec<u32> = world
-        .ids()
-        .into_iter()
-        .filter(|&id| crate::game::combat::is_creature(world, id))
+    let ecs = world.ecs_mut();
+    let mut query = ecs.query::<(&ObjectId, &Object)>();
+    let creatures = query
+        .iter(ecs)
+        .filter(|(_, object)| object.kind == ObjectType::Creature)
+        .map(|(id, _)| id.0)
         .collect();
     regions_found_again(world, creatures);
 }
@@ -885,16 +902,14 @@ fn give_back_on_walk_grid(world: &mut World, aoe: u32) {
 /// its placement counted it into the grid the exe had from the area's load on (the load places them, 0x0067E0D0 to slot
 /// 62).
 pub(crate) fn count_areas_of_effect_on_walk_grid(world: &mut World, area: u32) {
-    let placed: Vec<u32> = world
-        .ids()
-        .into_iter()
-        .filter(|&id| {
-            world
-                .aoe(id)
-                .zip(world.place(id))
-                .is_some_and(|(_, place)| place.area == area)
-        })
+    let ecs = world.ecs_mut();
+    let mut query = ecs.query_filtered::<(&ObjectId, &Place), With<AoeData>>();
+    let mut placed: Vec<u32> = query
+        .iter(ecs)
+        .filter(|(_, place)| place.area == area)
+        .map(|(id, _)| id.0)
         .collect();
+    placed.sort_unstable();
     for id in placed {
         count_on_walk_grid(world, id);
     }
@@ -1054,7 +1069,11 @@ pub fn update_area_of_effect(game: &mut Game<'_>, aoe: u32, frame_ms: f32) -> bo
 /// Every area of effect's update by id: what a test of them runs in place of the whole loop ([`crate::world_update`]).
 #[cfg(test)]
 pub(crate) fn update_areas_of_effect(functions: &mut crate::scripting::commands::Functions<'_>, elapsed_ms: u32) {
-    for aoe in functions.game.world.ids() {
+    let ecs = functions.game.world.ecs_mut();
+    let mut query = ecs.query_filtered::<&ObjectId, With<AoeData>>();
+    let mut areas: Vec<_> = query.iter(ecs).map(|id| id.0).collect();
+    areas.sort_unstable();
+    for aoe in areas {
         update_area_of_effect(&mut functions.game, aoe, elapsed_ms as f32);
     }
 }
@@ -1067,12 +1086,18 @@ fn attach_loaded(world: &mut World, aoe: u32) {
     if !world.aoe(aoe).is_some_and(|a| a.owner == OBJECT_INVALID) {
         return;
     }
-    let holder = world.ids().into_iter().find(|&id| {
-        world.effects(id).is_some_and(|h| {
-            h.valid()
+    let ecs = world.ecs_mut();
+    let mut query = ecs.query::<(&ObjectId, &Effects)>();
+    // The old ascending scan chose the least id when multiple holders named this AOE.
+    let holder = query
+        .iter(ecs)
+        .filter(|(_, effects)| {
+            effects
+                .valid()
                 .any(|e| e.kind == crate::game::effects::TYPE_AOE && e.script.objects().first() == Some(&aoe))
         })
-    });
+        .map(|(id, _)| id.0)
+        .min();
     if let Some(holder) = holder {
         attach_to_object(world, aoe, holder); // CALL 0x007E64D0 at 0x007A0370
     }
@@ -1292,5 +1317,41 @@ mod trigger_membership_tests {
         assert_eq!(w.place(c).unwrap().position, SAFE);
         assert!(w.creature_data(c).regions.is_empty(), "no refresh");
         assert!(!events(&mut w).iter().any(|e| e.0 == trigger));
+    }
+}
+
+#[cfg(test)]
+mod query_tests {
+    use super::*;
+
+    /// Query iteration order changes with archetypes and rekeys; scans must still use ObjectId order.
+    #[test]
+    fn region_and_owned_queries_follow_rekeyed_ids() {
+        let (mut world, area) = crate::test_support::world();
+        let owner = world.hero();
+        let first = world.add(ObjectType::AreaOfEffect, "first", "", area, Vec3::ZERO);
+        let second = world.add(ObjectType::AreaOfEffect, "second", "", area, Vec3::ZERO);
+        for id in [first, second] {
+            world.aoe_mut(id).unwrap().owner = owner;
+        }
+        world.rekey(first, second + 100);
+        let expected = [second, second + 100];
+        assert_eq!(owned_areas_of_effect(&world, owner), expected);
+        assert_eq!(
+            region_candidates(&world).iter().map(|&(id, _)| id).collect::<Vec<_>>(),
+            expected
+        );
+    }
+
+    /// An outline is sufficient even before AoeData has ever been registered in this world.
+    #[test]
+    fn region_query_finds_triggers_without_any_aoe() {
+        let (mut world, area) = crate::test_support::world();
+        let trigger = world.add(ObjectType::Trigger, "trigger", "", area, Vec3::ZERO);
+        world.insert_trigger_outline(trigger, Vec::new());
+        assert_eq!(
+            region_candidates(&world),
+            [(trigger, world.entity_of(trigger).unwrap())]
+        );
     }
 }

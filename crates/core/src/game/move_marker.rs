@@ -80,9 +80,14 @@ impl AreaSlots {
 
     /// `CCParty::RemoveMembersAreaEntries` (0x006300B0): the slot of each member of the active party let go.
     pub fn remove_members_area_entries(&mut self, world: &World) {
-        for id in world.ids() {
-            if crate::game::party::membership::in_party(world, id) {
-                self.release_area_slot(id);
+        let ecs = world.ecs();
+        let Some(mut query) = ecs.try_query::<&crate::world::state::object_table::ObjectId>() else {
+            return;
+        };
+        // Releasing independent reservations has no order-dependent effects.
+        for id in query.iter(ecs) {
+            if crate::game::party::membership::in_party(world, id.0) {
+                self.release_area_slot(id.0);
             }
         }
     }
