@@ -1,0 +1,243 @@
+use super::creature::Drawn;
+use super::fired::{Fired, FiredFrame};
+use super::lifecycle::{Gone, gone, stop_attached_effect, unstick_arrows};
+use crate::scripting::rules;
+use crate::world::level::{LevelRoot, drawing::DrawModel};
+use bevy::prelude::*;
+use paragon_core::game::combat::projectile_manager::StuckRemoval;
+
+fn arrow(stuck_in: Option<u32>) -> Drawn {
+    Drawn {
+        landed: true,
+        stuck_in,
+        ..Drawn::new(1, 0, 1, 0, true)
+    }
+}
+
+/// `ReleaseLookAtAndProjectiles` (0x00745D70): a command's end destroys the shooter's arrow held in the hand
+/// (`RemoveProjectile` 0x00679B90 at 0x00745DB0), and its drawing goes with it; an arrow whose object stands is
+/// kept, and one in flight whose object went with no arrival lands where it is.
+#[test]
+fn an_arrow_whose_object_went_is_let_go_from_the_hand_and_lands_in_flight() {
+    /// Fixture: an object id the world does not hold.
+    const GONE: u32 = 4_000;
+
+    let held = |key: u32| Drawn::new(1, key, 1, 0, false);
+    let mut world = paragon_core::world::World::default();
+    let standing = world.add(
+        paragon_core::world::state::object::ObjectType::Projectile,
+        "",
+        "",
+        paragon_core::scripting::value::OBJECT_INVALID,
+        paragon_core::math::Vec3::ZERO,
+    );
+    world.insert_part(
+        standing,
+        paragon_core::game::effects::projectiles::Projectile::default(),
+    );
+    assert_eq!(gone(world.projectile(GONE), &held(GONE)), Some(Gone::Released));
+    assert_eq!(gone(world.projectile(standing), &held(standing)), None);
+    let flying = Drawn {
+        flying: true,
+        ..held(GONE)
+    };
+    assert_eq!(gone(world.projectile(GONE), &flying), Some(Gone::CutOff));
+    let arrived = Drawn {
+        landed: true,
+        ..held(GONE)
+    };
+    assert_eq!(gone(world.projectile(GONE), &arrived), None);
+}
+
+/// Fixture: a prj_base row and the model it names.
+const ROW: i32 = 3;
+const MODEL: &str = "prj_fixture";
+/// Fixture: the crust effect the script asks for.
+const CRUST: i32 = 1043;
+
+/// `FireProjectile` (193, 0x00661C70) run as a script runs it: from `source` to `point`, with the crust `CRUST`, no
+/// wide angle and no event target; the projectile's id.
+fn fire(world: &mut paragon_core::world::World, source: Vec3, point: Vec3) -> u32 {
+    use paragon_core::scripting::{
+        machine::{Machine, Op, Script},
+        value::Value,
+    };
+    // The compiler pushes the last argument first, a vector as its three floats, x first.
+    let mut ops = vec![
+        Op::Const(Value::Object(paragon_core::scripting::value::OBJECT_INVALID)),
+        Op::Const(Value::Int(0)),
+        Op::Const(Value::Int(CRUST)),
+    ];
+    for v in [point, source] {
+        ops.extend(v.to_array().map(|f| Op::Const(Value::Float(f))));
+    }
+    ops.push(Op::Const(Value::Int(ROW)));
+    ops.extend([
+        Op::Action {
+            command: paragon_core::scripting::commands::names::FIRE_PROJECTILE,
+            args: 6,
+        },
+        Op::Retn,
+    ]);
+    let script = std::sync::Arc::new(Script::assemble("fire", ops));
+    let mut machine = Machine::default();
+    machine
+        .run(&script, &mut paragon_core::scripting::delivery::functions(world))
+        .expect("FireProjectile runs");
+    match machine.stack().last() {
+        Some(Value::Object(id)) => *id,
+        other => panic!("FireProjectile answered {other:?}"),
+    }
+}
+
+fn fired_test_frame(mut commands: Commands, mut frame: FiredFrame) {
+    frame.draw(
+        &mut commands,
+        None,
+        |row| (row == ROW).then(|| MODEL.to_owned()),
+        |_| crate::render::vfx::Landed {
+            timeout: 0.0,
+            alpha_fade: false,
+            t: 0.0,
+            ceasing: None,
+        },
+    );
+}
+
+/// A script's projectile is drawn (issue #50: FireProjectile and FireHomingProjectile made it and landed it, and
+/// nothing drew it): its prj_base model under the level's root at its source (`AttachToHoldNode` 0x007E6F70 with no
+/// owner), its crust effect placed on it once its model is drawn (0x007E7062), and at its landing it is left to
+/// `Landed` where it stopped, drawn once.
+#[test]
+fn a_projectile_a_script_fires_is_drawn_from_its_source_to_its_landing() {
+    let mut world = paragon_core::world::World::default();
+    let source = Vec3::new(1.0, 2.0, 0.5);
+    let point = Vec3::new(6.0, 2.0, 0.5);
+    let id = fire(&mut world, source, point);
+    let mut app = App::new();
+    rules::rules_into(app.world_mut(), world);
+    app.add_systems(Update, fired_test_frame);
+    let root = app.world_mut().spawn((LevelRoot, Transform::IDENTITY)).id();
+    let drawn = |app: &mut App| -> Vec<Entity> {
+        let mut q = app.world_mut().query_filtered::<Entity, With<Fired>>();
+        q.iter(app.world()).collect()
+    };
+    app.update();
+    let fired = drawn(&mut app);
+    assert_eq!(fired.len(), 1, "one model drawn for the projectile");
+    let e = app.world().entity(fired[0]);
+    assert_eq!(e.get::<Fired>().map(|f| (f.id, f.row)), Some((id, ROW)));
+    assert_eq!(e.get::<Transform>().map(|t| t.translation), Some(source));
+    assert_eq!(e.get::<DrawModel>().map(|m| m.model.as_str()), Some(MODEL));
+    assert_eq!(
+        e.get::<crate::render::vfx::ModelEffect>().map(|m| m.0.as_str()),
+        Some(MODEL)
+    );
+    assert_eq!(e.get::<ChildOf>().map(ChildOf::parent), Some(root));
+    assert!(
+        e.get::<crate::render::vfx::PlacedEffect>().is_none(),
+        "the crust waits for the model"
+    );
+    app.update();
+    let e = app.world().entity(fired[0]);
+    assert_eq!(
+        e.get::<crate::render::vfx::PlacedEffect>().map(|p| p.0),
+        Some(i64::from(CRUST))
+    );
+    assert!(e.get::<crate::render::vfx::Landed>().is_none());
+    let transform_change = e.get_change_ticks::<Transform>().unwrap().changed;
+    let projectile_change = e.get_change_ticks::<Fired>().unwrap().changed;
+    app.update();
+    let e = app.world().entity(fired[0]);
+    assert_eq!(e.get_change_ticks::<Transform>().unwrap().changed, transform_change);
+    assert_eq!(e.get_change_ticks::<Fired>().unwrap().changed, projectile_change);
+    // Core flies it: with no tables at hand it arrives on its first update, at its point, and its object goes.
+    {
+        let w = paragon_core::world::World::from_ecs_mut(app.world_mut());
+        paragon_core::game::effects::projectiles::update_projectile(
+            &mut paragon_core::scripting::delivery::functions(w).game,
+            &mut paragon_core::game::effects::projectiles::NoLevel,
+            id,
+        );
+        assert!(w.get(id).is_none(), "gone at its arrival");
+    }
+    app.update();
+    // The drawing stays where it was last seen, left to Landed, and no other is made.
+    let e = app.world().entity(fired[0]);
+    assert!(e.get::<crate::render::vfx::Landed>().is_some(), "left to Landed");
+    app.update();
+    assert_eq!(drawn(&mut app), fired);
+}
+
+/// `Arrive` (0x007E90B0) stops the effect placed on the projectile, not at once (`StopAttachedEffect` 0x007E6860 at
+/// 0x007E90C7: `VfxManager::Remove` with 0), so it goes into its cessation as the projectile arrives; the model's
+/// own effect plays on, as does the crust of an arrow still in flight and an effect on anything else.
+#[test]
+fn arrive_0x007e90b0_stops_the_effect_placed_on_the_projectile_and_not_its_models() {
+    use crate::render::vfx::playing::VisualEffect;
+    use paragon_core::rendering::visual_effect::clip::PhaseClip;
+    use paragon_core::rendering::visual_effect::phases::Phase;
+    let clip = || {
+        Some(PhaseClip {
+            length: 1.0,
+            seconds: 1.0,
+            channels: Vec::new(),
+            events: Vec::new(),
+            sampling: Default::default(),
+        })
+    };
+    let phases = || [None, None, clip(), clip()];
+    let landed = crate::render::vfx::Landed {
+        timeout: 3.0,
+        alpha_fade: false,
+        t: 0.0,
+        ceasing: None,
+    };
+    let mut app = App::new();
+    app.add_systems(Update, stop_attached_effect);
+    let arrived = app.world_mut().spawn((arrow(None), landed)).id();
+    let flying = app
+        .world_mut()
+        .spawn(Drawn {
+            landed: false,
+            ..arrow(None)
+        })
+        .id();
+    let crust = app.world_mut().spawn(VisualEffect::bare(phases(), arrived)).id();
+    let model = app
+        .world_mut()
+        .spawn({
+            let mut model = VisualEffect::bare(phases(), arrived);
+            model.life = crate::render::vfx::playing::kept_life_of(&model.asset);
+            model
+        })
+        .id();
+    let in_flight = app.world_mut().spawn(VisualEffect::bare(phases(), flying)).id();
+    app.update();
+    let state = |app: &App, e: Entity| {
+        let effect = app.world().get::<VisualEffect>(e).expect("the effect");
+        (effect.life.phase(), effect.life.is_stopping())
+    };
+    assert_eq!(state(&app, crust), (Phase::Cessation, true));
+    assert_eq!(state(&app, model), (Phase::Duration, false));
+    assert_eq!(state(&app, in_flight), (Phase::Duration, false));
+}
+
+#[test]
+fn an_appearance_change_removes_the_arrows_stuck_in_that_creature_only() {
+    let mut app = App::new();
+    let mut world = paragon_core::world::World::default();
+    world.tell(StuckRemoval { target: 7 });
+    rules::rules_into(app.world_mut(), world);
+    app.add_message::<StuckRemoval>().add_systems(Update, unstick_arrows);
+    let in_seven = app.world_mut().spawn(arrow(Some(7))).id();
+    let in_eight = app.world_mut().spawn(arrow(Some(8))).id();
+    let in_wall = app.world_mut().spawn(arrow(None)).id();
+    app.update();
+    assert!(app.world().get_entity(in_seven).is_err());
+    assert!(app.world().get_entity(in_eight).is_ok() && app.world().get_entity(in_wall).is_ok());
+    // The removal is taken once: an arrow stuck in the same creature later stays.
+    let later_in_seven = app.world_mut().spawn(arrow(Some(7))).id();
+    app.update();
+    assert!(app.world().get_entity(later_in_seven).is_ok());
+}
