@@ -7,8 +7,8 @@
 //! 0x00A4A3B0).
 
 use super::*;
-use crate::ai::pathfinding::map_abstraction::NO_PARENT_ENTRANCE;
-use crate::ai::pathfinding::pathfinder::Coarse;
+use crate::map_abstraction::NO_PARENT_ENTRANCE;
+use crate::pathfinder::Coarse;
 
 /// An entrance with no parent: the byte 0xFF (DAOLib's -1), read unsigned (0x00A49F54).
 const NO_PARENT: u8 = 0xFF;

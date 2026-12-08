@@ -1,7 +1,7 @@
 //! `CCAreaOfEffectObject`'s marks on the grid.
 
-use crate::ai::pathfinding::grid::WalkGrid;
-use crate::math::Vec3;
+use crate::grid::WalkGrid;
+use paragon_math::math::Vec3;
 
 /// What an area of effect's radius is padded by before it is truncated to the cells it marks: the double 1.0 at
 /// 0x00ADE218 (`FADD` at 0x007E62F5, [`WalkGrid::mark_area_of_effect`]).

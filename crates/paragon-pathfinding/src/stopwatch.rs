@@ -1,6 +1,6 @@
 //! `Pathfinding::World`'s timer and the stopwatch each search slice is timed by.
 
-use crate::ai::pathfinding::grid::WalkGrid;
+use crate::grid::WalkGrid;
 use std::sync::Arc;
 
 /// The time the searches' stopwatches read: seconds on a clock that only goes forward. Vanilla measures real time, so
@@ -32,7 +32,7 @@ impl std::fmt::Debug for Clock {
     }
 }
 
-/// An A* call's stopwatch ([`Mover::budget`](crate::ai::movement::path_search::Mover::budget)): started with the call,
+/// An A* call's stopwatch ([`Mover::budget`](crate::path_search::Mover::budget)): started with the call,
 /// out once its limit is below the time elapsed (the comparison after each neighbour, `limit < elapsed`, in
 /// `AbstractSearch::Search` 0x00A53440).
 pub(super) struct Stopwatch {

@@ -5,7 +5,7 @@
 //! 0x00A533C0).
 
 use super::*;
-use crate::ai::pathfinding::pathfinder::{Coarse, ESTIMATE_WEIGHT, SUPER_MASK_OVER, SUPER_MIDPOINT_OVER, coarse_astar};
+use crate::pathfinder::{Coarse, ESTIMATE_WEIGHT, SUPER_MASK_OVER, SUPER_MIDPOINT_OVER, coarse_astar};
 
 /// The strip's long walk on `n` second-level blocks: (1, 1) to (1, 8n - 3).
 fn strip_goal(n: i32) -> (i32, i32) {

@@ -1,7 +1,7 @@
 //! `Pathfinding::MapAbstraction`: the baked two-level graph of blocks and entrances.
 
-use crate::ai::pathfinding::grid::OFF_GRID;
-use crate::ai::pathfinding::grid::WalkGrid;
+use crate::grid::OFF_GRID;
+use crate::grid::WalkGrid;
 
 /// The four bits a place byte keeps of each sixteenth (`OverrideSuperEntrancePlace` 0x00A4A9D8, `AND BL, 0xf`).
 const NIBBLE_MASK: i32 = 0xF;

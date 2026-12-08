@@ -4,8 +4,8 @@
 //! appends (`AppendCellPath` 0x00A4C630), and the fine search's first step out of the start (0x00A55680).
 
 use super::*;
-use crate::ai::movement::path_search::corner_is_obtuse;
-use crate::ai::pathfinding::pathfinder::{Coarse, NO_STEP, append_cell_path, corner_is_sharp, turns};
+use crate::path_search::corner_is_obtuse;
+use crate::pathfinder::{Coarse, NO_STEP, append_cell_path, corner_is_sharp, turns};
 
 /// A leg's fine path, start first: V[4] to V[0] of the exe's goal-first vector.
 const LEG: [(i32, i32); 5] = [(0, 0), (0, 1), (1, 2), (2, 2), (2, 3)];

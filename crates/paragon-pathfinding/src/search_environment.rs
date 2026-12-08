@@ -1,9 +1,9 @@
 //! `Pathfinding::SearchEnvironment`'s three variants: successors, cost and the door test of each graph.
 
-use crate::ai::movement::path_search::Mover;
-use crate::ai::movement::path_search::get_cell_size;
-use crate::ai::pathfinding::grid::KIND_DOOR;
-use crate::ai::pathfinding::grid::WalkGrid;
+use crate::grid::KIND_DOOR;
+use crate::grid::WalkGrid;
+use crate::path_search::Mover;
+use crate::path_search::get_cell_size;
 use std::collections::HashMap;
 
 /// The coarse levels' diagonal step, in cells: the double at 0x00B55040 (`FMUL` at 0x00A45723 in
@@ -41,7 +41,15 @@ impl WalkGrid {
     /// ring; +8 for kind 7; +1 for each of the four diagonal neighbours of kind 8 and up and +1 once if any of those
     /// four is kind 7; +2 for a placeable counter. The byte is set by a leg after a failed one (`penalties` false),
     /// together with the wide filter off ([`WalkGrid::step_ok`]), until a leg succeeds.
-    pub(super) fn step_cost(&self, to: (i32, i32), diagonal: bool, m: Mover, penalties: bool, goal: (i32, i32)) -> f32 {
+    pub fn step_cost(
+        &self,
+        to: (i32, i32),
+        diagonal: bool,
+        m: impl Into<Mover>,
+        penalties: bool,
+        goal: (i32, i32),
+    ) -> f32 {
+        let m = m.into();
         let (r, c) = to;
         let mut cost = if diagonal { 1.5 } else { 1.0 };
         if !penalties || to == goal {
@@ -176,8 +184,9 @@ impl WalkGrid {
         to: (i32, i32),
         to_block: u32,
         onto_goal: bool,
-        m: Mover,
+        m: impl Into<Mover>,
     ) -> f32 {
+        let m = m.into();
         let mut cost = Self::octile(from, to);
         if onto_goal || cost == 0.0 {
             return cost;

@@ -1,0 +1,13 @@
+[package]
+name = "paragon-pathfinding"
+description = "World-independent walk grids, hierarchical path searches, stamps, and smoothing"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+paragon-math = { workspace = true }
+
+[lints]
+workspace = true

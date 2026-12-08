@@ -6,7 +6,7 @@
 //! `GetStampRecordSize` 0x00A468F0, `GetCellSize` 0x00A46980).
 
 use super::*;
-use crate::ai::movement::path_search::{
+use crate::path_search::{
     DEFAULT_CELL_SIZE, EngineHeap, HeapItem, HeapState, RADIUS_FACTOR, corner_is_obtuse, get_cell_size,
     get_stamp_record_size, pushed_g2, relaxed_g2,
 };

@@ -16,6 +16,7 @@ paragon-audio = { workspace = true }
 paragon-camera = { workspace = true }
 paragon-input = { workspace = true }
 paragon-math = { workspace = true }
+paragon-pathfinding = { workspace = true }
 paragon-physics = { workspace = true }
 paragon-rendering = { workspace = true }
 paragon-types = { workspace = true }

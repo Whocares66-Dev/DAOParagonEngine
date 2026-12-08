@@ -5253,6 +5253,7 @@ dependencies = [
  "paragon-camera",
  "paragon-input",
  "paragon-math",
+ "paragon-pathfinding",
  "paragon-physics",
  "paragon-rendering",
  "paragon-types",
@@ -5314,6 +5315,13 @@ name = "paragon-native"
 version = "0.1.0"
 dependencies = [
  "paragon-formats",
+]
+
+[[package]]
+name = "paragon-pathfinding"
+version = "0.1.0"
+dependencies = [
+ "paragon-math",
 ]
 
 [[package]]

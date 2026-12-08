@@ -1,18 +1,18 @@
 //! `Pathfinding::Pathfinder`: the straight walk, the A* machines, the setup and the driver's slices.
 
-use crate::ai::movement::path_search::EngineHeap;
-use crate::ai::movement::path_search::HeapItem;
-use crate::ai::movement::path_search::HeapState;
-use crate::ai::movement::path_search::Mover;
-use crate::ai::movement::path_search::corner_is_obtuse;
-use crate::ai::movement::path_search::pushed_g2;
-use crate::ai::movement::path_search::relaxed_g2;
-use crate::ai::pathfinding::grid::STEP_HEIGHT;
-use crate::ai::pathfinding::grid::WalkGrid;
-use crate::ai::pathfinding::stopwatch::Clock;
-use crate::ai::pathfinding::stopwatch::Stopwatch;
-use crate::math::Vec2;
-use crate::math::Vec3;
+use crate::grid::STEP_HEIGHT;
+use crate::grid::WalkGrid;
+use crate::path_search::EngineHeap;
+use crate::path_search::HeapItem;
+use crate::path_search::HeapState;
+use crate::path_search::Mover;
+use crate::path_search::corner_is_obtuse;
+use crate::path_search::pushed_g2;
+use crate::path_search::relaxed_g2;
+use crate::stopwatch::Clock;
+use crate::stopwatch::Stopwatch;
+use paragon_math::math::Vec2;
+use paragon_math::math::Vec3;
 use std::collections::HashMap;
 
 /// The A*'s weight on the estimate, the double at 0xAFEBC0 (`AbstractSearch::PushOpenNode` 0x00A53394):
@@ -51,7 +51,7 @@ const ROUTE_HALVES: usize = 2;
 /// super A*, the first level) and the test is taken on the call where it equals 10, after the setup and before any
 /// other step (0x00A4E1B0, DAOLib dev/PATHFINDING.md section 10). A call after the setup is a leg only where 0x00A4C520
 /// answers false (the path has at most 1 point beyond +0x44 and is not done), else a smoothing step
-/// ([`crate::ai::movement::walksmooth`]).
+/// ([`crate::walksmooth`]).
 pub(super) const REPLAN_CALL: usize = 10;
 
 impl WalkGrid {
@@ -69,7 +69,8 @@ impl WalkGrid {
     /// ends (`MovementPath::Direct(0, 0)` at 0x0073ED99): flags 0 and 0, the ends on one height (z 0 both), the mover's
     /// personal space the size `CCObject::RequestPath` (0x0073EA80) has just left in the pathfinder (daodecomp
     /// `CCObjectPath.cpp:63-64`) and its ghost flag the class; [`WalkGrid::straight_walk`] is the test whole.
-    pub fn direct(&self, from: Vec2, to: Vec2, m: Mover) -> bool {
+    pub fn direct(&self, from: Vec2, to: Vec2, m: impl Into<Mover>) -> bool {
+        let m = m.into();
         self.straight_walk(from.extend(0.0), to.extend(0.0), m.size, m.class, false, false)
     }
 
@@ -161,7 +162,8 @@ impl WalkGrid {
     /// start's and the goal's included; none if there is none (the coarse level's 8 for an end of kind
     /// 9 or more: nothing can step from a 9 or onto one).
     #[cfg(test)]
-    pub fn search(&self, start: (i32, i32), goal: (i32, i32), m: Mover) -> Option<Vec<(i32, i32)>> {
+    pub fn search(&self, start: (i32, i32), goal: (i32, i32), m: impl Into<Mover>) -> Option<Vec<(i32, i32)>> {
+        let m = m.into();
         self.fine_search(start, goal, m, true)
             .filter(|(_, complete)| *complete)
             .map(|(cells, _)| cells)
@@ -582,7 +584,7 @@ impl WalkGrid {
 }
 
 /// What one call of the search's driver answers (`Pathfinding::Pathfinder::Step` 0x00A4E1B0).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Slice {
     /// 4: the setup's call (the super A*, or the first level's plan), no path yet.
     Searching,
@@ -620,7 +622,7 @@ pub(super) struct Driver {
     /// The cells walked, the start first.
     cells: Vec<(i32, i32)>,
     /// The output points and the smoothing's window.
-    pub(super) smoother: crate::ai::movement::walksmooth::Smoother,
+    pub(super) smoother: crate::walksmooth::Smoother,
     /// Whether the last leg has been made, and whether it reached the goal.
     done: Option<bool>,
     /// P+0x28: the cell the next leg starts from; P+0x2C: the index of the node it was last aimed at; P+0x48: the
@@ -647,7 +649,7 @@ impl Driver {
             supers: Vec::new(),
             nodes: Vec::new(),
             cells: vec![start],
-            smoother: crate::ai::movement::walksmooth::Smoother::new(m, smooth),
+            smoother: crate::walksmooth::Smoother::new(m, smooth),
             done: None,
             at: start,
             index: 0,
@@ -674,7 +676,7 @@ impl Driver {
     /// - Every pass answers 3 (`SmoothWindow` 0x00A4CE40, `CornerPass` 0x00A4D110, `CollapseTail` 0x00A4C5E0), and so
     ///   does a call of a done path with no pass to make.
     /// - A call after the setup is a leg only where the smoothing does not take it for a pass
-    ///   ([`crate::ai::movement::walksmooth::Smoother::step`]).
+    ///   ([`crate::walksmooth::Smoother::step`]).
     /// - A leg runs from where the last ended to the next route node's entrance cell, skipping a node on a cell of
     ///   kind 8 or more (0x00A4D1F0 steps the index on while the cell is over 7), and the last runs to the goal itself.
     /// - A leg that cannot reach its end ends at the node the fine search kept ([`WalkGrid::fine_search`]) and the
@@ -695,7 +697,7 @@ impl Driver {
     ///
     /// `follower` is the walker's next waypoint (the path's +0x88, `MovementPath::NextWaypoint` 0x00A625E0), which the
     /// call first takes into the smoothing's W.44 (`max`, 0x00A4E1B0's head); none for a search no walker follows,
-    /// whose done path ends by [`crate::ai::movement::walksmooth::Smoother::is_settled_unfollowed`].
+    /// whose done path ends by [`crate::walksmooth::Smoother::is_settled_unfollowed`].
     pub(super) fn step(&mut self, grid: &WalkGrid, m: Mover, follower: Option<usize>, far: bool) -> Slice {
         self.calls += 1;
         if let Some(next) = follower {

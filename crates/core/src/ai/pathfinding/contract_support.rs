@@ -28,7 +28,6 @@ pub(crate) use crate::ai::pathfinding::placement::Scene;
 pub(crate) use crate::ai::pathfinding::request_path::Answer;
 pub(crate) use crate::ai::pathfinding::request_path::PathSearch;
 pub(crate) use crate::ai::pathfinding::request_path::Request;
-pub(crate) use crate::ai::pathfinding::stopwatch::Clock;
 pub(crate) use crate::math::Vec2;
 pub(crate) use crate::math::Vec3;
 pub(crate) use crate::random::Randoms;
@@ -38,7 +37,6 @@ pub(crate) use crate::world::game::Data;
 pub(crate) use crate::world::placement::SafeProbe;
 pub(crate) use crate::world::placement::{Controller, Disc, Placed};
 pub(crate) use crate::world::state::object::ObjectType;
-pub(crate) use std::collections::HashMap;
 pub(crate) use std::sync::Arc;
 
 /// FanSearch (0x0073DF70) on open ground: every ray passes, so only the grid and the jitter choose. The engine always
@@ -63,15 +61,6 @@ impl WalkGrid {
 
 /// Fixture: the test grids' padding, half their 0.5 m cell.
 pub(crate) const TEST_PADDING: f32 = 0.25;
-/// Fixture: the cells on a side of the step tests' grid.
-pub(crate) const STEP_SIDE: i32 = 10;
-/// Fixture: a cell inside it.
-pub(crate) const FROM_CELL: (i32, i32) = (5, 5);
-/// Fixture: the cell east of [`FROM_CELL`].
-pub(crate) const EAST_CELL: (i32, i32) = (5, 6);
-
-/// Fixture: a padding of a whole cell.
-pub(crate) const WIDE_PADDING: f32 = 0.5;
 
 /// A `side` square grid of half-metre cells holding `bytes`, a cell a byte row by row, flat, padded by
 /// [`TEST_PADDING`], as the host hands one over ([`WalkGrid::new`]).
@@ -105,11 +94,6 @@ pub(crate) fn coarse_level(block_cells: i32, columns: i32, rows: i32, blocks: Ve
         rows,
         blocks,
     }
-}
-
-/// A grid of `rows` by `columns` whose cell i holds byte i, for `CellKind`'s (0x00A49070) tests.
-pub(crate) fn counted(rows: i32, columns: i32) -> WalkGrid {
-    grid_of(rows, columns, (0..(rows * columns) as u8).collect())
 }
 
 /// A grid of `rows` by `columns` whose cell i has stored height `heights[i]`, a stored unit being 0.0625 m (the
@@ -162,14 +146,6 @@ pub(crate) const MIDDLE: i32 = OPEN_SIDE / 2;
 /// Fixture: a cell kind that blocks (a wall's, 9).
 pub(crate) const BLOCKED_KIND: u8 = 9;
 
-/// A grid of [`STEP_SIDE`] square, all kind 0, with heights in sixteenths of a metre (the 0.0625 of
-/// `CellHeightDifference` 0x00A49320, 0x00A49391).
-pub(crate) fn stepped_grid() -> WalkGrid {
-    let mut g = open_of(STEP_SIDE);
-    g.height_unit = 0.0625;
-    g
-}
-
 /// Sets a cell's height in sixteenths of a metre.
 pub(crate) fn set_height(g: &mut WalkGrid, (r, c): (i32, i32), sixteenths: i16) {
     let mut heights = g.heights.as_ref().clone();
@@ -204,30 +180,6 @@ pub(crate) fn row_of_blocks() -> WalkGrid {
         })
         .collect();
     g.levels = Arc::new(vec![coarse_level(5, 5, 5, blocks)]);
-    g
-}
-
-/// A 15 by 15 open grid, its first level 3 by 3 blocks of 5 cells: block 0's one entrance has an edge to block 1's
-/// entrance `through`, which has an edge to block 2's one entrance; block 1's entrances sit at `middle`, in order.
-/// The other blocks have none.
-pub(crate) fn three_blocks(middle: &[(i32, i32)], through: u8) -> WalkGrid {
-    let mut g = open_of(15);
-    let mut blocks: Vec<Vec<Entrance>> = vec![Vec::new(); 9];
-    blocks[0] = vec![entrance((2, 4), vec![(1, through)])];
-    blocks[1] = middle
-        .iter()
-        .enumerate()
-        .map(|(k, &cell)| {
-            let edges = if k == usize::from(through) {
-                vec![(0, 0), (2, 0)]
-            } else {
-                Vec::new()
-            };
-            entrance(cell, edges)
-        })
-        .collect();
-    blocks[2] = vec![entrance((2, 10), vec![(1, through)])];
-    g.levels = Arc::new(vec![coarse_level(5, 3, 3, blocks)]);
     g
 }
 
@@ -292,137 +244,6 @@ pub(crate) const TRAP_CELL: (i32, i32) = (4, 4);
 /// Fixture: the test grid's row length.
 pub(crate) const TRAP_GRID_COLUMNS: i32 = 10;
 
-/// A strip of `n` second-level blocks, each 2 by 2 first-level blocks of 4 cells (8 by 8 cells), a grid of 8n by 8
-/// cells. Each second-level block has two entrances, 0 for the upper chain of the strip and 1 for the lower, and
-/// edges to the same entrance of the blocks either side. The first level is two rows of 2n blocks, an entrance
-/// each, chained along its row (the upper's entrances' parent 0, the lower's 1), with a link between the rows at
-/// either end only. The upper chain's first-level entrances are on cells of kind 6, which cost a step onto them
-/// (twice the block side more), so where the first level is free to choose it takes the lower chain.
-pub(crate) fn strip(n: i32) -> WalkGrid {
-    let columns = 8 * n;
-    let mut g = make(Vec::new(), 0);
-    (g.columns, g.rows) = (columns, 8);
-    g.bytes = vec![0u8; (columns * 8) as usize];
-    g.heights = Arc::new(vec![0; (columns * 8) as usize]);
-    let wide = 2 * n;
-    let block = |c: i32, r: i32| (c + wide * r) as u32;
-    let first: Vec<Vec<Entrance>> = (0..2 * wide)
-        .map(|b| {
-            let (c, r) = (b % wide, b / wide);
-            let mut edges = Vec::new();
-            if c > 0 {
-                edges.push((block(c - 1, r), 0u8));
-            }
-            if c + 1 < wide {
-                edges.push((block(c + 1, r), 0u8));
-            }
-            if c == 0 || c == wide - 1 {
-                edges.push((block(c, 1 - r), 0u8));
-            }
-            let (row, column) = (4 * r + 1, 4 * c + 2);
-            if r == 0 && c > 0 && c < wide - 1 {
-                g.bytes[(row * columns + column) as usize] = 6;
-            }
-            vec![Entrance {
-                column,
-                row,
-                edges,
-                parent: r as u8,
-            }]
-        })
-        .collect();
-    let second: Vec<Vec<Entrance>> = (0..n as u32)
-        .map(|k| {
-            (0..2u8)
-                .map(|e| {
-                    let edges = [k.checked_sub(1), (k + 1 < n as u32).then_some(k + 1)]
-                        .into_iter()
-                        .flatten()
-                        .map(|b| (b, e))
-                        .collect();
-                    entrance((4 * e as i32 + 1, 8 * k as i32 + 4), edges)
-                })
-                .collect()
-        })
-        .collect();
-    g.levels = Arc::new(vec![coarse_level(4, wide, 2, first), coarse_level(8, n, 1, second)]);
-    g
-}
-
-/// Fixture: a grid of two levels, the first 4 blocks by 2 (super blocks 2 by 1: blocks 0, 1, 4 and 5 under super
-/// block 0, 2, 3, 6 and 7 under 1). Block 0's entrance 0 has edges to `edges`; each block's entrances have the
-/// parent bytes `parents[block]`.
-pub(crate) fn successors_grid(edges: Vec<(u32, u8)>, parents: [&[i32]; 8]) -> WalkGrid {
-    let mut g = open_of(16);
-    // A parent of -1 in the tables is the byte 0xFF, none.
-    let entrance = |parent: i32, edges: Vec<(u32, u8)>| Entrance {
-        column: 1,
-        row: 1,
-        edges,
-        parent: parent as u8,
-    };
-    let mut first: Vec<Vec<Entrance>> = parents
-        .iter()
-        .map(|ps| ps.iter().map(|&p| entrance(p, Vec::new())).collect())
-        .collect();
-    first[0].insert(0, entrance(0, edges));
-    g.levels = Arc::new(vec![
-        coarse_level(4, 4, 2, first),
-        coarse_level(8, 2, 1, vec![vec![entrance(-1, Vec::new()); 2]; 2]),
-    ]);
-    g
-}
-
-/// Fixture: the first level's block side in cells for the super cost's tests.
-pub(crate) const SUPER_TEST_BLOCK_CELLS: i32 = 4;
-
-/// A 10 by 10 open grid with a first level of [`SUPER_TEST_BLOCK_CELLS`]-cell blocks (no entrances: the cost reads only
-/// the side and the cells).
-pub(crate) fn super_cost_grid() -> WalkGrid {
-    let mut g = open_of(10);
-    g.levels = Arc::new(vec![coarse_level(SUPER_TEST_BLOCK_CELLS, 3, 3, Vec::new())]);
-    g
-}
-
-/// Fixture: the first level's block side in cells for the first-level cost's tests.
-pub(crate) const FIRST_TEST_BLOCK_CELLS: i32 = 5;
-/// Fixture: a block with one entrance.
-pub(crate) const ONE_ENTRANCE: u32 = 0;
-/// Fixture: a block with two entrances.
-pub(crate) const TWO_ENTRANCES: u32 = 1;
-
-/// A 10 by 10 open grid, its first level 2 by 2 blocks of [`FIRST_TEST_BLOCK_CELLS`]: [`ONE_ENTRANCE`] with one
-/// entrance, the others with two.
-pub(crate) fn first_cost_grid() -> WalkGrid {
-    let mut g = open_of(10);
-    let mut blocks = vec![vec![entrance((0, 0), Vec::new()); 2]; 4];
-    blocks[ONE_ENTRANCE as usize].truncate(1);
-    g.levels = Arc::new(vec![coarse_level(FIRST_TEST_BLOCK_CELLS, 2, 2, blocks)]);
-    g
-}
-
-/// A mover whose PersonalSpace is the cell's: its stamp radius (0.6 of it) is under the cell, not wide.
-pub(crate) fn narrow_mover(g: &WalkGrid) -> Mover {
-    Mover {
-        size: g.cell,
-        class: 0,
-        budget: None,
-    }
-}
-
-/// A mover whose PersonalSpace is two cells: its stamp radius (0.6 of it) is over the cell, wide.
-pub(crate) fn wide_mover(g: &WalkGrid) -> Mover {
-    Mover {
-        size: 2.0 * g.cell,
-        class: 0,
-        budget: None,
-    }
-}
-
-pub(crate) fn block_at(g: &WalkGrid, column: i32, row: i32) -> u32 {
-    (column + g.levels[0].columns * row) as u32
-}
-
 /// One RequestPath call of a walk no creature makes, the far-goal byte clear.
 pub(crate) fn request_once(
     g: &WalkGrid,
@@ -436,11 +257,6 @@ pub(crate) fn request_once(
         ..PathAsk::plain(from, to)
     }
     .on(g, search, &mut Randoms::default())
-}
-
-/// The far-goal byte clear: no goal is far from the camera's focus.
-pub(crate) fn never_far(_: Vec2) -> bool {
-    false
 }
 
 /// One RequestPath call's inputs past the grid, the search and the random stream, by name; [`PathAsk::plain`] gives a
@@ -481,18 +297,6 @@ impl<'a> PathAsk<'a> {
             self.probe,
             rng,
         )
-    }
-}
-
-/// The strip's upper first-level blocks `from..=to` (block c of the upper row is block c), each at entrance 0.
-pub(crate) fn upper(range: std::ops::RangeInclusive<u32>) -> Vec<(u32, u8)> {
-    range.map(|b| (b, 0)).collect()
-}
-
-pub(crate) fn class(class: u8) -> Mover {
-    Mover {
-        class,
-        ..Mover::default()
     }
 }
 
@@ -941,8 +745,6 @@ pub(crate) fn hold_transition(c: &mut MovementController, kind: crate::ai::movem
 pub(crate) const STOP_ROW: i32 = 74;
 /// How far [`Clips`]'s stop clip carries the creature, metres; a quarter of it is its guard.
 pub(crate) const STOP_TRAVEL: f32 = 1.2;
-/// The graph node [`Clips`]'s clips play on.
-pub(crate) const CLIP_NODE: u8 = 7;
 
 /// A drawn creature's movement animation, with or without a stop clip: what the controller's update asked of it (the
 /// distances its stops and starts were entered with, the pauses entered, the clips cleared).
@@ -1143,20 +945,6 @@ pub(crate) fn grid_of(rows: i32, columns: i32, bytes: Vec<u8>) -> WalkGrid {
     g
 }
 
-/// A grid of `rows` by `columns` with every byte the one given.
-pub(crate) fn filled(rows: i32, columns: i32, byte: u8) -> WalkGrid {
-    grid_of(rows, columns, vec![byte; (rows * columns) as usize])
-}
-
-/// A 2 by 2 grid of half-metre cells whose base is (100, 10) and whose padding is 0.1 m: its rows change at y = 10.35,
-/// 10.85, ... and its columns at x = 100.35, 100.85, ...
-pub(crate) fn offset_grid() -> WalkGrid {
-    let mut g = open_of(2);
-    g.base = Vec2::new(100.0, 10.0);
-    g.padding = 0.1;
-    g
-}
-
 /// A 10 by 10 open grid of half-metre cells, flat.
 pub(crate) fn open() -> WalkGrid {
     open_of(10)
@@ -1208,227 +996,10 @@ impl Scene for Ground {
     }
 }
 
-/// What a walk's successive RequestPath calls answer until it is done or 200 calls have gone: 4 as `S`, a path still
-/// growing as `P`, a done path as `D`, no path as `N`, a barred one as `B`.
-pub(crate) fn answers(g: &WalkGrid, from: Vec2, to: Vec2, scene: Option<&dyn Scene>) -> String {
-    let mut search: Option<PathSearch> = None;
-    let mut out = String::new();
-    for _ in 0..200 {
-        let letter = match request_once(g, &mut search, from, to, scene).answer {
-            Answer::Searching => 'S',
-            Answer::Path { done: false, .. } => 'P',
-            Answer::Path { done: true, .. } => 'D',
-            Answer::NoPath => 'N',
-            Answer::Barred(_) => 'B',
-            Answer::Found => break,
-        };
-        out.push(letter);
-        if letter != 'S' && letter != 'P' {
-            break;
-        }
-    }
-    out
-}
-
-/// A grid as the host hands one over ([`WalkGrid::new`]) of `columns` by `rows` cells of `cell` metres, nothing in it.
-pub(crate) fn sized_grid(columns: i32, rows: i32, cell: f32) -> WalkGrid {
-    WalkGrid::new(Grid {
-        columns,
-        rows,
-        cell_size: cell,
-        ..Default::default()
-    })
-}
-
-/// A 15 by 15 open grid, its first level 3 by 3 blocks of 5 cells: block 0's one entrance at (2, 4) and block 2's
-/// at (2, 10) each have an edge to both of block 1's entrances, `upper` and `lower`, which have edges to both.
-pub(crate) fn two_ways(upper: (i32, i32), lower: (i32, i32)) -> WalkGrid {
-    let mut g = open_of(15);
-    let mut blocks: Vec<Vec<Entrance>> = vec![Vec::new(); 9];
-    blocks[0] = vec![entrance((2, 4), vec![(1, 0), (1, 1)])];
-    blocks[1] = vec![
-        entrance(upper, vec![(0, 0), (2, 0)]),
-        entrance(lower, vec![(0, 0), (2, 0)]),
-    ];
-    blocks[2] = vec![entrance((2, 10), vec![(1, 0), (1, 1)])];
-    g.levels = Arc::new(vec![coarse_level(5, 3, 3, blocks)]);
-    g
-}
-
-/// A grid whose first level is `columns` by `rows` blocks, each with one entrance of parent byte 0, block 0's having
-/// an edge to every block's in order; with a second level `second_columns` wide when `second_columns` is some. The
-/// first-level blocks `ParentBlock` (0x00A49D10) puts under `parent`, read through `GetSuccessors` (0x00A45F20): with
-/// the route mask holding bit 0 for `parent` alone, a neighbour is kept exactly when its parent block is `parent`.
-pub(crate) fn blocks_under_parent(columns: i32, rows: i32, second_columns: Option<i32>, parent: u32) -> Vec<u32> {
-    let mut g = open_of(16);
-    let count = (columns * rows) as u32;
-    let entrance = |edges: Vec<(u32, u8)>| Entrance {
-        column: 1,
-        row: 1,
-        edges,
-        parent: 0,
-    };
-    let mut first: Vec<Vec<Entrance>> = (0..count).map(|_| vec![entrance(Vec::new())]).collect();
-    first[0][0].edges = (0..count).map(|b| (b, 0)).collect();
-    let mut levels = vec![coarse_level(4, columns, rows, first)];
-    if let Some(second_columns) = second_columns {
-        levels.push(coarse_level(8, second_columns, (rows + 1) / 2, Vec::new()));
-    }
-    g.levels = Arc::new(levels);
-    let mask = HashMap::from([(parent, 1)]);
-    g.get_successors((0, 0), Some(&mask))
-        .into_iter()
-        .map(|(b, _)| b)
-        .collect()
-}
-
-/// The points of RequestPath's calls run to the end between two cells' middles ([`WalkGrid::find_route`]).
-pub(crate) fn route_points(g: &WalkGrid, from: (i32, i32), to: (i32, i32)) -> Option<Vec<Vec3>> {
-    g.find_route(
-        g.centre(from.0, from.1).xy(),
-        g.centre(to.0, to.1).xy(),
-        Mover::default(),
-    )
-    .map(|t| t.points)
-}
-
-/// Every second-level entrance's place as `SuperEntranceCell` (0x00A49F70) gives it.
-pub(crate) fn super_places(g: &WalkGrid) -> Vec<(i32, i32)> {
-    (0..g.levels[1].blocks.len() as u32)
-        .flat_map(|b| (0..g.levels[1].blocks[b as usize].len() as u8).map(move |k| (b, k)))
-        .map(|(b, k)| g.super_entrance_cell(b, k))
-        .collect()
-}
-
-/// A grid of two levels: the first `columns` by `rows` blocks, block b's entrances with the parent bytes
-/// `parents[b]` (none past its end); the second `second_columns` wide, its blocks with no entrances.
-pub(crate) fn child_grid(columns: i32, rows: i32, second_columns: i32, parents: &[&[i32]]) -> WalkGrid {
-    let mut g = open_of(10);
-    // A parent of -1 in the tables is the byte 0xFF, none.
-    let entrance = |parent: i32| Entrance {
-        column: 1,
-        row: 1,
-        edges: Vec::new(),
-        parent: parent as u8,
-    };
-    let first = (0..(columns * rows) as usize)
-        .map(|b| {
-            parents
-                .get(b)
-                .map_or(Vec::new(), |ps| ps.iter().copied().map(entrance).collect())
-        })
-        .collect();
-    g.levels = Arc::new(vec![
-        coarse_level(4, columns, rows, first),
-        coarse_level(8, second_columns, (rows + 1) / 2, Vec::new()),
-    ]);
-    g
-}
-
-/// A 32 by 32 grid of two levels: the first `columns` by 2 blocks of `block_cells` cells, the second
-/// `second_columns` by 1 blocks of `second_cells`, each second-level block with the entrances at `places`
-/// ((column, row) each) and none in the others.
-pub(crate) fn super_grid(
-    columns: i32,
-    block_cells: i32,
-    second_columns: i32,
-    second_cells: i32,
-    places: &[&[(i32, i32)]],
-) -> WalkGrid {
-    let mut g = open_of(32);
-    let blocks = places
-        .iter()
-        .map(|ps| {
-            ps.iter()
-                .map(|&(column, row)| entrance((row, column), Vec::new()))
-                .collect()
-        })
-        .collect();
-    g.levels = Arc::new(vec![
-        coarse_level(block_cells, columns, 2, vec![Vec::new(); (columns * 2) as usize]),
-        coarse_level(second_cells, second_columns, 1, blocks),
-    ]);
-    g
-}
-
-/// An open 8 by 8 grid, its first level 2 by 2 blocks of 4 cells, block 0's entrances at `entrances` ((row, column)
-/// and its edges each). Block 1's entrance 0 has two edges and block 2's one, so an edge to (1, 0) leads to an
-/// entrance of several and one to (2, 0) to an entrance of one. `walls` are cells of kind 9.
-pub(crate) fn flood_grid(entrances: &[((i32, i32), Vec<(u32, u8)>)], walls: &[(i32, i32)]) -> WalkGrid {
-    let mut bytes = vec![0u8; 64];
-    for &(r, c) in walls {
-        bytes[(r * 8 + c) as usize] = 9;
-    }
-    let mut g = make(bytes, 8);
-    let blocks = vec![
-        entrances
-            .iter()
-            .map(|(cell, edges)| entrance(*cell, edges.clone()))
-            .collect(),
-        vec![entrance((1, 5), vec![(0, 0), (3, 0)])],
-        vec![entrance((5, 1), vec![(0, 0)])],
-        Vec::new(),
-    ];
-    g.levels = Arc::new(vec![coarse_level(4, 2, 2, blocks)]);
-    g
-}
-
-/// Two edges: an entrance that counts.
-pub(crate) fn many_edges() -> Vec<(u32, u8)> {
-    vec![(1, 0), (1, 0)]
-}
-
 /// The block `BlockOfCell` (0x00A49C70) puts a cell in on an open grid of `rows` by `columns` whose first level has
 /// blocks of `block_cells` a side, `level_columns` by `level_rows` of them; none off the grid. Read through
 /// `RegionOfCell` (0x00A4BA20), which answers region 0 for any cell of a block of exactly one entrance: each block in
 /// turn is given the one entrance, the others none.
-pub(crate) fn cell_block(
-    (rows, columns): (i32, i32),
-    (block_cells, level_columns, level_rows): (i32, i32, i32),
-    (row, column): (i32, i32),
-) -> Option<u32> {
-    let count = (level_columns * level_rows) as u32;
-    let found: Vec<u32> = (0..count)
-        .filter(|&marked| {
-            let mut g = filled(rows, columns, 0);
-            let blocks = (0..count)
-                .map(|b| {
-                    if b == marked {
-                        vec![entrance((0, 0), Vec::new())]
-                    } else {
-                        Vec::new()
-                    }
-                })
-                .collect();
-            g.levels = Arc::new(vec![coarse_level(block_cells, level_columns, level_rows, blocks)]);
-            g.region_of(row, column) == Some(0)
-        })
-        .collect();
-    assert!(found.len() <= 1, "a cell is in one block at most: {found:?}");
-    found.first().copied()
-}
-
-/// [`first_cost_grid`]'s level (2 by 2 blocks) with every block's entrances taken away but `one`'s, which keeps one.
-pub(crate) fn one_entrance_in(one: u32) -> WalkGrid {
-    let mut g = first_cost_grid();
-    let mut level = g.levels[0].clone();
-    for (b, entrances) in level.blocks.iter_mut().enumerate() {
-        entrances.truncate(usize::from(b as u32 == one));
-    }
-    g.levels = Arc::new(vec![level]);
-    g
-}
-
-/// The cost of a 4-cell straight step onto `block`: 4 where its `EntranceCount` (0x00A49CC0) is 1, 5 otherwise
-/// (`MapAbstractionSearchEnvironment::Cost` 0x00A457E0, the caller that reads it, at 0x00A458D0).
-pub(crate) fn cost_onto(g: &WalkGrid, block: u32) -> f32 {
-    g.map_abstraction_cost((2, 0), (2, 4), block, false, narrow_mover(g))
-}
-
-/// An 8-row by 12-column grid of 4-cell blocks, 3 by 2 of them.
-pub(crate) const BLOCK_GRID: (i32, i32) = (8, 12);
-
-pub(crate) const BLOCK_LEVEL: (i32, i32, i32) = (4, 3, 2);
 
 // The area's probe and line test: the creatures' discs, one segment tested, a probe's discs read.
 
@@ -1471,3 +1042,9 @@ pub(crate) fn probe_discs(w: &World, mover: u32, among: &[u32]) -> Vec<u32> {
         .collect();
     among.iter().copied().filter(|c| listed.contains(c)).collect()
 }
+
+pub(crate) fn never_far(_: Vec2) -> bool {
+    false
+}
+
+pub(crate) const CLIP_NODE: u8 = 7;

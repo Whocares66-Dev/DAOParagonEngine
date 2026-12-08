@@ -23,7 +23,6 @@
 //! Who asks for a path, when, with which stamps lifted, and what is done with the answer is movement's and the
 //! commands'.
 
-pub mod area_effect_marks;
 pub mod area_grids;
 #[cfg(test)]
 pub(crate) mod contract_support;
@@ -31,15 +30,22 @@ pub(crate) mod contract_support;
 mod contract_tests;
 pub mod grid;
 pub mod is_free;
-pub mod map_abstraction;
-pub mod patch_stamp;
-pub mod pathfinder;
 pub mod placeable_patch;
 pub mod placement;
 pub mod request_path;
-pub mod search_environment;
 mod stamps;
-pub mod stopwatch;
 
 pub use crate::ai::movement::path_search::{Mover, UseRing};
 pub use stamps::CreatureStamp;
+
+pub use paragon_pathfinding::*;
+
+impl From<Mover> for paragon_pathfinding::Mover {
+    fn from(m: Mover) -> Self {
+        Self {
+            size: m.size,
+            class: m.class,
+            budget: m.budget,
+        }
+    }
+}
