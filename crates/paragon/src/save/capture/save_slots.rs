@@ -81,10 +81,10 @@ pub fn capture_saving(world: &mut World, save_kind: i32) -> Result<(Save, Option
 /// The worker's state 5 over the app's rules' world, with the install's tables and no talk tables; none without an
 /// install (no table).
 fn worker_hero_place(world: &mut World, save_kind: i32) -> Option<([f32; 3], [f32; 4])> {
-    let install = world.get_resource::<crate::world::level::Install>()?.0.clone();
     if !world.contains_resource::<crate::scripting::ScriptCache>() || !crate::scripting::rules::has_rules(world) {
         return None;
     }
+    let install = world.get_resource::<crate::world::level::Install>()?.0.clone();
     let tables = InstallData::new(&install, None);
     paragon_core::world::transition::game_mode_loading_worker_hero_place(
         RulesWorld::from_ecs_mut(world),
@@ -117,14 +117,15 @@ fn write_named(save: &Save, name: &str) -> Result<PathBuf, String> {
 /// (`HandleMessage_SaveGameMessage` 0x006D1C60, whose BeginSave call is 0x006D1E0C): the save at slot 1, no name
 /// ([`autosave`] is the kind 1's). The save itself is the loading mode's, under the Saving scene (saving.rs).
 pub fn post_campaign_save(world: &mut World) {
-    let asked = world
-        .get_resource_mut::<Interface>()
-        .is_some_and(|mut ui| std::mem::take(&mut ui.post_campaign_save_asked));
-    if !asked {
+    let Some(mut ui) = world.get_resource_mut::<Interface>() else {
+        return;
+    };
+    if !ui.post_campaign_save_asked {
         return;
     }
+    ui.post_campaign_save_asked = false;
     if world.contains_resource::<crate::save::saving::Saving>() {
-        let character = save_character(world);
+        let file = post_campaign_name(save_character(world));
         // SaveGameMessage slot -1, kind 3 (`case 3` of 0x006D1C60); the proxy's +0x9C as its listing leaves it, the one
         // slot.
         crate::save::saving::ask(
@@ -132,7 +133,7 @@ pub fn post_campaign_save(world: &mut World) {
             paragon_core::save::ask::SaveKind::PostCampaign.number(),
             -1,
             paragon_core::save::ask::SINGLE_SAVE_SLOT,
-            |_| post_campaign_name(&character),
+            |_| file,
             String::new(),
         );
     }
@@ -158,47 +159,47 @@ pub fn autosave_slot(character: &str, file: impl Fn(&str) -> PathBuf) -> u32 {
 /// (saving.rs); beside it go the sidecar the load list reads (`gui_saves::write_meta`, with no name: the engine's
 /// autosave has none, so the list shows `Auto-save (<n>) - <area>`) and the picture.
 pub fn autosave(world: &mut World) {
-    let asked = world
-        .get_resource_mut::<Interface>()
-        .is_some_and(|mut ui| std::mem::take(&mut ui.autosave_asked));
-    if !asked || crate::ui::options::load().number("GameOptions.AutoSave") == 0.0 {
+    let Some(mut ui) = world.get_resource_mut::<Interface>() else {
+        return;
+    };
+    if !ui.autosave_asked {
+        return;
+    }
+    ui.autosave_asked = false;
+    if !world.contains_resource::<crate::save::saving::Saving>()
+        || crate::ui::options::load().number("GameOptions.AutoSave") == 0.0
+    {
         return;
     }
     let character = save_character(world);
-    // The slot's file by its stem, in the format saves are written in now (saving.rs).
-    let file = |stem: &str| {
-        if crate::save::saving::json_format() {
-            save_file(stem)
-        } else {
-            paragon_core::gui::panels::saves::slot_folder_of(stem)
-                .and_then(|slot| {
-                    paragon_assets::save::find_save(&format!(
-                        "own:{}/{slot}",
-                        paragon_core::gui::panels::saves::hero_folder(&character)
-                    ))
-                })
-                .unwrap_or_default()
-        }
-    };
     // The proxy's +0x7C as its listing leaves it (0x006D0A50).
-    let slot = autosave_slot(&character, file) as i32;
-    if world.get_resource::<crate::save::saving::Saving>().is_some() {
-        crate::save::saving::ask(
-            world,
-            paragon_core::save::ask::SaveKind::Auto.number(),
-            -1,
-            slot,
-            |slot| autosave_name(&character, slot as u32),
-            String::new(),
-        );
-    }
+    let kind = paragon_core::save::ask::SaveKind::Auto.number();
+    let slot = if crate::save::saving::json_format() {
+        autosave_slot(character, save_file)
+    } else {
+        use paragon_core::gui::panels::saves::{autosave_slot_of, hero_folder, slot_prefix};
+        let character = hero_folder(character);
+        let prefix = slot_prefix(kind);
+        autosave_slot_of(|slot| {
+            let file = paragon_assets::save::find_save(&format!("own:{character}/{prefix}{slot}"))?;
+            std::fs::metadata(file).and_then(|m| m.modified()).ok()
+        })
+    };
+    crate::save::saving::ask_with_file(
+        world,
+        kind,
+        -1,
+        slot as i32,
+        |world, slot| autosave_name(save_character(world), slot as u32),
+        String::new(),
+    );
 }
 
-fn save_character(world: &World) -> String {
+fn save_character(world: &World) -> &str {
     let rules = RulesWorld::from_ecs(world);
     rules
         .get(rules.hero())
-        .map_or_default(|hero| hero.name.text.as_deref().unwrap_or(&hero.tag).to_owned())
+        .map_or("", |hero| hero.name.text.as_deref().unwrap_or(&hero.tag))
 }
 
 /// Where the last game saved or loaded is kept: the engine's client option LastPlayedGame (DragonAge.ini's GameOptions,

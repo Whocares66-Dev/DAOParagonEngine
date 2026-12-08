@@ -198,9 +198,11 @@ fn set_stage_area(In(area): In<Option<u32>>, mut lists: ResMut<paragon_core::wor
 /// The intro cutscene ended as creation opens (the game's own ends in the screen's opening).
 fn end_intro(tree: Res<SharedTree>, mut cutscenes: ResMut<crate::conversation::cutscene::Cutscenes>) {
     if open(&tree)
+        && cutscenes
+            .playing
+            .as_ref()
+            .is_some_and(|playing| !playing.is_line_cut() && !playing.player.is_over())
         && let Some(playing) = cutscenes.playing.as_mut()
-        && !playing.is_line_cut()
-        && !playing.player.is_over()
     {
         playing.player.skip();
         info!("character creation: the intro cutscene {} ended", playing.name);
@@ -265,9 +267,9 @@ fn open_creation(
 
     let hero = hero.0;
     let install = install.0.clone();
+    // Loading equipment creates rules objects, and the start script can change the hero before keep_figure.
     commands.queue(move |world: &mut World| {
         dress_as_default_player(rules::rules_mut(world), &install, hero);
-        // The script can change the hero's look before keep_figure draws it.
         let started = rules::with_scripts(world, |rules, install, cache, talks| {
             crate::scripting::chargen::chargen_event(
                 rules,
@@ -347,10 +349,15 @@ fn keep_figure(
 /// `scene_object`). The exe tests the creature's animation-base flag 2 first (`AnimBaseWield`'s constructor 0x00A66880
 /// sets it, as the head and parts kinds' do; the creation figure is a hero, a parts-kind model, so it is always set).
 /// Nothing calls it with true: the weapons are shown again only by the figure made anew.
-fn set_model_parts_3_and_4_hidden(wielded: &crate::world::level::creature_spawn::Weapons, commands: &mut Commands) {
-    let hidden = paragon_core::gui::paperdoll::set_model_parts_3_and_4_flag(wielded.0.iter().map(|w| w.slot));
-    for i in hidden {
-        commands.entity(wielded.0[i].holder).insert(Visibility::Hidden);
+fn set_model_parts_3_and_4_hidden(
+    wielded: &crate::world::level::creature_spawn::Weapons,
+    visibility: &Query<&Visibility>,
+    commands: &mut Commands,
+) {
+    for weapon in &wielded.0 {
+        if matches!(weapon.slot, 3 | 4) && visibility.get(weapon.holder) != Ok(&Visibility::Hidden) {
+            commands.entity(weapon.holder).insert(Visibility::Hidden);
+        }
     }
 }
 
@@ -371,6 +378,7 @@ fn hide_wielded(
         Added<crate::world::level::creature_spawn::Weapons>,
     >,
     figures: Query<(), With<Paperdoll>>,
+    visibility: Query<&Visibility>,
     mut commands: Commands,
 ) {
     if !paragon_core::game_modes::chargen::gui_paperdoll::command_apply_morph_execute(i32::from(stage.preset)) {
@@ -380,7 +388,7 @@ fn hide_wielded(
         if figures.get(of.0).is_err() {
             continue;
         }
-        set_model_parts_3_and_4_hidden(wielded, &mut commands);
+        set_model_parts_3_and_4_hidden(wielded, &visibility, &mut commands);
     }
 }
 
@@ -390,10 +398,16 @@ fn turn_figure(
     stage: Res<Stage>,
     mut figures: Query<(&mut Transform, Option<&mut crate::world::level::hero::Walker>), With<Paperdoll>>,
 ) {
+    let turn = stage.turn();
     for (mut at, walker) in &mut figures {
-        at.rotation = stage.turn();
+        if at.rotation != turn {
+            at.rotation = turn;
+        }
         if let Some(mut walker) = walker {
-            walker.orientation = crate::vector::orientation_of(at.rotation);
+            let orientation = crate::vector::orientation_of(turn);
+            if walker.orientation != orientation {
+                walker.orientation = orientation;
+            }
         }
     }
 }
@@ -417,7 +431,8 @@ fn twitch_figure(
     let dt = time.delta_secs();
     let mut figure = figures.single_mut().ok();
     if let Some(left) = stage.twitching {
-        if left - dt <= 0.0 {
+        let remaining = left - dt;
+        if remaining <= 0.0 {
             stage.twitching = None;
             if let Some((entity, performer, player, transitions)) = figure.as_mut()
                 && let Some(mut recorded) = bodies.of_mut(*entity)
@@ -432,8 +447,8 @@ fn twitch_figure(
                     )
                     .repeat();
             }
-        } else {
-            stage.twitching = Some(left - dt);
+        } else if remaining != left {
+            stage.twitching = Some(remaining);
         }
     }
     if !paragon_core::gui::paperdoll::update_runs(&tree.lock()) {
@@ -463,18 +478,38 @@ fn tell_tree(
     names: Res<crate::ui::portrait::PortraitNames>,
     install: Res<crate::world::level::Install>,
     mut tint: Local<Option<i32>>,
+    mut slider_path: Local<String>,
 ) {
+    use std::fmt::Write;
+
     let mut tree = tree.lock();
     tree.paperdoll.camera_mode = i32::from(stage.preset);
-    tree.paperdoll.portrait = names.0.get(&crate::ui::portrait::PAPERDOLL).cloned();
+    let portrait = names.0.get(&crate::ui::portrait::PAPERDOLL);
+    if tree.paperdoll.portrait.as_ref() != portrait {
+        tree.paperdoll.portrait = portrait.cloned();
+    }
     // The backdrop's frame is the paper creature's PortraitTint, which the Background slider (0x38) writes
     // (SetPortraitBackground 0x007FF450, read back by 0x007FE9A0).
     let own = *tint.get_or_insert_with(|| crate::ui::portrait::tint_of(&install.0, "paperdoll"));
-    let moved = paragon_core::gui::portrait::paper_moves(&tree);
-    let mut pose = paragon_core::gui::portrait::Pose::DEFAULT;
-    pose.tint = own;
-    pose.apply_moves(&moved);
-    tree.paperdoll.tint = pose.tint;
+    let background = if tree.written.is_empty() {
+        None
+    } else {
+        tree.appearance
+            .sliders
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(at, slider)| {
+                if slider.id != 0x38 {
+                    return None;
+                }
+                slider_path.clear();
+                write!(*slider_path, "GUICharGen.AppearanceSliders.{at}.Value").expect("writing a string");
+                let value: f32 = tree.written.get(slider_path.as_str())?.parse().ok()?;
+                ((value - slider.value).abs() > 1e-4).then_some(value)
+            })
+    };
+    tree.paperdoll.tint = paragon_core::gui::portrait::member_tint(background, || own);
 }
 
 /// The camera over the stage: `UpdateCamera`'s targets when due, then the paperdoll's blend, given to the rig and the
@@ -494,6 +529,7 @@ fn camera(
         &crate::world::level::creature_spawn::Weapons,
         &crate::creature::figure::FigureOf,
     )>,
+    visibility: Query<&Visibility>,
     mut commands: Commands,
 ) {
     if !open(&tree) {
@@ -514,12 +550,14 @@ fn camera(
         if done && stage.hides_weapons() {
             for (wielded, of) in &weapons {
                 if figures.contains(of.0) {
-                    set_model_parts_3_and_4_hidden(wielded, &mut commands);
+                    set_model_parts_3_and_4_hidden(wielded, &visibility, &mut commands);
                 }
             }
         }
     }
-    stage.camera.update(time.delta_secs());
+    if stage.camera.blending() {
+        stage.camera.update(time.delta_secs());
+    }
     if *driver == crate::camera::CameraDriver::Creation {
         let (place, forward) = stage.camera.view();
         game.show_looking(place, forward, stage.camera.rig.fov);

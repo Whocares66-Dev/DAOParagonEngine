@@ -32,13 +32,15 @@ use crate::world::level::Install;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use paragon_core::gui::full_screen::Screen;
+use paragon_core::gui::panels::party::{PickerView, StageHit, pick_entry_under_cursor};
+use paragon_core::input::pick::SELECTION;
 use paragon_core::world::state::object_table::Objects;
 use paragon_data::tables::Tables;
+use std::collections::HashMap;
+use std::sync::{Arc, Weak};
 
 use paragon_core::game_modes::screens::PARTYPICKER_INIT;
 use paragon_core::gui::GameMode;
-
-use paragon_core::gui::panels::party::PickerView;
 
 /// The picker's enter, run where the controller's update has taken the request ShowPartyPickerMessage filed
 /// (0x007183A0: only `SetGameMode(12, 0, 0)`, CALL 0x007183B1; the frame's head, CALL 0x00641F9A): `OnEnter` of mode
@@ -185,53 +187,83 @@ pub(crate) fn pointer(
     mut scratch: Local<PointerScratch>,
     mut commands: Commands,
 ) {
-    let (over, tree, click, over_gui) = {
+    let (over, click, over_gui) = {
         let mut input = input.p1();
-        let tree = SharedTree::clone(&read.tree);
-        let Some(over) = pointer_over(read, &w, &interface, input.remote.cursor, &mut scratch) else {
-            input.remote.last_press = None;
+        let Some(over) = pointer_over(&read, &w, &interface, input.remote.cursor, &mut scratch) else {
+            if input.remote.last_press.is_some() {
+                input.remote.last_press = None;
+            }
             return;
         };
-        let remote_click = input.remote.last_press.take().is_some();
+        let remote_click = input.remote.last_press.is_some();
+        if remote_click {
+            input.remote.last_press = None;
+        }
         let over_gui = input.gui.0 && !remote_click;
-        input.gui.0 = true;
+        if !input.gui.0 {
+            input.gui.0 = true;
+        }
         let click = input.mouse.just_pressed(MouseButton::Left) || remote_click;
-        (over, tree, click, over_gui)
+        (over, click, over_gui)
     };
-    let mut t = tree.lock();
+    let mut t = read.tree.lock();
     let runs = t.picker_phase.runs();
     let Some(picker) = t.picker.as_mut() else { return };
     if runs {
-        picker.over = over.map(|o| {
-            let world = input.p0();
-            let install = world.resource::<Install>();
-            let talks = world.resource::<crate::conversation::dialogue::talks::Talks>();
-            let data = crate::scripting::install_data::InstallData::new(&install.0, Some(talks));
-            let description =
-                paragon_core::gui::mode_effects::PartyPickerPhase::entry_description(rules::rules(world), &data, o);
-            let name = picker.names.get(&o).map_or_else(String::new, |n| n.0.clone());
-            (o, name, description)
-        });
+        if let Some(o) = over {
+            update_hover(picker, o, rules::rules(input.p0()), &read, &mut scratch);
+        } else {
+            picker.over = None;
+            scratch.hover = None;
+        }
     }
     drop(t);
-    if click && !over_gui && over.is_some() {
-        commands.queue(move |world: &mut World| {
-            let mut t = tree.lock();
-            let status = t.picker_status;
-            let phase = t.picker_phase;
-            let Some(picker) = t.picker.as_mut() else { return };
-            if paragon_core::game_modes::screens::handle_message_select_party_member_under_cursor_message(
-                rules::rules_mut(world),
-                &mut picker.chosen,
-                &phase,
-                status,
-                over_gui,
-                over,
-            ) {
-                info!("party picker: {over:?} toggled, chosen {:?}", picker.chosen);
-            }
-        });
+    if click
+        && !over_gui
+        && let Some(over) = over
+    {
+        commands.run_system_cached_with(select_under_cursor, over);
     }
+}
+
+/// A stage click only changes the picker's slots. Selecting outside camp also requests a new portrait.
+fn select_under_cursor(
+    In(who): In<u32>,
+    tree: Res<SharedTree>,
+    mut rules: ParamSet<(&World, MessageWriter<paragon_core::gui::PortraitRender>)>,
+) {
+    use paragon_core::game::party::membership::{ACTIVE, AVAILABLE, follower_state, in_camp, leader};
+    use paragon_core::game_modes::screens::{PICKER_FREE, PICKER_MOST, PP_GUI_STATUS_USE};
+
+    let mut t = tree.lock();
+    if !t.picker_phase.runs() || t.picker_status != PP_GUI_STATUS_USE {
+        return;
+    }
+    let Some(picker) = t.picker.as_mut() else { return };
+    let world = rules::rules(rules.p0());
+    if who == leader(world.party_state()) || !matches!(follower_state(world, who), ACTIVE | AVAILABLE) {
+        return;
+    }
+    let chosen = &mut picker.chosen;
+    if let Some(slot) = chosen.iter_mut().find(|slot| **slot == who) {
+        *slot = PICKER_FREE;
+        while chosen.last() == Some(&PICKER_FREE) {
+            chosen.pop();
+        }
+    } else {
+        if chosen.iter().filter(|&&id| id != PICKER_FREE).count() >= PICKER_MOST {
+            return;
+        }
+        if !in_camp(world) {
+            rules.p1().write(paragon_core::gui::PortraitRender { creature: who });
+        }
+        if let Some(slot) = chosen.iter_mut().find(|slot| **slot == PICKER_FREE) {
+            *slot = who;
+        } else {
+            chosen.push(who);
+        }
+    }
+    info!("party picker: {who} toggled, chosen {chosen:?}");
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
@@ -244,7 +276,37 @@ pub(crate) struct PointerInput<'w> {
 #[derive(Default)]
 pub(crate) struct PointerScratch {
     offered: Vec<u32>,
-    hits: Vec<(f32, paragon_core::gui::panels::party::StageHit)>,
+    hits: Vec<(f32, StageHit)>,
+    strings: Option<Weak<paragon_assets::Strings>>,
+    names: HashMap<u32, String>,
+    install: Option<Weak<paragon_assets::Index>>,
+    hover: Option<(u32, i32, i32)>,
+}
+
+fn update_hover(
+    picker: &mut PickerView,
+    who: u32,
+    world: &paragon_core::world::World,
+    read: &PointerRead,
+    scratch: &mut PointerScratch,
+) {
+    use paragon_core::gui::mode_effects::PartyPickerPhase;
+    use paragon_core::world::properties::PropertyValue::Total;
+
+    let level = world.property(who, paragon_core::game::creature_update::LEVEL, Total) as i32;
+    let class = world.property(who, paragon_core::game::abilities::gate::CURRENT_CLASS, Total) as i32;
+    let key = (who, level, class);
+    let name = picker.names.get(&who).map_or("", |n| n.0.as_str());
+    if scratch.hover != Some(key) || picker.over.as_ref().is_none_or(|entry| entry.0 != who) {
+        let data = crate::scripting::install_data::InstallData::new(&read.install.0, Some(&read.talks));
+        let description = PartyPickerPhase::entry_description(world, &data, who);
+        picker.over = Some((who, name.to_owned(), description));
+        scratch.hover = Some(key);
+    } else if let Some((_, shown, _)) = &mut picker.over
+        && shown != name
+    {
+        name.clone_into(shown);
+    }
 }
 
 /// What [`pointer`] reads of the app: the tree, the tables and the portraits' names, the window and the camera, and the
@@ -275,7 +337,7 @@ pub(crate) struct PointerRead<'w, 's> {
 /// The followers' names and portraits kept for the movie, and the entry under the pointer (the window's, or the remote
 /// control's `remote_cursor`): None where no picker is up, else the one the pointer is over.
 fn pointer_over(
-    read: PointerRead,
+    read: &PointerRead,
     w: &rules::Rules,
     interface: &paragon_core::gui::Interface,
     remote_cursor: Option<(f64, f64)>,
@@ -299,6 +361,16 @@ fn pointer_over(
     // The update picks only while the picker is open (0x0076C720, core's `runs`): a closing one keeps the entry it had.
     let picker = t.picker.as_mut()?;
     let hero = hero.0;
+    let strings = talks.strings();
+    if scratch.strings.as_ref().map(Weak::as_ptr) != strings.as_ref().map(Arc::as_ptr) {
+        scratch.strings = strings.as_ref().map(Arc::downgrade);
+        scratch.names.clear();
+        scratch.hover = None;
+    }
+    if scratch.install.as_ref().map(Weak::as_ptr) != Some(Arc::as_ptr(&install.0)) {
+        scratch.install = Some(Arc::downgrade(&install.0));
+        scratch.hover = None;
+    }
     scratch.offered.clear();
     scratch.offered.extend(picker.order.iter().flat_map(|tag| {
         w.party_state().membership.pool().iter().copied().filter(move |&id| {
@@ -312,14 +384,44 @@ fn pointer_over(
     for &o in scratch.offered.iter().chain(&picker.chosen) {
         let Some(obj) = w.get(o) else { continue };
         // Its `.ObjectID.Name` (`LocString::GetText` 0x004D1EB0 of the creature's +0xD4).
-        let name = obj.name.get_text(|id| talks.string(id));
-        let tint = match picker.names.get(&o) {
-            Some(n) => n.3,
-            None => crate::ui::portrait::tint_of(&install.0, &obj.tag),
+        let name = match (
+            obj.name.text.as_deref(),
+            obj.name.strref.and_then(|id| u32::try_from(id).ok()),
+        ) {
+            (Some(text), _) => text,
+            (None, Some(id)) => scratch
+                .names
+                .entry(id)
+                .or_insert_with(|| {
+                    strings
+                        .as_ref()
+                        .and_then(|strings| strings.lookup(id))
+                        .unwrap_or_default()
+                })
+                .as_str(),
+            (None, None) => "",
         };
-        picker
-            .names
-            .insert(o, (name, obj.tag.clone(), portraits.0.get(&o).cloned(), tint));
+        let (shown, tag, portrait, _) = picker.names.entry(o).or_insert_with(|| {
+            (
+                String::new(),
+                String::new(),
+                None,
+                crate::ui::portrait::tint_of(&install.0, &obj.tag),
+            )
+        });
+        if shown != name {
+            name.clone_into(shown);
+        }
+        if *tag != obj.tag {
+            tag.clone_from(&obj.tag);
+        }
+        let token = portraits.0.get(&o);
+        if portrait.as_ref() != token {
+            match (portrait.as_mut(), token) {
+                (Some(shown), Some(token)) => shown.clone_from(token),
+                _ => *portrait = token.cloned(),
+            }
+        }
     }
     // The pointer: the window's, or the remote control's.
     let cursor = remote_cursor
@@ -339,42 +441,58 @@ fn pointer_over(
     let over = ray
         .and_then(|ray| {
             use crate::input::controls::{body_hit, body_size, selection_capsule};
-            use paragon_core::gui::panels::party::{StageHit, pick_entry_under_cursor};
             let met = &mut scratch.hits;
             met.clear();
-            for (clone, o, at) in &clones {
+            for (clone, o, at) in clones {
                 let owner = Some(o.0);
                 if let Some((_, model)) = w.get(o.0).zip(w.model_state(o.0)) {
                     let (ps, height) = body_size(&install.0, w.creature(o.0), model);
                     let (a, b, r) = selection_capsule(at.translation(), ps, height);
                     if let Some(t) = body_hit(ray, a, b, r) {
-                        let groups = paragon_core::input::pick::SELECTION;
+                        let groups = SELECTION;
                         met.push((t, StageHit { owner, groups }));
                     }
                 }
-                let bodies = figures
+                let body = figures
                     .get(clone)
                     .ok()
                     .and_then(|f| shapes.get(f.entity()).ok())
-                    .map_or_else(Vec::new, |s| s.capsules(&globals))
+                    .map(|shapes| shapes.capsules(globals))
                     .into_iter()
-                    .filter_map(|(a, b, r)| body_hit(ray, a, b, r));
-                let groups = crate::creature::body_shapes::BODY_MASK;
-                met.extend(bodies.map(|t| (t, StageHit { owner, groups })));
+                    .flatten()
+                    .filter_map(|(a, b, r)| body_hit(ray, a, b, r))
+                    .min_by(f32::total_cmp);
+                if let Some(t) = body {
+                    let groups = crate::creature::body_shapes::BODY_MASK;
+                    met.push((t, StageHit { owner, groups }));
+                }
             }
-            met.sort_by(|a, b| a.0.total_cmp(&b.0));
-            // PickEntryUnderCursor's buffer of 0x20 records and its selection-volume flag (0x007676A4).
-            let kept = paragon_core::input::pick::raycast(
-                met.iter().copied(),
-                crate::movement::ground::CURSOR_HITS,
-                true,
-                |(_, h)| (h.owner, h.groups),
-            );
-            let hits: Vec<StageHit> = kept.into_iter().map(|(_, hit)| hit).collect();
-            pick_entry_under_cursor(&hits, &picker.entries).map(|i| picker.entries[i].creature)
+            let hit = first_stage_hit(met)?;
+            pick_entry_under_cursor(std::slice::from_ref(hit), &picker.entries).map(|i| picker.entries[i].creature)
         })
         .filter(|o| scratch.offered.contains(o));
     Some(over)
+}
+
+/// With owned hits, raycast keeps every selection hit up to the first body. Only those hits can affect which entry
+/// wins, and ties follow the input order.
+fn first_stage_hit(hits: &[(f32, StageHit)]) -> Option<&StageHit> {
+    use crate::movement::ground::CURSOR_HITS;
+
+    let selection = |hit: &StageHit| hit.groups & SELECTION != 0;
+    let nearest = |want_selection| {
+        hits.iter()
+            .enumerate()
+            .filter(|(_, (_, hit))| selection(hit) == want_selection)
+            .min_by(|(_, a), (_, b)| a.0.total_cmp(&b.0))
+    };
+    let body = nearest(false).filter(|&(body_index, (distance, _))| {
+        let selections_before = hits.iter().enumerate().filter(|(index, (at, hit))| {
+            selection(hit) && at.total_cmp(distance).then_with(|| index.cmp(&body_index)).is_lt()
+        });
+        selections_before.take(CURSOR_HITS).count() < CURSOR_HITS
+    });
+    body.or_else(|| nearest(true)).map(|(_, (_, hit))| hit)
 }
 
 pub(crate) mod scene {
@@ -437,7 +555,7 @@ pub(crate) fn close_step(
     t.full_screens.close(Screen::FadeToBlackLoading);
     t.full_screens.hide_and_unstack(Screen::PartyPicker);
     drop(t);
-    if mode.mode() == GameMode::PartyPicker {
+    if mode.mode() == GameMode::PartyPicker && !interface.picker_finished {
         interface.picker_finished = true;
     }
     info!("party picker: closed, the party {:?}", party.membership.active());
@@ -476,6 +594,81 @@ pub(crate) fn keys(
 mod scene_tests {
     use super::*;
 
+    #[test]
+    fn a_stage_click_reuses_a_free_slot_and_requests_a_portrait_only_when_selecting() {
+        use paragon_core::game::party::membership::{AVAILABLE, set_follower_state};
+        use paragon_core::game_modes::screens::{PICKER_FREE, PP_GUI_STATUS_USE};
+        use paragon_core::gui::PortraitRender;
+        use paragon_core::world::state::object::ObjectType;
+
+        let mut rules = paragon_core::world::World::default();
+        let follower = rules.add(ObjectType::Creature, "follower", "", rules.module(), Default::default());
+        set_follower_state(&mut rules, follower, AVAILABLE);
+        let hero = rules.hero();
+        let mut app = App::new();
+        app.init_resource::<SharedTree>();
+        rules::rules_into(app.world_mut(), rules);
+        let tree = app.world().resource::<SharedTree>().clone();
+        {
+            let mut tree = tree.lock();
+            tree.picker_status = PP_GUI_STATUS_USE;
+            tree.picker = Some(PickerView {
+                chosen: vec![hero, PICKER_FREE, 100],
+                ..default()
+            });
+        }
+
+        let before = rules::rules(app.world()).told_iter::<PortraitRender>().count();
+        app.world_mut()
+            .run_system_cached_with(select_under_cursor, follower)
+            .unwrap();
+        assert_eq!(tree.lock().picker.as_ref().unwrap().chosen, [hero, follower, 100]);
+        assert_eq!(
+            rules::rules(app.world())
+                .told::<PortraitRender>()
+                .last()
+                .unwrap()
+                .creature,
+            follower
+        );
+
+        assert_eq!(
+            rules::rules(app.world()).told_iter::<PortraitRender>().count(),
+            before + 1
+        );
+        app.world_mut()
+            .run_system_cached_with(select_under_cursor, follower)
+            .unwrap();
+        assert_eq!(tree.lock().picker.as_ref().unwrap().chosen, [hero, PICKER_FREE, 100]);
+        assert_eq!(
+            rules::rules(app.world()).told_iter::<PortraitRender>().count(),
+            before + 1
+        );
+    }
+
+    #[test]
+    fn the_stage_ray_keeps_selection_hits_ahead_of_the_body_in_its_buffer() {
+        use crate::movement::ground::CURSOR_HITS;
+
+        let selection = StageHit {
+            owner: Some(1),
+            groups: SELECTION,
+        };
+        let body = StageHit {
+            owner: Some(2),
+            groups: crate::creature::body_shapes::BODY_MASK,
+        };
+        let mut hits = vec![(1.0, selection); CURSOR_HITS];
+        hits.push((1.0, body));
+        assert_eq!(first_stage_hit(&hits), Some(&selection));
+
+        // At the same distance, a body earlier in input order can take the last slot.
+        hits.swap(CURSOR_HITS - 1, CURSOR_HITS);
+        assert_eq!(first_stage_hit(&hits), Some(&body));
+        hits.push((0.5, body));
+        assert_eq!(first_stage_hit(&hits), Some(&body));
+    }
+
     /// ShowPartyPickerMessage's handler 0x007183A0 files `SetGameMode(12)` (CALL 0x007183B1) and the controller's
     /// update takes it (CALL 0x00641F9A): the picker's enter (0x0076CF40, the cover up, the mode opening) runs after
     /// the take, not at the filing.
@@ -507,7 +700,9 @@ mod scene_tests {
             "filed, not switched"
         );
         assert!(!opened(&app), "no enter before the take");
-        rules::rules_mut(app.world_mut()).advance_clock(1.0);
+        app.world_mut()
+            .resource_mut::<paragon_core::world::state::timer::WorldClock>()
+            .advance(1.0);
         crate::modes::update_for_test(app.world_mut());
         app.update();
         let world = rules::rules(app.world());

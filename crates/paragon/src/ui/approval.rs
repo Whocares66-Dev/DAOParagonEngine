@@ -39,6 +39,7 @@ use paragon_core::world::ActiveParty;
 use paragon_core::world::codex::CodexUpdate;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object_table::Objects;
+use std::sync::{Arc, Weak};
 
 use paragon_core::gui::panels::approval::*;
 
@@ -66,6 +67,30 @@ pub(crate) struct Notices<'w, 's> {
     codex: MessageReader<'w, 's, CodexUpdate>,
 }
 
+/// The localized name on the level-up alert can outlive several frames.
+#[derive(Default)]
+pub(crate) struct LevelUpName {
+    strings: Option<Weak<paragon_assets::Strings>>,
+    id: Option<u32>,
+    text: String,
+}
+
+impl LevelUpName {
+    fn localized(&mut self, id: u32, talks: &Talks) -> &str {
+        let strings = talks.strings();
+        let same_tables = self.strings.as_ref().map(Weak::as_ptr) == strings.as_ref().map(Arc::as_ptr);
+        if !same_tables || self.id != Some(id) {
+            self.text = strings
+                .as_ref()
+                .and_then(|strings| strings.lookup(id))
+                .unwrap_or_default();
+            self.strings = strings.as_ref().map(Arc::downgrade);
+            self.id = Some(id);
+        }
+        &self.text
+    }
+}
+
 /// Each frame: the approval records as the world holds them, and the notices the scripts raised taken into the alerts.
 /// The rules are read, not written: the alerts are the tree's.
 pub(crate) fn refresh(
@@ -79,14 +104,11 @@ pub(crate) fn refresh(
     talks: Res<Talks>,
     portraits: Res<crate::ui::portrait::PortraitNames>,
     mut told: Notices,
+    mut level_up_name: Local<LevelUpName>,
 ) {
     // The follower's name (`.ObjectID.Name`), read once a notice comes.
-    let name = |id: u32| {
-        table
-            .entity(id)
-            .and_then(|entity| objects.get(entity).ok())
-            .map_or_else(String::new, |o| o.name.get_text(|id| talks.string(id)))
-    };
+    let object = |id: u32| table.entity(id).and_then(|entity| objects.get(entity).ok());
+    let name = |id| object(id).map_or_else(String::new, |o| o.name.get_text(|id| talks.string(id)));
     let mut tree = tree.lock();
     // Before the notices are taken in: they were raised on the party the world has now, whose container a new party's
     // constructor built empty (`Tree::set_party`).
@@ -152,7 +174,21 @@ pub(crate) fn refresh(
     }
     // The mark's alert names its creature (`.ObjectID.Name`).
     if let Some(a) = tree.alerts.list.iter_mut().find(|a| a.kind == ALERT_LEVEL_UP) {
-        a.name = name(a.object);
+        let name = if let Some(o) = object(a.object) {
+            match (
+                o.name.text.as_deref(),
+                o.name.strref.and_then(|id| u32::try_from(id).ok()),
+            ) {
+                (Some(text), _) => text,
+                (None, Some(id)) => level_up_name.localized(id, &talks),
+                (None, None) => "",
+            }
+        } else {
+            ""
+        };
+        if a.name != name {
+            name.clone_into(&mut a.name);
+        }
     }
     // AddJournalAlert's mode test (0x00629CAE) is made with the mode SetPlotFlag raised the notice in, not the one now.
     for n in told.quests.read() {

@@ -4,7 +4,7 @@
 use crate::audio::mixer::Volumes;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
-use paragon_core::gui::panels::options::DisplayChange;
+use paragon_core::gui::panels::options::{DisplayChange, Options};
 use paragon_core::scripting::events::{EventData, Queued};
 use paragon_core::world::ActiveModule;
 use paragon_core::world::resources::EventQueue;
@@ -171,7 +171,9 @@ pub fn apply(
     if interface.creature_show_distance != told.creature_show_distance {
         interface.creature_show_distance = told.creature_show_distance;
     }
-    crate::render::frame::apply_changed_options(&mut effects, &told.saved);
+    if crate::render::frame::apply_changed_options(effects.bypass_change_detection(), &told.saved) {
+        effects.set_changed();
+    }
 }
 
 /// [`apply`]'s side of the app: the options read, the volumes, the gamma, the display, the shadows, the lights and the
@@ -195,8 +197,8 @@ fn apply_options(frame: ApplyFrame) -> OptionsTold {
     t.options.set_window(window);
     let difficulty = t.options.difficulty();
     let options_changed = t.options.take_options_changed();
-    let show_gore = t.options.get(&["GameOptions", "ShowGore"]).as_deref() != Some("0");
-    let loot_shimmer = t.options.get(&["GameOptions", "LootShimmer"]).as_deref() != Some("0");
+    let show_gore = game_toggle(&t.options, "GameOptions.ShowGore", "ShowGore");
+    let loot_shimmer = game_toggle(&t.options, "GameOptions.LootShimmer", "LootShimmer");
     let want = Volumes::from_options(&t.options);
     if *volumes != want {
         *volumes = want;
@@ -268,6 +270,11 @@ fn apply_options(frame: ApplyFrame) -> OptionsTold {
     }
 }
 
+/// These toggles treat only the literal "0" as off. Nonzero numbers can be checked through the borrowed read.
+fn game_toggle(options: &Options, path: &str, key: &str) -> bool {
+    options.number(path) != 0.0 || options.get(&["GameOptions", key]).as_deref() != Some("0")
+}
+
 /// What the display is asked to do, on the primary window:
 ///
 /// - The device's reset (`ResetDevice` 0x00865B40, where both cases end) takes the vsync from the options each time it
@@ -277,14 +284,17 @@ fn apply_options(frame: ApplyFrame) -> OptionsTold {
 ///   at least 200 by 200, the window centred on the desktop (`SetWindowPos`); full screen, the device made exclusive at
 ///   the display mode `FindClosestDisplayResolution` (0x00866250) picks from the primary display's list (the default
 ///   adapter is the primary display). With no mode of the format listed, the window is left as it is.
-fn apply_display_change(window: &mut Window, change: DisplayChange, vsync: bool, monitor: &bevy::window::Monitor) {
+fn apply_display_change(window: &mut Mut<Window>, change: DisplayChange, vsync: bool, monitor: &bevy::window::Monitor) {
     use bevy::window::{MonitorSelection, WindowPosition};
     use paragon_core::app::platform::{DeviceWindow, WindowedSize, device_window};
-    window.present_mode = if vsync {
+    let present_mode = if vsync {
         bevy::window::PresentMode::Fifo
     } else {
         bevy::window::PresentMode::AutoNoVsync
     };
+    if window.present_mode != present_mode {
+        window.present_mode = present_mode;
+    }
     let DisplayChange::Mode(mode) = change else {
         return;
     };
@@ -294,9 +304,17 @@ fn apply_display_change(window: &mut Window, change: DisplayChange, vsync: bool,
         &crate::listed_modes(monitor),
         monitor.refresh_rate_millihertz,
     );
-    crate::set_device_window(window, device, mode);
+    if device.is_none() {
+        // The missing mode logs a warning without writing to the window.
+        crate::set_device_window(window.bypass_change_detection(), device, mode);
+    } else {
+        crate::set_device_window(window, device, mode);
+    }
     if matches!(device, Some(DeviceWindow::Windowed { .. })) {
-        window.position = WindowPosition::Centered(MonitorSelection::Primary);
+        let centered = WindowPosition::Centered(MonitorSelection::Primary);
+        if window.position != centered {
+            window.position = centered;
+        }
     }
 }
 
@@ -377,17 +395,29 @@ pub fn key_remap(
     let now = (swapped, talks.is_some());
     if keys.is_changed() || t.keys.is_empty() || *shown != Some(now) {
         *shown = Some(now);
-        t.keys = Action::ALL
-            .into_iter()
-            .map(|a| {
-                let text = |slot| keys.get(a, slot).display_text(records, swapped, talk);
-                (a.name().to_owned(), [text(0), text(1)])
-            })
-            .collect();
+        for action in Action::ALL {
+            let text = |slot| keys.get(action, slot).display_text(records, swapped, talk);
+            let labels = [text(0), text(1)];
+            if let Some(shown) = t.keys.get_mut(action.name()) {
+                *shown = labels;
+            } else {
+                t.keys.insert(action.name().to_owned(), labels);
+            }
+        }
+        if t.keys.len() > Action::ALL.len() {
+            t.keys
+                .retain(|name, _| Action::ALL.iter().any(|action| action.name() == name));
+        }
     }
     if remap.is_changed() {
-        t.remapping = remap.0.clone();
-        t.remapping_error = remap.error.map_or_default(|r| r.text(string));
+        if t.remapping != remap.0 {
+            t.remapping.clone_from(&remap.0);
+        }
+        if let Some(error) = remap.error {
+            t.remapping_error = error.text(string);
+        } else {
+            t.remapping_error.clear();
+        }
     }
 }
 
@@ -408,7 +438,6 @@ fn key_records(install: &paragon_assets::Index) -> paragon_core::input::tables::
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paragon_core::gui::panels::options::Options;
 
     /// OnWindowMessage 0x00414970: Alt+Enter is WM_SYSKEYUP of VK_RETURN (0x00414E76), Enter let go with an Alt held
     /// (either one); Enter alone, Alt alone, or Enter let go after Alt are not it.

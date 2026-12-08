@@ -74,12 +74,13 @@ impl Saving {
     }
 
     /// Show the screen on the frame after the screenshot request.
-    fn show_screen(&mut self) -> bool {
-        if let Some(run) = &mut self.run
-            && std::mem::take(&mut run.first)
+    fn show_screen(saving: &mut ResMut<Self>) -> bool {
+        if saving.run.as_ref().is_some_and(|run| run.first)
+            && let Some(run) = &mut saving.run
         {
-            self.screen.key_frame = false;
-            self.screen.up = true;
+            run.first = false;
+            saving.screen.key_frame = false;
+            saving.screen.up = true;
             return true;
         }
         false
@@ -119,6 +120,18 @@ pub fn ask(
     file: impl FnOnce(i32) -> String,
     description: String,
 ) -> bool {
+    ask_with_file(world, kind, slot, proxy_slot, |_, slot| file(slot), description)
+}
+
+/// Let callers read the filename's inputs only after the proxy accepts the request.
+pub(super) fn ask_with_file(
+    world: &mut World,
+    kind: i32,
+    slot: i32,
+    proxy_slot: i32,
+    file: impl FnOnce(&mut World, i32) -> String,
+    description: String,
+) -> bool {
     let asked = world
         .run_system_cached_with(answer_save, (kind, slot, proxy_slot, description))
         .expect("save proxy resources are installed");
@@ -126,7 +139,7 @@ pub fn ask(
         info!("save: refused (kind {kind}, slot {slot}): the game does not allow it now");
         return false;
     };
-    let file = file(asked.slot);
+    let file = file(world, asked.slot);
     if !ask_ignoring_gate(world, SaveAsk { asked, file }) {
         return false;
     }
@@ -224,19 +237,22 @@ fn advance_save(
         );
         return;
     }
-    if saving.show_screen() {
+    if Saving::show_screen(&mut saving) {
         return;
     }
-    let key_frame = std::mem::take(&mut saving.screen.key_frame);
+    let key_frame = saving.screen.key_frame;
+    if key_frame {
+        saving.screen.key_frame = false;
+    }
     if !marks.writing() {
         return;
     }
-    let run = saving.run.as_mut().expect("save run is active");
-    if key_frame {
-        run.waited = 0.0;
+    let run = saving.run.as_ref().expect("save run is active");
+    let waited = if key_frame { 0.0 } else { run.waited } + time.delta_secs();
+    if run.waited != waited {
+        saving.run.as_mut().expect("save run is active").waited = waited;
     }
-    run.waited += time.delta_secs();
-    if run.waited > KEY_FRAME_WAIT {
+    if waited > KEY_FRAME_WAIT {
         let run = saving.run.take().expect("save run is active");
         commands.queue(move |world: &mut World| write_and_finish(world, &run));
     }
@@ -246,7 +262,7 @@ fn advance_save(
 /// mode's `AcceptData` 0x006C6D90): taken, the loading mode marks the save and the clock is paused and the picture
 /// asked for; dropped, no request and no mark remain.
 fn take(
-    saving: &mut Saving,
+    saving: &mut ResMut<Saving>,
     controller: &GameModeController,
     marks: &SaveMarks,
     #[cfg(feature = "gui")] commands: &mut Commands,
@@ -350,11 +366,19 @@ fn write_json(world: &mut World, run: &Run) {
 /// quicksave"), into the quicksave's one slot (the proxy's +0x8C as its listing leaves it). Whether it was asked for.
 #[cfg(any(feature = "gui", feature = "remote"))]
 pub fn quicksave(world: &mut World) -> bool {
-    let file = world
-        .run_system_cached(quicksave_file)
-        .expect("the quicksave has a rules world");
     let one = paragon_core::save::ask::SINGLE_SAVE_SLOT;
-    ask(world, SaveKind::Quick.number(), -1, one, |_| file, String::new())
+    ask_with_file(
+        world,
+        SaveKind::Quick.number(),
+        -1,
+        one,
+        |world, _| {
+            world
+                .run_system_cached(quicksave_file)
+                .expect("the quicksave has a rules world")
+        },
+        String::new(),
+    )
 }
 
 /// [`quicksave`] past the proxy's answer ([`ask_ignoring_gate`]).

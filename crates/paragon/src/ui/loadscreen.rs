@@ -216,7 +216,9 @@ fn run(
     let mode = controller.mode();
     let loading = is_load(mode, &interface);
     // Begun: the load mode is entered (a saved game, a transition), or the module's first area of a new game is made.
-    if (loading && *last_mode != GameMode::Loading) || (module.sent && !*last_sent && !marks.loaded_from_save()) {
+    if !screen.pending
+        && ((loading && *last_mode != GameMode::Loading) || (module.sent && !*last_sent && !marks.loaded_from_save()))
+    {
         screen.pending = true;
     }
     *last_mode = mode;
@@ -229,7 +231,9 @@ fn run(
         screen.calm = 0;
         screen.since = Some(std::time::Instant::now());
         // SetLoadHint resolved its row when it was called (core); a text the talk table lacks leaves the earlier one.
-        if let Some(text) = interface.load_hint.take().and_then(|strref| talks.string(strref)) {
+        if interface.load_hint.is_some()
+            && let Some(text) = interface.load_hint.take().and_then(|strref| talks.string(strref))
+        {
             screen.hint = text;
         }
         // Only the Loading scene shows the hint; a hint a "?" is in is a missing string, which the movie ignores.
@@ -245,11 +249,12 @@ fn run(
         ) {
             screen.kind = Kind::WorldMap;
         }
-        screen.text = if screen.kind == Kind::Town && !screen.hint.contains('?') {
-            screen.hint.clone()
+        let screen = &mut *screen;
+        if screen.kind == Kind::Town && !screen.hint.contains('?') {
+            screen.text.clone_from(&screen.hint);
         } else {
-            String::new()
-        };
+            screen.text.clear();
+        }
         info!("load screen: {:?} up (hint {:?})", screen.kind, screen.text);
     }
     // The world map exposes the load hold through its world API. The chain applies this before the backdrop runs.
@@ -271,12 +276,15 @@ fn run(
     }
 }
 
-fn advance_outro(screen: &mut LoadScreen, loading: bool, compiling: &Compiling, drew_level: bool) {
+fn advance_outro(screen: &mut ResMut<LoadScreen>, loading: bool, compiling: &Compiling, drew_level: bool) {
     let shown = screen.since.map_or(0.0, |t| t.elapsed().as_secs_f32());
     if !screen.outro {
         // The engine's own condition (the load mode over) and the draw's: a level with meshes, nothing compiling.
         let ready = !loading && drew_level && compiling.0.load(Ordering::Relaxed) == 0;
-        screen.calm = if ready { screen.calm + 1 } else { 0 };
+        let calm = if ready { screen.calm + 1 } else { 0 };
+        if screen.calm != calm {
+            screen.calm = calm;
+        }
         if screen.calm >= CALM_FRAMES || shown > SHOWN_MOST {
             screen.outro = true;
             info!("load screen: the area is ready after {shown:.1} s");
