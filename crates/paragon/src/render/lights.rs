@@ -6,17 +6,17 @@
 //!    prepares the frame (the frame stamp, the shadows' way, the sun); the lights' waves step;
 //! 2. [`light_figures`]: each Object of a figure a camera sees (the body, a held weapon: [`FigureObject`]) is chosen
 //!    for once, as one body (an Object with a mesh of class `character` has one light state, 0x00568590), from its
-//!    world bounding sphere, its figure's room and light subset; its registers go into each of its meshes' materials;
+//!    world bounding sphere, its figure's room and light subset; its point lights, sun and probe go into its meshes' materials;
 //! 3. [`light_level_meshes`]: while the level has dynamic lights (an effect's), each level mesh a camera sees has its
 //!    dynamic group chosen, and its dynamic register bound on a copy of its material while a light is held;
 //! 4. [`flicker_statics`]: each flickering lamp updates its shared entry in the scene light buffer.
 
-use crate::render::frame_space::vanilla_gamma_enabled;
+use crate::render::frame_space::{srgb_to_linear_rgb, vanilla_gamma_enabled};
 use crate::render::material::TakesDynamicLight;
-use crate::render::material::character::DaoCharacter;
 #[cfg(test)]
 use crate::render::material::character::DaoCharacterParams;
-use crate::render::material::static_mesh::{DaoStatic, SceneLights as GpuSceneLights};
+use crate::render::material::character::{CharacterLightData, DaoCharacter};
+use crate::render::material::static_mesh::{DaoStatic, PointLight, SceneLights as GpuSceneLights};
 use crate::render::render_path::{PathMaterials, Vanilla};
 use crate::scripting::rules;
 use crate::vector::{ToCore, ToGlam};
@@ -24,25 +24,28 @@ use crate::world::level::drawing::StaticLevelLamps;
 use crate::world::level::lights::{LevelLights, SceneLights};
 use crate::world::level::{LevelRoot, creature_spawn::DrawnAs, hero::Player};
 use bevy::camera::primitives::Aabb;
-use bevy::color::Srgba;
-use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use paragon_core::rendering::lights::manager::LightManager;
+use paragon_core::rendering::lights::LightId;
+use paragon_core::rendering::lights::choice::{FADE_RATE, FADE_SECONDS};
+use paragon_core::rendering::lights::manager::{LightManager, SHADED_SUN};
 use paragon_core::rendering::lights::node::Body;
-use paragon_core::rendering::lights::state::{LightState, LitBy, Registers};
+use paragon_core::rendering::lights::state::{LightState, LitBy, Registers, SunRegister};
 use paragon_core::rendering::lights::subset::light_subset_of;
 use paragon_core::rendering::scene_object::ObjectBounds;
-
-/// IEC 61966-2-1 with the power curve extended above white and reflected for signed values.
-fn srgb_to_linear(value: f32) -> f32 {
-    Srgba::gamma_function(value.abs()).copysign(value)
-}
+use std::ops::Range;
+use std::sync::Arc;
 
 pub(crate) fn uniform_rgb_in_mode(rgb: Vec3, vanilla_gamma: bool) -> Vec3 {
     if vanilla_gamma {
         rgb
     } else {
-        Vec3::from_array(rgb.to_array().map(srgb_to_linear))
+        // Light and VFX uniforms can use signed values.
+        let linear = srgb_to_linear_rgb(rgb.abs());
+        Vec3::new(
+            linear.x.copysign(rgb.x),
+            linear.y.copysign(rgb.y),
+            linear.z.copysign(rgb.z),
+        )
     }
 }
 
@@ -114,10 +117,50 @@ impl Plugin for SceneLightsPlugin {
     }
 }
 
-/// An Object of a figure's light state (one for its whole model, `ObjectBlueprint::Instantiate` 0x00568590), on the
-/// Object's entity ([`FigureObject`]; the figure's own where its meshes are under none).
+/// The sun and probe state on the Object, shared by all its character materials.
 #[derive(Component, Default)]
-pub struct FigureLit(LightState);
+pub struct FigureLit {
+    layout_stamp: u32,
+    sun_share: f32,
+    probe: Option<LightId>,
+    probe_fade: Option<f32>,
+}
+
+impl FigureLit {
+    fn update(&mut self, scene: &SceneLights, body: &Body, subset: Option<&[i32]>, dt: f32) {
+        let stamp = scene.manager.layout_stamp();
+        let shaded = scene.manager.sun().occludable && subset.is_some_and(|ids| ids.first() != Some(&-1));
+        let target = if shaded { SHADED_SUN } else { 1.0 };
+        let layout_changed = self.layout_stamp != stamp;
+        if layout_changed {
+            self.layout_stamp = stamp;
+            self.sun_share = target;
+        } else {
+            let gap = target - self.sun_share;
+            self.sun_share += (dt * FADE_RATE).min(gap.abs()).copysign(gap);
+        }
+
+        let probe = scene.figure_probe(body);
+        let probe_removed = self.probe.is_some_and(|id| scene.manager.light(id).is_none());
+        let probe_priority = probe
+            .and_then(|id| scene.manager.light(id))
+            .is_some_and(|light| light.priority);
+        // The material binds one probe. Keep the previous one until its outgoing slot expires.
+        if layout_changed || probe_removed || probe_priority || self.probe.is_none() {
+            self.probe = probe;
+            self.probe_fade = None;
+        } else if self.probe == probe {
+            self.probe_fade = None;
+        } else {
+            let elapsed = self.probe_fade.get_or_insert(-dt);
+            *elapsed += dt;
+            if *elapsed > FADE_SECONDS {
+                self.probe = probe;
+                self.probe_fade = None;
+            }
+        }
+    }
+}
 
 /// An Object of a figure (`GraphicsStructures::Object`), on the entity its meshes hang from: the body (the skeleton's
 /// model with the parts merged into it) or a model attached apart (a held weapon). Its bounds, whose world bounding
@@ -191,9 +234,10 @@ pub(crate) fn prepare_lights(
 }
 
 /// An Object of a figure as the frame finds it: the figure it is of, its meshes, and whether a camera draws any.
-struct ObjectMeshes {
+struct FigureMesh {
+    object: Entity,
     figure: Entity,
-    meshes: Vec<Entity>,
+    mesh: Entity,
     seen: bool,
 }
 
@@ -210,17 +254,21 @@ struct Stands {
 /// figure's room and light subset.
 struct FigureBody {
     object: Entity,
-    meshes: Vec<Entity>,
+    meshes: Range<usize>,
     stands: Stands,
     room: Option<i32>,
     subset: Option<usize>,
 }
 
-/// `ChooseForMoving` (0x00464560) for each Object of a figure a camera draws this frame: where it stands, the room of
-/// its figure as the rules place it and the subset of the grid shown are read here (an attached Object, a weapon, takes
-/// its figure's: inferred, #169), its body (`BoundsOf` 0x00462520), its choice and `LightState::Fill` (0x0046B260) into
-/// its meshes' materials made by [`fill_figures`]. A mesh is of the nearest [`FigureObject`] above it, or of its figure
-/// where it is under none. An Object no camera draws keeps its held lights as they were until it is seen again.
+#[derive(Default)]
+struct VisibleFigures {
+    meshes: Vec<FigureMesh>,
+    bodies: Vec<FigureBody>,
+}
+
+/// Gather the visible figure Objects and the bounds, room and subset their light selection uses.
+/// A mesh belongs to its nearest [`FigureObject`] ancestor, or the figure itself. An attached Object
+/// uses its figure's room and subset. Hidden Objects retain their material lighting.
 fn light_figures(
     world: &World,
     lights: Option<Res<LevelLights>>,
@@ -239,13 +287,17 @@ fn light_figures(
     objects: Query<&FigureObject>,
     nodes: Query<&GlobalTransform>,
     meshes: Query<(Entity, &PathMaterials, &ViewVisibility)>,
-) -> Vec<FigureBody> {
+    mut scratch: Local<Arc<VisibleFigures>>,
+) -> Arc<VisibleFigures> {
+    // The piped consumer releases its reference before the next frame.
+    let VisibleFigures { meshes: parts, bodies } = Arc::get_mut(&mut scratch).expect("figure scratch is unique");
+    parts.clear();
+    bodies.clear();
     let (Some(_), Ok(root)) = (lights, roots.single()) else {
-        return Vec::new();
+        return Arc::clone(&scratch);
     };
     let script = rules::has_rules(world).then(|| rules::rules(world));
     let to_level = root.affine().inverse();
-    let mut by_object: HashMap<Entity, ObjectMeshes> = HashMap::default();
     for (entity, path, seen) in &meshes {
         if !matches!(path.vanilla, Vanilla::Character(_)) {
             continue;
@@ -265,21 +317,24 @@ fn light_figures(
         }
         let Some(figure) = figure else { continue };
         let object = nearest_object.unwrap_or(figure);
-        let part = by_object.entry(object).or_insert_with(|| ObjectMeshes {
+        parts.push(FigureMesh {
+            object,
             figure,
-            meshes: Vec::new(),
-            seen: false,
+            mesh: entity,
+            seen: seen.get(),
         });
-        part.meshes.push(entity);
-        part.seen |= seen.get();
     }
+    parts.sort_unstable_by_key(|part| part.object);
     let ground = crate::movement::ground::walk_scene();
-    let mut bodies = Vec::new();
-    for (object_entity, part) in by_object {
-        // Only what a camera draws this frame (0x0045BE65).
-        if !part.seen {
+    let mut end = 0;
+    for group in parts.chunk_by(|a, b| a.object == b.object) {
+        let start = end;
+        end += group.len();
+        if !group.iter().any(|part| part.seen) {
             continue;
         }
+        let part = &group[0];
+        let object_entity = part.object;
         let (Ok((transform, object, held_subset, held_room)), Ok(global)) =
             (figures.get(part.figure), nodes.get(object_entity))
         else {
@@ -306,7 +361,7 @@ fn light_figures(
             .map(|node| to_level.transform_point3(node.translation()).core());
         bodies.push(FigureBody {
             object: object_entity,
-            meshes: part.meshes,
+            meshes: start..end,
             stands: Stands {
                 place: place.core(),
                 orientation: orientation.core(),
@@ -316,15 +371,13 @@ fn light_figures(
             subset,
         });
     }
-    bodies
+    Arc::clone(&scratch)
 }
 
-/// Each Object of a figure [`light_figures`] found chosen for once, as one body (`ChooseForMoving` 0x00464560): its
-/// world bounding sphere where it stands, or its place where it makes none (`BoundsOf` 0x00462520; an Object Paragon
-/// holds no bounds for, a figure's meshes under no [`FigureObject`], as one of no box), and its registers put into each
-/// of its meshes' materials (`LightState::Fill` 0x0046B260).
+/// Select lights once per visible Object using its world bounding sphere, or its position when it
+/// has no bounds. Reuse the collected point lights for each mesh material on the Object.
 fn fill_figures(
-    In(bodies): In<Vec<FigureBody>>,
+    In(visible): In<Arc<VisibleFigures>>,
     mut commands: Commands,
     lights: Option<Res<LevelLights>>,
     time: Res<Time>,
@@ -332,51 +385,80 @@ fn fill_figures(
     mut objects: Query<(Option<&mut FigureLit>, Option<&mut FigureObject>)>,
     meshes: Query<(&PathMaterials, Option<&MeshMaterial3d<DaoCharacter>>)>,
     mut materials: ResMut<Assets<DaoCharacter>>,
+    mut points: Local<Vec<PointLight>>,
+    mut vanilla_gamma: Local<Option<bool>>,
 ) {
     let (Some(lights), Ok(root)) = (lights, roots.single()) else {
         return;
     };
-    let manager = &lights.scene.manager;
-    let dt = time.delta_secs();
-    for FigureBody {
-        object,
-        meshes: parts,
-        stands,
-        room,
-        subset,
-    } in bodies
-    {
-        let Ok((lit, mut bounds)) = objects.get_mut(object) else {
+    let scene = &lights.scene;
+    let vanilla_gamma = *vanilla_gamma.get_or_insert_with(vanilla_gamma_enabled);
+    for figure in &visible.bodies {
+        let Ok((lit, mut bounds)) = objects.get_mut(figure.object) else {
             continue;
         };
         let mut no_box = ObjectBounds::default();
         let bounds = bounds.as_deref_mut().map_or(&mut no_box, |o| &mut o.bounds);
-        bounds.place = stands.place;
-        bounds.orientation = stands.orientation;
-        bounds.tracked = stands.tracked;
-        let body = Body::of_object(bounds, room);
-        let registers = if let Some(mut lit) = lit {
-            manager.choose_for_figure(&mut lit.0, &body, subset, dt);
-            draw_registers(&lit.0, manager, manager.sun().figure_colour)
-        } else {
-            let mut state = LightState::default();
-            manager.choose_for_figure(&mut state, &body, subset, dt);
-            let registers = draw_registers(&state, manager, manager.sun().figure_colour);
-            commands.entity(object).insert(FigureLit(state));
-            registers
-        };
-        for mesh in parts {
-            let Ok((path, bound)) = meshes.get(mesh) else {
+        bounds.place = figure.stands.place;
+        bounds.orientation = figure.stands.orientation;
+        bounds.tracked = figure.stands.tracked;
+        let body = Body::of_object(bounds, figure.room);
+        let subset = scene.figure_subset(figure.subset);
+        let mut new_state = FigureLit::default();
+        let needs_state = lit.is_none();
+        let state = lit.map_or(&mut new_state, Mut::into_inner);
+        state.update(scene, &body, subset, time.delta_secs());
+        let sun = scene.manager.sun();
+        let fallback_sun = scene.low_detail_figure_sun(&body, subset);
+        let SunRegister { direction, colour } = fallback_sun.unwrap_or(SunRegister {
+            direction: sun.direction,
+            colour: sun.figure_colour,
+        });
+        let sun_direction = crate::coords::to_bevy(direction.glam()).normalize_or_zero().extend(1.0);
+        let sun_share = if fallback_sun.is_some() { 1.0 } else { state.sun_share };
+        let sun_colour = light_colour(Vec4::from_array(colour), sun_share, vanilla_gamma);
+        let probe = state.probe;
+        if needs_state {
+            commands.entity(figure.object).insert(new_state);
+        }
+
+        points.clear();
+        points.extend(scene.figure_points(&body, subset).filter_map(|(_, light)| {
+            let point = light.point()?;
+            Some(PointLight {
+                position: root.transform_point(light.place.glam()),
+                reach: point.radius,
+                colour: light_colour(
+                    Vec4::from_array(light.colour()),
+                    point.flicker * point.intensity,
+                    vanilla_gamma,
+                )
+                .truncate(),
+            })
+        }));
+        for part in &visible.meshes[figure.meshes.clone()] {
+            let Ok((path, bound)) = meshes.get(part.mesh) else {
                 continue;
             };
             let Vanilla::Character(vanilla) = &path.vanilla else {
                 continue;
             };
-            fill_figure(&mut materials, vanilla, &registers, &lights, root);
+            let mut fill = |handle| {
+                fill_figure(
+                    &mut materials,
+                    handle,
+                    &points,
+                    sun_colour,
+                    sun_direction,
+                    probe,
+                    &lights,
+                );
+            };
+            fill(vanilla);
             if let Some(bound) = bound
                 && bound.0 != *vanilla
             {
-                fill_figure(&mut materials, &bound.0, &registers, &lights, root);
+                fill(&bound.0);
             }
         }
     }
@@ -394,39 +476,21 @@ fn registers_of(lit: &LitBy, root: &GlobalTransform) -> [Vec4; 2] {
     [place.extend(lit.reach), Vec4::from_array(lit.colour)]
 }
 
-/// `LightState::Fill` (0x0046B260) into a figure's material: the static lights' registers, the registers past them
-/// zero; the first dynamic light's (the material binds one, registers 9 and 11); the sun; the ambient's w 1 (a figure
-/// holds no ambient light: `ChooseLightsOf` 0x00465587 asks for none); the probe's irradiance and cube, or zero and the
-/// black cube. A material whose registers are already these is left unchanged.
+/// Bind the full point-light slice and the sun and probe uniforms to a figure's material.
 fn fill_figure(
     materials: &mut Assets<DaoCharacter>,
     handle: &Handle<DaoCharacter>,
-    registers: &Registers,
+    points: &[PointLight],
+    sun_colour: Vec4,
+    sun_direction: Vec4,
+    probe: Option<LightId>,
     lights: &LevelLights,
-    root: &GlobalTransform,
 ) {
     let Some(material) = materials.get(handle) else { return };
     let params = &material.params;
     let mut ambient = params.ambient;
     ambient.w = AMBIENT_W;
-    let mut positions = [Vec4::ZERO; 4];
-    let mut colours = [Vec4::ZERO; 4];
-    for ((position, colour), lit) in positions.iter_mut().zip(&mut colours).zip(&registers.statics) {
-        let [p, c] = registers_of(lit, root);
-        *position = p;
-        *colour = c.truncate().extend(1.0);
-    }
-    let mut misc = params.misc;
-    misc.z = registers.statics.len().min(4) as f32;
-    let dynamic = registers
-        .dynamic
-        .first()
-        .map_or([Vec4::ZERO; 2], |lit| registers_of(lit, root));
-    let sun_colour = Vec4::from_array(registers.sun.colour);
-    let sun_direction = crate::coords::to_bevy(registers.sun.direction.glam())
-        .normalize_or_zero()
-        .extend(1.0);
-    let probe = registers.probe.and_then(|id| lights.scene.probe_index(id));
+    let probe = probe.and_then(|id| lights.scene.probe_index(id));
     let irradiance = probe
         .and_then(|i| lights.probes.get(i))
         .map_or(&NO_IRRADIANCE, |p| &p.irradiance);
@@ -435,11 +499,22 @@ fn fill_figure(
         .and_then(|i| lights.probe_cubes.get(i))
         .unwrap_or(&lights.black_cube)
         .clone();
-    let changed = ambient != params.ambient
-        || positions != params.light_position_reach
-        || colours != params.light_color
-        || misc != params.misc
-        || dynamic != params.dynamic_light
+    let inline_count = points.len().min(params.light_position_reach.len());
+    let points_changed = params.misc.z != points.len() as f32
+        || !points[..inline_count]
+            .iter()
+            .copied()
+            .map(CharacterLightData::from)
+            .zip(params.light_position_reach.into_iter().zip(params.light_color))
+            .all(|(light, (position, colour))| light.pos_reach == position && light.color == colour)
+        || !points[inline_count..]
+            .iter()
+            .copied()
+            .map(CharacterLightData::from)
+            .eq(params.extra_lights.iter().copied());
+    let changed = points_changed
+        || ambient != params.ambient
+        || params.dynamic_light != [Vec4::ZERO; 2]
         || sun_colour != params.sun_color
         || sun_direction != params.sun_direction
         || irradiance != params.irradiance
@@ -447,10 +522,10 @@ fn fill_figure(
     if changed && let Some(mut material) = materials.get_mut(handle) {
         let params = &mut material.params;
         params.ambient = ambient;
-        params.light_position_reach = positions;
-        params.light_color = colours;
-        params.misc = misc;
-        params.dynamic_light = dynamic;
+        if points_changed {
+            params.set_lights(points);
+        }
+        params.dynamic_light = [Vec4::ZERO; 2];
         params.sun_color = sun_colour;
         params.sun_direction = sun_direction;
         params.irradiance = irradiance;
@@ -631,7 +706,6 @@ pub(super) fn flicker_statics(
 mod tests {
     use super::*;
     use crate::world::level::lights::LevelLamp;
-    use paragon_core::rendering::lights::choice::Fade;
     use paragon_core::rendering::lights::manager::Flicker;
 
     fn lamp(x: f32) -> LevelLamp {
@@ -736,21 +810,16 @@ mod tests {
         app.update();
     }
 
-    fn held(app: &App, figure: Entity) -> Option<Vec<(Fade, f32)>> {
-        let lit = app.world().get::<FigureLit>(figure)?;
-        let [_, statics, ..] = lit.0.held();
-        Some(statics.slots().iter().map(|s| (s.fade, s.weight())).collect())
-    }
-
     #[test]
-    fn uniform_transfer_extends_srgb_for_signed_and_overbright_values() {
-        assert_eq!(srgb_to_linear(0.0).to_bits(), 0.0_f32.to_bits());
-        assert_eq!(srgb_to_linear(-0.0).to_bits(), (-0.0_f32).to_bits());
-        assert!((srgb_to_linear(0.025) - 0.0019349845).abs() < 1e-7);
-        assert!((srgb_to_linear(0.5) - 0.21404114).abs() < 1e-6);
-        assert_eq!(srgb_to_linear(1.0), 1.0);
-        assert!((srgb_to_linear(2.0) - 4.953846).abs() < 1e-5);
-        assert_eq!(srgb_to_linear(-2.0), -srgb_to_linear(2.0));
+    fn light_uniforms_preserve_signed_headroom() {
+        let authored = Vec3::new(-2.0, -0.0, 2.0);
+        let linear = uniform_rgb_in_mode(authored, false);
+        assert!(linear.abs_diff_eq(Vec3::new(-4.953846, 0.0, 4.953846), 1e-5));
+        assert_eq!(linear.y.to_bits(), (-0.0_f32).to_bits());
+        assert_eq!(
+            uniform_rgb_in_mode(authored, true).to_array().map(f32::to_bits),
+            authored.to_array().map(f32::to_bits)
+        );
     }
 
     #[test]
@@ -804,22 +873,14 @@ mod tests {
         let seen = figure(&mut app, ViewVisibility::VISIBLE);
         let never = figure(&mut app, ViewVisibility::HIDDEN);
         frame(&mut app, 0.0);
-        assert_eq!(held(&app, seen), Some(vec![(Fade::Held, 1.0)]));
-        assert!(held(&app, never).is_none());
+        assert!(app.world().get::<FigureLit>(seen).is_some());
+        assert!(app.world().get::<FigureLit>(never).is_none());
         *app.world_mut().get_mut::<ViewVisibility>(seen).unwrap() = ViewVisibility::HIDDEN;
         frame(&mut app, 0.1);
-        assert_eq!(
-            held(&app, seen),
-            Some(vec![(Fade::Held, 1.0)]),
-            "out of view: as it was"
-        );
+        assert_eq!(character_params(&app, seen).misc.z, 1.0, "out of view: as it was");
         *app.world_mut().get_mut::<ViewVisibility>(never).unwrap() = ViewVisibility::VISIBLE;
         frame(&mut app, 0.1);
-        assert_eq!(
-            held(&app, never),
-            Some(vec![(Fade::Held, 1.0)]),
-            "chosen the frame it is seen"
-        );
+        assert_eq!(character_params(&app, never).misc.z, 1.0, "lit the frame it is seen");
     }
 
     /// `ObjectBlueprint::Instantiate` (0x00568590), `BoundsOf` (0x00462520): each Object of a figure (its body, a
@@ -838,12 +899,86 @@ mod tests {
         mesh_under(&mut app, weapon);
         frame(&mut app, 0.0);
         for object in [body, weapon] {
-            assert_eq!(held(&app, object), Some(vec![(Fade::Held, 1.0)]), "{object:?}");
+            assert!(app.world().get::<FigureLit>(object).is_some(), "{object:?}");
         }
         assert!(app.world().get::<FigureLit>(figure).is_none());
         assert!(
             app.world().get::<FigureLit>(head).is_none(),
             "a mesh is lit by its Object's state"
+        );
+    }
+
+    fn character_params(app: &App, entity: Entity) -> &DaoCharacterParams {
+        let path = app.world().get::<PathMaterials>(entity).unwrap();
+        let Vanilla::Character(handle) = &path.vanilla else {
+            panic!("expected a character material");
+        };
+        &app.world()
+            .resource::<Assets<DaoCharacter>>()
+            .get(handle)
+            .unwrap()
+            .params
+    }
+
+    #[test]
+    fn visible_character_receives_all_reaching_lights_and_clears_departed_lights() {
+        use paragon_core::rendering::lights::manager::ListKind;
+
+        let mut app = level();
+        let mut level_lamps: Vec<_> = (4..10)
+            .map(|x| LevelLamp {
+                is_static: x < 7,
+                ..lamp(x as f32)
+            })
+            .collect();
+        level_lamps.push(lamp(20.0));
+        let fills = vec![
+            lamp(1.0),
+            lamp(2.0),
+            LevelLamp {
+                is_static: false,
+                ..lamp(3.0)
+            },
+        ];
+        app.insert_resource(LevelLights::of_lamps(level_lamps, fills, 3));
+        let entity = figure(&mut app, ViewVisibility::VISIBLE);
+
+        frame(&mut app, 0.0);
+        let params = character_params(&app, entity);
+        assert_eq!(params.misc.z, 9.0);
+        assert_eq!(params.dynamic_light, [Vec4::ZERO; 2]);
+        assert_eq!(params.extra_lights.len(), 5);
+        let capacity = params.extra_lights.capacity();
+        let level_dynamic = {
+            let lights = app.world().resource::<LevelLights>();
+            lights.scene.manager.list(ListKind::LevelDynamic).to_vec()
+        };
+        {
+            let mut lights = app.world_mut().resource_mut::<LevelLights>();
+            let manager = &mut lights.scene.manager;
+            manager.light_mut(level_dynamic[0]).unwrap().shown = false;
+            manager
+                .light_mut(level_dynamic[1])
+                .unwrap()
+                .point_mut()
+                .unwrap()
+                .intensity = 0.5;
+            manager.remove_model(&level_dynamic[2..]);
+        }
+        frame(&mut app, 0.0);
+        let params = character_params(&app, entity);
+        assert_eq!(params.misc.z, 7.0);
+        assert_eq!(params.extra_lights.capacity(), capacity);
+        let positions: Vec<_> = params
+            .light_position_reach
+            .iter()
+            .map(|p| p.x)
+            .chain(params.extra_lights.iter().map(|light| light.pos_reach.x))
+            .collect();
+        assert_eq!(positions, [1.0, 2.0, 4.0, 5.0, 6.0, 3.0, 8.0]);
+        assert_eq!(
+            params.extra_lights.last().unwrap().color,
+            (uniform_rgb(Vec3::splat(3.0)) * 0.5).extend(1.0),
         );
     }
 

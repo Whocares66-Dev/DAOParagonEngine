@@ -2,7 +2,9 @@
 //! and tints.
 
 use crate::convert;
+use crate::render::frame_space::{srgb_to_linear_rgb, vanilla_gamma_enabled};
 use crate::render::render_path::{PathMaterials, Vanilla};
+use crate::world::level::figure_materials::tint_mask_in_mode;
 use crate::world::level::lights::ObjectLighting;
 use crate::world::level::loader::Loader;
 use crate::world::level::mesh::apply_morph_vertices;
@@ -10,7 +12,9 @@ use crate::world::level::quat;
 use bevy::mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use paragon_core::animation::character::{is_stump, takes_morph_skin};
+use paragon_core::animation::character::{
+    TINT_BLOCK_DEFAULT_COLOUR, TINT_MASK_SKIN_LABELS, copy_tint_block_to_tint_mask_colors, is_stump, takes_morph_skin,
+};
 use paragon_core::rendering::material_instance::ParameterKind;
 use std::borrow::Cow;
 
@@ -386,9 +390,6 @@ pub(super) fn spawn_model_tree(
                 || setup_mask.is_some())
             && let Some(mut tinted) = loader.characters.get(made).cloned()
         {
-            // An item's own tint (its material's .tnt) over the character shader's defaults, the
-            // skin's in its alpha slot.
-            let mut tint = setup_tint.or(item.copied()).unwrap_or(tinted.params.tint_mask);
             // The tint mask the setup gave the node (AnimBase::SetTintMask 0x00A5D210); a file the install lacks
             // leaves the material's.
             if let Some(mask) = setup_mask
@@ -396,17 +397,16 @@ pub(super) fn spawn_model_tree(
             {
                 tinted.tint_mask = image;
             }
-            if let Some(skin) = skin {
-                use paragon_core::animation::character::{
-                    TINT_BLOCK_DEFAULT_COLOUR, TINT_MASK_SKIN_LABELS, copy_tint_block_to_tint_mask_colors,
-                };
-                let block = TINT_MASK_SKIN_LABELS
-                    .map(|label| convert::tint_label(&skin, label).map_or(TINT_BLOCK_DEFAULT_COLOUR, |v| v.to_array()));
-                let mut colours = tint.map(|v| v.to_array());
-                copy_tint_block_to_tint_mask_colors(&mut colours, block);
-                tint = colours.map(Vec4::from_array);
-            }
-            tinted.params.tint_mask = tint;
+            let skin = skin.map(|skin| {
+                TINT_MASK_SKIN_LABELS
+                    .map(|label| convert::tint_label(&skin, label).map_or(TINT_BLOCK_DEFAULT_COLOUR, |v| v.to_array()))
+            });
+            tinted.params.tint_mask = equipment_tint_mask(
+                tinted.params.tint_mask,
+                setup_tint.or(item.copied()),
+                skin,
+                vanilla_gamma_enabled(),
+            );
             // Read by Weapon1.psh alone (`character_material`); a heraldry row with no texture leaves the material's.
             if let Some(name) = assembly.heraldry
                 && let Some(map) = loader.material_texture(&mesh.material, "mml_theraldrymap", name)
@@ -609,6 +609,28 @@ fn is_head_part_node(node: &str, has_node: impl Fn(&str) -> bool) -> bool {
     })
 }
 
+/// Equipment and skin blocks carry authored colours. The inherited mask is already in draw space.
+fn equipment_tint_mask(
+    inherited: [Vec4; 10],
+    authored: Option<[Vec4; 10]>,
+    skin: Option<[[f32; 4]; 4]>,
+    vanilla_gamma: bool,
+) -> [Vec4; 10] {
+    let mut tint = authored.map_or(inherited, |tint| tint_mask_in_mode(tint, vanilla_gamma));
+    if let Some(mut block) = skin {
+        if !vanilla_gamma {
+            for value in &mut block[2..] {
+                let colour = Vec4::from_array(*value);
+                *value = srgb_to_linear_rgb(colour.truncate()).extend(colour.w).to_array();
+            }
+        }
+        let mut colours = tint.map(|value| value.to_array());
+        copy_tint_block_to_tint_mask_colors(&mut colours, block);
+        tint = colours.map(Vec4::from_array);
+    }
+    tint
+}
+
 /// Whether an item's tint block tints the mesh node `node`: a block names one mesh. `slot` is the appearance slot of an
 /// item that names its block so; an item with none (a weapon's tint) is the whole part's.
 fn tint_block_names(slot: Option<usize>, nodes: &[paragon_assets::Node], node: &str) -> bool {
@@ -623,7 +645,56 @@ fn tint_block_names(slot: Option<usize>, nodes: &[paragon_assets::Node], node: &
 
 #[cfg(test)]
 mod tint_block_tests {
-    use super::tint_block_names;
+    use super::{equipment_tint_mask, tint_block_names};
+    use bevy::prelude::*;
+
+    #[test]
+    fn equipment_tint_decodes_authored_rgb_only_in_hdr() {
+        let colour = Vec4::new(0.5, 0.25, 1.5, -0.0);
+        let authored = [colour; 10];
+        let legacy = equipment_tint_mask([Vec4::ZERO; 10], Some(authored), None, true);
+        for (actual, authored) in legacy.into_iter().zip(authored) {
+            assert_eq!(
+                actual.to_array().map(f32::to_bits),
+                authored.to_array().map(f32::to_bits)
+            );
+        }
+        let hdr = equipment_tint_mask([Vec4::ZERO; 10], Some(authored), None, false);
+        assert_eq!(hdr[..2], authored[..2]);
+        for value in &hdr[2..] {
+            assert!(
+                value
+                    .truncate()
+                    .abs_diff_eq(Vec3::new(0.21404114, 0.05087609, 2.5371552), 1e-6)
+            );
+            assert_eq!(value.w.to_bits(), colour.w.to_bits());
+        }
+    }
+
+    #[test]
+    fn skin_tint_decodes_new_colours_without_decoding_the_inherited_mask_again() {
+        let inherited = [Vec4::new(0.21404114, 0.25, 0.5, 1.0); 10];
+        let skin = [
+            [0.0, 0.0, 0.0, -0.0],
+            [0.0, 0.0, 0.0, 0.75],
+            [0.5, 0.25, 1.0, 0.4],
+            [0.25, 0.5, 1.0, 0.8],
+        ];
+        for vanilla_gamma in [true, false] {
+            let tint = equipment_tint_mask(inherited, None, Some(skin), vanilla_gamma);
+            assert_eq!(tint[2..8], inherited[2..8]);
+            assert_eq!(tint[0].truncate(), inherited[0].truncate());
+            assert_eq!(tint[0].w.to_bits(), (-0.0_f32).to_bits());
+            assert_eq!(tint[1].w, 0.75);
+            let expected = if vanilla_gamma {
+                Vec4::from_array(skin[2])
+            } else {
+                Vec4::new(0.21404114, 0.05087609, 1.0, 0.4)
+            };
+            assert!(tint[8].abs_diff_eq(expected, 1e-6));
+            assert_eq!(tint[9].w, 0.8);
+        }
+    }
 
     fn node(name: &str) -> paragon_assets::Node {
         paragon_assets::Node {

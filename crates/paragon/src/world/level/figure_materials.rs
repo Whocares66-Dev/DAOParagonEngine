@@ -1,14 +1,13 @@
 //! The materials of a figure's parts: the character shader's, the eye's, the tinted bakes and the hair's passes.
 
 use crate::convert;
-use crate::render::lights::{uniform_rgb, uniform_rgba};
+use crate::render::frame_space::{srgb_to_linear_rgb, vanilla_gamma_enabled};
+use crate::render::lights::uniform_rgba;
 use crate::render::material::{
     character::{DaoCharacter, DaoCharacterParams, FaceMaps},
-    static_mesh::PointLight as ObjectLight,
     vector,
 };
-use crate::world::level::bevy_space;
-use crate::world::level::lights::ObjectLighting;
+use crate::world::level::lights::{LevelLamp, ObjectLighting, draw_lamp};
 use crate::world::level::loader::Loader;
 use crate::world::level::material_object::MaterialObject;
 use crate::world::level::model_tree::{MorphNodeParameters, MorphValue};
@@ -36,12 +35,23 @@ fn vector_array<const N: usize>(text: &str) -> Option<[Vec4; N]> {
     Some(vectors)
 }
 
-fn tint_mask_uniforms(mut tint: [Vec4; 10]) -> [Vec4; 10] {
-    // The first two vectors are mask weights. The remaining eight are diffuse and specular colours.
-    for colour in &mut tint[2..] {
-        *colour = uniform_rgba(*colour);
+pub(super) fn tint_mask_in_mode(mut tint: [Vec4; 10], vanilla_gamma: bool) -> [Vec4; 10] {
+    if !vanilla_gamma {
+        // The first two vectors are mask weights. The remaining eight are diffuse and specular colours.
+        for colour in &mut tint[2..] {
+            *colour = srgb_to_linear_rgb(colour.truncate()).extend(colour.w);
+        }
     }
     tint
+}
+
+fn tint_mask_uniforms(tint: [Vec4; 10]) -> [Vec4; 10] {
+    tint_mask_in_mode(tint, vanilla_gamma_enabled())
+}
+
+pub(super) fn set_character_lamps(params: &mut DaoCharacterParams, lamps: &[LevelLamp], lighting: &ObjectLighting) {
+    let points: Vec<_> = lighting.lamps.iter().map(|&i| draw_lamp(&lamps[i])).collect();
+    params.set_lights(&points);
 }
 
 impl Loader<'_> {
@@ -243,25 +253,7 @@ impl Loader<'_> {
         // character-creation stage, 2026-10-19): a figure's ambient comes only from its probe, not
         // from the area's flat ambient colour.
         let mut params = DaoCharacterParams::default();
-        let count = lighting.lamps.len().min(params.light_position_reach.len());
-        let lights = std::array::from_fn::<_, 4, _>(|i| {
-            lighting.lamps.get(i).map_or(
-                ObjectLight {
-                    position: Vec3::ZERO,
-                    reach: 0.0,
-                    colour: Vec3::ZERO,
-                },
-                |&i| {
-                    let lamp = &self.lamps[i];
-                    ObjectLight {
-                        position: bevy_space(lamp.at),
-                        reach: lamp.radius,
-                        colour: uniform_rgb(lamp.colour),
-                    }
-                },
-            )
-        });
-        params.set_lights(&lights[..count]);
+        set_character_lamps(&mut params, &self.lamps, lighting);
         let parameter = |name: &str| object.parameters.get(name).map(String::as_str);
         if let Some(tint) = parameter("mml_vtintcolor").and_then(vector) {
             params.tint = uniform_rgba(tint);
