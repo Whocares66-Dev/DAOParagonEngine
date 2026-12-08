@@ -48,6 +48,24 @@ pub(super) fn effect_of(e: &SavedEffect) -> EffectData {
     paragon_data::saved_effects::effect(e)
 }
 
+pub(super) fn apply_script_state(world: &mut World, id: u32, vars: &[Var], event_script: &str) {
+    if let Some(s) = world.script_state_mut(id) {
+        set_vars(&mut s.locals, vars);
+        if !event_script.is_empty() {
+            s.script = event_script.to_owned();
+        }
+    }
+}
+
+pub(super) fn apply_effects(world: &mut World, id: u32, effects: &[SavedEffect], make_loaded: bool) {
+    if let Some(listed) = world.effects_mut(id) {
+        *listed = effects.iter().map(effect_of).collect();
+        if make_loaded {
+            paragon_core::game::effects::visuals::make_loaded(listed);
+        }
+    }
+}
+
 pub(super) fn item_of(i: &SavedItem) -> paragon_core::game::items::saved::SavedItem {
     paragon_core::game::items::saved::SavedItem {
         id: i.id,
@@ -285,6 +303,11 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         // `ForScript_SetFollowPartyLeader` (CALL 0x00632880 at 0x006BEC1B, CALL 0x00632950 at 0x006BEC55, CALL
         // 0x00632A20 at 0x006BEC89), after this borrow. The corpse's bag (+0x790) and clock (+0xC88, TimeSinceDeath),
         // which the decay tick goes on adding to.
+        if let Some(name) = &c.name
+            && let Some(o) = f.game.world.get_mut(id)
+        {
+            o.name.text = Some(name.clone());
+        }
         if let Some(cd) = f.game.world.creature_mut(id) {
             if let Some(bag) = c.body_bag_id {
                 cd.corpse.body_bag = Some(bag);
@@ -299,37 +322,25 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
             if let Some(gender) = c.appearance.gender {
                 cd.identity.gender = paragon_core::world::creature::appearance::set_gender(gender); // CALL 0x0074A99A
             }
-        }
-        if let Some(kind) = c.appearance.kind {
-            // 0x0074A8FC: with the type read, the original type is the Appearance column (0x052BEA01) of the races
-            // table (table 5) at the appearance's +0x54, else 0 means the type itself (`SetOriginalType`, CALL
-            // 0x0074A8F7..0x0074A931). A saved original type (below) replaces it. +0x54 is the creature's race:
-            // `CCCreature::SetRacialType` (0x006A7D50) writes the stats' race and `SetUnk54` together, every writer of
-            // the race goes through it (the template's Race, the save's 0x404C above, SetCreatureRace), and the save's
-            // race is set before the appearance is loaded (CCCreature.cpp:13432-13436 before :13485).
-            let race = f.game.world.creature(id).map_or(0, |cd| cd.identity.race);
-            let from_race = data
-                .and_then(|d| d.m2da_int(RACES_TABLE, "Appearance", race, ""))
-                .filter(|&t| t != 0);
-            if let Some(cd) = f.game.world.creature_mut(id) {
+            if let Some(kind) = c.appearance.kind {
+                // 0x0074A8FC: with the type read, the original type is the Appearance column (0x052BEA01) of the races
+                // table (table 5) at the appearance's +0x54, else 0 means the type itself (`SetOriginalType`, CALL
+                // 0x0074A8F7..0x0074A931). A saved original type (below) replaces it. +0x54 is the creature's race:
+                // `CCCreature::SetRacialType` (0x006A7D50) writes the stats' race and `SetUnk54` together, every writer of
+                // the race goes through it (the template's Race, the save's 0x404C above, SetCreatureRace), and the save's
+                // race is set before the appearance is loaded (CCCreature.cpp:13432-13436 before :13485).
+                let from_race = data
+                    .and_then(|d| d.m2da_int(RACES_TABLE, "Appearance", cd.identity.race, ""))
+                    .filter(|&t| t != 0);
                 cd.original_appearance = Some(from_race.unwrap_or(kind));
             }
-        }
-        // SavegameAppearanceOriginalType (16327), the appearance's +0x5A (the writer 0x00748E90, DAOLib
-        // dev/SAVE_WRITER.md section H; read back by 0x0074A890 with the type): what SetAppearanceType(-1) goes back
-        // to, so a creature saved shapechanged turns back into itself when the shape's effect is removed after a load.
-        // A saved 0 is not stored (`JZ` at 0x0074A965).
-        if let Some(original) = c.appearance.original.filter(|&t| t != 0)
-            && let Some(cd) = f.game.world.creature_mut(id)
-        {
-            cd.original_appearance = Some(original);
-        }
-        if let Some(name) = &c.name
-            && let Some(o) = f.game.world.get_mut(id)
-        {
-            o.name.text = Some(name.clone());
-        }
-        if let Some(cd) = f.game.world.creature_mut(id) {
+            // SavegameAppearanceOriginalType (16327), the appearance's +0x5A (the writer 0x00748E90, DAOLib
+            // dev/SAVE_WRITER.md section H; read back by 0x0074A890 with the type): what SetAppearanceType(-1) goes back
+            // to, so a creature saved shapechanged turns back into itself when the shape's effect is removed after a load.
+            // A saved 0 is not stored (`JZ` at 0x0074A965).
+            if let Some(original) = c.appearance.original.filter(|&t| t != 0) {
+                cd.original_appearance = Some(original);
+            }
             // `CAppearance::LoadFromStruct` (0x0074A890): the decapitated byte (0x3FC5).
             cd.decapitated = c.appearance.decapitated;
             // `CAppearance::LoadFromStruct` (0x0074A890): a head-morph name the save holds (0x3FC8) is the
@@ -338,8 +349,6 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
             if !c.appearance.morph_name.is_empty() {
                 cd.morph_name = paragon_core::animation::character::set_morph_name(&c.appearance.morph_name).to_owned();
             }
-        }
-        if let Some(cd) = f.game.world.creature_mut(id) {
             cd.roam_radius = c.roam_radius;
             if c.roam_radius > 0.0 {
                 cd.roam = Some(paragon_core::game::commands::Location {
@@ -351,16 +360,8 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
             }
         }
     }
-    if let Some(s) = f.game.world.script_state_mut(id) {
-        set_vars(&mut s.locals, &c.vars);
-        if !c.event_script.is_empty() {
-            s.script = c.event_script.clone();
-        }
-    }
-    if let Some(listed) = f.game.world.effects_mut(id) {
-        *listed = c.effects.iter().map(effect_of).collect();
-        paragon_core::game::effects::visuals::make_loaded(listed);
-    }
+    apply_script_state(f.game.world, id, &c.vars, &c.event_script);
+    apply_effects(f.game.world, id, &c.effects, true);
     // SavegameFollowerSubState (0x3F98) through `ForScript_SetFollowerSubState`: kept only where the creature's
     // restored state gave it a follower-map entry.
     paragon_core::game::party::follower_info::for_script_set_follower_sub_state(f.game.world, id, c.follower_substate); // CALL 0x00632880 at 0x006BEC1B
@@ -434,8 +435,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
             Vec2::new(item.position[0], item.position[1]).core(),
         ); // 0x00797420
         let holding = Holding::Slot { slot, set };
-        let saved = item_of(item);
-        paragon_core::game::items::saved::restore_item(&mut f.game, id, &saved, holding);
+        paragon_core::game::items::saved::restore_item(&mut f.game, id, &item_of(item), holding);
     }
     // Made ammunition is never saved: the equipment's adds make it again.
     paragon_core::game::items::make_ammo(&mut f.game, id);
@@ -447,8 +447,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     }
     if !paragon_core::game::party::membership::pool(f.game.world).contains(&id) && id != f.game.world.hero() {
         for item in c.backpack.iter().chain(&c.plot_items) {
-            let saved = item_of(item);
-            paragon_core::game::items::saved::restore_item(&mut f.game, id, &saved, Holding::Pack);
+            paragon_core::game::items::saved::restore_item(&mut f.game, id, &item_of(item), Holding::Pack);
         }
     }
     // Its commands and, for a party member, its tactics (the creature's restore, 0x006BE980, after its stats).
@@ -549,15 +548,11 @@ pub struct PlaceableLists<'a>(pub &'a SavedPlaceable);
 
 impl paragon_core::world::state::object::saved::LoadLists for PlaceableLists<'_> {
     fn effects(&mut self, game: &mut paragon_core::game::Game<'_>, id: u32) {
-        if let Some(listed) = game.world.effects_mut(id) {
-            *listed = self.0.effects.iter().map(effect_of).collect();
-        }
+        apply_effects(game.world, id, &self.0.effects, false);
     }
 
     fn variables(&mut self, game: &mut paragon_core::game::Game<'_>, id: u32) {
-        if let Some(o) = game.world.script_state_mut(id) {
-            set_vars(&mut o.locals, &self.0.vars);
-        }
+        apply_script_state(game.world, id, &self.0.vars, "");
     }
 
     fn commands(&mut self, game: &mut paragon_core::game::Game<'_>, id: u32) {
@@ -580,8 +575,7 @@ impl paragon_core::world::state::object::saved::LoadLists for PlaceableLists<'_>
             game.world.set_max_slots(id, slots); // CALL 0x007CA9C6
         }
         for item in &self.0.items {
-            let saved = item_of(item);
-            paragon_core::game::items::saved::restore_item(game, id, &saved, Holding::Pack);
+            paragon_core::game::items::saved::restore_item(game, id, &item_of(item), Holding::Pack);
             paragon_core::game::effects::shimmer::set_object_interactive(game, id, true);
         }
     }
@@ -644,16 +638,11 @@ pub fn apply_saved(f: &mut Functions<'_>, id: u32, saved: &SavedObject) {
             if let Some(a) = f.game.world.activity_mut(id) {
                 a.active = t.active;
             }
-            if let Some(o) = f.game.world.script_state_mut(id) {
-                set_vars(&mut o.locals, &t.vars);
-                // Its event script, where the save kept one: the common read `CCObject::LoadFromStruct` 0x00698ED0
-                // reads 16221 (0x3f5d) and sets it over the template's only past 0x00699177 `CMP dword ptr [ESP +
-                // 0x48],0x0; JZ 0x006991b0` (an empty one is left) and 0x0069919B `JZ 0x006991b0` (one equal to the
-                // script it has, +0x26C, is left).
-                if !t.event_script.is_empty() {
-                    o.script = t.event_script.clone();
-                }
-            }
+            // Its event script, where the save kept one: the common read `CCObject::LoadFromStruct` 0x00698ED0
+            // reads 16221 (0x3f5d) and sets it over the template's only past 0x00699177 `CMP dword ptr [ESP +
+            // 0x48],0x0; JZ 0x006991b0` (an empty one is left) and 0x0069919B `JZ 0x006991b0` (one equal to the
+            // script it has, +0x26C, is left).
+            apply_script_state(f.game.world, id, &t.vars, &t.event_script);
             crate::save::savecommand::restore_commands(
                 f.game.world,
                 id,
@@ -1023,8 +1012,6 @@ mod tests {
             |world, id| {
                 if let Some(h) = world.placeable_mut(id) {
                     h.trap.checks.detection = 5;
-                }
-                if let Some(h) = world.placeable_mut(id) {
                     h.trap.checks.disarm = 6;
                 }
             },

@@ -1,7 +1,7 @@
 //! A saved area laid over the area's own: its placed objects, triggers, waypoints, sounds, areas of effect.
 
 use crate::save::savegame::SavedObject;
-use crate::save::savegame::saved_objects::{effect_of, set_vars, turn_of};
+use crate::save::savegame::saved_objects::{apply_effects, apply_script_state, turn_of};
 use crate::vector::ToCore;
 use crate::world::area::{Area, Placed};
 use bevy::prelude::*;
@@ -59,56 +59,41 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea, detail
         .creatures
         .iter()
         .map(|c| Placed {
-            tag: paragon_core::world::area::names(&c.template, &c.tag).1,
-            template: template_name(&c.template).to_owned(),
-            at: Vec3::from_array(c.position),
-            turn: turn_of(c.orientation),
-            active: c.active,
-            vars: Vec::new(),
-            floats: Vec::new(),
-            texts: Vec::new(),
             importance: Some(c.importance),
-            // A saved creature is made by `CCCreature::Load` with no .are instance (`CCArea::ReadCreatureList`
-            // 0x00683820, its save list's loop), and its save struct has no WeaponsDrawn (`LoadFromStruct` 0x006BE980),
-            // so combat data +0xA is its template's, which no shipped template sets: false.
-            weapons_drawn: false,
-            state: 0,
-            rooms: (-1, -1),
-            map_note: None,
-            fields: Default::default(),
-            reactions: Default::default(),
-            saved: Some(SavedObject::Creature(Box::new(c.clone()))),
+            ..placed_of(
+                template_name(&c.template).to_owned(),
+                paragon_core::world::area::names(&c.template, &c.tag).1,
+                c.position,
+                c.orientation,
+                c.active,
+                SavedObject::Creature(Box::new(c.clone())),
+            )
         })
         .collect();
     let placeables: Vec<Placed> = saved
         .placeables
         .iter()
         .map(|p| Placed {
-            tag: paragon_core::world::area::names(&p.template, &p.tag).1,
-            template: template_name(&p.template).to_owned(),
-            at: Vec3::from_array(p.position),
-            turn: turn_of(p.orientation),
-            active: p.active,
-            vars: Vec::new(),
-            floats: Vec::new(),
-            texts: Vec::new(),
-            importance: None,
-            weapons_drawn: false,
             state: p.state.max(0),
             // A save keeps no RoomIDs: the file's placeable at its X and Y gives them (core's `saved_placeable_rooms`).
             rooms: paragon_core::world::area::saved_placeable_rooms(
                 paragon_core::math::Vec2::new(p.position[0], p.position[1]),
                 area.placeables.iter().map(|f| (f.at.truncate().core(), f.rooms)),
             ),
-            map_note: None,
             // Its InteractRadius as saved (`CCObject::LoadFromStruct` 0x00698ED0 reads 0x3F86 where the record has it,
             // 0x006993D5), over its template's as the area's instances are.
             fields: daolib_sys::InstanceFields {
                 interact_radius: p.interaction_radius,
                 ..Default::default()
             },
-            reactions: Default::default(),
-            saved: Some(SavedObject::Placeable(Box::new(p.clone()))),
+            ..placed_of(
+                template_name(&p.template).to_owned(),
+                paragon_core::world::area::names(&p.template, &p.tag).1,
+                p.position,
+                p.orientation,
+                p.active,
+                SavedObject::Placeable(Box::new(p.clone())),
+            )
         })
         .collect();
     // The save's creatures it keeps, then the file's it makes (core's `CreatureSelection::choose`).
@@ -128,22 +113,15 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea, detail
                     .iter()
                     .find(|f| f.template.eq_ignore_ascii_case(&s.template));
                 Placed {
-                    tag: paragon_core::world::area::names(&s.template, &s.tag).1,
-                    template: s.template.clone(),
-                    at: Vec3::from_array(s.position),
                     turn: Quat::IDENTITY,
-                    active: file.is_none_or(|f| f.active),
-                    vars: Vec::new(),
-                    floats: Vec::new(),
-                    texts: Vec::new(),
-                    importance: None,
-                    weapons_drawn: false,
-                    state: 0,
-                    rooms: (-1, -1),
-                    map_note: None,
-                    fields: Default::default(),
-                    reactions: Default::default(),
-                    saved: Some(SavedObject::Store(Box::new(s.clone()))),
+                    ..placed_of(
+                        s.template.clone(),
+                        paragon_core::world::area::names(&s.template, &s.tag).1,
+                        s.position,
+                        [0.0, 0.0, 0.0, 1.0],
+                        file.is_none_or(|f| f.active),
+                        SavedObject::Store(Box::new(s.clone())),
+                    )
                 }
             })
             .collect();
@@ -242,19 +220,18 @@ fn older_triggers(file: &[crate::world::area::Trigger], saved: &[SavedTrigger]) 
     let mut out = Vec::new();
     for t in file {
         let at = t.placed.at.to_array();
-        let found = (0..saved.len()).find(|&i| {
-            let s = &saved[i];
+        let found = saved.iter().enumerate().find(|&(i, s)| {
             !taken[i]
                 && s.position == at
                 && (s.template.eq_ignore_ascii_case(&t.placed.template) || s.tag.eq_ignore_ascii_case(&t.placed.tag))
         });
         match found {
-            Some(i) => {
+            Some((i, s)) => {
                 taken[i] = true;
                 let mut t = t.clone();
-                t.placed.active = saved[i].active;
-                t.placed.saved = Some(SavedObject::Trigger(Box::new(saved[i].clone())));
-                overlay_audio_trigger(&mut t, &saved[i]);
+                t.placed.active = s.active;
+                t.placed.saved = Some(SavedObject::Trigger(Box::new(s.clone())));
+                overlay_audio_trigger(&mut t, s);
                 out.push(t);
             }
             None if matches!(t.kind, area_rules::REVERB_REGION | area_rules::SOUNDS_REGION) => out.push(t.clone()),
@@ -401,12 +378,11 @@ pub fn restore_aoe(
     };
     paragon_core::game::combat::aoe::read_fields(functions.game.world, functions.game.tables(), id, saved);
     // Added to its area as the load builds it (slot 62, 0x007E60D0), its corners laid there.
-    let facing = functions
-        .game
-        .world
+    let world = &mut *functions.game.world;
+    let facing = world
         .place(id)
         .map_or(0.0, paragon_core::world::state::object::place::Place::facing);
-    if let Some(a) = functions.game.world.aoe_mut(id) {
+    if let Some(a) = world.aoe_mut(id) {
         a.place_corners(paragon_core::math::Vec3::from_array(s.position), facing);
     }
     id
@@ -415,13 +391,8 @@ pub fn restore_aoe(
 /// What the save tree kept of the area object `area`, put on the object made for it: its variables over the file's, and
 /// its effects. Nothing for an area the world does not hold.
 pub fn apply_area_state(world: &mut paragon_core::world::World, area: u32, vars: &[Var], effects: &[SavedEffect]) {
-    if let Some(a) = world.script_state_mut(area) {
-        set_vars(&mut a.locals, vars);
-    }
-    if let Some(listed) = world.effects_mut(area) {
-        *listed = effects.iter().map(effect_of).collect();
-        paragon_core::game::effects::visuals::make_loaded(listed);
-    }
+    apply_script_state(world, area, vars, "");
+    apply_effects(world, area, effects, true);
 }
 
 #[cfg(test)]
@@ -617,16 +588,22 @@ mod tests {
         assert!(again.party.pool.iter().all(|m| m.heroic_party_stats.is_empty()));
     }
 
+    fn file_placed(template: &str, tag: &str, at: [f32; 3]) -> Placed {
+        let mut p = placed_of(
+            template.into(),
+            tag.into(),
+            at,
+            [0.0, 0.0, 0.0, 1.0],
+            true,
+            SavedObject::Waypoint(SavedWaypoint::default()),
+        );
+        p.saved = None;
+        p
+    }
+
     fn file_trigger(tag: &str, kind: i32, at: [f32; 3]) -> crate::world::area::Trigger {
         crate::world::area::Trigger {
-            placed: placed_of(
-                tag.into(),
-                tag.into(),
-                at,
-                [0.0, 0.0, 0.0, 1.0],
-                true,
-                SavedObject::Waypoint(SavedWaypoint::default()),
-            ),
+            placed: file_placed(tag, tag, at),
             kind,
             class: paragon_core::world::area::trigger_type_of(kind),
             script: String::new(),
@@ -640,30 +617,22 @@ mod tests {
     }
 
     fn file_area() -> Area {
-        let mut area = Area {
+        Area {
             triggers: vec![
                 file_trigger("trig_first", -1, [1.0, 1.0, 0.0]),
                 file_trigger("trig_third_door", -1, [30.0, -48.0, 0.0]),
                 file_trigger("reverb_hall", 4, [0.0, 0.0, 0.0]),
             ],
             waypoints: vec![
-                file_trigger("wp_kept", -1, [2.0, 2.0, 0.0]).placed,
-                file_trigger("wp_gone", -1, [3.0, 3.0, 0.0]).placed,
+                file_placed("wp_kept", "wp_kept", [2.0, 2.0, 0.0]),
+                file_placed("wp_gone", "wp_gone", [3.0, 3.0, 0.0]),
             ],
             sounds: vec![daolib_sys::AreaSound {
                 event: "file_sound".into(),
                 ..Default::default()
             }],
             ..Area::default()
-        };
-        for p in area
-            .waypoints
-            .iter_mut()
-            .chain(area.triggers.iter_mut().map(|t| &mut t.placed))
-        {
-            p.saved = None;
         }
-        area
     }
 
     fn saved_trigger_of(tag: &str, at: [f32; 3]) -> SavedTrigger {
@@ -704,17 +673,9 @@ mod tests {
     #[test]
     fn a_saved_areas_creatures_are_the_saves_tagged_by_their_template() {
         let mut area = Area {
-            creatures: vec![placed_of(
-                "pre200cr_wolf".into(),
-                "pre200cr_wolf_t11".into(),
-                [0.0; 3],
-                [0.0, 0.0, 0.0, 1.0],
-                true,
-                SavedObject::Waypoint(SavedWaypoint::default()),
-            )],
+            creatures: vec![file_placed("pre200cr_wolf", "pre200cr_wolf_t11", [0.0; 3])],
             ..Area::default()
         };
-        area.creatures[0].saved = None;
         let saved_creature = |template: &str, importance| SavedCreature {
             template: template.into(),
             importance,
@@ -770,11 +731,7 @@ mod tests {
 
     /// The file's area with two stores of the .are's StoreList, `store_a` and `store_b`.
     fn area_with_file_stores() -> Area {
-        let store = |tag: &str| {
-            let mut p = file_trigger(tag, -1, [0.0, 0.0, 0.0]).placed;
-            p.saved = None;
-            p
-        };
+        let store = |tag: &str| file_placed(tag, tag, [0.0, 0.0, 0.0]);
         Area {
             stores: vec![store("store_a"), store("store_b")],
             ..file_area()
@@ -890,15 +847,19 @@ mod tests {
         assert_eq!(area.sounds[0].event, "saved_sound");
     }
 
-    /// The file's reverb region (`reverb_hall`, preset "file_preset") and a whole save holding `region` in its place.
-    fn reverb_region_loaded(region: SavedTrigger) -> crate::world::area::Trigger {
+    fn region_loaded(
+        kind: i32,
+        configure: impl FnOnce(&mut crate::world::area::Trigger),
+        region: SavedTrigger,
+    ) -> crate::world::area::Trigger {
         let mut area = file_area();
-        area.triggers[2].kind = paragon_core::world::area::REVERB_REGION;
+        area.triggers[2].kind = kind;
         area.triggers[2].reverb = "file_preset".into();
+        configure(&mut area.triggers[2]);
         let saved = SavedArea {
             whole: true,
             triggers: vec![SavedTrigger {
-                trigger_type: Some(paragon_core::world::area::REVERB_REGION),
+                trigger_type: Some(kind),
                 ..region
             }],
             ..Default::default()
@@ -906,6 +867,11 @@ mod tests {
         overlay_area(&mut area, &saved, 1);
         assert_eq!(area.triggers.len(), 1, "the save's region alone");
         area.triggers.remove(0)
+    }
+
+    /// The file's reverb region (`reverb_hall`, preset "file_preset") and a whole save holding `region` in its place.
+    fn reverb_region_loaded(region: SavedTrigger) -> crate::world::area::Trigger {
+        region_loaded(paragon_core::world::area::REVERB_REGION, |_| {}, region)
     }
 
     /// `CCTriggerAudioReverb::LoadFromStruct` (0x0079A9D0) loads the plain trigger's struct first
@@ -951,25 +917,16 @@ mod tests {
     /// The file's sounds region (`reverb_hall` at the origin, preset "file_preset", one sound "file_region_sound") and
     /// a whole save holding `region` in its place.
     fn sounds_region_loaded(region: SavedTrigger) -> crate::world::area::Trigger {
-        use paragon_core::world::area::SOUNDS_REGION;
-        let mut area = file_area();
-        area.triggers[2].kind = SOUNDS_REGION;
-        area.triggers[2].reverb = "file_preset".into();
-        area.triggers[2].sounds = vec![daolib_sys::AreaSound {
-            event: "file_region_sound".into(),
-            ..Default::default()
-        }];
-        let saved = SavedArea {
-            whole: true,
-            triggers: vec![SavedTrigger {
-                trigger_type: Some(SOUNDS_REGION),
-                ..region
-            }],
-            ..Default::default()
-        };
-        overlay_area(&mut area, &saved, 1);
-        assert_eq!(area.triggers.len(), 1, "the save's region alone");
-        area.triggers.remove(0)
+        region_loaded(
+            paragon_core::world::area::SOUNDS_REGION,
+            |t| {
+                t.sounds = vec![daolib_sys::AreaSound {
+                    event: "file_region_sound".into(),
+                    ..Default::default()
+                }];
+            },
+            region,
+        )
     }
 
     fn saved_sound(event: &str, at: [f32; 3]) -> SavedSound {
@@ -1102,10 +1059,7 @@ mod tests {
     }
 
     fn sound_named(event: &str) -> SavedSound {
-        SavedSound {
-            event: event.into(),
-            ..Default::default()
-        }
+        saved_sound(event, [0.0; 3])
     }
 
     /// Every entry of a sounds region's saved list (16111) becomes one of its sounds, in the saved order: the loop

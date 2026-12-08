@@ -3,14 +3,14 @@
 use crate::save::capture::area_record::area_of;
 use crate::save::capture::audio_state::keep_audio;
 use crate::save::capture::object_records::{
-    creature_of, decay_total, items_of, quest_of, script_variable_table_write_to_save,
+    creature_of, decay_total, partition_items_of, quest_of, script_variable_table_write_to_save,
 };
 use crate::save::savecommand::Live;
 use crate::save::{savecommand, savegame};
 use bevy::prelude::*;
 use daolib_sys::save::{
-    DataArrays, Save, SavedArea, SavedCampaign, SavedCommand, SavedCreature, SavedEvent, SavedParty, SavedPlot,
-    SavedScriptEvent, SavedSubaction,
+    DataArrays, Save, SavedArea, SavedCampaign, SavedCommand, SavedCreature, SavedEvent, SavedParty, SavedPlaceable,
+    SavedPlot, SavedScriptEvent, SavedSubaction,
 };
 use paragon_core::world::World;
 use paragon_core::world::state::object::ObjectType;
@@ -66,7 +66,6 @@ pub fn capture_of_kind(
     let here = world.get(h.area).map_or_default(|a| a.tag.clone());
     // The areas the script world has objects of: each as a saved struct, the list's in its order (`WriteNextAreaToSave`
     // 0x006FA5C0, the worker's step 3), any other by id; the base's others kept.
-    let mut areas: Vec<SavedArea> = Vec::new();
     let mut area_objects = paragon_core::world::transition::areas_in_list_order(world);
     let mut others: Vec<u32> = world
         .ids()
@@ -75,16 +74,18 @@ pub fn capture_of_kind(
         .collect();
     others.sort_unstable();
     area_objects.extend(others);
-    for id in area_objects {
-        if let Some(mut a) = area_of(world, id, fixtures, live) {
+    let mut areas: Vec<SavedArea> = area_objects
+        .into_iter()
+        .filter_map(|id| {
+            let mut a = area_of(world, id, fixtures, live)?;
             if let Some(before) = tree.area(&a.tag)
                 && !a.whole
             {
                 keep_audio(&mut a, &before);
             }
-            areas.push(a);
-        }
-    }
+            Some(a)
+        })
+        .collect();
     // The areas not loaded are the tree's: those left, and those of the save the game came from.
     for tag in tree.tags() {
         if !areas.iter().any(|a| a.tag.eq_ignore_ascii_case(&tag))
@@ -96,7 +97,11 @@ pub fn capture_of_kind(
     let module = world.script_state(world.module());
     let groups = world.saved_hostility_rows();
     // The journal's three lists (`Journal::WriteToSave` 0x006ED770).
-    let journal_lists = world.plots().journal.write_to_save();
+    let [journal_active, journal_completed, journal_bare] = world
+        .plots()
+        .journal
+        .write_to_save()
+        .map(|list| list.iter().map(quest_of).collect());
     let mut campaign = SavedCampaign {
         id: world.module(),
         resource: base.map_or_default(|b| b.campaign.resource.clone()),
@@ -105,10 +110,10 @@ pub fn capture_of_kind(
             // Only the changed ones, as for every object (`script_variable_table_write_to_save`).
             .map_or_default(|m| script_variable_table_write_to_save(&m.locals)),
         entry_area: entry.as_ref().map_or(here, |e| e.area.clone()),
-        entry_area_list: match &entry {
-            Some(e) => e.area_list.clone(),
-            None => base.map_or_default(|b| b.campaign.entry_area_list.clone()),
-        },
+        entry_area_list: entry.as_ref().map_or_else(
+            || base.map_or_default(|b| b.campaign.entry_area_list.clone()),
+            |e| e.area_list.clone(),
+        ),
         // The controlled character's place, not the hero's: an original save (Brecilian Forest, the
         // hero leading and Morrigan selected, SavegameSelectedCharacter 26306) keeps hers here, 0.8 m
         // from the hero's own record: `CCModule::WriteToSave` (0x005FEC00) writes the controlled creature's place (the
@@ -119,9 +124,9 @@ pub fn capture_of_kind(
             [t.x, t.y, t.z]
         },
         groups,
-        journal_active: journal_lists[0].iter().map(quest_of).collect(),
-        journal_completed: journal_lists[1].iter().map(quest_of).collect(),
-        journal_bare: journal_lists[2].iter().map(quest_of).collect(),
+        journal_active,
+        journal_completed,
+        journal_bare,
         // Every group of the journal's PlotGroups, in its order (the GROU list, 0x408D: `Journal::WriteToSave`
         // 0x006ED770 writes each of +0xA0, the loop at 0x006EE182 to 0x006EE23B, an unset Priority as its 0xFFFF).
         journal_groups: world
@@ -154,9 +159,7 @@ pub fn capture_of_kind(
     // The world map's struct (`WorldMap::WriteToSave` 0x00700FE0, called by `CCModule::WriteToSave` 0x005FEC00).
     paragon_data::world_maps::write_saved_world_map(&world.world_map_for_save(), &mut campaign);
     let party_id = world.party();
-    let pack: Vec<u32> = world.backpack(hero).to_vec();
-    let (plot_items, backpack): (Vec<u32>, Vec<u32>) =
-        pack.into_iter().partition(|id| world.item(*id).is_some_and(|i| i.plot));
+    let (plot_items, backpack) = partition_items_of(world, world.backpack(hero));
     // The party's own part, as `CCParty::WriteToSave` (0x006343A0) writes it.
     let written = paragon_core::game::party::membership::write_to_save(world);
     let party = SavedParty {
@@ -167,8 +170,8 @@ pub fn capture_of_kind(
             .iter()
             .filter_map(|&m| creature_of(world, m, false, live))
             .collect(),
-        backpack: items_of(world, &backpack),
-        plot_items: items_of(world, &plot_items),
+        backpack,
+        plot_items,
         money: world.holdings(party_id).map_or(0, |p| p.purse.money),
         max_items: Some(world.max_slots(hero)), // CALL 0x007CA82B
         recipes: world.party_recipes().to_vec(),
@@ -246,16 +249,27 @@ pub fn capture_of_kind(
     if let Some(base) = base {
         keep_stored_poses(&mut save, base, tree);
         // An imported hero's module history stands as the file had it.
-        save.hero.module_names = base.hero.module_names.clone();
-        save.hero.module_overrides = base.hero.module_overrides.clone();
-        for c in &mut save.party.pool {
-            if let Some(b) = base.party.pool.iter().find(|b| b.id == c.id) {
-                c.module_names = b.module_names.clone();
-                c.module_overrides = b.module_overrides.clone();
-            }
-        }
+        save.hero.module_names.clone_from(&base.hero.module_names);
+        save.hero.module_overrides.clone_from(&base.hero.module_overrides);
+        keep_by_id(
+            &mut save.party.pool,
+            &base.party.pool,
+            |c| c.id,
+            |c, b| {
+                c.module_names.clone_from(&b.module_names);
+                c.module_overrides.clone_from(&b.module_overrides);
+            },
+        );
     }
     Ok(save)
+}
+
+fn keep_by_id<T>(items: &mut [T], before: &[T], id: fn(&T) -> u32, mut apply: impl FnMut(&mut T, &T)) {
+    for item in items {
+        if let Some(b) = before.iter().find(|b| id(b) == id(item)) {
+            apply(item, b);
+        }
+    }
 }
 
 /// An object that has not moved keeps the pose the file stored. The script world holds a facing in degrees and a
@@ -338,13 +352,23 @@ fn keep_creature(c: &mut SavedCreature, b: &SavedCreature) {
     );
 }
 
+fn keep_placeable(p: &mut SavedPlaceable, b: &SavedPlaceable) {
+    keep_pose(&mut p.position, &mut p.orientation, (b.position, b.orientation));
+    command_values(
+        (&mut p.current_command, &mut p.commands, &mut p.current_subactions),
+        (&b.current_command, &b.commands, &b.current_subactions),
+    );
+}
+
 fn keep_stored_poses(save: &mut Save, base: &Save, tree: &savegame::SaveTree) {
     // An event due at the same moment, to the millisecond or so of the clocks' rounding, keeps the file's day and time.
     // An event already due when the file was saved keeps its own moment (`World::load`, 0x0064AAD0), and one the file
     // has that is still overdue keeps the file's moment.
-    let moment = |e: &SavedEvent| i64::from(e.day) * paragon_core::world::state::timer::DAY_MS + i64::from(e.time);
-    let clock = |t: (i32, i32)| i64::from(t.0) * paragon_core::world::state::timer::DAY_MS + i64::from(t.1);
-    let (was, now) = (clock(base.world_timer), clock(save.world_timer));
+    let to_ms = |day, time| i64::from(day) * paragon_core::world::state::timer::DAY_MS + i64::from(time);
+    let (was, now) = (
+        to_ms(base.world_timer.0, base.world_timer.1),
+        to_ms(save.world_timer.0, save.world_timer.1),
+    );
     // The script's own target is the entry's where the file had none, and the caller the script's creator
     // (`World::load`): an event that is the file's still is written as the file has it, with its none and its caller.
     let script = |e: &SavedEvent| {
@@ -356,8 +380,10 @@ fn keep_stored_poses(save: &mut Save, base: &Save, tree: &savegame::SaveTree) {
         })
     };
     for e in &mut save.events {
+        let m_e = to_ms(e.day, e.time);
         let due = |b: &SavedEvent| {
-            (moment(b) - moment(e)).abs() <= 5 || (moment(b) <= was && moment(e) <= now + 5 && moment(e) >= moment(b))
+            let m_b = to_ms(b.day, b.time);
+            (m_b - m_e).abs() <= 5 || (m_b <= was && m_e <= now + 5 && m_e >= m_b)
         };
         if let Some(b) = base
             .events
@@ -368,11 +394,7 @@ fn keep_stored_poses(save: &mut Save, base: &Save, tree: &savegame::SaveTree) {
         }
     }
     keep_creature(&mut save.hero, &base.hero);
-    for c in &mut save.party.pool {
-        if let Some(b) = base.party.pool.iter().find(|b| b.id == c.id) {
-            keep_creature(c, b);
-        }
-    }
+    keep_by_id(&mut save.party.pool, &base.party.pool, |c| c.id, keep_creature);
     let entry = &mut save.campaign;
     let before = &base.campaign;
     if entry.entry_area.eq_ignore_ascii_case(&before.entry_area) {
@@ -383,30 +405,20 @@ fn keep_stored_poses(save: &mut Save, base: &Save, tree: &savegame::SaveTree) {
         let Some(b) = tree.area(&a.tag) else {
             continue;
         };
-        for c in &mut a.creatures {
-            if let Some(b) = b.creatures.iter().find(|b| b.id == c.id) {
-                keep_creature(c, b);
-            }
-        }
-        for p in &mut a.placeables {
-            if let Some(b) = b.placeables.iter().find(|b| b.id == p.id) {
-                keep_pose(&mut p.position, &mut p.orientation, (b.position, b.orientation));
-                command_values(
-                    (&mut p.current_command, &mut p.commands, &mut p.current_subactions),
-                    (&b.current_command, &b.commands, &b.current_subactions),
-                );
-            }
-        }
-        for s in &mut a.stores {
-            if let Some(b) = b.stores.iter().find(|b| b.id == s.id) {
-                keep_near(&mut s.position, b.position);
-            }
-        }
-        for w in &mut a.waypoints {
-            if let Some(b) = b.waypoints.iter().find(|b| b.id == w.id) {
-                keep_pose(&mut w.position, &mut w.orientation, (b.position, b.orientation));
-            }
-        }
+        keep_by_id(&mut a.creatures, &b.creatures, |c| c.id, keep_creature);
+        keep_by_id(&mut a.placeables, &b.placeables, |p| p.id, keep_placeable);
+        keep_by_id(
+            &mut a.stores,
+            &b.stores,
+            |s| s.id,
+            |s, b| keep_near(&mut s.position, b.position),
+        );
+        keep_by_id(
+            &mut a.waypoints,
+            &b.waypoints,
+            |w| w.id,
+            |w, b| keep_pose(&mut w.position, &mut w.orientation, (b.position, b.orientation)),
+        );
     }
 }
 
@@ -444,7 +456,7 @@ mod tests {
     use super::*;
     use crate::save::test_support::{PARTY_AREA, add_area, area_in, captured, party_area, party_world, through_json};
     use crate::vector::ToCore;
-    use daolib_sys::save::{SavedPlaceable, SavedStore};
+    use daolib_sys::save::SavedStore;
     use paragon_core::game::effects::visuals;
     use paragon_core::game::items::saved::{Holding, SavedItem, restore_item};
     use paragon_core::game::party::approval;
@@ -533,12 +545,32 @@ mod tests {
         assert_eq!(through_json(&again, "test").hero, again.hero);
     }
 
+    fn world_at(day: i32, ms: i32, played: f64, now: f64) -> World {
+        let mut world = World::default();
+        world.clock_mut().now = now;
+        world.set_clocks(day, ms, played);
+        world
+    }
+
+    fn add_store(world: &mut World, area: u32, position: Vec3, fields: StoreFields) -> u32 {
+        let store = world.add(ObjectType::Store, "store_tst", "store_tst", area, position.core());
+        world.insert_part(store, Store::from_fields(&fields));
+        store
+    }
+
+    fn saved_item(id: u32, resref: &str, stack: i32) -> SavedItem {
+        SavedItem {
+            id,
+            resref: resref.into(),
+            stack,
+            ..Default::default()
+        }
+    }
+
     /// A world with a hero in an area, its world timer set to (`day`, `ms`) at `now` 10 and then run to `now` 10 +
     /// `run`.
     fn timer_world(day: i32, ms: i32, run: f64) -> World {
-        let mut world = World::default();
-        world.clock_mut().now = 10.0;
-        world.set_clocks(day, ms, 0.0);
+        let mut world = world_at(day, ms, 0.0, 10.0);
         let area = add_area(&mut world);
         world.hero();
         membership::adopt_party(&mut world, area);
@@ -684,13 +716,7 @@ mod tests {
         assert!(areas.iter().any(|a| a.tag == "tst100ar_b" && a.aoes == 7));
     }
 
-    /// A world with one area of the party's and one placeable in it, `plc_x` tagged `door`, captured: the placeable as
-    /// saved.
-    fn captured_placeable(set: impl Fn(&mut paragon_core::world::state::object::Object)) -> SavedPlaceable {
-        captured_placed(|world, door| set(world.get_mut(door).unwrap()))
-    }
-
-    /// The placeable `captured_placeable` saves, set first by `set` given the world and the placeable's id.
+    /// The placeable saved, set first by `set` given the world and the placeable's id.
     fn captured_placed(set: impl Fn(&mut World, u32)) -> SavedPlaceable {
         let (mut world, area) = party_area();
         // `World::add` takes the tag before the resref.
@@ -725,7 +751,7 @@ mod tests {
     /// (0x006980CF).
     #[test]
     fn save_to_struct_0x00697ee0_writes_the_immortal_and_plot_bytes_and_the_resref() {
-        let plain = captured_placeable(|_| {});
+        let plain = captured_placed(|_, _| {});
         assert_eq!(
             (plain.immortal, plain.plot, plain.template.as_str()),
             (false, false, "plc_x")
@@ -1036,35 +1062,28 @@ mod tests {
     #[test]
     fn a_store_round_trips() {
         let (mut world, area) = party_area();
-        let store = world.add(
-            ObjectType::Store,
-            "store_tst",
-            "store_tst",
+        let store = add_store(
+            &mut world,
             area,
-            Vec3::new(4.0, 5.0, 0.0).core(),
-        );
-        world.insert_part(
-            store,
-            Store::from_fields(&StoreFields {
+            Vec3::new(4.0, 5.0, 0.0),
+            StoreFields {
                 markup: Some(150),
                 markdown: Some(50),
                 money: Some(400),
                 max_buy_price: Some(900),
                 will_not_buy: vec![5, 7],
                 will_only_buy: Vec::new(),
-            }),
+            },
         );
         let mut f = functions(&mut world);
         for (resref, stack, infinite) in [("gen_im_wep_sword", 1, false), ("gen_im_potion", 3, true)] {
             let item = SavedItem {
-                resref: resref.into(),
-                stack,
                 value: 70,
                 props: paragon_core::game::items::ItemProps {
                     infinite,
                     ..Default::default()
                 },
-                ..Default::default()
+                ..saved_item(0, resref, stack)
             };
             restore_item(&mut f.game, store, &item, Holding::Pack);
         }
@@ -1125,14 +1144,7 @@ mod tests {
     /// A store of `data` in an area, captured: its record, with `slots` set as a script's `SetMaxInventorySize` would.
     fn captured_store(data: StoreFields, slots: Option<i32>) -> SavedStore {
         let (mut world, area) = party_area();
-        let store = world.add(
-            ObjectType::Store,
-            "store_tst",
-            "store_tst",
-            area,
-            paragon_core::math::Vec3::ZERO,
-        );
-        world.insert_part(store, Store::from_fields(&data));
+        let store = add_store(&mut world, area, Vec3::ZERO, data);
         if let Some(slots) = slots {
             world.set_max_slots(store, slots);
         }
@@ -1344,20 +1356,9 @@ mod tests {
     #[test]
     fn an_items_effect_record_round_trips() {
         let (mut world, area) = party_area();
-        let store = world.add(
-            ObjectType::Store,
-            "store_tst",
-            "store_tst",
-            area,
-            Vec3::new(4.0, 5.0, 0.0).core(),
-        );
-        world.insert_part(store, Store::default());
+        let store = add_store(&mut world, area, Vec3::new(4.0, 5.0, 0.0), StoreFields::default());
         let mut f = functions(&mut world);
-        let boots = SavedItem {
-            resref: "gen_im_arm_boo".into(),
-            stack: 1,
-            ..Default::default()
-        };
+        let boots = saved_item(0, "gen_im_arm_boo", 1);
         let id = restore_item(&mut f.game, store, &boots, Holding::Pack).expect("item");
         let visual = paragon_core::game::effects::EffectData {
             id: 900,
@@ -1435,17 +1436,11 @@ mod tests {
     /// items are newly acquired. Save, JSON, load, save: the same.
     #[test]
     fn the_partys_settings_round_trip() {
-        let item = |id: u32, resref: &str| SavedItem {
-            id,
-            resref: resref.into(),
-            stack: 1,
-            ..Default::default()
-        };
         let pack = |world: &mut World| {
             let party = world.party();
             let mut f = functions(world);
-            let new = restore_item(&mut f.game, party, &item(0, "gen_im_new"), Holding::Pack);
-            let old = restore_item(&mut f.game, party, &item(0, "gen_im_old"), Holding::Pack);
+            let new = restore_item(&mut f.game, party, &saved_item(0, "gen_im_new", 1), Holding::Pack);
+            let old = restore_item(&mut f.game, party, &saved_item(0, "gen_im_old", 1), Holding::Pack);
             (new.unwrap(), old.unwrap())
         };
         let (mut world, _) = party_area();
@@ -1477,7 +1472,7 @@ mod tests {
         {
             let mut f = functions(&mut again);
             for (id, resref) in [(new, "gen_im_new"), (old, "gen_im_old")] {
-                restore_item(&mut f.game, party, &item(id, resref), Holding::Pack);
+                restore_item(&mut f.game, party, &saved_item(id, resref, 1), Holding::Pack);
             }
         }
         let hero = again.hero();
@@ -1565,15 +1560,10 @@ mod tests {
     fn new_items_are_the_backpacks_then_the_plot_items() {
         let (mut world, _) = party_world(&[]);
         let party = world.party();
-        let item = |resref: &str| SavedItem {
-            resref: resref.into(),
-            stack: 1,
-            ..Default::default()
-        };
         let [plot, pack, old] = {
             let mut f = functions(&mut world);
             ["gen_im_plot", "gen_im_new", "gen_im_old"]
-                .map(|r| restore_item(&mut f.game, party, &item(r), Holding::Pack).unwrap())
+                .map(|r| restore_item(&mut f.game, party, &saved_item(0, r, 1), Holding::Pack).unwrap())
         };
         for (id, is_plot, new) in [(plot, true, true), (pack, false, true), (old, false, false)] {
             let data = world.item_mut(id).unwrap();
@@ -1752,9 +1742,7 @@ mod tests {
         );
 
         // A world without the door yet, as a load is before its area's objects are placed.
-        let mut again = World::default();
-        again.clock_mut().now = 900.0;
-        again.set_clocks(first.world_timer.0, first.world_timer.1, 10.0);
+        let mut again = world_at(first.world_timer.0, first.world_timer.1, 10.0, 900.0);
         let area = add_area(&mut again);
         membership::adopt_party(&mut again, area);
         savegame::world_restore::restore_events(&mut again, &first);
@@ -1784,10 +1772,7 @@ mod tests {
 
     /// A world at a timer with nothing queued.
     fn event_world() -> World {
-        let mut w = World::default();
-        w.clock_mut().now = 50.0;
-        w.set_clocks(450_162, 2_000_000, 0.0);
-        w
+        world_at(450_162, 2_000_000, 0.0, 50.0)
     }
 
     /// An event with data a save would hold: `kind` from `creator` to `to`, due in 2 s, one of each array.
@@ -1893,9 +1878,7 @@ mod tests {
         const IDS: [i32; 4] = [6, 0x10, 27, 99];
         const UNUSED_ID: u32 = 70;
         let fixture = |now: f64| {
-            let mut w = World::default();
-            w.set_clocks(TIMER.0, TIMER.1, 10.0);
-            w.clock_mut().now = now;
+            let mut w = world_at(TIMER.0, TIMER.1, 10.0, now);
             let area = add_area(&mut w);
             membership::adopt_party(&mut w, area);
             w

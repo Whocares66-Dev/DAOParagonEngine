@@ -160,6 +160,17 @@ fn item_of(world: &World, id: u32, position: [f32; 3]) -> Option<SavedItem> {
     })
 }
 
+pub(super) fn is_active(world: &World, id: u32) -> bool {
+    world.activity(id).is_some_and(|a| a.active)
+}
+
+pub(super) fn object_pose(world: &World, id: u32, o: &Object, place: &Place) -> ([f32; 3], [f32; 4]) {
+    (
+        place.position.to_array(),
+        place.saved_rotation(o, world.placeable(id)).to_array(),
+    )
+}
+
 /// A container's or backpack's items, each at Position (index, StackingGroupID, 0): the list writer (0x00761D10) writes
 /// the index and the item's +0x600 over each Position (DAOLib dev/SAVES.md), the index being the writer's own (the
 /// item's place in the list); only the equipment's override (0x00797490) writes a place ({0, 0, x, y}). The Position
@@ -178,6 +189,19 @@ pub(super) fn items_of(world: &World, ids: &[u32]) -> Vec<SavedItem> {
             item_of(world, *id, [index as f32, group, 0.0])
         })
         .collect()
+}
+
+pub(super) fn inventory_items_of(world: &World, id: u32) -> Vec<SavedItem> {
+    items_of(world, world.holdings(id).map_or(&[][..], |h| &h.inventory[..]))
+}
+
+/// Splits `ids` into `(plot_items, plain_items)` and converts each list into saved items.
+pub(super) fn partition_items_of(world: &World, ids: &[u32]) -> (Vec<SavedItem>, Vec<SavedItem>) {
+    let (plot, plain): (Vec<u32>, Vec<u32>) = ids
+        .iter()
+        .copied()
+        .partition(|&id| world.item(id).is_some_and(|i| i.plot));
+    (items_of(world, &plot), items_of(world, &plain))
 }
 
 /// A save element as the record keeps it: what the property's `WriteToSave` wrote (core's
@@ -208,6 +232,8 @@ pub(crate) fn quickslots_of(world: &World, id: u32) -> Vec<Quickslot> {
 }
 
 pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) -> Option<SavedCreature> {
+    use paragon_core::game::party::{follower_info, membership};
+
     let o = world.get(id)?;
     let place = world.place(id)?;
     let appearance = world.model_state(id)?.appearance;
@@ -215,33 +241,32 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
     let standing = world.standing(id)?;
     // `CCCreature::SaveToStruct` (0x006B2470): a creature's record alone.
     let c = world.creature(id)?;
+    let state = world.script_state(id)?;
+    let effects = effects_of(world.effects(id)?);
+    let abilities = world.abilities(id)?;
+    let own_properties = world.properties(id)?;
+
     let set = c.gear.active_weapon_set;
-    let mut equipment: Vec<SavedItem> = held
+    let equipment: Vec<SavedItem> = held
         .equipped
         .iter()
-        .filter_map(|(slot, item)| item_of(world, *item, [*slot as f32, set as f32, 0.0]))
+        .map(|(&slot, &item)| (slot, set, item))
+        .chain(held.weapon_sets.iter().map(|(&(s, slot), &item)| (slot, s, item)))
+        .filter_map(|(slot, s, item)| item_of(world, item, [slot as f32, s as f32, 0.0]))
         .collect();
-    equipment.extend(
-        held.weapon_sets
-            .iter()
-            .filter_map(|((s, slot), item)| item_of(world, *item, [*slot as f32, *s as f32, 0.0])),
-    );
-    let pooled = paragon_core::game::party::membership::pool(world).contains(&id) || id == world.hero();
-    let (plot, plain): (Vec<u32>, Vec<u32>) = held
-        .inventory
-        .iter()
-        .partition(|id| world.item(**id).is_some_and(|i| i.plot));
+    let pooled = membership::pool(world).contains(&id) || id == world.hero();
+    let (plot_items, backpack) = if pooled {
+        (Vec::new(), Vec::new())
+    } else {
+        partition_items_of(world, &held.inventory)
+    };
     let (commands, current_command, current_subactions) = crate::save::savecommand::commands_of(world, id, live);
-    let abilities = world.abilities(id)?;
     let [talents, spells, skills] = paragon_core::game::abilities::lists::saved_lists(abilities);
-    // In the order switched on, as the exe keeps and saves them.
-    let modal: Vec<i32> = c.modal.clone();
     // The bar shown, the lock and the auto level-up, the writer 0x0062B1E0's, with party data only.
     let quickbar = paragon_core::gui::quickbar::save_quickbars_state(world, id);
     // The properties as `CCCreatureStats::SaveToStruct` 0x0071BA40 writes them (its passives taken off for its weapon
     // condition and put on for none), then the three lists `CreatureProperties::WriteToSave` 0x00797000 fills from
     // them.
-    let own_properties = world.properties(id)?;
     let written = world.with_tables(|data| {
         paragon_core::game::abilities::passives::saved_properties(
             data.unwrap_or(&paragon_core::game::NoTables),
@@ -250,16 +275,21 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         )
     });
     let properties = paragon_core::world::properties::save::write_to_save(world, &written, hero);
+    let stats_of = |list: Vec<paragon_core::world::properties::property::SavedProperty>| -> Vec<Stat> {
+        list.into_iter().map(stat_of).collect()
+    };
+    let (position, orientation) = object_pose(world, id, o, place);
+    let appearance_kind = (appearance > 0).then_some(appearance);
     Some(SavedCreature {
         plot_giver: standing.map_marker.plot_giver,
         id,
         template: c.pool.as_ref().map_or_else(|| o.resref.clone(), |p| p.name.clone()),
         tag: o.tag.clone(),
-        position: place.position.to_array(),
-        orientation: place.saved_rotation(o, world.placeable(id)).to_array(),
-        active: world.activity(id).is_some_and(|a| a.active),
-        follower_state: paragon_core::game::party::membership::follower_state(world, id),
-        event_script: world.script_state(id)?.script.clone(),
+        position,
+        orientation,
+        active: is_active(world, id),
+        follower_state: membership::follower_state(world, id),
+        event_script: state.script.clone(),
         name_strref: None,
         name: o.name.text.clone(),
         immortal: standing.protection.immortal != 0,
@@ -287,11 +317,11 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         controllable: c.control.controllable,
         interactive: paragon_core::world::interact::interactive(standing),
         trackable: c.concealment.trackable != 0,
-        non_party: paragon_core::game::party::membership::is_non_party_follower(world, id),
+        non_party: membership::is_non_party_follower(world, id),
         // The record's fields, 0, 0 and 1 for a creature with none (0x006B2470).
-        follower_substate: paragon_core::game::party::follower_info::for_script_get_follower_sub_state(world, id),
-        follower_locked: paragon_core::game::party::follower_info::for_script_is_follower_locked(world, id),
-        follower_follow: paragon_core::game::party::follower_info::for_script_get_follow_party_leader(world, id),
+        follower_substate: follower_info::for_script_get_follower_sub_state(world, id),
+        follower_locked: follower_info::for_script_is_follower_locked(world, id),
+        follower_follow: follower_info::for_script_get_follow_party_leader(world, id),
         roam_radius: c.roam_radius,
         roam_center: c.roam.as_ref().map_or([0.0; 3], |r| r.position.to_array()),
         // The pool reference (+0xB60): the name (0x405E) is the resource's, with its extension, as the exe's CreatePool
@@ -302,11 +332,12 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         spells,
         talents,
         skills,
-        modal_abilities: modal,
-        stats: properties.own.into_iter().map(stat_of).collect(),
-        heroic_stats: properties.heroic.into_iter().map(stat_of).collect(),
+        // In the order switched on, as the exe keeps and saves them.
+        modal_abilities: c.modal.clone(),
+        stats: stats_of(properties.own),
+        heroic_stats: stats_of(properties.heroic),
         // The party-wide properties (ids 2000 and up, SavegameHeroicPartyStatList 16352): the hero's record's alone.
-        heroic_party_stats: properties.party.into_iter().map(stat_of).collect(),
+        heroic_party_stats: stats_of(properties.party),
         quickslots: quickslots_of(world, id),
         has_quickbar: quickbar.is_some(),
         current_quickbar: quickbar.map_or(0, |q| q.current),
@@ -315,12 +346,12 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         module_names: String::new(),
         module_overrides: String::new(),
         appearance: SavedAppearance {
-            kind: (appearance > 0).then_some(appearance),
+            kind: appearance_kind,
             gender: Some(c.identity.gender),
             // The appearance's original row (+0x5A, SavegameAppearanceOriginalType 16327, written always by
             // 0x00748E90): as SetAppearanceType last made it, else the row itself. [I] That +0x5A starts as the
             // template's row (the template load's write of it is not read).
-            original: c.original_appearance.or((appearance > 0).then_some(appearance)),
+            original: c.original_appearance.or(appearance_kind),
             // `GetCreatureGoreLevel` (0x00748F24): 0 with the client's gore option off.
             gore: world.gore_level(id),
             // 0x00748F50: the appearance's +0x5D byte.
@@ -336,12 +367,12 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         equipment_set: set,
         equipment,
         // A pool member's backpack is the party's: kept once, with the party.
-        backpack: if pooled { Vec::new() } else { items_of(world, &plain) },
+        backpack,
         // A plot item of a creature (a key it carries) is in its plot list, as the party's are.
-        plot_items: if pooled { Vec::new() } else { items_of(world, &plot) },
+        plot_items,
         money: 0,
-        effects: effects_of(world.effects(id)?),
-        vars: script_variable_table_write_to_save(&world.script_state(id)?.locals), // CALL 0x006980E8
+        effects,
+        vars: script_variable_table_write_to_save(&state.locals), // CALL 0x006980E8
         morph: if hero {
             crate::creature::character::hero_morph_bytes()
         } else {
@@ -351,7 +382,7 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         sound_set: paragon_core::world::creature::set_sound_set::sound_set(world, id).to_owned(),
         // SavegameCreatureClassRankList (16464): the class list (+0x544) in its order, class and rank
         // (`SaveSchema::AddCreatureCommonFields` 0x006B7A30).
-        class_ranks: world.creature(id).map_or_else(Vec::new, |o| o.class_ranks.clone()),
+        class_ranks: c.class_ranks.clone(),
         commands,
         current_command,
         current_subactions,
@@ -368,25 +399,30 @@ pub(super) fn placeable_of(world: &World, id: u32, o: &Object, place: &Place, li
     // The model of the JSON writer and of DAOLib's typed writer, from the placeable's records (the constructor's where
     // none is held): a `.das`'s struct is then written over by the placeable's class (paragon-data's
     // `write_placeables`).
-    let h = world.placeable(id).cloned().unwrap_or_default();
-    let standing = world.standing(id).cloned().unwrap_or_default();
+    let default_placeable = Default::default();
+    let placeable = world.placeable(id);
+    let h = placeable.unwrap_or(&default_placeable);
+    let default_standing = Default::default();
+    let standing = world.standing(id).unwrap_or(&default_standing);
+    let (position, orientation) = object_pose(world, id, o, place);
+    let state = world.script_state(id);
     let (commands, current_command, current_subactions) = crate::save::savecommand::commands_of(world, id, live);
     SavedPlaceable {
         plot_giver: standing.map_marker.plot_giver,
         id,
         template: o.resref.clone(),
         tag: o.tag.clone(),
-        position: place.position.to_array(),
-        orientation: place.saved_rotation(o, world.placeable(id)).to_array(),
-        state: paragon_core::world::objects::placeable::state_of(world.placeable(id)),
-        useable: paragon_core::world::interact::interactive(&standing),
-        active: world.activity(id).is_some_and(|a| a.active),
+        position,
+        orientation,
+        state: paragon_core::world::objects::placeable::state_of(placeable),
+        useable: paragon_core::world::interact::interactive(standing),
+        active: is_active(world, id),
         immortal: standing.protection.immortal != 0,
         plot: standing.protection.plot,
         health: h.durability.health as f32,
         max_health: h.durability.max_health as f32,
-        event_script: world.script_state(id).map_or_default(|s| s.script.clone()),
-        items: items_of(world, world.holdings(id).map_or(&[][..], |h| &h.inventory[..])),
+        event_script: state.map_or_default(|s| s.script.clone()),
+        items: inventory_items_of(world, id),
         max_items: Some(world.max_slots(id)), // CALL 0x007CA82B
         treasure_group: h.container.treasure_category,
         rank: h.container.treasure_rank,
@@ -395,7 +431,7 @@ pub(super) fn placeable_of(world: &World, id: u32, o: &Object, place: &Place, li
         // SavegameObjectTrapDetected (16259), the byte at +0x5EC (DAOLib dev/SAVE_WRITER.md): kept as a flag, the
         // script's value (SetTrapDetected's, an int stored whole at +0x5EC, 0x0074FBD0) being any nonzero; the writer
         // keeps its low byte (0x0074D7D8 `MOV AL, byte ptr [EDI + 0x5ec]`), which scripts' 0 and 1 fill alike.
-        trap_detected: world.placeable(id).is_some_and(|p| p.trap_detected() as u8 != 0),
+        trap_detected: h.trap_detected() as u8 != 0,
         // SavegameObjectDCDetectCheck / DCDisarmCheck (16260, 16261: +0x644, +0x648; DAOLib dev/SAVE_WRITER.md),
         // written wherever the struct's template has them (`CCPlaceable::SaveToStruct` 0x0074D600: `HasField`
         // 0x004D9F90 at 0x0074D7FA and 0x0074D81D), whatever value the placeable holds: 0 for one no template or save
@@ -416,9 +452,7 @@ pub(super) fn placeable_of(world: &World, id: u32, o: &Object, place: &Place, li
         // 0x3F86 at 0x0074D7C3).
         interaction_radius: Some(place.interaction_radius),
         effects: world.effects(id).map_or_default(effects_of),
-        vars: world
-            .script_state(id)
-            .map_or_default(|s| script_variable_table_write_to_save(&s.locals)), // CALL 0x006980E8
+        vars: state.map_or_default(|s| script_variable_table_write_to_save(&s.locals)), // CALL 0x006980E8
         commands,
         current_command,
         current_subactions,
@@ -445,7 +479,7 @@ pub(super) fn store_of(world: &World, id: u32, o: &Object, place: &Place) -> Sav
         max_buy_price: d.max_buy_price,
         will_not_buy: rows(&d.will_not_buy),
         will_only_buy: rows(&d.will_only_buy),
-        items: items_of(world, world.holdings(id).map_or(&[][..], |h| &h.inventory[..])),
+        items: inventory_items_of(world, id),
         // The repository's own save (+0x444's slot 0x10 at 0x007EB6DF, `ListItemLocation::SaveItemList` 0x007CA810)
         // writes its MaxItems (16226, 0x007CA840) after the list: a store's -1 unless a script set it.
         max_items: Some(world.max_slots(id)),
@@ -750,15 +784,10 @@ mod tests {
     fn made_ammunition_is_not_saved() {
         let mut world = World::default();
         let c = world.add(ObjectType::Creature, "c", "c", u32::MAX, paragon_core::math::Vec3::ZERO);
-        let mut item = |made: bool, slot: i32| {
-            let id = world.add(ObjectType::Item, "i", "i", u32::MAX, paragon_core::math::Vec3::ZERO);
-            let mut data = ItemData::of(&ItemTemplate::default());
-            data.made = made;
-            world.insert_part(id, data);
+        for (made, slot) in [(true, 2), (false, 0)] {
+            let id = add_item(&mut world, made, 0.0, 0);
             world.holdings_mut(c).unwrap().equipped.insert(slot, id);
-        };
-        item(true, 2);
-        item(false, 0);
+        }
         let saved = creature_of(&world, c, false, &|_, _| None).expect("creature");
         assert_eq!(saved.equipment.len(), 1);
         assert_eq!(saved.equipment[0].position[0], 0.0);
@@ -845,14 +874,7 @@ mod tests {
     fn list_items(world: &mut World, items: &[(bool, f32)]) -> Vec<u32> {
         items
             .iter()
-            .map(|&(made, group)| {
-                let id = world.add(ObjectType::Item, "i", "i", u32::MAX, paragon_core::math::Vec3::ZERO);
-                let mut data = ItemData::of(&ItemTemplate::default());
-                data.made = made;
-                data.props.stacking_group = group;
-                world.insert_part(id, data);
-                id
-            })
+            .map(|&(made, group)| add_item(world, made, group, 0))
             .collect()
     }
 
@@ -1028,22 +1050,12 @@ mod tests {
     /// writes it.
     fn item_written(set: impl FnOnce(&mut ItemData)) -> SavedItem {
         let mut world = World::default();
-        let id = world.add(
-            ObjectType::Item,
-            "it",
-            "gen_im_it",
-            u32::MAX,
-            paragon_core::math::Vec3::ZERO,
-        );
-        let mut data = ItemData::of(&ItemTemplate {
-            stack: 1,
-            ..ItemTemplate::default()
-        });
+        let id = add_item(&mut world, false, 0.0, 1);
+        let data = world.item_mut(id).unwrap();
         data.props.properties = vec![10, 11, 12];
         data.props.powers = vec![1, 2, 3];
         data.props.property_effects = vec![-1, 70, -1];
-        set(&mut data);
-        world.insert_part(id, data);
+        set(data);
         item_of(&world, id, [0.0; 3]).expect("item")
     }
 
@@ -1052,20 +1064,7 @@ mod tests {
     #[test]
     fn save_to_struct_0x00754020_writes_the_objects_own_record() {
         let mut world = World::default();
-        let id = world.add(
-            ObjectType::Item,
-            "it",
-            "gen_im_it",
-            u32::MAX,
-            paragon_core::math::Vec3::ZERO,
-        );
-        world.insert_part(
-            id,
-            ItemData::of(&ItemTemplate {
-                stack: 1,
-                ..ItemTemplate::default()
-            }),
-        );
+        let id = add_item(&mut world, false, 0.0, 1);
         world.script_state_mut(id).unwrap().locals.ints.insert("SET".into(), 3);
         let saved = item_of(&world, id, [0.0; 3]).expect("item");
         assert_eq!(saved.vars.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), ["SET"]);
@@ -1117,11 +1116,27 @@ mod tests {
         creature_of(&world, c, false, &|_, _| None).expect("creature")
     }
 
+    fn add_item(world: &mut World, made: bool, stacking_group: f32, stack: i32) -> u32 {
+        let id = world.add(
+            ObjectType::Item,
+            "it",
+            "gen_im_it",
+            u32::MAX,
+            paragon_core::math::Vec3::ZERO,
+        );
+        let mut data = ItemData::of(&ItemTemplate {
+            stack,
+            ..ItemTemplate::default()
+        });
+        data.made = made;
+        data.props.stacking_group = stacking_group;
+        world.insert_part(id, data);
+        id
+    }
+
     /// A plain item object.
     fn plain_item(world: &mut World) -> u32 {
-        let id = world.add(ObjectType::Item, "i", "i", u32::MAX, paragon_core::math::Vec3::ZERO);
-        world.insert_part(id, ItemData::of(&ItemTemplate::default()));
-        id
+        add_item(world, false, 0.0, 0)
     }
 
     /// 0x006B249F: with no struct nothing is written; Paragon's like is a creature that is not there, which gets no

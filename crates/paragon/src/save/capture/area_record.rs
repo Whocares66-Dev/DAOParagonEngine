@@ -1,7 +1,7 @@
 //! An area's record for a save.
 
 use crate::save::capture::object_records::{
-    creature_of, effects_of, placeable_of, script_variable_table_write_to_save, store_of,
+    creature_of, effects_of, is_active, object_pose, placeable_of, script_variable_table_write_to_save, store_of,
 };
 use crate::save::savecommand::Live;
 use bevy::prelude::*;
@@ -62,6 +62,7 @@ pub(crate) fn area_of(
                 let Some(state) = world.script_state(id) else {
                     continue;
                 };
+                let (position, orientation) = object_pose(world, id, o, place);
                 let (commands, current_command, current_subactions) =
                     crate::save::savecommand::commands_of(world, id, live);
                 let shape = fixtures.triggers.get(&id).filter(|_| whole);
@@ -73,9 +74,9 @@ pub(crate) fn area_of(
                     kind: paragon_core::world::area::trigger_save_label(shape.map(|s| s.trigger_type)).to_string(),
                     template: o.resref.clone(),
                     tag: o.tag.clone(),
-                    position: place.position.to_array(),
-                    orientation: place.saved_rotation(o, world.placeable(id)).to_array(),
-                    active: world.activity(id).is_some_and(|a| a.active),
+                    position,
+                    orientation,
+                    active: is_active(world, id),
                     event_script: state.script.clone(),
                     // Each point less the trigger's place, x, y and z, as the engine's writer keeps it (0x00799E10).
                     geometry: shape.map_or_default(|s| s.geometry.clone()),
@@ -93,14 +94,17 @@ pub(crate) fn area_of(
                     .script_state(id)
                     .and_then(|state| crate::save::savegame::area_overlay::aoe_of(o, world.aoe(id), place, state)),
             ),
-            ObjectType::Waypoint => out.waypoints.push(SavedWaypoint {
-                id,
-                tag: o.tag.clone(),
-                position: place.position.to_array(),
-                orientation: place.saved_rotation(o, world.placeable(id)).to_array(),
-                active: world.activity(id).is_some_and(|a| a.active),
-                map_note: crate::ui::fog::map_note_of(world.waypoint(id)),
-            }),
+            ObjectType::Waypoint => {
+                let (position, orientation) = object_pose(world, id, o, place);
+                out.waypoints.push(SavedWaypoint {
+                    id,
+                    tag: o.tag.clone(),
+                    position,
+                    orientation,
+                    active: is_active(world, id),
+                    map_note: crate::ui::fog::map_note_of(world.waypoint(id)),
+                });
+            }
             _ => {}
         }
     }
