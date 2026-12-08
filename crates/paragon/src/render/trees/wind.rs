@@ -32,12 +32,10 @@ pub(super) const WIND_TEXELS: u32 = 28;
 pub fn wind_table(install: &Index, game: &Path, layout: &LevelLayout) -> Image {
     let values = (!layout.wind.is_empty())
         .then(|| {
-            let name = layout.wind.to_ascii_lowercase();
-            let name = if name.ends_with(".wnd") {
-                name
-            } else {
-                format!("{name}.wnd")
-            };
+            let mut name = layout.wind.to_ascii_lowercase();
+            if !name.ends_with(".wnd") {
+                name.push_str(".wnd");
+            }
             install.read(&name).ok()
         })
         .flatten()
@@ -108,14 +106,16 @@ fn wind_array(samples: u32, data: Vec<u8>) -> Image {
 /// No wind: the identity for every matrix, the leaves at rest.
 pub(super) fn still_wind() -> Image {
     let mut texels = Vec::with_capacity(5 * WIND_TEXELS as usize * 16);
-    for _ in 0..5 {
-        for texel in 0..WIND_TEXELS {
-            let mut v = [0f32; 4];
-            if texel < 24 {
-                v[(texel % 4) as usize] = 1.0;
-            }
-            texels.extend(v.iter().flat_map(|f| f.to_le_bytes()));
+    for texel in 0..WIND_TEXELS {
+        let mut v = [0f32; 4];
+        if texel < 24 {
+            v[(texel % 4) as usize] = 1.0;
         }
+        texels.extend(v.iter().flat_map(|f| f.to_le_bytes()));
+    }
+    let wind_bytes = texels.len();
+    for _ in 1..5 {
+        texels.extend_from_within(..wind_bytes);
     }
     wind_array(1, texels)
 }

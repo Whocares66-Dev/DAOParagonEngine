@@ -36,8 +36,8 @@ pub struct TreeAssets<'a> {
 
 /// A tree's parts, with what each is drawn from.
 struct Parts {
-    /// The parts each instance has: the material's part, the slot.
-    slots: Vec<LodSlot>,
+    /// Each instance's LOD slots and their initial meshes.
+    slots: Vec<(LodSlot, Handle<Mesh>)>,
     levels: Arc<TreeLevels>,
     half_extent: Vec3,
     bark: String,
@@ -87,22 +87,21 @@ pub fn spawn(
         .trees
         .iter()
         .map(|name| {
-            let name = name.to_ascii_lowercase();
-            if name.ends_with(".spt") {
-                name
-            } else {
-                format!("{name}.spt")
+            let mut name = name.to_ascii_lowercase();
+            if !name.ends_with(".spt") {
+                name.push_str(".spt");
             }
+            name
         })
         .collect();
     let file = |id: i32| files.get(usize::try_from(id).ok()?).map(String::as_str);
     let mut used: Vec<_> = placed.iter().filter_map(|(_, _, t)| file(t.tree)).collect();
-    used.sort();
+    used.sort_unstable();
     used.dedup();
     let baked = baked_trees(install, game, &used);
 
-    let mut parts: HashMap<String, Parts> = HashMap::default();
     let baked_count = baked.len();
+    let mut parts = HashMap::<String, Parts>::with_capacity(baked_count);
     for (name, tree) in baked {
         let meshes = &mut *assets.meshes;
         let mut add = |mesh: Option<Mesh>| mesh.map(|m| meshes.add(m));
@@ -137,7 +136,10 @@ pub fn spawn(
             LodSlot::Billboard,
         ]
         .into_iter()
-        .filter(|&slot| levels.meshes(slot).iter().any(Option::is_some))
+        .filter_map(|slot| {
+            let first = levels.meshes(slot).iter().flatten().next()?;
+            Some((slot, first.clone()))
+        })
         .collect();
         parts.insert(
             name,
@@ -200,15 +202,13 @@ pub fn spawn(
             });
         }
         let tint = Vec4::from_array(tree.tint);
+        let tint_key = tree.tint.map(f32::to_bits);
         let (near, far) = lod_distances(lod_size(tree_parts.half_extent.core(), tree.scale), tree.draw_distance);
         let levels = &tree_parts.levels;
         let wind = wind_tag(assets.counter.next(), offset);
-        for &slot in &tree_parts.slots {
-            let Some(first) = levels.meshes(slot).iter().flatten().next() else {
-                continue;
-            };
+        for &(slot, ref first) in &tree_parts.slots {
             let part = slot.part();
-            let key = (part, tint.to_array().map(f32::to_bits));
+            let key = (part, tint_key);
             let materials = tree_parts
                 .materials
                 .entry(key)

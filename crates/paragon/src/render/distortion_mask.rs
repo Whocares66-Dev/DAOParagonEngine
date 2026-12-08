@@ -57,11 +57,12 @@ use bevy::render::render_resource::binding_types::{sampler, texture_2d, uniform_
 use bevy::render::render_resource::{
     AddressMode, BindGroup, BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, BlendComponent,
     BlendFactor, BlendOperation, BlendState, CachedRenderPipelineId, ColorTargetState, ColorWrites, CompareFunction,
-    DepthStencilState, Extent3d, FilterMode, FragmentState, LoadOp, MipmapFilterMode, MultisampleState, Operations,
-    PipelineCache, PrimitiveState, RenderPassColorAttachment, RenderPassDescriptor, RenderPipelineDescriptor, Sampler,
-    SamplerBindingType, SamplerDescriptor, ShaderStages, ShaderType, SpecializedMeshPipeline,
-    SpecializedMeshPipelineError, SpecializedMeshPipelines, StoreOp, TextureDescriptor, TextureDimension,
-    TextureFormat, TextureSampleType, TextureUsages, TextureView, TextureViewDescriptor, UniformBuffer, VertexState,
+    DepthStencilState, DynamicUniformBuffer, Extent3d, FilterMode, FragmentState, LoadOp, MipmapFilterMode,
+    MultisampleState, Operations, PipelineCache, PrimitiveState, RenderPassColorAttachment, RenderPassDescriptor,
+    RenderPipelineDescriptor, Sampler, SamplerBindingType, SamplerDescriptor, ShaderStages, ShaderType,
+    SpecializedMeshPipeline, SpecializedMeshPipelineError, SpecializedMeshPipelines, StoreOp, TextureDescriptor,
+    TextureDimension, TextureFormat, TextureSampleType, TextureUsages, TextureView, TextureViewDescriptor,
+    UniformBuffer, VertexState,
 };
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
 use bevy::render::texture::GpuImage;
@@ -73,6 +74,8 @@ use std::collections::HashMap;
 
 /// DistortionMask's autoclear (`da_distortion.ffx.xml`).
 const MASK_CLEAR: [f32; 4] = [0.5, 0.5, 0.5, 0.705];
+/// The offset and blend alpha use the game's 8-bit precision in both frame spaces.
+const MASK_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 
 /// What the game's clear stores: `D3DGraphicsDriver::SetClearColor` (slot 12, 0x00868490) packs each float times 255
 /// truncated into the ARGB dword `Clear` takes ([`set_clear_color`]), so 0.5 is 127 of 255 and 0.705 is 179.
@@ -268,7 +271,7 @@ impl SpecializedMeshPipeline for MaskPipeline {
                 shader: self.shader.clone(),
                 shader_defs,
                 targets: vec![Some(ColorTargetState {
-                    format: TextureFormat::Rgba8Unorm,
+                    format: MASK_FORMAT,
                     blend: Some(mask_blend()),
                     write_mask: ColorWrites::ALL,
                 })],
@@ -332,7 +335,7 @@ fn init_pipelines(
                 ShaderStages::VERTEX_FRAGMENT,
                 (
                     uniform_buffer::<MaskView>(false),
-                    uniform_buffer::<DrawUniform>(false),
+                    uniform_buffer::<DrawUniform>(true),
                     colour(),
                     sampler(SamplerBindingType::Filtering),
                     colour(),
@@ -349,10 +352,10 @@ fn init_pipelines(
         &BindGroupLayoutEntries::sequential(
             ShaderStages::FRAGMENT,
             (
-                colour(),
-                colour(),
-                sampler(SamplerBindingType::Filtering),
-                sampler(SamplerBindingType::Filtering),
+                texture_2d(TextureSampleType::Float { filterable: false }),
+                texture_2d(TextureSampleType::Float { filterable: false }),
+                sampler(SamplerBindingType::NonFiltering),
+                sampler(SamplerBindingType::NonFiltering),
                 uniform_buffer::<CompositeValues>(false),
             ),
         ),
@@ -386,6 +389,7 @@ struct ViewMask {
     mask: TextureView,
     composite_group: BindGroup,
     composite: CachedRenderPipelineId,
+    view_uniform: UniformBuffer<MaskView>,
     draws: Vec<PreparedDraw>,
 }
 
@@ -393,10 +397,18 @@ struct PreparedDraw {
     pipeline: CachedRenderPipelineId,
     group: BindGroup,
     mesh: AssetId<Mesh>,
+    offset: u32,
 }
 
 #[derive(Resource, Default)]
 struct MaskViews(HashMap<Entity, ViewMask>);
+
+#[derive(Default)]
+struct DrawScratch {
+    order: Vec<(f32, usize)>,
+    offsets: Vec<u32>,
+    uniforms: DynamicUniformBuffer<DrawUniform>,
+}
 
 fn prepare_masks(
     mut masks: ResMut<MaskViews>,
@@ -410,22 +422,50 @@ fn prepare_masks(
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
     views: Query<(Entity, &ViewTarget, &ExtractedView), With<PathCamera>>,
+    mut scratch: Local<DrawScratch>,
 ) {
     let Some(pipeline) = pipeline else { return };
+    masks.0.retain(|entity, _| views.contains(*entity));
+    let DrawScratch {
+        order,
+        offsets,
+        uniforms,
+    } = &mut *scratch;
+    offsets.clear();
     for (entity, target, view) in &views {
-        let Some(mask) = masks.0.get_mut(&entity) else {
-            if let Some(made) = make_view_mask(entity, target, &mut composites, &cache, &device, &queue) {
-                masks.0.insert(entity, made);
-            }
-            continue;
-        };
         let size = target.main_texture().size();
         let samples = target.sampled_main_texture().map_or(1, |t| t.sample_count());
-        if mask.size != size || mask.format != target.main_texture_format() || mask.samples != samples {
-            masks.0.remove(&entity);
+        let mask = match masks.0.entry(entity) {
+            std::collections::hash_map::Entry::Occupied(entry)
+                if entry.get().size == size
+                    && entry.get().format == target.main_texture_format()
+                    && entry.get().samples == samples =>
+            {
+                entry.into_mut()
+            }
+            entry => {
+                let Some(mask) = make_view_mask(entity, target, &mut composites, &cache, &device, &queue) else {
+                    continue;
+                };
+                entry.insert_entry(mask).into_mut()
+            }
+        };
+        mask.draws.clear();
+        if draws.0.is_empty() {
             continue;
         }
-        mask.draws.clear();
+        if offsets.is_empty() {
+            let Some(mut writer) = uniforms.get_writer(draws.0.len(), &device, &queue) else {
+                continue;
+            };
+            offsets.extend(draws.0.iter().map(|draw| {
+                writer.write(&DrawUniform {
+                    world_from_local: draw.world_from_local,
+                    params: draw.params.params,
+                    contact_sheet: draw.params.contact_sheet,
+                })
+            }));
+        }
         // The farthest first: the view's z of each draw's centre, nearest zero.
         let view_from_world = view.world_from_view.to_matrix().inverse();
         let clip_from_world = view.clip_from_world.unwrap_or(view.clip_from_view * view_from_world);
@@ -435,16 +475,27 @@ fn prepare_masks(
             view_from_world.z_axis.z,
             view_from_world.w_axis.z,
         );
-        let mut order: Vec<(f32, &ExtractedDraw)> =
-            draws.0.iter().map(|d| (view_z.dot(d.centre.extend(1.0)), d)).collect();
-        order.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut view_buffer = UniformBuffer::from(MaskView {
+        order.clear();
+        order.extend(
+            draws
+                .0
+                .iter()
+                .enumerate()
+                .map(|(i, draw)| (view_z.dot(draw.centre.extend(1.0)), i)),
+        );
+        // Keep extraction order for equal depths, including overlapping draws with different alpha.
+        order.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        mask.view_uniform.set(MaskView {
             clip_from_world,
             view_z,
         });
-        view_buffer.write_buffer(&device, &queue);
+        mask.view_uniform.write_buffer(&device, &queue);
         let layout = cache.get_bind_group_layout(&pipeline.layout);
-        for (_, draw) in order {
+        let (Some(view_binding), Some(draw_binding)) = (mask.view_uniform.binding(), uniforms.binding()) else {
+            continue;
+        };
+        for &(_, i) in order.iter() {
+            let draw = &draws.0[i];
             let (Some(gpu_mesh), Some(distortion), Some(modifiers)) = (
                 meshes.get(draw.mesh),
                 images.get(draw.distortion),
@@ -463,21 +514,12 @@ fn prepare_masks(
                     continue;
                 }
             };
-            let mut uniform = UniformBuffer::from(DrawUniform {
-                world_from_local: draw.world_from_local,
-                params: draw.params.params,
-                contact_sheet: draw.params.contact_sheet,
-            });
-            uniform.write_buffer(&device, &queue);
-            let (Some(view_binding), Some(draw_binding)) = (view_buffer.binding(), uniform.binding()) else {
-                continue;
-            };
             let group = device.create_bind_group(
                 "dao_distortion_mask_group",
                 &layout,
                 &BindGroupEntries::sequential((
-                    view_binding,
-                    draw_binding,
+                    view_binding.clone(),
+                    draw_binding.clone(),
                     &distortion.texture_view,
                     &pipeline.distortion_sampler,
                     &modifiers.texture_view,
@@ -488,6 +530,7 @@ fn prepare_masks(
                 pipeline: id,
                 group,
                 mesh: draw.mesh,
+                offset: offsets[i],
             });
         }
     }
@@ -517,7 +560,7 @@ fn make_view_mask(
         })
     };
     let view_of = |t: &bevy::render::render_resource::Texture| t.create_view(&TextureViewDescriptor::default());
-    // BackBufferCopy: A8R8G8B8 in the game, the view's own format here.
+    // Copy and composite in the view's format so linear HDR values reach tonemapping at full range.
     let copy = texture(
         "dao_distortion_copy",
         TextureUsages::COPY_DST | TextureUsages::TEXTURE_BINDING,
@@ -530,12 +573,12 @@ fn make_view_mask(
             "dao_distortion_mask_sampled",
             TextureUsages::RENDER_ATTACHMENT,
             samples,
-            TextureFormat::Rgba8Unorm,
+            MASK_FORMAT,
         );
-        let resolved = texture("dao_distortion_mask", usage, 1, TextureFormat::Rgba8Unorm);
+        let resolved = texture("dao_distortion_mask", usage, 1, MASK_FORMAT);
         (Some(view_of(&sampled)), view_of(&resolved))
     } else {
-        let mask = texture("dao_distortion_mask", usage, 1, TextureFormat::Rgba8Unorm);
+        let mask = texture("dao_distortion_mask", usage, 1, MASK_FORMAT);
         (None, view_of(&mask))
     };
     let layout = cache.get_bind_group_layout(composites.layout.as_ref()?);
@@ -600,6 +643,10 @@ fn make_view_mask(
         mask,
         composite_group: group,
         composite: id,
+        view_uniform: UniformBuffer::from(MaskView {
+            clip_from_world: Mat4::IDENTITY,
+            view_z: Vec4::ZERO,
+        }),
         draws: Vec::new(),
     })
 }
@@ -681,7 +728,7 @@ fn distortion_mask(
                 continue;
             };
             pass.set_render_pipeline(pipeline);
-            pass.set_bind_group(0, &draw.group, &[]);
+            pass.set_bind_group(0, &draw.group, &[draw.offset]);
             pass.set_vertex_buffer(0, vertices.buffer.slice(..));
             pass.set_index_buffer(indices.buffer.slice(..), *index_format);
             pass.draw_indexed(

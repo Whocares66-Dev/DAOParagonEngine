@@ -216,23 +216,28 @@ fn tree_levels(
 }
 
 /// Writes [`billboard_weight`] into each billboard material's `sun_color.w`, once a frame as the game does.
-fn tree_billboard_light(cameras: Query<&GlobalTransform, With<PathCamera>>, mut materials: ResMut<Assets<DaoTree>>) {
+fn tree_billboard_light(
+    cameras: Query<&GlobalTransform, With<PathCamera>>,
+    mut materials: ResMut<Assets<DaoTree>>,
+    mut stale: Local<Vec<(AssetId<DaoTree>, f32)>>,
+) {
     let Some(camera) = cameras.iter().next() else {
         return;
     };
     // Bevy's (x, y, z) is the game's (x, -z, y), the game being Z up; the material's sun_direction is the way the
     // light travels, the game's L toward the sun.
     let to_game = |v: Vec3| Vec3::new(v.x, -v.z, v.y);
-    let forward = to_game(*camera.forward());
-    let stale: Vec<_> = materials
-        .iter()
-        .filter(|(_, m)| m.params.variant.x == TreePart::Billboard as u8 as f32)
-        .filter_map(|(id, m)| {
-            let weight = billboard_weight((-to_game(m.params.sun_direction.xyz())).core(), forward.core());
-            ((m.params.sun_color.w - weight).abs() > 1e-4).then_some((id, weight))
-        })
-        .collect();
-    for (id, weight) in stale {
+    let forward = to_game(*camera.forward()).core();
+    stale.extend(
+        materials
+            .iter()
+            .filter(|(_, m)| m.params.variant.x == TreePart::Billboard as u8 as f32)
+            .filter_map(|(id, m)| {
+                let weight = billboard_weight((-to_game(m.params.sun_direction.xyz())).core(), forward);
+                ((m.params.sun_color.w - weight).abs() > 1e-4).then_some((id, weight))
+            }),
+    );
+    for (id, weight) in stale.drain(..) {
         if let Some(mut m) = materials.get_mut(id) {
             m.params.sun_color.w = weight;
         }

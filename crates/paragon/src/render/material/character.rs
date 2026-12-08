@@ -23,7 +23,11 @@ pub(super) fn face_heads(
     players: Query<&crate::creature::face::FaceRig>,
     mut materials: ResMut<Assets<DaoCharacter>>,
 ) {
+    let mut changed = false;
     for (entity, face) in &faces {
+        let Some(mut material) = materials.bypass_change_detection().get_mut(&face.material) else {
+            continue;
+        };
         // The weights the face player of the figure this face belongs to last gave its material (`ApplyPose`
         // 0x0084F550).
         let weights = std::iter::successors(Some(entity), |e| parents.get(*e).ok().map(ChildOf::parent))
@@ -33,20 +37,19 @@ pub(super) fn face_heads(
             Vec4::new(weights[0], weights[1], weights[2], weights[3]),
             Vec4::new(weights[4], weights[5], weights[6], weights[7]),
         ];
-        if materials
-            .get(&face.material)
-            .is_some_and(|m| m.params.emotions != emotions)
-            && let Some(mut m) = materials.get_mut(&face.material)
-        {
-            m.params.emotions = emotions;
+        if material.params.emotions != emotions {
+            material.params.emotions = emotions;
+            changed = true;
         }
         let Ok(place) = places.get(face.head) else { continue };
         let head = place.translation().extend(1.0);
-        if materials.get(&face.material).is_some_and(|m| m.params.head != head)
-            && let Some(mut m) = materials.get_mut(&face.material)
-        {
-            m.params.head = head;
+        if material.params.head != head {
+            material.params.head = head;
+            changed = true;
         }
+    }
+    if changed {
+        materials.set_changed();
     }
 }
 
