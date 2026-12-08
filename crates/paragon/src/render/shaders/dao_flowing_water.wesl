@@ -17,7 +17,7 @@
 // Not here: the pass of distortion FlowingWater has beside it (mml_fdistortion_*), and the second
 // render target (oC1, the depth for depth of field).
 
-import paragon::render::shaders::dao_common::{unpack_dx9_normal, game_axes};
+import paragon::render::shaders::dao_common::{unpack_dx9_normal, game_axes, frame_colour, mix_hdr_fog};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
 
@@ -101,7 +101,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let reflected = normalize(2.0 * n_dot_v * n - v);
     let cube = textureSample(reflection_texture, reflection_sampler, reflected).rgb;
     let mirrored = (pow(highlight, material.psh[1].z) * material.sun_color.rgb + cube) * material.psh[1].y;
-    var colour = saturate(fresnel * (mirrored - diffuse) + diffuse);
+    var colour = frame_colour(fresnel * (mirrored - diffuse) + diffuse);
 
     // The foam: two scrolling copies of smpDecal added by the product of their alphas.
     let foam0 = textureSample(decal_texture, decal_sampler, uv_foam0);
@@ -117,7 +117,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     colour = material.psh[0].w * (vertex_colour.rgb - colour) + colour;   // lrp(c4.w, v2, r0)
 
     let kept = max(fog_kept, material.water_fog.y);
+    @if(DAO_HDR_FRAME)
+    colour = mix_hdr_fog(colour, material.fog_colour.rgb, kept);
+    @if(!DAO_HDR_FRAME)
     colour = kept * (colour - material.fog_colour.rgb) + material.fog_colour.rgb;
     // The game's 8-bit target clamped the colour and alpha; a float target must.
-    return vec4<f32>(saturate(colour), saturate(alpha));
+    return vec4<f32>(frame_colour(colour), saturate(alpha));
 }

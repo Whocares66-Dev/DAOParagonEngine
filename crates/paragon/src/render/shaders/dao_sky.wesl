@@ -16,7 +16,7 @@
 // disc is drawn only on the side facing the sun (the projection has none of its own; its texture's
 // border colour, 0, is kept by testing the coordinates). The clouds are dao_clouds.wesl.
 
-import paragon::render::shaders::dao_common::game_axes;
+import paragon::render::shaders::dao_common::{game_axes, frame_colour, mix_hdr_fog};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 
@@ -72,6 +72,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (zenith > 0.0015708) {
         let f = saturate(exp(-(d.z * d.z * d.z) / (0.0636620 * zenith)));
         let cap = 1.0 - material.fog.x;
+        @if(DAO_HDR_FRAME)
+        colour = mix_hdr_fog(lin, material.fog_colour.rgb, 1.0 - f * cap);
+        @if(!DAO_HDR_FRAME)
         colour = lin + f * cap * (material.fog_colour.rgb - lin);
     }
 
@@ -84,5 +87,5 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             colour += disc.rgb * disc.a * material.params[4].x;  // c4.x, the moon's alpha
         }
     }
-    return vec4<f32>(saturate(colour), 1.0);
+    return vec4<f32>(frame_colour(colour), 1.0);
 }

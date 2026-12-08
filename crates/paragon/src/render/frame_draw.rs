@@ -14,7 +14,9 @@
 //! every detail draws the rows here (noted on #358).
 
 use crate::render::frame::{ColourCurves, FramePlan};
-use bevy::asset::embedded_asset;
+use crate::render::frame_space::{srgb_to_linear_rgb, vanilla_gamma_enabled};
+use crate::render::state::hdr_frame_shader_def;
+use bevy::asset::{AssetEventSystems, embedded_asset};
 use bevy::core_pipeline::FullscreenShader;
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::core_pipeline::tonemapping::tonemapping;
@@ -36,8 +38,8 @@ use bevy::render::renderer::{RenderDevice, RenderQueue};
 use bevy::render::view::{Msaa, ViewTarget};
 use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::{Shader, ShaderDefVal};
-use paragon_core::rendering::frame_effects::PlannedStep;
 use paragon_core::rendering::frame_effects::effect_file::{Surface, Texture};
+use paragon_core::rendering::frame_effects::{PlannedStep, PlannedValue};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -165,6 +167,22 @@ impl Plugin for FrameDrawPlugin {
                 ),
             )
             .add_systems(Core3d, frame_effect_systems());
+        app.add_systems(PostUpdate, specialize_tree_shader.before(AssetEventSystems));
+    }
+}
+
+/// SpeedTree specializes its vertex layout separately from the DAO material state.
+fn specialize_tree_shader(assets: Res<AssetServer>, mut shaders: ResMut<Assets<Shader>>) {
+    let Some(tree) = assets.get_handle::<Shader>("embedded://paragon/render/shaders/dao_tree.wesl") else {
+        return;
+    };
+    let frame_def = hdr_frame_shader_def(!vanilla_gamma_enabled());
+    if shaders
+        .get(&tree)
+        .is_some_and(|shader| !shader.shader_defs.contains(&frame_def))
+        && let Some(mut shader) = shaders.get_mut(&tree)
+    {
+        shader.shader_defs.push(frame_def);
     }
 }
 
@@ -185,6 +203,23 @@ fn extract_plan(
         (Some(effects), Some(curves)) => FramePlan::of(effects, curves),
         _ => FramePlan::default(),
     };
+    if !vanilla_gamma_enabled() {
+        linearize_bloom_brightness(&mut plan);
+    }
+}
+
+fn linearize_bloom_brightness(plan: &mut FramePlan) {
+    for step in &mut plan.steps {
+        if let PlannedStep::Draw(draw) = step
+            && SEMANTICS[draw.semantic].entry == "bloom_mask"
+            && let Some(PlannedValue::Literal(brightness)) = draw.values.first_mut()
+        {
+            // fBrightness is a signed sRGB luma offset. Decode its magnitude as a linear threshold.
+            *brightness = srgb_to_linear_rgb(Vec3::splat(brightness.abs()))
+                .x
+                .copysign(*brightness);
+        }
+    }
 }
 
 struct FrameLayouts {
@@ -675,22 +710,58 @@ mod tests {
             body.contains("return saturate(mask);"),
             "vanilla mode clamps the whole texel: {body}"
         );
-        assert!(
-            body.contains("return vec4<f32>(max(mask.rgb, vec3<f32>(0.0)), saturate(mask.a));"),
-            "HDR keeps highlights above one and bounds the blend weight: {body}"
-        );
     }
 
     #[test]
-    fn hdr_bloom_uses_the_same_linear_luminance_in_raster_and_compute() {
+    fn hdr_bloom_mask_math_matches_in_raster_and_compute() {
+        let body = crate::render::shader_fn_body;
         let raster = include_str!("shaders/dao_frame.wesl");
         let compute = include_str!("shaders/dao_frame_compute_hdr.wgsl");
+        assert_eq!(body(raster, "hdr_bloom_mask"), body(compute, "hdr_bloom_mask"));
         for shader in [raster, compute] {
-            let body = crate::render::shader_fn_body(shader, "bloom_mask");
-            assert!(body.contains("let mask_rgb = max(c.rgb, vec3<f32>(0.0));"));
-            assert!(body.contains("let mask = c * (dot(mask_rgb, LUMA) + value(0u)) * (1.0 + value(1u));"));
-            assert!(!body.contains("linear_to_srgb"));
+            assert!(body(shader, "bloom_mask").contains("hdr_bloom_mask(c, value(0u), value(1u))"));
         }
+        let comp = body(raster, "bloom_comp");
+        assert!(comp.contains("mask.a * mask.a * value(0u)"));
+        assert!(comp.contains("mask.a * value(0u)"));
+    }
+
+    #[test]
+    fn hdr_bloom_decodes_only_the_authored_brightness_offset() {
+        use paragon_core::rendering::frame_effects::PlannedDraw;
+
+        let semantic = SEMANTICS.iter().position(|s| s.entry == "bloom_mask").unwrap();
+        let mut plan = FramePlan {
+            steps: vec![PlannedStep::Draw(PlannedDraw {
+                semantic,
+                into: Surface::BackBuffer,
+                inputs: [Texture::None, Texture::None],
+                values: vec![PlannedValue::Literal(-0.5), PlannedValue::Literal(1.0)],
+            })],
+            ..default()
+        };
+        linearize_bloom_brightness(&mut plan);
+        let PlannedStep::Draw(draw) = &plan.steps[0] else {
+            panic!("expected bloom mask");
+        };
+        let PlannedValue::Literal(offset) = draw.values[0] else {
+            panic!("expected a brightness offset");
+        };
+        assert!((offset + 0.214_041_14).abs() < 1e-6);
+        assert_eq!(draw.values[1], PlannedValue::Literal(1.0));
+
+        // The neutral-colour case of the shader: dark stone stays out of the mask and fire keeps headroom.
+        let mask = |rgb: f32, alpha: f32| {
+            let weight = (rgb + offset).max(0.0) * 2.0;
+            let rgb = rgb * weight;
+            (rgb / (1.0 + 0.25 * rgb), (alpha * weight).clamp(0.0, 1.0))
+        };
+        assert_eq!(mask(0.015, 1.0), (0.0, 0.0));
+        let (highlight, alpha) = mask(2.0, 1.0);
+        assert!(highlight > 1.0 && highlight < 4.0);
+        assert_eq!(alpha, 1.0);
+        let (_, edge_alpha) = mask(0.5, 0.5);
+        assert!(edge_alpha * edge_alpha < edge_alpha * 0.3);
     }
 
     #[test]

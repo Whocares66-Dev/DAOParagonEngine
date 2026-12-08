@@ -14,6 +14,7 @@
 // Departures, marked: the vertex shader's work is done per pixel. Not here: the second render
 // target (oC1, the depth for depth of field).
 
+import paragon::render::shaders::dao_common::frame_colour;
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::globals;
 
@@ -71,6 +72,5 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let room = 1.0 - max(colour.x, max(colour.y, colour.z));
     let noise = textureSample(noise_texture, noise_sampler, uv3);
     colour = noise.rgb * room + colour;
-    // The game's 8-bit target clamped the colour; a float target must.
-    return vec4<f32>(saturate(colour), 1.0);
+    return vec4<f32>(frame_colour(colour), 1.0);
 }

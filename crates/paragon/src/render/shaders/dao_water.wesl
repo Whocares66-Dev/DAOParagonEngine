@@ -18,7 +18,7 @@
 // taken from the world's; the cube is the level's nearest probe's, as Static1's.
 // Not yet: the second render target (oC1, the depth for depth of field).
 
-import paragon::render::shaders::dao_common::{unpack_dx9_normal, game_axes};
+import paragon::render::shaders::dao_common::{unpack_dx9_normal, game_axes, frame_colour, mix_hdr_fog};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
 
@@ -119,9 +119,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     // Mixed by the Fresnel term, not the alpha (mad_sat r0.xyz, r0.x: r0.x is the cmp's): the
     // alpha's floor, the vertex alpha to a power, runs far past 1 in deep water.
-    var colour = saturate(fresnel * (mirrored - diffuse) + diffuse);
+    var colour = frame_colour(fresnel * (mirrored - diffuse) + diffuse);
 
     let kept = max(fog_kept, material.water_fog.y);
+    @if(DAO_HDR_FRAME)
+    colour = mix_hdr_fog(colour, material.fog_colour.rgb, kept);
+    @if(!DAO_HDR_FRAME)
     colour = kept * (colour - material.fog_colour.rgb) + material.fog_colour.rgb;
     // The game's 8-bit target clamped the alpha; a float target must (elgara-agent).
     return vec4<f32>(colour, saturate(alpha));

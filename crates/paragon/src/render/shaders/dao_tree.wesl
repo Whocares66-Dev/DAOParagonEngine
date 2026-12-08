@@ -34,7 +34,7 @@
 // Not yet: the branches' fade near the eye (oC0.w), the depth for depth of field
 // (oC1), the billboards' own normals per image (g_amBBNormals), leaf meshes (spt_leafmeshes).
 
-import paragon::render::shaders::dao_common::{game_axes, apply_fog, alpha_test_discard};
+import paragon::render::shaders::dao_common::{game_axes, apply_fog, alpha_test_discard, frame_colour};
 import bevy_pbr::render::mesh_functions::{get_world_from_local, get_tag, mesh_normal_local_to_world, mesh_tangent_local_to_world};
 import bevy_pbr::render::mesh_view_bindings::{view, lights, globals};
 import paragon::render::shaders::dao_shadow::sun_shadow_prefiltered;
@@ -413,7 +413,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let sh = sun_shadow_prefiltered(in.world_position, near_cover, near_cover_sampler);
         kept = max(darkening(in.height, sh) - 0.5 * (1.0 - sh), 0.25);
     }
-    var colour = saturate(decal.rgb * lit * kept);
+    var colour = frame_colour(decal.rgb * lit * kept);
     colour = apply_fog(colour, view.world_position - in.world_position, material.fog_colour, material.fog);
     // The branch writes g_fAlphaMultiplier as its alpha (1 but in the faded draw); fronds and cards the texture's by it.
     let alpha = select(decal.a * material.variant.w, material.variant.w, part == 0u);

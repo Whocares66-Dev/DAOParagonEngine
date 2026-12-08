@@ -278,9 +278,8 @@ fn bake_face(picture: &mut Picture, layers: &FaceLayers, look: &FaceLook, direct
 
 /// A probe's reflection cube (core's dds::DecodeCube) as a cube image: six layers in Direct3D's
 /// face order, which a cube view takes as it is (+X, -X, +Y, -Y, +Z, -Z), each with its pictures,
-/// as stored: the character shader samples it in the game's gamma space, by a reflection in the
-/// level's axes (z up), as the game's does (elgara-agent's notes, "Which way a cube lies").
-pub fn cube_image(cube: &paragon_assets::Cube) -> Image {
+/// as stored. The format selects whether sampling decodes the RGB channels to linear light.
+pub fn cube_image(cube: &paragon_assets::Cube, srgb: bool) -> Image {
     let pictures = cube.faces.iter().map(Vec::len).min().unwrap_or(0).max(1) as u32;
     let mut image = Image::new_uninit(
         Extent3d {
@@ -289,7 +288,11 @@ pub fn cube_image(cube: &paragon_assets::Cube) -> Image {
             depth_or_array_layers: 6,
         },
         TextureDimension::D2,
-        TextureFormat::Rgba8Unorm,
+        if srgb {
+            TextureFormat::Rgba8UnormSrgb
+        } else {
+            TextureFormat::Rgba8Unorm
+        },
         RenderAssetUsages::RENDER_WORLD,
     );
     image.texture_descriptor.mip_level_count = pictures;
@@ -321,6 +324,29 @@ pub fn cube_image(cube: &paragon_assets::Cube) -> Image {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cube_sampling_format_preserves_face_and_mip_bytes() {
+        let cube = paragon_assets::Cube {
+            side: 2,
+            faces: std::array::from_fn(|face| vec![vec![face as u8; 16], vec![face as u8 + 6; 4]]),
+        };
+        let expected: Vec<_> = cube.faces.iter().flatten().flatten().copied().collect();
+        for (srgb, format) in [
+            (false, TextureFormat::Rgba8Unorm),
+            (true, TextureFormat::Rgba8UnormSrgb),
+        ] {
+            let image = cube_image(&cube, srgb);
+            assert_eq!(image.texture_descriptor.format, format);
+            assert_eq!(image.texture_descriptor.size.depth_or_array_layers, 6);
+            assert_eq!(image.texture_descriptor.mip_level_count, 2);
+            assert_eq!(image.data.as_deref(), Some(expected.as_slice()));
+            assert_eq!(
+                image.texture_view_descriptor.unwrap().dimension,
+                Some(bevy::render::render_resource::TextureViewDimension::Cube)
+            );
+        }
+    }
 
     fn picture(width: u32, height: u32, seed: u32) -> Picture {
         let mut state = seed;

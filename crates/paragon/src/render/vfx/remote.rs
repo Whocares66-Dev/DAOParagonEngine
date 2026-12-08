@@ -5,6 +5,7 @@
 use crate::render::vfx::asset::EffectAsset;
 use crate::render::vfx::playing::VisualEffect;
 use crate::scripting::rules;
+use crate::world::level::pictures::{decode_color_as_srgb, read_image};
 use bevy::ecs::entity::EntityHashMap;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -122,19 +123,17 @@ pub(crate) fn remote_materials(
     for (&owner, &effect) in &laid {
         let Ok((_, eff)) = effects.get(effect) else { continue };
         let Some(r) = eff.remote else { continue };
-        // The decal its model names, as stored (the shader works in the game's gamma space), read once.
+        // The authored decal its model names, read once.
         let file = decal_file(eff.asset.effect.remote_decal.as_str());
         let decal = decals
             .entry(file.clone())
-            .or_insert_with(
-                || match crate::world::level::pictures::read_image(&install.0, &file, false) {
-                    Ok(image) => images.add(image),
-                    Err(e) => {
-                        warn!("remote material decal {file}: {e}");
-                        defaults.white.clone()
-                    }
-                },
-            )
+            .or_insert_with(|| match read_image(&install.0, &file, decode_color_as_srgb()) {
+                Ok(image) => images.add(image),
+                Err(e) => {
+                    warn!("remote material decal {file}: {e}");
+                    defaults.white.clone()
+                }
+            })
             .clone();
         // The effect's own colour (RM.owner + 0x2D4) is taken as white, its default.
         wanted.insert(

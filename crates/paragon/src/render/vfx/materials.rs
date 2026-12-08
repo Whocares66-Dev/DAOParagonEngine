@@ -9,6 +9,7 @@ use crate::render::material::{
 };
 use crate::render::render_path::AreaLook;
 use crate::render::vfx::asset::{EffectLibrary, EffectMesh, WHITE, node_meshes};
+use crate::world::level::pictures::{decode_color_as_srgb, read_image};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::platform::collections::HashMap;
@@ -175,12 +176,12 @@ impl EffectLibrary {
                     .texture("mml_tDistortion")
                     .ok_or_else(|| format!("{object}.mao has no distortion"))?;
                 let distortion = self
-                    .image(install, &mut assets.images, &normal)
+                    .image(install, &mut assets.images, &normal, false)
                     .ok_or_else(|| format!("{object}.mao: {normal} not read"))?;
                 let (white, _) = self.blanks(&mut assets.images);
                 let modifiers = loaded
                     .texture("mml_tDistortionModifiers")
-                    .and_then(|m| self.image(install, &mut assets.images, &m))
+                    .and_then(|m| self.image(install, &mut assets.images, &m, false))
                     .unwrap_or(white);
                 let sheet_shader = loaded.vertex.contains("_cs");
                 return Ok(VfxMaterial::Distortion(assets.distortions.add(DaoDistortion {
@@ -448,7 +449,7 @@ impl EffectLibrary {
             .find(|t| t.slot.eq_ignore_ascii_case("mml_tdiffuse") || t.slot.eq_ignore_ascii_case("mml_tdecal"))
             .map(|t| t.resource)
             .ok_or_else(|| format!("{object}.mao has no decal"))?;
-        self.image(install, images, &texture)
+        self.image(install, images, &texture, decode_color_as_srgb())
             .ok_or_else(|| format!("{object}.mao: {texture} not read"))
     }
 
@@ -477,20 +478,22 @@ impl EffectLibrary {
         made
     }
 
-    /// A texture bound as stored (the shader works in the game's gamma space), tiling.
+    /// A tiling texture, with sRGB decoding for authored colour in the HDR frame.
     fn image(
         &mut self,
         install: &paragon_assets::Index,
         images: &mut Assets<Image>,
         name: &str,
+        srgb: bool,
     ) -> Option<Handle<Image>> {
         let file = ensure_ext(name, ".dds");
-        if let Some(found) = self.images.get(&file) {
+        // A resource can be used as both a decal and distortion data.
+        let key = if srgb { format!("srgb:{file}") } else { file.clone() };
+        if let Some(found) = self.images.get(&key) {
             return found.clone();
         }
-        // As stored, for the game's shaders. A volume's frames loop through its depth, as the sampler's wrap loops
-        // them.
-        let made = crate::world::level::pictures::read_image(install, &file, false)
+        // A volume's frames loop through its depth.
+        let made = read_image(install, &file, srgb)
             .map(|mut image| {
                 image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
                     address_mode_u: ImageAddressMode::Repeat,
@@ -503,7 +506,7 @@ impl EffectLibrary {
             .map(|image| images.add(image))
             .map_err(|e| warn!("{file}: {e}"))
             .ok();
-        self.images.insert(file, made.clone());
+        self.images.insert(key, made.clone());
         made
     }
 }
@@ -648,6 +651,45 @@ mod tests {
             rgba_in_frame_space(authored).to_array().map(f32::to_bits),
             expected.to_array().map(f32::to_bits)
         );
+    }
+
+    #[test]
+    fn decal_and_distortion_can_sample_the_same_texture_in_different_spaces() {
+        use bevy::render::render_resource::TextureFormat;
+
+        let game = std::env::temp_dir().join(format!("paragon-vfx-texture-{}", std::process::id()));
+        let folder = game.join("packages/core/override");
+        std::fs::create_dir_all(&folder).unwrap();
+        // A single BGR texel in a 24-bit DDS.
+        let mut dds = [0u8; 131];
+        dds[..4].copy_from_slice(b"DDS ");
+        for (offset, value) in [(4, 124u32), (12, 1), (16, 1), (76, 32), (80, 64), (88, 24)] {
+            dds[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        dds[128..].copy_from_slice(&[64, 96, 128]);
+        std::fs::write(folder.join("vfx_test.dds"), dds).unwrap();
+        let install = paragon_assets::Index::build(&game, None, None).unwrap();
+        let mut library = EffectLibrary::default();
+        let mut images = Assets::default();
+        let linear = library.image(&install, &mut images, "vfx_test", false);
+        let srgb = library.image(&install, &mut images, "vfx_test", true);
+        assert_eq!(
+            library
+                .image(&install, &mut images, "vfx_test", decode_color_as_srgb())
+                .as_ref(),
+            if decode_color_as_srgb() {
+                srgb.as_ref()
+            } else {
+                linear.as_ref()
+            }
+        );
+        std::fs::remove_dir_all(&game).unwrap();
+        let linear = images.get(&linear.expect("linear texture")).unwrap();
+        let srgb = images.get(&srgb.expect("sRGB texture")).unwrap();
+        assert_eq!(linear.texture_descriptor.format, TextureFormat::Rgba8Unorm);
+        assert_eq!(srgb.texture_descriptor.format, TextureFormat::Rgba8UnormSrgb);
+        assert_eq!(linear.data, srgb.data);
+        assert_eq!(srgb.data.as_deref(), Some([128, 96, 64, 255].as_slice()));
     }
 
     /// SetVariationTint 0x00546700: a node whose blueprint answers UseVariationTint (0x005467CC) has the parameter set

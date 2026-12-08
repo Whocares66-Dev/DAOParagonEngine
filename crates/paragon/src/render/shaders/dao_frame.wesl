@@ -54,16 +54,24 @@ fn out(c: vec3<f32>) -> vec4<f32> {
 // scaled, alpha with it (`mul r0, r0, r1.x`, illuminationmaskmult.psh's listing): the back buffer's alpha (below 1 on
 // cut-outs, SpeedTree leaves, hair and under a blend; DAOLib dev/FRAME_EFFECTS.md, "The back buffer's alpha in vanilla")
 // picks the blur's centre tap and weighs FinalComp's SRCALPHA blend, so it thins the glow there.
+// The HDR path receives the brightness offset in linear light. Keep this helper in sync with the compute mask.
+@if(DAO_HDR_FRAME)
+fn hdr_bloom_mask(c: vec4<f32>, brightness: f32, contrast: f32) -> vec4<f32> {
+    let rgb = max(c.rgb, vec3<f32>(0.0));
+    let weight = max(dot(rgb, LUMA) + brightness, 0.0) * max(1.0 + contrast, 0.0);
+    let mask_rgb = rgb * weight;
+    return vec4<f32>(mask_rgb / (1.0 + 0.25 * mask_rgb), saturate(c.a * weight));
+}
+
 @fragment
 fn bloom_mask(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let c = textureSample(source, point_sampler, in.uv);
     @if(DAO_HDR_FRAME)
-    let mask_rgb = max(c.rgb, vec3<f32>(0.0));
+    return hdr_bloom_mask(c, value(0u), value(1u));
     @if(!DAO_HDR_FRAME)
     let mask_rgb = c.rgb;
+    @if(!DAO_HDR_FRAME)
     let mask = c * (dot(mask_rgb, LUMA) + value(0u)) * (1.0 + value(1u));
-    @if(DAO_HDR_FRAME)
-    return vec4<f32>(max(mask.rgb, vec3<f32>(0.0)), saturate(mask.a));
     @if(!DAO_HDR_FRAME)
     return saturate(mask);
 }
@@ -97,6 +105,9 @@ fn bloom_vblur(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 @fragment
 fn bloom_comp(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let mask = textureSample(source, linear_sampler, in.uv);
+    @if(DAO_HDR_FRAME)
+    return vec4<f32>(mask.rgb, mask.a * mask.a * value(0u));
+    @if(!DAO_HDR_FRAME)
     return vec4<f32>(mask.rgb, mask.a * value(0u));
 }
 

@@ -14,7 +14,7 @@ use paragon_core::rendering::texture_manager::{
     MISSING_TEXTURE, TextureLoad, texture_cache_name, texture_manager_load,
 };
 
-fn decode_color_as_srgb() -> bool {
+pub(crate) fn decode_color_as_srgb() -> bool {
     !crate::render::frame_space::vanilla_gamma_enabled()
 }
 
@@ -348,7 +348,7 @@ impl Loader<'_> {
             .install
             .read(&file)
             .and_then(|b| paragon_assets::Cube::decode(&b))
-            .map(|cube| self.images.add(convert::cube_image(&cube)))
+            .map(|cube| self.images.add(convert::cube_image(&cube, decode_color_as_srgb())))
             .map_err(|e| self.cache.missing.push(format!("{file}: {e}")))
             .ok();
         self.cache.cubes.insert(file, made.clone());

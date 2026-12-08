@@ -20,6 +20,7 @@
 // past the particle over mml_fDepthAlphaBias, which wants the depth prepass), the alternate decal
 // (vfx0_alt.psh: lerp to a second texture by TEXCOORD0.w), and the mesh particles (Chunky*).
 
+import paragon::render::shaders::dao_common::{frame_colour, mix_hdr_fog};
 import bevy_pbr::render::mesh_functions::{get_world_from_local, mesh_position_local_to_clip};
 import bevy_pbr::render::mesh_view_bindings::view;
 
@@ -101,11 +102,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // floor), its alpha times the multiplier's; drawn SRCALPHA, INVSRCALPHA.
         let kept = max(in.fog, material.misc.x);
         let fog = material.fog_colour.rgb;
+        @if(DAO_HDR_FRAME)
+        let rgb = mix_hdr_fog(tinted.rgb, fog, kept);
+        @if(!DAO_HDR_FRAME)
         let rgb = kept * (tinted.rgb - fog) + fog;
         out = vec4<f32>(rgb, tinted.a);
     }
     if (material.misc.w > 0.5 && out.a <= 0.0) {
         discard;
     }
-    return saturate(out);
+    return vec4<f32>(frame_colour(out.rgb), saturate(out.a));
 }

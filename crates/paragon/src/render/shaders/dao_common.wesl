@@ -1,4 +1,4 @@
-// Shared DAO math in the original gamma space. No texture decoding or colour conversion.
+// Shared DAO math for the gamma and linear HDR frames.
 const PI: f32 = 3.14159274;
 
 struct Lit {
@@ -35,10 +35,19 @@ fn probe_irradiance(m: array<vec4<f32>, 12>, n: vec4<f32>) -> vec3<f32> {
     return vec3<f32>(dot(red, n), dot(green, n), dot(blue, n));
 }
 
+// Squaring the fog amount preserves dark surfaces through light fog in linear HDR.
+fn mix_hdr_fog(colour: vec3<f32>, fog: vec3<f32>, kept: f32) -> vec3<f32> {
+    let fog_t = 1.0 - kept;
+    return mix(colour, fog, fog_t * fog_t);
+}
+
 fn apply_fog(colour: vec3<f32>, to_eye: vec3<f32>, fog_colour: vec4<f32>, fog_params: vec4<f32>) -> vec3<f32> {
     if (fog_params.y > 0.0) {
         let d2 = dot(to_eye, to_eye);
         let kept = max(min(exp(-d2 * fog_colour.w), 1.0), fog_params.x);
+        @if(DAO_HDR_FRAME)
+        return mix_hdr_fog(colour, fog_colour.rgb, kept);
+        @if(!DAO_HDR_FRAME)
         return fog_colour.rgb + kept * (colour - fog_colour.rgb);
     }
     return colour;
@@ -85,8 +94,21 @@ fn unpack_dx9_normal(texel: vec4<f32>) -> vec3<f32> {
     return vec3<f32>(x, y, sqrt(max(1.0 - x * x - y * y, 0.0)));
 }
 
+fn frame_colour(colour: vec3<f32>) -> vec3<f32> {
+    @if(DAO_HDR_FRAME)
+    return max(colour, vec3<f32>(0.0));
+    @if(!DAO_HDR_FRAME)
+    return saturate(colour);
+}
+
 fn tint_divide(colour: vec3<f32>, tint: vec4<f32>) -> vec3<f32> {
-    return saturate(colour / (vec3<f32>(1.0) - tint.rgb)) * (1.0 - tint.a);
+    let divisor = vec3<f32>(1.0) - tint.rgb;
+    @if(DAO_HDR_FRAME)
+    let safe_divisor = select(divisor, vec3<f32>(0.0001), abs(divisor) < vec3<f32>(0.0001));
+    @if(DAO_HDR_FRAME)
+    return frame_colour(colour / safe_divisor) * (1.0 - tint.a);
+    @if(!DAO_HDR_FRAME)
+    return saturate(colour / divisor) * (1.0 - tint.a);
 }
 
 // Bevy world axes to the original game's axes.

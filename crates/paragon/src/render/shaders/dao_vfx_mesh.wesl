@@ -9,6 +9,7 @@
 //
 // The game works in gamma space: the texture is sampled as stored and the colour written as it is (dao_vfx.wesl).
 
+import paragon::render::shaders::dao_common::{frame_colour, mix_hdr_fog};
 import bevy_pbr::render::mesh_functions::{get_world_from_local, mesh_position_local_to_clip, mesh_normal_local_to_world};
 import bevy_pbr::render::mesh_view_bindings::view;
 
@@ -70,6 +71,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let tinted = tex * material.external_colour;
         let kept = max(in.fog, material.misc.x);
         let fog = material.fog_colour.rgb;
+        @if(DAO_HDR_FRAME)
+        let rgb = mix_hdr_fog(tinted.rgb * material.user_colour.rgb, fog, kept);
+        @if(!DAO_HDR_FRAME)
         let rgb = kept * (tinted.rgb * material.user_colour.rgb - fog) + fog;
         // The fresnel fade: x = |invert - n.v| - end, signed square over (start - end)^2, saturated.
         let facing = dot(normalize(in.normal), normalize(in.to_eye));
@@ -88,5 +92,5 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (material.family.z > 0.5 && out.a <= 0.0) {
         discard;
     }
-    return saturate(out);
+    return vec4<f32>(frame_colour(out.rgb), saturate(out.a));
 }
