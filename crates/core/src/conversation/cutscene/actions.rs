@@ -6,7 +6,7 @@ mod media;
 
 pub use actor::{
     GoreTaker, action_change_visibility_reset, action_set_gore_update, jump_applies_at_bind, link_attached,
-    link_offset, snap_to_walkmesh, undo_applied_gad,
+    link_offset, snap_to_walkmesh, undo_applied_gad, visibility_at_reset,
 };
 pub use camera::{
     LookPlace, PitchPlaces, apply_look_at_height, apply_look_at_pitch, look_at_seconds, make_active_camera,

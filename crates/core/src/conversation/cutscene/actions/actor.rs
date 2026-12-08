@@ -2,6 +2,8 @@
 
 use crate::game::combat::is_creature;
 use crate::math::{Quat, Vec3};
+use crate::world::state::activity::Activity;
+use crate::world::state::object::ObjectType;
 
 /// `ActionJumpToPlace::OnBind` (0x007CD3C0): once per action after its actor is bound, the jump is made at once
 /// (`Update(0, 0)`) when the action starts at or before 0, so the actor stands there before the first step.
@@ -75,13 +77,13 @@ pub fn link_attached(start: f32, stop: f32, t_local: f32) -> bool {
 /// `GetMappedCreature`'s own tests, an id of -1 (0x007CDD16) and no client app (0x007CDD21), are `object` being none:
 /// an actor bound to nothing has no id, and the app exists while a cut plays.
 pub fn action_change_visibility_reset(world: &crate::world::World, object: Option<u32>) -> bool {
-    object
-        .filter(|&object| is_creature(world, object))
-        .is_none_or(|object| {
-            world
-                .activity(object)
-                .is_some_and(crate::world::state::activity::Activity::is_active)
-        })
+    let kind = object.and_then(|id| world.get(id)).map(|o| o.kind);
+    visibility_at_reset(kind, object.and_then(|id| world.activity(id)))
+}
+
+/// The reset visibility from the mapped object's kind and activity.
+pub fn visibility_at_reset(kind: Option<ObjectType>, activity: Option<&Activity>) -> bool {
+    kind != Some(ObjectType::Creature) || activity.is_some_and(Activity::is_active)
 }
 
 /// What a SetGore action's level is put on ([`action_set_gore_update`]).

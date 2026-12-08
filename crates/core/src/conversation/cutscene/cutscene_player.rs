@@ -30,6 +30,7 @@ use crate::math::Vec3;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
+use crate::world::state::object::place::Place;
 
 /// The bytes a `.cut` resource must exceed to be read (`CutscenePlayer::CutscenePlayer` 0x007E26E0, `CMP EBP, 0x1C;
 /// JBE` at 0x007E2A1C): the GFF4 header.
@@ -130,6 +131,17 @@ pub enum EndPlace {
     /// still exactly where it was bound. Only here are its attached areas of effect carried along (`CCCreature::
     /// ReattachAreasOfEffect` 0x006B3070, CALL at 0x007E14FC).
     Stage { position: Vec3, facing: f32 },
+}
+
+impl EndPlace {
+    /// The position to set at teardown and the facing to write, if the object should turn.
+    pub fn destination(self, record: &BindRecord, current: &Place) -> (Vec3, Option<f32>) {
+        match self {
+            Self::Bound => (record.position, Some(record.facing)),
+            Self::Current => (current.position, None),
+            Self::Stage { position, facing } => (position, Some(facing)),
+        }
+    }
 }
 
 /// One cutscene being played.
@@ -267,12 +279,17 @@ impl CutscenePlayer {
     /// is over (state 7); any other plays. Playing, the clock moves and the step answers; at the last frame a script's
     /// cut skips itself and answers false in the same update.
     pub fn update(&mut self, dt: f32, world: &mut World) -> PlayerUpdate {
+        self.update_with_movie(dt, |movie| world.play_movie(movie))
+    }
+
+    /// Advance playback, passing the movie name to `play_movie` if an animatic starts.
+    pub fn update_with_movie(&mut self, dt: f32, play_movie: impl FnOnce(&str)) -> PlayerUpdate {
         match self.state {
             PlayerState::Bound => PlayerUpdate::Waiting,
             PlayerState::Over => PlayerUpdate::Over,
             PlayerState::Started if !self.animatic.is_empty() => {
                 self.state = PlayerState::Over;
-                world.play_movie(&format!("{}{}", self.animatic, super::actions::MOVIE_EXTENSION));
+                play_movie(&format!("{}{}", self.animatic, super::actions::MOVIE_EXTENSION));
                 PlayerUpdate::Movie
             }
             PlayerState::Started | PlayerState::Playing => {
@@ -344,8 +361,12 @@ impl CutscenePlayer {
     /// Where the end leaves a bound object, by its record (`CutscenePlayer::~CutscenePlayer` 0x007E10A0): none for an
     /// object that is gone or is neither a creature nor a placeable, which the end passes by (0x007E1359).
     pub fn end_place(&self, world: &World, record: &BindRecord) -> Option<EndPlace> {
-        let (o, at) = (world.get(record.object)?, world.place(record.object)?);
-        match o.kind {
+        self.end_place_for(world.get(record.object)?.kind, world.place(record.object)?, record)
+    }
+
+    /// Resolve the teardown destination from the bound object's kind and current place.
+    pub fn end_place_for(&self, kind: ObjectType, at: &Place, record: &BindRecord) -> Option<EndPlace> {
+        match kind {
             ObjectType::Placeable => Some(EndPlace::Bound),
             ObjectType::Creature if record.put_back => Some(EndPlace::Bound),
             // `Vector3::Equals` (0x004D4EB0) of the place, then of the facing: exact.
@@ -370,12 +391,9 @@ impl CutscenePlayer {
     /// put it is not; a placeable's (`CCPlaceable::OnPositionChanged` 0x0074BB70) only updates its room, and it is put
     /// back exactly.
     pub fn place_at_end(&self, world: &mut World, tables: &dyn Data, record: &BindRecord) -> Option<EndPlace> {
-        let place = self.end_place(world, record)?;
-        let (position, facing) = match place {
-            EndPlace::Bound => (record.position, Some(record.facing)),
-            EndPlace::Current => (world.place(record.object)?.position, None),
-            EndPlace::Stage { position, facing } => (position, Some(facing)),
-        };
+        let at = world.place(record.object)?;
+        let place = self.end_place_for(world.get(record.object)?.kind, at, record)?;
+        let (position, facing) = place.destination(record, at);
         crate::world::placement::set_position(world, tables, record.object, position, true);
         if let Some(facing) = facing
             && let Some(o) = world.place_mut(record.object)

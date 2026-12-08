@@ -4,6 +4,7 @@ use crate::game::combat::decay;
 use crate::game::effects::death;
 use crate::game::party::membership;
 use crate::math::Vec3;
+use crate::world::creature::records::Extents;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 use crate::world::{World, objects};
@@ -71,6 +72,27 @@ impl Controller {
             radius,
             height: cylinder,
             above: (f64::from(s) + f64::from(cylinder) * 0.5 + TENTH) as f32,
+        }
+    }
+
+    /// The capsule a creature's appearance calls for, with the active party's minimum dimensions.
+    pub fn for_appearance(tables: &dyn Data, appearance: i32, height: f32, active_party: bool) -> Self {
+        let height = get_controller_height(height);
+        let space = crate::game::combat::attack::reach::per_space_of(tables, appearance);
+        if active_party {
+            // The exe's compares keep a NaN rather than taking the floor (0x006B1FFD and 0x006B2018).
+            let floor = |v: f32, least: f32| if v < least { least } else { v };
+            return Self::new(floor(height, PARTY_HEIGHT), floor(space, PARTY_SPACE));
+        }
+        Self::new(height, space)
+    }
+
+    /// The capsule with the extents it last accepted, about the centre set by its appearance.
+    pub fn with_extents(self, extents: Extents) -> Self {
+        Self {
+            radius: extents.radius,
+            height: extents.height,
+            ..self
         }
     }
 
@@ -152,14 +174,10 @@ fn segment_distance(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3) -> f32 {
 /// that function last accepted, about the same centre (+0x784 is made once, of the creature's own height).
 pub fn controller_of(world: &World, tables: &dyn Data, object: u32) -> Controller {
     let wanted = controller_wanted(world, tables, object);
-    match world.creature(object).and_then(|c| c.controller.extents) {
-        Some(e) => Controller {
-            radius: e.radius,
-            height: e.height,
-            above: wanted.above,
-        },
-        None => wanted,
-    }
+    world
+        .creature(object)
+        .and_then(|c| c.controller.extents)
+        .map_or(wanted, |extents| wanted.with_extents(extents))
 }
 
 /// One extent stepped toward the creature's own as `UpdateControllerExtents` steps it (0x006B1334..0x006B1379 the
@@ -196,7 +214,6 @@ fn extent_stepped(now: f32, own: f32) -> Option<f32> {
 /// passed is blocked now. Before a creature's first update here its controller is taken at its own extents
 /// ([`controller_of`]): the exe grows it inside the creation.
 pub fn update_controller_extents(game: &mut crate::game::Game<'_>, creature: u32) {
-    use crate::world::creature::records::Extents;
     let (world, tables) = (&*game.world, game.tables());
     if !has_controller(world, tables, creature) {
         if let Some(c) = game.world.creature_mut(creature) {
@@ -204,15 +221,26 @@ pub fn update_controller_extents(game: &mut crate::game::Game<'_>, creature: u32
         }
         return;
     }
-    let own = controller_wanted(world, tables, creature);
-    let feet = world.place(creature).map_or(Vec3::ZERO, |o| o.position);
-    let was = world
-        .creature(creature)
-        .and_then(|c| c.controller.extents)
-        .unwrap_or(Extents {
-            radius: EXTENTS_AS_MADE,
-            height: EXTENTS_AS_MADE,
-        });
+    let own = Placed {
+        controller: controller_wanted(world, tables, creature),
+        feet: world.place(creature).map_or(Vec3::ZERO, |o| o.position),
+    };
+    let was = world.creature(creature).and_then(|c| c.controller.extents);
+    if let Some(accepted) = grow_controller_extents(tables, own, was)
+        && let Some(c) = game.world.creature_mut(creature)
+    {
+        c.controller.extents = Some(accepted);
+    }
+}
+
+/// Step a capsule toward its full size as far as the surrounding geometry permits. Returns `None` when both extents
+/// already match the full size.
+pub fn grow_controller_extents(tables: &dyn Data, own: Placed, was: Option<Extents>) -> Option<Extents> {
+    let Placed { controller: own, feet } = own;
+    let was = was.unwrap_or(Extents {
+        radius: EXTENTS_AS_MADE,
+        height: EXTENTS_AS_MADE,
+    });
     // +0x77C and +0x780 are -1 once reached (0x006B14D7, 0x006B1532), and the function returns at once with both so
     // (0x006B11FE..0x006B121C).
     // An extent not within the tolerance of its own, one that is not a number among them, is still asked for.
@@ -224,7 +252,7 @@ pub fn update_controller_extents(game: &mut crate::game::Game<'_>, creature: u32
     };
     let (radius_asked, height_asked) = (asked(was.radius, own.radius), asked(was.height, own.height));
     if !radius_asked && !height_asked {
-        return;
+        return None;
     }
     let (mut radius, mut height) = (was.radius, was.height);
     let mut accepted = was;
@@ -245,9 +273,7 @@ pub fn update_controller_extents(game: &mut crate::game::Game<'_>, creature: u32
             break;
         }
     }
-    if let Some(c) = game.world.creature_mut(creature) {
-        c.controller.extents = Some(accepted);
-    }
+    Some(accepted)
 }
 
 /// A creature's controller by its height (`GetControllerHeight` 0x0069EE10 over `GetHeight(0)` 0x006A1A30: the
@@ -255,16 +281,12 @@ pub fn update_controller_extents(game: &mut crate::game::Game<'_>, creature: u32
 /// extents `CreatePhysicsController` (0x006B1ED0) leaves in the creature's +0x77C and +0x780 for the capsule to grow
 /// to.
 pub fn controller_wanted(world: &World, tables: &dyn Data, object: u32) -> Controller {
-    let appearance = world.model_state(object).map_or(0, |o| o.appearance);
-    let height = get_controller_height(objects::get_height(world, tables, object, true));
-    let space = crate::game::combat::attack::reach::per_space_of(tables, appearance);
-    // The "big kind": a member of the active party has floors on both (0x006A2CE0 at 0x006B1FE5), each the exe's
-    // compare (the JPs at 0x006B1FFD and 0x006B2018): a NaN is kept.
-    if membership::is_active_party_member(world, object) {
-        let floor = |v: f32, least: f32| if v < least { least } else { v };
-        return Controller::new(floor(height, PARTY_HEIGHT), floor(space, PARTY_SPACE));
-    }
-    Controller::new(height, space)
+    Controller::for_appearance(
+        tables,
+        world.model_state(object).map_or(0, |o| o.appearance),
+        objects::get_height(world, tables, object, true),
+        membership::is_active_party_member(world, object),
+    )
 }
 
 /// Whether the creature has a physics controller, which is all the IsLocationSafe ray and the overlap test can hit

@@ -1,9 +1,11 @@
 //! Ground snapping and position-change bookkeeping.
 
-use super::{has_controller, placement_overlaps, safe_probe};
+use super::{SafeProbe, has_controller, placement_overlaps, safe_probe};
+use crate::gui::GameMode;
 use crate::math::{Vec2, Vec3};
 use crate::world::World;
 use crate::world::game::Data;
+use crate::world::state::object::place::Place;
 
 /// How far the snap's GetSafeLocation goes for a standing creature (0x00B0F298, 10.0).
 pub const SNAP_REACH: f32 = 10.0;
@@ -15,13 +17,7 @@ pub const NEAREST_FREE_REACH: f32 = 1.0;
 /// control's `paragon/setposition`). Answers where it landed.
 pub fn put_with_snap(world: &mut World, tables: &dyn Data, object: u32, at: Vec3) -> Vec3 {
     let landed = snap_placement(world, tables, object, at);
-    let Some(was) = world
-        .place_mut(object)
-        .map(|o| std::mem::replace(&mut o.position, landed))
-    else {
-        return landed;
-    };
-    finish_position_change(world, object, was);
+    apply_position(world, object, landed);
     landed
 }
 
@@ -33,26 +29,42 @@ pub fn put_with_snap(world: &mut World, tables: &dyn Data, object: u32, at: Vec3
 /// outside the loading mode (0x006B5F76), else the place as given, and its regions refreshed; kept for
 /// the host to move. The ground cache the store clears (+0x1C4, 0x006955A0) is not kept: the ground is asked afresh.
 pub(crate) fn set_position(world: &mut World, tables: &dyn Data, object: u32, p: Vec3, force: bool) {
-    let Some(was) = world.place(object).map(|o| o.position) else {
+    let Some(place) = world.place(object) else {
         return;
     };
-    if !force && p == was {
-        return; // JZ 0x006955A9 at 0x00695568
+    let mode = world.game_mode_controller().mode();
+    if let Some(position) = position_to_set(place, p, force, mode, |p| snap_placement(world, tables, object, p)) {
+        apply_position(world, object, position);
     }
-    // OnPositionChanged's flag is 0 whatever `force` is (PUSH 0x0 at 0x00695577).
-    let snaps = on_position_changed(world, tables, object, was, p, false);
-    let p = if snaps && world.game_mode_controller().mode() != crate::gui::GameMode::Loading {
-        snap_placement(world, tables, object, p)
-    } else {
-        p
-    };
-    if let Some(o) = world.place_mut(object) {
-        o.position = p;
-    }
-    finish_position_change(world, object, was);
 }
 
-fn finish_position_change(world: &mut World, object: u32, was: Vec3) {
+/// The position to write for a SetPosition request, using the caller's ground snap for eligible moves.
+/// An equal position with `force` clear needs no write.
+pub fn position_to_set(
+    place: &Place,
+    to: Vec3,
+    force: bool,
+    mode: GameMode,
+    snap: impl FnOnce(Vec3) -> Vec3,
+) -> Option<Vec3> {
+    if !force && to == place.position {
+        return None; // JZ 0x006955A9 at 0x00695568
+    }
+    // OnPositionChanged's flag is 0 whatever `force` is (PUSH 0x0 at 0x00695577).
+    Some(
+        if mode != GameMode::Loading && should_snap(place, place.position, to, false) {
+            snap(to)
+        } else {
+            to
+        },
+    )
+}
+
+fn apply_position(world: &mut World, object: u32, position: Vec3) {
+    let Some(place) = world.place_mut(object) else {
+        return;
+    };
+    let was = std::mem::replace(&mut place.position, position);
     world.after_set_location(object);
     // The refresh of the regions OnPositionChanged ends with, inside the call (slot 31 is given the place left).
     crate::game::combat::aoe::position_set(world, object, was);
@@ -66,13 +78,9 @@ fn finish_position_change(world: &mut World, object: u32, was: Vec3) {
 /// ([`World::moving`](crate::world::World::moving)); `IsMoving`'s test of the controller's off byte (+0x75) never fails
 /// here, since a creature whose movement controller is off has no physics controller to snap ([`has_controller`]: a
 /// scene's bind turns off the one and destroys the other).
-fn toward(world: &World, object: u32) -> Option<Vec2> {
-    if !world.moving(object) {
-        return None;
-    }
-    let Vec2 { x, y } = world.move_direction(object).unwrap_or(Vec2::ZERO);
+fn toward(Vec2 { x, y }: Vec2) -> Vec2 {
     let Vec3 { x, y, z: _ } = Vec3::new(x, y, 0.0).normalized();
-    Some(Vec2::new(-x, -y))
+    Vec2::new(-x, -y)
 }
 
 /// The snap (0x006B1790) for a creature put at `at`: the ground's z there, and where its capsule overlaps something
@@ -103,19 +111,40 @@ fn snap_to_ground(world: &World, tables: &dyn Data, object: u32, at: Vec3, force
     if !has_controller(world, tables, object) {
         return at;
     }
+    let direction = world
+        .moving(object)
+        .then(|| world.move_direction(object).unwrap_or(Vec2::ZERO));
+    snap_ground(
+        tables,
+        at,
+        direction,
+        |ground| forced || placement_overlaps(world, tables, object, ground),
+        || safe_probe(world, tables, object, false),
+    )
+}
+
+/// Snap an existing capsule to the ground. `search_needed` tests the grounded point, and `probe` supplies the
+/// collision data only if a search runs. A movement direction selects NearestFree, including a zero direction.
+pub fn snap_ground(
+    tables: &dyn Data,
+    at: Vec3,
+    direction: Option<Vec2>,
+    search_needed: impl FnOnce(Vec3) -> bool,
+    probe: impl FnOnce() -> SafeProbe,
+) -> Vec3 {
     let mut ground = at;
     if let Some(z) = tables.ground_height(at) {
         ground.z = z;
     }
-    if (forced || placement_overlaps(world, tables, object, ground))
+    if search_needed(ground)
         && let Some(Some(spot)) = {
-            let toward = toward(world, object);
+            let toward = direction.map(toward);
             let reach = if toward.is_some() {
                 NEAREST_FREE_REACH
             } else {
                 SNAP_REACH
             };
-            tables.snap_location(ground, reach, toward, &safe_probe(world, tables, object, false))
+            tables.snap_location(ground, reach, toward, &probe())
         }
     {
         return spot;
@@ -143,8 +172,11 @@ pub(crate) fn on_position_changed(
     to: Vec3,
     force: bool,
 ) -> bool {
-    let manual = world.place(object).is_some_and(|o| o.placement.manual);
-    if !has_controller(world, tables, object) || manual {
+    has_controller(world, tables, object) && world.place(object).is_some_and(|p| should_snap(p, was, to, force))
+}
+
+fn should_snap(place: &Place, was: Vec3, to: Vec3, force: bool) -> bool {
+    if place.placement.manual {
         return false;
     }
     let (Vec3 { x: tx, y: ty, z: tz }, Vec3 { x: wx, y: wy, z: wz }) = (to, was);

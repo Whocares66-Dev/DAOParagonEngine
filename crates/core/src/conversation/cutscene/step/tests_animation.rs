@@ -373,22 +373,26 @@ fn apply_blend_gads_0x007d8240_starts_from_where_the_actor_stands() {
         blend: vec![(1.0, Vec3::new(1.0, 0.0, 0.0), q)],
         ..Default::default()
     };
+    let capacity = state.blend.capacity();
     with_ctx(&actors, &host, UNTURNED, Some(bound), |ctx| {
         cross_twenty(ctx, 0, &mut state);
     });
     assert_at(state.position, Vec3::new(5.0, 5.0, 6.0));
     assert_turned(state.orientation, q * bound.1);
     assert!(state.blend.is_empty());
+    assert_eq!(state.blend.capacity(), capacity);
     let mut state = ActorState {
         blend: vec![(0.0, Vec3::new(1.0, 0.0, 0.0), q)],
         ..Default::default()
     };
+    let capacity = state.blend.capacity();
     with_ctx(&actors, &host, UNTURNED, Some(bound), |ctx| {
         cross_twenty(ctx, 0, &mut state);
     });
     assert_eq!(state.position, None);
     assert_eq!(state.orientation, None);
     assert!(state.blend.is_empty());
+    assert_eq!(state.blend.capacity(), capacity);
 }
 
 /// `PUSH 0x0` at 0x007D8437 and 0x007D844D (storeBase 0): nothing sets the pose afresh, so a second crossing's list

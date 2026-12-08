@@ -88,12 +88,12 @@ pub const BLEND_WEIGHT_MIN: f64 = 1e-6;
 /// minimum; entries of weight 0 alone change nothing. `placed` is none for an actor not placed yet, left be. True when
 /// an entry was applied.
 pub fn apply_blend_gads(mut placed: Option<&mut Placed>, stage_turn: Quat, blend: &mut Vec<(f32, Vec3, Quat)>) -> bool {
-    let list = std::mem::take(blend);
-    let total = list.iter().fold(0.0f32, |sum, b| b.0 + sum);
+    let total = blend.iter().fold(0.0f32, |sum, b| b.0 + sum);
     if f64::from(total) <= BLEND_WEIGHT_MIN {
+        blend.clear();
         return false;
     }
-    for (w, position, orientation) in list {
+    for (w, position, orientation) in blend.drain(..) {
         let s = w / total;
         apply_stage_move(
             placed.as_deref_mut(),

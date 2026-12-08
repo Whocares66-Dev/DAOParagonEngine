@@ -144,10 +144,9 @@ pub fn gad_update(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorState)
 /// and an entry applied sets both (`SetStagePlace` and `SetStageLocalOrientation`), so an actor no track has placed yet
 /// moves from its bound or drawn pose.
 pub fn cross_twenty(ctx: &Ctx, a: usize, state: &mut ActorState) {
-    let mut blend = std::mem::take(&mut state.blend);
     let (position, orientation) = standing(ctx, a, state);
     let mut placed = Some(Placed { position, orientation });
-    let moved = actor_gads::cross_twenty(&mut placed, ctx.stage.1, &state.extended, &mut blend);
+    let moved = actor_gads::cross_twenty(&mut placed, ctx.stage.1, &state.extended, &mut state.blend);
     if moved && let Some(placed) = placed {
         set_place(ctx, a, state, placed.position, false); // ApplyExtendedGads' SetStagePlace CALL 0x007D859C, ApplyBlendGads' 0x007D8448
         state.orientation = Some(placed.orientation);

@@ -7,7 +7,8 @@ use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::creature::room_visibility;
 use crate::world::game::Data;
-use crate::world::state::object::ObjectType;
+use crate::world::state::object::place::Place;
+use crate::world::state::object::{Object, ObjectType};
 use crate::world::state::object_table::Objects;
 
 /// How far 0x0067CFA0 lifts both ends of IsLocationSafe's ray (0xB0DAA0, 0.500001).
@@ -154,33 +155,33 @@ impl SafeProbe {
 pub fn safe_probe_at(world: &World, tables: &dyn Data, area: u32, half: f32, except: Option<u32>) -> SafeProbe {
     SafeProbe {
         half,
-        others: controllers_in(world, tables, area, except),
+        others: controllers_in(world, tables, area, except).collect(),
         ..SafeProbe::default()
     }
 }
 
 /// The controllers of the creatures in `area` that have one ([`has_controller`]), but `except`'s, where each stands, in
 /// id order.
-fn controllers_in(world: &World, tables: &dyn Data, area: u32, except: Option<u32>) -> Vec<Placed> {
-    let in_area = |id: u32| {
-        world
-            .get(id)
-            .zip(world.place(id))
-            .is_some_and(|(o, place)| o.kind == ObjectType::Creature && place.area == area)
-    };
-    world
-        .ecs()
-        .resource::<Objects>()
-        .iter()
-        .map(|(id, _)| id)
-        .filter(|&id| Some(id) != except && in_area(id) && has_controller(world, tables, id))
-        .filter_map(|id| {
-            Some(Placed {
+fn controllers_in<'a>(
+    world: &'a World,
+    tables: &'a dyn Data,
+    area: u32,
+    except: Option<u32>,
+) -> impl Iterator<Item = Placed> + 'a {
+    let ecs = world.ecs();
+    ecs.resource::<Objects>().iter().filter_map(move |(id, entity)| {
+        if Some(id) == except {
+            return None;
+        }
+        let object = ecs.get::<Object>(entity)?;
+        let place = ecs.get::<Place>(entity)?;
+        (object.kind == ObjectType::Creature && place.area == area && has_controller(world, tables, id)).then(|| {
+            Placed {
                 controller: controller_of(world, tables, id),
-                feet: world.place(id)?.position,
-            })
+                feet: place.position,
+            }
         })
-        .collect()
+    })
 }
 
 /// A creature's movement parameters' radius (+4, the stamp's radius 0x00A62730; what 0x0073F230 reads at
@@ -201,7 +202,7 @@ pub(crate) fn movement_radius(world: &World, tables: &dyn Data, object: u32) -> 
 pub fn safe_probe(world: &World, tables: &dyn Data, object: u32, creature_check: bool) -> SafeProbe {
     let half = movement_radius(world, tables, object);
     let area = world.place(object).map_or(OBJECT_INVALID, |o| o.area);
-    let others = controllers_in(world, tables, area, Some(object));
+    let others = controllers_in(world, tables, area, Some(object)).collect();
     // 0x0073D780: creatures not dead, not shown or stealthed against the party, nor inactive, each a disc of its own
     // movement parameters' +4 (max(0.6 PerSpace, 0.1)) at its xy (the filters: vtable +0x1D0 IsDead, +0x138
     // GetEffectsEmit = shown in its room and (party side or not stealthed), and the +0x70 member's +0x6C IsActive;
@@ -259,17 +260,25 @@ pub fn placement_overlaps(world: &World, tables: &dyn Data, object: u32, feet: V
     let Some(area) = world.area(object) else {
         return false;
     };
-    let me = controller_of(world, tables, object);
+    let mover = Placed {
+        controller: controller_of(world, tables, object),
+        feet,
+    };
+    capsule_overlaps(tables, mover, controllers_in(world, tables, area, Some(object)))
+}
+
+/// Test a placed capsule against the level and the supplied other controllers.
+pub fn capsule_overlaps(tables: &dyn Data, mover: Placed, others: impl IntoIterator<Item = Placed>) -> bool {
+    let Placed { controller, feet } = mover;
     if tables
-        .capsule_overlaps(feet, me.radius, me.height, me.above)
+        .capsule_overlaps(feet, controller.radius, controller.height, controller.above)
         .unwrap_or(false)
     {
         return true;
     }
-    let a = Placed { controller: me, feet };
-    controllers_in(world, tables, area, Some(object)).into_iter().any(|b| {
+    others.into_iter().any(|other| {
         tables
-            .controllers_overlap(a, b)
-            .unwrap_or_else(|| me.overlaps(feet, &b.controller, b.feet))
+            .controllers_overlap(mover, other)
+            .unwrap_or_else(|| controller.overlaps(feet, &other.controller, other.feet))
     })
 }

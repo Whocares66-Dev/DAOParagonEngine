@@ -42,13 +42,16 @@ mod safety;
 
 pub use controller::{
     Controller, EXTENTS_AS_MADE, EXTENTS_MASK, LEAST_RADIUS, Placed, controller_of, controller_stands,
-    controller_wanted, get_controller_height, has_controller, update_controller_extents,
+    controller_wanted, get_controller_height, grow_controller_extents, has_controller, update_controller_extents,
 };
-pub use position::{NEAREST_FREE_REACH, SNAP_REACH, put_with_snap, snap_placement, snap_placement_forced};
+pub use position::{
+    NEAREST_FREE_REACH, SNAP_REACH, position_to_set, put_with_snap, snap_ground, snap_placement, snap_placement_forced,
+};
 pub(crate) use position::{on_position_changed, set_position};
 pub(crate) use safety::movement_radius;
 pub use safety::{
-    Disc, RAY_LIFT, SafeProbe, SafeSearch, placement_overlaps, safe_probe, safe_probe_at, segment_clear_of_creatures,
+    Disc, RAY_LIFT, SafeProbe, SafeSearch, capsule_overlaps, placement_overlaps, safe_probe, safe_probe_at,
+    segment_clear_of_creatures,
 };
 
 /// What `CCArea::IsSegmentClearOfCreatures` (0x0073D780) adds to the mover's radius: the double 0.01 at 0x00AE7FF0
