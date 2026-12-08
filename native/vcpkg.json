@@ -1,12 +1,8 @@
 {
     "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
-    "name": "daolib-shim",
+    "name": "paragon-native",
     "version-string": "0.1.0",
     "dependencies": [
-        {
-            "name": "directxtex",
-            "default-features": false
-        },
         {
             "name": "ffmpeg",
             "default-features": false,
@@ -14,4 +10,3 @@
         }
     ]
 }
-

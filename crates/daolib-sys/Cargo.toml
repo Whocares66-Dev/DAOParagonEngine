@@ -1,11 +1,11 @@
 [package]
 name = "daolib-sys"
-description = "DAOLib's core (the game's file formats, C++) through Paragon's C ABI shim"
+description = "Dragon Age: Origins install index, formats, PhysX collision, and Bink video (pure Rust + PhysX/FFmpeg)"
 edition.workspace = true
 license.workspace = true
 version.workspace = true
 rust-version.workspace = true
-links = "daolib_shim"
+links = "paragon_native"
 
 [dependencies]
 paragon-formats.workspace = true

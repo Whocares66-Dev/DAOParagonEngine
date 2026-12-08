@@ -11,20 +11,10 @@
 # is one of the cheap checks, so every check point runs it (the game's start, smoke.ps1, is on demand). The train cherry-picks each commit onto a fresh origin/master; a conflict where
 # both sides only added is kept (resolve_appends.py), any other skips the commit (SKIPPED: rebase it and push again).
 #
-# Config: GATE_WORKTREE (a worktree of this repository the gate owns), GATE_QUEUE (the queue file). DAOLib is the one
-# native/daolib.rev pins (crates/daolib-sys/build.rs makes its worktree): a DAOLIB_DIR override is refused here, in the
-# gate and in a porter's check alike, so what is checked is what is built.
+# Config: GATE_WORKTREE (a worktree of this repository the gate owns), GATE_QUEUE (the queue file).
 CHAIN=${GATE_CHAIN:-$(cd "$(dirname "$0")" && pwd)}
 GATE_WORKTREE=${GATE_WORKTREE:-C:/project/DAOParagonEngine-vfx}
 GATE_QUEUE=${GATE_QUEUE:-C:/project/scratch-tools/gate_queue.txt}  # port.py's default too: the queue the runner reads
-[ -n "$DAOLIB_DIR" ] && echo "DAOLIB_DIR=$DAOLIB_DIR ignored: the checks build the DAOLib native/daolib.rev pins"
-unset DAOLIB_DIR
-DAOLIB_REPO=${DAOLIB_REPO:-C:/project/DAOLib-paragon}
-pin_pushed() {  # the pin is on DAOLib's pushed master, so nobody pins a commit only their machine has
-    local pin; pin=$(tr -d '[:space:]' < native/daolib.rev)
-    git -C "$DAOLIB_REPO" fetch -q origin "+refs/remotes/origin/master:refs/remotes/daolib-pushed/master" 2>/dev/null
-    git -C "$DAOLIB_REPO" merge-base --is-ancestor "$pin" refs/remotes/daolib-pushed/master
-}
 fetch() { git -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch -q origin; }
 # Every cargo call goes through tools/build.ps1: the one place that sets a build's environment, priority and job limit.
 # The train builds incrementally in its kept worktree and build folder (GATE_TRAIN, set by gate_one): it compiled every
@@ -120,10 +110,6 @@ checks() {  # <base> <log dir>: the checks over the working tree against base
     git diff --cached "$base" > "$log/patch.diff"
     echo "patch: $(grep -c '^diff --git' "$log/patch.diff") files, against $base"
     if [ -z "$rs" ]; then say "fmt" 0; else printf '%s\n' $rs | xargs rustfmt --edition 2024 --check > "$log/fmt.log" 2>&1; say "fmt" $?; fi
-    pin_pushed; say "DAOLib pin $(tr -d '[:space:]' < native/daolib.rev | cut -c1-8) on DAOLib's pushed master" $?
-    # A pin bump is the keeper's own commit, alone, in the urgent lane (two batches' bumps conflicted on 2026-11-12).
-    ! grep -q '^diff --git a/native/daolib.rev' "$log/patch.diff" || [ "$GATE_URGENT" = 1 ]
-    say "no DAOLib pin change outside an urgent line" $?
     # Principle 14: only the keeper's `rules-` lines (GATE_RULES, set by the train for such lines alone) change what
     # counts as an error. Anyone else meets this at their own check.
     # Its reasons printed after its FAIL line, where a train's blame reads the errors' files.
@@ -355,21 +341,7 @@ train)
     mark() {  # <file of tried rows "N text">: their texts gated (only the runner writes the record)
         cut -d' ' -f2- "$1" >> "$done_text"
     }
-    # DAOLib's pushed master, when it has moved from the pin, is a bump committed onto master and gated first (urgent).
     git -C "$GATE_WORKTREE" -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch -q origin 2>/dev/null
-    pin=$(git -C "$GATE_WORKTREE" show origin/master:native/daolib.rev 2>/dev/null | tr -d '[:space:]')
-    git -C "$DAOLIB_REPO" fetch -q origin "+refs/remotes/origin/master:refs/remotes/daolib-pushed/master" 2>/dev/null
-    new=$(git -C "$DAOLIB_REPO" rev-parse -q --verify refs/remotes/daolib-pushed/master)
-    if [ -n "$pin" ] && [ -n "$new" ] && [ "$new" != "$pin" ] && ! pending | grep -q " urgent-daolib-"; then
-        idx="$logs/bump.index"; rm -f "$idx"
-        blob=$(echo "$new" | git -C "$GATE_WORKTREE" hash-object -w --stdin)
-        GIT_INDEX_FILE="$idx" git -C "$GATE_WORKTREE" read-tree origin/master
-        GIT_INDEX_FILE="$idx" git -C "$GATE_WORKTREE" update-index --cacheinfo "100644,$blob,native/daolib.rev"
-        bump=$({ echo "DAOLib ${pin:0:8} to ${new:0:8}"; echo; git -C "$DAOLIB_REPO" log --oneline "$pin..$new"; } |
-            git -C "$GATE_WORKTREE" commit-tree "$(GIT_INDEX_FILE="$idx" git -C "$GATE_WORKTREE" write-tree)" -p origin/master)
-        echo "urgent-daolib-${new:0:8} $bump" >> "$GATE_QUEUE"
-    fi
-    ls -dt C:/project/native-build/core-* 2>/dev/null | tail -n +4 | xargs -r rm -rf  # the newest three cores kept
     while [ -n "$(pending)" ]; do
         pending > "$logs/train.txt"
         python "$CHAIN/train_pick.py" lane "$logs/train.txt" > "$logs/try.txt"

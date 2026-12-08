@@ -443,48 +443,6 @@ impl Area {
 }
 
 #[cfg(test)]
-mod oracle {
-    #[test]
-    fn matches_the_shim() {
-        let game = std::path::PathBuf::from(
-            std::env::var("PARAGON_GAME").unwrap_or_else(|_| "/path/to/dao".into()),
-        );
-        let index = crate::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
-        let mut names: Vec<String> = index.names().filter(|n| n.ends_with(".are")).collect();
-        names.sort();
-        let (mut same, mut differ) = (0, 0);
-        for name in &names {
-            let bytes = index.read(name).expect("read");
-            let old = crate::Area::parse(&bytes)
-                .map(|a| format!("{a:?}"))
-                .map_err(|e| e.to_string());
-            let new = super::Area::parse(&bytes)
-                .map(|a| format!("{a:?}"))
-                .map_err(|e| e.to_string());
-            match (&old, &new) {
-                (Ok(o), Ok(n)) if o == n => same += 1,
-                (Err(_), Err(_)) => same += 1,
-                _ => {
-                    differ += 1;
-                    if differ < 4 {
-                        let (o, n) = (format!("{old:?}"), format!("{new:?}"));
-                        let at = o.bytes().zip(n.bytes()).position(|(a, b)| a != b).unwrap_or(0);
-                        eprintln!(
-                            "{name}: old {} / new {}",
-                            &o[at.saturating_sub(200)..(at + 200).min(o.len())],
-                            &n[at.saturating_sub(200)..(at + 200).min(n.len())]
-                        );
-                    }
-                }
-            }
-        }
-        eprintln!("{} areas: {same} same, {differ} differ", names.len());
-        assert_eq!(differ, 0);
-        assert!(names.len() > 100);
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use super::Area;
 
@@ -494,11 +452,11 @@ mod tests {
         Int(i32),
         Float(f32),
         Str(&'static str),
-        List(Vec<Vec<(&'static str, F)>>),
+        List(Vec<Vec<(&'static str, Self)>>),
     }
 
     /// A GFF3 V3.2 of a type, its top struct's fields as given.
-    fn gff3(file_type: &[u8; 4], top: Vec<(&'static str, F)>) -> Vec<u8> {
+    fn gff3(file_type: [u8; 4], top: Vec<(&'static str, F)>) -> Vec<u8> {
         #[derive(Default)]
         struct B {
             structs: Vec<(u32, u32)>,
@@ -597,7 +555,7 @@ mod tests {
     #[test]
     fn variables_split_by_their_values_type() {
         let bytes = gff3(
-            b"ARE ",
+            *b"ARE ",
             vec![
                 ("Tag", F::Str("circle")),
                 (
@@ -627,7 +585,7 @@ mod tests {
     #[test]
     fn objects_read_their_kinds_parts() {
         let bytes = gff3(
-            b"ARE ",
+            *b"ARE ",
             vec![
                 (
                     "CreatureList",
@@ -684,7 +642,7 @@ mod tests {
             s
         };
         let bytes = gff3(
-            b"ARE ",
+            *b"ARE ",
             vec![
                 ("SoundList", F::List(vec![sound(Some(9)), sound(Some(-1)), sound(None)])),
                 (
@@ -712,7 +670,7 @@ mod tests {
     /// A GFF3 of another type, and bytes that are no GFF3, are refused.
     #[test]
     fn what_is_no_area_is_refused() {
-        assert!(Area::parse(&gff3(b"UTC ", vec![("Tag", F::Str("x"))])).is_err());
+        assert!(Area::parse(&gff3(*b"UTC ", vec![("Tag", F::Str("x"))])).is_err());
         assert!(Area::parse(b"ARE V3.2").is_err());
     }
 }

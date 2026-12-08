@@ -141,9 +141,35 @@ fn directory_of(path: &Path) -> Option<Directory> {
     Directory::read(&start).ok()
 }
 
+/// Whether a file is a talk table of another language than the active one (matches `Install.cpp::IsOtherLanguage`).
+fn is_other_language_tlk(name: &str, language: &str) -> bool {
+    let Some(stem) = name.strip_suffix(".tlk") else {
+        return false;
+    };
+    let stem = stem.strip_suffix("_f").unwrap_or(stem);
+    let Some((_, code)) = stem.rsplit_once('_') else {
+        return false;
+    };
+    let b = code.as_bytes();
+    let is_code = code == "pseudo"
+        || (b.len() == 5
+            && b[2] == b'-'
+            && b[0].is_ascii_lowercase()
+            && b[1].is_ascii_lowercase()
+            && b[3].is_ascii_lowercase()
+            && b[4].is_ascii_lowercase());
+    is_code && code != language
+}
+
 /// The sources of one of the install's roots (`packages\core` or the campaign's folder), each folder that holds
 /// loose files and each archive a source of its own, named by its path below the game's folder.
-fn add_root(tiers: &mut Tiers, root: &Path, label: &str, place: &dyn Fn(&[&str]) -> Option<(u32, bool)>) {
+fn add_root(
+    tiers: &mut Tiers,
+    root: &Path,
+    label: &str,
+    language: &str,
+    place: &dyn Fn(&[&str]) -> Option<(u32, bool)>,
+) {
     let mut files = Vec::new();
     walk(root, &mut Vec::new(), &mut files);
     // The loose files of each folder, with the folder's priority and tier.
@@ -155,6 +181,9 @@ fn add_root(tiers: &mut Tiers, root: &Path, label: &str, place: &dyn Fn(&[&str])
             continue;
         };
         let file_name = parts.last().expect("a file has a name").clone();
+        if is_other_language_tlk(&file_name.to_ascii_lowercase(), language) {
+            continue;
+        }
         let extension = lowered.last().and_then(|n| n.rsplit_once('.')).map_or("", |(_, e)| e);
         if extension == "erf" || extension == "rim" {
             let Some(directory) = directory_of(&path) else { continue };
@@ -242,12 +271,14 @@ fn compare(chosen: impl Fn(usize, &str) -> bool) {
         &mut tiers,
         &game.join("packages").join("core"),
         "packages/core",
+        &language,
         &|path: &[&str]| core_place(path, &language, &voice, textures),
     );
     add_root(
         &mut tiers,
         &game.join("modules").join("single player"),
         "modules/single player",
+        &language,
         &|path: &[&str]| campaign_place(path, &language, &voice),
     );
     let cache = std::env::temp_dir().join("paragon-index");

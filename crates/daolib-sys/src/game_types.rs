@@ -16,6 +16,8 @@ mod morph;
 mod scripts;
 
 pub use self::area::*;
+#[cfg(test)]
+pub(crate) use self::assets::DEFAULT_CLEARANCE;
 pub use self::assets::*;
 pub use self::character::*;
 pub use self::gff4_file::*;
@@ -64,5 +66,58 @@ impl Tables {
     /// A merged table by its m2da_base number.
     pub(crate) fn worksheet(&self, index: &Index, worksheet: i32) -> Option<&m2da::Merged> {
         self.store(index).find_table(worksheet)
+    }
+}
+
+/// A data table's cell, as `effect.rs` reads a VFX row (`Index::effect_row`).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Cell {
+    Number(f64),
+    Text(String),
+}
+
+impl Cell {
+    pub(crate) fn number(&self) -> Option<f64> {
+        if let Self::Number(n) = self { Some(*n) } else { None }
+    }
+
+    pub(crate) fn text(&self) -> Option<&str> {
+        if let Self::Text(t) = self { Some(t) } else { None }
+    }
+}
+
+/// A merged table's row read whole (`Index::worksheet_cells`): each cell with its column's hash, in the columns' order.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Row(pub(crate) Vec<(u32, Cell)>);
+
+impl Row {
+    /// The cell of a column by its hash.
+    pub(crate) fn hashed(&self, column: u32) -> Option<&Cell> {
+        self.0.iter().find(|(hash, _)| *hash == column).map(|(_, cell)| cell)
+    }
+}
+
+impl Index {
+    /// The row the game takes of a merged table by its m2da_base ID, by the row's ID, every cell at once.
+    pub(crate) fn worksheet_cells(&self, worksheet: i32, id: i32) -> crate::Result<Row> {
+        let _phase = crate::profile::phase("core worksheet_cells");
+        let tables = Tables::of(self);
+        let merged = tables
+            .worksheet(self, worksheet)
+            .ok_or_else(|| Error(format!("no worksheet {worksheet}")))?;
+        let row_idx = merged
+            .find_row(id)
+            .ok_or_else(|| Error(format!("no row {id} in worksheet {worksheet}")))?;
+        let columns = merged.parts().first().map_or(&[][..], |p| p.columns());
+        let cells = columns
+            .iter()
+            .enumerate()
+            .filter_map(|(col_idx, col)| match merged.cell(row_idx, col_idx)? {
+                gda::Cell::Int(n) => Some((col.hash, Cell::Number(n as f64))),
+                gda::Cell::Float(f) => Some((col.hash, Cell::Number(f))),
+                gda::Cell::Text(s) => Some((col.hash, Cell::Text(s))),
+            })
+            .collect();
+        Ok(Row(cells))
     }
 }

@@ -3,7 +3,7 @@
 // whose ffmpeg is built with avcodec and avformat alone). The game's movies (.bik) are read here
 // and handed to Rust as RGBA frames and interleaved float samples, each with its time; the player
 // (crates/paragon/src/video.rs) does the rest.
-#include "daolib_shim.h"
+#include "paragon_native.h"
 
 extern "C"
 {
@@ -93,11 +93,6 @@ struct Item
     std::vector<uint8_t> rgba;
     std::vector<float> samples;
 };
-
-uint8_t Clamp(int v)
-{
-    return static_cast<uint8_t>(v < 0 ? 0 : (v > 255 ? 255 : v));
-}
 
 // One output channel of binkAlpha.psh / binkNoAlpha.psh (shaders.erf; `fxc /dumpbin`: ps_2_0, `dp4 c, (Y, cR, cB, 1)` with the
 // rows c1, c2 and c3 the listing defines), and the 8-bit back buffer's clamp and round of what the pixel shader writes.

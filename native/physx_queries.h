@@ -2,11 +2,13 @@
 // Shapes stay z-up; PhysX's capsule axis conversion belongs only in this adapter.
 #pragma once
 
-#include "dao/core/Collision.h"
+#include "paragon_native.h"
 
 #include <cstddef>
 #include <memory>
 #include <optional>
+#include <span>
+#include <vector>
 
 namespace paragon::physics
 {
@@ -14,26 +16,25 @@ namespace paragon::physics
 // the centre (or capsule endpoint), `b` the box half extents or other endpoint.
 struct Geometry
 {
-    dao::core::collision::Kind kind;
-    dao::core::Point a, b;
+    Kind kind;
+    Point a, b;
     std::array<float, 4> rotation;
     float radius;
 };
 
-std::optional<float> Ray(const Geometry &geometry, const dao::core::Point &from,
-                         const dao::core::Point &direction, float reach);
-bool OverlapsSphere(const Geometry &geometry, const dao::core::Point &centre, float radius);
+std::optional<float> Ray(const Geometry &geometry, const Point &from, const Point &direction, float reach);
+bool OverlapsSphere(const Geometry &geometry, const Point &centre, float radius);
 bool Overlaps(const Geometry &a, const Geometry &b);
 
 struct RayHit
 {
     float distance;
-    dao::core::Point point;
-    dao::core::Point normal;
+    Point point;
+    Point normal;
     bool back;
 };
 
-using WorldBounds = std::array<dao::core::Point, 2>;
+using WorldBounds = std::array<Point, 2>;
 
 // The SDK's standalone bounding-volume hierarchy accelerates analytic shapes
 // without requiring a simulation scene or CUDA. Indices retain the input order.
@@ -44,37 +45,35 @@ class Bounds
     ~Bounds();
     Bounds(const Bounds &) = delete;
     Bounds &operator=(const Bounds &) = delete;
-    std::vector<std::uint32_t> Ray(const dao::core::Point &from, const dao::core::Point &unit, float distance) const;
-    std::vector<std::uint32_t> Overlap(const dao::core::Capsule &capsule) const;
-    std::vector<std::uint32_t> Sweep(const dao::core::Capsule &capsule, const dao::core::Point &motion) const;
+    std::vector<std::uint32_t> Ray(const Point &from, const Point &unit, float distance) const;
+    std::vector<std::uint32_t> Overlap(const Capsule &capsule) const;
+    std::vector<std::uint32_t> Sweep(const Capsule &capsule, const Point &motion) const;
 
   private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
 
-WorldBounds BoundsOf(dao::core::collision::Kind kind, const dao::core::Point &dimensions, float radius, float height,
-                     const dao::core::collision::Pose &pose);
+WorldBounds BoundsOf(Kind kind, const Point &dimensions, float radius, float height, const Pose &pose);
 
 class Mesh
 {
     friend class ControllerScene;
+
   public:
-    explicit Mesh(std::span<const dao::core::Triangle> triangles);
+    explicit Mesh(std::span<const Triangle> triangles);
     ~Mesh();
     Mesh(const Mesh &) = delete;
     Mesh &operator=(const Mesh &) = delete;
     // Each query takes the mesh's pose: a cooked mesh is kept in its own frame and shared by every placement.
-    std::optional<dao::core::SweepHit> Sweep(const dao::core::Capsule &capsule, const dao::core::Point &motion,
-                                             const dao::core::collision::Pose &pose = {}) const;
-    bool Overlaps(const dao::core::Capsule &capsule, const dao::core::collision::Pose &pose = {}) const;
+    std::optional<SweepHit> Sweep(const Capsule &capsule, const Point &motion, const Pose &pose = {}) const;
+    bool Overlaps(const Capsule &capsule, const Pose &pose = {}) const;
     // Whether a triangle of the mesh meets an axis-aligned box of the level, given by its centre and half sizes
     // (NxTriangleMeshShape::overlapAABBTriangles with world space and first contact, the second test of
     // PhysicsScene::OverlapCapsule 0x0082EC20; DAOLib #345).
-    bool MeetsBox(const dao::core::Point &centre, const dao::core::Point &halfExtents,
-                  const dao::core::collision::Pose &pose = {}) const;
-    std::optional<RayHit> Ray(const dao::core::Point &from, const dao::core::Point &unit, float least,
-                              float most, const dao::core::collision::Pose &pose = {}) const;
+    bool MeetsBox(const Point &centre, const Point &halfExtents, const Pose &pose = {}) const;
+    std::optional<RayHit> Ray(const Point &from, const Point &unit, float least, float most,
+                              const Pose &pose = {}) const;
 
   private:
     struct Impl;
@@ -91,32 +90,26 @@ class ControllerScene
     ~ControllerScene();
     ControllerScene(const ControllerScene &) = delete;
     ControllerScene &operator=(const ControllerScene &) = delete;
-    void Add(const Mesh &mesh, std::uint32_t mask, const dao::core::collision::Pose &pose = {});
+    void Add(const Mesh &mesh, std::uint32_t mask, const Pose &pose = {});
     // A solid; a kinematic one (a .phy cobj of MMHNodeCollisionObjType 1, which PhysicsActor::Create makes with
     // NX_BF_KINEMATIC) is a kinematic actor that SetPose moves. Its actor's number, none for a solid with no geometry.
-    std::optional<std::size_t> Add(dao::core::collision::Kind kind, const dao::core::Point &dimensions, float radius,
-                                   float height, const dao::core::collision::Pose &pose, std::uint32_t mask,
-                                   bool kinematic = false);
+    std::optional<std::size_t> Add(Kind kind, const Point &dimensions, float radius, float height, const Pose &pose,
+                                   std::uint32_t mask, bool kinematic = false);
     // A kinematic actor put at a new pose, as PhysicsActor::SetGlobalPose (0x0081E860) puts one where its node is.
-    void SetPose(std::size_t actor, dao::core::collision::Kind kind, const dao::core::Point &dimensions, float radius,
-                 float height, const dao::core::collision::Pose &pose);
-    std::uint32_t Move(const dao::core::Point &centre, float radius, float height, const dao::core::Point &motion,
-                       float step, float skin, float slope, float minDistance, float dt, std::uint32_t mask,
-                       std::span<const dao::core::Capsule> others, dao::core::Point &out);
+    void SetPose(std::size_t actor, Kind kind, const Point &dimensions, float radius, float height, const Pose &pose);
+    std::uint32_t Move(const Point &centre, float radius, float height, const Point &motion, float step, float skin,
+                       float slope, float minDistance, float dt, std::uint32_t mask, std::span<const Capsule> others,
+                       Point &out);
 
   private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
 
-std::optional<dao::core::SweepHit> Sweep(const dao::core::Capsule &capsule, const dao::core::Point &motion,
-                                         dao::core::collision::Kind kind, const dao::core::Point &dimensions,
-                                         float radius, float height, const dao::core::collision::Pose &pose);
-std::optional<dao::core::SweepHit> Sweep(const dao::core::Capsule &capsule, const dao::core::Point &motion,
-                                         const dao::core::Capsule &other);
-bool Overlaps(const dao::core::Capsule &capsule, dao::core::collision::Kind kind, const dao::core::Point &dimensions,
-              float radius, float height, const dao::core::collision::Pose &pose);
-std::optional<RayHit> Ray(const dao::core::Point &from, const dao::core::Point &unit, float least, float most,
-                          dao::core::collision::Kind kind, const dao::core::Point &dimensions, float radius,
-                          float height, const dao::core::collision::Pose &pose);
+std::optional<SweepHit> Sweep(const Capsule &capsule, const Point &motion, Kind kind, const Point &dimensions,
+                              float radius, float height, const Pose &pose);
+std::optional<SweepHit> Sweep(const Capsule &capsule, const Point &motion, const Capsule &other);
+bool Overlaps(const Capsule &capsule, Kind kind, const Point &dimensions, float radius, float height, const Pose &pose);
+std::optional<RayHit> Ray(const Point &from, const Point &unit, float least, float most, Kind kind,
+                          const Point &dimensions, float radius, float height, const Pose &pose);
 } // namespace paragon::physics

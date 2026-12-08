@@ -2,7 +2,7 @@
 //! evaluated at a time into the transforms of the bones the face moves and the face material's emotion weights
 //! (native/daolib_shim.h, "Faces").
 
-use crate::{Error, Result, ffi};
+use crate::{Error, Result};
 use paragon_formats::face_fx;
 
 /// A line's animation set: the animations of its groups, in order.
@@ -57,7 +57,15 @@ impl FaceSet {
 }
 
 /// A bone's transform after the face graph.
-pub type FaceBone = ffi::dl_face_bone;
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FaceBone {
+    pub position: [f32; 3],
+    pub rotation: [f32; 4],
+    pub scale: [f32; 3],
+    pub rotation_delta: [f32; 4],
+    pub node_rotation: [f32; 4],
+    pub position_delta: [f32; 3],
+}
 
 /// What a time of an animation makes of an actor's face.
 #[derive(Clone, Debug, Default)]

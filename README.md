@@ -6,8 +6,8 @@ Today it starts at the game's own menu, makes a hero through character creation,
 
 You need your own copy of Dragon Age: Origins. Paragon reads it from where it is installed; none of the game's files are part of this project.
 
-Building needs Windows, Visual Studio 2022 with its C++ tools, vcpkg and Rust, and a checkout of [DAOLib](https://github.com/Whocares66-Dev/DAOLib), whose core reads the game's formats.
+Building needs Rust, CMake, Ninja, a C++20 compiler (Visual Studio 2022 on Windows or Clang/Xcode on macOS), and FFmpeg (via vcpkg on Windows or Homebrew on macOS).
 
 ## Licence
 
-GPL-3.0-or-later, as DAOLib's core, which Paragon links, is. Paragon also uses FFmpeg (LGPL-2.1-or-later) for the game's movies, PhysX, DirectXTex and Ruffle; the third-party notices give each one's licence, version and source.
+GPL-3.0-or-later. Paragon uses FFmpeg (LGPL-2.1-or-later) for the game's movies, PhysX, and Ruffle; the third-party notices give each one's licence, version and source.

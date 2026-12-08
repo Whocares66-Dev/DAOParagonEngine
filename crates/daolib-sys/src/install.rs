@@ -92,6 +92,7 @@ pub(crate) enum ReadFailure {
     ReadError(String),
 }
 
+#[cfg(test)]
 impl ReadFailure {
     /// Returns `true` when the failure is an I/O read error on an existing file.
     pub(crate) fn is_read_error(&self) -> bool {
@@ -279,6 +280,7 @@ const _: fn() = || {
 impl InstallIndex {
     /// Builds an install index using default options (`Single Player`, `en-us`, `high` textures) with optional
     /// directory cache and plain archive copies directory.
+    #[cfg(test)]
     pub(crate) fn build(
         game: &Path,
         documents: Option<&Path>,
@@ -443,31 +445,6 @@ impl InstallIndex {
     /// Reads the bytes of the first usable copy of `name`, skipping DAOLib plugin overrides.
     pub(crate) fn read_shipped(&self, name: &str) -> Result<Vec<u8>, ReadFailure> {
         self.read_inner(name, true)
-    }
-
-    /// Returns the game install root directory.
-    pub(crate) fn game_dir(&self) -> &Path {
-        &self.game
-    }
-
-    /// Returns the player's Documents profile directory, if provided.
-    pub(crate) fn documents_dir(&self) -> Option<&Path> {
-        self.documents.as_deref()
-    }
-
-    /// Returns the packages listed by the loaded campaign's `.cif`, in lower case.
-    pub(crate) fn packages(&self) -> &[String] {
-        &self.packages
-    }
-
-    /// Returns the active voice language (lower case, e.g. `"en-us"`).
-    pub(crate) fn voice_language(&self) -> &str {
-        &self.options.voice
-    }
-
-    /// Returns the active text/locale language (lower case, e.g. `"en-us"`).
-    pub(crate) fn text_language(&self) -> &str {
-        &self.options.language
     }
 
     /// Every file of a type (`extension` with its dot, any case) the game has a copy of, in the order the game lists
@@ -1995,6 +1972,7 @@ fn read_str(bytes: &[u8], at: &mut usize) -> Option<String> {
 // ---------------------------------------------------------------------------
 
 /// Maps a 2-letter setup language code to the game's locale code (`CodeToLocaleName`, 0x00402390).
+#[cfg(test)]
 pub(crate) fn setup_language_code(setup: &str) -> &'static str {
     match setup.to_ascii_lowercase().as_str() {
         "en" => "en-us",

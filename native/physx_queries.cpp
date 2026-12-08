@@ -35,7 +35,6 @@ namespace paragon::physics
 {
 namespace
 {
-namespace core = dao::core;
 using namespace physx;
 static_assert(PX_PHYSICS_VERSION == ((5 << 24) | (9 << 16) | (1 << 8)));
 
@@ -99,21 +98,21 @@ std::mutex &ControllerLock()
     return mutex;
 }
 
-PxVec3 Vector(const core::Point &v)
+PxVec3 Vector(const Point &v)
 {
     return {v[0], v[1], v[2]};
 }
-core::Point Point(const PxVec3 &v)
+Point ToPoint(const PxVec3 &v)
 {
     return {v.x, v.y, v.z};
 }
 
-struct Capsule
+struct PxCapsule
 {
     PxCapsuleGeometry geometry;
     PxTransform pose;
 
-    explicit Capsule(const core::Capsule &c)
+    explicit PxCapsule(const paragon::physics::Capsule &c)
     {
         const auto a = Vector(c.p0), b = Vector(c.p1);
         const auto axis = b - a;
@@ -125,7 +124,7 @@ struct Capsule
     }
 };
 
-PxTransform Transform(const core::collision::Pose &p)
+PxTransform Transform(const Pose &p)
 {
     const auto &r = p.rotation;
     // DAO stores rows; PxMat33's constructor takes columns.
@@ -147,7 +146,7 @@ std::optional<Primitive> PrimitiveOf(const Geometry &g)
         return std::nullopt;
     switch (g.kind)
     {
-    case core::collision::Kind::Sphere: {
+    case Kind::Sphere: {
         const PxSphereGeometry sphere(g.radius);
         if (!sphere.isValid())
             return std::nullopt;
@@ -155,18 +154,18 @@ std::optional<Primitive> PrimitiveOf(const Geometry &g)
         result.pose = PxTransform(Vector(g.a));
         break;
     }
-    case core::collision::Kind::Capsule: {
+    case Kind::Capsule: {
         if (!(Vector(g.b) - Vector(g.a)).isFinite() ||
             !std::isfinite((Vector(g.b) - Vector(g.a)).magnitude()))
             return std::nullopt;
-        const Capsule capsule(core::Capsule{g.a, g.b, g.radius});
+        const PxCapsule capsule(Capsule{g.a, g.b, g.radius});
         if (!capsule.geometry.isValid() || !capsule.pose.isValid())
             return std::nullopt;
         result.geometry.storeAny(capsule.geometry);
         result.pose = capsule.pose;
         break;
     }
-    case core::collision::Kind::Box: {
+    case Kind::Box: {
         const PxBoxGeometry box(Vector(g.b));
         PxQuat rotation(g.rotation[0], g.rotation[1], g.rotation[2], g.rotation[3]);
         if (!box.isValid() || !rotation.isFinite() || !std::isfinite(rotation.magnitudeSquared()) ||
@@ -183,28 +182,28 @@ std::optional<Primitive> PrimitiveOf(const Geometry &g)
     return result;
 }
 
-std::optional<Primitive> PrimitiveOf(core::collision::Kind kind, const core::Point &dimensions, float radius,
-                                     float height, const core::collision::Pose &pose)
+std::optional<Primitive> PrimitiveOf(Kind kind, const Point &dimensions, float radius,
+                                     float height, const Pose &pose)
 {
     Primitive result;
     result.pose = Transform(pose);
     switch (kind)
     {
-    case core::collision::Kind::Box: {
+    case Kind::Box: {
         const PxBoxGeometry geometry(Vector(dimensions));
         if (!geometry.isValid())
             return std::nullopt;
         result.geometry.storeAny(geometry);
         break;
     }
-    case core::collision::Kind::Sphere: {
+    case Kind::Sphere: {
         const PxSphereGeometry geometry(radius);
         if (!geometry.isValid())
             return std::nullopt;
         result.geometry.storeAny(geometry);
         break;
     }
-    case core::collision::Kind::Capsule: {
+    case Kind::Capsule: {
         const PxCapsuleGeometry geometry(radius, height * 0.5F);
         if (!geometry.isValid())
             return std::nullopt;
@@ -219,15 +218,15 @@ std::optional<Primitive> PrimitiveOf(core::collision::Kind kind, const core::Poi
     return result;
 }
 
-bool Overlap(const core::Capsule &capsule, const PxGeometry &target, const PxTransform &pose)
+bool Overlap(const Capsule &capsule, const PxGeometry &target, const PxTransform &pose)
 {
     const auto runtime = GetRuntime();
-    const Capsule moving(capsule);
+    const PxCapsule moving(capsule);
     return moving.geometry.isValid() && moving.pose.isValid() && pose.isValid() &&
            PxGeometryQuery::overlap(moving.geometry, moving.pose, target, pose);
 }
 
-std::optional<RayHit> Raycast(const core::Point &from, const core::Point &unit, float least, float most,
+std::optional<RayHit> Raycast(const Point &from, const Point &unit, float least, float most,
                               const PxGeometry &geometry, const PxTransform &pose)
 {
     const auto runtime = GetRuntime();
@@ -253,7 +252,7 @@ std::optional<RayHit> Raycast(const core::Point &from, const core::Point &unit, 
         // authored face orientation before that flip (0x00685430; #285).
         if (normal.z < 0)
             normal = -normal;
-        result = RayHit{distance, Point(origin + direction * distance), Point(normal), back};
+        result = RayHit{distance, ToPoint(origin + direction * distance), ToPoint(normal), back};
     };
     PxGeomRaycastHit hit;
     const auto flags = PxHitFlag::eDEFAULT | PxHitFlag::eMESH_BOTH_SIDES;
@@ -284,13 +283,13 @@ std::optional<RayHit> Raycast(const core::Point &from, const core::Point &unit, 
     return result;
 }
 
-std::optional<core::SweepHit> Cast(const core::Capsule &capsule, const core::Point &motion, const PxGeometry &target,
+std::optional<SweepHit> Cast(const Capsule &capsule, const Point &motion, const PxGeometry &target,
                                    const PxTransform &pose)
 {
     const auto runtime = GetRuntime();
     const auto delta = Vector(motion);
     const float distance = delta.magnitude();
-    const Capsule moving(capsule);
+    const PxCapsule moving(capsule);
     if (!std::isfinite(distance) || distance <= 0 || !delta.isFinite() || !moving.geometry.isValid() ||
         !moving.pose.isValid() || !pose.isValid())
         return std::nullopt;
@@ -301,12 +300,12 @@ std::optional<core::SweepHit> Cast(const core::Capsule &capsule, const core::Poi
     // Initial overlaps have no valid contact point. The controller drops t=0
     // below; do not read an unspecified PhysX hit position in that case.
     const bool initial = hit.hadInitialOverlap();
-    return core::SweepHit{hit.distance / distance, initial ? capsule.p0 : Point(hit.position), Point(hit.normal),
+    return SweepHit{hit.distance / distance, initial ? capsule.p0 : ToPoint(hit.position), ToPoint(hit.normal),
                           initial};
 }
 } // namespace
 
-std::optional<float> Ray(const Geometry &geometry, const core::Point &from, const core::Point &direction, float reach)
+std::optional<float> Ray(const Geometry &geometry, const Point &from, const Point &direction, float reach)
 {
     const auto runtime = GetRuntime();
     const auto target = PrimitiveOf(geometry);
@@ -329,7 +328,7 @@ std::optional<float> Ray(const Geometry &geometry, const core::Point &from, cons
     return hit.distance;
 }
 
-bool OverlapsSphere(const Geometry &geometry, const core::Point &centre, float radius)
+bool OverlapsSphere(const Geometry &geometry, const Point &centre, float radius)
 {
     const auto runtime = GetRuntime();
     const auto target = PrimitiveOf(geometry);
@@ -400,7 +399,7 @@ struct OverlapCandidates : physx::PxBVH::OverlapCallback
 };
 } // namespace
 
-std::vector<std::uint32_t> Bounds::Ray(const core::Point &from, const core::Point &unit, float distance) const
+std::vector<std::uint32_t> Bounds::Ray(const Point &from, const Point &unit, float distance) const
 {
     RayCandidates hits;
     if (impl_->bvh && distance > 0)
@@ -409,9 +408,9 @@ std::vector<std::uint32_t> Bounds::Ray(const core::Point &from, const core::Poin
     return hits.indices;
 }
 
-std::vector<std::uint32_t> Bounds::Overlap(const core::Capsule &capsule) const
+std::vector<std::uint32_t> Bounds::Overlap(const Capsule &capsule) const
 {
-    const Capsule query(capsule);
+    const PxCapsule query(capsule);
     OverlapCandidates hits;
     if (impl_->bvh && query.geometry.isValid() && query.pose.isValid())
         impl_->bvh->overlap(query.geometry, query.pose, hits);
@@ -419,13 +418,13 @@ std::vector<std::uint32_t> Bounds::Overlap(const core::Capsule &capsule) const
     return hits.indices;
 }
 
-std::vector<std::uint32_t> Bounds::Sweep(const core::Capsule &capsule, const core::Point &motion) const
+std::vector<std::uint32_t> Bounds::Sweep(const Capsule &capsule, const Point &motion) const
 {
     const auto delta = Vector(motion);
     const float length = delta.magnitude();
     if (length <= 0)
         return Overlap(capsule);
-    const Capsule query(capsule);
+    const PxCapsule query(capsule);
     RayCandidates hits;
     if (impl_->bvh && std::isfinite(length) && query.geometry.isValid() && query.pose.isValid())
         impl_->bvh->sweep(query.geometry, query.pose, delta / length, length, hits);
@@ -433,15 +432,15 @@ std::vector<std::uint32_t> Bounds::Sweep(const core::Capsule &capsule, const cor
     return hits.indices;
 }
 
-WorldBounds BoundsOf(core::collision::Kind kind, const core::Point &dimensions, float radius, float height,
-                     const core::collision::Pose &pose)
+WorldBounds BoundsOf(Kind kind, const Point &dimensions, float radius, float height,
+                     const Pose &pose)
 {
     const auto runtime = GetRuntime();
     const auto shape = PrimitiveOf(kind, dimensions, radius, height, pose);
     physx::PxBounds3 bounds;
     if (!shape || !physx::PxGeometryQuery::computeGeomBounds(bounds, shape->geometry.any(), shape->pose))
         return {};
-    return {Point(bounds.minimum), Point(bounds.maximum)};
+    return {ToPoint(bounds.minimum), ToPoint(bounds.maximum)};
 }
 
 struct Mesh::Impl
@@ -456,7 +455,7 @@ struct Mesh::Impl
     }
 };
 
-Mesh::Mesh(std::span<const core::Triangle> triangles) : impl_(std::make_unique<Impl>())
+Mesh::Mesh(std::span<const Triangle> triangles) : impl_(std::make_unique<Impl>())
 {
     if (triangles.empty() || triangles.size() > std::numeric_limits<physx::PxU32>::max() / 3)
         throw std::runtime_error("invalid PhysX triangle count");
@@ -585,7 +584,7 @@ ControllerScene::ControllerScene() : impl_(std::make_unique<Impl>())
 
 ControllerScene::~ControllerScene() = default;
 
-void ControllerScene::Add(const Mesh &mesh, std::uint32_t mask, const core::collision::Pose &pose)
+void ControllerScene::Add(const Mesh &mesh, std::uint32_t mask, const Pose &pose)
 {
     const physx::PxTriangleMeshGeometry geometry(mesh.impl_->mesh, physx::PxMeshScale(),
                                                  physx::PxMeshGeometryFlag::eDOUBLE_SIDED);
@@ -593,8 +592,8 @@ void ControllerScene::Add(const Mesh &mesh, std::uint32_t mask, const core::coll
     impl_->Add(geometry, Transform(pose), mask);
 }
 
-std::optional<std::size_t> ControllerScene::Add(core::collision::Kind kind, const core::Point &dimensions,
-                                               float radius, float height, const core::collision::Pose &pose,
+std::optional<std::size_t> ControllerScene::Add(Kind kind, const Point &dimensions,
+                                               float radius, float height, const Pose &pose,
                                                std::uint32_t mask, bool kinematic)
 {
     const auto primitive = PrimitiveOf(kind, dimensions, radius, height, pose);
@@ -604,8 +603,8 @@ std::optional<std::size_t> ControllerScene::Add(core::collision::Kind kind, cons
     return impl_->Add(primitive->geometry.any(), primitive->pose, mask, kinematic);
 }
 
-void ControllerScene::SetPose(std::size_t actor, core::collision::Kind kind, const core::Point &dimensions,
-                              float radius, float height, const core::collision::Pose &pose)
+void ControllerScene::SetPose(std::size_t actor, Kind kind, const Point &dimensions,
+                              float radius, float height, const Pose &pose)
 {
     const auto primitive = PrimitiveOf(kind, dimensions, radius, height, pose);
     const std::lock_guard lock(ControllerLock());
@@ -613,11 +612,11 @@ void ControllerScene::SetPose(std::size_t actor, core::collision::Kind kind, con
         impl_->actors[actor]->setGlobalPose(primitive->pose);
 }
 
-std::uint32_t ControllerScene::Move(const core::Point &centre, float radius, float height, const core::Point &motion,
+std::uint32_t ControllerScene::Move(const Point &centre, float radius, float height, const Point &motion,
                                     float step, float skin, float slope, float minDistance, float dt, std::uint32_t mask,
-                                    std::span<const core::Capsule> others, core::Point &out)
+                                    std::span<const Capsule> others, Point &out)
 {
-    const auto position = [](const core::Point &p) { return physx::PxExtendedVec3(p[0], p[1], p[2]); };
+    const auto position = [](const Point &p) { return physx::PxExtendedVec3(p[0], p[1], p[2]); };
     // Held through the whole move: it makes and releases controllers and changes this manager's observed objects,
     // which another scene's releases read (ControllerLock).
     const std::lock_guard lock(ControllerLock());
@@ -679,13 +678,13 @@ std::uint32_t ControllerScene::Move(const core::Point &centre, float radius, flo
     return flags;
 }
 
-bool Mesh::Overlaps(const core::Capsule &capsule, const core::collision::Pose &pose) const
+bool Mesh::Overlaps(const Capsule &capsule, const Pose &pose) const
 {
     const physx::PxTriangleMeshGeometry geometry(impl_->mesh);
     return Overlap(capsule, geometry, Transform(pose));
 }
 
-bool Mesh::MeetsBox(const core::Point &centre, const core::Point &halfExtents, const core::collision::Pose &pose) const
+bool Mesh::MeetsBox(const Point &centre, const Point &halfExtents, const Pose &pose) const
 {
     const auto runtime = GetRuntime();
     // PhysX 5's box takes positive half sizes; 2.8's AABB test takes a flat one too. A half size of 0 (a capsule of no
@@ -699,15 +698,15 @@ bool Mesh::MeetsBox(const core::Point &centre, const core::Point &halfExtents, c
            physx::PxGeometryQuery::overlap(box, at, geometry, placed);
 }
 
-std::optional<RayHit> Mesh::Ray(const core::Point &from, const core::Point &unit, float least, float most,
-                              const core::collision::Pose &pose) const
+std::optional<RayHit> Mesh::Ray(const Point &from, const Point &unit, float least, float most,
+                              const Pose &pose) const
 {
     const physx::PxTriangleMeshGeometry geometry(impl_->mesh);
     return Raycast(from, unit, least, most, geometry, Transform(pose));
 }
 
-std::optional<core::SweepHit> Mesh::Sweep(const core::Capsule &capsule, const core::Point &motion,
-                                         const core::collision::Pose &pose) const
+std::optional<SweepHit> Mesh::Sweep(const Capsule &capsule, const Point &motion,
+                                         const Pose &pose) const
 {
     // The controller and camera mesh sweeps are two-sided. Ray backface policy
     // is separate: Ray() recovers authored winding from the SDK's hit triangle.
@@ -716,32 +715,32 @@ std::optional<core::SweepHit> Mesh::Sweep(const core::Capsule &capsule, const co
     return Cast(capsule, motion, geometry, Transform(pose));
 }
 
-std::optional<core::SweepHit> Sweep(const core::Capsule &capsule, const core::Point &motion, core::collision::Kind kind,
-                                    const core::Point &dimensions, float radius, float height,
-                                    const core::collision::Pose &pose)
+std::optional<SweepHit> Sweep(const Capsule &capsule, const Point &motion, Kind kind,
+                                    const Point &dimensions, float radius, float height,
+                                    const Pose &pose)
 {
     const auto target = PrimitiveOf(kind, dimensions, radius, height, pose);
     return target ? Cast(capsule, motion, target->geometry.any(), target->pose) : std::nullopt;
 }
 
-bool Overlaps(const core::Capsule &capsule, core::collision::Kind kind, const core::Point &dimensions, float radius,
-              float height, const core::collision::Pose &pose)
+bool Overlaps(const Capsule &capsule, Kind kind, const Point &dimensions, float radius,
+              float height, const Pose &pose)
 {
     const auto target = PrimitiveOf(kind, dimensions, radius, height, pose);
     return target && Overlap(capsule, target->geometry.any(), target->pose);
 }
 
-std::optional<RayHit> Ray(const core::Point &from, const core::Point &unit, float least, float most,
-                          core::collision::Kind kind, const core::Point &dimensions, float radius, float height,
-                          const core::collision::Pose &pose)
+std::optional<RayHit> Ray(const Point &from, const Point &unit, float least, float most,
+                          Kind kind, const Point &dimensions, float radius, float height,
+                          const Pose &pose)
 {
     const auto target = PrimitiveOf(kind, dimensions, radius, height, pose);
     return target ? Raycast(from, unit, least, most, target->geometry.any(), target->pose) : std::nullopt;
 }
 
-std::optional<core::SweepHit> Sweep(const core::Capsule &capsule, const core::Point &motion, const core::Capsule &other)
+std::optional<SweepHit> Sweep(const Capsule &capsule, const Point &motion, const Capsule &other)
 {
-    const Capsule target(other);
+    const PxCapsule target(other);
     return target.geometry.isValid() ? Cast(capsule, motion, target.geometry, target.pose) : std::nullopt;
 }
 } // namespace paragon::physics
