@@ -13,6 +13,7 @@ use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object::place::Place;
 use paragon_core::world::state::object_table::{ObjectId, Objects};
+use std::collections::VecDeque;
 
 /// The doors written again as a conversation or a cutscene begins or ends (`GameModeController::ShowRoofsForScene`
 /// 0x006403F0, which the two modes' entry and leaving call): core's `show_doors_for_scene` at each edge of the game
@@ -68,11 +69,14 @@ pub(crate) fn show_doors_for_scene(
         let blocks =
             paragon_core::world::objects::door::door_blocks_sight(Some(placeable), activity, Some(&model), Some(&data));
         // At entry doors are opaque; at exit their state supplies the open-door alpha again.
-        model.fade_scale = if !blocks && !now {
+        let fade_scale = if !blocks && !now {
             paragon_core::world::objects::door::OPEN_DOOR_ALPHA
         } else {
             1.0
         };
+        if model.fade_scale != fade_scale {
+            model.fade_scale = fade_scale;
+        }
     }
 }
 
@@ -111,6 +115,7 @@ pub(crate) fn fade_placeables(
     placeables: Query<(Entity, &Draws), With<PlaceableRest>>,
     ids: Query<&ObjectId>,
     mut alphas: Local<Vec<(Entity, f32)>>,
+    mut descendants: Local<VecDeque<Entity>>,
 ) {
     super::placeable_alphas(access.p0(), &placeables, &ids, &mut alphas);
     let FadePlaceables {
@@ -124,11 +129,11 @@ pub(crate) fn fade_placeables(
         if given.get(&entity).copied().unwrap_or(1.0) == alpha {
             continue;
         }
-        for part in children.iter_descendants(entity) {
+        crate::world::rooms::for_each_descendant(&children, &mut descendants, entity, |part| {
             if let Ok((mut materials, faded)) = meshes.get_mut(part) {
                 assets.set(&mut commands, part, &mut materials, faded, alpha, FadeMode::Model);
             }
-        }
+        });
         given.insert(entity, alpha);
     }
 }

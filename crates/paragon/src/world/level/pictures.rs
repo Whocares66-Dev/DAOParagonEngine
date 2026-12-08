@@ -21,24 +21,25 @@ pub(crate) fn decode_color_as_srgb() -> bool {
 /// Material slots whose RGB channels carry authored sRGB color. Hardware `*Srgb` formats decode RGB
 /// to linear while keeping alpha linear (preserving `mml_tSpecularMask`'s alpha gloss exponent).
 pub(crate) fn slot_is_color_texture(slot: &str) -> bool {
-    matches!(
-        slot.to_ascii_lowercase().as_str(),
-        "mml_tdiffuse"
-            | "mml_tdiffusemap"
-            | "mml_tcolormap"
-            | "mml_tcolortexture"
-            | "mml_tdecal"
-            | "mml_trmpdecal"
-            | "mml_theraldrymap"
-            | "mml_tspecularmask"
-            | "mml_temissive"
-            | "mml_temissivemap"
-            | "mml_temissivemask"
-            | "mml_tlightmap"
-            | "palette"
-            | "lowlodmap"
-            | "celestialbody"
-    )
+    [
+        "mml_tdiffuse",
+        "mml_tdiffusemap",
+        "mml_tcolormap",
+        "mml_tcolortexture",
+        "mml_tdecal",
+        "mml_trmpdecal",
+        "mml_theraldrymap",
+        "mml_tspecularmask",
+        "mml_temissive",
+        "mml_temissivemap",
+        "mml_temissivemask",
+        "mml_tlightmap",
+        "palette",
+        "lowlodmap",
+        "celestialbody",
+    ]
+    .iter()
+    .any(|color_slot| slot.eq_ignore_ascii_case(color_slot))
 }
 
 /// PARAGON_PROFILE: each bake reused, as often as it was (issue #93). The load's picture hash counts a reused picture
@@ -114,9 +115,6 @@ pub(super) struct Pending {
     pub(super) task: Work,
 }
 
-/// What makes a load's pictures (from the install).
-type PictureWork = Box<dyn FnOnce() -> Result<Vec<Image>, String> + Send>;
-
 /// A picture's work, on the pool or (PARAGON_LOAD_SYNC, for comparing) done at once.
 pub(super) enum Work {
     Pool(crate::world::pool::Waiting<Result<Vec<Image>, String>>),
@@ -125,7 +123,7 @@ pub(super) enum Work {
 
 impl Work {
     /// The work begun: on the pool, or at once with PARAGON_LOAD_SYNC.
-    fn start(work: PictureWork) -> Self {
+    fn start(work: impl FnOnce() -> Result<Vec<Image>, String> + Send + 'static) -> Self {
         if std::env::var_os("PARAGON_LOAD_SYNC").is_some() {
             Self::Done(work())
         } else {
@@ -199,20 +197,15 @@ pub(super) fn put_pictures(
 }
 
 impl Loader<'_> {
-    /// `count` pictures made by `work` on the task pool, under handles reserved now and filled by [`Self::finish`].
-    fn later(
-        &mut self,
-        count: usize,
-        work: impl FnOnce(&Index) -> Result<Vec<Image>, String> + Send + 'static,
-    ) -> Vec<Handle<Image>> {
-        let handles: Vec<Handle<Image>> = (0..count).map(|_| self.images.reserve_handle()).collect();
+    /// A picture made by `work` on the task pool, under a handle reserved now and filled by [`Self::finish`].
+    fn later(&mut self, work: impl FnOnce(&Index) -> Result<Image, String> + Send + 'static) -> Handle<Image> {
+        let handle = self.images.reserve_handle();
         let install = self.shared.clone();
-        let work: PictureWork = Box::new(move || work(&install));
         self.pending.push(Pending {
-            handles: handles.clone(),
-            task: Work::start(work),
+            handles: vec![handle.clone()],
+            task: Work::start(move || work(&install).map(|image| vec![image])),
         });
-        handles
+        handle
     }
 
     /// A texture a material object names, with sRGB decoding when requested. TextureManager::Load (GOG 0x00845D80,
@@ -255,7 +248,7 @@ impl Loader<'_> {
             return found.clone();
         }
         let image = match texture_manager_load(name, |f| self.install.has(f)) {
-            TextureLoad::File(file) => self.read_image_later(file, srgb, sampler),
+            TextureLoad::File(file) => Some(self.read_image_later(file, srgb, sampler)),
             TextureLoad::Missing => {
                 self.cache
                     .missing
@@ -285,7 +278,7 @@ impl Loader<'_> {
         }
         // A texture the install has no copy of is missing now, as it was.
         let image = if self.install.has(&key.0) {
-            self.read_image_later(key.0.clone(), srgb, sampler)
+            Some(self.read_image_later(key.0.clone(), srgb, sampler))
         } else {
             self.cache.missing.push(format!("{}: no resource {}", key.0, key.0));
             None
@@ -295,19 +288,16 @@ impl Loader<'_> {
     }
 
     /// The texture `file` of the install, read and decoded on the pool.
-    fn read_image_later(&mut self, file: String, srgb: bool, sampler: Sampler) -> Option<Handle<Image>> {
-        self.later(1, move |install| {
-            read_image_sampled(install, &file, srgb, sampler).map(|i| vec![i])
-        })
-        .pop()
+    fn read_image_later(&mut self, file: String, srgb: bool, sampler: Sampler) -> Handle<Image> {
+        self.later(move |install| read_image_sampled(install, &file, srgb, sampler))
     }
 
     /// A texture `name` bound to a material object's (`material`, a .mao's name) parameter `slot`, under the sampler
     /// its pass gives that parameter ([`Self::object_image`]); DefaultState.sta's where the object does not load.
     pub(super) fn material_texture(&mut self, material: &str, slot: &str, name: &str) -> Option<Handle<Image>> {
         let lower = material.to_ascii_lowercase();
-        let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
-        match self.object(&key) {
+        let key = lower.strip_suffix(".mao").unwrap_or(&lower);
+        match self.object(key) {
             Some(object) => self.object_image(&object, slot, name),
             None => self.image(name, decode_color_as_srgb() && slot_is_color_texture(slot)),
         }
@@ -335,15 +325,12 @@ impl Loader<'_> {
     pub(super) fn probe_cube(&mut self, lighting: &ObjectLighting) -> Handle<Image> {
         let Some(name) = lighting
             .probe
-            .map(|i| self.probes[i].cube.clone())
+            .map(|i| self.probes[i].cube.as_str())
             .filter(|c| !c.is_empty())
         else {
             return self.defaults.black_cube.clone();
         };
-        let mut file = name.to_ascii_lowercase();
-        if !file.ends_with(".dds") {
-            file.push_str(".dds");
-        }
+        let file = Self::dds(name);
         if let Some(found) = self.cache.cubes.get(&file) {
             return found.clone().unwrap_or_else(|| self.defaults.black_cube.clone());
         }
@@ -362,14 +349,13 @@ impl Loader<'_> {
     pub(super) fn bake(&mut self, kind: Bake, look: &convert::FaceLook) -> Handle<Image> {
         let look = look.clone();
         let srgb = decode_color_as_srgb();
-        self.later(1, move |install| {
+        self.later(move |install| {
             let mut image = baked(install, kind, &look)?;
             if !srgb {
                 image.texture_descriptor.format = bevy::render::render_resource::TextureFormat::Rgba8Unorm;
             }
-            Ok(vec![image])
+            Ok(image)
         })
-        .remove(0)
     }
 }
 

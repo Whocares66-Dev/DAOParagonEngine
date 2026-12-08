@@ -51,9 +51,11 @@ use crate::scripting::Draws;
 use crate::scripting::install_data::InstallData;
 use crate::world::level::{Install, LevelName, ShownArea};
 use bevy::asset::{UntypedAssetId, UntypedHandle};
-use bevy::ecs::system::SystemParam;
-use bevy::platform::collections::{HashMap, HashSet};
+use bevy::ecs::system::{Deferred, SystemBuffer, SystemMeta, SystemParam};
+use bevy::ecs::world::DeferredWorld;
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use std::collections::{HashSet, VecDeque};
 use std::ops::{Deref, DerefMut};
 
 // The room rules (the script object state keys of a placeable's RoomIDs, the states, the darkness fade, the walk of the
@@ -65,7 +67,7 @@ use paragon_core::world::WorldState;
 use paragon_core::world::objects::door::door_blocks_sight;
 use paragon_core::world::objects::placeable::Placeable;
 use paragon_core::world::resources::AreaObjects;
-use paragon_core::world::rooms::{Door, collect_doors, gather_member_rooms, room_shown, update_room_visibility};
+use paragon_core::world::rooms::{Door, collect_doors, room_shown, update_room_visibility};
 use paragon_core::world::state::activity::Activity;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object::{Object, ObjectType};
@@ -150,7 +152,10 @@ impl DerefMut for RoomVisibility {
 
 /// The shown area's party rooms, when the layout runs room visibility.
 #[derive(Resource, Default)]
-pub(crate) struct RoomParty(Option<(u32, Vec<i32>)>);
+pub(crate) struct RoomParty {
+    area: Option<u32>,
+    rooms: Vec<i32>,
+}
 
 /// Takes the level's room graph when the ground changes and resolves the party's rooms using Ground's cached rays.
 fn prepare_rooms(
@@ -164,9 +169,9 @@ fn prepare_rooms(
     state: Option<Res<WorldState>>,
     time: Option<Res<Time<crate::frame::Frame>>>,
 ) {
-    {
+    let (area, ground, party, mut rooms) = {
         let (mut vis, mut input) = access.p1();
-        input.0 = None;
+        input.area = None;
         if state.is_none() || time.is_none() {
             return;
         }
@@ -195,18 +200,32 @@ fn prepare_rooms(
                 paragon_core::world::World::from_ecs_mut(world).mark_rooms_changed(area);
             });
         }
-        if ground.chunked() || vis.sees.is_empty() || party.as_ref().is_none_or(|p| p.membership.active().is_empty()) {
+        let Some(party) = party.as_ref().filter(|p| !p.membership.active().is_empty()) else {
+            vis.disengage();
+            return;
+        };
+        if ground.chunked() || vis.sees.is_empty() {
             vis.disengage();
             return;
         }
-    }
-    let (Some(area), Some(ground), Some(party)) = (area.and_then(|s| s.0), ground, party) else {
-        return;
+        (area, ground, party, std::mem::take(&mut input.rooms))
     };
     let rules = paragon_core::world::World::from_ecs(access.p0());
-    let rooms = gather_member_rooms(party.membership.active(), |id| ground.room_of(rules, id));
+    rooms.clear();
+    // Keep each member's room once, in party order, as in core's gather_member_rooms.
+    for room in party
+        .membership
+        .active()
+        .iter()
+        .filter_map(|&id| ground.room_of(rules, id))
+    {
+        if !rooms.contains(&room) {
+            rooms.push(room);
+        }
+    }
     let (_, mut input) = access.p1();
-    input.0 = Some((area, rooms));
+    input.area = Some(area);
+    input.rooms = rooms;
 }
 
 /// The rule inputs for a registered door. An existing object without the parts of a door does not block sight.
@@ -231,12 +250,12 @@ pub(crate) fn update_rooms(
     parts: Query<DoorParts>,
     mut doors: Local<Vec<Door>>,
 ) {
-    let (Some((area, party)), Some(mut areas), Some(table), Some(install), Some(mode), Some(time)) =
-        (&party.0, areas, table, install, mode, time)
+    let (Some(area), Some(mut areas), Some(table), Some(install), Some(mode), Some(time)) =
+        (party.area, areas, table, install, mode, time)
     else {
         return;
     };
-    let area = *area;
+    let party = &party.rooms;
     if table
         .entity(area)
         .and_then(|entity| parts.get(entity).ok())
@@ -270,8 +289,9 @@ fn hide_unseen_objects(
     ground: Option<Res<Ground>>,
     drawings: Query<&Draws>,
     objects: Query<&Object>,
+    mut hidden: Local<HashSet<u32>>,
 ) {
-    let (Some(_), Some(ground)) = (&party.0, ground) else {
+    let (Some(_), Some(ground)) = (party.area, ground) else {
         return;
     };
     let world = access.p0();
@@ -280,22 +300,20 @@ fn hide_unseen_objects(
         return;
     }
     let rules = paragon_core::world::World::from_ecs(world);
-    let hidden = drawings
-        .iter()
-        .filter_map(|drawn| {
-            let object = objects.get(drawn.0).ok()?;
-            if matches!(object.kind, ObjectType::Creature | ObjectType::Placeable) {
-                return None;
-            }
-            let rooms = rules
-                .placeable(object.id)
-                .map(|p| (p.rooms.room_1, p.rooms.room_2))
-                .filter(|&(a, b)| a >= 0 && b >= 0 && a != b);
-            vis.unseen(rooms, || ground.room_of(rules, object.id))
-                .then_some(object.id)
-        })
-        .collect();
-    access.p1().hidden = hidden;
+    hidden.clear();
+    hidden.extend(drawings.iter().filter_map(|drawn| {
+        let object = objects.get(drawn.0).ok()?;
+        if matches!(object.kind, ObjectType::Creature | ObjectType::Placeable) {
+            return None;
+        }
+        let rooms = rules
+            .placeable(object.id)
+            .map(|p| (p.rooms.room_1, p.rooms.room_2))
+            .filter(|&(a, b)| a >= 0 && b >= 0 && a != b);
+        vis.unseen(rooms, || ground.room_of(rules, object.id))
+            .then_some(object.id)
+    }));
+    std::mem::swap(&mut *hidden, &mut access.p1().hidden);
 }
 
 /// Tints handed from the core client rule to the renderer, reusing their storage each frame.
@@ -315,9 +333,9 @@ struct PlaceableTint<'w, 's> {
 /// Finds drawn placeables' rooms on the world clock and schedules the core client update before tinting.
 fn placeable_ai_updates(
     world: &World,
-    mut commands: Commands,
     drawings: Query<(Entity, &Draws)>,
     ids: Query<&ObjectId>,
+    mut updates: Deferred<PlaceableUpdates>,
 ) {
     if !world.contains_resource::<WorldState>()
         || !world.contains_resource::<RoomVisibility>()
@@ -331,43 +349,69 @@ fn placeable_ai_updates(
         return;
     }
     let ground = Ground::walk_of(world);
-    let updates: Vec<_> = drawings
-        .iter()
-        .filter_map(|(entity, drawn)| {
-            let id = drawn.id_in(&ids)?;
-            rules.get(id).filter(|o| o.kind == ObjectType::Placeable)?;
-            let door = rules
-                .place(id)
-                .and_then(|place| rules.area_rooms(place.area))
-                .is_some_and(|rooms| rooms.is_door(id));
-            let room = ground.and_then(|g| g.room_of(rules, id));
-            Some((entity, id, door, room))
-        })
-        .collect();
-    if updates.is_empty() {
-        return;
+    updates.0.extend(drawings.iter().filter_map(|(entity, drawn)| {
+        let id = drawn.id_in(&ids)?;
+        rules.get(id).filter(|o| o.kind == ObjectType::Placeable)?;
+        let door = rules
+            .place(id)
+            .and_then(|place| rules.area_rooms(place.area))
+            .is_some_and(|rooms| rooms.is_door(id));
+        let room = ground.and_then(|g| g.room_of(rules, id));
+        Some(PlaceableUpdate { entity, id, door, room })
+    }));
+}
+
+struct PlaceableUpdate {
+    entity: Entity,
+    id: u32,
+    door: bool,
+    room: Option<i32>,
+}
+
+#[derive(Default)]
+struct PlaceableUpdates(Vec<PlaceableUpdate>);
+
+impl SystemBuffer for PlaceableUpdates {
+    fn apply(&mut self, _meta: &SystemMeta, world: &mut World) {
+        apply_placeable_updates(world, self.0.drain(..));
     }
 
+    fn queue(&mut self, _meta: &SystemMeta, mut world: DeferredWorld) {
+        if !self.0.is_empty() {
+            let updates = std::mem::take(&mut self.0);
+            world
+                .commands()
+                .queue(move |world: &mut World| apply_placeable_updates(world, updates.into_iter()));
+        }
+    }
+}
+
+fn apply_placeable_updates(world: &mut World, updates: impl ExactSizeIterator<Item = PlaceableUpdate>) {
+    if updates.len() == 0 {
+        return;
+    }
     // Core's placeable update also keeps its private room darkness and room-state flags.
-    commands.queue(move |world: &mut World| {
-        world.resource_mut::<WorldState>().set_changed();
-        let mut alphas = std::mem::take(&mut world.resource_mut::<PlaceableAlphas>().0);
-        world.resource_scope(|world, vis: Mut<RoomVisibility>| {
-            let rules = paragon_core::world::World::from_ecs_mut(world);
-            for (entity, id, door, room) in updates {
-                if let Some(alpha) =
-                    paragon_core::world::objects::placeables::placeable_ai_update(rules, &vis, id, door, room)
-                {
-                    alphas.push((entity, alpha));
-                }
+    world.resource_mut::<WorldState>().set_changed();
+    let mut alphas = std::mem::take(&mut world.resource_mut::<PlaceableAlphas>().0);
+    world.resource_scope(|world, vis: Mut<RoomVisibility>| {
+        let rules = paragon_core::world::World::from_ecs_mut(world);
+        for PlaceableUpdate { entity, id, door, room } in updates {
+            if let Some(alpha) =
+                paragon_core::world::objects::placeables::placeable_ai_update(rules, &vis, id, door, room)
+            {
+                alphas.push((entity, alpha));
             }
-        });
-        world.resource_mut::<PlaceableAlphas>().0 = alphas;
+        }
     });
+    world.resource_mut::<PlaceableAlphas>().0 = alphas;
 }
 
 /// Apply the client pass's tints with ordinary ECS access to the renderer.
-fn tint_placeables(mut alphas: ResMut<PlaceableAlphas>, tint: Option<PlaceableTint>) {
+fn tint_placeables(
+    mut alphas: ResMut<PlaceableAlphas>,
+    tint: Option<PlaceableTint>,
+    mut descendants: Local<VecDeque<Entity>>,
+) {
     let Some(PlaceableTint {
         mut commands,
         children,
@@ -380,31 +424,100 @@ fn tint_placeables(mut alphas: ResMut<PlaceableAlphas>, tint: Option<PlaceableTi
         return;
     };
     for (entity, alpha) in alphas.0.drain(..) {
-        crate::render::glow::tint_meshes(
-            &mut commands,
-            entity,
-            &children,
-            &mut meshes,
-            &mut statics,
-            &mut characters,
-            |tint| {
-                let mut t = paragon_core::rendering::scene_object::ObjectTint {
-                    rgb: tint.truncate().to_array(),
-                    alpha: tint.w,
-                };
-                let mut applied = t.set_tint_alpha(alpha);
-                paragon_core::physics::object_node::set_tint_color(&mut applied);
-                Some(Vec4::from_array(applied))
-            },
-        );
+        for_each_descendant(&children, &mut descendants, entity, |part| {
+            let Ok((mut materials, own)) = meshes.get_mut(part) else {
+                return;
+            };
+            let copy = match &materials.vanilla {
+                Vanilla::Static(h) => tint_asset(
+                    &mut statics,
+                    h,
+                    own,
+                    alpha,
+                    |m| &m.params.tint,
+                    |m, tint| {
+                        m.params.tint = tint;
+                    },
+                )
+                .map(Vanilla::Static),
+                Vanilla::Character(h) => tint_asset(
+                    &mut characters,
+                    h,
+                    own,
+                    alpha,
+                    |m| &m.params.tint,
+                    |m, tint| {
+                        m.params.tint = tint;
+                    },
+                )
+                .map(Vanilla::Character),
+                _ => None,
+            };
+            if let Some(copy) = copy {
+                materials.vanilla = copy;
+                commands.entity(part).insert(crate::render::glow::GlowOwn);
+            }
+        });
     }
 }
 
+/// Visit a drawing's descendants in Bevy's breadth-first order, using the caller's scratch queue.
+pub(super) fn for_each_descendant(
+    children: &Query<&Children>,
+    pending: &mut VecDeque<Entity>,
+    root: Entity,
+    mut visit: impl FnMut(Entity),
+) {
+    pending.clear();
+    if let Ok(children) = children.get(root) {
+        pending.extend(children.iter());
+    }
+    while let Some(part) = pending.pop_front() {
+        if let Ok(children) = children.get(part) {
+            pending.extend(children.iter());
+        }
+        visit(part);
+    }
+}
+
+fn tint_asset<A: Asset + Clone>(
+    assets: &mut Assets<A>,
+    handle: &Handle<A>,
+    own: bool,
+    alpha: f32,
+    read: impl FnOnce(&A) -> &Vec4,
+    write: impl FnOnce(&mut A, Vec4),
+) -> Option<Handle<A>> {
+    let mut asset = assets.get_mut(handle)?;
+    let current = *read(&asset);
+    let mut applied = current.truncate().extend(alpha).to_array();
+    paragon_core::physics::object_node::set_tint_color(&mut applied);
+    let changed = current.to_array().map(f32::to_bits) != applied.map(f32::to_bits);
+    let tint = Vec4::from_array(applied);
+    if !own {
+        // Reserve a material for later glow or room updates even when the first tint already matches.
+        let mut copy = (*asset).clone();
+        write(&mut copy, tint);
+        drop(asset);
+        return Some(assets.add(copy));
+    }
+    if changed {
+        write(&mut asset, tint);
+    }
+    None
+}
+
 /// The clones of a room's materials that carry its darkness.
-enum Clone_ {
-    Static(Handle<DaoStatic>),
-    Character(Handle<DaoCharacter>),
-    Standard(Handle<StandardMaterial>, LinearRgba, LinearRgba),
+enum RoomMaterial {
+    Static(AssetId<DaoStatic>),
+    Character(AssetId<DaoCharacter>),
+    Standard(AssetId<StandardMaterial>, LinearRgba, LinearRgba),
+}
+
+#[derive(Default)]
+struct RoomMaterials {
+    copies: Vec<RoomMaterial>,
+    applied: Option<f32>,
 }
 
 /// A room's own copies of the materials its meshes use (a material is shared by rooms, a darkness is a room's), and
@@ -412,8 +525,7 @@ enum Clone_ {
 #[derive(Resource, Default)]
 struct RoomLook {
     copies: HashMap<(i32, UntypedAssetId), UntypedHandle>,
-    by_room: HashMap<i32, Vec<Clone_>>,
-    applied: HashMap<i32, f32>,
+    by_room: HashMap<i32, RoomMaterials>,
     level: String,
 }
 
@@ -446,54 +558,62 @@ fn apply_rooms(
         }
     }
     // A room's meshes get its own copies of their materials once it is dim.
-    let mut touched: HashSet<i32> = HashSet::new();
     for (entity, member, mut materials) in &mut members {
         if vis.dark_of(member.0) <= 0.0 {
             continue;
         }
         let room = member.0;
-        match materials.vanilla.clone() {
-            Vanilla::Static(h) => {
-                materials.vanilla = Vanilla::Static(copy_of(&mut look, &mut statics, room, &h));
-            }
-            Vanilla::Character(h) => {
-                materials.vanilla = Vanilla::Character(copy_of(&mut look, &mut characters, room, &h));
-            }
-            Vanilla::Standard(h) => {
-                materials.vanilla = Vanilla::Standard(standard_copy(&mut look, &mut standards, room, &h));
-            }
-            _ => {}
+        let copy = match &materials.vanilla {
+            Vanilla::Static(h) => copy_of(&mut look, &mut statics, room, h).map(Vanilla::Static),
+            Vanilla::Character(h) => copy_of(&mut look, &mut characters, room, h).map(Vanilla::Character),
+            Vanilla::Standard(h) => standard_copy(&mut look, &mut standards, room, h).map(Vanilla::Standard),
+            _ => None,
+        };
+        if let Some(copy) = copy {
+            materials.vanilla = copy;
         }
         commands.entity(entity).insert(RoomCloned);
-        touched.insert(room);
+        if let Some(materials) = look.by_room.get_mut(&room) {
+            materials.applied = None;
+        }
     }
     // Each room's darkness, to its copies.
-    let rooms: Vec<i32> = look.by_room.keys().copied().collect();
-    for room in rooms {
+    for (&room, materials) in &mut look.by_room {
         let d = vis.dark_of(room);
-        if look.applied.get(&room) == Some(&d) && !touched.contains(&room) {
+        if materials.applied == Some(d) {
             continue;
         }
-        look.applied.insert(room, d);
-        for clone in &look.by_room[&room] {
-            match clone {
-                Clone_::Static(h) => {
-                    if let Some(mut m) = statics.get_mut(h) {
-                        m.params.tint = Vec4::new(0.0, 0.0, 0.0, d);
+        materials.applied = Some(d);
+        let tint = Vec4::new(0.0, 0.0, 0.0, d);
+        for copy in &materials.copies {
+            match copy {
+                RoomMaterial::Static(id) => {
+                    if let Some(mut m) = statics.get_mut(*id)
+                        && m.params.tint.to_array().map(f32::to_bits) != tint.to_array().map(f32::to_bits)
+                    {
+                        m.params.tint = tint;
                     }
                 }
-                Clone_::Character(h) => {
-                    if let Some(mut m) = characters.get_mut(h) {
-                        m.params.tint = Vec4::new(0.0, 0.0, 0.0, d);
+                RoomMaterial::Character(id) => {
+                    if let Some(mut m) = characters.get_mut(*id)
+                        && m.params.tint.to_array().map(f32::to_bits) != tint.to_array().map(f32::to_bits)
+                    {
+                        m.params.tint = tint;
                     }
                 }
-                Clone_::Standard(h, base, emissive) => {
-                    if let Some(mut m) = standards.get_mut(h) {
+                RoomMaterial::Standard(id, base, emissive) => {
+                    if let Some(mut m) = standards.get_mut(*id) {
                         let k = 1.0 - d;
-                        m.base_color =
+                        let base_color =
                             Color::LinearRgba(LinearRgba::new(base.red * k, base.green * k, base.blue * k, base.alpha));
-                        m.emissive =
+                        let emissive =
                             LinearRgba::new(emissive.red * k, emissive.green * k, emissive.blue * k, emissive.alpha);
+                        if m.base_color != base_color {
+                            m.base_color = base_color;
+                        }
+                        if m.emissive != emissive {
+                            m.emissive = emissive;
+                        }
                     }
                 }
             }
@@ -501,33 +621,36 @@ fn apply_rooms(
     }
 }
 
-/// A room's own copy of a material (made once), the original where it is not loaded.
-fn copy_of<A: Asset + Clone>(look: &mut RoomLook, assets: &mut Assets<A>, room: i32, from: &Handle<A>) -> Handle<A>
+/// A room's own copy of a loaded material, made once.
+fn copy_of<A: Asset + Clone>(
+    look: &mut RoomLook,
+    assets: &mut Assets<A>,
+    room: i32,
+    from: &Handle<A>,
+) -> Option<Handle<A>>
 where
-    Handle<A>: Into<Clone_>,
+    AssetId<A>: Into<RoomMaterial>,
 {
     let key = (room, from.id().untyped());
     if let Some(found) = look.copies.get(&key) {
-        return found.clone().typed();
+        return Some(found.clone().typed());
     }
-    let Some(original) = assets.get(from.id()).cloned() else {
-        return from.clone();
-    };
+    let original = assets.get(from.id())?.clone();
     let handle = assets.add(original);
     look.copies.insert(key, handle.clone().untyped());
-    look.by_room.entry(room).or_default().push(handle.clone().into());
-    handle
+    look.by_room.entry(room).or_default().copies.push(handle.id().into());
+    Some(handle)
 }
 
-impl From<Handle<DaoStatic>> for Clone_ {
-    fn from(h: Handle<DaoStatic>) -> Self {
-        Self::Static(h)
+impl From<AssetId<DaoStatic>> for RoomMaterial {
+    fn from(id: AssetId<DaoStatic>) -> Self {
+        Self::Static(id)
     }
 }
 
-impl From<Handle<DaoCharacter>> for Clone_ {
-    fn from(h: Handle<DaoCharacter>) -> Self {
-        Self::Character(h)
+impl From<AssetId<DaoCharacter>> for RoomMaterial {
+    fn from(id: AssetId<DaoCharacter>) -> Self {
+        Self::Character(id)
     }
 }
 
@@ -536,15 +659,13 @@ fn standard_copy(
     standards: &mut Assets<StandardMaterial>,
     room: i32,
     from: &Handle<StandardMaterial>,
-) -> Handle<StandardMaterial> {
+) -> Option<Handle<StandardMaterial>> {
     let id = from.id();
     let key = (room, id.untyped());
     if let Some(found) = look.copies.get(&key) {
-        return found.clone().typed();
+        return Some(found.clone().typed());
     }
-    let Some(original) = standards.get(id).cloned() else {
-        return from.clone();
-    };
+    let original = standards.get(id)?.clone();
     let base = original.base_color.to_linear();
     let emissive = original.emissive;
     let handle = standards.add(original);
@@ -552,6 +673,71 @@ fn standard_copy(
     look.by_room
         .entry(room)
         .or_default()
-        .push(Clone_::Standard(handle.clone(), base, emissive));
-    handle
+        .copies
+        .push(RoomMaterial::Standard(handle.id(), base, emissive));
+    Some(handle)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::asset::{AssetEvent, AssetPlugin};
+    use bevy::ecs::message::Messages;
+    use paragon_core::world::rooms::SineFade;
+
+    #[test]
+    fn a_new_room_member_is_dimmed_without_dirtying_existing_materials() {
+        let mut app = App::new();
+        app.add_plugins(AssetPlugin::default())
+            .init_asset::<StandardMaterial>()
+            .init_resource::<Assets<DaoStatic>>()
+            .init_resource::<Assets<DaoCharacter>>()
+            .init_resource::<RoomLook>()
+            .insert_resource(RoomVisibility(paragon_core::world::rooms::RoomVisibility {
+                engaged: true,
+                dark: [(1, SineFade::settled(0.5))].into_iter().collect(),
+                ..default()
+            }))
+            .add_systems(Update, apply_rooms);
+        let spawn_member = |world: &mut World| {
+            let handle = world.resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial {
+                base_color: Color::linear_rgb(0.8, 0.4, 0.2),
+                ..default()
+            });
+            world
+                .spawn((
+                    RoomMember(1),
+                    PathMaterials {
+                        vanilla: Vanilla::Standard(handle),
+                        instance: None,
+                    },
+                ))
+                .id()
+        };
+        let dimmed_material = |world: &World, member| {
+            let Vanilla::Standard(handle) = &world.get::<PathMaterials>(member).unwrap().vanilla else {
+                panic!("expected a standard material");
+            };
+            let asset = world.resource::<Assets<StandardMaterial>>().get(handle).unwrap();
+            assert_eq!(asset.base_color, Color::linear_rgb(0.4, 0.2, 0.1));
+            handle.id()
+        };
+
+        let first = spawn_member(app.world_mut());
+        app.update();
+        let first_id = dimmed_material(app.world(), first);
+        let mut events = app
+            .world()
+            .resource::<Messages<AssetEvent<StandardMaterial>>>()
+            .get_cursor_current();
+
+        let second = spawn_member(app.world_mut());
+        app.update();
+        assert_ne!(dimmed_material(app.world(), second), first_id);
+        assert!(
+            events
+                .read(app.world().resource::<Messages<AssetEvent<StandardMaterial>>>())
+                .all(|event| !matches!(event, AssetEvent::Modified { id } if *id == first_id))
+        );
+    }
 }
