@@ -49,14 +49,57 @@ fn follow_eye(
     let Some(eye) = cameras.iter().next().map(|c| c.translation) else {
         return;
     };
+    let target = Vec3::new(eye.x, -eye.z, eye.y);
     for mut dome in &mut domes {
-        dome.translation = Vec3::new(eye.x, -eye.z, eye.y);
+        if dome.translation != target {
+            dome.translation = target;
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn follow_eye_only_dirties_sky_dome_when_camera_moves() {
+        let mut app = App::new();
+        app.add_systems(Update, follow_eye);
+        let camera = app
+            .world_mut()
+            .spawn((
+                crate::render::render_path::PathCamera,
+                Transform::from_xyz(10.0, 20.0, 30.0),
+            ))
+            .id();
+        let dome = app.world_mut().spawn((SkyDome, Transform::default())).id();
+
+        app.update();
+        assert_eq!(
+            app.world().get::<Transform>(dome).unwrap().translation,
+            Vec3::new(10.0, -30.0, 20.0)
+        );
+        let tick_after_move = app.world().entity(dome).get_ref::<Transform>().unwrap().last_changed();
+
+        // Stationary camera must not dirty SkyDome's Transform.
+        app.update();
+        assert_eq!(
+            app.world().entity(dome).get_ref::<Transform>().unwrap().last_changed(),
+            tick_after_move
+        );
+
+        // Moving the camera updates SkyDome's translation again.
+        app.world_mut().get_mut::<Transform>(camera).unwrap().translation = Vec3::new(1.0, 2.0, 3.0);
+        app.update();
+        assert_eq!(
+            app.world().get::<Transform>(dome).unwrap().translation,
+            Vec3::new(1.0, -3.0, 2.0)
+        );
+        assert_ne!(
+            app.world().entity(dome).get_ref::<Transform>().unwrap().last_changed(),
+            tick_after_move
+        );
+    }
 
     #[test]
     fn sky_sun_is_decoded_before_intensity_and_cloud_range_stays_scalar() {

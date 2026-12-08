@@ -25,7 +25,7 @@ pub struct PointLight {
 }
 
 /// The uniform block of [`DaoStatic`], laid out as `shaders/dao_static.wesl`'s `DaoStatic`.
-#[derive(ShaderType, Clone, Debug)]
+#[derive(ShaderType, Clone, Copy, Debug, PartialEq)]
 pub struct DaoStaticParams {
     pub ambient: Vec4,
     pub sun_direction: Vec4,
@@ -224,6 +224,8 @@ impl<const STRIDE: usize> StorageRows<STRIDE> {
 #[derive(Resource)]
 pub struct SceneLights {
     rows: StorageRows<{ SceneLight::BYTES }>,
+    dirty_range: Option<std::ops::Range<usize>>,
+    last_upload: Option<std::ops::Range<usize>>,
     revision: u64,
 }
 
@@ -231,15 +233,31 @@ impl Default for SceneLights {
     fn default() -> Self {
         Self {
             rows: StorageRows::new(1),
+            dirty_range: Some(0..SceneLight::BYTES),
+            last_upload: None,
             revision: 0,
         }
     }
 }
 
 impl SceneLights {
+    fn mark_dirty(&mut self, range: std::ops::Range<usize>) {
+        if range.is_empty() {
+            return;
+        }
+        self.dirty_range = Some(match self.dirty_range.take() {
+            Some(existing) => existing.start.min(range.start)..existing.end.max(range.end),
+            None => range,
+        });
+    }
+
     /// Appends a scene's lamps in their source order and returns the first GPU index.
     pub fn append(&mut self, lights: impl ExactSizeIterator<Item = PointLight>) -> u32 {
-        self.rows.append(lights.map(|light| SceneLight::from(light).to_bytes()))
+        let start = self.rows.append(lights.map(|light| SceneLight::from(light).to_bytes()));
+        if self.rows.len > start {
+            self.mark_dirty(start as usize * SceneLight::BYTES..self.rows.len as usize * SceneLight::BYTES);
+        }
+        start
     }
 
     pub fn set_color(&mut self, index: u32, color: Vec4) {
@@ -250,11 +268,13 @@ impl SceneLights {
         if dst != bytes {
             dst.copy_from_slice(&bytes);
             self.rows.dirty = true;
+            self.mark_dirty(offset..offset + 16);
         }
     }
 
     pub fn reset(&mut self) {
         self.rows.reset(1);
+        self.dirty_range = Some(0..self.rows.bytes.len());
     }
 
     fn upload(&mut self, buffers: &mut Assets<ShaderBuffer>) {
@@ -263,13 +283,26 @@ impl SceneLights {
         if let Some(existing) = buffers.get_mut_untracked(SCENE_LIGHTS.id())
             && existing.buffer_size() == self.rows.bytes.len() as u64
         {
-            existing.clear();
-            existing.extend_from_slice(&self.rows.bytes);
+            let range = self.dirty_range.take().unwrap_or(0..self.rows.bytes.len());
+            if let Some(dst) = existing.cast_slice_mut::<u8>()
+                && dst.len() == self.rows.bytes.len()
+            {
+                dst[range.clone()].copy_from_slice(&self.rows.bytes[range.clone()]);
+            } else {
+                existing.clear();
+                existing.extend_from_slice(&self.rows.bytes);
+            }
+            self.last_upload = Some(range);
             self.rows.dirty = false;
+            self.revision = self.revision.wrapping_add(1);
         } else {
             self.rows.upload(buffers, &SCENE_LIGHTS);
+            if !self.rows.dirty {
+                self.dirty_range = None;
+                self.last_upload = None;
+                self.revision = self.revision.wrapping_add(1);
+            }
         }
-        self.revision = self.revision.wrapping_add(1);
     }
 }
 
@@ -336,6 +369,21 @@ pub(super) fn upload_static_lighting(
     }
 }
 
+fn scene_light_upload_range(
+    lights: &SceneLights,
+    gpu_id: BufferId,
+    last: Option<(BufferId, u64)>,
+) -> std::ops::Range<usize> {
+    if let Some((last_id, last_revision)) = last
+        && last_id == gpu_id
+        && last_revision.wrapping_add(1) == lights.revision
+        && let Some(range) = lights.last_upload.as_ref()
+    {
+        return range.clone();
+    }
+    0..(lights.rows.len as usize * SceneLight::BYTES)
+}
+
 pub(super) fn write_scene_lights(
     lights: Extract<Res<SceneLights>>,
     buffers: Res<RenderAssets<GpuShaderBuffer>>,
@@ -347,9 +395,9 @@ pub(super) fn write_scene_lights(
     };
     let current = (gpu.buffer.id(), lights.revision);
     if *last != Some(current) && gpu.buffer.size() == lights.rows.bytes.len() as u64 {
-        let used = lights.rows.len as usize * SceneLight::BYTES;
-        if used > 0 {
-            queue.write_buffer(&gpu.buffer, 0, &lights.rows.bytes[..used]);
+        let range = scene_light_upload_range(&lights, gpu.buffer.id(), *last);
+        if !range.is_empty() {
+            queue.write_buffer(&gpu.buffer, range.start as u64, &lights.rows.bytes[range]);
         }
         *last = Some(current);
     }
@@ -612,7 +660,9 @@ mod static_instance_tests {
         assert_eq!(before(&app, STATIC_INSTANCES), rows_before);
         assert_eq!(before(&app, STATIC_LIGHT_INDICES), indices_before);
         assert_eq!(before(&app, SCENE_LIGHTS), scene_before);
-        let revision = app.world().resource::<SceneLights>().revision;
+        let lights_res = app.world().resource::<SceneLights>();
+        assert_eq!(lights_res.last_upload, Some(bytes..bytes + 16));
+        let revision = lights_res.revision;
         app.world_mut()
             .resource_mut::<SceneLights>()
             .set_color(first + 1, color);

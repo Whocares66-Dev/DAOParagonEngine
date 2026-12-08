@@ -1379,3 +1379,51 @@ fn curve_white_samples_the_middle_and_keeps_full_range_without_white() {
     );
     assert_eq!(ColourCurve::default().white, Vec3::ONE);
 }
+
+#[test]
+fn cache_frame_parameters_only_dirties_frame_effects_when_planes_change() {
+    let mut app = App::new();
+    app.init_resource::<FrameEffects>()
+        .add_systems(Update, cache_frame_parameters);
+    let camera = scene_camera(&mut app, 300.0);
+
+    app.update();
+    assert_eq!(app.world().resource::<FrameEffects>().focal_plane(), 300.0);
+    let changed_after_first = app.world().get_resource_ref::<FrameEffects>().unwrap().last_changed();
+
+    // Unchanged near/far planes must not dirty FrameEffects.
+    app.update();
+    assert_eq!(
+        app.world().get_resource_ref::<FrameEffects>().unwrap().last_changed(),
+        changed_after_first
+    );
+
+    // Changing far plane updates and dirties FrameEffects.
+    if let Projection::Perspective(p) = app.world_mut().get_mut::<Projection>(camera).unwrap().as_mut() {
+        p.far = 450.0;
+    }
+    app.update();
+    assert_eq!(app.world().resource::<FrameEffects>().focal_plane(), 450.0);
+    assert_ne!(
+        app.world().get_resource_ref::<FrameEffects>().unwrap().last_changed(),
+        changed_after_first
+    );
+}
+
+#[test]
+fn follow_curve_does_not_dirty_colour_curves_when_unchanged() {
+    let mut app = App::new();
+    app.init_resource::<FrameEffects>()
+        .init_resource::<ColourCurves>()
+        .init_resource::<Assets<Image>>()
+        .add_systems(Update, follow_curve);
+
+    app.update();
+    let changed = app.world().get_resource_ref::<ColourCurves>().unwrap().last_changed();
+
+    app.update();
+    assert_eq!(
+        app.world().get_resource_ref::<ColourCurves>().unwrap().last_changed(),
+        changed
+    );
+}

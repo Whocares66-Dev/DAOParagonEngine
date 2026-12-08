@@ -1,6 +1,6 @@
 //! Ordered effect dispatch; GPU resources are resolved independently of uniform packing.
 
-use super::{FadeMasks, Family, FramePipelines, FrameTargets, SEMANTICS};
+use super::{FadeMasks, Family, FramePipelines, FrameTargets, PassValues, SEMANTICS};
 use crate::render::frame::FramePlan;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::{Handle, Image, Res, With, default};
@@ -32,6 +32,10 @@ pub(super) struct DispatchCache {
     depth: Option<(TextureId, Option<TextureView>)>,
     groups: Vec<Option<(GroupKey, BindGroup)>>,
     compute_groups: Vec<Option<(GroupKey, BindGroup)>>,
+    shoulder_groups: [Option<(TextureViewId, BindGroup)>; 2],
+    shoulder_next: usize,
+    pub(super) last_values: Vec<Option<PassValues>>,
+    pub(super) packed_values: Vec<Option<PassValues>>,
 }
 
 /// The depth-only view for DoF. The pipeline binds either single-sample or multisampled depth.
@@ -81,11 +85,33 @@ fn apply_shoulder(effects: &Effects, target: &ViewTarget, ctx: &mut RenderContex
         return;
     };
     let output = target.post_process_write();
-    let group = ctx.render_device().create_bind_group(
-        "dao_highlight_shoulder",
-        &effects.cache.get_bind_group_layout(&effects.pipelines.shoulder_layout),
-        &BindGroupEntries::single(output.source),
-    );
+    let source_id = output.source.id();
+    let mut dispatch = effects.pipelines.dispatch.lock().expect("frame dispatch cache");
+    let slot = if dispatch.shoulder_groups[0]
+        .as_ref()
+        .is_some_and(|(id, _)| *id == source_id)
+    {
+        0
+    } else if dispatch.shoulder_groups[1]
+        .as_ref()
+        .is_some_and(|(id, _)| *id == source_id)
+    {
+        1
+    } else {
+        let slot = dispatch.shoulder_next;
+        dispatch.shoulder_next = 1 - slot;
+        let group = ctx.render_device().create_bind_group(
+            "dao_highlight_shoulder",
+            &effects.cache.get_bind_group_layout(&effects.pipelines.shoulder_layout),
+            &BindGroupEntries::single(output.source),
+        );
+        dispatch.shoulder_groups[slot] = Some((source_id, group));
+        slot
+    };
+    let group = &dispatch.shoulder_groups[slot]
+        .as_ref()
+        .expect("shoulder group was prepared")
+        .1;
     let mut pass = ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
         label: Some("dao_highlight_shoulder"),
         color_attachments: &[Some(RenderPassColorAttachment {
@@ -100,7 +126,7 @@ fn apply_shoulder(effects: &Effects, target: &ViewTarget, ctx: &mut RenderContex
         ..default()
     });
     pass.set_pipeline(pipeline);
-    pass.set_bind_group(0, &group, &[]);
+    pass.set_bind_group(0, group, &[]);
     pass.draw(0..3, 0..1);
 }
 
@@ -118,6 +144,9 @@ fn draw_effects(
         images,
         masks,
     } = effects;
+    if plan.steps.is_empty() {
+        return false;
+    }
     let Some(binding) = pipelines.values.binding() else {
         return false;
     };
@@ -125,17 +154,30 @@ fn draw_effects(
     let texture = frame.main_texture();
     let main_view = frame.main_texture_view();
     let mut dispatch = pipelines.dispatch.lock().expect("frame dispatch cache");
-    let depth_id = depth.texture().id();
-    let depth_msaa = depth.texture().sample_count() > 1;
-    if dispatch.depth.as_ref().is_none_or(|(id, _)| *id != depth_id) {
-        dispatch.depth = Some((depth_id, depth_view(depth)));
-    }
+    let needs_depth = plan
+        .steps
+        .iter()
+        .any(|step| matches!(step, PlannedStep::Draw(draw) if SEMANTICS[draw.semantic].family == Family::Dof));
+    let depth_msaa = if needs_depth {
+        let depth_id = depth.texture().id();
+        if dispatch.depth.as_ref().is_none_or(|(id, _)| *id != depth_id) {
+            dispatch.depth = Some((depth_id, depth_view(depth)));
+        }
+        depth.texture().sample_count() > 1
+    } else {
+        false
+    };
     let DispatchCache {
         depth,
         groups,
         compute_groups,
+        ..
     } = &mut *dispatch;
-    let depth = depth.as_ref().and_then(|(_, view)| view.as_ref());
+    let depth = if needs_depth {
+        depth.as_ref().and_then(|(_, view)| view.as_ref())
+    } else {
+        None
+    };
     groups.resize_with(plan.steps.len(), || None);
     compute_groups.resize_with(plan.steps.len(), || None);
     let buffer = pipelines.values.buffer().expect("uniform binding has a buffer").id();

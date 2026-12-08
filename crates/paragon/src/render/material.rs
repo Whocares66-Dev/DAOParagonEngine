@@ -131,6 +131,26 @@ impl Plugin for DaoMaterialPlugin {
     }
 }
 
+#[derive(Clone, Copy)]
+struct AsciiIgnoreCase<'a>(&'a str);
+
+impl PartialEq for AsciiIgnoreCase<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.eq_ignore_ascii_case(other.0)
+    }
+}
+
+impl Eq for AsciiIgnoreCase<'_> {}
+
+impl std::hash::Hash for AsciiIgnoreCase<'_> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        for byte in self.0.bytes() {
+            state.write_u8(byte.to_ascii_lowercase());
+        }
+        state.write_u8(0xff);
+    }
+}
+
 /// The value of each parameter a material object's pass reads, by lower-case name, as
 /// `MaterialObject::ApplyParamDefaults` (0x005028C0) leaves them: the object's own where it has one of the pass
 /// parameter's kind (the engine keeps one table per kind and asks `Has*Parameter` of that one, the name as written:
@@ -145,40 +165,54 @@ pub fn parameter_values(
     object: &[paragon_assets::MaoParameter],
     instance: &[paragon_assets::MaoParameter],
 ) -> bevy::platform::collections::HashMap<String, String> {
-    let mut values = bevy::platform::collections::HashMap::default();
+    let mut values = bevy::platform::collections::HashMap::with_capacity(object.len() + pass.len());
     for p in object {
         values.insert(p.name.to_ascii_lowercase(), p.value.clone());
     }
-    let mut filled = std::collections::HashSet::new();
+    let mut filled = std::collections::HashSet::with_capacity(pass.len());
     for p in pass.iter().filter(|p| !p.internal) {
-        let name = p.name.to_ascii_lowercase();
-        let own = paragon_core::rendering::material_instance::has_float_parameter(
-            object
-                .iter()
-                .filter(|o| o.kind.eq_ignore_ascii_case(&p.kind))
-                .map(|o| o.name.as_str()),
-            &p.name,
-        );
         // `pass` is in the order `ApplyMaterialDefaults` 0x00502BB0 visits (the last semantic's last pass first): a
         // name of a kind is filled at its first visit, and the object has it from then on (0x00502C84).
-        let first = filled.insert((p.name.as_str(), p.kind.to_ascii_lowercase()));
-        if !own && first && !p.unset.is_empty() {
-            values.insert(name, p.unset.clone());
+        let first = filled.insert((p.name.as_str(), AsciiIgnoreCase(&p.kind)));
+        if first && !p.unset.is_empty() {
+            let own = paragon_core::rendering::material_instance::has_float_parameter(
+                object
+                    .iter()
+                    .filter(|o| o.kind.eq_ignore_ascii_case(&p.kind))
+                    .map(|o| o.name.as_str()),
+                &p.name,
+            );
+            if !own {
+                values.insert(p.name.to_ascii_lowercase(), p.unset.clone());
+            }
         }
     }
-    let provided = paragon_core::rendering::material_instance::apply_pass_parameters(
-        true,
-        pass,
-        |p| {
-            instance
-                .iter()
-                .find(|i| i.name.eq_ignore_ascii_case(&p.name) && i.kind.eq_ignore_ascii_case(&p.kind))
-                .map(|i| i.value.clone())
-        },
-        |p| values.get(&p.name.to_ascii_lowercase()).cloned(),
-    );
-    for (p, value) in provided {
-        values.insert(p.name.to_ascii_lowercase(), value);
+    if !instance.is_empty() {
+        let provided = paragon_core::rendering::material_instance::apply_pass_parameters(
+            true,
+            pass,
+            |p| {
+                instance
+                    .iter()
+                    .find(|i| i.name.eq_ignore_ascii_case(&p.name) && i.kind.eq_ignore_ascii_case(&p.kind))
+                    .map(|i| Some(i.value.as_str()))
+            },
+            |p| values.contains_key(&p.name.to_ascii_lowercase()).then_some(None),
+        );
+        let mut resolved = std::collections::HashSet::with_capacity(provided.len());
+        for (p, value) in provided.into_iter().rev() {
+            if resolved.insert(AsciiIgnoreCase(&p.name))
+                && let Some(value) = value
+            {
+                let key = p.name.to_ascii_lowercase();
+                if let Some(existing) = values.get_mut(&key) {
+                    existing.clear();
+                    existing.push_str(value);
+                } else {
+                    values.insert(key, value.to_owned());
+                }
+            }
+        }
     }
     values
 }
@@ -218,15 +252,28 @@ impl DefaultTextures {
     /// The texture a .mat parameter's default names (`Default_Black`, any case), where it is one of the install's
     /// default_*.dds this resource holds.
     pub fn named(&self, name: &str) -> Option<&Handle<Image>> {
-        Some(match name.trim().to_ascii_lowercase().as_str() {
-            "default_black" => &self.black,
-            "default_blackzero" => &self.black_zero,
-            "default_white" => &self.white,
-            "default_missing" => &self.missing,
-            "default_flatnm" => &self.flat_normal,
-            "default_specularmask" => &self.specular_mask,
-            "default_gray50" => &self.gray50,
-            _ => return None,
+        let trimmed = name.trim();
+        let bytes = trimmed.as_bytes();
+        if bytes.len() < 13 || !bytes[..8].eq_ignore_ascii_case(b"default_") {
+            return None;
+        }
+        let rest = &trimmed[8..];
+        Some(if rest.eq_ignore_ascii_case("black") {
+            &self.black
+        } else if rest.eq_ignore_ascii_case("blackzero") {
+            &self.black_zero
+        } else if rest.eq_ignore_ascii_case("white") {
+            &self.white
+        } else if rest.eq_ignore_ascii_case("missing") {
+            &self.missing
+        } else if rest.eq_ignore_ascii_case("flatnm") {
+            &self.flat_normal
+        } else if rest.eq_ignore_ascii_case("specularmask") {
+            &self.specular_mask
+        } else if rest.eq_ignore_ascii_case("gray50") {
+            &self.gray50
+        } else {
+            return None;
         })
     }
 }
@@ -594,5 +641,54 @@ mod parameter_tests {
         assert_eq!(values["mml_fa"], "0");
         assert_eq!(values["extra"], "3");
         assert!(!values.contains_key("mml_tx") && !values.contains_key("mml_mworld"));
+    }
+
+    #[test]
+    fn instance_parameters_override_object_and_preserve_later_pass_precedence() {
+        let pass = [
+            pass("mml_fA", "Float", "0.5"),
+            pass("mml_vB", "Vector4f", "0 0 0 0"),
+            pass("mml_fA", "Vector4f", ""),
+        ];
+        let given = [object("mml_fA", "Float", "2"), object("mml_vB", "Vector4f", "1 2 3 4")];
+        let inst = [object("mml_fa", "FLOAT", "9"), object("mml_vb", "vector4f", "5 6 7 8")];
+        let values = parameter_values(&pass, &given, &inst);
+        // The later Vector4f pass entry has no instance override, so it falls back to the existing lower-case entry.
+        assert_eq!(values["mml_fa"], "2");
+        assert_eq!(values["mml_vb"], "5 6 7 8");
+    }
+
+    #[test]
+    fn default_textures_named_matches_case_insensitively_without_false_positives() {
+        let mut images = bevy::asset::Assets::<bevy::image::Image>::default();
+        let mut one = |v: u8| {
+            images.add(super::filled(
+                1,
+                bevy::render::render_resource::TextureDimension::D2,
+                &[v, v, v, 255],
+                bevy::render::render_resource::TextureFormat::Rgba8Unorm,
+            ))
+        };
+        let defaults = super::DefaultTextures {
+            black: one(0),
+            black_zero: one(1),
+            gray50: one(2),
+            white: one(3),
+            flat_normal: one(4),
+            specular_mask: one(5),
+            black_cube: one(6),
+            missing: one(7),
+            gore: one(8),
+        };
+        assert_eq!(defaults.named("  Default_Black "), Some(&defaults.black));
+        assert_eq!(defaults.named("DEFAULT_BLACKZERO"), Some(&defaults.black_zero));
+        assert_eq!(defaults.named("default_white"), Some(&defaults.white));
+        assert_eq!(defaults.named("Default_Missing"), Some(&defaults.missing));
+        assert_eq!(defaults.named("Default_FlatNM"), Some(&defaults.flat_normal));
+        assert_eq!(defaults.named("Default_SpecularMask"), Some(&defaults.specular_mask));
+        assert_eq!(defaults.named("default_gray50"), Some(&defaults.gray50));
+        assert_eq!(defaults.named("short"), None);
+        assert_eq!(defaults.named("default_unknown"), None);
+        assert_eq!(defaults.named("custom_black"), None);
     }
 }

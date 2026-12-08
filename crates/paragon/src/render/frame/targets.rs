@@ -22,12 +22,38 @@ impl FrameTargets {
         let format = view.main_texture_format();
         // An unshared target lives as long as its instance (FBRenderTargetResource::Create 0x00461C00), which the plan
         // names while it does; a shared one stays registered (RegisterSharedTarget 0x00458E50).
-        self.0
-            .retain(|name, target| target.shared || wanted_targets.iter().any(|t| t.name == *name));
+        if self.0.values().any(|target| !target.shared) {
+            self.0
+                .retain(|name, target| target.shared || wanted_targets.iter().any(|t| t.name == *name));
+        }
+        if wanted_targets.is_empty() {
+            if !self.1.is_empty() {
+                self.1.clear();
+            }
+            return;
+        }
+        let steady = self.1.len() <= wanted_targets.len()
+            && wanted_targets.iter().all(|wanted| {
+                let size = target_size(wanted, main);
+                self.1.get(&wanted.name) == Some(&size)
+                    && self
+                        .0
+                        .get(&wanted.name)
+                        .is_some_and(|t| t.size == size && t.format == format)
+            })
+            && self
+                .1
+                .keys()
+                .all(|name| wanted_targets.iter().any(|wanted| wanted.name == *name));
+        if steady {
+            return;
+        }
         self.1.clear();
         for wanted in wanted_targets {
             let size = target_size(wanted, main);
-            self.1.entry(wanted.name.clone()).or_insert(size);
+            if !self.1.contains_key(&wanted.name) {
+                self.1.insert(wanted.name.clone(), size);
+            }
             if self
                 .0
                 .get(&wanted.name)

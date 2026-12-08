@@ -213,15 +213,18 @@ pub fn apply_changed_options(
 #[derive(Resource, Default)]
 pub struct ColourCurves {
     default: ColourCurve,
-    /// The curve core names now and its texture; none for the default.
-    area: Option<(String, ColourCurve)>,
+    /// The curve core names now and its loaded texture (`None` if loading failed so missing curves are not retried
+    /// every frame); `None` when using the default curve.
+    area: Option<(String, Option<ColourCurve>)>,
 }
 
 impl ColourCurves {
     fn in_force(&self) -> ColourCurve {
         self.area
             .as_ref()
-            .map_or_else(|| self.default.clone(), |(_, curve)| curve.clone())
+            .and_then(|(_, curve)| curve.as_ref())
+            .unwrap_or(&self.default)
+            .clone()
     }
 }
 
@@ -350,20 +353,35 @@ fn follow_curve(
     if named == curves.area.as_ref().map(|(n, _)| n.as_str()) {
         return;
     }
-    curves.area = named.and_then(|name| {
-        let install = install.as_ref()?;
-        Some((name.to_owned(), load_curve(&install.0, &mut images, name)?))
-    });
+    let Some(name) = named else {
+        curves.area = None;
+        return;
+    };
+    let Some(install) = install.as_ref() else {
+        if curves.area.is_some() {
+            curves.area = None;
+        }
+        return;
+    };
+    curves.area = Some((name.to_owned(), load_curve(&install.0, &mut images, name)));
 }
 
 /// `Renderer::CacheFrameParameters` (0x00455D50), each frame: the scene camera's far plane (its slot +0x40, 0x00455D6F)
 /// to `scene_focalplane` (0x00BF2200), left as it was with no camera (0x00455D66). Its effect delta time
 /// (`g_graphics+0x3C` to 0x00C1E8B8) is the real frame time [`tick`] passes. Paragon also keeps the camera's near
 /// plane, which turns the depth buffer's depth into a distance (dof.rs).
-fn cache_frame_parameters(cameras: Query<&Projection, With<GameFrameEffects>>, mut effects: ResMut<FrameEffects>) {
+fn cache_frame_parameters(
+    cameras: Query<&Projection, With<GameFrameEffects>>,
+    mut effects: ResMut<FrameEffects>,
+    mut last: Local<Option<(u32, u32)>>,
+) {
     for projection in &cameras {
         if let Projection::Perspective(p) = projection {
-            effects.cache_camera(p.near, p.far);
+            let planes = (p.near.to_bits(), p.far.to_bits());
+            if effects.is_added() || effects.focal_plane().to_bits() != planes.1 || *last != Some(planes) {
+                effects.cache_camera(p.near, p.far);
+                *last = Some(planes);
+            }
         }
     }
 }

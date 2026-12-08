@@ -41,6 +41,22 @@ impl PassValues {
             v: std::array::from_fn(|i| Vec4::from_slice(&floats[i * 4..i * 4 + 4])),
         }
     }
+
+    fn bit_eq(self, other: Self) -> bool {
+        self.v
+            .iter()
+            .zip(&other.v)
+            .all(|(a, b)| a.to_array().map(f32::to_bits) == b.to_array().map(f32::to_bits))
+    }
+}
+
+fn values_match(previous: &[Option<PassValues>], next: &[Option<PassValues>]) -> bool {
+    previous.len() == next.len()
+        && previous.iter().zip(next).all(|(a, b)| match (a, b) {
+            (Some(a), Some(b)) => a.bit_eq(*b),
+            (None, None) => true,
+            _ => false,
+        })
 }
 
 impl FramePipelines {
@@ -53,18 +69,39 @@ impl FramePipelines {
         queue: &RenderQueue,
     ) {
         let size_of = |name: &Arc<str>| targets.1.get(name).copied().unwrap_or((0, 0));
+        let dispatch = self.dispatch.get_mut().expect("frame dispatch cache");
+        let (last_values, packed_values) = (&mut dispatch.last_values, &mut dispatch.packed_values);
+        packed_values.clear();
+        let mut has_draws = false;
+        for step in &plan.steps {
+            match step {
+                PlannedStep::Draw(draw) => {
+                    has_draws = true;
+                    packed_values.push(Some(PassValues::pack(draw, main, plan.curve.white, size_of)));
+                }
+                PlannedStep::Copy { .. } => packed_values.push(None),
+            }
+        }
+        if self.offsets.len() == packed_values.len()
+            && (!has_draws || self.values.buffer().is_some())
+            && values_match(last_values, packed_values)
+        {
+            return;
+        }
+        std::mem::swap(last_values, packed_values);
         self.values.clear();
         self.offsets.clear();
-        for step in &plan.steps {
-            let PlannedStep::Draw(draw) = step else {
+        for values in last_values.iter() {
+            let Some(values) = values else {
                 self.offsets.push(0);
                 continue;
             };
-            let values = PassValues::pack(draw, main, plan.curve.white, size_of);
-            let offset = self.values.push(&values);
+            let offset = self.values.push(values);
             self.offsets.push(offset);
         }
-        self.values.write_buffer(device, queue);
+        if has_draws {
+            self.values.write_buffer(device, queue);
+        }
     }
 }
 
@@ -140,5 +177,21 @@ mod tests {
             assert!((*actual - expected).abs().max_element() < 1e-5);
         }
         assert_eq!(values.v[5], Vec4::ZERO);
+    }
+
+    #[test]
+    fn values_match_detects_identical_and_changed_pass_steps_bitwise() {
+        let mut a = PassValues::default();
+        let mut b = PassValues::default();
+        assert!(values_match(&[None, Some(a)], &[None, Some(b)]));
+        assert!(!values_match(&[None, Some(a)], &[Some(b), None]));
+        assert!(!values_match(&[Some(a)], &[Some(b), None]));
+
+        // Distinct sign bit on zero must count as changed.
+        b.v[0].x = -0.0;
+        assert!(!values_match(&[Some(a)], &[Some(b)]));
+
+        a.v[0].x = -0.0;
+        assert!(values_match(&[Some(a)], &[Some(b)]));
     }
 }

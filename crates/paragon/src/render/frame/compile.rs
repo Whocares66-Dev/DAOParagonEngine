@@ -5,7 +5,7 @@ use crate::render::frame_draw::{Input, SEMANTICS};
 use bevy::prelude::warn;
 use paragon_assets::{BindSubject, FrameEffectEvent, FrameEffectFile, FrameEffectInstruction, FrameEffectResourceKind};
 use paragon_core::rendering::frame_effects::effect_file::{
-    Draw, FloatResource, Program, RenderTarget, Source, Step, Surface, TargetSize, Texture, engine_value,
+    Draw, FloatResource, Program, RenderTarget, Runtime, Source, Step, Surface, TargetSize, Texture, engine_value,
     fb_eclipse_resource_set_attribute, float_default,
 };
 use std::collections::HashMap;
@@ -53,7 +53,7 @@ pub(crate) fn compile(file: &FrameEffectFile) -> Program {
             _ => {}
         }
     }
-    let steps = compile_steps(file, &floats, &vectors, &targets);
+    let steps = compile_steps(file, &floats, &vectors, &runtimes, &targets);
     Program {
         id: file.id.clone(),
         // The word as the file gives it, held and compared unsigned (`FrameBufferEffect` +0x80, the sort 0x00456900).
@@ -74,6 +74,7 @@ fn compile_steps(
     file: &FrameEffectFile,
     floats: &[FloatResource],
     vectors: &[(String, [f32; 4])],
+    runtimes: &[(String, Runtime)],
     targets: &[TargetSize],
 ) -> Vec<Step> {
     let target_named = |name: &str| targets.iter().find(|t| t.name.as_ref() == name).map(|t| t.name.clone());
@@ -110,12 +111,8 @@ fn compile_steps(
                         Source::Float(at)
                     } else if let Some(at) = vectors.iter().position(|(n, _)| n == resource) {
                         Source::Vector(at)
-                    } else if let Some(runtime) = file
-                        .resource(resource)
-                        .filter(|r| r.kind == FrameEffectResourceKind::Runtime)
-                        .and_then(|r| fb_eclipse_resource_set_attribute(&r.attributes))
-                    {
-                        Source::Runtime(runtime)
+                    } else if let Some((_, runtime)) = runtimes.iter().find(|(n, _)| n == resource) {
+                        Source::Runtime(*runtime)
                     } else {
                         continue;
                     };
