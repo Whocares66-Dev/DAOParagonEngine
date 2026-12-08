@@ -24,10 +24,8 @@
 //! The commands are queued inside the call, so the script that set the state finds them there on its next line (a
 //! `WR_ClearAllCommands` after it clears them, as the exe's does). What only the body can do, an overlay played over
 //! the legs and the trees swapped, is asked of the host in the order the exe does it ([`BodyChange`],
-//! [`crate::world::WorldState::combat_body`]), which does it at the creature's next turn. Neither queued command sends
+//! [`CombatBody`]), which does it at the creature's next turn. Neither queued command sends
 //! COMMAND_COMPLETE at its end.
-//!
-//! [`crate::world::WorldState::combat_body`]: crate::world::WorldState::combat_body
 
 use crate::ai::ai_level;
 use crate::game::Game;
@@ -39,6 +37,7 @@ use crate::game::commands::queue;
 use crate::game::commands::{CommandData, PLAY_ANIMATION, SHEATHING};
 use crate::world::World;
 use crate::world::game::Data;
+use crate::world::resources::CombatBody;
 
 /// anim_combat 100 `enter`, the start of combat of a creature that is no humanoid (`EnterCombat`'s `SetInteger(0,
 /// 100)`).
@@ -163,7 +162,7 @@ fn leave(game: &mut Game<'_>, o: u32) {
 }
 
 fn ask(world: &mut World, o: u32, change: BodyChange) {
-    world.combat_body.push((o, change));
+    world.ecs_mut().resource_mut::<CombatBody>().0.push((o, change));
 }
 
 fn ask_overlay(world: &mut World, o: u32, row: i32, unless: [i32; 2]) {

@@ -38,9 +38,10 @@ pub use paragon_core::{
         module::TagIndex,
         plots::Plots,
         resources::{
-            AreaListIndex, AreaObjects, BarkClears, CommandSequence, CreaturePools, DialogDeactivated, EventListeners,
-            EventQueue, InventoryFlags, ModulePackages, OwedUpdates, PartyProperties, PendingGameLoad, PlotDepth,
-            PropertyDefinitions, ReleasedWalkers, ScriptDelivery, VisibleOrder, WorldNotes,
+            AreaListIndex, AreaObjects, BarkClears, ClipEvents, CombatBody, CommandSequence, CreaturePools,
+            DialogDeactivated, EventListeners, EventQueue, InventoryFlags, ModulePackages, OwedUpdates,
+            PartyProperties, PendingGameLoad, PlotDepth, PropertyDefinitions, ReleasedWalkers, ScriptDelivery,
+            SyncRequests, VisibleOrder, WorldNotes,
         },
         state::{death_effect::Deaths, object_table::Objects, timer::WorldClock},
         worldmap::WorldMap,

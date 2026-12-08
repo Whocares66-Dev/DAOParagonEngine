@@ -33,10 +33,9 @@ use crate::world::level::Install;
 use bevy::ecs::system::SystemParam;
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
-use paragon_core::animation::clip_events::{ClipEvent, ClipEventBody, ClipEventKind, hand_out_clip_events};
+use paragon_core::animation::clip_events::{ClipEvent, ClipEventBody, ClipEventKind, ClipEvents, hand_out_clip_events};
 use paragon_core::game::combat::CreatureData;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
-use paragon_core::world::WorldState;
 use paragon_core::world::state::object_table::ObjectId;
 use paragon_core::world::state::timer::WorldClock;
 use std::sync::Arc;
@@ -107,12 +106,12 @@ pub fn add_events(file: &str, events: &[paragon_assets::ClipEvent], clip: &mut A
 pub(crate) fn hand_out(
     mut commands: Commands,
     mut frame: HandOutFrame,
-    state: Option<ResMut<WorldState>>,
+    events: Option<ResMut<ClipEvents>>,
     clock: Option<Res<WorldClock>>,
     mode: Option<Res<GameModeController>>,
     mut decapitating: Local<HashSet<u32>>,
 ) {
-    let Some(mut state) = state else {
+    let Some(mut events) = events else {
         frame.crossed.clear();
         return;
     };
@@ -127,14 +126,14 @@ pub(crate) fn hand_out(
         if kind == ClipEventKind::Decapitate {
             decapitating.insert(owner);
         }
-        state.clip_events.raise(ClipEvent {
+        events.raise(ClipEvent {
             owner,
             kind,
             clip: mark.clip.clone(),
             text: mark.text.clone(),
         });
     }
-    if state.clip_events.waiting() == 0
+    if events.waiting() == 0
         || clock.is_some_and(|c| c.world_held() || c.paused())
         || mode.is_some_and(|m| !m.runs_world())
     {
@@ -663,12 +662,12 @@ mod tests {
         rules::rules_mut(app.world_mut()).set_paused(true);
         cross(&mut app, creature, HIDE_NODE, "hood");
         assert_eq!(app.world().resource::<Observed>().0, Some(Visibility::Inherited));
-        assert_eq!(rules::rules(app.world()).clip_events.waiting(), 1);
+        assert_eq!(app.world().resource::<ClipEvents>().waiting(), 1);
 
         rules::rules_mut(app.world_mut()).set_paused(false);
         app.world_mut().run_schedule(ClientPass);
         assert_eq!(app.world().resource::<Observed>().0, Some(Visibility::Hidden));
-        assert_eq!(rules::rules(app.world()).clip_events.waiting(), 0);
+        assert_eq!(app.world().resource::<ClipEvents>().waiting(), 0);
     }
 
     /// While a cutscene maps a creature, its clips' events go to their sounds alone
@@ -680,7 +679,7 @@ mod tests {
         app.world_mut().entity_mut(creature).insert(Acting);
         cross(&mut app, creature, HIDE_NODE, "hood");
         assert_eq!(app.world().get::<Visibility>(node), Some(&Visibility::Inherited));
-        assert_eq!(rules::rules(app.world()).clip_events.waiting(), 0);
+        assert_eq!(app.world().resource::<ClipEvents>().waiting(), 0);
     }
 
     /// `CAppearance::UpdateHeadPartVisibility` 0x006A6B90: headless (0x006A6CA5), every head part's nodes but the

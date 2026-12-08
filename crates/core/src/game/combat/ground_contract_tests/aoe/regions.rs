@@ -12,6 +12,7 @@ use crate::game::combat::contract_support::Listing::*;
 use crate::scripting::commands::names::{
     GET_CREATURES_IN_AOE, IS_IN_TRIGGER, SET_CREATURE_PROPERTY, SET_OBJECT_ACTIVE, SET_POSITION,
 };
+use crate::world::resources::SyncRequests;
 
 /// The world of a living creature at `at`, a sphere area effect of radius 1 at the origin and a walked square trigger,
 /// in one area: (world, area, creature, trigger, area effect).
@@ -733,7 +734,7 @@ fn a_creature_put_in_another_area_ends_its_barks_and_path() {
     assert!(w.bark_clears().0.contains(&BarkClear::of(c, true)));
     assert_eq!(w.told::<PathCleared>(), [PathCleared { creature: c }]);
     assert_eq!(
-        w.sync_requests,
+        w.ecs().resource::<SyncRequests>().0,
         [crate::animation::sync_align::SyncRequest::ResetRootMotion(c)]
     );
 }

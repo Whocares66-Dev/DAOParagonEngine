@@ -1145,6 +1145,7 @@ mod gog_events {
     use crate::animation::clip_events::{ClipEvent, ClipEventBody, ClipEventKind, hand_out_clip_events, hand_out_to};
     use crate::math::Vec3;
     use crate::test_support::{creature, world};
+    use crate::world::resources::ClipEvents;
     use crate::world::state::object::ObjectType;
 
     #[derive(Default)]
@@ -1191,7 +1192,7 @@ mod gog_events {
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let mut body = Body::default();
         for (id, text) in [(39, "  Hood\t"), (40, "\nHood "), (39, ""), (40, " NéckM1 ")] {
-            w.clip_events.raise(event(c, id, text));
+            w.ecs_mut().resource_mut::<ClipEvents>().raise(event(c, id, text));
         }
         hand_out_to(&mut crate::scripting::delivery::functions(&mut w), &mut body, c);
         let nodes: Vec<_> = body
@@ -1209,7 +1210,7 @@ mod gog_events {
                 ("show", " NéckM1 ")
             ]
         );
-        assert_eq!(w.clip_events.waiting(), 0);
+        assert_eq!(w.ecs().resource::<ClipEvents>().waiting(), 0);
     }
 
     /// DispatchAnimationEvents consumes only the selected owner's events at
@@ -1221,18 +1222,22 @@ mod gog_events {
         let a = creature(&mut w, area, 0, Vec3::ZERO);
         let b = w.add(ObjectType::Placeable, "box", "", area, Vec3::Y);
         let mut body = Body::default();
-        w.clip_events.raise(event(b, 11, "ignored text"));
-        w.clip_events.raise(event(a, 39, "hood"));
-        w.clip_events.raise(event(b, 39, "not a creature"));
+        w.ecs_mut()
+            .resource_mut::<ClipEvents>()
+            .raise(event(b, 11, "ignored text"));
+        w.ecs_mut().resource_mut::<ClipEvents>().raise(event(a, 39, "hood"));
+        w.ecs_mut()
+            .resource_mut::<ClipEvents>()
+            .raise(event(b, 39, "not a creature"));
         let mut f = crate::scripting::delivery::functions(&mut w);
         hand_out_to(&mut f, &mut body, b);
         assert_eq!(body.calls, [(b, "blend", "draw_sword".to_owned())]);
-        assert_eq!(f.game.world.clip_events.waiting(), 1);
+        assert_eq!(f.game.world.ecs().resource::<ClipEvents>().waiting(), 1);
         hand_out_to(&mut f, &mut body, b);
         assert_eq!(body.calls.len(), 1);
         hand_out_to(&mut f, &mut body, a);
         assert_eq!(body.calls[1], (a, "hide", "hood".to_owned()));
-        assert_eq!(f.game.world.clip_events.waiting(), 0);
+        assert_eq!(f.game.world.ecs().resource::<ClipEvents>().waiting(), 0);
     }
 
     /// ClientAIMaster::Update's pause exits at 0x0064A30B; ClearEvents is called
@@ -1242,15 +1247,17 @@ mod gog_events {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let mut body = Body::default();
-        w.clip_events.raise(event(c, 39, "hood"));
-        w.clip_events.raise(event(u32::MAX, 39, "gone"));
+        w.ecs_mut().resource_mut::<ClipEvents>().raise(event(c, 39, "hood"));
+        w.ecs_mut()
+            .resource_mut::<ClipEvents>()
+            .raise(event(u32::MAX, 39, "gone"));
         w.set_paused(true);
         hand_out_clip_events(&mut crate::scripting::delivery::functions(&mut w), &mut body);
-        assert_eq!(w.clip_events.waiting(), 2);
+        assert_eq!(w.ecs().resource::<ClipEvents>().waiting(), 2);
         assert!(body.calls.is_empty());
         w.set_paused(false);
         hand_out_clip_events(&mut crate::scripting::delivery::functions(&mut w), &mut body);
-        assert_eq!(w.clip_events.waiting(), 0);
+        assert_eq!(w.ecs().resource::<ClipEvents>().waiting(), 0);
     }
 
     /// The creature switch uses IDs 1..40 (0x006C0C29-0x006C0C3E); gaps and

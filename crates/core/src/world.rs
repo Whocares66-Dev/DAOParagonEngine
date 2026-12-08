@@ -52,22 +52,12 @@ pub const TRAINING_UNPAUSE: i32 = 1069;
 #[repr(transparent)]
 pub struct World(bevy_ecs::world::World);
 
-/// The module's object identities and the queues the host still accesses directly, reached through [`World`]'s
-/// `Deref` and `DerefMut`.
+/// The module, hero, and party object IDs, reached through [`World`]'s `Deref` and `DerefMut`.
 #[derive(Debug, bevy_ecs::resource::Resource)]
 pub struct WorldState {
     pub(crate) module: u32,
     hero: u32,
     pub(crate) party: u32,
-    /// The clip events raised and not yet handed out (`Animation::AnimationManager`'s list; animation/clip_events.rs).
-    pub clip_events: crate::animation::clip_events::ClipEvents,
-    /// What a sync-align's rate asked of the creature's animation base and root motion, for the host to carry out
-    /// ([`crate::animation::sync_align::SyncRequest`]).
-    pub sync_requests: Vec<crate::animation::sync_align::SyncRequest>,
-    /// What changes of combat state asked of creatures' bodies, in the order asked, as (creature, change): the overlays
-    /// and the trees `CCCreature::EnterCombat` (0x006ABA40) and `LeaveCombat` (0x006ABBF0) play and set inside the
-    /// script's call ([`crate::game::combat::combat_state`]), which the host does at each creature's next turn.
-    pub combat_body: Vec<(u32, crate::game::combat::combat_state::BodyChange)>,
 }
 
 impl WorldState {
@@ -95,9 +85,6 @@ impl Default for WorldState {
             module: OBJECT_INVALID,
             hero: OBJECT_INVALID,
             party: OBJECT_INVALID,
-            clip_events: Default::default(),
-            sync_requests: Vec::new(),
-            combat_body: Vec::new(),
         }
     }
 }
@@ -249,6 +236,9 @@ impl std::fmt::Debug for World {
             .field("random", self.random())
             .field("layout_origin", &self.layout_origin())
             .field("cutscenes_asked", &self.cutscenes_asked())
+            .field("clip_events", self.ecs().resource::<ClipEvents>())
+            .field("sync_requests", &self.ecs().resource::<SyncRequests>().0)
+            .field("combat_body", &self.ecs().resource::<CombatBody>().0)
             .finish()
     }
 }
@@ -332,6 +322,9 @@ const CONCERNS: &[Concern] = &[
     Concern::new::<ScriptDelivery>(true),
     Concern::new::<WorldNotes>(true),
     Concern::new::<PendingGameLoad>(true),
+    Concern::new::<ClipEvents>(true),
+    Concern::new::<SyncRequests>(true),
+    Concern::new::<CombatBody>(true),
 ];
 
 impl World {
@@ -717,6 +710,9 @@ mod tests {
     }
 
     fn seed_module_concerns(world: &mut World, marker: u32) {
+        use crate::animation::clip_events::{ClipEvent, ClipEventKind};
+        use crate::animation::sync_align::SyncRequest;
+        use crate::game::combat::combat_state::BodyChange;
         use crate::scripting::delivery::{NoScripts, ScriptHost};
         use crate::scripting::events::{EventData, Queued};
         use crate::world::game::Data;
@@ -766,6 +762,21 @@ mod tests {
         delivery.delivered.log.push(marker.to_string());
         delivery.raised_now.push((marker, queued));
         ecs.resource_mut::<WorldNotes>().0.push(marker.to_string());
+        let mut clips = ecs.resource_mut::<ClipEvents>();
+        for owner in 10_000..marker {
+            clips.raise(ClipEvent {
+                owner,
+                kind: ClipEventKind::HideNode,
+                clip: "test".into(),
+                text: "hood".into(),
+            });
+        }
+        ecs.resource_mut::<SyncRequests>()
+            .0
+            .push(SyncRequest::ResetRootMotion(marker));
+        ecs.resource_mut::<CombatBody>()
+            .0
+            .push((marker, BodyChange::Trees(true)));
         world.set_script_host(std::sync::Arc::new(Host));
         world.hold_for_game_load(Vec::new(), marker);
         world.game_mode_controller_mut().set_mode_for_test(GameMode::Loading);
@@ -773,6 +784,9 @@ mod tests {
     }
 
     fn assert_module_concerns(world: &World, marker: Option<u32>) {
+        use crate::animation::sync_align::SyncRequest;
+        use crate::game::combat::combat_state::BodyChange;
+
         let ecs = world.ecs();
         let seeded = marker.is_some();
         let marks = marker.as_slice();
@@ -859,6 +873,25 @@ mod tests {
         );
         assert_eq!(ecs.resource::<WorldNotes>().0, strings);
         assert_eq!(ecs.resource::<PendingGameLoad>().0.is_some(), seeded);
+        assert_eq!(
+            ecs.resource::<ClipEvents>().waiting(),
+            marker.map_or(0, |id| (id - 10_000) as usize)
+        );
+        assert_eq!(
+            ecs.resource::<SyncRequests>().0,
+            marks
+                .iter()
+                .copied()
+                .map(SyncRequest::ResetRootMotion)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            ecs.resource::<CombatBody>().0,
+            marks
+                .iter()
+                .map(|&id| (id, BodyChange::Trees(true)))
+                .collect::<Vec<_>>()
+        );
     }
 
     #[test]

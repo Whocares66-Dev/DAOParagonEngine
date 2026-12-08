@@ -13,6 +13,7 @@ use crate::math::Vec2;
 use crate::scripting::commands::names::{ADD_COMMAND, COMMAND_PLAY_ANIMATION, SET_LOCATION};
 use crate::scripting::events::SPAWN;
 use crate::world::area_objects::EXIT;
+use crate::world::resources::SyncRequests;
 
 /// When SetLocation gives a creature a new place, its OnPositionChanged shall immediately refresh its triggers; given
 /// the place it holds, its trigger set is left as it was. [SetLocation 0x0065B3B0: `SetPosition` with force 0 (PUSH 0
@@ -520,7 +521,7 @@ fn a_creature_removed_from_its_area_has_its_root_motion_reset() {
         c,
     );
     assert_eq!(
-        p.w.sync_requests,
+        p.w.ecs().resource::<SyncRequests>().0,
         [crate::animation::sync_align::SyncRequest::ResetRootMotion(c)]
     );
 }

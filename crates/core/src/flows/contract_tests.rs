@@ -94,6 +94,7 @@ use crate::scripting::commands::names::{
 use crate::scripting::machine::{Op, Pair};
 use crate::scripting::value::OBJECT_INVALID;
 use crate::scripting::value::Value::{self, Float as F, Int as I, Object as O};
+use crate::world::resources::ClipEvents;
 use crate::world::state::ai_master::{ReadEvent, ReadScriptEvent};
 
 mod attack;
@@ -488,7 +489,7 @@ impl Scene {
                 .is_some_and(|goal| self.stage.w.finished(hero) && self.away_from(goal) < ARRIVED_WITHIN),
             Fact::AttackUnderWay => self.stage.current(hero) == ATTACK,
             Fact::Swung => !self.stage.fighters[&hero].played.is_empty(),
-            Fact::MarkCrossed => self.stage.w.clip_events.waiting() > 0,
+            Fact::MarkCrossed => self.stage.w.ecs().resource::<ClipEvents>().waiting() > 0,
             Fact::HeartbeatQueued => self
                 .stage
                 .w

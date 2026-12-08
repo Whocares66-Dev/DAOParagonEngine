@@ -22,8 +22,8 @@ use paragon_core::game::combat::{CreatureData, combat_state};
 use paragon_core::game::commands::CommandData;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::math::Vec3 as CoreVec3;
-use paragon_core::world::WorldState;
 use paragon_core::world::game::Data;
+use paragon_core::world::resources::CombatBody;
 use paragon_core::world::state::movement_controller::{HardStopped, MovementPathSetUp, PathCleared};
 use paragon_core::world::state::object_table::ObjectId;
 use paragon_core::world::state::timer::WorldClock;
@@ -104,7 +104,7 @@ pub(super) fn setup_movement_paths(
 /// and pause are walk.rs's (its Walker's), swapped the same way.
 pub(super) fn stance(
     mut commands: Commands,
-    state: Option<ResMut<WorldState>>,
+    body: Option<ResMut<CombatBody>>,
     clock: Option<Res<WorldClock>>,
     pass: Option<Res<super::world_pass::PassCreature>>,
     install: Option<Res<crate::world::level::Install>>,
@@ -114,7 +114,7 @@ pub(super) fn stance(
     // Worksheet 1 is the merged abi_base table (core's animation::trees::mode_trees).
     const ABILITIES_WORKSHEET: i32 = 1;
 
-    let (Some(mut state), Some(clock), Some(entity)) = (state, clock, pass.and_then(|p| p.entity)) else {
+    let (Some(mut body), Some(clock), Some(entity)) = (body, clock, pass.and_then(|p| p.entity)) else {
         return;
     };
     let Ok((draws, mut performer, mut player, mut transitions, mut walker, clip_tree)) = frame.bodies.get_mut(entity)
@@ -127,7 +127,7 @@ pub(super) fn stance(
     };
     let now = clock.now as f32;
     // Consume this creature's requests even when it died before its turn.
-    let asked = state.combat_body.extract_if(.., |(id, _)| *id == object);
+    let asked = body.0.extract_if(.., |(id, _)| *id == object);
     let Some(o) = creature.filter(|_| !frame.dead.as_ref().is_some_and(|dead| dead.0)) else {
         asked.for_each(drop);
         return;

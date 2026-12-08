@@ -25,6 +25,7 @@
 
 use crate::game::combat::is_creature;
 use crate::math::{Quat, Vec3};
+use crate::world::resources::SyncRequests;
 
 /// `1e-6`: the exe's "not zero" for a rate (the constant at 0x00B21F4C).
 const EPS: f32 = 1e-6;
@@ -340,7 +341,9 @@ impl crate::world::World {
     /// 0x006B9229..0x006B9237 and plays the effect's clip after, placed at 0x006B9251), so it is dropped and the new
     /// clip's placement stands.
     pub fn root_motion_replaced(&mut self, owner: u32) {
-        self.sync_requests
+        self.ecs_mut()
+            .resource_mut::<SyncRequests>()
+            .0
             .retain(|r| *r != SyncRequest::ClearRootMotionFlags(owner));
     }
 
@@ -353,10 +356,16 @@ impl crate::world::World {
             s.partner = None;
         }
         if effects.clear_root_motion_flags {
-            self.sync_requests.push(SyncRequest::ClearRootMotionFlags(owner));
+            self.ecs_mut()
+                .resource_mut::<SyncRequests>()
+                .0
+                .push(SyncRequest::ClearRootMotionFlags(owner));
         }
         if effects.rebase_root_motion {
-            self.sync_requests.push(SyncRequest::RebaseRootMotion(owner));
+            self.ecs_mut()
+                .resource_mut::<SyncRequests>()
+                .0
+                .push(SyncRequest::RebaseRootMotion(owner));
         }
     }
 }
@@ -1525,11 +1534,11 @@ mod tests {
         let (mut w, _, partner) = pair(HOOK);
         let loose = add_creature(&mut w, "loose", Vec3::ZERO);
         w.sync_align_mut(loose);
-        w.sync_requests.clear();
+        w.ecs_mut().resource_mut::<SyncRequests>().0.clear();
         on_attach_point_event(&mut w, loose, ATTACKER_ATTACH_EVENT, &text(RATE));
         on_attach_point_event(&mut w, loose, VICTIM_ATTACH_EVENT, &text(-RATE));
         assert!(w.sync_align(loose).unwrap().record().is_none(), "no record made");
-        assert!(w.sync_requests.is_empty(), "no rate set");
+        assert!(w.ecs().resource::<SyncRequests>().0.is_empty(), "no rate set");
         assert!(w.sync_align(partner).is_none_or(|s| s.partner.is_none()));
     }
 
@@ -1591,13 +1600,16 @@ mod tests {
     fn every_rate_is_set_whether_or_not_the_record_is_attached() {
         let (mut w, owner, partner) = pair(HOOK);
         on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(RATE));
-        w.sync_requests.clear();
+        w.ecs_mut().resource_mut::<SyncRequests>().0.clear();
         on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(REVERSE_RATE));
         let s = w.sync_align(owner).unwrap();
         assert!(s.is_rate_negative());
         assert_eq!(s.record().unwrap().creature, Some(partner), "still attached");
-        assert_eq!(w.sync_requests, [SyncRequest::RebaseRootMotion(owner)]);
-        w.sync_requests.clear();
+        assert_eq!(
+            w.ecs().resource::<SyncRequests>().0,
+            [SyncRequest::RebaseRootMotion(owner)]
+        );
+        w.ecs_mut().resource_mut::<SyncRequests>().0.clear();
         on_attach_point_event(&mut w, owner, VICTIM_ATTACH_EVENT, &text(0.0));
         let record = w.sync_align(owner).unwrap().record().unwrap();
         assert!(record.creature.is_none() && record.rate == 0.0);
@@ -1606,7 +1618,10 @@ mod tests {
             None,
             "the partner's link let go"
         );
-        assert_eq!(w.sync_requests, [SyncRequest::ClearRootMotionFlags(owner)]);
+        assert_eq!(
+            w.ecs().resource::<SyncRequests>().0,
+            [SyncRequest::ClearRootMotionFlags(owner)]
+        );
     }
 
     /// `SetRate` (0x007C1690) takes no rate for a record that lacks the bound creature's hook or the owner's "root"
@@ -1626,13 +1641,13 @@ mod tests {
     fn an_execute_effect_beginning_keeps_the_pair() {
         let (mut w, owner, partner) = pair(HOOK);
         on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(RATE));
-        w.sync_requests.clear();
+        w.ecs_mut().resource_mut::<SyncRequests>().0.clear();
         on_command_started(&mut w, owner, crate::game::commands::EXECUTE_EFFECT);
         assert!(w.sync_rate_runs(owner));
         let record = w.sync_align(owner).unwrap().record().unwrap();
         assert!(record.rate == RATE && record.creature == Some(partner));
         assert_eq!(w.sync_align(partner).unwrap().partner, Some(owner));
-        assert!(w.sync_requests.is_empty());
+        assert!(w.ecs().resource::<SyncRequests>().0.is_empty());
     }
 
     /// `OnCommandStarted` (0x006A00B0): any other command beginning is `SetRate(0)` (0x006A00C3): the rate 0, the
@@ -1647,13 +1662,17 @@ mod tests {
         ] {
             let (mut w, owner, partner) = pair(HOOK);
             on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(RATE));
-            w.sync_requests.clear();
+            w.ecs_mut().resource_mut::<SyncRequests>().0.clear();
             on_command_started(&mut w, owner, command);
             assert!(!w.sync_rate_runs(owner), "{command}");
             let record = w.sync_align(owner).unwrap().record().unwrap();
             assert!(record.rate == 0.0 && record.creature.is_none(), "{command}");
             assert_eq!(w.sync_align(partner).unwrap().partner, None, "{command}");
-            assert_eq!(w.sync_requests, [SyncRequest::ClearRootMotionFlags(owner)], "{command}");
+            assert_eq!(
+                w.ecs().resource::<SyncRequests>().0,
+                [SyncRequest::ClearRootMotionFlags(owner)],
+                "{command}"
+            );
         }
     }
 
@@ -1668,12 +1687,15 @@ mod tests {
         on_command_started(&mut w, owner, crate::game::commands::PLAY_ANIMATION);
         assert!(w.sync_align(owner).unwrap().record().is_none());
         assert_eq!(w.sync_align(owner).unwrap().bound, Some(partner), "the binding stays");
-        assert!(w.sync_requests.is_empty());
+        assert!(w.ecs().resource::<SyncRequests>().0.is_empty());
         on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(RATE));
         on_command_started(&mut w, owner, crate::game::commands::PLAY_ANIMATION);
-        w.sync_requests.clear();
+        w.ecs_mut().resource_mut::<SyncRequests>().0.clear();
         on_command_started(&mut w, owner, crate::game::commands::PLAY_ANIMATION);
-        assert!(w.sync_requests.is_empty(), "already let go: nothing asked again");
+        assert!(
+            w.ecs().resource::<SyncRequests>().0.is_empty(),
+            "already let go: nothing asked again"
+        );
     }
 
     /// `StopPartnerRate` (0x007C1EA0): a creature whose link names a partner whose record is bound to it stops the
@@ -1710,7 +1732,7 @@ mod tests {
         on_attach_point_event(&mut w, b, VICTIM_ATTACH_EVENT, &text(RATE));
         assert_eq!(w.sync_align(a).unwrap().partner, Some(b));
         assert!(w.sync_rate_runs(a) && w.sync_rate_runs(b));
-        w.sync_requests.clear();
+        w.ecs_mut().resource_mut::<SyncRequests>().0.clear();
         (w, a, b)
     }
 
@@ -1722,11 +1744,11 @@ mod tests {
         let before = (w.sync_align(a).cloned(), w.sync_align(b).cloned());
         stop_partner_rate(&mut w, a);
         assert_eq!((w.sync_align(a).cloned(), w.sync_align(b).cloned()), before);
-        assert!(w.sync_requests.is_empty());
+        assert!(w.ecs().resource::<SyncRequests>().0.is_empty());
         // A creature with no sync-align made has no link either.
         let lone = add_creature(&mut w, "lone", Vec3::ZERO);
         stop_partner_rate(&mut w, lone);
-        assert!(w.sync_rate_runs(b) && w.sync_requests.is_empty());
+        assert!(w.sync_rate_runs(b) && w.ecs().resource::<SyncRequests>().0.is_empty());
     }
 
     /// 0x007C1EB2-0x007C1EB9: a link to an id `GetCreatureById` finds no creature for (an object of another type, or no
@@ -1753,12 +1775,12 @@ mod tests {
         w.sync_align_mut(a).unwrap().partner = Some(thing);
         stop_partner_rate(&mut w, a);
         assert!(w.sync_align(thing).unwrap().is_rate_positive());
-        assert!(w.sync_requests.is_empty());
+        assert!(w.ecs().resource::<SyncRequests>().0.is_empty());
         // An id no object has.
         let none = thing + 1000;
         w.sync_align_mut(a).unwrap().partner = Some(none);
         stop_partner_rate(&mut w, a);
-        assert!(w.sync_requests.is_empty() && w.sync_rate_runs(a));
+        assert!(w.ecs().resource::<SyncRequests>().0.is_empty() && w.sync_rate_runs(a));
     }
 
     /// 0x007C1EBB-0x007C1EC3: a linked creature with no record (+0x750 null) changes nothing, and is given none.
@@ -1771,7 +1793,7 @@ mod tests {
         stop_partner_rate(&mut w, a);
         assert!(w.sync_align(bare).unwrap().record().is_none());
         assert!(w.sync_rate_runs(a) && w.sync_rate_runs(b));
-        assert!(w.sync_requests.is_empty());
+        assert!(w.ecs().resource::<SyncRequests>().0.is_empty());
     }
 
     /// 0x007C1EC5-0x007C1ECA: a linked creature whose record is bound to some other creature keeps its rate and its
@@ -1784,7 +1806,7 @@ mod tests {
         stop_partner_rate(&mut w, a);
         assert!(w.sync_rate_runs(b));
         assert_eq!(w.sync_align(b).unwrap().record().unwrap().creature, Some(other));
-        assert!(w.sync_requests.is_empty());
+        assert!(w.ecs().resource::<SyncRequests>().0.is_empty());
     }
 
     /// 0x007C1ECC-0x007C1ED8: a linked creature bound back to this one is given `SetRate(0)` on its own sync-align: its
@@ -1803,11 +1825,17 @@ mod tests {
             None,
             "SetRate(0)'s unlink of the creature it let go"
         );
-        assert_eq!(w.sync_requests, [SyncRequest::ClearRootMotionFlags(b)]);
+        assert_eq!(
+            w.ecs().resource::<SyncRequests>().0,
+            [SyncRequest::ClearRootMotionFlags(b)]
+        );
         assert!(w.sync_rate_runs(a));
         // A second stop finds no link and does nothing more.
         stop_partner_rate(&mut w, a);
-        assert_eq!(w.sync_requests, [SyncRequest::ClearRootMotionFlags(b)]);
+        assert_eq!(
+            w.ecs().resource::<SyncRequests>().0,
+            [SyncRequest::ClearRootMotionFlags(b)]
+        );
     }
 
     /// `AdjustRootMotion` (0x007C1B70) through `ApplyRootMotion` (0x006A3324): a positive rate steps the model's root
@@ -1852,10 +1880,13 @@ mod tests {
     fn a_reverse_walks_the_pose_home_and_ends_there() {
         let (mut w, owner, _) = pair(HOOK);
         on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(SLOW_RATE));
-        w.sync_requests.clear();
+        w.ecs_mut().resource_mut::<SyncRequests>().0.clear();
         reverse_if_positive(&mut w, owner);
         assert!(w.sync_align(owner).unwrap().is_rate_negative());
-        assert_eq!(w.sync_requests, [SyncRequest::RebaseRootMotion(owner)]);
+        assert_eq!(
+            w.ecs().resource::<SyncRequests>().0,
+            [SyncRequest::RebaseRootMotion(owner)]
+        );
         // The model is away from home; a step of `dt` seconds at the reverse's rate moves it that much nearer, and not
         // yet home.
         let (away, dt) = (AWAY, STEP / REVERSE_RATE.abs());
@@ -2234,7 +2265,7 @@ mod tests {
         let mut w = crate::world::World::default();
         set_rate(&mut w, 1, 0.0);
         assert!(w.sync_align(1).is_none());
-        assert!(w.sync_requests.is_empty());
+        assert!(w.ecs().resource::<SyncRequests>().0.is_empty());
     }
 
     /// `SetRate` (0x007C1690): a zero rate on a record whose rate is already 0 (JP at 0x007C1763) leaves the record as
@@ -2294,7 +2325,10 @@ mod tests {
         *w.sync_align_mut(1).unwrap() = bound(1, 2);
         w.sync_align_mut(1).unwrap().record_mut().rate = 1.0;
         set_rate(&mut w, 1, 0.0);
-        assert_eq!(w.sync_requests, [SyncRequest::ClearRootMotionFlags(1)]);
+        assert_eq!(
+            w.ecs().resource::<SyncRequests>().0,
+            [SyncRequest::ClearRootMotionFlags(1)]
+        );
     }
 
     /// `SetRate` (0x007C1690): a non-zero rate gets the record (`GetRecord`, 0x007C16B5), made if none; a record
@@ -2364,7 +2398,7 @@ mod tests {
         assert!(!r.reached);
         assert_eq!(r.rate, REVERSE_RATE);
         assert_eq!(r.creature, Some(2));
-        assert_eq!(w.sync_requests, [SyncRequest::RebaseRootMotion(1)]);
+        assert_eq!(w.ecs().resource::<SyncRequests>().0, [SyncRequest::RebaseRootMotion(1)]);
         let mut s = bound(1, 2);
         let fx = s.set_rate(-EPS * 2.0);
         assert!(fx.rebase_root_motion && !fx.clear_root_motion_flags && fx.unlink.is_none());
@@ -2472,6 +2506,7 @@ mod tests {
         use crate::math::Vec3;
         use crate::test_support::{creature, world};
         use crate::world::World;
+        use crate::world::resources::SyncRequests;
 
         /// Fixture: how close two floats of a test must be to be the same.
         const TOLERANCE: f32 = 1e-5;
@@ -2565,12 +2600,17 @@ mod tests {
                 kind: DEATHBLOW,
                 ..CommandData::default()
             });
-            w.sync_requests.clear();
+            w.ecs_mut().resource_mut::<SyncRequests>().0.clear();
             assert!(w.clear_current_command(&crate::test_support::GROUNDED, attacker, true, true));
             assert!(!w.place(attacker).unwrap().placement.manual);
             assert!(crate::test_support::snapped(&w, attacker), "snapped inside the end");
             assert!(w.sync_align(attacker).unwrap().is_rate_negative());
-            assert!(w.sync_requests.contains(&SyncRequest::RebaseRootMotion(attacker)));
+            assert!(
+                w.ecs()
+                    .resource::<SyncRequests>()
+                    .0
+                    .contains(&SyncRequest::RebaseRootMotion(attacker))
+            );
         }
 
         /// A creature that begins any other command lets go of the pair, its partner too (`OnCommandStarted`

@@ -298,7 +298,7 @@ fn core_installs_the_wave_seven_resources_exported_by_the_sdk() {
 }
 
 #[test]
-fn core_installs_wave_eight_resources_for_parallel_sdk_systems() {
+fn core_installs_module_resources_for_parallel_sdk_systems() {
     use bevy_ecs::{component::Mutable, schedule::MultiThreadedExecutor, system::SystemAccess};
 
     fn add_resource_system<R: Resource<Mutability = Mutable>>(app: &mut App) -> SystemAccess {
@@ -314,6 +314,7 @@ fn core_installs_wave_eight_resources_for_parallel_sdk_systems() {
 
     let mut app = App::new();
     ParagonWorld::install(app.world_mut());
+    app.world_mut().remove_resource::<WorldState>();
     app.edit_schedule(Update, |schedule| {
         schedule.set_executor(MultiThreadedExecutor::new());
     });
@@ -321,6 +322,8 @@ fn core_installs_wave_eight_resources_for_parallel_sdk_systems() {
         add_resource_system::<AreaListIndex>(&mut app),
         add_resource_system::<AreaObjects>(&mut app),
         add_resource_system::<BarkClears>(&mut app),
+        add_resource_system::<ClipEvents>(&mut app),
+        add_resource_system::<CombatBody>(&mut app),
         add_resource_system::<CommandSequence>(&mut app),
         add_resource_system::<CreaturePools>(&mut app),
         add_resource_system::<DialogDeactivated>(&mut app),
@@ -335,6 +338,7 @@ fn core_installs_wave_eight_resources_for_parallel_sdk_systems() {
         add_resource_system::<PropertyDefinitions>(&mut app),
         add_resource_system::<ReleasedWalkers>(&mut app),
         add_resource_system::<ScriptDelivery>(&mut app),
+        add_resource_system::<SyncRequests>(&mut app),
         add_resource_system::<VisibleOrder>(&mut app),
         add_resource_system::<WorldNotes>(&mut app),
     ];

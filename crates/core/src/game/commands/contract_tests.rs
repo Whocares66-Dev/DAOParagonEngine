@@ -119,6 +119,7 @@ use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
 use crate::test_support::{Tables, creature, set_health, world};
 use crate::world::World;
 use crate::world::game::Data;
+use crate::world::resources::ClipEvents;
 use crate::world::state::engine_structures::EngineData;
 use crate::world::state::object::ObjectType;
 use Value::{Float as F, Int as I, Object as O};
@@ -670,7 +671,7 @@ impl Stage {
 
     /// A playhead of `o` crossed a mark of kind `id` (the number in a clip's file) with `text`.
     pub(crate) fn raise(&mut self, o: u32, id: u32, text: &str) {
-        self.w.clip_events.raise(ClipEvent {
+        self.w.ecs_mut().resource_mut::<ClipEvents>().raise(ClipEvent {
             owner: o,
             kind: ClipEventKind::of(id),
             clip: Arc::from(""),
@@ -817,7 +818,7 @@ impl Stage {
                 .collect();
             crossed.sort_by(|a, b| a.0.total_cmp(&b.0));
             for &(_, kind, text) in crossed {
-                self.w.clip_events.raise(ClipEvent {
+                self.w.ecs_mut().resource_mut::<ClipEvents>().raise(ClipEvent {
                     owner: id,
                     kind: ClipEventKind::of(kind),
                     clip: Arc::from(""),

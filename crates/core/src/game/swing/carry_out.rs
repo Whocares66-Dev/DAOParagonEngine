@@ -778,6 +778,7 @@ mod tests {
     use crate::game::commands::ATTACK;
     use crate::game::commands::CommandData;
     use crate::scripting::delivery::functions;
+    use crate::world::resources::ClipEvents;
     use crate::world::state::object::ObjectType;
 
     impl AttackHost for Recorded {
@@ -1439,7 +1440,7 @@ mod tests {
         let mut f = functions(&mut world);
         assert_eq!(step(&mut f, &mut host, attacker, 1.1), Answer::GoingOn);
         assert!(host.lines.is_empty(), "no blow is struck by the command's step");
-        assert_eq!(f.game.world.clip_events.waiting(), 0);
+        assert_eq!(f.game.world.ecs().resource::<ClipEvents>().waiting(), 0);
         assert_eq!(step(&mut f, &mut host, attacker, 2.0), Answer::Done);
         assert_eq!(current_kind(f.game.world, attacker), Some(ATTACK));
         assert!(f.game.world.finished(attacker));

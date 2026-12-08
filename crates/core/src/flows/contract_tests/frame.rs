@@ -6,6 +6,7 @@ use crate::frame::HostPart;
 use crate::gui::GameMode;
 use crate::test_support::trace::Trace;
 use crate::world::World;
+use crate::world::resources::ClipEvents;
 
 /// What a step of the frame leaves, or a host part reached.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,7 +60,7 @@ fn note(w: &World, hero: u32, before: f64, seen: &mut Vec<Mark>) {
     let holds = [
         (Mark::Clock, w.clock().now > before),
         (Mark::Switched, w.game_mode_controller().mode() == GameMode::Combat),
-        (Mark::HandedOut, w.clip_events.waiting() == 0),
+        (Mark::HandedOut, w.ecs().resource::<ClipEvents>().waiting() == 0),
         (Mark::Cooled, o.cooldowns().remaining(COOLING, "") < COOLDOWN),
         (
             Mark::Drained,

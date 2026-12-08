@@ -387,6 +387,7 @@ mod tests {
     use crate::test_support::{call, creature, world};
     use crate::world::World;
     use crate::world::creature::tests_support::{health_thirty_of_fifty, set_health_current};
+    use crate::world::resources::CombatBody;
     use crate::world::state::object::ObjectType;
 
     /// A getter's answer for `o`, run by the hero above [`BENEATH`]: one int pushed, the stack below kept.
@@ -1214,7 +1215,7 @@ mod tests {
         assert_eq!(call(&mut w, hero, GET_COMBAT_STATE, &[O(c)]), [I(0)]);
         assert_eq!(crate::ai::ai_level::ai_level(&w, c), 3);
         assert_eq!(w.creature_data(c).combat.attack_target(), Some(7));
-        assert!(w.combat_body.is_empty());
+        assert!(w.ecs().resource::<CombatBody>().0.is_empty());
     }
 
     /// SetCombatState (0x0065DD60) pops the object, then the int, and hands the int to `CCCreature::SetCombatState`

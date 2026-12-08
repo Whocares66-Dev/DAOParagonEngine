@@ -45,8 +45,11 @@ use crate::game::combat::attack::swing::on_attack_impact_reaction_event;
 use crate::game::effects::engine_adds;
 use crate::scripting::commands::Functions;
 use crate::world::objects::script_commands;
+use crate::world::resources::SyncRequests;
 use crate::world::state::object::ObjectType;
 use std::sync::Arc;
+
+pub use crate::world::resources::ClipEvents;
 
 /// What a mark on a clip is for: its row of events.gda, the number a clip's `.evt` file holds for it. The number is
 /// turned into a kind as the event is raised ([`ClipEventKind::of`]) and back only for the body's own readers
@@ -221,38 +224,6 @@ pub struct ClipEventPlay {
     pub row: i32,
 }
 
-/// The events raised and not yet handed out, in the order raised (`AnimationManager`'s list).
-#[derive(Debug, Default)]
-pub struct ClipEvents {
-    raised: Vec<ClipEvent>,
-}
-
-impl ClipEvents {
-    /// A playhead crossed a mark (`AddEvent` 0x0080EFF0): the event joins the end of the list.
-    pub fn raise(&mut self, event: ClipEvent) {
-        self.raised.push(event);
-    }
-
-    /// How many events wait to be handed out.
-    pub fn waiting(&self) -> usize {
-        self.raised.len()
-    }
-
-    /// One owner's events taken off the list, in the order raised (`TakeEventsFor` 0x0080F380).
-    fn take_for(&mut self, owner: u32) -> Vec<ClipEvent> {
-        let (taken, left) = std::mem::take(&mut self.raised)
-            .into_iter()
-            .partition(|e| e.owner == owner);
-        self.raised = left;
-        taken
-    }
-
-    /// What nobody took is dropped (`ClearEvents` 0x0080E3A0, the pass's call at 0x0064A4A1).
-    fn drop_untaken(&mut self) {
-        self.raised.clear();
-    }
-}
-
 /// What the hand-out asks of the creature's body: the readers that only draw, and the two that end in the body's own
 /// state (a target's evade, the movement's animation).
 pub trait ClipEventBody {
@@ -287,7 +258,7 @@ pub fn hand_out_clip_events(f: &mut Functions<'_>, body: &mut dyn ClipEventBody)
     for object in f.game.world.visible_order().to_vec() {
         hand_out_to(f, body, object);
     }
-    f.game.world.clip_events.drop_untaken();
+    f.game.world.ecs_mut().resource_mut::<ClipEvents>().drop_untaken();
 }
 
 /// One object's events handed to it in the order raised, each once (`CCObject::DispatchAnimationEvents` 0x0069A600).
@@ -296,7 +267,7 @@ pub fn hand_out_clip_events(f: &mut Functions<'_>, body: &mut dyn ClipEventBody)
 /// raises no event of a placeable's clip, and a door's end is told to `world/objects/placeables.rs` by its opener.
 pub fn hand_out_to(f: &mut Functions<'_>, body: &mut dyn ClipEventBody, object: u32) {
     let is_creature = f.game.world.get(object).is_some_and(|o| o.kind == ObjectType::Creature);
-    for event in f.game.world.clip_events.take_for(object) {
+    for event in f.game.world.ecs_mut().resource_mut::<ClipEvents>().take_for(object) {
         if is_creature {
             creature_hears(f, body, &event);
         } else {
@@ -389,7 +360,9 @@ fn on_deathblow_clip_event(world: &mut crate::world::World, creature: u32, kind:
         return false;
     }
     world
-        .sync_requests
+        .ecs_mut()
+        .resource_mut::<SyncRequests>()
+        .0
         .push(sync_align::SyncRequest::ResetRootMotion(creature));
     world.tell(ClipEventPlay { creature, row });
     true
@@ -411,8 +384,7 @@ fn object_reader(f: &mut Functions<'_>, body: &mut dyn ClipEventBody, event: &Cl
 
 #[cfg(test)]
 mod tests {
-    use super::ClipEventKind;
-    use super::ClipEventPlay;
+    use super::{ClipEventKind, ClipEventPlay, ClipEvents, SyncRequests};
     use crate::game::commands::contract_tests::{FRAME_MS, Stage};
     use crate::math::Vec3;
     use crate::world::state::object::ObjectType;
@@ -489,7 +461,12 @@ mod tests {
             "the two-handed deathblow, and the death its killer's weapons give"
         );
         for c in [killer, victim] {
-            assert!(s.w.sync_requests.contains(&SyncRequest::ResetRootMotion(c)));
+            assert!(
+                s.w.ecs()
+                    .resource::<SyncRequests>()
+                    .0
+                    .contains(&SyncRequest::ResetRootMotion(c))
+            );
         }
     }
 
@@ -551,7 +528,11 @@ mod tests {
         s.raise(c, HIDE_NODE, "hood");
         s.frame(FRAME_MS);
         assert!(s.heard.nodes.is_empty());
-        assert_eq!(s.w.clip_events.waiting(), 0, "dropped at the pass's end");
+        assert_eq!(
+            s.w.ecs().resource::<ClipEvents>().waiting(),
+            0,
+            "dropped at the pass's end"
+        );
         s.show(c);
         s.frame(FRAME_MS);
         assert!(s.heard.nodes.is_empty());
@@ -567,7 +548,7 @@ mod tests {
         s.w.set_paused(true);
         s.frame(FRAME_MS);
         assert!(s.heard.nodes.is_empty());
-        assert_eq!(s.w.clip_events.waiting(), 1, "kept");
+        assert_eq!(s.w.ecs().resource::<ClipEvents>().waiting(), 1, "kept");
         s.w.set_paused(false);
         s.frame(FRAME_MS);
         assert_eq!(nodes(&s), [(c, "hood", false)]);

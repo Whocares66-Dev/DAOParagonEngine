@@ -14,6 +14,7 @@ use crate::scripting::machine::Machine;
 use crate::scripting::value::{Engine, Value};
 use crate::world::World;
 use crate::world::placement;
+use crate::world::resources::SyncRequests;
 use crate::world::state::engine_structures::EngineData;
 use crate::world::state::movement_controller::{MovementPathSetUp, PathCleared};
 use crate::world::state::object::ObjectType;
@@ -165,7 +166,9 @@ pub(crate) fn remove_from_area(game: &mut Game<'_>, creature: u32) -> bool {
     // CALL 0x006B6F52: GetAnimation (0x006A2159) non-null, then `RootMotion::Reset`, which is a no-op with no clip
     // held.
     game.world
-        .sync_requests
+        .ecs_mut()
+        .resource_mut::<SyncRequests>()
+        .0
         .push(crate::animation::sync_align::SyncRequest::ResetRootMotion(creature));
     cleared
 }

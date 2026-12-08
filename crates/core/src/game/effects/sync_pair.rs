@@ -62,6 +62,7 @@ use crate::game::sync::TABLE_SYNC_ABILITIES;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::game::Data;
+use crate::world::resources::SyncRequests;
 use crate::world::state::object::ObjectType;
 
 /// What the apply allows beyond the ability's `Distance` before it refuses a sync effect: a metre (the double 1.0 at
@@ -281,7 +282,11 @@ fn take_holder(world: &mut World, data: &dyn Data, holder: u32, e: &mut EffectDa
     if let Some(o) = world.creature_mut(holder) {
         o.root_motion.clear_flags();
     }
-    world.sync_requests.push(SyncRequest::ClearRootMotionFlags(holder));
+    world
+        .ecs_mut()
+        .resource_mut::<SyncRequests>()
+        .0
+        .push(SyncRequest::ClearRootMotionFlags(holder));
     if crate::game::sync::dont_interpolate(e) && e.creator == holder {
         crate::game::sync::creator_dwarf_offset(world, data, holder, e);
     }

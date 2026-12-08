@@ -41,10 +41,10 @@ use paragon_core::ai::movement::{controller_ms, plain_placement};
 use paragon_core::animation::sync_align::{HOOK_ID, NodePlace, SyncAlign, SyncRequest};
 use paragon_core::game::combat::CreatureData;
 use paragon_core::math::{Quat as CoreQuat, Vec3 as CoreVec3};
-use paragon_core::world::WorldState;
 use paragon_core::world::area::creature_tree::SceneCreatures;
 use paragon_core::world::game::Data;
 use paragon_core::world::placement::{self, Controller, SafeProbe};
+use paragon_core::world::resources::SyncRequests;
 use paragon_core::world::state::object::ObjectType;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object::place::Place;
@@ -143,7 +143,7 @@ pub fn with_record(commands: &mut Commands, entity: Entity, write: impl FnOnce(&
 
 /// A write to the root motion record of the creature drawn as `entity`, made now.
 pub fn write_record(world: &mut World, entity: Entity, write: impl FnOnce(&mut Record)) {
-    if !world.contains_resource::<WorldState>() {
+    if !world.contains_resource::<Objects>() {
         return;
     }
     let Some(draws) = world.get::<crate::scripting::Draws>(entity).copied() else {
@@ -273,7 +273,7 @@ impl Plugin for RootMotionPlugin {
             (
                 (step_records, read_capsules, apply, apply_sync)
                     .chain()
-                    .run_if(resource_exists::<WorldState>),
+                    .run_if(resource_exists::<SyncRequests>),
                 crate::scripting::performer::places::draw_places.after(apply_sync),
             )
                 .in_set(RootMotionSet),
@@ -292,20 +292,20 @@ struct SteppedRecords {
 fn step_records(
     frame: Placed,
     clock: Option<Res<WorldClock>>,
-    state: Option<ResMut<WorldState>>,
+    mut sync_requests: ResMut<SyncRequests>,
     mut records: Query<&mut CreatureData>,
     mut stepped_records: ResMut<SteppedRecords>,
     mut requests: Local<Vec<SyncRequest>>,
 ) {
     stepped_records.creatures.clear();
-    let (Some(mut state), Some(time)) = (state, frame.time) else {
+    let Some(time) = frame.time else {
         return;
     };
     if clock.as_ref().is_none_or(|clock| clock.world_held()) {
         return;
     }
     // SyncAlign::SetRate requests flags, rebasing or a reset before RootMotion::Update.
-    std::mem::swap(&mut *requests, &mut state.sync_requests);
+    std::mem::swap(&mut *requests, &mut sync_requests.0);
     for (entity, drawn, draws, gate) in &frame.creatures {
         let Ok(place) = frame.places.get(draws.0) else { continue };
         let Ok(id) = frame.ids.get(draws.0) else { continue };
@@ -721,7 +721,7 @@ fn apply_sync(
     drawings: Drawings,
     models: Query<(&ModelState, &CreatureData)>,
     ids: Query<&ObjectId>,
-    mut state: ResMut<WorldState>,
+    mut sync_requests: ResMut<SyncRequests>,
     mut creatures: Local<Vec<Creature>>,
     mut sweep: Local<Sweep>,
 ) {
@@ -831,7 +831,7 @@ fn apply_sync(
         {
             let effects = sync.set_rate(0.0);
             if effects.clear_root_motion_flags {
-                state.sync_requests.push(SyncRequest::ClearRootMotionFlags(c.object));
+                sync_requests.0.push(SyncRequest::ClearRootMotionFlags(c.object));
             }
             if let Some(partner) = effects.unlink.and_then(|id| frame.objects.entity(id))
                 && let Ok(mut partner) = aligns.get_mut(partner)
@@ -924,7 +924,7 @@ mod tests {
             Record::start(Clip(Arc::new(MovingClip)), CoreVec3::ZERO, CoreVec3::Y, 1.0, 1.0, 1.0);
         let mut world = World::new();
         rules::rules_into(&mut world, core);
-        let object = rules::rules(&world).entity_of(id).unwrap();
+        let object = world.resource::<Objects>().entity(id).unwrap();
         world.spawn((Transform::IDENTITY, crate::scripting::Draws(object)));
         let mut time = Time::<()>::default();
         time.advance_by(std::time::Duration::from_millis(100));
@@ -966,13 +966,13 @@ mod tests {
             .entity_mut(drawing)
             .insert(crate::creature::update_gate::UpdateGate::default());
         world
-            .resource_mut::<WorldState>()
-            .sync_requests
+            .resource_mut::<SyncRequests>()
+            .0
             .push(SyncRequest::ResetRootMotion(id));
         world.run_system_once(step_records).unwrap();
         assert!(!world.get::<CreatureData>(object).unwrap().root_motion.runs());
         assert!(world.resource::<SteppedRecords>().creatures[0].1.is_none());
-        assert!(world.resource::<WorldState>().sync_requests.is_empty());
+        assert!(world.resource::<SyncRequests>().0.is_empty());
     }
 
     #[test]
@@ -980,13 +980,13 @@ mod tests {
         let (mut world, object, id) = moving_creature();
         world.resource_mut::<WorldClock>().set_held(true);
         world
-            .resource_mut::<WorldState>()
-            .sync_requests
+            .resource_mut::<SyncRequests>()
+            .0
             .push(SyncRequest::ResetRootMotion(id));
         world.run_system_once(step_records).unwrap();
         assert!(world.get::<CreatureData>(object).unwrap().root_motion.runs());
         assert!(world.resource::<SteppedRecords>().creatures.is_empty());
-        assert_eq!(world.resource::<WorldState>().sync_requests.len(), 1);
+        assert_eq!(world.resource::<SyncRequests>().0.len(), 1);
     }
 
     /// The walk's stop to the pause, from the install: 0.813 m over 1.033 s, no turn; played from (10, 0) facing -x

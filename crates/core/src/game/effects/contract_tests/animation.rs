@@ -23,6 +23,7 @@ use crate::game::effects::sync_pair::{Released, Taken, is_sync, partner, taken_o
 use crate::game::effects::{DURATION_EQUIPPED, TYPE_VISUAL_EFFECT};
 use crate::game::performing::PAUSE_ROW;
 use crate::game::sync::{TABLE_SYNC_ABILITIES, TYPE_GRABBED, TYPE_GRABBING, TYPE_OVERWHELMED, TYPE_OVERWHELMING};
+use crate::world::resources::SyncRequests;
 
 /// script.ldf's EFFECT_TYPE_KNOCKDOWN (effects.gda: Priority 981, Animation 148) and EFFECT_TYPE_FEIGN_DEATH (Priority
 /// 997), the stun (Priority 1, the looping 271) and EffectConeCasting (Priority 2, the looping 258).
@@ -2155,7 +2156,7 @@ fn a_standing_sync_half_takes_its_holders_body_at_once() {
     let mut e = half(VICTIMS, TYPE_GRABBED, ogre, GRAB, door);
     start_half(&mut w, door, &mut e, Notify::Told);
     assert_eq!(taken(&e), (false, false, false), "a placeable holder");
-    assert!(w.sync_requests.is_empty(), "a placeable holder");
+    assert!(w.ecs().resource::<SyncRequests>().0.is_empty(), "a placeable holder");
 }
 
 /// Who made the half that is started.
@@ -2264,16 +2265,19 @@ fn a_started_sync_half_stops_its_holders_easing_before_the_clip() {
     );
     assert!(w.creature_data(other).root_motion.is_lunging(), "only the holder's");
     assert_eq!(
-        w.sync_requests,
+        w.ecs().resource::<SyncRequests>().0,
         [SyncRequest::ClearRootMotionFlags(holder)],
         "the host asked the same"
     );
     let mut grabbing = half(2, TYPE_GRABBING, other, GRAB, holder);
     start_half(&mut w, other, &mut grabbing, Notify::Told);
-    w.sync_requests.push(SyncRequest::RebaseRootMotion(holder));
+    w.ecs_mut()
+        .resource_mut::<SyncRequests>()
+        .0
+        .push(SyncRequest::RebaseRootMotion(holder));
     w.root_motion_replaced(holder);
     assert_eq!(
-        w.sync_requests,
+        w.ecs().resource::<SyncRequests>().0,
         [
             SyncRequest::ClearRootMotionFlags(other),
             SyncRequest::RebaseRootMotion(holder)

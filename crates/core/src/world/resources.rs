@@ -1,9 +1,50 @@
 //! Module state that Bevy systems can borrow independently.
 
 use super::World;
+use crate::animation::clip_events::ClipEvent;
 use crate::scripting::events::Queued;
 use bevy_ecs::resource::Resource;
 use std::collections::{BTreeMap, HashMap};
+
+/// The events raised and not yet handed out, in the order raised (`AnimationManager`'s list).
+#[derive(Debug, Default, Resource)]
+pub struct ClipEvents {
+    raised: Vec<ClipEvent>,
+}
+
+impl ClipEvents {
+    /// A playhead crossed a mark (`AddEvent` 0x0080EFF0): the event joins the end of the list.
+    pub fn raise(&mut self, event: ClipEvent) {
+        self.raised.push(event);
+    }
+
+    /// How many events wait to be handed out.
+    pub fn waiting(&self) -> usize {
+        self.raised.len()
+    }
+
+    /// One owner's events taken off the list, in the order raised (`TakeEventsFor` 0x0080F380).
+    pub(crate) fn take_for(&mut self, owner: u32) -> Vec<ClipEvent> {
+        let (taken, left) = std::mem::take(&mut self.raised)
+            .into_iter()
+            .partition(|e| e.owner == owner);
+        self.raised = left;
+        taken
+    }
+
+    /// What nobody took is dropped (`ClearEvents` 0x0080E3A0, the pass's call at 0x0064A4A1).
+    pub(crate) fn drop_untaken(&mut self) {
+        self.raised.clear();
+    }
+}
+
+/// Pending sync-align changes to root motion, in the order the host should apply them.
+#[derive(Debug, Default, Resource)]
+pub struct SyncRequests(pub Vec<crate::animation::sync_align::SyncRequest>);
+
+/// Pending combat animation changes, in the order asked, as (creature, change).
+#[derive(Debug, Default, Resource)]
+pub struct CombatBody(pub Vec<(u32, crate::game::combat::combat_state::BodyChange)>);
 
 /// What each area keeps of the objects in it, by the area's id (`CCArea`'s lists, teams and creature tree:
 /// [`crate::world::area_objects::Area`]).
