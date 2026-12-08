@@ -1,11 +1,12 @@
 //! Paragon save sidecars and screenshots.
 
-use crate::scripting::rules;
 use bevy::prelude::*;
 use paragon_core::game::abilities::gate::CURRENT_CLASS;
 use paragon_core::game::creature_update::LEVEL;
 use paragon_core::gui::hero_stats::BACKGROUND;
 use paragon_core::world::properties::PropertyValue;
+use paragon_core::world::state::{object::Object, object_table::Objects};
+use paragon_core::world::{ActiveHero, ActiveModule};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -48,8 +49,11 @@ pub fn picture_path(stem: &str) -> PathBuf {
 
 /// The creature's name as typed, which a save's sidecar keeps and the engine's folder name is made from.
 pub(super) fn hero_raw_name(w: &paragon_core::world::World) -> String {
-    w.get(w.hero())
-        .map_or_default(|h| h.name.text.clone().unwrap_or_else(|| h.tag.clone()))
+    raw_name(w.get(w.hero()))
+}
+
+fn raw_name(hero: Option<&Object>) -> String {
+    hero.map_or_default(|h| h.name.text.clone().unwrap_or_else(|| h.tag.clone()))
 }
 
 /// An own save's sidecar written, for the save named `name` (the file's stem as `capture::save_file` makes it): what
@@ -58,24 +62,31 @@ pub(super) fn hero_raw_name(w: &paragon_core::world::World) -> String {
 /// by the appearance's, the background 16806 by property 37, 0x0071AFB0), the area's name being the one the screens
 /// show.
 pub fn write_meta(world: &World, name: &str, save_name: String) {
-    if !rules::has_rules(world) {
+    let (Some(hero), Some(table), Some(_)) = (
+        world.get_resource::<ActiveHero>(),
+        world.get_resource::<Objects>(),
+        world.get_resource::<ActiveModule>(),
+    ) else {
         return;
-    }
-    let w = rules::rules(world);
-    let h = w.hero();
+    };
+    let entity = table.entity(hero.0);
+    let creature = entity.and_then(|entity| world.get::<paragon_core::game::combat::CreatureData>(entity));
+    let object = entity.and_then(|entity| world.get::<Object>(entity));
+    let w = paragon_core::world::World::from_ecs(world);
+    let h = hero.0;
     let area = world
         .get_resource::<crate::ui::gui::SharedTree>()
         .map_or_default(|t| t.0.lock().unwrap().area.clone());
     let meta = OwnMeta {
         name: save_name,
-        hero: hero_raw_name(w),
+        hero: raw_name(object),
         area,
         seconds: w.play_time() as i32,
         saved_at: unix_of(std::time::SystemTime::now()),
         class_id: w.property(h, CURRENT_CLASS, PropertyValue::Total) as i32,
         level: w.property(h, LEVEL, PropertyValue::Total) as i32,
-        race: w.creature(h).map_or(0, |o| o.identity.race),
-        gender: paragon_core::world::creature::appearance::gender(w.creature(h)),
+        race: creature.map_or(0, |o| o.identity.race),
+        gender: paragon_core::world::creature::appearance::gender(creature),
         background: w.property(h, BACKGROUND, PropertyValue::Total) as i32,
     };
     if let Ok(json) = serde_json::to_vec(&meta) {

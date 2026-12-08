@@ -1,11 +1,16 @@
 //! Build, spawn, and reveal the stage's independent copies of the party figures.
 
 use super::{OFFSET, PickerClone, PickerStage};
-use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{Install, LevelRoot};
 use bevy::prelude::*;
+use paragon_core::game::effects::DURATION_INSTANT;
+use paragon_core::world::state::{
+    effects_holder::Effects,
+    object::{Object, ObjectType, model_state::ModelState},
+    object_table::Objects,
+};
 
 /// A clone [`clone_looks`] made ready from its source for [`clones`] to make: its object, its tag, the mark's place and
 /// orientation vector, its yaw, its looks and its paperdoll effects.
@@ -36,7 +41,9 @@ pub(super) fn clone_looks(
     stage: Res<PickerStage>,
     root: Query<Entity, With<LevelRoot>>,
     sources: Query<(), (Without<PickerClone>, With<Children>)>,
-    objects: crate::scripting::ObjectDrawings,
+    drawings: crate::scripting::ObjectDrawings,
+    table: Res<Objects>,
+    objects: Query<(&Object, Option<&ModelState>, Option<&Effects>)>,
 ) -> CloneFrame {
     use paragon_core::gui::panels::party::{
         StageEntry, StageMark, StageMarks, create_stage_clone, sort_and_place_entries,
@@ -50,7 +57,7 @@ pub(super) fn clone_looks(
     if stage.made || root.single().is_err() {
         return CloneFrame { up, made: None };
     }
-    let world = rules::rules(world);
+    let world = paragon_core::world::World::from_ecs(world);
     // The entries the opening built (`BuildEntries` 0x0076C170, core's `build_entries`): one for each creature of the
     // pool but a summoned one, the leader's marked the hero's (+0x10); the camera (0x007672C0) is placed from that
     // entry's clone.
@@ -63,10 +70,11 @@ pub(super) fn clone_looks(
         .map(|entry| StageEntry {
             creature: entry.creature,
             key: entry.key,
-            tag: world
-                .get(entry.creature)
-                .filter(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature)
-                .map_or_else(String::new, |o| o.tag.clone()),
+            tag: table
+                .entity(entry.creature)
+                .and_then(|entity| objects.get(entity).ok())
+                .filter(|(object, _, _)| object.kind == ObjectType::Creature)
+                .map_or_else(String::new, |(object, _, _)| object.tag.clone()),
             stature: i64::from(entry.stature),
         })
         .collect();
@@ -81,7 +89,9 @@ pub(super) fn clone_looks(
     let mut looks = Vec::new();
     for (entry, (at, forward)) in entries.iter().zip(placed) {
         let id = entry.creature;
-        let Some(object) = world.get(id) else { continue };
+        let Some((object, model, effects)) = table.entity(id).and_then(|entity| objects.get(entity).ok()) else {
+            continue;
+        };
         let tag = object.tag.to_ascii_lowercase();
         // The entry's clone takes the mark's place and its orientation vector as it is (`SetPosition` and
         // `CCObject::SetOrientation` at 0x0076B3A0); the model turns by its yaw alone (0x00A5CBE0) and the camera
@@ -91,10 +101,12 @@ pub(super) fn clone_looks(
         // The source's looks (the hero's own head for the hero: the load runs with the source's player byte,
         // 0x007663DA) and its visual effects where it has a model (0x007664B7).
         let (file, mut look) = crate::ui::portrait::sitter_look(&install.0, world, id, None);
-        let held: Option<Vec<i64>> = objects.entity(id).is_some_and(|e| sources.contains(e)).then(|| {
-            paragon_core::game::effects::held_pictures(world, id)
+        let held: Option<Vec<i64>> = drawings.entity(id).is_some_and(|e| sources.contains(e)).then(|| {
+            effects
                 .into_iter()
-                .map(|(_, row)| row)
+                .flat_map(|effects| effects.valid())
+                .filter(|effect| effect.duration_type != DURATION_INSTANT)
+                .filter_map(|effect| effect.shown_row().map(i64::from))
                 .collect()
         });
         let worn = look.as_mut().map_or_default(|l| std::mem::take(&mut l.equipment));
@@ -104,7 +116,7 @@ pub(super) fn clone_looks(
             held.as_deref(),
             |row| install.0.effect_row(row).is_ok_and(|r| r.show_in_paper_doll),
             look.as_ref()
-                .map_or_else(|| world.model_state(id).map_or(0, |m| m.appearance), |l| l.appearance),
+                .map_or_else(|| model.map_or(0, |m| m.appearance), |l| l.appearance),
         );
         if let Some(look) = look.as_mut() {
             look.equipment = made.wears;

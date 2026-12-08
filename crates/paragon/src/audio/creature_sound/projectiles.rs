@@ -1,13 +1,14 @@
-use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::audio::materials as sound_tables;
+use paragon_core::game::combat::CreatureData;
+use paragon_core::world::game::Data;
+use paragon_core::world::state::object::{Object, ObjectType, model_state::ModelState};
 use paragon_core::world::state::object_table::Objects;
 use paragon_data::tables::Tables;
 
 use super::{play_event, start_event};
 use crate::audio::mixer::{Listener, Mixer, VoiceId};
 use crate::scripting::install_data::InstallData;
-use crate::scripting::rules;
 use crate::world::level::Install;
 
 /// A projectile's sounds, a ranged attack's arrow or an ability's bolt (CProjectile, DAOLib dev/EFFECTS.md "prj_base"):
@@ -57,34 +58,22 @@ pub(super) struct Flights(Vec<InFlight>);
 /// A flying sound left without its arrival (the shot cleared in flight) is stopped this long after it was due.
 const FLIGHT_GRACE: f32 = 1.0;
 
-#[derive(SystemParam)]
-pub(super) struct ProjectileOutput<'w> {
-    mixer: ResMut<'w, Mixer>,
-    flights: ResMut<'w, Flights>,
-}
-
 /// The projectiles' sounds (`ProjectileSound`): the flying loop started at the launch and moved along the flight each
 /// frame, stopped at the arrival, and the impact on the target.
 pub(super) fn projectile_sounds(
-    mut access: ParamSet<(&World, ProjectileOutput)>,
+    mut mixer: ResMut<Mixer>,
+    mut flights: ResMut<Flights>,
     mut events: MessageReader<ProjectileSound>,
     time: Res<Time>,
     install: Res<Install>,
     listener: Res<Listener>,
     object_table: Option<Res<Objects>>,
+    targets: Query<(&Object, Option<&CreatureData>, Option<&ModelState>)>,
 ) {
     let now = time.elapsed_secs();
     let install = &install.0;
     let data = InstallData::new(install, None);
     for ev in events.read() {
-        let impact = match ev.phase {
-            ProjectilePhase::Arrived { ended: Some((on, _)) } if object_table.is_some() => {
-                paragon_core::game::effects::projectiles::arrival_on(&data, rules::rules(access.p0()), ev.row, on)
-                    .and_then(|arrival| arrival.impact_sound)
-            }
-            _ => None,
-        };
-        let ProjectileOutput { mut mixer, mut flights } = access.p1();
         match ev.phase {
             ProjectilePhase::Launched { from, to, seconds } => {
                 let cell = install.worksheet_cell(PROJECTILES, ev.row, "SoundFlying").ok();
@@ -127,6 +116,24 @@ pub(super) fn projectile_sounds(
                 }
                 // The object it ended on plays its impact where the projectile is (0x007E9147).
                 let Some((on, at)) = ended else { continue };
+                let impact = (|| {
+                    let entity = object_table.as_deref()?.entity(on)?;
+                    let (target, creature, model) = targets.get(entity).ok()?;
+                    let material = data.m2da_int(PROJECTILES, "SoundMatType", ev.row, "")?;
+                    match target.kind {
+                        ObjectType::Creature => {
+                            let column = sound_tables::impact_armour_label(&data, creature?)?;
+                            sound_tables::cell_text(&data, "sound_weapon_hits", material, &column)
+                        }
+                        ObjectType::Placeable => {
+                            let label = data.m2da_string(-1, "Label", material, "sound_item_materials")?;
+                            let column = paragon_core::trim(&label, &paragon_core::SPACE_AND_TAB)?;
+                            data.m2da_string(-1, column, model?.appearance, "placeable_types")
+                                .filter(|event| !event.is_empty())
+                        }
+                        _ => None,
+                    }
+                })();
                 if let Some(p) = impact {
                     play_event(&mut mixer, &listener, &p, at, true, &[], "projectile hit");
                 } else {
@@ -135,7 +142,6 @@ pub(super) fn projectile_sounds(
             }
         }
     }
-    let ProjectileOutput { mut mixer, mut flights } = access.p1();
     flights.0.retain(|f| {
         let t = now - f.started;
         if t > f.seconds + FLIGHT_GRACE {

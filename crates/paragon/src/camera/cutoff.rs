@@ -232,7 +232,7 @@ mod tests {
         world.init_resource::<Assets<DaoCharacter>>();
         world.init_resource::<Time<crate::frame::Frame>>();
         world.init_resource::<Messages<crate::camera::RoofTest>>();
-        crate::scripting::rules::rules_into(&mut world, paragon_core::world::World::default());
+        paragon_core::world::World::install(&mut world);
         world.init_resource::<RoofFade>();
         world.init_resource::<SceneCutoff>();
         world.insert_resource(Cutoff {

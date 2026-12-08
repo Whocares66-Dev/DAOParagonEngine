@@ -1,16 +1,21 @@
 //! Read rules events and plan which pictures start and end this frame.
 use super::OwnerParts;
 use crate::render::vfx::playing::VisualEffect;
-use crate::scripting::{Draws, ObjectDrawings, rules};
+use crate::scripting::{Draws, ObjectDrawings, rules::RulesReplaced};
 use crate::world::level::LevelRoot;
 use bevy::ecs::system::SystemParam;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use paragon_core::game::effects::held_pictures;
+use paragon_core::game::combat::CreatureData;
+use paragon_core::game::effects::DURATION_INSTANT;
 use paragon_core::game::effects::visuals::{Order, VisualOrder};
 use paragon_core::game::items::model_object::{ItemModelObject, WearerModel, get_model_object};
+use paragon_core::game::items::{ItemData, list_item_location::Holdings};
 use paragon_core::rendering::visual_effect::ending::{Ending, Endings};
-use paragon_core::world::state::object_table::Objects;
+use paragon_core::world::state::activity::Activity;
+use paragon_core::world::state::effects_holder::Effects;
+use paragon_core::world::state::object::{Object, ObjectType, model_state::ModelState, place::Place};
+use paragon_core::world::state::object_table::{ObjectId, Objects};
 use std::collections::HashSet;
 
 /// What [`plan_effects`] reads for [`super::start_effects`] besides the rules' orders ([`VisualOrder`]): the objects whose
@@ -48,11 +53,11 @@ pub(crate) struct EffectOrders {
 /// What the rules told the effects' pictures since the last frame ([`VisualOrder`]), read for [`super::start_effects`]: read
 /// every frame, so that none is read twice or let go unread, nearly always nothing. None while no level is drawn: what
 /// is told then waits for the frame that draws one, as the orders wait in the rules' world for the host, and goes with
-/// that world where it is replaced first (a load, a new game: [`rules::RulesReplaced`]), as its untaken messages do.
+/// that world where it is replaced first (a load, a new game: [`RulesReplaced`]), as its untaken messages do.
 pub(crate) fn take_effect_orders(
     mut told: MessageReader<VisualOrder>,
     mut waiting: Local<EffectOrders>,
-    replaced: Res<rules::RulesReplaced>,
+    replaced: Res<RulesReplaced>,
     roots: Query<Entity, With<LevelRoot>>,
 ) -> Option<super::EffectOrders> {
     // Cleared before this frame's read: what is read now was told by the world that replaced it.
@@ -126,7 +131,43 @@ fn script_place(e: &paragon_core::game::effects::EffectData) -> Option<(paragon_
         .map(|&at| (at, vectors.get(1).map_or(0.0, |&v| v.to_angle())))
 }
 
-/// Maps each equipped weapon/shield/ammo item to its holder entity and wearer object id.
+/// The game objects that hold effects or supply their models and placements.
+#[derive(SystemParam)]
+pub(crate) struct EffectHolders<'w, 's> {
+    table: Res<'w, Objects>,
+    ids: Query<'w, 's, &'static ObjectId>,
+    objects: Query<'w, 's, &'static Object>,
+    places: Query<'w, 's, &'static Place>,
+    items: Query<'w, 's, &'static ItemData>,
+    activity: Query<'w, 's, &'static Activity>,
+    effects: Query<'w, 's, &'static Effects>,
+    models: Query<'w, 's, &'static ModelState>,
+    creatures: Query<'w, 's, &'static CreatureData>,
+    holdings: Query<'w, 's, (&'static Object, &'static Holdings)>,
+}
+
+impl EffectHolders<'_, '_> {
+    fn effects(&self, id: u32) -> Option<&Effects> {
+        self.effects.get(self.table.entity(id)?).ok()
+    }
+
+    fn visual_area(&self, entity: Entity) -> Option<u32> {
+        let object = self.objects.get(entity).ok()?;
+        let entity = if object.kind == ObjectType::Item {
+            let owner = self.table.entity(self.items.get(entity).ok()?.owner)?;
+            if !self.objects.get(owner).ok()?.kind.is_object() {
+                return None;
+            }
+            owner
+        } else {
+            entity
+        };
+        let area = self.places.get(entity).ok()?.area;
+        (self.objects.get(self.table.entity(area)?).ok()?.kind == ObjectType::Area).then_some(area)
+    }
+}
+
+/// Equipped weapons, shields and ammunition, with their drawing and wearer.
 #[derive(Default)]
 struct WieldedItems {
     models: HashMap<u32, (Entity, u32)>,
@@ -140,7 +181,7 @@ impl WieldedItems {
     // (`EffectObjects::create`).
     fn collect(
         &mut self,
-        world: &World,
+        holders: &Query<(&Object, &Holdings)>,
         objects: &Query<(Entity, &Draws)>,
         physics: &OwnerParts,
         rewielded: &[Entity],
@@ -149,10 +190,7 @@ impl WieldedItems {
             let Some(wielded) = physics.weapons.of(entity) else {
                 continue;
             };
-            let (Some(creature), Some(worn)) = (
-                world.get::<paragon_core::world::state::object::Object>(draws.0),
-                world.get::<paragon_core::game::items::list_item_location::Holdings>(draws.0),
-            ) else {
+            let Ok((creature, worn)) = holders.get(draws.0) else {
                 continue;
             };
             for &item in worn.equipped.values() {
@@ -176,7 +214,7 @@ impl WieldedItems {
 /// changed.
 pub(crate) fn plan_effects(
     In(orders): In<Option<super::EffectOrders>>,
-    world: &World,
+    holders: EffectHolders,
     objects: Query<(Entity, &Draws)>,
     index: ObjectDrawings,
     physics: OwnerParts,
@@ -192,14 +230,13 @@ pub(crate) fn plan_effects(
         removals,
         engine_placed,
     } = orders?;
-    let w = rules::rules(world);
     // The world's events since the last frame. The engine makes an effect's picture at its apply and stops it at its
     // removal (0x007A00A0, 0x0079FC10; 0x007A0150), takes an object's off at its deactivation and makes them again at
     // its activation (`CCObject::SetActive` 0x00698CD0: slot +0x8C, 0x0079EC20; `ResumeEffects` 0x006978F0), and an
     // object's graphics placed makes the pictures of the effects it holds (0x00697830); nothing walks the held effects
     // each frame, so neither does this. The area shown: the one whose scene draws, its located effects with it.
     let area = seen.shown.0.unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
-    let placed = || seen.placed.iter().filter_map(|d| d.id(world));
+    let placed = || seen.placed.iter().filter_map(|d| d.id_in(&holders.ids));
     let rewielded = &mut *seen.rewielded_owners;
     rewielded.clear();
     rewielded.extend(
@@ -219,7 +256,7 @@ pub(crate) fn plan_effects(
             .map(|(_, slot)| (-i32::try_from(slot.serial).unwrap_or(i32::MAX), slot.at))
     };
     // A held slot may need another picture if its prior visual ended or failed to start.
-    let marker_pass = markers_moved || world.resource::<Objects>().iter().next().is_some();
+    let marker_pass = markers_moved || holders.table.iter().next().is_some();
     let marker_released =
         |key: (u32, i32)| marker_pass && key.0 == area && key.1 < 0 && !held_markers().any(|(id, _)| id == key.1);
     let show_held = !applied.is_empty()
@@ -242,7 +279,7 @@ pub(crate) fn plan_effects(
     wielded.models.clear();
     wielded.changed.clear();
     if needs_drawings || has_markers {
-        wielded.collect(world, &objects, &physics, rewielded);
+        wielded.collect(&holders.holdings, &objects, &physics, rewielded);
     }
     // The entity an object is drawn by: a wielded item's holder, else the object's own entity.
     let drawn = |id: u32| {
@@ -311,21 +348,29 @@ pub(crate) fn plan_effects(
         look,
         drawn: drawn(object),
         // Only a creature has a size (slot 39; every other kind's is 0).
-        appearance: w
-            .get(object)
-            .filter(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature)
-            .and(w.model_state(object))
-            .map_or(0, |m| m.appearance),
+        appearance: holders.table.entity(object).map_or(0, |entity| {
+            holders
+                .objects
+                .get(entity)
+                .ok()
+                .filter(|o| o.kind == ObjectType::Creature)
+                .and_then(|_| holders.models.get(entity).ok())
+                .map_or(0, |m| m.appearance)
+        }),
         wearer: wielded.models.get(&object).map(|&(_, wearer)| wearer),
     };
     // An effect already gone from its holder (applied and removed before it was drawn) has no visual parameters.
     let held_look = |object, id| {
-        w.effects(object)
+        holders
+            .effects(object)
             .and_then(|o| o.valid_of(id))
             .map_or_else(VisualLook::default, VisualLook::of)
     };
     let want = |starts: &mut Vec<_>, have: &mut HashSet<(u32, i32)>, object: u32, id: i32, row: i64| {
-        let Some(o) = w.activity(object) else { return };
+        let Some(entity) = holders.table.entity(object) else {
+            return;
+        };
+        let Ok(o) = holders.activity.get(entity) else { return };
         // An inactive object draws none of its effects (issue #92). SetActive(false) (0x00698CD0) hides the object
         // (slot +0x13C, 0x0069A950) and calls slot +0x8C, which through 0x0079EC20 takes every client effect whose
         // owner (+0x450) or crust target (+0x454) it is off its owner at once (0x0079DF10: detached and pooled, no
@@ -336,7 +381,7 @@ pub(crate) fn plan_effects(
         // slot 0xA0 null), nor one whose graphics are not placed (0x00697879).
         let located = object == area;
         let graphics_placed = drawn(object).is_some();
-        if !located && (!o.active || !paragon_core::game::effects::draws_its_visuals(w, object, graphics_placed)) {
+        if !located && (!o.active || !graphics_placed || holders.visual_area(entity).is_none()) {
             return;
         }
         if !have.insert((object, id)) {
@@ -346,7 +391,7 @@ pub(crate) fn plan_effects(
         // (`ApplyEffectAtLocation` 0x0065C9AF: vector 0 the place, vector 1 the orientation).
         // The location's facing, as GETFACINGFROMLOCATION reads it from its orientation vector (CALL 0x0065B697).
         let place = located
-            .then(|| w.effects(object)?.valid_of(id))
+            .then(|| holders.effects(object)?.valid_of(id))
             .flatten()
             .and_then(script_place);
         starts.push(make_start(object, Some(id), row, place, held_look(object, id)));
@@ -362,9 +407,16 @@ pub(crate) fn plan_effects(
         .chain(entered)
     {
         // ResumeEffects as SetActive calls it.
-        let held = held_pictures(w, object); // CALL 0x00698E22
-        for (id, row) in held {
-            want(&mut starts, have, object, id, row);
+        let Some(effects) = holders.effects(object) else {
+            continue;
+        };
+        for effect in effects
+            .valid()
+            .filter(|effect| effect.duration_type != DURATION_INSTANT)
+        {
+            if let Some(row) = effect.shown_row() {
+                want(&mut starts, have, object, effect.id, i64::from(row));
+            }
         }
     }
     // A held area slot is a marker of the area, drawn at its place until released (`ReserveAreaSlot` 0x006A0CE0 places
@@ -391,9 +443,12 @@ pub(crate) fn plan_effects(
     let instants = asked.into_iter().filter_map(|e| {
         // `ShouldStartEffectVisual` (0x007C4A60, CALL 0x007A00DA): an instant effect's visual is refused for a
         // holder whose model level of detail (`GetModelLodLevel`, as `lod_of_band` draws it) is above 2.
-        let level =
-            paragon_core::rendering::model_node::lod_of_band(paragon_core::rendering::lod_band::band(w, e.target))
-                as i32; // 0x007A00DA
+        let band = holders
+            .table
+            .entity(e.target)
+            .and_then(|entity| holders.creatures.get(entity).ok())
+            .and_then(|c| c.model_levels.level);
+        let level = paragon_core::rendering::model_node::lod_of_band(band) as i32; // 0x007A00DA
         if !paragon_core::game::effects::near_enough_to_show(e.duration_type, level) {
             return None;
         }

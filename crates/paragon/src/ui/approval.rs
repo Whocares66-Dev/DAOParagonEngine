@@ -231,7 +231,6 @@ pub fn hide_uber(alerts: &mut Alerts, world: &paragon_core::world::World) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scripting::rules;
 
     /// While the game is paused (an inventory or a party screen up: `Time<Virtual>` paused, so no fixed step runs and
     /// Bevy keeps every message written until the pause ends), an approval notice a rule raised on the paused screen
@@ -247,7 +246,7 @@ mod tests {
             .init_resource::<Talks>()
             .init_resource::<crate::ui::portrait::PortraitNames>()
             .add_systems(Update, refresh);
-        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        paragon_core::world::World::install(app.world_mut());
         add_notices(&mut app);
         app.world_mut().resource_mut::<Time<Virtual>>().pause();
         let follower = app.world().resource::<paragon_core::world::ActiveHero>().0;

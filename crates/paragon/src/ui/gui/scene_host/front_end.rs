@@ -2,7 +2,6 @@
 
 use super::FrontEndState;
 use crate::conversation::dialogue::talks::Talks;
-use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
 use crate::ui::gui::chargen_messages::CharGenState;
 use crate::world::level::Install;
@@ -80,15 +79,7 @@ pub(in crate::ui::gui) fn front_end(
     // The hero list, and its first character chosen, as the start menu comes up (GameModePregame's start, 0x0064CB50 →
     // 0x006D0720).
     if front == 0 && !*listed {
-        commands.queue(|world: &mut World| {
-            crate::ui::saves::refresh(
-                world.resource::<SharedTree>(),
-                rules::rules(world),
-                &world.resource::<Install>().0,
-                world.resource::<Talks>(),
-                crate::ui::saves::Choose::ResetForPregame,
-            );
-        });
+        commands.run_system_cached(refresh_pregame_saves);
     }
     *listed = front == 0;
     let now = mode.mode() == GameMode::CharGen;
@@ -96,6 +87,16 @@ pub(in crate::ui::gui) fn front_end(
         chargen_entered(&tree, selection::controlled(&party), &mut interface);
     }
     *in_chargen = now;
+}
+
+fn refresh_pregame_saves(world: &World, tree: Res<SharedTree>, install: Res<Install>, talks: Res<Talks>) {
+    crate::ui::saves::refresh(
+        &tree,
+        paragon_core::world::World::from_ecs(world),
+        &install.0,
+        &talks,
+        crate::ui::saves::Choose::ResetForPregame,
+    );
 }
 
 /// Character creation's mode (11, `GameModeCharGen`) as the host sees it entered, the controller's switch having made

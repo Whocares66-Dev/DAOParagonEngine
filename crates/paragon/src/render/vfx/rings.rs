@@ -9,13 +9,21 @@ use crate::render::vfx::asset::EffectLibrary;
 use crate::render::vfx::materials::VfxAssets;
 use crate::render::vfx::playing::{VisualEffect, end, kept_life_of, spawn_visual};
 use crate::render::vfx::start::{LocationAnchor, spawn_effect, spawn_location_anchor};
+use crate::scripting::Draws;
 use crate::scripting::objects::Drawings;
-use crate::scripting::{Draws, rules};
 use crate::world::level::{Install, LevelRoot, MaterialDefinitions};
+use bevy::ecs::system::SystemParam;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use paragon_core::game::{abilities::held::Abilities, combat::CreatureData, party::PartyData};
+use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::world::creature::selection_ring::Located;
-use paragon_core::world::state::object::ObjectType;
+use paragon_core::world::state::{
+    activity::Activity,
+    object::{Object, ObjectType, model_state::ModelState},
+    object_table::Objects,
+    timer::WorldClock,
+};
 use paragon_core::{gui::GameMode, world::creature::selection_ring};
 use std::cell::Cell;
 
@@ -213,17 +221,28 @@ impl Drop for RingsSeen {
     }
 }
 
+#[derive(SystemParam)]
+pub(crate) struct RingInputs<'w, 's> {
+    table: Res<'w, Objects>,
+    mode: Res<'w, GameModeController>,
+    clock: Res<'w, WorldClock>,
+    party: Res<'w, PartyData>,
+    abilities: Query<'w, 's, &'static Abilities>,
+    creatures: Query<'w, 's, (&'static Object, &'static CreatureData, Option<&'static ModelState>)>,
+    activity: Query<'w, 's, (&'static Object, Option<&'static Activity>)>,
+}
+
 /// [`RingsSeen`] read over the rules: the mode's slot 0x40 (0x0070B540), the paused pass, and the inputs of
 /// `UpdateSelectionRing` (0x006AAC50) for each creature drawn.
 pub(crate) fn ring_creatures(
     world: &World,
     objects: Query<&Draws>,
+    read: RingInputs,
     camera: Option<Res<crate::camera::GameCamera>>,
     inputs: Res<crate::input::Inputs>,
 ) -> RingsSeen {
-    let w = rules::rules(world);
     // The mode's slot 0x40: combat, or explore with the camera in the tactical view (0x0070B540).
-    let mode = w.game_mode_controller().mode();
+    let mode = read.mode.mode();
     let shown = matches!(mode, GameMode::Combat | GameMode::Explore)
         && paragon_core::world::creature::selection_ring::explore_mode_shows_rings(
             mode == GameMode::Combat,
@@ -231,44 +250,44 @@ pub(crate) fn ring_creatures(
             // `Input::IsDown(0x3A)` (0x0070B573), input 58.
             inputs.is_down(paragon_core::input::tables::NumberedInput::RadialPartySelectMode),
         );
-    let party = w.party_state();
+    let party = &read.party;
     let members = party.membership.active();
     let controlled = paragon_core::game::party::selection::controlled(party);
     // `CCParty::IsSelected` (0x006316D0) at 0x006AACBA: the party's whole selection, not the controlled creature alone.
     let selection = party.selection.ids();
-    let controlled_has_ability = w
-        .abilities(controlled)
+    let controlled_has_ability = read
+        .table
+        .entity(controlled)
+        .and_then(|entity| read.abilities.get(entity).ok())
         .is_some_and(|c| c.holds(selection_ring::ABILITY));
     // The pass of a paused or held world (`UpdateObjectsPaused` 0x0064A100, 0x0064A18A) chooses for every creature.
-    let paused_pass = w.paused() || w.world_held();
+    let paused_pass = read.clock.paused() || read.clock.world_held();
+    let health = paragon_core::world::World::from_ecs(world);
     let mut creatures = RING_CREATURES.take().unwrap_or_default();
     for draws in &objects {
-        let Some(o) = world.get::<paragon_core::world::state::object::Object>(draws.0) else {
+        let Ok((o, c, model)) = read.creatures.get(draws.0) else {
             continue;
         };
         let id = o.id;
         let bevy::platform::collections::hash_map::Entry::Vacant(entry) = creatures.entry(id) else {
             continue;
         };
-        let Some(c) = world.get::<paragon_core::game::combat::CreatureData>(draws.0) else {
-            continue;
-        };
+        let state = read.table.entity(id).and_then(|entity| read.activity.get(entity).ok());
+        let activity = state.and_then(|(_, activity)| activity);
         let inputs = selection_ring::RingInputs {
             mode_shows: shown,
-            dead: w.is_dead(id),
-            active: w
-                .activity(id)
-                .is_some_and(paragon_core::world::state::activity::Activity::is_active),
+            dead: health.is_dead(id),
+            active: activity.is_some_and(Activity::is_active),
             party: members.contains(&id),
-            selected: selection.contains(&id) && w.get(id).is_some_and(|o| o.kind == ObjectType::Creature),
+            selected: selection.contains(&id) && state.is_some_and(|(o, _)| o.kind == ObjectType::Creature),
             seen: c.seen_by_party,
-            interactive: crate::render::glow::interactive(w, o),
+            interactive: crate::render::glow::interactive(health, o),
             // The cached IsHostile byte (+0x4E8, 0x006AAD81): the relation (`GetGroupHostility` 0x0064B9A0, as
             // RestoreState 0x006A8AC0 calls it at 0x006A8BC8 and `OnGroupChanged` 0x006B8250) of the party's group
             // (party+0x1E4) to the creature's, read as 1, and 0 with no party (0x006A8BF1); a reaction override
             // (0x0064B900) is not part of it. A group not given is the constructor's -1 (0x00699670). Core keeps the
             // byte (`cache_hostility`).
-            hostile: paragon_core::gui::explore_actions::is_hostile(w, id),
+            hostile: c.hostility.is_hostile,
             in_combat: c.combat.is_in_combat(),
             // The byte +0xA10 (0x006AAD8A) `SetCursorTargeted` (0x006AAE00) sets from `UpdateSelectedTargetMarker`
             // (0x00712700, core's `update_selected_target_marker`) on the party's common attack target and clears on
@@ -278,7 +297,7 @@ pub(crate) fn ring_creatures(
         };
         entry.insert(RingCreature {
             inputs,
-            appearance: w.model_state(id).map_or(0, |m| m.appearance),
+            appearance: model.map_or(0, |m| m.appearance),
             not_combatant: c.profile.combatant == 0,
         });
     }

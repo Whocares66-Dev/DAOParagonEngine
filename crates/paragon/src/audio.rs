@@ -379,9 +379,11 @@ impl Plugin for SoundPlugin {
 
 /// The paper creature, the hero (gui.rs's `GUI.TestSoundSet`), while character creation's paperdoll has its figure
 /// made: read from the rules' world for [`speak`].
-fn paper_creature(world: &World, paper: Query<(), With<crate::world::level::figures::Paperdoll>>) -> Option<u32> {
-    (crate::scripting::rules::has_rules(world) && !paper.is_empty())
-        .then(|| crate::scripting::rules::rules(world).hero())
+fn paper_creature(
+    hero: Option<Res<paragon_core::world::ActiveHero>>,
+    paper: Query<(), With<crate::world::level::figures::Paperdoll>>,
+) -> Option<u32> {
+    hero.filter(|_| !paper.is_empty()).map(|hero| hero.0)
 }
 
 /// [`speak`] with the paper creature it is piped from, which the faces' clips begin before: a piped system is named by

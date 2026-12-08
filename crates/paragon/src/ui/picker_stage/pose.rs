@@ -5,8 +5,15 @@ use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
 use crate::world::level::{Install, LevelRoot};
 use bevy::prelude::*;
-use paragon_core::game::party::picker_stage::crust_step;
-use paragon_core::game::party::picker_stage::event_passed;
+use paragon_core::game::party::{
+    PartyData,
+    picker_stage::{crust_step, event_passed},
+};
+use paragon_core::gui::{Interface, panels::party::PickerView};
+use paragon_core::world::state::{
+    object::{Object, ObjectType},
+    object_table::Objects,
+};
 use paragon_data::tables::Tables;
 
 /// What a clone's poses read of its entry: the blend tree and effect row `BuildEntries` (0x0076C170, core's
@@ -191,10 +198,29 @@ pub(super) struct CloneStates {
     of: std::collections::HashMap<Entity, CloneState>,
 }
 
+/// The stage's pose state, with its locked and chosen slots taking precedence over the follower's state.
+fn picker_state(party: &PartyData, picker: &PickerView, id: u32) -> i32 {
+    use paragon_core::game::party::membership::{ACTIVE, AVAILABLE, LOCKED_ACTIVE, SUSPENDED, UNAVAILABLE};
+
+    if picker.locked.contains(&id) {
+        LOCKED_ACTIVE
+    } else if picker.chosen.contains(&id) {
+        ACTIVE
+    } else {
+        match party.membership.record(id).map(|follower| follower.state.script()) {
+            Some(state @ (UNAVAILABLE | SUSPENDED)) => state,
+            _ => AVAILABLE,
+        }
+    }
+}
+
 /// The rules [`animate`] reads, for each clone not yet posed: none while no picker is up.
 pub(super) fn clone_states(
-    world: &World,
+    party: Res<PartyData>,
     tree: Res<SharedTree>,
+    table: Res<Objects>,
+    objects: Query<&Object>,
+    interface: Res<Interface>,
     figures: Query<(Entity, &PickerClone), (With<Revealed>, Without<PickerPose>)>,
 ) -> Option<CloneStates> {
     if figures.is_empty() {
@@ -202,26 +228,25 @@ pub(super) fn clone_states(
     }
     let tree = tree.lock();
     let picker = tree.picker.as_ref()?;
-    let world = rules::rules(world);
     let of = figures
         .iter()
         .filter_map(|(figure, PickerClone(id))| {
-            let object = world.get(*id)?;
+            let object = objects.get(table.entity(*id)?).ok()?;
             let entry = picker.entries.iter().find(|entry| entry.creature == *id);
             Some((
                 figure,
                 CloneState {
                     tag: object.tag.clone(),
-                    is_creature: object.kind == paragon_core::world::state::object::ObjectType::Creature,
+                    is_creature: object.kind == ObjectType::Creature,
                     blend_tree: entry.map_or_else(String::new, |entry| entry.blend_tree.clone()),
                     vfx: entry.map_or(0, |entry| entry.vfx),
-                    state: paragon_core::game_modes::screens::picker_state(world, &picker.chosen, &picker.locked, *id),
+                    state: picker_state(&party, picker, *id),
                 },
             ))
         })
         .collect();
     Some(CloneStates {
-        table: world.interface().party_picker_table.clone(),
+        table: interface.party_picker_table.clone(),
         of,
     })
 }
@@ -356,7 +381,7 @@ const SOUND_GAP: f64 = 0.1;
 /// The posed clones' states on the stage (core's `picker_state`), read over the rules for [`poses`]: none while the
 /// picker is closing or not up.
 pub(super) fn pose_states(
-    world: &World,
+    party: Res<PartyData>,
     tree: Res<SharedTree>,
     figures: Query<(Entity, &PickerPose)>,
 ) -> Option<std::collections::HashMap<Entity, i32>> {
@@ -366,13 +391,11 @@ pub(super) fn pose_states(
         return None;
     }
     let picker = tree.picker.as_ref()?;
-    let world = rules::rules(world);
     Some(
         figures
             .iter()
             .filter_map(|(figure, pose)| {
-                let state =
-                    paragon_core::game_modes::screens::picker_state(world, &picker.chosen, &picker.locked, pose.id);
+                let state = picker_state(&party, picker, pose.id);
                 (state != pose.state).then_some((figure, state))
             })
             .collect(),

@@ -4,7 +4,6 @@
 
 use crate::render::vfx::asset::EffectAsset;
 use crate::render::vfx::playing::VisualEffect;
-use crate::scripting::rules;
 use crate::world::level::pictures::{decode_color_as_srgb, read_image};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -230,18 +229,36 @@ struct RemoteUpdate {
 /// read over the rules: of the effect of its key, its flag `applying` at the attach and clear at the removal; an effect
 /// its holder no longer lists is not applied.
 pub(crate) fn remote_choices(
-    world: &World,
+    table: Res<paragon_core::world::state::object_table::Objects>,
+    holders: Query<&paragon_core::world::state::effects_holder::Effects>,
     effects: Query<(Entity, &VisualEffect)>,
     install: Res<crate::world::level::Install>,
 ) -> RemoteChoices {
-    let w = rules::rules(world);
+    use paragon_core::game::effects::EffectData;
+
+    // ApplyVisualEffect stores the named row in engine int 2, even before the visual is made.
+    const VISUAL_ROW: usize = 2;
     let data = crate::scripting::install_data::InstallData::new(&install.0, None);
+    let row_of = |effect: &EffectData| effect.engine.ints().get(VISUAL_ROW).copied().unwrap_or_default();
     let choose = |(holder, id): (u32, i32), applying: bool| {
-        let effect = w.effects(holder).and_then(|o| o.valid_of(id));
-        if applying && effect.is_none() {
-            return None;
+        let effects = holders.get(table.entity(holder)?).ok()?;
+        let effect = effects.valid_of(id);
+        let priority = |row| paragon_core::rendering::emitter::get_row_priority(&data, row as u32);
+        let mut best = if applying { priority(row_of(effect?)) } else { 0 };
+        let exclude = effect.filter(|_| !applying).map(|effect| effect.id);
+        let mut top = None;
+        for effect in effects.valid().filter(|effect| Some(effect.id) != exclude) {
+            let row = row_of(effect);
+            if row != 0 {
+                let value = priority(row);
+                if value > best {
+                    best = value;
+                    top = Some(effect);
+                }
+            }
         }
-        paragon_core::game::effects::covering_visual(&data, w, holder, effect, applying).map(|top| (holder, top))
+        top.filter(|effect| effect.visual.is_made())
+            .map(|effect| (holder, effect.id))
     };
     let mut updates = REMOTE_UPDATES.take();
     for (order, (entity, e)) in effects.iter().enumerate() {

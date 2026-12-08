@@ -18,10 +18,15 @@ use bevy::render::gpu_readback::{ReadbackComplete, ReadbackOnce};
 use bevy::render::view::Msaa;
 use bevy::transform::helper::TransformHelper;
 use paragon_assets::Clip;
+use paragon_core::game::combat::CreatureData;
 use paragon_core::gui::PortraitRender;
 use paragon_core::gui::portrait::{
     GENDER_FEMALE, PORTRAIT_CLEAR_COLOR, PORTRAIT_FAR, PORTRAIT_FOV, PORTRAIT_NEAR, PORTRAIT_SCENE_KEEPS_ALPHA,
     PORTRAIT_SIZE, Pose, paper_moves, refresh_clone, rendering_moves,
+};
+use paragon_core::world::state::{
+    object::{Object, model_state::ModelState},
+    object_table::Objects,
 };
 use paragon_gui::gfx::Image as Picture;
 use std::collections::{HashMap, HashSet};
@@ -236,26 +241,34 @@ pub(super) fn subject(
     install: Res<Install>,
     studio: Res<Studio>,
     paper: Query<(Entity, &Paperdoll)>,
+    table: Res<Objects>,
+    objects: Query<(&Object, Option<&ModelState>, Option<&CreatureData>)>,
 ) -> Option<Subject> {
     let begins = studio.current.is_none() || studio.done.is_some();
     let member = studio.queue.first().copied().filter(|_| begins)?;
-    let world = rules::rules(world);
+    let subject = table.entity(member).and_then(|entity| objects.get(entity).ok());
+    let creature = subject.and_then(|(_, _, creature)| creature);
+    let paper = paper.iter().next().map(|(_, paper)| paper);
     let who = if member == PAPERDOLL {
-        let p = paper.iter().next().map(|(_, p)| (p.appearance, p.gender));
-        ("paperdoll".into(), p.map_or(0, |p| p.0), p.map_or(0, |p| p.1))
-    } else {
-        let o = world.get(member);
         (
-            o.map_or_else(String::new, |o| o.tag.clone()),
-            world.model_state(member).map_or(0, |m| m.appearance),
-            paragon_core::world::creature::appearance::gender(world.creature(member)),
+            "paperdoll".into(),
+            paper.map_or(0, |p| p.appearance),
+            paper.map_or(0, |p| p.gender),
+        )
+    } else {
+        (
+            subject.map_or_else(String::new, |(object, _, _)| object.tag.clone()),
+            subject
+                .and_then(|(_, model, _)| model)
+                .map_or(0, |model| model.appearance),
+            paragon_core::world::creature::appearance::gender(creature),
         )
     };
     Some(Subject {
         member,
         who,
-        original: world.creature(member).and_then(|c| c.original_appearance),
-        looks: sitter_look(&install.0, world, member, paper.iter().next().map(|(_, p)| p)),
+        original: creature.and_then(|c| c.original_appearance),
+        looks: sitter_look(&install.0, paragon_core::world::World::from_ecs(world), member, paper),
     })
 }
 

@@ -31,10 +31,13 @@ use crate::ui::gui::SharedTree;
 use crate::world::level::Install;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
+use paragon_core::game::party::{PartyData, selection::controlled};
 use paragon_core::gui::full_screen::Screen;
 use paragon_core::gui::panels::party::{PickerView, StageHit, pick_entry_under_cursor};
 use paragon_core::input::pick::SELECTION;
+use paragon_core::world::ActiveModule;
 use paragon_core::world::state::object_table::Objects;
+use paragon_core::world::state::{object::place::Place, script_variables::ScriptState};
 use paragon_data::tables::Tables;
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
@@ -101,7 +104,7 @@ fn finish_opening(world: &mut World, tree: &SharedTree, install: &paragon_assets
         // `CloseScene(0x22)` (0x0076C720): the cover was shown on no stack.
         t.full_screens.close(Screen::FadeToBlackLoading);
     }
-    let module = rules::rules(world).module();
+    let module = world.resource::<ActiveModule>().0;
     let mut e = paragon_core::scripting::events::EventData::new(PARTYPICKER_INIT);
     e.creator = module;
     e.target = module;
@@ -111,7 +114,7 @@ fn finish_opening(world: &mut World, tree: &SharedTree, install: &paragon_assets
     if let Some(Err(err)) = ran {
         warn!("party picker: PARTYPICKER_INIT: {err}");
     }
-    let w = rules::rules(world);
+    let w = paragon_core::world::World::from_ecs(world);
     // `BuildEntries` (0x0076C170, core's `build_entries`), which `Update` (0x0076C720) runs after PARTYPICKER_INIT: the
     // entries, the slots and the locks; none where the module's picker table is missing.
     let built =
@@ -211,7 +214,13 @@ pub(crate) fn pointer(
     let Some(picker) = t.picker.as_mut() else { return };
     if runs {
         if let Some(o) = over {
-            update_hover(picker, o, rules::rules(input.p0()), &read, &mut scratch);
+            update_hover(
+                picker,
+                o,
+                paragon_core::world::World::from_ecs(input.p0()),
+                &read,
+                &mut scratch,
+            );
         } else {
             picker.over = None;
             scratch.hover = None;
@@ -230,9 +239,13 @@ pub(crate) fn pointer(
 fn select_under_cursor(
     In(who): In<u32>,
     tree: Res<SharedTree>,
-    mut rules: ParamSet<(&World, MessageWriter<paragon_core::gui::PortraitRender>)>,
+    party: Res<PartyData>,
+    table: Res<Objects>,
+    places: Query<&Place>,
+    scripts: Query<&ScriptState>,
+    mut portraits: MessageWriter<paragon_core::gui::PortraitRender>,
 ) {
-    use paragon_core::game::party::membership::{ACTIVE, AVAILABLE, follower_state, in_camp, leader};
+    use paragon_core::game::party::membership::{ACTIVE, AVAILABLE, leader};
     use paragon_core::game_modes::screens::{PICKER_FREE, PICKER_MOST, PP_GUI_STATUS_USE};
 
     let mut t = tree.lock();
@@ -240,8 +253,8 @@ fn select_under_cursor(
         return;
     }
     let Some(picker) = t.picker.as_mut() else { return };
-    let world = rules::rules(rules.p0());
-    if who == leader(world.party_state()) || !matches!(follower_state(world, who), ACTIVE | AVAILABLE) {
+    let state = party.membership.record(who).map(|follower| follower.state.script());
+    if who == leader(&party) || !matches!(state, Some(ACTIVE | AVAILABLE)) {
         return;
     }
     let chosen = &mut picker.chosen;
@@ -254,8 +267,15 @@ fn select_under_cursor(
         if chosen.iter().filter(|&&id| id != PICKER_FREE).count() >= PICKER_MOST {
             return;
         }
-        if !in_camp(world) {
-            rules.p1().write(paragon_core::gui::PortraitRender { creature: who });
+        let in_camp = table
+            .entity(controlled(&party))
+            .and_then(|entity| places.get(entity).ok())
+            .and_then(|place| table.entity(place.area))
+            .and_then(|area| scripts.get(area).ok())
+            .and_then(|script| script.locals.ints.get("AREA_PARTY_CAMP"))
+            .is_some_and(|camp| *camp != 0);
+        if !in_camp {
+            portraits.write(paragon_core::gui::PortraitRender { creature: who });
         }
         if let Some(slot) = chosen.iter_mut().find(|slot| **slot == PICKER_FREE) {
             *slot = who;
@@ -601,13 +621,12 @@ mod scene_tests {
         use paragon_core::gui::PortraitRender;
         use paragon_core::world::state::object::ObjectType;
 
-        let mut rules = paragon_core::world::World::default();
-        let follower = rules.add(ObjectType::Creature, "follower", "", rules.module(), Default::default());
-        set_follower_state(&mut rules, follower, AVAILABLE);
-        let hero = rules.hero();
         let mut app = App::new();
         app.init_resource::<SharedTree>();
-        rules::rules_into(app.world_mut(), rules);
+        let world = paragon_core::world::World::install(app.world_mut());
+        let follower = world.add(ObjectType::Creature, "follower", "", world.module(), Default::default());
+        set_follower_state(world, follower, AVAILABLE);
+        let hero = world.hero();
         let tree = app.world().resource::<SharedTree>().clone();
         {
             let mut tree = tree.lock();
@@ -618,32 +637,27 @@ mod scene_tests {
             });
         }
 
-        let before = rules::rules(app.world()).told_iter::<PortraitRender>().count();
+        let before = app.world().resource::<Messages<PortraitRender>>().len();
         app.world_mut()
             .run_system_cached_with(select_under_cursor, follower)
             .unwrap();
         assert_eq!(tree.lock().picker.as_ref().unwrap().chosen, [hero, follower, 100]);
         assert_eq!(
-            rules::rules(app.world())
-                .told::<PortraitRender>()
+            app.world()
+                .resource::<Messages<PortraitRender>>()
+                .iter_current_update_messages()
                 .last()
                 .unwrap()
                 .creature,
             follower
         );
 
-        assert_eq!(
-            rules::rules(app.world()).told_iter::<PortraitRender>().count(),
-            before + 1
-        );
+        assert_eq!(app.world().resource::<Messages<PortraitRender>>().len(), before + 1);
         app.world_mut()
             .run_system_cached_with(select_under_cursor, follower)
             .unwrap();
         assert_eq!(tree.lock().picker.as_ref().unwrap().chosen, [hero, PICKER_FREE, 100]);
-        assert_eq!(
-            rules::rules(app.world()).told_iter::<PortraitRender>().count(),
-            before + 1
-        );
+        assert_eq!(app.world().resource::<Messages<PortraitRender>>().len(), before + 1);
     }
 
     #[test]
@@ -676,7 +690,7 @@ mod scene_tests {
     fn the_pickers_enter_runs_after_the_controller_takes_the_request() {
         let mut app = App::new();
         app.init_resource::<SharedTree>().init_resource::<Time<Virtual>>();
-        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        paragon_core::world::World::install(app.world_mut());
         app.add_plugins(crate::modes::ModesPlugin);
         crate::ui::gui::add_mode_hooks(&mut app);
         let opened = |app: &App| {
@@ -691,22 +705,22 @@ mod scene_tests {
         let tree = app.world().resource::<SharedTree>().clone();
         let mut script = paragon_core::world::World::default();
         assert!(message("ShowPartyPicker", &tree, &mut script));
-        rules::rules_into(app.world_mut(), script);
+        script.move_into(app.world_mut());
         app.update();
-        let world = rules::rules(app.world());
-        assert_eq!(
-            world.game_mode_controller().mode(),
-            GameMode::Explore,
-            "filed, not switched"
-        );
+        let mode = app
+            .world()
+            .resource::<paragon_core::game_modes::game_mode_controller::GameModeController>();
+        assert_eq!(mode.mode(), GameMode::Explore, "filed, not switched");
         assert!(!opened(&app), "no enter before the take");
         app.world_mut()
             .resource_mut::<paragon_core::world::state::timer::WorldClock>()
             .advance(1.0);
         crate::modes::update_for_test(app.world_mut());
         app.update();
-        let world = rules::rules(app.world());
-        assert_eq!(world.game_mode_controller().mode(), GameMode::PartyPicker);
+        let mode = app
+            .world()
+            .resource::<paragon_core::game_modes::game_mode_controller::GameModeController>();
+        assert_eq!(mode.mode(), GameMode::PartyPicker);
         assert!(opened(&app), "the enter ran after the take");
     }
 
@@ -720,7 +734,7 @@ mod scene_tests {
             world.game_mode_controller_mut().set_mode_for_test(from);
             let mut app = App::new();
             app.init_resource::<SharedTree>();
-            rules::rules_into(app.world_mut(), world);
+            world.move_into(app.world_mut());
             app.add_plugins(crate::modes::ModesPlugin);
             crate::ui::gui::add_mode_hooks(&mut app);
             app.update();

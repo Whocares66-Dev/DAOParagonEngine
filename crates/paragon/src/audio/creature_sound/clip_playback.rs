@@ -16,14 +16,17 @@ use paragon_core::rendering::model_lod_level::{ModelLevel, NO_MODEL_LEVEL};
 use paragon_core::world::state::object_table::Objects;
 use paragon_core::world::state::{object::model_state::ModelState, object_table::ObjectId};
 
+use paragon_core::world::game::Data;
+use paragon_core::world::state::object::{Object, ObjectType};
+
 use super::emitters::game_at;
 use super::events::PLACEABLE_SOUND;
 use super::{CLIP_RELEASE_FADE, ClipNames, ClipSound, ModelCentre, Voices, play_event, start_event};
 use crate::audio::mixer::{Listener, Mixer, VoiceId};
 use crate::coords::to_game;
 use crate::creature::clipset::ClipSet;
+use crate::scripting::Draws;
 use crate::scripting::install_data::InstallData;
-use crate::scripting::{Draws, rules};
 use crate::vector::ToCore;
 use crate::world::level::Install;
 
@@ -67,6 +70,15 @@ pub(super) struct ClipInputs<'w, 's> {
     object_table: Option<Res<'w, Objects>>,
     party: Option<Res<'w, PartyData>>,
     mode: Option<Res<'w, GameModeController>>,
+    hit_targets: Query<
+        'w,
+        's,
+        (
+            &'static Object,
+            Option<&'static ModelState>,
+            Option<&'static CreatureData>,
+        ),
+    >,
     drawings: Query<
         'w,
         's,
@@ -90,12 +102,6 @@ pub(super) struct ClipInputs<'w, 's> {
     >,
 }
 
-#[derive(SystemParam)]
-pub(super) struct SoundOutput<'w> {
-    mixer: ResMut<'w, Mixer>,
-    voices: ResMut<'w, Voices>,
-}
-
 fn weapon_action_spec(id: u32, left: bool) -> Option<(bool, &'static str, &'static str)> {
     match id {
         19 => Some((left, "Swish", "swish")),
@@ -109,10 +115,58 @@ fn weapon_action_spec(id: u32, left: bool) -> Option<(bool, &'static str, &'stat
     }
 }
 
-/// The creature's sounds for each sound event its clips raised (0x006B6290). Only hit sounds call a core rule
-/// that follows the attack record through the world to the object it struck.
+/// The impact or cast's hit event, using the hand's record and the struck object's sound material.
+fn hit_sound<'a>(
+    data: &dyn Data,
+    attacker: u32,
+    creature: &CreatureData,
+    weapon: i32,
+    event: &ClipSound,
+    left: bool,
+    target: impl Fn(u32) -> Option<(&'a Object, Option<&'a ModelState>, Option<&'a CreatureData>)>,
+) -> Option<Option<String>> {
+    use paragon_core::game::combat::{attack::RESULT_MISS, projectile::RESULT_NO_TARGET};
+
+    const NO_ATTACK: i32 = 0;
+
+    let lookup = |table, row, material| {
+        let label = data.m2da_string(-1, "Label", material, "sound_item_materials");
+        let column = match label.as_deref() {
+            Some(label) if !label.is_empty() => paragon_core::trim(label, &paragon_core::SPACE_AND_TAB)?,
+            _ => "Unknown",
+        };
+        data.m2da_string(-1, column, row, table)
+            .filter(|event| !event.is_empty())
+    };
+    let armour = |model, creature| Some(set_sound_materials(data, creature?, model?)?.armour);
+    if event.id == sound_tables::EVENT_CAST {
+        if !event.text.contains("|PlayHit") || creature.cast.target == attacker {
+            return None;
+        }
+        let struck = target(creature.cast.target)
+            .filter(|(o, _, _)| o.kind == ObjectType::Creature)
+            .and_then(|(_, model, creature)| armour(model, creature))
+            .unwrap_or(0);
+        return Some(lookup("sound_weapon_hits", weapon, struck));
+    }
+
+    let record = creature.attack.hands[usize::from(left)];
+    if matches!(record.result, NO_ATTACK | RESULT_MISS | RESULT_NO_TARGET) {
+        return None;
+    }
+    Some(
+        target(record.target).and_then(|(object, model, creature)| match object.kind {
+            ObjectType::Creature => lookup("sound_weapon_hits", weapon, armour(model, creature)?),
+            ObjectType::Placeable => lookup("placeable_types", model?.appearance, weapon),
+            _ => None,
+        }),
+    )
+}
+
+/// The creature's sounds for each sound event its clips raised (0x006B6290).
 pub(super) fn clip_sounds(
-    mut access: ParamSet<(&World, SoundOutput)>,
+    mut mixer: ResMut<Mixer>,
+    mut voices: ResMut<Voices>,
     mut events: MessageReader<ClipSound>,
     real: Res<Time<Real>>,
     install: Res<Install>,
@@ -121,10 +175,10 @@ pub(super) fn clip_sounds(
     mut to_stop: Local<Vec<VoiceId>>,
 ) {
     let _phase = paragon_assets::profile::phase("sys creature_sound::clip_sounds");
-    if inputs.object_table.is_none() || access.p1().mixer.off {
+    let Some(table) = inputs.object_table.as_deref().filter(|_| !mixer.off) else {
         events.clear();
         return;
-    }
+    };
     let now = real.elapsed().as_millis() as u32;
     let data = InstallData::new(&install.0, None);
     let controlled = inputs.party.as_deref().map(controlled);
@@ -147,11 +201,10 @@ pub(super) fn clip_sounds(
                 // 0x0074C64C: the sound is at the centre of the model's bounds, else at the object's own place
                 // (+0x120).
                 let at = centre.map_or_else(|| game_at(g), |c| to_game(g.transform_point(c.0)));
-                let mut output = access.p1();
                 // 0x0074C6A9: `ForScript_PlaySound(event, position, 0, 0)` (0x005BC7F0): no volume, pitch or
                 // parameter block, the 3-D position set (`Set3DPosition`), so the event's own rolloff applies:
                 // `attenuated` follows its 3-D mode.
-                play_event(&mut output.mixer, &listener, &path, at, true, &[], "placeable");
+                play_event(&mut mixer, &listener, &path, at, true, &[], "placeable");
             } else {
                 debug!("sound: placeable {object} has no {:?}", ev.text);
             }
@@ -189,11 +242,12 @@ pub(super) fn clip_sounds(
         let left = !paragon_core::game::combat::attack::swing::swing_is_main_hand(&ev.text);
         let hit = if matches!(ev.id, 1 | 7) {
             // An attack's impact (1) or a cast's hit (7 with `|PlayHit`).
-            sound_tables::hit(&data, rules::rules(access.p0()), object, &m, ev.id, &ev.text, left)
+            hit_sound(&data, object, creature, m.hand(left), ev, left, |target| {
+                inputs.hit_targets.get(table.entity(target)?).ok()
+            })
         } else {
             None
         };
-        let SoundOutput { mut mixer, mut voices } = access.p1();
         let surface = sound_tables::surface_of(surface_byte(grid.as_deref(), ground));
         let gait = movement_state.map_or(0.0, |state| state.gait);
         let stealthed = creature.concealment.stealth_mode != 0;

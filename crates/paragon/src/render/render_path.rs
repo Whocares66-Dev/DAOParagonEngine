@@ -157,13 +157,29 @@ fn script_atmosphere(
 
 /// The live atmosphere's sets on the controlled creature's area (`GetControlledArea`, core's
 /// `party::selection::get_controlled_area`), for [`script_atmosphere`]; none where there are no rules.
-fn atmosphere_sets(world: &World) -> Option<Vec<(i32, [f32; 3])>> {
-    if !crate::scripting::rules::has_rules(world) {
-        return None;
-    }
-    let w = crate::scripting::rules::rules(world);
-    let area = paragon_core::game::party::selection::get_controlled_area(w);
-    Some(w.interface().atmosphere_of(area).to_vec())
+fn atmosphere_sets(
+    interface: Option<Res<paragon_core::gui::Interface>>,
+    party: Option<Res<paragon_core::game::party::PartyData>>,
+    table: Option<Res<paragon_core::world::state::object_table::Objects>>,
+    objects: Query<&paragon_core::world::state::object::Object>,
+    places: Query<&paragon_core::world::state::object::place::Place>,
+) -> Option<Vec<(i32, [f32; 3])>> {
+    use paragon_core::game::party::selection::controlled;
+    use paragon_core::world::state::object::ObjectType;
+
+    let (interface, party, table) = (interface?, party?, table?);
+    let area = (|| {
+        if party.membership.active().is_empty() {
+            return None;
+        }
+        let creature = table.entity(controlled(&party))?;
+        if objects.get(creature).ok()?.kind != ObjectType::Creature {
+            return None;
+        }
+        let area = places.get(creature).ok()?.area;
+        (objects.get(table.entity(area)?).ok()?.kind == ObjectType::Area).then_some(area)
+    })();
+    Some(interface.atmosphere_of(area).to_vec())
 }
 
 /// Takes the fog in force to the materials that were made with the area's (`UpdateSky` applies it to the atmosphere

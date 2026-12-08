@@ -22,27 +22,27 @@
 //! `SaveLoadProxy::CanOpenForRead` (0x006CB910) before it loads.
 
 use crate::conversation::dialogue::talks::Talks;
-use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
 use crate::world::level::Install;
 use bevy::prelude::*;
-use paragon_core::gui::GameMode;
+use paragon_core::game_modes::game_mode_controller::GameModeController;
+use paragon_core::gui::{GameMode, Interface};
 
 /// What the screen reads, kept in the tree while the mode lasts; the save list made for the load as the mode is
 /// entered. Read over the rules; whether the mode was left this frame is answered for [`leave`], which writes it.
 pub(crate) fn tell(
     tree: Res<SharedTree>,
+    mode: Res<GameModeController>,
+    interface: Res<Interface>,
     world: &World,
     install: Res<Install>,
     talks: Res<Talks>,
     mut was: Local<bool>,
 ) -> bool {
-    let world = rules::rules(world);
-    let dead = world.game_mode_controller().mode() == GameMode::Dead && tree.lock().front_end == 2;
+    let dead = mode.mode() == GameMode::Dead && tree.lock().front_end == 2;
     if dead && !*was {
         // SetDeathHint's row was resolved when it was called (core): the text of the StrRef kept.
-        let hint = world
-            .interface()
+        let hint = interface
             .death_hint
             .and_then(|strref| talks.string(strref))
             .unwrap_or_default();
@@ -51,15 +51,12 @@ pub(crate) fn tell(
             t.death_hint = hint;
             t.saves.mode = 2;
         }
+        let world = paragon_core::world::World::from_ecs(world);
         crate::ui::saves::choose_hero_and_refresh_saves(&tree, world, &install.0, &talks); // CALL 0x006D15D0 at 0x0076E239
         let t = tree.lock();
         info!(
             "death screen: up ({}captured), hint {:?}, {} saves",
-            if world.interface().captured_on_death {
-                ""
-            } else {
-                "not "
-            },
+            if interface.captured_on_death { "" } else { "not " },
             t.death_hint,
             t.saves.files.len()
         );

@@ -5,7 +5,6 @@ use crate::render::frame_space::vanilla_gamma_enabled;
 use crate::render::material::character::{CharacterLightData, DaoCharacter};
 use crate::render::material::static_mesh::PointLight;
 use crate::render::render_path::{PathMaterials, Vanilla};
-use crate::scripting::rules;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::lights::{LevelLights, SceneLights};
 use crate::world::level::{LevelRoot, creature_spawn::DrawnAs, hero::Player};
@@ -116,6 +115,8 @@ pub(super) fn light_figures(
     world: &World,
     lights: Option<Res<LevelLights>>,
     shown: Option<Res<crate::world::level::ShownArea>>,
+    grids: Option<Res<paragon_core::ai::pathfinding::area_grids::AreaGrids>>,
+    module: Option<Res<paragon_core::world::ActiveModule>>,
     roots: Query<&GlobalTransform, With<LevelRoot>>,
     parents: Query<&ChildOf>,
     figures: Query<
@@ -172,8 +173,12 @@ pub(super) fn light_figures(
     }
     parts.sort_unstable_by_key(|part| part.object);
     let ground = crate::movement::ground::walk_scene();
-    let script = rules::has_rules(world).then(|| rules::rules(world));
-    let grid = script.and_then(|w| crate::movement::walk::shown_grid(w, shown.as_deref()));
+    let area = shown
+        .and_then(|shown| shown.0)
+        .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
+    let grid = grids.as_deref().and_then(|grids| grids.get(area));
+    // Ground owns the room-cast cache and the height lookup behind this API.
+    let script = module.map(|_| paragon_core::world::World::from_ecs(world));
     let to_level = root.affine().inverse();
     let mut end = 0;
     for group in parts.chunk_by(|a, b| a.object == b.object) {

@@ -14,8 +14,11 @@
 
 use crate::scripting::rules;
 use bevy::prelude::*;
-use paragon_core::gui::system::bar_value;
+use paragon_core::game::party::{PartyData, selection::controlled};
+use paragon_core::gui::{Interface, system::bar_value};
+use paragon_core::input::InputState;
 use paragon_core::world::ActiveHero;
+use paragon_core::world::state::object::{Object, place::Place};
 use paragon_core::world::state::object_table::Objects;
 use paragon_data::tables::Tables;
 use std::fmt::Write;
@@ -29,10 +32,16 @@ pub struct Selected(pub Option<u32>);
 /// target among them) acts on it, as the engine looks its target up afresh (`GetObjectById(g_selectedTarget)`,
 /// 0x00711B50). A load keeps it: the target is written by `GameModeExplore::SelectTarget` 0x0070D030 alone, which
 /// nothing on a load calls.
-fn drop_stale_selection(rules: rules::Rules, hero: Res<ActiveHero>, mut selected: ResMut<Selected>) {
+fn drop_stale_selection(
+    table: Res<Objects>,
+    places: Query<&Place>,
+    hero: Res<ActiveHero>,
+    mut selected: ResMut<Selected>,
+) {
     let Some(id) = selected.0 else { return };
-    let here = rules.place(hero.0).map(|h| h.area);
-    if rules.place(id).map(|o| o.area) != here || here.is_none() {
+    let area = |id| places.get(table.entity(id)?).ok().map(|place| place.area);
+    let here = area(hero.0);
+    if area(id) != here || here.is_none() {
         selected.0 = None;
     }
 }
@@ -220,13 +229,14 @@ pub struct QuickSlot {
 
 /// The controlled creature's quickbar: the slots of its current bar (the script world's quick bars, SetQuickslot's and
 /// the save's), in slot order. Nobody controlled, or a creature without the party's data: none.
-pub fn quickbar(
+fn quickbar(
     install: &paragon_assets::Index,
     talks: &crate::conversation::dialogue::talks::Talks,
-    w: &paragon_core::world::World,
+    interface: &Interface,
+    caster: u32,
 ) -> Vec<QuickSlot> {
     let strings = talks.strings();
-    quickbar_entries(w)
+    quickbar_entries(interface, caster)
         .map(|(slot, ability, item)| QuickSlot {
             slot,
             ability,
@@ -236,9 +246,8 @@ pub fn quickbar(
         .collect()
 }
 
-fn quickbar_entries(w: &paragon_core::world::World) -> impl Iterator<Item = (i32, i32, u32)> + '_ {
-    let controlled = paragon_core::game::party::selection::controlled(w.party_state());
-    w.interface().quickbars.get(&controlled).into_iter().flat_map(|bar| {
+fn quickbar_entries(interface: &Interface, caster: u32) -> impl Iterator<Item = (i32, i32, u32)> + '_ {
+    interface.quickbars.get(&caster).into_iter().flat_map(|bar| {
         bar.slots
             .iter()
             .filter(move |((b, _), s)| *b == bar.current && s.ability != 0)
@@ -284,6 +293,14 @@ pub fn center_on_object(world: &mut paragon_core::world::World, id: u32) -> crat
     crate::camera::CameraTarget::Snap
 }
 
+struct QuickbarUse {
+    ability: i32,
+    caster: u32,
+    item: u32,
+    force_self: bool,
+    selected: Option<u32>,
+}
+
 /// `ActivateQuickslot1..10` (1 to 0 by default): the quickbar's abilities used. The key sends `InvokeCallbackMessage
 /// Quickbar Quickbar.ActivateQuickslot <n>` (`Input::RegisterActions` 0x006E30D0), whose movie function presses the
 /// slot (Quickbar.as `ActivateQuickslot`: the slot's `UseAbility`), which sends `PerformAbilityMessage` as a click on
@@ -294,7 +311,10 @@ fn quickbar_key(
     inputs: Res<crate::input::Inputs>,
     install: Option<Res<crate::world::level::Install>>,
     object_table: Option<Res<Objects>>,
-) -> Option<(i32, bool)> {
+    party: Res<PartyData>,
+    interface: Res<Interface>,
+    input: Res<InputState>,
+) -> Option<QuickbarUse> {
     if install.is_none() || object_table.is_none() {
         return None;
     }
@@ -302,23 +322,32 @@ fn quickbar_key(
         crate::input::KeyMessage::ActivateQuickslot(n) => Some(n),
         _ => None,
     })?;
-    let force_self = inputs.is_down(paragon_core::input::tables::NumberedInput::ForceSelfTarget);
-    Some((i32::from(n.saturating_sub(1)), force_self))
+    let caster = controlled(&party);
+    let bar = interface.quickbars.get(&caster)?;
+    let slot = i32::from(n.saturating_sub(1));
+    let entry = bar.slots.get(&(bar.current, slot)).filter(|entry| entry.ability != 0)?;
+    Some(QuickbarUse {
+        ability: entry.ability,
+        caster,
+        item: entry.item,
+        force_self: inputs.is_down(paragon_core::input::tables::NumberedInput::ForceSelfTarget),
+        selected: input.explore.selected_target,
+    })
 }
 
-fn quickbar_keys(In(asked): In<Option<(i32, bool)>>, world: &mut World) {
-    let Some((slot, force_self)) = asked else { return };
+fn quickbar_keys(In(asked): In<Option<QuickbarUse>>, world: &mut World) {
+    let Some(QuickbarUse {
+        ability,
+        caster,
+        item,
+        force_self,
+        selected,
+    }) = asked
+    else {
+        return;
+    };
     rules::with_scripts(world, |w, install, cache, talks| {
         let Some(talks) = talks else { return };
-        let caster = paragon_core::game::party::selection::controlled(w.party_state());
-        let selected = w.input().explore.selected_target;
-        let Some(bar) = w.interface().quickbars.get(&caster) else {
-            return;
-        };
-        let Some(s) = bar.slots.get(&(bar.current, slot)).filter(|s| s.ability != 0) else {
-            return;
-        };
-        let (ability, item) = (s.ability, s.item);
         crate::input::aim::perform_ability(
             w,
             install,
@@ -346,7 +375,8 @@ struct HudQuickbar {
 impl HudQuickbar {
     fn text(
         &mut self,
-        w: &paragon_core::world::World,
+        interface: &Interface,
+        caster: u32,
         install: &Arc<paragon_assets::Index>,
         talks: &crate::conversation::dialogue::talks::Talks,
     ) -> Arc<String> {
@@ -358,9 +388,9 @@ impl HudQuickbar {
         };
         if !same_strings
             || !self.install.as_ref().is_some_and(|index| Arc::ptr_eq(index, install))
-            || !quickbar_entries(w).eq(self.slots.iter().map(|s| (s.slot, s.ability, s.item)))
+            || !quickbar_entries(interface, caster).eq(self.slots.iter().map(|s| (s.slot, s.ability, s.item)))
         {
-            self.slots = quickbar(install, talks, w);
+            self.slots = quickbar(install, talks, interface, caster);
             let text = Arc::make_mut(&mut self.text);
             text.clear();
             for QuickSlot { slot, name, .. } in self.slots.iter().filter(|s| s.slot < 10) {
@@ -390,22 +420,32 @@ struct HudView {
 
 fn hud_view(
     world: &World,
+    table: Res<Objects>,
+    hero: Res<ActiveHero>,
+    party: Res<PartyData>,
+    interface: Res<Interface>,
+    selected: Res<Selected>,
+    install: Option<Res<crate::world::level::Install>>,
+    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
+    objects: Query<&Object>,
     mut quickbar_cache: Local<HudQuickbar>,
     nodes: Query<(), Or<(With<HudText>, With<QuickbarText>, With<TargetText>, With<Bar>)>>,
 ) -> Option<HudView> {
     if nodes.is_empty() {
         return None;
     }
-    let w = rules::rules(world);
-    let hero = w.hero();
-    w.get(hero)?;
+    let hero = hero.0;
+    objects.get(table.entity(hero)?).ok()?;
+    let w = paragon_core::world::World::from_ecs(world);
     let (health, health_fill) = bar_value(w, hero, paragon_core::game::combat::HEALTH);
     let (mana, mana_fill) = bar_value(w, hero, paragon_core::game::combat::MANA_STAMINA);
-    let target = world.resource::<Selected>().0.filter(|&id| w.get(id).is_some());
-    let install = world.get_resource::<crate::world::level::Install>()?;
-    let quickbar = world
-        .get_resource::<crate::conversation::dialogue::talks::Talks>()
-        .map(|talks| quickbar_cache.text(w, &install.0, talks));
+    let target = selected
+        .0
+        .filter(|&id| table.entity(id).is_some_and(|entity| objects.contains(entity)));
+    let install = install?;
+    let quickbar = talks
+        .as_deref()
+        .map(|talks| quickbar_cache.text(&interface, controlled(&party), &install.0, talks));
     Some(HudView {
         hero,
         quickbar,
@@ -483,7 +523,7 @@ mod selection_tests {
     #[test]
     fn a_selection_of_a_creature_gone_is_dropped() {
         let mut app = App::new();
-        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        paragon_core::world::World::install(app.world_mut());
         app.insert_resource(Selected(Some(987_654)))
             .add_systems(Update, drop_stale_selection);
         app.update();

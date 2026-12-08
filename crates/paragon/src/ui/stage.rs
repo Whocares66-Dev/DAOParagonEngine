@@ -45,9 +45,11 @@ use crate::world::level::{AreaToShow, figures::Paperdoll};
 use bevy::animation::AnimationPlayer;
 use bevy::prelude::*;
 use bevy::transform::helper::TransformHelper;
+use paragon_core::game::effects::DURATION_INSTANT;
 use paragon_core::random::Randoms;
 use paragon_core::world::ActiveHero;
 use paragon_core::world::module::TagIndex;
+use paragon_core::world::state::effects_holder::Effects;
 use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::Objects;
 use std::time::Duration;
@@ -174,7 +176,7 @@ fn switch_stage(
 ) -> Option<u32> {
     // by_tag preserves registration order for duplicate tags. The resource's change tick lets us reuse the lookup.
     if tags.is_changed() {
-        *cached = rules::rules(world).by_tag("char_stage", 0);
+        *cached = paragon_core::world::World::from_ecs(world).by_tag("char_stage", 0);
     }
     let tree = tree.lock();
     if tree.front_end != 1 && tree.picker.is_none() {
@@ -269,7 +271,7 @@ fn open_creation(
     let install = install.0.clone();
     // Loading equipment creates rules objects, and the start script can change the hero before keep_figure.
     commands.queue(move |world: &mut World| {
-        dress_as_default_player(rules::rules_mut(world), &install, hero);
+        dress_as_default_player(paragon_core::world::World::from_ecs_mut(world), &install, hero);
         let started = rules::with_scripts(world, |rules, install, cache, talks| {
             crate::scripting::chargen::chargen_event(
                 rules,
@@ -293,6 +295,9 @@ fn keep_figure(
     world: &World,
     install: Res<crate::world::level::Install>,
     stage: Res<Stage>,
+    hero: Res<ActiveHero>,
+    table: Res<Objects>,
+    effects: Query<&Effects>,
     figures: Query<(Entity, &Paperdoll)>,
     mut commands: Commands,
 ) {
@@ -302,7 +307,7 @@ fn keep_figure(
         }
         return;
     }
-    let world = rules::rules(world);
+    let world = paragon_core::world::World::from_ecs(world);
     let look = crate::creature::character::hero_look(world);
     if let Some((old, figure)) = figures.iter().next() {
         if figure.look == look {
@@ -321,9 +326,13 @@ fn keep_figure(
     info!("character creation: the paperdoll made (appearance {appearance}, gender {gender})");
     // The hero's visual effects the table marks for the paperdoll, worn by the figure (CopyEquipmentToPaperCreature
     // 0x007B8950).
-    let held: Vec<i64> = paragon_core::game::effects::held_pictures(world, world.hero())
+    let held: Vec<i64> = table
+        .entity(hero.0)
+        .and_then(|entity| effects.get(entity).ok())
         .into_iter()
-        .map(|(_, row)| row)
+        .flat_map(|effects| effects.valid())
+        .filter(|effect| effect.duration_type != DURATION_INSTANT)
+        .filter_map(|effect| effect.shown_row().map(i64::from))
         .collect();
     let rows = paragon_core::game::effects::paperdoll::paperdoll_effect_rows(
         &held,

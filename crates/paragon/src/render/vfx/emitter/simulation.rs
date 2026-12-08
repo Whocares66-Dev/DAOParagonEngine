@@ -8,12 +8,13 @@ use crate::render::render_path::PathCamera;
 use crate::render::vfx::materials::VfxMaterial;
 use crate::render::vfx::playing::{VisualEffect, node_of};
 use crate::render::vfx::start::BoundShape;
-use crate::scripting::{Draws, rules};
+use crate::scripting::Draws;
 use crate::vector::ToCore;
 use crate::world::level::LevelRoot;
 use bevy::camera::primitives::{Frustum, Sphere};
 use bevy::ecs::entity::EntityHashSet;
 use bevy::prelude::*;
+use paragon_core::game::{combat::CreatureData, party::PartyData};
 use paragon_core::rendering::emitter::{
     blueprint::NodeKind,
     emitter_cutoff_opacity,
@@ -21,6 +22,8 @@ use paragon_core::rendering::emitter::{
     orientation::Eye,
     sim::{Frame, ParticleScene, WorldShape, attachment_shapes},
 };
+use paragon_core::world::state::object::{Object, ObjectType, model_state::ModelState};
+use paragon_core::world::state::object_table::Objects;
 use std::cell::Cell;
 
 thread_local! {
@@ -32,18 +35,32 @@ thread_local! {
 /// the game writes (`CCObject::ApplyShownInRoomFlag` 0x0069A7A0 and its kin; core's `holder_emits`), of the object the
 /// effect is held by, or of the object drawn by its owner.
 pub(crate) fn silent_effects(
-    world: &World,
+    table: Res<Objects>,
+    party: Res<PartyData>,
     effects: Query<(Entity, &VisualEffect)>,
-    objects: Query<&Draws>,
-) -> bevy::ecs::entity::EntityHashSet {
-    let w = rules::rules(world);
+    drawings: Query<&Draws>,
+    holders: Query<(&Object, Option<&ModelState>, Option<&CreatureData>)>,
+) -> EntityHashSet {
     let mut silent = SILENT_EFFECTS.take().unwrap_or_default();
     for (entity, effect) in &effects {
-        let holder = effect
-            .key
-            .map(|(holder, _)| holder)
-            .or_else(|| objects.get(effect.owner).ok()?.id(world));
-        if !paragon_core::world::creature::room_visibility::holder_emits(w, holder) {
+        let holder = match effect.key {
+            Some((id, _)) => table.entity(id),
+            None => drawings.get(effect.owner).ok().map(|draws| draws.0),
+        };
+        let Some((object, model, creature)) = holder.and_then(|holder| holders.get(holder).ok()) else {
+            continue;
+        };
+        let shown = model.is_some_and(|model| model.shown_in_room);
+        let emits = match object.kind {
+            ObjectType::Creature => {
+                shown
+                    && (party.membership.active().contains(&object.id)
+                        || creature.is_none_or(|creature| creature.concealment.stealth_mode == 0))
+            }
+            ObjectType::Placeable => shown,
+            _ => true,
+        };
+        if !emits {
             silent.insert(entity);
         }
     }

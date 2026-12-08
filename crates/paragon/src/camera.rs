@@ -336,7 +336,7 @@ mod tests {
     /// The world and the game's camera, with the system that starts the shakes the world's effects told.
     fn app() -> App {
         let mut app = App::new();
-        crate::scripting::rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        paragon_core::world::World::install(app.world_mut());
         app.init_resource::<GameCamera>()
             .add_message::<paragon_core::game::effects::CameraShakeApplied>()
             .add_systems(Update, apply_camera_shake);

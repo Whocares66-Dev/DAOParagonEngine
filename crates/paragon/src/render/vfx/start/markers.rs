@@ -1,6 +1,6 @@
 //! Keep movement indicator area slots synchronized with the rules.
-use crate::scripting::rules;
 use bevy::prelude::*;
+use paragon_core::world::state::object_table::Objects;
 
 /// The area slots of the creatures' move orders (core `move_marker`, `UpdatePartyAreaSlot` 0x006AE780): each held one
 /// is a "Movement Indicator" (vfx 30000) drawn at the place walked to.
@@ -17,12 +17,12 @@ pub(crate) struct MoveMarkers(pub(super) paragon_core::game::move_marker::AreaSl
 pub(crate) fn update_move_markers(
     In(mut slots): In<paragon_core::game::move_marker::AreaSlots>,
     world: &World,
+    objects: Res<Objects>,
     mut switches: MessageReader<StateTransitionEvent<paragon_core::gui::GameMode>>,
     mut before: Local<Vec<(u32, u32)>>,
 ) -> (paragon_core::game::move_marker::AreaSlots, bool) {
     use paragon_core::gui::GameMode;
-    use paragon_core::world::state::object_table::Objects;
-    let w = rules::rules(world);
+    let w = paragon_core::world::World::from_ecs(world);
     before.clear();
     before.extend(slots.held().map(|(owner, slot)| (owner, slot.serial)));
     // Every message read, so none is seen again next frame.
@@ -33,7 +33,7 @@ pub(crate) fn update_move_markers(
     if scenes > 0 {
         slots.remove_members_area_entries(w);
     }
-    for (id, _) in w.ecs().resource::<Objects>().iter() {
+    for (id, _) in objects.iter() {
         slots.update(w, id);
     }
     let changed = slots
