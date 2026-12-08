@@ -47,14 +47,18 @@
 //! files give ([`crate::world::game::Data::visual_clip_seconds`]): so the fit is made where the exe makes it, and
 //! the host reports nothing back.
 
+mod pictures;
+
+#[cfg(test)]
+mod tests;
+
+pub use pictures::{covering_visual, draws_its_visuals, held_pictures, make_loaded};
+
 use super::death::has_top_death_effect;
-use super::life::EngineType;
-use super::manager::{EffectFilter, Test};
-use super::{DURATION_INNATE, DURATION_INSTANT, EffectData, EffectList, TYPE_VISUAL_EFFECT};
+use super::{DURATION_INNATE, DURATION_INSTANT, EffectData, TYPE_VISUAL_EFFECT};
 use crate::game::data_arrays::{Flag, Float, Int, Vector};
 use crate::math::Vec3;
 use crate::world::World;
-use crate::world::state::object::ObjectType;
 
 /// The visual of an effect: the exe's handle (+0x74), which is -1 or names a visual the visual effects manager plays.
 /// Neither a script nor a save sees it: a copy of an effect keeps it (`CGameEffect_copy` 0x00A65130), a save does not
@@ -366,17 +370,21 @@ pub fn start_held_visual_effect(world: &mut World, holder: u32, id: i32) {
     let Some(listed) = world.effects_mut(holder) else {
         return;
     };
-    let mut begun = Vec::new();
-    for e in listed.list.iter_mut().filter(|e| e.id == id) {
-        if e.visual_row_named() != 0 && e.held() {
-            e.engine.set(HELD, 0);
-            if e.visual.is_made() {
-                begun.extend(shown(holder, e));
-            }
+    // Writing a message does not run a callback or change the list.
+    for at in 0..listed.list.len() {
+        let Some(e) = world
+            .effects_mut(holder)
+            .and_then(|o| o.list.get_mut(at))
+            .filter(|e| e.id == id && e.visual_row_named() != 0 && e.held())
+        else {
+            continue;
+        };
+        e.engine.set(HELD, 0);
+        if e.visual.is_made()
+            && let Some(order) = shown(holder, e)
+        {
+            world.tell(VisualOrder::Visual(order));
         }
-    }
-    for order in begun {
-        world.tell(VisualOrder::Visual(order));
     }
 }
 
@@ -474,219 +482,14 @@ pub(super) fn stop_picture(world: &mut World, holder: u32, id: i32) {
 /// (`CCObject::ResumeEffects` 0x006978F0), make them again.
 pub(crate) fn stop_all_effect_visuals(world: &mut World, holder: u32) {
     let Some(listed) = world.effects(holder) else { return };
-    let ids: Vec<i32> = listed.valid().map(|e| e.id).collect();
-    for id in ids {
-        stop(world, holder, id);
-    }
-}
-
-/// The effect of a holder's list whose visual lays its material over the holder, none where none does: step 5 of the
-/// module's head (`EffectsManager::SelectTopEffectVisual` 0x0079F7A0; the laying itself,
-/// `VfxManager::ApplyRemoteMaterial` 0x0079ECA0, is the host's).
-///
-/// Of the holder's valid effects that name a visual (`EffectMatcher::VfxIs` row 0 excluded, 0x0079F7E8; `InvalidWordIs`
-/// 0 required, 0x0079F80B), the one whose row's Priority (`CCVisualEffect::GetRowPriority` 0x007E9CA0, 0x0079F8A8) is
-/// highest and above the bar, the first of equals in list order (`JLE` at 0x0079F8BD). `applying` says `effect`'s
-/// visual has just been made: the bar is then its own Priority (0x0079F86C), so it and its equals cannot win.
-/// Otherwise its visual is going: the bar is 0 and `effect` is passed over by its id (0x0079F82F). A top whose visual
-/// is not made is answered as none: the manager finds no visual of its handle (0x0079ECB4) and nothing is laid.
-pub fn covering_visual(
-    data: &dyn crate::world::game::Data,
-    world: &World,
-    holder: u32,
-    effect: Option<&EffectData>,
-    applying: bool,
-) -> Option<i32> {
-    let effects = &world.effects(holder)?.list;
-    let rowless = |e: &EffectData| e.visual_row_named() == 0;
-    let mut filter = EffectFilter::default()
-        .exclude(Test::When(&rowless))
-        .require(Test::Invalid(false));
-    if let Some(e) = effect.filter(|_| !applying) {
-        filter = filter.exclude(Test::Id(e.id));
-    }
-    let priority = |e: &EffectData| crate::rendering::emitter::get_row_priority(data, e.visual_row_named() as u32);
-    let mut best = effect.filter(|_| applying).map_or(0, priority);
-    let mut top = None;
-    for e in effects.iter().filter(|e| filter.matches_all(e)) {
-        let p = priority(e);
-        if p > best {
-            best = p;
-            top = Some(e);
-        }
-    }
-    top.filter(|e| e.visual.is_made()).map(|e| e.id)
-}
-
-/// The pictures an object's effects make when its graphics are placed, when it is made active or when a weapon of it
-/// is wielded: for each lasting effect that shows a visual ([`EffectData::shown_row`]), its id and the row. An
-/// instant effect's visual is played once from its apply and is not among them.
-pub fn held_pictures(world: &World, object: u32) -> Vec<(i32, i64)> {
-    world.effects(object).map_or_else(Vec::new, |o| {
-        o.list
-            .iter()
-            .filter(|e| e.duration_type != DURATION_INSTANT)
-            .filter_map(|e| e.shown_row().map(|row| (e.id, i64::from(row))))
-            .collect()
-    })
-}
-
-/// Whether an object's effect makes its picture on the object (`CCObject::SEffectsHolder_CreateVisual` 0x00697830):
-/// the object must be in an area (its slot 0xA0, tested at 0x0069786C) and have its graphics placed
-/// (`HasAnimationModel` 0x00694FC0, or its slot +0x14; tested at 0x00697879).
-///
-/// The area is the object's own (`CCObject::GetArea` 0x00695CD0) for every kind but an item, whose `CCItem::GetArea`
-/// (0x00753030) asks the object holding it, and answers none for an item nobody holds (0x0075303B) or whose holder is
-/// no game object (the party's pool, 0x0075304E). So a wielded weapon's effect is drawn where its wielder is in an
-/// area, whatever area the item itself was made in.
-///
-/// Not ported: the area's +0x234 refusal (0x0069786E), which holds only while a save is read (0x0068B36D), when the
-/// host asks for no pictures; and the answer (the visual's handle), which no caller here reads.
-pub fn draws_its_visuals(world: &World, object: u32, graphics_placed: bool) -> bool {
-    let Some(o) = world.get(object) else { return false };
-    let area = match (o.kind, world.item(object)) {
-        (ObjectType::Item, Some(item)) => world.object(item.owner).and_then(|_| world.area(item.owner)),
-        (ObjectType::Item, None) => None,
-        _ => world.area(object),
-    };
-    area.is_some() && graphics_placed
-}
-
-/// The visuals of the effects a load has just filled an object's list with. A load only fills the list
-/// (`EffectList::ReadFromSave` 0x00A64B10); in the exe the loaded object's placement then applies every effect again
-/// (`SEffectsHolder::ApplyAllEffects` 0x007A17D0), and that apply makes each visual. Of that apply this is the
-/// visual's share, by what a save keeps of a visual: each valid, lasting effect that names a row in its engine
-/// arguments, where its maker left it when the effect was applied, shows that row again; but not an innate visual
-/// effect of a dead holder (`ApplyVisualEffect` 0x007A00A0 makes none, 0x007A00D6). The effect itself is left as the
-/// save has it. The host draws the visuals when the object's graphics are placed ([`held_pictures`]).
-///
-/// Left to others: a marker's visual, which its holder's first update makes; an instant effect's, which was played
-/// before the save; the visual of an effect that was never applied (one stored on an item that is not worn), which
-/// its apply makes. A loaded effect is not started (the started byte is not saved), so its holder's first update
-/// after the load fits its duration to its visual again, as the exe's does ([`start`]).
-pub fn make_loaded(effects: &mut EffectList) {
-    let dead = has_top_death_effect(effects, false);
-    for e in effects.valid_mut().filter(|e| e.duration_type != DURATION_INSTANT) {
-        let is_marker = EngineType::of(e.kind) == Some(EngineType::Marker);
-        if e.visual_row_named() > 0 && !is_marker && !(e.is_innate_visual() && dead) {
-            e.visual = Visual::Made;
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    use crate::game::effects::engine_adds::VfxPlace;
-    use crate::world::state::effect_pictures::{ActivityChange, VfxRemoval};
-
-    /// What the rules told the host's pictures and the host has not taken ([`VisualOrder`]), kind by kind, for the
-    /// tests of the crate: read in place, in the order told.
-    pub(crate) struct VisualsTold<'a>(Vec<&'a VisualOrder>);
-
-    /// The orders told and kept, to forget some of them: what a test has read already.
-    pub(crate) struct VisualsKept<'a>(&'a mut World);
-
-    impl World {
-        /// What the rules told the host's pictures and the host has not taken, kind by kind.
-        pub(crate) fn visuals(&self) -> VisualsTold<'_> {
-            VisualsTold(self.told_iter::<VisualOrder>().collect())
-        }
-
-        /// The orders told and kept, some to be forgotten.
-        pub(crate) fn visuals_mut(&mut self) -> VisualsKept<'_> {
-            VisualsKept(self)
-        }
-    }
-
-    impl<'a> VisualsTold<'a> {
-        /// The effects' visual orders, in the order told.
-        pub(crate) fn orders(&self) -> impl Iterator<Item = &'a Order> {
-            self.0.iter().copied().filter_map(|told| match told {
-                VisualOrder::Visual(order) => Some(order),
-                _ => None,
-            })
-        }
-
-        /// The visuals the host is told to make and keep: the holder, the effect's id, the row.
-        pub(crate) fn shown(&self) -> Vec<(u32, i32, i32)> {
-            self.orders()
-                .filter_map(|order| match *order {
-                    Order::Show { holder, id, row } => Some((holder, id, row)),
-                    _ => None,
-                })
-                .collect()
-        }
-
-        /// The visuals the host is told to play once: the holder and the instant effect.
-        pub(crate) fn played_once(&self) -> Vec<(u32, &'a EffectData)> {
-            self.orders()
-                .filter_map(|order| match order {
-                    Order::PlayOnce { holder, effect } => Some((*holder, &**effect)),
-                    _ => None,
-                })
-                .collect()
-        }
-
-        /// The visuals the host is told to stop: the holder, the effect's id, whether at once.
-        pub(crate) fn stops(&self) -> Vec<(u32, i32, bool)> {
-            self.orders()
-                .filter_map(|order| match *order {
-                    Order::Stop { holder, id, immediate } => Some((holder, id, immediate)),
-                    _ => None,
-                })
-                .collect()
-        }
-
-        /// The objects' changes of activity, in the order told.
-        pub(crate) fn activity(&self) -> Vec<ActivityChange> {
-            self.picked(|told| match told {
-                VisualOrder::Activity(change) => Some(*change),
-                _ => None,
-            })
-        }
-
-        /// The objects destroyed whose visual effects the host removes, in the order told.
-        pub(crate) fn removals(&self) -> Vec<VfxRemoval> {
-            self.picked(|told| match told {
-                VisualOrder::Removal(removal) => Some(*removal),
-                _ => None,
-            })
-        }
-
-        /// The engine's own placements, in the order told.
-        pub(crate) fn places(&self) -> Vec<VfxPlace> {
-            self.picked(|told| match told {
-                VisualOrder::Place(place) => Some(*place),
-                _ => None,
-            })
-        }
-
-        /// What `pick` takes of each order told, in the order told.
-        fn picked<T>(&self, pick: impl Fn(&'a VisualOrder) -> Option<T>) -> Vec<T> {
-            self.0.iter().copied().filter_map(pick).collect()
-        }
-    }
-
-    impl VisualsKept<'_> {
-        /// The orders of the kind `kind` picks taken out of those kept, in the order told; the others kept in theirs.
-        pub(crate) fn take(&mut self, kind: impl FnMut(&VisualOrder) -> bool) -> Vec<VisualOrder> {
-            let (taken, kept): (Vec<_>, Vec<_>) = self.0.take_told::<VisualOrder>().into_iter().partition(kind);
-            for order in kept {
-                self.0.tell(order);
-            }
-            taken
-        }
-
-        /// Forgets the visuals shown so far.
-        pub(crate) fn forget_shown(&mut self) {
-            self.take(|o| matches!(o, VisualOrder::Visual(Order::Show { .. })));
-        }
-
-        /// Forgets the stops so far.
-        pub(crate) fn forget_stops(&mut self) {
-            self.take(|o| matches!(o, VisualOrder::Visual(Order::Stop { .. })));
+    // Stopping only clears a visual. The positions and validity of the listed effects stay fixed.
+    for at in 0..listed.list.len() {
+        if let Some(e) = world
+            .effects(holder)
+            .and_then(|o| o.list.get(at))
+            .filter(|e| !e.invalid)
+        {
+            stop(world, holder, e.id);
         }
     }
 }
