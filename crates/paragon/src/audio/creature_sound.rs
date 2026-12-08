@@ -33,14 +33,14 @@ use bevy::camera::primitives::Aabb;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::Index;
-use paragon_core::audio::clip_sounds::clip_name;
-use paragon_core::audio::clip_sounds::release_clip_attachments;
+use paragon_core::audio::clip_sounds::{clip_name, release_clip_attachments};
+use paragon_core::audio::emitters::{body_emitter_at, emitter_start, plays_on_weapon_emitter, weapon_emitter_at};
 use paragon_core::audio::event::{self as sound_event, MODE_3D, MODE_CUSTOM_ROLLOFF, MODE_HEAD_RELATIVE};
 use paragon_core::audio::materials::{self as sound_tables, Materials, set_sound_materials};
 use paragon_core::audio::movement_sound_state::{EmitterReverb, MovementSoundHost, VegetationSound};
-use paragon_core::audio::movement_sounds::FOLEY_GAP_MS;
-use paragon_core::audio::movement_sounds::STEP_GAP_MS;
-use paragon_core::audio::movement_sounds::gap_passed;
+use paragon_core::audio::movement_sounds::{
+    FOLEY_GAP_MS, STEP_GAP_MS, gap_passed, movement_sound_parameters, play_movement_sound_slot,
+};
 use paragon_core::audio::voice;
 use paragon_data::tables::Tables;
 use std::sync::Arc;
@@ -181,10 +181,16 @@ impl ClipSounds {
 /// (core's [`marks_raised`](paragon_core::animation::clip_set::marks_raised): `Entry::FireEvents` 0x00811D10 gives
 /// `SweepEvents` `currentWeight > 0`); `PlayAnimationEventSound` (0x006B6290) itself tests no weight.
 pub fn add_events(install: &Index, file: &str, clip: &mut AnimationClip) {
+    add_sound_events(install, file, clip, true, |id| SOUND_IDS.contains(&id));
+}
+
+fn add_sound_events(install: &Index, file: &str, clip: &mut AnimationClip, all_marks: bool, keep: fn(u32) -> bool) {
     let clip_name = clip_name(file);
     let events = clip_events(install, file);
-    crate::creature::clip_events::add_events(file, &events, clip);
-    for e in events.into_iter().filter(|e| SOUND_IDS.contains(&e.id)) {
+    if all_marks {
+        crate::creature::clip_events::add_events(file, &events, clip);
+    }
+    for e in events.into_iter().filter(|e| keep(e.id)) {
         add_sound_event(clip, &clip_name, e);
     }
 }
@@ -234,6 +240,22 @@ pub fn play_event(
     start_event(mixer, listener, path, at, attenuated, false, false, values, what);
 }
 
+fn listener_distance(listener: &Listener, at: Vec3) -> f32 {
+    if listener.placed { at.distance(listener.at) } else { 0.0 }
+}
+
+fn refuses_ambient_vo(mixer: &Mixer, event: &crate::audio::soundbank::EventRef, what: &str, path: &str) -> bool {
+    if mixer.refuses_ambient_vo(event) {
+        debug!(
+            "sound: {what} {path} refused, {} ambient voices playing",
+            mixer.ambient_vo
+        );
+        true
+    } else {
+        false
+    }
+}
+
 /// [`play_event`] for an event that is kept: its looping parts loop (an effect's duration sound)
 /// until the caller stops the voices returned. `cutscene_scale` is `SoundEventInstance::Start`'s second argument
 /// (0x005BAC80): asked, a sound started in a conversation or a cutscene has its custom rolloff widened and its
@@ -262,11 +284,7 @@ pub fn start_event(
         return Vec::new();
     }
     // Ambient VO beyond sound_settings row 1's limit is not started (the resolver, 0x005BA66C).
-    if mixer.refuses_ambient_vo(&event) {
-        debug!(
-            "sound: {what} {path} refused, {} ambient voices playing",
-            mixer.ambient_vo
-        );
+    if refuses_ambient_vo(mixer, &event, what, path) {
         return Vec::new();
     }
     // FMOD_MODE: 0x10 is 3-D (else the event is heard as it is); 0x04000000 rolls it off along the
@@ -286,7 +304,7 @@ pub fn start_event(
     );
     let scale = block.and_then(|b| b.scale).unwrap_or(1.0);
     let reach = voice::rolloff_reach(max, scale, custom_rolloff);
-    let distance = if listener.placed { at.distance(listener.at) } else { 0.0 };
+    let distance = listener_distance(listener, at);
     if attenuated && sound_event::out_of_earshot(distance, reach) {
         debug!(
             "sound: {what} {path} out of earshot ({:.0} m, event reaches {max:.0} m)",
@@ -299,22 +317,23 @@ pub fn start_event(
     }
     // The "(distance)" parameter is the emitter's distance from the listener, as FMOD sets it: the
     // layers of a weapon's swish fade in over it.
-    let mut values = values.to_vec();
-    values.push(("(distance)", distance));
-    if block.is_some_and(|b| b.cutscene_parameter) {
-        values.push(("cutscene", 1.0));
-    }
+    let heard = attenuated.then_some((at, scale));
+    let cutscene_param = block.is_some_and(|b| b.cutscene_parameter);
     // Its preset is the one its emitter gives it later (`update_sound_emitters`), none at its start.
-    let label = format!("{what} {path}");
-    let started = play_parts(
-        mixer,
-        &event,
-        &values,
-        &label,
-        attenuated.then_some((at, scale)),
-        keep,
-        "",
-    );
+    let stack = [("(distance)", distance)];
+    let mut extra = Vec::new();
+    let params = if values.is_empty() && !cutscene_param {
+        &stack[..]
+    } else {
+        extra.reserve(values.len() + 2);
+        extra.extend_from_slice(values);
+        extra.push(("(distance)", distance));
+        if cutscene_param {
+            extra.push(("cutscene", 1.0));
+        }
+        &extra[..]
+    };
+    let started = play_parts(mixer, &event, params, (what, path), heard, keep, "");
     mixer.on_start(&started, &event);
     started
 }
@@ -325,35 +344,43 @@ fn play_parts(
     mixer: &mut Mixer,
     event: &crate::audio::soundbank::EventRef,
     values: &[(&str, f32)],
-    label: &str,
+    label: (&str, &str),
     heard: Option<(Vec3, f32)>,
     keep: bool,
     reverb: &str,
 ) -> Vec<VoiceId> {
     let e = event.event();
+    let (what, path) = label;
+    let category = e.category.to_ascii_lowercase();
+    let occludable = paragon_core::audio::occlusion::occludable_category(&category);
+    // The fade-out property is in ms (`LoadEvent` 0x005C3390 raises it to at least 34).
+    let fade_out = sound_event::fade_out_seconds(e.fade_out_ms);
+    let min = e.min_distance.max(1.0);
+    let max = sound_event::max_distance(e.mode, e.max_distance);
+    let custom_rolloff = e.mode & MODE_CUSTOM_ROLLOFF != 0;
+    let relative = e.mode & MODE_HEAD_RELATIVE != 0;
     let mut started = Vec::new();
     for part in parts(event, values) {
         let Some(i) = part.pick(None) else { continue };
         let (wave, _, file) = &part.entries[i];
-        let mut spec = VoiceSpec::new(format!("{label} [{file}]"), wave.clone(), part.gain);
+        let mut spec = VoiceSpec::new(format!("{what} {path} [{file}]"), wave.clone(), part.gain);
         spec.pitch = part.pitch;
-        spec.category = e.category.to_ascii_lowercase();
+        spec.category = category.clone();
         // The event's path as its content loaded it, which its reverb send is judged by (`ApplyReverbInstance`
         // 0x005C1B40: `audio_cat` and the parent group).
         spec.reverb_path = event.loaded().to_owned();
         spec.reverb_preset = reverb.to_owned();
-        // The fade-out property is in ms (`LoadEvent` 0x005C3390 raises it to at least 34).
-        spec.fade_out = sound_event::fade_out_seconds(e.fade_out_ms);
+        spec.fade_out = fade_out;
         spec.looping = keep && part.repeat == paragon_core::audio::event::Repeat::Loop;
         spec.spatial = heard.map(|(at, scale)| Spatial {
             at,
-            min: e.min_distance.max(1.0),
-            max: sound_event::max_distance(e.mode, e.max_distance),
+            min,
+            max,
             envelope: part.distance_envelope().cloned(),
-            occludable: paragon_core::audio::occlusion::occludable_category(&spec.category),
+            occludable,
             scale,
-            custom_rolloff: e.mode & MODE_CUSTOM_ROLLOFF != 0,
-            relative: e.mode & MODE_HEAD_RELATIVE != 0,
+            custom_rolloff,
+            relative,
         });
         started.push(mixer.play(spec));
     }
@@ -372,18 +399,21 @@ pub fn start_voice(mixer: &mut Mixer, listener: &Listener, path: &str, at: Vec3,
         return None;
     }
     let event = mixer.bank.event(path)?;
-    if mixer.refuses_ambient_vo(&event) {
-        debug!(
-            "sound: voice {path} refused, {} ambient voices playing",
-            mixer.ambient_vo
-        );
+    if refuses_ambient_vo(mixer, &event, "voice", path) {
         return None;
     }
     let spatial = event.event().mode & MODE_3D != 0;
-    let distance = if listener.placed { at.distance(listener.at) } else { 0.0 };
-    let label = format!("voice {path}");
+    let distance = listener_distance(listener, at);
     let heard = spatial.then_some((at, 1.0));
-    let started = play_parts(mixer, &event, &[("(distance)", distance)], &label, heard, false, reverb);
+    let started = play_parts(
+        mixer,
+        &event,
+        &[("(distance)", distance)],
+        ("voice", path),
+        heard,
+        false,
+        reverb,
+    );
     // The line's own `#duck:` orders (`bhm100_jowan/VO/36451_m`'s `#duck:music,500,0,2000,-6`) duck while it sounds.
     mixer.on_start(&started, &event);
     (!started.is_empty()).then_some(started)
@@ -726,7 +756,6 @@ fn update_sound_emitters(
     weapons: crate::creature::figure::Figured<&crate::world::level::creature_spawn::Weapons>,
     models: Query<&GlobalTransform>,
 ) {
-    use paragon_core::audio::emitters::{body_emitter_at, weapon_emitter_at};
     let _phase = daolib_sys::profile::phase("sys creature_sound::update_sound_emitters");
     voices.0.retain(|e, _| creatures.contains(*e));
     for entity in &creatures {
@@ -774,14 +803,17 @@ fn update_sound_emitters(
     }
 }
 
+fn rules_and_install(world: &World) -> Option<(&paragon_core::world::World, InstallData<'_>)> {
+    let install = world.get_resource::<Install>().filter(|_| rules::has_rules(world))?;
+    Some((rules::rules(world), InstallData::new(&install.0, None)))
+}
+
 /// What [`update_sound_emitters`] reads of each creature of the rules' world, by its entity: its height
 /// (`GetHeight(0)`).
 fn emitter_rules(world: &World, creatures: Query<(Entity, &Draws)>) -> HashMap<Entity, f32> {
-    let (Some(install), true) = (world.get_resource::<Install>(), rules::has_rules(world)) else {
+    let Some((w, data)) = rules_and_install(world) else {
         return HashMap::default();
     };
-    let w = rules::rules(world);
-    let data = InstallData::new(&install.0, None);
     creatures
         .iter()
         .filter_map(|(entity, draws)| {
@@ -805,11 +837,7 @@ const PLACEABLE_SOUND: u32 = 27;
 /// `ForScript_PlaySound` (0x005BC7F0) gives the instance the position with `Set3DPosition`, and a 3-D event's rolloff
 /// is the event's own.
 pub fn add_placeable_events(install: &Index, file: &str, clip: &mut AnimationClip) {
-    let clip_name = clip_name(file);
-    let events = clip_events(install, file);
-    for e in events.into_iter().filter(|e| e.id == PLACEABLE_SOUND) {
-        add_sound_event(clip, &clip_name, e);
-    }
+    add_sound_events(install, file, clip, false, |id| id == PLACEABLE_SOUND);
 }
 
 /// A clip let go lets go the sounds its events kept: each fades out over 0.4 s (`AnimBase::ReleaseClipAttachments`
@@ -868,11 +896,9 @@ struct ClipRules {
 
 /// [`ClipRules`] for each sound event its clips raised, in the order raised: none for an entity that is no object.
 fn clip_rules(world: &World, mut events: MessageReader<ClipSound>, creatures: Query<&Draws>) -> Vec<Option<ClipRules>> {
-    let (Some(install), true) = (world.get_resource::<Install>(), rules::has_rules(world)) else {
+    let Some((w, data)) = rules_and_install(world) else {
         return events.read().map(|_| None).collect();
     };
-    let w = rules::rules(world);
-    let data = InstallData::new(&install.0, None);
     events
         .read()
         .map(|ev| {
@@ -907,6 +933,19 @@ fn clip_rules(world: &World, mut events: MessageReader<ClipSound>, creatures: Qu
         .collect()
 }
 
+fn weapon_action_spec(id: u32, left: bool) -> Option<(bool, &'static str, &'static str)> {
+    match id {
+        19 => Some((left, "Swish", "swish")),
+        9 => Some((left, "LoadProjectile", "load")),
+        10 => Some((left, "Fire", "fire")),
+        3 => Some((false, "Sheath", "draw")),
+        4 => Some((true, "Sheath", "draw")),
+        5 => Some((false, "Unsheath", "sheathe")),
+        6 => Some((true, "Unsheath", "sheathe")),
+        _ => None,
+    }
+}
+
 /// The creature's sounds for each sound event its clips raised (0x006B6290), with what [`clip_rules`] read of the
 /// rules' world for each.
 fn clip_sounds(
@@ -923,8 +962,7 @@ fn clip_sounds(
 ) {
     let _phase = daolib_sys::profile::phase("sys creature_sound::clip_sounds");
     let now = real.elapsed().as_millis() as u32;
-    let install = &install.0;
-    let data = InstallData::new(install, None);
+    let data = InstallData::new(&install.0, None);
     // The layout's sound bytes, of the world's grid of the area shown.
     let grid = crate::movement::walk::current();
     for (ev, read) in events.read().zip(read) {
@@ -939,10 +977,7 @@ fn clip_sounds(
             names.get(ev.entity).ok(),
             ev.weight
         );
-        let Ok(g) = creatures.get(ev.entity) else {
-            continue;
-        };
-        let Some(read) = read else {
+        let (Ok(g), Some(read)) = (creatures.get(ev.entity), read) else {
             continue;
         };
         if ev.id == PLACEABLE_SOUND {
@@ -977,8 +1012,7 @@ fn clip_sounds(
         // The parameter block the other sounds are started with by `PlayOnEmitter` (0x005BC940); a slot's start and a
         // spider's step pass the cutscene scale (0x006AAA39, 0x006B6596) and leave the occlusion to the slot's own
         // rule.
-        let emitter_start =
-            (!matches!(ev.id, 14 | 17)).then(|| paragon_core::audio::emitters::emitter_start(ev.id, party_controlled));
+        let emitter_start = (!matches!(ev.id, 14 | 17)).then(|| emitter_start(ev.id, party_controlled));
         let cutscene_scale = emitter_start.is_none_or(|s| s.cutscene_scale);
         // `CCCreature::SwingIsMainHand` (0x0069E690), as `PlayAnimationEventSound` (0x006B6290) asks it of the event.
         let left = !paragon_core::game::combat::attack::swing::swing_is_main_hand(&ev.text);
@@ -986,69 +1020,52 @@ fn clip_sounds(
         let state = voices.0.entry(ev.entity).or_default();
         // The emitter the event's sound plays on, where `update_sound_emitters` last put it (an object that is no
         // creature has none: its own place).
-        let on_weapon = paragon_core::audio::emitters::plays_on_weapon_emitter(ev.id);
+        let on_weapon = plays_on_weapon_emitter(ev.id);
         let (body, weapon) = state.places.unwrap_or((ground, ground));
         let at = if on_weapon { weapon } else { body };
-        // The voices the last play started, for the sounds that are kept.
-        let started = std::cell::RefCell::new(Vec::new());
-        // Whether the last `play` had an event path to play: `PlayAnimationEventSound` (0x006B6290) calls
-        // `PlayMovementSoundInstance` once per path `LookupSoundEventPaths` gives, so with none the slot is left alone.
-        let tried = std::cell::Cell::new(false);
-        // The sounds started through `PlayOnEmitter` (every id but 14 and 17, see `Voice::body`).
-        let emitted = std::cell::RefCell::new(Vec::new());
-        let stealthed = read.stealthed;
         // `sound_settings` row 0, through the manager's settings (audio/mixer.rs): none where the table lacks it.
         let stealth_db = mixer.settings.stealth_db.unwrap_or(0.0);
-        let mut play = |path: Option<String>, values: &[(&str, f32)], what: &str| {
-            if let Some(p) = path {
-                tried.set(true);
-                // Every clip sound is 3-D at its emitter, whoever the creature is; for the controlled creature a
-                // movement slot's instance (`PlayMovementSoundInstance` 0x006AA940, +0xBD) and a table's sound (the
-                // block's flag 8) only have their occlusion test refused.
-                let voices = start_event(&mut mixer, &listener, &p, at, true, false, cutscene_scale, values, what);
-                let refused = if movement {
-                    Some(party_controlled)
-                } else {
-                    emitter_start.map(|s| s.occlusion_refused)
-                };
-                if let Some(refused) = refused {
-                    for &v in &voices {
-                        mixer.set_movement_instance_occludable(v, refused);
-                    }
-                }
-                // A stealthed creature's footsteps and foley are quieter (`SetStealthEnabled` 0x006A2400 sets the
-                // four movement emitters' volume to `sound_settings` row 0). Its sounds are the ones those emitters
-                // play (ids 14 and 17). A sound started after the change keeps the volume: the slot instances persist,
-                // and the content's gain (+0x68) is written only by its constructor and `SetVolume` (0x005BF570), which
-                // `ApplyVolumeAndPitch` 0x005C3D10 applies.
-                if stealthed && movement {
-                    for &v in &voices {
-                        mixer.add_decibels(v, stealth_db);
-                    }
-                }
-                emitted.borrow_mut().extend(voices.iter().copied());
-                *started.borrow_mut() = voices;
-            } else {
+        let mut play = |path: Option<String>, values: &[(&str, f32)], what: &str| -> Option<Vec<VoiceId>> {
+            let Some(p) = path else {
                 debug!(
                     "sound: {what} of {} has no event (surface {surface}, {:?})",
                     read.object, m
                 );
+                return None;
+            };
+            // Every clip sound is 3-D at its emitter, whoever the creature is; for the controlled creature a
+            // movement slot's instance (`PlayMovementSoundInstance` 0x006AA940, +0xBD) and a table's sound (the
+            // block's flag 8) only have their occlusion test refused.
+            let voices = start_event(&mut mixer, &listener, &p, at, true, false, cutscene_scale, values, what);
+            let refused = if movement {
+                Some(party_controlled)
+            } else {
+                emitter_start.map(|s| s.occlusion_refused)
+            };
+            // A stealthed creature's footsteps and foley are quieter (`SetStealthEnabled` 0x006A2400 sets the
+            // four movement emitters' volume to `sound_settings` row 0). Its sounds are the ones those emitters
+            // play (ids 14 and 17). A sound started after the change keeps the volume: the slot instances persist,
+            // and the content's gain (+0x68) is written only by its constructor and `SetVolume` (0x005BF570), which
+            // `ApplyVolumeAndPitch` 0x005C3D10 applies.
+            for &v in &voices {
+                if let Some(refused) = refused {
+                    mixer.set_movement_instance_occludable(v, refused);
+                }
+                if read.stealthed && movement {
+                    mixer.add_decibels(v, stealth_db);
+                }
             }
+            Some(voices)
         };
         // A sound kept in a slot stops the one before it (always, as `PlayMovementSoundInstance` stops it first), and
         // is attached to the clip that played it (`PlayMovementSoundInstance` 0x006AA940, `KeepClipEventHandle`
         // 0x00A60260; only ids 14 and 17 fill the handle).
         let mut to_stop = Vec::new();
-        let mut keep = |slot: &mut Vec<VoiceId>, attached: &mut Vec<(Arc<str>, VoiceId)>| {
-            let new = std::mem::take(&mut *started.borrow_mut());
-            // `PlayMovementSoundInstance` is called only for a path (0x006B6612, 0x006B664F and 0x006B66AF of
-            // 0x006B6290).
-            if !tried.replace(false) {
-                return false;
-            }
-            paragon_core::audio::movement_sounds::play_movement_sound_slot(slot, attached, &ev.clip, new, &mut to_stop)
+        let mut keep = |slot: &mut Vec<VoiceId>, new| {
+            play_movement_sound_slot(slot, &mut state.attached, &ev.clip, new, &mut to_stop)
         };
-        let weapon_action = |left: bool, column: &str| sound_tables::weapon_action(&data, &m, left, column);
+        // The sounds started through `PlayOnEmitter` (every id but 14 and 17, see `Voice::body`).
+        let mut emitted = Vec::new();
         match ev.id {
             14 => {
                 // `BuildFootDownSoundKey` (0x006AAAA0) builds no key for the controlled creature of appearance 12 while
@@ -1062,24 +1079,22 @@ fn clip_sounds(
                     continue;
                 }
                 let path = sound_tables::footstep(&data, &m, surface, &ev.text);
-                let walk_run = read.gait;
-                let parameters = paragon_core::audio::movement_sounds::movement_sound_parameters(walk_run);
+                let parameters = movement_sound_parameters(read.gait);
                 if new_step {
                     // The spider's step (0x006B64F2..0x006B65CF): the body's emitter holds it, nothing keeps it, no
                     // foot is stamped.
-                    play(path, &parameters, "footstep");
+                    emitted.extend(play(path, &parameters, "footstep").into_iter().flatten());
                 } else {
                     let foot = usize::from(left);
                     if !gap_passed(state.last_foot[foot], now, STEP_GAP_MS) {
                         continue;
                     }
-                    started.borrow_mut().clear();
-                    play(path, &parameters, "footstep");
                     // The foot down's sound plays in a movement slot (`PlayMovementSoundInstance` 0x006AA940, from
-                    // `PlayAnimationEventSound` 0x006B6290), which no emitter holds.
-                    emitted.borrow_mut().clear();
-                    // The stamp is taken only when a sound started (`PlayMovementSoundInstance`'s answer, 0x006B6290).
-                    if keep(&mut state.feet[foot], &mut state.attached) {
+                    // `PlayAnimationEventSound` 0x006B6290), which no emitter holds; the stamp is taken only when a
+                    // sound started (`PlayMovementSoundInstance`'s answer, 0x006B6290).
+                    if let Some(new) = play(path, &parameters, "footstep")
+                        && keep(&mut state.feet[foot], new)
+                    {
                         state.last_foot[foot] = now;
                     }
                 }
@@ -1088,48 +1103,44 @@ fn clip_sounds(
                 if !gap_passed(state.last_foley, now, FOLEY_GAP_MS) || ev.text.trim().is_empty() {
                     continue;
                 }
-                let walk_run = read.gait;
-                started.borrow_mut().clear();
-                play(
-                    sound_tables::foley(&data, &m, &ev.text),
-                    &paragon_core::audio::movement_sounds::movement_sound_parameters(walk_run),
-                    "foley",
-                );
+                let parameters = movement_sound_parameters(read.gait);
                 // The foley takes a movement slot as well (0x006B6290 -> `PlayMovementSoundInstance`), not an emitter.
-                emitted.borrow_mut().clear();
                 // The two slots take it in turn, the turn passing when the sound played (0x006B6290).
                 let slot = usize::from(state.foley_flip);
-                if keep(&mut state.foley[slot], &mut state.attached) {
+                if let Some(new) = play(sound_tables::foley(&data, &m, &ev.text), &parameters, "foley")
+                    && keep(&mut state.foley[slot], new)
+                {
                     state.last_foley = now;
                     state.foley_flip = !state.foley_flip;
                 }
             }
             18 => {
-                let [fall, foley] = sound_tables::bodyfall(&data, &m, surface);
-                play(fall, &[], "bodyfall");
-                play(foley, &[], "bodyfall foley");
+                for (path, what) in sound_tables::bodyfall(&data, &m, surface)
+                    .into_iter()
+                    .zip(["bodyfall", "bodyfall foley"])
+                {
+                    emitted.extend(play(path, &[], what).into_iter().flatten());
+                }
             }
-            19 => play(weapon_action(left, "Swish"), &[], "swish"),
-            9 => play(weapon_action(left, "LoadProjectile"), &[], "load"),
-            10 => play(weapon_action(left, "Fire"), &[], "fire"),
-            3 => play(weapon_action(false, "Sheath"), &[], "draw"),
-            4 => play(weapon_action(true, "Sheath"), &[], "draw"),
-            5 => play(weapon_action(false, "Unsheath"), &[], "sheathe"),
-            6 => play(weapon_action(true, "Unsheath"), &[], "sheathe"),
-            20 | 28 => play(
-                Some(ev.text.trim().to_owned()).filter(|t| !t.is_empty()),
-                &[],
-                "clip sound",
-            ),
+            20 | 28 => {
+                let path = Some(ev.text.trim().to_owned()).filter(|t| !t.is_empty());
+                emitted.extend(play(path, &[], "clip sound").into_iter().flatten());
+            }
             1 | 7 => {
                 // An attack's impact (1) or a cast's hit (7 with `|PlayHit`): the weapon's material against what the
                 // target is made of (AUDIO.md 8.6, core's `hit`).
-                let Some(path) = read.hit else {
-                    continue;
-                };
-                play(path, &[], "hit");
+                let Some(path) = read.hit else { continue };
+                emitted.extend(play(path, &[], "hit").into_iter().flatten());
             }
-            _ => {}
+            id => {
+                if let Some((hand, column, what)) = weapon_action_spec(id, left) {
+                    emitted.extend(
+                        play(sound_tables::weapon_action(&data, &m, hand, column), &[], what)
+                            .into_iter()
+                            .flatten(),
+                    );
+                }
+            }
         }
         for old in to_stop {
             mixer.stop_event(old);
@@ -1137,7 +1148,7 @@ fn clip_sounds(
         // `SoundEmitter::AttachInstance` (0x005B9520, from `PlayOnEmitter`): the instance joins the emitter's list.
         state.unregister_ended(&mixer);
         let held = if on_weapon { &mut state.weapon } else { &mut state.body };
-        held.extend(emitted.into_inner());
+        held.extend(emitted);
     }
 }
 
@@ -1164,11 +1175,9 @@ const FLIGHT_GRACE: f32 = 1.0;
 /// The impact sound of each projectile's arrival on an object (`arrival_on`, read from the rules' world), in the order
 /// the projectiles' sounds are asked; none for any other phase.
 fn projectile_rules(world: &World, mut events: MessageReader<ProjectileSound>) -> Vec<Option<String>> {
-    let (Some(install), true) = (world.get_resource::<Install>(), rules::has_rules(world)) else {
+    let Some((w, data)) = rules_and_install(world) else {
         return events.read().map(|_| None).collect();
     };
-    let w = rules::rules(world);
-    let data = InstallData::new(&install.0, None);
     events
         .read()
         .map(|ev| match ev.phase {
