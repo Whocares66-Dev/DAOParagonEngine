@@ -342,4 +342,212 @@ mod tests {
         assert_eq!(world.trigger_outline(first), Some(square().as_slice()));
         assert_eq!(world.trigger_outline(second), None);
     }
+
+    /// When an active living creature moves into and out of triggers, `RefreshTriggerMembership` / `UpdateTriggerSet`
+    /// shall update its region set and queue `EVENT_TYPE_ENTER` (8) and `EVENT_TYPE_EXIT` (9) (EXIT before ENTER, and
+    /// EXIT when becoming inactive or dead), with `creator == creature`, `target == creature`, and `object 0 == trigger`.
+    /// [`CCCreature::RefreshTriggerMembership` 0x006B2F70; `CCCreature::UpdateTriggerSet` 0x006AE100: 0x006AE194..0x006AE1C8;
+    /// `CCTrigger::RaiseEnterOrExitEvent` 0x00799850; `CCArea::GetAreasOfEffectAffecting` 0x0073EFE0]
+    #[test]
+    fn trigger_enter_and_exit_0x006ae100_queues_events_and_updates_regions() {
+        use crate::game::combat::aoe::{ENTER, EXIT, refresh_trigger_membership, regions_at};
+        use crate::math::Vec3;
+        use crate::world::state::object::ObjectType;
+
+        let (mut w, area) = crate::test_support::world();
+        let first = w.add(ObjectType::Trigger, "t1", "", area, Vec3::ZERO);
+        let second = w.add(ObjectType::Trigger, "t2", "", area, Vec3::new(10.0, 0.0, 0.0));
+        w.set_trigger_outlines(vec![
+            (first, square()),
+            (
+                second,
+                vec![
+                    Vec2::new(10.0, 0.0),
+                    Vec2::new(11.0, 0.0),
+                    Vec2::new(11.0, 1.0),
+                    Vec2::new(10.0, 1.0),
+                ],
+            ),
+        ]);
+
+        let walker = w.add(ObjectType::Creature, "w", "w", area, Vec3::new(5.0, 0.5, 0.0));
+        w.set_dead_for_test(walker, false);
+        refresh_trigger_membership(&mut w, walker);
+        assert!(w.creature(walker).unwrap().regions.is_empty());
+        assert!(w.take_due_for_test().is_empty());
+
+        // Enter first trigger.
+        w.place_mut(walker).unwrap().position = Vec3::new(0.5, 0.5, 0.0);
+        refresh_trigger_membership(&mut w, walker);
+        assert_eq!(w.creature(walker).unwrap().regions, [first]);
+        let due: Vec<(i32, u32, u32, Vec<u32>)> = w
+            .take_due_for_test()
+            .into_iter()
+            .map(|(queue_to, e)| (e.kind, queue_to, e.creator, e.data.objects().to_vec()))
+            .collect();
+        assert_eq!(due, [(ENTER, first, walker, vec![first])]);
+
+        // Cross from first to second: EXIT(first) queued before ENTER(second).
+        w.place_mut(walker).unwrap().position = Vec3::new(10.5, 0.5, 0.0);
+        refresh_trigger_membership(&mut w, walker);
+        assert_eq!(w.creature(walker).unwrap().regions, [second]);
+        let due: Vec<(i32, u32)> = w.take_due_for_test().into_iter().map(|(t, e)| (e.kind, t)).collect();
+        assert_eq!(due, [(EXIT, first), (ENTER, second)]);
+
+        // Becoming inactive or dead yields empty `regions_at` and queues EXIT(second).
+        w.activity_mut(walker).unwrap().active = false;
+        assert!(regions_at(&w, walker).is_empty());
+        refresh_trigger_membership(&mut w, walker);
+        let due: Vec<(i32, u32)> = w.take_due_for_test().into_iter().map(|(t, e)| (e.kind, t)).collect();
+        assert_eq!(due, [(EXIT, second)]);
+        assert!(w.creature(walker).unwrap().regions.is_empty());
+
+        // Reactivating while dead still stays out of regions.
+        w.activity_mut(walker).unwrap().active = true;
+        w.set_dead_for_test(walker, true);
+        assert!(regions_at(&w, walker).is_empty());
+    }
+
+    /// When a trigger is placed in an area, its first entry shall queue `EVENT_TYPE_SPAWN` (3) once and set
+    /// `spawnHandled` (`+0x500`); only non-audio-reverb/sounds triggers join the area's walkable trigger list (`+0x1C0`).
+    /// [`CCTrigger::SetLocation` 0x0079B6B0: 0x0079B6E3..0x0079B716, 0x0079B71B..0x0079B79F]
+    #[test]
+    fn trigger_first_entry_0x0079b6b0_queues_spawn_once_and_filters_audio_regions_off_area_list() {
+        use crate::math::Vec3;
+        use crate::world::area::{
+            InstanceReactions, MUSIC_REGION, REVERB_REGION, SOUNDS_REGION, TriggerObject, add_trigger,
+            on_area_trigger_list,
+        };
+        use crate::world::state::object::ObjectType;
+
+        const EVENT_SPAWN: i32 = 3;
+
+        let (mut w, area) = crate::test_support::world();
+        let other = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+
+        assert!(on_area_trigger_list(PLAIN));
+        assert!(on_area_trigger_list(TRANSITION));
+        assert!(on_area_trigger_list(TRAP));
+        assert!(on_area_trigger_list(MUSIC_REGION));
+        assert!(!on_area_trigger_list(REVERB_REGION));
+        assert!(!on_area_trigger_list(SOUNDS_REGION));
+
+        let reactions = InstanceReactions::default();
+        let t = add_trigger(
+            &mut w,
+            area,
+            TriggerObject {
+                restored: false,
+                class: TRAP,
+                tag: "tr",
+                template: "",
+                at: Vec3::ZERO,
+                active: true,
+                template_locals: None,
+                region_script: "",
+                reactions: &reactions,
+            },
+            |_| {},
+            |_| {},
+        );
+        assert!(w.trigger(t).unwrap().lifecycle.spawned);
+        let due: Vec<(u32, i32)> = w.take_due_for_test().into_iter().map(|(id, e)| (id, e.kind)).collect();
+        assert_eq!(due, [(t, EVENT_SPAWN)]);
+
+        // Entering another area sends no second SPAWN.
+        w.add_to_area(t);
+        w.put_in_area(t, other);
+        w.add_to_area(t);
+        assert!(w.take_due_for_test().is_empty());
+    }
+
+    /// When a trap trigger (`CCTriggerTrap`, type 2) is made, it shall hold `detectable = true`, `disarmable = true`,
+    /// `detection = 0`, `disarm = 0`, expose its `"trap.*"` records, and non-trap triggers shall reject `"trap.*"` fields.
+    /// [`CCTriggerTrap::CCTriggerTrap` 0x0079B230: 0x0079B23D, 0x0079B243, 0x0079B24B, 0x0079B251;
+    /// `CCTriggerTrap::ReadFields` 0x007998C0]
+    #[test]
+    fn trigger_trap_0x0079b230_exposes_trap_fields_and_rejects_non_trap_classes() {
+        let mut trap = Trigger::made(TRAP);
+        assert_eq!(trap.field("class"), Some(record::Value::Int(TRAP)));
+        assert_eq!(trap.field("trap.detectable"), Some(record::Value::Flag(true)));
+        assert_eq!(trap.field("trap.disarmable"), Some(record::Value::Flag(true)));
+        assert_eq!(trap.field("trap.checks.detection"), Some(record::Value::Int(0)));
+        assert_eq!(trap.field("trap.checks.disarm"), Some(record::Value::Int(0)));
+
+        assert!(trap.set_field("trap.detectable", record::Value::Flag(false)));
+        assert!(trap.set_field("trap.disarmable", record::Value::Flag(false)));
+        assert!(trap.set_field("trap.checks.detection", record::Value::Int(25)));
+        assert!(trap.set_field("trap.checks.disarm", record::Value::Int(30)));
+        assert_eq!(trap.field("trap.detectable"), Some(record::Value::Flag(false)));
+        assert_eq!(trap.field("trap.disarmable"), Some(record::Value::Flag(false)));
+        assert_eq!(trap.field("trap.checks.detection"), Some(record::Value::Int(25)));
+        assert_eq!(trap.field("trap.checks.disarm"), Some(record::Value::Int(30)));
+        assert!(trap.records().iter().any(|(name, _)| *name == "trap"));
+
+        for other_kind in [PLAIN, TRANSITION, REVERB, SOUNDS, MUSIC_VOLUME] {
+            let mut other = Trigger::made(other_kind);
+            assert!(!other.set_field("trap.checks.detection", record::Value::Int(10)));
+            assert_eq!(other.field("trap.detectable"), None);
+            assert!(!other.records().iter().any(|(name, _)| *name == "trap"));
+        }
+    }
+
+    /// When a trigger's polygon containment is tested, `ContainsPoint` shall count edges strictly above the point along
+    /// `+y` (odd = inside), skip vertical edges, distinguish concave notches, ignore Z height, and return `false` for
+    /// empty outlines while applying the vertex tie-breaker (`p.x == next.x`) across every edge.
+    /// [`CCTrigger::ContainsPoint` 0x00799130: 0x0079918E, 0x007991D3, 0x007992EA..0x0079930A;
+    /// `CCArea::GetAreasOfEffectAffecting` 0x0073EFE0: slot 0x180 at 0x0073F07B]
+    #[test]
+    fn trigger_geometry_0x00799130_contains_point_matches_even_odd_ray_and_ignores_z() {
+        use crate::game::combat::aoe::regions_at;
+        use crate::math::Vec3;
+        use crate::world::interact::contains_point;
+        use crate::world::state::object::ObjectType;
+
+        // Concave L-shape: [0,2]x[0,2] minus [1,2]x[1,2].
+        let l_shape = vec![
+            Vec2::new(0.0, 0.0),
+            Vec2::new(2.0, 0.0),
+            Vec2::new(2.0, 1.0),
+            Vec2::new(1.0, 1.0),
+            Vec2::new(1.0, 2.0),
+            Vec2::new(0.0, 2.0),
+        ];
+        // Slanted polygon to also cover non-axis-aligned and vertical edges.
+        let diamond = vec![
+            Vec2::new(10.0, 0.0),
+            Vec2::new(12.0, 1.0),
+            Vec2::new(10.0, 2.0),
+            Vec2::new(8.0, 1.0),
+        ];
+
+        let cases = [
+            ("inside lower arm of L", Vec2::new(0.5, 0.5), &l_shape, true),
+            ("inside upper arm of L", Vec2::new(0.5, 1.5), &l_shape, true),
+            ("inside right wing of L", Vec2::new(1.5, 0.5), &l_shape, true),
+            ("inside concave notch (outside)", Vec2::new(1.5, 1.5), &l_shape, false),
+            ("above L", Vec2::new(0.5, 2.5), &l_shape, false),
+            ("below L", Vec2::new(0.5, -0.5), &l_shape, false),
+            ("inside diamond center", Vec2::new(10.0, 1.0), &diamond, true),
+            ("outside diamond corner", Vec2::new(11.8, 1.8), &diamond, false),
+        ];
+        for (name, p, poly, expected) in cases {
+            assert_eq!(contains_point(p, poly), expected, "{name}");
+        }
+
+        // An empty outline never contains a point; a 2-vertex segment at p.x == next.x triggers the 0x007992EA tie-breaker.
+        assert!(!contains_point(Vec2::ZERO, &[]));
+        assert!(contains_point(Vec2::ZERO, &[Vec2::ZERO, Vec2::new(1.0, 0.0)]));
+        assert!(!contains_point(Vec2::new(0.5, 0.5), &[Vec2::ZERO, Vec2::new(1.0, 0.0)]));
+
+        // `regions_at` calls ContainsPoint in 2D (x, y), ignoring Z height.
+        let (mut w, area) = crate::test_support::world();
+        let trig = w.add(ObjectType::Trigger, "l", "", area, Vec3::ZERO);
+        w.set_trigger_outlines(vec![(trig, l_shape)]);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::new(1.5, 0.5, 50.0));
+        w.set_dead_for_test(c, false);
+        assert_eq!(regions_at(&w, c), [trig]);
+        w.place_mut(c).unwrap().position = Vec3::new(1.5, 1.5, 0.0);
+        assert!(regions_at(&w, c).is_empty());
+    }
 }
