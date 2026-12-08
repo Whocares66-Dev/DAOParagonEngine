@@ -4,17 +4,16 @@ use crate::conversation::cutscene::{Cutscenes, SET_GORE};
 use crate::scripting::{ObjectDrawings, rules as seam};
 use crate::vector::ToGlam;
 use bevy::ecs::system::SystemParam;
+use bevy::mesh::MeshTag;
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use paragon_core::conversation::cutscene as rules;
-use paragon_core::conversation::cutscene::player::{
-    Attachment, action_link_to_actor_unlink, attach_to_object_node, link_node,
-};
+use paragon_core::conversation::cutscene::player::{Attachment, attach_to_object_node, link_node};
 use paragon_core::math::Quat as CoreQuat;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::Objects;
-use paragon_data::tables::Tables;
+use paragon_data::tables::{Cell, Tables};
 
 /// SetGore (45; `ActionSetGore::Update` 0x007CFCA0, core's `action_set_gore_update`, which says what takes the level):
 /// a mapped creature's appearance through its setter (`World::set_gore`, `CAppearance::SetGore` 0x00747C40, called at
@@ -35,11 +34,13 @@ pub(super) fn drive_gore(
 ) {
     let Some(objects) = objects else { return };
     let mut set_gore = |object, gore: f32| {
+        let gore = if gore.is_nan() { 1.0 } else { gore.clamp(0.0, 1.0) };
         if let Some(entity) = objects.entity(object)
             && let Ok((object, mut model)) = appearances.get_mut(entity)
             && object.kind == ObjectType::Creature
+            && model.gore.to_bits() != gore.to_bits()
         {
-            model.gore = if gore.is_nan() { 1.0 } else { gore.clamp(0.0, 1.0) };
+            model.gore = gore;
         }
     };
 
@@ -58,13 +59,24 @@ pub(super) fn drive_gore(
                 && actor.model.is_empty()
                 && !actor.creature.is_empty()
             {
-                crate::creature::gore::set_model_gore_threshold(
-                    &mut scene.commands,
-                    model,
-                    gore,
-                    &scene.children,
-                    &scene.paths,
-                );
+                for mesh in std::iter::once(model).chain(scene.children.iter_descendants(model)) {
+                    if scene
+                        .paths
+                        .get(mesh)
+                        .is_ok_and(|p| matches!(p.vanilla, crate::render::render_path::Vanilla::Character(_)))
+                    {
+                        // Compare when the command runs so multiple actors driving one mesh keep their order.
+                        scene
+                            .commands
+                            .entity(mesh)
+                            .queue_silenced(move |mut entity: EntityWorldMut| {
+                                let tag = crate::creature::gore::mesh_tag(gore);
+                                if entity.get::<MeshTag>() != Some(&tag) {
+                                    entity.insert(tag);
+                                }
+                            });
+                    }
+                }
             }
         }
     }
@@ -143,21 +155,20 @@ pub(super) fn drive_links(
     parents: Query<&ChildOf>,
     mut transforms: Query<&mut Transform>,
     mut active: Local<std::collections::HashMap<Entity, (Option<Entity>, Entity)>>,
+    mut wanted: Local<Vec<(Entity, Entity, Option<(paragon_core::math::Vec3, CoreQuat)>)>>,
     mut teleports: MessageWriter<crate::render::vfx::PlaceTeleport>,
 ) {
-    let mut wanted: Vec<(Entity, Entity, Option<(paragon_core::math::Vec3, CoreQuat)>)> = Vec::new();
+    wanted.clear();
     if let Some(playing) = cutscenes.playing.as_ref() {
-        let ids: Vec<i32> = playing
-            .cut
-            .actors
-            .iter()
-            .map(|a| i32::try_from(a.id).unwrap_or(-1))
-            .collect();
         for acted in &playing.actors {
             let (Some(entity), Some(link)) = (acted.entity, acted.link) else {
                 continue;
             };
-            let Some(target) = paragon_core::conversation::cutscene::actor_list::find_actor_by_id(&ids, link.target)
+            let Some(target) = playing
+                .cut
+                .actors
+                .iter()
+                .position(|a| i32::try_from(a.id).unwrap_or(-1) == link.target)
                 .and_then(|i| playing.actors.get(i))
                 .and_then(|t| t.entity)
                 .filter(|t| *t != entity)
@@ -171,12 +182,12 @@ pub(super) fn drive_links(
                 |e| hooks.get(e).ok().map(|h| i32::from(h.0)),
                 |e, name| names.get(e).is_ok_and(|n| n.as_str().eq_ignore_ascii_case(name)),
                 |row| {
-                    install
-                        .0
-                        .worksheet_cell(WEAPON_PARTS, row, "AttachNode")
-                        .ok()
-                        .and_then(|c| c.text().map(|t| t.trim().to_owned()))
-                        .unwrap_or_default()
+                    let Ok(Cell::Text(mut name)) = install.0.worksheet_cell(WEAPON_PARTS, row, "AttachNode") else {
+                        return String::new();
+                    };
+                    name.truncate(name.trim_end().len());
+                    name.drain(..name.len() - name.trim_start().len());
+                    name
                 },
             );
             if let Some(node) = node {
@@ -184,13 +195,17 @@ pub(super) fn drive_links(
             }
         }
     }
-    for (entity, prev) in action_link_to_actor_unlink(&mut active, |e| wanted.iter().any(|w| w.0 == e)) {
+    active.retain(|&entity, &mut (prev, _)| {
+        if wanted.iter().any(|w| w.0 == entity) {
+            return true;
+        }
         match prev {
             Some(parent) => commands.entity(entity).try_insert(ChildOf(parent)),
             None => commands.entity(entity).try_remove::<ChildOf>(),
         };
-    }
-    for (entity, node, offset) in wanted {
+        false
+    });
+    for &(entity, node, offset) in &*wanted {
         let parent = parents.get(entity).ok().map(ChildOf::parent);
         let (attachment, place) = attach_to_object_node(&mut active, entity, node, parent, offset);
         if attachment != Attachment::Kept {
@@ -202,8 +217,13 @@ pub(super) fn drive_links(
         if let Some((translation, rotation)) = place
             && let Ok(mut at) = transforms.get_mut(entity)
         {
-            at.translation = translation.glam();
-            at.rotation = rotation.glam();
+            let (translation, rotation) = (translation.glam(), rotation.glam());
+            if at.translation.to_array().map(f32::to_bits) != translation.to_array().map(f32::to_bits)
+                || at.rotation.to_array().map(f32::to_bits) != rotation.to_array().map(f32::to_bits)
+            {
+                at.translation = translation;
+                at.rotation = rotation;
+            }
         }
     }
 }
@@ -224,13 +244,27 @@ pub(super) fn drive_weapons(
     objects: ObjectDrawings,
     weapons: crate::creature::figure::Figured<&crate::world::level::Weapons>,
     mut driven: Local<HashMap<u32, (Entity, (bool, bool))>>,
+    mut bound_objects: Local<Vec<u32>>,
+    mut wanted: Local<Vec<(u32, (bool, bool))>>,
 ) {
-    let mut asks: Vec<(u32, (bool, bool))> = Vec::new();
+    wanted.clear();
     if let Some(playing) = cutscenes.playing.as_ref() {
         for acted in &playing.actors {
             if let (Some(_), Some(object)) = (acted.entity, acted.object) {
-                asks.push((object, acted.weapons.unwrap_or((false, false))));
+                wanted.push((
+                    object,
+                    acted.weapons.unwrap_or_else(rules::player::action_draw_weapon_reset),
+                ));
             }
+        }
+    }
+    if dialogue.is_changed() {
+        *bound_objects = dialogue.bound_objects();
+    }
+    // Between line cuts, participants that are still bound keep their weapons sheathed.
+    for &object in &*bound_objects {
+        if !wanted.iter().any(|&(id, _)| id == object) {
+            wanted.push((object, rules::player::action_draw_weapon_reset()));
         }
     }
     // The entity the cut bound the object to (the last actor bound to it), else its drawing.
@@ -243,7 +277,6 @@ pub(super) fn drive_weapons(
             .rev()
             .find_map(|acted| acted.entity.filter(|_| acted.object == Some(object)))
     };
-    let wanted = rules::player::wanted_weapons(&asks, &dialogue.bound_objects());
     // Let go: hung by the creature's own drawn state.
     driven.retain(|object, (entity, _)| {
         if wanted.iter().any(|(o, _)| o == object) {
@@ -257,7 +290,7 @@ pub(super) fn drive_weapons(
         }
         false
     });
-    for (object, ask) in wanted {
+    for &(object, ask) in &*wanted {
         let Some(entity) = bound(object).or_else(|| objects.entity(object)) else {
             continue;
         };
@@ -528,6 +561,15 @@ mod tests {
             app.world().get::<bevy::mesh::MeshTag>(other).is_none(),
             "not a character mesh"
         );
+        let late_mesh = spawn_mesh(&mut app, true);
+        let world = app.world_mut();
+        world.entity_mut(figure).add_child(late_mesh);
+        world.clear_trackers();
+        world.run_schedule(Update);
+        let original = world.entity(mesh).get_ref::<MeshTag>().unwrap();
+        assert!(!original.is_changed());
+        assert_eq!(world.get::<MeshTag>(late_mesh), Some(&*original));
+
         gore_actor(&mut app, 0).gore = Some(0.1);
         app.update();
         let tag = app.world().get::<bevy::mesh::MeshTag>(mesh).map(|t| t.value);

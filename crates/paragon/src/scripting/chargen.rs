@@ -205,17 +205,17 @@ pub(super) fn new_game(world: &mut bevy::ecs::world::World) {
     let Ok(spec) = std::env::var("PARAGON_NEW_GAME") else {
         return;
     };
-    let parts: Vec<&str> = spec.split(',').map(str::trim).collect();
-    let int = |i: usize, default: i32| parts.get(i).and_then(|v| v.parse().ok()).unwrap_or(default);
+    let mut parts = spec.split(',').map(str::trim);
+    let mut int = |default: i32| parts.next().and_then(|v| v.parse().ok()).unwrap_or(default);
     let c = Chargen {
-        race: int(0, 3),
-        gender: int(1, 1),
-        class: int(2, 2),
-        background: int(3, 4),
+        race: int(3),
+        gender: int(1),
+        class: int(2),
+        background: int(4),
         sound_set: String::new(),
         attributes: Vec::new(),
         abilities: Vec::new(),
-        name: parts.get(4).map_or(String::new(), |n| (*n).to_owned()),
+        name: parts.next().map_or_else(String::new, str::to_owned),
         exit: None,
     };
     match rules::with_scripts(world, |rules, install, cache, talks| {
@@ -230,10 +230,9 @@ pub(super) fn new_game(world: &mut bevy::ecs::world::World) {
     }
     // Creation is over, and the intro cutscene sp_module_start loaded plays before it (the game's own ends as the
     // screen opens, gui_stage::end_intro): ended here, or it plays on through the origin's first conversation (#141).
-    let Some(mut cutscenes) = world.get_resource_mut::<crate::conversation::cutscene::Cutscenes>() else {
-        return;
-    };
-    if let Some(playing) = cutscenes.playing.as_mut()
+    if let Some(mut playing) = world
+        .get_resource_mut::<crate::conversation::cutscene::Cutscenes>()
+        .and_then(|cutscenes| cutscenes.filter_map_unchanged(|cuts| cuts.playing.as_mut()))
         && !playing.is_line_cut()
         && !playing.player.is_over()
     {
