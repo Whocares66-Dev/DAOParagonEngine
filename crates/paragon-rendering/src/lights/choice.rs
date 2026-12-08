@@ -21,6 +21,13 @@
 //! A fade lasts a quarter of a second; a slot's weight is how far its fade has gone (`LightSlot::Weight` 0x0046A470).
 
 use super::LightId;
+use std::fmt;
+
+mod slots;
+use slots::Slots;
+
+/// The largest group capacity used by the light manager.
+pub(super) const MAX_GROUP_LIGHTS: usize = 3;
 
 /// A slot's fade (`LightSlot` +0x8: 1 in, 2 held, 3 out).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,15 +119,27 @@ pub enum Pace {
 }
 
 /// A drawn thing's group of held lights (`LightGroup`, a vector of `LightSlot`s), held to its list's capacity.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Default)]
 pub struct LightGroup {
-    slots: Vec<Slot>,
+    slots: Slots,
+}
+
+impl fmt::Debug for LightGroup {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LightGroup").field("slots", &self.slots()).finish()
+    }
+}
+
+impl PartialEq for LightGroup {
+    fn eq(&self, other: &Self) -> bool {
+        self.slots() == other.slots()
+    }
 }
 
 impl LightGroup {
     /// The held lights in register order.
     pub fn slots(&self) -> &[Slot] {
-        &self.slots
+        self.slots.as_slice()
     }
 
     /// `LightGroup::AdvanceFades` (0x0046AD90): each fading slot's time runs on by `dt`; a fade that has passed its
@@ -153,8 +172,7 @@ impl LightGroup {
 
     /// `LightList::ChooseFor` (0x00463E40): the group refilled from `candidates` (every light of its list, scored for
     /// the body, in the list's order) up to `capacity`, as the module's head says. `alive` tells which lights are still
-    /// in the scene; `dt` is the frame's time. Answers the candidates as the choice ranked them, the list's order the
-    /// exe's sort leaves (`ChooseForMoving`'s low-detail sun reads it).
+    /// in the scene; `dt` is the frame's time. Returns all candidates in rank order.
     pub fn choose(
         &mut self,
         candidates: &[Candidate],
@@ -168,25 +186,92 @@ impl LightGroup {
             return Vec::new();
         }
         let ranked = ranked(candidates);
-        let places = ranked.iter().filter(|c| c.score > 0.0).count().min(capacity);
-        // A list of one is not sorted, and its light's priority is not asked (0x00463FC0).
-        let refill = pace == Pace::AtOnce || (ranked.len() > 1 && ranked[0].priority);
+        let places = candidates.iter().filter(|c| c.score > 0.0).count().min(capacity);
+        let refill = refill_group(pace, ranked[0], ranked.len());
+        self.update_slots(&ranked[..places], capacity, refill, alive, dt);
+        self.sort_slots(|id| candidates.iter().find(|c| c.light == id).copied());
+        ranked
+    }
+
+    /// Choose from a manager list, retaining only the ranked prefix and the scores of any previously held lights.
+    /// The second-ranked light is returned for the low-detail figure sun, even when it scores zero.
+    pub(super) fn choose_scored(
+        &mut self,
+        candidates: impl Iterator<Item = Candidate>,
+        capacity: usize,
+        pace: Pace,
+        alive: impl Fn(LightId) -> bool,
+        dt: f32,
+    ) -> Option<LightId> {
+        debug_assert!(capacity <= MAX_GROUP_LIGHTS && self.slots().len() <= MAX_GROUP_LIGHTS);
+        let mut candidates = candidates.peekable();
+        let Some(&first) = candidates.peek() else {
+            self.slots.clear();
+            return None;
+        };
+        let mut top = [first; MAX_GROUP_LIGHTS];
+        let limit = capacity.max(2);
+        let mut count = 0;
+        let mut positive = 0;
+        let mut held = [None; MAX_GROUP_LIGHTS];
+        for candidate in candidates {
+            for (slot, rank) in self.slots().iter().zip(&mut held) {
+                if slot.light == candidate.light {
+                    *rank = Some(candidate);
+                }
+            }
+            // Insert after equal ranks to keep the list's order.
+            let len = count.min(limit);
+            let position = top[..len].partition_point(|other| !ranks_before(&candidate, other));
+            if position < limit {
+                top.copy_within(position..len.min(limit - 1), position + 1);
+                top[position] = candidate;
+            }
+            positive += usize::from(candidate.score > 0.0);
+            count += 1;
+        }
+        // Positive scores determine how many places to fill. A higher-ranked zero can still fill one.
+        let places = &top[..positive.min(capacity)];
+        self.update_slots(places, capacity, refill_group(pace, top[0], count), alive, dt);
+        self.sort_slots(|id| {
+            places
+                .iter()
+                .chain(held.iter().flatten())
+                .find(|c| c.light == id)
+                .copied()
+        });
+        (count > 1).then_some(top[1].light)
+    }
+
+    fn update_slots(
+        &mut self,
+        places: &[Candidate],
+        capacity: usize,
+        refill: bool,
+        alive: impl Fn(LightId) -> bool,
+        dt: f32,
+    ) {
         let mut freed = 0;
         if refill {
             self.slots.clear();
         } else {
             freed = self.advance_fades(&alive, false, dt);
         }
-        for slot in &mut self.slots {
+        for slot in self.slots.as_mut_slice() {
             slot.chosen = false;
         }
-        for candidate in &ranked[..places] {
-            if let Some(slot) = self.slots.iter_mut().find(|s| s.light == candidate.light) {
+        for candidate in places {
+            if let Some(slot) = self
+                .slots
+                .as_mut_slice()
+                .iter_mut()
+                .find(|s| s.light == candidate.light)
+            {
                 slot.chosen = true;
                 if slot.fade == Fade::Out {
                     slot.turn(Fade::In);
                 }
-            } else if self.slots.len() < capacity {
+            } else if self.slots().len() < capacity {
                 // `LightGroup::AddLight` (0x0046B150) and `LightSlot::LightSlot` (0x0046B0E0): fading in only into a
                 // slot freed by this choice's fades, else held at once, its time 0.
                 let fade_in = freed > 0 && !refill;
@@ -199,19 +284,27 @@ impl LightGroup {
                 });
             }
         }
-        for slot in &mut self.slots {
+        for slot in self.slots.as_mut_slice() {
             if !slot.chosen && slot.fade != Fade::Out {
                 slot.turn(Fade::Out);
             }
         }
-        // `LightGroup::Sort` (0x0046AE60): the slots in the lights' rank, the order of the registers.
-        let rank = |slot: &Slot| candidates.iter().find(|c| c.light == slot.light).copied();
-        self.slots.sort_by(|a, b| match (rank(a), rank(b)) {
-            (Some(a), Some(b)) => order(&a, &b),
-            _ => std::cmp::Ordering::Equal,
-        });
-        ranked
     }
+
+    /// `LightGroup::Sort` (0x0046AE60): the slots in the lights' rank, the order of the registers.
+    fn sort_slots(&mut self, rank: impl Fn(LightId) -> Option<Candidate>) {
+        self.slots
+            .as_mut_slice()
+            .sort_by(|a, b| match (rank(a.light), rank(b.light)) {
+                (Some(a), Some(b)) => order(&a, &b),
+                _ => std::cmp::Ordering::Equal,
+            });
+    }
+}
+
+fn refill_group(pace: Pace, first: Candidate, count: usize) -> bool {
+    // A list of one is not sorted, and its light's priority is not asked (0x00463FC0).
+    pace == Pace::AtOnce || (count > 1 && first.priority)
 }
 
 #[cfg(test)]
@@ -354,5 +447,54 @@ mod tests {
         group.choose(&[candidate(5, false, 0, 0.0)], 1, Pace::Fading, alive, 0.0);
         group.choose(&[candidate(5, true, 0, 1.0)], 1, Pace::Fading, alive, 0.0);
         assert_eq!(group.slots()[0].fade, Fade::In, "turned back, not refilled");
+    }
+
+    #[test]
+    fn bounded_choice_matches_full_ranking_across_frames() {
+        let candidates: [Candidate; 64] = std::array::from_fn(|i| {
+            let score = match i % 4 {
+                0 => 0.0,
+                2 => f32::NAN,
+                _ => 10.0,
+            };
+            candidate(i as u64, false, u8::from(i >= 8), score)
+        });
+        let mut changed = candidates;
+        changed[1].score = 0.0;
+        changed[5].version = 1;
+        changed[6].score = 12.0;
+        let mut priority = changed;
+        priority[29].priority = true;
+        priority[29].score = 0.0;
+        let frames: &[(&[Candidate], usize, Pace, f32)] = &[
+            (&candidates, 3, Pace::AtOnce, 0.0),
+            (&changed, 3, Pace::Fading, 0.0),
+            (&changed, 3, Pace::Fading, 0.26),
+            (&changed, 1, Pace::Fading, 0.0),
+            (&priority, 1, Pace::Fading, 0.0),
+            (&priority[29..30], 0, Pace::Fading, 0.0),
+            (&priority[29..30], 1, Pace::Fading, 0.0),
+            (&[], 1, Pace::Fading, 0.0),
+        ];
+        let mut bounded = LightGroup::default();
+        let mut full = LightGroup::default();
+        for &(candidates, capacity, pace, dt) in frames {
+            let second = bounded.choose_scored(candidates.iter().copied(), capacity, pace, |_| true, dt);
+            let ranked = full.choose(candidates, capacity, pace, |_| true, dt);
+            assert_eq!(second, ranked.get(1).map(|c| c.light));
+            assert_eq!(bounded, full);
+        }
+    }
+
+    #[test]
+    fn public_choice_can_hold_more_than_the_managers_capacity() {
+        let mut group = LightGroup::default();
+        let candidates: [Candidate; 8] = std::array::from_fn(|i| candidate(i as u64, false, 0, 1.0));
+        group.choose(&candidates, candidates.len(), Pace::AtOnce, |_| true, 0.0);
+        assert_eq!(lights(&group), [0, 1, 2, 3, 4, 5, 6, 7]);
+        group.advance_fades(|id| id.0 % 2 != 0, false, 0.0);
+        assert_eq!(lights(&group), [1, 3, 5, 7]);
+        group.choose(&[], 0, Pace::AtOnce, |_| true, 0.0);
+        assert_eq!(group, LightGroup::default());
     }
 }

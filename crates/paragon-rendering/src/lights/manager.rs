@@ -19,7 +19,7 @@
 //!    [`LightManager::end_cut`]).
 
 use super::LightId;
-use super::choice::{Candidate, LightGroup, Pace};
+use super::choice::{Candidate, LightGroup, MAX_GROUP_LIGHTS, Pace};
 use super::flicker::{Wave, WaveSeed};
 use super::node::{Body, Domain, LightKind, RoomLights, SceneLight};
 use super::state::{LightState, SunRegister};
@@ -71,7 +71,7 @@ impl ListKind {
         let lowest = detail == 0;
         match self {
             Self::LevelStatic | Self::FigureStatic if lowest => 1,
-            Self::LevelStatic | Self::FigureStatic => 3,
+            Self::LevelStatic | Self::FigureStatic => MAX_GROUP_LIGHTS,
             Self::LevelDynamic | Self::FigureDynamic if lowest => 0,
             Self::LevelDynamic | Self::FigureDynamic => 2,
             Self::Probes | Self::Ambient => 1,
@@ -312,25 +312,27 @@ impl LightManager {
 
     /// The candidates of a list for a body (`ChooseFor` 0x00463E40's scoring): every light of the list with its score;
     /// a dynamic light whose model is hidden scores nothing, and so does an occludable one the subset does not list.
-    fn candidates(&self, kind: ListKind, body: &Body, subset: Subset<'_>) -> Vec<Candidate> {
+    fn candidates<'a>(
+        &'a self,
+        kind: ListKind,
+        body: &'a Body,
+        subset: Subset<'a>,
+    ) -> impl Iterator<Item = Candidate> + 'a {
         let dynamic = matches!(kind, ListKind::LevelDynamic | ListKind::FigureDynamic);
-        self.list(kind)
-            .iter()
-            .filter_map(|&id| {
-                let light = self.lights.get(&id)?;
-                let shut_out =
-                    (dynamic && !light.shown) || subset.is_some_and(|ids| light.occludable && !ids.contains(&light.id));
-                Some(Candidate {
-                    light: id,
-                    priority: light.priority,
-                    version: light.point().map_or(0, |p| p.version),
-                    score: if shut_out { 0.0 } else { light.score(body, &self.rooms) },
-                })
+        self.list(kind).iter().filter_map(move |&id| {
+            let light = self.lights.get(&id)?;
+            let shut_out =
+                (dynamic && !light.shown) || subset.is_some_and(|ids| light.occludable && !ids.contains(&light.id));
+            Some(Candidate {
+                light: id,
+                priority: light.priority,
+                version: light.point().map_or(0, |p| p.version),
+                score: if shut_out { 0.0 } else { light.score(body, &self.rooms) },
             })
-            .collect()
+        })
     }
 
-    /// One group's choice from one list (`ChooseFor` 0x00463E40); the list's lights as it ranked them.
+    /// One group's choice from one list (`ChooseFor` 0x00463E40), returning its second-ranked light.
     fn choose(
         &self,
         group: &mut LightGroup,
@@ -339,10 +341,9 @@ impl LightManager {
         subset: Subset<'_>,
         pace: Pace,
         dt: f32,
-    ) -> Vec<Candidate> {
-        let candidates = self.candidates(kind, body, subset);
-        group.choose(
-            &candidates,
+    ) -> Option<LightId> {
+        group.choose_scored(
+            self.candidates(kind, body, subset),
             kind.capacity(self.detail),
             pace,
             |id| self.lights.contains_key(&id),
@@ -388,9 +389,9 @@ impl LightManager {
         let subset = self.subset_of(subset);
         self.set_sun_of(state, subset, self.sun.figure_colour, at_once, dt);
         self.choose(&mut state.dynamic, ListKind::FigureDynamic, body, None, pace, dt);
-        let statics = self.choose(&mut state.statics, ListKind::FigureStatic, body, subset, pace, dt);
+        let second_static = self.choose(&mut state.statics, ListKind::FigureStatic, body, subset, pace, dt);
         self.choose(&mut state.probe, ListKind::Probes, body, None, pace, dt);
-        if let Some(sun) = self.low_detail_sun(body, &statics) {
+        if let Some(sun) = self.low_detail_sun(body, second_static) {
             state.sun = sun;
         }
         state.seen_lights = self.lights_stamp;
@@ -399,12 +400,12 @@ impl LightManager {
 
     /// The low-detail sun of [`Self::choose_for_figure`] (0x0046471D to 0x004648BD), if this frame has one: from the
     /// figure static lights as their choice just ranked them (`figureStatic.references.At(1)`).
-    fn low_detail_sun(&self, body: &Body, statics: &[Candidate]) -> Option<SunRegister> {
+    fn low_detail_sun(&self, body: &Body, second_static: Option<LightId>) -> Option<SunRegister> {
         let [r, g, b, _] = self.sun.figure_colour;
-        if self.detail != 0 || statics.len() < 2 || [r, g, b] != [0.0; 3] {
+        if self.detail != 0 || [r, g, b] != [0.0; 3] {
             return None;
         }
-        let light = self.lights.get(&statics[1].light)?;
+        let light = self.lights.get(&second_static?)?;
         let way = body.centre - light.place;
         let apart = [way.x, way.y, way.z].iter().any(|c| c.abs() > LOW_DETAIL_SUN_APART);
         let [r, g, b, _] = light.colour();
