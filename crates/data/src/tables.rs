@@ -15,8 +15,9 @@
 
 use paragon_assets::{GdaTables, Index};
 use paragon_formats::{gda, m2da};
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+mod file;
+
+pub(crate) use file::{File, ascii_lowercase};
 
 /// What was not there: the table, the row, the column or the cell asked for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,6 +52,10 @@ impl Cell {
     pub fn text(&self) -> Option<&str> {
         if let Self::Text(t) = self { Some(t) } else { None }
     }
+
+    pub(crate) fn into_text(self) -> Option<String> {
+        if let Self::Text(t) = self { Some(t) } else { None }
+    }
 }
 
 impl From<gda::Cell> for Cell {
@@ -80,90 +85,35 @@ impl Row {
     }
 }
 
-/// A table file as read: the table, and its rows by their IDs, made when first asked for.
-struct File {
-    table: Arc<gda::Table>,
-    /// The column `ID`'s place; none for a table without one, whose rows are found by no ID.
-    id_column: Option<usize>,
-    /// Each ID's first row in the file's order.
-    rows: OnceLock<HashMap<i32, usize>>,
+/// Read a merged table without building error strings for callers that only need an optional result.
+pub(crate) fn with_worksheet<T>(
+    index: &Index,
+    worksheet: i32,
+    read: impl FnOnce(&m2da::Merged) -> Option<T>,
+) -> Option<T> {
+    let kept = GdaTables::of(index);
+    read(kept.worksheet(index, worksheet)?)
 }
 
-impl File {
-    /// The rows' IDs in the file's order: each row's `ID` cell that is an int.
-    fn ids(&self) -> impl Iterator<Item = (usize, i32)> + '_ {
-        let id_column = self.id_column;
-        (0..self.table.row_count()).filter_map(move |row| match self.table.cell(row, id_column?) {
-            Some(gda::Cell::Int(id)) => Some((row, id as i32)),
-            _ => None,
-        })
-    }
+pub(crate) fn worksheet_cell(index: &Index, worksheet: i32, row: i32, column: u32) -> Option<Cell> {
+    with_worksheet(index, worksheet, |merged| {
+        merged
+            .cell(merged.find_row(row)?, merged.find_column(column)?)
+            .map(Cell::from)
+    })
+}
 
-    /// The first row of an ID.
-    fn row(&self, id: i32) -> Option<usize> {
-        let rows = self.rows.get_or_init(|| {
-            let mut rows = HashMap::new();
-            for (row, id) in self.ids() {
-                rows.entry(id).or_insert(row);
-            }
-            rows
-        });
-        rows.get(&id).copied()
+fn worksheet_table<'a>(tables: &'a GdaTables, index: &Index, worksheet: i32) -> Result<&'a m2da::Merged> {
+    match tables.worksheet(index, worksheet) {
+        Some(merged) => Ok(merged),
+        None => missing(format!("m2da_base names no worksheet {worksheet}")),
     }
 }
 
-/// Row-ID indexes for the shared table files, kept on the install.
-#[derive(Default)]
-struct Kept {
-    /// Each table file asked for, by its name in lower case: the copy the game takes; none where there is none or it
-    /// is no table.
-    files: Mutex<HashMap<String, Option<Arc<File>>>>,
-}
-
-impl Kept {
-    fn of(index: &Index) -> Arc<Self> {
-        index.kept(Self::default)
-    }
-
-    /// A table file by its name ("apr_base.gda", any case), read the first time it is asked for.
-    fn file(&self, index: &Index, name: &str) -> Option<Arc<File>> {
-        let key = name.to_ascii_lowercase();
-        let mut files = self.files.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        files
-            .entry(key)
-            .or_insert_with(|| {
-                let table = GdaTables::of(index).file(index, name)?;
-                Some(Arc::new(File {
-                    id_column: table.find_column(gda::ID),
-                    table,
-                    rows: OnceLock::new(),
-                }))
-            })
-            .clone()
-    }
-
-    /// A table file with an ID column.
-    fn keyed(&self, index: &Index, table: &str) -> Result<Arc<File>> {
-        match self.file(index, table) {
-            Some(file) if file.id_column.is_some() => Ok(file),
-            _ => missing(format!("no table {table} with an ID column")),
-        }
-    }
-
-    /// A merged table by its m2da_base number.
-    fn worksheet<'s>(tables: &'s GdaTables, index: &Index, worksheet: i32) -> Result<&'s m2da::Merged> {
-        match tables.worksheet(index, worksheet) {
-            Some(merged) => Ok(merged),
-            None => missing(format!("m2da_base names no worksheet {worksheet}")),
-        }
-    }
-
-    /// The row index of an ID in a merged table.
-    fn worksheet_row_index(merged: &m2da::Merged, worksheet: i32, id: i32) -> Result<usize> {
-        match merged.find_row(id) {
-            Some(row) => Ok(row),
-            None => missing(format!("worksheet {worksheet} has no row {id}")),
-        }
+fn worksheet_row_index(merged: &m2da::Merged, worksheet: i32, id: i32) -> Result<usize> {
+    match merged.find_row(id) {
+        Some(row) => Ok(row),
+        None => missing(format!("worksheet {worksheet} has no row {id}")),
     }
 }
 
@@ -214,9 +164,16 @@ pub trait Tables {
     fn worksheet_row(&self, worksheet: i32, id: i32) -> Result<Row>;
 }
 
+fn keyed_file(index: &Index, table: &str) -> Result<std::sync::Arc<File>> {
+    match File::of(index, table) {
+        Some(file) if file.id_column.is_some() => Ok(file),
+        _ => missing(format!("no table {table} with an ID column")),
+    }
+}
+
 impl Tables for Index {
     fn table_cell(&self, table: &str, row: i32, column: &str) -> Result<Cell> {
-        let file = Kept::of(self).keyed(self, table)?;
+        let file = keyed_file(self, table)?;
         let Some(at) = file.row(row) else {
             return missing(format!("{table} has no row {row}"));
         };
@@ -237,7 +194,7 @@ impl Tables for Index {
     }
 
     fn table_row(&self, table: &str, id: i32) -> Result<Row> {
-        let file = Kept::of(self).keyed(self, table)?;
+        let file = keyed_file(self, table)?;
         let Some(at) = file.row(id) else {
             return missing(format!("{table} has no row {id}"));
         };
@@ -251,12 +208,12 @@ impl Tables for Index {
     }
 
     fn table_rows(&self, table: &str) -> Result<Vec<i32>> {
-        let file = Kept::of(self).keyed(self, table)?;
+        let file = keyed_file(self, table)?;
         Ok(file.ids().map(|(_, id)| id).collect())
     }
 
     fn worksheet_column_types(&self, file: &str) -> Result<Vec<(u32, Option<u16>)>> {
-        match Kept::of(self).file(self, file) {
+        match File::of(self, file) {
             Some(read) => Ok(read.table.columns().iter().map(|c| (c.hash, c.field_type)).collect()),
             None => missing(format!("no table file {file}")),
         }
@@ -269,8 +226,8 @@ impl Tables for Index {
 
     fn worksheet_cell_hashed(&self, worksheet: i32, row: i32, column: u32) -> Result<Cell> {
         let kept = GdaTables::of(self);
-        let merged = Kept::worksheet(&kept, self, worksheet)?;
-        let at = Kept::worksheet_row_index(merged, worksheet, row)?;
+        let merged = worksheet_table(&kept, self, worksheet)?;
+        let at = worksheet_row_index(merged, worksheet, row)?;
         let Some(c) = merged.find_column(column) else {
             return missing(format!("worksheet {worksheet} has no column of hash {column:#010X}"));
         };
@@ -283,19 +240,14 @@ impl Tables for Index {
     }
 
     fn worksheet_cell_is_float(&self, worksheet: i32, row: i32, column: u32) -> bool {
-        let kept = GdaTables::of(self);
-        let Ok(merged) = Kept::worksheet(&kept, self, worksheet) else {
-            return false;
-        };
-        merged
-            .find_row(row)
-            .zip(merged.find_column(column))
-            .is_some_and(|(at, c)| merged.cell_type(at, c) == Some(gda::CellType::Float))
+        with_worksheet(self, worksheet, |merged| {
+            merged.cell_type(merged.find_row(row)?, merged.find_column(column)?)
+        }) == Some(gda::CellType::Float)
     }
 
     fn worksheet_rows(&self, worksheet: i32) -> Result<Vec<i32>> {
         let kept = GdaTables::of(self);
-        Ok(Kept::worksheet(&kept, self, worksheet)?
+        Ok(worksheet_table(&kept, self, worksheet)?
             .rows()
             .iter()
             .map(|r| r.id)
@@ -304,7 +256,7 @@ impl Tables for Index {
 
     fn worksheet_columns(&self, worksheet: i32) -> Result<Vec<u32>> {
         let kept = GdaTables::of(self);
-        let merged = Kept::worksheet(&kept, self, worksheet)?;
+        let merged = worksheet_table(&kept, self, worksheet)?;
         Ok(merged
             .parts()
             .first()
@@ -313,8 +265,8 @@ impl Tables for Index {
 
     fn worksheet_row(&self, worksheet: i32, id: i32) -> Result<Row> {
         let kept = GdaTables::of(self);
-        let merged = Kept::worksheet(&kept, self, worksheet)?;
-        let at = Kept::worksheet_row_index(merged, worksheet, id)?;
+        let merged = worksheet_table(&kept, self, worksheet)?;
+        let at = worksheet_row_index(merged, worksheet, id)?;
         let Some(first) = merged.parts().first() else {
             return Ok(Row(Vec::new()));
         };
@@ -362,6 +314,7 @@ pub fn area_grade(install: &Index, area: i32) -> Result<AreaGrade> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
     #[test]
     fn file_reads_and_merged_parts_share_the_daolib_cache() {
@@ -369,10 +322,10 @@ mod tests {
             return;
         };
         let shared = GdaTables::of(&index);
-        let data = Kept::of(&index);
-        let file = data.file(&index, "APR_BASE.GDA").expect("appearance table");
+        let file = File::of(&index, "APR_BASE.GDA").expect("appearance table");
+        assert!(Arc::ptr_eq(&file, &File::gda(&index, "apr_base").unwrap()));
         assert!(Arc::ptr_eq(&file.table, &shared.file(&index, "apr_base.gda").unwrap()));
-        let merged = Kept::worksheet(&shared, &index, 2).expect("appearances worksheet");
+        let merged = worksheet_table(&shared, &index, 2).expect("appearances worksheet");
         assert!(merged.parts().iter().any(|part| Arc::ptr_eq(part, &file.table)));
         assert_eq!(
             index.worksheet_rows(2).unwrap(),
