@@ -76,7 +76,7 @@ that fails. Every command is run from the worktree's root, alone: no cd, no `&&`
 STAGES = {
     "port": """STAGE: PORT. Port the function, from its code. Read Paragon's Rust for it and what that Rust calls, and make
 Paragon do what the function does: the whole rule, in idiomatic Rust inside the module that already does this work. No
-second copy of state, no parallel path. crates/core is plain Rust without Bevy, and the only crate whose tests are run
+second copy of state, no parallel path. crates/paragon-core is plain Rust without Bevy, and the only crate whose tests are run
 before the work is merged: a rule you write or change that needs no Bevy type, device or file goes there, in its
 subsystem's module, and the app calls it. That holds for a rule you change too: where the function's Rust sits in the
 app (crates/paragon) and its rule needs no Bevy, the rule moves into core with your change and the app keeps only the
@@ -556,7 +556,7 @@ def owners(wt, done, why):
 APP = "crates/paragon/"  # the app's folder: a batch that touches it has the app linted at its check
 GUI = "crates/paragon-gui/"  # the interface crate: linted where touched, as the app (a warning there failed train 043437)
 FEATURES = {"paragon": ("--features", "remote"), "paragon-gui": ("--features", "ruffle")}  # each linted as the train builds it
-CHECKED = {"crates/core/": ("paragon-core", ("--lib",), True),
+CHECKED = {"crates/paragon-core/": ("paragon-core", ("--lib",), True),
            "crates/paragon-assets/": ("paragon-assets", ("--lib", "--tests"), False)}
 
 

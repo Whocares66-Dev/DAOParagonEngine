@@ -1,4 +1,4 @@
-"""Writes crates/core/src/save/labels.rs: one constant a label of the save's struct templates.
+"""Writes crates/paragon-core/src/save/labels.rs: one constant a label of the save's struct templates.
 
     python tools/save_labels.py [DAOLIB_CHECKOUT]
 
@@ -10,7 +10,7 @@ checkout by `git show <pin>:<path>` (C:\\project\\DAOLib unless one is given). R
 import os, re, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, "crates", "core", "src", "save", "labels.rs")
+OUT = os.path.join(ROOT, "crates", "paragon-core", "src", "save", "labels.rs")
 
 
 def show(checkout, pin, path):

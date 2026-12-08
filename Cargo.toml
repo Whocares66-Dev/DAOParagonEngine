@@ -16,10 +16,10 @@ paragon-assets = { path = "crates/paragon-assets" }
 paragon-anim = { path = "crates/paragon-anim" }
 paragon-audio = { path = "crates/paragon-audio" }
 paragon-camera = { path = "crates/paragon-camera" }
-paragon-core = { path = "crates/core" }
-paragon-convert = { path = "crates/convert" }
-paragon-data = { path = "crates/data" }
-paragon-formats = { path = "crates/formats" }
+paragon-core = { path = "crates/paragon-core" }
+paragon-convert = { path = "crates/paragon-convert" }
+paragon-data = { path = "crates/paragon-data" }
+paragon-formats = { path = "crates/paragon-formats" }
 paragon-gui = { path = "crates/paragon-gui" }
 paragon-input = { path = "crates/paragon-input" }
 paragon-math = { path = "crates/paragon-math" }

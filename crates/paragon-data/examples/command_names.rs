@@ -1,4 +1,4 @@
-//! Writes crates/core/src/scripting/commands/names.rs: one named constant per script command, from the game's script.ldf (its
+//! Writes crates/paragon-core/src/scripting/commands/names.rs: one named constant per script command, from the game's script.ldf (its
 //! function table, by number and name) and EXE_ONLY (what the exe registers that the ldf lacks): `cargo run -p paragon-data --example command_names`, or with a path to write
 //! elsewhere. A name is the ldf's, CamelCase turned to SCREAMING_SNAKE (LoadCutscene -> LOAD_CUTSCENE); where two
 //! commands come to one name each has its number appended (`_<number>`), and the doc says so.
@@ -54,7 +54,7 @@ const EXE_ONLY: &[(i32, &str)] = &[
 fn main() {
     let out = std::env::args()
         .nth(1)
-        .unwrap_or_else(|| "crates/core/src/scripting/commands/names.rs".into());
+        .unwrap_or_else(|| "crates/paragon-core/src/scripting/commands/names.rs".into());
     let game = std::env::var_os("PARAGON_GAME").map_or_else(
         || std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"),
         std::path::PathBuf::from,

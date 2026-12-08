@@ -36,7 +36,7 @@ QUEUE = os.environ.get("DRIVE_QUEUE") or r"C:\project\scratch-tools\work_queue.j
 RECORDS = os.environ.get("DRIVE_RECORDS") or os.path.join(pk.CACHE, "drive")
 WARM = os.environ.get("DRIVE_WARM") or r"C:\project\build-porters"
 SLOTS = os.path.join(os.path.dirname(REPO), "drive-slot-")
-# A shipped script's disassembly, read-only and already built in the warm folder (crates/data/examples/disasm.rs): an
+# A shipped script's disassembly, read-only and already built in the warm folder (crates/paragon-data/examples/disasm.rs): an
 # agent builds nothing, and #226's investigation stopped for want of one.
 DISASM = os.path.join(WARM, "debug", "examples", "disasm.exe").replace("\\", "/")
 RUNNER_LOG = os.environ.get("DRIVE_RUNNER_LOG") or os.path.join(os.path.dirname(port.GATE_QUEUE), "gate_runner.log")
