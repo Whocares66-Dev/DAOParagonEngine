@@ -53,8 +53,9 @@ fn end_walker(ends: &[CommandEnd], walker: &mut Walker) {
     if ends.is_empty() {
         return;
     }
-    let turn = ends.iter().any(|e| e.turn_end);
-    let drop_walk = ends.iter().any(|e| e.drop_walk);
+    let (drop_walk, turn) = ends.iter().fold((false, false), |(drop_walk, turn), end| {
+        (drop_walk || end.drop_walk, turn || end.turn_end)
+    });
     paragon_core::game::end_shared::end_controller(&mut walker.controller, drop_walk, turn);
 }
 
@@ -87,16 +88,18 @@ mod tests {
             ..Default::default()
         };
         let creature = crate::scripting::objects::spawn_drawing(app.world_mut(), id, walker);
-        crate::scripting::rules::rules_mut(app.world_mut()).insert_part(
-            id,
-            CommandEnds(vec![CommandEnd {
-                object: id,
-                turn_end: false,
-                drop_walk: false,
-                kind: paragon_core::game::commands::WAIT,
-                status: paragon_core::game::commands::CLEARED,
-            }]),
-        );
+        let object = app
+            .world()
+            .resource::<paragon_core::world::state::object_table::Objects>()
+            .entity(id)
+            .unwrap();
+        app.world_mut().entity_mut(object).insert(CommandEnds(vec![CommandEnd {
+            object: id,
+            turn_end: false,
+            drop_walk: false,
+            kind: paragon_core::game::commands::WAIT,
+            status: paragon_core::game::commands::CLEARED,
+        }]));
         app.update();
         let walker = app.world().get::<Walker>(creature).unwrap();
         assert!(walker.path.is_empty(), "its path dropped by the stop");

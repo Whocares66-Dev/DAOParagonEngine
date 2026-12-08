@@ -26,86 +26,113 @@ struct LineCut {
 
 /// A conversation line's cut: started as its line is shown, let go as the conversation goes on to another line or ends;
 /// the replies held until its timer (`GameModeDialog::Update` 0x0068DDD0 offers them once the cut is finished).
-/// Exclusive: the release, the bind and the participants' changes are rules over the whole world (they run scripts);
-/// the app's writes are queued beside them and applied after, in the order made.
+/// Only a line change needs the legacy bind/release operations and their script callbacks.
 pub(super) fn follow_dialogue(
-    world: &mut World,
+    mut commands: Commands,
     mut started: Local<Option<LineKey>>,
     mut shown_line: Local<Option<LineKey>>,
+    ready: Option<(
+        Res<paragon_core::world::WorldState>,
+        Res<crate::world::level::Install>,
+        Res<ScriptCache>,
+        Res<crate::world::level::AreaToShow>,
+    )>,
+    dialogue: Option<Res<Dialogue>>,
+    cutscenes: Option<Res<Cutscenes>>,
+    time: Option<Res<Time>>,
 ) {
-    if !seam::has_rules(world)
-        || !world.contains_resource::<crate::world::level::Install>()
-        || !world.contains_resource::<ScriptCache>()
-        || !world.contains_resource::<crate::world::level::AreaToShow>()
-    {
+    let (Some(_), Some(dialogue), Some(cutscenes)) = (ready, dialogue, cutscenes) else {
         return;
+    };
+    let current = dialogue.current_line_ref();
+    let key = current.map(|(file, at, ..)| (file, at));
+    let old_line = cutscenes.playing.as_ref().and_then(|playing| playing.line.as_ref());
+    let release_old = old_line.is_some_and(|(file, at)| Some((file.as_str(), *at)) != key);
+    let vacant = cutscenes.playing.is_none() || release_old;
+    let mut try_cut = false;
+    let mut stage_new_line = false;
+    if time.is_some() {
+        if let Some((file, at, line, _)) = current {
+            let new_line = shown_line.as_ref().map(|(file, at)| (file.as_str(), *at)) != key;
+            if new_line {
+                remember_line(&mut shown_line, file, at);
+            }
+            let staged = dialogue.stages_line() && vacant;
+            try_cut = staged
+                && line.cut.is_some()
+                && line.skip.unwrap_or(0) == 0
+                && started.as_ref().map(|(file, at)| (file.as_str(), *at)) != key;
+            if try_cut {
+                remember_line(&mut started, file, at);
+            }
+            stage_new_line = new_line && staged;
+        } else {
+            *started = None;
+            *shown_line = None;
+        }
     }
-    let mut later = CommandQueue::default();
-    world.try_resource_scope(|world, mut dialogue: Mut<Dialogue>| {
-        world.try_resource_scope(|world, mut cutscenes: Mut<Cutscenes>| {
-            follow_with(
-                world,
-                &mut started,
-                &mut shown_line,
-                &mut dialogue,
-                &mut cutscenes,
-                &mut later,
-            );
+    if release_old || try_cut || stage_new_line {
+        commands.queue(move |world: &mut World| {
+            let mut later = CommandQueue::default();
+            world.resource_scope(|world, mut dialogue: Mut<Dialogue>| {
+                world.resource_scope(|world, mut cutscenes: Mut<Cutscenes>| {
+                    if release_old && let Some(old) = cutscenes.playing.take() {
+                        dialogue.set_camera_offset(old.offset);
+                        release(
+                            &mut later,
+                            old,
+                            seam::rules_mut(world),
+                            dialogue.participants_mut(),
+                            None,
+                        );
+                    }
+                    if try_cut || stage_new_line {
+                        follow_with(
+                            world,
+                            &mut dialogue,
+                            &mut cutscenes,
+                            &mut later,
+                            try_cut,
+                            stage_new_line,
+                        );
+                    }
+                });
+            });
+            later.apply(world);
         });
-    });
-    later.apply(world);
+    }
 }
 
-/// [`follow_dialogue`] with the dialogue and the cutscenes held out of the world.
+fn remember_line(key: &mut Option<LineKey>, file: &str, at: u32) {
+    if let Some((name, line)) = key {
+        if name != file {
+            file.clone_into(name);
+        }
+        *line = at;
+    } else {
+        *key = Some((file.to_owned(), at));
+    }
+}
+
 fn follow_with(
     world: &mut World,
-    started: &mut Option<LineKey>,
-    shown_line: &mut Option<LineKey>,
-    dialogue: &mut Mut<Dialogue>,
-    cutscenes: &mut Mut<Cutscenes>,
+    dialogue: &mut Dialogue,
+    cutscenes: &mut Cutscenes,
     later: &mut CommandQueue,
+    try_cut: bool,
+    stage_new_line: bool,
 ) {
-    let key = dialogue.current_line_ref().map(|(file, at, ..)| (file, at));
-    if cutscenes.playing.as_ref().is_some_and(|p| {
-        p.line
-            .as_ref()
-            .is_some_and(|(file, at)| Some((file.as_str(), *at)) != key)
-    }) && let Some(old) = cutscenes.playing.take()
-    {
-        dialogue.set_camera_offset(old.offset);
-        release(later, old, seam::rules_mut(world), dialogue.participants_mut(), None);
-    }
-    let Some(now) = world.get_resource::<Time>().map(Time::elapsed_secs) else {
-        return;
-    };
+    let now = world.resource::<Time>().elapsed_secs();
     let Some((file, at, line, owner)) = dialogue.current_line_ref() else {
-        *started = None;
-        *shown_line = None;
         return;
     };
-    let new_line = shown_line.as_ref().map(|(file, at)| (file.as_str(), *at)) != Some((file, at));
-    if new_line {
-        *shown_line = Some((file.to_owned(), at));
-    }
-    // A Skip line's cut never plays (PlayLine passes it over first, 0x007F20E5), nor does a slideshow's line stage
-    // anything, cut or none (`ShowLine` 0x0068E476, core's `Playing::stages_line`).
-    let staged = dialogue.stages_line();
-    let try_cut = staged
-        && line.cut.is_some()
-        && line.skip.unwrap_or(0) == 0
-        && cutscenes.playing.is_none()
-        && started.as_ref().map(|(file, at)| (file.as_str(), *at)) != Some((file, at));
-    let stage_new_line = new_line && staged && cutscenes.playing.is_none();
-    if !(try_cut || stage_new_line) {
-        return;
-    }
     let speaker_tag = line.speaker.as_deref().unwrap_or_default();
     let rules = seam::rules(world);
     let speaker = paragon_core::conversation::tags::speaker_of(rules, owner, speaker_tag);
     let mut line_cut = None;
     if try_cut {
         let install = world.resource::<crate::world::level::Install>();
-        let key = started.insert((file.to_owned(), at));
+        let key = (file.to_owned(), at);
         // `GetLineCutResRef` (0x007EFD80): the .cut a CUTR names; "" for a cut of another kind.
         let cut_name = match &line.cut {
             Some(Cut::Named(Some(name))) => name.as_str(),

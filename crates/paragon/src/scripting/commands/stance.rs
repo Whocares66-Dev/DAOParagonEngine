@@ -4,14 +4,15 @@ use crate::creature::clipset::{ClipSet, PAUSE_ROW};
 use crate::scripting::install_data::InstallData;
 use crate::scripting::objects::Draws;
 use crate::scripting::performer::{Performer, combat_moves::play_overlay_for_weapons};
-use crate::scripting::rules;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use paragon_core::animation::sync_align::{SyncAlign, SyncRequest};
 use paragon_core::game::combat::{CreatureData, combat_state};
 use paragon_core::game::performing::is_animation_active;
 use paragon_core::world::game::Data;
-use paragon_core::world::resources::CombatBody;
-use paragon_core::world::state::object_table::ObjectId;
+use paragon_core::world::resources::{CombatBody, SyncRequests};
+use paragon_core::world::state::object::{Object, ObjectType};
+use paragon_core::world::state::object_table::{ObjectId, Objects};
 use paragon_core::world::state::timer::WorldClock;
 
 /// A creature in combat (its combat state set) stands and moves as its combat trees have it: their
@@ -20,7 +21,6 @@ use paragon_core::world::state::timer::WorldClock;
 /// the new idle at once; one under way keeps its clip until its command ends. The hero's walk cycle
 /// and pause are walk.rs's (its Walker's), swapped the same way.
 pub(in crate::scripting) fn stance(
-    mut commands: Commands,
     body: Option<ResMut<CombatBody>>,
     clock: Option<Res<WorldClock>>,
     pass: Option<Res<crate::scripting::world_pass::PassCreature>>,
@@ -147,9 +147,9 @@ pub(in crate::scripting) fn stance(
                     .repeat();
                 // The replay is `CCCreature::Play(anim, 1.0, 2.5, 1)` (0x006A8301), which lets go of the pair
                 // (0x006AA820).
-                commands.queue(move |world: &mut World| {
-                    paragon_core::animation::sync_align::after_play(rules::rules_mut(world), object, PAUSE_ROW, true);
-                });
+                if let Some(sync) = &mut frame.sync {
+                    sync.stop_pair(object, draws.0);
+                }
                 None
             }
             other => other,
@@ -176,6 +176,50 @@ pub(in crate::scripting) struct StanceFrame<'w, 's> {
     >,
     objects: Query<'w, 's, (&'static ObjectId, Option<&'static CreatureData>)>,
     rows: crate::creature::clipset::RowsMut<'w, 's>,
+    sync: Option<StanceSync<'w, 's>>,
     modes: Local<'s, Vec<String>>,
     dead: Option<Res<'w, crate::scripting::world_pass::StanceDead>>,
+}
+
+#[derive(SystemParam)]
+struct StanceSync<'w, 's> {
+    objects: Res<'w, Objects>,
+    kinds: Query<'w, 's, &'static Object>,
+    aligns: Query<'w, 's, &'static mut SyncAlign>,
+    requests: ResMut<'w, SyncRequests>,
+}
+
+impl StanceSync<'_, '_> {
+    fn stop_pair(&mut self, owner: u32, entity: Entity) {
+        self.stop_rate(owner, entity);
+        // Setting the owner's rate may unlink the partner. Resolve the link afterward, as after_play does.
+        if let Some(partner) = self.aligns.get(entity).ok().and_then(|align| align.partner)
+            && let Some(target) = self.objects.entity(partner)
+            && self
+                .kinds
+                .get(target)
+                .is_ok_and(|object| object.kind == ObjectType::Creature)
+            && self.aligns.get(target).is_ok_and(|align| align.partner_bound_to(owner))
+        {
+            self.stop_rate(partner, target);
+        }
+    }
+
+    fn stop_rate(&mut self, owner: u32, entity: Entity) {
+        let Ok(mut align) = self.aligns.get_mut(entity) else {
+            return;
+        };
+        let effects = align.set_rate(0.0);
+        if let Some(unlinked) = effects.unlink.and_then(|id| self.objects.entity(id))
+            && let Ok(mut align) = self.aligns.get_mut(unlinked)
+        {
+            align.partner = None;
+        }
+        if effects.clear_root_motion_flags {
+            self.requests.0.push(SyncRequest::ClearRootMotionFlags(owner));
+        }
+        if effects.rebase_root_motion {
+            self.requests.0.push(SyncRequest::RebaseRootMotion(owner));
+        }
+    }
 }

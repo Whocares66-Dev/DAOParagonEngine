@@ -5,8 +5,8 @@ use crate::conversation::dialogue::StartConversation;
 use crate::conversation::dialogue::rules_host::talk;
 #[cfg(feature = "gui")]
 use crate::conversation::dialogue::rules_host::{InstallFiles, Installed};
+#[cfg(any(feature = "gui", feature = "remote"))]
 use crate::conversation::dialogue::talks::Talks;
-use crate::scripting::rules as seam;
 use crate::vector::ToCore;
 use crate::vector::ToGlam;
 use bevy::prelude::*;
@@ -77,7 +77,8 @@ impl Dialogue {
                 install: &install,
                 talks: &talks,
             };
-            self.mode.stop(seam::rules_mut(world), &mut scripts, &files);
+            self.mode
+                .stop(crate::scripting::rules::rules_mut(world), &mut scripts, &files);
         });
         self.source = None;
     }
@@ -259,19 +260,19 @@ impl Dialogue {
     }
 
     /// Whether the line's replies are on offer.
-    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
+    #[cfg(feature = "remote")]
     pub fn offering(&self, held: bool) -> bool {
         self.mode.offering(held)
     }
 
     /// Whether a reply chosen now is taken by the next update.
-    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
+    #[cfg(feature = "remote")]
     pub fn accepts_reply(&self, held: bool) -> bool {
         self.mode.accepts_reply(held)
     }
 
     /// Who speaks, the line, and the replies offered, as shown.
-    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
+    #[cfg(feature = "remote")]
     pub fn view(&self, talks: &Talks) -> Option<(String, String, Vec<String>)> {
         let line = self.mode.shown_line()?;
         let file = self.mode.file()?;
@@ -314,7 +315,7 @@ pub struct OpenAt(pub Option<u32>);
 /// taken in the world loaded, its owner's id another object's there. That the engine's load drops the controller's
 /// waiting requests is inferred (#169): a request's owner is an object of the module the load replaces.
 pub fn let_go_requests(world: &mut World) {
-    seam::rules_mut(world).drop_conversations();
+    paragon_core::world::World::from_ecs_mut(world).drop_conversations();
     world.resource_mut::<Messages<StartConversation>>().clear();
     world.resource_mut::<OpenAt>().0 = None;
 }

@@ -138,22 +138,31 @@ struct CutMedia<'w, 's> {
 /// and when it answers false `MarkFinished` (0x00691F40) and the mode's leave ([`finish`]); else the focus room of the
 /// camera rig's place for the scene (light.rs, the host's room tracking) and a tick of the area's sound objects
 /// (`AIUpdate`, slot 0x160, over the area's vector at +0x408: audio/ambience.rs, which runs in every mode but loading);
-/// the bound objects `GameModeCutscene::HasActor` (0x00691EE0) answers for are `SceneBound`. Exclusive: the
-/// step and the finish are rules over the whole world (a finish runs the end script); the app's writes are made between
-/// them, and what a finish writes to the app is queued and applied after the frame's own, in the order made.
-pub(super) fn update(world: &mut World) {
-    if !seam::has_rules(world)
-        || !world.contains_resource::<crate::world::level::Install>()
-        || !world.contains_resource::<ScriptCache>()
-        || !world.contains_resource::<Time<crate::frame::Frame>>()
-        || !world.contains_resource::<crate::ui::video::Movies>()
-        || !world.contains_resource::<crate::audio::Voices>()
-    {
-        return;
+/// the bound objects `GameModeCutscene::HasActor` (0x00691EE0) answers for are `SceneBound`.
+pub(super) fn update(
+    mut commands: Commands,
+    cutscenes: Option<Res<Cutscenes>>,
+    ready: Option<(
+        Res<paragon_core::world::WorldState>,
+        Res<crate::world::level::Install>,
+        Res<ScriptCache>,
+        Res<Time<crate::frame::Frame>>,
+        Res<crate::audio::Voices>,
+        Res<crate::ui::video::Movies>,
+        Res<crate::world::level::AreaToShow>,
+        Res<Dialogue>,
+    )>,
+) {
+    if ready.is_some() && cutscenes.is_some_and(|cuts| cuts.playing.is_some()) {
+        commands.queue(step_cut);
     }
+}
+
+// Playing::update and visibility effects still take the core world. The finish can also run the end script.
+fn step_cut(world: &mut World) {
     let mut later = CommandQueue::default();
-    world.try_resource_scope(|world, mut cutscenes: Mut<Cutscenes>| {
-        world.try_resource_scope(|world, mut dialogue: Mut<Dialogue>| {
+    world.resource_scope(|world, mut cutscenes: Mut<Cutscenes>| {
+        world.resource_scope(|world, mut dialogue: Mut<Dialogue>| {
             update_with(world, &mut cutscenes, &mut dialogue, &mut later);
         });
     });
@@ -426,6 +435,14 @@ fn play_media(
 
 type ActorDrawing<'a> = (&'a mut Transform, Option<&'a mut AnimationPlayer>);
 
+#[derive(Default)]
+struct DrawScratch {
+    faces_begun: Vec<(usize, usize, u32, f32, bool)>,
+    playing_now: Vec<(AnimationNodeIndex, f32, f32, f32)>,
+    stale: Vec<AnimationNodeIndex>,
+    set: Vec<(AnimationNodeIndex, f32, f32)>,
+}
+
 fn draw_step(
     (InMut(playing), InMut(dialogue), InMut(later), In(sought)): (
         InMut<Playing>,
@@ -437,13 +454,20 @@ fn draw_step(
     install: Res<crate::world::level::Install>,
     mut actors: Query<ActorDrawing>,
     mut clip_sounds: MessageWriter<crate::audio::creature_sound::ClipSound>,
+    mut scratch: Local<DrawScratch>,
 ) {
+    let DrawScratch {
+        faces_begun,
+        playing_now,
+        stale,
+        set,
+    } = &mut *scratch;
     let mut commands = commands.rebound_to(later);
     // The face actions whose first run fell in this frame's runs (`ActionAnimateFace::Update` 0x007CE9A0, asked for by
     // `start_actions`), by actor: the latest of each. Each is marked begun (+0x60, 0x007CEA3E) only once its face plays
     // below: one that cannot play (no player or no animation, 0x007CEA1E and 0x007CEA3C) is asked again while its
     // window holds.
-    let mut faces_begun: Vec<(usize, usize, u32, f32, bool)> = Vec::new();
+    faces_begun.clear();
     for &(i, n) in &playing.face_requests {
         let x = &playing.cut.actors[i].actions[n];
         faces_begun.retain(|b| b.0 != i || b.3 > x.start);
@@ -544,7 +568,7 @@ fn draw_step(
         // The pose machinery takes what the weights leave, overlays not counted (+0x4E4, 0x007D62A3). Each clip is
         // played at the weight Bevy takes for its list's (an override clip's share of the pose:
         // `Sampling::layer_weight`).
-        let mut playing_now: Vec<(AnimationNodeIndex, f32, f32, f32)> = Vec::new();
+        playing_now.clear();
         let mut total = 0.0;
         for &(n, weight, clip_time) in &live {
             if let Some(clip) = acted.clips.get(&n) {
@@ -593,12 +617,13 @@ fn draw_step(
                 record.time = time;
             }
         }
-        let stale: Vec<AnimationNodeIndex> = player
-            .playing_animations()
-            .map(|(node, _)| *node)
-            .filter(|node| !playing_now.iter().any(|played| played.0 == *node))
-            .collect();
-        for node in stale {
+        stale.extend(
+            player
+                .playing_animations()
+                .map(|(node, _)| *node)
+                .filter(|node| !playing_now.iter().any(|played| played.0 == *node)),
+        );
+        for node in stale.drain(..) {
             // A clip of the cut's no longer covering the time is removed (`RemoveAnimationsNotCovering` 0x007D6080 ->
             // `RemoveAnimation` 0x007CE290): stopped through the creature's animation set ([`stop_clip`]); any other
             // node the player has is only stopped.
@@ -609,8 +634,8 @@ fn draw_step(
                 }
             }
         }
-        let mut set: Vec<(AnimationNodeIndex, f32, f32)> = Vec::with_capacity(playing_now.len());
-        for (node, weight, clip_time, length) in playing_now {
+        set.clear();
+        for &(node, weight, clip_time, length) in playing_now.iter() {
             // The clip's play position as the tree keeps it (`Entry::SetTime` 0x00813670): its last pose at its length,
             // wrapping past it.
             let seek = paragon_core::animation::clip_time::seek_time(clip_time, length);
@@ -624,8 +649,19 @@ fn draw_step(
         }
         let animating = !live.is_empty();
         let mapped = acted.object.is_some();
-        for sound in hear_clips(entity, mapped, fires, animating, &acted.sounds, &set, &mut acted.heard) {
-            clip_sounds.write(sound);
+        if acted.sounds.is_empty() {
+            acted.heard.clear();
+            acted.heard.extend(set.iter().map(|&(node, _, time)| (node, time)));
+        } else {
+            clip_sounds.write_batch(hear_clips(
+                entity,
+                mapped,
+                fires,
+                animating,
+                &acted.sounds,
+                set,
+                &mut acted.heard,
+            ));
         }
     }
 }

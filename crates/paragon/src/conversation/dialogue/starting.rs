@@ -5,12 +5,12 @@ use crate::conversation::dialogue::open_conversation::Dialogue;
 use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::{Draws, ScriptCache, rules as seam};
 use bevy::prelude::*;
-use paragon_core::conversation as rules;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::gui::{ConversationRequest, GameMode, Interface, ModeData};
 use paragon_core::scripting::value::OBJECT_INVALID;
 use paragon_core::world::WorldState;
-use paragon_core::world::state::object_table::ObjectId;
+use paragon_core::world::state::object::Object;
+use paragon_core::world::state::object_table::{ObjectId, Objects};
 
 /// A step of the dialogue mode's entry the world cannot take itself (`BeginConversation` 0x006913E0,
 /// `paragon_core::game_modes::staging::entry_steps`): the creature's movement controller and its animation.
@@ -152,25 +152,36 @@ pub(super) fn talk_key(
 }
 
 /// PARAGON_TALK="tag": that creature's conversation, 3 s in, read from the rules ([`ask_talk`] files the start).
-pub(super) fn test_talk(time: Res<Time>, mut done: Local<bool>, world: &World) -> Option<StartConversation> {
-    if !seam::has_rules(world) || *done || time.elapsed_secs() < 3.0 {
+pub(super) fn test_talk(
+    time: Res<Time>,
+    mut done: Local<bool>,
+    world: &World,
+    state: Option<Res<WorldState>>,
+    ids: Option<Res<Objects>>,
+    objects: Query<&Object>,
+) -> Option<StartConversation> {
+    let (_, ids) = (state?, ids?);
+    if *done || time.elapsed_secs() < 3.0 {
         return None;
     }
     *done = true;
     let Ok(tag) = std::env::var("PARAGON_TALK") else {
         return None;
     };
-    let world = seam::rules(world);
-    let Some(object) = world.by_tag(&tag, 0) else {
+    let Some(object) = paragon_core::world::World::from_ecs(world).by_tag(&tag, 0) else {
         warn!("PARAGON_TALK: no object tagged {tag}");
         return None;
     };
-    if let Some(file) = rules::asking::conversation_resref(world, object) {
+    if let Some(o) = ids
+        .entity(object)
+        .and_then(|e| objects.get(e).ok())
+        .filter(|o| o.dialog.is_set())
+    {
         Some(StartConversation {
             owner: object,
             other: paragon_core::scripting::value::OBJECT_INVALID,
             tag,
-            file: file.to_owned(),
+            file: o.dialog.conversation.clone(),
             forced: false,
         })
     } else {

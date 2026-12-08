@@ -119,23 +119,34 @@ pub(in crate::scripting) fn give_kept_rows(
 /// the party travel and are drawn again at once in the area entered: theirs are not kept. A creature let go (an area of
 /// another list, dropped by `leave_areas`) is no longer in the world and keeps nothing.
 pub(crate) fn keep_drawn_rows(world: &mut bevy::ecs::world::World) {
-    if !rules::has_rules(world) {
+    if !world.contains_resource::<paragon_core::world::WorldState>() {
         return;
     }
-    let script = rules::rules(world);
-    let (hero, travelling) = (script.hero(), paragon_core::game::party::membership::travelling(script));
-    let Some(mut drawn) = world.try_query::<(Entity, &Draws, &ClipSet)>() else {
+    world.init_resource::<LoopingRows>();
+    world
+        .run_system_cached(keep_rows)
+        .expect("keeping rows only queries components");
+}
+
+fn keep_rows(
+    state: Option<Res<paragon_core::world::WorldState>>,
+    party: Option<Res<paragon_core::game::party::PartyData>>,
+    drawn: Query<(Entity, &Draws), With<ClipSet>>,
+    creatures: Query<&ObjectId, With<paragon_core::game::combat::CreatureData>>,
+    rows: crate::creature::clipset::Rows,
+    mut kept: ResMut<LoopingRows>,
+) {
+    let (Some(state), Some(party)) = (state, party) else {
         return;
     };
-    let rows: Vec<(u32, i32)> = drawn
-        .iter(world)
-        .filter_map(|(entity, draws, _)| Some((entity, draws.id(world)?)))
-        .filter(|&(_, o)| o != hero && !travelling.contains(&o) && script.creature(o).is_some())
-        .filter_map(|(entity, o)| crate::creature::clipset::rows_in(world, entity).map(|r| (o, r.next())))
-        .collect();
-    let mut kept = world.get_resource_or_init::<LoopingRows>();
-    for (object, row) in rows {
-        kept.0.keep(object, row);
+    for (entity, draws) in &drawn {
+        if let Ok(&ObjectId(object)) = creatures.get(draws.0)
+            && object != state.hero()
+            && !party.membership.pool().contains(&object)
+            && let Some(rows) = rows.of(entity)
+        {
+            kept.0.keep(object, rows.next());
+        }
     }
 }
 
@@ -270,59 +281,38 @@ pub(in crate::scripting) fn play_rows(
 ) {
     let Some(install) = install else { return };
     let install = install.0.as_ref();
-    let (asked, creatures) = {
-        // Each ask with the blend code it plays at: the fifth of the clip, the jump (-1.0), or `SetCombatTrees`' replay
-        // rate.
-        let fifth = paragon_core::game::performing::BLEND_CODE_FIFTH;
-        let pause = paragon_core::game::performing::PAUSE_ROW;
-        let at_once = |object: u32, row: i32| (PlayRow { object, row }, -1.0);
-        let mut asked: Vec<(PlayRow, f32)> = b.asked.read().map(|a| (*a, fifth)).collect();
-        asked.extend(b.pauses.read().map(|p| {
-            (
-                PlayRow {
-                    object: p.creature,
-                    row: pause,
-                },
-                fifth,
-            )
-        }));
-        asked.extend(b.asked_now.read().map(|a| at_once(a.object, a.row)));
-        asked.extend(b.idles.read().map(|p| at_once(p.creature, pause)));
-        asked.extend(b.effect_replays.read().map(|r| at_once(r.object, r.row)));
-        asked.extend(b.clip_plays.read().map(|p| at_once(p.creature, p.row)));
-        asked.extend(b.replayed.read().map(|a| {
-            (
-                PlayRow {
-                    object: a.object,
-                    row: a.row,
-                },
-                paragon_core::game::performing::COMBAT_TREES_REPLAY_BLEND,
-            )
-        }));
-        let creatures: Vec<(Entity, u32)> = b
-            .creatures
-            .iter()
-            .filter_map(|(entity, draws, ..)| Some((entity, b.ids.get(draws.0).ok()?.0)))
-            .collect();
-        (asked, creatures)
-    };
+    let fifth = paragon_core::game::performing::BLEND_CODE_FIFTH;
+    let pause = paragon_core::game::performing::PAUSE_ROW;
+    let at_once = |object, row| (object, (row, -1.0));
+    let pending = &mut *b.pending;
+    pending.clear();
+    pending.extend(b.asked.read().map(|a| (a.object, (a.row, fifth))));
+    pending.extend(b.pauses.read().map(|p| (p.creature, (pause, fifth))));
+    pending.extend(b.asked_now.read().map(|a| at_once(a.object, a.row)));
+    pending.extend(b.idles.read().map(|p| at_once(p.creature, pause)));
+    pending.extend(b.effect_replays.read().map(|r| at_once(r.object, r.row)));
+    pending.extend(b.clip_plays.read().map(|p| at_once(p.creature, p.row)));
+    pending.extend(b.replayed.read().map(|a| {
+        (
+            a.object,
+            (a.row, paragon_core::game::performing::COMBAT_TREES_REPLAY_BLEND),
+        )
+    }));
+    if pending.is_empty() {
+        return;
+    }
     let data = InstallData::new(install, None);
-    for (entity, object) in creatures {
-        let Some((row, code)) = asked
-            .iter()
-            .rev()
-            .find(|a| a.0.object == object)
-            .map(|a| (a.0.row, a.1))
-        else {
+    for (entity, draws, mut performer, mut player, mut transitions, graph, rest, tree) in &mut b.creatures {
+        let Ok(&ObjectId(object)) = b.ids.get(draws.0) else {
+            continue;
+        };
+        let Some(&(row, code)) = pending.get(&object) else {
             continue;
         };
         // The creature's clips for the row asked, its replacement where it has none (`CCObject::Play` 0x0069B3D0 over
         // `HasAnimation`), the chain of lengths its step (`AnimationStepLength`) sums where the fade is a code, and the
         // step's clip events of each row of the chain.
         let (own, replacement, lengths, events, trees) = {
-            let Ok((_, _, mut performer, _, _, graph, rest, tree)) = b.creatures.get_mut(entity) else {
-                continue;
-            };
             // The body's trees, which `CCObject::IsAnimationLooping` (0x00695390) asks before the table.
             let trees = b.rows.of(entity).map(|r| r.trees().clone());
             let pause_length = || {
@@ -355,22 +345,24 @@ pub(in crate::scripting) fn play_rows(
             } else {
                 None
             };
-            let lengths = if code == -1.0 {
-                std::collections::HashMap::new()
-            } else {
-                paragon_core::game::performing::death_chain_lengths(&data, row, |r| {
+            // Only the fifth-of-the-clip blend reads the transition chain and its step events.
+            let (lengths, events) = if code <= -2.0 {
+                let lengths = paragon_core::game::performing::death_chain_lengths(&data, row, |r| {
                     load(&mut performer, r).map(|c| c.1)
-                })
+                });
+                let events = std::iter::once(row)
+                    .chain(lengths.keys().copied())
+                    .flat_map(|r| STEP_EVENTS.map(|id| (r, id)))
+                    .map(|(r, id)| {
+                        let ms = row_file(install, *tree, &performer, r)
+                            .and_then(|(file, _)| clip_event_ms(install, &file, id as u32));
+                        ((r, id), ms)
+                    })
+                    .collect::<std::collections::HashMap<_, _>>();
+                (lengths, events)
+            } else {
+                (Default::default(), Default::default())
             };
-            let events: std::collections::HashMap<(i32, i32), Option<i32>> = std::iter::once(row)
-                .chain(lengths.keys().copied())
-                .flat_map(|r| STEP_EVENTS.map(|id| (r, id)))
-                .map(|(r, id)| {
-                    let ms = row_file(install, *tree, &performer, r)
-                        .and_then(|(file, _)| clip_event_ms(install, &file, id as u32));
-                    ((r, id), ms)
-                })
-                .collect();
             (own, replacement, lengths, events, trees)
         };
         let played = {
@@ -414,10 +406,6 @@ pub(in crate::scripting) fn play_rows(
             (Some(c), _) if played.row == row => (row, c),
             (_, Some((r, c))) => (r, c),
             _ => continue,
-        };
-        let Ok((_, _, mut performer, mut player, mut transitions, graph, rest, tree)) = b.creatures.get_mut(entity)
-        else {
-            continue;
         };
         if transitions.main() == Some(node) {
             continue;
@@ -569,6 +557,7 @@ const STEP_EVENTS: [i32; 2] = [0x1f, 0x20];
 pub(in crate::scripting) struct PlayBodies<'w, 's> {
     commands: Commands<'w, 's>,
     asked: MessageReader<'w, 's, PlayRow>,
+    pending: Local<'s, std::collections::HashMap<u32, (i32, f32)>>,
     pauses: MessageReader<'w, 's, paragon_core::animation::play::PausePlay>,
     asked_now: MessageReader<'w, 's, PlayRowNow>,
     idles: MessageReader<'w, 's, paragon_core::animation::play::IdlePlay>,
