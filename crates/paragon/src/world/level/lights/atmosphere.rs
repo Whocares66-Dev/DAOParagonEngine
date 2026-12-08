@@ -1,0 +1,204 @@
+use crate::render::frame_space::vanilla_gamma_enabled;
+use crate::render::lights::uniform_rgb_in_mode;
+use crate::render::render_path::AreaLook;
+use bevy::prelude::*;
+use paragon_assets::LevelLayout;
+use paragon_core::rendering::lights::sun::{LayoutSun, STRAIGHT_DOWN, SceneLayout, sun_of};
+use std::borrow::Cow;
+/// The scene's layout as the light manager reads it: a terrain level's sun (direction, `EnvAreaSunlightColor` on the
+/// level, `EnvAreaSunlightColorChar` on figures, a copy of the first where the file lacks it, and whether a figure's
+/// share follows its subset), or a room level.
+pub(in crate::world::level) fn scene_layout(layout: &LevelLayout) -> SceneLayout {
+    if !layout.chunked {
+        return SceneLayout::Rooms;
+    }
+    SceneLayout::Terrain(LayoutSun {
+        direction: paragon_core::math::Vec3::from_array(layout.sun_direction),
+        level_colour: layout.sun_colour,
+        figure_colour: paragon_core::world::rooms::area_layout_load_sunlight_color_char(
+            layout.sun_colour,
+            layout.sun_colour_char,
+        ),
+        occludable: layout.sun_occluded_char == Some(true),
+    })
+}
+
+/// What a level's layout says of its look: its sun (a terrain level's), its fog (the
+/// atmosphere's AtmoFogColor, AtmoFogIntensity and AtmoFogCap, where the intensity is not 0) and its
+/// sky and water.
+pub(in crate::world::level) fn area_look(layout: &LevelLayout) -> AreaLook {
+    area_look_live(layout, &[])
+}
+
+/// [`area_look`] with a script's sets written over the layout's atmosphere (`SetAtmosphere` 0x00664A10,
+/// `SetAtmosphereRGB` 0x00664D60: core's `rendering::atmosphere::live_value`), as the area's live block is what its
+/// sky, clouds and fog are drawn from. The sun on the level's meshes and on figures is the light manager's, from the
+/// layout's sunlight fields, which no script id writes; the water's own fog intensity and cap are floats the fog's do
+/// not reach after the load.
+pub(crate) fn area_look_live(layout: &LevelLayout, sets: &[(i32, [f32; 3])]) -> AreaLook {
+    area_look_in_mode(layout, sets, vanilla_gamma_enabled())
+}
+
+fn area_look_in_mode(layout: &LevelLayout, sets: &[(i32, [f32; 3])], vanilla_gamma: bool) -> AreaLook {
+    let live = |name: &str| {
+        let authored = layout.atmosphere(name);
+        if sets.is_empty() {
+            authored.map(Cow::Borrowed)
+        } else {
+            paragon_core::rendering::atmosphere::live_value(name, authored, sets).map(Cow::Owned)
+        }
+    };
+    // The sun as the light manager gives it (`GetSun` 0x004625D0): a terrain level's direction as stored, its colour on
+    // level meshes and on figures, black or not. A room level's is black on both, whatever its .arl stores, so it is
+    // none here; its way, the shadows', is render/lights.rs's.
+    let (sun, sun_char) = match scene_layout(layout) {
+        terrain @ SceneLayout::Terrain(_) => {
+            let got = sun_of(&terrain, STRAIGHT_DOWN);
+            let direction = Vec3::from_array(got.direction.to_array());
+            let rgb = |c: [f32; 4]| uniform_rgb_in_mode(Vec4::from_array(c).truncate(), vanilla_gamma);
+            (
+                Some((direction, rgb(got.level_colour))),
+                Some((direction, rgb(got.figure_colour))),
+            )
+        }
+        _ => (None, None),
+    };
+    // AreaLook is shared by initial draws and live atmosphere updates. Store its fog RGB in the draw space.
+    let fog = match (
+        live("AtmoFogColor").as_deref(),
+        live("AtmoFogIntensity").as_deref(),
+        live("AtmoFogCap"),
+    ) {
+        (Some([r, g, b, ..]), Some([intensity, ..]), cap) if *intensity > 0.0 => Some((
+            uniform_rgb_in_mode(Vec3::new(*r, *g, *b), vanilla_gamma),
+            *intensity,
+            cap.as_deref().and_then(|c| c.first().copied()).unwrap_or(1.0),
+        )),
+        _ => None,
+    };
+    // mml_vWaterFogParams (lib-agent-2, 0x005D03A0): AtmoFogWaterIntensity squared and one less
+    // AtmoFogWaterCap, each the plain fog's where the file lacks it.
+    let first = |name: &str| layout.atmosphere(name).and_then(|v| v.first().copied());
+    let water_intensity = first("AtmoFogWaterIntensity")
+        .or_else(|| first("AtmoFogIntensity"))
+        .unwrap_or(0.0);
+    let water_cap = first("AtmoFogWaterCap").or_else(|| first("AtmoFogCap")).unwrap_or(1.0);
+    let water_fog = Vec4::new(water_intensity * water_intensity, 1.0 - water_cap, 0.0, 0.0);
+    let (water_sky, clouds) = crate::render::sky::atmosphere_uniforms(
+        &|name| live(name).map(Cow::into_owned),
+        Vec3::from_array(layout.sun_direction),
+        !layout.sky_dome.is_empty(),
+        vanilla_gamma,
+    );
+    let sky = (!layout.sky_dome.is_empty()).then_some(water_sky);
+    AreaLook {
+        sun,
+        sun_char,
+        fog,
+        sky,
+        clouds,
+        water_sky,
+        water_fog,
+    }
+}
+
+#[cfg(test)]
+mod live_atmosphere_tests {
+    use super::{area_look_in_mode, area_look_live};
+    use crate::world::level::lights::layout::probe_irradiance;
+    use crate::world::level::surface_materials::{fog_uniforms, sun_uniforms};
+    use bevy::prelude::*;
+    use paragon_assets::LevelLayout;
+
+    #[test]
+    fn circle_tower_fog_decodes_only_rgb_in_hdr() {
+        let layout = LevelLayout {
+            atmosphere: vec![
+                ("AtmoFogColor".to_owned(), vec![0.35, 0.25, 0.28]),
+                ("AtmoFogIntensity".to_owned(), vec![0.5]),
+                ("AtmoFogCap".to_owned(), vec![0.75]),
+            ],
+            ..Default::default()
+        };
+        let (legacy, legacy_fog) = fog_uniforms(area_look_in_mode(&layout, &[], true).fog).unwrap();
+        let (hdr, hdr_fog) = fog_uniforms(area_look_in_mode(&layout, &[], false).fog).unwrap();
+        assert_eq!(
+            legacy.to_array().map(f32::to_bits),
+            [0.35_f32, 0.25, 0.28, 0.25].map(f32::to_bits)
+        );
+        assert!(
+            hdr.truncate()
+                .abs_diff_eq(Vec3::new(0.100482, 0.050876, 0.063724), 1e-6)
+        );
+        assert_eq!(hdr.w, legacy.w);
+        assert_eq!(hdr_fog, legacy_fog);
+    }
+
+    #[test]
+    fn level_and_figure_sun_uniforms_decode_their_own_colour() {
+        let layout = LevelLayout {
+            chunked: true,
+            sun_direction: [0.0, 0.0, -1.0],
+            sun_colour: [0.5, 0.25, 2.0, 1.0],
+            sun_colour_char: Some([0.25, 0.5, 1.0, 1.0]),
+            ..Default::default()
+        };
+        let legacy = area_look_in_mode(&layout, &[], true);
+        let hdr = area_look_in_mode(&layout, &[], false);
+        let (legacy_direction, legacy_colour) = sun_uniforms(legacy.sun).unwrap();
+        let (direction, colour) = sun_uniforms(hdr.sun).unwrap();
+        assert_eq!(direction, legacy_direction);
+        assert_eq!(legacy_colour, Vec4::new(0.5, 0.25, 2.0, 1.0));
+        assert!(
+            colour.abs_diff_eq(Vec4::new(0.21404114, 0.05087609, 4.953846, 1.0), 1e-5),
+            "{colour:?}"
+        );
+        let (_, figure) = sun_uniforms(hdr.sun_char).unwrap();
+        assert!(figure.abs_diff_eq(Vec4::new(0.05087609, 0.21404114, 1.0, 1.0), 1e-6));
+    }
+
+    #[test]
+    fn probe_mean_is_decoded_with_a_common_scale_for_its_signed_lobes() {
+        let mut baked = [0.0; 48];
+        baked[0] = 0.3;
+        baked[3] = -0.15;
+        baked[15] = 0.4;
+        baked[31] = 0.25;
+        assert_eq!(probe_irradiance(baked, true), baked);
+        let hdr = probe_irradiance(baked, false);
+        let mean = hdr[15] + hdr[0] / 3.0;
+        assert!((mean - 0.21404114).abs() < 1e-6);
+        assert!((hdr[3] / hdr[0] + 0.5).abs() < 1e-6);
+        assert!((hdr[31] - 0.05087609).abs() < 1e-6);
+        assert!(hdr[32..].iter().all(|&coefficient| coefficient == 0.0));
+    }
+
+    /// The layout's fog intensity and the one a script sets.
+    const LAYOUT_INTENSITY: f32 = 0.25;
+    const SCRIPT_INTENSITY: f32 = 0.5;
+    /// SetAtmosphere's id of the fog's intensity (block +0x0C, 0x00664A10's case 24).
+    const FOG_INTENSITY_ID: i32 = 24;
+
+    /// While a script has set the area's fog intensity, the area's fog shall be drawn at the script's intensity with
+    /// the layout's colour and cap, and the water's own fog, a float of its own the load filled, shall keep the
+    /// layout's. [SETATMOSPHERE 0x00664A10 case 24 writes the live block's +0x0C; the area's load 0x005D00B0 copies the
+    /// fog's intensity to the water's (+0x1C) only then, where the layout lacks AtmoFogWaterIntensity]
+    #[test]
+    fn a_scripts_fog_intensity_is_the_areas_fog_and_not_the_waters() {
+        let layout = LevelLayout {
+            atmosphere: vec![
+                ("AtmoFogColor".to_owned(), vec![0.1, 0.2, 0.3]),
+                ("AtmoFogIntensity".to_owned(), vec![LAYOUT_INTENSITY]),
+                ("AtmoFogCap".to_owned(), vec![0.75]),
+            ],
+            ..Default::default()
+        };
+        let plain = area_look_live(&layout, &[]);
+        let set = area_look_live(&layout, &[(FOG_INTENSITY_ID, [SCRIPT_INTENSITY, 0.0, 0.0])]);
+        let (colour, intensity, cap) = set.fog.expect("a fog");
+        assert_eq!((intensity, cap), (SCRIPT_INTENSITY, 0.75));
+        assert_eq!(Some(colour), plain.fog.map(|f| f.0));
+        assert_eq!(plain.fog.map(|f| f.1), Some(LAYOUT_INTENSITY));
+        assert_eq!(set.water_fog, plain.water_fog);
+    }
+}

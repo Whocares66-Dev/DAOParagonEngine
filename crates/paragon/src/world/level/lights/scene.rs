@@ -1,0 +1,270 @@
+use super::{LevelLamp, LevelProbe};
+use crate::vector::ToCore;
+use bevy::platform::collections::HashMap;
+use bevy::prelude::*;
+use paragon_core::rendering::lights::LightId;
+use paragon_core::rendering::lights::choice::{Candidate, ranks_before};
+use paragon_core::rendering::lights::manager::{Flicker, LightManager, LightsChoice, ListKind, NewLight, choice_for};
+use paragon_core::rendering::lights::node::{Body, Domain, LightKind, RoomLights, SceneLight};
+use paragon_core::rendering::lights::state::{LightState, SunRegister};
+use paragon_core::rendering::lights::sun::SceneLayout;
+
+/// The scene's light manager for a level, and which of its lights each of the level's lamps, figure lamps and probes
+/// is, by the index the draw binds it by.
+pub(crate) struct SceneLights {
+    pub(crate) manager: LightManager,
+    lamp_ids: Vec<LightId>,
+    fill_ids: Vec<LightId>,
+    probe_ids: Vec<LightId>,
+    // The manager exposes its lists but keeps the level's visibility data private.
+    rooms: RoomLights,
+    subsets: Vec<Vec<i32>>,
+}
+
+/// What a level's rooms' layouts hold of lights, as the loader gathered them.
+pub(in crate::world::level) struct RoomsLights<'a> {
+    pub(in crate::world::level) lamps: &'a [LevelLamp],
+    pub(in crate::world::level) fills: &'a [LevelLamp],
+    pub(in crate::world::level) probes: &'a [LevelProbe],
+    /// Each room layout's ambient light, with the room that placed it.
+    pub(in crate::world::level) ambients: &'a [(Vec3, Option<i32>)],
+    /// Each room's `EnvRoomLightVisList` (field 3164): the rooms its lights reach besides its own.
+    pub(in crate::world::level) light_vis: HashMap<i32, Vec<i32>>,
+}
+
+/// The ambient light's place: an ambient light is scored by its colour alone (`ObjectNodeAmbientLight::Score`
+/// 0x0053D040).
+const AMBIENT_PLACE: paragon_core::math::Vec3 = paragon_core::math::Vec3::ZERO;
+
+impl SceneLights {
+    /// The manager of a level at the graphics `detail`, its layout's sun and subsets, and the rooms' lights joined as
+    /// the rooms' layout models enter the scene (`AddLights` 0x00464E30): the lamps, then the figure lamps, then the
+    /// probes and the ambient lights (the lamps' waves drawn in that order).
+    pub(in crate::world::level) fn new(
+        detail: i32,
+        layout: SceneLayout,
+        subsets: Vec<Vec<i32>>,
+        rooms: RoomsLights<'_>,
+    ) -> Self {
+        let mut manager = LightManager::new(detail);
+        let room_lights = RoomLights::new(rooms.light_vis.into_iter().collect());
+        manager.set_layout(layout, room_lights.clone(), subsets.clone());
+        let lamp_ids = manager.add_model(rooms.lamps.iter().map(|lamp| lamp.node(Domain::Level)));
+        let fill_ids = manager.add_model(rooms.fills.iter().map(|lamp| lamp.node(Domain::Figures)));
+        let probe_ids = manager.add_model(rooms.probes.iter().map(|probe| NewLight {
+            light: SceneLight::new(LightKind::Probe, probe.at.core(), Domain::Level, probe.room),
+            flicker: Flicker::default(),
+        }));
+        manager.add_model(rooms.ambients.iter().map(|&(colour, room)| NewLight {
+            light: SceneLight::new(
+                LightKind::Ambient {
+                    colour: colour.extend(1.0).to_array(),
+                },
+                AMBIENT_PLACE,
+                Domain::Level,
+                room,
+            ),
+            flicker: Flicker::default(),
+        }));
+        Self {
+            manager,
+            lamp_ids,
+            fill_ids,
+            probe_ids,
+            rooms: room_lights,
+            subsets,
+        }
+    }
+
+    // The initial batches come from an empty manager, so their IDs are in ascending order.
+    /// Which of the level's lamps a light is, by its index in the static rows' lamps.
+    pub(crate) fn lamp_index(&self, id: LightId) -> Option<usize> {
+        self.lamp_ids.binary_search(&id).ok()
+    }
+
+    /// Which probe a light is.
+    pub(crate) fn probe_index(&self, id: LightId) -> Option<usize> {
+        self.probe_ids.binary_search(&id).ok()
+    }
+
+    /// The light of the level's lamp of that index.
+    pub(crate) fn lamp_id(&self, index: usize) -> Option<LightId> {
+        self.lamp_ids.get(index).copied()
+    }
+
+    /// The lights a level renderable is drawn with: what its new light state holds after its first `ChooseForLevel`
+    /// (0x00464310), at once: the static lamps that reach it (their indices, ascending, as its instance row binds
+    /// them), its probe, and for a prop the ambient light (`ChooseLightsOf` 0x004654E0 makes it a prop by its owner's
+    /// flag).
+    ///
+    /// Chosen once, as it loads: a later frame's choice of its static, probe and ambient groups (afresh where the
+    /// manager's lights or layout stamp changes) is from the same lamps, probes and ambient lights for the same bounds,
+    /// to the same: the level's static lights join only as it loads. Its dynamic group is chosen each frame
+    /// (render/lights.rs).
+    pub(in crate::world::level) fn level_choice(&self, body: LevelBody) -> LevelChoice {
+        let owner_flags = if body.owner_prop {
+            paragon_core::rendering::lights::manager::OWNER_PROP
+        } else {
+            0
+        };
+        let Some(LightsChoice::Level { prop }) = choice_for(body.kind, 0, owner_flags) else {
+            return LevelChoice::default();
+        };
+        let mut state = LightState::default();
+        let at = Body {
+            centre: body.centre.core(),
+            radius: body.radius,
+            room: body.room,
+        };
+        self.manager.choose_for_level(&mut state, &at, None, true, prop, 0.0);
+        // The draw binds lamp indices. Only the ambient group needs its colours resolved here.
+        let [_, statics, probe, ambient] = state.held();
+        let mut lamps: Vec<usize> = statics
+            .slots()
+            .iter()
+            .filter_map(|s| self.lamp_index(s.light))
+            .collect();
+        lamps.sort_unstable();
+        let ambient = ambient
+            .slots()
+            .iter()
+            .filter_map(|slot| self.manager.light(slot.light))
+            .fold([0.0; 3], |sum, light| {
+                let [r, g, b, _] = light.colour();
+                [sum[0] + r, sum[1] + g, sum[2] + b]
+            });
+        LevelChoice {
+            lamps,
+            probe: probe.slots().first().and_then(|slot| self.probe_index(slot.light)),
+            ambient: Vec3::from_array(ambient),
+        }
+    }
+
+    pub(crate) fn figure_subset(&self, index: Option<usize>) -> Option<&[i32]> {
+        let index = index.filter(|_| self.manager.light_occlusion())?;
+        Some(self.subsets.get(index).map_or(&[], Vec::as_slice))
+    }
+
+    /// All point lights that reach the figure, in list order. Apply room, range, visibility and
+    /// subset tests before passing lights to the character material.
+    pub(crate) fn figure_points<'a>(
+        &'a self,
+        body: &'a Body,
+        subset: Option<&'a [i32]>,
+    ) -> impl Iterator<Item = (LightId, &'a SceneLight)> + 'a {
+        [
+            (ListKind::FigureStatic, false),
+            (ListKind::LevelStatic, false),
+            (ListKind::FigureDynamic, true),
+            (ListKind::LevelDynamic, true),
+        ]
+        .into_iter()
+        .flat_map(move |(list, dynamic)| {
+            self.manager.list(list).iter().filter_map(move |&id| {
+                let light = self.manager.light(id)?;
+                let reaches = if dynamic {
+                    light.shown
+                } else {
+                    !light.occludable || subset.is_none_or(|ids| ids.contains(&light.id))
+                };
+                (reaches && light.score(body, &self.rooms) > 0.0).then_some((id, light))
+            })
+        })
+    }
+
+    /// At the lowest detail, DAO uses the second-ranked figure lamp as a directional fill
+    /// when the layout sun is black. Preserve that register independently of the point lights.
+    pub(crate) fn low_detail_figure_sun(&self, body: &Body, subset: Option<&[i32]>) -> Option<SunRegister> {
+        if self.manager.graphics_detail() != 0 || self.manager.sun().figure_colour[..3] != [0.0; 3] {
+            return None;
+        }
+        let mut first = None;
+        let mut second = None;
+        for &id in self.manager.list(ListKind::FigureStatic) {
+            let Some(light) = self.manager.light(id) else { continue };
+            let score = if light.occludable && subset.is_some_and(|ids| !ids.contains(&light.id)) {
+                0.0
+            } else {
+                light.score(body, &self.rooms)
+            };
+            let candidate = Candidate {
+                light: id,
+                priority: light.priority,
+                version: light.point().map_or(0, |point| point.version),
+                score,
+            };
+            if first.is_none_or(|(other, _)| ranks_before(&candidate, &other)) {
+                second = first;
+                first = Some((candidate, light));
+            } else if second.is_none_or(|(other, _)| ranks_before(&candidate, &other)) {
+                second = Some((candidate, light));
+            }
+        }
+        let (_, light) = second?;
+        let way = body.centre - light.place;
+        let apart = [way.x, way.y, way.z].iter().any(|axis| axis.abs() > 0.001);
+        let [r, g, b, _] = light.colour();
+        Some(SunRegister {
+            direction: if apart {
+                way.normalized()
+            } else {
+                paragon_core::math::Vec3::Y
+            },
+            colour: [r, g, b, 1.0],
+        })
+    }
+
+    pub(crate) fn figure_probe(&self, body: &Body) -> Option<LightId> {
+        self.manager
+            .list(ListKind::Probes)
+            .iter()
+            .filter_map(|&id| {
+                let light = self.manager.light(id)?;
+                let score = light.score(body, &self.rooms);
+                (score > 0.0).then_some((id, light.priority, score))
+            })
+            .reduce(|a, b| if (b.1, b.2) > (a.1, a.2) { b } else { a })
+            .map(|(id, _, _)| id)
+    }
+
+    /// The layout lamps and probe a figure starts with before its mesh bounds are known.
+    pub(super) fn figure_choice(&self, at: Vec3, room: Option<i32>, fills_from: usize) -> (Vec<usize>, Option<usize>) {
+        let body = Body {
+            centre: at.core(),
+            radius: FIGURE_RADIUS,
+            room,
+        };
+        let lamps = self
+            .figure_points(&body, None)
+            .filter_map(|(id, _)| {
+                self.lamp_index(id)
+                    .or_else(|| self.fill_ids.binary_search(&id).ok().map(|i| fills_from + i))
+            })
+            .collect();
+        let probe = self.figure_probe(&body).and_then(|id| self.probe_index(id));
+        (lamps, probe)
+    }
+}
+
+/// The radius of the body a figure is first lit as, before its meshes' bounds are known (render/lights.rs chooses again
+/// each frame from them).
+const FIGURE_RADIUS: f32 = 1.5;
+
+/// The lights a level renderable is drawn with ([`SceneLights::level_choice`]).
+#[derive(Default)]
+pub(in crate::world::level) struct LevelChoice {
+    pub(in crate::world::level) lamps: Vec<usize>,
+    pub(in crate::world::level) probe: Option<usize>,
+    /// The ambient light a prop holds (none for any other).
+    pub(in crate::world::level) ambient: Vec3,
+}
+
+/// A level renderable as [`SceneLights::level_choice`] lights it: its bounding sphere and room, its kind (the
+/// renderable's slot +0x1C) and whether its model's Object has the prop flag.
+pub(in crate::world::level) struct LevelBody {
+    pub(in crate::world::level) centre: Vec3,
+    pub(in crate::world::level) radius: f32,
+    pub(in crate::world::level) room: Option<i32>,
+    pub(in crate::world::level) kind: u32,
+    pub(in crate::world::level) owner_prop: bool,
+}
