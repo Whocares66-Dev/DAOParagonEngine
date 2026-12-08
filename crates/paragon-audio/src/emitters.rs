@@ -13,10 +13,10 @@ use paragon_math::math::Vec3;
 
 /// The reverb countdown's draw: `rand() % 100` (`MOV ECX, 0x64` before the `IDIV` at 0x006AA709).
 const REVERB_DRAWS: u32 = 100;
-/// The double 0.002 at 0x00B0FC00 that scales the draw (`FMUL` at 0x006AA71D).
-const REVERB_STEP_SECS: f64 = 0.002;
-/// The double 0.3 at 0x00B0FBF8 added to it (`FADD` at 0x006AA723): the countdown is 0.3 to 0.498 s.
-const REVERB_BASE_SECS: f64 = 0.3;
+/// The widened float 0.002 at 0x00B0FC00 (0x3F60624DE0000000), `FMUL` at 0x006AA71D.
+const REVERB_STEP_SECS: f64 = 0.002_f32 as f64;
+/// The widened float 0.3 at 0x00B0FBF8 (0x3FD3333340000000), `FADD` at 0x006AA723.
+const REVERB_BASE_SECS: f64 = 0.3_f32 as f64;
 
 /// The body emitter's place (+0x8A0, 0x006AA628..0x006AA65B): the creature's place raised by its `GetHeight(0)`
 /// (`CCCreature::GetHeight` 0x006A1A30, slot 0x1B0, [`crate::world::objects::get_height`]) times the double 0.5 at
@@ -97,7 +97,8 @@ impl EmitterReverbCountdown {
     /// ([`emitters_take_reverb`]). 0 is not below 0 (`FCOMPP`, `TEST AH, 0x41` at 0x006AA6F5).
     pub fn update(&mut self, elapsed: f32, draw: impl FnOnce() -> u32) -> bool {
         self.0 -= elapsed;
-        if self.0 >= 0.0 {
+        // 0x006AA6F5: TEST AH,0x41 also returns on an unordered comparison.
+        if self.0.is_nan() || self.0 >= 0.0 {
             return false;
         }
         self.0 = (f64::from(draw() % REVERB_DRAWS) * REVERB_STEP_SECS + REVERB_BASE_SECS) as f32;

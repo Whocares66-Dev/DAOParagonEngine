@@ -538,3 +538,919 @@ fn a_save_keeps_the_regions_states_and_nothing_of_the_music() {
     }
     assert_eq!(host.named(MAIN).and_then(|e| e.music_state), Some(7.0));
 }
+
+// Additional contracts audited against the GOG DAOrigins.exe with objdump -d
+// --x86-asm-syntax=intel --start-address=... --stop-address=... . Addresses below
+// refer to that binary. daodecomp's Audio, Animation/AnimBase.cpp,
+// Game/CCCreature.cpp and Conversation sources were secondary references.
+// FMOD's closed parameter velocity/envelope implementation is deliberately not
+// claimed as a GOG contract; event_parameters tests cover the game's own rules.
+
+/// TestOcclusion: independent gates at 0x005B7235, 0x005B7242,
+/// 0x005B724C and 0x005B7256; movement's flag at 0x006AA98C..0x006AA99C.
+#[test]
+fn occlusion_gates_and_movement_categories_are_independent() {
+    use crate::occlusion::{occlusion_passes_gates, play_movement_sound_instance};
+    for enabled in [false, true] {
+        for controlled in [false, true] {
+            for spatial in [false, true] {
+                for mode in [GameMode::Explore, GameMode::PartyPicker, GameMode::Dialog] {
+                    for category in ["footsteps", "foley", "voconversation", "vonarration", "voambient"] {
+                        let flag = play_movement_sound_instance(controlled, category);
+                        let expected = enabled
+                            && !controlled
+                            && spatial
+                            && mode != GameMode::PartyPicker
+                            && !matches!(category, "voconversation" | "vonarration");
+                        assert_eq!(occlusion_passes_gates(enabled, flag, mode, spatial), expected);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn audible_ray() -> crate::occlusion::TestInputs {
+    crate::occlusion::TestInputs {
+        start_distance: 25.0,
+        max: 20.0,
+        audibility: 1.0,
+        occlusion: 0.0,
+        ray_length: 10.0,
+        roll: 99,
+    }
+}
+
+/// TestOcclusion 0x005B72BF: strict start reach; 0x005B7370: <=0.05
+/// or unordered clears; 0x005B7385: only a roll above 100 skips.
+#[test]
+fn occlusion_start_reach_near_ray_and_roll_boundaries() {
+    use crate::occlusion::{OcclusionState, Verdict};
+    let mut state = OcclusionState::default();
+    assert!(state.take_start());
+    assert!(!state.take_start());
+    let mut input = audible_ray();
+    assert_eq!(state.test_occlusion(true, &input), Verdict::Query);
+    input.start_distance = 25.0_f32.next_up();
+    assert_eq!(state.test_occlusion(true, &input), Verdict::Return);
+    assert_eq!(state.test_occlusion(false, &input), Verdict::Query);
+    input.start_distance = f32::NAN;
+    assert_eq!(state.test_occlusion(true, &input), Verdict::Query);
+    for ray in [-1.0, 0.0, 0.05, f32::NAN] {
+        input.ray_length = ray;
+        input.roll = 101;
+        assert_eq!(state.test_occlusion(false, &input), Verdict::Clear, "ray {ray}");
+    }
+    input.ray_length = 0.05_f32.next_up();
+    for (roll, expected) in [(0, Verdict::Query), (100, Verdict::Query), (101, Verdict::Return)] {
+        input.roll = roll;
+        assert_eq!(state.test_occlusion(false, &input), expected);
+    }
+}
+
+/// 0x005B72F9..0x005B7313: inaudibility includes unordered; full
+/// occlusion and atStart bypass it. A skipped inaudible frame rearms snapping.
+#[test]
+fn an_inaudible_occlusion_test_rearms_the_next_snap() {
+    use crate::occlusion::{OcclusionState, Verdict};
+    for audibility in [0.0, -1.0, f32::NAN] {
+        let mut state = OcclusionState::default();
+        state.store(0.25);
+        state.store(0.75);
+        let mut input = audible_ray();
+        input.audibility = audibility;
+        assert_eq!(state.test_occlusion(false, &input), Verdict::Return);
+        assert_eq!(state.applied(), 0.25);
+        input.audibility = 1.0;
+        assert_eq!(state.test_occlusion(false, &input), Verdict::Query);
+        state.store(0.9);
+        assert_eq!(state.applied(), 0.9);
+        input.audibility = audibility;
+        input.occlusion = 1.0;
+        assert_eq!(state.test_occlusion(false, &input), Verdict::Query);
+        input.occlusion = 0.0;
+        assert_eq!(state.test_occlusion(true, &input), Verdict::Query);
+    }
+}
+
+/// SmoothOcclusion 0x005B6ED2 snaps for dt<=0 or unordered;
+/// 0x005B6F05/0x005B6F27 retain unordered moved values instead of snapping.
+#[test]
+fn occlusion_glides_both_ways_clamps_overshoot_and_snaps_without_positive_time() {
+    use crate::occlusion::OcclusionState;
+    for (from, target, expected) in [(0.2, 0.8, 0.5), (0.8, 0.2, 0.5)] {
+        let mut state = OcclusionState::default();
+        state.store(from);
+        state.store(target);
+        state.smooth_occlusion(0.25);
+        assert!((state.applied() - expected).abs() < TOLERANCE);
+        state.smooth_occlusion(10.0);
+        assert_eq!(state.applied(), target);
+    }
+    for dt in [0.0, -1.0, f32::NAN] {
+        let mut state = OcclusionState::default();
+        state.store(0.1);
+        state.store(0.7);
+        state.smooth_occlusion(dt);
+        assert_eq!(state.applied(), 0.7);
+    }
+    let mut state = OcclusionState::default();
+    state.store(f32::NAN);
+    state.store(0.5);
+    state.smooth_occlusion(0.1);
+    assert!(state.applied().is_nan());
+    state.smooth_occlusion(0.0);
+    assert_eq!(state.applied(), 0.5);
+    state.store(f32::NAN);
+    state.smooth_occlusion(0.25);
+    assert!(
+        (state.applied() - 0.8).abs() < TOLERANCE,
+        "unordered target keeps the ascending step"
+    );
+    state.smooth_occlusion(0.0);
+    assert!(state.applied().is_nan());
+}
+
+/// Query 0x00A2C9E2: strictly closer than 0.5, any earlier static;
+/// 0x00A2CAAE..0x00A2CAF6: fold, saturation, and unordered final result.
+#[test]
+fn occluders_fold_in_order_and_static_hits_use_radial_reach() {
+    use crate::occlusion::{Occluder, direct_occlusion, occluder_reach};
+    let wall = |reach, low| Occluder::Static {
+        reach,
+        angle: 22.5,
+        low,
+    };
+    assert_eq!(direct_occlusion(&[]), 0.0);
+    assert_eq!(
+        direct_occlusion(&[Occluder::Placeable(0.5), Occluder::Tree { angle: 22.5 }]),
+        0.75
+    );
+    assert_eq!(direct_occlusion(&[wall(5.0, Some(0.0)), wall(5.5, Some(0.0))]), 0.0);
+    assert_eq!(
+        direct_occlusion(&[wall(5.0, Some(0.0)), wall(5.5_f32.next_down(), Some(0.0))]),
+        1.0
+    );
+    assert_eq!(
+        direct_occlusion(&[wall(5.0, Some(0.0)), wall(9.0, Some(0.0)), wall(5.1, None)]),
+        1.0
+    );
+    assert_eq!(
+        direct_occlusion(&[Occluder::Placeable(2.0), Occluder::Placeable(-8.0)]),
+        1.0
+    );
+    assert_eq!(direct_occlusion(&[Occluder::Placeable(-0.5)]), -0.5, "no lower clamp");
+    assert_eq!(direct_occlusion(&[Occluder::Other, Occluder::Placeable(f32::NAN)]), 1.0);
+    assert_eq!(occluder_reach(Vec3::new(-3.0, 4.0, 0.0)), 5.0);
+    assert!((direct_occlusion(&[wall(5.0, Some(50.0))]) - 0.25).abs() < TOLERANCE);
+}
+
+/// PlayAnimationEventSound 0x006B65E5..0x006B6630 and
+/// 0x006B666E..0x006B667A: wrapping subtraction then unsigned strict compare.
+#[test]
+fn movement_gaps_keep_the_executables_unsigned_clock_wrap_behavior() {
+    use crate::movement_sounds::{FOLEY_GAP_MS, STEP_GAP_MS, gap_passed, movement_sound_parameters};
+    assert_eq!((STEP_GAP_MS, FOLEY_GAP_MS), (560, 260));
+    for gap in [STEP_GAP_MS, FOLEY_GAP_MS] {
+        assert!(!gap_passed(100, 100 + gap, gap));
+        assert!(gap_passed(100, 101 + gap, gap));
+        assert!(gap_passed(0, gap - 1, gap), "underflow is intentional");
+        assert!(!gap_passed(0, gap, gap));
+        assert!(!gap_passed(u32::MAX - 10, gap + 20, gap));
+    }
+    // SetParameter("walk/run") at 0x006AAA1B forwards the gait unchanged.
+    for gait in [-1.0, 0.0, 0.5, 1.0, 2.0] {
+        assert_eq!(movement_sound_parameters(gait), [("walk/run", gait)]);
+    }
+}
+
+/// PlayMovementSoundInstance 0x006AA9A7 stops before resolve; failure
+/// at 0x006AAA70 keeps no new handle. KeepClipEventHandle 0x00A60328
+/// deduplicates by clip AND handle, ReleaseClipAttachments 0x00A6048F erases.
+#[test]
+fn movement_slot_replacement_and_clip_release_share_handles_by_clip() {
+    use crate::clip_sounds::{keep_clip_event_handle, release_clip_attachments};
+    use crate::movement_sounds::play_movement_sound_slot;
+    use std::sync::Arc;
+    let walk: Arc<str> = Arc::from("walk");
+    let turn: Arc<str> = Arc::from("turn");
+    let mut attached = vec![];
+    let mut slot = vec![1];
+    let mut stopped = vec![];
+    assert!(!play_movement_sound_slot(
+        &mut slot,
+        &mut attached,
+        &walk,
+        vec![],
+        &mut stopped
+    ));
+    assert_eq!(stopped, [1]);
+    assert!(slot.is_empty() && attached.is_empty());
+    assert!(play_movement_sound_slot(
+        &mut slot,
+        &mut attached,
+        &walk,
+        vec![2, 3],
+        &mut stopped
+    ));
+    keep_clip_event_handle(&mut attached, &Arc::from("walk"), 2);
+    keep_clip_event_handle(&mut attached, &turn, 2);
+    assert_eq!(attached.len(), 3);
+    assert!(release_clip_attachments(&mut attached, "Walk", 1.0).is_empty());
+    assert_eq!(release_clip_attachments(&mut attached, "walk", 1.0), [2, 3]);
+    assert_eq!(release_clip_attachments(&mut attached, "turn", 1.0), [2]);
+    assert!(attached.is_empty());
+}
+
+/// GetNodeLengthByName 0x00A5EEA0 converts seconds to whole ms;
+/// ReleaseClipAttachments 0x00A6043F skips stopping at <=0 but still erases.
+#[test]
+fn submillisecond_clips_drop_attachments_without_stopping_them() {
+    use crate::clip_sounds::{keep_clip_event_handle, release_clip_attachments};
+    use std::sync::Arc;
+    for (length, stops) in [(-1.0, false), (0.0, false), (0.000_999, false), (0.001, true)] {
+        let name: Arc<str> = Arc::from("step");
+        let mut attached = vec![];
+        keep_clip_event_handle(&mut attached, &name, 7);
+        assert_eq!(
+            release_clip_attachments(&mut attached, "step", length),
+            if stops { vec![7] } else { vec![] }
+        );
+        assert!(attached.is_empty());
+        assert!(release_clip_attachments(&mut attached, "step", 1.0).is_empty());
+    }
+}
+
+/// UpdateSoundEmitters 0x006AA604..0x006AA6D4: body height fallback,
+/// main-hand fallback; animation switch 0x006B6493..0x006B64DC and
+/// own-path 0x006B6786..0x006B67BD: routing and independent start flags.
+#[test]
+fn creature_emitters_route_weapon_events_and_preserve_own_path_flags() {
+    use crate::emitters::{
+        body_emitter_at, emitter_start, emitters_take_reverb, plays_on_weapon_emitter, weapon_emitter_at,
+    };
+    let body = body_emitter_at(Vec3::new(2.0, 3.0, 4.0), Some(6.0));
+    assert_eq!(body, Vec3::new(2.0, 3.0, 7.0));
+    assert_eq!(body_emitter_at(Vec3::ZERO, None), Vec3::new(0.0, 0.0, 0.9));
+    assert_eq!(weapon_emitter_at(body, None), body);
+    assert_eq!(weapon_emitter_at(body, Some(Vec3::ZERO)), Vec3::ZERO);
+    for event in 0..=29 {
+        assert_eq!(
+            plays_on_weapon_emitter(event),
+            [1, 3, 4, 5, 6, 7, 9, 10, 19, 21].contains(&event)
+        );
+        for controlled in [false, true] {
+            let start = emitter_start(event, controlled);
+            let own_path = matches!(event, 20 | 28);
+            assert_eq!(start.cutscene_scale, own_path || controlled);
+            assert_eq!(start.occlusion_refused, !own_path && controlled);
+        }
+    }
+    for has_area in [false, true] {
+        for controlled in [false, true] {
+            assert_eq!(emitters_take_reverb(has_area, controlled), has_area && !controlled);
+        }
+    }
+}
+
+/// UpdateSoundEmitters 0x006AA6F5..0x006AA729: ordered countdown<0
+/// draws once, modulo 100. FMUL/FADD read widened floats at 0x00B0FC00
+/// (0x3F60624DE0000000) and 0x00B0FBF8 (0x3FD3333340000000).
+#[test]
+fn emitter_countdown_draws_only_when_negative_and_uses_gog_constant_bits() {
+    use crate::emitters::EmitterReverbCountdown;
+    for draw in [0, 1, 7, 41, 99, 100, 141] {
+        let mut countdown = EmitterReverbCountdown::default();
+        assert!(!countdown.update(0.0, || panic!("zero must not draw")));
+        assert!(countdown.update(0.01, || draw));
+        let expected = (f64::from(draw % 100) * f64::from(0.002_f32) + f64::from(0.3_f32)) as f32;
+        assert_eq!(countdown.0.to_bits(), expected.to_bits(), "draw {draw}");
+        assert!(!countdown.update(countdown.0, || panic!("exact expiration must not draw")));
+    }
+    let mut countdown = EmitterReverbCountdown(f32::NAN);
+    assert!(!countdown.update(0.0, || panic!("unordered must not draw")));
+    assert!(countdown.0.is_nan());
+}
+
+/// AddSoundSetEntries 0x005B89B8, 0x005B89D5 and 0x005B8A23:
+/// needs a project, existing bags are kept, last=-1 excluded on first fill.
+/// PickRandomSoundSetEntry 0x005B8909 and 0x005B8941: empty/missing
+/// bags draw nothing and an empty bag is erased on the failed pick.
+#[test]
+fn sound_set_bags_preserve_random_stream_and_require_an_empty_pick_before_refill() {
+    use crate::sound_set::SoundSetBags;
+    use paragon_math::random::Randoms;
+    let mut bags = SoundSetBags::default();
+    let mut rng = Randoms::default();
+    let untouched = rng;
+    bags.add_sound_set_entries("set", 2, &[11, 12]);
+    assert_eq!(bags.pick_random_sound_set_entry(&mut rng, "set", 2), None);
+    assert_eq!(rng, untouched);
+    assert!(bags.load_project("set", true));
+    bags.add_sound_set_entries("set", 2, &[-1, 11]);
+    bags.add_sound_set_entries("set", 2, &[99]);
+    assert_eq!(bags.pick_random_sound_set_entry(&mut rng, "set", 2), Some(11));
+    bags.add_sound_set_entries("set", 2, &[12]);
+    let after_one = rng;
+    assert_eq!(bags.pick_random_sound_set_entry(&mut rng, "set", 2), None);
+    assert_eq!(rng, after_one);
+    bags.add_sound_set_entries("set", 2, &[11, 11, 12]);
+    assert_eq!(bags.pick_random_sound_set_entry(&mut rng, "set", 2), Some(12));
+}
+
+/// LoadProject 0x005B9689 increments existing projects even on a failed
+/// new lookup. UnloadProject 0x005B82E2..0x005B8316 drops bags only on
+/// last release; CContentBank destructor clears last-played at 0x005BE0D6.
+#[test]
+fn sound_set_last_project_release_discards_bags_and_last_line() {
+    use crate::sound_set::SoundSetBags;
+    use paragon_math::random::Randoms;
+    let mut bags = SoundSetBags::default();
+    let mut rng = Randoms::default();
+    assert!(!bags.load_project("missing", false));
+    assert!(!bags.unload_project("missing"));
+    assert!(bags.load_project("set", true));
+    assert!(bags.load_project("set", false));
+    bags.add_sound_set_entries("set", 1, &[11]);
+    assert!(bags.unload_project("set"));
+    assert_eq!(bags.pick_random_sound_set_entry(&mut rng, "set", 1), Some(11));
+    assert!(bags.unload_project("set"));
+    assert!(!bags.unload_project("set"));
+    assert!(bags.load_project("set", true));
+    bags.add_sound_set_entries("set", 1, &[11]);
+    assert_eq!(bags.pick_random_sound_set_entry(&mut rng, "set", 1), Some(11));
+}
+
+/// ForScript_PlaySoundSet 0x006B59A6..0x006B5A74: override, bypass,
+/// missing probability/modifier, unordered early return; 0x006B5A78
+/// draws only after selecting a valid line and passing the probability gate.
+#[test]
+fn sound_set_probability_refusals_do_not_draw_but_valid_single_lines_do() {
+    use crate::sound_set::{EntryTables, SoundSetBags, choose_line};
+    use paragon_math::random::Randoms;
+    let mut bags = SoundSetBags::default();
+    let mut tables = EntryTables {
+        count: 1,
+        lines: vec![Some(42)],
+        override_probability: 0.0,
+        ignores_probabilities: false,
+        type_probability: None,
+        use_modifier: 1,
+        modifier: None,
+    };
+    for probability in [0.0, -1.0, f32::NAN] {
+        let mut rng = Randoms::default();
+        let before = rng;
+        tables.override_probability = probability;
+        assert_eq!(choose_line(&mut bags, &mut rng, "unloaded", 3, &tables), None);
+        assert_eq!(rng, before);
+    }
+    tables.override_probability = 1.0;
+    let mut rng = Randoms::default();
+    let mut expected = rng;
+    expected.random_below(100);
+    assert_eq!(choose_line(&mut bags, &mut rng, "unloaded", 3, &tables), Some(42));
+    assert_eq!(rng, expected, "one-line entries need no bag or CRT draw");
+    tables.override_probability = 0.0;
+    tables.ignores_probabilities = true;
+    assert_eq!(choose_line(&mut bags, &mut rng, "unloaded", 3, &tables), Some(42));
+    tables.ignores_probabilities = false;
+    tables.type_probability = Some(1.0);
+    tables.modifier = Some(0.0);
+    assert_eq!(choose_line(&mut bags, &mut rng, "unloaded", 3, &tables), None);
+    tables.use_modifier = 0;
+    assert_eq!(choose_line(&mut bags, &mut rng, "unloaded", 3, &tables), Some(42));
+    tables.lines = vec![None];
+    let before = rng;
+    assert_eq!(choose_line(&mut bags, &mut rng, "unloaded", 3, &tables), None);
+    assert_eq!(rng, before);
+}
+
+/// Resolve 0x005BA795..0x005BA90B: lowercase folder, /vo/ past zero,
+/// four templates in table order; 0x005BA895 caps tokens at 15 bytes.
+#[test]
+fn voice_template_lookup_orders_fallbacks_and_preserves_line_case() {
+    use crate::sound_manager::{line_index, resolve_voice_template};
+    let mut asked = vec![];
+    let found = resolve_voice_template("BANK/Vo/Line", |path| {
+        asked.push(path.to_owned());
+        match path {
+            "bank/vo/VOambient" => Some("other;line"),
+            "bank/vo/VOambient_ss" => Some("other;;Line"),
+            _ => None,
+        }
+    })
+    .unwrap();
+    assert_eq!(
+        asked,
+        ["bank/vo/VOconversation", "bank/vo/VOambient", "bank/vo/VOambient_ss"]
+    );
+    assert_eq!(
+        (found.template.as_str(), found.index, found.line.as_str()),
+        ("bank/vo/VOambient_ss", 2, "Line")
+    );
+    for path in ["line", "/vo/Line", "vo/Line", "bank/other/Line"] {
+        assert!(resolve_voice_template::<&str>(path, |_| panic!("invalid folder")).is_none());
+    }
+    assert_eq!(line_index(";a;;b;", ""), Some(0));
+    assert_eq!(line_index("1234567890123456;ok", "123456789012345"), Some(0));
+    assert_eq!(line_index("1234567890123456;ok", "1234567890123456"), None);
+    assert_eq!(line_index("Line;line", "line"), Some(1));
+}
+
+/// Start 0x005BAD48..0x005BADF1: cutscene scale gating and exceptions;
+/// Update 0x005BD970 resets an altered scale outside modes 4/5.
+#[test]
+fn cutscene_scaling_has_exact_category_and_scale_gates() {
+    use crate::sound_manager::{cutscene_start, resolves_in_its_group, scale_after_cutscene};
+    for mode in [GameMode::Dialog, GameMode::Cutscene] {
+        for category in ["fx", "voambient", "CRambient_ss", "dog_main", "dog_ambient"] {
+            let start = cutscene_start(true, mode, category, 1.0, Some(2.0)).unwrap();
+            assert!(start.cutscene_parameter);
+            assert_eq!(
+                start.scale,
+                if matches!(category, "CRambient_ss" | "dog_main" | "dog_ambient") {
+                    None
+                } else {
+                    Some(2.0)
+                }
+            );
+        }
+        for scale in [0.0, 2.0, f32::NAN] {
+            assert!(cutscene_start(true, mode, "fx", scale, Some(2.0)).is_none());
+        }
+        assert!(cutscene_start(true, mode, "xVOx", 1.0, Some(2.0)).is_none());
+        assert!(cutscene_start(false, mode, "fx", 1.0, Some(2.0)).is_none());
+        assert_eq!(scale_after_cutscene(mode, 2.0), None);
+    }
+    assert_eq!(scale_after_cutscene(GameMode::Explore, 2.0), Some(1.0));
+    assert_eq!(scale_after_cutscene(GameMode::Explore, 1.0), None);
+    assert!(resolves_in_its_group("music/cutscene/switch", "music"));
+    assert!(!resolves_in_its_group("music/Cutscene/switch", "music"));
+    assert!(!resolves_in_its_group("music/cutscene/nested/switch", "music"));
+    assert!(resolves_in_its_group("music/main", "Music"));
+}
+
+/// GetChannelGroupPositionMs 0x005BF313..0x005BF362: first successful
+/// local channel, then recursive child order; zero is a successful position.
+#[test]
+fn channel_position_uses_depth_first_success_including_zero() {
+    use crate::sound_manager::{ChannelGroup, channel_group_position_ms};
+    let mut tree = ChannelGroup {
+        channels: vec![None],
+        groups: vec![
+            ChannelGroup {
+                channels: vec![None],
+                groups: vec![ChannelGroup {
+                    channels: vec![Some(0), Some(500)],
+                    groups: vec![],
+                }],
+            },
+            ChannelGroup {
+                channels: vec![Some(100)],
+                groups: vec![],
+            },
+        ],
+    };
+    assert_eq!(channel_group_position_ms(None), None);
+    assert_eq!(channel_group_position_ms(Some(&ChannelGroup::default())), None);
+    assert_eq!(channel_group_position_ms(Some(&tree)), Some(0));
+    tree.channels.push(Some(700));
+    assert_eq!(channel_group_position_ms(Some(&tree)), Some(700));
+}
+
+/// BuildVoiceOverName 0x007F2BEF uses signed %ld in event, while
+/// 0x007F2CCC constructs the face name unsigned; female existence 0x007F2C57.
+#[test]
+fn voice_names_probe_only_female_variants_and_keep_signed_event_formatting() {
+    use crate::voice_play::build_voice_over_name;
+    let male = build_voice_over_name("bank", u32::MAX, false, |_| panic!("male does not probe"));
+    assert_eq!(
+        (male.event.as_str(), male.line.as_str()),
+        ("bank/VO/-1_m", "4294967295_m")
+    );
+    for exists in [false, true] {
+        let probes = std::cell::Cell::new(0);
+        let voice = build_voice_over_name("bank", 42, true, |path| {
+            assert_eq!(path, "bank/VO/42_f");
+            probes.set(probes.get() + 1);
+            exists
+        });
+        assert_eq!(probes.get(), 1);
+        assert_eq!(voice.line, if exists { "42_f" } else { "42_m" });
+    }
+}
+
+/// PlayVoice 0x00A5DAC5..0x00A5DB64: keep/refuse/resolve order;
+/// emitter 0x00A5DBD7..0x00A5DC05, face sync 0x00A5DCC0..0x00A5DCFB;
+/// position setter 0x00A5CD85 refuses to move a listener-bound voice.
+#[test]
+fn voice_replacement_face_start_and_emitter_rules_compose() {
+    use crate::voice_play::{VoiceStart, play_voice, play_voice_emitter, play_voice_start, voice_follows_model};
+    for keep in [false, true] {
+        for playing in [false, true] {
+            for resolves in [false, true] {
+                let order = play_voice(keep, playing, resolves);
+                let refused = keep && playing;
+                assert_eq!(order.start, !refused && resolves);
+                assert_eq!(order.stop_previous, !refused && (!keep || resolves));
+            }
+        }
+    }
+    for sync in [false, true] {
+        assert_eq!(play_voice_start(true, sync), VoiceStart::Face { voice: sync });
+        assert_eq!(play_voice_start(false, sync), VoiceStart::Now);
+    }
+    let position = Vec3::new(2.0, 3.0, 4.0);
+    let listener = Vec3::new(8.0, 9.0, 10.0);
+    assert_eq!(play_voice_emitter(position, false, listener), Vec3::new(2.0, 3.0, 5.8));
+    assert_eq!(play_voice_emitter(position, true, listener), listener);
+    assert!(voice_follows_model(false));
+    assert!(!voice_follows_model(true));
+}
+
+/// UpdateSoundListener 0x005D663C..0x005D66CD: mode gates, missing
+/// camera/creature and unclamped row-17 blend; SetListenerPosition 0x005B6390.
+#[test]
+fn listener_modes_missing_inputs_and_extrapolating_blend() {
+    use crate::listener::{ListenerPlace, update_sound_listener};
+    let camera_position = Vec3::new(10.0, 20.0, 9.8);
+    let camera = Some(camera_position);
+    let player = Some(Vec3::new(0.0, 0.0, 0.0));
+    for mode in [GameMode::Loading, GameMode::Pregame, GameMode::Invalid] {
+        assert_eq!(
+            update_sound_listener(mode, camera, player, Some(Vec3::new(1.0, 1.0, 1.0)), Some(0.5)),
+            ListenerPlace::At(Vec3::ZERO)
+        );
+    }
+    for mode in [GameMode::Dialog, GameMode::Cutscene] {
+        assert_eq!(
+            update_sound_listener(mode, camera, player, None, Some(0.5)),
+            ListenerPlace::Keep
+        );
+        assert_eq!(
+            update_sound_listener(mode, None, None, camera, None),
+            ListenerPlace::At(camera_position)
+        );
+    }
+    for mode in [GameMode::FlyCam, GameMode::PartyPicker] {
+        assert_eq!(
+            update_sound_listener(mode, camera, player, None, Some(0.0)),
+            ListenerPlace::At(camera_position)
+        );
+    }
+    assert_eq!(
+        update_sound_listener(GameMode::Explore, None, player, None, Some(0.5)),
+        ListenerPlace::At(Vec3::ZERO)
+    );
+    assert_eq!(
+        update_sound_listener(GameMode::Explore, camera, None, None, Some(0.5)),
+        ListenerPlace::At(camera_position)
+    );
+    assert_eq!(
+        update_sound_listener(GameMode::Explore, camera, player, None, None),
+        ListenerPlace::At(camera_position)
+    );
+    for (blend, expected) in [
+        (0.0, Vec3::new(0.0, 0.0, 1.8)),
+        (1.0, camera_position),
+        (2.0, Vec3::new(20.0, 40.0, 17.8)),
+    ] {
+        let ListenerPlace::At(actual) = update_sound_listener(GameMode::Explore, camera, player, None, Some(blend))
+        else {
+            panic!("placed")
+        };
+        assert!((actual - expected).length() < TOLERANCE);
+    }
+}
+
+/// GetNearestPointOnOutline 0x00798DE0..0x00798FC0: closing edge,
+/// clamped projection, degenerate NaN rejection, strict 10000 search limit.
+#[test]
+fn pannable_outline_projection_closes_edges_and_rejects_degenerate_candidates() {
+    use crate::sound_object_pannable::{audio_volume_radius, get_nearest_point_on_outline};
+    let triangle = [Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0), Vec3::new(0.0, 10.0, 0.0)];
+    assert_eq!(
+        get_nearest_point_on_outline(&triangle, Vec3::new(-2.0, 5.0, 0.0)),
+        Vec3::new(0.0, 5.0, 0.0)
+    );
+    assert_eq!(get_nearest_point_on_outline(&[], Vec3::new(1.0, 1.0, 1.0)), Vec3::ZERO);
+    assert_eq!(
+        get_nearest_point_on_outline(&[Vec3::new(1.0, 1.0, 1.0)], Vec3::new(1.0, 1.0, 1.0)),
+        Vec3::ZERO
+    );
+    let edge = [Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)];
+    assert_eq!(
+        get_nearest_point_on_outline(&edge, Vec3::new(1.5, 0.0, 0.0)),
+        Vec3::new(1.5, 0.0, 0.0)
+    );
+    assert_eq!(
+        get_nearest_point_on_outline(&edge, Vec3::new(10_002.0, 0.0, 0.0)),
+        Vec3::ZERO
+    );
+    assert_eq!(audio_volume_radius(Vec3::ZERO, &[]), 4.0);
+    assert_eq!(audio_volume_radius(Vec3::ZERO, &[Vec3::new(3.0, 4.0, 0.0)]), 9.0);
+}
+
+/// Pannable AIUpdate 0x007C2F13 increments before loading/reach gates;
+/// inside 0x007C2FEF positions without a draw, 0x007C3027 waits >=0.06,
+/// 0x007C307F requires strictly >0.25 movement, 0x007C30FC rearms to 0.06.
+#[test]
+fn pannable_ticks_gate_draws_and_place_at_listener_height() {
+    use crate::sound_object_pannable::{Pannable, PannableOrder, PannableRegion};
+    let outline = [Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0)];
+    let region = PannableRegion {
+        at: Vec3::ZERO,
+        radius: 10.0,
+        outline: &outline,
+    };
+    let mut state = Pannable::default();
+    assert_eq!(
+        state.ai_update(
+            0.01,
+            GameMode::Loading,
+            Vec3::new(1.0, 1.0, 1.0),
+            region,
+            10.0,
+            false,
+            || panic!("loading")
+        ),
+        None
+    );
+    assert_eq!(state.timer, 0.01);
+    let listener = Vec3::new(5.0, 2.0, 3.0);
+    assert_eq!(
+        state.ai_update(0.0, GameMode::Explore, listener, region, 10.0, true, || panic!(
+            "inside"
+        )),
+        Some(PannableOrder::Position(listener))
+    );
+    assert_eq!(state.listener_at, Vec3::ZERO);
+    assert_eq!(
+        state.ai_update(
+            0.0,
+            GameMode::Explore,
+            Vec3::new(100.0, 0.0, 0.0),
+            region,
+            10.0,
+            false,
+            || panic!("out of reach")
+        ),
+        None
+    );
+    let order = state.ai_update(0.05, GameMode::Explore, listener, region, 10.0, false, || 99);
+    assert_eq!(
+        order,
+        Some(PannableOrder::Panned {
+            position: Vec3::new(5.0, 0.0, 3.0),
+            orientation: Vec3::new(0.0, 1.0, 0.0)
+        })
+    );
+    assert_eq!(state.listener_at, listener);
+    assert_eq!(state.timer, 0.06);
+    let mut draws = 0;
+    assert_eq!(
+        state.ai_update(0.0, GameMode::Explore, listener, region, 10.0, false, || {
+            draws += 1;
+            0
+        }),
+        None
+    );
+    assert_eq!(draws, 1, "a successful placing leaves the timer due immediately");
+    assert_eq!(state.timer, -0.005);
+    state.timer = 0.06;
+    assert_eq!(
+        state.ai_update(
+            0.0,
+            GameMode::Explore,
+            listener + Vec3::new(0.25, 0.0, 0.0),
+            region,
+            10.0,
+            false,
+            || 0
+        ),
+        None
+    );
+    assert_eq!(state.listener_at, listener);
+}
+
+/// SetPreset 0x005C26FA..0x005C275C starts a fade even when applied
+/// immediately; UpdateFade 0x005C09C9..0x005C0A10 uses fixed 0.33, and
+/// the ordered gate at 0x005C09B0 skips a NaN remaining value next frame.
+#[test]
+fn reverb_fades_restart_even_for_same_name_and_ignore_requested_duration() {
+    use crate::reverb_groups::{ReverbApply, ReverbGroups};
+    for time in [-1.0, f32::NAN, 0.0, 9.0] {
+        let mut groups = ReverbGroups::default();
+        assert_eq!(groups.set_reverb_channel_group_preset(0, "hall", time), None);
+        assert_eq!(groups.set_reverb_channel_group_preset(4, "hall", time), None);
+        let apply = if time == 0.0 {
+            ReverbApply::Now
+        } else {
+            ReverbApply::Fade
+        };
+        assert_eq!(groups.set_reverb_channel_group_preset(1, "hall", time), Some(apply));
+        let sent = groups.update_fade(0.165);
+        assert_eq!(sent, [(1, 0.5)]);
+        groups.set_reverb_channel_group_preset(1, "hall", time);
+        assert_eq!(groups.last_set(1).count, 2);
+        assert_eq!(groups.fade_progress(1), Some(0.0));
+        assert_eq!(groups.update_fade(1.0), [(1, 1.0)]);
+        assert!(groups.update_fade(0.1).is_empty());
+    }
+    let mut groups = ReverbGroups::default();
+    groups.set_reverb_channel_group_preset(1, "hall", 1.0);
+    assert!(groups.update_fade(f32::NAN)[0].1.is_nan());
+    assert!(groups.update_fade(0.1).is_empty());
+}
+
+/// SetReverb 0x005C35F0 swaps the old primary into a matching slave
+/// with -1; SetReverbPresets 0x005C37F0 clears missing names. ApplyReverbInstance
+/// 0x005C1B40 preserves audio_cat paths before dry/default/preset routing.
+#[test]
+fn reverb_group_swaps_preserve_event_send_routing() {
+    use crate::reverb_groups::{ReverbApply, ReverbSend, reverb_dry, reverb_send};
+    let mut groups = ReverbGroups::default();
+    groups.set_reverb_presets(&["outside".into(), "hall".into(), "closet".into(), "ignored".into()]);
+    assert_eq!(
+        reverb_send("bank/fx/fire", "hall", false, &groups),
+        ReverbSend::Instance(1)
+    );
+    groups.set_reverb("hall", 0.0);
+    assert_eq!(
+        (groups.name(1), groups.name(2), groups.name(3)),
+        ("hall", "outside", "closet")
+    );
+    assert_eq!(groups.last_set(1).apply, Some(ReverbApply::Now));
+    assert_eq!(groups.last_set(2).apply, Some(ReverbApply::Fade));
+    assert_eq!(
+        reverb_send("bank/fx/fire", "outside", false, &groups),
+        ReverbSend::Instance(1)
+    );
+    assert_eq!(
+        reverb_send("bank/fx/fire", "missing", false, &groups),
+        ReverbSend::Instance(0)
+    );
+    assert_eq!(reverb_send("bank/fx/fire", "", false, &groups), ReverbSend::Instance(0));
+    assert_eq!(
+        reverb_send("audio_categories/duck", "hall", true, &groups),
+        ReverbSend::Authored
+    );
+    assert_eq!(reverb_send("bank/fx/fire", "hall", true, &groups), ReverbSend::Dry);
+    for parent in ["gui", "music", "master"] {
+        assert!(reverb_dry(&format!("bank/{parent}/event"), false));
+    }
+    assert!(!reverb_dry("bank/GUI/event", false));
+    assert!(reverb_dry("bank/fx/event", true));
+    groups.set_reverb_presets(&["only".into()]);
+    assert_eq!((groups.name(1), groups.name(2), groups.name(3)), ("only", "", ""));
+}
+
+/// RebuildReverbPresetList 0x006867D3/0x006867E7 weights 1/0.15,
+/// caps at three. GetReverbPresetAtPoint 0x0067DDD4 keeps first equal,
+/// ignores unordered and rectangles >=9,999,999; includes sounds regions.
+#[test]
+fn reverb_region_ranking_and_point_selection_have_distinct_rules() {
+    use crate::reverb_regions::{reverb_preset_at, reverb_preset_at_point};
+    let region = |id, kind, preset: &str| ReverbRegion {
+        id,
+        kind,
+        preset: preset.into(),
+        outline: square_at(0.0, 0.0, 2.0),
+    };
+    let area = AreaReverb::new(
+        "outside",
+        vec![
+            region(1, ReverbRegionKind::Reverb, "z"),
+            region(2, ReverbRegionKind::Reverb, "a"),
+            region(3, ReverbRegionKind::Sounds, "sound"),
+            region(4, ReverbRegionKind::Reverb, ""),
+            region(5, ReverbRegionKind::Reverb, "outside"),
+        ],
+    );
+    assert_eq!(area.presets(), ["outside", "a", "z"]);
+    assert_eq!(
+        reverb_preset_at("own", [("a", true, 2.0, 3.0), ("b", true, 3.0, 2.0)]),
+        "a"
+    );
+    assert_eq!(
+        reverb_preset_at(
+            "own",
+            [
+                ("nan", true, f32::NAN, 1.0),
+                ("limit", true, 9_999_999.0, 1.0),
+                ("absent", false, 0.0, 0.0)
+            ]
+        ),
+        "own"
+    );
+    let big = square_at(0.0, 0.0, 5.0);
+    let small = square_at(0.0, 0.0, 1.0);
+    assert_eq!(
+        reverb_preset_at_point(
+            "own",
+            [
+                (2, small.as_slice(), "music"),
+                (3, big.as_slice(), "hall"),
+                (4, small.as_slice(), "sound")
+            ],
+            Vec2::ZERO
+        ),
+        "sound"
+    );
+}
+
+/// UpdateTriggersAtListener 0x00682020 enters before exiting;
+/// OnEnter 0x0079B3D0 pushes; OnExit 0x0079AB70 restores newest survivor.
+#[test]
+fn reverb_region_crossings_do_not_reenter_held_regions_or_restore_an_exited_one() {
+    let region = |id, preset: &str, x| ReverbRegion {
+        id,
+        kind: ReverbRegionKind::Reverb,
+        preset: preset.into(),
+        outline: square_at(x, 0.0, 3.0),
+    };
+    let mut area = AreaReverb::new("outside", vec![region(1, "left", 0.0), region(2, "right", 4.0)]);
+    let mut groups = ReverbGroups::default();
+    area.make_current(&mut groups);
+    for (x, stack, preset) in [
+        (0.0, vec![1], "left"),
+        (2.0, vec![1, 2], "right"),
+        (4.0, vec![2], "right"),
+        (20.0, vec![], "outside"),
+    ] {
+        area.update_at_listener(Vec2::new(x, 0.0), &mut groups);
+        assert_eq!(area.stack(), stack);
+        assert_eq!(groups.name(1), preset);
+        let sets = groups.last_set(1);
+        area.update_at_listener(Vec2::new(x, 0.0), &mut groups);
+        assert_eq!(groups.last_set(1), sets, "stationary listener does not restart fade");
+    }
+    area.update_at_listener(Vec2::ZERO, &mut groups);
+    area.update_at_listener(Vec2::new(4.0, 0.0), &mut groups);
+    assert_eq!(area.stack(), [2], "enter right before removing left");
+    assert_eq!(groups.name(1), "right");
+}
+
+/// ActionSound::Update 0x007D3193..0x007D31CF: normalize in double,
+/// round once, clamp maximum then minimum, leave unordered unchanged.
+#[test]
+fn cutscene_parameter_curve_clamps_in_executable_order() {
+    use crate::event_parameters::cut_curve_value;
+    for (curve, expected) in [
+        (-200.0, 0.0),
+        (-100.0, 0.0),
+        (-50.0, 0.5),
+        (0.0, 1.0),
+        (100.0, 1.0),
+        (f32::INFINITY, 1.0),
+        (f32::NEG_INFINITY, 0.0),
+    ] {
+        assert_eq!(cut_curve_value(curve, 0.0, 1.0), expected);
+    }
+    assert_eq!(cut_curve_value(-50.0, 0.8, 0.2), 0.8, "minimum clamp runs last");
+    assert!(cut_curve_value(f32::NAN, 0.0, 1.0).is_nan());
+    assert_eq!(cut_curve_value(-50.0, f32::NAN, f32::NAN), 0.5);
+}
+
+/// SoundManager::Update 0x005BDA82 keeps silent instances strictly
+/// before range end; 0x005BDB57..0x005BDB6A stops playing at max+3
+/// in double, including equality but excluding unordered.
+#[test]
+fn time_parameter_lifetime_uses_distinct_silent_and_playing_boundaries() {
+    use crate::event_parameters::{keeps_silent_instance, stops_playing_instance};
+    for (seconds, keep, stop) in [
+        (4.0_f32.next_down(), true, false),
+        (4.0, false, false),
+        (7.0_f32.next_down(), false, false),
+        (7.0, false, true),
+        (f32::NAN, false, false),
+    ] {
+        assert_eq!(keeps_silent_instance(seconds, Some(4.0)), keep);
+        assert_eq!(stops_playing_instance(seconds, Some(4.0)), stop);
+        assert!(!keeps_silent_instance(seconds, None));
+        assert!(!stops_playing_instance(seconds, None));
+        assert!(!keeps_silent_instance(seconds, Some(f32::NAN)));
+        assert!(!stops_playing_instance(seconds, Some(f32::NAN)));
+    }
+    // At 2^25 the f32 sum would round max+3 up to max+4. The binary
+    // compares the unrounded double sum, so this still stops only at +4.
+    let max = 33_554_432.0_f32;
+    assert!(!stops_playing_instance(max, Some(max)));
+    assert!(stops_playing_instance(max.next_up(), Some(max)));
+}
+
+/// SetSoundMaterials 0x006A0C8B..0x006A0CA9: signed comparisons keep
+/// 10..13, 16..18 and 23..25; every other material becomes Flesh (16).
+#[test]
+fn movement_armour_materials_keep_only_the_supported_table_rows() {
+    use crate::movement_sounds::clamp_armour;
+    for material in (0..=30).chain([i32::MIN, -1, i32::MAX]) {
+        let expected = if [10, 11, 12, 13, 16, 17, 18, 23, 24, 25].contains(&material) {
+            material
+        } else {
+            16
+        };
+        assert_eq!(clamp_armour(material), expected, "material {material}");
+    }
+}

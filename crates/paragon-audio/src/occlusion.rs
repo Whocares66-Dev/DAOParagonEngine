@@ -172,17 +172,17 @@ impl OcclusionState {
     /// occludable byte, the mode, the instance being 3-D: the caller's). At its start a sound beyond 1.25 times its max
     /// distance is not tested (0x005B72BF, the double at 0x00AFEBD0). Later one the event reports inaudible, whose
     /// occlusion is not 1.0, is not tested and snaps at its next test (0x005B730A, 0x005B72F9, 0x005B7306); at its
-    /// start it is. A ray of no length (0.05 or less, 0x005B7370) gives occlusion 0; else the roll against
+    /// start it is. A ray of no length (0.05 or less, or NaN, 0x005B7370) gives occlusion 0; else the roll against
     /// `s_testPercent` (0x005B7385) lets the ray be cast or not.
     pub fn test_occlusion(&mut self, at_start: bool, i: &TestInputs) -> Verdict {
         if at_start && f64::from(i.max) * START_REACH < f64::from(i.start_distance) {
             return Verdict::Return;
         }
-        if i.audibility <= 0.0 && i.occlusion != 1.0 && !at_start {
+        if (i.audibility.is_nan() || i.audibility <= 0.0) && i.occlusion != 1.0 && !at_start {
             self.snap = true;
             return Verdict::Return;
         }
-        if f64::from(i.ray_length) <= f64::from(NEAR) {
+        if i.ray_length.is_nan() || f64::from(i.ray_length) <= f64::from(NEAR) {
             Verdict::Clear
         } else if TEST_PERCENT < i.roll {
             Verdict::Return
@@ -214,14 +214,16 @@ impl OcclusionState {
         }
         if 0.0 < dt {
             let step = f64::from(dt) * f64::from(SPEED);
-            if self.applied <= self.target {
-                self.applied = (step + f64::from(self.applied)) as f32;
-                if self.applied <= self.target {
+            if self.applied > self.target {
+                self.applied = (f64::from(self.applied) - step) as f32;
+                // 0x005B6F05: unordered, like equality, keeps the moved value.
+                if self.applied.partial_cmp(&self.target) != Some(std::cmp::Ordering::Less) {
                     return;
                 }
             } else {
-                self.applied = (f64::from(self.applied) - step) as f32;
-                if self.target <= self.applied {
+                self.applied = (step + f64::from(self.applied)) as f32;
+                // 0x005B6F27: only an ordered overshoot snaps to the target.
+                if self.applied.partial_cmp(&self.target) != Some(std::cmp::Ordering::Greater) {
                     return;
                 }
             }

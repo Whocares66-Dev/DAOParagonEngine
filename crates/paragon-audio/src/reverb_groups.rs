@@ -146,7 +146,8 @@ impl ReverbGroups {
     pub fn update_fade(&mut self, dt: f32) -> Vec<(usize, f64)> {
         let mut sent = Vec::new();
         for (g, slot) in self.remaining.iter_mut().enumerate().skip(1) {
-            if *slot <= 0.0 {
+            // 0x005C09B0: the ordered positive gate skips NaN as well as <=0.
+            if slot.is_nan() || *slot <= 0.0 {
                 continue;
             }
             let remaining = (f64::from(*slot) - f64::from(dt) / f64::from(REVERB_BLEND_S)) as f32;
