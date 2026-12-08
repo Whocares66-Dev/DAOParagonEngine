@@ -1,5 +1,6 @@
 //! `CCCreature::SetShownInRoom` and the cutscene's suspend and resume.
 
+use crate::world::state::object::model_state::ModelState;
 use crate::world::state::object::place::Place;
 use crate::world::state::object::{Object, ObjectType};
 use crate::world::state::object_table::ObjectId;
@@ -74,18 +75,18 @@ pub fn holder_emits(world: &crate::world::World, holder: Option<u32>) -> bool {
 /// at 0x0074D9F7 and 0x0074DA10, [`crate::world::objects::placeables::placeable_ai_update`]), over what a cut wrote.
 pub fn set_shown_in_room(world: &mut crate::world::World, creature: u32, shown: bool) -> bool {
     let is_creature = world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature);
-    let changed = match world.model_state_mut(creature) {
-        Some(m) if m.shown_in_room != shown => {
-            m.shown_in_room = shown;
-            true
-        }
-        _ => false,
-    };
+    let changed = world
+        .model_state_mut(creature)
+        .is_some_and(|model| set_model_shown_in_room(model, shown));
     let turned_on = changed && shown && is_creature;
     if turned_on {
         crate::game::creature_throttle::store(world, creature, true); // 0x006A0EC0
     }
     turned_on
+}
+
+pub(crate) fn set_model_shown_in_room(model: &mut ModelState, shown: bool) -> bool {
+    std::mem::replace(&mut model.shown_in_room, shown) != shown
 }
 
 /// The client update's own call of it (`CCCreature::RefreshIsInParty` 0x006BD4D0, 0x006BD591-0x006BD5D0, after the

@@ -84,9 +84,7 @@ pub(crate) fn get_nearest_objects(
     include_self: bool,
     what: &Nearest,
 ) -> Vec<Value> {
-    let seen = world
-        .creature(from)
-        .map_or_default(|c| c.perception.perceived().collect::<Vec<_>>());
+    let perception = perceived.then(|| world.creature(from)).flatten().map(|c| &c.perception);
     let passes = |o: &crate::world::state::object::Object| {
         (world
             .activity(o.id)
@@ -97,7 +95,7 @@ pub(crate) fn get_nearest_objects(
             && (what.group == -1 || world.standing(o.id).is_some_and(|s| s.allegiance.group == what.group))
             && (!what.hostile || combat::hostile_to(world, o.id, from))
             && (!living || world.health_of(o.id) > 0)
-            && (!perceived || seen.contains(&o.id))
+            && (!perceived || perception.is_some_and(|p| p.perceives(o.id)))
     };
     // GetNearestObjects (0x006849C0): the area's list sorted by x, the source found in it (0x00684AEE and 0x00684B02:
     // none, no result), the source first at distance 0 with include_self when it passes the filter, then the list
