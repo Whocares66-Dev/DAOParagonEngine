@@ -6,6 +6,7 @@ use crate::world::World;
 use crate::world::state::object::place::Place;
 use crate::world::state::object::{Object, ObjectType};
 use crate::world::state::object_table::ObjectId;
+use std::ops::Bound::{Excluded, Unbounded};
 
 /// An object's group (`GetGroupId`): -1 where none is given (`CCObject` constructor 0x00699670, +0x3C0).
 pub(crate) fn group(world: &World, id: u32) -> i32 {
@@ -16,6 +17,32 @@ pub(crate) fn group(world: &World, id: u32) -> i32 {
 fn put_pending(world: &mut World, perceiver: u32, other: u32) {
     if let Some(p) = world.creature_mut(perceiver) {
         p.perception.announce_again(other);
+    }
+}
+
+/// Appends the matching perceived ids directly to the creature's announcement list, in ascending order.
+fn queue_perceived(world: &mut World, creature: u32, matches: impl Fn(&World, u32) -> bool) {
+    let eligible = |world: &World, id| combat::is_creature(world, id) && matches(world, id);
+    let Some(first) = world
+        .creature(creature)
+        .and_then(|me| me.perception.perceived().find(|&id| eligible(world, id)))
+    else {
+        return;
+    };
+    let Some(me) = world.creature_mut(creature) else { return };
+    let mut pending = std::mem::take(&mut me.perception.pending);
+    pending.push(first);
+    if let Some(me) = world.creature(creature) {
+        pending.extend(
+            me.perception
+                .perceived
+                .range((Excluded(first), Unbounded))
+                .copied()
+                .filter(|&id| eligible(world, id)),
+        );
+    }
+    if let Some(me) = world.creature_mut(creature) {
+        me.perception.pending = pending;
     }
 }
 
@@ -54,15 +81,7 @@ pub(crate) fn group_hostility_changed(world: &mut World, a: i32, b: i32) {
 /// its cached IsHostile (+0x4E8, 0x006B8531) becomes its hostility to that group, its override counted
 /// (`IsCreatureHostileToGroup` 0x0064B9E0).
 fn queue_perceived_of_group(world: &mut World, creature: u32, of: i32) {
-    let Some(me) = world.creature(creature) else { return };
-    let queued: Vec<u32> = me
-        .perception
-        .perceived()
-        .filter(|&p| combat::is_creature(world, p) && group(world, p) == of)
-        .collect();
-    for p in queued {
-        put_pending(world, creature, p);
-    }
+    queue_perceived(world, creature, |world, id| group(world, id) == of);
     if of == crate::game::party::membership::PARTY_GROUP {
         let hostile = combat::hostile_to_group(world, of, creature);
         if let Some(o) = world.creature_mut(creature) {
@@ -91,30 +110,18 @@ pub fn cache_hostility(world: &mut World, creature: u32) {
 /// perceives it and whose group's hostility differs puts it on its own.
 pub(crate) fn group_changed(world: &mut World, creature: u32, old: i32) {
     cache_hostility(world, creature);
-    let Some(me) = world.creature(creature) else { return };
-    let new = group(world, creature);
-    let differs = |g: i32| world.hostile(g, old) != world.hostile(g, new);
-    let mine: Vec<u32> = me
-        .perception
-        .perceived()
-        .filter(|&p| combat::is_creature(world, p) && differs(group(world, p)))
-        .collect();
-    let theirs: Vec<u32> = world.area(creature).map_or_else(Vec::new, |area| {
-        world
-            .mobile_objects(area)
-            .iter()
-            .copied()
-            .filter(|&id| {
-                world.creature(id).is_some_and(|c| c.perception.perceives(creature)) && differs(group(world, id))
-            })
-            .collect()
-    });
-    if let Some(p) = world.creature_mut(creature) {
-        for id in mine {
-            p.perception.announce_again(id);
-        }
+    if world.creature(creature).is_none() {
+        return;
     }
-    for id in theirs {
-        put_pending(world, id, creature);
+    let new = group(world, creature);
+    let differs = |world: &World, g: i32| world.hostile(g, old) != world.hostile(g, new);
+    queue_perceived(world, creature, |world, id| differs(world, group(world, id)));
+    let Some(area) = world.area(creature) else { return };
+    // Appending an announcement changes only the recipient's pending list, so the area's order stays valid.
+    for index in 0..world.mobile_objects(area).len() {
+        let id = world.mobile_objects(area)[index];
+        if world.creature(id).is_some_and(|c| c.perception.perceives(creature)) && differs(world, group(world, id)) {
+            put_pending(world, id, creature);
+        }
     }
 }
