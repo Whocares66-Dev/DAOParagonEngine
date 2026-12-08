@@ -97,7 +97,12 @@ pub fn register_compute_assets(app: &mut App) {
 
 impl Plugin for VfxComputePlugin {
     fn build(&self, app: &mut App) {
-        register_compute_assets(app);
+        if app
+            .world()
+            .contains_resource::<bevy::asset::io::embedded::EmbeddedAssetRegistry>()
+        {
+            register_compute_assets(app);
+        }
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
             render
                 .init_resource::<ComputeJobs>()
