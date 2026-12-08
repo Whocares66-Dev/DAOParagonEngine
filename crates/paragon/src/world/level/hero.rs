@@ -11,11 +11,13 @@ use crate::world::level::drawing::DrawAssets;
 use crate::world::level::lights::{LevelLights, ObjectLighting};
 use crate::world::level::redraw::{HeroDrawnFrom, Redraw};
 use crate::world::level::{Install, LevelRoot, MaterialDefinitions, ShownArea, StartAt};
-use bevy::ecs::system::{SystemParam, SystemState};
+use bevy::ecs::system::SystemParam;
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use paragon_core::ai::pathfinding::area_grids::AreaGrids;
 use paragon_core::animation::clip_set::Sampling;
+use paragon_core::scripting::value::OBJECT_INVALID;
 use paragon_data::tables::Tables;
 
 /// The creature walked from clicks (spawn_character's), apart from the area's creatures, who
@@ -149,13 +151,18 @@ fn walker_clips(
 /// armour, hm_arm_hvya_0, unless said), at PARAGON_START ("x,y" in the level) or the walkable cell
 /// nearest the grid's middle, with PARAGON_WALK's clip as its walk cycle (mov.walkf.ani, the
 /// humanoid walk, unless said; the ogre's own are in enciphered add-in archives).
-pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
+pub fn spawn_character(mut params: ParamSet<(&World, Option<HeroDraw>)>) {
+    let world = params.p0();
     // What the rules give the drawing, read first: the walk grid of the area shown and the start on it, the hero, its
     // looks and its model's level.
     let Some(w) = rules::has_rules(world).then(|| rules::rules(world)) else {
         return;
     };
-    let Some(grid) = crate::movement::walk::shown_grid(w, world.get_resource::<ShownArea>()) else {
+    let area = world
+        .get_resource::<ShownArea>()
+        .and_then(|area| area.0)
+        .unwrap_or(OBJECT_INVALID);
+    let Some(grid) = world.get_resource::<AreaGrids>().and_then(|grids| grids.get(area)) else {
         return;
     };
     let _phase = paragon_assets::profile::phase("spawn_character (self)");
@@ -165,8 +172,9 @@ pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
         std::env::var("PARAGON_START")
             .ok()
             .and_then(|s| {
-                let v: Vec<f32> = s.split(',').filter_map(|v| v.trim().parse().ok()).collect();
-                (v.len() == 2).then(|| Vec2::new(v[0], v[1]))
+                let mut coordinates = s.split(',').filter_map(|v| v.trim().parse().ok());
+                let start = Vec2::new(coordinates.next()?, coordinates.next()?);
+                coordinates.next().is_none().then_some(start)
             })
             .or_else(|| {
                 let middle = (grid.rows / 2, grid.columns / 2);
@@ -189,11 +197,8 @@ pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
     // level.
     let model_lod =
         paragon_core::rendering::model_node::lod_of_band(paragon_core::rendering::lod_band::band(w, hero)) as i32;
-    // Where a hero drawn anew is put and how it faces, for the rules' place once it is drawn.
-    let mut started = None;
-    // The loader holds the asset stores until it is dropped, at this scope's end, before the commands are applied.
-    {
-        let Ok(HeroDraw {
+    let (mut commands, started) = {
+        let Some(HeroDraw {
             mut commands,
             install,
             definitions,
@@ -208,7 +213,7 @@ pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
             mut graphs,
             redraw,
             mut drawn,
-        }) = params.get_mut(world)
+        }) = params.p1()
         else {
             return;
         };
@@ -223,7 +228,7 @@ pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
         // PARAGON_CHARACTER's model or template, else the hero as character creation made it, else a
         // placeholder model.
         let chosen = std::env::var("PARAGON_CHARACTER").ok();
-        let hero_look = chosen.is_none().then(|| current_look.clone()).flatten();
+        let hero_look = chosen.is_none().then_some(current_look.as_ref()).flatten();
         let file = chosen.unwrap_or_else(|| {
             if hero_look.is_some() {
                 "hero".into()
@@ -237,16 +242,13 @@ pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
             assets.loader(&install.0, &definitions.0, &defaults, *look, level_lights.as_deref());
         let walker = match redraw {
             Some(entity) => {
-                commands
-                    .entity(entity)
-                    .insert((Name::new(format!("character {file}")), HeroDrawnFrom(current_look)));
+                commands.entity(entity).insert(Name::new(format!("character {file}")));
                 entity
             }
             None => commands
                 .spawn((
                     Name::new(format!("character {file}")),
                     Player,
-                    HeroDrawnFrom(current_look),
                     Transform::from_translation(at),
                     Visibility::default(),
                     ChildOf(root),
@@ -273,10 +275,11 @@ pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
             &mut bindposes,
             walker,
             &file,
-            hero_look.as_ref(),
+            hero_look,
             &lighting,
             Some(walker),
         );
+        commands.entity(walker).insert(HeroDrawnFrom(current_look));
         let mut state = Walker::default();
         // Turned as the waypoint it arrives at is, as a creature an area places is (not one drawn again: it keeps its
         // turn).
@@ -595,9 +598,7 @@ pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
             install.0.anim_clip(appearance, built.gender, 56),
             install.0.anim_clip(appearance, built.gender, 70)
         );
-        if redraw.is_none() {
-            started = Some((at, state.orientation));
-        }
+        let orientation = state.orientation;
         match redraw.and_then(|e| drawn.get_mut(e).ok()) {
             Some((_, performer, Some(mut kept))) => {
                 kept.refigure(state);
@@ -618,13 +619,17 @@ pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
             built.models.len(),
             built.drawn
         );
-    }
-    params.apply(world);
-    // The hero's place is the rules', which its drawing follows from now on (scripting/performer/places.rs
-    // `draw_places`): a hero drawn anew is put there where it was drawn and facing as its walker does (the start's
-    // place, a load's, an arrival's), as the transition puts it (`put_hero`). One drawn again stands where it is.
+        (commands, redraw.is_none().then_some((at, orientation)))
+    };
+    // The start's place becomes authoritative once the drawing exists. A redrawn hero keeps its place.
     if let Some((at, orientation)) = started {
-        paragon_core::world::transition::put_hero(rules::rules_mut(world), at.core(), orientation.to_angle());
+        commands.queue(move |world: &mut World| {
+            paragon_core::world::transition::put_hero(
+                paragon_core::world::World::from_ecs_mut(world),
+                at.core(),
+                orientation.to_angle(),
+            );
+        });
     }
 }
 

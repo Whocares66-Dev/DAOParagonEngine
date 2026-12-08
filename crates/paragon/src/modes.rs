@@ -19,7 +19,7 @@
 //! The rules for what reads it:
 //! - No system of a transition schedule (`OnEnter`, `OnExit` or `OnTransition` of `GameMode` or [`ExploreOrCombat`], or
 //!   a reader of `StateTransitionEvent<GameMode>` in `StateTransition`) writes the rules' world (a `ResMut` of their
-//!   state or of one of their resources, or `rules_mut` in an exclusive system): the switch's scripts and random draws
+//!   state or of one of their resources): the switch's scripts and random draws
 //!   are core's, inside the switch, in the exe's order.
 //! - Event 60 (`GAMEMODE_CHANGE`) stays core's, delivered inside the switch after the HUD (0x00641F72): never a reader
 //!   of `StateTransitionEvent`, which `OnTransition` precedes and the enter's scripts would have run before.
@@ -29,10 +29,9 @@
 //!   already dropped an unforced request for the current mode, so a switch it made, a forced re-entry of the current
 //!   mode included, is a leave and an enter.
 
-#[cfg(test)]
-use crate::scripting::rules;
 use bevy::prelude::*;
 use bevy::state::app::StatesPlugin;
+use paragon_core::game_modes::game_mode_controller::GameModeController;
 pub use paragon_core::game_modes::game_mode_controller::publish_switch;
 pub use paragon_core::gui::ExploreOrCombat;
 use paragon_core::gui::GameMode;
@@ -46,17 +45,17 @@ impl Plugin for ModesPlugin {
         if !app.is_plugin_added::<StatesPlugin>() {
             app.add_plugins(StatesPlugin);
         }
-        let world = app.world();
-        let mode = world
-            .get_resource::<paragon_core::game_modes::game_mode_controller::GameModeController>()
-            .map_or_default(paragon_core::game_modes::game_mode_controller::GameModeController::mode);
+        let mode = app
+            .world()
+            .get_resource::<GameModeController>()
+            .map_or_default(GameModeController::mode);
         app.insert_state(mode).add_computed_state::<ExploreOrCombat>();
     }
 }
 
 /// A run condition: the published mode answers `rule`, one of core's answers of a mode (`GameMode`); false with no
 /// published mode.
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+#[cfg(feature = "gui")]
 pub fn mode_is(rule: fn(GameMode) -> bool) -> impl FnMut(Option<Res<State<GameMode>>>) -> bool + Clone {
     move |mode: Option<Res<State<GameMode>>>| mode.is_some_and(|mode| rule(*mode.get()))
 }
@@ -66,9 +65,9 @@ pub fn mode_is(rule: fn(GameMode) -> bool) -> impl FnMut(Option<Res<State<GameMo
 #[cfg(test)]
 pub fn enter_for_test(world: &mut World, mode: GameMode) {
     let left = {
-        let script = rules::rules_mut(world);
-        let left = script.game_mode_controller().mode();
-        script.game_mode_controller_mut().set_mode_for_test(mode);
+        let mut controller = world.resource_mut::<GameModeController>();
+        let left = controller.mode();
+        controller.set_mode_for_test(mode);
         left
     };
     publish_switch(
@@ -81,7 +80,8 @@ pub fn enter_for_test(world: &mut World, mode: GameMode) {
 /// frame's head publishes it.
 #[cfg(test)]
 pub fn update_for_test(world: &mut World) {
-    let switch = rules::rules_mut(world).update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
+    let switch = paragon_core::world::World::from_ecs_mut(world)
+        .update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
     if let Some(switch) = switch {
         publish_switch(world, switch);
     }
@@ -90,6 +90,7 @@ pub fn update_for_test(world: &mut World) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scripting::rules;
     use crate::scripting::world_pass::{
         ClientPass, ClientProjectiles, CreatureStatue, CreatureStep, CreatureTwitch, FrameSwitched,
     };
@@ -127,9 +128,7 @@ mod tests {
             })
             .add_systems(
                 ClientPass,
-                |state: Res<State<GameMode>>,
-                 controller: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
-                 mut seen: ResMut<Seen>| {
+                |state: Res<State<GameMode>>, controller: Res<GameModeController>, mut seen: ResMut<Seen>| {
                     let enters = seen.enters;
                     seen.client.push((*state.get(), controller.mode(), enters));
                 },
@@ -163,7 +162,9 @@ mod tests {
                 "no request: no switch"
             );
         }
-        rules::rules_mut(app.world_mut()).set_game_mode(GameMode::PartyPicker, false);
+        app.world_mut()
+            .resource_mut::<GameModeController>()
+            .set_game_mode(GameMode::PartyPicker, false, None);
         app.update();
         {
             let seen = app.world().resource::<Seen>();
@@ -213,7 +214,9 @@ mod tests {
             });
         app.update();
         app.world_mut().resource_mut::<Hooks>().0.clear();
-        rules::rules_mut(app.world_mut()).set_game_mode(GameMode::Explore, true);
+        app.world_mut()
+            .resource_mut::<GameModeController>()
+            .set_game_mode(GameMode::Explore, true, None);
         update_for_test(app.world_mut());
         assert_eq!(
             app.world().resource::<Hooks>().0,
@@ -305,13 +308,14 @@ mod tests {
     /// `host`, its switch published, then the app's frame. Asserts the published mode is core's, and the mode left
     /// core's too where there was a switch; answers the mode.
     fn frame(app: &mut App, host: &mut Host, ask: impl FnOnce(&mut paragon_core::world::World)) -> GameMode {
-        ask(rules::rules_mut(app.world_mut()));
-        let switch = rules::rules_mut(app.world_mut()).update_game_mode(host);
+        let rules = paragon_core::world::World::from_ecs_mut(app.world_mut());
+        ask(rules);
+        let switch = rules.update_game_mode(host);
         if let Some(switch) = switch {
             publish_switch(app.world_mut(), switch);
         }
         app.update();
-        let controller = rules::rules(app.world()).game_mode_controller();
+        let controller = app.world().resource::<GameModeController>();
         let (mode, left) = (controller.mode(), controller.previous_mode());
         assert_eq!(
             *app.world().resource::<State<GameMode>>().get(),

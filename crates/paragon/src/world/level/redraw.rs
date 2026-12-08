@@ -11,7 +11,7 @@ use paragon_core::game::items::ItemData;
 use paragon_core::game::items::list_item_location::Holdings;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object::model_state::ModelState;
-use paragon_core::world::state::object_table::Objects;
+use paragon_core::world::state::object_table::{ObjectId, Objects};
 
 /// A creature whose appearance the scripts changed (a shape taken, SetAppearanceType) let go, for
 /// draw_made to draw again from its appearance; the hero is redrawn in place (redraw_hero). A frame in which no object
@@ -46,7 +46,7 @@ pub struct DrawnWorn(Option<i32>);
 /// `RefreshWeaponStyleTrees` 0x006B8D40), so a creature whose hands hold others than these is drawn again
 /// (`redraw_worn`), as `OnItemEquipped` rebuilds the model and the trees (0x006C16E0).
 #[derive(Component, PartialEq, Eq)]
-pub struct DrawnHands(Vec<(i32, u32)>);
+pub struct DrawnHands([Option<u32>; 2]);
 
 /// A creature to be drawn again where it stands (`redraw_worn`), its entity kept, as a cut holds it: `draw_figures`
 /// dresses it, in these looks.
@@ -87,27 +87,17 @@ pub fn redraw_worn(
         };
         let now = creature.and_then(|c| c.cut_worn);
         let was = drawn.and_then(|d| d.0);
-        let held = DrawnHands(
-            [0, 1]
-                .into_iter()
-                .filter_map(|slot| worn.equipped.get(&slot).map(|&item| (slot, item)))
-                .collect(),
-        );
+        let held = DrawnHands([0, 1].map(|slot| worn.equipped.get(&slot).copied()));
         // The first look at a creature takes the hands it was drawn with; a change after that is a weapon switch or an
         // equip.
-        let rearmed = if let Some(drawn) = hands {
-            *drawn != held
-        } else {
-            commands.entity(entity).insert(DrawnHands(held.0.clone()));
-            false
-        };
+        let rearmed = hands.is_some_and(|drawn| *drawn != held);
+        if hands.is_none() || rearmed {
+            commands.entity(entity).insert(held);
+        }
         if now == was && !rearmed {
             continue;
         }
         commands.entity(entity).insert(DrawnWorn(now));
-        if rearmed {
-            commands.entity(entity).insert(held);
-        }
         // Its template in what it has equipped, whatever way it is drawn; a shape taken (no template's looks) is not
         // touched.
         let equipment = worn
@@ -183,10 +173,16 @@ pub(super) fn keep_through_redress(
     }
     let mut pause = performer.pause;
     // `BuildModel` ends with `SetupMovementPath` (0x006BE2C7): the controller takes the model's level now.
-    let level = crate::scripting::objects::drawn_id(e.world(), e.id())
-        .zip(rules::has_rules(e.world()).then(|| rules::rules(e.world())))
-        .map(|(id, w)| {
-            paragon_core::rendering::model_node::lod_of_band(paragon_core::rendering::lod_band::band(w, id)) as i32
+    let level = e
+        .get::<Draws>()
+        .map(|draws| draws.0)
+        .filter(|&object| rules::has_rules(e.world()) && e.world().get::<ObjectId>(object).is_some())
+        .map(|object| {
+            let band = e
+                .world()
+                .get::<CreatureData>(object)
+                .and_then(|creature| creature.model_levels.level);
+            paragon_core::rendering::model_node::lod_of_band(band) as i32
         });
     if let Some(mut walker) = e.get_mut::<Walker>() {
         let new = std::mem::replace(&mut *walker, old_walk);
@@ -246,41 +242,41 @@ pub(super) fn keep_through_redress(
 
 /// The hero redrawn where it stands when its looks change: its appearance (a shape taken) or what
 /// it has equipped.
-pub fn redraw_hero(world: &mut World) {
-    // A hero made again (`ResetForCharGen` 0x0069E120 deletes the hero and makes a new creature) is the one walked: the
-    // walked entity is made its drawing. So is one whose hero has another entity under the same id (a world moved in
-    // keeps the ids, not the entities, and the old entity's despawn took the drawing's `Draws` off).
-    let hero = rules::rules(world).hero();
-    let object = world.get_resource::<Objects>().and_then(|table| table.entity(hero));
-    let mut walked = world.query_filtered::<(Entity, Option<&Draws>), With<Player>>();
-    let moved: Vec<Entity> = walked
-        .iter(world)
-        .filter(|(_, draws)| draws.map(|d| d.0) != object)
-        .map(|(e, _)| e)
-        .collect();
-    for entity in moved {
-        crate::scripting::objects::draw(&mut world.entity_mut(entity), hero);
+pub fn redraw_hero(
+    mut commands: Commands,
+    world: &World,
+    state: Option<Res<paragon_core::world::WorldState>>,
+    table: Option<Res<Objects>>,
+    walked: Query<(Entity, Option<&Draws>, Option<&HeroDrawnFrom>), With<Player>>,
+) {
+    let Some(state) = state else { return };
+    // A hero made again or a loaded hero under the same id can have a new object entity.
+    let hero = state.hero();
+    let object = table.and_then(|table| table.entity(hero));
+    for (entity, draws, _) in &walked {
+        if draws.map(|d| d.0) != object {
+            commands
+                .entity(entity)
+                .queue(crate::scripting::objects::drawing_of(hero));
+        }
     }
-    let look = crate::creature::character::hero_look(rules::rules(world));
-    let mut players = world.query_filtered::<(Entity, Option<&HeroDrawnFrom>), With<Player>>();
-    let Some((entity, drawn)) = players.iter(world).next().map(|(e, d)| (e, d.map(|d| d.0.clone()))) else {
+    let Some((entity, _, drawn)) = walked.iter().next() else {
         return;
     };
-    if !hero_needs_redraw(drawn.as_ref().and_then(Option::as_ref), look.as_ref()) {
+    let look = crate::creature::character::hero_look(rules::rules(world));
+    if !hero_needs_redraw(drawn.and_then(|d| d.0.as_ref()), look.as_ref()) {
         return;
     }
     info!("the hero's looks change: drawn again");
-    // Only the figure goes (figure.rs): its meshes and skeleton, what is bound to its bones and every component that
-    // names them, which are the figure's own, and the animation that played on it. The creature's entity stays with
-    // everything it is doing (its commands' components, its walk, its pose: they name animations by row), and
-    // spawn_character dresses it again (#129's follow-up: a shape taken mid-cast restarted the cast and undid the
-    // form).
-    crate::creature::figure::take_away(world, entity);
-    world.insert_resource(Redraw(entity));
-    if let Err(e) = world.run_system_cached(spawn_character) {
-        warn!("the hero drawn again: {e}");
-    }
-    world.remove_resource::<Redraw>();
+    // Remove the figure after rebinding the drawing. Its own entity keeps its commands, walk and pose.
+    commands.queue(move |world: &mut World| {
+        crate::creature::figure::take_away(world, entity);
+        world.insert_resource(Redraw(entity));
+        if let Err(e) = world.run_system_cached(spawn_character) {
+            warn!("the hero drawn again: {e}");
+        }
+        world.remove_resource::<Redraw>();
+    });
 }
 
 /// The hero being drawn again (`redraw_hero`): spawn_character dresses this entity instead of making one.
@@ -356,15 +352,12 @@ mod redraw_changed_tests {
     /// A creature drawn as its appearance, and a first frame that saw it so.
     fn drawn_creature() -> (App, u32, Entity) {
         let mut app = App::new();
-        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        let mut rules = paragon_core::world::World::default();
+        let here = rules.place(rules.hero()).unwrap().area;
+        let object = rules.add(ObjectType::Creature, "shifter", "", here, Default::default());
+        rules.model_state_mut(object).unwrap().appearance = DRAWN;
+        rules::rules_into(app.world_mut(), rules);
         app.add_systems(Update, redraw_changed);
-        let object = {
-            let w = rules::rules_mut(app.world_mut());
-            let here = w.place(w.hero()).unwrap().area;
-            let id = w.add(ObjectType::Creature, "shifter", "", here, Default::default());
-            w.model_state_mut(id).unwrap().appearance = DRAWN;
-            id
-        };
         let entity = crate::scripting::objects::spawn_drawing(app.world_mut(), object, DrawnAs(DRAWN));
         app.update();
         assert!(app.world().get_entity(entity).is_ok(), "drawn as its appearance: kept");
@@ -391,10 +384,7 @@ mod redraw_changed_tests {
             "a frame with no object changed lets none go"
         );
         // A script sets its appearance (SetAppearanceType's write through core): the object changed in this frame.
-        rules::rules_mut(app.world_mut())
-            .model_state_mut(object)
-            .unwrap()
-            .appearance = TAKEN;
+        app.world_mut().get_mut::<ModelState>(held).unwrap().appearance = TAKEN;
         app.update();
         assert!(
             app.world().get_entity(entity).is_err(),
@@ -416,8 +406,8 @@ mod redraw_worn_tests {
     const DRAWN: i32 = 1;
 
     /// The weapon hands a drawn creature's figure was last seen with, none before its first frame.
-    fn hands(app: &App, entity: Entity) -> Option<Vec<(i32, u32)>> {
-        app.world().get::<DrawnHands>(entity).map(|h| h.0.clone())
+    fn hands(app: &App, entity: Entity) -> Option<[Option<u32>; 2]> {
+        app.world().get::<DrawnHands>(entity).map(|hands| hands.0)
     }
 
     /// When a creature is given another item in its weapon hands in a frame in which none of its object's own fields
@@ -430,27 +420,25 @@ mod redraw_worn_tests {
         };
         let mut app = App::new();
         app.insert_resource(crate::world::level::Install(install));
-        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        let mut rules = paragon_core::world::World::default();
+        let here = rules.place(rules.hero()).unwrap().area;
+        let creature = rules.add(ObjectType::Creature, "armed", "", here, Default::default());
+        let sword = rules.add(ObjectType::Item, "sword", "", here, Default::default());
+        rules::rules_into(app.world_mut(), rules);
         app.add_systems(Update, redraw_worn);
-        let (creature, sword) = {
-            let w = rules::rules_mut(app.world_mut());
-            let here = w.place(w.hero()).unwrap().area;
-            let creature = w.add(ObjectType::Creature, "armed", "", here, Default::default());
-            let sword = w.add(ObjectType::Item, "sword", "", here, Default::default());
-            (creature, sword)
-        };
         let entity = crate::scripting::objects::spawn_drawing(app.world_mut(), creature, DrawnAs(DRAWN));
         app.update();
-        assert_eq!(hands(&app, entity), Some(vec![]), "drawn empty-handed");
-        rules::rules_mut(app.world_mut())
-            .holdings_mut(creature)
+        assert_eq!(hands(&app, entity), Some([None, None]), "drawn empty-handed");
+        let creature = app.world().resource::<super::Objects>().entity(creature).unwrap();
+        app.world_mut()
+            .get_mut::<super::Holdings>(creature)
             .unwrap()
             .equipped
             .insert(SLOT_MAIN, sword);
         app.update();
         assert_eq!(
             hands(&app, entity),
-            Some(vec![(SLOT_MAIN, sword)]),
+            Some([Some(sword), None]),
             "the equip seen in its frame"
         );
     }
@@ -468,7 +456,7 @@ mod hero_made_again_tests {
     /// (`ResetForCharGen` 0x0069E120; `CCPlayer::CreateHero` 0x0069D910), its template laid over with nothing to
     /// change.
     fn make_the_hero_again(world: &mut World) {
-        let w = rules::rules_mut(world);
+        let w = paragon_core::world::World::from_ecs_mut(world);
         let old = w.hero();
         w.destroy(old);
         paragon_core::game::party::player::create_hero(w, |_, _| true);

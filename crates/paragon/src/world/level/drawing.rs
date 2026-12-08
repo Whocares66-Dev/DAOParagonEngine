@@ -15,12 +15,13 @@ use crate::world::level::lights::{LevelLights, ObjectLighting};
 use crate::world::level::loader::{Cache, Loader, static_lamps};
 use crate::world::level::model_tree::{Assembly, spawn_model_tree};
 use crate::world::level::{AreaToShow, Install, LevelRoot, MaterialDefinitions, ShownArea};
-use bevy::ecs::system::{SystemParam, SystemState};
+use bevy::ecs::system::SystemParam;
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::animation::clip_set::Sampling;
 use paragon_core::rendering::lights::node::{Body, RoomLights};
+use paragon_core::world::state::object::ObjectType;
 use paragon_data::tables::Tables;
 
 /// What drawing a placed object takes: the loader, the commands and assets, the creatures' clips
@@ -574,45 +575,38 @@ pub fn corpse_model_of(
 }
 
 /// The creatures and placeables the scripts made in the area shown after its load (CreateObject,
-/// a body bag): each drawn where the script world has it, with its clips, once. Exclusive: what to draw is read from
-/// the rules first, then drawn, then each placeable's model made ready (`OnModelReady`) is a rule over the whole world.
+/// a body bag): each drawn where the script world has it, with its clips, once.
 pub fn draw_made(
-    world: &mut World,
-    // Each object drawn once whether or not it came out (a party member of an add-in whose files cannot be read has
-    // no model, and was tried every frame).
-    mut tried: Local<(Option<Entity>, std::collections::HashSet<(u32, String)>)>,
-    read: &mut SystemState<MadeRead>,
-    draw: &mut SystemState<MadeDraw>,
+    install: Option<Res<Install>>,
+    mut tried: Local<TriedModels>,
+    mut params: ParamSet<(Option<MadeRead>, Option<MadeDraw>)>,
 ) {
-    if !crate::scripting::rules::has_rules(world) {
+    let (Some(install), Some(read)) = (install, params.p0()) else {
         return;
-    }
-    let w = crate::scripting::rules::rules(world);
-    let Ok(MadeRead {
-        install,
+    };
+    let MadeRead {
+        world,
         shown,
         shown_area,
         roots,
         objects,
-    }) = read.get(world)
-    else {
+        ids,
+        table,
+    } = read;
+    if !crate::scripting::rules::has_rules(world) {
+        return;
+    }
+    let (Some(_), Some(area_object), Ok(root)) = (&shown.0, shown_area.0, roots.single()) else {
         return;
     };
-    let (Some(_), Ok(root)) = (&shown.0, roots.single()) else {
-        return;
-    };
-    let Some(area_object) = shown_area.0 else {
-        return;
-    };
-    let install = install.0.clone();
-    // A body bag's model once its corpse has decayed.
-    let corpse_model = |id: u32| w.get(id).and_then(|_| corpse_model_of(&install, w.placeable(id)));
+    let install = &install.0;
+    let w = crate::scripting::rules::rules(world);
     // Such a bag drawn as nothing before (no model while its corpse lay there) is drawn again with it.
     let mut drawn = std::collections::HashSet::new();
     let mut gone = Vec::new();
     for (entity, o, usable) in &objects {
-        let Some(id) = o.id(world) else { continue };
-        if !usable && corpse_model(id).is_some() {
+        let Some(id) = o.id_in(&ids) else { continue };
+        if !usable && w.get(id).is_some() && corpse_model_of(install, w.placeable(id)).is_some() {
             gone.push(entity);
         } else {
             drawn.insert(id);
@@ -620,160 +614,163 @@ pub fn draw_made(
     }
     // An object drawn now is not "tried": when it is let go (redraw_changed: a shape taken, and taken back) it is drawn
     // again. Only an object that came out as nothing stays tried, so as not to be tried every frame.
-    tried.1.retain(|(id, _)| !drawn.contains(id));
+    tried.models.retain(|id, _| !drawn.contains(id));
+    // A level shown again (a new root) has everything to draw anew.
+    if tried.root != Some(root) {
+        tried.root = Some(root);
+        tried.models.clear();
+    }
     let hero = w.hero();
-    let made: Vec<(u32, crate::world::area::Placed, bool)> = w
-        .ids()
-        .into_iter()
-        .filter(|id| *id != hero && !drawn.contains(id))
-        .filter_map(|id| {
+    let made: Vec<_> = table
+        .iter()
+        .filter(|(id, _)| *id != hero && !drawn.contains(id))
+        .filter_map(|(id, _)| {
             let o = w.get(id)?;
             let place = w.place(id)?;
+            if place.area != area_object || o.resref.is_empty() {
+                return None;
+            }
             let creature = match o.kind {
-                paragon_core::world::state::object::ObjectType::Creature => true,
-                paragon_core::world::state::object::ObjectType::Placeable => false,
+                ObjectType::Creature => true,
+                ObjectType::Placeable => false,
                 _ => return None,
             };
-            (place.area == area_object && !o.resref.is_empty()).then(|| {
-                (
-                    id,
-                    crate::world::area::Placed {
-                        template: o.resref.clone(),
-                        tag: o.tag.clone(),
-                        at: place.position.glam(),
-                        turn: Quat::from_rotation_z(place.facing().to_radians()),
-                        active: w.activity(id).is_some_and(|a| a.active),
-                        vars: Vec::new(),
-                        floats: Vec::new(),
-                        texts: Vec::new(),
-                        importance: None,
-                        weapons_drawn: false,
-                        state: 0,
-                        rooms: (-1, -1),
-                        map_note: None,
-                        fields: Default::default(),
-                        reactions: Default::default(),
-                        saved: None,
-                    },
-                    creature,
-                )
-            })
-        })
-        .collect();
-    // A level shown again (a new root) has everything to draw anew.
-    if tried.0 != Some(root) {
-        *tried = (Some(root), Default::default());
-    }
-    let made: Vec<_> = made
-        .into_iter()
-        .map(|(id, placed, creature)| (id, placed, creature, (!creature).then(|| corpse_model(id)).flatten()))
-        .filter(|(id, placed, _, model)| {
-            tried
-                .1
-                .insert((*id, model.clone().unwrap_or_else(|| placed.template.clone())))
-        })
-        .collect();
-    // Each creature's looks, read from the rules before the drawing.
-    let looks: Vec<Option<paragon_assets::Look>> = made
-        .iter()
-        .map(|(id, _, creature, model)| {
-            (model.is_none() && *creature)
-                .then(|| creature_look(&install, w, *id))
-                .flatten()
-        })
-        .collect();
-    // The placeables whose model was made here, for `CCPlaceable::OnModelReady` (0x00751FB0) once all are drawn.
-    let mut modelled: Vec<u32> = Vec::new();
-    {
-        let Ok(MadeDraw {
-            mut commands,
-            definitions,
-            defaults,
-            light,
-            look,
-            level_lights,
-            mut assets,
-            mut bindposes,
-            mut clips,
-            mut graphs,
-        }) = draw.get_mut(world)
-        else {
-            return;
-        };
-        for entity in gone {
-            commands.entity(entity).despawn();
-        }
-        if !made.is_empty() {
-            let (mut loader, fills_from) =
-                assets.loader(&install, &definitions.0, &defaults, *look, level_lights.as_deref());
-            // Each creature's files made ready on the pool while those before it are drawn.
-            loader.prepare_creatures(
-                made.iter()
-                    .zip(&looks)
-                    .filter(|((_, _, creature, model), _)| model.is_none() && *creature)
-                    .map(|((_, placed, _, _), look)| (placed.template.clone(), look.clone())),
-            );
-            let mut d = Drawing {
-                loader: &mut loader,
-                commands: &mut commands,
-                bindposes: &mut bindposes,
-                clips: &mut clips.assets,
-                names: &mut clips.names,
-                graphs: &mut graphs,
-                cache: &mut clips.cache,
-                lights: level_lights.as_deref(),
-                ambient: light.ambient,
-                fills_from,
-                root,
-                made_clips: Vec::new(),
+            let model = (!creature).then(|| corpse_model_of(install, w.placeable(id))).flatten();
+            let name = model.as_deref().unwrap_or(&o.resref);
+            let tried = tried.models.entry(id).or_default();
+            if tried.contains(name) {
+                return None;
+            }
+            tried.insert(name.to_owned());
+            let look = creature.then(|| creature_look(install, w, id)).flatten();
+            let placed = crate::world::area::Placed {
+                template: o.resref.clone(),
+                tag: o.tag.clone(),
+                at: place.position.glam(),
+                turn: Quat::from_rotation_z(place.facing().to_radians()),
+                active: w.activity(id).is_some_and(|a| a.active),
+                vars: Vec::new(),
+                floats: Vec::new(),
+                texts: Vec::new(),
+                importance: None,
+                weapons_drawn: false,
+                state: 0,
+                rooms: (-1, -1),
+                map_note: None,
+                fields: Default::default(),
+                reactions: Default::default(),
+                saved: None,
             };
-            for ((id, placed, creature, model), look) in made.into_iter().zip(looks) {
-                let entity = if let Some(model) = model {
-                    let (entity, _) = d.draw_placeable_as(&placed, &model);
-                    d.commands.entity(entity).insert(crate::world::interact::Usable);
-                    modelled.push(id);
-                    entity
-                } else if creature {
-                    let (entity, built) = d.draw_creature(&placed, look.as_ref());
-                    d.animate_creature(entity, &placed, &built);
-                    entity
-                } else {
-                    match d.draw_placeable(&placed) {
-                        Some((entity, _)) => {
-                            d.commands.entity(entity).insert(crate::world::interact::Usable);
-                            modelled.push(id);
-                            entity
-                        }
-                        // Drawn as nothing, but known, so as not to be tried again.
-                        None => d.place(format!("placeable {}", placed.template), &placed),
+            Some((id, placed, creature, model, look))
+        })
+        .collect();
+    let Some(MadeDraw {
+        mut commands,
+        definitions,
+        defaults,
+        light,
+        look,
+        level_lights,
+        mut assets,
+        mut bindposes,
+        mut clips,
+        mut graphs,
+    }) = params.p1()
+    else {
+        return;
+    };
+    for entity in gone {
+        commands.entity(entity).despawn();
+    }
+    if made.is_empty() {
+        return;
+    }
+    // OnModelReady can deliver scripts. Queue it after all of this pass's drawings and their bindings.
+    let mut modelled = Vec::new();
+    {
+        let (mut loader, fills_from) =
+            assets.loader(install, &definitions.0, &defaults, *look, level_lights.as_deref());
+        // Each creature's files made ready on the pool while those before it are drawn.
+        loader.prepare_creatures(
+            made.iter()
+                .filter(|(_, _, creature, _, _)| *creature)
+                .map(|(_, placed, _, _, look)| (placed.template.clone(), look.clone())),
+        );
+        let mut d = Drawing {
+            loader: &mut loader,
+            commands: &mut commands,
+            bindposes: &mut bindposes,
+            clips: &mut clips.assets,
+            names: &mut clips.names,
+            graphs: &mut graphs,
+            cache: &mut clips.cache,
+            lights: level_lights.as_deref(),
+            ambient: light.ambient,
+            fills_from,
+            root,
+            made_clips: Vec::new(),
+        };
+        for (id, placed, creature, model, look) in made {
+            let entity = if let Some(model) = model {
+                let (entity, _) = d.draw_placeable_as(&placed, &model);
+                d.commands.entity(entity).insert(crate::world::interact::Usable);
+                modelled.push(id);
+                entity
+            } else if creature {
+                let (entity, built) = d.draw_creature(&placed, look.as_ref());
+                d.animate_creature(entity, &placed, &built);
+                entity
+            } else {
+                match d.draw_placeable(&placed) {
+                    Some((entity, _)) => {
+                        d.commands.entity(entity).insert(crate::world::interact::Usable);
+                        modelled.push(id);
+                        entity
                     }
-                };
-                d.commands
-                    .entity(entity)
-                    .queue(crate::scripting::objects::drawing_of(id));
-                if !placed.active {
-                    d.commands.entity(entity).insert(Visibility::Hidden);
+                    // Drawn as nothing, but known, so as not to be tried again.
+                    None => d.place(format!("placeable {}", placed.template), &placed),
                 }
-                info!(
-                    "drawn as made: {} {}",
-                    if creature { "creature" } else { "placeable" },
-                    placed.template
+            };
+            d.commands
+                .entity(entity)
+                .queue(crate::scripting::objects::drawing_of(id));
+            if !placed.active {
+                d.commands.entity(entity).insert(Visibility::Hidden);
+            }
+            info!(
+                "drawn as made: {} {}",
+                if creature { "creature" } else { "placeable" },
+                placed.template
+            );
+        }
+    }
+    if !modelled.is_empty() {
+        let install = install.clone();
+        commands.queue(move |world: &mut World| {
+            for id in modelled {
+                crate::scripting::install_data::with_install_data(
+                    crate::scripting::rules::rules_mut(world),
+                    &install,
+                    |f| f.on_model_ready(id, false),
                 );
             }
-        }
-    }
-    draw.apply(world);
-    for id in modelled {
-        crate::scripting::install_data::with_install_data(crate::scripting::rules::rules_mut(world), &install, |f| {
-            f.on_model_ready(id, false);
         });
     }
+}
+
+/// Each model tried since the current level root was drawn, including those that could not be read.
+#[derive(Default)]
+pub struct TriedModels {
+    root: Option<Entity>,
+    models: std::collections::HashMap<u32, std::collections::HashSet<String>>,
 }
 
 /// What [`draw_made`] reads before it draws: the level shown, its area's object and the objects drawn.
 #[derive(SystemParam)]
 pub struct MadeRead<'w, 's> {
-    install: Res<'w, Install>,
+    world: &'w World,
+    table: Res<'w, paragon_core::world::state::object_table::Objects>,
+    ids: Query<'w, 's, &'static paragon_core::world::state::object_table::ObjectId>,
     shown: Res<'w, AreaToShow>,
     shown_area: Res<'w, ShownArea>,
     roots: Query<'w, 's, Entity, With<LevelRoot>>,
