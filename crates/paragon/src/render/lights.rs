@@ -11,6 +11,7 @@
 //!    dynamic group chosen, and its dynamic register bound on a copy of its material while a light is held;
 //! 4. [`flicker_statics`]: each flickering lamp updates its shared entry in the scene light buffer.
 
+use crate::render::frame_space::vanilla_gamma_enabled;
 use crate::render::material::TakesDynamicLight;
 use crate::render::material::character::DaoCharacter;
 #[cfg(test)]
@@ -23,12 +24,72 @@ use crate::world::level::drawing::StaticLevelLamps;
 use crate::world::level::lights::{LevelLights, SceneLights};
 use crate::world::level::{LevelRoot, creature_spawn::DrawnAs, hero::Player};
 use bevy::camera::primitives::Aabb;
+use bevy::color::Srgba;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use paragon_core::rendering::lights::manager::LightManager;
 use paragon_core::rendering::lights::node::Body;
 use paragon_core::rendering::lights::state::{LightState, LitBy, Registers};
 use paragon_core::rendering::lights::subset::light_subset_of;
 use paragon_core::rendering::scene_object::ObjectBounds;
+
+/// IEC 61966-2-1 with the power curve extended above white and reflected for signed values.
+fn srgb_to_linear(value: f32) -> f32 {
+    Srgba::gamma_function(value.abs()).copysign(value)
+}
+
+pub(crate) fn uniform_rgb_in_mode(rgb: Vec3, vanilla_gamma: bool) -> Vec3 {
+    if vanilla_gamma {
+        rgb
+    } else {
+        Vec3::from_array(rgb.to_array().map(srgb_to_linear))
+    }
+}
+
+/// Authored RGB in the frame's working space.
+pub(crate) fn uniform_rgb(rgb: Vec3) -> Vec3 {
+    uniform_rgb_in_mode(rgb, vanilla_gamma_enabled())
+}
+
+/// Convert RGB while preserving alpha or any unrelated scalar packed into w.
+pub(crate) fn uniform_rgba(rgba: Vec4) -> Vec4 {
+    uniform_rgb(rgba.truncate()).extend(rgba.w)
+}
+
+fn light_colour(rgba: Vec4, factor: f32, vanilla_gamma: bool) -> Vec4 {
+    (uniform_rgb_in_mode(rgba.truncate(), vanilla_gamma) * factor).extend(rgba.w)
+}
+
+/// Keep light choice and fades in DAO's space. Only the colours sent to the GPU need decoding.
+fn draw_registers(state: &LightState, manager: &LightManager, base_sun: [f32; 4]) -> Registers {
+    let mut registers = state.registers(|id| manager.light(id));
+    if vanilla_gamma_enabled() {
+        return registers;
+    }
+
+    let [dynamic, statics, ..] = state.held();
+    for (held, draw) in [(dynamic, &mut registers.dynamic), (statics, &mut registers.statics)] {
+        // Match the core register builder's filtering and multiplication order.
+        let points = held.slots().iter().filter_map(|slot| {
+            let node = manager.light(slot.light)?;
+            let point = node.point()?;
+            Some((node.colour(), point.flicker * point.intensity * slot.weight()))
+        });
+        for (lit, (base, factor)) in draw.iter_mut().zip(points) {
+            lit.colour = light_colour(Vec4::from_array(base), factor, false).to_array();
+        }
+    }
+
+    let base = Vec4::from_array(base_sun);
+    // With a black layout sun, the low-detail fallback register may hold a lamp's unweighted colour.
+    let colour = if base.truncate() == Vec3::ZERO {
+        light_colour(Vec4::from_array(registers.sun.colour), 1.0, false)
+    } else {
+        light_colour(base, state.sun_share(), false)
+    };
+    registers.sun.colour = colour.to_array();
+    registers
+}
 
 pub struct SceneLightsPlugin;
 
@@ -296,11 +357,11 @@ fn fill_figures(
         let body = Body::of_object(bounds, room);
         let registers = if let Some(mut lit) = lit {
             manager.choose_for_figure(&mut lit.0, &body, subset, dt);
-            lit.0.registers(|id| manager.light(id))
+            draw_registers(&lit.0, manager, manager.sun().figure_colour)
         } else {
             let mut state = LightState::default();
             manager.choose_for_figure(&mut state, &body, subset, dt);
-            let registers = state.registers(|id| manager.light(id));
+            let registers = draw_registers(&state, manager, manager.sun().figure_colour);
             commands.entity(object).insert(FigureLit(state));
             registers
         };
@@ -449,11 +510,11 @@ fn light_level_meshes(
         };
         let registers = if let Some(mut lit) = lit {
             manager.choose_for_level(&mut lit.0, &body, None, true, false, dt);
-            lit.0.registers(|id| manager.light(id))
+            draw_registers(&lit.0, manager, manager.sun().level_colour)
         } else {
             let mut state = LevelLit::default();
             manager.choose_for_level(&mut state.0, &body, None, true, false, dt);
-            let registers = state.0.registers(|id| manager.light(id));
+            let registers = draw_registers(&state.0, manager, manager.sun().level_colour);
             commands.entity(entity).insert(state);
             registers
         };
@@ -511,7 +572,7 @@ fn flickered_color(scene: &SceneLights, index: usize, color: Vec3) -> Vec4 {
         .and_then(|id| scene.manager.light(id))
         .and_then(|light| light.point())
         .map_or(1.0, |point| point.flicker);
-    (color * flicker).extend(1.0)
+    light_colour(color.extend(1.0), flicker, vanilla_gamma_enabled())
 }
 
 /// The stage has its own lamps and wave state, at a different offset in the same GPU buffer.
@@ -681,6 +742,60 @@ mod tests {
         Some(statics.slots().iter().map(|s| (s.fade, s.weight())).collect())
     }
 
+    #[test]
+    fn uniform_transfer_extends_srgb_for_signed_and_overbright_values() {
+        assert_eq!(srgb_to_linear(0.0).to_bits(), 0.0_f32.to_bits());
+        assert_eq!(srgb_to_linear(-0.0).to_bits(), (-0.0_f32).to_bits());
+        assert!((srgb_to_linear(0.025) - 0.0019349845).abs() < 1e-7);
+        assert!((srgb_to_linear(0.5) - 0.21404114).abs() < 1e-6);
+        assert_eq!(srgb_to_linear(1.0), 1.0);
+        assert!((srgb_to_linear(2.0) - 4.953846).abs() < 1e-5);
+        assert_eq!(srgb_to_linear(-2.0), -srgb_to_linear(2.0));
+    }
+
+    #[test]
+    fn point_light_scales_the_decoded_colour_and_preserves_alpha() {
+        let base = Vec4::new(0.5, 0.25, 2.0, 0.75);
+        let legacy = light_colour(base, 0.5, true);
+        let hdr = light_colour(base, 0.5, false);
+        assert_eq!(
+            legacy.to_array().map(f32::to_bits),
+            [0.25_f32, 0.125, 1.0, 0.75].map(f32::to_bits)
+        );
+        assert!(hdr.abs_diff_eq(Vec4::new(0.10702057, 0.025438045, 2.476923, 0.75), 1e-6));
+    }
+
+    #[test]
+    fn figure_sun_share_multiplies_the_draw_space_colour() {
+        use paragon_core::rendering::lights::node::RoomLights;
+        use paragon_core::rendering::lights::sun::{LayoutSun, SceneLayout};
+
+        let colour = [0.5, 0.25, 2.0, 0.75];
+        let mut manager = LightManager::new(1);
+        manager.set_layout(
+            SceneLayout::Terrain(LayoutSun {
+                direction: Vec3::NEG_Z.core(),
+                level_colour: colour,
+                figure_colour: colour,
+                occludable: true,
+            }),
+            RoomLights::default(),
+            vec![Vec::new()],
+        );
+        manager.prepare_frame(None);
+        let mut state = LightState::default();
+        let body = Body {
+            centre: Vec3::ZERO.core(),
+            radius: 0.0,
+            room: None,
+        };
+        manager.choose_for_figure(&mut state, &body, Some(0), 0.0);
+        assert_eq!(state.sun_share(), 0.1);
+        let draw = draw_registers(&state, &manager, colour);
+        let expected = light_colour(Vec4::from_array(colour), 0.1, vanilla_gamma_enabled());
+        assert_eq!(draw.sun.colour, expected.to_array());
+    }
+
     /// `DrawVisible` (0x0045BDB0, 0x0045BE65): only a figure a camera draws is chosen for, in the very frame it comes
     /// into view (its first choice at once, in full); one out of view keeps what it held, its fades not run.
     #[test]
@@ -750,7 +865,7 @@ mod tests {
         let material = app.world().resource::<Assets<DaoCharacter>>().get(handle).unwrap();
         let params = &material.params;
         assert_eq!(params.light_position_reach[0], Vec4::new(1.0, 0.0, 0.0, 10.0));
-        assert_eq!(params.light_color[0].truncate(), Vec3::splat(3.0));
+        assert_eq!(params.light_color[0].truncate(), uniform_rgb(Vec3::splat(3.0)));
         assert_eq!(params.light_position_reach[1], Vec4::ZERO);
         assert!(params.irradiance.iter().all(|row| *row == Vec4::ZERO));
         assert_eq!(params.ambient.w, AMBIENT_W);

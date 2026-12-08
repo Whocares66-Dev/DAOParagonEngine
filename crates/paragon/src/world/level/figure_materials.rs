@@ -1,6 +1,7 @@
 //! The materials of a figure's parts: the character shader's, the eye's, the tinted bakes and the hair's passes.
 
 use crate::convert;
+use crate::render::lights::{uniform_rgb, uniform_rgba};
 use crate::render::material::{
     character::{DaoCharacter, DaoCharacterParams, FaceMaps},
     static_mesh::PointLight as ObjectLight,
@@ -33,6 +34,14 @@ fn vector_array<const N: usize>(text: &str) -> Option<[Vec4; N]> {
         *vector = Vec4::new(values.next()?, values.next()?, values.next()?, values.next()?);
     }
     Some(vectors)
+}
+
+fn tint_mask_uniforms(mut tint: [Vec4; 10]) -> [Vec4; 10] {
+    // The first two vectors are mask weights. The remaining eight are diffuse and specular colours.
+    for colour in &mut tint[2..] {
+        *colour = uniform_rgba(*colour);
+    }
+    tint
 }
 
 impl Loader<'_> {
@@ -75,7 +84,7 @@ impl Loader<'_> {
                 .get("mml_vtintmaskcolours")
                 .and_then(|v| vector_array(v))
         {
-            params.tint_mask = tint;
+            params.tint_mask = tint_mask_uniforms(tint);
         }
         let reflection = self.probe_cube(lighting);
         self.add_character(
@@ -148,7 +157,7 @@ impl Loader<'_> {
                 .get("mml_vtintmaskcolours")
                 .and_then(|v| vector_array(v))
         }) {
-            params.tint_mask = tint;
+            params.tint_mask = tint_mask_uniforms(tint);
         }
         let defaults = self.defaults;
         let mut texture = |slot: &str, fallback: &Handle<Image>| {
@@ -247,7 +256,7 @@ impl Loader<'_> {
                     ObjectLight {
                         position: bevy_space(lamp.at),
                         reach: lamp.radius,
-                        colour: lamp.colour,
+                        colour: uniform_rgb(lamp.colour),
                     }
                 },
             )
@@ -255,7 +264,7 @@ impl Loader<'_> {
         params.set_lights(&lights[..count]);
         let parameter = |name: &str| object.parameters.get(name).map(String::as_str);
         if let Some(tint) = parameter("mml_vtintcolor").and_then(vector) {
-            params.tint = tint;
+            params.tint = uniform_rgba(tint);
         }
         if let Some(falloff) = parameter("mml_vfalloffparams").and_then(vector) {
             params.falloff = falloff;
@@ -444,7 +453,7 @@ impl Loader<'_> {
                 // HairAlpha.mat's LOD2 and LOD3: Hair2.psh in one pass by Character.sta, opaque and untested.
                 params.variant.x = f32::from(paragon_core::rendering::material_instance::HAIR2_VARIANT);
             }
-            params.tint_mask = look.tint;
+            params.tint_mask = tint_mask_uniforms(look.tint);
             if let Some(hair) = object.parameters.get("mml_vhairparameters").and_then(|v| vector(v)) {
                 params.hair = hair;
             }

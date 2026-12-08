@@ -2,6 +2,7 @@
 //! distortion's, a mesh emitter's), an effect model's mesh materials, the pictures they bind, and the fog the area
 //! gives them.
 
+use crate::render::lights::{uniform_rgb, uniform_rgba};
 use crate::render::material::{
     distortion::DaoDistortion, distortion::DaoDistortionParams, effects::DaoVfx, effects::DaoVfxMesh,
     effects::DaoVfxMeshParams, effects::DaoVfxParams,
@@ -104,7 +105,7 @@ impl EffectLibrary {
         let Some(mut made) = assets.materials.get(base).cloned() else {
             return material.clone();
         };
-        made.params.user_colour = value;
+        made.params.user_colour = uniform_rgba(value);
         let made = VfxMaterial::Sprite(assets.materials.add(made));
         self.materials.insert(key, Some(made.clone()));
         made
@@ -203,7 +204,7 @@ impl EffectLibrary {
                 other => return Err(format!("{object}.mao: {}'s {other} is not ported", loaded.semantic)),
             };
             let state = crate::render::material::pass_draw(definitions, &loaded.state);
-            let user_colour = loaded.user_colour(tint, use_variation_tint);
+            let user_colour = uniform_rgba(loaded.user_colour(tint, use_variation_tint));
             let read = self.load_mao_decal(install, &mut assets.images, &object, &loaded.mao)?;
             let (blank_2d, blank_3d) = self.blanks(&mut assets.images);
             let (decal, volume_decal) = if volume { (blank_2d, read) } else { (read, blank_3d) };
@@ -399,12 +400,12 @@ impl EffectLibrary {
             // GeneralGui.mat's pass has no depth test (Reticle.sta), as drawn: the game draws its group (3dGUI) after
             // the world and before the characters, which cover the ring (draw_order.rs).
             let decal = self.load_mao_decal(install, &mut assets.images, &object, &loaded.mao)?;
-            let user_colour = loaded.user_colour(tint, use_variation_tint);
+            let user_colour = uniform_rgba(loaded.user_colour(tint, use_variation_tint));
             let (fog_colour, fog_cap) = fog_values(look);
             Ok(assets.mesh_materials.add(DaoVfxMesh {
                 params: DaoVfxMeshParams {
                     user_colour,
-                    external_colour,
+                    external_colour: uniform_rgba(external_colour),
                     fog_colour,
                     misc: Vec4::new(
                         fog_cap,
@@ -605,9 +606,12 @@ pub(crate) fn fog_to_materials(
     if !look.is_changed() && !over.is_changed() {
         return;
     }
-    // The fog in force: a cutscene's override over the area's (render_path.rs).
+    // The area fog is already decoded. A cutscene override still carries its authored RGB.
     let look = AreaLook {
-        fog: look.fog_now(&over),
+        fog: over
+            .0
+            .map(|fog| (uniform_rgb(fog.colour), fog.intensity, fog.cap))
+            .or(look.fog),
         ..*look
     };
     for material in library.materials.values().flatten() {

@@ -1,14 +1,16 @@
 //! The materials of a level's surfaces, a shader family each: static, terrain, vista, distortion, sky, clouds,
 //! water, lava, and the stand-ins.
 
+use crate::render::lights::{uniform_rgb, uniform_rgba};
 use crate::render::material::{
     static_mesh::{DaoStatic, DaoStaticParams, STATIC_INSTANCES, StaticInstance},
     vector,
+    water::water_sun_uniforms,
 };
 use crate::render::render_path::{PathMaterials, Vanilla};
 use crate::world::level::bevy_space;
-use crate::world::level::lights::ObjectLighting;
-use crate::world::level::loader::{Loader, gpu_lamp};
+use crate::world::level::lights::{ObjectLighting, draw_lamp};
+use crate::world::level::loader::Loader;
 use crate::world::level::material_object::{MaterialObject, StaticKey};
 use bevy::prelude::*;
 use paragon_assets::LightmapPart;
@@ -25,7 +27,7 @@ pub(super) fn sun_uniforms(sun: Option<(Vec3, Vec3)>) -> Option<(Vec4, Vec4)> {
     })
 }
 
-/// An area's fog as a material's uniforms: its colour with the squared intensity in w, and (1 - cap, 1, 0, 0).
+/// The area fog, already in the frame's working space, as material uniforms: its colour with the squared intensity in w, and (1 - cap, 1, 0, 0).
 pub(super) fn fog_uniforms(fog: Option<(Vec3, f32, f32)>) -> Option<(Vec4, Vec4)> {
     fog.map(|(colour, intensity, cap)| {
         (
@@ -170,7 +172,7 @@ impl Loader<'_> {
                 }),
             )
         } else {
-            let lights: Vec<_> = lighting.lamps.iter().map(|&i| gpu_lamp(&self.lamps[i])).collect();
+            let lights: Vec<_> = lighting.lamps.iter().map(|&i| draw_lamp(&self.lamps[i])).collect();
             self.instances.add(row, &lights, self.scene_lights)
         };
         let cache_key = StaticKey {
@@ -209,12 +211,12 @@ impl Loader<'_> {
 
         let variant = object.static_variant().unwrap_or(StaticVariant::Opaque);
         let mut params = DaoStaticParams {
-            ambient: ambient.extend(1.0),
+            ambient: uniform_rgb(ambient).extend(1.0),
             ..default()
         };
         let parameter = |name: &str| object.parameters.get(name).map(String::as_str);
         if let Some(tint) = parameter("mml_vtintcolor").and_then(vector) {
-            params.tint = tint;
+            params.tint = uniform_rgba(tint);
         }
         if let Some(falloff) = parameter("mml_vfalloffparams").and_then(vector) {
             params.falloff = falloff;
@@ -317,11 +319,11 @@ impl Loader<'_> {
             // ChooseForLevel 0x00464310, which chooses the ambient group only then), and every terrain draw of the
             // unmodified game has it 0 (the Fade's, frame_capture 2026-10-23, #206: the room layouts' (0.24, 0.29,
             // 0.18) on its props alone).
-            ambient: tint_add.truncate().extend(1.0),
+            ambient: uniform_rgb(tint_add.truncate()).extend(1.0),
             // Terrain2.vsh's v1 is c4 + mml_vTintAddValue, added after the lightmap (c4 is 0, below).
             specular: {
                 let colours = numbers("mml_vspecularcolor");
-                std::array::from_fn(|i| four(&colours, i * 4))
+                std::array::from_fn(|i| uniform_rgba(four(&colours, i * 4)))
             },
             model: Vec4::new(
                 paragon_core::rendering::material_instance::TerrainModel::of(&object.pixel_shader)
@@ -386,7 +388,11 @@ impl Loader<'_> {
         } else if atlas.is_empty() {
             None
         } else {
-            self.image_or_none(&atlas, false, object.sampler("mml_tlightmap"))
+            self.image_or_none(
+                &atlas,
+                !crate::render::frame_space::vanilla_gamma_enabled(),
+                object.sampler("mml_tlightmap"),
+            )
         }
         .unwrap_or(missing);
         let parameter = |name: &str| object.parameters.get(name).map(String::as_str);
@@ -396,7 +402,7 @@ impl Loader<'_> {
             // object whose owner's flags hold 0x10000 (`ChooseLightsOf` 0x004654E0, the test at 0x00465533), which
             // `CreateMaterialInstance` sets for the prop category alone, and a vista's category sets 0x800 (Vista.mat:
             // RenderClass "Opaque, Vista"); not captured for a vista.
-            ambient: tint_add.truncate().extend(1.0),
+            ambient: uniform_rgb(tint_add.truncate()).extend(1.0),
             opacity: Vec4::new(
                 parameter("mml_fopacitymultiplier")
                     .and_then(|v| v.trim().parse().ok())
@@ -575,9 +581,8 @@ impl Loader<'_> {
             water_fog: Vec4::new(0.0, 1.0, 0.0, 0.0),
             ..default()
         };
-        if let Some((direction, colour)) = self.look.sun {
-            params.sun_direction = direction.normalize_or_zero().extend(1.0);
-            params.sun_color = colour.extend(1.0);
+        if let Some(sun) = self.look.sun {
+            (params.sun_direction, params.sun_color) = water_sun_uniforms(sun);
         }
         if let Some((colour, _, _)) = self.look.fog {
             params.fog_colour = colour.extend(1.0);
@@ -627,9 +632,8 @@ impl Loader<'_> {
             water_fog: Vec4::new(0.0, 1.0, 0.0, 0.0),
             ..default()
         };
-        if let Some((direction, colour)) = self.look.sun {
-            params.sun_direction = direction.normalize_or_zero().extend(1.0);
-            params.sun_color = colour.extend(1.0);
+        if let Some(sun) = self.look.sun {
+            (params.sun_direction, params.sun_color) = water_sun_uniforms(sun);
         }
         if let Some((colour, _, _)) = self.look.fog {
             params.fog_colour = colour.extend(1.0);
@@ -676,7 +680,7 @@ impl Loader<'_> {
                 .unwrap_or(or)
         };
         let params = crate::render::material::water::DaoLavaParams {
-            tint: Self::vectors(object, "mml_vlavatint", 1)[0],
+            tint: uniform_rgba(Self::vectors(object, "mml_vlavatint", 1)[0]),
             lava: Vec4::new(
                 number("mml_flavabrightness", 1.0),
                 number("mml_flavacontrast", 1.0),

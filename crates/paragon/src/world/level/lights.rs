@@ -7,6 +7,8 @@
 //! loads ([`SceneLights::level_choice`]), and a figure's first ones likewise ([`LevelLights::for_figure`]); the frame's
 //! choices after that are render/lights.rs's.
 
+use crate::render::frame_space::vanilla_gamma_enabled;
+use crate::render::lights::{uniform_rgb, uniform_rgb_in_mode};
 use crate::render::render_path::AreaLook;
 use crate::vector::ToCore;
 use crate::world::level::quat;
@@ -314,6 +316,35 @@ impl LevelLamp {
     }
 }
 
+/// A layout lamp at the GPU boundary. The manager keeps the authored colour for scoring.
+pub(super) fn draw_lamp(lamp: &LevelLamp) -> crate::render::material::static_mesh::PointLight {
+    let mut light = super::loader::gpu_lamp(lamp);
+    light.colour = uniform_rgb(light.colour);
+    light
+}
+
+/// DAO stores one quadratic form per channel, evaluated on (normal.xyz, 1). Decode each
+/// channel's spherical mean (Mww + trace(Mxyz)/3) and preserve its relative directional lobes.
+/// The gamma-era bake has no colour-space metadata, and decoding each signed coefficient
+/// independently would change the directions and cancellation represented by the matrix.
+fn probe_irradiance(mut coefficients: [f32; 48], vanilla_gamma: bool) -> [f32; 48] {
+    if !vanilla_gamma {
+        let (rgb, _) = coefficients.as_chunks_mut::<16>();
+        let mean = Vec3::from_array(std::array::from_fn(|i| {
+            let m = &rgb[i];
+            m[15] + (m[0] + m[5] + m[10]) / 3.0
+        }));
+        let linear = uniform_rgb_in_mode(mean, false);
+        for (m, (mean, linear)) in rgb.iter_mut().zip(mean.to_array().into_iter().zip(linear.to_array())) {
+            let scale = if mean == 0.0 { 1.0 / 12.92 } else { linear / mean };
+            for coefficient in m {
+                *coefficient *= scale;
+            }
+        }
+    }
+    coefficients
+}
+
 /// A light probe of the level, from a room's layout, in the level's space, and the room whose layout placed it.
 #[derive(Clone)]
 pub(crate) struct LevelProbe {
@@ -427,7 +458,7 @@ pub(super) fn room_lights(
         for probe in &layout.probes {
             probes.push(LevelProbe {
                 at: matrix.transform_point3(Vec3::from_array(probe.at)),
-                irradiance: probe.irradiance,
+                irradiance: probe_irradiance(probe.irradiance, vanilla_gamma_enabled()),
                 cube: probe.cube.clone(),
                 room: room_id,
             });
@@ -450,6 +481,10 @@ pub(super) fn area_look(layout: &LevelLayout) -> AreaLook {
 /// layout's sunlight fields, which no script id writes; the water's own fog intensity and cap are floats the fog's do
 /// not reach after the load.
 pub(crate) fn area_look_live(layout: &LevelLayout, sets: &[(i32, [f32; 3])]) -> AreaLook {
+    area_look_in_mode(layout, sets, vanilla_gamma_enabled())
+}
+
+fn area_look_in_mode(layout: &LevelLayout, sets: &[(i32, [f32; 3])], vanilla_gamma: bool) -> AreaLook {
     let live = |name: &str| paragon_core::rendering::atmosphere::live_value(name, layout.atmosphere(name), sets);
     // The sun as the light manager gives it (`GetSun` 0x004625D0): a terrain level's direction as stored, its colour on
     // level meshes and on figures, black or not. A room level's is black on both, whatever its .arl stores, so it is
@@ -458,7 +493,7 @@ pub(crate) fn area_look_live(layout: &LevelLayout, sets: &[(i32, [f32; 3])]) -> 
         terrain @ SceneLayout::Terrain(_) => {
             let got = sun_of(&terrain, STRAIGHT_DOWN);
             let direction = Vec3::from_array(got.direction.to_array());
-            let rgb = |c: [f32; 4]| Vec3::new(c[0], c[1], c[2]);
+            let rgb = |c: [f32; 4]| uniform_rgb_in_mode(Vec4::from_array(c).truncate(), vanilla_gamma);
             (
                 Some((direction, rgb(got.level_colour))),
                 Some((direction, rgb(got.figure_colour))),
@@ -466,13 +501,14 @@ pub(crate) fn area_look_live(layout: &LevelLayout, sets: &[(i32, [f32; 3])]) -> 
         }
         _ => (None, None),
     };
+    // AreaLook is shared by initial draws and live atmosphere updates. Store its fog RGB in the draw space.
     let fog = match (
         live("AtmoFogColor").as_deref(),
         live("AtmoFogIntensity").as_deref(),
         live("AtmoFogCap"),
     ) {
         (Some([r, g, b, ..]), Some([intensity, ..]), cap) if *intensity > 0.0 => Some((
-            Vec3::new(*r, *g, *b),
+            uniform_rgb_in_mode(Vec3::new(*r, *g, *b), vanilla_gamma),
             *intensity,
             cap.and_then(|c| c.first().copied()).unwrap_or(1.0),
         )),
@@ -486,10 +522,13 @@ pub(crate) fn area_look_live(layout: &LevelLayout, sets: &[(i32, [f32; 3])]) -> 
         .unwrap_or(0.0);
     let water_cap = first("AtmoFogWaterCap").or_else(|| first("AtmoFogCap")).unwrap_or(1.0);
     let water_fog = Vec4::new(water_intensity * water_intensity, 1.0 - water_cap, 0.0, 0.0);
-    let water_sky = crate::render::material::sky::sky_params(&live, Vec3::from_array(layout.sun_direction));
-    let sky = (!layout.sky_dome.is_empty())
-        .then(|| crate::render::material::sky::sky_params(&live, Vec3::from_array(layout.sun_direction)));
-    let clouds = sky.map(|sky| crate::render::material::sky::clouds_params(&live, sky));
+    let (water_sky, clouds) = crate::render::sky::atmosphere_uniforms(
+        &live,
+        Vec3::from_array(layout.sun_direction),
+        !layout.sky_dome.is_empty(),
+        vanilla_gamma,
+    );
+    let sky = (!layout.sky_dome.is_empty()).then_some(water_sky);
     AreaLook {
         sun,
         sun_char,
@@ -549,8 +588,73 @@ mod lamp_tests {
 
 #[cfg(test)]
 mod live_atmosphere_tests {
-    use super::area_look_live;
+    use super::{area_look_in_mode, area_look_live, probe_irradiance};
+    use crate::world::level::surface_materials::{fog_uniforms, sun_uniforms};
+    use bevy::prelude::*;
     use paragon_assets::LevelLayout;
+
+    #[test]
+    fn circle_tower_fog_decodes_only_rgb_in_hdr() {
+        let layout = LevelLayout {
+            atmosphere: vec![
+                ("AtmoFogColor".to_owned(), vec![0.35, 0.25, 0.28]),
+                ("AtmoFogIntensity".to_owned(), vec![0.5]),
+                ("AtmoFogCap".to_owned(), vec![0.75]),
+            ],
+            ..Default::default()
+        };
+        let (legacy, legacy_fog) = fog_uniforms(area_look_in_mode(&layout, &[], true).fog).unwrap();
+        let (hdr, hdr_fog) = fog_uniforms(area_look_in_mode(&layout, &[], false).fog).unwrap();
+        assert_eq!(
+            legacy.to_array().map(f32::to_bits),
+            [0.35_f32, 0.25, 0.28, 0.25].map(f32::to_bits)
+        );
+        assert!(
+            hdr.truncate()
+                .abs_diff_eq(Vec3::new(0.100482, 0.050876, 0.063724), 1e-6)
+        );
+        assert_eq!(hdr.w, legacy.w);
+        assert_eq!(hdr_fog, legacy_fog);
+    }
+
+    #[test]
+    fn level_and_figure_sun_uniforms_decode_their_own_colour() {
+        let layout = LevelLayout {
+            chunked: true,
+            sun_direction: [0.0, 0.0, -1.0],
+            sun_colour: [0.5, 0.25, 2.0, 1.0],
+            sun_colour_char: Some([0.25, 0.5, 1.0, 1.0]),
+            ..Default::default()
+        };
+        let legacy = area_look_in_mode(&layout, &[], true);
+        let hdr = area_look_in_mode(&layout, &[], false);
+        let (legacy_direction, legacy_colour) = sun_uniforms(legacy.sun).unwrap();
+        let (direction, colour) = sun_uniforms(hdr.sun).unwrap();
+        assert_eq!(direction, legacy_direction);
+        assert_eq!(legacy_colour, Vec4::new(0.5, 0.25, 2.0, 1.0));
+        assert!(
+            colour.abs_diff_eq(Vec4::new(0.21404114, 0.05087609, 4.953846, 1.0), 1e-5),
+            "{colour:?}"
+        );
+        let (_, figure) = sun_uniforms(hdr.sun_char).unwrap();
+        assert!(figure.abs_diff_eq(Vec4::new(0.05087609, 0.21404114, 1.0, 1.0), 1e-6));
+    }
+
+    #[test]
+    fn probe_mean_is_decoded_with_a_common_scale_for_its_signed_lobes() {
+        let mut baked = [0.0; 48];
+        baked[0] = 0.3;
+        baked[3] = -0.15;
+        baked[15] = 0.4;
+        baked[31] = 0.25;
+        assert_eq!(probe_irradiance(baked, true), baked);
+        let hdr = probe_irradiance(baked, false);
+        let mean = hdr[15] + hdr[0] / 3.0;
+        assert!((mean - 0.21404114).abs() < 1e-6);
+        assert!((hdr[3] / hdr[0] + 0.5).abs() < 1e-6);
+        assert!((hdr[31] - 0.05087609).abs() < 1e-6);
+        assert!(hdr[32..].iter().all(|&coefficient| coefficient == 0.0));
+    }
 
     /// The layout's fog intensity and the one a script sets.
     const LAYOUT_INTENSITY: f32 = 0.25;

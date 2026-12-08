@@ -5,6 +5,11 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
 
+/// Water keeps the light direction in DAO's axes and takes the area's decoded sun colour.
+pub(crate) fn water_sun_uniforms((direction, colour): (Vec3, Vec3)) -> (Vec4, Vec4) {
+    (direction.normalize_or_zero().extend(1.0), colour.extend(1.0))
+}
+
 /// The uniform block of [`DaoWater`], laid out as `shaders/dao_water.wesl`'s `DaoWater`.
 #[derive(ShaderType, Clone, Copy, Debug, Default, PartialEq)]
 pub struct DaoWaterParams {

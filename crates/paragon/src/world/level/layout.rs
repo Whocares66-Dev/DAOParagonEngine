@@ -9,10 +9,10 @@ use crate::render::state::Sampler;
 use crate::vector::ToCore;
 use crate::world::level::drawing::StaticLevelLamps;
 use crate::world::level::lights::{
-    LevelBody, LevelChoice, LevelLights, ObjectLighting, RoomsLights, SceneLights, area_look, light_subsets,
+    LevelBody, LevelChoice, LevelLights, ObjectLighting, RoomsLights, SceneLights, area_look, draw_lamp, light_subsets,
     room_lights, scene_layout,
 };
-use crate::world::level::loader::{Cache, Loader, gpu_lamp, static_lamps};
+use crate::world::level::loader::{Cache, Loader, static_lamps};
 use crate::world::level::model_tree::{Assembly, spawn_model_tree};
 use crate::world::level::pictures::read_image;
 use crate::world::level::{GameDir, Install, LevelBounds, LevelName, LevelRoot, MaterialDefinitions, quat, room_names};
@@ -140,7 +140,11 @@ pub fn spawn_level(
             if !layout.sky_dome.is_empty()
                 && let Some((colour, _, _)) = loader.look.fog
             {
-                clear.0 = Color::srgb(colour.x, colour.y, colour.z);
+                clear.0 = if crate::render::frame_space::vanilla_gamma_enabled() {
+                    Color::srgb(colour.x, colour.y, colour.z)
+                } else {
+                    Color::linear_rgb(colour.x, colour.y, colour.z)
+                };
             } else if layout.sky_dome.is_empty() {
                 // The game clears to black: what a never-seen room shows (rooms.rs) and what lies past a cave's walls.
                 clear.0 = Color::BLACK;
@@ -215,6 +219,7 @@ pub fn spawn_level(
             true,
         );
     }
+    let lightmap_srgb = !crate::render::frame_space::vanilla_gamma_enabled();
     let lightmaps = std::env::var_os("PARAGON_NO_LIGHTMAPS").is_none();
     // Each room's number in the layout's room list, by its definition's name (rooms.rs).
     let room_ids: HashMap<String, i32> = level_layout.as_ref().map_or_default(|l| {
@@ -291,8 +296,8 @@ pub fn spawn_level(
             .map(|(&room, visible)| (room, visible.clone()))
             .collect(),
     );
-    let first_scene_light = loader.scene_lights.append(loader.lamps.iter().map(gpu_lamp));
-    loader.scene_lights.append(fills.iter().map(gpu_lamp));
+    let first_scene_light = loader.scene_lights.append(loader.lamps.iter().map(draw_lamp));
+    loader.scene_lights.append(fills.iter().map(draw_lamp));
     loader.first_scene_light = Some(first_scene_light);
     let scene = SceneLights::new(
         detail,
@@ -590,7 +595,7 @@ pub fn spawn_level(
                     // Bevy's lightmap, for the stand-ins; the ported shader reads its own.
                     let _phase = paragon_assets::profile::phase("mesh node lightmap");
                     if let Some(part) = &part
-                        && let Some(atlas) = loader.image_or_none(&part.atlas, true, Sampler::LINEAR_CLAMP)
+                        && let Some(atlas) = loader.image_or_none(&part.atlas, lightmap_srgb, Sampler::LINEAR_CLAMP)
                     {
                         let [u, v, su, sv] = part.offset_scale;
                         entity.insert(crate::render::render_path::PathLightmap(Lightmap {

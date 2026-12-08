@@ -1,5 +1,6 @@
 //! A level drawn as a set beside the area: the party picker's stage.
 
+use crate::render::lights::uniform_rgb;
 use crate::render::material::{
     DefaultTextures,
     static_mesh::{DaoStatic, SceneLights as GpuSceneLights, StaticInstances},
@@ -8,9 +9,9 @@ use crate::render::state::Sampler;
 use crate::vector::ToCore;
 use crate::world::level::layout::variant_told;
 use crate::world::level::lights::{
-    LevelBody, LevelChoice, ObjectLighting, RoomsLights, SceneLights, area_look, room_lights,
+    LevelBody, LevelChoice, ObjectLighting, RoomsLights, SceneLights, area_look, draw_lamp, room_lights,
 };
-use crate::world::level::loader::{Cache, Loader, gpu_lamp, static_lamps};
+use crate::world::level::loader::{Cache, Loader, static_lamps};
 use crate::world::level::{Install, MaterialDefinitions, bevy_space, quat, room_names};
 use bevy::math::Rect;
 use bevy::pbr::Lightmap;
@@ -164,15 +165,16 @@ pub(crate) fn spawn_stage_set(
             StageSet {
                 fills: fills
                     .iter()
-                    .map(|f| (bevy_space(f.at + offset), f.radius, f.colour))
+                    .map(|f| (bevy_space(f.at + offset), f.radius, uniform_rgb(f.colour)))
                     .collect(),
-                ambient,
+                ambient: uniform_rgb(ambient),
                 effects,
                 fog: look.fog,
             },
             ChildOf(root),
         ))
         .id();
+    let lightmap_srgb = !crate::render::frame_space::vanilla_gamma_enabled();
     let lightmaps = std::env::var_os("PARAGON_NO_LIGHTMAPS").is_none();
     // The stage's light manager (its constructor 0x00464BE0), its rooms' lights joined, its lists' capacities by the
     // graphics detail (`ApplyQuality` 0x00462210). Its own sun is none: the area's shows.
@@ -182,9 +184,9 @@ pub(crate) fn spawn_stage_set(
             .map(|(&room, visible)| (room, visible.clone()))
             .collect(),
     );
-    let first_scene_light = loader.scene_lights.append(loader.lamps.iter().map(gpu_lamp));
+    let first_scene_light = loader.scene_lights.append(loader.lamps.iter().map(draw_lamp));
     loader.scene_lights.append(fills.iter().map(|lamp| {
-        let mut light = gpu_lamp(lamp);
+        let mut light = draw_lamp(lamp);
         light.position = bevy_space(lamp.at + offset);
         light
     }));
@@ -321,7 +323,7 @@ pub(crate) fn spawn_stage_set(
                         }
                     }
                     if let Some(part) = &part
-                        && let Some(atlas) = loader.image_or_none(&part.atlas, true, Sampler::LINEAR_CLAMP)
+                        && let Some(atlas) = loader.image_or_none(&part.atlas, lightmap_srgb, Sampler::LINEAR_CLAMP)
                     {
                         let [u, v, su, sv] = part.offset_scale;
                         entity.insert(crate::render::render_path::PathLightmap(Lightmap {
