@@ -191,9 +191,9 @@ impl PartyTactics {
     /// on each): rows past it deleted for good, rows below kept, new rows as constructed. A level-up's new slots come
     /// this way.
     pub fn set_row_count(&mut self, count: usize) {
-        self.rows.resize(count, TacticRow::default());
+        self.rows.resize_with(count, TacticRow::default);
         for slot in &mut self.custom_slots {
-            slot.resize(count, TacticRow::default());
+            slot.resize_with(count, TacticRow::default);
         }
         self.list_notices += 1;
     }
@@ -373,11 +373,14 @@ impl PartyTactics {
         self.edited = saved.edited;
         self.preset = PresetKind::from_number(i32::from(saved.preset_kind));
         self.preset_index = i32::from(saved.preset_index);
-        self.preset_ids = saved.preset_ids.iter().map(|&id| i32::from(id)).collect();
+        self.preset_ids.clear();
+        self.preset_ids.extend(saved.preset_ids.iter().map(|&id| i32::from(id)));
         for (slot, rows) in self.custom_slots.iter_mut().zip(&saved.custom_slots) {
-            *slot = rows.iter().map(TacticRow::from_record).collect();
+            slot.clear();
+            slot.extend(rows.iter().map(TacticRow::from_record));
         }
-        self.rows = saved.rows.iter().map(TacticRow::from_record).collect();
+        self.rows.clear();
+        self.rows.extend(saved.rows.iter().map(TacticRow::from_record));
         self.list_notices += 1;
     }
 

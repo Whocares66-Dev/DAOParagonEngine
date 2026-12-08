@@ -192,35 +192,27 @@ impl<N> MovementController<N> {
             began |= self.begin_standing_turn(animation, drawn);
         }
 
-        // The step, as `FollowPath` reads them: a start clip held, and the distance left before the step.
+        // The step, as `FollowPath` reads them: a start clip held, and the stop clip when following a path.
         let starting = self.holds(Kind::Start);
-        let remaining = self.distance_to_end(start);
-        let stop_clip = animation
-            .measures_stop_clip()
-            .then_some(&*animation as &dyn StopClip<N>);
+        let needs_stop_clip = self.motion == Motion::Moving && self.driving().is_none() && !self.path.is_empty();
+        let stop_clip = (needs_stop_clip && animation.measures_stop_clip()).then_some(&*animation as &dyn StopClip<N>);
         let stepped = self.step_frame(frame, stop_clip);
         let previous_target = self.push_anim_target();
 
         if stepped.is_some_and(|s| s.stopped) {
-            began |= self.stop_at_paths_end(animation, remaining, starting, setting_off, &mut moving);
+            began |= self.stop_at_paths_end(animation, start, starting, setting_off, &mut moving);
         }
         if self.motion == Motion::Moving {
-            began |= self.update_motion(
-                animation,
-                remaining,
-                frame.pace,
-                setting_off,
-                start_held,
-                previous_target,
-            );
+            began |= self.update_motion(animation, start, frame.pace, setting_off, start_held, previous_target);
         }
         began |= self.update_no_motion_cuts(animation, start, &mut moving);
 
-        let root_clip_held = began || animation.root_motion_clip_held();
-        let plays_transition = self.anim.held().is_some();
-        let stop_ended = self.end_turn_or_stop(drawn, root_clip_held, plays_transition, frame.orientation);
-        if stop_ended {
-            animation.idle_after_stop(self, ended.as_ref());
+        if matches!(self.motion, Motion::Turning | Motion::Stopping) {
+            let root_clip_held = began || animation.root_motion_clip_held();
+            let plays_transition = self.anim.held().is_some();
+            if self.end_turn_or_stop(drawn, root_clip_held, plays_transition, frame.orientation) {
+                animation.idle_after_stop(self, ended.as_ref());
+            }
         }
         // Entering idle or stop resets the run's lean controller (0x00A6ABF0, 0x00A6AD50 call 0x00A6E200).
         if matches!(self.motion, Motion::Idle | Motion::Stopping) {
@@ -301,7 +293,7 @@ impl<N> MovementController<N> {
         drawn: bool,
         began: &mut bool,
     ) -> Option<N> {
-        if animation.transition_carried() {
+        if self.anim.held().is_none() || animation.transition_carried() {
             return None;
         }
         let held = self.anim.let_go()?;
@@ -368,6 +360,9 @@ impl<N> MovementController<N> {
     /// controller standing idle; off by more than a degree and free of a root-motion clip, the turn begins, with its
     /// clip out of combat over 30 degrees (`EnterTurnInPlace` 0x00A6AFF0). Whether a clip began.
     fn begin_standing_turn(&mut self, animation: &mut dyn MovementAnimation<N>, drawn: bool) -> bool {
+        if self.turning.is_none() {
+            return false;
+        }
         let held_clip = animation.root_motion_clip_held();
         match self.ask_turn(drawn, held_clip) {
             Some(turn) => {
@@ -388,12 +383,15 @@ impl<N> MovementController<N> {
     fn stop_at_paths_end(
         &mut self,
         animation: &mut dyn MovementAnimation<N>,
-        remaining: f32,
+        start: Vec3,
         starting: bool,
         setting_off: bool,
         moving: &mut bool,
     ) -> bool {
-        let began = !starting && !setting_off && self.enter_stop(animation, remaining);
+        let began = !starting && !setting_off && {
+            let remaining = self.distance_to_end(start);
+            self.enter_stop(animation, remaining)
+        };
         if began || starting {
             self.finish_path();
         }
@@ -416,7 +414,7 @@ impl<N> MovementController<N> {
     fn update_motion(
         &mut self,
         animation: &mut dyn MovementAnimation<N>,
-        remaining: f32,
+        start: Vec3,
         pace: f32,
         setting_off: bool,
         start_held: bool,
@@ -424,19 +422,20 @@ impl<N> MovementController<N> {
     ) -> bool {
         let mut began = false;
         if setting_off {
+            let remaining = self.distance_to_end(start);
             began |= self.enter_start(animation, remaining, pace);
         }
-        let played_ms = self
-            .anim
-            .held()
-            .filter(|h| h.kind == Kind::Start)
-            .map(|h| animation.played_ms(&h.node));
         if start_held
-            && let Some(played_ms) = played_ms
+            && let Some(played_ms) = self
+                .anim
+                .held()
+                .filter(|h| h.kind == Kind::Start)
+                .map(|h| animation.played_ms(&h.node))
             && restarts_start(played_ms, previous_target, self.anim.target_speed(), self.run_speed)
         {
             self.clear_transition(animation);
             self.anim.enter_start_mode();
+            let remaining = self.distance_to_end(start);
             began |= self.enter_start(animation, remaining, pace);
         }
         began
@@ -454,11 +453,15 @@ impl<N> MovementController<N> {
     ///   command ended) is let go for the pause (`SetMode(1)`: `OnEnterIdleMode` 0x00A6B6C0, `ClearTransition`
     ///   0x00A6A2B0 then `EnterIdle` 0x00A6ABF0, whose pause plays only over the movement's own clip).
     fn update_no_motion_cuts(&mut self, animation: &mut dyn MovementAnimation<N>, at: Vec3, moving: &mut bool) -> bool {
-        if !animation.animated() || !matches!(self.motion, Motion::Idle | Motion::Stopping) {
+        let mode_kind = self.anim.mode().kind();
+        if mode_kind == AnimMode::Idle
+            || !matches!(self.motion, Motion::Idle | Motion::Stopping)
+            || !animation.animated()
+        {
             return false;
         }
         let no_motion = self.update_no_motion(&MoveFlags::NONE);
-        match (no_motion, self.anim.mode().kind()) {
+        match (no_motion, mode_kind) {
             (NoMotion::Stop, AnimMode::Transition(Kind::Start)) if animation.transition_carried() => {
                 self.clear_transition(animation);
                 let remaining = self.distance_to_end(at);

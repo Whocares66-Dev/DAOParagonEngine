@@ -14,6 +14,9 @@
 //!   (CCCreature::vfunction69 0x006BB890, [`Blocked::tick`]). A ghost (+0xC90, SetCreatureIsGhost) neither is in
 //!   anyone's way nor minds anyone in its own.
 
+use std::cell::Cell;
+use std::ops::{Deref, DerefMut};
+
 use crate::ai::movement::creature_stamps::is_ghost;
 use crate::game::Game;
 use crate::game::combat::attack::reach;
@@ -230,6 +233,111 @@ pub struct Near {
     pub radius: f32,
 }
 
+thread_local! {
+    /// Reused buffer for sphere query and in-the-way filtering so per-frame checks avoid heap allocations.
+    static SCRATCH_IDS: Cell<Vec<u32>> = const { Cell::new(Vec::new()) };
+}
+
+/// Panic- and re-entrancy-safe borrow of a reusable `Vec<u32>` from [`SCRATCH_IDS`].
+struct ScratchIds(Vec<u32>);
+
+impl ScratchIds {
+    fn take() -> Self {
+        let mut buf = SCRATCH_IDS.with(Cell::take);
+        buf.clear();
+        Self(buf)
+    }
+}
+
+impl Deref for ScratchIds {
+    type Target = Vec<u32>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for ScratchIds {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl Drop for ScratchIds {
+    fn drop(&mut self) {
+        let mut buf = std::mem::take(&mut self.0);
+        buf.clear();
+        SCRATCH_IDS.with(|cell| {
+            let current = cell.take();
+            cell.set(if buf.capacity() >= current.capacity() {
+                buf
+            } else {
+                current
+            });
+        });
+    }
+}
+
+/// Precomputed geometry for testing candidate creatures against a walker's probe stretch.
+struct ProbeStretch {
+    at: Vec3,
+    probe: Vec3,
+    dir: Vec3,
+    end: Vec3,
+    is_wide: bool,
+    left_at: Vec3,
+    left_end: Vec3,
+    right_at: Vec3,
+    right_end: Vec3,
+}
+
+impl ProbeStretch {
+    fn new(at: Vec3, r: f32, probe: Vec3) -> Self {
+        let dir = (probe - at).normalized();
+        let side = Vec3::new(r * dir.y, -dir.x * r, 0.0);
+        let end = probe + dir * r;
+        Self {
+            at,
+            probe,
+            dir,
+            end,
+            is_wide: f64::from(r) > NARROW,
+            left_at: at + side,
+            left_end: end + side,
+            right_at: at - side,
+            right_end: end - side,
+        }
+    }
+
+    fn blocks(&self, blocker_at: Vec3, blocker_radius: f32) -> bool {
+        let wide = f64::from;
+        // The offset by SUBPS (0x0073F37E); the dot's products and sums kept on the x87 stack, y first, stored as a
+        // float (0x0073F398-0x0073F3BD).
+        let m = blocker_at - self.at;
+        let ahead =
+            ((wide(m.y) * wide(self.dir.y) + wide(m.x) * wide(self.dir.x)) + wide(m.z) * wide(self.dir.z)) as f32;
+        // Ahead (a NaN goes the behind way: the JP at 0x0073F3D0): the stretch's centre line, then, for a walker
+        // wider than 0.2 m (a NaN radius is narrow: the JNZ at 0x0073F425), its sides.
+        if ahead >= 0.0
+            && (segment_meets_sphere(blocker_at, blocker_radius, self.at, self.end) > 0
+                || self.is_wide
+                    && (segment_meets_sphere(blocker_at, blocker_radius, self.left_at, self.left_end) > 0
+                        || segment_meets_sphere(blocker_at, blocker_radius, self.right_at, self.right_end) > 0))
+        {
+            return true;
+        }
+        // The near test (0x0073F4F2), in x and y: kept while the walker or the probe is on its disc. Each offset by
+        // SUBPS, its squares summed on the x87 stack, y first, then stored as a float (0x0073F545, 0x0073F56A); the
+        // radius squared stored as a float (0x0073F504).
+        let flat = |p: Vec3| {
+            let d = blocker_at - p;
+            (wide(d.y) * wide(d.y) + wide(d.x) * wide(d.x)) as f32
+        };
+        let r2 = blocker_radius * blocker_radius;
+        !(r2 < flat(self.at) && r2 < flat(self.probe))
+    }
+}
+
 /// Which of `near` are in the way of a walker at `at` of stamp radius `r` toward `probe`: `CCArea::CreaturesInTheWay`
 /// (0x0073F230)'s test over the list 0x0073F0E0 gave it ([`near`]), in the list's order, those not in the way taken out
 /// in place (0x0073F582).
@@ -239,38 +347,62 @@ pub struct Near {
 /// 0x0073F587) and the skip of a null entry (0x0073F368; 0x0073F0E0 pushes only creatures it has, its test at
 /// 0x0073F1E3). The side offset's z is the radius times the double 0.0 at 0x00ADE210 (0x0073F2C8), written as 0.0.
 pub fn in_the_way(at: Vec3, r: f32, probe: Vec3, near: &[Near]) -> Vec<u32> {
-    let dir = (probe - at).normalized();
-    let side = Vec3::new(r * dir.y, -dir.x * r, 0.0);
-    let end = probe + dir * r;
-    let wide = |v: f32| f64::from(v);
+    if near.is_empty() {
+        return Vec::new();
+    }
+    let stretch = ProbeStretch::new(at, r, probe);
     near.iter()
-        .filter(|b| {
-            // The offset by SUBPS (0x0073F37E); the dot's products and sums kept on the x87 stack, y first, stored as a
-            // float (0x0073F398-0x0073F3BD).
-            let m = b.at - at;
-            let ahead = ((wide(m.y) * wide(dir.y) + wide(m.x) * wide(dir.x)) + wide(m.z) * wide(dir.z)) as f32;
-            // Ahead (a NaN goes the behind way: the JP at 0x0073F3D0): the stretch's centre line, then, for a walker
-            // wider than 0.2 m (a NaN radius is narrow: the JNZ at 0x0073F425), its sides.
-            if ahead >= 0.0
-                && (segment_meets_sphere(b.at, b.radius, at, end) > 0
-                    || wide(r) > NARROW
-                        && (segment_meets_sphere(b.at, b.radius, at + side, end + side) > 0
-                            || segment_meets_sphere(b.at, b.radius, at - side, end - side) > 0))
-            {
-                return true;
-            }
-            // The near test (0x0073F4F2), in x and y: kept while the walker or the probe is on its disc. Each offset by
-            // SUBPS, its squares summed on the x87 stack, y first, then stored as a float (0x0073F545, 0x0073F56A); the
-            // radius squared stored as a float (0x0073F504).
-            let flat = |p: Vec3| {
-                let d = b.at - p;
-                (wide(d.y) * wide(d.y) + wide(d.x) * wide(d.x)) as f32
-            };
-            let r2 = b.radius * b.radius;
-            !(r2 < flat(at) && r2 < flat(probe))
-        })
+        .filter(|b| stretch.blocks(b.at, b.radius))
         .map(|b| b.id)
         .collect()
+}
+
+/// Whether a nearby candidate creature passes the 0x0073F0E0 filters (alive, visible, placed), yielding its position and
+/// stamp radius.
+fn near_candidate(
+    world: &World,
+    tables: &dyn Data,
+    mover: u32,
+    id: u32,
+    view: &dyn Fn(&World, u32, u32) -> bool,
+) -> Option<(Vec3, f32)> {
+    world.get(id)?;
+    if world
+        .script_state(id)?
+        .locals
+        .ints
+        .get(crate::game::effects::death::SPAWN_DEAD)
+        .is_some_and(|d| *d >= 1)
+        || !view(world, mover, id)
+    {
+        return None;
+    }
+    Some((world.place(id)?.position, placement::movement_radius(world, tables, id)))
+}
+
+/// Populates `out` with the raw sphere query results for `mover` (with `mover` itself removed), returning false if the
+/// walker is not placed or not in a room.
+fn query_near_ids(
+    world: &World,
+    tables: &dyn Data,
+    mover: u32,
+    view: &dyn Fn(&World, u32, u32) -> bool,
+    out: &mut Vec<u32>,
+) -> bool {
+    let Some((area, centre)) = world.place(mover).map(|o| (o.area, o.position)) else {
+        return false;
+    };
+    if !view(world, mover, mover) {
+        return false;
+    }
+    let reach = reach::per_space(world, tables, mover) + NEAR_PAD;
+    // The query is made with the mask of the room at the mover's place (`RoomAt` of +0x120, its +0x278, 0x0073F156).
+    let query = tables
+        .rooms_seen(world, mover)
+        .unwrap_or(crate::world::rooms::RoomMask::ALL);
+    creature_tree::creatures_near_into(world, area, query, centre, reach, out);
+    out.retain(|&id| id != mover);
+    true
 }
 
 /// The creatures near a walker that 0x0073F0E0 hands 0x0073F230 (DAOLib 1e13674, PATHFINDING.md "A creature in the
@@ -287,37 +419,14 @@ pub fn in_the_way(at: Vec3, r: f32, probe: Vec3, near: &[Near]) -> Vec<u32> {
 /// `MOVSS` of `param_1 + 0x120` into the sphere, 0x0073F0E0) and has the radius the caller gives (`param_2`); the party
 /// filter (0x0073F0E0's third argument) is 0.
 pub fn near(world: &World, tables: &dyn Data, mover: u32, view: &dyn Fn(&World, u32, u32) -> bool) -> Vec<Near> {
-    let Some((area, centre)) = world.place(mover).map(|o| (o.area, o.position)) else {
-        return Vec::new();
-    };
-    if !view(world, mover, mover) {
+    let mut ids = ScratchIds::take();
+    if !query_near_ids(world, tables, mover, view, &mut ids) || ids.is_empty() {
         return Vec::new();
     }
-    let reach = reach::per_space(world, tables, mover) + NEAR_PAD;
-    // The query is made with the mask of the room at the mover's place (`RoomAt` of +0x120, its +0x278, 0x0073F156).
-    let query = tables
-        .rooms_seen(world, mover)
-        .unwrap_or(crate::world::rooms::RoomMask::ALL);
-    creature_tree::creatures_near(world, area, query, centre, reach)
-        .into_iter()
-        .filter(|&id| id != mover)
-        .filter_map(|id| {
-            world.get(id)?;
-            if world
-                .script_state(id)?
-                .locals
-                .ints
-                .get(crate::game::effects::death::SPAWN_DEAD)
-                .is_some_and(|d| *d >= 1)
-                || !view(world, mover, id)
-            {
-                return None;
-            }
-            Some(Near {
-                id,
-                at: world.place(id)?.position,
-                radius: placement::movement_radius(world, tables, id),
-            })
+    ids.iter()
+        .filter_map(|&id| {
+            let (at, radius) = near_candidate(world, tables, mover, id, view)?;
+            Some(Near { id, at, radius })
         })
         .collect()
 }
@@ -369,9 +478,10 @@ fn push(
     };
     let p = project_on_line(at, probe, there);
     let away = ((there - p).normalized() + (there - at).normalized()).normalized();
-    let spaces = reach::per_space(game.world, game.tables(), mover) + reach::per_space(game.world, game.tables(), b);
+    let b_space = reach::per_space(game.world, game.tables(), b);
+    let spaces = reach::per_space(game.world, game.tables(), mover) + b_space;
     let spot = p + (away * spaces);
-    let reach = PUSH_REACH * reach::per_space(game.world, game.tables(), b);
+    let reach = PUSH_REACH * b_space;
     let probe_b = placement::safe_probe(game.world, game.tables(), b, false);
     let Some(Some(found)) = game.tables().snap_location(spot, reach, None, &probe_b) else {
         return false;
@@ -416,8 +526,11 @@ pub fn judge(
     follow: bool,
     in_combat: &dyn Fn(&World, u32) -> bool,
 ) -> Verdict {
+    if list.is_empty() {
+        return Verdict::Clear;
+    }
     let mover_in_party = creature_update::party_byte(game.world, mover);
-    let mover_bump = bump_level(game.world, game.tables(), mover);
+    let mover_bump = (!mover_in_party).then(|| bump_level(game.world, game.tables(), mover));
     let controlled = selection::controlled(game.world.party_state());
     let mut blocked = false;
     for &b in list {
@@ -425,7 +538,7 @@ pub fn judge(
             continue;
         }
         let b_in_party = creature_update::party_byte(game.world, b);
-        let pushed = if !mover_in_party {
+        let pushed = if let Some(mover_bump) = mover_bump {
             b_in_party
                 && bump_level(game.world, game.tables(), b) <= mover_bump
                 && push(game, mover, at, probe, b, in_combat)
@@ -500,7 +613,8 @@ pub fn step(
     if !fighting && is_ghost(game.world, mover) {
         return Verdict::Clear;
     }
-    let (probe, list) = ahead(game, mover, at, delta, view);
+    let mut list = ScratchIds::take();
+    let probe = ahead_into(game, mover, at, delta, view, &mut list);
     if fighting {
         react(game.world, blocked, mover, &list);
         return if list.is_empty() {
@@ -532,28 +646,31 @@ pub fn drive(
     if is_ghost(game.world, mover) {
         return;
     }
-    let (probe, list) = ahead(game, mover, at, direction, view);
+    let mut list = ScratchIds::take();
+    let probe = ahead_into(game, mover, at, direction, view, &mut list);
     judge(game, mover, at, probe, &list, false, in_combat);
 }
 
-/// The probe toward `delta` and the creatures in the way of it (0x007A3810's head, then 0x0073F230 over 0x0073F0E0's
-/// list).
-fn ahead(
+/// The probe toward `delta` and the creatures in the way of it filled in place into `out` (0x007A3810's head, then
+/// 0x0073F230 over 0x0073F0E0's list).
+fn ahead_into(
     game: &Game<'_>,
     mover: u32,
     at: Vec3,
     delta: Vec3,
     view: &dyn Fn(&World, u32, u32) -> bool,
-) -> (Vec3, Vec<u32>) {
+    out: &mut Vec<u32>,
+) -> Vec3 {
     let probe = probe(at, delta);
-    let near = near(game.world, game.tables(), mover, view);
-    (
-        probe,
-        in_the_way(
-            at,
-            placement::movement_radius(game.world, game.tables(), mover),
-            probe,
-            &near,
-        ),
-    )
+    let world: &World = game.world;
+    let tables = game.tables();
+    if !query_near_ids(world, tables, mover, view, out) || out.is_empty() {
+        return probe;
+    }
+    let stretch = ProbeStretch::new(at, placement::movement_radius(world, tables, mover), probe);
+    out.retain(|&id| {
+        near_candidate(world, tables, mover, id, view)
+            .is_some_and(|(blocker_at, blocker_radius)| stretch.blocks(blocker_at, blocker_radius))
+    });
+    probe
 }

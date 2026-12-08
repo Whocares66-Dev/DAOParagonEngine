@@ -170,14 +170,14 @@ pub fn aim_along_path(here: Vec2, path: &[Vec2], next: usize, stop_radius: f32, 
     // 0x00A6420A..0x00A64247: the unit direction (`Normalized`) scaled by the step (`Scale3` 0x008D8B00), added.
     let way = to.normalized();
     let position = here + way * step;
-    let aim = if distance < LOOK_PAST && !last {
-        path[next + 1]
+    let direction = if distance < LOOK_PAST && !last {
+        toward(path[next + 1])
     } else {
-        wp
+        way
     };
     Advance {
         position,
-        direction: toward(aim),
+        direction,
         passed: false,
         done: false,
     }
