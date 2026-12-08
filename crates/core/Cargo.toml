@@ -11,6 +11,13 @@ rust-version.workspace = true
 [dependencies]
 bevy_ecs = { version = "=0.20.0", default-features = false, features = ["std"] }
 bevy_state = { version = "=0.20.0", default-features = false, features = ["std"] }
+paragon-audio = { workspace = true }
+paragon-camera = { workspace = true }
+paragon-math = { workspace = true }
+paragon-physics = { workspace = true }
+paragon-rendering = { workspace = true }
+paragon-types = { workspace = true }
+paragon-video = { workspace = true }
 
 [lints]
 workspace = true

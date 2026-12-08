@@ -5210,6 +5210,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "paragon-audio"
+version = "0.1.0"
+dependencies = [
+ "bevy_ecs",
+ "paragon-math",
+ "paragon-types",
+]
+
+[[package]]
+name = "paragon-camera"
+version = "0.1.0"
+dependencies = [
+ "bevy_ecs",
+ "paragon-math",
+]
+
+[[package]]
 name = "paragon-convert"
 version = "0.1.0"
 dependencies = [
@@ -5223,6 +5240,13 @@ version = "0.1.0"
 dependencies = [
  "bevy_ecs",
  "bevy_state",
+ "paragon-audio",
+ "paragon-camera",
+ "paragon-math",
+ "paragon-physics",
+ "paragon-rendering",
+ "paragon-types",
+ "paragon-video",
 ]
 
 [[package]]
@@ -5258,6 +5282,44 @@ dependencies = [
  "url",
  "wgpu",
 ]
+
+[[package]]
+name = "paragon-math"
+version = "0.1.0"
+dependencies = [
+ "bevy_ecs",
+]
+
+[[package]]
+name = "paragon-physics"
+version = "0.1.0"
+dependencies = [
+ "bevy_ecs",
+ "paragon-math",
+]
+
+[[package]]
+name = "paragon-rendering"
+version = "0.1.0"
+dependencies = [
+ "bevy_ecs",
+ "paragon-camera",
+ "paragon-math",
+ "paragon-physics",
+ "paragon-types",
+]
+
+[[package]]
+name = "paragon-types"
+version = "0.1.0"
+dependencies = [
+ "bevy_ecs",
+ "bevy_state",
+]
+
+[[package]]
+name = "paragon-video"
+version = "0.1.0"
 
 [[package]]
 name = "parking"

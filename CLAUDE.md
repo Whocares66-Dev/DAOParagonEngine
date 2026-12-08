@@ -29,11 +29,14 @@ crates/paragon/     the game, what needs Bevy (the install's files are read by p
                     cutscene), save/, ui/ (gui.rs with gui/, the Ruffle host a file a job, and a file per screen); scripting.rs, the script
                     world's side, and remote.rs (with remote/, a file a family of methods) stay at the root
 crates/convert/     paragon-convert: the textures' conversions and the faces' bakes (opt-level 3 in the dev profile, issue #93)
-crates/core/       paragon-core: the game's logic, headless (its only dependencies Bevy's ECS and states, `bevy_ecs` and `bevy_state`, since 2026-12-05, #532), built and tested alone in seconds after an edit (#392; measured 2026-11-14 at 255k lines, under load: the test build 4-6 s, its 6,403 tests 4-7 s; a folder moved across a day of master rebuilds for about 3 minutes): the script virtual
-                    machine (dev/plan.md, workstream 2), the world, combat, effects, items, AI, movement's rules; one folder a
-                    subsystem under src/, named as the ledger names them (#350: scripting, world, game, ai, animation, audio,
-                    camera, conversation, input, gui, game_modes, rendering, physics, video, app; frame, math, random,
-                    msvc_sort at the root), every item named by its path: lib.rs re-exports nothing
+crates/paragon-math/      paragon-math: pure math (Vec2/3/4, Quat, Mat4, Angle, easing), MSVC RNG, geodesic sphere, CRT numeric/trim parsers, polygon point-in-poly, millisecond timing, and export tags
+crates/paragon-types/     paragon-types: shared Bevy ECS/state vocabulary (GameMode, ModeSlots, ExploreOrCombat, CutsceneLight, effect duration and atmosphere/glow constants)
+crates/paragon-video/     paragon-video: headless Bink movie playback and keyframe/audio rules (zero deps)
+crates/paragon-physics/   paragon-physics: headless cloth simulation, wind, physics actor/scene stepping, and object nodes
+crates/paragon-audio/     paragon-audio: headless audio rules (categories, ducking, emitters, mixer, music controller/themes/ducks, occlusion, reverb, sound manager/objects/sets, voice)
+crates/paragon-camera/    paragon-camera: headless camera controller, camera rig, shake, and look latch rules
+crates/paragon-rendering/ paragon-rendering: headless rendering rules (atmosphere, display gamma, emitters, frame effects, lights, material instances, model nodes, remote materials, scene camera/object, shadows, tree LOD, vignette, visual effects, weapon trails)
+crates/core/       paragon-core: the remaining game logic, headless (on `bevy_ecs`, `bevy_state`, and the extracted subsystem crates above, re-exporting them under their subsystem paths for compatibility): scripting VM, world, combat, effects, items, AI, animation, conversation, input, gui, game_modes, save, app, and thin `World`-bridging adapters for audio/camera/rendering
 crates/formats/    paragon-formats: the game's file formats read in Rust with no dependencies (bytes in, plain values out), Paragon's own
                     readers taking over from DAOLib's core and the shim family by family; each tested alone on bytes made in the test
 crates/data/       paragon-data: where core meets DAOLib, the install's files read into core's plain values with no Bevy (depends on core and daolib-sys): install_data.rs (core's data trait over the install), the talk tables, the templates, a placeable's type, the clips; the script examples (disasm,

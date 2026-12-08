@@ -10,25 +10,7 @@ pub const LOD_CLASS_CONSTRUCTED: i32 = 2;
 pub const LOD_CLASS_PARTY: i32 = 0;
 pub const LOD_CLASS_LEFT: i32 = 1;
 
-/// The bits of the four model levels in a holder's unavailable levels (`ForceModelLevel` 0x007CD160: `AND 0xF` on the
-/// shifted complement).
-pub const MODEL_LEVELS: u8 = 0xF;
-/// Level 1's bit, which `AnimBase::UnavailableLevels` (0x00A5CB10) always sets in what it answers (`OR EAX, 2`), so the
-/// band's choice (0x00A5D5D0) never takes level 1 from a row (band 1 is kept only where no level is free, 0x00A5D606)
-/// and `CCObject::GetUnavailableLevels` (0x00695240) answers it set.
-pub const LEVEL_1_UNAVAILABLE: u8 = 2;
-/// The model level `CCObject::GetModelLodLevel` (0x00695DE0) answers an object with no model (`OR EAX, 0xffffffff` at
-/// 0x00695DE6), and the one `CCObject::CCObject` (0x006999A5) and `RestoreLodState` (0x006952EC) leave kept at +0x428.
-pub const NO_MODEL_LEVEL: i32 = -1;
-
-/// The unavailable levels `EC::Cutscene::Actor::ForceModelLevel` (0x007CD160) gives the actor's model: every level but
-/// its CutsceneActorLod (+0x4E8), `~(1 << (lod & 0x1F)) & 0xF`. The shift takes the low five bits of any value, so a
-/// lod of -1 or of 4 and up leaves no level free (0xF), and the band's choice then falls back to the band itself
-/// (0x00A5D5D0).
-pub fn forced_unavailable_levels(lod: i32) -> u8 {
-    // The shift count is CL's low five bits, as the x86 SHL masks it (0x007CD16E): `wrapping_shl` masks the same way.
-    (!1u32.wrapping_shl(lod as u32) & u32::from(MODEL_LEVELS)) as u8
-}
+pub use paragon_rendering::model_node::{LEVEL_1_UNAVAILABLE, MODEL_LEVELS, NO_MODEL_LEVEL, forced_unavailable_levels};
 
 /// The model level of detail an object with a model is drawn at, as `CCObject::GetModelLodLevel` (0x00695DE0) answers
 /// it (the dword at model +0x150, which the band the object was handed chooses): the host writes it from its figures. A

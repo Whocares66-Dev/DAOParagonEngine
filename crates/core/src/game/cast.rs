@@ -20,7 +20,7 @@ pub const CAST_SECONDS: f32 = 1.707;
 /// 0x00547261, starting at -1.0 and stopping at the first answer other than -1.0). The arcane horror's Cast Area (247,
 /// `c_rah.a_end` 2.267 s) runs on into Cast Area end (291), which its trees lack: 2267 - 1000 = 1267, so its casts last
 /// 1014 ms, as vanilla's 1.05 to 1.15 s with the step's lag (#213).
-pub(crate) const MISSING_NODE_MS: i32 = -1000;
+pub(crate) use paragon_math::time::MISSING_NODE_MS;
 /// The height above the feet a projectile flies at (not read).
 pub(crate) const PROJECTILE_HEIGHT: f32 = 1.4;
 

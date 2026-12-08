@@ -1,0 +1,13 @@
+[package]
+name = "paragon-math"
+description = "Dragon Age: Origins arithmetic, deterministic RNG, MSVC sort, polygon geometry, numeric parsing, time constants, and export tags"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bevy_ecs = { version = "=0.20.0", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true

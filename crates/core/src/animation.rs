@@ -59,23 +59,7 @@ pub struct StepRows<'a> {
     pub killer: Option<(i32, i32)>,
 }
 
-/// `AnimBase::GetNodeLengthById` (0x00A5F7A0): the length in ms of the clip an animation row plays. 0 for row 0
-/// (0x00A5F7AD); the length of the node the creature's own trees have for the row (0x00A5F7BF), `own_seconds` truncated
-/// to whole milliseconds (`AnimClip::GetLengthMs` 0x00A38ED0: the float times the double 1000.0 at 0x00AEBC00, a
-/// product exact before the truncation, so no length a float step under a millisecond rounds up to it); else, where the
-/// row has an AnimName (`GdaTables::GetAnimName` 0x005CB720's found flag, 0x00A5F7FB),
-/// [`crate::game::cast::MISSING_NODE_MS`], as `GetNodeLengthByName` (0x00A5EE50) answers it where no tree has the clip;
-/// else 0.
-pub fn get_node_length_by_id(row: i32, own_seconds: Option<f32>, has_anim_name: bool) -> i32 {
-    if row == 0 {
-        return 0;
-    }
-    match own_seconds {
-        Some(seconds) => (f64::from(seconds) * f64::from(crate::ai::ai_slice::MS_PER_SECOND)) as i32,
-        None if has_anim_name => crate::game::cast::MISSING_NODE_MS,
-        None => 0,
-    }
-}
+pub use paragon_math::time::get_node_length_by_id;
 
 /// The mask `AnimBase::IsAnimationLooping` (0x00A5E940) asks the Animations table's `Type` with
 /// (`GdaTables::AnimTypeHasFlag`, `PUSH 0x1` at 0x00A5E9A7 and 0x00A5E9C3): bit 0, the row loops.

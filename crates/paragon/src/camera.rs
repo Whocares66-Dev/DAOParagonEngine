@@ -215,14 +215,14 @@ pub struct CameraZoomedIn;
 
 /// The temporary camera shakes the world's effects applied (`EffectsManager::ApplyCameraShake` 0x0079F300), each
 /// started on the rig as `CCObject::ApplyCameraShake` (0x00695FE0,
-/// [`paragon_core::camera::CameraShake::apply_camera_shake`]) starts it. The shake's step is the rig's update's
+/// [`paragon_core::camera::apply_camera_shake`]) starts it. The shake's step is the rig's update's
 /// (`CameraRigShake::Update` 0x006C2440, at the end of `CameraRig::Update`).
 fn apply_camera_shake(
     mut shakes: MessageReader<paragon_core::game::effects::CameraShakeApplied>,
     mut game: ResMut<GameCamera>,
 ) {
     for shake in shakes.read() {
-        game.rig.shake.apply_camera_shake(&shake.effect);
+        paragon_core::camera::apply_camera_shake(&mut game.rig.shake, &shake.effect);
     }
 }
 

@@ -42,17 +42,15 @@ pub mod game;
 pub mod game_modes;
 pub mod gui;
 pub mod input;
-pub mod math;
-pub mod msvc_sort;
-pub mod physics;
-pub mod random;
+pub use paragon_math::{math, msvc_sort, random};
+pub use paragon_physics as physics;
 pub mod rendering;
 pub mod save;
 pub mod scripting;
 pub mod tables;
 #[cfg(test)]
 pub(crate) mod test_support;
-pub mod video;
+pub use paragon_video as video;
 pub mod world;
 
 // --- tables
@@ -160,31 +158,7 @@ mod tables_tests {
 // --- ec_string
 // The engine's wide string helpers (`ECBase::ECString`) that Paragon's text goes through as the exe's does.
 
-/// The set most of `ECString::Trim`'s callers pass (the wide string at 0x00ADEE0C: a space and a tab), among them
-/// `HandleMessage_InvokeCallbackMessage` (0x0060ED90), `GdaTables::LoadAnimNames` (0x005CB5C2),
-/// `CCVisualEffect::LoadFromRow` (0x007EA809) and `SaveLoadProxy::RefreshHeroes` (0x006CFB60).
-pub const SPACE_AND_TAB: [char; 2] = [' ', '\t'];
-
-/// `ECBase::ECString::Trim` (0x004C3310): the text from its first character not in `chars` (`find_first_not_of(chars,
-/// 0)`, 0x004C10C0 at 0x004C3325) through its last one (`find_last_not_of(chars, npos)`, 0x004C1120 at 0x004C3331), cut
-/// by `substr(first, last + 1 - first)` (0x004C3250 at 0x004C3348). Only the ends are cut; what lies between is kept as
-/// it is. An empty set cuts nothing (0x004C06E0 answers the first position when the set's length is 0, 0x004C0736).
-///
-/// Where every character is in the set (the empty text among them) both searches answer npos, and `substr(npos, 1)` is
-/// past the text's end: the exe's `substr` throws `std::out_of_range` there. That is `None`. The first search alone
-/// decides it (0x004C06E0 answers -1 at 0x004C0770, which no text's length reaches), whatever the second answers.
-/// 0x004C3250 is `std::wstring::substr` by the decompile's name for the call at 0x004C3348, the one `console_execute`
-/// meets at 0x00842678. [I: 0x004C1120 is known here by its shape only, 0x004C10C0's twenty instructions over
-/// 0x004C0780 where that one is over 0x004C06E0, called with npos: the library's `find_last_not_of`.]
-///
-/// The exe compares UTF-16 units; the sets its callers pass are ASCII, which no surrogate pair or multi-byte character
-/// holds, so cutting a `str` at chars gives the same text.
-pub fn trim<'a>(text: &'a str, chars: &[char]) -> Option<&'a str> {
-    let first = text.find(|c| !chars.contains(&c))?;
-    let last = text.rfind(|c| !chars.contains(&c))?;
-    let end = last + text[last..].chars().next().map_or(0, char::len_utf8);
-    Some(&text[first..end])
-}
+pub use paragon_math::parse::{SPACE_AND_TAB, trim};
 
 /// The set `ECString::RemoveInvalidCharacters` (0x004C3CF0) keeps where it keeps the case: `A-Za-z0-9` (the wide string
 /// at 0x00AF0300).

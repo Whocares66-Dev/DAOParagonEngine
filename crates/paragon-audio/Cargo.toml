@@ -1,0 +1,15 @@
+[package]
+name = "paragon-audio"
+description = "Audio engine rules: ducking, categories, mixer, music controller, occlusion, reverb, sound objects, sound sets, and voice playback"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bevy_ecs = { version = "=0.20.0", default-features = false, features = ["std"] }
+paragon-math = { workspace = true }
+paragon-types = { workspace = true }
+
+[lints]
+workspace = true

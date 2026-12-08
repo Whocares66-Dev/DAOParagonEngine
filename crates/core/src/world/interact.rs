@@ -11,50 +11,7 @@ use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 use crate::world::state::standing::Standing;
 
-/// Whether a point is inside a trigger's outline (`CCTrigger::ContainsPoint` 0x00799130): the count of the outline's
-/// edges above the point, a ray along +y at the point's x, is odd. A trigger's height is not looked at. Each edge runs
-/// from vertex i to the next (the last to the first). The arithmetic is single precision, as the exe stores each
-/// intermediate (`FSTP float`).
-pub fn contains_point(p: Vec2, outline: &[Vec2]) -> bool {
-    let mut count = 0u32;
-    for (&cur, &next) in outline.iter().zip(outline.iter().cycle().skip(1)) {
-        // A vertical edge is passed over (0x0079918E, FUCOMPP of the two x with JNP to 0x007992DD).
-        if cur.x != next.x {
-            // The edge's y at the point's x (0x007991A6 to 0x007991BA).
-            let slope = (next.y - cur.y) / (next.x - cur.x);
-            let y_at_px = cur.y - slope * (cur.x - p.x);
-            // Only an edge the point lies below counts (0x007991D3: JP past it for py >= yint).
-            if p.y < y_at_px {
-                let dx = (next.x - cur.x).abs();
-                let dy = (next.y - cur.y).abs();
-                if dx >= dy {
-                    // The x range, half open at the end the edge runs to (0x00799299, 0x007992A5, 0x007992BD,
-                    // 0x007992CD).
-                    if cur.x < next.x {
-                        if cur.x <= p.x && next.x > p.x {
-                            count += 1;
-                        }
-                    } else if next.x < cur.x && next.x < p.x && cur.x >= p.x {
-                        count += 1;
-                    }
-                } else if cur.y < next.y {
-                    // The y range of a steep edge running up (0x00799236, 0x00799240 to 0x007992A5).
-                    if cur.y <= y_at_px && next.y > y_at_px {
-                        count += 1;
-                    }
-                } else if next.y < cur.y && next.y < y_at_px && cur.y >= y_at_px {
-                    // Running down (0x00799253, 0x00799264, 0x00799271).
-                    count += 1;
-                }
-            }
-        }
-        // The extra count when the point is level with the next vertex's x (0x007992EA, 0x007992FA, 0x0079930A).
-        if p.x == next.x && (p.y < next.y || p.y <= cur.y) {
-            count += 1;
-        }
-    }
-    count & 1 == 1
-}
+pub use paragon_math::polygon::contains_point;
 
 /// Whether a point is inside a polygon by the angles it subtends (`Geometry::PointInPolygon2D` 0x004EB100): the angles
 /// between the vectors from the point to each pair of successive vertices (the last to the first) are summed, and the
@@ -291,7 +248,7 @@ pub fn set_glow(level: GlowLevel, hostile: bool) -> Option<[f32; 3]> {
 }
 
 /// `CCPlaceable` slot 0x1B8's colour at level 1 (`SetGlow::s_glowColorMode1`, 0x00C0CBCC).
-pub const PLACEABLE_GLOW_LIT: [f32; 3] = [70.0 / 255.0, 70.0 / 255.0, 170.0 / 255.0];
+pub use paragon_types::PLACEABLE_GLOW_LIT;
 /// `CCPlaceable` slot 0x1B8's colour at level 2, a detected trap (`SetGlow::s_glowColorMode2`, 0x00C0CBD8).
 pub const PLACEABLE_GLOW_TRAPPED: [f32; 3] = [130.0 / 255.0, 40.0 / 255.0, 40.0 / 255.0];
 

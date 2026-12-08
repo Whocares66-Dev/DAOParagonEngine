@@ -1,0 +1,17 @@
+[package]
+name = "paragon-rendering"
+description = "Dragon Age: Origins rendering rules: atmosphere, emitters, lights, shadows, frame effects, materials, and visual effects"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bevy_ecs = { version = "=0.20.0", default-features = false, features = ["std"] }
+paragon-camera = { workspace = true }
+paragon-math = { workspace = true }
+paragon-physics = { workspace = true }
+paragon-types = { workspace = true }
+
+[lints]
+workspace = true

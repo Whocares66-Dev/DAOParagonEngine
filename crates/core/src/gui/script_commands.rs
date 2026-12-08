@@ -206,7 +206,7 @@ pub const SUN_COLOUR: i32 = 20;
 /// SetAtmosphereRGB's cloud colour (`SUB ECX, 1; JZ` at 0x00664DEA: the case at 0x00664E25).
 pub const CLOUD_COLOUR: i32 = 21;
 /// SetAtmosphereRGB's fog colour (`SUB ECX, 2; JZ` at 0x00664DEF: the case at 0x00664DFF).
-pub const FOG_COLOUR: i32 = 23;
+pub use paragon_types::FOG_COLOUR;
 /// The SetAtmosphere ids whose floats the sun colour writes: block +0x28, +0x2C, +0x30 (0x00664E50..0x00664E5E), the
 /// offsets SetAtmosphere's cases 0, 1 and 2 write (0x00664A8B, 0x00664AA3, 0x00664ABB).
 pub const SUN_COLOUR_FLOATS: [i32; 3] = [0, 1, 2];

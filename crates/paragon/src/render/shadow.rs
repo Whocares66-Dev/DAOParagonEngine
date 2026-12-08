@@ -504,7 +504,7 @@ mod tests {
     #[test]
     fn the_suns_maps_reach_further_by_the_cameras_float() {
         let mut app = App::new();
-        app.insert_resource(Quality(ShadowMaps::at_start(&Default::default())))
+        app.insert_resource(Quality(ShadowMaps::default()))
             .init_resource::<Reach>()
             .init_resource::<SplitBlend>()
             .add_systems(Update, far_reach);
@@ -959,7 +959,7 @@ mod tests {
         let wide = caster_bounds(Vec3::new(0.0, 0.0, 0.0), Vec3::new(4.0, 2.0, 1.0), true);
         let tall = caster_bounds(Vec3::new(0.0, 0.0, 0.0), Vec3::new(2.0, 4.0, 1.0), true);
         for (level, side) in [(1, 512), (2, 512), (3, 1024)] {
-            let mut maps = ShadowMaps::at_start(&Default::default());
+            let mut maps = ShadowMaps::default();
             maps.set_graphics_detail_level(level);
             let size = maps.maps().expect("maps at a level above 0").size;
             assert_eq!(size, side, "level {level}");

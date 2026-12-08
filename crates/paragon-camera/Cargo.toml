@@ -1,0 +1,14 @@
+[package]
+name = "paragon-camera"
+description = "Dragon Age: Origins camera controller, camera rig, shake, and look latch rules"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bevy_ecs = { version = "=0.20.0", default-features = false, features = ["std"] }
+paragon-math = { workspace = true }
+
+[lints]
+workspace = true

@@ -13,11 +13,18 @@ rust-version = "1.99"
 # Pinned (the user, 2026-10-17): a move to a later release is a step of its own.
 bevy = { version = "=0.20.0", features = ["dds", "jpeg", "free_camera", "mp3"] }
 daolib-sys = { path = "crates/daolib-sys" }
+paragon-audio = { path = "crates/paragon-audio" }
+paragon-camera = { path = "crates/paragon-camera" }
 paragon-core = { path = "crates/core" }
 paragon-convert = { path = "crates/convert" }
 paragon-data = { path = "crates/data" }
 paragon-formats = { path = "crates/formats" }
 paragon-gui = { path = "crates/paragon-gui" }
+paragon-math = { path = "crates/paragon-math" }
+paragon-physics = { path = "crates/paragon-physics" }
+paragon-rendering = { path = "crates/paragon-rendering" }
+paragon-types = { path = "crates/paragon-types" }
+paragon-video = { path = "crates/paragon-video" }
 
 # Correctness and cost; the checks of taste are left out. tools/check.ps1 fails on any warning.
 [workspace.lints.rust]
@@ -76,10 +83,40 @@ opt-level = 1
 [profile.dev.package.paragon-core]
 opt-level = 3
 
+[profile.dev.package.paragon-math]
+opt-level = 3
+
+[profile.dev.package.paragon-physics]
+opt-level = 3
+
+[profile.dev.package.paragon-audio]
+opt-level = 3
+
+[profile.dev.package.paragon-camera]
+opt-level = 3
+
+[profile.dev.package.paragon-rendering]
+opt-level = 3
+
 # The tests of paragon-core are built at opt-level 1, not the game's 3 (#350): the gate's test step, measured 2026-11-16
 # over the day's trains, went from 246 to 336 s at 3 to about 30 s warm at 1 for a patch touching one file of core. The
 # per-level figures of a single quiet run are still to be measured. The game itself keeps core at 3.
 [profile.test.package.paragon-core]
+opt-level = 1
+
+[profile.test.package.paragon-math]
+opt-level = 1
+
+[profile.test.package.paragon-physics]
+opt-level = 1
+
+[profile.test.package.paragon-audio]
+opt-level = 1
+
+[profile.test.package.paragon-camera]
+opt-level = 1
+
+[profile.test.package.paragon-rendering]
 opt-level = 1
 
 [profile.dev.package.paragon-convert]

@@ -243,7 +243,7 @@ fn status_lines_keep_their_order_and_repeats() {
 
 /// A world whose current area's list holds da_tint, on, its float Amount at 0.
 fn world_with_a_tint() -> World {
-    use crate::rendering::frame_effects::effect_file::{EffectFiles, Program};
+    use crate::rendering::frame_effects::effect_file::{EffectFiles, FloatResource, Program};
     struct Tint;
     impl EffectFiles for Tint {
         fn load_effect_file(
@@ -251,10 +251,15 @@ fn world_with_a_tint() -> World {
             name: &str,
             _: &mut crate::rendering::frame_target::SharedTargets,
         ) -> Option<Arc<Program>> {
-            Some(crate::rendering::frame_effects::effect::tests::program(
-                name,
-                &[("Amount", 0.0)],
-            ))
+            Some(Arc::new(Program {
+                id: name.to_owned(),
+                available: true,
+                floats: vec![FloatResource {
+                    name: "Amount".to_owned(),
+                    value: 0.0,
+                }],
+                ..Program::default()
+            }))
         }
     }
     let mut world = World::default();

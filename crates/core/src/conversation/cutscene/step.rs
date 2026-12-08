@@ -136,12 +136,7 @@ pub struct JumpPose {
 }
 
 /// What an actor's light actions (33 to 35) last wrote: the radius, the intensity and the colour (red, green, blue).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Light {
-    pub radius: Option<f32>,
-    pub intensity: Option<f32>,
-    pub colour: Option<[f32; 3]>,
-}
+pub use paragon_types::CutsceneLight as Light;
 
 /// An actor's state as the step leaves it, carried from step to step.
 #[derive(Clone, Debug, Default)]

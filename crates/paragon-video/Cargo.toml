@@ -1,0 +1,12 @@
+[package]
+name = "paragon-video"
+description = "The movie player's pacing rules, headless and dependency-free"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

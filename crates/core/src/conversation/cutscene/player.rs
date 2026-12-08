@@ -400,12 +400,7 @@ pub fn sample_lod_position(stage: (Vec3, Quat), origin: (Vec3, Quat), curves: &[
     stage.0 + stage.1.rotate(origin.0 + origin.1.rotate(Vec3::new(x, y, z)))
 }
 
-/// The lift of a creature-driving actor's sound emitter when its creature has no appearance record (0x007CF53D loads
-/// 0.9 from 0x00AF91D0).
-pub const EMITTER_LIFT_NO_RECORD: f32 = 0.9;
-/// The share of its appearance record's height (record +0x64, `GetHeight` 0x007CE5E0) that lift is otherwise (the `*
-/// 0.5` at 0x007CF552, constant 0x00AE70F8).
-pub const EMITTER_LIFT_OF_HEIGHT: f32 = 0.5;
+pub use paragon_audio::emitters::{EMITTER_LIFT_NO_RECORD, EMITTER_LIFT_OF_HEIGHT};
 
 /// Where an actor's sound emitter is: `SoundEmitter::SoundEmitter` 0x005B8AA0 starts it at the origin, and
 /// `Actor::SetModelPlace` (0x007CF450, at 0x007CF5D0) moves it to the actor's place, lifted for an actor that drives a
