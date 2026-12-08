@@ -178,6 +178,7 @@ impl Sheet {
     }
 
     /// The vertex normals of the sheet as it lies, area weighted.
+    #[cfg(test)]
     pub fn normals(&self) -> Vec<Vec3> {
         let mut normals = vec![Vec3::ZERO; self.places.len()];
         Self::fill_normals(&self.places, &self.indices, &mut normals);
@@ -266,6 +267,7 @@ pub struct ClothNode {
     mesh: Handle<Mesh>,
     wind: Option<GustTrain>,
     sheet: Option<Sheet>,
+    gpu_sheet: Option<compute::ClothState>,
     /// Whether the camera was last measured farther than [`RUN_DISTANCE_SQUARED`] from the sheet's centre (+0x5AD,
     /// clear in a new node, 0x0056507A); kept while there is no camera to measure from (0x005639EF, 0x00563A0A).
     far: bool,
@@ -347,6 +349,7 @@ impl ClothNode {
             mesh,
             wind: None,
             sheet: None,
+            gpu_sheet: None,
             far: false,
             in_view: true,
             simulating: true,
@@ -369,7 +372,8 @@ impl ClothNode {
 /// lightmap set the shaders' layout has) and a tangent frame the Cloth1 shader does not read (the game leaves it zero).
 pub fn rest_mesh(cloth: &Cloth) -> Mesh {
     let rest: Vec<Vec3> = cloth.positions.iter().map(|p| Vec3::from_array(*p)).collect();
-    let normals = Sheet::new(&rest, &cloth.indices, &[]).normals();
+    let mut normals = vec![Vec3::ZERO; rest.len()];
+    Sheet::fill_normals(&rest, &cloth.indices, &mut normals);
     let tangents: Vec<[f32; 4]> = normals
         .iter()
         .map(|n| n.any_orthonormal_vector().extend(1.0).to_array())
@@ -382,6 +386,16 @@ pub fn rest_mesh(cloth: &Cloth) -> Mesh {
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, cloth.uvs.clone())
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, cloth.uvs.clone())
         .with_inserted_indices(Indices::U32(cloth.indices.clone()))
+}
+
+fn sheet_bounds(places: &[Vec3]) -> (Vec3, f32) {
+    let (low, high) = places
+        .iter()
+        .fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
+    (
+        bounding_sphere_centre(low.core(), high.core()).glam(),
+        bounding_sphere_radius(low.core(), high.core()),
+    )
 }
 
 /// `ObjectNodeCloth::Update` (0x00563950) for every cloth: the run gate, the wind, the sheet's steps, the mesh.
@@ -422,33 +436,46 @@ fn simulate_cloth(
     let ClothScratch { active, rest } = &mut *scratch;
     active.clear();
     for (entity, mut cloth, node, shown) in &mut cloths {
-        let sheet_born = cloth.sheet.is_none();
+        let world_from_node = Mat4::from(to_game) * node.to_matrix();
+        let sheet_born = cloth.sheet.is_none() && cloth.gpu_sheet.is_none();
         if sheet_born {
-            let world_from_node = Mat4::from(to_game) * node.to_matrix();
+            let mesh = if compute_frames.is_some() {
+                let Some(mesh) = meshes.get(&cloth.mesh) else { continue };
+                Some(mesh)
+            } else {
+                None
+            };
             rest.clear();
             rest.extend(cloth.rest.iter().map(|p| world_from_node.transform_point3(*p)));
             let held = held_vertices(rest, &cloth.attachments);
-            cloth.sheet = Some(Sheet::new(rest, &cloth.indices, &held));
+            let sheet = Sheet::new(rest, &cloth.indices, &held);
+            if let Some(mesh) = mesh {
+                cloth.gpu_sheet = Some(compute::ClothState::new(&sheet, &cloth.solver, &cloth.rest, mesh));
+            } else {
+                cloth.sheet = Some(sheet);
+            }
             cloth.wind = wind.0.map(GustTrain::new);
         }
         // The camera in the game's frame against the sheet's centre (0x00563A3A-0x00563A73), and the sheet's bounding
         // sphere against the camera's frustum (`IGenericMeshFrustumCuller::TestNode` 0x00A24930, its `TestSphere`).
         if let Some((eye_game, frustum)) = eye {
-            let (centre, radius) = {
-                let places = &cloth.sheet.as_ref().expect("sheet").places;
-                let (low, high) = places
-                    .iter()
-                    .fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
-                (
-                    bounding_sphere_centre(low.core(), high.core()),
-                    bounding_sphere_radius(low.core(), high.core()),
-                )
+            let (centre, radius) = if let Some(gpu) = &cloth.gpu_sheet {
+                // Use the transformed rest sphere for the host gate. The simulated bounds stay on the GPU.
+                let (centre, radius) = gpu.bounds;
+                let scale = world_from_node
+                    .x_axis
+                    .length()
+                    .max(world_from_node.y_axis.length())
+                    .max(world_from_node.z_axis.length());
+                (world_from_node.transform_point3(centre), radius * scale)
+            } else {
+                sheet_bounds(&cloth.sheet.as_ref().expect("sheet").places)
             };
-            cloth.far = !is_near(eye_game - centre);
+            cloth.far = !is_near(eye_game - centre.core());
             if let Some(frustum) = frustum {
                 // The frustum is the world's; the level's root is turned, not scaled, so the radius stands.
                 let sphere = bevy::camera::primitives::Sphere {
-                    center: root.transform_point(centre.glam()).into(),
+                    center: root.transform_point(centre).into(),
                     radius,
                 };
                 cloth.in_view = frustum.intersects_sphere(&sphere, true);
@@ -458,7 +485,7 @@ fn simulate_cloth(
         let mut blow = Vec3::ZERO;
         if runs {
             // Keep all shared random draws in the original query order, even with zero substeps.
-            let has_vertices = !cloth.sheet.as_ref().expect("sheet").places.is_empty();
+            let has_vertices = !cloth.rest.is_empty();
             blow = match cloth.wind.as_mut() {
                 Some(train) if has_vertices => {
                     train.update(dt, &mut random.0);
@@ -468,15 +495,18 @@ fn simulate_cloth(
             };
         }
         let steps = if runs { physics.substeps } else { 0 };
-        if sheet_born || steps > 0 {
-            if let Some(frames) = compute_frames.as_mut()
-                && frames.enabled
-                && let Some(sheet) = cloth.sheet.as_ref()
+        if let Some(frames) = compute_frames.as_mut() {
+            if let Some(sheet) = &cloth.gpu_sheet
+                && !cloth.rest.is_empty()
             {
-                frames
-                    .frames
-                    .push(compute::Frame::new(sheet, &cloth.solver, blow, steps));
+                frames.frames.push((
+                    entity,
+                    sheet.update(cloth.mesh.id(), &cloth.solver, world_from_node, blow, steps),
+                ));
             }
+            continue;
+        }
+        if sheet_born || steps > 0 {
             cloth.solve_frame = Some(ClothSolveFrame {
                 local_from_game: node.to_matrix().inverse() * root_matrix,
                 wind: blow,
@@ -570,6 +600,144 @@ impl Plugin for ClothPlugin {
 mod tests {
     use super::*;
     use paragon_core::physics::cloth_wind::RUN_DISTANCE_SQUARED;
+
+    #[test]
+    #[ignore = "requires PARAGON_GPU_CLOTH=1 and a graphics adapter"]
+    fn gpu_cloth_updates_bevy_slab_across_frames() {
+        use crate::movement::ground::PhysicsStep;
+        use bevy::render::{
+            RenderApp, RenderPlugin,
+            mesh::allocator::MeshAllocator,
+            pipelined_rendering::PipelinedRenderingPlugin,
+            render_resource::{BufferDescriptor, BufferUsages, CommandEncoderDescriptor, MapMode, PollType},
+            renderer::{RenderDevice, RenderQueue},
+        };
+        use bevy::window::ExitCondition;
+        use bevy::winit::WinitPlugin;
+
+        #[derive(Resource, Default)]
+        struct Steps(u32);
+
+        let mut app = App::new();
+        app.add_plugins(
+            DefaultPlugins
+                .set(WindowPlugin {
+                    primary_window: None,
+                    exit_condition: ExitCondition::DontExit,
+                    ..default()
+                })
+                .set(RenderPlugin {
+                    synchronous_pipeline_compilation: true,
+                    ..default()
+                })
+                .disable::<WinitPlugin>()
+                .disable::<PipelinedRenderingPlugin>()
+                .disable::<bevy::audio::AudioPlugin>()
+                .disable::<bevy::gilrs::GilrsPlugin>(),
+        )
+        .add_plugins(ClothPlugin)
+        .init_resource::<Steps>()
+        .add_systems(Update, |steps: Res<Steps>, mut physics: ResMut<PhysicsStep>| {
+            physics.substeps = steps.0;
+        });
+        assert!(app.world().contains_resource::<compute::ClothComputeFrames>());
+        app.finish();
+        app.cleanup();
+
+        app.world_mut().spawn((LevelRoot, Transform::IDENTITY));
+        let rest = [Vec3::Z, Vec3::X + Vec3::Z, Vec3::Y];
+        let mut cloth = cloth_of(&rest, vec![0, 1, 2]);
+        cloth.stretching_stiffness = 0.0;
+        let entity = place_cloth(&mut app, &cloth, Vec3::ZERO, InheritedVisibility::VISIBLE);
+        let bone = app.world_mut().spawn(Transform::IDENTITY).id();
+        app.world_mut()
+            .entity_mut(entity)
+            .insert((Transform::IDENTITY, ChildOf(bone)));
+        let mesh = app.world().get::<ClothNode>(entity).unwrap().mesh.id();
+        let original = app.world().resource::<Assets<Mesh>>().get(mesh).unwrap();
+        let packed = original.create_packed_vertex_buffer_data();
+        let stride = original.get_vertex_size();
+
+        let read_mesh = |app: &App| {
+            let render = app.sub_app(RenderApp).world();
+            let device = render.resource::<RenderDevice>();
+            let queue = render.resource::<RenderQueue>();
+            let allocator = render.resource::<MeshAllocator>();
+            let slab = allocator.mesh_vertex_slice(&mesh).unwrap();
+            let size = packed.len() as u64;
+            let readback = device.create_buffer(&BufferDescriptor {
+                label: None,
+                size,
+                usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor::default());
+            encoder.copy_buffer_to_buffer(slab.buffer, u64::from(slab.range.start) * stride, &readback, 0, size);
+            let submission_index = queue.submit([encoder.finish()]);
+            let slice = readback.slice(..);
+            let (send, receive) = std::sync::mpsc::channel();
+            slice.map_async(MapMode::Read, move |result| send.send(result).unwrap());
+            device
+                .poll(PollType::Wait {
+                    submission_index: Some(submission_index),
+                    timeout: None,
+                })
+                .unwrap();
+            receive.recv().unwrap().unwrap();
+            slice.get_mapped_range().unwrap().to_vec()
+        };
+
+        for _ in 0..30 {
+            app.update();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let mut expected = Sheet::new(&rest, &cloth.indices, &[0, 1]);
+        app.world_mut().resource_mut::<Steps>().0 = 1;
+        let mut translation = Vec3::ZERO;
+        for step in 0..3 {
+            if step == 1 {
+                translation = Vec3::X * 0.3;
+                app.world_mut().get_mut::<Transform>(bone).unwrap().translation = translation;
+                for pin in expected.held.iter_mut().flatten() {
+                    *pin += translation;
+                }
+            }
+            app.update();
+            expected.step(MAX_TIMESTEP, &Solver::of(&cloth), Vec3::ZERO);
+            let gpu = read_mesh(&app);
+            for (i, (position, normal)) in expected.places.iter().zip(expected.normals()).enumerate() {
+                let start = i * stride as usize;
+                for (j, value) in (*position - translation)
+                    .to_array()
+                    .into_iter()
+                    .chain(normal.to_array())
+                    .enumerate()
+                {
+                    let offset = start + j * 4;
+                    assert!((f32::from_ne_bytes(gpu[offset..offset + 4].try_into().unwrap()) - value).abs() < 1e-5);
+                }
+                assert_eq!(
+                    gpu[start + 24..start + stride as usize],
+                    packed[start + 24..start + stride as usize]
+                );
+            }
+        }
+
+        app.world_mut().resource_mut::<Steps>().0 = 0;
+        let before_pause = read_mesh(&app);
+        app.update();
+        assert_eq!(read_mesh(&app), before_pause);
+        assert!(app.world().get::<ClothNode>(entity).unwrap().sheet.is_none());
+        assert!(app.world().resource::<VertexWrites>().0.is_empty());
+        assert_eq!(
+            app.world()
+                .resource::<Assets<Mesh>>()
+                .get(mesh)
+                .unwrap()
+                .create_packed_vertex_buffer_data(),
+            packed
+        );
+    }
 
     fn block() -> ClothWindBlock {
         // Redcliffe's (lak200d_13380.wnd, read with ghilana): response 10, limit 7, strength 0, gusts of 2 for 0.1 to
