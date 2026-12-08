@@ -1,6 +1,6 @@
 //! Ground heights, capsule movement, and walk-segment queries.
 
-use super::queries::{REACH, SOUND_RAY_HITS, raycast_all_segment};
+use super::queries::{REACH, SOUND_RAY_HITS};
 use super::{Ground, SIGHT_MASK};
 use crate::vector::ToCore;
 use bevy::prelude::*;
@@ -9,6 +9,8 @@ use paragon_core::ai::movement::controller;
 use paragon_core::ai::pathfinding::placement::walk_segment;
 use paragon_core::input::pick::NONWALKABLE;
 use paragon_core::math::Vec3 as CoreVec3;
+use paragon_core::physics::physics_scene::raycast_all_segment_casts;
+use std::cell::RefCell;
 
 pub(super) const WALKABLE: u32 = 0x0200_0000;
 /// GroundHeight's first ray starts this far above the input z, its second this far; both go down
@@ -30,6 +32,11 @@ const SLOPE_TAN: f32 = 1.732_050_8;
 /// overhead, or lose the one it climbs).
 const SUBSTEP: f32 = 0.25;
 
+thread_local! {
+    // The native controller takes packed capsules and uses the slice only during the call.
+    static CONTROLLER_OBSTACLES: RefCell<Vec<[f32; 5]>> = const { RefCell::new(Vec::new()) };
+}
+
 impl Ground {
     /// The ground under a point: GroundHeight, the input z where nothing is met.
     pub fn height(&self, at: [f32; 3]) -> f32 {
@@ -43,12 +50,11 @@ impl Ground {
     pub fn trace_ground_height(&self, at: [f32; 3], range: f32) -> Option<f32> {
         let c = self.0.collision.read().ok()?;
         let [x, y, z] = at;
-        let hits: Vec<(f32, bool)> = c
-            .cast_all([x, y, z + range], [x, y, -REACH], SIGHT_MASK, RAY2_HITS)
+        c.cast_all([x, y, z + range], [x, y, -REACH], SIGHT_MASK, RAY2_HITS)
             .into_iter()
-            .map(|h| (h.point.into_iter().last().unwrap_or(z), h.bits0 & NONWALKABLE != 0))
-            .collect();
-        paragon_core::conversation::cutscene::actor::trace_ground_height(&hits)
+            .filter(|h| h.bits0 & NONWALKABLE == 0)
+            .map(|h| h.point[2])
+            .reduce(f32::max)
     }
 
     /// GroundHeight's hit (its height and normal), none where nothing is met (the engine's hit flag clear).
@@ -126,10 +132,6 @@ impl Ground {
         dt: f32,
     ) -> controller::Stepped {
         let normal = self.ground_height(feet).map_or([0.0, 0.0, 1.0], |h| h.normal);
-        let others: Vec<[f32; 5]> = others
-            .iter()
-            .map(|(f, k)| [f.x, f.y, f.z + k.above - k.height * 0.5, k.height, k.radius])
-            .collect();
         let way = controller::displacement(
             CoreVec3::from_array(feet),
             paragon_core::math::Vec2::from_array(to),
@@ -150,16 +152,24 @@ impl Ground {
             mask: WALK_MASK,
         };
         let moved = self.0.collision.write().ok().and_then(|mut c| {
-            let result = c.move_controller(movement, &others).and_then(|first| {
-                // The game's outer wrapper retries from the start without stepping after an overhead hit
-                // (0x006B6A98..0x006B6B05). The SDK handles all collide/slide/step passes inside each move.
-                match controller::retry_step_offset(controller::Flags::from_bits(first.flags)) {
-                    Some(step_offset) => {
-                        movement.step_offset = step_offset;
-                        c.move_controller(movement, &others)
+            let result = CONTROLLER_OBSTACLES.with_borrow_mut(|packed| {
+                packed.clear();
+                packed.extend(
+                    others
+                        .iter()
+                        .map(|(f, k)| [f.x, f.y, f.z + k.above - k.height * 0.5, k.height, k.radius]),
+                );
+                c.move_controller(movement, packed).and_then(|first| {
+                    // The game's outer wrapper retries from the start without stepping after an overhead hit
+                    // (0x006B6A98..0x006B6B05). The SDK handles all collide/slide/step passes inside each move.
+                    match controller::retry_step_offset(controller::Flags::from_bits(first.flags)) {
+                        Some(step_offset) => {
+                            movement.step_offset = step_offset;
+                            c.move_controller(movement, packed)
+                        }
+                        None => Ok(first),
                     }
-                    None => Ok(first),
-                }
+                })
             });
             result.inspect_err(|e| error!("PhysX controller move: {e}")).ok()
         });
@@ -222,7 +232,7 @@ impl Ground {
     /// `RaycastAllSegment` (PhysicsScene slot 6, 0x0082E420) under the groups filter AND 0x24 (0x00828400), the level's
     /// static geometry and the placeables (a shut door's shapes; an open one's are Items only, DAOLib
     /// dev/COLLISION.md), as the eye-to-eye ray's: any hit answers 0 and fails it, and a segment too short to cast
-    /// ([`raycast_all_segment`]) meets nothing.
+    /// ([`raycast_all_segment_casts`]) meets nothing.
     pub fn walk_line(&self, from: Vec3, to: Vec3, radius: f32, lift: f32, clearance: f32) -> bool {
         let side = {
             let CoreVec3 { x, y, .. } = Vec3::new(to.x - from.x, to.y - from.y, 0.0).core().normalized();
@@ -237,10 +247,9 @@ impl Ground {
                 clearance,
                 |at| self.ground_height(at).map(|h| h.point[2]),
                 |start, end| {
-                    self.0
-                        .collision
-                        .read()
-                        .is_ok_and(|c| raycast_all_segment(&c, start, end, SIGHT_MASK, 1).is_empty())
+                    self.0.collision.read().is_ok_and(|c| {
+                        !raycast_all_segment_casts(start, end) || c.cast(start, end, SIGHT_MASK).is_none()
+                    })
                 },
             )
         })

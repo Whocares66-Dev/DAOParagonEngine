@@ -168,15 +168,18 @@ pub(crate) fn mark_controlled(
         return;
     };
     let mut was = None;
+    let mut already_marked = false;
     for (e, at, mut walker) in &mut marked {
-        if e != entity {
+        if e == entity {
+            already_marked = true;
+        } else {
             commands.entity(e).remove::<Controlled>();
             // The selection's first leaves it: `CCParty::SetSelection` (0x00636A61) resets its steering (0x00763830).
             walker.reset_steering();
             was = Some(at.translation);
         }
     }
-    if marked.get(entity).is_err() {
+    if !already_marked {
         commands.entity(entity).insert(Controlled);
         // A switch of control, the camera moves to it from where it was; none before it, an area entered or a game
         // made, the view is reset behind it.
@@ -263,7 +266,18 @@ fn party_after_talk(
 struct FollowScene<'w, 's> {
     time: Res<'w, Time>,
     pass: Res<'w, crate::scripting::world_pass::PassCreature>,
-    walkers: Query<'w, 's, (Entity, &'static Draws, &'static Transform, &'static Walker), With<GlobalTransform>>,
+    walkers: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static Draws,
+            &'static Transform,
+            &'static Walker,
+            Has<ChildOf>,
+        ),
+        With<GlobalTransform>,
+    >,
     /// Each walker's place as it stands at its turn, its transforms brought up to date
     /// ([`crate::transforms::world_transform`]): the world pass runs before the frame's propagation.
     transforms: bevy::transform::helper::TransformHelper<'w, 's>,
@@ -287,17 +301,22 @@ fn follow_party(scene: Option<FollowScene>, party: Option<ResMut<PartyData>>, mu
         .and_then(|(c, eye)| Some((c, eye, c.physical_viewport_size()?.as_vec2())));
     party.on_screen.clear();
     party.motion.clear();
-    for (entity, drawn, at, walker) in &scene.walkers {
-        let Ok(id) = scene.ids.get(drawn.0) else { continue };
+    for (entity, drawn, at, walker, parented) in &scene.walkers {
+        let Some(id) = drawn.id_in(&scene.ids) else { continue };
         if view.is_some_and(|(camera, eye, size)| {
-            crate::transforms::world_transform(&scene.transforms, entity).is_some_and(|place| {
-                crate::camera::projection::is_object_on_screen(camera, eye, size, place.translation(), [0.0; 2])
+            let position = if parented {
+                crate::transforms::world_transform(&scene.transforms, entity).map(|place| place.translation())
+            } else {
+                Some(at.translation)
+            };
+            position.is_some_and(|position| {
+                crate::camera::projection::is_object_on_screen(camera, eye, size, position, [0.0; 2])
             })
         }) {
-            party.on_screen.insert(id.0);
+            party.on_screen.insert(id);
         }
         if let Some(motion) = leader_motion(walker, at.translation) {
-            party.motion.insert(id.0, motion);
+            party.motion.insert(id, motion);
         }
     }
     let seconds = scene.time.delta_secs();

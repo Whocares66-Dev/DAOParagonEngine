@@ -143,7 +143,12 @@ pub(super) fn refresh_overlay(
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     let Some(cells) = cells else { return };
-    for mesh in &overlay {
+    let mut handles = overlay.iter().peekable();
+    while let Some(mesh) = handles.next() {
+        if handles.peek().is_none() {
+            _ = meshes.insert(&mesh.0, cells);
+            break;
+        }
         _ = meshes.insert(&mesh.0, cells.clone());
     }
 }
@@ -220,7 +225,7 @@ pub(crate) fn click_route(
     };
     let hit = at.truncate();
     if let Ok((place, drawn, mut walker)) = scene.walkers.single_mut() {
-        if let Some(object) = drawn.and_then(|o| scene.ids.get(o.0).ok()).map(|id| id.0) {
+        if let Some(object) = drawn.and_then(|o| o.id_in(&scene.ids)) {
             commands.queue(move |world: &mut World| {
                 let script = paragon_core::world::World::from_ecs(world);
                 if script.creature_dead(object) {

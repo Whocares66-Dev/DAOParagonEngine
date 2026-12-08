@@ -4,11 +4,21 @@ use super::{Ground, GroundScene};
 use crate::scripting::install_data::InstallData;
 use bevy::math::Affine3A;
 use bevy::platform::collections::HashMap;
+use bevy::platform::collections::hash_map::Entry;
 use bevy::prelude::*;
-use paragon_assets::Index;
+use paragon_assets::{Index, PhysicsShape};
+use paragon_core::world::objects::placeable::Placeable;
 use paragon_core::world::objects::placeables::Shapes;
+use paragon_core::world::state::object::model_state::ModelState;
+use paragon_core::world::state::object::place::Place;
+use paragon_core::world::state::object::{Object, ObjectType};
+use paragon_core::world::state::object_table::Objects;
 use paragon_data::tables::Tables;
+use std::collections::VecDeque;
 use std::sync::Arc;
+
+#[cfg(test)]
+mod tests;
 
 /// A placeable in the scene: the script object it belongs to, whether it blocks sight (`CCPlaceable::BlocksSight`:
 /// placeable base type 1 or 8), and what its physics object holds that the trigger report asks
@@ -28,7 +38,7 @@ pub(super) struct Prop {
     /// Whether its shapes are in the scene ([`paragon_core::world::objects::placeables::Shapes::in_scene`]).
     pub(super) on: bool,
     /// Its kinematic actors' nodes ([`KinematicNode`]), which [`kinematic_shapes`] binds the drawn model's nodes to.
-    pub(super) kinematic: Vec<super::KinematicNode>,
+    kinematic: Option<Arc<[KinematicNode]>>,
 }
 
 /// A box of a placeable's `.phy` as its actor holds it.
@@ -57,15 +67,14 @@ pub(crate) struct KinematicNode {
 /// The kinematic nodes of a placeable's `.phy` for the collision scene's keys `keys` (lower case): each key with the
 /// node name the file gives the shapes under it, the first of the file's order; a key no shape's node gives is its own
 /// name.
-fn kinematic_nodes_of(phy: &[u8], keys: &[String]) -> Vec<KinematicNode> {
-    let shapes = paragon_assets::physics_shapes(phy);
-    keys.iter()
+fn kinematic_nodes_of(shapes: &[PhysicsShape], keys: Vec<String>) -> Arc<[KinematicNode]> {
+    keys.into_iter()
         .map(|key| KinematicNode {
             actor: shapes
                 .iter()
-                .find(|s| s.node.eq_ignore_ascii_case(key))
+                .find(|s| s.node.eq_ignore_ascii_case(&key))
                 .map_or_else(|| key.clone(), |s| s.node.clone()),
-            key: key.clone(),
+            key,
         })
         .collect()
 }
@@ -88,7 +97,8 @@ impl Ground {
         let prop = c.add_prop(phy, mmh, position, turn)?;
         c.set_prop_enabled(prop, on);
         let keys = c.prop_nodes(prop);
-        let boxes = prop_boxes(phy, mmh, &keys);
+        let shapes = paragon_assets::physics_shapes(phy);
+        let boxes = prop_boxes(&shapes, mmh, &keys);
         if let Ok(mut props) = self.0.props.lock() {
             props.insert(
                 prop,
@@ -99,7 +109,7 @@ impl Ground {
                     boxes,
                     written: None,
                     on,
-                    kinematic: kinematic_nodes_of(phy, &keys),
+                    kinematic: (!keys.is_empty()).then(|| kinematic_nodes_of(&shapes, keys)),
                 },
             );
         }
@@ -128,12 +138,13 @@ impl Ground {
 
     /// The nodes a placeable's kinematic shapes hang under, each by its `.phy` name and its scene key
     /// ([`KinematicNode`]).
+    #[cfg(test)]
     pub(crate) fn kinematic_nodes(&self, prop: u32) -> Vec<KinematicNode> {
         self.0
             .props
             .lock()
             .ok()
-            .and_then(|props| props.get(&prop).map(|p| p.kinematic.clone()))
+            .and_then(|props| Some(props.get(&prop)?.kinematic.as_deref()?.to_vec()))
             .unwrap_or_default()
     }
 
@@ -155,6 +166,14 @@ impl Ground {
     }
 }
 
+type PhysicsModels = HashMap<i32, HashMap<String, Option<(Vec<u8>, Vec<u8>)>>>;
+
+#[derive(Default)]
+pub(crate) struct PlaceableModels {
+    physics: PhysicsModels,
+    corpse_names: HashMap<i32, Option<String>>,
+}
+
 /// Each placeable's shapes in the scene, a door's switched by its state. All again where the scene is new (an area
 /// entered). Read over the rules (the hero's area, the placeables); the scene is written through its own lock.
 pub(crate) fn placeable_shapes(
@@ -162,9 +181,12 @@ pub(crate) fn placeable_shapes(
     install: Res<crate::world::level::Install>,
     ground: Option<Res<Ground>>,
     mut added: Local<HashMap<u32, (u32, Shapes)>>,
-    mut models: Local<HashMap<(i32, String), Option<Arc<(Vec<u8>, Vec<u8>)>>>>,
+    mut models: Local<PlaceableModels>,
     mut scene: Local<std::sync::Weak<GroundScene>>,
 ) {
+    if install.is_changed() {
+        models.corpse_names.clear();
+    }
     if !crate::scripting::rules::has_rules(world) {
         return;
     }
@@ -175,6 +197,7 @@ pub(crate) fn placeable_shapes(
     if ground.replaces(&mut scene) {
         added.clear();
     }
+    let PlaceableModels { physics, corpse_names } = &mut *models;
     let hero_area = w.place(w.hero()).map(|h| h.area);
     // A placeable destroyed takes its shapes with it (#296: the Alienage's gate, removed when dead; a bricked wall
     // DestroyObject takes): its prop out of the scene once the object is gone. INFERRED (#169): the deleting destructor
@@ -190,69 +213,89 @@ pub(crate) fn placeable_shapes(
         false
     });
     let data = InstallData::new(&install.0, None);
-    for id in w.ids() {
-        let (Some(o), Some(place), Some(appearance)) =
-            (w.get(id), w.place(id), w.model_state(id).map(|m| m.appearance))
-        else {
+    for (id, entity) in world.resource::<Objects>().iter() {
+        let Ok(object) = world.get_entity(entity) else { continue };
+        if object.get::<Object>().is_none_or(|o| o.kind != ObjectType::Placeable) {
+            continue;
+        }
+        let Some(place) = object.get::<Place>().filter(|place| Some(place.area) == hero_area) else {
             continue;
         };
-        if o.kind != paragon_core::world::state::object::ObjectType::Placeable
-            || appearance <= 0
-            || Some(place.area) != hero_area
-        {
+        let Some(appearance) = object.get::<ModelState>().map(|m| m.appearance).filter(|&a| a > 0) else {
             continue;
-        }
+        };
         // A bag whose corpse has decayed has a model now: its shapes are asked for again, once (a corpse model
         // already tried, with or without a .phy, is not asked again).
-        let corpse = crate::world::level::drawing::corpse_model_of(&install.0, w.placeable(id));
-        if let Some(model) = &corpse
-            && added.get(&id).is_some_and(|a| a.0 == u32::MAX)
-            && !models.contains_key(&(appearance, model.clone()))
-        {
-            added.remove(&id);
-        }
+        let corpse = object.get::<Placeable>().filter(|placeable| {
+            let bag = &placeable.container;
+            bag.is_body_bag == 0 && bag.body_bag_appearance != 0
+        });
+        let corpse = if let Some(placeable) = corpse {
+            corpse_names
+                .entry(placeable.container.body_bag_appearance)
+                .or_insert_with(|| crate::world::level::drawing::corpse_model_of(&install.0, Some(placeable)))
+                .as_deref()
+        } else {
+            None
+        };
+        let model_key = corpse.unwrap_or_default();
+        let entry = match added.entry(id) {
+            Entry::Occupied(found)
+                if found.get().0 == u32::MAX
+                    && corpse.is_some()
+                    && !physics
+                        .get(&appearance)
+                        .is_some_and(|models| models.contains_key(model_key)) =>
+            {
+                found.remove();
+                added.entry(id)
+            }
+            entry => entry,
+        };
         let Some(shapes) = super::shapes_now(w, &data, &install.0, id, appearance) else {
             continue;
         };
         // Where its state's animation puts a kinematic shape (a door's leaf, a secret doorway's sliding wall) is
         // `kinematic_shapes`' to follow.
-        match added.get(&id).copied() {
-            Some((_, was)) if was == shapes => continue,
-            Some((prop, _)) => {
-                // The model its shapes were made from, kept since.
-                let model = models
-                    .get(&(appearance, corpse.unwrap_or_default()))
-                    .and_then(|m| m.as_deref());
-                ground.apply_shapes(prop, shapes, model);
-                added.insert(id, (prop, shapes));
+        let vacant = match entry {
+            Entry::Occupied(mut found) => {
+                let (prop, was) = found.get_mut();
+                if *was != shapes {
+                    // The model its shapes were made from, kept since.
+                    let model = physics
+                        .get(&appearance)
+                        .and_then(|models| models.get(model_key))
+                        .and_then(Option::as_ref);
+                    ground.apply_shapes(*prop, shapes, model);
+                    *was = shapes;
+                }
                 continue;
             }
-            None => {}
-        }
+            Entry::Vacant(vacant) => vacant,
+        };
         // The model: the appearance's, or a decayed corpse's bag's, which the appearance leaves empty
         // (`level::corpse_model_of`, 0x0074CB80): its Items box (plc_corpsehmn_01_0, 0x81000001) is the bag's.
-        let phy = models
-            .entry((appearance, corpse.clone().unwrap_or_default()))
+        let phy = physics
+            .entry(appearance)
+            .or_default()
+            .entry_ref(model_key)
             .or_insert_with(|| {
                 let model = match corpse {
-                    Some(model) => model,
+                    Some(model) => model.to_ascii_lowercase(),
                     None => install
                         .0
                         .table_cell("placeable_types.gda", appearance, "ModelName")
                         .ok()?
                         .text()?
-                        .to_owned(),
-                }
-                .to_ascii_lowercase();
+                        .to_ascii_lowercase(),
+                };
                 (!model.is_empty())
                     .then(|| super::model_shapes(&install.0, &model))
                     .flatten()
-                    .map(Arc::new)
-            })
-            .clone();
+            });
         let Some(phy) = phy else {
             // No shapes: it never blocks (dev/COLLISION.md section 2). Not asked again.
-            added.insert(id, (u32::MAX, Shapes::Own));
+            vacant.insert((u32::MAX, Shapes::Own));
             continue;
         };
         // Its facing about z, as GetFacing has it (0 along +y).
@@ -268,10 +311,10 @@ pub(crate) fn placeable_shapes(
             blocks_sight,
         ) {
             Some(prop) => {
-                ground.apply_shapes(prop, shapes, Some(&phy));
-                added.insert(id, (prop, shapes));
+                ground.apply_shapes(prop, shapes, Some(phy));
+                vacant.insert((prop, shapes));
             }
-            None => _ = added.insert(id, (u32::MAX, Shapes::Own)),
+            None => _ = vacant.insert((u32::MAX, Shapes::Own)),
         }
     }
 }
@@ -302,17 +345,44 @@ pub(crate) fn shapes_now(
     appearance: i32,
 ) -> Option<Shapes> {
     let activity = w.activity(id)?;
+    let door = activity.active && paragon_core::world::objects::door::is_door(w, Some(data), id);
     Some(paragon_core::world::objects::placeables::placeable_shapes(
         w.placeable(id),
         activity,
-        paragon_core::world::objects::door::is_door(w, Some(data), id),
-        paragon_core::world::objects::door::door_blocks(w, Some(data), id),
+        door,
+        door && paragon_core::world::objects::door::door_blocks(w, Some(data), id),
         || {
             install
                 .table_number("placeable_types.gda", appearance, "RemoveWhenDead")
                 .is_ok_and(|n| n != 0.0)
         },
     ))
+}
+
+struct KinematicProp {
+    actors: Arc<[KinematicNode]>,
+    bindings: HashMap<String, Option<usize>>,
+    sent: Vec<Option<(Quat, Vec3)>>,
+}
+
+impl KinematicProp {
+    fn new(actors: Arc<[KinematicNode]>) -> Self {
+        let sent = vec![None; actors.len()];
+        Self {
+            actors,
+            bindings: HashMap::default(),
+            sent,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct KinematicScratch {
+    scene: std::sync::Weak<GroundScene>,
+    prop_count: usize,
+    owned: HashMap<u32, u32>,
+    props: HashMap<u32, KinematicProp>,
+    descendants: VecDeque<Entity>,
 }
 
 /// Each placeable's kinematic shapes (a `.phy` cobj's `MMHNodeCollisionObjType` 1: a door's leaf, Haven's sliding
@@ -329,45 +399,65 @@ pub(crate) fn kinematic_shapes(
     ids: Query<&paragon_core::world::state::object_table::ObjectId>,
     children: Query<&Children>,
     nodes: Query<(&Name, &GlobalTransform)>,
-    mut props: Local<HashMap<u32, Vec<KinematicNode>>>,
-    mut sent: Local<HashMap<(u32, String), (Quat, Vec3)>>,
-    mut scene: Local<std::sync::Weak<GroundScene>>,
+    mut scratch: Local<KinematicScratch>,
 ) {
     // The area's one scene, whatever static physics it holds.
     let Some(ground) = &ground else { return };
-    let ground: &Ground = ground;
-    if ground.replaces(&mut scene) {
-        props.clear();
-        sent.clear();
+    let KinematicScratch {
+        scene,
+        prop_count,
+        owned,
+        props,
+        descendants,
+    } = &mut *scratch;
+    {
+        let Ok(registered) = ground.0.props.lock() else { return };
+        let replaced = ground.replaces(scene);
+        if replaced {
+            props.clear();
+        }
+        // Props are retained when disabled. A new registration is the only change to the ownership map.
+        if replaced || *prop_count != registered.len() {
+            *prop_count = registered.len();
+            owned.clear();
+            owned.extend(registered.iter().map(|(&prop, p)| (p.owner, prop)));
+            owned.retain(|_, prop| {
+                if props.contains_key(prop) {
+                    return true;
+                }
+                let Some(actors) = &registered[prop].kinematic else {
+                    return false;
+                };
+                props.insert(*prop, KinematicProp::new(Arc::clone(actors)));
+                true
+            });
+        }
     }
-    let owned: HashMap<u32, u32> = match ground.0.props.lock() {
-        Ok(props) => props.iter().map(|(&prop, p)| (p.owner, prop)).collect(),
-        Err(_) => return,
-    };
+    if owned.is_empty() {
+        return;
+    }
     for (entity, object, place) in &placeables {
         let Some(&prop) = ids.get(object.0).ok().and_then(|id| owned.get(&id.0)) else {
             continue;
         };
-        let actors = props.entry(prop).or_insert_with(|| ground.kinematic_nodes(prop));
-        if actors.is_empty() {
-            continue;
-        }
+        let KinematicProp { actors, bindings, sent } = props.get_mut(&prop).expect("registered kinematic prop");
         let from = place.affine().inverse();
-        for node in children.iter_descendants(entity) {
+        descendants.extend(children.get(entity).into_iter().flat_map(RelationshipTarget::iter));
+        while let Some(node) = descendants.pop_front() {
+            descendants.extend(children.get(node).into_iter().flat_map(RelationshipTarget::iter));
             let Ok((name, at)) = nodes.get(node) else { continue };
-            let Some(key) = bound_actor(name.as_str(), actors) else {
+            let Some(actor) = *bindings
+                .entry_ref(name.as_str())
+                .or_insert_with(|| actor_index(name.as_str(), actors))
+            else {
                 continue;
             };
             let (_, turn, offset) = (from * at.affine()).to_scale_rotation_translation();
-            let entry = (prop, key.to_owned());
-            if sent
-                .get(&entry)
-                .is_some_and(|(t, o)| t.dot(turn).abs() > 0.999_999 && o.distance(offset) < 1e-4)
-            {
+            if sent[actor].is_some_and(|(t, o)| t.dot(turn).abs() > 0.999_999 && o.distance(offset) < 1e-4) {
                 continue;
             }
-            ground.set_node_pose(prop, key, turn, offset);
-            sent.insert(entry, (turn, offset));
+            ground.set_node_pose(prop, &actors[actor].key, turn, offset);
+            sent[actor] = Some((turn, offset));
         }
     }
 }
@@ -377,11 +467,15 @@ pub(crate) fn kinematic_shapes(
 /// [`loose_name_match`](paragon_core::physics::physics_actor::loose_name_match)). Both names are the files' own, the
 /// `.mmh`'s node and the `.phy`'s, as the exe compares them: the scene's lower-case key is no name to compare (#580: no
 /// node with a capital, "DoorLow" among them, was bound by it, and no leaf moved).
-pub(super) fn bound_actor<'a>(node: &str, actors: &'a [KinematicNode]) -> Option<&'a str> {
+fn actor_index(node: &str, actors: &[KinematicNode]) -> Option<usize> {
     actors
         .iter()
-        .find(|a| paragon_core::physics::physics_actor::loose_name_match(node, &a.actor))
-        .map(|a| a.key.as_str())
+        .position(|a| paragon_core::physics::physics_actor::loose_name_match(node, &a.actor))
+}
+
+#[cfg(test)]
+pub(super) fn bound_actor<'a>(node: &str, actors: &'a [KinematicNode]) -> Option<&'a str> {
+    actor_index(node, actors).map(|i| actors[i].key.as_str())
 }
 
 /// A model's `.phy` and `.mmh`: the shapes, and the hierarchy whose nodes they hang under (empty where it has none).
@@ -402,24 +496,24 @@ pub fn blocks_sight(install: &Index, appearance: i32) -> bool {
 /// (`paragon_assets::physics_shapes`), in the frame of the `.mmh` node of its name ([`node_frame`]; none without the
 /// model), following that node where its actor is kinematic (`kinematic`, the collision scene's `prop_nodes`: a cobj of
 /// `MMHNodeCollisionObjType` 1), as the collision scene's `add_prop` takes the same shapes.
-fn prop_boxes(phy: &[u8], mmh: &[u8], kinematic: &[String]) -> Vec<PropBox> {
+fn prop_boxes(shapes: &[PhysicsShape], mmh: &[u8], kinematic: &[String]) -> Vec<PropBox> {
     let model = if mmh.is_empty() {
         None
     } else {
         paragon_formats::model::read(mmh).ok()
     };
-    paragon_assets::physics_shapes(phy)
-        .into_iter()
+    shapes
+        .iter()
         .filter(|s| s.kind == paragon_assets::ShapeKind::Box)
-        .map(|s| {
-            let lower = s.node.to_ascii_lowercase();
-            PropBox {
-                follows: (model.is_some() && kinematic.contains(&lower)).then_some(lower),
-                node: model.as_ref().map_or(Affine3A::IDENTITY, |m| node_frame(m, &s.node)),
-                local: Affine3A::from_rotation_translation(Quat::from_array(s.rotation), Vec3::from_array(s.position)),
-                half_extents: Vec3::from_array(s.dimensions),
-                own: s.mask,
-            }
+        .map(|s| PropBox {
+            follows: model
+                .as_ref()
+                .and_then(|_| kinematic.iter().find(|key| key.eq_ignore_ascii_case(&s.node)))
+                .cloned(),
+            node: model.as_ref().map_or(Affine3A::IDENTITY, |m| node_frame(m, &s.node)),
+            local: Affine3A::from_rotation_translation(Quat::from_array(s.rotation), Vec3::from_array(s.position)),
+            half_extents: Vec3::from_array(s.dimensions),
+            own: s.mask,
         })
         .collect()
 }

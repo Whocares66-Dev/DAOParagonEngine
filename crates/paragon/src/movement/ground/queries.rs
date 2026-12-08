@@ -4,7 +4,7 @@ use super::Ground;
 use super::walking::WALK_MASK;
 use crate::vector::ToCore;
 use bevy::prelude::*;
-use paragon_assets::{Collision, Geometry, Hit};
+use paragon_assets::{Geometry, Hit};
 use paragon_core::input::pick::SELECTION;
 use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::physics::physics_scene::raycast_all_segment_casts;
@@ -264,6 +264,9 @@ impl Ground {
     /// and give none. The scene's own order is PhysX's; the nearest comes first here. The creatures' shapes are the
     /// host's other half (input/controls.rs `CreatureShapes`).
     pub fn object_ids(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> Vec<(f32, u32)> {
+        if !raycast_all_segment_casts(from, to) {
+            return Vec::new();
+        }
         let (Ok(c), Ok(props)) = (self.0.collision.read(), self.0.props.lock()) else {
             return Vec::new();
         };
@@ -271,7 +274,7 @@ impl Ground {
             return Vec::new();
         }
         let mut out = Vec::new();
-        for hit in raycast_all_segment(&c, from, to, mask, OBJECT_IDS_HITS) {
+        for hit in c.cast_all(from, to, mask, OBJECT_IDS_HITS) {
             let owner = hit.prop.and_then(|p| props.get(&p)).map(|prop| prop.owner);
             if let Some(owner) = owner.filter(|owner| !out.iter().any(|(_, id)| id == owner)) {
                 out.push((hit.distance, owner));
@@ -291,12 +294,12 @@ impl Ground {
     /// at 0x00648BE2) is the report's +0x30 (`RaycastReportAll::RaycastReportAll` 0x008220C6), which has
     /// `RaycastReportAll::onHit` (0x00828612) work out each hit's edge angle ([`paragon_assets::Hit::edge_angle`]).
     pub fn sound_ray(&self, from: [f32; 3], to: [f32; 3]) -> Vec<(Hit, Option<u32>)> {
-        let Ok(c) = self.0.collision.read() else {
-            return Vec::new();
-        };
         if !raycast_all_segment_casts(from, to) {
             return Vec::new();
         }
+        let Ok(c) = self.0.collision.read() else {
+            return Vec::new();
+        };
         let props = self.0.props.lock().ok();
         c.cast_all_front(from, to, 0x1024, SOUND_RAY_HITS)
             .into_iter()
@@ -338,19 +341,4 @@ impl Ground {
         let eye = |p: [f32; 3]| [p[0], p[1], p[2] + paragon_core::game::combat::perception::EYE_HEIGHT];
         self.ray_clear(eye(a.position.to_array()), eye(b.position.to_array()), SIGHT_MASK)
     }
-}
-
-/// `Physics::PhysicsScene::RaycastAllSegment` (0x0082E420): every shape under `mask` the segment from `from` to `to`
-/// meets, cast from `from` along the segment's unit direction as far as its length (0x0082E4FD-0x0082E5CE), nearest
-/// first and at most `capacity`. A segment [`raycast_all_segment_casts`] refuses casts nothing and meets nothing
-/// (0x0082E4BD-0x0082E4C4).
-pub(super) fn raycast_all_segment(c: &Collision, from: [f32; 3], to: [f32; 3], mask: u32, capacity: usize) -> Vec<Hit> {
-    if capacity == 0 || !raycast_all_segment_casts(from, to) {
-        return Vec::new();
-    }
-    // The first hit of an unfiltered batch is the same nearest hit as the single cast.
-    if capacity == 1 {
-        return c.cast(from, to, mask).into_iter().collect();
-    }
-    c.cast_all(from, to, mask, capacity)
 }

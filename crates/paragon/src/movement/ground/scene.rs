@@ -55,7 +55,7 @@ pub fn current() -> Option<Ground> {
 
 /// [`current`] where the level's static physics is in it ([`Ground::walk`]).
 pub fn walk_scene() -> Option<Ground> {
-    current().filter(Ground::is_static_physics_loaded)
+    CURRENT.read().ok()?.as_ref()?.walk().cloned()
 }
 
 /// `GraphicsStructures::SpeedTreeInstance::AttachToPhysicsScene` (0x00531E90), for the level's placed trees at once
@@ -101,7 +101,7 @@ impl Ground {
     /// scope over the resource re-inserted it, every placeable was put in again as a prop of its own, and a door opened
     /// after kept its shut copy across the doorway).
     pub(crate) fn replaces(&self, seen: &mut std::sync::Weak<GroundScene>) -> bool {
-        let new = seen.upgrade().is_none_or(|was| !Arc::ptr_eq(&was, &self.0));
+        let new = seen.as_ptr() != Arc::as_ptr(&self.0);
         if new {
             *seen = Arc::downgrade(&self.0);
         }

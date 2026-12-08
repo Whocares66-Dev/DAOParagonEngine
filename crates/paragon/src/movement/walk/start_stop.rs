@@ -9,6 +9,7 @@ use crate::scripting::performer::{MOVE_BLEND, Performer};
 use crate::scripting::rules;
 use crate::world::level::{ClipTree, Install, Walker};
 use bevy::ecs::system::SystemParam;
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::ai::movement::movement_controller::MovementController;
 use paragon_core::ai::movement::transition::{Held, Kind, start_translation_scale, stop_translation_scale};
@@ -49,14 +50,9 @@ type TransitionClip = (AnimationNodeIndex, Arc<paragon_assets::Gad>, GadTotals);
 /// The nodes the move plays as the main clip or beside it: the walk and run cycles, the run's lean pair (`clips`) and
 /// the transition clip that ended this frame (a start whose path ended under it, with no stop clip named, leaves it the
 /// main clip, played out and held on its last pose).
-pub(super) fn move_nodes(clips: &MoveClips, ended: Option<AnimationNodeIndex>) -> Vec<AnimationNodeIndex> {
-    let lean = clips.run_lean.into_iter().flat_map(|(l, r)| [l, r]);
-    [clips.walk, clips.run]
-        .into_iter()
-        .chain([ended])
-        .flatten()
-        .chain(lean)
-        .collect()
+pub(super) fn move_nodes(clips: &MoveClips, ended: Option<AnimationNodeIndex>) -> [Option<AnimationNodeIndex>; 5] {
+    let [left, right] = clips.run_lean.map_or([None; 2], |(l, r)| [Some(l), Some(r)]);
+    [clips.walk, clips.run, ended, left, right]
 }
 
 /// Whether a move that has ended with no clip held leaves the pause to be played: the main clip is one of the move's
@@ -65,9 +61,9 @@ pub(super) fn move_nodes(clips: &MoveClips, ended: Option<AnimationNodeIndex>) -
 pub(super) fn hands_back_to_pause(
     main: Option<AnimationNodeIndex>,
     pause: AnimationNodeIndex,
-    moves: &[AnimationNodeIndex],
+    moves: &[Option<AnimationNodeIndex>],
 ) -> bool {
-    main.is_some_and(|m| m != pause && moves.contains(&m))
+    main.is_some_and(|m| m != pause && moves.contains(&main))
 }
 
 /// `MovementAnimController::ClearTransition` (0x00A6A2B0) for the clip `held`, which the controller has let go of (with
@@ -247,7 +243,8 @@ impl TransitionWalkers<'_, '_> {
 
 type TransitionEvents<'w, 's, E> = Option<(Res<'w, paragon_core::world::WorldState>, MessageReader<'w, 's, E>)>;
 
-type TransitionRows = std::collections::HashMap<(i32, i32, Arc<str>), i32>;
+type TransitionRows = HashMap<(i32, i32), HashMap<Arc<str>, i32>>;
+type LockClips = HashMap<(i32, i32, i32), Option<String>>;
 
 /// Each clip's event 25 (MvmtSetTransition, 0x00A6BFA0 case 0x19) names the stop clip to play next.
 /// Cache the raising clip's row in the creature's trees, with row 0 for a creature with no tree.
@@ -263,9 +260,14 @@ pub(super) fn set_transitions(
             continue;
         };
         let raising = match (tree, install.as_deref()) {
-            (Some(tree), Some(install)) => *rows
-                .entry((tree.appearance, tree.gender, e.clip.clone()))
-                .or_insert_with(|| crate::movement::transition::raising_row(&install.0, *tree, &e.clip)),
+            (Some(tree), Some(install)) => {
+                let by_clip = rows.entry((tree.appearance, tree.gender)).or_default();
+                by_clip.get(e.clip.as_ref()).copied().unwrap_or_else(|| {
+                    let row = crate::movement::transition::raising_row(&install.0, *tree, &e.clip);
+                    by_clip.insert(Arc::clone(&e.clip), row);
+                    row
+                })
+            }
             _ => 0,
         };
         walker.anim.on_set_transition(raising, e.row);
@@ -278,16 +280,21 @@ pub(super) fn set_locks(
     events: TransitionEvents<MvmtLock>,
     mut walkers: TransitionWalkers,
     install: Option<Res<Install>>,
+    mut clips: Local<LockClips>,
 ) {
+    if install.as_ref().is_some_and(DetectChanges::is_changed) {
+        clips.clear();
+    }
     let Some((_, mut reached)) = events else { return };
     for e in reached.read() {
         let (Some((Some(tree), mut walker)), Some(install)) = (walkers.get_mut(e.entity), install.as_deref()) else {
             continue;
         };
         walker.anim.on_mvmt_lock(e.locked, |row| {
-            install
-                .0
-                .anim_clip(tree.appearance, tree.gender, row)
+            clips
+                .entry((tree.appearance, tree.gender, row))
+                .or_insert_with(|| install.0.anim_clip(tree.appearance, tree.gender, row))
+                .as_deref()
                 .is_some_and(|file| file.eq_ignore_ascii_case(&e.clip))
         });
     }
@@ -315,7 +322,7 @@ mod physics_tests {
     fn a_move_ending_on_its_cycle_hands_back_to_the_pause() {
         let n = AnimationNodeIndex::new;
         let (pause, walk, run, lean, cast) = (n(1), n(2), n(3), n(4), n(5));
-        let moves = [walk, run, lean];
+        let moves = [Some(walk), Some(run), Some(lean)];
         assert!(hands_back_to_pause(Some(walk), pause, &moves));
         assert!(hands_back_to_pause(Some(lean), pause, &moves));
         assert!(!hands_back_to_pause(Some(pause), pause, &moves));
@@ -325,7 +332,7 @@ mod physics_tests {
         // last pose.
         let start = n(6);
         let clips = MoveClips::default();
-        assert!(move_nodes(&clips, Some(start)).contains(&start));
+        assert!(move_nodes(&clips, Some(start)).contains(&Some(start)));
         assert!(hands_back_to_pause(
             Some(start),
             pause,
