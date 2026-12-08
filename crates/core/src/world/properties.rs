@@ -152,10 +152,10 @@ impl World {
     /// party-wide set is empty until the hero is set up.
     pub(crate) fn install_property_definitions(&mut self, definitions: Arc<Definitions>) {
         let ecs = self.ecs_mut();
-        let mut query = ecs.query::<(&ObjectId, &mut CreatureProperties)>();
+        let mut query = ecs.query::<&mut CreatureProperties>();
         // Definitions are installed independently on each set; no events or RNG depend on order.
-        for (_, mut properties) in query.iter_mut(ecs) {
-            properties.use_definitions(definitions.clone());
+        for mut properties in query.iter_mut(ecs) {
+            properties.use_definitions(Arc::clone(&definitions));
         }
         self.property_definitions_mut().definitions = definitions;
         self.party_properties_mut().properties = Vec::new();
@@ -230,10 +230,10 @@ impl World {
         let Some(entity) = self.entity_of(object) else {
             return false;
         };
-        self.ecs()
-            .get::<Object>(entity)
+        let ecs = self.ecs();
+        ecs.get::<Object>(entity)
             .is_some_and(|o| o.kind == ObjectType::Creature)
-            && health_from_properties(self.ecs().get::<CreatureProperties>(entity)) <= 0
+            && health_from_properties(ecs.get::<CreatureProperties>(entity)) <= 0
     }
 }
 
@@ -246,10 +246,8 @@ pub(crate) fn health_from_properties(properties: Option<&CreatureProperties>) ->
 const LEVEL_UP_POINTS: [i32; 3] = [34, 35, 36];
 
 /// The sum of a creature's attribute, skill and talent points' totals (a property it lacks counts 0).
-fn level_up_points(world: &World, creature: u32) -> f32 {
-    world.properties(creature).map_or(0.0, |properties| {
-        LEVEL_UP_POINTS.iter().map(|&id| properties.total(id)).sum()
-    })
+fn level_up_points_of(properties: &CreatureProperties) -> f32 {
+    LEVEL_UP_POINTS.iter().map(|&id| properties.total(id)).sum()
 }
 
 /// `CCCreature::UpdateCanLevelUp` (0x006ACA10): the creature's level-up flag (+0xB84) is whether its attribute, skill
@@ -258,10 +256,16 @@ fn level_up_points(world: &World, creature: u32) -> f32 {
 /// [`crate::gui::LevelUpNotice`] told, for the alerts' mark). Run by `SetCanLevelUp` (760, its flag argument unused)
 /// and by the save's restore after the stats (0x006BE980).
 pub fn update_can_level_up(world: &mut World, creature: u32) {
-    if world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
+    let Some(entity) = world.entity_of(creature) else {
+        return;
+    };
+    let ecs = world.ecs();
+    if ecs.get::<Object>(entity).is_none_or(|o| o.kind != ObjectType::Creature) {
         return;
     }
-    let flag = level_up_points(world, creature) > 0.0;
+    let flag = ecs
+        .get::<CreatureProperties>(entity)
+        .is_some_and(|properties| level_up_points_of(properties) > 0.0);
     if flag == world.interface().can_level_up.contains(&creature) {
         return;
     }
@@ -310,30 +314,42 @@ impl SpecialisationRow {
 /// open to it ([`SpecialisationRow::open_to`]). Unlike [`update_can_level_up`]'s stored flag it is worked out when
 /// asked.
 pub fn can_level_up(world: &World, tables: &dyn Data, creature: u32) -> bool {
-    if level_up_points(world, creature) > 0.0 {
-        return true;
-    }
-    if world.property(creature, SPECIALISATION_POINTS, TOTAL) <= 0.0 {
-        return false;
-    }
-    let Some(o) = world.abilities(creature) else {
+    let Some(entity) = world.entity_of(creature) else {
         return false;
     };
-    let class = world.property(creature, CLASS_PROPERTY, TOTAL) as i32;
+    let ecs = world.ecs();
+    let Some(properties) = ecs.get::<CreatureProperties>(entity) else {
+        return false;
+    };
+    if level_up_points_of(properties) > 0.0 {
+        return true;
+    }
+    if properties.total(SPECIALISATION_POINTS) <= 0.0 {
+        return false;
+    }
+    let Some(o) = ecs.get::<Abilities>(entity) else {
+        return false;
+    };
+    let class = properties.total(CLASS_PROPERTY) as i32;
     let rows = tables.m2da_rows(TABLE_CLASSES, "").unwrap_or(0);
     (0..rows)
         .filter_map(|index| tables.m2da_row_id(TABLE_CLASSES, index, ""))
         .any(|row| {
-            SpecialisationRow {
-                base_class: tables.m2da_int(TABLE_CLASSES, "BaseClass", row, ""),
-                starting_ability: tables.m2da_int(TABLE_CLASSES, "StartingAbility1", row, ""),
-                achievement: tables.m2da_string(TABLE_CLASSES, "Achievement", row, ""),
+            let Some(base) = tables.m2da_int(TABLE_CLASSES, "BaseClass", row, "") else {
+                return false;
+            };
+            if base == 0 || base != class {
+                return false;
             }
-            .open_to(
-                class,
-                |ability| o.holds(ability),
-                |name| world.interface().has_achievement_by_name(Some(tables), name),
-            )
+            let Some(ability) = tables.m2da_int(TABLE_CLASSES, "StartingAbility1", row, "") else {
+                return false;
+            };
+            if o.holds(ability) {
+                return false;
+            }
+            tables
+                .m2da_string(TABLE_CLASSES, "Achievement", row, "")
+                .is_some_and(|name| world.interface().has_achievement_by_name(Some(tables), &name))
         })
 }
 
@@ -358,11 +374,26 @@ pub fn refresh_creature_attribute(world: &World, creature: u32, id: i32) -> Crea
     let Some(properties) = world.properties(creature) else {
         return CreatureAttribute::default();
     };
-    let value = |value| world.property_value(properties, id, value);
-    let total = value(TOTAL);
-    if id >= set::HEROIC_FIRST {
+    let Some((list, index)) = List::of(id) else {
+        return CreatureAttribute::default();
+    };
+    if list == List::Party {
+        let Some(Some(p)) = world.party_properties().properties.get(index) else {
+            return CreatureAttribute::default();
+        };
         return CreatureAttribute {
-            base: value(BASE),
+            base: p.base(),
+            total: p.total(0.0),
+            ..Default::default()
+        };
+    }
+    let Some(p) = properties.property(id) else {
+        return CreatureAttribute::default();
+    };
+    let total = p.total(properties.share(p.link));
+    if list == List::Heroic {
+        return CreatureAttribute {
+            base: p.base(),
             total,
             ..Default::default()
         };
@@ -373,20 +404,20 @@ pub fn refresh_creature_attribute(world: &World, creature: u32, id: i32) -> Crea
             ..Default::default()
         };
     }
-    match properties.kind(id) {
-        Some(Kind::Depletable) => CreatureAttribute {
-            current: value(CURRENT),
+    match p.kind() {
+        Kind::Depletable => CreatureAttribute {
+            current: p.current(),
             total,
-            modifier: value(MODIFIER),
+            modifier: p.modifier(),
             ..Default::default()
         },
-        Some(Kind::Attribute) => CreatureAttribute {
-            base: value(BASE),
+        Kind::Attribute => CreatureAttribute {
+            base: p.base(),
             total,
-            modifier: value(MODIFIER),
+            modifier: p.modifier(),
             ..Default::default()
         },
-        _ => CreatureAttribute {
+        Kind::Simple | Kind::Derived => CreatureAttribute {
             total,
             ..Default::default()
         },
@@ -440,7 +471,7 @@ impl PropertyDefinitions {
         if !self.definitions.tables_read() {
             return Vec::new();
         }
-        self.definitions.own_ids().collect()
+        self.definitions.own_ids_slice().to_vec()
     }
 }
 
@@ -466,17 +497,20 @@ pub enum TreeOrder {
 /// starts (`CreatureProperties::LoadDefinitions` 0x007964F0), so a host's reading of a creature's properties sees the
 /// kinds, the limits and the engine links from the first frame.
 pub fn read_property_tables(world: &mut World, tables: &dyn Data) {
-    if !world.property_definitions().tables_read {
+    let defs = world.property_definitions();
+    let mut definitions_read = defs.definitions.tables_read();
+    if defs.tables_read && (!definitions_read || world.party_properties().rows_loaded) {
+        return;
+    }
+    if !defs.tables_read {
         world.property_definitions_mut().tables_read = true;
         let rows = definitions::read_creature_rows(tables);
         if !rows.is_empty() {
             world.install_property_definitions(Arc::new(Definitions::from_rows(&rows)));
+            definitions_read = true;
         }
     }
-    if world.property_definitions().definitions.tables_read()
-        && !world.party_properties().rows_loaded
-        && world.is_hero(world.hero())
-    {
+    if definitions_read && !world.party_properties().rows_loaded && world.is_hero(world.hero()) {
         world.party_properties_mut().properties = definitions::party_list(&definitions::read_party_rows(tables));
         world.party_properties_mut().rows_loaded = true;
     }
@@ -516,7 +550,7 @@ pub fn tick_cooldowns(world: &mut World, seconds: f32) {
         ecs.resource_scope(|ecs, slice: Mut<crate::ai::ai_slice::SliceState>| {
             // Each tick only changes the owning creature's timers.
             for (id, mut abilities, creature, model) in query.0.iter_mut(ecs) {
-                if abilities.cooldowns().entries().is_empty() || creature.profile.combatant != 0 {
+                if creature.profile.combatant != 0 || abilities.cooldowns().entries().is_empty() {
                     continue;
                 }
                 let listed = model.is_some_and(|m| m.scene.listed());

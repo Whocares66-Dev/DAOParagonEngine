@@ -153,15 +153,17 @@ impl CreatureProperties {
 
     /// The ids of the properties the set holds a copy of.
     pub fn written_ids(&self) -> Vec<i32> {
-        let ids = |list: &[Option<Property>], first: i32| -> Vec<i32> {
-            let held = list.iter().enumerate();
-            held.filter(|(_, p)| p.is_some())
-                .map(|(i, _)| first + i as i32)
-                .collect()
-        };
-        let mut all = ids(&self.own, 0);
-        all.extend(ids(&self.heroic, HEROIC_FIRST));
-        all
+        let own = self
+            .own
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| p.is_some().then_some(i as i32));
+        let heroic = self
+            .heroic
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| p.is_some().then_some(HEROIC_FIRST + i as i32));
+        own.chain(heroic).collect()
     }
 
     fn list(&self, list: List) -> &[Option<Property>] {
@@ -205,13 +207,27 @@ impl CreatureProperties {
     }
 
     /// The engine link's share of a total, from this set's attributes.
-    fn share(&self, link: i32) -> f32 {
+    pub(super) fn share(&self, link: i32) -> f32 {
+        if link == 0 {
+            return 0.0;
+        }
         formulas::share(link, |attribute| self.total_of(attribute))
     }
 
     /// A property's share, before its write changes anything (the formulas read other properties only).
     fn share_of(&self, id: i32) -> f32 {
         self.property(id).map_or(0.0, |p| self.share(p.link))
+    }
+
+    /// A depletable property's share before a write; non-depletables never read `share` on writes.
+    fn write_share(&self, id: i32) -> Option<f32> {
+        let p = self.property(id)?;
+        let share = if p.kind() == Kind::Depletable && p.link != 0 {
+            self.share(p.link)
+        } else {
+            0.0
+        };
+        Some(share)
     }
 
     /// One value of a property, as `GetCreatureProperty` answers it: 0 for an id the set holds no property for.
@@ -242,7 +258,7 @@ impl CreatureProperties {
     /// The routing setters: a total or a base sets the base, a current a depletable's current, a modifier the modifier;
     /// nothing for an id the set holds no property for.
     pub(crate) fn set(&mut self, id: i32, value: PropertyValue, to: f32) {
-        let share = self.share_of(id);
+        let Some(share) = self.write_share(id) else { return };
         let Some(p) = self.property_mut(id) else { return };
         match value {
             PropertyValue::Total | PropertyValue::Base => p.set_base(to, share),
@@ -253,7 +269,10 @@ impl CreatureProperties {
 
     /// `AddCurrent` and `AddModifier`: the delta added to a current or a modifier; a total or a base is not added to.
     pub(crate) fn add(&mut self, id: i32, value: PropertyValue, delta: f32) {
-        let share = self.share_of(id);
+        if matches!(value, PropertyValue::Total | PropertyValue::Base) {
+            return;
+        }
+        let Some(share) = self.write_share(id) else { return };
         let Some(p) = self.property_mut(id) else { return };
         match value {
             PropertyValue::Current => p.add_current(delta, share),
@@ -318,13 +337,25 @@ impl CreatureProperties {
     /// `RegenerateAll` (0x00795BA0): each own property's step in index order, a depletable gaining the total of its
     /// rate property for the combat state given, through `AddCurrent`.
     pub(crate) fn regenerate_all(&mut self, in_combat: bool) {
-        for id in 0..self.list(List::Own).len() as i32 {
-            let Some(rate) = self.property(id).and_then(|p| p.regeneration_rate(in_combat)) else {
-                continue;
-            };
-            let gain = self.total(rate);
-            self.add(id, PropertyValue::Current, gain);
+        let count = self.definitions.depletable_own_ids().len();
+        if count == 0 && !self.own.is_empty() && self.definitions.list(List::Own).is_empty() {
+            for id in 0..self.own.len() as i32 {
+                self.regenerate_one_id(id, in_combat);
+            }
+            return;
         }
+        for idx in 0..count {
+            let id = self.definitions.depletable_own_ids()[idx];
+            self.regenerate_one_id(id, in_combat);
+        }
+    }
+
+    fn regenerate_one_id(&mut self, id: i32, in_combat: bool) {
+        let Some(rate) = self.property(id).and_then(|p| p.regeneration_rate(in_combat)) else {
+            return;
+        };
+        let gain = self.total(rate);
+        self.add(id, PropertyValue::Current, gain);
     }
 
     /// `DeleteHeroicStatList` (0x00796FF0): the heroic properties dropped; a later join makes them anew.

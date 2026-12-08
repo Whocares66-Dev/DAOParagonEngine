@@ -58,9 +58,14 @@ pub fn load(world: &mut World, o: u32, own: &[SavedProperty], heroic: &[SavedPro
             x.read_saved(List::Heroic, saved);
         }
     }
-    if world.is_hero(o) {
+    if !party.is_empty() && world.is_hero(o) {
+        let party_props = &mut world.party_properties_mut().properties;
         for saved in party {
-            restore_party_property(world, saved);
+            if let Ok(index) = usize::try_from(saved.index)
+                && let Some(Some(p)) = party_props.get_mut(index)
+            {
+                p.read_saved(saved);
+            }
         }
     }
 }

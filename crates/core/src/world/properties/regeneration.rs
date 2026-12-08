@@ -9,9 +9,11 @@
 //! mana from above 0.
 
 use crate::game::Game;
-use crate::game::combat::{HEALTH, MANA_STAMINA};
+use crate::game::combat::{CreatureData, HEALTH, MANA_STAMINA};
 use crate::world::creature::life;
 use crate::world::properties;
+use crate::world::properties::set::CreatureProperties;
+use crate::world::state::object::Object;
 
 /// The milliseconds between two regeneration steps, out of combat and in it (0x0071B0F5, 0x0071B101).
 const PERIOD_MS: f32 = 3000.0;
@@ -26,8 +28,13 @@ pub fn regenerate_one(game: &mut Game<'_>, id: u32, seconds: f32) {
     }
     let world = &mut *game.world;
     let own_ms = world.update_ms(id, seconds * 1000.0);
-    let Some(_) = world.get(id) else { return };
-    let Some(c) = world.creature_mut(id) else { return };
+    let Some(entity) = world.entity_of(id) else { return };
+    if world.ecs().get::<Object>(entity).is_none() {
+        return;
+    }
+    let Some(mut c) = world.ecs_mut().get_mut::<CreatureData>(entity) else {
+        return;
+    };
     // In combat is the combat state equal to 1, not merely set (0x006BE80A to 0x006BE81A, `CMP dword [EAX],1; SETZ`).
     let in_combat = c.combat.is_in_combat();
     let period = if in_combat { PERIOD_IN_COMBAT_MS } else { PERIOD_MS };
@@ -37,16 +44,26 @@ pub fn regenerate_one(game: &mut Game<'_>, id: u32, seconds: f32) {
         c.regenerate_ms -= period;
         steps += 1;
     }
-    let Some(p) = world.properties_mut(id) else { return };
-    let old_health = p.current(HEALTH);
-    let old_mana = p.current(MANA_STAMINA);
-    for _ in 0..steps {
-        // Only a current strictly above 0 steps (`FLDZ; FCOMP; TEST AH, 0x5; JP` at 0x0071B1D2 to 0x0071B1DD): a NaN is
-        // skipped as 0 is.
-        if p.current(HEALTH) > 0.0 {
-            p.regenerate_all(in_combat);
+    let (old_health, old_mana) = if steps == 0 {
+        let Some(p) = world.ecs().get::<CreatureProperties>(entity) else {
+            return;
+        };
+        (p.current(HEALTH), p.current(MANA_STAMINA))
+    } else {
+        let Some(mut p) = world.ecs_mut().get_mut::<CreatureProperties>(entity) else {
+            return;
+        };
+        let old_health = p.current(HEALTH);
+        let old_mana = p.current(MANA_STAMINA);
+        for _ in 0..steps {
+            // Only a current strictly above 0 steps (`FLDZ; FCOMP; TEST AH, 0x5; JP` at 0x0071B1D2 to 0x0071B1DD): a
+            // NaN is skipped as 0 is.
+            if p.current(HEALTH) > 0.0 {
+                p.regenerate_all(in_combat);
+            }
         }
-    }
+        (old_health, old_mana)
+    };
     life::notify_property_changed(game, id, HEALTH, old_health, true); // 0x0071B201
     life::notify_property_changed(game, id, MANA_STAMINA, old_mana, true); // 0x0071B214
 }

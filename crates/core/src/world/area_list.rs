@@ -1,7 +1,29 @@
 //! `CSAreaList`: the campaign's area lists and the current one.
 
+use std::collections::HashMap;
+
 use crate::world::World;
-use crate::world::state::object::ObjectType;
+use crate::world::resources::AreaListIndex;
+use crate::world::state::object::{Object, ObjectType};
+use bevy_ecs::change_detection::Mut;
+
+/// Case-insensitive ASCII lookup into the lowercase-keyed area list index without heap allocation for lowercase or
+/// short (<= 64-byte) names.
+fn lookup_area_list<'a>(index: &'a HashMap<String, String>, name: &str) -> Option<&'a str> {
+    if !name.bytes().any(|b| b.is_ascii_uppercase()) {
+        return index.get(name).map(String::as_str);
+    }
+    if name.len() <= 64 {
+        let mut buf = [0u8; 64];
+        for (dst, b) in buf[..name.len()].iter_mut().zip(name.bytes()) {
+            *dst = b.to_ascii_lowercase();
+        }
+        return std::str::from_utf8(&buf[..name.len()])
+            .ok()
+            .and_then(|lower| index.get(lower).map(String::as_str));
+    }
+    index.get(&name.to_ascii_lowercase()).map(String::as_str)
+}
 
 /// The module's area lists as they are played: the campaign's tree, the list the party is in with its scripts and its
 /// update cursor, the module's name and its shared character stage. A resource of the rules' world, reached through
@@ -44,27 +66,33 @@ impl World {
     /// The campaign's area lists (the host's, from its .cif): each area's resref and tag with the
     /// list (the tree's top-level group) it belongs to. Areas already added take theirs.
     pub fn set_area_lists(&mut self, areas: impl IntoIterator<Item = (String, String)>) {
-        self.area_list_index_mut().0 = areas.into_iter().map(|(a, l)| (a.to_ascii_lowercase(), l)).collect();
-        let lists: Vec<(u32, String)> = self
-            .objects()
-            .filter(|o| o.kind == ObjectType::Area)
-            .map(|o| {
-                let list = self.list_named(&o.resref).or_else(|| self.list_named(&o.tag));
-                (o.id, list.unwrap_or_default())
+        self.area_list_index_mut().0 = areas
+            .into_iter()
+            .map(|(mut a, l)| {
+                a.make_ascii_lowercase();
+                (a, l)
             })
             .collect();
-        for (id, list) in lists {
-            if let Some(o) = self.get_mut(id) {
-                o.list = list;
+        let ecs = self.ecs_mut();
+        ecs.resource_scope(|ecs, index: Mut<AreaListIndex>| {
+            let mut query = ecs.query::<&mut Object>();
+            for mut o in query.iter_mut(ecs) {
+                if o.kind == ObjectType::Area {
+                    let list = lookup_area_list(&index.0, &o.resref)
+                        .or_else(|| lookup_area_list(&index.0, &o.tag))
+                        .unwrap_or("");
+                    o.list.clear();
+                    o.list.push_str(list);
+                }
             }
-        }
+        });
     }
 
     /// Whether the module has an area of this tag, as `CCModule::ForScript_DoAreaTransition` (0x00600A40) asks it: the
     /// campaign's areas (`set_area_lists`, each by its tag and resref) and the areas made, the tag compared without
     /// case (the engine's area map is keyed by tag).
     pub fn module_has_area(&self, tag: &str) -> bool {
-        self.area_list_index().0.contains_key(&tag.to_ascii_lowercase())
+        lookup_area_list(&self.area_list_index().0, tag).is_some()
             || self
                 .objects()
                 .any(|o| o.kind == ObjectType::Area && o.tag.eq_ignore_ascii_case(tag))
@@ -93,24 +121,50 @@ impl World {
     }
 
     pub(super) fn list_named(&self, area: &str) -> Option<String> {
-        self.area_list_index().0.get(&area.to_ascii_lowercase()).cloned()
+        lookup_area_list(&self.area_list_index().0, area).map(str::to_owned)
     }
 
     /// The party entered an area: its list becomes the current one (none for an area of no known
     /// list, and then `by_tag` searches everything).
     pub fn enter(&mut self, area: u32) {
-        self.module_lists_mut().current_list = self.get(area).map(|a| a.list.clone()).filter(|l| !l.is_empty());
+        let (current, stage) = match self.get(area) {
+            Some(a) => (
+                (!a.list.is_empty()).then(|| a.list.clone()),
+                crate::scripting::list_scripts::is_shared_stage(&a.tag),
+            ),
+            None => (None, false),
+        };
         // A list other than the one the party was in is a new `CSAreaList`, whose scripts run once (list_scripts.rs);
         // the shared character stage is none.
-        let stage = self
-            .get(area)
-            .is_some_and(|a| crate::scripting::list_scripts::is_shared_stage(&a.tag));
-        let list = self.module_lists().current_list.clone().filter(|_| !stage);
+        let list = if stage { None } else { current.clone() };
+        let lists = self.module_lists_mut();
+        lists.current_list = current;
         // A new list's step starts at its first entry: the constructor 0x006FBE50 zeroes the cursor +0xC4 (0x006FBEA7),
         // and `CSAreaList::ReadAreas` (0x006FBFF0) zeroes it again with the load cursor +0xC8 once the entries are read
         // (0x006FC361).
-        if self.module_lists_mut().list_scripts.entered(list) {
-            self.module_lists_mut().area_cursor = 0;
+        if lists.list_scripts.entered(list) {
+            lists.area_cursor = 0;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn area_list_lookups_match_case_insensitively_for_short_and_long_names() {
+        let mut w = World::default();
+        let long_name = format!("ArEa_{}", "X".repeat(80));
+        w.set_area_lists([
+            ("Ost100ar_Camp".into(), "ostagar".into()),
+            (long_name.clone(), "deep".into()),
+        ]);
+        assert!(w.module_has_area("ost100ar_camp"));
+        assert!(w.module_has_area("OST100AR_CAMP"));
+        assert_eq!(w.list_of("Ost100Ar_Camp").as_deref(), Some("ostagar"));
+        assert!(w.module_has_area(&long_name.to_ascii_lowercase()));
+        assert_eq!(w.list_of(&long_name).as_deref(), Some("deep"));
+        assert!(!w.module_has_area("missing_area"));
     }
 }

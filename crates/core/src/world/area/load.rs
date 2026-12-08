@@ -1,7 +1,11 @@
 //! Area arrival and the area and module load events.
 
+use crate::rendering::frame_effects::FrameEffects;
 use crate::scripting::events::EventData;
 use crate::world::World;
+use crate::world::state::object::Object;
+use crate::world::state::object_table::Objects;
+use bevy_ecs::change_detection::Mut;
 
 /// The hero joins the area made for the load, whose list becomes the current one the scripts' GetObjectByTag searches
 /// (`World::by_tag`). The hero joins the area's lists here, as the area is made, so that what the load does next finds
@@ -21,9 +25,13 @@ pub fn arrive(world: &mut World, area: u32) -> bool {
     let controlled = crate::game::party::selection::controlled(world.party_state());
     // Its placing focuses the area's scene on it (`CCCreature::SetLocation` 0x006B6BC0 -> `CCArea::SetFocusObject`
     // 0x0067F5C0): the area's frame effects become current, eased from the area left where its list still is.
-    if let Some(tag) = world.get(area).map(|a| a.tag.clone()) {
-        world.frame_effects_mut().select_for_focus(&tag);
-    }
+    world.ecs_mut().resource_scope(|ecs, mut fx: Mut<FrameEffects>| {
+        if let Some(entity) = ecs.resource::<Objects>().entity(area)
+            && let Some(a) = ecs.get::<Object>(entity)
+        {
+            fx.select_for_focus(&a.tag);
+        }
+    });
     world.add_object(controlled, area, crate::world::area_objects::Entry::Arrival)
 }
 
@@ -123,9 +131,14 @@ pub fn area_load_steps(world: &mut World, saved: bool, run_now: &mut dyn FnMut(&
     }
     // The steps end with the module's current area's scene made active (`CCModule::CurrentArea` 0x005FE470, then
     // `SetSceneActive(true)` 0x0067C3B0): its frame effects current and its colour curve in force.
-    let current = crate::game::party::selection::current_area(world);
-    if let Some(tag) = current.and_then(|a| world.get(a)).map(|a| a.tag.clone()) {
-        world.frame_effects_mut().set_scene_active(&tag);
+    if let Some(current) = crate::game::party::selection::current_area(world) {
+        world.ecs_mut().resource_scope(|ecs, mut fx: Mut<FrameEffects>| {
+            if let Some(entity) = ecs.resource::<Objects>().entity(current)
+                && let Some(a) = ecs.get::<Object>(entity)
+            {
+                fx.set_scene_active(&a.tag);
+            }
+        });
     }
 }
 

@@ -92,32 +92,39 @@ pub const BODY_BAG_APPEARANCE: &str = "placeable.container.body_bag_appearance";
 /// what it has unless that is 0. One cache for the model's name (`GetBodyBagModelName` 0x0074CB80) and the use radius
 /// (`GetBodyBagPersonalSpace` 0x0074CC30).
 pub fn cache_body_bag_appearance_type(world: &mut crate::world::World, bag: u32, creature: Option<u32>) {
-    if world.get(bag).is_none() {
-        return;
+    cache_body_bag_appearance_value(world, bag, creature);
+}
+
+fn cache_body_bag_appearance_value(world: &mut crate::world::World, bag: u32, creature: Option<u32>) -> i32 {
+    let Some(bag_entity) = world.entity_of(bag) else {
+        return 0;
+    };
+    let ecs = world.ecs();
+    if ecs.get::<crate::world::state::object::Object>(bag_entity).is_none() {
+        return 0;
     }
-    if world.placeable(bag).map_or(0, |h| h.container.body_bag_appearance) != 0 {
-        return;
+    let placeable = ecs.get::<Placeable>(bag_entity);
+    if let Some(h) = placeable
+        && h.container.body_bag_appearance != 0
+    {
+        return h.container.body_bag_appearance;
     }
-    let appearance = creature
-        .or_else(|| {
-            world
-                .placeable(bag)
-                .and_then(|h| h.container.lootable_object.map(|o| o as i32))
-                .map(|id| id as u32)
-        })
-        .filter(|&id| {
-            world
-                .get(id)
+    let target = creature.or_else(|| placeable.and_then(|h| h.container.lootable_object));
+    let appearance = target
+        .and_then(|id| world.entity_of(id))
+        .filter(|&c_entity| {
+            ecs.get::<crate::world::state::object::Object>(c_entity)
                 .is_some_and(|c| c.kind == crate::world::state::object::ObjectType::Creature)
         })
-        .and_then(|id| world.model_state(id))
+        .and_then(|c_entity| ecs.get::<crate::world::state::object::model_state::ModelState>(c_entity))
         // The appearance record's word (+0x58) stored as a word (`MOV DX, word ptr [ECX + 0x58]` at 0x0074CB61).
         .map_or(0, |c| i32::from(c.appearance as u16));
-    if world.get(bag).is_some()
-        && let Some(h) = world.placeable_mut(bag)
+    if appearance != 0
+        && let Some(mut h) = world.ecs_mut().get_mut::<Placeable>(bag_entity)
     {
         h.container.body_bag_appearance = appearance;
     }
+    appearance
 }
 
 /// `CCPlaceable::GetBodyBagModelName` (0x0074CB80): the cache asked with `creature`
@@ -129,8 +136,7 @@ pub fn get_body_bag_model_name(
     bag: u32,
     creature: Option<u32>,
 ) -> String {
-    cache_body_bag_appearance_type(world, bag, creature);
-    let appearance = world.placeable(bag).map_or(0, |h| h.container.body_bag_appearance);
+    let appearance = cache_body_bag_appearance_value(world, bag, creature);
     data.and_then(|d| d.m2da_string(crate::TABLE_APPEARANCE, "CorpseModel", appearance, ""))
         .filter(|m| !m.is_empty())
         .unwrap_or_else(|| BONE_PILE_MODEL.to_owned())

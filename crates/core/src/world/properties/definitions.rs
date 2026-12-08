@@ -59,8 +59,27 @@ pub(crate) type Rows = HashMap<i32, Row>;
 pub(crate) struct Definitions {
     own: Vec<Option<Property>>,
     heroic: Vec<Option<Property>>,
+    /// Precomputed own property ids present in `own`, in ascending index order.
+    own_ids: Vec<i32>,
+    /// Precomputed own depletable property ids present in `own`, in ascending index order.
+    depletable_own_ids: Vec<i32>,
     /// Whether these are the install's tables, not [`Definitions::without_tables`].
     tables_read: bool,
+}
+
+fn own_index_lists(own: &[Option<Property>]) -> (Vec<i32>, Vec<i32>) {
+    let mut own_ids = Vec::with_capacity(own.len());
+    let mut depletable_own_ids = Vec::new();
+    for (id, prop) in own.iter().enumerate() {
+        if let Some(prop) = prop {
+            let id = id as i32;
+            own_ids.push(id);
+            if prop.kind() == Kind::Depletable {
+                depletable_own_ids.push(id);
+            }
+        }
+    }
+    (own_ids, depletable_own_ids)
 }
 
 impl Default for Definitions {
@@ -91,9 +110,13 @@ impl Definitions {
             })
             .map(Some)
             .collect();
+        let own = as_template_leaves_them(own);
+        let (own_ids, depletable_own_ids) = own_index_lists(&own);
         Self {
-            own: as_template_leaves_them(own),
+            own,
             heroic: vec![Some(unbounded(Kind::Attribute)); IDS_A_LIST],
+            own_ids,
+            depletable_own_ids,
             tables_read: false,
         }
     }
@@ -101,10 +124,13 @@ impl Definitions {
     /// The definitions of the rows given: ids below 1000 the own properties, 1000 to 1999 the heroic ones, each list
     /// with a gap where an id has no row.
     pub(crate) fn from_rows(rows: &Rows) -> Self {
-        let own = list_of(rows, List::Own);
+        let own = as_template_leaves_them(list_of(rows, List::Own));
+        let (own_ids, depletable_own_ids) = own_index_lists(&own);
         Self {
-            own: as_template_leaves_them(own),
+            own,
             heroic: list_of(rows, List::Heroic),
+            own_ids,
+            depletable_own_ids,
             tables_read: true,
         }
     }
@@ -114,6 +140,8 @@ impl Definitions {
         Self {
             own: Vec::new(),
             heroic: Vec::new(),
+            own_ids: Vec::new(),
+            depletable_own_ids: Vec::new(),
             tables_read: false,
         }
     }
@@ -132,9 +160,13 @@ impl Definitions {
     }
 
     /// The ids of the own properties, in order.
-    pub(crate) fn own_ids(&self) -> impl Iterator<Item = i32> + '_ {
-        let ids = self.own.iter().enumerate();
-        ids.filter(|(_, p)| p.is_some()).map(|(id, _)| id as i32)
+    pub(crate) fn own_ids_slice(&self) -> &[i32] {
+        &self.own_ids
+    }
+
+    /// The ids of the own depletable properties, in order.
+    pub(super) fn depletable_own_ids(&self) -> &[i32] {
+        &self.depletable_own_ids
     }
 }
 
@@ -186,11 +218,10 @@ fn as_template_leaves_them(created: Vec<Option<Property>>) -> Vec<Option<Propert
 /// `EngineLink`, its Min and Max, and where `regenerates`, its NonCombatEffect and CombatEffect (both 0 leaves the
 /// constructor's 0, 0x0079CA4E).
 pub(super) fn made_row(data: &dyn Data, table: i32, id: i32, regenerates: bool) -> Row {
-    let kind = data.m2da_string(table, "Type", id, "").unwrap_or_default();
-    let kind = match kind.to_ascii_uppercase().as_str() {
-        "DEPLETABLE" => Kind::Depletable,
-        "ATTRIBUTE" => Kind::Attribute,
-        "DERIVED" => Kind::Derived,
+    let kind = match data.m2da_string(table, "Type", id, "").as_deref() {
+        Some(s) if s.eq_ignore_ascii_case("DEPLETABLE") => Kind::Depletable,
+        Some(s) if s.eq_ignore_ascii_case("ATTRIBUTE") => Kind::Attribute,
+        Some(s) if s.eq_ignore_ascii_case("DERIVED") => Kind::Derived,
         _ => Kind::Simple,
     };
     let int = |column| data.m2da_int(table, column, id, "").unwrap_or(0);

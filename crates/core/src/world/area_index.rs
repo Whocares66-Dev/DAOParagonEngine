@@ -60,10 +60,17 @@ pub fn nearest_objects(
             .filter(|s| mask & (1u32 << ((s.kind as u32).wrapping_sub(1) % u32::BITS)) != 0)
             .map(|s| s.pos)
     };
-    walk_nearest(sorted, start, at, count, Vec::new(), wanted)
-        .into_iter()
-        .map(|(_, id)| id)
-        .collect()
+    walk_nearest(
+        sorted,
+        start,
+        at,
+        count,
+        Vec::with_capacity(count.min(sorted.len())),
+        wanted,
+    )
+    .into_iter()
+    .map(|(_, id)| id)
+    .collect()
 }
 
 /// The outward walk of `GetNearestObjectsToLocation` (0x00684DD0, 0x006850A0-0x006850CA) and `GetNearestObjects`
@@ -263,9 +270,14 @@ impl CreatureSelection {
         file: impl IntoIterator<Item = T>,
         importance: impl Fn(&T) -> Option<i32>,
     ) -> Vec<T> {
-        let kept = saved.into_iter().filter(|c| self.keeps_saved(importance(c)));
-        let made = file.into_iter().filter(|c| self.makes_from_file(importance(c)));
-        kept.chain(made).collect()
+        let mut out = Vec::new();
+        if self.saved.is_some() {
+            out.extend(saved.into_iter().filter(|c| self.keeps_saved(importance(c))));
+        }
+        if self.file.is_some() {
+            out.extend(file.into_iter().filter(|c| self.makes_from_file(importance(c))));
+        }
+        out
     }
 }
 
@@ -301,10 +313,11 @@ impl TeamMaps {
         if team == -1 {
             return;
         }
-        if let Some(list) = self.teams.get_mut(&(kind, team)) {
+        if let std::collections::hash_map::Entry::Occupied(mut entry) = self.teams.entry((kind, team)) {
+            let list = entry.get_mut();
             list.retain(|&o| o != id);
             if list.is_empty() {
-                self.teams.remove(&(kind, team));
+                entry.remove();
             }
         }
     }

@@ -130,15 +130,21 @@ impl World {
     /// creature is made with all three.
     pub fn record_story_so_far_level_up(&mut self, data: Option<&dyn Data>) {
         let hero = self.hero();
-        if self
-            .get(hero)
+        let Some(hero_entity) = self.entity_of(hero) else {
+            return;
+        };
+        let ecs = self.ecs();
+        if ecs
+            .get::<crate::world::state::object::Object>(hero_entity)
             .is_none_or(|o| o.kind != crate::world::state::object::ObjectType::Creature)
         {
             return;
         }
-        let value =
-            |w: &Self, id: i32, kind: crate::world::properties::PropertyValue| w.property(hero, id, kind) as i32;
-        let level = value(self, crate::game::creature_update::LEVEL, TOTAL);
+        let hero_props = ecs.get::<crate::world::properties::set::CreatureProperties>(hero_entity);
+        let value = |id: i32, kind: crate::world::properties::PropertyValue| -> i32 {
+            hero_props.map_or(0.0, |p| p.value(id, kind)) as i32
+        };
+        let level = value(crate::game::creature_update::LEVEL, TOTAL);
         if self
             .interface()
             .story_so_far
@@ -158,19 +164,26 @@ impl World {
                     .or_else(|| strref.and_then(|id| data?.string(id)))
                     .unwrap_or_default()
             });
+        let hero_abilities = ecs.get::<crate::game::abilities::held::Abilities>(hero_entity);
         let abilities = |kind: AbilityType| -> Vec<u32> {
-            self.abilities(hero)
-                .map_or_else(Vec::new, |a| a.of_type(kind).iter().map(|&id| id as u32).collect())
+            hero_abilities.map_or_else(Vec::new, |a| a.of_type(kind).iter().map(|&id| id as u32).collect())
         };
         let mut equipment = Vec::new();
-        if let Some(held) = self.holdings(hero) {
+        if let Some(held) = ecs.get::<crate::game::items::list_item_location::Holdings>(hero_entity) {
+            equipment.reserve(held.equipped.len());
+            let objects = ecs.resource::<crate::world::state::object_table::Objects>();
             let worn = held.equipped.iter().map(|(&slot, &item)| (slot, item));
             let stored = held.weapon_sets.iter().map(|(&(_, slot), &item)| (slot, item));
             for (slot, item) in worn.chain(stored) {
-                let Some(o) = self.get(item) else { continue };
                 if WEAPON_SLOTS.contains(&slot) && held.weapon_sets.values().any(|&s| s == item) {
                     continue;
                 }
+                let Some(item_entity) = objects.entity(item) else {
+                    continue;
+                };
+                let Some(o) = ecs.get::<crate::world::state::object::Object>(item_entity) else {
+                    continue;
+                };
                 let properties = crate::game::items::item_props::item_property_ids(self, item, true)
                     .into_iter()
                     .map(|p| {
@@ -181,7 +194,9 @@ impl World {
                 equipment.push(StoryItem {
                     slot: slot as u32,
                     resref: o.tag.clone(),
-                    stack: self.item(item).map_or(0, |i| i.stack),
+                    stack: ecs
+                        .get::<crate::game::items::ItemData>(item_entity)
+                        .map_or(0, |i| i.stack),
                     properties,
                 });
             }
@@ -193,16 +208,16 @@ impl World {
             area,
             level,
             money: self.money(hero),
-            current_health: value(self, HEALTH, CURRENT),
-            total_health: value(self, HEALTH, TOTAL),
-            current_stamina: value(self, MANA_STAMINA, CURRENT),
-            total_stamina: value(self, MANA_STAMINA, TOTAL),
-            current_xp: value(self, crate::gui::hero_stats::EXPERIENCE, TOTAL),
+            current_health: value(HEALTH, CURRENT),
+            total_health: value(HEALTH, TOTAL),
+            current_stamina: value(MANA_STAMINA, CURRENT),
+            total_stamina: value(MANA_STAMINA, TOTAL),
+            current_xp: value(crate::gui::hero_stats::EXPERIENCE, TOTAL),
             spells: abilities(AbilityType::Spell),
             talents: abilities(AbilityType::Talent),
             skills: abilities(AbilityType::Skill),
             attributes: crate::gui::levelup::ATTRIBUTES
-                .map(|id| (value(self, id, BASE), value(self, id, MODIFIER)))
+                .map(|id| (value(id, BASE), value(id, MODIFIER)))
                 .collect(),
             equipment,
         };

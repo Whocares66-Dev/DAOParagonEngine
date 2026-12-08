@@ -305,10 +305,13 @@ impl WorldMap {
     /// The pin of a tag on a map (`MapObject::FindPinByTag` 0x007C6110): its walk does not stop at a match, so of two
     /// pins with the tag it is the last.
     pub fn pin_tagged(&self, map: u32, tag: &str) -> Option<u32> {
-        self.pins_of(map)
-            .filter(|(_, p)| p.def.tag == tag)
-            .last()
-            .map(|(id, _)| id)
+        self.maps
+            .get(&map)?
+            .pins
+            .iter()
+            .rev()
+            .copied()
+            .find(|id| self.pins.get(id).is_some_and(|p| p.def.tag == tag))
     }
 
     /// A map's `PlayerLocation.AreaTag` as the movie reads it: the player pin's area, which is the area a pin last

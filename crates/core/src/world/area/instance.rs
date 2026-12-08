@@ -39,13 +39,18 @@ pub struct CreatureTemplateBytes {
 /// of 7,235 readable .utc files only `aluviandarkstar.utc` has StealthMode, and it is 0, the creature's own value; none
 /// has StealthRadius or Trackable). An `.are` instance's Trackable is `instance_state`'s.
 pub fn creature_template_state(f: &CreatureTemplateBytes) -> Vec<(&'static str, i32)> {
-    [
-        ("creature.profile.no_permanent_death", f.no_perm_death.map(i32::from)),
-        ("interaction.interactive", f.is_selectable.map(|v| i32::from(v != 0))),
-    ]
-    .into_iter()
-    .filter_map(|(key, value)| value.map(|v| (key, v)))
-    .collect()
+    let cap = usize::from(f.no_perm_death.is_some()) + usize::from(f.is_selectable.is_some());
+    if cap == 0 {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(cap);
+    if let Some(v) = f.no_perm_death {
+        out.push(("creature.profile.no_permanent_death", i32::from(v)));
+    }
+    if let Some(v) = f.is_selectable {
+        out.push(("interaction.interactive", i32::from(v != 0)));
+    }
+    out
 }
 
 /// A template's conversation as its load keeps it: a creature's DialogResRef (`CCCreature::ReadFields` 0x006C06F0, read
@@ -113,59 +118,79 @@ impl World {
     /// TeamId and InteractRadius, read between them, are a creature's `instance_state`'s and a placeable's class's
     /// reader's.
     pub fn read_instance_reactions(&mut self, object: u32, r: &InstanceReactions) {
-        let Some(s) = self.script_state_mut(object) else {
+        let Some(entity) = self.entity_of(object) else {
+            return;
+        };
+        let has_standing = self
+            .ecs()
+            .get::<crate::world::state::standing::Standing>(entity)
+            .is_some();
+        let Some(mut s) = self
+            .ecs_mut()
+            .get_mut::<crate::world::state::script_variables::ScriptState>(entity)
+        else {
             return;
         };
         if let Some(script) = r.event_script.as_ref().filter(|s| !s.is_empty()) {
-            s.script = script.clone();
+            s.script.clear();
+            s.script.push_str(script);
         }
-        let Some(o) = self.standing_mut(object) else {
+        if !has_standing {
             return;
-        };
-        if let Some(destroyable) = r.is_destroyable {
-            o.removal.destroyable = destroyable;
         }
-        if let Some(plot) = r.plot {
-            o.protection.plot = plot;
-        }
-        if let Some(immortal) = r.immortal {
-            o.protection.immortal = i32::from(immortal);
-        }
-        if let Some(s) = self.script_state_mut(object) {
+        if !r.enabled_events.is_empty() {
             s.disabled_events.extend(r.enabled_events.iter().copied());
+        }
+        if let Some(mut o) = self
+            .ecs_mut()
+            .get_mut::<crate::world::state::standing::Standing>(entity)
+        {
+            if let Some(destroyable) = r.is_destroyable {
+                o.removal.destroyable = destroyable;
+            }
+            if let Some(plot) = r.plot {
+                o.protection.plot = plot;
+            }
+            if let Some(immortal) = r.immortal {
+                o.protection.immortal = i32::from(immortal);
+            }
+            let side = &mut o.allegiance;
+            if let Some(actor) = r.last_hostile_actor {
+                side.last_hostile_actor = Some(actor);
+            }
+            if let Some(set) = r.group_overridden {
+                side.reaction_set = set;
+            }
+            if let Some(value) = r.group_force_hostile {
+                side.reaction_value = value;
+            }
+            if let Some(group) = r.group_id {
+                side.group = group as i32;
+            }
         }
         for (kind, ids) in &r.listeners {
             for &listener in ids {
                 self.listen(object, listener, *kind);
             }
         }
-        let Some(o) = self.standing_mut(object) else {
-            return;
-        };
-        let side = &mut o.allegiance;
-        if let Some(actor) = r.last_hostile_actor {
-            side.last_hostile_actor = Some(actor);
-        }
-        if let Some(set) = r.group_overridden {
-            side.reaction_set = set;
-        }
-        if let Some(value) = r.group_force_hostile {
-            side.reaction_value = value;
-        }
-        if let Some(group) = r.group_id {
-            side.group = group as i32;
-        }
         if let Some(level) = r.ai_level {
             crate::ai::ai_level::ccobject_set_ai_level(self, object, level); // CALL [EDX + 0x150] at 0x0069B18B
-            if let Some(o) = self.activity_mut(object) {
+            if let Some(mut o) = self
+                .ecs_mut()
+                .get_mut::<crate::world::state::activity::Activity>(entity)
+            {
                 o.ai_level.lock = true;
             }
         }
         if let Some(dialog) = r.conversation.as_ref()
-            && let Some(o) = self.get_mut(object)
+            && let Some(mut o) = self.ecs_mut().get_mut::<crate::world::state::object::Object>(entity)
         {
             // An empty one is no conversation: HasConversation answers the resref's being set (`Dialog::is_set`).
-            o.dialog.conversation = dialog.to_lowercase();
+            if dialog.is_empty() {
+                o.dialog.conversation.clear();
+            } else {
+                o.dialog.conversation = dialog.to_lowercase();
+            }
         }
     }
 }
@@ -183,17 +208,32 @@ pub fn instance_state(f: &InstanceValues, kind: ObjectType) -> Vec<(&'static str
     if kind != ObjectType::Creature {
         return Vec::new();
     }
-    [
-        ("creature.profile.treasure_category", f.treasure_category),
-        ("interaction.interactive", f.is_selectable.map(i32::from)),
-        ("creature.concealment.trackable", f.trackable),
-        ("allegiance.team", f.team),
-        ("allegiance.original_team", f.team),
-        ("creature.profile.rank", f.rank),
-    ]
-    .into_iter()
-    .filter_map(|(key, value)| value.map(|v| (key, v)))
-    .collect()
+    let cap = usize::from(f.treasure_category.is_some())
+        + usize::from(f.is_selectable.is_some())
+        + usize::from(f.trackable.is_some())
+        + 2 * usize::from(f.team.is_some())
+        + usize::from(f.rank.is_some());
+    if cap == 0 {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(cap);
+    if let Some(v) = f.treasure_category {
+        out.push(("creature.profile.treasure_category", v));
+    }
+    if let Some(v) = f.is_selectable {
+        out.push(("interaction.interactive", i32::from(v)));
+    }
+    if let Some(v) = f.trackable {
+        out.push(("creature.concealment.trackable", v));
+    }
+    if let Some(v) = f.team {
+        out.push(("allegiance.team", v));
+        out.push(("allegiance.original_team", v));
+    }
+    if let Some(v) = f.rank {
+        out.push(("creature.profile.rank", v));
+    }
+    out
 }
 
 /// An object an area places has a template and a tag, each standing for the other where it has none: (template, tag).

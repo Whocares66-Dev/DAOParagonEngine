@@ -3,9 +3,12 @@
 use super::InstanceReactions;
 use crate::math::Vec3;
 use crate::world::World;
-use crate::world::state::object::ObjectType;
+use crate::world::objects::sound::Sound;
+use crate::world::state::activity::Activity;
+use crate::world::state::object::place::Place;
+use crate::world::state::object::{Object, ObjectType};
 use crate::world::state::record::Source;
-use crate::world::state::script_variables::Locals;
+use crate::world::state::script_variables::{DeclaredVars, Locals, ScriptState};
 
 /// A reverb region's class (16112, TRAR): the constant its class's slot 115 answers, `MOV EAX, 0x3` at 0x004CE240.
 pub const REVERB_REGION: i32 = 3;
@@ -80,16 +83,19 @@ pub fn add_area_object(
 ) -> u32 {
     let module = world.module();
     let id = world.add_as(saved_id, ObjectType::Area, tag, tag, module, Vec3::ZERO);
-    if let Some(a) = world.script_state_mut(id) {
-        a.script = script.to_owned();
-        a.locals = declared.clone();
+    if let Some(entity) = world.entity_of(id) {
+        let ecs = world.ecs_mut();
+        if let Some(mut a) = ecs.get_mut::<ScriptState>(entity) {
+            a.script = script.to_owned();
+            a.locals = declared.clone();
+        }
+        if let Some(s) = name_strref
+            && let Some(mut a) = ecs.get_mut::<Object>(entity)
+        {
+            a.name.strref = Some(s);
+        }
+        ecs.entity_mut(entity).insert(DeclaredVars(declared));
     }
-    if let Some(a) = world.get_mut(id)
-        && let Some(s) = name_strref
-    {
-        a.name.strref = Some(s);
-    }
-    world.insert_declared_vars(id, declared);
     id
 }
 
@@ -129,11 +135,15 @@ pub fn add_trigger(
     template_fields: impl FnOnce(&mut dyn FnMut(&dyn Source)),
 ) -> u32 {
     let id = world.add_as(None, ObjectType::Trigger, t.tag, t.template, area_object, t.at);
-    if let Some(a) = world.activity_mut(id) {
-        a.active = t.active;
-    }
-    if world.get(id).is_some() {
-        world.insert_part(id, crate::world::objects::trigger::Trigger::made(t.class));
+    if let Some(entity) = world.entity_of(id) {
+        let ecs = world.ecs_mut();
+        if let Some(mut a) = ecs.get_mut::<Activity>(entity) {
+            a.active = t.active;
+        }
+        if ecs.get::<Object>(entity).is_some() {
+            ecs.entity_mut(entity)
+                .insert(crate::world::objects::trigger::Trigger::made(t.class));
+        }
     }
     template_fields(&mut |s| crate::world::state::object::saved::read_fields(world, id, s));
     if let Some(s) = world.script_state_mut(id) {
@@ -170,11 +180,14 @@ pub fn add_waypoint(
     turn: crate::math::Quat,
 ) -> u32 {
     let id = world.add_as(saved_id, ObjectType::Waypoint, tag, template, area_object, at);
-    if let Some(a) = world.activity_mut(id) {
-        a.active = active;
-    }
-    if let Some(o) = world.place_mut(id) {
-        o.load_rotation(turn);
+    if let Some(entity) = world.entity_of(id) {
+        let ecs = world.ecs_mut();
+        if let Some(mut a) = ecs.get_mut::<Activity>(entity) {
+            a.active = active;
+        }
+        if let Some(mut o) = ecs.get_mut::<Place>(entity) {
+            o.load_rotation(turn);
+        }
     }
     id
 }
@@ -201,11 +214,14 @@ pub struct SoundObject<'a> {
 /// them (`CCObject::SetPosition`), never adding them to the area, so the area's list does not hold them.
 pub fn add_sound(world: &mut World, area_object: u32, s: SoundObject) -> u32 {
     let id = world.add_as(s.id, ObjectType::Sound, s.tag, "", area_object, s.at);
-    if let Some(o) = world.place_mut(id) {
-        o.load_rotation(s.turn);
-    }
-    if let Some(sound) = world.sound_mut(id) {
-        sound.active = s.active;
+    if let Some(entity) = world.entity_of(id) {
+        let ecs = world.ecs_mut();
+        if let Some(mut o) = ecs.get_mut::<Place>(entity) {
+            o.load_rotation(s.turn);
+        }
+        if let Some(mut sound) = ecs.get_mut::<Sound>(entity) {
+            sound.active = s.active;
+        }
     }
     id
 }

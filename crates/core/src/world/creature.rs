@@ -85,17 +85,36 @@ pub(crate) fn get_nearest_objects(
     what: &Nearest,
 ) -> Vec<Value> {
     let perception = perceived.then(|| world.creature(from)).flatten().map(|c| &c.perception);
-    let passes = |o: &crate::world::state::object::Object| {
-        (world
-            .activity(o.id)
-            .is_some_and(crate::world::state::activity::Activity::is_active)
-            || !what.tag.is_empty())
-            && (kind == -1 || o.kind.bit() & kind != 0)
-            && (what.tag.is_empty() || o.tag.eq_ignore_ascii_case(&what.tag))
-            && (what.group == -1 || world.standing(o.id).is_some_and(|s| s.allegiance.group == what.group))
-            && (!what.hostile || combat::hostile_to(world, o.id, from))
-            && (!living || world.health_of(o.id) > 0)
+    if perceived && perception.is_none() {
+        return Vec::new();
+    }
+    let ecs = world.ecs();
+    let objects = ecs.resource::<crate::world::state::object_table::Objects>();
+    let has_tag = !what.tag.is_empty();
+    let passes = |entity: bevy_ecs::entity::Entity, o: &crate::world::state::object::Object| {
+        (kind == -1 || o.kind.bit() & kind != 0)
+            && (!has_tag || o.tag.eq_ignore_ascii_case(&what.tag))
             && (!perceived || perception.is_some_and(|p| p.perceives(o.id)))
+            && (has_tag
+                || ecs
+                    .get::<crate::world::state::activity::Activity>(entity)
+                    .is_some_and(crate::world::state::activity::Activity::is_active))
+            && (what.group == -1
+                || ecs
+                    .get::<crate::world::state::standing::Standing>(entity)
+                    .is_some_and(|s| s.allegiance.group == what.group))
+            && (!living
+                || match o.kind {
+                    crate::world::state::object::ObjectType::Creature => {
+                        crate::world::properties::health_from_properties(ecs.get(entity)) > 0
+                    }
+                    crate::world::state::object::ObjectType::Placeable => ecs
+                        .get::<crate::world::objects::placeable::Placeable>(entity)
+                        .is_some_and(|h| h.durability.health > 0),
+                    crate::world::state::object::ObjectType::Waypoint => true,
+                    _ => false,
+                })
+            && (!what.hostile || combat::hostile_to(world, o.id, from))
     };
     // GetNearestObjects (0x006849C0): the area's list sorted by x, the source found in it (0x00684AEE and 0x00684B02:
     // none, no result), the source first at distance 0 with include_self when it passes the filter, then the list
@@ -106,18 +125,25 @@ pub(crate) fn get_nearest_objects(
         return Vec::new();
     };
     let wanted = count.max(1) as usize; // 0x00671510 clamps the count to at least 1 before the call
-    let mut found: Vec<(f32, u32)> = Vec::new();
-    if include_self && world.get(from).is_some_and(passes) {
-        found.insert(0, (0.0, from));
+    let mut found: Vec<(f32, u32)> = Vec::with_capacity(wanted.min(sorted.len()));
+    if include_self
+        && let Some(entity) = objects.entity(from)
+        && ecs
+            .get::<crate::world::state::object::Object>(entity)
+            .is_some_and(|o| passes(entity, o))
+    {
+        found.push((0.0, from));
     }
     // The walk from the source's index (0x00684D71-0x00684DA3, one code with 0x00684DD0's: `area_index::walk_nearest`),
     // the ends of the list at 0x00684B8F and 0x00684BB7, the stop test at 0x00684CAD, the insertion at 0x00684D2F.
     let found = area_index::walk_nearest(&sorted, start, at, wanted, found, |id| {
-        world
-            .get(id)
-            .filter(|o| passes(o))
-            .and(world.place(id))
-            .map(|o| o.position)
+        let entity = objects.entity(id)?;
+        let o = ecs.get::<crate::world::state::object::Object>(entity)?;
+        if !passes(entity, o) {
+            return None;
+        }
+        ecs.get::<crate::world::state::object::place::Place>(entity)
+            .map(|p| p.position)
     });
     // The caller (the command's handler, 0x00671828) keeps the first `count` of the list given.
     found

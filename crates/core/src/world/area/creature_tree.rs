@@ -27,7 +27,10 @@ use crate::world::World;
 use crate::world::rooms::RoomMask;
 use crate::world::state::object::place::Place;
 use crate::world::state::object::{Object, ObjectType};
-use crate::world::state::object_table::ObjectId;
+use crate::world::state::object_table::{ObjectId, Objects};
+use bevy_ecs::change_detection::Mut;
+use bevy_ecs::query::QueryState;
+use bevy_ecs::world::FromWorld;
 
 /// A creature in the tree's build: its id, its place then and whether the walk may take it.
 type Member = (u32, Vec3, bool);
@@ -84,14 +87,30 @@ fn partition_at(list: &mut [Member], axis: usize, split: f32, limit: usize, scra
     left
 }
 
+/// Cap on pooled `Box<CreatureTree>` nodes kept in `TreeBuild` so memory stays bounded across area transitions.
+const MAX_SPARE_BOXES: usize = 1024;
+
+/// A recycled heap allocation for a `CreatureTree` branch child, reused across frame rebuilds.
+struct SpareNode(Box<CreatureTree>);
+
 // Keep the unordered input in area join order for both MSVC sorts. Reuse the two sorted lists,
-// the partition buffer, and the previous tree after the replacement has been published.
+// the partition buffer, pooled child boxes, and the previous tree after the replacement has been published.
 #[derive(Default, bevy_ecs::resource::Resource)]
 struct TreeBuild {
     ylist: Vec<Member>,
     xlist: Vec<Member>,
     partition: Vec<Member>,
     spare: Option<CreatureTree>,
+    spare_boxes: Vec<SpareNode>,
+}
+
+#[derive(bevy_ecs::resource::Resource)]
+struct SceneCreaturesQuery(QueryState<(&'static ObjectId, &'static Object, &'static Place)>);
+
+impl FromWorld for SceneCreaturesQuery {
+    fn from_world(ecs: &mut bevy_ecs::world::World) -> Self {
+        Self(ecs.query())
+    }
 }
 
 impl CreatureTree {
@@ -111,15 +130,43 @@ impl CreatureTree {
                 a.1.to_array()[axis] < b.1.to_array()[axis]
             });
         }
-        let mut tree = build.spare.take().unwrap_or(Self::empty());
-        tree.build_node(&mut build.ylist, &mut build.xlist, X, &mut build.partition, room)
-            .then_some(tree)
+        let mut tree = build.spare.take().unwrap_or_else(Self::empty);
+        if tree.build_node(
+            &mut build.ylist,
+            &mut build.xlist,
+            X,
+            &mut build.partition,
+            &mut build.spare_boxes,
+            room,
+        ) {
+            Some(tree)
+        } else {
+            build.spare = Some(tree);
+            None
+        }
     }
 
     fn empty() -> Self {
         Self::Leaf {
             creature: None,
             live: false,
+        }
+    }
+
+    fn take_box(pool: &mut Vec<SpareNode>) -> Box<Self> {
+        pool.pop().map_or_else(|| Box::new(Self::empty()), |node| node.0)
+    }
+
+    fn recycle_children(&mut self, pool: &mut Vec<SpareNode>) {
+        if matches!(self, Self::Branch { .. })
+            && let Self::Branch { left, right, .. } = std::mem::replace(self, Self::empty())
+        {
+            if pool.len() < MAX_SPARE_BOXES {
+                pool.push(SpareNode(left));
+            }
+            if pool.len() < MAX_SPARE_BOXES {
+                pool.push(SpareNode(right));
+            }
         }
     }
 
@@ -131,6 +178,7 @@ impl CreatureTree {
         xlist: &mut [Member],
         axis: usize,
         scratch: &mut Vec<Member>,
+        pool: &mut Vec<SpareNode>,
         room: &dyn Fn(u32) -> RoomMask,
     ) -> bool {
         let (work, other) = if axis == X {
@@ -142,6 +190,7 @@ impl CreatureTree {
             return false;
         }
         if work.len() == 1 {
+            self.recycle_children(pool);
             *self = Self::Leaf {
                 creature: Some(work[0].0),
                 live: work[0].2,
@@ -160,8 +209,8 @@ impl CreatureTree {
                 axis,
                 split,
                 rooms: RoomMask(0),
-                left: Box::new(Self::empty()),
-                right: Box::new(Self::empty()),
+                left: Self::take_box(pool),
+                right: Self::take_box(pool),
             };
         }
         let Self::Branch {
@@ -177,7 +226,9 @@ impl CreatureTree {
         let (yn, xn) = if axis == X { (other_n, n) } else { (n, other_n) };
         let (ly, ry) = ylist.split_at_mut(yn);
         let (lx, rx) = xlist.split_at_mut(xn);
-        if !left.build_node(ly, lx, 1 - axis, scratch, room) || !right.build_node(ry, rx, 1 - axis, scratch, room) {
+        if !left.build_node(ly, lx, 1 - axis, scratch, pool, room)
+            || !right.build_node(ry, rx, 1 - axis, scratch, pool, room)
+        {
             return false;
         }
         *old_axis = axis;
@@ -204,16 +255,16 @@ impl CreatureTree {
     /// `view`.
     fn walk(
         &self,
-        place: &dyn Fn(u32) -> Option<Vec3>,
+        place: &impl Fn(u32) -> Option<Vec3>,
         query: RoomMask,
         centre: Vec3,
-        radius: f32,
+        radius_sq: f32,
         out: &mut Vec<u32>,
     ) {
         match self {
             Self::Leaf { creature, live } => {
                 let Some(id) = creature.filter(|_| *live) else { return };
-                if place(id).is_some_and(|at| at.distance_squared(centre) <= radius * radius) {
+                if place(id).is_some_and(|at| at.distance_squared(centre) <= radius_sq) {
                     out.push(id);
                 }
             }
@@ -229,9 +280,9 @@ impl CreatureTree {
                 }
                 let gap = split - centre.to_array()[*axis];
                 let (near, far) = if gap < 0.0 { (right, left) } else { (left, right) };
-                near.walk(place, query, centre, radius, out);
-                if gap * gap <= radius * radius {
-                    far.walk(place, query, centre, radius, out);
+                near.walk(place, query, centre, radius_sq, out);
+                if gap * gap <= radius_sq {
+                    far.walk(place, query, centre, radius_sq, out);
                 }
             }
         }
@@ -291,20 +342,22 @@ impl SceneCreatures {
 /// alive and active now. `rooms` gives each member's room's mask as it stands now, which the branches keep until the
 /// next rebuild. The scene's creatures ([`SceneCreatures`]) are gathered in the same pass.
 pub fn rebuild_creature_trees(world: &mut World, view: &dyn Fn(&World, u32, u32) -> bool, rooms: RoomsSeen<'_>) {
-    let SceneCreatures(mut scenes) = std::mem::take(world.scene_creatures_mut());
-    scenes.values_mut().for_each(Vec::clear);
     let ecs = world.ecs_mut();
-    let mut query = ecs.query::<(&ObjectId, &Object, &Place)>();
-    for (id, object, place) in query.iter(ecs) {
-        if object.kind == ObjectType::Creature {
-            scenes.entry(place.area).or_default().push(id.0);
-        }
-    }
-    scenes.retain(|_, creatures| {
-        creatures.sort_unstable();
-        !creatures.is_empty()
+    ecs.init_resource::<SceneCreaturesQuery>();
+    ecs.resource_scope(|ecs, mut query: Mut<SceneCreaturesQuery>| {
+        ecs.resource_scope(|ecs, mut scenes: Mut<SceneCreatures>| {
+            scenes.0.values_mut().for_each(Vec::clear);
+            for (id, object, place) in query.0.iter(ecs) {
+                if object.kind == ObjectType::Creature {
+                    scenes.0.entry(place.area).or_default().push(id.0);
+                }
+            }
+            scenes.0.retain(|_, creatures| {
+                creatures.sort_unstable();
+                !creatures.is_empty()
+            });
+        });
     });
-    *world.scene_creatures_mut() = SceneCreatures(scenes);
     let Some(area) = world
         .place(crate::game::party::selection::controlled(world.party_state()))
         .map(|o| o.area)
@@ -313,19 +366,24 @@ pub fn rebuild_creature_trees(world: &mut World, view: &dyn Fn(&World, u32, u32)
     };
     let mut build = std::mem::take(world.ecs_mut().get_resource_or_init::<TreeBuild>().into_inner());
     build.xlist.clear();
-    build.xlist.extend(world.mobile_objects(area).iter().filter_map(|&id| {
-        let entity = world.entity_of(id)?;
+    {
         let ecs = world.ecs();
-        if ecs.get::<Object>(entity)?.kind != ObjectType::Creature || !view(world, id, id) {
-            return None;
-        }
-        let place = ecs.get::<Place>(entity)?;
-        let activity = ecs.get::<crate::world::state::activity::Activity>(entity)?;
-        let live = activity.active && crate::world::properties::health_from_properties(ecs.get(entity)) > 0;
-        Some((id, place.position, live))
-    }));
+        let objects = ecs.resource::<Objects>();
+        build.xlist.extend(world.mobile_objects(area).iter().filter_map(|&id| {
+            let entity = objects.entity(id)?;
+            if ecs.get::<Object>(entity)?.kind != ObjectType::Creature || !view(world, id, id) {
+                return None;
+            }
+            let place = ecs.get::<Place>(entity)?;
+            let activity = ecs.get::<crate::world::state::activity::Activity>(entity)?;
+            let live = activity.active && crate::world::properties::health_from_properties(ecs.get(entity)) > 0;
+            Some((id, place.position, live))
+        }));
+    }
     let tree = CreatureTree::build(&mut build, &|id| rooms(world, id));
-    build.spare = std::mem::replace(&mut world.area_entry(area).tree, tree);
+    if let Some(old) = std::mem::replace(&mut world.area_entry(area).tree, tree) {
+        build.spare = Some(old);
+    }
     *world.ecs_mut().resource_mut::<TreeBuild>() = build;
 }
 
@@ -342,7 +400,10 @@ pub fn creatures_near(world: &World, area: u32, query: RoomMask, centre: Vec3, r
 /// Appends a sphere query's results in the tree's walk order.
 pub fn creatures_near_into(world: &World, area: u32, query: RoomMask, centre: Vec3, radius: f32, met: &mut Vec<u32>) {
     if let Some(tree) = world.area_lists(area).and_then(|a| a.tree.as_ref()) {
-        tree.walk(&|id| world.place(id).map(|o| o.position), query, centre, radius, met);
+        let ecs = world.ecs();
+        let objects = ecs.resource::<Objects>();
+        let place = |id: u32| ecs.get::<Place>(objects.entity(id)?).map(|o| o.position);
+        tree.walk(&place, query, centre, radius * radius, met);
     }
 }
 
@@ -393,5 +454,37 @@ mod tests {
         assert!(met.contains(&near));
         assert!(!met.contains(&high), "the distance is the sphere's, not the ground's");
         assert!(!met.contains(&homeless), "a creature in no room is not in the tree");
+    }
+
+    #[test]
+    fn creature_tree_rebuilds_cleanly_across_growth_shrink_and_empty_frames() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c1 = w.add(ObjectType::Creature, "c1", "c1", area, Vec3::new(0.0, 0.0, 0.0));
+        let c2 = w.add(ObjectType::Creature, "c2", "c2", area, Vec3::new(4.0, 0.0, 0.0));
+        let c3 = w.add(ObjectType::Creature, "c3", "c3", area, Vec3::new(0.0, 4.0, 0.0));
+        let c4 = w.add(ObjectType::Creature, "c4", "c4", area, Vec3::new(4.0, 4.0, 0.0));
+        w.party_state_mut().selection.put(&[c1]);
+
+        super::rebuild_creature_trees(&mut w, &|_, _, _| true, &|_, _| RoomMask::ALL);
+        assert_eq!(
+            super::creatures_near(&w, area, RoomMask::ALL, Vec3::ZERO, 10.0).len(),
+            4
+        );
+
+        // Shrink to a single creature so branch children are recycled into the box pool.
+        super::rebuild_creature_trees(&mut w, &|_, _, id| id == c1, &|_, _| RoomMask::ALL);
+        assert_eq!(super::creatures_near(&w, area, RoomMask::ALL, Vec3::ZERO, 10.0), [c1]);
+
+        // Empty frame.
+        super::rebuild_creature_trees(&mut w, &|_, _, _| false, &|_, _| RoomMask::ALL);
+        assert!(super::creatures_near(&w, area, RoomMask::ALL, Vec3::ZERO, 10.0).is_empty());
+
+        // Grow back to all four creatures using recycled nodes.
+        super::rebuild_creature_trees(&mut w, &|_, _, _| true, &|_, _| RoomMask::ALL);
+        let met = super::creatures_near(&w, area, RoomMask::ALL, Vec3::ZERO, 10.0);
+        for id in [c1, c2, c3, c4] {
+            assert!(met.contains(&id));
+        }
     }
 }
