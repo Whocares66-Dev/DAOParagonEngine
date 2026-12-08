@@ -332,14 +332,23 @@ fn queue_region_event(world: &mut World, region: u32, enter: bool, creature: u32
 /// left the area and came back is the latest, whatever its id. Empty for a creature with no area, not active (slot
 /// 0x6C, 0x00699FA0) or dead (slot 0x1D0).
 pub fn regions_at(world: &World, creature: u32) -> Vec<u32> {
-    regions_among(world, creature, &region_candidates(world))
+    let mut regions = Vec::new();
+    regions_among(world, creature, &region_candidates(world), &mut regions);
+    regions
 }
 
 /// The regions that could hold a creature: every area of effect and every trigger walked, whatever their area.
 fn region_candidates(world: &World) -> Vec<(u32, Entity)> {
-    let ecs = world.ecs();
-    // Query each component separately: either type may not have been registered in this world yet.
     let mut candidates = Vec::new();
+    fill_region_candidates(world, &mut candidates);
+    candidates.sort_unstable_by_key(|&(id, _)| id);
+    candidates
+}
+
+fn fill_region_candidates(world: &World, candidates: &mut Vec<(u32, Entity)>) {
+    let ecs = world.ecs();
+    candidates.clear();
+    // Query each component separately: either type may not have been registered in this world yet.
     if let Some(mut query) = ecs.try_query::<(Entity, &ObjectId, &Object, &AoeData)>() {
         candidates.extend(query.iter(ecs).map(|(entity, id, ..)| (id.0, entity)));
     }
@@ -351,14 +360,13 @@ fn region_candidates(world: &World) -> Vec<(u32, Entity)> {
                 .map(|(entity, id, ..)| (id.0, entity.id())),
         );
     }
-    candidates.sort_unstable_by_key(|&(id, _)| id);
-    candidates
 }
 
 /// [`regions_at`] among `candidates` only: those of the world that may be regions.
-fn regions_among(world: &World, creature: u32, candidates: &[(u32, Entity)]) -> Vec<u32> {
+fn regions_among(world: &World, creature: u32, candidates: &[(u32, Entity)], set: &mut Vec<u32>) {
+    set.clear();
     let (Some(_), Some(c_place)) = (world.get(creature), world.place(creature)) else {
-        return Vec::new();
+        return;
     };
     if world.get(c_place.area).is_none()
         || !world
@@ -366,41 +374,37 @@ fn regions_among(world: &World, creature: u32, candidates: &[(u32, Entity)]) -> 
             .is_some_and(crate::world::state::activity::Activity::is_active)
         || world.creature_dead(creature)
     {
-        return Vec::new();
+        return;
     }
     let at = c_place.position;
     let ecs = world.ecs();
     let Some(mut query) = ecs.try_query::<(EntityRef, &Object, &Place)>() else {
-        return Vec::new();
+        return;
     };
-    let mut set: Vec<u32> = candidates
-        .iter()
-        .filter_map(|&(id, entity)| {
-            let (entity, object, place) = query.get(ecs, entity).ok()?;
-            (place.area == c_place.area
-                && match entity.get::<AoeData>() {
-                    Some(a) => a.contains(place.position, at),
-                    None => {
-                        object.kind == ObjectType::Trigger
-                            && entity
-                                .get::<TriggerOutline>()
-                                .is_some_and(|outline| interact::contains_point(Vec2::new(at.x, at.y), &outline.0))
-                    }
-                })
-            .then_some(id)
-        })
-        .collect();
+    set.extend(candidates.iter().filter_map(|&(id, entity)| {
+        let (entity, object, place) = query.get(ecs, entity).ok()?;
+        (place.area == c_place.area
+            && match entity.get::<AoeData>() {
+                Some(a) => a.contains(place.position, at),
+                None => {
+                    object.kind == ObjectType::Trigger
+                        && entity
+                            .get::<TriggerOutline>()
+                            .is_some_and(|outline| interact::contains_point(Vec2::new(at.x, at.y), &outline.0))
+                }
+            })
+        .then_some(id)
+    }));
     if set.len() > 1 {
         // The area's own order; one the area does not list (none is made so) after those it does, by id.
         let listed = world.area_lists(c_place.area).map_or(&[][..], |a| a.statics());
-        set.sort_by_key(|id| {
+        set.sort_unstable_by_key(|id| {
             listed
                 .iter()
                 .position(|s| s == id)
                 .map_or((1, *id as usize), |at| (0, at))
         });
     }
-    set
 }
 
 /// The areas of effect a creature holds (its list +0xB9C, which `ReattachAreasOfEffect` 0x006B3070 carries with it):
@@ -466,18 +470,27 @@ pub(crate) fn leave_areas_of_effect(game: &mut Game<'_>, creature: u32) {
 /// +0x17C, and `RefreshTriggerMembership` 0x006B2F70 stores the set only on that answer, `cmp al, 1` at 0x006B302D): an
 /// ENTER withheld, or a region gone, with nothing else changed leaves the set as it was, so the ENTER is tried again at
 /// the next refresh.
-pub fn enter_regions(world: &mut World, creature: u32, set: Vec<u32>) {
-    let Some(was) = world.creature(creature).map(|c| c.regions.clone()) else {
+pub fn enter_regions(world: &mut World, creature: u32, mut set: Vec<u32>) {
+    update_regions(world, creature, &mut set);
+}
+
+fn update_regions(world: &mut World, creature: u32, set: &mut Vec<u32>) {
+    let Some(count) = world.creature(creature).map(|c| c.regions.len()) else {
         return;
     };
     let mut raised = false;
-    for &region in was.iter().filter(|r| !set.contains(r)) {
-        if world.get(region).is_some() {
+    // Queuing events leaves the creature's regions available for the rest of the diff.
+    for i in 0..count {
+        let region = world.creature(creature).unwrap().regions[i];
+        if !set.contains(&region) && world.get(region).is_some() {
             queue_region_event(world, region, false, creature);
             raised = true;
         }
     }
-    for &region in set.iter().filter(|r| !was.contains(r)) {
+    for &region in set.iter() {
+        if listed(world, creature, region) {
+            continue;
+        }
         let Some(aoe) = world.get(region).map(|_| world.aoe(region).is_some()) else {
             continue;
         };
@@ -487,7 +500,7 @@ pub fn enter_regions(world: &mut World, creature: u32, set: Vec<u32>) {
         }
     }
     if raised && let Some(c) = world.creature_mut(creature) {
-        c.regions = set;
+        std::mem::swap(&mut c.regions, set);
     }
 }
 
@@ -502,11 +515,11 @@ pub fn refresh_trigger_membership(world: &mut World, creature: u32) {
     if world.get(c_place.area).is_none() {
         return;
     }
-    let had = world.creature(creature).is_some_and(|c| !c.regions.is_empty());
-    let set = regions_at(world, creature);
-    if had || !set.is_empty() {
-        enter_regions(world, creature, set);
-    }
+    let mut scratch = take_region_scratch(world);
+    fill_region_candidates(world, &mut scratch.candidates);
+    regions_among(world, creature, &scratch.candidates, &mut scratch.membership);
+    update_regions(world, creature, &mut scratch.membership);
+    world.ecs_mut().insert_resource(scratch);
 }
 
 /// A creature's position set (`OnPositionChanged`, called by `SetPosition(p, 0)`): where the second argument is 0 the
@@ -565,17 +578,32 @@ fn set_position(world: &mut World, aoe: u32, at: Vec3) {
 /// through the owner's creature cast and from slot 87 (0x007E6410) for a creature owner, so a placeable or an area
 /// moves none.
 pub(crate) fn move_linked_objects(world: &mut World, owner: u32) {
-    let Some(at) = world
-        .get(owner)
-        .filter(|o| o.kind == ObjectType::Creature)
-        .and(world.place(owner))
-        .map(|o| o.position)
-    else {
+    let Some(at) = creature_position(world, owner) else {
         return;
     };
     for aoe in owned_areas_of_effect(world, owner) {
         set_position(world, aoe, at); // CALL 0x00695540 at 0x00696A4C
     }
+}
+
+fn creature_position(world: &World, creature: u32) -> Option<Vec3> {
+    world
+        .get(creature)
+        .filter(|o| o.kind == ObjectType::Creature)
+        .and(world.place(creature))
+        .map(|o| o.position)
+}
+
+#[derive(Default, bevy_ecs::resource::Resource)]
+struct RegionScratch {
+    creatures: Vec<u32>,
+    candidates: Vec<(u32, Entity)>,
+    membership: Vec<u32>,
+    attached: Vec<(u32, u32)>,
+}
+
+fn take_region_scratch(world: &mut World) -> RegionScratch {
+    std::mem::take(world.ecs_mut().get_resource_or_init::<RegionScratch>().into_inner())
 }
 
 /// The creatures' own crossings, each frame: [`enter_regions`] with [`regions_at`] for every creature. The engine diffs
@@ -586,33 +614,63 @@ pub(crate) fn move_linked_objects(world: &mut World, owner: u32) {
 /// for itself, so the diff of every creature each frame finds what those calls find. The triggers are those the host
 /// gave the world (`World::trigger_outline`), with their outlines.
 pub fn creatures_moved(world: &mut World) {
-    let ecs = world.ecs_mut();
-    let mut query = ecs.query::<(&ObjectId, &Object)>();
-    let creatures = query
-        .iter(ecs)
-        .filter(|(_, object)| object.kind == ObjectType::Creature)
-        .map(|(id, _)| id.0)
-        .collect();
-    regions_found_again(world, creatures);
+    let mut scratch = take_region_scratch(world);
+    let ecs = world.ecs();
+    if let Some(mut query) = ecs.try_query::<(&ObjectId, &Object)>() {
+        scratch.creatures.extend(
+            query
+                .iter(ecs)
+                .filter(|(_, object)| object.kind == ObjectType::Creature)
+                .map(|(id, _)| id.0),
+        );
+    }
+    refresh_regions(world, &mut scratch);
+    scratch.creatures.clear();
+    world.ecs_mut().insert_resource(scratch);
 }
 
 /// [`creatures_moved`] for `creatures` alone, in id order: each one's regions diffed against those it stands in. A
 /// save's load runs it while the areas' built-from-the-tree words are set, so the creatures it placed are listed in the
 /// regions they stand in with no ENTER ([`crate::save::game_load`]).
 pub fn regions_found_again(world: &mut World, mut creatures: Vec<u32>) {
-    creatures.sort_unstable();
-    // The regions sought once for all the creatures, not over every object for each (#333): `enter_regions` only
-    // queues events, so none is made or lost in between.
-    let candidates = region_candidates(world);
-    for creature in creatures {
-        // OnPositionChanged's first act (0x00697AE3): the areas of effect attached go to the creature's place.
-        move_linked_objects(world, creature);
-        let set = regions_among(world, creature, &candidates);
-        let same = world
-            .creature(creature)
-            .is_some_and(|c| c.regions.len() == set.len() && set.iter().all(|r| c.regions.contains(r)));
+    let mut scratch = take_region_scratch(world);
+    std::mem::swap(&mut scratch.creatures, &mut creatures);
+    refresh_regions(world, &mut scratch);
+    scratch.creatures = creatures;
+    world.ecs_mut().insert_resource(scratch);
+}
+
+fn refresh_regions(world: &mut World, scratch: &mut RegionScratch) {
+    scratch.creatures.sort_unstable();
+    // These scans only queue events, so their region candidates and owner links stay valid for the whole pass.
+    fill_region_candidates(world, &mut scratch.candidates);
+    scratch.attached.clear();
+    let ecs = world.ecs();
+    if let Some(mut query) = ecs.try_query::<(&ObjectId, &AoeData)>() {
+        scratch
+            .attached
+            .extend(query.iter(ecs).map(|(id, aoe)| (aoe.owner, id.0)));
+    }
+    scratch.attached.sort_unstable();
+    for &creature in &scratch.creatures {
+        // OnPositionChanged moves the owner's effects before checking its own crossings.
+        let first = scratch.attached.partition_point(|&(owner, _)| owner < creature);
+        if scratch.attached.get(first).is_some_and(|&(owner, _)| owner == creature)
+            && let Some(at) = creature_position(world, creature)
+        {
+            for &(_, aoe) in scratch.attached[first..]
+                .iter()
+                .take_while(|&&(owner, _)| owner == creature)
+            {
+                set_position(world, aoe, at);
+            }
+        }
+        regions_among(world, creature, &scratch.candidates, &mut scratch.membership);
+        let same = world.creature(creature).is_some_and(|c| {
+            c.regions.len() == scratch.membership.len() && scratch.membership.iter().all(|r| c.regions.contains(r))
+        });
         if !same {
-            enter_regions(world, creature, set);
+            update_regions(world, creature, &mut scratch.membership);
         }
     }
 }
@@ -997,11 +1055,7 @@ pub(crate) fn scan_area_of_effect(world: &mut World, aoe: u32, from: Option<Vec3
 /// else: slot 0x180, [`AoeData::contains`]) and not listed: pushed onto the creature's +0xBA8 (0x0076B540) and sent
 /// ENTER unless withheld ([`enter_withheld`]). Outside and listed: taken off (0x004E9640) and sent EXIT. All queued.
 fn area_of_effect_membership(world: &mut World, aoe: u32, creature: u32, from: Option<Vec3>, centre: Vec3) -> bool {
-    let Some((a, own)) = world
-        .aoe(aoe)
-        .zip(world.place(aoe))
-        .map(|(a, place)| (a.clone(), place.position))
-    else {
+    let Some((a, place)) = world.aoe(aoe).zip(world.place(aoe)) else {
         return false;
     };
     let Some(at) = world.place(creature).map(|c| c.position) else {
@@ -1009,18 +1063,20 @@ fn area_of_effect_membership(world: &mut World, aoe: u32, creature: u32, from: O
     };
     let mut was = listed(world, creature, aoe);
     let inside = if a.shape_kind() == AoeShape::Sphere {
+        let radius = a.radius;
+        let distance = at.distance(from.unwrap_or(centre));
         if let Some(from) = from
             && !was
-            && at.distance(nearest_point_on_segment(centre, from, at + centre)) <= a.radius // 0x007E5B4D, 0x007E5B95
-            && at.distance(from) > a.radius
+            && at.distance(nearest_point_on_segment(centre, from, at + centre)) <= radius // 0x007E5B4D, 0x007E5B95
+            && distance > radius
         // 0x007E5BC5
         {
             mark_membership(world, aoe, creature, true, true);
             was = true;
         }
-        at.distance(from.unwrap_or(centre)) <= a.radius // 0x007E5C17 (`from`), 0x007E5CBE (null `from`)
+        distance <= radius // 0x007E5C17 (`from`), 0x007E5CBE (null `from`)
     } else {
-        a.contains(own, at)
+        a.contains(place.position, at)
     };
     if inside && !was {
         mark_membership(world, aoe, creature, true, !enter_withheld(world, creature));

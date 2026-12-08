@@ -17,7 +17,7 @@
 //! `CombatAnimTable::PickNonRepeating` (0x00A3AFE0). Here it is the world's [`crate::world::World::swing_rows`]: the
 //! last picks are the game's, by attacker id, and outlive a creature's figure being built again.
 
-use crate::game::combat::attack::combat_anim_table::{Columns, CombatAnimTable, read_row_columns};
+use crate::game::combat::attack::combat_anim_table::{Columns, CombatAnimTable};
 use crate::game::combat::attack::{RESULT_BACKSTAB, RESULT_HIT, RESULT_MISS};
 use crate::game::swing::{NO_LIST_ANSWER, SWING_TABLE};
 use crate::random::Randoms;
@@ -73,18 +73,19 @@ fn pick_non_repeating(
         return NO_LIST_ANSWER;
     }
     let count = list.len() as u32;
-    let mut index = 0;
-    if count > 1 {
-        let (kept_index, mut kept_key) = last.get(&attacker).copied().unwrap_or_default();
-        if kept_key == key as u32 {
-            let step = if count > 2 { rand() % (count - 2) + 1 } else { 1 };
-            index = kept_index.wrapping_add(step) % count;
-        } else {
-            index = rand() % count;
-            kept_key = key as u32;
-        }
-        last.insert(attacker, (index, kept_key));
+    if count == 1 {
+        return list[0];
     }
+    let key = key as u32;
+    let kept = last.entry(attacker).or_default();
+    let (kept_index, kept_key) = *kept;
+    let index = if kept_key == key {
+        let step = if count > 2 { rand() % (count - 2) + 1 } else { 1 };
+        kept_index.wrapping_add(step) % count
+    } else {
+        rand() % count
+    };
+    *kept = (index, key);
     list[index as usize]
 }
 
@@ -105,7 +106,7 @@ impl CombatAnimPicker {
 }
 
 /// The animations of the rows of table 104 a swing can play, in the table's order and once each: the rows `Load`
-/// (0x00A3B240) files (both key columns read, [`read_row_columns`]) whose AttackerResult is one a swing is picked by
+/// (0x00A3B240) files (both key columns read, [`super::combat_anim_table::read_row_columns`]) whose AttackerResult is one a swing is picked by
 /// (1, 3 or 9, the results `CCCreature::GetSwingResults` 0x006A40D0 hands the pick, 0x006A4137..0x006A416C: a hit, a
 /// miss, a backstab; a deathblow's 4 never is). Paragon's own reading, for the clips a creature is given for its
 /// swings: no function of the exe gathers them.
@@ -113,10 +114,13 @@ pub fn swing_animations(data: &dyn Data) -> Vec<i32> {
     let count = data.m2da_rows(SWING_TABLE, "").unwrap_or(0);
     let mut animations = Vec::new();
     for row in 1..count {
-        let Some(values) = read_row_columns(data, SWING_TABLE, row, &["WeaponWield", "AttackerResult"]) else {
+        if data.m2da_int(SWING_TABLE, SWING_COLUMNS[0][0], row, "").is_none() {
             continue;
-        };
-        if values[1] == RESULT_HIT as u32 || values[1] == RESULT_MISS as u32 || values[1] == RESULT_BACKSTAB as u32 {
+        }
+        if matches!(
+            data.m2da_int(SWING_TABLE, SWING_COLUMNS[1][0], row, ""),
+            Some(RESULT_HIT | RESULT_MISS | RESULT_BACKSTAB)
+        ) {
             let animation = data.m2da_int(SWING_TABLE, "AttackerAnimation", row, "").unwrap_or(0);
             if !animations.contains(&animation) {
                 animations.push(animation);

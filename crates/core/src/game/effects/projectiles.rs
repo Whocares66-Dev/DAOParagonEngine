@@ -246,32 +246,32 @@ pub(crate) fn load_attack_projectile(
 /// and for an attack record of a miss (3) its aim is turned to a point past the target and its target cleared
 /// (`ScatterMissAim` 0x007E76D0, called at 0x007E822A).
 pub(crate) fn launch_projectile(game: &mut Game<'_>, id: u32) {
-    let Some(p) = game.world.projectile(id).cloned() else {
+    let Some(p) = game.world.projectile(id).filter(|p| p.phase == Phase::Held) else {
         return;
     };
-    if p.phase != Phase::Held {
-        return;
+    let (owner, caster_hook, offset) = (p.owner, p.caster_hook, p.offset);
+    let (mut point, mut target, mut hook) = (p.point, p.target, p.hook);
+    let scatter = p.record.result == RESULT_MISS && p.ability.is_none();
+    let flight = p.flight;
+    if p.from_ammunition && game.world.get(owner).is_some_and(|o| o.kind == ObjectType::Creature) {
+        crate::game::items::equipment::shot_fired(game, owner);
     }
-    if p.from_ammunition && game.world.get(p.owner).is_some_and(|o| o.kind == ObjectType::Creature) {
-        crate::game::items::equipment::shot_fired(game, p.owner);
-    }
-    let (Some(_), Some(owner_place)) = (game.world.model_state(p.owner), game.world.place(p.owner)) else {
+    let (Some(_), Some(owner_place)) = (game.world.model_state(owner), game.world.place(owner)) else {
         if let Some(p) = game.world.projectile_mut(id) {
             p.phase = Phase::Flying;
         }
         return;
     };
-    let mut flying = match caster_hold_node(game.world, p.owner, p.caster_hook) {
-        Some((node, turn)) => Flying::released_from(node, turn, p.offset),
+    let mut flying = match caster_hold_node(game.world, owner, caster_hook) {
+        Some((node, turn)) => Flying::released_from(node, turn, offset),
         None => Flying::new(crate::game::swing::launch_place(owner_place)),
     };
-    let (mut point, mut target, mut hook) = (p.point, p.target, p.hook);
-    if p.record.result == RESULT_MISS && p.ability.is_none() {
+    if scatter {
         let aim = crate::game::cast::get_destination(game.world, target, &mut hook, point);
         point = crate::game::combat::projectile::scatter_miss_aim(
             game.world.random_mut(),
             &mut flying,
-            p.flight.as_ref(),
+            flight.as_ref(),
             aim,
         );
         target = OBJECT_INVALID;
@@ -633,7 +633,7 @@ pub struct Arrived {
 /// ([`crate::game::combat::projectile_manager::update_projectiles`]): one marked for removal goes; a held one waits for
 /// its launch; one flown past 1000 m begins its cessation, with no impact; a flying one is flown ([`fly`]).
 pub fn update_projectile(game: &mut Game<'_>, host: &mut dyn ProjectileHost, id: u32) {
-    let Some(p) = game.world.projectile(id).cloned() else {
+    let Some(p) = game.world.projectile(id) else {
         return;
     };
     match p.phase {
@@ -642,10 +642,10 @@ pub fn update_projectile(game: &mut Game<'_>, host: &mut dyn ProjectileHost, id:
         }
         Phase::Held => {}
         Phase::Flying if p.flying.flown_too_far() => {
-            host.ended(game.world, id, &p, None);
+            host.ended(game.world, id, p, None);
             game.world.destroy(id);
         }
-        Phase::Flying => fly(game, host, id, p),
+        Phase::Flying => fly(game, host, id),
     }
 }
 
@@ -659,45 +659,76 @@ pub fn update_projectile(game: &mut Game<'_>, host: &mut dyn ProjectileHost, id:
 /// them, raised from where the step began (0x007E900D, before `SetPosition` 0x007E94BA); only an update that flew a
 /// step sweeps (the launch's returns first, 0x007E918A). A flight that ends, on a stop or at its destination, arrives
 /// ([`arrive`]); a launch that finds no arc ends with no impact (0x007E6850). A frame of no time moves nothing.
-fn fly(game: &mut Game<'_>, host: &mut dyn ProjectileHost, id: u32, mut p: Projectile) {
+fn fly(game: &mut Game<'_>, host: &mut dyn ProjectileHost, id: u32) {
+    let Some(p) = game.world.projectile(id) else { return };
+    let (owner, target, mut hook) = (p.owner, p.target, p.hook);
+    let flight = p.flight;
     let now = game.world.clock().now;
-    let aim = crate::game::cast::get_destination(game.world, p.target, &mut p.hook, p.point);
+    let aim = crate::game::cast::get_destination(game.world, target, &mut hook, p.point);
     let from = game.world.place(id).map_or(p.flying.at, |o| o.position);
     let dt = (now - p.last).max(0.0) as f32;
     // The distance flown before the static test runs, from the caster's space as it is now (`IsInsideCasterSpace`
     // 0x007E6A10): none for a projectile with no creature owner.
-    let skip = crate::game::combat::projectile::arrow_sweep_skip(game.world, game.tables(), p.owner);
+    let skip = crate::game::combat::projectile::arrow_sweep_skip(game.world, game.tables(), owner);
     let step_began = p.flying;
+    let mut flying = step_began;
     let (stop, arrived) = {
         let world = &mut *game.world;
         let mut roll = || world.random_mut().crt_rand();
         let mut ray = |a: Vec3, b: Vec3, m: u32| host.ray(a, b, m);
-        match &p.flight {
-            Some(flight) => p
-                .flying
-                .update(flight, dt, aim, skip, p.owner, p.target, &mut roll, &mut ray),
-            None => p.flying.finish(aim, None, 0.0, p.owner, p.target, &mut roll, &mut ray),
+        match &flight {
+            Some(flight) => flying.update(flight, dt, aim, skip, owner, target, &mut roll, &mut ray),
+            None => flying.finish(aim, None, 0.0, owner, target, &mut roll, &mut ray),
         }
     };
-    if arrived && stop.is_none() && p.flying.unreachable() {
-        host.ended(game.world, id, &p, None);
+    let Some(p) = game.world.projectile(id) else { return };
+    if arrived && stop.is_none() && flying.unreachable() {
+        let mut ended = p.clone();
+        ended.flying = flying;
+        ended.hook = hook;
+        host.ended(game.world, id, &ended, None);
         game.world.destroy(id);
         return;
     }
-    let passed = match &p.flight {
+    let passed = match flight {
         Some(flight) if flight.dynamic_collisions && stop.is_none() && step_began.launched() && dt > 0.0 => {
-            raycast_object_ids(host, game.world, from, p.flying.at, flight.width, &p)
+            raycast_object_ids(host, game.world, from, flying.at, flight.width, p)
         }
         _ => Vec::new(),
     };
+    if !arrived && stop.is_none() && passed.is_empty() {
+        if let Some(place) = game.world.place_mut(id) {
+            place.position = flying.at;
+        }
+        if let Some(p) = game.world.projectile_mut(id) {
+            p.flying = flying;
+            p.hook = hook;
+            p.last = now;
+        }
+        return;
+    }
+    // The end callback sees both the old component in the world and the updated flight. A continuing impact can
+    // move the component's payload out while it queues events, after the last host callback.
+    let mut p = if arrived || stop.is_some() {
+        p.clone()
+    } else {
+        let Some(p) = game.world.projectile_mut(id) else { return };
+        std::mem::take(p)
+    };
+    p.flying = flying;
+    p.hook = hook;
     if !passed.is_empty() {
         // Raised as the step began: its heading then (the model is turned after, 0x007E95E0), and where it was (the
         // object is moved after, `SetPosition` 0x007E94BA).
-        let stepped = std::mem::replace(&mut p.flying, step_began);
+        p.flying = step_began;
         raise_impact(game, id, &mut p, Some(&passed));
-        p.flying = stepped;
+        p.flying = flying;
         // The ids struck join the hit list after the impact (0x007E9012..0x007E9087).
-        p.hits.extend(&passed);
+        if p.hits.is_empty() && p.hits.capacity() < passed.len() {
+            p.hits = passed;
+        } else {
+            p.hits.extend(passed);
+        }
     }
     if let Some(stop) = stop {
         if let Some(surface) = stop.surface {
@@ -714,8 +745,8 @@ fn fly(game: &mut Game<'_>, host: &mut dyn ProjectileHost, id: u32, mut p: Proje
     }
     if stop.is_some() || arrived {
         arrive(game, host, id, p);
-    } else if game.world.get(id).is_some() {
-        game.world.insert_part(id, p);
+    } else if let Some(stored) = game.world.projectile_mut(id) {
+        *stored = p;
     }
 }
 
@@ -782,12 +813,12 @@ fn raise_impact(game: &mut Game<'_>, id: u32, p: &mut Projectile, hits: Option<&
 /// arrival's) sends none.
 fn raise_attack_impact(game: &mut Game<'_>, id: u32, p: &mut Projectile, receiver: u32, hits: Option<&[u32]>) {
     let at = game.world.place(id).map_or(p.flying.at, |o| o.position);
-    let struck = hits.map_or_else(|| vec![p.record.target], <[u32]>::to_vec);
+    let struck = hits.unwrap_or_else(|| std::slice::from_ref(&p.record.target));
     let e =
         crate::scripting::event_types::attack_impact::projectile(crate::scripting::event_types::attack_impact::Shot {
             projectile: id,
             receiver,
-            struck: &struck,
+            struck,
             result: p.record.result,
             effect: p.record.effect,
             base_item: p.base_item,
@@ -817,15 +848,17 @@ fn raycast_object_ids(
     width: f32,
     p: &Projectile,
 ) -> Vec<u32> {
-    let mut found: Vec<u32> = Vec::new();
-    let mut cast = |a: Vec3, b: Vec3, found: &mut Vec<u32>| {
-        for id in host.objects(world, a, b, DYNAMIC_MASK) {
-            if !found.contains(&id) {
-                found.push(id);
-            }
+    let eligible = |id: u32| id != p.target && id != p.owner && !p.hits.contains(&id);
+    let mut found = host.objects(world, from, to, DYNAMIC_MASK);
+    let mut kept = 0;
+    for i in 0..found.len() {
+        let id = found[i];
+        if eligible(id) && !found[..kept].contains(&id) {
+            found[kept] = id;
+            kept += 1;
         }
-    };
-    cast(from, to, &mut found);
+    }
+    found.truncate(kept);
     // The f32 width against the double (`FLD float` / `FCOMP double` at 0x007E8D76..0x007E8D7C; not above it, or a NaN,
     // casts no side rays: `TEST AH,0x41` / `JNZ` at 0x007E8D84).
     if f64::from(width) > SIDE_RAYS_OVER {
@@ -834,10 +867,13 @@ fn raycast_object_ids(
         // direction.
         let side = (to - from).normalized().cross(Vec3::Z).normalized() * width;
         for shift in [side, -side] {
-            cast(from + shift, to + shift, &mut found);
+            for id in host.objects(world, from + shift, to + shift, DYNAMIC_MASK) {
+                if eligible(id) && !found.contains(&id) {
+                    found.push(id);
+                }
+            }
         }
     }
-    found.retain(|id| !p.hits.contains(id) && *id != p.target && *id != p.owner);
     found
 }
 

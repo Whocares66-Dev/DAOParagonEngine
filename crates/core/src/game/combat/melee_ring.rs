@@ -45,6 +45,7 @@ use crate::world::state::object::ObjectType;
 use crate::world::state::object::model_state::ModelState;
 use crate::world::state::object::place::Place as ObjectPlace;
 use crate::world::state::object_table::ObjectId;
+use bevy_ecs::entity::Entity;
 
 /// `WithinBand` (`0x007A3090`, DAOLib dev/TURN_BASED.md, "Why an attacker with a ring offset is never in reach at its
 /// place"): the flat distance between `a` and `b` (z ignored) lies from `least` less 0.05 (not below 0) to `most` plus
@@ -214,6 +215,10 @@ impl Ring {
         }
     }
 
+    fn distance_from(&self, from: Vec3) -> f32 {
+        from.distance(self.centre) - self.radius
+    }
+
     /// No claimant (the list at +0x30 empty, 0x006AC579): the refresh empties such a ring unless it is update-always.
     fn unclaimed(&self) -> bool {
         self.claimants.is_empty()
@@ -326,17 +331,17 @@ impl Ring {
         } else {
             level
         };
-        let run = body_places(centre, self.radius, point.xy(), space, &self.near_only_marks());
-        if run.is_empty() {
-            return;
-        }
-        for &p in &run {
+        let near = self.near_only_marks();
+        let count = body_places(centre, self.radius, point.xy(), space, &near, |p| {
             self.mark_body(p, who, distance);
+        });
+        if count == 0 {
+            return;
         }
         // `PlaceOfPoint` (0x007CCA98) of the point at the ring's height as it stood (ESP+0x54, the `PointAtRingHeight`
         // result).
         let place = place_of_point(centre, at.xy()) as i32;
-        let h = (run.len() as i32 - 1) >> 1;
+        let h = (count - 1) >> 1;
         // 0x007CCA9D to 0x007CCAB3. The run ends where a place faces away, about a quarter turn each way, so h is near
         // 10 at most and the guard places within one wrap of the ring.
         self.mark_margin(place - h - 1, place + h + 1, who);
@@ -473,15 +478,15 @@ impl MeleeRings {
     /// The rings in the order a claim and the strike point try them (`0x007CBCA0`, the sort `0x007CC0B0`): by the
     /// distance from `from` to the centre (z too) less the radius, nearest first, ties in ring order (the sort is
     /// stable).
-    fn nearest_first(&self, from: Vec3) -> Vec<usize> {
-        let mut order: Vec<(usize, f32)> = self
-            .rings
-            .iter()
-            .enumerate()
-            .map(|(i, r)| (i, from.distance(r.centre) - r.radius))
-            .collect();
-        order.sort_by(|a, b| a.1.total_cmp(&b.1));
-        order.into_iter().map(|(i, _)| i).collect()
+    fn nearest_first(&self, from: Vec3) -> impl Iterator<Item = usize> {
+        // Ring 0 and at most one ring from each of the additional ring tables.
+        let mut order = [(0, 0.0f32); MOST_RINGS as usize + 1];
+        let count = self.rings.len();
+        for (i, ring) in self.rings.iter().enumerate() {
+            order[i] = (i, ring.distance_from(from));
+        }
+        order[..count].sort_unstable_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        order.into_iter().take(count).map(|(i, _)| i)
     }
 }
 
@@ -498,13 +503,13 @@ fn rings_of_mut(world: &mut World, creature: u32) -> Option<&mut MeleeRings> {
 /// `CCCreature::CreateMeleeRings` (0x006AC2A0), from `BuildModel` (0x006BDC70, at 0x006BE1E6, for a changed appearance)
 /// and `OnModelLoaded` (0x006C04C0, at 0x006C058E): every ring of `creature` destroyed, its claims, bodies and marks
 /// with it (`MeleeRings::DestroyRings` 0x007CCC20 at 0x006AC2B4); ring 0 made from the appearance row, rings 1 to 9
-/// from the meleering rows ([`ring_datas`]), each read once here; then the centres made (CALL 0x006AC4F9). Its own
+/// from the meleering rows ([`build_rings`]), each read once here; then the centres made (CALL 0x006AC4F9). Its own
 /// claims on others' rings stay. Nothing for an object that is not a creature.
 pub fn create_melee_rings(world: &mut World, tables: &dyn Data, creature: u32) {
     if !crate::game::combat::is_creature(world, creature) {
         return;
     }
-    let rings = ring_datas(world, tables, creature).into_iter().map(Ring::new).collect();
+    let rings = build_rings(world, tables, creature);
     if let Some(r) = rings_of_mut(world, creature) {
         *r = MeleeRings { rings };
     }
@@ -606,34 +611,35 @@ fn ring_data(world: &World, tables: &dyn Data, object: u32) -> RingData {
 /// ring (`MeleeRing::Claim` 0x007CC2B0 tries a place before it tests the count, and a ring with none gives it the
 /// static default place pointer at 0x00C35568), so the game's tables leave no gap before a present one (the dragons'
 /// are `meleering1` on, crust nodes 40 to 43); here the rings are in the order their tables are found.
-fn ring_datas(world: &World, tables: &dyn Data, object: u32) -> Vec<RingData> {
+fn build_rings(world: &World, tables: &dyn Data, object: u32) -> Vec<Ring> {
     let first = ring_data(world, tables, object);
-    let mut out = vec![first];
+    let mut rows = [first; MOST_RINGS as usize + 1];
+    let mut count = 1;
     let appearance = world.model_state(object).map_or(0, |o| o.appearance);
-    let data = tables;
     let mut last = RingData { offset: 0.0, ..first };
     for n in 1..=MOST_RINGS {
         let table = TABLE_MELEERING + n;
-        if data.m2da_rows(table, "").is_none() {
+        if tables.m2da_rows(table, "").is_none() {
             continue;
         }
-        let Some(crust) = data.m2da_int(table, "CrustID", appearance, "") else {
+        let Some(crust) = tables.m2da_int(table, "CrustID", appearance, "") else {
             break;
         };
-        let float = |column: &str, kept: f32| data.m2da_float(table, column, appearance, "").unwrap_or(kept);
+        let float = |column: &str, kept: f32| tables.m2da_float(table, column, appearance, "").unwrap_or(kept);
         last = RingData {
             space: float("Radius", last.space),
             offset: 0.0,
             start: float("MeleeRingDisabledStart", last.start),
             end: float("MeleeRingDisabledEnd", last.end),
-            always: data
+            always: tables
                 .m2da_float(table, "MeleeRingUpdateAlways", appearance, "")
                 .map_or(last.always, |v| v != 0.0),
             crust,
         };
-        out.push(last);
+        rows[count] = last;
+        count += 1;
     }
-    out
+    rows.into_iter().take(count).map(Ring::new).collect()
 }
 
 /// `CCCreature::UpdateMeleeRingCentre` (0x006A3060) over every ring of `creature`: each centre made again from where it
@@ -678,6 +684,12 @@ pub fn update_ring_centres(place: &ObjectPlace, model: &ModelState, creature: &m
     }
 }
 
+#[derive(Default, bevy_ecs::resource::Resource)]
+struct RingScratch {
+    shown: Vec<(u32, Entity)>,
+    bodies: Vec<(u32, Vec3, f32)>,
+}
+
 /// The client update's part of the rings (`CCCreature::AIUpdate` 0x006BD4D0: every ring's centre, the loop 0x006BD5D2
 /// to 0x006BD5F4 calling `UpdateMeleeRingCentre` 0x006A3060, after the movement (slot 0x110) and the corpse's decay,
 /// before the cooldowns' tick): each object whose client update runs this frame ([`World::client_secs`]: on
@@ -687,19 +699,25 @@ pub fn update_melee_ring_centres_shown(world: &mut World, seconds: f32) {
     if world.client_update_held() {
         return;
     }
-    world.ecs_mut().resource_scope(
+    let ecs = world.ecs_mut();
+    let mut shown = std::mem::take(&mut ecs.get_resource_or_init::<RingScratch>().shown);
+    shown.clear();
+    ecs.resource_scope(
         |ecs, slice: bevy_ecs::change_detection::Mut<crate::ai::ai_slice::SliceState>| {
-            let mut query = ecs.query::<(&ObjectId, &ObjectPlace, &ModelState, &mut CreatureData)>();
-            let mut creatures: Vec<_> = query
-                .iter_mut(ecs)
-                .filter(|(id, _, model, _)| slice.client_secs(id.0, model.scene.listed(), seconds).is_some())
-                .collect();
-            creatures.sort_unstable_by_key(|(id, ..)| id.0);
-            for (_, place, model, mut creature) in creatures {
+            let mut query = ecs.query::<(Entity, &ObjectId, &ObjectPlace, &ModelState, &mut CreatureData)>();
+            shown.extend(query.iter(ecs).filter_map(|(entity, id, _, model, _)| {
+                slice
+                    .client_secs(id.0, model.scene.listed(), seconds)
+                    .map(|_| (id.0, entity))
+            }));
+            shown.sort_unstable_by_key(|&(id, _)| id);
+            for &(_, entity) in &shown {
+                let (_, _, place, model, mut creature) = query.get_mut(ecs, entity).unwrap();
                 update_ring_centres(place, model, &mut creature);
             }
         },
     );
+    ecs.resource_mut::<RingScratch>().shown = shown;
 }
 
 /// A creature's slot 29 point as asked with `from` (`CCCreature` slot 29, `CCCreature::GetStrikePoint` `0x006A4EA0`,
@@ -726,13 +744,13 @@ pub fn striking_point(world: &World, target: u32, from: Vec3) -> Vec3 {
 /// arc is under a whole turn (`MeleeRing::ArcLength` `0x007CAD50`, 0x007CC259..0x007CC269); none where no ring is
 /// usable.
 pub fn nearest_usable_ring(world: &World, target: u32, from: Vec3) -> Option<(Vec3, f32)> {
-    let rings = rings_of(world, target)?;
-    rings
-        .nearest_first(from)
-        .into_iter()
-        .map(|i| &rings.rings[i])
-        .find(|r| !r.row.closes_ring())
-        .map(|r| (r.centre, r.radius))
+    rings_of(world, target)?
+        .rings
+        .iter()
+        .filter(|ring| !ring.row.closes_ring())
+        .map(|ring| (ring.distance_from(from), ring))
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, ring)| (ring.centre, ring.radius))
 }
 
 /// The places a ring's disabled arc closes (`MeleeRing::MarkDisabledArc` `0x007CB240`; `FloorToPlace` `0x007CAE30`
@@ -981,7 +999,6 @@ pub fn melee_ring_place(
     let fit = |p: Vec2| fits.fits(world, attacker, p, me.space);
     let (ring, found) = rings
         .nearest_first(at)
-        .into_iter()
         .find_map(|i| rings.rings[i].find_place(&me, &fit).map(|found| (i, found)))?;
     if claim && let Some(rings) = rings_of_mut(world, target) {
         rings.rings[ring].take(&found, attacker);
@@ -1107,36 +1124,42 @@ fn place_of_point(centre: Vec2, at: Vec2) -> u32 {
 /// place (+9); the place under the bearing is taken whatever it is. The walk has no cap: with every place covered it
 /// lists up to 2n - 1 places, repeats and all. The places in the walk's order: the place under the bearing, the up run,
 /// then the down run.
-fn body_places(centre: Vec2, radius: f32, point: Vec2, width: f32, near: &[bool; PLACES]) -> Vec<usize> {
+fn body_places(
+    centre: Vec2,
+    radius: f32,
+    point: Vec2,
+    width: f32,
+    near: &[bool; PLACES],
+    mut mark: impl FnMut(usize),
+) -> i32 {
     // `PlacesCoveredBy` tests the point it is given (0x007CC74A), the one `MarkPerceivedBody` has put on the radius or
     // left where it stands (0x007CC9F5), against the ring's stored radius plus the body's width (0x004EB340).
     if !point.within_radius(width, centre, radius) {
-        return Vec::new();
+        return 0;
     }
     // `PlaceOfPoint` (0x007CAF60) of the point the walk is given.
     let c = place_of_point(centre, point) as i32;
     let n = PLACES as i32;
     // `PlaceFacesAway` (0x007CB700) of the point at the ring's height, then `PlaceCoveredBy` (0x007CB790).
-    let turned_away = |p: i32| {
-        let p = wrap_place_index(p);
-        if place_faces_away(centre.extend(0.0), radius, p as usize, point.extend(0.0)) {
-            return true;
-        }
-        !place_covered_by_circle(centre, radius, p as usize, point, width)
+    let turned_away = |p| {
+        place_faces_away(centre.extend(0.0), radius, p, point.extend(0.0))
+            || !place_covered_by_circle(centre, radius, p, point, width)
     };
     // The place under the bearing, then the up run, then the down run, each appended (`push_back` 0x007CC7B3 and
     // 0x007CC851). `WrapPlaceIndex` (0x007CAFF0): c is in [0, 40], so c ± k (k < 40) is within one wrap of the ring.
-    let mut run = vec![wrap_place_index(c) as usize];
+    mark(wrap_place_index(c) as usize);
+    let mut count = 1;
     for dir in [1, -1] {
         for k in 1..n {
             let p = wrap_place_index(c + dir * k) as usize;
-            if near[p] || turned_away(c + dir * k) {
+            if near[p] || turned_away(p) {
                 break;
             }
-            run.push(p);
+            mark(p);
+            count += 1;
         }
     }
-    run
+    count
 }
 
 /// The host's walk grid as `RefreshMeleeRing` (`0x006AC510`) asks it for a ring's walls: `ring_clear(centre, radius)`
@@ -1256,7 +1279,9 @@ pub fn refresh_melee_ring(world: &mut World, tables: &dyn Data, owner: u32, wall
     };
     let in_use = |r: &Ring| !r.unclaimed() || r.row.always;
     let face = world.place(owner).map_or(0.0, ring_facing);
-    let bodies = perceived_bodies(world, tables, owner);
+    let mut bodies = std::mem::take(&mut world.ecs_mut().get_resource_or_init::<RingScratch>().bodies);
+    bodies.clear();
+    bodies.extend(perceived_bodies(world, tables, owner));
     let area = world.place(owner).map(|o| o.area);
     // The owner's area's grid (`AreaGridMap::Find` 0x00A486A0 in 0x00A46FC0, 0x00A471E0 and 0x00A473A0), as it stands
     // now.
@@ -1284,6 +1309,7 @@ pub fn refresh_melee_ring(world: &mut World, tables: &dyn Data, owner: u32, wall
             ring.mark_perceived_body(who, at, space);
         }
     }
+    world.ecs_mut().resource_mut::<RingScratch>().bodies = bodies;
     if let Some(r) = rings_of_mut(world, owner) {
         *r = rings;
     }
@@ -1294,19 +1320,20 @@ pub fn refresh_melee_ring(world: &mut World, tables: &dyn Data, owner: u32, wall
 /// PersonalSpace (slot 0x9C). The walk stops at the owner's own id (0x006AC908 `CMP ESI, EAX; JZ` out of the loop): an
 /// id after it is not marked. The order is seen: a body marked earlier keeps a place against a later one at the same
 /// distance, and keeps a guard mark the later one would have made.
-fn perceived_bodies(world: &World, tables: &dyn Data, owner: u32) -> Vec<(u32, Vec3, f32)> {
-    let Some(creature) = world.creature(owner) else {
-        return Vec::new();
-    };
-    creature
-        .perception
-        .perceived()
-        .take_while(|&who| who != owner)
+fn perceived_bodies<'a>(
+    world: &'a World,
+    tables: &'a dyn Data,
+    owner: u32,
+) -> impl Iterator<Item = (u32, Vec3, f32)> + 'a {
+    world
+        .creature(owner)
+        .into_iter()
+        .flat_map(|creature| creature.perception.perceived())
+        .take_while(move |&who| who != owner)
         .filter_map(|who| {
             world.get(who).filter(|o| o.kind == ObjectType::Creature)?;
             Some((who, world.place(who)?.position, reach::per_space(world, tables, who)))
         })
-        .collect()
 }
 
 /// `MeleeRings::ClearBody` (0x007CBC50): `who` taken off every ring of `owner`, as `UpdatePerception` (0x006B89B0, at

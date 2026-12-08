@@ -17,6 +17,7 @@
 //! 6. [`Offers::command_valid`]: a command offered, or an ability or item the row names that is offered.
 
 use super::row::{NamedFollower, USE_ABILITY, USE_ITEM};
+use crate::game::abilities::held::AbilityType;
 use crate::world::World;
 use crate::world::game::Data;
 
@@ -83,9 +84,9 @@ impl<'a> Offers<'a> {
     }
 
     /// A table's row ids, in the table's order.
-    fn rows(&self, table: i32) -> Vec<i32> {
+    fn rows(&self, table: i32) -> impl Iterator<Item = i32> + '_ {
         let count = self.data.m2da_rows(table, "").unwrap_or(0);
-        (0..count).filter_map(|i| self.data.m2da_row_id(table, i, "")).collect()
+        (0..count).filter_map(move |i| self.data.m2da_row_id(table, i, ""))
     }
 
     /// A target type's 140 `Type` bits, none where the cell is missing or 0 (0x007AFED0).
@@ -95,36 +96,45 @@ impl<'a> Offers<'a> {
 
     /// The pool members a per-follower row is made for: the party's pool (+0x244) but the hero (`GetHero` 0x0062F390).
     fn followers(&self) -> impl Iterator<Item = u32> + '_ {
-        crate::game::party::membership::pool(self.world)
-            .into_iter()
+        self.world
+            .party_state()
+            .membership
+            .pool()
+            .iter()
+            .copied()
             .filter(|&m| !self.world.is_hero(m))
     }
 
     /// The creature's talents, spells and skills (the stats' ability vectors 1, 2 and 3, `GetAbilityVector`
     /// 0x007199D0), each in the order it was given.
-    fn creature_abilities(&self, creature: u32) -> Vec<i32> {
-        self.world
-            .abilities(creature)
-            .map_or_else(Vec::new, crate::game::abilities::held::Abilities::talents_spells_skills)
+    fn creature_abilities(&self, creature: u32) -> impl Iterator<Item = i32> + '_ {
+        self.world.abilities(creature).into_iter().flat_map(|abilities| {
+            AbilityType::NOT_ITEMS
+                .into_iter()
+                .flat_map(|kind| abilities.of_type(kind).iter().copied())
+        })
     }
 
     /// `PartyTactics::ListItems` (0x007AF6C0): the party inventory's items, in its order, whose ability (none passes
     /// the item over) is shown in tactics and has the target's bit in its `TargetType`. The answer is the items' object
     /// ids.
     pub fn items(&self, target: i32) -> Vec<u32> {
-        if !self.has_table(ABILITIES) {
-            return Vec::new();
-        }
+        self.item_ids(target).collect()
+    }
+
+    fn item_ids(&self, target: i32) -> impl Iterator<Item = u32> + '_ {
+        let available = self.has_table(ABILITIES);
         let bit = match target {
             TARGET_SELF => 1,
             TARGET_ENEMY => 4,
             _ => 2,
         };
-        self.world
-            .backpack(self.world.party())
-            .iter()
+        available
+            .then(|| self.world.backpack(self.world.party()))
+            .into_iter()
+            .flatten()
             .copied()
-            .filter(|&i| {
+            .filter(move |&i| {
                 let ability = self.world.item(i).map_or(0, |d| d.ability);
                 ability != 0
                     && matches!(
@@ -135,7 +145,6 @@ impl<'a> Offers<'a> {
                         (Some(targets), Some(shown)) if shown != 0 && targets & bit != 0
                     )
             })
-            .collect()
     }
 
     /// `PartyTactics::ListAbilities` (0x007AED50): the creature's abilities to use (`UseType` 4) that are shown in
@@ -143,13 +152,18 @@ impl<'a> Offers<'a> {
     /// target type is read and never compared with the row's: the exe tests the target's bit against 7 (0x007AEEBD),
     /// which every target passes, so the target is not an argument here.
     pub fn abilities(&self, creature: u32, base: i32) -> Vec<i32> {
-        if !self.has_table(ABILITIES) || !self.has_table(BASE_CONDITIONS) {
-            return Vec::new();
-        }
-        let filter_aoe = base != 0 && self.cell(BASE_CONDITIONS, "FilterAOE", base).is_some_and(|f| f != 0);
-        self.creature_abilities(creature)
+        self.ability_ids(creature, base).collect()
+    }
+
+    fn ability_ids(&self, creature: u32, base: i32) -> impl Iterator<Item = i32> + '_ {
+        let available = self.has_table(ABILITIES) && self.has_table(BASE_CONDITIONS);
+        let filter_aoe =
+            available && base != 0 && self.cell(BASE_CONDITIONS, "FilterAOE", base).is_some_and(|f| f != 0);
+        available
+            .then(|| self.creature_abilities(creature))
             .into_iter()
-            .filter(|&a| {
+            .flatten()
+            .filter(move |&a| {
                 let column = |name| self.cell(ABILITIES, name, a);
                 match (
                     column("UseType"),
@@ -163,23 +177,24 @@ impl<'a> Offers<'a> {
                     _ => false,
                 }
             })
-            .collect()
     }
 
     /// `PartyTactics::ListModalAbilities` (0x007AEF50): the creature's modes (`UseType` 2) shown in tactics.
     pub fn modal_abilities(&self, creature: u32) -> Vec<i32> {
-        if !self.has_table(ABILITIES) {
-            return Vec::new();
-        }
-        self.creature_abilities(creature)
+        self.modal_ability_ids(creature).collect()
+    }
+
+    fn modal_ability_ids(&self, creature: u32) -> impl Iterator<Item = i32> + '_ {
+        self.has_table(ABILITIES)
+            .then(|| self.creature_abilities(creature))
             .into_iter()
+            .flatten()
             .filter(|&a| {
                 matches!(
                     (self.cell(ABILITIES, "UseType", a), self.cell(ABILITIES, "ShowInTactics", a)),
                     (Some(ABILITY_MODE), Some(shown)) if shown != 0
                 )
             })
-            .collect()
     }
 
     /// `PartyTactics::ListCommands` (0x007AFE80): each command of table 141, in its order, that the follower AI may use
@@ -187,12 +202,14 @@ impl<'a> Offers<'a> {
     /// use is there to be made ([`CommandUse`]): an ability ([`Self::abilities`] under the base) or, with `UseItem`, an
     /// item ([`Self::items`]); a mode ([`Self::modal_abilities`]).
     pub fn commands(&self, creature: u32, target: i32, base: i32) -> Vec<i32> {
-        let Some(bits) = self.target_bits(target).filter(|_| self.has_table(COMMANDS)) else {
-            return Vec::new();
-        };
-        self.rows(COMMANDS)
-            .into_iter()
-            .filter(|&command| {
+        self.command_ids(creature, target, base).collect()
+    }
+
+    fn command_ids(&self, creature: u32, target: i32, base: i32) -> impl Iterator<Item = i32> + '_ {
+        let bits = self.target_bits(target).filter(|_| self.has_table(COMMANDS));
+        let (mut items, mut abilities, mut modes) = (None, None, None);
+        bits.into_iter().flat_map(move |bits| {
+            self.rows(COMMANDS).filter(move |&command| {
                 let column = |name| self.cell(COMMANDS, name, command);
                 let (Some(follower_ai), Some(valid_for), Some(use_type), Some(use_item)) = (
                     column("FollowerAI"),
@@ -206,13 +223,19 @@ impl<'a> Offers<'a> {
                     && valid_for & bits != 0
                     && match CommandUse::of(use_type) {
                         CommandUse::Nothing => true,
-                        CommandUse::Ability if use_item != 0 => !self.items(target).is_empty(),
-                        CommandUse::Ability => !self.abilities(creature, base).is_empty(),
-                        CommandUse::Mode => !self.modal_abilities(creature).is_empty(),
+                        CommandUse::Ability if use_item != 0 => {
+                            *items.get_or_insert_with(|| self.item_ids(target).next().is_some())
+                        }
+                        CommandUse::Ability => {
+                            *abilities.get_or_insert_with(|| self.ability_ids(creature, base).next().is_some())
+                        }
+                        CommandUse::Mode => {
+                            *modes.get_or_insert_with(|| self.modal_ability_ids(creature).next().is_some())
+                        }
                         CommandUse::Unknown => false,
                     }
             })
-            .collect()
+        })
     }
 
     /// `PartyTactics::ListTargets` (0x007B0A80): each target type of table 140 the follower AI may use and for which
@@ -230,17 +253,16 @@ impl<'a> Offers<'a> {
             let Some(per_follower) = self.cell(TARGET_TYPES, "GeneratePerFollower", target) else {
                 continue;
             };
-            let has_command = || !self.commands(creature, target, 0).is_empty();
+            let has_command = || self.command_ids(creature, target, 0).next().is_some();
             if per_follower == 0 {
                 let hero_asking_for_hero = self.world.is_hero(creature) && target == TARGET_HERO;
                 if !hero_asking_for_hero && has_command() {
                     offered.push((target, NamedFollower::NoFollower));
                 }
             } else {
-                for member in self.followers().filter(|&m| m != creature) {
-                    if has_command() {
-                        offered.push((target, NamedFollower::Follower(member)));
-                    }
+                let mut members = self.followers().filter(|&m| m != creature).peekable();
+                if members.peek().is_some() && has_command() {
+                    offered.extend(members.map(|member| (target, NamedFollower::Follower(member))));
                 }
             }
         }
@@ -252,19 +274,7 @@ impl<'a> Offers<'a> {
     /// follower in turn for a per-follower one (`GeneratePerFollower`).
     pub fn conditions(&self, base: i32, target: i32) -> Vec<(i32, NamedFollower)> {
         let mut offered = Vec::new();
-        for condition in self.rows(CONDITIONS) {
-            let column = |name| self.cell(CONDITIONS, name, condition);
-            let (Some(follower_ai), Some(its_base), Some(per_follower), Some(show_on_self)) = (
-                column("FollowerAI"),
-                column("ConditionBase"),
-                column("GeneratePerFollower"),
-                column("ShowOnSelf"),
-            ) else {
-                continue;
-            };
-            if follower_ai == 0 || its_base != base || (target == TARGET_SELF && show_on_self != 1) {
-                continue;
-            }
+        for (condition, per_follower) in self.condition_rows(base, target) {
             if per_follower == 0 {
                 offered.push((condition, NamedFollower::NoFollower));
             } else {
@@ -274,20 +284,38 @@ impl<'a> Offers<'a> {
         offered
     }
 
+    fn condition_rows(&self, base: i32, target: i32) -> impl Iterator<Item = (i32, i32)> + '_ {
+        self.rows(CONDITIONS).filter_map(move |condition| {
+            let column = |name| self.cell(CONDITIONS, name, condition);
+            let (Some(follower_ai), Some(its_base), Some(per_follower), Some(show_on_self)) = (
+                column("FollowerAI"),
+                column("ConditionBase"),
+                column("GeneratePerFollower"),
+                column("ShowOnSelf"),
+            ) else {
+                return None;
+            };
+            (follower_ai != 0 && its_base == base && (target != TARGET_SELF || show_on_self == 1))
+                .then_some((condition, per_follower))
+        })
+    }
+
     /// `PartyTactics::ListBaseConditions` (0x007AF570): each base condition of table 139 the follower AI may use, valid
     /// for the target's type, with at least one condition offered under it.
     pub fn base_conditions(&self, target: i32) -> Vec<i32> {
         let Some(bits) = self.target_bits(target).filter(|_| self.has_table(BASE_CONDITIONS)) else {
             return Vec::new();
         };
+        let has_follower = self.followers().next().is_some();
         self.rows(BASE_CONDITIONS)
-            .into_iter()
             .filter(|&base| {
                 self.follower_ai(TacticsTable::BaseConditions, base)
                     && self
                         .cell(BASE_CONDITIONS, "ValidForTarget", base)
                         .is_some_and(|v| v & bits != 0)
-                    && !self.conditions(base, target).is_empty()
+                    && self
+                        .condition_rows(base, target)
+                        .any(|(_, per_follower)| per_follower == 0 || has_follower)
             })
             .collect()
     }
@@ -305,12 +333,12 @@ impl<'a> Offers<'a> {
         param: i32,
         item: Option<u32>,
     ) -> bool {
-        if self.commands(creature, target, base).contains(&command) {
+        if self.command_ids(creature, target, base).any(|id| id == command) {
             return true;
         }
         match command {
-            USE_ABILITY => self.abilities(creature, base).contains(&param),
-            USE_ITEM if item.is_some() => self.items(target).contains(&(param as u32)),
+            USE_ABILITY => self.ability_ids(creature, base).any(|id| id == param),
+            USE_ITEM if item.is_some() => self.item_ids(target).any(|id| id == param as u32),
             _ => false,
         }
     }
@@ -464,7 +492,7 @@ mod tests {
         data.ids.retain(|(table, _)| *table != 141);
         let data = data.ids(141, &[2, 8, 19]);
         let offers = Offers::new(&w, &data);
-        assert_eq!(offers.rows(141), [2, 8, 19], "the two refused rows are walked");
+        assert!(offers.rows(141).eq([2, 8, 19]), "the two refused rows are walked");
         assert_eq!(
             offers.commands(a, 3, 0),
             [2],
