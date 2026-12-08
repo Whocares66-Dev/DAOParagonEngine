@@ -4,7 +4,7 @@
 //! tactics' rows likewise.
 
 use bevy::prelude::*;
-use daolib_sys::save::{DataArrays, SavedCommand, SavedSubaction, SavedTacticEntry, SavedTactics};
+use paragon_assets::save::{DataArrays, SavedCommand, SavedSubaction, SavedTacticEntry, SavedTactics};
 use paragon_core::ai::tactics::party_tactics::PartyTactics;
 use paragon_core::ai::tactics::saved::{TacticRowRecord, TacticsRecord};
 use paragon_core::{

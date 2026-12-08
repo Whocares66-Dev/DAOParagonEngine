@@ -26,7 +26,7 @@
 use bevy::animation::{AnimatedBy, AnimationTargetId};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use daolib_sys::{Index, Placed, RoomAnimNode, RoomAnimTree};
+use paragon_assets::{Index, Placed, RoomAnimNode, RoomAnimTree};
 
 pub struct RoomAnimationPlugin;
 

@@ -20,7 +20,7 @@ use bevy::render::render_resource::{
     BlendComponent, BlendFactor, BlendOperation, BlendState, ColorWrites, CompareFunction, DepthBiasState, Face,
     RenderPipelineDescriptor,
 };
-use daolib_sys::RenderState;
+use paragon_assets::RenderState;
 
 // `sta::DeviceState`, the render states' order in the engine (0x004F93B0).
 const Z_ENABLE: usize = 0;
@@ -413,7 +413,7 @@ impl Sampler {
 
     /// The sampler a pass gives one of its textures (the shim's `TextureSampler`: the unit's states as the pass's state
     /// sets them), each type it leaves unset at the device's reset value (0x0086F550).
-    pub fn of(states: &[Option<u32>; daolib_sys::SAMPLER_STATE_COUNT]) -> Self {
+    pub fn of(states: &[Option<u32>; paragon_assets::SAMPLER_STATE_COUNT]) -> Self {
         let axis = |at: usize| states[at].unwrap_or(TEXADD_WRAP);
         Self {
             address: [axis(SAMP_ADDRESS_U), axis(SAMP_ADDRESS_V), axis(SAMP_ADDRESS_W)],
@@ -489,8 +489,8 @@ mod sampler_tests {
     /// `sta::SamplerValue`'s TEXFILT_ANISOTROPIC (0x004F9F10), which NormalMapState.sta names as a min filter.
     const TEXFILT_ANISOTROPIC: u32 = 8;
 
-    fn states(set: &[(usize, u32)]) -> [Option<u32>; daolib_sys::SAMPLER_STATE_COUNT] {
-        let mut states = [None; daolib_sys::SAMPLER_STATE_COUNT];
+    fn states(set: &[(usize, u32)]) -> [Option<u32>; paragon_assets::SAMPLER_STATE_COUNT] {
+        let mut states = [None; paragon_assets::SAMPLER_STATE_COUNT];
         for &(at, value) in set {
             states[at] = Some(value);
         }
@@ -594,7 +594,7 @@ mod sampler_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use daolib_sys::{SAMPLER_STAGES, SAMPLER_STATE_COUNT, STATE_COUNT};
+    use paragon_assets::{SAMPLER_STAGES, SAMPLER_STATE_COUNT, STATE_COUNT};
 
     fn state(set: &[(usize, u32)]) -> RenderState {
         let mut state = RenderState {

@@ -13,7 +13,7 @@ use crate::world::level::pictures::{Pending, put_pictures};
 use crate::world::level::prepared::Prepared;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use daolib_sys::{Index, Materials, Model};
+use paragon_assets::{Index, Materials, Model};
 use paragon_core::rendering::scene_object::{self, ObjectBounds};
 use std::sync::Arc;
 
@@ -23,7 +23,7 @@ pub(super) struct Cache {
     pub(super) models: HashMap<String, Option<Arc<Model>>>,
     /// Each model's box as its blueprint holds it ([`Loader::model_box`]).
     boxes: HashMap<String, [[f32; 4]; 2]>,
-    meshes: HashMap<String, Option<Arc<daolib_sys::Mesh>>>,
+    meshes: HashMap<String, Option<Arc<paragon_assets::Mesh>>>,
     /// The probes' reflection cubes by file, as cube images.
     pub(super) cubes: HashMap<String, Option<Handle<Image>>>,
     /// A chunk's mesh and its box in its node's space.
@@ -74,16 +74,16 @@ pub(super) fn read_model(install: &Index, key: &str) -> Made<Arc<Model>> {
 }
 
 /// A mesh file (its key ends in `.msh`) read and parsed.
-pub(super) fn read_mesh(install: &Index, key: &str) -> Made<Arc<daolib_sys::Mesh>> {
+pub(super) fn read_mesh(install: &Index, key: &str) -> Made<Arc<paragon_assets::Mesh>> {
     install
         .read(key)
-        .and_then(|bytes| daolib_sys::Mesh::parse(&bytes))
+        .and_then(|bytes| paragon_assets::Mesh::parse(&bytes))
         .map(Arc::new)
         .map_err(|e| e.to_string())
 }
 
 /// A mesh file's chunk by its name, as a Bevy mesh with its box.
-pub(super) fn build_named_chunk(file: &daolib_sys::Mesh, chunk: &str, colours: bool) -> Option<(Mesh, Vec3, Vec3)> {
+pub(super) fn build_named_chunk(file: &paragon_assets::Mesh, chunk: &str, colours: bool) -> Option<(Mesh, Vec3, Vec3)> {
     let at = (0..file.chunk_count()).find(|&c| file.chunk_name(c).eq_ignore_ascii_case(chunk))?;
     build_chunk(file, at, colours)
 }
@@ -132,7 +132,7 @@ impl Drop for Loader<'_> {
 impl Loader<'_> {
     /// Waits for the pool's work and puts its pictures in the assets; a failed one leaves a black pixel and a warning.
     fn finish(&mut self) {
-        let _phase = daolib_sys::profile::phase("waiting for the pool's pictures");
+        let _phase = paragon_assets::profile::phase("waiting for the pool's pictures");
         for Pending { handles, task } in std::mem::take(&mut self.pending) {
             let ids: Vec<AssetId<Image>> = handles.iter().map(Handle::id).collect();
             put_pictures(self.images, self.picture_stats, &ids, task.made());
@@ -193,7 +193,7 @@ impl Loader<'_> {
         Some(bounds)
     }
 
-    fn mesh_file(&mut self, name: &str) -> Option<Arc<daolib_sys::Mesh>> {
+    fn mesh_file(&mut self, name: &str) -> Option<Arc<paragon_assets::Mesh>> {
         let mut key = name.to_ascii_lowercase();
         if !key.ends_with(".msh") {
             key.push_str(".msh");
@@ -228,7 +228,7 @@ impl Loader<'_> {
                 None => build_named_chunk(&file, chunk, colours),
             };
             made.map(|(mesh, low, high)| {
-                let _phase = daolib_sys::profile::phase("meshes.add");
+                let _phase = paragon_assets::profile::phase("meshes.add");
                 (self.meshes.add(mesh), low, high)
             })
         });

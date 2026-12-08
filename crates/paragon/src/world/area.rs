@@ -6,7 +6,7 @@
 //! appearance and model are read here.
 
 use bevy::prelude::*;
-use daolib_sys::Index;
+use paragon_assets::Index;
 use paragon_data::tables::Tables;
 use paragon_formats::template::Template;
 
@@ -39,21 +39,21 @@ pub struct Placed {
     /// A placeable's RoomIDs, the rooms it stands between (a door's two sides), -1 for none (rooms.rs).
     pub rooms: (i32, i32),
     /// A waypoint's map note as the area places it (HasMapNote and the rest); none for the others.
-    pub map_note: Option<daolib_sys::MapNote>,
+    pub map_note: Option<paragon_assets::MapNote>,
     /// A creature's or placeable's own fields which the engine takes over its template's (a creature's by
     /// `instance_state`, a placeable's by its class's reader over paragon-data's `InstanceFields`; #275); all none for
     /// the other kinds and for one restored from a save (whose values are the save's).
-    pub fields: daolib_sys::InstanceFields,
+    pub fields: paragon_assets::InstanceFields,
     /// Its reaction override, last hostile actor and event listeners (`World::read_instance_reactions`); empty for an
     /// object restored from a save.
-    pub reactions: daolib_sys::ObjectReactions,
+    pub reactions: paragon_assets::ObjectReactions,
     /// What the save it was restored from kept of it (savegame.rs); none for an object of the file.
     pub saved: Option<crate::save::savegame::SavedObject>,
 }
 
 /// An instance's fields as script states, those it has alone (`Placed::instance_state`): core's rule over its values.
 fn instance_state_of(
-    f: &daolib_sys::InstanceFields,
+    f: &paragon_assets::InstanceFields,
     kind: paragon_core::world::state::object::ObjectType,
 ) -> Vec<(&'static str, i32)> {
     paragon_core::world::area::instance_state(
@@ -120,21 +120,21 @@ pub struct Area {
     /// the area loads (0x00688340) and grades the frame by (0x0067AFD0; lib-agent-2).
     pub area_id: Option<i32>,
     /// The area's own VarTable, which its object takes at its first entry (level.rs spawn_area).
-    pub variables: daolib_sys::AreaVars,
+    pub variables: paragon_assets::AreaVars,
     /// Its sound (#30): MusicPreset (`music\Mage Origin`), ReverbPreset and the sound objects of its
     /// SoundList.
     pub music_preset: String,
     pub reverb_preset: String,
-    pub sounds: Vec<daolib_sys::AreaSound>,
+    pub sounds: Vec<paragon_assets::AreaSound>,
     /// The id a save gave the area (savegame.rs).
     pub saved_id: Option<u32>,
     /// What the save tree kept of the area object itself: its variables and effects.
-    pub saved_state: Option<(Vec<daolib_sys::save::Var>, Vec<daolib_sys::save::SavedEffect>)>,
+    pub saved_state: Option<(Vec<paragon_assets::save::Var>, Vec<paragon_assets::save::SavedEffect>)>,
     /// The rooms the save tree's struct says the party had seen (SavegameAreaRoomsViewed), for the area object as it is
     /// made.
     pub saved_rooms_seen: Vec<i32>,
     /// The areas of effect the save tree kept (savegame.rs `restore_aoe`).
-    pub saved_aoes: Vec<daolib_sys::save::SavedAoe>,
+    pub saved_aoes: Vec<paragon_assets::save::SavedAoe>,
     /// The area's minimum creature importance (`CCArea` +0x23C) once its creatures are chosen (core's
     /// `CreatureSelection`): what the save writes as `AreaMinImportance` (`CCArea::WriteToSave` 0x00683C80,
     /// 0x00684092). None before they are.
@@ -161,10 +161,10 @@ pub struct Trigger {
     /// A reverb or sounds region's preset (kinds 3 and 4), a sounds region's sounds (kind 4) and a
     /// music region's states (kind 5; the kinds core's Area.h calls 3, 4 and 5).
     pub reverb: String,
-    pub sounds: Vec<daolib_sys::AreaSound>,
-    pub music: daolib_sys::MusicRegion,
+    pub sounds: Vec<paragon_assets::AreaSound>,
+    pub music: paragon_assets::MusicRegion,
     /// A music region's states and delays as a save holds them (seconds; savegame.rs `overlay_area`), over `music`'s.
-    pub saved_music: Option<daolib_sys::save::SavedMusic>,
+    pub saved_music: Option<paragon_assets::save::SavedMusic>,
 }
 
 /// What the areas of the list in memory place that their triggers' objects in the script world do not hold, as their
@@ -214,8 +214,8 @@ impl Trigger {
     }
 }
 
-impl From<&daolib_sys::AreaObject> for Placed {
-    fn from(o: &daolib_sys::AreaObject) -> Self {
+impl From<&paragon_assets::AreaObject> for Placed {
+    fn from(o: &paragon_assets::AreaObject) -> Self {
         let [x, y, z, w] = o.turn;
         let names = paragon_core::world::area::names(&o.template, &o.tag);
         Self {
@@ -243,7 +243,7 @@ impl From<&daolib_sys::AreaObject> for Placed {
 /// read to +0xB8 only where it is not empty (`JZ` at 0x0069AD0B skips the assignment; called from a creature's
 /// ReadFields at 0x006C0745, a placeable's at 0x007503C9), so an instance with none keeps the tag its template's load
 /// gave. A template without a Tag is left to [`paragon_core::world::area::names`] (the resref).
-fn placed_over_template(install: &Index, o: &daolib_sys::AreaObject, extension: &str) -> Placed {
+fn placed_over_template(install: &Index, o: &paragon_assets::AreaObject, extension: &str) -> Placed {
     let mut placed = Placed::from(o);
     if o.tag.is_empty() && !o.template.is_empty() {
         let template = install.read(&format!("{}.{extension}", o.template)).ok();
@@ -280,10 +280,10 @@ impl Area {
 
     /// The area named (`.are`, no extension), if the install has it.
     pub fn read(install: &Index, name: &str) -> Result<Self, String> {
-        let _phase = daolib_sys::profile::phase("Area::read");
+        let _phase = paragon_assets::profile::phase("Area::read");
         let area = install
             .read(&format!("{name}.are"))
-            .and_then(|b| daolib_sys::Area::parse(&b))
+            .and_then(|b| paragon_assets::Area::parse(&b))
             .map_err(|e| format!("{name}.are: {e}"))?;
         if area.layout.is_empty() {
             return Err(format!("{name}.are names no layout"));
@@ -467,7 +467,7 @@ mod tests {
         use paragon_core::world::state::object::ObjectType;
         let mut world = paragon_core::world::World::default();
         let p = world.add(ObjectType::Placeable, "p", "p", 0, paragon_core::math::Vec3::ZERO);
-        let read = |world: &mut paragon_core::world::World, fields: daolib_sys::InstanceFields| {
+        let read = |world: &mut paragon_core::world::World, fields: paragon_assets::InstanceFields| {
             paragon_core::world::objects::placeable::saved::read_fields(
                 &mut paragon_core::scripting::delivery::functions(world).game,
                 p,
@@ -476,7 +476,7 @@ mod tests {
         };
         read(
             &mut world,
-            daolib_sys::InstanceFields {
+            paragon_assets::InstanceFields {
                 pick_lock: Some(1),
                 treasure_category: Some(3),
                 team: Some(134),
@@ -487,7 +487,7 @@ mod tests {
         );
         read(
             &mut world,
-            daolib_sys::InstanceFields {
+            paragon_assets::InstanceFields {
                 pick_lock: Some(10000),
                 team: Some(4),
                 ..Default::default()
@@ -506,7 +506,7 @@ mod tests {
         assert_eq!((standing.allegiance.team, standing.interaction.interactive), (4, false));
         read(
             &mut world,
-            daolib_sys::InstanceFields {
+            paragon_assets::InstanceFields {
                 useable: Some(true),
                 ..Default::default()
             },
@@ -514,7 +514,7 @@ mod tests {
         assert!(world.standing(p).unwrap().interaction.interactive, "Useable as `!= 0`");
         assert!(
             instance_state_of(
-                &daolib_sys::InstanceFields {
+                &paragon_assets::InstanceFields {
                     rank: Some(3),
                     ..Default::default()
                 },

@@ -1,6 +1,6 @@
 //! Prints the pass a material definition draws a semantic with: its shaders and render state:
 //! `cargo run --example pass -- Eye.mat Eyelash`.
-use daolib_sys::Materials;
+use paragon_assets::Materials;
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");

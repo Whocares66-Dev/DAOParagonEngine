@@ -10,8 +10,8 @@
 /// a material is given a bias of its group's distance in groups from `TransparentGeometry`, `GROUP_STEP` a group, past
 /// any depth a level has: a water plane's middle can lie behind the camera (the Fade's, 1000 m square, put it after the
 /// anvil's fire and over the flames, #212). `group` is the group the program puts the material in, the one that claims
-/// it (`daolib_sys::Materials::draw_group`; a `keep copy` class draws it in an earlier group too) among `groups`
-/// (`daolib_sys::Materials::draw_groups`); 0 where it is in none or the program has no `TransparentGeometry`.
+/// it (`paragon_assets::Materials::draw_group`; a `keep copy` class draws it in an earlier group too) among `groups`
+/// (`paragon_assets::Materials::draw_groups`); 0 where it is in none or the program has no `TransparentGeometry`.
 pub fn order_bias(groups: &[String], group: Option<usize>) -> f32 {
     let Some(transparent) = groups.iter().position(|g| g == "TransparentGeometry") else {
         return 0.0;

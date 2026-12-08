@@ -1,13 +1,13 @@
 //! The oracle for paragon-formats' readers of models and their animation (#565, stage 8): every file of each kind in
-//! the player's install read both ways, by DAOLib (through daolib-sys) and by `paragon_formats`, and every value
-//! daolib-sys gives compared, the first files and fields that differ named. A vertex element's values, a chunk's
+//! the player's install read both ways, by DAOLib (through paragon-assets) and by `paragon_formats`, and every value
+//! paragon-assets gives compared, the first files and fields that differ named. A vertex element's values, a chunk's
 //! indices and a cloth's mesh at rest are compared by a hash of their bits. Skipped where there is no install
 //! (PARAGON_GAME names another). The counts are printed (`-- --nocapture`).
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 
-use daolib_sys::Index;
+use paragon_assets::Index;
 use paragon_data::tables::Tables;
 use paragon_formats::{anb, clip, gad, mao, mesh, model};
 
@@ -87,16 +87,16 @@ impl Tally {
     }
 }
 
-/// The usages daolib-sys asks of a chunk, as both readers number them.
-const USAGES: [(daolib_sys::Usage, mesh::Usage); 8] = [
-    (daolib_sys::Usage::Position, mesh::Usage::Position),
-    (daolib_sys::Usage::BlendWeight, mesh::Usage::BlendWeight),
-    (daolib_sys::Usage::BlendIndices, mesh::Usage::BlendIndices),
-    (daolib_sys::Usage::Normal, mesh::Usage::Normal),
-    (daolib_sys::Usage::TexCoord, mesh::Usage::TexCoord),
-    (daolib_sys::Usage::Tangent, mesh::Usage::Tangent),
-    (daolib_sys::Usage::Binormal, mesh::Usage::Binormal),
-    (daolib_sys::Usage::Color, mesh::Usage::Color),
+/// The usages paragon-assets asks of a chunk, as both readers number them.
+const USAGES: [(paragon_assets::Usage, mesh::Usage); 8] = [
+    (paragon_assets::Usage::Position, mesh::Usage::Position),
+    (paragon_assets::Usage::BlendWeight, mesh::Usage::BlendWeight),
+    (paragon_assets::Usage::BlendIndices, mesh::Usage::BlendIndices),
+    (paragon_assets::Usage::Normal, mesh::Usage::Normal),
+    (paragon_assets::Usage::TexCoord, mesh::Usage::TexCoord),
+    (paragon_assets::Usage::Tangent, mesh::Usage::Tangent),
+    (paragon_assets::Usage::Binormal, mesh::Usage::Binormal),
+    (paragon_assets::Usage::Color, mesh::Usage::Color),
 ];
 
 /// The usage indices asked of each usage: the game's meshes use 0 to 3 (texture coordinates), past them none.
@@ -106,7 +106,7 @@ const USAGE_INDICES: u8 = 8;
 const MESHES_AT_LEAST: usize = 10_000;
 
 /// Every mesh the install reads shall be read alike by both readers: the same chunks with the same names, vertex
-/// counts and boxes; for each usage daolib-sys asks, the same format and the same values for every vertex; the same
+/// counts and boxes; for each usage paragon-assets asks, the same format and the same values for every vertex; the same
 /// blend indices; the same indices. A file one refuses the other shall refuse.
 #[test]
 fn the_installs_meshes_read_as_daolib_reads_them() {
@@ -118,7 +118,7 @@ fn the_installs_meshes_read_as_daolib_reads_them() {
             continue;
         };
         t.files += 1;
-        let (theirs, ours) = match (daolib_sys::Mesh::parse(&bytes), mesh::read(&bytes)) {
+        let (theirs, ours) = match (paragon_assets::Mesh::parse(&bytes), mesh::read(&bytes)) {
             (Ok(theirs), Ok(ours)) => (theirs, ours),
             (Err(_), Err(_)) => {
                 t.refused_both += 1;
@@ -163,7 +163,7 @@ fn the_installs_meshes_read_as_daolib_reads_them() {
                     if their_format != element.map(|e| e.format as u8) {
                         differs(&format!("{our_usage:?} {usage_index}'s format"));
                     }
-                    // Neither has the element: no values to ask for (daolib-sys makes room for them before it asks).
+                    // Neither has the element: no values to ask for (paragon-assets makes room for them before it asks).
                     if their_format.is_none() && element.is_none() {
                         continue;
                     }
@@ -197,7 +197,7 @@ fn the_installs_meshes_read_as_daolib_reads_them() {
 /// The `.mmh` files the install reads, at the least: every mesh has one.
 const MODELS_AT_LEAST: usize = 10_000;
 
-/// A model's node as daolib-sys gives it, from ours: its scale 1 where the file has none, its mesh's flags as the shim
+/// A model's node as paragon-assets gives it, from ours: its scale 1 where the file has none, its mesh's flags as the shim
 /// passes them.
 fn their_view_of(node: &model::Node) -> String {
     let mesh = node.mesh.as_ref().map(|m| {
@@ -233,7 +233,7 @@ fn their_view_of(node: &model::Node) -> String {
     )
 }
 
-fn their_node(node: &daolib_sys::Node) -> String {
+fn their_node(node: &paragon_assets::Node) -> String {
     let mesh = node.mesh.as_ref().map(|m| {
         (
             &m.chunk,
@@ -267,7 +267,7 @@ fn their_node(node: &daolib_sys::Node) -> String {
     )
 }
 
-/// Our cloth as daolib-sys passes one: only with a mesh at rest that has places and whole indices; its places, its
+/// Our cloth as paragon-assets passes one: only with a mesh at rest that has places and whole indices; its places, its
 /// first texture coordinates (0 where it has none) and indices; an attachment's vertex none for the file's null.
 fn our_cloth(cloth: &model::Cloth) -> Option<String> {
     let rest = cloth.rest.as_ref()?;
@@ -320,7 +320,7 @@ fn our_cloth(cloth: &model::Cloth) -> Option<String> {
     ))
 }
 
-fn their_cloth(cloth: &daolib_sys::Cloth) -> String {
+fn their_cloth(cloth: &paragon_assets::Cloth) -> String {
     let attachments: Vec<_> = cloth
         .attachments
         .iter()
@@ -377,7 +377,7 @@ fn the_installs_models_read_as_daolib_reads_them() {
             continue;
         };
         t.files += 1;
-        let (theirs, ours) = match (daolib_sys::Model::parse(&bytes), model::read(&bytes)) {
+        let (theirs, ours) = match (paragon_assets::Model::parse(&bytes), model::read(&bytes)) {
             (Ok(theirs), Ok(ours)) => (theirs, ours),
             (Err(_), Err(_)) => {
                 t.refused_both += 1;
@@ -425,7 +425,7 @@ fn the_installs_models_read_as_daolib_reads_them() {
 /// The `.mao` files the install reads, at the least (DAOLib's reading with DAOElgaraShaders': 2,632).
 const MATERIALS_AT_LEAST: usize = 2_000;
 
-/// A value's floats as daolib-sys writes them (`%.9g`, which gives a float back whole), each its bits; a NaN, which
+/// A value's floats as paragon-assets writes them (`%.9g`, which gives a float back whole), each its bits; a NaN, which
 /// the C library writes in words of its own, as the one NaN.
 fn their_numbers(text: &str) -> Vec<u32> {
     text.split_whitespace()
@@ -463,7 +463,7 @@ fn the_installs_material_objects_read_as_daolib_reads_them() {
             continue;
         };
         t.files += 1;
-        let (theirs, ours) = match (daolib_sys::Mao::parse(&bytes), mao::read(&bytes)) {
+        let (theirs, ours) = match (paragon_assets::Mao::parse(&bytes), mao::read(&bytes)) {
             (Ok(theirs), Ok(ours)) => (theirs, ours),
             (Err(_), Err(_)) => {
                 t.refused_both += 1;
@@ -539,7 +539,7 @@ fn the_installs_clips_read_as_daolib_reads_them() {
             continue;
         };
         t.files += 1;
-        let (theirs, ours) = match (daolib_sys::Clip::parse(&bytes), clip::read(&bytes)) {
+        let (theirs, ours) = match (paragon_assets::Clip::parse(&bytes), clip::read(&bytes)) {
             (Ok(theirs), Ok(ours)) => (theirs, ours),
             (Err(_), Err(_)) => {
                 t.refused_both += 1;
@@ -610,7 +610,7 @@ fn the_installs_clip_events_read_as_daolib_reads_them() {
             continue;
         };
         t.files += 1;
-        let (theirs, ours) = match (daolib_sys::clip_events(&bytes), clip::events(&bytes)) {
+        let (theirs, ours) = match (paragon_assets::clip_events(&bytes), clip::events(&bytes)) {
             (Ok(theirs), Ok(ours)) => (theirs, ours),
             (Err(_), Err(_)) => {
                 t.refused_both += 1;
@@ -669,7 +669,7 @@ fn the_installs_root_motions_read_as_daolib_reads_them() {
             continue;
         };
         t.files += 1;
-        let (theirs, ours) = match (daolib_sys::Gad::parse(&bytes), gad::read(&bytes)) {
+        let (theirs, ours) = match (paragon_assets::Gad::parse(&bytes), gad::read(&bytes)) {
             (Ok(theirs), Ok(ours)) => (theirs, ours),
             (Err(_), Err(_)) => {
                 t.refused_both += 1;
@@ -761,7 +761,7 @@ fn the_installs_blend_trees_read_as_daolib_reads_them() {
         t.files += 1;
         if !bytes.starts_with(GFF) {
             rooms += 1;
-            let (theirs, ours) = match (daolib_sys::RoomAnimTree::parse(&bytes), anb::read_room(&bytes)) {
+            let (theirs, ours) = match (paragon_assets::RoomAnimTree::parse(&bytes), anb::read_room(&bytes)) {
                 (Ok(theirs), Ok(ours)) => (theirs, ours),
                 (Err(_), Err(_)) => {
                     t.refused_both += 1;

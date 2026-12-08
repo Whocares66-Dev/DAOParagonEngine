@@ -173,7 +173,7 @@ struct Sorted;
 /// Each room's dynamic shadow (EnvRoomDynShadowEnabled, DynamicShadowVectorGame), read from its `.rml`: the focus
 /// room's is what a room level's shadows follow.
 pub fn dyn_shadow_of(rml: &[u8]) -> Option<paragon_core::rendering::lights::sun::DynShadow> {
-    let gff = daolib_sys::Gff4::parse(rml).ok()?;
+    let gff = paragon_assets::Gff4::parse(rml).ok()?;
     let enabled = gff.int(&[], 3055)? != 0;
     let v = gff.floats(&[], 3107);
     Some(paragon_core::rendering::lights::sun::DynShadow {

@@ -3,7 +3,7 @@
 //! the file's fails here, not in a script's run. Skipped where there is no install
 //! (PARAGON_GAME names another).
 
-use daolib_sys::{Index, ldf_functions};
+use paragon_assets::{Index, ldf_functions};
 use paragon_core::scripting::commands::is_here;
 use paragon_core::scripting::commands::names::{
     ADD_ITEM_SUB_ITEM, ADD_TO_PARTY, GET_ABILITY_LIST, GET_CONVERSATION_ENTRY_PARAMETER, GET_PARTY_SIZE,
@@ -51,7 +51,7 @@ fn every_function_here_is_declared_and_every_declared_one_is_here() {
     let index = Index::build(&game, None, Some(&cache)).expect("index");
     let functions = ldf_functions(&index.read("script.ldf").expect("script.ldf")).expect("parse script.ldf");
     assert!(functions.len() > 600, "{} functions", functions.len());
-    let declared: HashMap<i32, &daolib_sys::LdfFunction> = functions.iter().map(|f| (f.number, f)).collect();
+    let declared: HashMap<i32, &paragon_assets::LdfFunction> = functions.iter().map(|f| (f.number, f)).collect();
     let mut wrong = Vec::new();
     let mut here = 0;
     for command in 0..=u16::MAX {
@@ -65,7 +65,7 @@ fn every_function_here_is_declared_and_every_declared_one_is_here() {
     }
     println!("{here} functions here of {} declared", functions.len());
     // The declared ones not here yet, for the next to do (`-- --nocapture`).
-    let mut missing: Vec<&&daolib_sys::LdfFunction> = declared
+    let mut missing: Vec<&&paragon_assets::LdfFunction> = declared
         .values()
         .filter(|f| u16::try_from(f.number).map_or(true, |n| !is_here(n) && !DECLARED_WITHOUT_HANDLER.contains(&n)))
         .collect();
@@ -101,7 +101,7 @@ const OUTSIDE_THE_DECLARATION: [(i32, u8); 4] = [(23, 1), (24, 1), (39, 0), (811
 /// the compiler writes a declared default at the call, so a handler meets a short count from those scripts alone.
 #[test]
 fn every_shipped_calls_count_is_within_its_declaration_but_four() {
-    use daolib_sys::Ncs;
+    use paragon_assets::Ncs;
     use paragon_core::scripting::decode::{Fields, op_of};
     use paragon_core::scripting::machine::Op;
     use std::collections::BTreeSet;

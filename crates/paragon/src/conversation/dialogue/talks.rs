@@ -26,7 +26,7 @@ impl std::ops::Deref for Talks {
 }
 
 /// The log's line for talk tables that could not be read.
-fn warn_unread(unread: Option<daolib_sys::Error>) {
+fn warn_unread(unread: Option<paragon_assets::Error>) {
     if let Some(e) = unread {
         warn!("talk tables: {e}");
     }
@@ -35,7 +35,7 @@ fn warn_unread(unread: Option<daolib_sys::Error>) {
 impl Talks {
     /// The game's tables for the install the index reads, in the order for a male hero until `set_female` says
     /// otherwise.
-    pub fn new(index: Arc<daolib_sys::Index>) -> Self {
+    pub fn new(index: Arc<paragon_assets::Index>) -> Self {
         let (tables, unread) = paragon_data::talk_tables::Talks::new(index);
         warn_unread(unread);
         Self(tables)
@@ -93,7 +93,7 @@ impl Talks {
 }
 
 /// The talk tables' markup (`dialog_tags`, table 143: DialogTag, MarkupTag, in row order).
-pub fn dialog_tags(install: &daolib_sys::Index) -> Vec<(String, String)> {
+pub fn dialog_tags(install: &paragon_assets::Index) -> Vec<(String, String)> {
     install
         .worksheet_rows(143)
         .unwrap_or_default()

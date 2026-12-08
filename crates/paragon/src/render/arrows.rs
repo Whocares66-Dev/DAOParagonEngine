@@ -146,7 +146,7 @@ fn along(heading: Vec3) -> Quat {
 /// What the launch starts on the model (0x007E80E0): its tree's anim 501, vfxduration, which plays its emitters and
 /// lights (render/vfx/start.rs's ModelEffect; a staff's bolt is emitters alone, an arrow has none). Its weapon trail is
 /// [`arrow_trails`]'.
-fn launched(install: &daolib_sys::Index, row: i32) -> crate::render::vfx::ModelEffect {
+fn launched(install: &paragon_assets::Index, row: i32) -> crate::render::vfx::ModelEffect {
     crate::render::vfx::ModelEffect(model_of(install, row).unwrap_or_default())
 }
 
@@ -385,7 +385,7 @@ struct Fired {
 }
 
 /// prj_base's ModelName of a row, none where it names none.
-fn model_of(install: &daolib_sys::Index, row: i32) -> Option<String> {
+fn model_of(install: &paragon_assets::Index, row: i32) -> Option<String> {
     install
         .worksheet_cell(PROJECTILES, row, "ModelName")
         .ok()

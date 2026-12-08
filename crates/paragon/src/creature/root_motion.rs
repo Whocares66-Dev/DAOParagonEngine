@@ -32,7 +32,7 @@ use crate::vector::{ToCore, ToGlam};
 use crate::world::level::hero::Walker;
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
-use daolib_sys::{Gad, Index};
+use paragon_assets::{Gad, Index};
 use paragon_core::ai::movement::root_motion::{Clip, GobClip, Record};
 use paragon_core::ai::movement::{controller_ms, plain_placement};
 use paragon_core::animation::sync_align::SyncRequest;

@@ -2,7 +2,7 @@
 //! `cargo run -p paragon-data --example event -- bhm100cr_templar 3` (a template, the event's
 //! type). The creature is made from its .utc (its EventScript, VarTable and appearance), the
 //! scripts and tables are the install's.
-use daolib_sys::{Index, Ncs};
+use paragon_assets::{Index, Ncs};
 use paragon_core::scripting::decode::Fields;
 use paragon_core::scripting::decode::op_of;
 use paragon_core::scripting::events::EventData;

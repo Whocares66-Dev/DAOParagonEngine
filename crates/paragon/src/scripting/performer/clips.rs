@@ -182,17 +182,17 @@ pub(in crate::scripting) struct FetchFigures<'w, 's> {
 /// as `own_cast_clip`'s). `AnimBase::ClipEventsEntry::GetEventTimeMs` (0x00A38780) of the clip `file`: the first event
 /// of this id in whole milliseconds, none where the clip has none or no events file
 /// (`paragon_core::animation::event_time_ms`).
-pub(crate) fn clip_event_ms(install: &daolib_sys::Index, file: &str, id: u32) -> Option<i32> {
+pub(crate) fn clip_event_ms(install: &paragon_assets::Index, file: &str, id: u32) -> Option<i32> {
     let stem = file.strip_suffix(".ani").unwrap_or(file);
     let events = install
         .read(&format!("{stem}.evt"))
         .ok()
-        .and_then(|b| daolib_sys::clip_events(&b).ok())?;
+        .and_then(|b| paragon_assets::clip_events(&b).ok())?;
     paragon_core::animation::event_time_ms(events.iter().map(|e| (e.id, e.time)), id)
 }
 
 pub(crate) fn row_file(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     tree: crate::world::level::ClipTree,
     performer: &Performer,
     row: i32,
@@ -211,7 +211,7 @@ pub(crate) fn row_file(
 /// set's search, 0x00A5E390 over each tree from index 0), else core's lookup, which takes the row's `Replacement` where
 /// the creature's trees lack the row (`CCObject::Play` 0x0069B3D0).
 pub(crate) fn tree_file(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     tree: crate::world::level::ClipTree,
     trees: &paragon_core::animation::trees::TreeSet,
     row: i32,
@@ -222,7 +222,7 @@ pub(crate) fn tree_file(
 /// The file of a row's clip in the first tree of the list that has the row, with no Replacement (`HasAnimation`
 /// 0x00694E70, the test over each tree from index 0).
 pub(crate) fn tree_clip(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     trees: &paragon_core::animation::trees::TreeSet,
     row: i32,
 ) -> Option<String> {
@@ -230,7 +230,7 @@ pub(crate) fn tree_clip(
 }
 
 pub(crate) fn load_row(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     graphs: &mut Assets<AnimationGraph>,
     clip_assets: &mut crate::audio::creature_sound::NamedClips,
     graph: &AnimationGraphHandle,
@@ -239,7 +239,7 @@ pub(crate) fn load_row(
     performer: &mut Performer,
     row: i32,
 ) -> Option<(AnimationNodeIndex, f32)> {
-    let mut make = |file: &str, clip: &daolib_sys::Clip| {
+    let mut make = |file: &str, clip: &paragon_assets::Clip| {
         crate::creature::anim::figure_clip(
             clip_assets,
             install,
@@ -257,9 +257,9 @@ pub(crate) fn load_row(
 /// made now for the area's cache: `crate::creature::anim::figure_clip` over the app's clips, or over clips held apart
 /// from the app's world across a rule, scripting/commands.rs).
 pub(crate) fn load_row_with(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     graphs: &mut Assets<AnimationGraph>,
-    make: &mut dyn FnMut(&str, &daolib_sys::Clip) -> Handle<AnimationClip>,
+    make: &mut dyn FnMut(&str, &paragon_assets::Clip) -> Handle<AnimationClip>,
     graph: &AnimationGraphHandle,
     tree: crate::world::level::ClipTree,
     performer: &mut Performer,

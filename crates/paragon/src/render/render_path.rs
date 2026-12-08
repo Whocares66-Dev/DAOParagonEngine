@@ -104,7 +104,7 @@ impl AreaLook {
 /// The level's layout as its load read it (`spawn_level`), none before a level or where its file did not load: what a
 /// script's atmosphere sets are written over ([`script_atmosphere`]).
 #[derive(Resource, Default)]
-pub struct AreaLayout(pub Option<daolib_sys::LevelLayout>);
+pub struct AreaLayout(pub Option<paragon_assets::LevelLayout>);
 
 /// Set when the area's look was made again from its live atmosphere: [`update_sky`] then writes the fog in force to the
 /// materials, whether or not an override stands, and clears it.

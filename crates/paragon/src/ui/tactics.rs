@@ -15,7 +15,7 @@ use paragon_core::gui::tree::Tree;
 
 /// An item template's name and icon read over `out` (`ItemTemplate::ReadDisplay` 0x007532E0 over the install).
 pub(crate) fn item_display<'a>(
-    install: &'a daolib_sys::Index,
+    install: &'a paragon_assets::Index,
     talks: &'a crate::conversation::dialogue::talks::Talks,
 ) -> impl FnMut(&str, &mut ItemDisplay) + 'a {
     move |resref, out| crate::ui::crafting::read_template_display(install, talks, resref, out)
@@ -34,7 +34,7 @@ pub(crate) fn message(
     message: &str,
     tree: &crate::ui::gui::SharedTree,
     world: &mut paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &crate::scripting::ScriptCache,
     talks: &crate::conversation::dialogue::talks::Talks,
 ) -> bool {
@@ -78,7 +78,7 @@ pub(crate) fn set_value(tree: &mut Tree, world: &mut paragon_core::world::World,
 /// targets and conditions, `_root.fsc_retval2`'s.
 pub(crate) fn question(
     world: &mut paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &crate::scripting::ScriptCache,
     talks: &crate::conversation::dialogue::talks::Talks,
     name: &str,

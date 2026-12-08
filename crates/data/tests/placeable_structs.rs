@@ -10,7 +10,7 @@
 //! PARAGON_TEST_SAVE names the save (`<character>/<slot>`, found as the game finds them: PARAGON_DOCUMENTS), PARAGON_GAME the
 //! install; skipped where either is missing.
 
-use daolib_sys::Index;
+use paragon_assets::Index;
 use paragon_core::game::Game;
 use paragon_core::save::labels;
 use paragon_core::world::World;
@@ -147,7 +147,7 @@ fn every_placeable_struct_is_written_as_it_was_read() {
     let Some(name) = std::env::var("PARAGON_TEST_SAVE").ok() else {
         return;
     };
-    let (Some(index), Some(path)) = (install(), daolib_sys::save::find_save(&name)) else {
+    let (Some(index), Some(path)) = (install(), paragon_assets::save::find_save(&name)) else {
         return;
     };
     let bytes = std::fs::read(&path).expect("the save");

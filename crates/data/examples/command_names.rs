@@ -2,7 +2,7 @@
 //! function table, by number and name) and EXE_ONLY (what the exe registers that the ldf lacks): `cargo run -p paragon-data --example command_names`, or with a path to write
 //! elsewhere. A name is the ldf's, CamelCase turned to SCREAMING_SNAKE (LoadCutscene -> LOAD_CUTSCENE); where two
 //! commands come to one name each has its number appended (`_<number>`), and the doc says so.
-use daolib_sys::{Index, ldf_functions};
+use paragon_assets::{Index, ldf_functions};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 

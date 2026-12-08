@@ -11,7 +11,7 @@
 
 use crate::save::capture::game_record::capture;
 use crate::save::savegame;
-use daolib_sys::save::{Save, SavedArea};
+use paragon_assets::save::{Save, SavedArea};
 use paragon_core::world::World;
 use paragon_core::world::state::object::ObjectType;
 use std::collections::BTreeMap;
@@ -98,7 +98,7 @@ pub(crate) fn model_diff(
 
 /// The objects of a saved area made in the script world under their ids and restored from their structs, as the area
 /// load makes them from the `.are` and lays the save over them (`apply_saved`, `restore_aoe`, `apply_area_state`).
-fn put_area(world: &mut World, saved: &SavedArea, install: &daolib_sys::Index) -> u32 {
+fn put_area(world: &mut World, saved: &SavedArea, install: &paragon_assets::Index) -> u32 {
     let area = world.add_as(
         Some(saved.id),
         ObjectType::Area,
@@ -216,9 +216,9 @@ fn put_area(world: &mut World, saved: &SavedArea, install: &daolib_sys::Index) -
     area
 }
 
-fn install() -> Option<(std::path::PathBuf, Arc<daolib_sys::Index>)> {
+fn install() -> Option<(std::path::PathBuf, Arc<paragon_assets::Index>)> {
     let game = crate::test_support::game()?;
-    let index = daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).ok()?;
+    let index = paragon_assets::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).ok()?;
     Some((game, Arc::new(index)))
 }
 
@@ -249,7 +249,7 @@ fn captured(name: &str) -> Option<(Save, Vec<u8>, World)> {
     // Laid over a file as a write over a base is (savewrite.rs: the areas held, the engine's quirks).
     crate::save::savewrite::with_areas(&mut again);
     crate::save::savewrite::quirks(&mut again, &|_| false);
-    let original = std::fs::read(daolib_sys::save::find_save(name)?).expect("read");
+    let original = std::fs::read(paragon_assets::save::find_save(name)?).expect("read");
     Some((again, original, world))
 }
 
@@ -329,7 +329,7 @@ fn a_save_written_over_the_blank_is_listed_against_the_save() {
         let Some((again, original, world)) = captured(&name) else {
             continue;
         };
-        let written = written(&again, &world, &daolib_sys::save::blank().expect("blank"));
+        let written = written(&again, &world, &paragon_assets::save::blank().expect("blank"));
         keep("blank.das", &written);
         eprintln!("{name}");
         report(
@@ -369,7 +369,7 @@ fn a_das_reloads_with_what_the_json_keeps() {
         // The JSON writer's file, read as a load reads it.
         let json = serde_json::to_vec(&again).expect("json");
         let from_json: Save = serde_json::from_slice(&json).expect("json reads");
-        let written = written(&again, &world, &daolib_sys::save::blank().expect("blank"));
+        let written = written(&again, &world, &paragon_assets::save::blank().expect("blank"));
         eprintln!("{name}");
         let out = report(&from_json, &paragon_data::savegame::parse(&written).expect("reads"));
         lost.extend(

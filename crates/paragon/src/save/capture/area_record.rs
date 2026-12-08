@@ -5,7 +5,7 @@ use crate::save::capture::object_records::{
 };
 use crate::save::savecommand::Live;
 use bevy::prelude::*;
-use daolib_sys::save::{SavedArea, SavedTrigger, SavedWaypoint};
+use paragon_assets::save::{SavedArea, SavedTrigger, SavedWaypoint};
 use paragon_core::world::World;
 use paragon_core::world::state::object::ObjectType;
 

@@ -33,13 +33,13 @@ use std::time::Duration;
 
 /// A cast clip's events (anim2-cast): when the projectile is made (9 Projectile Load), launched (10
 /// Projectile Fire) and an area cast lands (7 Ability Cast Impact), seconds into the clip.
-pub fn cast_events(install: &daolib_sys::Index, file: &str) -> [Option<f32>; 3] {
-    let _phase = daolib_sys::profile::phase("cast_events");
+pub fn cast_events(install: &paragon_assets::Index, file: &str) -> [Option<f32>; 3] {
+    let _phase = paragon_assets::profile::phase("cast_events");
     let stem = file.strip_suffix(".ani").unwrap_or(file);
     let events = install
         .read(&format!("{stem}.evt"))
         .ok()
-        .and_then(|b| daolib_sys::clip_events(&b).ok())
+        .and_then(|b| paragon_assets::clip_events(&b).ok())
         .unwrap_or_default();
     let first = |id: u32| events.iter().find(|e| e.id == id).map(|e| e.time as f32);
     [first(7), first(9), first(10)]
@@ -83,7 +83,7 @@ pub(super) fn tick_approach(world: &mut bevy::ecs::world::World) {
 /// 0x006B78D0, DAOLib dev/ANIMATION.md "Drawing"; `HasAnimation` 0x00694E70 asks each of its trees), and the talents'
 /// cast rows are there (#304).
 fn own_cast_clip(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     tree: crate::world::level::ClipTree,
     trees: &paragon_core::animation::trees::TreeSet,
     row: i32,
@@ -253,7 +253,7 @@ pub(super) struct Host<'a, 'b, X> {
     pub(super) focus: Option<CoreVec3>,
     pub(super) now: f32,
     pub(super) ms: f32,
-    pub(super) install: &'a daolib_sys::Index,
+    pub(super) install: &'a paragon_assets::Index,
     pub(super) talks: Option<&'a crate::conversation::dialogue::talks::Talks>,
     pub(super) trace: &'a mut ScriptTrace,
     pub(super) log: bool,
@@ -583,7 +583,7 @@ impl UseHost for Host<'_, '_, ()> {
 /// `RaiseAbilityImpact` 0x006AF430): Assault's `sw_tal_aslt` has four, at 0.60, 1.23, 1.80 and 2.43 s, vanilla's
 /// four ABILITY_CAST_IMPACTs at those times with nHit 1 to 4 (Eluvian, #304).
 fn own_cast_timing(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     world: &World,
     object: u32,
@@ -613,7 +613,7 @@ fn own_cast_timing(
 /// level.rs); any other row is looked up in its apr_base trees. An object that is no creature of the world has no
 /// model, and its step is the 0 `AnimationStepLength` answers with none (the test at 0x006957A6).
 fn cast_command_seconds_of(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     world: &World,
     object: u32,
@@ -657,7 +657,7 @@ fn cast_command_seconds_of(
 
 /// The creature's trees: those given, else its appearance's set read from the install.
 fn trees_or_appearance<'t>(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     trees: Option<&'t paragon_core::animation::trees::TreeSet>,
     tree: crate::world::level::ClipTree,
 ) -> std::borrow::Cow<'t, paragon_core::animation::trees::TreeSet> {
@@ -677,7 +677,7 @@ fn trees_or_appearance<'t>(
 /// where they have none or for row 0: `loaded`'s clip for a cast row it was given one for, else the first tree of the
 /// set that has the node (#304: the weapon set's among them), read from the install.
 fn own_node_seconds(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     trees: &paragon_core::animation::trees::TreeSet,
     loaded: Option<&dyn Fn(i32) -> Option<f32>>,
     row: i32,
@@ -708,7 +708,7 @@ fn has_anim_name(data: &InstallData<'_>, row: i32) -> bool {
 /// the exe tests at 0x00694E56); else the row's node over the creature's own trees, as [`cast_command_seconds_of`]
 /// reads them.
 fn animation_seconds_of(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     world: &World,
     object: u32,
@@ -943,7 +943,7 @@ mod cast_end_tests {
     use paragon_core::game::commands::USE_ABILITY;
     use paragon_core::world::state::object::ObjectType;
 
-    fn install() -> Option<std::sync::Arc<daolib_sys::Index>> {
+    fn install() -> Option<std::sync::Arc<paragon_assets::Index>> {
         crate::test_support::install()
     }
 
@@ -1020,7 +1020,7 @@ mod cast_end_tests {
     /// (commands.rs, `CommandHost::using`).
     fn hosted<T>(
         world: &mut World,
-        install: &daolib_sys::Index,
+        install: &paragon_assets::Index,
         run: impl FnOnce(&mut paragon_core::scripting::commands::Functions<'_>, &mut Host<'_, '_, ()>) -> T,
     ) -> T {
         let (cache, mut trace) = (crate::scripting::ScriptCache::default(), ScriptTrace::default());
@@ -1053,7 +1053,7 @@ mod cast_end_tests {
     /// One run of the use's cast step (sub-action 8) where the use is still its owner's command: the state while it is
     /// on the list (its last step done too: finished, waiting for the next step's head), none once a failure ended it
     /// or the command is no longer the use's (its list let go: nothing runs).
-    fn frame(world: &mut World, install: &daolib_sys::Index, object: u32, mut state: Casting) -> Option<Casting> {
+    fn frame(world: &mut World, install: &paragon_assets::Index, object: u32, mut state: Casting) -> Option<Casting> {
         let current = world.orders(object).and_then(|o| o.current.as_ref()).map(|c| c.id);
         if current != Some(state.command) || world.finished(object) && matches!(state.phase, CastPhase::Done { .. }) {
             return (current == Some(state.command)).then_some(state);

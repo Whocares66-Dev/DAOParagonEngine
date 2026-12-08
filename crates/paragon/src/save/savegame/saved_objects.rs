@@ -4,7 +4,7 @@ use crate::save::savegame::SavedObject;
 use crate::save::savegame::world_restore::RACES_TABLE;
 use crate::vector::ToCore;
 use bevy::prelude::*;
-use daolib_sys::save::{SavedCreature, SavedEffect, SavedItem, SavedPlaceable, SavedStore, Var, VarValue};
+use paragon_assets::save::{SavedCreature, SavedEffect, SavedItem, SavedPlaceable, SavedStore, Var, VarValue};
 use paragon_core::game::effects::EffectData;
 use paragon_core::game::items::saved::Holding;
 use paragon_core::scripting::commands::Functions;
@@ -397,19 +397,20 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     // own (0x3FDE), the heroic (0x3FDF) and the party-wide (0x3FE0), which it reads for the hero only, after its
     // follower state has built the set (DAOLib dev/PROPERTIES.md, dev/SAVES.md). A creature whose save has no stats
     // keeps its template's own ones (core's `stats` none: the template's Combatant flag).
-    let elements = |stats: &[daolib_sys::save::Stat]| -> Vec<paragon_core::world::properties::property::SavedProperty> {
-        stats
-            .iter()
-            .map(|s| paragon_core::world::properties::property::SavedProperty {
-                index: s.property,
-                base: s.base,
-                modifier: s.modifier,
-                current: s.current,
-                regen: s.regen,
-                combat_regen: s.combat_regen,
-            })
-            .collect()
-    };
+    let elements =
+        |stats: &[paragon_assets::save::Stat]| -> Vec<paragon_core::world::properties::property::SavedProperty> {
+            stats
+                .iter()
+                .map(|s| paragon_core::world::properties::property::SavedProperty {
+                    index: s.property,
+                    base: s.base,
+                    modifier: s.modifier,
+                    current: s.current,
+                    regen: s.regen,
+                    combat_regen: s.combat_regen,
+                })
+                .collect()
+        };
     let own = if c.has_stats { elements(&c.stats) } else { Vec::new() };
     paragon_core::world::properties::save::load(
         f.game.world,
@@ -668,7 +669,7 @@ pub fn apply_saved(f: &mut Functions<'_>, id: u32, saved: &SavedObject) {
 mod tests {
     use super::*;
     use crate::save::test_support::saved_effect;
-    use daolib_sys::save::{SavedAppearance, SavedWaypoint};
+    use paragon_assets::save::{SavedAppearance, SavedWaypoint};
     use paragon_core::game::effects::{DURATION_INNATE, DURATION_TEMPORARY, Visual};
     use paragon_core::game::party::follower_info;
     use paragon_core::game::party::membership;
@@ -729,8 +730,8 @@ mod tests {
         (world, id)
     }
 
-    fn note(enabled: bool) -> daolib_sys::MapNote {
-        daolib_sys::MapNote {
+    fn note(enabled: bool) -> paragon_assets::MapNote {
+        paragon_assets::MapNote {
             enabled,
             kind: 4,
             text: 1234,
@@ -1192,7 +1193,7 @@ mod tests {
     fn a_placeable_loaded_not_useable_loses_its_marker() {
         /// The saved marker: an innate effect of the marker's type (2).
         const MARKER_TYPE: i32 = 2;
-        let marker = daolib_sys::save::SavedEffect {
+        let marker = paragon_assets::save::SavedEffect {
             kind: MARKER_TYPE,
             duration_type: DURATION_INNATE,
             ..saved_effect()
@@ -1361,7 +1362,7 @@ mod tests {
     fn load_from_struct_0x006be980_the_stats_load_then_update_can_level_up() {
         let (world, id) = creature_loaded(SavedCreature {
             has_stats: true,
-            stats: vec![daolib_sys::save::Stat {
+            stats: vec![paragon_assets::save::Stat {
                 property: 34,
                 base: 2.0,
                 ..Default::default()
@@ -1604,7 +1605,7 @@ mod tests {
         let (mut world, id) = creature_alone();
         world.creature_mut(id).unwrap().identity.gender = 1;
         let saved = SavedCreature {
-            appearance: daolib_sys::save::SavedAppearance {
+            appearance: paragon_assets::save::SavedAppearance {
                 kind: Some(ROW),
                 gender: Some(2),
                 ..Default::default()
@@ -1729,7 +1730,7 @@ mod tests {
         );
         let with_list = SavedCreature {
             equipment: vec![chest],
-            appearance: daolib_sys::save::SavedAppearance {
+            appearance: paragon_assets::save::SavedAppearance {
                 heraldry: vec![1, 2, 3, 4, 5, 6, 7],
                 ..Default::default()
             },
@@ -1754,7 +1755,7 @@ mod tests {
             OBJECT_INVALID,
             paragon_core::math::Vec3::ZERO,
         );
-        let slot = |bar, number, ability, tag: &str| daolib_sys::save::Quickslot {
+        let slot = |bar, number, ability, tag: &str| paragon_assets::save::Quickslot {
             ability,
             item_tag: tag.into(),
             template: String::new(),
@@ -1821,16 +1822,16 @@ mod tests {
         let Ok(name) = std::env::var("PARAGON_LOAD_TEST") else {
             return;
         };
-        let path = daolib_sys::save::find_save(&name).expect("no such save");
+        let path = paragon_assets::save::find_save(&name).expect("no such save");
         let save = paragon_data::savegame::open(&path).expect("save");
         let game = std::path::PathBuf::from(crate::GOG_INSTALL);
         // The add-ins' plain copies (PARAGON_ADDINS) and the player's AddIns.xml, as main.rs builds the index: the
         // hero's weapons are an add-in's.
         let copies = std::env::var_os("PARAGON_ADDINS").map(std::path::PathBuf::from);
-        let documents = daolib_sys::documents_folder().map(|d| d.join("BioWare").join("Dragon Age"));
+        let documents = paragon_assets::documents_folder().map(|d| d.join("BioWare").join("Dragon Age"));
         let cache = std::env::temp_dir().join("paragon-index");
         let install =
-            daolib_sys::Index::build_with_copies(&game, documents.as_deref(), Some(&cache), copies.as_deref())
+            paragon_assets::Index::build_with_copies(&game, documents.as_deref(), Some(&cache), copies.as_deref())
                 .expect("index");
         let mut world = World::default();
         let hero = world.add_as(
@@ -1950,7 +1951,7 @@ mod tests {
         let bools = paragon_data::saved_effects::saved_arrays(&held).bools;
         let saved = SavedEffect {
             kind: TYPE_VISUAL_EFFECT,
-            engine: daolib_sys::save::DataArrays {
+            engine: paragon_assets::save::DataArrays {
                 bools,
                 ..saved_effect().engine
             },

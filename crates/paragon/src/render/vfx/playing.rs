@@ -118,7 +118,7 @@ pub struct VisualEffect {
     /// Its remote material's live values: the model's, as its clips' channels 33 to 35 write them
     /// (RemoteMaterialTintColor, FresnelFalloff and Alpha are bound live to the remote material's own fields:
     /// lib-agent-2's reading, 0x0055D9A0, 0x00542A50).
-    pub(crate) remote: Option<daolib_sys::RemoteMaterial>,
+    pub(crate) remote: Option<paragon_assets::RemoteMaterial>,
 }
 
 impl VisualEffect {
@@ -742,7 +742,7 @@ mod tests {
         }
     }
 
-    fn effect_with(items: Vec<daolib_sys::EffectItem>) -> VisualEffect {
+    fn effect_with(items: Vec<paragon_assets::EffectItem>) -> VisualEffect {
         let n = items.len();
         // The effect's own entities, made as a world makes them: its nodes, its root and the object it is on.
         let mut world = World::new();
@@ -764,16 +764,16 @@ mod tests {
     /// clip keys them; an item that is no light has nothing there.
     #[test]
     fn a_point_lights_colour_and_radius_rest_at_its_models() {
-        let light = daolib_sys::EffectItem {
+        let light = paragon_assets::EffectItem {
             kind: "nplt".into(),
-            light: Some(daolib_sys::EffectLight {
+            light: Some(paragon_assets::EffectLight {
                 colour: [0.5, 0.25, 1.0, 1.0],
                 radius: 6.0,
                 ..Default::default()
             }),
             ..Default::default()
         };
-        let effect = effect_with(vec![light, daolib_sys::EffectItem::default()]);
+        let effect = effect_with(vec![light, paragon_assets::EffectItem::default()]);
         assert_eq!(rest_value(&effect, 0, tag::LIGHT_COLOUR), [0.5, 0.25, 1.0, 1.0]);
         assert_eq!(rest_value(&effect, 0, tag::LIGHT_RADIUS), [6.0, 0.0, 0.0, 0.0]);
         assert_eq!(rest_value(&effect, 1, tag::LIGHT_COLOUR), [0.0; 4]);
@@ -783,7 +783,7 @@ mod tests {
     /// An effect mesh's material, drawn under Direct3D's default state, its aur_vExternalColor `colour`.
     fn vfx_mesh_material(colour: [f32; 4]) -> DaoVfxMesh {
         use crate::render::material::effects::DaoVfxMeshParams;
-        use daolib_sys::{RenderState, SAMPLER_STAGES, SAMPLER_STATE_COUNT, STATE_COUNT};
+        use paragon_assets::{RenderState, SAMPLER_STAGES, SAMPLER_STATE_COUNT, STATE_COUNT};
         DaoVfxMesh {
             params: DaoVfxMeshParams {
                 user_colour: Vec4::ONE,
@@ -816,8 +816,8 @@ mod tests {
     #[test]
     fn a_vfx_meshs_material_colour_rests_at_its_nodes() {
         let mut effect = effect_with(vec![
-            daolib_sys::EffectItem::default(),
-            daolib_sys::EffectItem::default(),
+            paragon_assets::EffectItem::default(),
+            paragon_assets::EffectItem::default(),
         ]);
         let colour = [0.25, 0.5, 0.75, 0.5];
         Arc::get_mut(&mut effect.asset).expect("the effect's own asset").meshes =
@@ -836,7 +836,7 @@ mod tests {
         let mut materials = Assets::<DaoVfxMesh>::default();
         let shared = materials.add(vfx_mesh_material(rest));
         let mut made = asset([None, None, Some(keyed(&[(0, tag::MATERIAL_COLOUR)])), None]);
-        made.effect.items = vec![daolib_sys::EffectItem {
+        made.effect.items = vec![paragon_assets::EffectItem {
             kind: "mshh".into(),
             ..Default::default()
         }];
@@ -902,12 +902,12 @@ mod tests {
     /// An effect of `phases` placed on an owner (placed held where `hold`), with one burst emitter's sim on its one
     /// item, so a clip's event at its start is seen as the emitter armed. Answers the world and the effect's entity.
     fn placed(phases: [Option<PhaseClip>; 4], hold: bool) -> (World, Entity) {
-        let emitter = daolib_sys::Emitter {
+        let emitter = paragon_assets::Emitter {
             kind: 1,
             ..Default::default()
         };
         let mut made = asset(phases);
-        made.effect.items = vec![daolib_sys::EffectItem {
+        made.effect.items = vec![paragon_assets::EffectItem {
             emitter: Some(emitter.clone()),
             ..Default::default()
         }];

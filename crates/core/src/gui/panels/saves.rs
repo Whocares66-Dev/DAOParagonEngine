@@ -409,7 +409,7 @@ pub fn original_folder(name: &str) -> Option<(i32, i32)> {
 /// 0x006CF117) becomes the newest (0x006CE0AE to 0x006CE0C1, then 0x006CE0F9 to 0x006CE11D): a save as old as the
 /// newest leaves it. `folder_of` gives a save's engine kind and slot folder's name, none for a save of no such folder;
 /// the save's time is its `.das`'s write time in seconds (`FindFiles`' entry +0x20), a slot folder whose front `*.das`
-/// is a folder or empty having no save listed (daolib-sys's `save::slot_file`, 0x006CE09A, 0x006CE0A4). The caller runs
+/// is a folder or empty having no save listed (paragon-assets's `save::slot_file`, 0x006CE09A, 0x006CE0A4). The caller runs
 /// it once a kind, 0 to 3 (`GatherCharacterFolders` 0x006CEFF0, 0x006CF1B8 to 0x006CF230), so the earlier kind keeps a
 /// tie.
 pub fn find_newest_save_of_kind<'a>(

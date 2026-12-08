@@ -30,7 +30,7 @@ type PoseClip = paragon_core::game::effects::animation::PoseClip;
 
 /// A pose's clip, with its ability impacts read from the creature's clip file of the row.
 fn pose_clip(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     tree: crate::world::level::ClipTree,
     row: i32,
     length: f32,
@@ -56,7 +56,7 @@ fn pose_clip(
 /// play then writes the placement's (`ApplyAnimationPlacement` 0x007A3370).
 pub(in crate::scripting) fn start_motion(
     entity: Entity,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     tree: &crate::world::level::ClipTree,
     performer: &Performer,
     row: i32,
@@ -100,7 +100,7 @@ pub(in crate::scripting) fn start_motion(
 /// `lengths` are the chain's clip lengths (`paragon_core::game::performing::death_chain_lengths`); `killer` the
 /// killer's rows the world gives the creature (`paragon_core::game::effects::death::killer_rows`).
 pub(in crate::scripting) fn clip_step_seconds(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     data: &InstallData,
     tree: crate::world::level::ClipTree,
     trees: &paragon_core::animation::trees::TreeSet,
@@ -136,19 +136,23 @@ pub(in crate::scripting) fn clip_step_seconds(
 /// in time order; none for a creature with no clip for the row. Werewolf A's Overwhelm (`c_shka.tal_ovlm_en_w`, row
 /// 2019) has six (0.00, 0.60, 1.43, 1.90, 2.53, 3.13 s), its loop (2053) two a cycle (0.27, 0.77) and its exit (2054)
 /// two (0.23, 0.97).
-fn ability_impacts(install: &daolib_sys::Index, tree: crate::world::level::ClipTree, row: i32) -> Vec<(f32, String)> {
+fn ability_impacts(
+    install: &paragon_assets::Index,
+    tree: crate::world::level::ClipTree,
+    row: i32,
+) -> Vec<(f32, String)> {
     install
         .anim_clip(tree.appearance, tree.gender, row)
         .map_or_else(Vec::new, |file| ability_impacts_of(install, &file))
 }
 
 /// A clip file's ability impacts (event 7), each its seconds and its string, in time order.
-pub(in crate::scripting) fn ability_impacts_of(install: &daolib_sys::Index, file: &str) -> Vec<(f32, String)> {
+pub(in crate::scripting) fn ability_impacts_of(install: &paragon_assets::Index, file: &str) -> Vec<(f32, String)> {
     let stem = file.strip_suffix(".ani").unwrap_or(file);
     let mut impacts: Vec<(f32, String)> = install
         .read(&format!("{stem}.evt"))
         .ok()
-        .and_then(|b| daolib_sys::clip_events(&b).ok())
+        .and_then(|b| paragon_assets::clip_events(&b).ok())
         .unwrap_or_default()
         .into_iter()
         .filter(|e| e.id == paragon_core::game::combat::ability::ANIMATION_EVENT_ABILITY_IMPACT)

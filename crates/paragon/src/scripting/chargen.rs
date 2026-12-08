@@ -12,7 +12,7 @@ use paragon_core::world::World;
 /// choice's event run, then the creation finished.
 pub fn make_character(
     world: &mut World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     c: &Chargen,
@@ -30,7 +30,7 @@ pub fn make_character(
 /// arrives, and sys_chargen applies it to the hero, from which the paperdoll is made again (DAOLib dev/CHARGEN.md).
 pub fn chargen_event(
     world: &mut World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     kind: i32,
@@ -45,7 +45,7 @@ pub fn chargen_event(
 /// screen (the engine's events carry the message's creature as object 0).
 pub fn chargen_event_on(
     world: &mut World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     creature: u32,
@@ -67,7 +67,7 @@ pub fn chargen_event_on(
 /// as they were made, or `make_character` does first): the voice, the attributes, the abilities, the name and the end.
 pub fn finish_character(
     world: &mut World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     c: &Chargen,
@@ -102,7 +102,7 @@ pub fn finish_character(
 /// the party. `host` as [`char_gen_end`]'s.
 pub fn end_character(
     world: &mut World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     message: &CharGenEnd,
@@ -138,7 +138,7 @@ pub fn end_character(
 /// is the error answered, after the steps that follow it (the exe has no such stop; `after_event` alone is skipped).
 pub fn char_gen_end(
     world: &mut World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     message: &CharGenEnd,
@@ -280,7 +280,7 @@ mod chargen_tests {
     use crate::test_support::game;
 
     /// The hero a creation makes, its world kept.
-    fn made(c: &Chargen) -> Option<(World, std::sync::Arc<daolib_sys::Index>)> {
+    fn made(c: &Chargen) -> Option<(World, std::sync::Arc<paragon_assets::Index>)> {
         let game = game()?;
         let install = crate::test_support::install()?;
         let mut world = world_of_campaign(&game, &install);

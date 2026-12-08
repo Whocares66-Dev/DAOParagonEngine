@@ -24,7 +24,7 @@ use paragon_formats::cutscene::{Cutscene, Kind};
 
 /// A cut resource read as `CutscenePlayer::CutscenePlayer` (0x007E26E0) reads it: `Resources::Find` of `<stem>.cut`
 /// (0x007E29CA), and only a GFF V4.0 file (core's [`loads`]) is parsed; the rest is an error, the player's state 6.
-pub(super) fn read_cut(install: &daolib_sys::Index, stem: &str) -> Result<Cutscene, String> {
+pub(super) fn read_cut(install: &paragon_assets::Index, stem: &str) -> Result<Cutscene, String> {
     let bytes = install.read(&format!("{stem}.cut")).map_err(|e| e.to_string());
     if !loads(bytes.as_deref().ok(), || false, true) {
         return Err(bytes.err().unwrap_or_else(|| "not a GFF V4.0 cut".to_owned()));
@@ -47,7 +47,7 @@ pub(super) fn read_line_cut(conversation: &[u8], line: u32) -> Result<Cutscene, 
 /// (`GameModeCutsceneData::Create` 0x00692150), so a cut that fails to load, or needs an area when none is current,
 /// asks for none and nothing happens (no event 60, #367 review 3.4); one that loads asks for mode 5
 /// (`World::load_cutscene`), taken by the controller's next update, or on the stack behind the mode playing.
-pub(crate) fn take_asked(world: &mut paragon_core::world::World, install: &daolib_sys::Index, area_shown: bool) {
+pub(crate) fn take_asked(world: &mut paragon_core::world::World, install: &paragon_assets::Index, area_shown: bool) {
     for (name, pairs) in std::mem::take(world.cutscenes_asked_mut()) {
         let stem = name.strip_suffix(".cut").unwrap_or(&name);
         let bytes = install.read(&format!("{stem}.cut")).ok();
@@ -189,7 +189,7 @@ pub(super) fn finish(
     playing: Playing,
     finished: &mut Option<Playing>,
     world: &mut paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &mut ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     area_shown: bool,
@@ -218,7 +218,7 @@ pub(super) fn finish(
 pub(crate) struct CutsceneEnd<'a> {
     pub queue: &'a mut CommandQueue,
     pub playing: Option<Playing>,
-    pub install: &'a daolib_sys::Index,
+    pub install: &'a paragon_assets::Index,
     pub cache: &'a mut ScriptCache,
     pub talks: Option<&'a crate::conversation::dialogue::talks::Talks>,
     pub area_shown: bool,

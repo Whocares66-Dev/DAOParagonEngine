@@ -12,7 +12,7 @@ use paragon_core::world::state::object_table::ObjectId;
 use std::time::Duration;
 
 /// Whether a tree of the applied set, named without its `.anb`, has a node for the animation row.
-pub(super) fn tree_has(install: &daolib_sys::Index, tree: &str, row: i32) -> bool {
+pub(super) fn tree_has(install: &paragon_assets::Index, tree: &str, row: i32) -> bool {
     install.anim_clip_in_tree(&format!("{tree}.anb"), row).is_some()
 }
 
@@ -192,7 +192,7 @@ pub(in crate::scripting) struct ModeTrees<'w, 's> {
 /// `ApplyAnimationTree`'s kind and name applied to the body's list (`body`'s trees, the base's +0x64), the row to play
 /// again. With no install the list changes and nothing is played.
 fn apply_tree(
-    install: Option<&daolib_sys::Index>,
+    install: Option<&paragon_assets::Index>,
     body: &mut paragon_core::animation::playing::PlayingRows,
     kind: i32,
     name: &str,

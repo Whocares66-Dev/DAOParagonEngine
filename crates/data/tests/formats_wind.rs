@@ -1,15 +1,15 @@
 //! The oracle for paragon-formats' wind reader: every `.wnd` of the install read both ways, by DAOLib (through
-//! daolib-sys) and by `paragon_formats::wind`, and every value daolib-sys gives compared by its bits. Skipped where there
+//! paragon-assets) and by `paragon_formats::wind`, and every value paragon-assets gives compared by its bits. Skipped where there
 //! is no install (PARAGON_GAME names another).
 //!
-//! daolib-sys gives two views of a wind: what `SpeedTreeLibrary::LoadWinds` (0x005369C0) hands a tree's CSpeedWind
+//! paragon-assets gives two views of a wind: what `SpeedTreeLibrary::LoadWinds` (0x005369C0) hands a tree's CSpeedWind
 //! (`wind_read`: the gusts' frequency a second, the file's over 60) and the cloth's block with the wind's strength and
 //! direction (`wind_cloth_read`). Each is compared in its shape.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use daolib_sys::Index;
+use paragon_assets::Index;
 use paragon_formats::wind::{self, Wind};
 
 fn install() -> Option<Index> {
@@ -79,7 +79,7 @@ fn cloth(w: &Wind) -> Vec<f32> {
     out
 }
 
-fn their_cloth(c: &daolib_sys::ClothWindBlock) -> Vec<f32> {
+fn their_cloth(c: &paragon_assets::ClothWindBlock) -> Vec<f32> {
     let mut out = vec![
         c.response,
         c.response_limit,
@@ -107,7 +107,7 @@ fn the_installs_winds_read_as_daolib_reads_them() {
     let mut wrong = Vec::new();
     for name in names(&index, "wnd") {
         let Ok(bytes) = index.read(&name) else { continue };
-        let theirs = daolib_sys::wind_read(&bytes).zip(daolib_sys::wind_cloth_read(&bytes));
+        let theirs = paragon_assets::wind_read(&bytes).zip(paragon_assets::wind_cloth_read(&bytes));
         let result = match (theirs, wind::read(&bytes)) {
             (Some((trees, block)), Ok(ours)) => {
                 read += 1;

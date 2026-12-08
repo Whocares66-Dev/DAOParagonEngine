@@ -38,7 +38,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{
     Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension,
 };
-use daolib_sys::{Index, LevelLayout, Room};
+use paragon_assets::{Index, LevelLayout, Room};
 use paragon_core::math::angle::degrees_to_radians;
 use paragon_core::rendering::tree_lod::{
     ALPHA_REF_SCALE, billboard_weight, build_tree_forests, cut_alpha, draw_leaf_instance_alpha_ref, lod_distances,
@@ -104,7 +104,7 @@ fn key(name: &str, bytes: &[u8]) -> String {
 /// The baked trees the level needs, by `.spt` name in lower case: read from the cache, the ones
 /// it lacks baked first by tools/spt_bake from the game's DLL.
 fn baked_trees(install: &Index, game: &Path, names: &[String]) -> HashMap<String, Baked> {
-    let _phase = daolib_sys::profile::phase("trees: cache keys and reads");
+    let _phase = paragon_assets::profile::phase("trees: cache keys and reads");
     let dir = cache_dir();
     let mut keys = Vec::new();
     let mut missing = Vec::new();
@@ -157,7 +157,7 @@ fn baked_trees(install: &Index, game: &Path, names: &[String]) -> HashMap<String
 /// Runs the baker over the trees not yet baked: their bytes written beside the cache as
 /// `<key>.spt` for it to read, then taken away.
 fn bake(dir: &Path, game: &Path, trees: &[(String, Vec<u8>)]) {
-    let _phase = daolib_sys::profile::phase("trees: baker process");
+    let _phase = paragon_assets::profile::phase("trees: baker process");
     let Some(baker) = baker() else {
         warn!("no tree baker was built (no Visual Studio x86 compiler): trees are not drawn");
         return;
@@ -265,7 +265,7 @@ struct Baked {
     /// What GetLodValues gives at L = (i + 1)/n, i < n.
     lods: Vec<LodValues>,
     /// Its collision objects (GetNumCollisionObjects, GetCollisionObject).
-    collision: Arc<Vec<daolib_sys::TreeObject>>,
+    collision: Arc<Vec<paragon_assets::TreeObject>>,
 }
 
 /// SpeedTree's SLodValues (DAOLib dev/TREES.md 3: ctor 0x10024030), as GetLodValues fills it: each
@@ -549,7 +549,7 @@ impl Baked {
             let position = three(&mut r)?;
             let dimensions = three(&mut r)?;
             let angles = three(&mut r)?;
-            collision.push(daolib_sys::TreeObject {
+            collision.push(paragon_assets::TreeObject {
                 kind,
                 position,
                 dimensions,
@@ -909,7 +909,7 @@ pub fn wind_table(install: &Index, game: &Path, layout: &LevelLayout) -> Image {
             install.read(&name).ok()
         })
         .flatten()
-        .and_then(|bytes| daolib_sys::wind_read(&bytes));
+        .and_then(|bytes| paragon_assets::wind_read(&bytes));
     let table = values.and_then(|values| {
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
         for b in BAKE_REVISION
@@ -922,7 +922,7 @@ pub fn wind_table(install: &Index, game: &Path, layout: &LevelLayout) -> Image {
         let dir = cache_dir();
         let path = dir.join(format!("wind-{hash:016x}.pwnd"));
         if !path.exists() {
-            let _phase = daolib_sys::profile::phase("trees: wind baker process");
+            let _phase = paragon_assets::profile::phase("trees: wind baker process");
             let baker = baker()?;
             std::fs::create_dir_all(&dir).ok()?;
             let dll = game.join("bin_ship").join("speedtreert.dll");
@@ -1100,7 +1100,7 @@ struct Parts {
     billboard_maps: (String, String),
     billboard: Option<Billboard>,
     leaf_scalars: [f32; 2],
-    collision: Arc<Vec<daolib_sys::TreeObject>>,
+    collision: Arc<Vec<paragon_assets::TreeObject>>,
 }
 
 /// The trees' collision, which the walk grid's step gives the area's scene (`ground::attach_to_physics_scene`): vanilla
@@ -1111,7 +1111,7 @@ struct Parts {
 /// (0x005C82C0) makes the layout chunk with (the PUSH -0x3 at 0x005C833E); the rooms [`spawn`] is given carry no such
 /// id, so no tree here is held back by it (#169).
 #[derive(Resource, Default)]
-pub struct TreeActors(pub Vec<daolib_sys::TreeActor>);
+pub struct TreeActors(pub Vec<paragon_assets::TreeActor>);
 
 /// Places the level's trees and grass under `root` (the level's root, in the game's space); the collision of those with
 /// any collision object is returned.
@@ -1124,8 +1124,8 @@ pub fn spawn(
     root: Entity,
     look: &AreaLook,
     mut assets: TreeAssets,
-) -> Vec<daolib_sys::TreeActor> {
-    let placed: Vec<([f32; 3], [f32; 4], daolib_sys::PlacedTree)> = rooms
+) -> Vec<paragon_assets::TreeActor> {
+    let placed: Vec<([f32; 3], [f32; 4], paragon_assets::PlacedTree)> = rooms
         .iter()
         .flat_map(|(_, room)| {
             let (at, turn) = room.transform();
@@ -1249,7 +1249,7 @@ pub fn spawn(
         // node's tint into the instance, `SpeedTreeModel::SetInstanceConstants`, 0x0052DFA0, writes it to +0xC5C per
         // part drawn); the level's EnvTreeColorLevelTint is read into the controller list and never reaches the draw.
         if !tree_parts.collision.is_empty() {
-            actors.push(daolib_sys::TreeActor {
+            actors.push(paragon_assets::TreeActor {
                 objects: tree_parts.collision.clone(),
                 at: at.to_array(),
                 yaw: heading,

@@ -24,7 +24,7 @@
 //!   over the mesh's own buffer (`render::dynamic_mesh`), as the game fills its cloth's stream each frame.
 //!
 //! Left: which vertices an attachment to shapes holds (types 1 and 2: PhysX takes the vertices that lie inside the
-//! object's shapes, 0x00830581-0x008306A3). The shapes are the model's `.phy`'s (`daolib_sys::physics_shapes`), each in
+//! object's shapes, 0x00830581-0x008306A3). The shapes are the model's `.phy`'s (`paragon_assets::physics_shapes`), each in
 //! its node's frame, and neither the model's name nor its nodes' places are handed to this module, so the top row of
 //! the sheet in the game's z stands for them ([`top_row`]; the banners' one shape is the pole's capsule over their top
 //! edge, DAOLib dev/SCENE.md section 8). A type-3 vertex is held where it rests, the file's local position on the
@@ -43,7 +43,7 @@ use bevy::camera::primitives::Frustum;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
-use daolib_sys::Cloth;
+use paragon_assets::Cloth;
 use paragon_core::physics::cloth::{Attachment, external_acceleration, held};
 use paragon_core::physics::cloth_wind::{
     ClothWindBlock, GustTrain, bounding_sphere_centre, bounding_sphere_radius, cloth_runs, is_near,
@@ -300,7 +300,7 @@ pub fn set_cloth_simulation_in_tree(
 pub struct LevelClothWind(pub Option<ClothWindBlock>);
 
 /// A `.wnd`'s cloth block as DAOLib read it, as core's plain data.
-pub fn wind_block(read: daolib_sys::ClothWindBlock) -> ClothWindBlock {
+pub fn wind_block(read: paragon_assets::ClothWindBlock) -> ClothWindBlock {
     ClothWindBlock {
         response: read.response,
         response_limit: read.response_limit,
@@ -610,8 +610,8 @@ mod tests {
     }
 
     /// The same, as the install's reader gives it.
-    fn read_to_object() -> Vec<daolib_sys::ClothAttachment> {
-        vec![daolib_sys::ClothAttachment {
+    fn read_to_object() -> Vec<paragon_assets::ClothAttachment> {
+        vec![paragon_assets::ClothAttachment {
             kind: paragon_core::physics::cloth::ATTACH_TO_OBJECT,
             vertex: None,
             two_way: true,

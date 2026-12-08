@@ -1,7 +1,7 @@
 //! The shim over this machine's install: skipped where there is none
 //! (PARAGON_GAME names another).
 
-use daolib_sys::{Index, Mao, Mesh, Model, Room, Strings, Usage};
+use paragon_assets::{Index, Mao, Mesh, Model, Room, Strings, Usage};
 use paragon_formats::gda;
 use std::path::PathBuf;
 
@@ -117,12 +117,12 @@ fn a_made_head_written_as_a_morph_file_reads_back_the_same() {
     let Some(index) = index() else { return };
 
     // A preset with a jaw target moved far, written over character creation's base head (DAOLib #237's morph::Write).
-    let mut preset = daolib_sys::HeadPreset::parse(&index.read("hm_cps_p01.mop").expect("mop")).expect("preset");
+    let mut preset = paragon_assets::HeadPreset::parse(&index.read("hm_cps_p01.mop").expect("mop")).expect("preset");
     preset.set_model("UH_JAW_06a_0", 1.0);
     let base = index.read("hm_pcc_b01.mor").expect("base mor");
     let (made, file) = preset.compose_file(index, &base, "Head_Morph").expect("written");
     assert!(file.starts_with(b"GFF V4.0PC  MORPV0.1"));
-    let read = daolib_sys::Morph::parse(&file).expect("read back");
+    let read = paragon_assets::Morph::parse(&file).expect("read back");
     assert_eq!(read.parts, made.parts);
     assert_eq!(read.tints, made.tints);
     assert_eq!(read.meshes, made.meshes);
@@ -171,12 +171,12 @@ fn a_banners_cloth_and_a_levels_cloth_wind() {
     assert_eq!(cloth.solver_iterations, 5);
     assert_eq!(cloth.attachments.len(), 1);
     assert_eq!(cloth.attachments[0].kind, 1);
-    assert!(cloth.flags & daolib_sys::Cloth::GRAVITY != 0 && cloth.flags & daolib_sys::Cloth::BENDING != 0);
+    assert!(cloth.flags & paragon_assets::Cloth::GRAVITY != 0 && cloth.flags & paragon_assets::Cloth::BENDING != 0);
     assert!(model.cloth(0).is_none() || model.nodes()[0].kind == "nclt");
 
     // Redcliffe's wind (lak200d_13380.wnd, render-49): response 10, limit 7, strength 0, gusts of 2 for 0.1 to 0.2 s
     // every 0.1 to 0.2 s.
-    let wind = daolib_sys::wind_cloth_read(&index.read("lak200d_13380.wnd").expect("wnd")).expect("wind");
+    let wind = paragon_assets::wind_cloth_read(&index.read("lak200d_13380.wnd").expect("wnd")).expect("wind");
     assert_eq!((wind.response, wind.response_limit, wind.strength), (10.0, 7.0, 0.0));
     assert_eq!(wind.gust_strength, [2.0, 2.0]);
     assert!((wind.gust_duration[0] - 0.1).abs() < 1e-6 && (wind.gust_duration[1] - 0.2).abs() < 1e-6);
@@ -185,7 +185,7 @@ fn a_banners_cloth_and_a_levels_cloth_wind() {
 #[test]
 fn a_material_objects_pass_and_defaults() {
     let Some(game) = game() else { return };
-    let materials = daolib_sys::Materials::open(&game).expect("materials.erf");
+    let materials = paragon_assets::Materials::open(&game).expect("materials.erf");
     let pass = materials.pass("Static.mat", "").expect("static's default pass");
     assert_eq!(pass.pixel_shader.to_ascii_lowercase(), "static1.psh");
     let falloff = pass
@@ -207,7 +207,7 @@ fn a_material_objects_pass_and_defaults() {
 #[test]
 fn a_levels_layout() {
     let Some(index) = index() else { return };
-    let level = daolib_sys::LevelLayout::parse(&index.read("lak303d.arl").expect("arl")).expect("parse arl");
+    let level = paragon_assets::LevelLayout::parse(&index.read("lak303d.arl").expect("arl")).expect("parse arl");
     let bloom = level.effect("da_bloom").expect("bloom");
     assert_eq!(bloom.parameter("GlowIntensity"), Some(0.25));
     let fog = level.atmosphere("AtmoFogIntensity").expect("fog");
@@ -225,7 +225,7 @@ fn a_levels_layout() {
 fn a_levels_trees() {
     let Some(index) = index() else { return };
     // The Harrowing's Fade (DAOLib dev/TREES.md): 9 trees listed, 343 placed, of the first five; a tile's far copy (_1) places them again.
-    let level = daolib_sys::LevelLayout::parse(&index.read("oth000d.arl").expect("arl")).expect("parse arl");
+    let level = paragon_assets::LevelLayout::parse(&index.read("oth000d.arl").expect("arl")).expect("parse arl");
     println!("trees {:?}, tint {:?}", level.trees, level.tree_tint);
     assert_eq!(level.trees.len(), 9);
     let mut placed = Vec::new();
@@ -247,7 +247,7 @@ fn a_levels_trees() {
 #[test]
 fn a_walk_cycle() {
     let Some(index) = index() else { return };
-    let clip = daolib_sys::Clip::parse(&index.read("mov.walkf.ani").expect("ani")).expect("parse ani");
+    let clip = paragon_assets::Clip::parse(&index.read("mov.walkf.ani").expect("ani")).expect("parse ani");
     assert!(clip.length > 0.0 && !clip.channels.is_empty());
     let rotations = clip.channels.iter().filter(|c| c.is_rotation).count();
     println!(
@@ -273,7 +273,7 @@ fn a_walk_cycle() {
 #[test]
 fn an_area_objects_own_strings_and_floats() {
     let Some(index) = index() else { return };
-    let area = daolib_sys::Area::parse(&index.read("pre100ar_kings_camp.are").expect("are")).expect("parse are");
+    let area = paragon_assets::Area::parse(&index.read("pre100ar_kings_camp.are").expect("are")).expect("parse are");
     let vet = area
         .triggers
         .iter()
@@ -306,7 +306,7 @@ fn an_area_objects_own_strings_and_floats() {
 #[test]
 fn an_area_objects_own_fields() {
     let Some(index) = index() else { return };
-    let area = daolib_sys::Area::parse(&index.read("cir210ar_tower_level_2.are").expect("are")).expect("parse are");
+    let area = paragon_assets::Area::parse(&index.read("cir210ar_tower_level_2.are").expect("are")).expect("parse are");
     let door = area
         .placeables
         .iter()
@@ -391,7 +391,7 @@ fn are_with_interact_radius(creature: Option<(u32, u32)>, placeable: Option<(u32
 
 /// The InteractRadius of the creature and of the placeable of an `are_with_interact_radius`.
 fn interact_radii(creature: Option<(u32, u32)>, placeable: Option<(u32, u32)>) -> (Option<f32>, Option<f32>) {
-    let area = daolib_sys::Area::parse(&are_with_interact_radius(creature, placeable)).expect("parse the .are");
+    let area = paragon_assets::Area::parse(&are_with_interact_radius(creature, placeable)).expect("parse the .are");
     (
         area.creatures[0].fields.interact_radius,
         area.placeables[0].fields.interact_radius,
@@ -449,7 +449,7 @@ fn a_float_field_of_zero_is_found() {
 /// has, read 0 and false (#275).
 #[test]
 fn an_instance_without_its_fields_keeps_the_templates() {
-    let area = daolib_sys::Area::parse(&bare_are()).expect("parse the bare .are");
+    let area = paragon_assets::Area::parse(&bare_are()).expect("parse the bare .are");
     let (dog, chest) = (&area.creatures[0], &area.placeables[0]);
     assert_eq!(
         (dog.template.as_str(), chest.template.as_str()),
@@ -466,7 +466,7 @@ fn an_instance_without_its_fields_keeps_the_templates() {
 fn a_campaigns_area_lists() {
     let Some(game) = game() else { return };
     let file = game.join("modules").join("single player").join("singleplayer.cif");
-    let campaign = daolib_sys::Campaign::parse(&std::fs::read(file).expect("cif")).expect("parse cif");
+    let campaign = paragon_assets::Campaign::parse(&std::fs::read(file).expect("cif")).expect("parse cif");
     let list_of = |area: &str| {
         campaign
             .areas
@@ -499,7 +499,7 @@ fn the_wisps_crust_effect() {
     assert!(torch.sizes[0].1 < torch.sizes[1].1 && torch.sizes[1].1 < torch.sizes[2].1);
     assert_eq!(index.effect_row(90091).expect("row 90091").tint.trim(), "4283203583");
 
-    let effect = daolib_sys::Effect::parse(&index.read("fxc_wisp_c.mmh").expect("mmh")).expect("an effect's model");
+    let effect = paragon_assets::Effect::parse(&index.read("fxc_wisp_c.mmh").expect("mmh")).expect("an effect's model");
     let hook = effect.find("CrustHook1").expect("its hook");
     assert_eq!(hook.crust_hook, Some(1));
     let glow = effect
@@ -534,7 +534,7 @@ fn the_wisps_crust_effect() {
     );
     assert_eq!(index.anim_clip_in_tree("fxc_wisp_c.anb", 502), None);
     let events =
-        daolib_sys::clip_events(&index.read("fxc_wisp_c.cess.evt").expect("evt")).expect("the cessation's events");
+        paragon_assets::clip_events(&index.read("fxc_wisp_c.cess.evt").expect("evt")).expect("the cessation's events");
     assert!(
         events
             .iter()
@@ -542,7 +542,7 @@ fn the_wisps_crust_effect() {
     );
 
     // A mesh spawn volume carries its own points and triangles (fxa_lit_cone_c's CO_Mesh*).
-    let cone = daolib_sys::Effect::parse(&index.read("fxa_lit_cone_c.mmh").expect("cone")).expect("cone");
+    let cone = paragon_assets::Effect::parse(&index.read("fxa_lit_cone_c.mmh").expect("cone")).expect("cone");
     let mesh = cone
         .items
         .iter()
@@ -553,7 +553,7 @@ fn the_wisps_crust_effect() {
     assert!(mesh.indices.iter().all(|&i| usize::from(i) < mesh.points.len()));
 
     // A creature's own model gives its hooks the same way.
-    let wisp = daolib_sys::Effect::parse(&index.read("cn_wispa_0.mmh").expect("cn_wispa_0")).expect("a model");
+    let wisp = paragon_assets::Effect::parse(&index.read("cn_wispa_0.mmh").expect("cn_wispa_0")).expect("a model");
     assert!(wisp.items.iter().any(|i| i.crust_hook == Some(1)));
 }
 
@@ -562,7 +562,7 @@ fn the_wisps_crust_effect() {
 #[test]
 fn the_towers_collision() {
     let Some(index) = index() else { return };
-    let mut scene = daolib_sys::Collision::new();
+    let mut scene = paragon_assets::Collision::new();
     let shapes = scene
         .add_level(&index.read("lak303d.opf").expect("opf"))
         .expect("shapes");
@@ -590,11 +590,11 @@ fn the_towers_collision() {
 #[test]
 fn the_towers_rooms_by_the_ray_down() {
     let Some(index) = index() else { return };
-    let mut scene = daolib_sys::Collision::new();
+    let mut scene = paragon_assets::Collision::new();
     scene
         .add_level(&index.read("lak303d.opf").expect("opf"))
         .expect("shapes");
-    let layout = daolib_sys::LevelLayout::parse(&index.read("lak303d.arl").expect("arl")).expect("layout");
+    let layout = paragon_assets::LevelLayout::parse(&index.read("lak303d.arl").expect("arl")).expect("layout");
     assert!(layout.rooms.len() > 5, "{} rooms", layout.rooms.len());
     let ids: Vec<i32> = layout.rooms.iter().map(|r| r.0).collect();
     let mut found = std::collections::BTreeSet::new();
@@ -615,8 +615,9 @@ fn the_towers_rooms_by_the_ray_down() {
     // Each room's definition loads, and what it sees is rooms of the list.
     let mut seeing = 0;
     for (id, file) in &layout.rooms {
-        let room = daolib_sys::Room::parse(&index.read(&format!("{}.rml", file.to_ascii_lowercase())).expect("rml"))
-            .expect("room");
+        let room =
+            paragon_assets::Room::parse(&index.read(&format!("{}.rml", file.to_ascii_lowercase())).expect("rml"))
+                .expect("room");
         let sees = room.sees();
         assert!(
             sees.iter().all(|s| ids.contains(&(*s as i32))),
@@ -633,12 +634,12 @@ fn the_towers_rooms_by_the_ray_down() {
 #[ignore]
 fn the_towers_floor_against_the_grid() {
     let Some(index) = index() else { return };
-    let mut scene = daolib_sys::Collision::new();
+    let mut scene = paragon_assets::Collision::new();
     let level = std::env::var("PARAGON_LEVEL").unwrap_or_else(|_| "lak303d".into());
     scene
         .add_level(&index.read(&format!("{level}.opf")).expect("opf"))
         .expect("shapes");
-    let grid = daolib_sys::Grid::parse(&index.read(&format!("{level}.arl")).expect("arl")).expect("grid");
+    let grid = paragon_assets::Grid::parse(&index.read(&format!("{level}.arl")).expect("arl")).expect("grid");
     let mask = if scene.level_meets(0x0200_0000) {
         0x0200_0000
     } else {
@@ -682,12 +683,12 @@ fn the_wilds_creatures_stand_on_its_binary_physics() {
         index.read("ost100d.opf").is_err(),
         "the Wilds' level was expected to have no .opf"
     );
-    let grid = daolib_sys::Grid::parse(&index.read("ost100d.arl").expect("arl")).expect("grid");
+    let grid = paragon_assets::Grid::parse(&index.read("ost100d.arl").expect("arl")).expect("grid");
     assert!(!grid.collision.is_empty(), "no EnvStatPhysData");
-    let mut scene = daolib_sys::Collision::new();
+    let mut scene = paragon_assets::Collision::new();
     let shapes = scene.add_level(&grid.collision).expect("shapes");
     assert!(shapes > 100, "{shapes} shapes");
-    let area = daolib_sys::Area::parse(&index.read("pre200ar_korcari_wilds.are").expect("are")).expect("area");
+    let area = paragon_assets::Area::parse(&index.read("pre200ar_korcari_wilds.are").expect("are")).expect("area");
     let (mut near, mut total) = (0, 0);
     for c in &area.creatures {
         let [x, y, z] = c.at;
@@ -702,7 +703,7 @@ fn the_wilds_creatures_stand_on_its_binary_physics() {
     assert!(total > 50, "{total} creatures");
     // GroundHeight's mask follows the layout's EnvAreaChunkIsChunk (3122): the Wilds is chunked, so its ray is 0x24
     // and meets that ground too; the tower, an interior, is not.
-    let layout = |l: &str| daolib_sys::LevelLayout::parse(&index.read(&format!("{l}.arl")).expect("arl")).expect(l);
+    let layout = |l: &str| paragon_assets::LevelLayout::parse(&index.read(&format!("{l}.arl")).expect("arl")).expect(l);
     assert!(layout("ost100d").chunked);
     assert!(!layout("lak303d").chunked);
     let under_0x24 = area
@@ -786,7 +787,7 @@ fn a_room_models_default_animation_is_its_trees_node() {
     for name in &rooms {
         let bytes = index.read(name).expect("room");
         let models = Room::parse(&bytes).expect("parse room").models();
-        let generic = daolib_sys::Gff4::parse(&bytes).expect("a GFF4 room");
+        let generic = paragon_assets::Gff4::parse(&bytes).expect("a GFF4 room");
         let listed = generic.root().expect("the top struct").list(ROOM_MODELS);
         assert_eq!(models.len(), listed.len(), "{name}");
         for (placed, record) in models.iter().zip(&listed) {
@@ -803,7 +804,7 @@ fn a_room_models_default_animation_is_its_trees_node() {
                 continue;
             }
             let tree = index.read(&format!("{}.anb", placed.blend_tree)).expect("its tree");
-            let node = daolib_sys::RoomAnimTree::parse(&tree)
+            let node = paragon_assets::RoomAnimTree::parse(&tree)
                 .expect("parse its tree")
                 .find(&placed.default_animation)
                 .unwrap_or_else(|| panic!("{name}: {} has no node {}", placed.blend_tree, placed.default_animation));
@@ -829,7 +830,7 @@ fn a_room_models_default_animation_is_its_trees_node() {
 fn a_capsule_inside_the_scarecrow_overlaps_it() {
     let Some(index) = index() else { return };
     let phy = index.read("plc_fadob04_0.phy").expect("the scarecrow's shapes");
-    let mut scene = daolib_sys::Collision::new();
+    let mut scene = paragon_assets::Collision::new();
     let at = [126.83f32, 72.42, 19.16];
     let prop = scene.add_prop(&phy, &[], at, [0.0, 0.0, 0.0, 1.0]).expect("shapes");
     let mask = 0x0201_1134;
@@ -894,7 +895,7 @@ fn the_list_scripts_tables_parts_of_the_add_ins() {
     else {
         return;
     };
-    let documents = daolib_sys::documents_folder()
+    let documents = paragon_assets::documents_folder()
         .map(|d| d.join("BioWare").join("Dragon Age"))
         .filter(|d| d.is_dir());
     let cache = std::env::temp_dir().join("paragon-index");
@@ -944,13 +945,13 @@ fn an_addins_string_is_found_where_the_addins_are_given() {
         eprintln!("PARAGON_ADDINS is unset: the add-ins' tables are not read, test skipped");
         return;
     };
-    let documents = daolib_sys::documents_folder().map(|d| d.join("BioWare").join("Dragon Age"));
+    let documents = paragon_assets::documents_folder().map(|d| d.join("BioWare").join("Dragon Age"));
     let cache = std::env::temp_dir().join("paragon-index");
     let index = Index::build_with_copies(&game, documents.as_deref(), Some(&cache), Some(&copies)).expect("index");
     let strings = Strings::build(&index, false).expect("strings");
     // An item of an add-in, in the table of its own.
     let found = strings
-        .lookup_in(408_419, daolib_sys::TableKind::Any)
+        .lookup_in(408_419, paragon_assets::TableKind::Any)
         .expect("an add-in's string");
     assert_eq!(found.0, "Cailan's Breastplate");
     assert!(!strings.tables()[found.1].0.starts_with("core_"));
@@ -962,7 +963,7 @@ fn an_addins_string_is_found_where_the_addins_are_given() {
 fn a_mesh_shaped_placeable_is_met_and_cooked_once() {
     let Some(index) = index() else { return };
     let phy = index.read("plc_bonepile_01_0.phy").expect("the bone pile's shapes");
-    let mut scene = daolib_sys::Collision::new();
+    let mut scene = paragon_assets::Collision::new();
     let a = [10.0f32, 20.0, 5.0];
     let b = [30.0f32, 20.0, 5.0];
     let first = scene
@@ -1019,16 +1020,16 @@ fn a_mesh_shaped_placeable_is_met_and_cooked_once() {
 fn a_mesh_shaped_placeable_blocks_the_character_controller() {
     let Some(index) = index() else { return };
     let phy = index.read("plc_shelf_01_0.phy").expect("the shelf's shapes");
-    let mut scene = daolib_sys::Collision::new();
+    let mut scene = paragon_assets::Collision::new();
     let at = [0.0f32, 0.0, 0.0];
     let prop = scene
         .add_prop(&phy, &[], at, [0.0, 0.0, 0.0, 1.0])
         .expect("a mesh shape");
     let mask = scene.prop_own_mask(prop);
-    let walk = |scene: &mut daolib_sys::Collision, from: [f32; 3], motion: [f32; 3]| {
+    let walk = |scene: &mut paragon_assets::Collision, from: [f32; 3], motion: [f32; 3]| {
         scene
             .move_controller(
-                daolib_sys::ControllerMove {
+                paragon_assets::ControllerMove {
                     centre: from,
                     radius: 0.3,
                     height: 1.0,
@@ -1070,7 +1071,7 @@ fn a_mesh_shaped_placeable_blocks_the_character_controller() {
 #[test]
 fn a_stop_clips_root_motion() {
     let Some(index) = index() else { return };
-    let stop = daolib_sys::Gad::parse(&index.read("mh_m.mov_wf_p_lfoot.gad").expect("gad")).expect("parse gad");
+    let stop = paragon_assets::Gad::parse(&index.read("mh_m.mov_wf_p_lfoot.gad").expect("gad")).expect("parse gad");
     assert!(stop.has_gob_anim());
     assert!((stop.length() - 1.033).abs() < 0.01, "{}", stop.length());
     let travel = stop.travel();
@@ -1078,7 +1079,7 @@ fn a_stop_clips_root_motion() {
     assert!(stop.yaw_degrees().abs() < 1.0);
     let half = stop.position_at(stop.length() / 2.0).expect("a translation key");
     assert!(half[1] > 0.0 && half[1] < 0.813);
-    let walk = daolib_sys::Gad::parse(&index.read("mh_m.mov_wf.gad").expect("gad")).expect("parse gad");
+    let walk = paragon_assets::Gad::parse(&index.read("mh_m.mov_wf.gad").expect("gad")).expect("parse gad");
     assert!(walk.position_at(0.5).is_none());
 }
 
@@ -1097,7 +1098,7 @@ fn a_placeables_shape_gives_its_models_sound_material() {
         let (Ok(phy), Ok(mmh)) = (index.read(&format!("{name}.phy")), index.read(&format!("{name}.mmh"))) else {
             continue;
         };
-        let mut scene = daolib_sys::Collision::new();
+        let mut scene = paragon_assets::Collision::new();
         if scene.add_prop(&phy, &mmh, [0.0; 3], [0.0, 0.0, 0.0, 1.0]).is_none() {
             continue;
         }
@@ -1126,7 +1127,7 @@ fn validate_0x00503240_the_installs_own_shaders_load() {
     let (Some(game), Some(index)) = (game(), index()) else {
         return;
     };
-    let materials = daolib_sys::Materials::open(&game).expect("materials.erf");
+    let materials = paragon_assets::Materials::open(&game).expect("materials.erf");
     let found = |resource: &str| index.has(resource);
     for definition in ["Static.mat", "Character.mat", "Weapon.mat", "Default_Miss01.mat"] {
         assert!(materials.valid(definition, Some(&found)), "{definition}");
@@ -1155,7 +1156,7 @@ fn validate_0x00503240_the_installs_own_shaders_load() {
 #[test]
 fn validate_0x00503240_a_material_with_no_semantic_that_loads_is_not_valid() {
     let Some(game) = game() else { return };
-    let materials = daolib_sys::Materials::open(&game).expect("materials.erf");
+    let materials = paragon_assets::Materials::open(&game).expect("materials.erf");
     let without = |resource: &str| resource != "defaultvertexshader.vsh.fxo";
     assert!(!materials.valid("Default_Miss01.mat", Some(&without)));
     let all = materials
@@ -1171,7 +1172,7 @@ fn validate_0x00503240_a_material_with_no_semantic_that_loads_is_not_valid() {
 #[test]
 fn validate_0x00503240_an_invalid_semantic_beside_a_valid_one_keeps_the_material() {
     let Some(game) = game() else { return };
-    let materials = daolib_sys::Materials::open(&game).expect("materials.erf");
+    let materials = paragon_assets::Materials::open(&game).expect("materials.erf");
     let without = |resource: &str| resource != "weapon1.psh.fxo";
     assert!(materials.valid("Weapon.mat", Some(&without)));
     let all = materials.semantics("Weapon.mat", Some(&without)).expect("semantics");
@@ -1198,7 +1199,7 @@ fn validate_0x00503240_an_invalid_semantic_beside_a_valid_one_keeps_the_material
 #[test]
 fn the_draw_order_puts_the_sky_then_the_water_before_the_transparent_geometry() {
     let Some(game) = game() else { return };
-    let materials = daolib_sys::Materials::open(&game).expect("materials.erf");
+    let materials = paragon_assets::Materials::open(&game).expect("materials.erf");
     let groups = materials.draw_groups();
     println!("{groups:?}");
     let of = |definition: &str, semantic: &str| materials.draw_group(definition, semantic);
@@ -1216,7 +1217,7 @@ fn the_draw_order_puts_the_sky_then_the_water_before_the_transparent_geometry() 
 #[test]
 fn a_pass_states_values_are_its_file_over_the_defaults() {
     let Some(game) = game() else { return };
-    let materials = daolib_sys::Materials::open(&game).expect("materials.erf");
+    let materials = paragon_assets::Materials::open(&game).expect("materials.erf");
     let state = materials.state("Clouds.sta").expect("Clouds.sta");
     // sta::DeviceState: 11 AlphaBlendEnable, 5 SrcBlend, 6 DestBlend, 7 CullMode, 3 ZWriteEnable, 32 ColorWriteMask.
     // sta::DeviceValue: 12 BlendSrcAlpha, 13 BlendInvSrcAlpha, 23 CullNone.
@@ -1239,9 +1240,9 @@ fn a_pass_states_values_are_its_file_over_the_defaults() {
 #[test]
 fn a_texture_takes_its_passs_sampler_at_the_unit_its_shader_binds() {
     let Some(game) = game() else { return };
-    let materials = daolib_sys::Materials::open(&game).expect("materials.erf");
+    let materials = paragon_assets::Materials::open(&game).expect("materials.erf");
     // sta::SamplerType: 0 AddressU, 1 AddressV, 11 BorderColor; sta::SamplerValue: 2 TEXADD_CLAMP, 3 TEXADD_BORDER.
-    let sampler = |pass: &daolib_sys::Pass, name: &str| {
+    let sampler = |pass: &paragon_assets::Pass, name: &str| {
         let found = pass.parameters.iter().find(|p| p.name.eq_ignore_ascii_case(name));
         found.unwrap_or_else(|| panic!("{name} in {pass:?}")).sampler
     };
@@ -1262,7 +1263,7 @@ fn a_texture_takes_its_passs_sampler_at_the_unit_its_shader_binds() {
 #[test]
 fn an_unset_parameter_comes_from_any_pass_of_the_definition() {
     let Some(game) = game() else { return };
-    let materials = daolib_sys::Materials::open(&game).expect("materials.erf");
+    let materials = paragon_assets::Materials::open(&game).expect("materials.erf");
     let pass = materials.pass("HairAlpha.mat", "").expect("hair's default pass");
     let hair = pass
         .parameters
@@ -1385,7 +1386,10 @@ fn an_add_ins_title_is_its_text_in_the_language() {
 /// Placeables of the install whose shapes are all primitives under one node (one actor: `ObjectNode::CreatePhysicsActors`
 /// 0x0055E310 makes one per node) and carry at least two different masks, with their shapes: the ones whose groups masks
 /// an OR can tell apart from any single shape's.
-fn placeables_of_mixed_masks(index: &Index, wanted: usize) -> Vec<(String, Vec<u8>, Vec<daolib_sys::PhysicsShape>)> {
+fn placeables_of_mixed_masks(
+    index: &Index,
+    wanted: usize,
+) -> Vec<(String, Vec<u8>, Vec<paragon_assets::PhysicsShape>)> {
     let mut names: Vec<String> = index
         .names()
         .filter(|n| n.starts_with("plc_") && n.ends_with(".phy"))
@@ -1395,8 +1399,8 @@ fn placeables_of_mixed_masks(index: &Index, wanted: usize) -> Vec<(String, Vec<u
         .into_iter()
         .filter_map(|name| {
             let phy = index.read(&name).ok()?;
-            let shapes = daolib_sys::physics_shapes(&phy);
-            let primitive = shapes.iter().all(|s| s.kind != daolib_sys::ShapeKind::Other);
+            let shapes = paragon_assets::physics_shapes(&phy);
+            let primitive = shapes.iter().all(|s| s.kind != paragon_assets::ShapeKind::Other);
             let mixed = shapes.iter().any(|s| s.mask != shapes[0].mask);
             let one_node = shapes.iter().all(|s| s.node == shapes[0].node);
             (!shapes.is_empty() && primitive && mixed && one_node).then_some((name, phy, shapes))
@@ -1414,7 +1418,7 @@ fn physics_actor_get_groups_mask_ors_every_shapes_bits0() {
     let found = placeables_of_mixed_masks(index, 12);
     assert!(!found.is_empty(), "the install has placeables of mixed masks");
     for (name, phy, shapes) in found {
-        let mut scene = daolib_sys::Collision::new();
+        let mut scene = paragon_assets::Collision::new();
         let prop = scene
             .add_prop(&phy, &[], [0.0; 3], [0.0, 0.0, 0.0, 1.0])
             .unwrap_or_else(|| panic!("{name}'s shapes"));
@@ -1430,7 +1434,7 @@ fn physics_actor_get_groups_mask_ors_every_shapes_bits0() {
 fn physics_actor_get_groups_mask_changes_no_shape() {
     let Some(index) = index() else { return };
     let phy = index.read("plc_fadob04_0.phy").expect("the scarecrow's shapes");
-    let mut scene = daolib_sys::Collision::new();
+    let mut scene = paragon_assets::Collision::new();
     let at = [0.0f32, 0.0, 0.0];
     let prop = scene.add_prop(&phy, &[], at, [0.0, 0.0, 0.0, 1.0]).expect("shapes");
     let first = scene.prop_own_mask(prop);
@@ -1449,7 +1453,7 @@ fn physics_actor_get_groups_mask_changes_no_shape() {
 fn physics_actor_get_groups_mask_is_kept_across_a_written_mask() {
     let Some(index) = index() else { return };
     let phy = index.read("plc_fadob04_0.phy").expect("the scarecrow's shapes");
-    let mut scene = daolib_sys::Collision::new();
+    let mut scene = paragon_assets::Collision::new();
     let at = [0.0f32, 0.0, 0.0];
     let prop = scene.add_prop(&phy, &[], at, [0.0, 0.0, 0.0, 1.0]).expect("shapes");
     let own = scene.prop_own_mask(prop);
@@ -1474,7 +1478,7 @@ struct ActorMasks {
 /// The model's nodes in the order their actors are made: each node's children (in the model's order) before the node
 /// (`ObjectNode::CreatePhysicsActors` 0x0055E310 asks the children's slot 0x54 first, then makes its own through
 /// `PhysicsObject::CreateActor` 0x00839DA0, which appends it).
-fn actor_order(nodes: &[daolib_sys::Node]) -> Vec<usize> {
+fn actor_order(nodes: &[paragon_assets::Node]) -> Vec<usize> {
     fn visit(children: &[Vec<usize>], at: usize, out: &mut Vec<usize>) {
         for &child in &children[at] {
             visit(children, child, out);
@@ -1508,13 +1512,13 @@ fn placeables_by_actor(index: &Index) -> Vec<ActorMasks> {
         .into_iter()
         .filter_map(|name| {
             let phy = index.read(&name).ok()?;
-            let shapes = daolib_sys::physics_shapes(&phy);
-            if shapes.is_empty() || shapes.iter().any(|s| s.kind == daolib_sys::ShapeKind::Other) {
+            let shapes = paragon_assets::physics_shapes(&phy);
+            if shapes.is_empty() || shapes.iter().any(|s| s.kind == paragon_assets::ShapeKind::Other) {
                 return None;
             }
             let mmh = index.read(&name.replace(".phy", ".mmh")).ok()?;
             let nodes = Model::parse(&mmh).ok()?.nodes();
-            let held = |node: &daolib_sys::Node| shapes.iter().any(|s| s.node == node.name);
+            let held = |node: &paragon_assets::Node| shapes.iter().any(|s| s.node == node.name);
             if !shapes
                 .iter()
                 .all(|s| nodes.iter().filter(|n| n.name == s.node).count() == 1)
@@ -1547,7 +1551,7 @@ fn physics_object_get_groups_mask_is_the_first_actors_mask_not_zero() {
     for p in placeables {
         let first = p.actors.iter().copied().find(|&m| m != 0).unwrap_or(0);
         assert_eq!(
-            daolib_sys::physics_object_get_groups_mask(&p.phy, &p.mmh),
+            paragon_assets::physics_object_get_groups_mask(&p.phy, &p.mmh),
             first,
             "{}: {:x?}",
             p.name,
@@ -1568,7 +1572,7 @@ fn physics_object_get_groups_mask_takes_the_earlier_actor_alone() {
         if masks.iter().all(|&m| m == first) {
             continue;
         }
-        let mask = daolib_sys::physics_object_get_groups_mask(&p.phy, &p.mmh);
+        let mask = paragon_assets::physics_object_get_groups_mask(&p.phy, &p.mmh);
         assert_eq!(mask, first, "{}: {:x?}", p.name, p.actors);
         let later = masks[1..].iter().fold(0, |m, &s| m | s);
         assert_eq!(mask & later & !first, 0, "{}: a later actor's bit", p.name);
@@ -1582,7 +1586,7 @@ fn physics_object_get_groups_mask_takes_the_earlier_actor_alone() {
 fn physics_object_get_groups_mask_skips_actors_of_mask_zero() {
     let Some(index) = index() else { return };
     for p in placeables_by_actor(index) {
-        let mask = daolib_sys::physics_object_get_groups_mask(&p.phy, &p.mmh);
+        let mask = paragon_assets::physics_object_get_groups_mask(&p.phy, &p.mmh);
         match p.actors.iter().position(|&m| m != 0) {
             None => assert_eq!(mask, 0, "{}: no actor of a mask", p.name),
             Some(at) => assert_eq!(mask, p.actors[at], "{}: past {at} actors of mask 0", p.name),
@@ -1598,11 +1602,11 @@ fn physics_object_get_groups_mask_is_one_actors_shapes_alone() {
     let Some(index) = index() else { return };
     let mut less = 0;
     for p in placeables_by_actor(index) {
-        let mask = daolib_sys::physics_object_get_groups_mask(&p.phy, &p.mmh);
+        let mask = paragon_assets::physics_object_get_groups_mask(&p.phy, &p.mmh);
         if mask == 0 {
             continue;
         }
-        let shapes = daolib_sys::physics_shapes(&p.phy);
+        let shapes = paragon_assets::physics_shapes(&p.phy);
         let of_node = |node: &str| shapes.iter().filter(|s| s.node == node).fold(0, |m, s| m | s.mask);
         assert!(
             shapes.iter().any(|s| of_node(&s.node) == mask),
@@ -1628,25 +1632,25 @@ fn physics_object_get_groups_mask_changes_nothing() {
         .iter()
         .find(|p| p.actors.len() >= 2 && p.actors.iter().any(|&m| m != 0))
         .expect("a placeable of two actors with a mask");
-    let mut scene = daolib_sys::Collision::new();
+    let mut scene = paragon_assets::Collision::new();
     let prop = scene
         .add_prop(&p.phy, &p.mmh, [0.0; 3], [0.0, 0.0, 0.0, 1.0])
         .expect("shapes");
-    let own: Vec<u32> = daolib_sys::physics_shapes(&p.phy).iter().map(|s| s.mask).collect();
-    let mask = daolib_sys::physics_object_get_groups_mask(&p.phy, &p.mmh);
+    let own: Vec<u32> = paragon_assets::physics_shapes(&p.phy).iter().map(|s| s.mask).collect();
+    let mask = paragon_assets::physics_object_get_groups_mask(&p.phy, &p.mmh);
     assert_ne!(mask, 0, "{}", p.name);
-    assert_eq!(daolib_sys::physics_object_get_groups_mask(&p.phy, &p.mmh), mask);
-    let after: Vec<u32> = daolib_sys::physics_shapes(&p.phy).iter().map(|s| s.mask).collect();
+    assert_eq!(paragon_assets::physics_object_get_groups_mask(&p.phy, &p.mmh), mask);
+    let after: Vec<u32> = paragon_assets::physics_shapes(&p.phy).iter().map(|s| s.mask).collect();
     assert_eq!(after, own, "{}: the shapes' own masks", p.name);
     scene.set_prop_mask(prop, 1);
-    assert_eq!(daolib_sys::physics_object_get_groups_mask(&p.phy, &p.mmh), mask);
+    assert_eq!(paragon_assets::physics_object_get_groups_mask(&p.phy, &p.mmh), mask);
     scene.set_prop_mask(prop, mask);
 }
 
 /// The scarecrow of the Harrowing (`plc_fadob04_0.phy`, solid shapes) and the shelf (`plc_shelf_01_0.phy`, a triangle
 /// mesh), each placed in one scene, with the OR of their own masks and the lowest bit neither has.
 struct MaskScene {
-    scene: daolib_sys::Collision,
+    scene: paragon_assets::Collision,
     scarecrow: (u32, [f32; 3]),
     shelf: u32,
     own: u32,
@@ -1655,7 +1659,7 @@ struct MaskScene {
 
 fn mask_scene() -> Option<MaskScene> {
     let index = index()?;
-    let mut scene = daolib_sys::Collision::new();
+    let mut scene = paragon_assets::Collision::new();
     let at = [126.83f32, 72.42, 19.16];
     let phy = index.read("plc_fadob04_0.phy").expect("the scarecrow's shapes");
     let scarecrow = scene.add_prop(&phy, &[], at, [0.0, 0.0, 0.0, 1.0]).expect("shapes");

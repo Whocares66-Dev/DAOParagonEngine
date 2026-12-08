@@ -62,7 +62,7 @@ use std::sync::Arc;
 /// A world with no creation and no save (a level or an area started directly) keeps the hero this makes: with its
 /// template's appearance it is drawn as itself, with its trees and the pause its commands are carried out from (#276:
 /// with none, it was drawn as a bare model with no performer, and its commands never began).
-pub fn hero_template_script(world: &mut World, install: &daolib_sys::Index, hero: u32, template: &str) -> bool {
+pub fn hero_template_script(world: &mut World, install: &paragon_assets::Index, hero: u32, template: &str) -> bool {
     let Some(t) = paragon_data::templates::template_script(install, &format!("{template}.utc")) else {
         return false;
     };
@@ -103,11 +103,11 @@ pub fn hero_template_script(world: &mut World, install: &daolib_sys::Index, hero
 /// A creature template's looks laid over a creature, as `CCCreature::Load` reads them from the template that
 /// `CCPlayer::LoadCreatureFromTemplate` (0x0069D790) opens: its `Appearance Data`'s appearance and gender, and its
 /// race. A save's record laid over after replaces them; creation's choices change them through the scripts.
-pub fn lay_template_looks(world: &mut World, install: &daolib_sys::Index, creature: u32, template: &str) {
+pub fn lay_template_looks(world: &mut World, install: &paragon_assets::Index, creature: u32, template: &str) {
     let Ok(bytes) = install.read(&format!("{template}.utc")) else {
         return;
     };
-    let resolved = daolib_sys::Resolved::resolve(install, &bytes).ok();
+    let resolved = paragon_assets::Resolved::resolve(install, &bytes).ok();
     let race = paragon_formats::template::Template::parse(&bytes)
         .ok()
         .and_then(|g| g.creature().race());
@@ -133,8 +133,8 @@ pub fn lay_template_looks(world: &mut World, install: &daolib_sys::Index, creatu
 /// The script world of a new game: its module takes the campaign's script and variables (the single player campaign's
 /// `modules/single player/singleplayer.cif`, read by paragon-formats' `campaign`, and the enabled add-ins' files that
 /// extend it): sp_module, which MODULE_LOAD and MODULE_START go to.
-pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) -> World {
-    let _phase = daolib_sys::profile::phase("world_of_campaign");
+pub fn world_of_campaign(game: &std::path::Path, install: &paragon_assets::Index) -> World {
+    let _phase = paragon_assets::profile::phase("world_of_campaign");
     let mut world = World::default();
     // The hero is the engine's player creature, default_player.utc's (its event script
     // player_core and its variables), which character creation then changes in place.
@@ -244,7 +244,7 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
 /// An area list's file's Area_List (`<list>.lst`, GFF V3.2: the `CResLST` a `CSAreaList` is, 0x006FA260), its elements
 /// in order, each its Area_Name and its Area_ID where it has them (`CSAreaList::ReadAreas` 0x006FBFF0 reads the two at
 /// 0x006FC130 and 0x006FC0F8; `transition::read_areas` makes the entries). None for a list with no file.
-fn area_list_elements(install: &daolib_sys::Index, list: &str) -> Option<Vec<(Option<String>, Option<u32>)>> {
+fn area_list_elements(install: &paragon_assets::Index, list: &str) -> Option<Vec<(Option<String>, Option<u32>)>> {
     let bytes = install.read(&format!("{list}.lst")).ok()?;
     let root = paragon_formats::gff3::File::parse(&bytes).ok()?.root();
     // Every element the list counts, one that names no struct of the file as one of neither field.
@@ -294,7 +294,7 @@ const TABLE_ACHIEVEMENTS: i32 = 268;
 /// 0x0048A030 at a save's last step and the end), and that file, when there is one, is what the world starts from: it
 /// holds what the original gave and what play added since. Which account the engine asks for (`LoadProfile` 0x00481D30)
 /// is inferred [I]: the one `lastUsed` names, else the first, as 0x00480440 falls back.
-fn seed_achievements(world: &mut World, install: &daolib_sys::Index) {
+fn seed_achievements(world: &mut World, install: &paragon_assets::Index) {
     let own = crate::save::profile::profile_file();
     if let Some(profile) = crate::save::profile::OwnProfile::read(&own) {
         profile.apply(world.interface_mut());
@@ -306,7 +306,7 @@ fn seed_achievements(world: &mut World, install: &daolib_sys::Index) {
         );
         return;
     }
-    let Some(profile) = daolib_sys::Profile::read_player() else {
+    let Some(profile) = paragon_assets::Profile::read_player() else {
         return;
     };
     let ui = world.interface_mut();
@@ -427,7 +427,7 @@ impl ScriptCache {
 /// the exe's one `CVirtualMachine`): what core runs an event with when it is raised at once inside a call that was
 /// handed no scripts (`World::deliver_now`, `AIMaster::DeliverNow` 0x0064AD80).
 pub(crate) struct InstallHost {
-    install: Arc<daolib_sys::Index>,
+    install: Arc<paragon_assets::Index>,
     talks: Option<crate::conversation::dialogue::talks::Talks>,
     cache: ScriptCache,
 }
@@ -476,7 +476,7 @@ fn ensure_script_host(world: &mut bevy::ecs::world::World, mut with_talks: Local
 /// `RunLineConditionScript`'s at 0x007F04FA): the int it returns, if it returns one.
 pub(crate) fn run_now_in(
     world: &mut World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     name: &str,
@@ -516,7 +516,7 @@ pub(crate) fn run_now_in(
 /// scripts wrote. Events they queue in turn are left for the dispatcher.
 pub fn event_now(
     world: &mut World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     target: u32,
@@ -532,7 +532,7 @@ pub fn event_now(
 /// target event is run through the seam (scripting/rules.rs).
 pub fn event_now_with(
     world: &mut World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     target: u32,
@@ -570,7 +570,7 @@ pub fn event_now_with(
 #[cfg(feature = "remote")]
 pub(crate) fn queue_player_order(
     world: &mut World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     object: u32,
@@ -596,7 +596,7 @@ pub(crate) fn queue_player_order(
 /// `CCObject::RunEventScript` (0x00698960) runs them, and commands.gda's add behaviours are read.
 pub(crate) fn with_world_functions<T>(
     world: &mut paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     call: impl FnOnce(&mut paragon_core::scripting::commands::Functions<'_>) -> T,
@@ -916,7 +916,7 @@ fn tutorial_option(
 /// Where the dispatcher finds scripts: the install's `.ncs`, decoded by core (DAOLib #166) and
 /// taken by the machine, each once; one that does not read or decode is named in the log once.
 struct InstallScripts<'a> {
-    install: &'a daolib_sys::Index,
+    install: &'a paragon_assets::Index,
     cache: &'a std::sync::Mutex<HashMap<String, Option<Arc<paragon_core::scripting::machine::Script>>>>,
 }
 
@@ -953,10 +953,13 @@ impl paragon_core::scripting::events::Scripts for InstallScripts<'_> {
 }
 
 /// A script from the install: its instructions decoded and each taken as the machine's.
-fn load_script(install: &daolib_sys::Index, name: &str) -> Result<paragon_core::scripting::machine::Script, String> {
+fn load_script(
+    install: &paragon_assets::Index,
+    name: &str,
+) -> Result<paragon_core::scripting::machine::Script, String> {
     let ncs = install
         .read(&format!("{name}.ncs"))
-        .and_then(|b| daolib_sys::Ncs::parse(&b))
+        .and_then(|b| paragon_assets::Ncs::parse(&b))
         .map_err(|e| e.to_string())?;
     if !ncs.whole {
         return Err(format!("decoded only to {}", ncs.stopped));

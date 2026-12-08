@@ -10,7 +10,7 @@ use crate::world::level::lights::ObjectLighting;
 use crate::world::level::loader::Loader;
 use crate::world::level::material_object::{MaterialObject, StaticKey};
 use bevy::prelude::*;
-use daolib_sys::LightmapPart;
+use paragon_assets::LightmapPart;
 use paragon_core::rendering::material_instance::StaticVariant;
 
 /// An area's sun as a material's uniforms: the direction the light travels, in Bevy's space and normalised, and its
@@ -39,8 +39,8 @@ impl Loader<'_> {
     /// texture variant ([`variant_told`]); one not told keeps the empty variant its instantiation bound (0x0057D23E).
     pub(super) fn room_lightmap(
         &mut self,
-        placed: &daolib_sys::Placed,
-        mesh: &daolib_sys::MeshRef,
+        placed: &paragon_assets::Placed,
+        mesh: &paragon_assets::MeshRef,
         told: bool,
     ) -> Option<LightmapPart> {
         use paragon_core::rendering::material_instance::node::{
@@ -70,7 +70,7 @@ impl Loader<'_> {
         part: Option<&LightmapPart>,
         lighting: &ObjectLighting,
     ) -> PathMaterials {
-        let _phase = daolib_sys::profile::phase("materials");
+        let _phase = paragon_assets::profile::phase("materials");
         let lower = name.to_ascii_lowercase();
         let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
         let object = self.object(&key);
@@ -133,7 +133,7 @@ impl Loader<'_> {
         part: Option<&LightmapPart>,
         lighting: &ObjectLighting,
     ) -> (Handle<DaoStatic>, u32) {
-        let _phase = daolib_sys::profile::phase("static_material");
+        let _phase = paragon_assets::profile::phase("static_material");
         let (atlas, place) = match part {
             Some(part) => (part.atlas.to_ascii_lowercase(), part.offset_scale),
             None => (String::new(), [0.0, 0.0, 1.0, 1.0]),

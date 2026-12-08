@@ -490,7 +490,7 @@ pub fn pause_orders(event: &EventRef) -> Vec<String> {
 }
 
 /// The settings of an install's `sound_settings` table ([`SoundSettings`]).
-pub fn read_sound_settings(install: &daolib_sys::Index) -> SoundSettings {
+pub fn read_sound_settings(install: &paragon_assets::Index) -> SoundSettings {
     // Settings::Load 0x005B5F20 reads sound_settings (table 273, rows 0 and 1 here).
     const TABLE: i32 = 273;
     // 0x005B5F20's second table.
@@ -1151,7 +1151,7 @@ fn place_listener(
 ) {
     use paragon_core::gui::GameMode;
 
-    let _phase = daolib_sys::profile::phase("sys mixer::place_listener");
+    let _phase = paragon_assets::profile::phase("sys mixer::place_listener");
     let playing = cutscenes.as_ref().and_then(|c| c.playing.as_ref());
     if let Some((eye, turn, _)) = playing.and_then(|p| p.camera) {
         listener.at = eye;
@@ -1331,7 +1331,7 @@ fn drive(
     mut commands: Commands,
     mut clips: ResMut<Assets<Clip>>,
 ) {
-    let _phase = daolib_sys::profile::phase("sys mixer::drive");
+    let _phase = paragon_assets::profile::phase("sys mixer::drive");
     let dt = time.delta_secs();
     let groups = reverb.as_deref().map(|r| &r.groups);
     let mut ended = Vec::new();

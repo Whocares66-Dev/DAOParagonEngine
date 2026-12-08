@@ -188,7 +188,7 @@ impl ClipSet {
     }
 
     /// [`with_table`](Self::with_table) over the install's tables.
-    pub fn of_install(install: &std::sync::Arc<daolib_sys::Index>) -> Self {
+    pub fn of_install(install: &std::sync::Arc<paragon_assets::Index>) -> Self {
         Self::with_table(std::sync::Arc::new(paragon_data::install_data::InstallTable(
             install.clone(),
         )))
@@ -619,7 +619,7 @@ fn ended_clip(
     rows: &PlayingRows,
     player: &AnimationPlayer,
     kinds: &ClipKinds,
-    install: Option<&daolib_sys::Index>,
+    install: Option<&paragon_assets::Index>,
 ) -> Option<(EndedClip, i32)> {
     let main = set.main?;
     let playing = rows.current();

@@ -805,7 +805,7 @@ pub fn read_back(rg: u8, models: &[(String, f32)]) -> Vec<(u8, f32)> {
 }
 
 /// The morph config's lists for the hero's race and gender, by kind (`heads`, `hairs`, `beards`, `skins`, ...): the
-/// host binds its config (daolib-sys's `MorphConfig::list`) to the race and gender; a kind the config has no list of is
+/// host binds its config (paragon-assets's `MorphConfig::list`) to the race and gender; a kind the config has no list of is
 /// empty.
 pub type Lists<'a> = dyn Fn(&str) -> &'a [String] + 'a;
 
@@ -2091,7 +2091,7 @@ mod tests {
         assert_eq!(weight_of(&exe, "UH_MTH_14a_0"), 0.0);
     }
 
-    /// A morph config's lists as daolib-sys's `MorphConfig` keeps them: by kind, the race and gender for the lists kept
+    /// A morph config's lists as paragon-assets's `MorphConfig` keeps them: by kind, the race and gender for the lists kept
     /// per race (none for a list for all), the entries.
     struct Config {
         lists: Vec<(String, Option<u8>, Vec<String>)>,

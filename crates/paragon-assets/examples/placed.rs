@@ -1,6 +1,6 @@
 //! Counts the models a level's rooms place, by name, those whose name has any of the words given:
 //! `cargo run --example placed -- lak303d fxe fire lamp window`.
-use daolib_sys::{Index, Room};
+use paragon_assets::{Index, Room};
 use std::collections::BTreeMap;
 fn main() {
     let args: Vec<String> = std::env::args().collect();

@@ -23,7 +23,7 @@ ruffle = [
 
 [dependencies]
 flate2 = "1"
-daolib-sys = { workspace = true, default-features = false }
+paragon-assets = { workspace = true, default-features = false }
 paragon-core.workspace = true
 ruffle_core = { git = "https://github.com/Whocares66-Dev/ruffle", rev = "889b982a391ac680fbe6efb0e665886f185e9b92", optional = true, features = ["default_compatibility_rules"] }
 ruffle_render = { git = "https://github.com/Whocares66-Dev/ruffle", rev = "889b982a391ac680fbe6efb0e665886f185e9b92", optional = true }

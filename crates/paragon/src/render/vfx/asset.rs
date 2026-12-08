@@ -6,7 +6,7 @@ use crate::render::render_path::AreaLook;
 use crate::render::vfx::materials::{VfxAssets, VfxMaterial};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use daolib_sys::{Effect, EffectRow};
+use paragon_assets::{Effect, EffectRow};
 use paragon_core::rendering::emitter::model_for_size;
 use paragon_core::rendering::emitter::tag;
 use paragon_core::rendering::visual_effect::phases::PLAYED;
@@ -77,8 +77,8 @@ impl EffectLibrary {
     /// size over Size ([`model_for_size`]).
     pub(crate) fn effect(
         &mut self,
-        install: &daolib_sys::Index,
-        definitions: &daolib_sys::Materials,
+        install: &paragon_assets::Index,
+        definitions: &paragon_assets::Materials,
         assets: &mut VfxAssets,
         look: &AreaLook,
         id: i64,
@@ -94,8 +94,8 @@ impl EffectLibrary {
     /// tint.
     pub(crate) fn effect_tinted(
         &mut self,
-        install: &daolib_sys::Index,
-        definitions: &daolib_sys::Materials,
+        install: &paragon_assets::Index,
+        definitions: &paragon_assets::Materials,
         assets: &mut VfxAssets,
         look: &AreaLook,
         id: i64,
@@ -132,7 +132,7 @@ impl EffectLibrary {
 
     /// A creature's size, its appearance's PerSpace (`CCCreature`'s slot 39, 0x006A21A0:
     /// `paragon_core::game::combat::attack::reach::per_space_of`).
-    pub(crate) fn space_of(&mut self, install: &daolib_sys::Index, appearance: i32) -> f32 {
+    pub(crate) fn space_of(&mut self, install: &paragon_assets::Index, appearance: i32) -> f32 {
         *self.spaces.entry(appearance).or_insert_with(|| {
             let data = crate::scripting::install_data::InstallData::new(install, None);
             paragon_core::game::combat::attack::reach::per_space_of(&data, appearance)
@@ -140,7 +140,7 @@ impl EffectLibrary {
     }
 
     /// A creature's size where `appearance > 0`, else `0.0`.
-    pub(crate) fn appearance_size(&mut self, install: &daolib_sys::Index, appearance: i32) -> f32 {
+    pub(crate) fn appearance_size(&mut self, install: &paragon_assets::Index, appearance: i32) -> f32 {
         if appearance > 0 {
             self.space_of(install, appearance)
         } else {
@@ -151,8 +151,8 @@ impl EffectLibrary {
     /// A model played as an effect, its tree the model's name (as a projectile's model's is).
     pub(crate) fn model_effect(
         &mut self,
-        install: &daolib_sys::Index,
-        definitions: &daolib_sys::Materials,
+        install: &paragon_assets::Index,
+        definitions: &paragon_assets::Materials,
         assets: &mut VfxAssets,
         look: &AreaLook,
         model: &str,
@@ -184,8 +184,8 @@ impl EffectLibrary {
     /// as given, then with `.mmh`, as 0x005275C0 retries).
     fn build(
         &mut self,
-        install: &daolib_sys::Index,
-        definitions: &daolib_sys::Materials,
+        install: &paragon_assets::Index,
+        definitions: &paragon_assets::Materials,
         assets: &mut VfxAssets,
         look: &AreaLook,
         row: EffectRow,
@@ -304,10 +304,10 @@ impl EffectLibrary {
 
 /// A phase's clip, its channels bound by the exports they name (a channel naming none is
 /// ignored, as the engine ignores it), and its events (`<clip>.evt` beside it).
-fn phase_clip(install: &daolib_sys::Index, effect: &Effect, file: &str) -> Result<PhaseClip, String> {
+fn phase_clip(install: &paragon_assets::Index, effect: &Effect, file: &str) -> Result<PhaseClip, String> {
     let clip = install
         .read(file)
-        .and_then(|b| daolib_sys::Clip::parse(&b))
+        .and_then(|b| paragon_assets::Clip::parse(&b))
         .map_err(|e| e.to_string())?;
     let mut channels = Vec::new();
     for channel in clip.channels {
@@ -346,7 +346,7 @@ fn phase_clip(install: &daolib_sys::Index, effect: &Effect, file: &str) -> Resul
     let events = install
         .read(&format!("{stem}.evt"))
         .ok()
-        .and_then(|b| daolib_sys::clip_events(&b).ok())
+        .and_then(|b| paragon_assets::clip_events(&b).ok())
         .unwrap_or_default()
         .into_iter()
         .filter(|e| e.id == 16)
@@ -387,10 +387,10 @@ pub(crate) fn node_meshes(bytes: &[u8]) -> HashMap<String, NodeMesh> {
     const MATERIAL_COLOUR: u32 = 6335;
     const CHILDREN: u32 = 6999;
     let mut found = HashMap::new();
-    let Ok(file) = daolib_sys::Gff4::parse(bytes) else {
+    let Ok(file) = paragon_assets::Gff4::parse(bytes) else {
         return found;
     };
-    let mut stack: Vec<daolib_sys::Gff4Node<'_>> = file.root().into_iter().collect();
+    let mut stack: Vec<paragon_assets::Gff4Node<'_>> = file.root().into_iter().collect();
     while let Some(node) = stack.pop() {
         if let Some(name) = node.string(NAME) {
             let mesh_file = node.string(NODE_MESH_NAME).filter(|mesh| !mesh.trim().is_empty());

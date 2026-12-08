@@ -2,7 +2,7 @@
 //! its area, with the hero and the party as they were, the plots, the module's variables, and the
 //! area's objects as left, each under the id the save gave it.
 //!
-//! The reading is paragon-formats' (`paragon_data::savegame`), into Paragon's model of a save (daolib-sys's
+//! The reading is paragon-formats' (`paragon_data::savegame`), into Paragon's model of a save (paragon-assets's
 //! `save::Save`), which its own saves share (capture.rs). What a load does is the engine's (DAOLib dev/LOAD_EVENTS.md,
 //! dev/SAVES.md): the area is built from its saved struct rather than its template, the objects restored from
 //! save data send no SPAWN, and the area's load events are the save's (AREALOADSAVE_SPECIAL 41,
@@ -20,7 +20,7 @@
 //! heroic list and an item's properties are kept as saved, not interpreted.
 
 use bevy::prelude::*;
-use daolib_sys::save::{Save, SavedArea, SavedCreature, SavedPlaceable, SavedStore, SavedTrigger, SavedWaypoint};
+use paragon_assets::save::{Save, SavedArea, SavedCreature, SavedPlaceable, SavedStore, SavedTrigger, SavedWaypoint};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -127,7 +127,7 @@ impl LoadedGame {
     pub fn world(
         &self,
         game: &std::path::Path,
-        install: &daolib_sys::Index,
+        install: &paragon_assets::Index,
         talks: &crate::conversation::dialogue::talks::Talks,
         now: f64,
         frame_clock: Option<f64>,
@@ -140,7 +140,7 @@ impl LoadedGame {
 
 /// The save named by PARAGON_LOAD (`<character>/<slot>`, as `Hero/Slot_4`), opened.
 pub fn open(name: &str) -> Result<LoadedGame, String> {
-    let _phase = daolib_sys::profile::phase("savegame::open");
+    let _phase = paragon_assets::profile::phase("savegame::open");
     // One of Paragon's own (capture.rs): `paragon:<name>` in its saves folder, or the path of a `.json`.
     let own = name
         .strip_prefix("paragon:")
@@ -155,7 +155,7 @@ pub fn open(name: &str) -> Result<LoadedGame, String> {
             story: Default::default(),
         });
     }
-    let path = daolib_sys::save::find_save(name).ok_or_else(|| format!("no save {name} in the profile"))?;
+    let path = paragon_assets::save::find_save(name).ok_or_else(|| format!("no save {name} in the profile"))?;
     let started = std::time::Instant::now();
     // `SaveGame::Read` (0x00645650, `paragon_core::gui::panels::saves::save_game_read`): the file read whole, then
     // taken only where it is a PC GFF V4.0 (0x00645728) of a supported version and build (0x0064573B); either refusal
@@ -163,7 +163,7 @@ pub fn open(name: &str) -> Result<LoadedGame, String> {
     // file may have been corrupted."). The `PLAYERS` folder is Paragon's own characters folder, the only one it writes:
     // a save of the player's original profile is out of it, and its profile is left as it is.
     let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let players = format!("{}\\", daolib_sys::save::own_characters_dir().display());
+    let players = format!("{}\\", paragon_assets::save::own_characters_dir().display());
     let mut parsed = None;
     let read = paragon_core::gui::panels::saves::save_game_read(
         &bytes,
@@ -215,7 +215,7 @@ mod tests {
     /// store of it is let go with the rest, or it would be made again beside the saved one on each return.
     #[test]
     fn an_area_left_returns_without_its_commands() {
-        let command = daolib_sys::save::SavedCommand {
+        let command = paragon_assets::save::SavedCommand {
             kind: 13,
             ..Default::default()
         };
@@ -238,7 +238,7 @@ mod tests {
     /// 0x0068B353 `JZ 0x0068b377`): the area is built from its .are.
     #[test]
     fn an_area_struct_of_no_id_is_not_taken() {
-        let area = |tag: &str, id| daolib_sys::save::SavedArea {
+        let area = |tag: &str, id| paragon_assets::save::SavedArea {
             tag: tag.into(),
             id,
             ..Default::default()
@@ -271,12 +271,12 @@ mod tests {
         else {
             return;
         };
-        let documents = daolib_sys::documents_folder()
+        let documents = paragon_assets::documents_folder()
             .map(|d| d.join("BioWare").join("Dragon Age"))
             .filter(|d| d.is_dir());
         let cache = std::env::temp_dir().join("paragon-index");
         let install = std::sync::Arc::new(
-            daolib_sys::Index::build_with_copies(&game, documents.as_deref(), Some(&cache), Some(&copies))
+            paragon_assets::Index::build_with_copies(&game, documents.as_deref(), Some(&cache), Some(&copies))
                 .expect("index"),
         );
         let talks = crate::conversation::dialogue::talks::Talks::new(install.clone());

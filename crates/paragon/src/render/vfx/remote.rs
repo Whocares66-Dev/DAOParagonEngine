@@ -279,12 +279,12 @@ mod tests {
     /// An effect asset of a row whose CrustEffect is `crust`, its model with one node of crust hook `hook`.
     fn asset(crust: bool, hook: Option<u8>) -> EffectAsset {
         EffectAsset {
-            row: daolib_sys::EffectRow {
+            row: paragon_assets::EffectRow {
                 crust,
                 ..Default::default()
             },
-            effect: daolib_sys::Effect {
-                items: vec![daolib_sys::EffectItem {
+            effect: paragon_assets::Effect {
+                items: vec![paragon_assets::EffectItem {
                     crust_hook: hook,
                     ..Default::default()
                 }],

@@ -4,7 +4,7 @@ use super::placeables::Prop;
 use super::rooms::{RoomLists, room_visibility};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use daolib_sys::{Collision, Index, TreeActor};
+use paragon_assets::{Collision, Index, TreeActor};
 use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::world::rooms::RoomMasks;
 use std::sync::{Arc, Mutex, RwLock};
@@ -122,7 +122,7 @@ impl Ground {
     }
 
     pub(super) fn scene(install: &Arc<Index>, level: &str) -> Self {
-        let _phase = daolib_sys::profile::phase("Ground::read");
+        let _phase = paragon_assets::profile::phase("Ground::read");
         // PARAGON_NO_GROUND: no collision, the walk grid's heights as before (for comparing pictures).
         let disabled = std::env::var_os("PARAGON_NO_GROUND").is_some();
         // The .opf's XML where there is one, else the .arl's EnvStatPhysData, the same collection in
@@ -134,7 +134,7 @@ impl Ground {
                 install
                     .read(&format!("{level}.arl"))
                     .map_err(|e| e.to_string())
-                    .and_then(|arl| daolib_sys::Grid::parse(&arl).map_err(|e| e.to_string()))
+                    .and_then(|arl| paragon_assets::Grid::parse(&arl).map_err(|e| e.to_string()))
                     .map(|grid| grid.collision)
                     .and_then(|c| {
                         if c.is_empty() {
@@ -158,7 +158,7 @@ impl Ground {
         });
         let layout = install
             .read(&format!("{level}.arl"))
-            .and_then(|bytes| daolib_sys::LevelLayout::parse(&bytes))
+            .and_then(|bytes| paragon_assets::LevelLayout::parse(&bytes))
             .ok();
         let (sees, connects) = layout.as_ref().map_or_default(|l| room_visibility(install, l));
         let list: Vec<i32> = layout.iter().flat_map(|l| l.rooms.iter()).map(|(id, _)| *id).collect();

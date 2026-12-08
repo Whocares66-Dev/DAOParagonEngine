@@ -1,7 +1,7 @@
 //! A Bink movie of this machine's install, read through FFmpeg in the shim: skipped where there is none
 //! (PARAGON_GAME names another).
 
-use daolib_sys::{Decoded, Index, Video};
+use paragon_assets::{Decoded, Index, Video};
 use std::path::PathBuf;
 
 #[test]

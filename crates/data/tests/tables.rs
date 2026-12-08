@@ -4,7 +4,7 @@
 //! listed where they lack a declared column or type it otherwise, and do not fail the test: a part may carry fewer
 //! columns, and the exe answers absent for its rows. Skipped where there is no install (PARAGON_GAME names another).
 
-use daolib_sys::Index;
+use paragon_assets::Index;
 use paragon_core::tables::{ALL, Column, Kind, itemstatdefines, itemstats};
 use paragon_data::tables::Tables;
 use paragon_formats::gff4::Type;

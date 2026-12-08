@@ -4,7 +4,7 @@ skill's (.claude/skills/port-pipeline/SKILL.md); here is only where things are k
 State: $PORT_RECORDS (else $CHAIN_CACHE/port)/pair-<k>.json, written as each step of a batch ends.
 Records: <addr>/record.json there (outcome, the answers, cost), beside every agent call's prompt and log, and
 <batch>.batch.json; a batch's commits are branch port/<batch>.
-Slots: beside the repository, as every Paragon worktree is (crates/daolib-sys/build.rs finds DAOLib and its pins there):
+Slots: beside the repository, as every Paragon worktree is (crates/paragon-assets/build.rs finds DAOLib and its pins there):
 port-slot-a<k>, -b<k> (worktrees), -ta<k>, -tb<k> (build folders) and -ha<k>, -hb<k> (cargo homes sharing the
 downloaded crates, so that agents' cargo calls do not queue on one lock), made once and kept.
 The agents' effort is $PORT_EFFORT; the queue `train` writes is $GATE_QUEUE."""
@@ -234,7 +234,7 @@ def cargo(*args, cwd, env):
         shutil.rmtree(os.path.join(env["CARGO_TARGET_DIR"], "debug", "incremental"), ignore_errors=True)
         rc, out = build()
     if fails_by_itself(out, declared) and not STOP:
-        # The whole output kept: on 2026-11-14 a native step under daolib-sys's build script failed in one slot and the
+        # The whole output kept: on 2026-11-14 a native step under paragon-assets's build script failed in one slot and the
         # message kept only the panic line, so what failed and why was lost (a rerun passed and overwrote its logs).
         kept = os.path.join(RECORDS, "build-fails-by-itself-%s.log" % time.strftime("%m%d-%H%M%S"))
         with open(kept, "w", encoding="utf-8") as f:
@@ -557,7 +557,7 @@ APP = "crates/paragon/"  # the app's folder: a batch that touches it has the app
 GUI = "crates/paragon-gui/"  # the interface crate: linted where touched, as the app (a warning there failed train 043437)
 FEATURES = {"paragon": ("--features", "remote"), "paragon-gui": ("--features", "ruffle")}  # each linted as the train builds it
 CHECKED = {"crates/core/": ("paragon-core", ("--lib",), True),
-           "crates/daolib-sys/": ("daolib-sys", ("--lib", "--tests"), False)}
+           "crates/paragon-assets/": ("paragon-assets", ("--lib", "--tests"), False)}
 
 
 def run_tests(wt, env, tests):

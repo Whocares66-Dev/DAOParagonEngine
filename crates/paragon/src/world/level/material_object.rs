@@ -7,7 +7,7 @@ use crate::world::level::loader::Loader;
 use crate::world::level::model_tree::{MorphNodeParameters, MorphValue};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use daolib_sys::Mao;
+use paragon_assets::Mao;
 use paragon_core::rendering::material_instance::{StaticVariant, TextureRequest, add_texture_request};
 use paragon_core::rendering::texture_manager::MISSING_TEXTURE;
 use std::sync::Arc;
@@ -148,7 +148,7 @@ pub(super) struct StaticKey {
 impl Loader<'_> {
     /// Whether a model's Object has the flag 0x10000: any of its mesh nodes' material is of the prop class
     /// (`ObjectLighting::owner_prop`).
-    pub(super) fn owner_prop(&mut self, nodes: &[daolib_sys::Node]) -> bool {
+    pub(super) fn owner_prop(&mut self, nodes: &[paragon_assets::Node]) -> bool {
         nodes.iter().filter_map(|n| n.mesh.as_ref()).any(|mesh| {
             let lower = mesh.material.to_ascii_lowercase();
             let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
@@ -159,7 +159,7 @@ impl Loader<'_> {
     /// The material object of `key` (a .mao's name in lower case, without ".mao"): core's `get_object` 0x004F78E0,
     /// which takes the game's Default_Miss01.mao (MISSING_OBJECT) for one that does not load.
     pub(super) fn object(&mut self, key: &str) -> Option<Arc<MaterialObject>> {
-        let _phase = daolib_sys::profile::phase("material object");
+        let _phase = paragon_assets::profile::phase("material object");
         paragon_core::rendering::material_instance::get_object(self, &format!("{key}.mao"))
     }
 
@@ -383,7 +383,7 @@ impl Loader<'_> {
     pub(super) fn spawn_cloth(
         &mut self,
         entity: &mut EntityCommands,
-        cloth: &daolib_sys::Cloth,
+        cloth: &paragon_assets::Cloth,
         lighting: &ObjectLighting,
     ) -> bool {
         if !self.is_drawn(&cloth.material) {
@@ -424,9 +424,9 @@ impl Loader<'_> {
     fn pass_state(&mut self, file: &str) -> crate::render::state::Draw {
         let state = self.definitions.state(file).unwrap_or_else(|| {
             self.cache.missing.push(format!("{file}: no render state file"));
-            daolib_sys::RenderState {
-                device: [None; daolib_sys::STATE_COUNT],
-                samplers: [[None; daolib_sys::SAMPLER_STATE_COUNT]; daolib_sys::SAMPLER_STAGES],
+            paragon_assets::RenderState {
+                device: [None; paragon_assets::STATE_COUNT],
+                samplers: [[None; paragon_assets::SAMPLER_STATE_COUNT]; paragon_assets::SAMPLER_STAGES],
             }
         });
         crate::render::state::draw(&state)
@@ -485,7 +485,7 @@ impl paragon_core::rendering::material_instance::MaterialObjectManager for Loade
 
 /// The sampler a pass gives each texture its pixel shader samples, by the parameter's name in lower case (the shim's
 /// `TextureSampler`); none for a pass that is not there.
-fn texture_samplers(pass: Option<&daolib_sys::Pass>) -> HashMap<String, Sampler> {
+fn texture_samplers(pass: Option<&paragon_assets::Pass>) -> HashMap<String, Sampler> {
     pass.into_iter()
         .flat_map(|p| &p.parameters)
         .filter_map(|p| Some((p.name.to_ascii_lowercase(), p.sampler?)))
@@ -496,7 +496,7 @@ fn texture_samplers(pass: Option<&daolib_sys::Pass>) -> HashMap<String, Sampler>
 #[cfg(test)]
 mod texture_sampler_tests {
     use super::{Sampler, texture_samplers};
-    use daolib_sys::{Pass, PassParameter, SAMPLER_STATE_COUNT, TextureSampler};
+    use paragon_assets::{Pass, PassParameter, SAMPLER_STATE_COUNT, TextureSampler};
 
     fn parameter(name: &str, sampler: Option<TextureSampler>) -> PassParameter {
         PassParameter {

@@ -20,7 +20,7 @@ use std::time::Duration;
 
 /// The rows a creature is given clips for, for its swings: those the table's hit, miss and backstab rows play, and the
 /// side turn attacks'.
-pub fn swings(install: &daolib_sys::Index) -> &'static [i32] {
+pub fn swings(install: &paragon_assets::Index) -> &'static [i32] {
     static ROWS: std::sync::OnceLock<Vec<i32>> = std::sync::OnceLock::new();
     ROWS.get_or_init(|| {
         // And the side turn attacks' (`AttackPendingTurn` 0x007A3440: 179 and 180), which are swings with their own

@@ -1,7 +1,7 @@
 //! How long a line's face begins before its voice: `cargo run --example face_lead -- 36400 36700` scans the strrefs in that
 //! range for `<strref>_m.fxe` and prints each animation's earliest key (the face's start, negative) and the median over
 //! them. The face player starts the voice once the face's own time is past 0 (FxActorInstance::Tick 0x00A0BAF0).
-use daolib_sys::{FaceSet, Index};
+use paragon_assets::{FaceSet, Index};
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let game = std::env::var("PARAGON_GAME")

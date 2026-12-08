@@ -382,7 +382,7 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
             .flat_map(paragon_core::game::effects::EffectList::valid)
             .map(|e| {
                 json!({
-                    "type": daolib_sys::effect_type_name(e.kind).map_or_else(|| json!(e.kind), |n| json!(n)),
+                    "type": paragon_assets::effect_type_name(e.kind).map_or_else(|| json!(e.kind), |n| json!(n)),
                     "ability": (e.ability > 0).then_some(e.ability),
                     "remaining": e.remaining_ms().map(|ms| f64::from(ms) / 1000.0),
                 })

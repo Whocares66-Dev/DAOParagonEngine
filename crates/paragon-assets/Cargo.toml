@@ -1,5 +1,5 @@
 [package]
-name = "daolib-sys"
+name = "paragon-assets"
 description = "Dragon Age: Origins install index and formats in pure Rust, with an optional native backend"
 edition.workspace = true
 license.workspace = true

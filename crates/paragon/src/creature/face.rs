@@ -45,7 +45,7 @@ use bevy::audio::{AudioSink, AudioSinkPlayback};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
-use daolib_sys::{FaceActor, FaceSet, Gff4, Index};
+use paragon_assets::{FaceActor, FaceSet, Gff4, Index};
 use paragon_core::animation::face::{
     FaceFrame, FacePose, HandedBone, Instance, Tick, Update as PlayerUpdate, bind_levels, clock_position,
     face_duration, face_time, head_base_subtree, line_of, step,
@@ -481,7 +481,7 @@ fn begin(
 
 /// The face's pose of a bone as `ApplyPose` hands it to the node: the turn from the reference {x, z, y, -w} and the
 /// move (DAOLib's `nodeRotation` and `positionDelta`).
-fn handed(bone: &daolib_sys::FaceBone) -> HandedBone {
+fn handed(bone: &paragon_assets::FaceBone) -> HandedBone {
     HandedBone {
         turn: paragon_core::math::Quat::from_array(bone.node_rotation),
         moved: paragon_core::math::Vec3::from_array(bone.position_delta),

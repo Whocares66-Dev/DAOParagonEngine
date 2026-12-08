@@ -31,7 +31,7 @@ struct Screenshots(Queue);
 
 /// The documents' `Dragon Age` folder, which the alias folders are under (PARAGON_DOCUMENTS names another).
 fn documents() -> Option<PathBuf> {
-    daolib_sys::profile_folder()
+    paragon_assets::profile_folder()
 }
 
 fn now() -> LocalTime {

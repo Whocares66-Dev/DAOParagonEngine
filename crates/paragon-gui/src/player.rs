@@ -62,7 +62,7 @@ fn descriptors(device: Device) -> Arc<Descriptors> {
     {
         return descriptors.clone();
     }
-    let _phase = daolib_sys::profile::phase("gui Descriptors::new");
+    let _phase = paragon_assets::profile::phase("gui Descriptors::new");
     let descriptors = Arc::new(Descriptors::new(
         device.instance,
         device.adapter,
@@ -610,10 +610,10 @@ impl Gui {
         let descriptors = descriptors(device);
         let target = MovieTarget::new(&descriptors.device, size, layers, place);
         let backend = {
-            let _phase = daolib_sys::profile::phase("gui WgpuRenderBackend::new");
+            let _phase = paragon_assets::profile::phase("gui WgpuRenderBackend::new");
             WgpuRenderBackend::new(descriptors, target).map_err(|e| e.to_string())?
         };
-        let _phase = daolib_sys::profile::phase("gui Gui::new");
+        let _phase = paragon_assets::profile::phase("gui Gui::new");
         Self::new(Box::new(backend), swf, name, size, files, host, init)
     }
 

@@ -41,7 +41,7 @@ fn the_cursor_meets_a_shape_with_nothing_drawn() {
             .write()
             .unwrap()
             .move_controller(
-                daolib_sys::ControllerMove {
+                paragon_assets::ControllerMove {
                     centre: eye,
                     radius: 0.25,
                     height: 0.1,

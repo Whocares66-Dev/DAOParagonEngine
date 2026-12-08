@@ -9,7 +9,7 @@ use crate::world::level::material_object::MaterialObject;
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{CompressedImageFormats, ImageAddressMode, ImageSampler, ImageSamplerDescriptor, ImageType};
 use bevy::prelude::*;
-use daolib_sys::Index;
+use paragon_assets::Index;
 use paragon_core::rendering::texture_manager::{
     MISSING_TEXTURE, TextureLoad, texture_cache_name, texture_manager_load,
 };
@@ -48,7 +48,7 @@ pub(super) enum Bake {
 
 /// A figure's tinted bake (convert.rs), in sRGB.
 fn baked(install: &Index, kind: Bake, look: &convert::FaceLook) -> Result<Image, String> {
-    let _phase = daolib_sys::profile::phase("tinted bake (pool)");
+    let _phase = paragon_assets::profile::phase("tinted bake (pool)");
     let read = |file: &str| install.read(file).map_err(|e| e.to_string());
     match kind {
         Bake::Hair(packed) => convert::tinted_hair(&read(&packed)?, &look.tint),
@@ -102,7 +102,9 @@ impl Work {
         if std::env::var_os("PARAGON_LOAD_SYNC").is_some() {
             Self::Done(work())
         } else {
-            Self::Pool(crate::world::pool::spawn(move || daolib_sys::profile::on_pool(work)))
+            Self::Pool(crate::world::pool::spawn(move || {
+                paragon_assets::profile::on_pool(work)
+            }))
         }
     }
 
@@ -132,7 +134,7 @@ pub fn picture_hash(image: &Image) -> u64 {
 
 /// PARAGON_PROFILE: logs this app's completed pictures.
 pub fn report_pictures(stats: &PictureStats, when: &str) {
-    if daolib_sys::profile::enabled() {
+    if paragon_assets::profile::enabled() {
         let (count, sum) = stats.made;
         info!("pictures made by the loads {when}: {count}, hash {sum:016x}");
     }
@@ -147,7 +149,7 @@ pub(super) fn put_pictures(
     match made {
         Ok(made) if made.len() == ids.len() => {
             for (&id, image) in ids.iter().zip(made) {
-                if daolib_sys::profile::enabled() {
+                if paragon_assets::profile::enabled() {
                     stats.record(&image);
                 }
                 let _ = images.insert(id, image);
@@ -318,7 +320,7 @@ impl Loader<'_> {
         let made = self
             .install
             .read(&file)
-            .and_then(|b| daolib_sys::Cube::decode(&b))
+            .and_then(|b| paragon_assets::Cube::decode(&b))
             .map(|cube| self.images.add(convert::cube_image(&cube)))
             .map_err(|e| self.cache.missing.push(format!("{file}: {e}")))
             .ok();
@@ -352,7 +354,7 @@ pub fn read_image(install: &Index, file: &str, srgb: bool) -> Result<Image, Stri
 
 /// [`read_image`] with the sampler its pass gives it.
 fn read_image_sampled(install: &Index, file: &str, srgb: bool, sampler: Sampler) -> Result<Image, String> {
-    let _phase = daolib_sys::profile::phase("read_image (Bevy dds decode)");
+    let _phase = paragon_assets::profile::phase("read_image (Bevy dds decode)");
     let bytes = install.read(file).map_err(|e| e.to_string())?;
     if let Some(volume) = read_volume(&bytes) {
         return Ok(volume);
@@ -365,7 +367,7 @@ fn read_image_sampled(install: &Index, file: &str, srgb: bool, sampler: Sampler)
     let plain_bits = (bytes.len() > 92).then(|| u32::from_le_bytes([bytes[88], bytes[89], bytes[90], bytes[91]]));
     let plain =
         matches!(plain_bits, Some(16 | 24)) && u32::from_le_bytes([bytes[84], bytes[85], bytes[86], bytes[87]]) == 0;
-    if plain && let Ok(picture) = daolib_sys::Picture::decode(&bytes, false) {
+    if plain && let Ok(picture) = paragon_assets::Picture::decode(&bytes, false) {
         use bevy::render::render_resource::TextureFormat;
         let format = if srgb {
             TextureFormat::Rgba8UnormSrgb

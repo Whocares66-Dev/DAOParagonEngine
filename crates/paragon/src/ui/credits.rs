@@ -46,7 +46,7 @@ const CREDITS_TITLE_STRING: u32 = 0x63788;
 /// The credits' text and its CR LF pairs: the credits file the scene holds (`<name>_<language>.cre`, an entry's file
 /// name, [`paragon_core::gui::mode_effects::credits_file_name`]), UTF-16 after its byte order mark (0x0071FBC0, which
 /// finds the +0xF8 name as a resource).
-fn read_credits(install: &daolib_sys::Index, file_name: &str) -> Option<(String, usize)> {
+fn read_credits(install: &paragon_assets::Index, file_name: &str) -> Option<(String, usize)> {
     let bytes = install.read(file_name).ok()?;
     let rest = bytes.strip_prefix(&[0xFF, 0xFE])?;
     let units: Vec<u16> = rest.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
@@ -57,9 +57,9 @@ fn read_credits(install: &daolib_sys::Index, file_name: &str) -> Option<(String,
 
 /// The credits' entries over the install: the add-ins AddIns.xml lists, and the resource manager's `HasResource` (the
 /// index's copies). The base entry's title is the talk-table string 0x63788; an add-in's is its title in the game's
-/// language (`AddInRecord::GetLocalizedText` 0x005EDEE0 with the options' Locale, [`daolib_sys::Index::addins`]).
+/// language (`AddInRecord::GetLocalizedText` 0x005EDEE0 with the options' Locale, [`paragon_assets::Index::addins`]).
 fn refresh_credit_entries(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     talks: &Talks,
 ) -> Vec<paragon_core::gui::mode_effects::CreditEntry> {
     use paragon_core::gui::mode_effects::handle_message_refresh_credit_entries_message as refresh;
@@ -67,7 +67,7 @@ fn refresh_credit_entries(
     let records = install.addins(); // the manager's records, 0x0064D8C4 to 0x0064D8D5
     let add_ins: Vec<(&str, &str)> = records.iter().map(|r| (r.name.as_str(), r.title.as_str())).collect();
     let title = talks.string(CREDITS_TITLE_STRING).unwrap_or_default();
-    refresh(&title, &add_ins, &daolib_sys::language(), |file| install.has(file)) // text factory 0x00788FA0; GetLocalizedText 0x005EDEE0
+    refresh(&title, &add_ins, &paragon_assets::language(), |file| install.has(file)) // text factory 0x00788FA0; GetLocalizedText 0x005EDEE0
 }
 
 /// ShowStartMenu's switch to GM_PREGAME, taken by the host: the music object's flag kept, the scene the pregame data
@@ -100,7 +100,7 @@ pub(crate) fn pregame(
         // `GameModePregame::Enter` (0x0064CB50): the data's scene pushed, and the theme set (SetTheme, CALL 0x005BB510
         // at 0x0064CC91); the credits named as `ReturnToStartMenu` (0x005DD310) does, over the resource manager's
         // `HasResource`.
-        let theme = t.game_mode_pregame_enter(&daolib_sys::language(), |file| install.0.has(file));
+        let theme = t.game_mode_pregame_enter(&paragon_assets::language(), |file| install.0.has(file));
         music.write(MusicCommand::Theme(theme.into()));
     }
     *in_menu = menu;
@@ -183,7 +183,7 @@ pub(crate) fn end_credits_music(t: &mut paragon_core::gui::tree::Tree) -> MusicC
 
 /// The start menu's Credits: `GameModePregame.RefreshCreditEntries` makes the list (0x0064D7A0, built by the text
 /// factory 0x00788FA0), `GameModePregame.ShowCredits <n>` shows entry n (0x0064D050). True where it was one.
-pub(crate) fn message(message: &str, tree: &SharedTree, install: &daolib_sys::Index, talks: &Talks) -> bool {
+pub(crate) fn message(message: &str, tree: &SharedTree, install: &paragon_assets::Index, talks: &Talks) -> bool {
     credit_message(message, tree, || refresh_credit_entries(install, talks))
 }
 

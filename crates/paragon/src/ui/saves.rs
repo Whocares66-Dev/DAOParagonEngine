@@ -76,7 +76,7 @@ fn unix_of(time: std::time::SystemTime) -> u64 {
 }
 
 /// The own saves, newest first.
-pub fn own_saves(install: &daolib_sys::Index, talks: &Talks) -> Vec<SaveEntry> {
+pub fn own_saves(install: &paragon_assets::Index, talks: &Talks) -> Vec<SaveEntry> {
     let dates = crate::ui::datetime::dates(install, talks);
     let Ok(dir) = std::fs::read_dir(crate::save::capture::saves_dir()) else {
         return Vec::new();
@@ -135,11 +135,11 @@ pub fn own_saves(install: &daolib_sys::Index, talks: &Talks) -> Vec<SaveEntry> {
 /// and Paragon's own, in its saves folder (savewrite.rs), which are written and deleted as the JSON ones are. The four
 /// kinds' folders the proxy lists (0x006D1160 → 0x006D0A50 for kinds 0 to 3); a profile's have a kind of 10 more than
 /// the engine's, an own save the engine's, and a load name with `own:` before it.
-fn original_saves(install: &daolib_sys::Index, hero: &str, talks: &Talks) -> Vec<SaveEntry> {
+fn original_saves(install: &paragon_assets::Index, hero: &str, talks: &Talks) -> Vec<SaveEntry> {
     let dates = crate::ui::datetime::dates(install, talks);
     let mut out = Vec::new();
-    let own_root = daolib_sys::save::own_characters_dir();
-    let roots = daolib_sys::save::characters_dir()
+    let own_root = paragon_assets::save::own_characters_dir();
+    let roots = paragon_assets::save::characters_dir()
         .into_iter()
         .map(|c| (c, false))
         .chain([(own_root, true)]);
@@ -152,7 +152,7 @@ fn original_saves(install: &daolib_sys::Index, hero: &str, talks: &Talks) -> Vec
             let Some((kind, number)) = original_folder(&name) else {
                 continue;
             };
-            let Some(das) = daolib_sys::save::slot_file(&folder.path()) else {
+            let Some(das) = paragon_assets::save::slot_file(&folder.path()) else {
                 continue;
             };
             let met = PathBuf::from(format!("{}.met", das.display()));
@@ -215,11 +215,11 @@ fn original_saves(install: &daolib_sys::Index, hero: &str, talks: &Talks) -> Vec
 /// order. `for_import`: the module being played ("" before one is loaded), for the hero import's list
 /// (`RefreshHeroes(1)`), which leaves out the heroes whose newest save's modules hold it
 /// ([`paragon_core::gui::panels::saves::import_leaves_out`]).
-fn heroes(install: &daolib_sys::Index, talks: &Talks, for_import: Option<&str>) -> Vec<HeroEntry> {
+fn heroes(install: &paragon_assets::Index, talks: &Talks, for_import: Option<&str>) -> Vec<HeroEntry> {
     let overrides = for_import.and_then(|_| paragon_data::install_data::module_overrides(install));
     let mut names: Vec<String> = Vec::new();
-    let own_root = daolib_sys::save::own_characters_dir();
-    for characters in daolib_sys::save::characters_dir().into_iter().chain([own_root]) {
+    let own_root = paragon_assets::save::own_characters_dir();
+    for characters in paragon_assets::save::characters_dir().into_iter().chain([own_root]) {
         if let Ok(dir) = std::fs::read_dir(characters) {
             for d in dir.filter_map(Result::ok).filter(|d| d.path().is_dir()) {
                 names.push(d.file_name().to_string_lossy().into_owned());
@@ -312,11 +312,11 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks, for_import: Option<&str>) 
 }
 
 /// The `.das.met` of a listed save, or what an own save's sidecar keeps of it (write_meta).
-fn save_meta(e: &SaveEntry) -> Option<daolib_sys::save::Meta> {
+fn save_meta(e: &SaveEntry) -> Option<paragon_assets::save::Meta> {
     if let Some(stem) = e.load.strip_prefix("paragon:") {
         let own: OwnMeta = serde_json::from_slice(&std::fs::read(meta_path(stem)).ok()?).ok()?;
         // The modules the engine writes into a single-player save's metadata (core's `SaveMeta` defaults).
-        return Some(daolib_sys::save::Meta {
+        return Some(paragon_assets::save::Meta {
             character: own.hero,
             class: own.class_id,
             race: own.race,
@@ -327,7 +327,7 @@ fn save_meta(e: &SaveEntry) -> Option<daolib_sys::save::Meta> {
             ..Default::default()
         });
     }
-    let dir = daolib_sys::save::find_save(&e.load)?;
+    let dir = paragon_assets::save::find_save(&e.load)?;
     let met = PathBuf::from(format!("{}.met", dir.display()));
     paragon_data::savegame::meta(&std::fs::read(met).ok()?).ok()
 }
@@ -346,7 +346,7 @@ fn save_folder(e: &SaveEntry) -> Option<(i32, &str)> {
 /// A character's saves, own and original, newest first (`all`: of every kind, as the load screens list them; the save
 /// screen lists the manual saves alone, kind 0, 0x006D1160, and of those the own ones, the only ones it can write
 /// over).
-fn saves_of(install: &daolib_sys::Index, hero: &str, all: bool, talks: &Talks) -> Vec<SaveEntry> {
+fn saves_of(install: &paragon_assets::Index, hero: &str, all: bool, talks: &Talks) -> Vec<SaveEntry> {
     let hero = paragon_core::gui::panels::saves::hero_folder(hero);
     let mut out: Vec<SaveEntry> = own_saves(install, talks)
         .into_iter()
@@ -410,7 +410,7 @@ pub enum Choose {
 pub fn refresh(
     tree: &crate::ui::gui::SharedTree,
     world: &paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     talks: &Talks,
     choose: Choose,
 ) {
@@ -431,7 +431,7 @@ pub fn refresh(
 pub fn choose_hero_and_refresh_saves(
     tree: &crate::ui::gui::SharedTree,
     world: &paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     talks: &Talks,
 ) {
     let mut t = tree.lock();
@@ -447,7 +447,7 @@ pub fn choose_hero_and_refresh_saves(
 fn refresh_saves(
     t: &mut paragon_core::gui::tree::Tree,
     world: &paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     talks: &Talks,
 ) {
     let class_id = hero_class_id(t);
@@ -468,7 +468,7 @@ fn hero_class_id(t: &paragon_core::gui::tree::Tree) -> i32 {
 /// install (`RefreshHeroes(0)` 0x006CFB60, [`heroes`] with no module).
 fn handle_message_refresh_heroes_message(
     tree: &crate::ui::gui::SharedTree,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     talks: &Talks,
 ) -> bool {
     let heroes = heroes(install, talks, None);
@@ -482,7 +482,7 @@ fn handle_message_refresh_heroes_message(
 fn handle_message_refresh_heroes_for_import_message(
     tree: &crate::ui::gui::SharedTree,
     world: &paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     talks: &Talks,
 ) {
     let heroes = heroes(install, talks, Some(&world.module_lists().module_name));
@@ -503,7 +503,7 @@ pub(crate) fn list_saves(
     saves: &mut paragon_core::gui::tree::SaveView,
     class_id: i32,
     play_time: f64,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     talks: &Talks,
 ) {
     let mode = saves.mode;
@@ -550,7 +550,7 @@ pub fn message(
     message: &str,
     tree: &crate::ui::gui::SharedTree,
     world: &paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     talks: &Talks,
     job: &mut SaveJob,
 ) -> bool {
@@ -724,7 +724,7 @@ const FILE_SHARE_READ: u32 = 1;
 fn loadable(load: &str) -> bool {
     match load.strip_prefix("paragon:") {
         Some(name) => can_open_for_read(&crate::save::capture::save_file(name)),
-        None => daolib_sys::save::find_save(load).is_some_and(|p| can_open_for_read(&p)),
+        None => paragon_assets::save::find_save(load).is_some_and(|p| can_open_for_read(&p)),
     }
 }
 
@@ -814,11 +814,12 @@ pub fn run_jobs(world: &mut World) {
 /// An own save of the original's format deleted: its slot's folder, with its `.das.met` and picture, and only ever one
 /// inside Paragon's own characters folder.
 fn delete_own_slot(load: &str) {
-    let Some(folder) = daolib_sys::save::find_save(load).and_then(|das| das.parent().map(std::path::Path::to_path_buf))
+    let Some(folder) =
+        paragon_assets::save::find_save(load).and_then(|das| das.parent().map(std::path::Path::to_path_buf))
     else {
         return;
     };
-    if folder.starts_with(daolib_sys::save::own_characters_dir())
+    if folder.starts_with(paragon_assets::save::own_characters_dir())
         && let Err(e) = std::fs::remove_dir_all(&folder)
     {
         warn!("save screen: {}: {e}", folder.display());

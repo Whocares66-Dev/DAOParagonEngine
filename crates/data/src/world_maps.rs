@@ -7,8 +7,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use daolib_sys::Gff4;
-use daolib_sys::save::{SavedCampaign, SavedWorldMapMap};
+use paragon_assets::Gff4;
+use paragon_assets::save::{SavedCampaign, SavedWorldMapMap};
 use paragon_core::world::worldmap::maps::{MapDef, PinDef, TrailDef};
 use paragon_core::world::worldmap::saved::{SavedMap, SavedPin, SavedWorldMap};
 use paragon_core::world::worldmap::{NO_STRING, PinStatus};
@@ -53,7 +53,7 @@ pub struct WorldMapFiles {
 }
 
 /// Reads every `.map` of the install. Fails only where the install cannot list them.
-pub fn read_world_maps(install: &daolib_sys::Index) -> Result<WorldMapFiles, String> {
+pub fn read_world_maps(install: &paragon_assets::Index) -> Result<WorldMapFiles, String> {
     let names = install
         .listed_files(".map")
         .map_err(|e| format!("listing the world maps: {e}"))?;
@@ -67,7 +67,7 @@ pub fn read_world_maps(install: &daolib_sys::Index) -> Result<WorldMapFiles, Str
     Ok(files)
 }
 
-fn read_map(install: &daolib_sys::Index, name: &str) -> Result<MapDef, String> {
+fn read_map(install: &paragon_assets::Index, name: &str) -> Result<MapDef, String> {
     let bytes = install.read(name).map_err(|e| e.to_string())?;
     let file = Gff4::parse(&bytes).map_err(|e| e.to_string())?;
     let root = file.root().ok_or("no root struct")?;
@@ -227,7 +227,7 @@ pub fn write_saved_world_map(saved: &SavedWorldMap, c: &mut SavedCampaign) {
 #[cfg(test)]
 mod tests {
     use super::{saved_world_map, write_saved_world_map};
-    use daolib_sys::save::SavedCampaign;
+    use paragon_assets::save::SavedCampaign;
     use paragon_core::world::worldmap::PinStatus;
 
     #[test]
@@ -285,7 +285,7 @@ mod tests {
             world_map_flashing: vec![("m".into(), "b".into())],
             world_map_pin_names: vec![("m".into(), "a".into(), 7), ("m".into(), "b".into(), 8)],
             world_map_pin_last_states: vec![("m".into(), "b".into(), 3)],
-            world_map_maps: vec![daolib_sys::save::SavedWorldMapMap {
+            world_map_maps: vec![paragon_assets::save::SavedWorldMapMap {
                 tag: "m".into(),
                 player: "area_a".into(),
                 before: vec![(1.0, 2.0)],
@@ -301,16 +301,16 @@ mod tests {
     }
 
     /// The install, with the player's copies of the add-ins (PARAGON_ADDINS); none without them or the game.
-    fn install_with_addins() -> Option<daolib_sys::Index> {
+    fn install_with_addins() -> Option<paragon_assets::Index> {
         let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
         let copies = std::env::var_os("PARAGON_ADDINS").map(std::path::PathBuf::from)?;
         if !game.join("bin_ship").exists() {
             return None;
         }
-        let documents = daolib_sys::documents_folder().map(|d| d.join("BioWare").join("Dragon Age"));
+        let documents = paragon_assets::documents_folder().map(|d| d.join("BioWare").join("Dragon Age"));
         let cache = std::env::temp_dir().join("paragon-index");
         Some(
-            daolib_sys::Index::build_with_copies(&game, documents.as_deref(), Some(&cache), Some(&copies))
+            paragon_assets::Index::build_with_copies(&game, documents.as_deref(), Some(&cache), Some(&copies))
                 .expect("index"),
         )
     }

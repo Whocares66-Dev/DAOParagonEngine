@@ -33,7 +33,7 @@ use std::sync::Arc;
 pub(crate) struct BoundShape {
     pub(crate) node: Entity,
     pub(crate) local: Affine3A,
-    pub(crate) shape: daolib_sys::PhysicsShape,
+    pub(crate) shape: paragon_assets::PhysicsShape,
 }
 
 /// An effect's model played on an object by its name, not a row: a projectile's look (prj_base's
@@ -156,7 +156,7 @@ pub(crate) fn keep_move_markers(
 /// replacing its bone's (0x00571670), so a later part's shapes under a bone take the place of an earlier part's; a
 /// weapon or shield is an object of its own (`item`), with its own list.
 fn bind_shapes(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     owner: Entity,
     item: bool,
     children: &Query<&Children>,
@@ -173,7 +173,7 @@ fn bind_shapes(
         let Ok(bytes) = install.read(&format!("{}.phy", part.model.to_ascii_lowercase())) else {
             continue;
         };
-        let shapes = daolib_sys::physics_shapes(&bytes);
+        let shapes = paragon_assets::physics_shapes(&bytes);
         if shapes.is_empty() {
             continue;
         }
@@ -227,7 +227,7 @@ pub(crate) const FOLLOWED_ACTOR_ATTACHMENT: u32 = 4;
 /// slices and an effect that exists have neither.
 pub(crate) fn bind_emitters_to_followed_actor_shapes(
     crust: bool,
-    items: &[daolib_sys::EffectItem],
+    items: &[paragon_assets::EffectItem],
     owner: Entity,
     parent: impl Fn(Entity) -> Option<Entity>,
     is_object: impl Fn(Entity) -> bool,
@@ -258,7 +258,7 @@ pub(crate) fn bind_emitters_to_followed_actor_shapes(
         .collect()
 }
 
-fn item_crust_hook(items: &[daolib_sys::EffectItem], item: &daolib_sys::EffectItem) -> Option<u8> {
+fn item_crust_hook(items: &[paragon_assets::EffectItem], item: &paragon_assets::EffectItem) -> Option<u8> {
     std::iter::successors(Some(item), |i| i.parent.and_then(|p| items.get(p))).find_map(|i| i.crust_hook)
 }
 
@@ -344,7 +344,12 @@ fn hooks_of(owner_hooks: &[(u8, Entity)], id: u8) -> impl Iterator<Item = Entity
 /// (`ObjectNodeCrustBlueprint::InstantiateHook` 0x005B3180 files each copy with `Object::AddCrustNode` 0x0054EA50; the
 /// node `Instantiate` 0x005B3080 hangs the copies on is filed nowhere), so two hook items of one id hold twice the
 /// owner's hooks of it and the whole pairing is refused, every id's.
-fn hooks_pair(items: &[daolib_sys::EffectItem], crust: bool, counts: &[usize], owner_hooks: &[(u8, Entity)]) -> bool {
+fn hooks_pair(
+    items: &[paragon_assets::EffectItem],
+    crust: bool,
+    counts: &[usize],
+    owner_hooks: &[(u8, Entity)],
+) -> bool {
     let own: Vec<u8> = items
         .iter()
         .zip(counts)
@@ -360,7 +365,7 @@ fn hooks_pair(items: &[daolib_sys::EffectItem], crust: bool, counts: &[usize], o
 /// where the owner has no hook of the id; any other node, one. A copy pairs with the owner's hook of its own index
 /// (`CrustHookMap::AttachObject` 0x00562FE0: the parent's node i with the child's node i, unless [`hooks_pair`]
 /// refuses; `DetachObject` 0x00563270 and `Tidy` 0x005633C0 are the entities' despawn).
-fn copy_counts(items: &[daolib_sys::EffectItem], crust: bool, hooks: impl Fn(u8) -> usize) -> Vec<usize> {
+fn copy_counts(items: &[paragon_assets::EffectItem], crust: bool, hooks: impl Fn(u8) -> usize) -> Vec<usize> {
     items
         .iter()
         .map(|item| {
@@ -751,7 +756,7 @@ fn collect_owner_hooks(owner: Entity, children: &Query<&Children>, hooks: &Query
 
 fn bind_emitter_attachments(
     effect: &mut VisualEffect,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     owner_hooks: &[(u8, Entity)],
     is_item: bool,
     children: &Query<&Children>,
@@ -784,7 +789,7 @@ fn bind_emitter_attachments(
 
 fn apply_effect_plan(
     commands: &mut Commands,
-    (install, definitions, look): (&daolib_sys::Index, &daolib_sys::Materials, &AreaLook),
+    (install, definitions, look): (&paragon_assets::Index, &paragon_assets::Materials, &AreaLook),
     (library, assets): (&mut EffectLibrary, &mut VfxAssets),
     (objects, children, hooks, physics): (
         &Query<(), With<Draws>>,
@@ -1408,7 +1413,7 @@ fn emitter_mesh() -> Mesh {
 mod tests {
     use super::*;
     use crate::vector::ToCore;
-    use daolib_sys::EffectItem;
+    use paragon_assets::EffectItem;
 
     /// When a switch into the dialogue or the cutscene mode is published, the party's members' area slots shall be let
     /// go in that frame, a cut following a cut included, and the same update reserve anew for a member still ordered to
@@ -1788,7 +1793,7 @@ mod tests {
     /// (render/vfx/lights.rs).
     #[test]
     fn an_effect_light_takes_its_blueprints_colour_radius_and_flicker() {
-        let light = daolib_sys::EffectLight {
+        let light = paragon_assets::EffectLight {
             colour: [0.9, 0.6, 0.3, 1.0],
             radius: 4.5,
             intensity_variation: 0.2,
@@ -1905,9 +1910,9 @@ mod tests {
         BoundShape {
             node: entity(BONE),
             local: Affine3A::IDENTITY,
-            shape: daolib_sys::PhysicsShape {
+            shape: paragon_assets::PhysicsShape {
                 node: node.to_owned(),
-                kind: daolib_sys::ShapeKind::Sphere,
+                kind: paragon_assets::ShapeKind::Sphere,
                 position: [0.0; 3],
                 rotation: [0.0, 0.0, 0.0, 1.0],
                 dimensions: [0.0; 3],
@@ -1923,8 +1928,8 @@ mod tests {
     /// An effect with one emitter of the attachment type `kind`.
     fn emitting(kind: u32) -> Vec<EffectItem> {
         vec![EffectItem {
-            emitter: Some(daolib_sys::Emitter {
-                attachment: Some(daolib_sys::Attachment {
+            emitter: Some(paragon_assets::Emitter {
+                attachment: Some(paragon_assets::Attachment {
                     kind,
                     ..Default::default()
                 }),
@@ -2071,11 +2076,11 @@ mod tests {
         hook_ids: &[u8],
         scale: f32,
     ) -> (World, VisualEffect, Entity, Vec<Entity>) {
-        let effect = daolib_sys::Effect {
+        let effect = paragon_assets::Effect {
             items,
             ..Default::default()
         };
-        let row = daolib_sys::EffectRow {
+        let row = paragon_assets::EffectRow {
             crust,
             ..Default::default()
         };
@@ -2394,7 +2399,7 @@ mod tests {
     /// A hook item holding a light, under a plain root node.
     fn lit_hook_items() -> Vec<EffectItem> {
         let mut hooked = item(Some(0), Some(HOOK));
-        hooked.light = Some(daolib_sys::EffectLight::default());
+        hooked.light = Some(paragon_assets::EffectLight::default());
         vec![item(None, None), hooked]
     }
 

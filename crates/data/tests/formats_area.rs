@@ -1,8 +1,8 @@
 //! The oracle for paragon-formats' area reader: every `.are` of the install read both ways, by DAOLib (through
-//! daolib-sys) and by `paragon_formats::area`, and every value daolib-sys gives compared, floats by their bits.
+//! paragon-assets) and by `paragon_formats::area`, and every value paragon-assets gives compared, floats by their bits.
 //! Skipped where there is no install (PARAGON_GAME names another).
 //!
-//! daolib-sys gives an area in its own shape, which each value of the new reader is turned into here: an object's
+//! paragon-assets gives an area in its own shape, which each value of the new reader is turned into here: an object's
 //! Active as a flag (the object's own 1 where the instance lacks it), its variables split by kind, a placeable's
 //! initial state 0 where it has none, a creature's weapons drawn only where written true, a waypoint's map note only
 //! where it has one, an instance's own fields and reactions with their presence, a trigger's Type -1 where it has none,
@@ -15,7 +15,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use daolib_sys::Index;
+use paragon_assets::Index;
 use paragon_formats::area::{self, Area, Placed, Sound, Variable};
 use paragon_formats::template;
 
@@ -49,7 +49,7 @@ fn c(text: &str) -> String {
     text.split('\0').next().unwrap_or_default().to_owned()
 }
 
-/// Variables in daolib-sys's three lists: the ints, the floats, and the texts with their Type.
+/// Variables in paragon-assets's three lists: the ints, the floats, and the texts with their Type.
 type Split = (Vec<(String, i64)>, Vec<(String, u32)>, Vec<(String, u8, String)>);
 
 fn split(variables: &[Variable]) -> Split {
@@ -79,7 +79,7 @@ fn bits(floats: &[f32]) -> Vec<u32> {
 }
 
 /// What every object has, compared: template, tag, place, turn, active, importance, variables, reactions.
-fn same_placed(t: &daolib_sys::AreaObject, o: &Placed) -> Result<(), &'static str> {
+fn same_placed(t: &paragon_assets::AreaObject, o: &Placed) -> Result<(), &'static str> {
     if t.template != c(&o.template_res_ref) || t.tag != c(&o.tag) {
         return Err("template or tag");
     }
@@ -117,7 +117,7 @@ fn same_placed(t: &daolib_sys::AreaObject, o: &Placed) -> Result<(), &'static st
 }
 
 /// A sound as the audio host takes it: an area sound with its tag and id, a region's without.
-fn same_sound(t: &daolib_sys::AreaSound, o: &Sound, in_region: bool) -> bool {
+fn same_sound(t: &paragon_assets::AreaSound, o: &Sound, in_region: bool) -> bool {
     let (tag, id) = if in_region {
         (String::new(), 0)
     } else {
@@ -147,7 +147,7 @@ fn same_sound(t: &daolib_sys::AreaSound, o: &Sound, in_region: bool) -> bool {
         && t.occludable == o.occludable
 }
 
-fn same_area(theirs: &daolib_sys::Area, ours: &Area) -> Result<(), String> {
+fn same_area(theirs: &paragon_assets::Area, ours: &Area) -> Result<(), String> {
     let differs = |what: &str| Err(format!("the area's {what} differs"));
     if theirs.tag != c(&ours.tag) || theirs.layout != c(&ours.layout) || theirs.script != c(&ours.script) {
         return differs("tag, layout or script");
@@ -267,7 +267,7 @@ fn the_installs_areas_read_as_daolib_reads_them() {
     let mut wrong = Vec::new();
     for name in names(&index, "are") {
         let Ok(bytes) = index.read(&name) else { continue };
-        let result = match (daolib_sys::Area::parse(&bytes), area::read(&bytes)) {
+        let result = match (paragon_assets::Area::parse(&bytes), area::read(&bytes)) {
             (Ok(theirs), Ok(ours)) => {
                 read += 1;
                 same_area(&theirs, &ours)

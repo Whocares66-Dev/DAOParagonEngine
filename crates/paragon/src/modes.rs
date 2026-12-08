@@ -106,7 +106,7 @@ mod tests {
 
     /// The world's frame alone over the install, the script world in character creation (which takes a queued request,
     /// and like the picker runs no objects' pass), the host parts' schedules empty but for the client pass's probe.
-    fn frame_app(install: std::sync::Arc<daolib_sys::Index>) -> App {
+    fn frame_app(install: std::sync::Arc<paragon_assets::Index>) -> App {
         let mut world = paragon_core::world::World::default();
         world.game_mode_controller_mut().set_mode_for_test(GameMode::CharGen);
         let mut app = App::new();

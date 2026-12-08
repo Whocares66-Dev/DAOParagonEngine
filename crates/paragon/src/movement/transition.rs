@@ -18,7 +18,7 @@
 use crate::creature::root_motion::GadTotals;
 use crate::world::level::creature_spawn::ClipTree;
 use bevy::prelude::*;
-use daolib_sys::{Gad, Index};
+use paragon_assets::{Gad, Index};
 use paragon_core::ai::movement::movement_controller::MovementController;
 use paragon_data::tables::Tables;
 use std::collections::HashMap;

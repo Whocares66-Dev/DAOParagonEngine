@@ -29,7 +29,7 @@ pub(super) fn clip_tree_of(world: &paragon_core::world::World, object: u32) -> O
 /// player's ([`crate::movement::transition::stop_travel_left`]); `tree` is its body's where it has one, else the
 /// world's.
 pub(super) fn stop_left(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     world: &paragon_core::world::World,
     object: u32,
     tree: Option<crate::world::level::ClipTree>,

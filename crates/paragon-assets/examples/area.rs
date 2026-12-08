@@ -1,7 +1,7 @@
 //! Prints what an area places: its creatures and placeables (template, tag, place, active), its
 //! script triggers (tag, kind, script, place) and waypoints: `cargo run --example area --
 //! bhm600ar_fade_harrowing`.
-use daolib_sys::{Area, AreaObject, Index};
+use paragon_assets::{Area, AreaObject, Index};
 fn main() {
     let name = std::env::args().nth(1).expect("an area's name");
     let game = std::env::var_os("PARAGON_GAME").map_or_else(

@@ -1,5 +1,5 @@
 //! A character's models from its template, by core's resolver (DAOLib #161, lib-agent:
-//! `character::Resolve`, through the shim's `daolib_sys::Resolved`): the appearance's row of
+//! `character::Resolve`, through the shim's `paragon_assets::Resolved`): the appearance's row of
 //! apr_base, each equipped item's model through bitm_base's variation worksheets by its inventory
 //! slot, the bare body where a slot is empty (naked_variation), what the chest leaves to the other
 //! slots, the helmet and what it hides of the head, the neck, and the weapons with the nodes they
@@ -8,7 +8,7 @@
 //! HeadMorph), filtered here by what the helmet leaves.
 
 use crate::scripting::install_data::InstallData;
-use daolib_sys::{Index, Look, LookItem, Morph, Resolved};
+use paragon_assets::{Index, Look, LookItem, Morph, Resolved};
 use paragon_core::animation::character::{
     apply_heraldry, build_appearance_model_takes_head, build_appearance_model_takes_player_morph, cut_keeps,
     get_model_kind, hero_preset, load_slot_tints,
@@ -102,7 +102,7 @@ pub fn worn_items(world: &paragon_core::world::World, creature: u32) -> Vec<Look
 /// set's weapons of its equipment, each with its saved material (the appearance's slots are its items', 0x00748DA0);
 /// none where it wears nothing or has no template. Anora in her disguise at den510 (`den400im_disguise`, in the save
 /// alone).
-pub fn saved_look(install: &Index, utc: &str, saved: &daolib_sys::save::SavedCreature) -> Option<Look> {
+pub fn saved_look(install: &Index, utc: &str, saved: &paragon_assets::save::SavedCreature) -> Option<Look> {
     let equipment: Vec<LookItem> = saved
         .equipment
         .iter()
@@ -171,7 +171,7 @@ pub fn has_template(install: &Index, utc: &str) -> bool {
 /// The message of a failed assembly, logged as an error when it is a file that could not be read (`ReadError`): the
 /// creature then has no look at all, never a quietly partial one (an item's .uti unread left a hero without his
 /// armour).
-fn loud(error: &daolib_sys::Error, message: String) -> String {
+fn loud(error: &paragon_assets::Error, message: String) -> String {
     if error.is_read_error() {
         bevy::log::error!("{message}");
     }
@@ -611,7 +611,7 @@ fn embedded_morph() -> Option<String> {
 }
 
 /// A morph's file: the saved hero's embedded one, else the install's.
-fn morph_bytes(install: &Index, name: &str) -> Result<Vec<u8>, daolib_sys::Error> {
+fn morph_bytes(install: &Index, name: &str) -> Result<Vec<u8>, paragon_assets::Error> {
     if let Ok(m) = EMBEDDED_MORPH.lock()
         && let Some((n, bytes)) = m.as_ref()
         && n.eq_ignore_ascii_case(name)

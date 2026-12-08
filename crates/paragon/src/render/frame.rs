@@ -28,7 +28,7 @@
 //!   texture and works the distance out from it (frame_draw.rs, dao_dof.wesl), so nothing of da_depth is driven; the
 //!   clear colour matters only to a pixel no shader wrote.
 //!
-//! The file's reading is core's `ffx::Read` (DAOLib FrameEffect.cpp, through daolib-sys), which holds the engine's
+//! The file's reading is core's `ffx::Read` (DAOLib FrameEffect.cpp, through paragon-assets), which holds the engine's
 //! parsers: ParseFBEffectEvent 0x00455980, FBParseCopy 0x00460A40 (its filter word is read and no shipped file copies
 //! across sizes, so a copy here is a same-size texture copy), FBParseBind 0x00460CE0, FBParseDump 0x00461190,
 //! FBParseFilterLine 0x00461570, and the XML builder's StartResourceElement 0x00469980, OnCharacterData 0x00469BA0,
@@ -46,7 +46,7 @@ use crate::render::frame_draw::{Input, SEMANTICS};
 use bevy::prelude::*;
 use bevy::render::RenderApp;
 use bevy::render::extract_component::{ExtractComponent, ExtractComponentPlugin};
-use daolib_sys::{
+use paragon_assets::{
     BindSubject, FrameEffect, FrameEffectEvent, FrameEffectFile, FrameEffectInstruction, FrameEffectResourceKind, Index,
 };
 use paragon_core::rendering::frame_effects::areas::{AreaRow, Grade};
@@ -139,7 +139,7 @@ impl EffectFiles for InstallFiles<'_> {
         let read = self
             .0
             .read_shipped(&format!("{name}.ffx.xml"))
-            .and_then(|bytes| daolib_sys::read_frame_effects(&bytes));
+            .and_then(|bytes| paragon_assets::read_frame_effects(&bytes));
         match read {
             Ok(effects) => file_read(name, effects, shared_targets),
             Err(e) => {
@@ -514,7 +514,7 @@ fn tick(
 mod tests {
     use super::*;
     use crate::scripting::rules;
-    use daolib_sys::read_frame_effects;
+    use paragon_assets::read_frame_effects;
     use paragon_core::rendering::frame_effects::effect_file::{Runtime, parse_size};
 
     /// Programs compiled from effect files' texts, given by name to core's lists.
@@ -856,7 +856,7 @@ mod tests {
         // is drawn at its own size. Nothing between Load 0x00458D04 and the store 0x00458D14 checks the default curve's
         // size.
         for (width, height) in [(4, 1), (2, 2)] {
-            let picture = daolib_sys::Picture {
+            let picture = paragon_assets::Picture {
                 width,
                 height,
                 rgba: vec![9; (width * height * 4) as usize],

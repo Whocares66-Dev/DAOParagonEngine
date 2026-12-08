@@ -2,7 +2,7 @@
 //! file a script names, and a talk table's string. The texts are the English game's. Skipped where there is no install
 //! (PARAGON_GAME names another).
 
-use daolib_sys::Index;
+use paragon_assets::Index;
 use paragon_core::world::game::Data;
 use paragon_data::install_data::InstallData;
 use paragon_data::talk_tables::Talks;

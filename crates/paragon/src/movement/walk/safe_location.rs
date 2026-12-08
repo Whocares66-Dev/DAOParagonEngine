@@ -178,8 +178,8 @@ mod physics_tests {
     fn is_segment_clear_except_mover_weighs_the_level_against_the_mover() {
         let ball = |at: [f32; 3]| {
             let g = Ground::empty();
-            let added = g.add_trees(&[daolib_sys::TreeActor {
-                objects: std::sync::Arc::new(vec![daolib_sys::TreeObject {
+            let added = g.add_trees(&[paragon_assets::TreeActor {
+                objects: std::sync::Arc::new(vec![paragon_assets::TreeObject {
                     kind: 0,
                     position: [0.0; 3],
                     dimensions: [BALL_RADIUS, 0.0, 0.0],

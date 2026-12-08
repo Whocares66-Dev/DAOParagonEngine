@@ -1,5 +1,5 @@
 //! Prints a model's mesh nodes, their chunks' vertex data ranges and materials: `cargo run --example model -- <model>`.
-use daolib_sys::{Index, Mao, Mesh, Model, Usage};
+use paragon_assets::{Index, Mao, Mesh, Model, Usage};
 fn main() {
     let name = std::env::args().nth(1).unwrap();
     let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");

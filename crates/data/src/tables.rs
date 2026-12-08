@@ -1,6 +1,6 @@
 //! The install's data tables (`.gda`) as Paragon asks them: a cell, a row, the rows and the columns of a table file the
 //! game takes, or of a merged table (a worksheet) by its m2da_base number. Read by paragon-formats ([`gda`], [`m2da`])
-//! and kept on the install ([`daolib_sys::Index::kept`]); [`Tables`] is the reads, on the install.
+//! and kept on the install ([`paragon_assets::Index::kept`]); [`Tables`] is the reads, on the install.
 //!
 //! A column is asked by its name, hashed as the game hashes it ([`gda::hash`]), or by that hash: a table holds the
 //! hashes alone, the exe pushes the hash where it reads a cell, and the scripts' hashed reads hand one over. No read
@@ -13,7 +13,7 @@
 //! DAOLib's merge did not ([`m2da`] says where): a column is found among the first part's columns alone, and a cell is
 //! read by that column's ordinal in its row's own part.
 
-use daolib_sys::{GdaTables, Index};
+use paragon_assets::{GdaTables, Index};
 use paragon_formats::{gda, m2da};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};

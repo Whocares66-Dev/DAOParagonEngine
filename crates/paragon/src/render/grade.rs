@@ -7,7 +7,7 @@
 //! this is its row and its matrix. Where it sits in the frame: frame_space.rs.
 
 use bevy::prelude::*;
-use daolib_sys::Index;
+use paragon_assets::Index;
 pub(crate) use paragon_data::tables::AreaGrade;
 
 /// The matrix HSLMatrix.vsh makes of the effect's fHue (degrees), fSaturation, fBrightness and fContrast: brightness

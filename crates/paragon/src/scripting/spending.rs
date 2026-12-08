@@ -15,7 +15,7 @@ use paragon_core::world::World;
 /// Ok is the ability ordered.
 pub fn use_item(
     world: &mut World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     caster: u32,
@@ -44,7 +44,7 @@ pub struct LevelUpReport {
 /// them.
 pub fn level_up_points(
     world: &mut World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     creature: u32,
@@ -62,7 +62,7 @@ pub fn level_up_points(
 /// CHARGEN_END), and `sys_chargen` applies them.
 pub fn level_up(
     world: &mut World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     creature: u32,

@@ -7,7 +7,7 @@ use crate::world::level::model_tree::{Assembly, lod_drawable, lod_masks, morph_n
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use daolib_sys::Index;
+use paragon_assets::Index;
 use paragon_core::animation::character::tint_slot;
 use paragon_core::world::area::{height_from_apr_base, size_from_apr_base};
 use paragon_data::tables::Tables;
@@ -98,7 +98,7 @@ impl Wielded {
 }
 
 /// The base item of the item in a slot of a creature's equipment (its `.uti`'s BaseItem).
-fn base_item_of(install: &Index, equipment: &[daolib_sys::LookItem], slot: i32) -> Option<i32> {
+fn base_item_of(install: &Index, equipment: &[paragon_assets::LookItem], slot: i32) -> Option<i32> {
     let item = equipment.iter().find(|i| i.slot == slot)?;
     let bytes = install
         .read(&format!("{}.uti", item.template.to_ascii_lowercase()))
@@ -117,7 +117,7 @@ fn base_item_of(install: &Index, equipment: &[daolib_sys::LookItem], slot: i32) 
 fn weapon_record(
     install: &Index,
     appearance: Option<i32>,
-    equipment: &[daolib_sys::LookItem],
+    equipment: &[paragon_assets::LookItem],
 ) -> paragon_core::game::combat::combat_data::WeaponSet {
     const MAIN: i32 = 0;
     const OFFHAND: i32 = 1;
@@ -142,7 +142,7 @@ fn built_arrangements(
     install: &Index,
     appearance: Option<i32>,
     gender: i32,
-    equipment: &[daolib_sys::LookItem],
+    equipment: &[paragon_assets::LookItem],
     record: paragon_core::game::combat::combat_data::WeaponSet,
 ) -> Vec<paragon_core::animation::trees::TreeSet> {
     use paragon_core::animation::trees::{AppearanceTrees, WieldModel, WieldTrees, built_trees};
@@ -172,7 +172,7 @@ fn built_arrangements(
 /// A creature template's equipment in its active weapon set (its Equip_ItemList: each entry's slot
 /// its struct ID, its set its SetNumber, -1 for all): the slot and the item's `.uti` (its TemplateResRef, else its
 /// InventoryRes, as `CCItem::LoadFromListEntry` 0x00753800 takes it).
-fn template_equipment(install: &Index, utc: &str) -> Vec<daolib_sys::LookItem> {
+fn template_equipment(install: &Index, utc: &str) -> Vec<paragon_assets::LookItem> {
     let Ok(bytes) = install.read(&format!("{utc}.utc")) else {
         return Vec::new();
     };
@@ -188,7 +188,7 @@ fn template_equipment(install: &Index, utc: &str) -> Vec<daolib_sys::LookItem> {
                 return None;
             }
             let item = e.resource().filter(|r| !r.is_empty())?;
-            Some(daolib_sys::LookItem::of_template(e.id() as i32, item))
+            Some(paragon_assets::LookItem::of_template(e.id() as i32, item))
         })
         .collect()
 }
@@ -235,17 +235,17 @@ pub struct ClipRest(pub bevy::platform::collections::HashMap<String, Vec3>, pub 
 /// where that is not its template's (a shape taken), else its template in what it wears now (a loaded game's: Anora in
 /// her disguise; a scaled item's material): the appearance's slots are its items' whoever it is (0x006C16E0 ->
 /// 0x00748DA0).
-pub fn creature_look(install: &Index, world: &paragon_core::world::World, id: u32) -> Option<daolib_sys::Look> {
+pub fn creature_look(install: &Index, world: &paragon_core::world::World, id: u32) -> Option<paragon_assets::Look> {
     // Its appearance as the scripts set it, where that is not its template's (a shape
     // taken): drawn from it alone.
     let appearance = world.model_state(id).map_or(0, |m| m.appearance);
     let look = world.get(id).filter(|_| appearance > 0).and_then(|o| {
         let template = install
             .read(&format!("{}.utc", o.resref))
-            .and_then(|b| daolib_sys::Resolved::resolve(install, &b))
+            .and_then(|b| paragon_assets::Resolved::resolve(install, &b))
             .ok()
             .map(|r| r.appearance);
-        (template != Some(appearance)).then(|| daolib_sys::Look {
+        (template != Some(appearance)).then(|| paragon_assets::Look {
             appearance,
             gender: paragon_core::world::creature::appearance::gender(world.creature(id)),
             head_morph: String::new(),
@@ -285,13 +285,13 @@ pub(super) fn spawn_creature(
     bindposes: &mut Assets<SkinnedMeshInverseBindposes>,
     parent: Entity,
     file: &str,
-    look: Option<&daolib_sys::Look>,
+    look: Option<&paragon_assets::Look>,
     lighting: &ObjectLighting,
     animated_by: Option<Entity>,
 ) -> Creature {
     const CHEST: i32 = 4;
 
-    let _phase = daolib_sys::profile::phase("spawn_creature (self)");
+    let _phase = paragon_assets::profile::phase("spawn_creature (self)");
     let install = loader.install;
     // A creature's template (PARAGON_CHARACTER naming a .utc) is assembled from its parts; any
     // other name is one model.
@@ -314,7 +314,7 @@ pub(super) fn spawn_creature(
         None => match look {
             Some(look) => Some(crate::creature::character::assemble_look(install, look)),
             None => crate::creature::character::has_template(install, file).then(|| {
-                let _phase = daolib_sys::profile::phase("character::assemble");
+                let _phase = paragon_assets::profile::phase("character::assemble");
                 crate::creature::character::assemble(install, file)
             }),
         },

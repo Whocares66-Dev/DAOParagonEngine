@@ -2,7 +2,7 @@
 //! changes.
 //!
 //! **Where the values come from.** The game keeps its options in `Documents\BioWare\Dragon Age\Settings\DragonAge.ini`
-//! (found as [`daolib_sys::profile_folder`] says), sections `GameOptions`, `AudioOptions`, `VideoOptions`,
+//! (found as [`paragon_assets::profile_folder`] says), sections `GameOptions`, `AudioOptions`, `VideoOptions`,
 //! `ControlOptions` and `OnlineOptions`; the movie reads each as `ClientOptions.<section>.<key>` (DAOLib dev/GUI.md,
 //! "Changing one of the game's movies": `OptionsUtils.MakeOptionToggleInit("GameOptions.ShowGore", ...)`, and the
 //! clicks as `ClientOptions.SetClientOptionMessage <option> <value>`, OK as `ClientOptions.CommitOptions`, Restore
@@ -36,9 +36,9 @@ use paragon_core::gui::panels::options::Options;
 use paragon_core::gui::panels::options::{parse, profile_value};
 
 /// A file of the player's `Settings` folder (KeyBindings.ini), where it is there: the profile's
-/// ([`daolib_sys::profile_folder`]) holds the game's ini files.
+/// ([`paragon_assets::profile_folder`]) holds the game's ini files.
 pub fn settings_file(name: &str) -> Option<PathBuf> {
-    Some(daolib_sys::profile_folder()?.join("Settings").join(name)).filter(|p| p.is_file())
+    Some(paragon_assets::profile_folder()?.join("Settings").join(name)).filter(|p| p.is_file())
 }
 
 /// The game's own DragonAge.ini, read now; the file is never written.

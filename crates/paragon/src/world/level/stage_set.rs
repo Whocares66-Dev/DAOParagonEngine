@@ -12,7 +12,7 @@ use bevy::math::Rect;
 use bevy::pbr::Lightmap;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use daolib_sys::{LevelLayout, Room};
+use paragon_assets::{LevelLayout, Room};
 
 /// A level drawn as a set beside the area (the party picker's stage, gui_picker_stage.rs): the figures' lights in
 /// Bevy's space (position, reach, colour) and the layout's ambient, for the figures the set is lit by; and what the
@@ -24,7 +24,7 @@ use daolib_sys::{LevelLayout, Room};
 pub(crate) struct StageSet {
     pub(crate) fills: Vec<(Vec3, f32, Vec3)>,
     pub(crate) ambient: Vec3,
-    pub(crate) effects: Vec<daolib_sys::FrameEffect>,
+    pub(crate) effects: Vec<paragon_assets::FrameEffect>,
     pub(crate) fog: Option<(Vec3, f32, f32)>,
 }
 

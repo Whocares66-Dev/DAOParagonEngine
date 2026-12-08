@@ -5,7 +5,7 @@
 use bevy::math::Affine3A;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use daolib_sys::{PhysicsShape, ShapeKind};
+use paragon_assets::{PhysicsShape, ShapeKind};
 use std::sync::Arc;
 
 /// The mask the Creatures flag of a .phy shape sets (DAOLib dev/COLLISION.md section 1).
@@ -19,7 +19,7 @@ pub struct BodyShapes(pub(crate) Vec<(Entity, Affine3A, PhysicsShape)>);
 /// The shapes of a creature's parts under mask 2, bound to its nodes as the vfx's are (render/vfx/start.rs
 /// `bind_shapes`: a later part's shapes under a bone take the place of an earlier part's).
 pub(crate) fn body_shapes(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     read: &mut HashMap<String, Arc<Vec<PhysicsShape>>>,
     owner: Entity,
     children: &Query<&Children>,
@@ -44,7 +44,7 @@ pub(crate) fn body_shapes(
                 Arc::new(
                     install
                         .read(&format!("{model}.phy"))
-                        .map_or_default(|b| daolib_sys::physics_shapes(&b)),
+                        .map_or_default(|b| paragon_assets::physics_shapes(&b)),
                 )
             })
             .clone();

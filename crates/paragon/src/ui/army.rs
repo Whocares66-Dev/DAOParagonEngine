@@ -52,7 +52,7 @@ pub(crate) fn sync(
 pub fn message(
     message: &str,
     world: &mut paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &crate::scripting::ScriptCache,
     talks: &crate::conversation::dialogue::talks::Talks,
 ) -> bool {

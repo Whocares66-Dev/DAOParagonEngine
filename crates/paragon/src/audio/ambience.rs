@@ -26,7 +26,7 @@ use crate::scripting::rules;
 use crate::vector::{ToCore, ToGlam};
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
-use daolib_sys::AreaSound;
+use paragon_assets::AreaSound;
 use paragon_core::audio::event::Repeat;
 use paragon_core::audio::event::{MODE_CUSTOM_ROLLOFF, MODE_HEAD_RELATIVE};
 use paragon_core::audio::event_properties::EventProperties;
@@ -390,7 +390,7 @@ impl Plugin for AmbiencePlugin {
 /// Exclusive: the old area's objects are taken out of the world in the rules' world (core's `set_area_sounds_in_world`)
 /// after the area's objects are set (nothing here reads them back).
 fn area_sounds(world: &mut World, frame: &mut SystemState<AreaSounds>) {
-    let _phase = daolib_sys::profile::phase("sys ambience::area_sounds");
+    let _phase = paragon_assets::profile::phase("sys ambience::area_sounds");
     let has_rules = rules::has_rules(world);
     let left = {
         let Ok(mut f) = frame.get_mut(world) else { return };
@@ -500,7 +500,7 @@ fn play_sounds(world: &mut World, frame: &mut SystemState<SoundsFrame>) {
         return;
     }
     let mode = rules::rules(world).game_mode_controller().mode();
-    let _phase = daolib_sys::profile::phase("sys ambience::play_sounds");
+    let _phase = paragon_assets::profile::phase("sys ambience::play_sounds");
     let (seconds, listener) = {
         let Ok(f) = frame.get(world) else { return };
         (f.time.delta_secs(), *f.listener)

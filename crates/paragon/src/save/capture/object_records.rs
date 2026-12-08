@@ -2,7 +2,7 @@
 
 use crate::save::savecommand::Live;
 use bevy::prelude::*;
-use daolib_sys::save::{
+use paragon_assets::save::{
     Quickslot, Save, SavedAppearance, SavedCreature, SavedEffect, SavedItem, SavedPlaceable, SavedQuest, SavedStore,
     Stat, Var, VarValue,
 };
@@ -53,7 +53,7 @@ impl LoopingNow {
     }
 
     /// Each creature of an area's record given its row.
-    pub(crate) fn apply_area(&self, area: &mut daolib_sys::save::SavedArea) {
+    pub(crate) fn apply_area(&self, area: &mut paragon_assets::save::SavedArea) {
         area.creatures.iter_mut().for_each(|c| self.apply(c));
     }
 
@@ -492,7 +492,7 @@ mod tests {
     use crate::save::savegame;
     use crate::save::test_support::{bare_area, empty_save, hero_save, party_area, party_world};
     use crate::vector::ToCore;
-    use daolib_sys::save::SavedArea;
+    use paragon_assets::save::SavedArea;
     use paragon_core::game::items::{ItemData, ItemTemplate};
     use paragon_core::game::party::membership;
     use paragon_core::game::party::selection;
@@ -542,7 +542,7 @@ mod tests {
             vars: vars.clone(),
             ..Default::default()
         });
-        let blank = daolib_sys::save::blank().expect("core makes a blank");
+        let blank = paragon_assets::save::blank().expect("core makes a blank");
         let written = save.write_original(&blank).expect("written");
         let back = paragon_data::savegame::parse(&written.bytes).expect("reads");
         let area = back.area("bhn100ar_castle_cousland").expect("the area reads back");
@@ -632,7 +632,7 @@ mod tests {
             }],
             ..Default::default()
         });
-        let blank = daolib_sys::save::blank().expect("core makes a blank");
+        let blank = paragon_assets::save::blank().expect("core makes a blank");
         let written = save.write_original(&blank).expect("written");
         let bytes = paragon_data::fields::write_looping_animations(&written.bytes, &save).expect("laid over");
         let back = paragon_data::savegame::parse(&bytes).expect("reads");

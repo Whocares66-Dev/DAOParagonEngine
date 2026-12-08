@@ -1,7 +1,7 @@
 //! Counts, over every room of the install, the meshes whose lightmap part is found differently by an exact name and by a
 //! name without case (the engine compares exactly, 0x00548943): `cargo run --example lightmap_case`. Prints the totals and
 //! the first few meshes that differ.
-use daolib_sys::{Index, Model, Room};
+use paragon_assets::{Index, Model, Room};
 use std::collections::HashMap;
 
 fn main() {

@@ -42,7 +42,7 @@ fn main() {
         PathBuf::from,
     );
     let cache = std::env::temp_dir().join("paragon-index");
-    let index = std::sync::Arc::new(daolib_sys::Index::build(&game, None, Some(&cache)).expect("install"));
+    let index = std::sync::Arc::new(paragon_assets::Index::build(&game, None, Some(&cache)).expect("install"));
     let mut atlases = Atlases::new(index.clone());
 
     let (swf, report) = gfx::to_swf(&index.read(&name).expect("movie"), &mut |n| atlases.image(n)).expect("convert");

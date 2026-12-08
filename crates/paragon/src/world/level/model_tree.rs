@@ -10,7 +10,7 @@ use crate::world::level::quat;
 use bevy::mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use daolib_sys::Index;
+use paragon_assets::Index;
 use paragon_core::animation::character::{is_stump, takes_morph_skin};
 
 /// The bones of a character's skeleton by name in lower case: what its other parts are skinned
@@ -117,12 +117,12 @@ pub(super) fn spawn_model_tree(
     assembly: &mut Assembly,
     skeleton: bool,
 ) -> usize {
-    let _phase = daolib_sys::profile::phase("spawn_model_tree (self)");
+    let _phase = paragon_assets::profile::phase("spawn_model_tree (self)");
     let Some(model) = loader.model(file) else {
         return 0;
     };
     let (mesh_file, nodes, bones) = {
-        let _phase = daolib_sys::profile::phase("model nodes/bones (shim)");
+        let _phase = paragon_assets::profile::phase("model nodes/bones (shim)");
         (model.mesh_file(), model.nodes(), model.bones())
     };
     // Its crust hooks' ids (MMHNodeCrustHookID), where it has any: what a crust effect's own hooks
@@ -131,7 +131,7 @@ pub(super) fn spawn_model_tree(
         loader
             .install
             .read(&format!("{}.mmh", file.to_ascii_lowercase()))
-            .and_then(|bytes| daolib_sys::Effect::parse(&bytes))
+            .and_then(|bytes| paragon_assets::Effect::parse(&bytes))
             .map_or_default(|e| e.items.iter().map(|i| i.crust_hook).collect())
     } else {
         Vec::new()
@@ -539,7 +539,7 @@ const MORPH_VECTOR4_MOST: usize = 1;
 /// A morph node's material object by kind (`Morph::ReadNode` 0x00588A60): each float a float parameter, each vector
 /// list with any vectors a Vector4 parameter or a Vector4 array by its count ([`MORPH_VECTOR4_MOST`]; one with none
 /// sets nothing), each texture whose name is not empty a texture parameter (0x0058905E).
-pub(super) fn morph_node_parameters(read: &daolib_sys::MorphParameters) -> MorphNodeParameters {
+pub(super) fn morph_node_parameters(read: &paragon_assets::MorphParameters) -> MorphNodeParameters {
     use paragon_core::rendering::material_instance::ParameterKind;
     let mut node = MorphNodeParameters::new();
     for (name, value) in &read.floats {
@@ -664,7 +664,7 @@ fn is_head_part_node(node: &str, has_node: impl Fn(&str) -> bool) -> bool {
 
 /// Whether an item's tint block tints the mesh node `node`: a block names one mesh. `slot` is the appearance slot of an
 /// item that names its block so; an item with none (a weapon's tint) is the whole part's.
-fn tint_block_names(slot: Option<usize>, nodes: &[daolib_sys::Node], node: &str) -> bool {
+fn tint_block_names(slot: Option<usize>, nodes: &[paragon_assets::Node], node: &str) -> bool {
     let Some(slot) = slot else { return true };
     let has = |n: &str| nodes.iter().any(|x| x.name.eq_ignore_ascii_case(n));
     // ApplyMaterialOverrides 0x00A5DEC0 looks the block's name up among the part's nodes (`<chest>` is the first of
@@ -678,8 +678,8 @@ fn tint_block_names(slot: Option<usize>, nodes: &[daolib_sys::Node], node: &str)
 mod tint_block_tests {
     use super::tint_block_names;
 
-    fn node(name: &str) -> daolib_sys::Node {
-        daolib_sys::Node {
+    fn node(name: &str) -> paragon_assets::Node {
+        paragon_assets::Node {
             name: name.to_owned(),
             kind: String::new(),
             parent: None,

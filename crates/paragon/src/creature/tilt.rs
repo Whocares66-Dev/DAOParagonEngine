@@ -88,7 +88,7 @@ impl Default for Body {
 /// personal space (`CCCreature::PersonalSpace` 0x006A21A0, the calls at 0x006A76D4 and 0x006A771E:
 /// [`paragon_core::game::combat::attack::reach::per_space_of`]). The height is the creature's own, by its gender's
 /// column, and is set where the target is found ([`height`]).
-fn params(install: &daolib_sys::Index, data: &InstallData, row: i32) -> Params {
+fn params(install: &paragon_assets::Index, data: &InstallData, row: i32) -> Params {
     let cell = |column: &str| {
         install
             .worksheet_cell(APPEARANCES, row, column)

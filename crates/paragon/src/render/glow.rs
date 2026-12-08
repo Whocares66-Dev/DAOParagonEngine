@@ -160,7 +160,7 @@ pub(crate) fn interactive(w: &paragon_core::world::World, o: &paragon_core::worl
 /// A creature's slot 0x19C (`CCCreature::CanGlow` 0x006AD200, [`paragon_core::world::interact::creature_can_glow`])
 /// with the install's state controllers for its body bag. The floaty layer's name plates ask it too (floaty.rs,
 /// 0x006A52C0).
-pub(crate) fn creature_can_glow(w: &paragon_core::world::World, install: &daolib_sys::Index, id: u32) -> bool {
+pub(crate) fn creature_can_glow(w: &paragon_core::world::World, install: &paragon_assets::Index, id: u32) -> bool {
     let data = crate::scripting::install_data::InstallData::new(install, None);
     paragon_core::world::interact::creature_can_glow(w, Some(&data), id)
 }
@@ -168,7 +168,7 @@ pub(crate) fn creature_can_glow(w: &paragon_core::world::World, install: &daolib
 /// `UpdateGlow` (0x006965E0) of an object, as the colour its slot 0x1B8 gives: black for none.
 fn colour_of(
     w: &paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     glow: &ObjectGlow,
     drag: &[u32],
     aimed: &[u32],

@@ -39,7 +39,7 @@ pub fn read_grid(
 ) {
     use crate::movement::ground::{Ground, attach_to_physics_scene};
 
-    let _phase = daolib_sys::profile::phase("read_grid (self)");
+    let _phase = paragon_assets::profile::phase("read_grid (self)");
     // The level's collision, for the ground under a creature (issue #72). The trees' actors, which vanilla makes as
     // each tree is placed (render/trees.rs), go in the area's scene unless its static physics is loaded
     // (`attach_to_physics_scene`, 0x00531E90): so not in a level's own scene.

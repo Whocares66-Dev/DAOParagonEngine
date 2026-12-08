@@ -32,7 +32,7 @@ use bevy::animation::graph::{AnimationGraph, AnimationNodeType};
 use bevy::camera::primitives::Aabb;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use daolib_sys::Index;
+use paragon_assets::Index;
 use paragon_core::audio::clip_sounds::{clip_name, release_clip_attachments};
 use paragon_core::audio::emitters::{body_emitter_at, emitter_start, plays_on_weapon_emitter, weapon_emitter_at};
 use paragon_core::audio::event::{self as sound_event, MODE_3D, MODE_CUSTOM_ROLLOFF, MODE_HEAD_RELATIVE};
@@ -117,12 +117,12 @@ pub enum ProjectilePhase {
 }
 
 /// A clip's events (`<stem>.evt`), in the file's order; none where it has no such file.
-fn clip_events(install: &Index, file: &str) -> Vec<daolib_sys::ClipEvent> {
+fn clip_events(install: &Index, file: &str) -> Vec<paragon_assets::ClipEvent> {
     let stem = file.strip_suffix(".ani").unwrap_or(file);
     install
         .read(&format!("{stem}.evt"))
         .ok()
-        .and_then(|b| daolib_sys::clip_events(&b).ok())
+        .and_then(|b| paragon_assets::clip_events(&b).ok())
         .unwrap_or_default()
 }
 
@@ -135,7 +135,7 @@ pub struct ClipSounds {
     /// The clip's name, what the sounds it keeps are filed under ([`ClipSound::clip`]).
     pub name: Arc<str>,
     /// Its sound events by time, earliest first.
-    events: Vec<daolib_sys::ClipEvent>,
+    events: Vec<paragon_assets::ClipEvent>,
 }
 
 impl ClipSounds {
@@ -145,7 +145,7 @@ impl ClipSounds {
     }
 
     /// The sound events among `events`, in the order of their times.
-    pub(crate) fn new(name: Arc<str>, events: Vec<daolib_sys::ClipEvent>) -> Self {
+    pub(crate) fn new(name: Arc<str>, events: Vec<paragon_assets::ClipEvent>) -> Self {
         let mut events: Vec<_> = events.into_iter().filter(|e| SOUND_IDS.contains(&e.id)).collect();
         events.sort_by(|a, b| a.time.total_cmp(&b.time));
         Self { name, events }
@@ -154,7 +154,7 @@ impl ClipSounds {
     /// The events the clip's time passed going from `from` to `to`, both within the clip (`from <= time < to`, as
     /// Bevy's forward sweep takes them); a time that went back has wrapped past the clip's end, and takes those from
     /// `from` on and those before `to` (Bevy's looping sweep).
-    pub fn crossed(&self, from: f32, to: f32) -> impl Iterator<Item = &daolib_sys::ClipEvent> {
+    pub fn crossed(&self, from: f32, to: f32) -> impl Iterator<Item = &paragon_assets::ClipEvent> {
         let at = |t: f32| self.events.partition_point(|e| (e.time as f32) < t);
         let (first, second) = if to >= from {
             (at(from)..at(to), 0..0)
@@ -165,7 +165,7 @@ impl ClipSounds {
     }
 
     /// The message of `event` raised on `entity`'s clip at `weight`.
-    pub fn sound(&self, entity: Entity, event: &daolib_sys::ClipEvent, weight: f32) -> ClipSound {
+    pub fn sound(&self, entity: Entity, event: &paragon_assets::ClipEvent, weight: f32) -> ClipSound {
         ClipSound {
             entity,
             clip: self.name.clone(),
@@ -196,7 +196,7 @@ fn add_sound_events(install: &Index, file: &str, clip: &mut AnimationClip, all_m
 }
 
 /// Raises `event` as a [`ClipSound`] of the clip named `clip_name` each time `clip` plays past it with weight.
-fn add_sound_event(clip: &mut AnimationClip, clip_name: &Arc<str>, event: daolib_sys::ClipEvent) {
+fn add_sound_event(clip: &mut AnimationClip, clip_name: &Arc<str>, event: paragon_assets::ClipEvent) {
     let (id, text, clip_name) = (event.id, event.text, clip_name.clone());
     clip.add_event_fn(event.time as f32, move |commands, entity, _time, weight| {
         if paragon_core::animation::clip_set::marks_raised(weight) {
@@ -665,7 +665,7 @@ pub(crate) struct TurnFrame<'w, 's> {
 /// movement, reads after it; and the exe rustles inside every call that changes the place, where a place changed
 /// outside the movement (a script's jump in the world update) is heard here at the creature's next turn.
 pub(crate) fn movement_sound_turns(world: &mut World, frame: &mut bevy::ecs::system::SystemState<TurnFrame>) {
-    let _phase = daolib_sys::profile::phase("sys creature_sound::movement_sound_turns");
+    let _phase = paragon_assets::profile::phase("sys creature_sound::movement_sound_turns");
     let turns = world
         .get_resource_mut::<crate::creature::update_gate::ClientAiMaster>()
         .map_or_default(|mut client| std::mem::take(&mut client.turns));
@@ -756,7 +756,7 @@ fn update_sound_emitters(
     weapons: crate::creature::figure::Figured<&crate::world::level::creature_spawn::Weapons>,
     models: Query<&GlobalTransform>,
 ) {
-    let _phase = daolib_sys::profile::phase("sys creature_sound::update_sound_emitters");
+    let _phase = paragon_assets::profile::phase("sys creature_sound::update_sound_emitters");
     voices.0.retain(|e, _| creatures.contains(*e));
     for entity in &creatures {
         let Some(g) = crate::transforms::world_transform(&transforms, entity) else {
@@ -960,7 +960,7 @@ fn clip_sounds(
     names: Query<&Name>,
     centres: Query<&ModelCentre>,
 ) {
-    let _phase = daolib_sys::profile::phase("sys creature_sound::clip_sounds");
+    let _phase = paragon_assets::profile::phase("sys creature_sound::clip_sounds");
     let now = real.elapsed().as_millis() as u32;
     let data = InstallData::new(&install.0, None);
     // The layout's sound bytes, of the world's grid of the area shown.
@@ -1345,7 +1345,7 @@ mod tests {
     /// plays 20 and 28 themselves; every other id is its default (0x006B6331), which plays nothing.
     #[test]
     fn only_the_events_the_handler_switches_on_make_a_sound() {
-        let event = |id: u32| daolib_sys::ClipEvent {
+        let event = |id: u32| paragon_assets::ClipEvent {
             time: f64::from(id),
             id,
             text: "x".into(),
@@ -1362,7 +1362,7 @@ mod tests {
     /// none: SOUND_IDS).
     #[test]
     fn a_seeked_clip_raises_the_sound_events_its_time_passed() {
-        let event = |time: f64, id: u32, text: &str| daolib_sys::ClipEvent {
+        let event = |time: f64, id: u32, text: &str| paragon_assets::ClipEvent {
             time,
             id,
             text: text.into(),
@@ -1666,9 +1666,9 @@ mod tests {
             Transform::from_translation(crate::coords::to_bevy(Vec3::new(10.0, 20.0, 0.0))),
         );
         // The reverb region as a whole save gives it (class 3, its points less its place at (10, 20)).
-        let saved = daolib_sys::save::SavedArea {
+        let saved = paragon_assets::save::SavedArea {
             whole: true,
-            triggers: vec![daolib_sys::save::SavedTrigger {
+            triggers: vec![paragon_assets::save::SavedTrigger {
                 tag: "reverb_region".into(),
                 position: [10.0, 20.0, 0.0],
                 orientation: [0.0, 0.0, 0.0, 1.0],

@@ -1,16 +1,16 @@
 //! The oracle for paragon-formats' walk grid reader: every level layout's grid (`.arl`) and every placeable's patches
-//! (`.pwk`) of the install read both ways, by DAOLib (through daolib-sys) and by `paragon_formats::walk_grid`, and
-//! every value daolib-sys gives compared, floats by their bits. Skipped where there is no install (PARAGON_GAME names
+//! (`.pwk`) of the install read both ways, by DAOLib (through paragon-assets) and by `paragon_formats::walk_grid`, and
+//! every value paragon-assets gives compared, floats by their bits. Skipped where there is no install (PARAGON_GAME names
 //! another).
 //!
-//! daolib-sys gives the grid in its own shape: the clearance through `get_clearance` (`Pathfinding::Grid::GetClearance`
+//! paragon-assets gives the grid in its own shape: the clearance through `get_clearance` (`Pathfinding::Grid::GetClearance`
 //! 0x00A46830, a rule, which the new reader leaves to its caller), the light subsets as one list (the 8-bit one where
 //! the file has it, else the 16-bit one), an entrance's parent as -1 for none, and no normal or sector size.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use daolib_sys::Index;
+use paragon_assets::Index;
 use paragon_formats::walk_grid::{self, Grid};
 
 fn install() -> Option<Index> {
@@ -45,7 +45,7 @@ const GRIDS_AT_LEAST: usize = 150;
 /// The patch files of core's archive: 524 by name, 522 read by DAOLib (#176).
 const PATCH_FILES_AT_LEAST: usize = 500;
 
-fn same_grid(theirs: &daolib_sys::Grid, ours: &Grid) -> Result<(), String> {
+fn same_grid(theirs: &paragon_assets::Grid, ours: &Grid) -> Result<(), String> {
     let differs = |what: &str| Err(format!("the grid's {what} differs"));
     if (theirs.columns, theirs.rows) != (ours.columns, ours.rows) {
         return differs("size");
@@ -53,7 +53,7 @@ fn same_grid(theirs: &daolib_sys::Grid, ours: &Grid) -> Result<(), String> {
     if theirs.cell_size.to_bits() != ours.cell_size.to_bits() || theirs.padding.to_bits() != ours.padding.to_bits() {
         return differs("cell size or padding");
     }
-    let clearance = daolib_sys::get_clearance(ours.columns, ours.rows, ours.clearance);
+    let clearance = paragon_assets::get_clearance(ours.columns, ours.rows, ours.clearance);
     if theirs.clearance.to_bits() != clearance.to_bits() {
         return differs("clearance");
     }
@@ -118,7 +118,7 @@ fn the_installs_walk_grids_read_as_daolib_reads_them() {
     let mut wrong = Vec::new();
     for name in names(&index, "arl") {
         let Ok(bytes) = index.read(&name) else { continue };
-        let result = match (daolib_sys::Grid::parse(&bytes), walk_grid::read(&bytes)) {
+        let result = match (paragon_assets::Grid::parse(&bytes), walk_grid::read(&bytes)) {
             (Ok(theirs), Ok(ours)) => {
                 read += 1;
                 same_grid(&theirs, &ours)
@@ -153,7 +153,7 @@ fn the_installs_walk_patches_read_as_daolib_reads_them() {
     let mut wrong = Vec::new();
     for name in names(&index, "pwk") {
         let Ok(bytes) = index.read(&name) else { continue };
-        let result = match (daolib_sys::walk_patches(&bytes), walk_grid::patches(&bytes)) {
+        let result = match (paragon_assets::walk_patches(&bytes), walk_grid::patches(&bytes)) {
             (Ok(theirs), Ok(ours)) => {
                 files += 1;
                 states += ours.len();

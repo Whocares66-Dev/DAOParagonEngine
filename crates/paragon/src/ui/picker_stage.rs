@@ -149,7 +149,7 @@ struct Row {
 
 /// The module's picker table found by its name (`name`, none where there is no such table): its worksheet, its rows'
 /// ids by index and each row's Tag, as `ReadEntryRows` and `BuildEntries` both read it.
-fn picker_table(install: &daolib_sys::Index, name: &str) -> Option<(i32, Vec<i32>, Vec<Option<String>>)> {
+fn picker_table(install: &paragon_assets::Index, name: &str) -> Option<(i32, Vec<i32>, Vec<Option<String>>)> {
     let worksheet = paragon_data::install_data::worksheet_named(install, name)?;
     let ids = install.worksheet_rows(worksheet).unwrap_or_default();
     let tags = ids
@@ -166,7 +166,7 @@ fn picker_table(install: &daolib_sys::Index, name: &str) -> Option<(i32, Vec<i32
 
 /// The cell of the picker table's row at `index` as the int the table's getter (slot +0x48) writes: none for a cell
 /// that is no number, a read that writes nothing.
-fn int_cell(install: &daolib_sys::Index, worksheet: i32, ids: &[i32], index: usize, column: u32) -> Option<i32> {
+fn int_cell(install: &paragon_assets::Index, worksheet: i32, ids: &[i32], index: usize, column: u32) -> Option<i32> {
     let cell = install
         .worksheet_cell_hashed(worksheet, *ids.get(index)?, column)
         .ok()?;
@@ -177,7 +177,7 @@ fn int_cell(install: &daolib_sys::Index, worksheet: i32, ids: &[i32], index: usi
 /// `read_entry_rows`) reads them: from the module's picker table ([`picker_table`]); none where there is no such table
 /// (0x007678DE: the entry is left as it is).
 fn entry_row(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     table: &str,
     tag: Option<&str>,
 ) -> Option<paragon_core::gui::panels::party::EntryRow> {
@@ -193,7 +193,7 @@ fn entry_row(
 /// table ([`picker_table`]; none where there is no such table): a cell's int ([`int_cell`]) or string (slot +0x40), a
 /// cell of neither kind a read that writes nothing.
 pub(crate) fn build_entries(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     world: &paragon_core::world::World,
     table: &str,
 ) -> Option<paragon_core::gui::panels::party::BuiltEntries> {
@@ -220,7 +220,7 @@ struct CloneLook {
     forward: Vec3,
     yaw: f32,
     file: String,
-    look: Option<daolib_sys::Look>,
+    look: Option<paragon_assets::Look>,
     effects: Vec<i64>,
 }
 
@@ -299,7 +299,7 @@ fn clone_looks(
         let worn = look.as_mut().map_or_default(|l| std::mem::take(&mut l.equipment));
         let made = create_stage_clone(
             worn,
-            |item: &daolib_sys::LookItem| item.slot,
+            |item: &paragon_assets::LookItem| item.slot,
             held.as_deref(),
             |row| install.0.effect_row(row).is_ok_and(|r| r.show_in_paper_doll),
             look.as_ref()
@@ -454,7 +454,7 @@ fn reveal(
 }
 
 /// An animation row's `TransitionTo` (FUN_005CA6B0, anim_base column 0xFFC372E7), 1 (the pause) where it has none.
-fn transition_to(install: &daolib_sys::Index, animation: i32) -> i32 {
+fn transition_to(install: &paragon_assets::Index, animation: i32) -> i32 {
     match install.table_number("anim_base.gda", animation, "TransitionTo") {
         Ok(n) if n as i32 != 0 => n as i32,
         _ => 1,
@@ -550,7 +550,7 @@ impl PickerPose {
     }
 
     /// A play of a one-shot row, its TransitionTo to take over when the clip is done.
-    fn play_then(&mut self, install: &daolib_sys::Index, animation: i32, blend: Blend) {
+    fn play_then(&mut self, install: &paragon_assets::Index, animation: i32, blend: Blend) {
         self.play(animation, blend);
         if let Some(&(_, len, repeat)) = self.clips.get(&animation)
             && !repeat
@@ -877,12 +877,12 @@ fn poses(
 const CRUST_EVENT: u32 = 8;
 
 /// The seconds of a clip's events that set the flag: id 8 with a string whose integer is not 0 (`<stem>.evt`).
-fn crust_event_times(install: &daolib_sys::Index, file: &str) -> Vec<f32> {
+fn crust_event_times(install: &paragon_assets::Index, file: &str) -> Vec<f32> {
     let stem = file.strip_suffix(".ani").unwrap_or(file);
     install
         .read(&format!("{stem}.evt"))
         .ok()
-        .and_then(|b| daolib_sys::clip_events(&b).ok())
+        .and_then(|b| paragon_assets::clip_events(&b).ok())
         .unwrap_or_default()
         .into_iter()
         // The text read as `_wcstol(str, &end, 0)` reads it (0x004C0975).

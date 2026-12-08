@@ -31,7 +31,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
 
 /// A picture of the install as the texture drawn: as stored, at its own size, its mips made.
-pub(crate) fn stored_image(picture: &daolib_sys::Picture) -> Image {
+pub(crate) fn stored_image(picture: &paragon_assets::Picture) -> Image {
     crate::convert::with_mips(picture, TextureFormat::Rgba8Unorm, |_| {})
 }
 
@@ -39,10 +39,10 @@ pub(crate) fn stored_image(picture: &daolib_sys::Picture) -> Image {
 /// decoded.
 pub(crate) fn stored_texture(
     file: &str,
-    read: daolib_sys::Result<Vec<u8>>,
+    read: paragon_assets::Result<Vec<u8>>,
     images: &mut Assets<Image>,
 ) -> Option<Handle<Image>> {
-    match read.and_then(|bytes| daolib_sys::Picture::decode(&bytes, false)) {
+    match read.and_then(|bytes| paragon_assets::Picture::decode(&bytes, false)) {
         Ok(picture) => Some(images.add(stored_image(&picture))),
         Err(e) => {
             warn!("{file}: {e}");

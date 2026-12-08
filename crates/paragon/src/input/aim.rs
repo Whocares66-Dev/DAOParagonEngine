@@ -77,7 +77,7 @@ impl Plugin for AimPlugin {
 /// core's `ExploreInput::selected_target`).
 pub fn perform_ability(
     world: &mut paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     ability: i32,
@@ -139,7 +139,7 @@ fn take_script_request(
 /// for the ground) at `point`, run at once on its receiver, and the aim ended.
 fn deliver_target_event(
     world: &mut paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     request: &paragon_core::gui::explore_targeting::ScriptTarget,
@@ -160,7 +160,7 @@ fn deliver_target_event(
 /// delivered.
 fn pick_for_aim(
     world: &mut paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     aim: &Aim,
@@ -194,7 +194,7 @@ fn pick_for_aim(
 /// where no aim is up, or the object is not there or not taken.
 pub fn perform_on_object(
     world: &mut paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     object: u32,
@@ -234,7 +234,7 @@ fn perform_on_selected(
 /// the order given (`Orders::UseAbility` 0x007F6690, the item with it), on `target` or at `point`, and the aim ended.
 fn use_ability(
     world: &mut paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     ability: i32,
@@ -263,7 +263,7 @@ fn pick_point(under: &UnderCursor, w: &paragon_core::world::World) -> Option<Vec
 /// creature (`portrait`, `GUITargetedPlayer`) first (core's `perform_ability_on_target_under_cursor_message`).
 pub fn perform_on_target_under_cursor(
     world: &mut paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     under: &UnderCursor,

@@ -8,7 +8,7 @@ use crate::save::capture::object_records::{
 use crate::save::savecommand::Live;
 use crate::save::{savecommand, savegame};
 use bevy::prelude::*;
-use daolib_sys::save::{
+use paragon_assets::save::{
     DataArrays, Save, SavedArea, SavedCampaign, SavedCommand, SavedCreature, SavedEvent, SavedParty, SavedPlaceable,
     SavedPlot, SavedScriptEvent, SavedSubaction,
 };
@@ -134,7 +134,7 @@ pub fn capture_of_kind(
             .journal
             .groups
             .iter()
-            .map(|g| daolib_sys::save::SavedJournalGroup {
+            .map(|g| paragon_assets::save::SavedJournalGroup {
                 resref: g.resref.clone(),
                 priority: g.priority,
                 open_in_current: g.open_in_current,
@@ -197,7 +197,7 @@ pub fn capture_of_kind(
         stored_items: written
             .stored_items
             .iter()
-            .map(|&(item, s)| daolib_sys::save::SavedStoredItem {
+            .map(|&(item, s)| paragon_assets::save::SavedStoredItem {
                 item,
                 owner: s.owner,
                 slot: s.slot,
@@ -456,7 +456,7 @@ mod tests {
     use super::*;
     use crate::save::test_support::{PARTY_AREA, add_area, area_in, captured, party_area, party_world, through_json};
     use crate::vector::ToCore;
-    use daolib_sys::save::SavedStore;
+    use paragon_assets::save::SavedStore;
     use paragon_core::game::effects::visuals;
     use paragon_core::game::items::saved::{Holding, SavedItem, restore_item};
     use paragon_core::game::party::approval;
@@ -484,7 +484,8 @@ mod tests {
             return;
         };
         let install = std::sync::Arc::new(
-            daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index"),
+            paragon_assets::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index")))
+                .expect("index"),
         );
         let talks = crate::conversation::dialogue::talks::Talks::new(install.clone());
         let mut world = savegame::world_restore::world_from_save(&game, &install, &talks, &save, 0.0, None);
@@ -812,11 +813,11 @@ mod tests {
         // The hero joins the pool at a new game, which gives it its tactics (`EnsurePartyTactics` 0x006A9030).
         paragon_core::ai::tactics::party_tactics::PartyTactics::ensure(&mut world, hero);
         let tactics = crate::save::savecommand::tactics_of(&world, hero).expect("the hero has tactics");
-        let tactics = daolib_sys::save::SavedTactics {
+        let tactics = paragon_assets::save::SavedTactics {
             enabled: false,
             preset_type: 2,
             preset_list: vec![4],
-            entries: vec![daolib_sys::save::SavedTacticEntry {
+            entries: vec![paragon_assets::save::SavedTacticEntry {
                 enabled: true,
                 target: 1,
                 condition: 2,
@@ -880,7 +881,7 @@ mod tests {
         );
         assert_eq!(second.seconds_played, 4_256);
         // The command under way came back under way; nothing else changed.
-        let kinds = |c: &daolib_sys::save::SavedCreature| {
+        let kinds = |c: &paragon_assets::save::SavedCreature| {
             c.current_command
                 .iter()
                 .chain(&c.commands)
@@ -1331,7 +1332,7 @@ mod tests {
         let second = captured(&again);
         let s2 = &area_in(&second, PARTY_AREA).aoe_objects[0];
         // The facing through a quaternion and back: the same to a rounding.
-        let unturned = daolib_sys::save::SavedAoe {
+        let unturned = paragon_assets::save::SavedAoe {
             orientation: s.orientation,
             ..s2.clone()
         };
@@ -1479,7 +1480,7 @@ mod tests {
         savegame::saved_objects::restore_quickbars(&mut again, hero, &read.hero);
         savegame::world_restore::restore_party_settings(&mut again, &read.party);
         let second = captured(&again);
-        let settings = |p: &daolib_sys::save::SavedParty| {
+        let settings = |p: &paragon_assets::save::SavedParty| {
             (
                 p.quickbar_locked,
                 p.quickbar_expand,

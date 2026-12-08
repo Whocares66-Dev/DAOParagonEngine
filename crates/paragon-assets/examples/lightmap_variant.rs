@@ -2,7 +2,7 @@
 //! atlas against the variant"): an atlas list, else an EnvModelInstanceID (the texture variant), else none; the variant's
 //! mesh nodes whose material has a RequiresID `mml_tLightmap` and how many of their `lm` + id + MMHID + `.dds` files the
 //! install has: `cargo run --example lightmap_variant`. Prints the totals and the areas (rooms' level prefixes) showing it.
-use daolib_sys::{Index, Mao, Model, Room};
+use paragon_assets::{Index, Mao, Model, Room};
 use std::collections::{BTreeMap, HashMap};
 
 fn main() {

@@ -19,7 +19,7 @@ const NO_TEXT: u32 = u32::MAX;
 /// A waypoint's map note set on its object, as the load does (`CCWayPoint::Load` 0x007C4520, from 0x007C4522:
 /// HasMapNote is stored, and where it is zero the rest is left unread), `waypoint` the object's waypoint part (core's
 /// `World::waypoint_mut`). Anything not a waypoint has no map note.
-pub fn set_map_note(waypoint: Option<&mut Waypoint>, note: Option<daolib_sys::MapNote>) {
+pub fn set_map_note(waypoint: Option<&mut Waypoint>, note: Option<paragon_assets::MapNote>) {
     let Some(w) = waypoint else { return };
     let map_note = &mut w.map_note;
     map_note.has = note.is_some();
@@ -32,9 +32,9 @@ pub fn set_map_note(waypoint: Option<&mut Waypoint>, note: Option<daolib_sys::Ma
 
 /// A waypoint's map note as its object holds it (SetMapPinState having changed the enabled state); none for one without
 /// a note and for anything not a waypoint (`waypoint` its waypoint part, core's `World::waypoint`).
-pub fn map_note_of(waypoint: Option<&Waypoint>) -> Option<daolib_sys::MapNote> {
+pub fn map_note_of(waypoint: Option<&Waypoint>) -> Option<paragon_assets::MapNote> {
     let n = &waypoint?.map_note;
-    n.has.then(|| daolib_sys::MapNote {
+    n.has.then(|| paragon_assets::MapNote {
         enabled: n.enabled,
         kind: n.kind,
         text: n.text.map_or(NO_TEXT, |t| t as u32),

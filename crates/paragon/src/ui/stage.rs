@@ -193,7 +193,11 @@ fn end_intro(tree: Res<SharedTree>, mut cutscenes: ResMut<crate::conversation::c
 
 /// The hero given default_player.utc's race, gender, appearance and equipment, as `CCPlayer::LoadCreatureFromTemplate`
 /// gives them (creation's opening, and the reset that makes the hero again, `ResetForCharGen` 0x0069E120).
-pub(crate) fn dress_as_default_player(world: &mut paragon_core::world::World, install: &daolib_sys::Index, hero: u32) {
+pub(crate) fn dress_as_default_player(
+    world: &mut paragon_core::world::World,
+    install: &paragon_assets::Index,
+    hero: u32,
+) {
     // No script runs: the creation screen's figure is dressed, not equipped through the scripts.
     crate::scripting::install_data::with_install_data(world, install, |f| {
         paragon_core::game::items::inventory::load_items_from_template(&mut f.game, hero, "default_player", true);
@@ -297,7 +301,7 @@ fn keep_figure(
         None => install
             .0
             .read("default_player.utc")
-            .and_then(|b| daolib_sys::Resolved::resolve(&install.0, &b))
+            .and_then(|b| paragon_assets::Resolved::resolve(&install.0, &b))
             .map_or((0, 1), |r| (r.appearance, r.gender)),
     };
     info!("character creation: the paperdoll made (appearance {appearance}, gender {gender})");

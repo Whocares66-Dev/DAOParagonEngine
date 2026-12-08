@@ -13,7 +13,7 @@
 //! copy of it: the area of effect's own rules read the script's object 0, which the exe writes beside +0x78
 //! (`ApplyAreaOfEffect` 0x007A0230 at 0x007A049A and 0x007A04A6) and which comes back with the script's arguments.
 
-use daolib_sys::save::{DataArrays, SavedEffect};
+use paragon_assets::save::{DataArrays, SavedEffect};
 use paragon_core::game::data_arrays::Lists;
 use paragon_core::game::effects::{EffectData, EffectList, animation, queries};
 use paragon_core::math::{Quat, Vec3};

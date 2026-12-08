@@ -47,7 +47,7 @@
 //! the paperdoll's +0x2C4 vector, which 0x00805F20 walks), the head swapped alone on the figure (the engine's
 //! ApplyMorph keeps the figure and its animation; here the figure is made again).
 
-use daolib_sys::{HeadPreset, Index, Morph, MorphConfig};
+use paragon_assets::{HeadPreset, Index, Morph, MorphConfig};
 
 use paragon_core::gui::panels::appearance::*;
 

@@ -2,7 +2,7 @@
 //!
 //! Sources: the game's saves; DAOLib's reading (`src/dao/core/Savegame.cpp`, `Savegame.h`, `SavegameLabels.h`,
 //! `SaveMeta.cpp` at daa5266, and its `dev/SAVES.md`), whose labels and widths this follows; and the exe's loaders
-//! (DAODecomp), named in each part, which this follows where they differ from DAOLib. The records mirror daolib-sys's
+//! (DAODecomp), named in each part, which this follows where they differ from DAOLib. The records mirror paragon-assets's
 //! `Saved*` field for field, so that a caller moves from one to the other by name.
 //!
 //! # The file
@@ -38,7 +38,7 @@
 //!
 //! # What is read
 //!
-//! Every part daolib-sys's `Saved*` records carry, from the version and the metadata to the event queue. Left out,
+//! Every part paragon-assets's `Saved*` records carry, from the version and the metadata to the event queue. Left out,
 //! though the loaders read them: a creature's looping animation, interaction radius, heartbeat, ghost, statue,
 //! show-as-ally, can-change-equipment, max items, crafting recipes, treasure group, default sound set and minimised
 //! headers; a placeable's RoomIDs (not saved); a trap's and a transition's fields (written, ignored on load).

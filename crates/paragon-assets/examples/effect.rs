@@ -1,6 +1,6 @@
 //! Prints a visual effect: its row, its model's nodes (emitters with their main numbers and
 //! materials, lights, hooks) and its phases' clips and events: `cargo run --example effect -- <row>`.
-use daolib_sys::{Clip, Effect, Index, clip_events};
+use paragon_assets::{Clip, Effect, Index, clip_events};
 fn main() {
     let arg = std::env::args()
         .nth(1)
@@ -9,7 +9,7 @@ fn main() {
     let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).unwrap();
     let row = match arg.parse::<i64>() {
         Ok(id) => index.effect_row(id).unwrap(),
-        Err(_) => daolib_sys::EffectRow {
+        Err(_) => paragon_assets::EffectRow {
             model: arg.clone(),
             tree: arg.clone(),
             ..Default::default()

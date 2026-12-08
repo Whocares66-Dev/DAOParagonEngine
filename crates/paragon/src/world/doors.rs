@@ -59,7 +59,7 @@ struct Shown {
 /// transition's: the state's idle loops, and a door's `open` idle names ClosedToOpened at 0 s as its `closetoopen`
 /// does, so only the change sounds; inferred).
 fn clip_of(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     tree: &str,
     animation: i32,
     rest: &HashMap<String, Vec3>,
@@ -233,7 +233,7 @@ struct Looks<'w, 's> {
 /// placeable's id in `world`, whose place, model state and placeable's part the spot reads. None where no spot is found
 /// (`COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`, -5), and where the target has no place or model.
 pub fn use_spot(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     grid: &paragon_core::ai::pathfinding::grid::WalkGrid,
     world: &paragon_core::world::World,
     target: u32,
@@ -394,7 +394,7 @@ mod tests {
     /// object's groups mask leaves bit 0 (Items) clear (`ApplyWalkPatch` 0x0074DBA0's test of the mask `AddToScene`
     /// 0x0074F7A0 takes).
     fn grid_patches_of(
-        install: &daolib_sys::Index,
+        install: &paragon_assets::Index,
         appearance: i32,
     ) -> Option<std::sync::Arc<Vec<paragon_core::ai::pathfinding::placeable_patch::WalkPatch>>> {
         let door = paragon_data::placeable_types::base_type(install, appearance)
@@ -405,7 +405,7 @@ mod tests {
     }
 
     /// The bare walk grid of a layout, as the level reads it.
-    fn bare_grid(install: &daolib_sys::Index, layout: &str) -> WalkGrid {
+    fn bare_grid(install: &paragon_assets::Index, layout: &str) -> WalkGrid {
         crate::movement::walkgrid::read(&install.read(&format!("{layout}.arl")).expect("arl")).expect("grid")
     }
 
@@ -417,7 +417,7 @@ mod tests {
 
     /// The area's placeable `p`'s patch in `state` stamped on `grid` where the area places it; false where its
     /// appearance is never put on the grid or has no patch for the state.
-    fn stamp_placed(install: &daolib_sys::Index, grid: &mut WalkGrid, p: &Placed, state: i32) -> bool {
+    fn stamp_placed(install: &paragon_assets::Index, grid: &mut WalkGrid, p: &Placed, state: i32) -> bool {
         let Some(patch) = crate::world::area::placeable_appearance(install, &p.template)
             .and_then(|appearance| grid_patches_of(install, appearance))
             .and_then(|patches| patches.get(state as usize).cloned())
@@ -446,7 +446,7 @@ mod tests {
 
     /// [`use_spot`] for the walker of these tests (its personal space, the default head) from `user`.
     fn walker_spot(
-        install: &daolib_sys::Index,
+        install: &paragon_assets::Index,
         grid: &WalkGrid,
         world: &paragon_core::world::World,
         target: u32,
@@ -538,7 +538,7 @@ mod tests {
     /// area places it, shuts the cell `(r, c)` (kind 7 or more where the bare grid has it open): the door that bars a
     /// walk there. The grid keeps kinds alone (`StampPatch` 0x00A46CC0 notes no owner), so the stamp is made again to
     /// ask.
-    fn shuts(install: &daolib_sys::Index, p: &Placed, bare: &WalkGrid, (r, c): (i32, i32)) -> bool {
+    fn shuts(install: &paragon_assets::Index, p: &Placed, bare: &WalkGrid, (r, c): (i32, i32)) -> bool {
         let mut alone = bare.clone();
         stamp_placed(install, &mut alone, p, p.state) && bare.kind(r, c) < 7 && alone.kind(r, c) >= 7
     }
@@ -1288,7 +1288,7 @@ mod tests {
             return;
         };
         // The wall's node at rest in the model: its own pose under its parents' (none moves it but the Open idle).
-        let nodes = daolib_sys::Model::parse(&install.read("plc_bdoor01_0.mmh").expect("mmh"))
+        let nodes = paragon_assets::Model::parse(&install.read("plc_bdoor01_0.mmh").expect("mmh"))
             .expect("model")
             .nodes();
         let index = nodes

@@ -1,6 +1,6 @@
 //! Prints a head morph's tint files and its mesh nodes' material parameters, and a tint file's ten
 //! vectors beside them: `cargo run --example morph -- gen00fl_alistair.mor t3_har_dbl`.
-use daolib_sys::{Gff4, Index, Morph};
+use paragon_assets::{Gff4, Index, Morph};
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");

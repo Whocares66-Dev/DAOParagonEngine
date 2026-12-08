@@ -1,6 +1,6 @@
 //! The player's profile (Settings\Profile.dap) read through core (DAOLib #310); skipped where this machine has none.
 
-use daolib_sys::Profile;
+use paragon_assets::Profile;
 
 #[test]
 fn the_players_profile_reads() {

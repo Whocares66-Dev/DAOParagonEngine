@@ -1,5 +1,5 @@
 //! The game's pre-rendered movies (Bink, `.bik`; issue #94): drawn full-screen over everything, their sound through
-//! Bevy's audio, Space or Escape to skip. FFmpeg's Bink decoders run in the shim (native/video.cpp, daolib-sys's
+//! Bevy's audio, Space or Escape to skip. FFmpeg's Bink decoders run in the shim (native/video.cpp, paragon-assets's
 //! `Video`) on a thread of their own that hands the frames and the sound over; the frame is shown when the movie's own
 //! clock reaches its time, and the sound is a stream the audio device pulls from what the thread has decoded.
 //!
@@ -42,7 +42,7 @@ use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::window::PrimaryWindow;
-use daolib_sys::{Decoded, Video, VideoInfo};
+use paragon_assets::{Decoded, Video, VideoInfo};
 use paragon_core::gui::GameMode;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};

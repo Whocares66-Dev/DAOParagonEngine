@@ -2,7 +2,7 @@
 //! rectangle), cut into the pictures the movies name (`MainMenu_I1C.dds`).
 
 use crate::gfx::Image;
-use daolib_sys::Index;
+use paragon_assets::Index;
 use std::collections::HashMap;
 use std::sync::Arc;
 

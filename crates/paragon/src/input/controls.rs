@@ -505,7 +505,7 @@ impl HeldShapes {
     pub fn object_ids(
         &self,
         w: &paragon_core::world::World,
-        install: &daolib_sys::Index,
+        install: &paragon_assets::Index,
         from: [f32; 3],
         to: [f32; 3],
         mask: u32,
@@ -518,7 +518,7 @@ impl HeldShapes {
         }
         let direction = (end - origin) / reach;
         let meets = |(a, b, r): (Vec3, Vec3, f32)| {
-            daolib_sys::Geometry::Capsule {
+            paragon_assets::Geometry::Capsule {
                 a: a.to_array(),
                 b: b.to_array(),
                 radius: r,
@@ -620,7 +620,7 @@ fn active_creature(
 
 /// A creature's PerSpace and Height (Height_F for a woman), the appearance's: what its selection capsule is made of.
 pub(crate) fn body_size(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     creature: Option<&paragon_core::game::combat::CreatureData>,
     model: &paragon_core::world::state::object::model_state::ModelState,
 ) -> (f32, f32) {
@@ -707,7 +707,7 @@ fn creature_bodies<'a>(
 /// `trace` when given: the remote control's `paragon/pick` shows them, for comparing a pick with the game's.
 fn cursor_pick(
     w: &paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cast: Segment,
     last: &mut Option<u32>,
     collision: &crate::movement::ground::Ground,
@@ -820,7 +820,7 @@ fn cursor_pick(
 ///   kept in the core and read through `paragon_core::world::objects::placeable::is_usable_now`.
 fn object_verdict(
     w: &paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     skips: u32,
     aim_target_type: i32,
     id: u32,
@@ -860,7 +860,7 @@ pub struct ClickHost<'a> {
 }
 
 impl<'a> ClickHost<'a> {
-    pub fn new(install: &'a daolib_sys::Index, talkers: Vec<u32>) -> Self {
+    pub fn new(install: &'a paragon_assets::Index, talkers: Vec<u32>) -> Self {
         Self {
             data: crate::scripting::install_data::InstallData::new(install, None),
             talkers,
@@ -883,7 +883,7 @@ impl paragon_core::gui::explore_actions::ActionHost for ClickHost<'_> {
 /// orders' events run at once on the scripts ([`crate::scripting::with_world_functions`]).
 pub(crate) fn act_on(
     world: &mut paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     target: u32,
@@ -904,7 +904,7 @@ pub(crate) fn act_on(
 /// `has_dialog` the target's conversation.
 pub fn creature_kind(
     w: &paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     target: u32,
     has_dialog: bool,
 ) -> i32 {
@@ -1099,7 +1099,7 @@ pub(crate) fn drag_box(
 /// PhysX surface-entry distance into a posed capsule, including its hemispherical caps (#306, #309).
 /// Uses the same surface distances as the static scene, so merging hits preserves depth order.
 pub(crate) fn body_hit(ray: Ray3d, a: Vec3, b: Vec3, radius: f32) -> Option<f32> {
-    daolib_sys::Geometry::Capsule {
+    paragon_assets::Geometry::Capsule {
         a: a.to_array(),
         b: b.to_array(),
         radius,

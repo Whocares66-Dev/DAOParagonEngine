@@ -33,7 +33,7 @@ pub struct WeaponTrail {
 }
 
 impl WeaponTrail {
-    pub fn new(node: &daolib_sys::WeaponTrail, model: Entity) -> Self {
+    pub fn new(node: &paragon_assets::WeaponTrail, model: Entity) -> Self {
         Self {
             state: paragon_core::rendering::weapon_trail::WeaponTrail::new(node.duration, node.segment_length),
             material: node.material.clone(),

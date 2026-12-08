@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use daolib_sys::Index;
+use paragon_assets::Index;
 
 use crate::movement::ground::Ground;
 

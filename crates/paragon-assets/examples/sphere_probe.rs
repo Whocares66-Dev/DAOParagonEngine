@@ -1,7 +1,7 @@
 //! The camera's clearance test (#336) over a level's static physics: a 0.25 m sphere (a capsule of no length, as core
 //! takes a sphere) at heights above a point, under the camera's mask 0x1024 and each of its bits apart, to find what a
 //! tactical camera place touches: `cargo run --example sphere_probe -- <level> <x> <y>`.
-use daolib_sys::{Collision, Grid, Index};
+use paragon_assets::{Collision, Grid, Index};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();

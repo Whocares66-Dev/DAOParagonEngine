@@ -1,5 +1,5 @@
 //! The level's walk grid for the host. The grid's rules are core's (`paragon_core::ai::pathfinding`: the cells, the
-//! searches, the smoothing, the stamps); here is what they need of the host: the level's `.arl` as daolib-sys reads it,
+//! searches, the smoothing, the stamps); here is what they need of the host: the level's `.arl` as paragon-assets reads it,
 //! made the plain data the rules take ([`read`]: once, where the file is read; a placeable's `.pwk` is paragon-data's),
 //! the physics scene's answers ([`SceneOf`]) and the clock the searches' stopwatches read.
 
@@ -25,8 +25,8 @@ fn clock() -> Clock {
 }
 
 /// The grid of a level's layout (`<level>.arl`), read by DAOLib's `navigation::GridOf`.
-pub fn read(arl: &[u8]) -> daolib_sys::Result<WalkGrid> {
-    let grid = daolib_sys::Grid::parse(arl)?;
+pub fn read(arl: &[u8]) -> paragon_assets::Result<WalkGrid> {
+    let grid = paragon_assets::Grid::parse(arl)?;
     let [x, y, z] = grid.base;
     let levels = grid
         .levels

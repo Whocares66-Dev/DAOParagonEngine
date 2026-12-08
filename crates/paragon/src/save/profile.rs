@@ -73,7 +73,7 @@ impl OwnProfile {
 /// Paragon's profile file, beside its saves: PARAGON_SAVES itself when that is set, else `%LOCALAPPDATA%\Paragon` (the
 /// folder the saves' own is in).
 pub fn profile_file() -> PathBuf {
-    let saves = daolib_sys::save::own_saves_dir();
+    let saves = paragon_assets::save::own_saves_dir();
     let beside = if std::env::var_os("PARAGON_SAVES").is_some() {
         saves
     } else {

@@ -2,7 +2,7 @@
 
 use crate::save::savegame::saved_objects::{apply_creature, item_of, restore_quickbars, set_vars};
 use bevy::prelude::*;
-use daolib_sys::save::{Save, SavedCreature};
+use paragon_assets::save::{Save, SavedCreature};
 use paragon_core::scripting::commands::Functions;
 use paragon_core::world::World;
 use paragon_core::world::state::object::ObjectType;
@@ -46,7 +46,7 @@ fn restore_decay(world: &mut World, save: &Save) {
 /// (`CCPlayer::LoadFromSave`); none before the app's first frame. `talks` reads the journal's texts.
 pub fn world_from_save(
     game: &std::path::Path,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     talks: &crate::conversation::dialogue::talks::Talks,
     save: &Save,
     now: f64,
@@ -65,13 +65,13 @@ pub fn world_from_save(
 /// [`world_from_save`], its scripts run from `cache`.
 fn world_from_save_running(
     game: &std::path::Path,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     talks: &crate::conversation::dialogue::talks::Talks,
     save: &Save,
     clocks: (f64, Option<f64>),
     cache: &crate::scripting::ScriptCache,
 ) -> World {
-    let _phase = daolib_sys::profile::phase("world_from_save");
+    let _phase = paragon_assets::profile::phase("world_from_save");
     let mut world = module_made(game, install, save, clocks);
     read_counters(&mut world, save);
     read_module_state(&mut world, install, talks, save);
@@ -89,7 +89,12 @@ fn world_from_save_running(
 
 /// Step 7: the module made (`CCModule::CCModule` 0x00604410, the load request's module name into +0x230 at 0x006046DA)
 /// under its saved id, as a new game makes it, so the campaign world carries the same name.
-fn module_made(game: &std::path::Path, install: &daolib_sys::Index, save: &Save, clocks: (f64, Option<f64>)) -> World {
+fn module_made(
+    game: &std::path::Path,
+    install: &paragon_assets::Index,
+    save: &Save,
+    clocks: (f64, Option<f64>),
+) -> World {
     let mut world = crate::scripting::world_of_campaign(game, install);
     let (now, frame_clock) = clocks;
     world.clock_mut().now = now;
@@ -123,7 +128,7 @@ fn read_counters(world: &mut World, save: &Save) {
 /// journal, the world map, the corpses' decay, the plot actions and the groups' hostility.
 fn read_module_state(
     world: &mut World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     talks: &crate::conversation::dialogue::talks::Talks,
     save: &Save,
 ) {
@@ -134,7 +139,7 @@ fn read_module_state(
     // The journal, and the plot actions' states and counts. Every saved quest is filed as the save lists it, its
     // Updated false where the save lacks the field (`Journal::ReadFromSave` 0x006F7290: `bool updated = false`, read
     // only where `HasField(0x409C)`); the read tests no plot's flags.
-    let entry = |q: &daolib_sys::save::SavedQuest| paragon_core::world::plots::journal::JournalEntry {
+    let entry = |q: &paragon_assets::save::SavedQuest| paragon_core::world::plots::journal::JournalEntry {
         resref: q.resref.clone(),
         parent: q.parent.clone(),
         group: q.group.clone(),
@@ -212,7 +217,7 @@ fn make_party(world: &mut World, save: &Save) {
 /// player_core's handler puts a worn item set's bonus on it, #422), and the map settings.
 fn read_hero(
     world: &mut World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     talks: &crate::conversation::dialogue::talks::Talks,
     cache: &crate::scripting::ScriptCache,
     save: &Save,
@@ -232,7 +237,7 @@ fn read_hero(
 /// settings and names.
 fn read_party(
     world: &mut World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     talks: &crate::conversation::dialogue::talks::Talks,
     cache: &crate::scripting::ScriptCache,
     save: &Save,
@@ -382,7 +387,7 @@ fn restore_hero(f: &mut Functions<'_>, hero: u32, h: &SavedCreature) {
 
 /// The party's inventory (`Inventory::Load` 0x00740790, the inventory's slot 0x70), handed to core's `inventory_load`:
 /// the backpack, the plot items, the purse and the recipes.
-fn restore_inventory(f: &mut Functions<'_>, party: u32, saved: &daolib_sys::save::SavedParty) {
+fn restore_inventory(f: &mut Functions<'_>, party: u32, saved: &paragon_assets::save::SavedParty) {
     let backpack: Vec<_> = saved.backpack.iter().map(item_of).collect();
     let plot_items: Vec<_> = saved.plot_items.iter().map(item_of).collect();
     // DAOLib's record does not say whether the recipe list was there; each caller loads into a new party, whose list is
@@ -407,7 +412,7 @@ fn restore_inventory(f: &mut Functions<'_>, party: u32, saved: &daolib_sys::save
 #[cfg(feature = "gui")]
 pub fn import_hero(
     world: &mut World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     talks: &crate::conversation::dialogue::talks::Talks,
     save: &Save,
     appearance_only: bool,
@@ -452,7 +457,7 @@ pub fn import_hero(
 
 /// The party's own settings, its stored items and its newly acquired items, as `CCParty::Load` (0x00637D50) reads them
 /// once the pool and the backpack are back.
-pub(crate) fn restore_party_settings(world: &mut World, p: &daolib_sys::save::SavedParty) {
+pub(crate) fn restore_party_settings(world: &mut World, p: &paragon_assets::save::SavedParty) {
     world.interface_mut().party_picker = p.picker_gui_status;
     // The party's settings as `CCParty::Load` (0x00637D50) reads them after the lines seen: AutoLevelDefault (16291),
     // QuickbarLocked (16292), HoldPositions (16293), RunInDriveMode (16294), QuickbarExpandValue (16310), the picker's
@@ -553,7 +558,7 @@ mod tests {
     use super::*;
     use crate::save::capture::game_record::events_of;
     use crate::save::test_support::empty_save;
-    use daolib_sys::save::{DataArrays, SavedEvent, SavedScriptEvent};
+    use paragon_assets::save::{DataArrays, SavedEvent, SavedScriptEvent};
     use paragon_core::game::party::stored_items::StoredItem;
 
     /// `CAppearance::LoadFromStruct` (0x0074A890): a save with the appearance type and no original type has the
@@ -589,7 +594,7 @@ mod tests {
             );
             let saved = SavedCreature {
                 race,
-                appearance: daolib_sys::save::SavedAppearance {
+                appearance: paragon_assets::save::SavedAppearance {
                     kind: Some(TYPE),
                     original,
                     ..Default::default()
@@ -835,7 +840,7 @@ mod tests {
         let cache = crate::scripting::ScriptCache::holding(Script::assemble(SCRIPT, ops));
         // The smallest save that shows the order: a hero wearing a chest piece (inventory slot 4), its script the
         // test's, and a party whose plot manager holds the plot with the flag set.
-        let chest = daolib_sys::save::SavedItem {
+        let chest = paragon_assets::save::SavedItem {
             template: "chest".into(),
             position: [4.0, 0.0, 0.0],
             stack: 1,
@@ -847,15 +852,15 @@ mod tests {
             equipment: vec![chest],
             ..Default::default()
         };
-        let party = daolib_sys::save::SavedParty {
+        let party = paragon_assets::save::SavedParty {
             id: PARTY,
-            plots: vec![daolib_sys::save::SavedPlot {
+            plots: vec![paragon_assets::save::SavedPlot {
                 guid: PLOT.into(),
                 words: [1 << FLAG, 0, 0, 0],
             }],
             ..Default::default()
         };
-        let campaign = daolib_sys::save::SavedCampaign {
+        let campaign = paragon_assets::save::SavedCampaign {
             id: MODULE,
             ..Default::default()
         };
@@ -909,12 +914,12 @@ mod tests {
             tag: MEMBER_TEMPLATE.into(),
             ..Default::default()
         };
-        let party = daolib_sys::save::SavedParty {
+        let party = paragon_assets::save::SavedParty {
             id: PARTY,
             pool: vec![member],
             ..Default::default()
         };
-        let campaign = daolib_sys::save::SavedCampaign {
+        let campaign = paragon_assets::save::SavedCampaign {
             id: MODULE,
             ..Default::default()
         };
@@ -938,7 +943,7 @@ mod tests {
         world.party_state_mut().hold = true;
         world.party_state_mut().run = true;
         world.party_state_mut().quickbar_locked = true;
-        let saved = daolib_sys::save::SavedParty {
+        let saved = paragon_assets::save::SavedParty {
             hold_positions: Some(false),
             run_in_drive_mode: None,
             quickbar_locked: None,
@@ -961,7 +966,7 @@ mod tests {
         world.party_state_mut().hold = true;
         world.party_state_mut().quickbar_locked = true;
         world.party_state_mut().auto_level_default = true;
-        let saved = daolib_sys::save::SavedParty {
+        let saved = paragon_assets::save::SavedParty {
             run_in_drive_mode: Some(false),
             hold_positions: Some(false),
             quickbar_locked: Some(false),
@@ -973,7 +978,7 @@ mod tests {
         assert!(!world.party_state().hold);
         assert!(!world.party_state().quickbar_locked);
         assert!(!world.party_state().auto_level_default);
-        let saved = daolib_sys::save::SavedParty {
+        let saved = paragon_assets::save::SavedParty {
             run_in_drive_mode: Some(true),
             ..Default::default()
         };
@@ -987,7 +992,7 @@ mod tests {
         let mut world = World::default();
         for status in [0, 1, 2] {
             world.interface_mut().party_picker = 5;
-            let saved = daolib_sys::save::SavedParty {
+            let saved = paragon_assets::save::SavedParty {
                 picker_gui_status: status,
                 ..Default::default()
             };
@@ -1008,13 +1013,13 @@ mod tests {
         };
         world.party_state_mut().stored_items.insert(10, old);
         world.party_state_mut().stored_items.insert(11, old);
-        let record = |item, owner, slot, weapon_set| daolib_sys::save::SavedStoredItem {
+        let record = |item, owner, slot, weapon_set| paragon_assets::save::SavedStoredItem {
             item,
             owner,
             slot,
             weapon_set,
         };
-        let saved = daolib_sys::save::SavedParty {
+        let saved = paragon_assets::save::SavedParty {
             stored_items: vec![record(10, 7, 3, 1), record(12, 8, 4, 0)],
             ..Default::default()
         };
@@ -1054,7 +1059,7 @@ mod tests {
         };
         let (listed, unlisted) = (item(&mut world), item(&mut world));
         let creature = world.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
-        let saved = daolib_sys::save::SavedParty {
+        let saved = paragon_assets::save::SavedParty {
             new_items: vec![listed, creature, 0x7fff_0000],
             ..Default::default()
         };

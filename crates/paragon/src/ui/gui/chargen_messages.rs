@@ -20,7 +20,7 @@ pub(crate) struct CharGenState {
     /// What the player has spent, as the paperdoll keeps it for the character file (0x007B70C0, 0x007B8900).
     picks: paragon_core::game_modes::chargen::Picks,
     /// chargenmorphcfg.xml's lists (the appearance sliders' ranges), read once.
-    morph_config: Option<daolib_sys::MorphConfig>,
+    morph_config: Option<paragon_assets::MorphConfig>,
     /// The head preset the sliders stand on: the Preset slider's value as the paperdoll keeps it (+0x298, 0x0080ACA8),
     /// whose whole part is its place in the race and gender's `heads` (0x0080AC50), and its file.
     preset_at: f32,
@@ -96,7 +96,7 @@ fn appearance_sliders(
     state: &mut CharGenState,
     looks: Looks,
     tree: &mut Tree,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     talks: &Talks,
 ) {
     if looks.race == 0 {
@@ -108,7 +108,7 @@ fn appearance_sliders(
             warn!("character creation: chargenmorphcfg.xml: {e}");
             Vec::new()
         });
-        state.morph_config = Some(daolib_sys::MorphConfig::load(&bytes));
+        state.morph_config = Some(paragon_assets::MorphConfig::load(&bytes));
     }
     let Some(config) = &state.morph_config else { return };
     let Looks {
@@ -123,14 +123,14 @@ fn appearance_sliders(
         .filter(|file| paragon_core::gui::panels::appearance::load_head_preset_by_name(Some(file)).is_some())
         .unwrap_or_default();
     state.loaded = crate::ui::appearance::loaded_edits(install, &state.preset, race, gender, background, config);
-    let mut loaded = daolib_sys::HeadPreset::parse(&state.preset).ok();
+    let mut loaded = paragon_assets::HeadPreset::parse(&state.preset).ok();
     if let Some(p) = loaded.as_mut() {
         for edit in &state.loaded {
             crate::ui::appearance::apply_edit(edit, p);
         }
     }
     let preset = loaded.as_ref().and_then(|p| p.compose(install).ok());
-    let models = loaded.as_mut().map_or_default(daolib_sys::HeadPreset::models);
+    let models = loaded.as_mut().map_or_default(paragon_assets::HeadPreset::models);
     let name = |id: u32| talks.string(id).unwrap_or_default();
     tree.appearance = paragon_core::gui::panels::appearance::AppearanceView {
         groups: paragon_core::gui::panels::appearance::groups(&name),
@@ -182,7 +182,7 @@ fn make_appearance_head(
     state: &mut CharGenState,
     looks: Looks,
     t: &mut Tree,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     talks: &Talks,
 ) {
     if t.front_end != 1 || looks.race == 0 || t.appearance.sliders.is_empty() {
@@ -275,7 +275,7 @@ fn import_hero_from_save(
     party_hero: u32,
     world: &mut paragon_core::world::World,
     asked: HeroImport,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     talks: &Talks,
 ) -> bool {
     let HeroImport {
@@ -309,7 +309,10 @@ fn import_hero_from_save(
                     // The save's folder name emptied (0x006D1A00), `CreateCharacterFolder` (0x00645FC0, the call at
                     // 0x006D1A11) names an unused one (`MakeNewHeroFolderName` 0x00645A60, 0x00645FFC): the one the
                     // save writer gives the hero's first save, which makes the folder itself (savewrite.rs).
-                    crate::save::savewrite::make_new_hero_folder_name(&daolib_sys::save::own_characters_dir(), &name)
+                    crate::save::savewrite::make_new_hero_folder_name(
+                        &paragon_assets::save::own_characters_dir(),
+                        &name,
+                    )
                 },
             )
         },
@@ -322,7 +325,7 @@ pub(super) fn chargen_message(
     state: &mut CharGenState,
     tree: &SharedTree,
     world: &mut paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &mut crate::scripting::ScriptCache,
     talks: &Talks,
 ) -> bool {

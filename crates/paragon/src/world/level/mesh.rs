@@ -5,7 +5,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use daolib_sys::Usage;
+use paragon_assets::Usage;
 
 impl Loader<'_> {
     /// A figure's mesh with its second UV set made its vertices' model-space x and y, once per mesh: what the Ch1, Ch2
@@ -90,7 +90,7 @@ fn unsigned_normalised(format: Option<u8>) -> bool {
 }
 
 /// A direction element of a chunk (normal, tangent, binormal) for each vertex, of length 1.
-fn directions(file: &daolib_sys::Mesh, chunk: u32, usage: Usage) -> Option<Vec<Vec3>> {
+fn directions(file: &paragon_assets::Mesh, chunk: u32, usage: Usage) -> Option<Vec<Vec3>> {
     let remap = unsigned_normalised(file.format(chunk, usage, 0));
     let values = file.floats(chunk, usage, 0)?;
     Some(
@@ -105,8 +105,8 @@ fn directions(file: &daolib_sys::Mesh, chunk: u32, usage: Usage) -> Option<Vec<V
     )
 }
 
-pub(crate) fn build_chunk(file: &daolib_sys::Mesh, chunk: u32, colours: bool) -> Option<(Mesh, Vec3, Vec3)> {
-    let _phase = daolib_sys::profile::phase("build_chunk");
+pub(crate) fn build_chunk(file: &paragon_assets::Mesh, chunk: u32, colours: bool) -> Option<(Mesh, Vec3, Vec3)> {
+    let _phase = paragon_assets::profile::phase("build_chunk");
     let positions: Vec<[f32; 3]> = file
         .floats(chunk, Usage::Position, 0)?
         .iter()
@@ -222,7 +222,7 @@ pub fn apply_morph_vertices(places: &HashMap<String, Vec<[f32; 4]>>, node: &str,
     if original.count_vertices() != places.len() {
         return None;
     }
-    let _phase = daolib_sys::profile::phase("morph mesh copy");
+    let _phase = paragon_assets::profile::phase("morph mesh copy");
     let mut morphed = original.clone();
     morphed.insert_attribute(
         Mesh::ATTRIBUTE_POSITION,

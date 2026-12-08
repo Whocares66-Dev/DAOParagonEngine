@@ -9,7 +9,7 @@
 //! one root turned -90° about X, so every transform below is the file's own.
 
 use bevy::prelude::*;
-use daolib_sys::{Index, Materials};
+use paragon_assets::{Index, Materials};
 use std::sync::Arc;
 
 pub(crate) mod area_contents;

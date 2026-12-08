@@ -286,10 +286,10 @@ fn alt_enter_released(keys: &ButtonInput<KeyCode>) -> bool {
 /// where it changed.
 pub fn apply_changed_texture_pack(options: &paragon_core::gui::panels::options::Options) -> Option<i32> {
     let quality = options.texture_quality();
-    if daolib_sys::texture_quality() == quality {
+    if paragon_assets::texture_quality() == quality {
         return None;
     }
-    daolib_sys::set_texture_quality(quality);
+    paragon_assets::set_texture_quality(quality);
     Some(quality)
 }
 
@@ -353,7 +353,7 @@ pub fn key_remap(
 /// The key records `BuildKeyNames` (0x00882680) makes: each named key's display name, the string id in its row of the
 /// install's inputmap table (`InputMappings`, worksheet 0x10B); a string id below 0 is none, as the talk table has no
 /// string for it.
-fn key_records(install: &daolib_sys::Index) -> paragon_core::input::tables::KeyRecords {
+fn key_records(install: &paragon_assets::Index) -> paragon_core::input::tables::KeyRecords {
     use paragon_core::input::tables::{INPUT_MAPPINGS_COLUMN, INPUT_MAPPINGS_TABLE, KeyRecords};
     KeyRecords::build(|row| {
         install
@@ -410,22 +410,22 @@ mod tests {
     /// calls nothing (0x005E1CBC). One test, as the quality is the process's.
     #[test]
     fn client_options_apply_changed_options_0x005e1370_hands_a_changed_texture_pack_to_set_texture_quality() {
-        daolib_sys::set_texture_quality(2);
+        paragon_assets::set_texture_quality(2);
         assert_eq!(apply_changed_texture_pack(&texture_pack("0")), Some(0));
-        assert_eq!(daolib_sys::texture_quality(), 0);
+        assert_eq!(paragon_assets::texture_quality(), 0);
         assert_eq!(
             apply_changed_texture_pack(&texture_pack("0")),
             None,
             "unchanged: no call"
         );
-        assert_eq!(daolib_sys::texture_quality(), 0);
+        assert_eq!(paragon_assets::texture_quality(), 0);
         assert_eq!(apply_changed_texture_pack(&texture_pack("1")), Some(1));
         assert_eq!(
             apply_changed_texture_pack(&texture_pack("3")),
             Some(3),
             "the option as read, not clamped"
         );
-        assert_eq!(daolib_sys::texture_quality(), 3);
-        daolib_sys::set_texture_quality(2);
+        assert_eq!(paragon_assets::texture_quality(), 3);
+        paragon_assets::set_texture_quality(2);
     }
 }

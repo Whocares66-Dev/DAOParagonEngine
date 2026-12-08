@@ -5,7 +5,7 @@ use crate::scripting::install_data::InstallData;
 use bevy::math::Affine3A;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use daolib_sys::Index;
+use paragon_assets::Index;
 use paragon_core::world::objects::placeables::Shapes;
 use paragon_data::tables::Tables;
 use std::sync::Arc;
@@ -58,7 +58,7 @@ pub(crate) struct KinematicNode {
 /// node name the file gives the shapes under it, the first of the file's order; a key no shape's node gives is its own
 /// name.
 fn kinematic_nodes_of(phy: &[u8], keys: &[String]) -> Vec<KinematicNode> {
-    let shapes = daolib_sys::physics_shapes(phy);
+    let shapes = paragon_assets::physics_shapes(phy);
     keys.iter()
         .map(|key| KinematicNode {
             actor: shapes
@@ -109,10 +109,10 @@ impl Ground {
     /// Puts a placeable's shapes in the scene as `shapes` says (`CCPlaceable::SetCollisionBlocking` 0x0074D350 and a
     /// placeable's activity, [`Shapes::in_scene`] and [`Shapes::written_mask`]), in the collision scene and in what the
     /// trigger report asks alike; `model` is its `.phy` and `.mmh`, whose physics object's groups mask a blocking
-    /// door's shapes get ([`daolib_sys::physics_object_get_groups_mask`]).
+    /// door's shapes get ([`paragon_assets::physics_object_get_groups_mask`]).
     pub fn apply_shapes(&self, prop: u32, shapes: Shapes, model: Option<&(Vec<u8>, Vec<u8>)>) {
-        let written =
-            shapes.written_mask(|| model.map_or(0, |(phy, mmh)| daolib_sys::physics_object_get_groups_mask(phy, mmh)));
+        let written = shapes
+            .written_mask(|| model.map_or(0, |(phy, mmh)| paragon_assets::physics_object_get_groups_mask(phy, mmh)));
         if let Ok(mut c) = self.0.collision.write() {
             c.set_prop_enabled(prop, shapes.in_scene());
             // The collision scene's 0 is "each shape its own".
@@ -399,7 +399,7 @@ pub fn blocks_sight(install: &Index, appearance: i32) -> bool {
 }
 
 /// A placeable's boxes as its actors hold them ([`PropBox`]): each box shape of its `.phy`
-/// (`daolib_sys::physics_shapes`), in the frame of the `.mmh` node of its name ([`node_frame`]; none without the
+/// (`paragon_assets::physics_shapes`), in the frame of the `.mmh` node of its name ([`node_frame`]; none without the
 /// model), following that node where its actor is kinematic (`kinematic`, the collision scene's `prop_nodes`: a cobj of
 /// `MMHNodeCollisionObjType` 1), as the collision scene's `add_prop` takes the same shapes.
 fn prop_boxes(phy: &[u8], mmh: &[u8], kinematic: &[String]) -> Vec<PropBox> {
@@ -408,9 +408,9 @@ fn prop_boxes(phy: &[u8], mmh: &[u8], kinematic: &[String]) -> Vec<PropBox> {
     } else {
         paragon_formats::model::read(mmh).ok()
     };
-    daolib_sys::physics_shapes(phy)
+    paragon_assets::physics_shapes(phy)
         .into_iter()
-        .filter(|s| s.kind == daolib_sys::ShapeKind::Box)
+        .filter(|s| s.kind == paragon_assets::ShapeKind::Box)
         .map(|s| {
             let lower = s.node.to_ascii_lowercase();
             PropBox {

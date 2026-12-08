@@ -259,7 +259,7 @@ class Rules(unittest.TestCase):
         link = "error: linking with `rust-lld.exe` failed: exit code: 1"
         declared = lambda symbol: symbol == "dl_angle_to_sphere_edge_degrees"  # what the worktree's Rust names
         self.assertTrue(port.fails_by_itself(link, declared))
-        self.assertTrue(port.fails_by_itself("error: failed to run custom build command for `daolib-sys v0.1.0`", declared))
+        self.assertTrue(port.fails_by_itself("error: failed to run custom build command for `paragon-assets v0.1.0`", declared))
         self.assertFalse(port.fails_by_itself("error[E0308]: mismatched types\n  --> crates/core/src/x.rs:3:5", declared))
         self.assertFalse(port.fails_by_itself(link + "\n  = note: rust-lld: error: undefined symbol: dl_angle_to_sphere_edge_degrees", declared))
         # A killed build's corrupt incremental cache: the machine's, alone or beside a declared one.

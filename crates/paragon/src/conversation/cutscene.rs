@@ -19,7 +19,7 @@
 //!   live actions run by category, in file order within it (0x007DA1E0), so what a stopped action last set stays, and
 //!   one that adds to the place (AutoAdjustHeight) adds at each update.
 //! - A curve is sampled at the cut's own time (0x007D2440) by DAOLib's cutscene::ValueAt through the shim
-//!   (`daolib_sys::curve_value_at`, DAOLib #184; `playing::value_at`): no vertices its base, clamped before the first
+//!   (`paragon_assets::curve_value_at`, DAOLib #184; `playing::value_at`): no vertices its base, clamped before the first
 //!   and after the last, a vertex's own value within 1e-4 of it; between, the transition's type 1 linear, 2 step, 0 a
 //!   2-D cubic Bezier through absolute (time, value) controls (0x007CCDF0, 0x007CCEF0). Paragon's own sampler gave the
 //!   same values over 2,605 curves of 40 cutscenes (323,733 samples, no difference) and was removed (#252).

@@ -1,5 +1,5 @@
 # Dot-sourced by build.ps1 and check.ps1: Visual Studio's x64 developer
-# environment (cl, and the CMake and Ninja crates/daolib-sys/build.rs runs to
+# environment (cl, and the CMake and Ninja crates/paragon-assets/build.rs runs to
 # build DAOLib's core and the shim), cargo on PATH, and vcpkg's root.
 
 function Import-VcVars {

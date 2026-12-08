@@ -50,7 +50,7 @@ pub struct DrawnHands(Vec<(i32, u32)>);
 /// A creature to be drawn again where it stands (`redraw_worn`), its entity kept, as a cut holds it: `draw_figures`
 /// dresses it, in these looks.
 #[derive(Component)]
-pub struct Redress(pub(super) daolib_sys::Look);
+pub struct Redress(pub(super) paragon_assets::Look);
 
 /// A creature other than the hero whose cut changed what it wears, drawn again in place where that changes its looks
 /// (Actor::Bind's IsDifferentFrom 0x00747EF0, then SetAppearance; a bareheaded creature in a cut that takes helmets off
@@ -280,18 +280,18 @@ pub struct Redraw(pub(super) Entity);
 /// area is made a second in, after the level's stand-in figure, which has no appearance and so no pause clip: a
 /// creature the scripts' commands cannot move, issue #129).
 #[derive(Component)]
-pub struct HeroDrawnFrom(pub Option<daolib_sys::Look>);
+pub struct HeroDrawnFrom(pub Option<paragon_assets::Look>);
 
 /// Whether the hero is drawn again: its looks now are not what it was drawn from (a stand-in, a shape taken, an
 /// item changed). Never for no looks (a level shown without scripts keeps its figure).
-fn hero_needs_redraw(drawn: Option<&daolib_sys::Look>, now: Option<&daolib_sys::Look>) -> bool {
+fn hero_needs_redraw(drawn: Option<&paragon_assets::Look>, now: Option<&paragon_assets::Look>) -> bool {
     now.is_some() && drawn != now
 }
 
 #[cfg(test)]
 mod hero_redraw_tests {
     use super::hero_needs_redraw;
-    use daolib_sys::Look;
+    use paragon_assets::Look;
 
     fn look(appearance: i32) -> Look {
         Look {

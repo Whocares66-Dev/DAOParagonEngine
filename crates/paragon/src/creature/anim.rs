@@ -20,7 +20,7 @@
 use bevy::animation::{AnimationTargetId, animated_field};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use daolib_sys::Clip;
+use paragon_assets::Clip;
 use paragon_core::animation::clip_set::{NORMAL_LAYER_WEIGHT, Sampling};
 
 /// The three layers of a creature's animation graph, the sampler's three lists (`GraphicsStructures::Object` slot 51
@@ -240,7 +240,7 @@ impl ClipCache {
 /// put into the assets under its name.
 pub fn figure_clip(
     clips: &mut crate::audio::creature_sound::NamedClips,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     file: &str,
     clip: &Clip,
     rest: &HashMap<String, Vec3>,
@@ -257,7 +257,7 @@ pub fn figure_clip_in(
     assets: &mut impl std::ops::DerefMut<Target = Assets<AnimationClip>>,
     names: &mut impl std::ops::DerefMut<Target = crate::audio::creature_sound::ClipNames>,
     cache: &mut impl std::ops::DerefMut<Target = ClipCache>,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     file: &str,
     clip: &Clip,
     rest: &HashMap<String, Vec3>,
@@ -336,7 +336,7 @@ pub fn bevy_clip_scaled(clip: &Clip, rest: &HashMap<String, Vec3>, scale: Vec3) 
 mod tests {
     use super::*;
     use bevy::animation::AnimatedBy;
-    use daolib_sys::ClipChannel;
+    use paragon_assets::ClipChannel;
 
     fn edges(graph: &AnimationGraph) -> Vec<(AnimationNodeIndex, AnimationNodeIndex)> {
         graph

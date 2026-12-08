@@ -24,7 +24,7 @@ pub(super) fn transition_clip(
     performer: Option<&Performer>,
     tree: Option<&ClipTree>,
     row: i32,
-) -> Option<(AnimationNodeIndex, Arc<daolib_sys::Gad>, GadTotals)> {
+) -> Option<(AnimationNodeIndex, Arc<paragon_assets::Gad>, GadTotals)> {
     let performer = performer.filter(|p| !p.in_combat())?;
     let &(node, _) = performer.clips.get(&row)?;
     let tree = tree?;
@@ -43,7 +43,7 @@ pub(super) struct MoveClips {
 }
 
 /// A transition clip found for a creature: its node, its `.gad` and its totals.
-type TransitionClip = (AnimationNodeIndex, Arc<daolib_sys::Gad>, GadTotals);
+type TransitionClip = (AnimationNodeIndex, Arc<paragon_assets::Gad>, GadTotals);
 
 /// The nodes the move plays as the main clip or beside it: the walk and run cycles, the run's lean pair (`clips`) and
 /// the transition clip that ended this frame (a start whose path ended under it, with no stop clip named, leaves it the

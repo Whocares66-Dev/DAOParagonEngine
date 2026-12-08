@@ -1,5 +1,5 @@
 //! Paragon's game written as a saved game of the original (issue #20): capture.rs's model laid over the file of a save
-//! of the original (`daolib_sys::save::Save::write_original`, DAOLib's core `savegame::Write`, #221), into a new slot
+//! of the original (`paragon_assets::save::Save::write_original`, DAOLib's core `savegame::Write`, #221), into a new slot
 //! folder of the same character in the profile, with its metadata and picture, so the game loads it. Never over a
 //! slot that exists: the slot is made new or the write is refused.
 //!
@@ -15,7 +15,7 @@
 #![cfg_attr(not(feature = "remote"), allow(dead_code))]
 
 use bevy::ecs::world::World;
-use daolib_sys::save::{Meta, Save, SavedCreature, SavedItem, find_save};
+use paragon_assets::save::{Meta, Save, SavedCreature, SavedItem, find_save};
 use paragon_core::game::abilities::gate::CURRENT_CLASS;
 use paragon_core::game::creature_update::LEVEL;
 use paragon_core::game::items::saved::tag_of;
@@ -111,14 +111,14 @@ pub struct Made {
     pub folder: PathBuf,
     pub das: PathBuf,
     pub bytes: usize,
-    pub written: daolib_sys::save::Written,
+    pub written: paragon_assets::save::Written,
 }
 
 /// Where a write goes, when not into the profile of its base.
 #[derive(Default)]
 pub struct Target<'a> {
     /// The characters folder to write into, `<character>/Saves/<slot>` under it (Paragon's own,
-    /// `daolib_sys::save::own_characters_dir`); none: the base's profile, else the first characters folder.
+    /// `paragon_assets::save::own_characters_dir`); none: the base's profile, else the first characters folder.
     pub characters: Option<&'a Path>,
     /// A slot that exists is written over (only with `characters`: a save over its own slot, an autosave over the
     /// oldest).
@@ -157,7 +157,7 @@ pub fn make_new_hero_folder_name(characters: &Path, hero_name: &str) -> String {
 
 /// Writes `save` as a saved game of the original into a slot folder (made here as `SaveGame::CreateSlotFolder`
 /// 0x006460E0 makes it, with its parents, and never over one that exists). With a `base` (`<character>/<slot>`, as
-/// `daolib_sys::save::find_save` names one) it is laid over that save's file and metadata, so that what the model does
+/// `paragon_assets::save::find_save` names one) it is laid over that save's file and metadata, so that what the model does
 /// not hold rides along; with none, over core's blank save and blank metadata (`savegame::Blank`, `SaveMeta::Blank`).
 /// The folder is `<character>/Saves/<slot>` under the target's characters folder, else under the base's, else under the
 /// first of the profile's. `slot` names it (a new name unless the target replaces), else the next `Slot_<n>`; `name` is
@@ -199,7 +199,7 @@ pub fn write_slot(
             (saves, character)
         }
         (None, None) => {
-            let characters = daolib_sys::save::characters_dir().ok_or("no characters folder to save into")?;
+            let characters = paragon_assets::save::characters_dir().ok_or("no characters folder to save into")?;
             let character = hero_folder(&meta.character);
             (characters.join(&character).join("Saves"), character)
         }
@@ -219,7 +219,7 @@ pub fn write_slot(
     let base_folder = base_das.as_ref().and_then(|d| d.parent());
     let original = match &base_das {
         Some(das) => std::fs::read(das).map_err(|e| format!("{}: {e}", das.display()))?,
-        None => daolib_sys::save::blank().map_err(|e| e.to_string())?,
+        None => paragon_assets::save::blank().map_err(|e| e.to_string())?,
     };
     with_areas(&mut save);
     quirks(&mut save, deactivating);
@@ -526,7 +526,7 @@ fn loaded_base(world: &World) -> Option<String> {
 }
 
 /// The running game saved as Paragon's own save of the original's format, into
-/// [`daolib_sys::save::own_characters_dir`]: the engine's slot folder for the stem `file` ([`slot_folder_of`]:
+/// [`paragon_assets::save::own_characters_dir`]: the engine's slot folder for the stem `file` ([`slot_folder_of`]:
 /// `Slot_<n>`, `AutoSave_<n>`, `QuickSave_<n>`), written over if it is there, with its `.das.met`. Laid over the `.das`
 /// the game was loaded from if it was one of that format; else over core's blank. `save_kind`: the proxy's kind of the
 /// save, whatever the mode (`capture_saving`).
@@ -539,7 +539,7 @@ pub fn save_own(world: &mut World, file: &str, name: &str, save_kind: i32) -> Re
     with_current_module(world, &mut save);
     let script = crate::scripting::rules::rules(world);
     let deactivating = |id: u32| script.activity(id).is_some_and(|o| o.deactivating);
-    let root = daolib_sys::save::own_characters_dir();
+    let root = paragon_assets::save::own_characters_dir();
     let mut known = world.resource::<HeroFolder>().0.clone().or_else(|| {
         // A game loaded from a save has that save's character folder (`<character>/<slot>`, `own:` for Paragon's own).
         let loaded = world.get_resource::<crate::save::savegame::LoadedGame>()?;
@@ -574,7 +574,7 @@ pub fn save_own(world: &mut World, file: &str, name: &str, save_kind: i32) -> Re
 mod tests {
     use super::*;
     use crate::save::test_support::{empty_save, hero_save, saved_hero};
-    use daolib_sys::save::{SavedArea, SavedMusic, SavedPlaceable, SavedSound, SavedTrigger};
+    use paragon_assets::save::{SavedArea, SavedMusic, SavedPlaceable, SavedSound, SavedTrigger};
 
     #[test]
     fn a_deactivating_object_is_saved_inactive_and_an_equal_tag_empty() {
@@ -652,7 +652,7 @@ mod tests {
     #[test]
     fn the_cheat_flag_is_written_into_the_saved_game_and_read_back() {
         let mut save = hero_save();
-        let blank = daolib_sys::save::blank().expect("core makes a blank");
+        let blank = paragon_assets::save::blank().expect("core makes a blank");
         let plain = save.write_original(&blank).expect("written");
         assert!(!paragon_data::savegame::parse(&plain.bytes).expect("reads").cheat_used);
         save.cheat_used = true;
@@ -690,7 +690,7 @@ mod tests {
 
     /// `save` written over core's blank: the file's bytes, and the save read back from them.
     fn over_blank(save: &Save) -> (Vec<u8>, Save) {
-        let blank = daolib_sys::save::blank().expect("core makes a blank");
+        let blank = paragon_assets::save::blank().expect("core makes a blank");
         let bytes = save.write_original(&blank).expect("written").bytes;
         let back = paragon_data::savegame::parse(&bytes).expect("reads");
         (bytes, back)

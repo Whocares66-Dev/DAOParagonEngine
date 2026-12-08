@@ -40,7 +40,7 @@ pub(crate) fn gui_external_send_message(args: &[ExternalValue], send: impl FnOnc
 
 /// The engine's side of a movie.
 pub(super) struct Hook {
-    pub(super) install: Arc<daolib_sys::Index>,
+    pub(super) install: Arc<paragon_assets::Index>,
     pub(super) talks: Talks,
     pub(super) tree: SharedTree,
     pub(super) calls: Arc<Mutex<Vec<String>>>,

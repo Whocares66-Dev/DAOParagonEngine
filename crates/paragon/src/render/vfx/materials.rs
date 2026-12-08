@@ -12,7 +12,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use daolib_sys::{Effect, Emitter};
+use paragon_assets::{Effect, Emitter};
 
 /// An emitter's material: a sprite family's, or the distortion's.
 #[derive(Clone, Debug)]
@@ -58,8 +58,8 @@ impl EffectLibrary {
     /// family that draws it, by the pass's shaders. None for a family not drawn yet.
     pub(crate) fn material(
         &mut self,
-        install: &daolib_sys::Index,
-        definitions: &daolib_sys::Materials,
+        install: &paragon_assets::Index,
+        definitions: &paragon_assets::Materials,
         assets: &mut VfxAssets,
         look: &AreaLook,
         emitter: &Emitter,
@@ -115,8 +115,8 @@ impl EffectLibrary {
     /// none where that pass is not one of them.
     pub(crate) fn trail_material(
         &mut self,
-        install: &daolib_sys::Index,
-        definitions: &daolib_sys::Materials,
+        install: &paragon_assets::Index,
+        definitions: &paragon_assets::Materials,
         assets: &mut VfxAssets,
         look: &AreaLook,
         object: &str,
@@ -133,8 +133,8 @@ impl EffectLibrary {
     /// node's UseVariationTint as `use_variation_tint` ([`set_variation_tint`]).
     pub(crate) fn material_object(
         &mut self,
-        install: &daolib_sys::Index,
-        definitions: &daolib_sys::Materials,
+        install: &paragon_assets::Index,
+        definitions: &paragon_assets::Materials,
         assets: &mut VfxAssets,
         look: &AreaLook,
         object: &str,
@@ -246,17 +246,17 @@ impl EffectLibrary {
     /// (fxp_spirit_spawn_p's stray "0").
     fn mesh_particle(
         &mut self,
-        install: &daolib_sys::Index,
-        definitions: &daolib_sys::Materials,
+        install: &paragon_assets::Index,
+        definitions: &paragon_assets::Materials,
         assets: &mut VfxAssets,
         look: &AreaLook,
         emitter: &Emitter,
     ) -> Option<VfxMaterial> {
         let model = emitter.mesh_particle_model.trim().to_ascii_lowercase();
         let bytes = install.read(&format!("{model}.mmh")).ok()?;
-        let parsed = daolib_sys::Model::parse(&bytes).ok()?;
+        let parsed = paragon_assets::Model::parse(&bytes).ok()?;
         let file = ensure_ext(&parsed.mesh_file(), ".msh");
-        let mesh = install.read(&file).and_then(|b| daolib_sys::Mesh::parse(&b)).ok()?;
+        let mesh = install.read(&file).and_then(|b| paragon_assets::Mesh::parse(&b)).ok()?;
         let chunks: Vec<Handle<Mesh>> = (0..mesh.chunk_count())
             .filter_map(|c| crate::world::level::mesh::build_chunk(&mesh, c, false))
             .map(|(built, _, _)| assets.meshes.add(built))
@@ -273,8 +273,8 @@ impl EffectLibrary {
     /// `.msh`), each hung from the effect's item of its name; those whose material's family is not drawn are left out.
     pub(crate) fn effect_meshes(
         &mut self,
-        install: &daolib_sys::Index,
-        definitions: &daolib_sys::Materials,
+        install: &paragon_assets::Index,
+        definitions: &paragon_assets::Materials,
         assets: &mut VfxAssets,
         look: &AreaLook,
         effect: &Effect,
@@ -287,14 +287,14 @@ impl EffectLibrary {
         let Ok(bytes) = install.read(file) else {
             return Vec::new();
         };
-        let Ok(model) = daolib_sys::Model::parse(&bytes) else {
+        let Ok(model) = paragon_assets::Model::parse(&bytes) else {
             return Vec::new();
         };
         let mesh_file = ensure_ext(&model.mesh_file(), ".msh");
         // A VFX mesh node (MMHMeshIsVFXMesh) names the .msh its chunk is in (MMHNodeMeshName): the aimed ability's
         // marks (fxg_aoe_p's Indicator, in fx_l_plane.msh; #340), whose model's own .msh is empty.
         let own = node_meshes(&bytes);
-        let mut files: HashMap<String, Option<daolib_sys::Mesh>> = HashMap::new();
+        let mut files: HashMap<String, Option<paragon_assets::Mesh>> = HashMap::new();
         let mut made = Vec::new();
         for node in model.nodes() {
             let Some(mesh) = node.mesh.as_ref() else { continue };
@@ -313,7 +313,7 @@ impl EffectLibrary {
             let chunks = files.entry(name.clone()).or_insert_with(|| {
                 install
                     .read(&name)
-                    .and_then(|b| daolib_sys::Mesh::parse(&b))
+                    .and_then(|b| paragon_assets::Mesh::parse(&b))
                     .map_err(|e| warn!("{file}: its meshes' {name} not read: {e}"))
                     .ok()
             });
@@ -363,8 +363,8 @@ impl EffectLibrary {
     /// is drawn with white.
     fn mesh_material(
         &mut self,
-        install: &daolib_sys::Index,
-        definitions: &daolib_sys::Materials,
+        install: &paragon_assets::Index,
+        definitions: &paragon_assets::Materials,
         assets: &mut VfxAssets,
         look: &AreaLook,
         object: &str,
@@ -432,10 +432,10 @@ impl EffectLibrary {
     /// Reads the diffuse/decal texture referenced by `mao`'s `mml_tDiffuse` or `mml_tDecal` slot.
     fn load_mao_decal(
         &mut self,
-        install: &daolib_sys::Index,
+        install: &paragon_assets::Index,
         images: &mut Assets<Image>,
         object: &str,
-        mao: &daolib_sys::Mao,
+        mao: &paragon_assets::Mao,
     ) -> Result<Handle<Image>, String> {
         let texture = mao
             .textures()
@@ -473,7 +473,12 @@ impl EffectLibrary {
     }
 
     /// A texture bound as stored (the shader works in the game's gamma space), tiling.
-    fn image(&mut self, install: &daolib_sys::Index, images: &mut Assets<Image>, name: &str) -> Option<Handle<Image>> {
+    fn image(
+        &mut self,
+        install: &paragon_assets::Index,
+        images: &mut Assets<Image>,
+        name: &str,
+    ) -> Option<Handle<Image>> {
         let file = ensure_ext(name, ".dds");
         if let Some(found) = self.images.get(&file) {
             return found.clone();
@@ -499,7 +504,7 @@ impl EffectLibrary {
 }
 
 struct LoadedMao {
-    mao: daolib_sys::Mao,
+    mao: paragon_assets::Mao,
     semantic: String,
     pixel: String,
     vertex: String,
@@ -534,13 +539,13 @@ impl LoadedMao {
 
 /// Reads `<object>.mao` and resolves its material definition pass, shader family names, and merged parameter values.
 fn load_mao_pass(
-    install: &daolib_sys::Index,
-    definitions: &daolib_sys::Materials,
+    install: &paragon_assets::Index,
+    definitions: &paragon_assets::Materials,
     object: &str,
 ) -> Result<LoadedMao, String> {
     let mao = install
         .read(&format!("{object}.mao"))
-        .and_then(|b| daolib_sys::Mao::parse(&b))
+        .and_then(|b| paragon_assets::Mao::parse(&b))
         .map_err(|e| format!("{object}.mao: {e}"))?;
     let semantic = mao.semantic();
     let pass = definitions

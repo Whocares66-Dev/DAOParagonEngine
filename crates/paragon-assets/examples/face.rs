@@ -1,7 +1,7 @@
 //! A line's face at some times, and the head model's actor: `cargo run --example face -- 36658_m humanmale hm_uhm_basa_0 [t...]`
 //! prints the actor's bones, the animation's length, the head's MMHFacialAnimationBlueprintName (6248) and, at each
 //! time, the bones that move.
-use daolib_sys::{FaceActor, FaceSet, Gff4, Index};
+use paragon_assets::{FaceActor, FaceSet, Gff4, Index};
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let game = std::env::var("PARAGON_GAME")

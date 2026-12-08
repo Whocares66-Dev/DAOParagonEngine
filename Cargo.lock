@@ -2658,16 +2658,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 
 [[package]]
-name = "daolib-sys"
-version = "0.1.0"
-dependencies = [
- "paragon-formats",
- "paragon-native",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "darling"
 version = "0.21.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5198,7 +5188,7 @@ dependencies = [
  "bevy",
  "cc",
  "chrono",
- "daolib-sys",
+ "paragon-assets",
  "paragon-convert",
  "paragon-core",
  "paragon-data",
@@ -5215,6 +5205,16 @@ name = "paragon-anim"
 version = "0.1.0"
 dependencies = [
  "paragon-math",
+]
+
+[[package]]
+name = "paragon-assets"
+version = "0.1.0"
+dependencies = [
+ "paragon-formats",
+ "paragon-native",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -5239,7 +5239,7 @@ name = "paragon-convert"
 version = "0.1.0"
 dependencies = [
  "bevy",
- "daolib-sys",
+ "paragon-assets",
 ]
 
 [[package]]
@@ -5264,7 +5264,7 @@ dependencies = [
 name = "paragon-data"
 version = "0.1.0"
 dependencies = [
- "daolib-sys",
+ "paragon-assets",
  "paragon-core",
  "paragon-formats",
  "serde_json",
@@ -5279,11 +5279,11 @@ name = "paragon-gui"
 version = "0.1.0"
 dependencies = [
  "async-channel",
- "daolib-sys",
  "encoding_rs",
  "flate2",
  "futures",
  "image",
+ "paragon-assets",
  "paragon-core",
  "paragon-formats",
  "ruffle_core",

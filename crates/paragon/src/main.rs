@@ -36,7 +36,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::TextureUsages;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
-use daolib_sys::{Index, Materials};
+use paragon_assets::{Index, Materials};
 use paragon_core::app::platform::{CursorClip, WindowMessage};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -68,7 +68,7 @@ fn load_report(
     start: Res<ProcessStart>,
     mut picture_stats: ResMut<world::level::pictures::PictureStats>,
 ) {
-    if !daolib_sys::profile::enabled() {
+    if !paragon_assets::profile::enabled() {
         return;
     }
     let at = start.0.elapsed().as_secs_f32();
@@ -76,7 +76,7 @@ fn load_report(
         info!(
             "first frame begins {at:.2} s after the index began
 {}",
-            daolib_sys::profile::take_report()
+            paragon_assets::profile::take_report()
         );
         // What the load made, as one number: every picture's size, format and bytes, in no order; a figure's bake
         // shared with another figure's counted as often as it was asked for (world::level::pictures::PictureStats).
@@ -99,7 +99,7 @@ fn load_report(
         world::level::pictures::report_pictures(&picture_stats, "at the first frame");
     } else if time.delta_secs() > 0.25 && at < 120.0 {
         info!("frame {} took {:.2} s (at {at:.1} s)", *frames, time.delta_secs());
-        info!("{}", daolib_sys::profile::take_report());
+        info!("{}", paragon_assets::profile::take_report());
     }
     *frames += 1;
 }
@@ -224,12 +224,12 @@ fn build_app() -> Result<App, String> {
     let area_grade = area_grade(&index, area.as_ref());
     // The talk tables before the world: a load reads the journal's texts (save::savegame::world_from_save).
     let talks = {
-        let _phase = daolib_sys::profile::phase("Talks::new");
+        let _phase = paragon_assets::profile::phase("Talks::new");
         conversation::dialogue::talks::Talks::new(index.clone())
     };
     let new_game = area.is_some() && !start.start_menu;
     let script_world = script_world(&game, &index, &talks, loaded.as_ref(), new_game, &options);
-    if daolib_sys::profile::enabled() {
+    if paragon_assets::profile::enabled() {
         eprintln!(
             "the app begun {:.2} s after the index began",
             began.elapsed().as_secs_f32()
@@ -263,7 +263,7 @@ fn build_app() -> Result<App, String> {
     app.add_plugins(modes::ModesPlugin)
         .insert_resource(talks)
         .insert_resource({
-            let _phase = daolib_sys::profile::phase("Voices::from_env");
+            let _phase = paragon_assets::profile::phase("Voices::from_env");
             audio::Voices::from_env(&game)
         })
         .add_systems(
@@ -287,7 +287,7 @@ fn build_app() -> Result<App, String> {
         Last,
         ui::drop_floaty_requests.run_if(not(resource_exists::<ui::FloatyLayerPlayed>)),
     );
-    if daolib_sys::profile::enabled() {
+    if paragon_assets::profile::enabled() {
         add_start_marks(&mut app);
     }
     if let Some(screenshot) = ScreenshotConfig::from_env() {
@@ -429,27 +429,27 @@ fn read_install(
     }
     // The player's Documents\BioWare\Dragon Age (PARAGON_DOCUMENTS names another), as the game reads it: its
     // AddIns.xml (which add-ins are enabled) and its override folder. None where it isn't there.
-    let documents = daolib_sys::profile_folder().filter(|d| d.is_dir());
+    let documents = paragon_assets::profile_folder().filter(|d| d.is_dir());
     // The texture quality option (VideoOptions.TexturePack, the client options' +0x4A0) before the index and any
     // picture: it chooses the textures folder (BuildTextureFolders 0x005FB800) and the mips dropped (SetTextureQuality
     // 0x00459060), given as read, unclamped (core's Options::texture_quality, EclipseGame::InitializeGraphics
     // 0x0040E4F0).
-    daolib_sys::set_texture_quality(options.texture_quality());
+    paragon_assets::set_texture_quality(options.texture_quality());
     // The two languages, the text's (Locale, the options' +0x118: the locale folders and the talk tables) and the
     // voice's (VOLanguage, +0x140: the voice folders), as `EclipseGame::SetUpFileAliases` (0x0040F000) settles them
     // against the install before any file is read, and saves them (with the subtitles it may turn on) where they
     // changed. The campaign stays "Single Player" (core's default) until a module says otherwise.
-    let settled = daolib_sys::settled_languages(
+    let settled = paragon_assets::settled_languages(
         game,
         options.locale(),
         options.vo_language(),
-        &daolib_sys::setup_language(),
+        &paragon_assets::setup_language(),
     );
     if options.settle_languages(&settled.locale, &settled.voice) {
         ui::options::commit(options);
     }
-    daolib_sys::set_language(&settled.locale);
-    daolib_sys::set_voice(&settled.voice);
+    paragon_assets::set_language(&settled.locale);
+    paragon_assets::set_voice(&settled.voice);
     Index::build_with_copies(game, documents.as_deref(), Some(&cache), addins.as_deref())
         .map(Arc::new)
         .map_err(|e| format!("no install read at {}: {e}", game.display()))
@@ -460,8 +460,8 @@ fn read_install(
 /// took the time otherwise (issue #93). The area waits for it (world::level::spawn_area).
 fn warm_up(index: Arc<Index>) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
-        daolib_sys::profile::on_pool(|| {
-            let _phase = daolib_sys::profile::phase("warm-up");
+        paragon_assets::profile::on_pool(|| {
+            let _phase = paragon_assets::profile::phase("warm-up");
             let _ = creature::character::assemble(&index, "gen00fl_alistair");
             let _ = index.anim_clip(1, 1, 1);
         });
@@ -515,7 +515,7 @@ fn area_grade(index: &Index, area: Option<&world::area::Area>) -> Option<render:
                 .and_then(|s| s.parse::<i32>().ok())
         })
         .and_then(|id| {
-            let _phase = daolib_sys::profile::phase("render::grade::of_area");
+            let _phase = paragon_assets::profile::phase("render::grade::of_area");
             render::grade::of_area(index, id)
                 .map_err(|e| eprintln!("area {id}: no grade: {e}"))
                 .ok()

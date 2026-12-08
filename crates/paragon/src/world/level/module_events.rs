@@ -19,7 +19,7 @@ pub struct ModuleLoaded {
 pub fn send_module_events(
     world: &mut paragon_core::world::World,
     from_save: bool,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
 ) {

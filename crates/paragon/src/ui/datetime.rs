@@ -5,7 +5,7 @@
 //! search, are paragon-core's `panels::datetime`.
 
 use crate::conversation::dialogue::talks::Talks;
-use daolib_sys::Index;
+use paragon_assets::Index;
 use paragon_core::gui::panels::datetime::{DATE_FORMAT_COLUMN, Dates, Parts, read_column};
 use paragon_data::tables::Tables;
 

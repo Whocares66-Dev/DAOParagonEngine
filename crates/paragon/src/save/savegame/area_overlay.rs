@@ -5,7 +5,7 @@ use crate::save::savegame::saved_objects::{apply_effects, apply_script_state, tu
 use crate::vector::ToCore;
 use crate::world::area::{Area, Placed};
 use bevy::prelude::*;
-use daolib_sys::save::{SavedEffect, SavedTrigger, SavedWaypoint, Var};
+use paragon_assets::save::{SavedEffect, SavedTrigger, SavedWaypoint, Var};
 use paragon_core::world::area::template_name;
 use paragon_core::world::state::object::ObjectType;
 
@@ -31,7 +31,7 @@ use paragon_core::world::state::object::ObjectType;
 /// from adf4a692 its sound objects and its regions' audio: the file's triggers are kept where the save kept them, with
 /// their audio laid over, so that one destroyed is not made again here either (`older_triggers`); its sound objects
 /// where it has some.
-pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea, detail: i32) {
+pub fn overlay_area(area: &mut Area, saved: &paragon_assets::save::SavedArea, detail: i32) {
     let sel = paragon_core::world::area_index::CreatureSelection::of(detail, Some(saved.min_creature_importance));
     area.saved_id = Some(saved.id);
     area.min_importance = Some(sel.area_min);
@@ -82,7 +82,7 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea, detail
             ),
             // Its InteractRadius as saved (`CCObject::LoadFromStruct` 0x00698ED0 reads 0x3F86 where the record has it,
             // 0x006993D5), over its template's as the area's instances are.
-            fields: daolib_sys::InstanceFields {
+            fields: paragon_assets::InstanceFields {
                 interact_radius: p.interaction_radius,
                 ..Default::default()
             },
@@ -261,8 +261,8 @@ fn saved_waypoint(s: &SavedWaypoint) -> Placed {
 /// An `AreaSound` made from a saved sound object (`CCSoundObject::LoadFromSaveStruct` 0x007C2BE0: every field, the
 /// orientation's w as saved). A sounds region's objects are put at the region's position after the load
 /// (`CCTriggerAudioVolume::LoadSoundListFromSave` 0x0079A620, `SetPosition`), `at` here.
-fn area_sound(s: &daolib_sys::save::SavedSound, at: Option<[f32; 3]>) -> daolib_sys::AreaSound {
-    daolib_sys::AreaSound {
+fn area_sound(s: &paragon_assets::save::SavedSound, at: Option<[f32; 3]>) -> paragon_assets::AreaSound {
+    paragon_assets::AreaSound {
         id: s.id,
         event: s.event.clone(),
         tag: s.tag.clone(),
@@ -312,9 +312,9 @@ pub fn aoe_of(
     a: Option<&paragon_core::game::combat::aoe::AoeData>,
     place: &paragon_core::world::state::object::place::Place,
     state: &paragon_core::world::state::script_variables::ScriptState,
-) -> Option<daolib_sys::save::SavedAoe> {
+) -> Option<paragon_assets::save::SavedAoe> {
     let a = a?;
-    Some(daolib_sys::save::SavedAoe {
+    Some(paragon_assets::save::SavedAoe {
         id: o.id,
         position: place.position.to_array(),
         orientation: place.saved_rotation(o, None).to_array(),
@@ -344,7 +344,7 @@ pub fn aoe_of(
 pub fn restore_aoe(
     functions: &mut paragon_core::scripting::commands::Functions<'_>,
     area: u32,
-    s: &daolib_sys::save::SavedAoe,
+    s: &paragon_assets::save::SavedAoe,
 ) -> u32 {
     let world = &mut *functions.game.world;
     let id = world.add_as(
@@ -401,7 +401,7 @@ mod tests {
     use crate::save::savegame::SaveTree;
     use crate::save::test_support::saved_effect;
     use crate::vector::ToCore;
-    use daolib_sys::save::{SavedAoe, SavedArea, SavedCreature, SavedMusic, SavedSound, SavedStore, find_save};
+    use paragon_assets::save::{SavedAoe, SavedArea, SavedCreature, SavedMusic, SavedSound, SavedStore, find_save};
     use paragon_core::game::combat::aoe::AoeData;
     use paragon_core::game::effects::DURATION_TEMPORARY;
     use paragon_core::scripting::value::OBJECT_INVALID;
@@ -627,7 +627,7 @@ mod tests {
                 file_placed("wp_kept", "wp_kept", [2.0, 2.0, 0.0]),
                 file_placed("wp_gone", "wp_gone", [3.0, 3.0, 0.0]),
             ],
-            sounds: vec![daolib_sys::AreaSound {
+            sounds: vec![paragon_assets::AreaSound {
                 event: "file_sound".into(),
                 ..Default::default()
             }],
@@ -920,7 +920,7 @@ mod tests {
         region_loaded(
             paragon_core::world::area::SOUNDS_REGION,
             |t| {
-                t.sounds = vec![daolib_sys::AreaSound {
+                t.sounds = vec![paragon_assets::AreaSound {
                     event: "file_region_sound".into(),
                     ..Default::default()
                 }];
@@ -1041,7 +1041,7 @@ mod tests {
     /// A whole save holding one sounds region (class 4) with these sound objects, the region at `at`.
     fn area_with_sounds_region(at: [f32; 3], sounds: Vec<SavedSound>) -> Area {
         let mut area = file_area();
-        area.triggers[2].sounds = vec![daolib_sys::AreaSound {
+        area.triggers[2].sounds = vec![paragon_assets::AreaSound {
             event: "file_region_sound".into(),
             ..Default::default()
         }];

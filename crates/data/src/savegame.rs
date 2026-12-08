@@ -1,6 +1,6 @@
 //! A saved game of the original read by paragon-formats ([`paragon_formats::save`]) into Paragon's model of a save:
-//! daolib-sys's [`daolib_sys::save::Save`] and its `Saved*` records, the one model Paragon's own saves (the app's
-//! capture) share and DAOLib's typed writer writes. The model stays daolib-sys's until the writer is Paragon's (#565,
+//! paragon-assets's [`paragon_assets::save::Save`] and its `Saved*` records, the one model Paragon's own saves (the app's
+//! capture) share and DAOLib's typed writer writes. The model stays paragon-assets's until the writer is Paragon's (#565,
 //! stage 4's writing half); only the reading is paragon-formats'.
 //!
 //! The records are taken field for field. Where paragon-formats gives a field as none (the struct lacks it, or, where
@@ -21,8 +21,8 @@
 //! field is 0, an area's creature filter and the corpses' decay time are none where absent or unset (the loaders' -1
 //! and 60000), and the party's run flag is none where unset.
 
-use daolib_sys::MapNote;
-use daolib_sys::save as model;
+use paragon_assets::MapNote;
+use paragon_assets::save as model;
 use paragon_core::save::story_so_far::{StoryEvent, StoryItem, StoryLevelUp, StorySoFar};
 use paragon_formats::save as read;
 use std::path::Path;

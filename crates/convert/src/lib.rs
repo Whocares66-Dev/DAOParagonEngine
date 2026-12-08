@@ -8,7 +8,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use daolib_sys::{Gff4, Picture};
+use paragon_assets::{Gff4, Picture};
 
 /// Halves a picture, each pixel the average of four (or two, along a side of one pixel), rounded to nearest.
 fn halve(width: u32, height: u32, rgba: &[u8], out: &mut [u8]) {
@@ -86,7 +86,7 @@ pub fn with_mips(picture: &Picture, format: TextureFormat, fix: impl Fn(&mut [u8
 /// toolset, value for value. An entry the file lacks is 0 for the opacities, 1 for the colours.
 /// The exe's TintFile::Load (0x00749600) reads the same ten labels with the same defaults.
 /// Read through the shim's generic GFF4 access, a stopgap until core's resolver gives tints.
-pub fn tint(tnt: &[u8]) -> daolib_sys::Result<[Vec4; 10]> {
+pub fn tint(tnt: &[u8]) -> paragon_assets::Result<[Vec4; 10]> {
     let file = Gff4::parse(tnt)?;
     let field = |label: u32, fallback: f32| {
         let v = file.floats(&[], label);
@@ -118,7 +118,7 @@ pub fn tint_of(values: &[[f32; 4]]) -> [Vec4; 10] {
 /// C[6] x (1 - green), red's, green's and blue's diffuse, the noise taken at its mean, 0.5 (the
 /// game samples its noise texture at the coordinates times mml_vHairParameters.w); the alpha is
 /// the texture's blue. In the game's gamma space, kept as sRGB.
-pub fn tinted_hair(packed: &[u8], tint: &[Vec4; 10]) -> daolib_sys::Result<Image> {
+pub fn tinted_hair(packed: &[u8], tint: &[Vec4; 10]) -> paragon_assets::Result<Image> {
     let mut picture = Picture::decode(packed, false)?;
     let (c2, c4, c6) = (tint[2].truncate(), tint[4].truncate(), tint[6].truncate());
     for px in picture.rgba.as_chunks_mut::<4>().0 {
@@ -194,7 +194,7 @@ pub struct FaceTextures<'a> {
 /// the beard's (the second) by one less the second emotion mask's colour; and to the tint's colour, C[2], C[4] and C[6]
 /// weighed by the mask's red, green and blue times the diffuse opacity, by their sum. The alpha is the highlight's
 /// strength: the age-blended diffuse's alpha less the facial hair's share (`mad r1.x, r4.x, -r2.w, r2.w`).
-pub fn tinted_face(textures: &FaceTextures, look: &FaceLook) -> daolib_sys::Result<Image> {
+pub fn tinted_face(textures: &FaceTextures, look: &FaceLook) -> paragon_assets::Result<Image> {
     let mut picture = Picture::decode(textures.diffuse, false)?;
     let mask = Picture::decode(textures.mask, false)?;
     let age = textures.age.and_then(|b| Picture::decode(b, false).ok());
@@ -280,7 +280,7 @@ fn bake_face(picture: &mut Picture, layers: &FaceLayers, look: &FaceLook, direct
 /// face order, which a cube view takes as it is (+X, -X, +Y, -Y, +Z, -Z), each with its pictures,
 /// as stored: the character shader samples it in the game's gamma space, by a reflection in the
 /// level's axes (z up), as the game's does (elgara-agent's notes, "Which way a cube lies").
-pub fn cube_image(cube: &daolib_sys::Cube) -> Image {
+pub fn cube_image(cube: &paragon_assets::Cube) -> Image {
     let pictures = cube.faces.iter().map(Vec::len).min().unwrap_or(0).max(1) as u32;
     let mut image = Image::new_uninit(
         Extent3d {

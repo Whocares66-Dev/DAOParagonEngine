@@ -8,7 +8,7 @@
 //! DAOLib's typed writer ([`write_placeables`]); a save's creatures' looping animations, which the typed writer does
 //! not carry, are written over its ([`write_looping_animations`]).
 
-use daolib_sys::{Gff4Editor, Gff4Node};
+use paragon_assets::{Gff4Editor, Gff4Node};
 use paragon_core::scripting::value::OBJECT_INVALID;
 use paragon_core::world::state::object::TlkString;
 use paragon_core::world::state::record::{Label, Sink, Source, Value, Width};
@@ -50,7 +50,7 @@ impl Source for TemplateFields<'_> {
 /// A template's fields by name (`<resref>` with its extension), handed to `read` over the file as paragon-formats' GFF3
 /// reader reads it ([`TemplateFields`]): what a class's template read walks (`CCObject::ReadFields` 0x0069AAD0 and the
 /// classes' own over it). False, nothing read, where the install has no such file or it is no GFF3 file.
-pub fn with_template_fields(install: &daolib_sys::Index, resref: &str, read: &mut dyn FnMut(&dyn Source)) -> bool {
+pub fn with_template_fields(install: &paragon_assets::Index, resref: &str, read: &mut dyn FnMut(&dyn Source)) -> bool {
     let Ok(bytes) = install.read(resref) else {
         return false;
     };
@@ -62,9 +62,9 @@ pub fn with_template_fields(install: &daolib_sys::Index, resref: &str, read: &mu
 }
 
 /// An area's instance of an object (`.are`'s placeable or creature struct) by name, for the fields DAOLib's typed view
-/// of it carries ([`daolib_sys::InstanceFields`]): the instance's read (`CCPlaceable::ReadFields` 0x00750370 with
+/// of it carries ([`paragon_assets::InstanceFields`]): the instance's read (`CCPlaceable::ReadFields` 0x00750370 with
 /// flag 2) asks it as it asks a template. A field the view does not carry is none, as one the instance lacks.
-pub struct InstanceFields<'a>(pub &'a daolib_sys::InstanceFields);
+pub struct InstanceFields<'a>(pub &'a paragon_assets::InstanceFields);
 
 impl Source for InstanceFields<'_> {
     fn get(&self, label: Label, width: Width) -> Option<Value> {
@@ -119,10 +119,10 @@ impl Source for SaveFields<'_> {
     }
 }
 
-/// The struct a placeable's record was read from ([`daolib_sys::save::SavedPlaceable::fields`]), its fields given to
+/// The struct a placeable's record was read from ([`paragon_assets::save::SavedPlaceable::fields`]), its fields given to
 /// `then`: none where the file's bytes do not parse or name no such template (then the record stands for it).
 pub fn with_saved_struct<R>(
-    saved: &daolib_sys::save::SavedStruct,
+    saved: &paragon_assets::save::SavedStruct,
     then: impl FnOnce(&SaveFields<'_>) -> R,
 ) -> Option<R> {
     let file = gff4::File::parse(&saved.file).ok()?;
@@ -175,7 +175,7 @@ impl Sink for SaveStruct<'_, '_> {
 /// where the struct's template has the field, as the exe's writer asks (`HasField` at 0x00697FB9). The structs are the
 /// hero's (16002's 16208), the pool's (16003's 16204) and every area's creatures (16001's 16011), each matched by its
 /// ObjectID; a struct the model holds no row for keeps what the file has.
-pub fn write_looping_animations(bytes: &[u8], save: &daolib_sys::save::Save) -> Result<Vec<u8>, String> {
+pub fn write_looping_animations(bytes: &[u8], save: &paragon_assets::save::Save) -> Result<Vec<u8>, String> {
     use paragon_core::save::labels;
     let rows: std::collections::HashMap<u32, u32> = std::iter::once(&save.hero)
         .chain(&save.party.pool)
@@ -185,7 +185,7 @@ pub fn write_looping_animations(bytes: &[u8], save: &daolib_sys::save::Save) -> 
     if rows.is_empty() {
         return Ok(bytes.to_vec());
     }
-    let file = daolib_sys::Gff4::parse(bytes).map_err(|e| e.to_string())?;
+    let file = paragon_assets::Gff4::parse(bytes).map_err(|e| e.to_string())?;
     let root = file.root().ok_or("the save has no top struct")?;
     let mut editor = file.editor().map_err(|e| e.to_string())?;
     let hero = root
@@ -217,7 +217,7 @@ pub fn write_looping_animations(bytes: &[u8], save: &daolib_sys::save::Save) -> 
 pub fn write_placeables(bytes: &[u8], world: &paragon_core::world::World) -> Result<Vec<u8>, String> {
     use paragon_core::save::labels;
     use paragon_core::world::state::object::ObjectType;
-    let file = daolib_sys::Gff4::parse(bytes).map_err(|e| e.to_string())?;
+    let file = paragon_assets::Gff4::parse(bytes).map_err(|e| e.to_string())?;
     let root = file.root().ok_or("the save has no top struct")?;
     let mut editor = file.editor().map_err(|e| e.to_string())?;
     for area in root.list(labels::AREA_LIST) {

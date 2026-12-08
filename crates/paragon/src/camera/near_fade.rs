@@ -32,31 +32,31 @@ pub struct NearFade(paragon_core::camera::near_fade::NearFade<Entity>);
 
 /// Whether a posed body overlaps the camera sphere (0x006C4130 over 0x0082E980), through CPU PhysX (#306).
 /// The body pose supplied by DAOLib uses the old SDK's local-y capsule convention.
-fn within(shape: &daolib_sys::PhysicsShape, at: Affine3A, point: Vec3, reach: f32) -> bool {
+fn within(shape: &paragon_assets::PhysicsShape, at: Affine3A, point: Vec3, reach: f32) -> bool {
     let scale = at.matrix3.y_axis.length();
     let geometry = match shape.kind {
-        daolib_sys::ShapeKind::Capsule => {
+        paragon_assets::ShapeKind::Capsule => {
             let a = at.transform_point3(Vec3::new(0.0, -shape.height * 0.5, 0.0));
             let b = at.transform_point3(Vec3::new(0.0, shape.height * 0.5, 0.0));
-            daolib_sys::Geometry::Capsule {
+            paragon_assets::Geometry::Capsule {
                 a: a.to_array(),
                 b: b.to_array(),
                 radius: shape.radius * scale,
             }
         }
-        daolib_sys::ShapeKind::Sphere => daolib_sys::Geometry::Sphere {
+        paragon_assets::ShapeKind::Sphere => paragon_assets::Geometry::Sphere {
             centre: Vec3::from(at.translation).to_array(),
             radius: shape.radius * scale,
         },
-        daolib_sys::ShapeKind::Box => {
+        paragon_assets::ShapeKind::Box => {
             let (scale, rotation, centre) = at.to_scale_rotation_translation();
-            daolib_sys::Geometry::Box {
+            paragon_assets::Geometry::Box {
                 centre: centre.to_array(),
                 rotation: rotation.to_array(),
                 half_extents: (Vec3::from_array(shape.dimensions) * scale.abs()).to_array(),
             }
         }
-        daolib_sys::ShapeKind::Other => return false,
+        paragon_assets::ShapeKind::Other => return false,
     };
     geometry.overlaps_sphere(point.to_array(), reach)
 }
@@ -74,7 +74,7 @@ fn within(shape: &daolib_sys::PhysicsShape, at: Affine3A, point: Vec3, reach: f3
 /// kept.
 pub fn overlap_sphere<'a, O>(
     hits: &mut Vec<O>,
-    shapes: impl IntoIterator<Item = (O, &'a daolib_sys::PhysicsShape, Affine3A)>,
+    shapes: impl IntoIterator<Item = (O, &'a paragon_assets::PhysicsShape, Affine3A)>,
     centre: Vec3,
     radius: f32,
     mask: u32,
@@ -106,7 +106,7 @@ pub(super) fn fade_near(
     world: &mut World,
     shapes: &mut SystemState<NearShapes>,
     pass: &mut SystemState<NearPass>,
-    mut read: Local<HashMap<String, Arc<Vec<daolib_sys::PhysicsShape>>>>,
+    mut read: Local<HashMap<String, Arc<Vec<paragon_assets::PhysicsShape>>>>,
 ) {
     if !rules::has_rules(world)
         || !world.contains_resource::<crate::world::level::Install>()
@@ -291,8 +291,8 @@ mod tests {
 
     /// A body shape of the kind given under the groups given: radius 0.4, a capsule's cylinder 2 long, a box's
     /// half-extents (1, 0.5, 0.25).
-    fn body(kind: daolib_sys::ShapeKind, mask: u32) -> daolib_sys::PhysicsShape {
-        daolib_sys::PhysicsShape {
+    fn body(kind: paragon_assets::ShapeKind, mask: u32) -> paragon_assets::PhysicsShape {
+        paragon_assets::PhysicsShape {
             node: "Chest".into(),
             kind,
             position: [0.0; 3],
@@ -310,7 +310,7 @@ mod tests {
     /// an eighth about z is met beside its spine and not in the empty corner of its bounding box.
     #[test]
     fn a_shape_is_hit_where_the_sphere_meets_its_posed_solid_and_not_within_its_bounds_alone() {
-        let capsule = body(daolib_sys::ShapeKind::Capsule, 2);
+        let capsule = body(paragon_assets::ShapeKind::Capsule, 2);
         let at = Affine3A::from_rotation_z(std::f32::consts::FRAC_PI_4);
         let mut hits = Vec::new();
         // The spine runs from (0.707, -0.707, 0) to (-0.707, 0.707, 0); the bounds reach 1.107 on x and y.
@@ -339,9 +339,9 @@ mod tests {
     #[test]
     fn only_a_shape_with_a_bit_of_the_mask_is_hit() {
         let at = Affine3A::IDENTITY;
-        let creature = body(daolib_sys::ShapeKind::Sphere, 0x0100_0002);
-        let placeable = body(daolib_sys::ShapeKind::Sphere, 0x4);
-        let every = body(daolib_sys::ShapeKind::Sphere, u32::MAX);
+        let creature = body(paragon_assets::ShapeKind::Sphere, 0x0100_0002);
+        let placeable = body(paragon_assets::ShapeKind::Sphere, 0x4);
+        let every = body(paragon_assets::ShapeKind::Sphere, u32::MAX);
         let mut hits = Vec::new();
         let all = [(1, &creature, at), (2, &placeable, at), (3, &every, at)];
         assert!(overlap_sphere(&mut hits, all, Vec3::ZERO, 0.25, 2));
@@ -355,7 +355,7 @@ mod tests {
     /// Each hit carries its shape's actor's object id (+0x28, 0x0082EB77): the object touched is named, no other.
     #[test]
     fn a_hit_names_the_object_of_the_shape_met() {
-        let sphere = body(daolib_sys::ShapeKind::Sphere, 2);
+        let sphere = body(paragon_assets::ShapeKind::Sphere, 2);
         let near_one = Affine3A::from_translation(Vec3::new(0.5, 0.0, 0.0));
         let far_one = Affine3A::from_translation(Vec3::new(5.0, 0.0, 0.0));
         let both = [(11, &sphere, far_one), (12, &sphere, near_one)];
@@ -370,9 +370,9 @@ mod tests {
     /// caller's target for it (0x006C41F8) is the same however often it is given.
     #[test]
     fn each_shape_met_gives_a_hit_so_an_object_is_named_once_a_shape() {
-        let capsule = body(daolib_sys::ShapeKind::Capsule, 2);
-        let cube = body(daolib_sys::ShapeKind::Box, 2);
-        let sphere = body(daolib_sys::ShapeKind::Sphere, 2);
+        let capsule = body(paragon_assets::ShapeKind::Capsule, 2);
+        let cube = body(paragon_assets::ShapeKind::Box, 2);
+        let sphere = body(paragon_assets::ShapeKind::Sphere, 2);
         let at = Affine3A::IDENTITY;
         let away = Affine3A::from_translation(Vec3::new(0.0, 0.0, 9.0));
         let mut hits = Vec::new();
@@ -392,7 +392,7 @@ mod tests {
     /// (0x0082EBBC-0x0082EBDC).
     #[test]
     fn nothing_met_empties_the_list_and_answers_false() {
-        let sphere = body(daolib_sys::ShapeKind::Sphere, 2);
+        let sphere = body(paragon_assets::ShapeKind::Sphere, 2);
         let at = Affine3A::IDENTITY;
         let mut hits = vec![99];
         assert!(!overlap_sphere(
@@ -406,7 +406,7 @@ mod tests {
         let mut hits = vec![99];
         assert!(overlap_sphere(&mut hits, [(1, &sphere, at)], Vec3::ZERO, 0.25, 2));
         assert_eq!(hits, [1]);
-        let none: [(u32, &daolib_sys::PhysicsShape, Affine3A); 0] = [];
+        let none: [(u32, &paragon_assets::PhysicsShape, Affine3A); 0] = [];
         assert!(!overlap_sphere(&mut hits, none, Vec3::ZERO, 0.25, 2));
         assert!(hits.is_empty());
     }
@@ -416,8 +416,8 @@ mod tests {
     /// only a creature's body within reach is met, and only it is given the near target.
     #[test]
     fn the_query_takes_the_callers_list_centre_radius_and_mask_unchanged() {
-        let creature = body(daolib_sys::ShapeKind::Sphere, BODY_MASK);
-        let placeable = body(daolib_sys::ShapeKind::Sphere, 0x4);
+        let creature = body(paragon_assets::ShapeKind::Sphere, BODY_MASK);
+        let placeable = body(paragon_assets::ShapeKind::Sphere, 0x4);
         let eye = Vec3::new(10.0, 0.0, 0.0);
         // The sphere's surface 0.4 from its centre: 0.6 away is within 0.25 of it, 0.7 is not.
         let touching = Affine3A::from_translation(eye + Vec3::new(0.6, 0.0, 0.0));
@@ -465,7 +465,7 @@ mod tests {
     /// once for each hit it holds, whatever the query answered.
     #[test]
     fn the_targets_come_from_the_list_and_not_from_the_querys_answer() {
-        let sphere = body(daolib_sys::ShapeKind::Sphere, BODY_MASK);
+        let sphere = body(paragon_assets::ShapeKind::Sphere, BODY_MASK);
         let at = Affine3A::IDENTITY;
         let mut hits = Vec::new();
         let met = overlap_sphere(
@@ -505,7 +505,7 @@ mod tests {
 
     #[test]
     fn camera_overlap_follows_a_scaled_and_turned_body_capsule() {
-        let capsule = body(daolib_sys::ShapeKind::Capsule, BODY_MASK);
+        let capsule = body(paragon_assets::ShapeKind::Capsule, BODY_MASK);
         let at = Affine3A::from_scale_rotation_translation(
             Vec3::splat(2.0),
             Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
@@ -524,15 +524,15 @@ mod tests {
             Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
             Vec3::new(3.0, 2.0, 1.0),
         );
-        let box_shape = body(daolib_sys::ShapeKind::Box, BODY_MASK);
+        let box_shape = body(paragon_assets::ShapeKind::Box, BODY_MASK);
         assert!(within(&box_shape, at, Vec3::new(3.7, 2.0, 1.0), NEAR_RADIUS));
         assert!(!within(&box_shape, at, Vec3::new(3.8, 2.0, 1.0), NEAR_RADIUS));
         assert!(within(&box_shape, at, Vec3::new(3.0, 2.0, 1.0), NEAR_RADIUS));
-        let sphere = body(daolib_sys::ShapeKind::Sphere, BODY_MASK);
+        let sphere = body(paragon_assets::ShapeKind::Sphere, BODY_MASK);
         assert!(within(&sphere, at, Vec3::new(3.6, 2.0, 1.0), NEAR_RADIUS));
         assert!(!within(&sphere, at, Vec3::new(3.7, 2.0, 1.0), NEAR_RADIUS));
         assert!(!within(
-            &body(daolib_sys::ShapeKind::Other, BODY_MASK),
+            &body(paragon_assets::ShapeKind::Other, BODY_MASK),
             at,
             Vec3::new(3.0, 2.0, 1.0),
             NEAR_RADIUS

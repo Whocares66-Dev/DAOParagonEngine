@@ -93,7 +93,7 @@ impl Cutoff {
 
     /// The level's, from its layout (none: off). A chunked layout has no rooms (`CCObject::IsInChunkedArea` 0x00695150
     /// is its area's `IsChunkedLayout`, which is the layout's `chunked`).
-    pub fn of(layout: Option<&daolib_sys::LevelLayout>) -> Self {
+    pub fn of(layout: Option<&paragon_assets::LevelLayout>) -> Self {
         let Some(layout) = layout else { return Self::default() };
         let rooms = !layout.chunked;
         let height = get_roof_cutoff_height(
@@ -387,8 +387,8 @@ mod tests {
     }
 
     /// A layout chunked or not (EnvAreaChunkIsChunk, 3122).
-    fn layout(chunked: bool) -> daolib_sys::LevelLayout {
-        daolib_sys::LevelLayout { chunked, ..default() }
+    fn layout(chunked: bool) -> paragon_assets::LevelLayout {
+        paragon_assets::LevelLayout { chunked, ..default() }
     }
 
     /// `IAreaLayout::Load` reads EnvAreaCutoffHeight with 0 as the default (0x005D15D5 to 0x005D15E4): a level of rooms
@@ -404,7 +404,7 @@ mod tests {
     /// A negative EnvAreaCutoffHeight is a dword past 2 to the unsigned compare (`JA` at 0x0076FD52): the default.
     #[test]
     fn a_negative_cutoff_height_has_the_default_height() {
-        let cutoff = Cutoff::of(Some(&daolib_sys::LevelLayout {
+        let cutoff = Cutoff::of(Some(&paragon_assets::LevelLayout {
             cutoff_height: Some(-1),
             ..layout(false)
         }));
@@ -413,8 +413,8 @@ mod tests {
     }
 
     /// A layout chunked or not, giving EnvAreaCutoffHeight 0 and no EnvAreaCutoffSystemEnabled.
-    fn layout_with_height(chunked: bool) -> daolib_sys::LevelLayout {
-        daolib_sys::LevelLayout {
+    fn layout_with_height(chunked: bool) -> paragon_assets::LevelLayout {
+        paragon_assets::LevelLayout {
             cutoff_height: Some(0),
             ..layout(chunked)
         }
@@ -468,7 +468,7 @@ mod tests {
     #[test]
     fn sync_zoom_to_scene_0x0076fd70_takes_the_roof_cutoff_height() {
         let height = |chunked: bool, cutoff_height: Option<i32>| {
-            Cutoff::of(Some(&daolib_sys::LevelLayout {
+            Cutoff::of(Some(&paragon_assets::LevelLayout {
                 cutoff_height,
                 ..layout(chunked)
             }))

@@ -28,7 +28,7 @@ pub struct Dialogue {
 
 impl Dialogue {
     /// The install's reading of the active conversation's file, read once a conversation.
-    pub(super) fn follow_source(&mut self, install: &daolib_sys::Index) {
+    pub(super) fn follow_source(&mut self, install: &paragon_assets::Index) {
         let Some(name) = self.mode.file().map(|f| f.name.clone()) else {
             self.source = None;
             return;
@@ -43,7 +43,7 @@ impl Dialogue {
 
     /// The conversation the dialogue mode's enter has just made the active one followed: the install's reading of its
     /// file and its owner's tag.
-    pub(crate) fn follow_conversation(&mut self, world: &paragon_core::world::World, install: &daolib_sys::Index) {
+    pub(crate) fn follow_conversation(&mut self, world: &paragon_core::world::World, install: &paragon_assets::Index) {
         self.follow_source(install);
         if let Some(owner) = self.owner() {
             self.owner_tag = world.get(owner).map_or_default(|o| o.tag.clone());

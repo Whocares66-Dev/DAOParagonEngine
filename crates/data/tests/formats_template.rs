@@ -10,7 +10,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use daolib_sys::Index;
+use paragon_assets::Index;
 use paragon_formats::gff3::NO_STRREF;
 use paragon_formats::template::{Kind, Template};
 

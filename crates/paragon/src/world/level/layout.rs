@@ -16,7 +16,7 @@ use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::pbr::Lightmap;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use daolib_sys::{Index, LevelLayout, Room};
+use paragon_assets::{Index, LevelLayout, Room};
 use std::f32::consts::FRAC_PI_2;
 use std::time::Instant;
 
@@ -24,7 +24,7 @@ use std::time::Instant;
 /// texture variant. `ApplyLightmapsOrTextureVariant` (0x00573380) gives the id to the model's new object only when the
 /// model has no atlas records and the id is not empty (0x005733A6); the object, whose variant is empty until then,
 /// tells its mesh nodes (`Object::SetTextureVariant` 0x005459E0, `set_texture_variant`).
-pub(super) fn variant_told(placed: &daolib_sys::Placed, nodes: &[daolib_sys::Node]) -> Vec<bool> {
+pub(super) fn variant_told(placed: &paragon_assets::Placed, nodes: &[paragon_assets::Node]) -> Vec<bool> {
     let mut told = vec![false; nodes.len()];
     if placed.parts.is_empty() && !placed.instance_id.is_empty() {
         let mesh_nodes: Vec<bool> = nodes.iter().map(|n| n.mesh.is_some()).collect();
@@ -80,7 +80,7 @@ pub fn spawn_level(
     mut clear: ResMut<ClearColor>,
 ) {
     let started = Instant::now();
-    let _phase = daolib_sys::profile::phase("spawn_level (self)");
+    let _phase = paragon_assets::profile::phase("spawn_level (self)");
     // The light manager's lists' capacities by the graphics detail (its constructor 0x00464BE0 through `ApplyQuality`
     // 0x00462210).
     let detail = crate::render::shadow::graphics_detail();
@@ -154,7 +154,7 @@ pub fn spawn_level(
                     format!("{w}.wnd")
                 })
                 .ok()
-                .and_then(|bytes| daolib_sys::wind_cloth_read(&bytes))
+                .and_then(|bytes| paragon_assets::wind_cloth_read(&bytes))
         })
         .map(crate::render::cloth::wind_block),
     ));
@@ -211,7 +211,7 @@ pub fn spawn_level(
             .map(|(id, file)| (file.to_ascii_lowercase(), *id))
             .collect()
     });
-    let rooms_phase = daolib_sys::profile::phase("rooms read");
+    let rooms_phase = paragon_assets::profile::phase("rooms read");
     let mut light_vis: HashMap<i32, Vec<i32>> = HashMap::default();
     let mut shadow_rooms = HashMap::default();
     let names = room_names(&install.0, &level.0);
@@ -340,7 +340,7 @@ pub fn spawn_level(
         }
 
         let models = {
-            let _phase = daolib_sys::profile::phase("room.models() (shim)");
+            let _phase = paragon_assets::profile::phase("room.models() (shim)");
             room.models()
         };
         for placed in &models {
@@ -376,7 +376,7 @@ pub fn spawn_level(
                     Vec3::from_array(placed.at),
                 );
             let (mesh_file, nodes) = {
-                let _phase = daolib_sys::profile::phase("model.nodes() (shim)");
+                let _phase = paragon_assets::profile::phase("model.nodes() (shim)");
                 (model.mesh_file(), model.nodes())
             };
             // The room model's EnvModelCutAwayOverride overrides its meshes' MMHMeshCutAway: room model creation
@@ -467,7 +467,7 @@ pub fn spawn_level(
                     // A room's model is drawn without a skin.
                     let handle = loader.unskinned(&handle);
                     drawn += 1;
-                    let lighting_phase = daolib_sys::profile::phase("mesh node lighting");
+                    let lighting_phase = paragon_assets::profile::phase("mesh node lighting");
                     // ChooseForLevel's sphere: the chunk's bounds sphere, its centre put by the
                     // node's matrix and its radius not scaled (lib-agent-2's lvlpick note). The .msh's
                     // MeshBoundsSphere (8019) is the sphere through its box's corners about the box's
@@ -559,7 +559,7 @@ pub fn spawn_level(
                         entity.insert(crate::camera::cutoff::CutAway);
                     }
                     // Bevy's lightmap, for the stand-ins; the ported shader reads its own.
-                    let _phase = daolib_sys::profile::phase("mesh node lightmap");
+                    let _phase = paragon_assets::profile::phase("mesh node lightmap");
                     if let Some(part) = &part
                         && let Some(atlas) = loader.image_or_none(&part.atlas, true, Sampler::LINEAR_CLAMP)
                     {
@@ -609,7 +609,7 @@ pub fn spawn_level(
 
     // The rooms' SpeedTree trees and grass (trees.rs), baked by the game's DLL where not yet.
     if let Some(layout) = &level_layout {
-        let _phase = daolib_sys::profile::phase("trees::spawn");
+        let _phase = paragon_assets::profile::phase("trees::spawn");
         let install: &Index = loader.install;
         let Loader {
             meshes,

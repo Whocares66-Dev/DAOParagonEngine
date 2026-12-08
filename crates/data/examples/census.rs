@@ -4,7 +4,7 @@
 //! script functions by calls, the most called first (dev/plan.md, workstream 3's order), marked
 //! where the machine has them, with the counts each is called with, and every call whose count lies outside
 //! script.ldf's declaration (the parameters without a default to all of them).
-use daolib_sys::{Index, Ncs};
+use paragon_assets::{Index, Ncs};
 use paragon_core::scripting::{
     commands::is_here,
     decode::{Fields, op_of},
@@ -80,7 +80,7 @@ fn main() {
     }
     // The declarations' own range for each count: script.ldf gives a function its parameters, those with a default
     // marked by `=`; a call's count lies from the parameters without one to all of them, or it is printed here.
-    let functions = daolib_sys::ldf_functions(&index.read("script.ldf").unwrap()).unwrap();
+    let functions = paragon_assets::ldf_functions(&index.read("script.ldf").unwrap()).unwrap();
     for f in &functions {
         let most = f.parameters.len();
         let least = f.parameters.iter().filter(|p| !p.contains('=')).count();

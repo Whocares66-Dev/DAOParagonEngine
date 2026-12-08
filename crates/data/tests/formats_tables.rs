@@ -1,6 +1,6 @@
 //! paragon-formats' table and talk-table readers over the install's own files: every data table and talk table reads,
 //! as the exe's getters read them; and the talk tables in the game's search order answer every id as DAOLib's list of
-//! them does, which still names the tables the game loads (`daolib_sys::Strings`, until the install's add-ins, offers
+//! them does, which still names the tables the game loads (`paragon_assets::Strings`, until the install's add-ins, offers
 //! and campaign packages are Paragon's own to read, issue #565). Skipped where there is no install (PARAGON_GAME names
 //! another). The counts are printed (`-- --nocapture`).
 //!
@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use daolib_sys::{Index, Strings};
+use paragon_assets::{Index, Strings};
 use paragon_formats::{gda, talk_tables, tlk};
 
 /// The install's folder; none where the game is not installed.

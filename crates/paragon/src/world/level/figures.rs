@@ -194,7 +194,7 @@ pub fn draw_figures(
 pub struct Paperdoll {
     /// The hero's looks; none before a race is chosen, when the figure is the default player's template (as the game
     /// shows a human man in the first page).
-    pub look: Option<daolib_sys::Look>,
+    pub look: Option<paragon_assets::Look>,
     /// Its appearance and gender (the template's, for no look).
     pub appearance: i32,
     pub gender: i32,
@@ -211,7 +211,7 @@ pub struct Paperdoll {
 pub struct Sitter {
     /// The template or model named where there are no looks.
     pub file: String,
-    pub look: Option<daolib_sys::Look>,
+    pub look: Option<paragon_assets::Look>,
     /// The portrait probe's reflection cube, its only probe (whose irradiance is zero).
     pub cube: String,
     pub drawn: bool,

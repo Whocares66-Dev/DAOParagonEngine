@@ -11,7 +11,7 @@ use paragon_core::rendering::visual_effect::phases::{ClipLengths, PLAYED};
 /// The lengths in seconds of the clips of a visual effects row, by phase, 0 for a phase its tree has no clip for or
 /// whose clip cannot be read, and all 0 for a row that names no tree; none where the table has no such row. Kept once
 /// read, by row: the install does not change while Paragon runs.
-pub fn seconds(install: &daolib_sys::Index, row: i32) -> Option<ClipLengths> {
+pub fn seconds(install: &paragon_assets::Index, row: i32) -> Option<ClipLengths> {
     use std::sync::{Mutex, OnceLock};
     static KEPT: OnceLock<Mutex<std::collections::HashMap<i32, Option<ClipLengths>>>> = OnceLock::new();
     let kept = KEPT.get_or_init(Default::default);
@@ -25,7 +25,7 @@ pub fn seconds(install: &daolib_sys::Index, row: i32) -> Option<ClipLengths> {
     read
 }
 
-fn read(install: &daolib_sys::Index, row: i32) -> Option<ClipLengths> {
+fn read(install: &paragon_assets::Index, row: i32) -> Option<ClipLengths> {
     let effect = install.effect_row(i64::from(row)).ok()?;
     let tree = effect.tree.trim().to_ascii_lowercase();
     if tree.is_empty() {

@@ -113,7 +113,7 @@ fn interface_sounds(
     listener: Res<crate::audio::mixer::Listener>,
     mut mixer: ResMut<Mixer>,
 ) {
-    let _phase = daolib_sys::profile::phase("sys gamesound::interface_sounds");
+    let _phase = paragon_assets::profile::phase("sys gamesound::interface_sounds");
     let taken = std::mem::take(&mut *sounds.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
     for sound in taken {
         let (row, column) = match &sound {
@@ -177,7 +177,7 @@ fn interface_sounds(
 /// many lines the entry has, `sse_<set>` row entry * 100 + i the talk-table string of line i; the voice is
 /// `<set>/VO/<strref>_m`. Answers the set and the line's string reference.
 fn sound_set_line(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     world: &mut paragon_core::world::World,
     bags: &mut paragon_core::audio::sound_set::SoundSetBags,
     creature: u32,
@@ -240,7 +240,7 @@ fn load_sound_set(bank: &crate::audio::soundbank::SoundBank, set: &str) -> bool 
 /// 0x005B70C0, core's `start_track`), whoever started them (a line, a cut's sound, a script, a creature), as the
 /// music's commands.
 fn start_music(mut mixer: ResMut<Mixer>, mut music: MessageWriter<MusicCommand>) {
-    let _phase = daolib_sys::profile::phase("sys gamesound::start_music");
+    let _phase = paragon_assets::profile::phase("sys gamesound::start_music");
     for order in mixer.take_music_orders() {
         info!("music: an event's start orders {order:?}");
         music.write(MusicCommand::Track {
@@ -280,7 +280,7 @@ fn cutscene_sounds(
     mut kept: ResMut<CutsceneVoices>,
     cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
 ) {
-    let _phase = daolib_sys::profile::phase("sys gamesound::cutscene_sounds");
+    let _phase = paragon_assets::profile::phase("sys gamesound::cutscene_sounds");
     kept.0.retain(|(v, _, _)| mixer.alive(*v));
     if cutscenes.playing.is_none() {
         kept.0.retain(|&(v, looping, _)| {
@@ -373,7 +373,7 @@ fn script_requests(
     reads: &mut bevy::ecs::system::SystemState<RequestReads>,
     mut bags: Local<paragon_core::audio::sound_set::SoundSetBags>,
 ) {
-    let _phase = daolib_sys::profile::phase("sys gamesound::script_requests");
+    let _phase = paragon_assets::profile::phase("sys gamesound::script_requests");
     if !rules::has_rules(world)
         || !world.contains_resource::<Mixer>()
         || !world.contains_resource::<crate::audio::ambience::Ambience>()

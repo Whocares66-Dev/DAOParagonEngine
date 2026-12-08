@@ -53,7 +53,7 @@ use bevy::render::render_resource::{TextureFormat, TextureUsages};
 use bevy::render::view::{Msaa, Tonemapping};
 use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::transform::helper::TransformHelper;
-use daolib_sys::Clip;
+use paragon_assets::Clip;
 use paragon_core::gui::PortraitRender;
 use paragon_core::gui::portrait::paper_moves;
 use paragon_core::gui::portrait::{
@@ -338,7 +338,7 @@ fn save_info_steps(
     if !chargen.save_info_due {
         return None;
     }
-    let players = daolib_sys::save::own_characters_dir();
+    let players = paragon_assets::save::own_characters_dir();
     let w = rules::rules(world);
     let hero_name = name_of(w.get(w.hero()));
     let mut named = folder.0.clone();
@@ -376,7 +376,7 @@ fn update_character_portrait(
         return;
     }
     chargen.character_portrait_due = false;
-    let players = daolib_sys::save::own_characters_dir();
+    let players = paragon_assets::save::own_characters_dir();
     let picture = names.0.get(&PAPERDOLL).and_then(|name| {
         registered
             .0
@@ -426,7 +426,7 @@ fn hero_stats_xml(
     }
     // The tables name the stats' elements: a run without the install has no creation screen to end.
     let Some(install) = install else { return true };
-    let players = daolib_sys::save::own_characters_dir();
+    let players = paragon_assets::save::own_characters_dir();
     let data = crate::scripting::install_data::InstallData::new(&install.0, talks.as_deref());
     let folder = folder.0.as_deref().unwrap_or_default();
     let stats = paragon_core::gui::hero_stats::write_hero_stats_xml(rules::rules(world), Some(&data), &players, folder);
@@ -447,14 +447,14 @@ fn hero_stats_taken(In(taken): In<bool>, mut chargen: ResMut<crate::ui::gui::cha
 
 /// The backdrop tint of a creature's row (the Default row's, 1, for the paperdoll: CharGenStartAppearanceScene copies
 /// it; 1 for the hero, 0x007F3740).
-pub fn tint_of(install: &daolib_sys::Index, tag: &str) -> i32 {
+pub fn tint_of(install: &paragon_assets::Index, tag: &str) -> i32 {
     // The tint is the renderer's row's, which the appearance does not choose: any type will do.
     row_of(install, tag, 0, 0, None).tint
 }
 
 /// The camera Render (0x007F46E0) gives PlaceCamera from a creature's record (0x007F499E-0x007F4A14): (pitch +0x58,
 /// turn +0x5C, distance +0x60, up / down +0x68, left / right +0x64 times -1.0, the double at 0x00AF0E48).
-pub(crate) fn record_camera(r: &daolib_sys::save::SavedPortrait) -> (f32, f32, f32, f32, f32) {
+pub(crate) fn record_camera(r: &paragon_assets::save::SavedPortrait) -> (f32, f32, f32, f32, f32) {
     (r.pitch, r.yaw, r.distance, r.position_v, -r.position_h)
 }
 
@@ -462,7 +462,7 @@ pub(crate) fn record_camera(r: &daolib_sys::save::SavedPortrait) -> (f32, f32, f
 const PORTRAITS_TABLE: i32 = 7;
 
 /// A text cell of the portraits table's row of that ID.
-fn portraits_text(install: &daolib_sys::Index, row: i32, column: &str) -> Option<String> {
+fn portraits_text(install: &paragon_assets::Index, row: i32, column: &str) -> Option<String> {
     install
         .worksheet_cell(PORTRAITS_TABLE, row, column)
         .ok()
@@ -470,7 +470,7 @@ fn portraits_text(install: &daolib_sys::Index, row: i32, column: &str) -> Option
 }
 
 /// A number cell of the portraits table's row of that ID.
-fn portraits_number(install: &daolib_sys::Index, row: i32, column: &str) -> Option<f32> {
+fn portraits_number(install: &paragon_assets::Index, row: i32, column: &str) -> Option<f32> {
     install
         .worksheet_cell(PORTRAITS_TABLE, row, column)
         .ok()
@@ -480,7 +480,7 @@ fn portraits_number(install: &daolib_sys::Index, row: i32, column: &str) -> Opti
 
 /// The static portrait of a creature of that appearance type, where the table gives one (Render's override check,
 /// [`static_portrait`]).
-fn override_of(install: &daolib_sys::Index, appearance: i32) -> Option<String> {
+fn override_of(install: &paragon_assets::Index, appearance: i32) -> Option<String> {
     let rows = install.worksheet_rows(PORTRAITS_TABLE).unwrap_or_default();
     static_portrait(
         &rows,
@@ -493,11 +493,11 @@ fn override_of(install: &daolib_sys::Index, appearance: i32) -> Option<String> {
 /// A creature's portrait pose ([`Pose::of_rows`]) over the install's portraits table, the record's camera Render passes
 /// for the hero and the paper creature ([`record_camera`]) where one is kept.
 fn row_of(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     tag: &str,
     appearance: i32,
     original: i32,
-    record: Option<daolib_sys::save::SavedPortrait>,
+    record: Option<paragon_assets::save::SavedPortrait>,
 ) -> Pose {
     let rows = install.worksheet_rows(PORTRAITS_TABLE).unwrap_or_default();
     Pose::of_rows(
@@ -513,7 +513,7 @@ fn row_of(
 /// The camera the paper creature begins with: the Default row's, which CharGenStartAppearanceScene (0x00739D20) copies
 /// into its +0x598 record (0x00739FDB to 0x0073A042), and so the portrait sliders' first values (their getters,
 /// 0x007FE900 to 0x007FE9C0, read the record).
-pub(crate) fn paper_default(install: &daolib_sys::Index) -> Pose {
+pub(crate) fn paper_default(install: &paragon_assets::Index) -> Pose {
     // The paper creature is never forced (`camera_forced`), so its appearance does not choose the row.
     row_of(install, TAG_PAPERDOLL, 0, 0, None)
 }
@@ -680,7 +680,7 @@ struct Subject {
     member: u32,
     who: (String, i32, i32),
     original: Option<i32>,
-    looks: (String, Option<daolib_sys::Look>),
+    looks: (String, Option<paragon_assets::Look>),
 }
 
 /// The rules [`make`] reads for the next portrait in the queue, where the studio comes to begin one this frame: none
@@ -1002,11 +1002,11 @@ fn make(
 /// What a subject's figure is drawn from: its template or model, and its looks (the hero's as the scripts have them,
 /// the paperdoll's own, another's as the world draws it, else its template's in what it wears).
 pub(crate) fn sitter_look(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     world: &paragon_core::world::World,
     member: u32,
     paper: Option<&Paperdoll>,
-) -> (String, Option<daolib_sys::Look>) {
+) -> (String, Option<paragon_assets::Look>) {
     if member == PAPERDOLL {
         return match paper.and_then(|p| p.look.clone()) {
             Some(look) => ("paperdoll".into(), Some(look)),
@@ -1195,7 +1195,7 @@ pub(crate) fn read_rig(mut commands: Commands, install: Option<Res<Install>>, ri
         install
             .0
             .read(file)
-            .and_then(|b| daolib_sys::Layout::parse(&b))
+            .and_then(|b| paragon_assets::Layout::parse(&b))
             .map_err(|e| warn!("portrait: {file}: {e}"))
             .ok()
     };
@@ -1318,7 +1318,7 @@ mod tests {
     #[test]
     fn the_move_left_right_slider_reads_the_record_not_the_camera() {
         for h in [0.007, 0.0, -0.02, 65505.0] {
-            let record = daolib_sys::save::SavedPortrait {
+            let record = paragon_assets::save::SavedPortrait {
                 position_h: h,
                 ..Default::default()
             };
@@ -1334,7 +1334,7 @@ mod tests {
     #[test]
     fn the_move_up_down_slider_reads_the_record_as_stored() {
         for v in [0.038, 0.0, -0.02, 65505.0] {
-            let record = daolib_sys::save::SavedPortrait {
+            let record = paragon_assets::save::SavedPortrait {
                 position_v: v,
                 ..Default::default()
             };
@@ -1349,7 +1349,7 @@ mod tests {
     /// times -1.0 (0x007F499E-0x007F4A14), in PlaceCamera's order.
     #[test]
     fn the_record_camera_turns_the_sideways_move_round() {
-        let r = daolib_sys::save::SavedPortrait {
+        let r = paragon_assets::save::SavedPortrait {
             pitch: 1.0,
             yaw: 2.0,
             tint: 3.0,

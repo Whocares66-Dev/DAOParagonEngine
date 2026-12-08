@@ -22,7 +22,7 @@ pub struct PlotFiles {
 }
 
 /// Every plot file of the install. Fails only where the resources cannot be listed.
-pub fn read_plot_files(install: &daolib_sys::Index) -> Result<PlotFiles, String> {
+pub fn read_plot_files(install: &paragon_assets::Index) -> Result<PlotFiles, String> {
     let names = install
         .listed_files(PLOT_RESOURCE_EXTENSION)
         .map_err(|e| format!("the plot resources are not listed: {e}"))?;

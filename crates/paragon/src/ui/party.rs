@@ -133,7 +133,7 @@ pub(crate) fn open_step(world: &mut World) {
 /// Left: a cell of the column that is no string. The exe reads it as whatever `ReadWStringById` (0x004EC010) answers
 /// and seats it; here the row is skipped. partypicker.gda's third column is its Tag, a string in every row, and no
 /// shipped module names another table (dev/ledger_notes.csv, 0x00767830).
-fn picker_order(install: &daolib_sys::Index, table: &str) -> Vec<String> {
+fn picker_order(install: &paragon_assets::Index, table: &str) -> Vec<String> {
     let Some(worksheet) = paragon_data::install_data::worksheet_named(install, table) else {
         return Vec::new();
     };

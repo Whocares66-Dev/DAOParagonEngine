@@ -265,7 +265,7 @@ fn replaced(app: &mut World) {
 /// install, no script cache or no rules' world: no rule that needs them runs.
 pub(crate) fn with_scripts<T>(
     world: &mut World,
-    call: impl FnOnce(&mut paragon_core::world::World, &daolib_sys::Index, &mut ScriptCache, Option<&Talks>) -> T,
+    call: impl FnOnce(&mut paragon_core::world::World, &paragon_assets::Index, &mut ScriptCache, Option<&Talks>) -> T,
 ) -> Option<T> {
     let install = world.get_resource::<crate::world::level::Install>()?.0.clone();
     // A clone of the cache shares its scripts (one `Arc`): what the call reads is kept for the next.

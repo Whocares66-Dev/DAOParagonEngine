@@ -1,17 +1,17 @@
 //! The oracle for paragon-formats' level readers: every level layout (`.arl`), room definition (`.rml`) and room light
-//! layout (`_ll.mmh`, `_lc.mmh`) of the install read both ways, by DAOLib (through daolib-sys) and by
-//! `paragon_formats::level`, and every value daolib-sys gives compared, floats by their bits. Skipped where there is
+//! layout (`_ll.mmh`, `_lc.mmh`) of the install read both ways, by DAOLib (through paragon-assets) and by
+//! `paragon_formats::level`, and every value paragon-assets gives compared, floats by their bits. Skipped where there is
 //! no install (PARAGON_GAME names another).
 //!
-//! daolib-sys gives less than the new readers do (a layout's id, names, centre, winds, chunks, minimap and room bounds;
+//! paragon-assets gives less than the new readers do (a layout's id, names, centre, winds, chunks, minimap and room bounds;
 //! a light's ambient name, place and tint; a probe's name and irradiance file are not passed through the shim), and in
 //! its own shapes: the atmosphere and the clouds as one list, an effect's parameter as its first float, a lamp's flags
-//! as numbers. Each is compared in daolib-sys's shape.
+//! as numbers. Each is compared in paragon-assets's shape.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use daolib_sys::Index;
+use paragon_assets::Index;
 use paragon_formats::level::{layout, lights, room};
 
 fn install() -> Option<Index> {
@@ -90,7 +90,7 @@ fn over(index: &Index, names: BTreeSet<String>, at_least: usize, check: impl Fn(
 /// The layouts the game takes: 213 (DAOLib #154), 158 of them in the core's folders.
 const LAYOUTS_AT_LEAST: usize = 150;
 
-fn same_layout(theirs: &daolib_sys::LevelLayout, ours: &layout::LevelLayout) -> Result<(), String> {
+fn same_layout(theirs: &paragon_assets::LevelLayout, ours: &layout::LevelLayout) -> Result<(), String> {
     let differs = |what: &str| Err(format!("the layout's {what} differs"));
     if theirs.sky_dome != ours.sky_dome || theirs.wind != ours.global_wind {
         return differs("sky dome or wind");
@@ -163,14 +163,18 @@ fn the_installs_level_layouts_read_as_daolib_reads_them() {
     let Some(index) = install() else { return };
     let names = ending(&index, ".arl");
     over(&index, names, LAYOUTS_AT_LEAST, |bytes| {
-        both(daolib_sys::LevelLayout::parse(bytes), layout::read(bytes), same_layout)
+        both(
+            paragon_assets::LevelLayout::parse(bytes),
+            layout::read(bytes),
+            same_layout,
+        )
     });
 }
 
 /// The room definitions the game takes: 6,738 read by DAOLib (#182), 6,027 of them in the core's levels.
 const ROOMS_AT_LEAST: usize = 5000;
 
-fn same_room(theirs: &daolib_sys::Room, ours: &room::Room) -> Result<(), String> {
+fn same_room(theirs: &paragon_assets::Room, ours: &room::Room) -> Result<(), String> {
     let differs = |what: &str| Err(format!("the room's {what} differs"));
     let (at, turn) = theirs.transform();
     if !same_floats(&at, &ours.at) || !same_floats(&turn, &ours.turn) {
@@ -242,7 +246,7 @@ fn the_installs_rooms_read_as_daolib_reads_them() {
     let Some(index) = install() else { return };
     let names = ending(&index, ".rml");
     over(&index, names, ROOMS_AT_LEAST, |bytes| {
-        both(daolib_sys::Room::parse(bytes), room::read(bytes), same_room)
+        both(paragon_assets::Room::parse(bytes), room::read(bytes), same_room)
     });
 }
 
@@ -250,7 +254,7 @@ fn the_installs_rooms_read_as_daolib_reads_them() {
 /// core's levels.
 const LIGHTS_AT_LEAST: usize = 2000;
 
-fn same_lights(theirs: &daolib_sys::Layout, ours: &lights::Lights) -> Result<(), String> {
+fn same_lights(theirs: &paragon_assets::Layout, ours: &lights::Lights) -> Result<(), String> {
     if theirs.lamps.len() != ours.lamps.len() {
         return Err(format!("{} lamps against {}", theirs.lamps.len(), ours.lamps.len()));
     }
@@ -292,6 +296,6 @@ fn the_installs_room_lights_read_as_daolib_reads_them() {
     let mut names = ending(&index, "_ll.mmh");
     names.extend(ending(&index, "_lc.mmh"));
     over(&index, names, LIGHTS_AT_LEAST, |bytes| {
-        both(daolib_sys::Layout::parse(bytes), lights::read(bytes), same_lights)
+        both(paragon_assets::Layout::parse(bytes), lights::read(bytes), same_lights)
     });
 }

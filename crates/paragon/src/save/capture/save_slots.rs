@@ -7,7 +7,7 @@ use crate::save::savegame;
 use crate::scripting::install_data::{InstallData, as_data};
 use crate::scripting::rules;
 use bevy::prelude::*;
-use daolib_sys::save::Save;
+use paragon_assets::save::Save;
 use paragon_core::gui::panels::saves::{autosave_name, post_campaign_name};
 use std::path::PathBuf;
 
@@ -182,7 +182,7 @@ pub fn autosave(world: &mut bevy::ecs::world::World) {
         } else {
             paragon_core::gui::panels::saves::slot_folder_of(stem)
                 .and_then(|slot| {
-                    daolib_sys::save::find_save(&format!(
+                    paragon_assets::save::find_save(&format!(
                         "own:{}/{slot}",
                         paragon_core::gui::panels::saves::hero_folder(&character)
                     ))

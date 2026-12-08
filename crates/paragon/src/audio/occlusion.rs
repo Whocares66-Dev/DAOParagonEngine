@@ -40,7 +40,7 @@ impl Plugin for OcclusionPlugin {
 }
 
 /// A placeable's `OcclusionFactor`, none for an appearance without the column.
-fn placeable_factor(install: &daolib_sys::Index, factors: &mut HashMap<i32, f32>, appearance: i32) -> f32 {
+fn placeable_factor(install: &paragon_assets::Index, factors: &mut HashMap<i32, f32>, appearance: i32) -> f32 {
     *factors.entry(appearance).or_insert_with(|| {
         install
             .table_number("placeable_types.gda", appearance, "OcclusionFactor")
@@ -50,7 +50,7 @@ fn placeable_factor(install: &daolib_sys::Index, factors: &mut HashMap<i32, f32>
 
 /// A surface's `LowOcclusionFactor` (`sound_geometry_mat_types`, table 156, hash 0xAE2B65F5), none where its row is not
 /// read.
-fn surface_factor(install: &daolib_sys::Index, rows: &mut HashMap<i32, Option<f32>>, row: i32) -> Option<f32> {
+fn surface_factor(install: &paragon_assets::Index, rows: &mut HashMap<i32, Option<f32>>, row: i32) -> Option<f32> {
     *rows.entry(row).or_insert_with(|| {
         install
             .table_number("sound_geometry_mat_types.gda", row, "LowOcclusionFactor")
@@ -84,7 +84,7 @@ fn occlude(
     mut factors: Local<HashMap<i32, f32>>,
     mut surfaces: Local<HashMap<i32, Option<f32>>>,
 ) {
-    let _phase = daolib_sys::profile::phase("sys occlusion::occlude");
+    let _phase = paragon_assets::profile::phase("sys occlusion::occlude");
     if !listener.placed {
         return;
     }

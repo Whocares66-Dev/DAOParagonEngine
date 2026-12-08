@@ -6,7 +6,7 @@
 //! early with the stack unbalanced fails here, not in a script's run. What cannot be tested is printed, by count and
 //! name (`-- --nocapture`). Skipped where there is no install (PARAGON_GAME names another).
 
-use daolib_sys::{Index, LdfFunction, ldf_functions};
+use paragon_assets::{Index, LdfFunction, ldf_functions};
 use paragon_core::scripting::commands::is_here;
 use paragon_core::scripting::machine::Host;
 use paragon_core::scripting::machine::Machine;

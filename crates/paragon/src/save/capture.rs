@@ -1,5 +1,5 @@
 //! Paragon's own saved game (issue #20): the script world written out as the same model a loaded save
-//! is read into (`daolib_sys::save::Save`), as JSON in a folder of Paragon's own (never the game's
+//! is read into (`paragon_assets::save::Save`), as JSON in a folder of Paragon's own (never the game's
 //! profile), and read back by the loader that reads the original's saves. One model, so a save of
 //! either kind opens the same way, and an area left can come back from it.
 //!
@@ -15,7 +15,7 @@
 #![cfg_attr(not(feature = "remote"), allow(dead_code))]
 
 use bevy::prelude::*;
-use daolib_sys::save::Save;
+use paragon_assets::save::Save;
 use std::path::{Path, PathBuf};
 
 pub(crate) mod area_record;
@@ -26,7 +26,7 @@ pub(crate) mod save_slots;
 
 /// The folder Paragon keeps its saves in: PARAGON_SAVES, else `%LOCALAPPDATA%\Paragon\saves`.
 pub fn saves_dir() -> PathBuf {
-    daolib_sys::save::own_saves_dir()
+    paragon_assets::save::own_saves_dir()
 }
 
 /// A save's file by its name (`paragon:<name>` on a load names one here): the name's letters, digits, `-` and
@@ -79,7 +79,7 @@ mod tests {
     use crate::save::savegame;
     use crate::save::test_support::audio_area;
 
-    use daolib_sys::save::{SavedArea, SavedTrigger};
+    use paragon_assets::save::{SavedArea, SavedTrigger};
 
     /// An area of a save of Paragon's from before stores were kept wrote their count: it reads as none.
     #[test]
@@ -93,16 +93,16 @@ mod tests {
     /// A Paragon save from before the follower state was kept wrote a bool: true reads as ACTIVE.
     #[test]
     fn an_old_save_s_party_member_bool_reads_as_active() {
-        let mut json = serde_json::to_value(daolib_sys::save::SavedCreature::default()).expect("json");
+        let mut json = serde_json::to_value(paragon_assets::save::SavedCreature::default()).expect("json");
         let fields = json.as_object_mut().unwrap();
         fields.remove("follower_state");
         fields.insert("party_member".into(), true.into());
-        let c: daolib_sys::save::SavedCreature = serde_json::from_value(json.clone()).expect("old");
+        let c: paragon_assets::save::SavedCreature = serde_json::from_value(json.clone()).expect("old");
         assert_eq!(c.follower_state, 1);
         let fields = json.as_object_mut().unwrap();
         fields.remove("party_member");
         fields.insert("follower_state".into(), 7.into());
-        let c: daolib_sys::save::SavedCreature = serde_json::from_value(json).expect("new");
+        let c: paragon_assets::save::SavedCreature = serde_json::from_value(json).expect("new");
         assert!(c.in_party());
     }
 

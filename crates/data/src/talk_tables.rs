@@ -6,7 +6,7 @@
 //! Nothing is logged here: where the tables cannot be read, [`Talks::new`] and [`Talks::set_female`] give the error
 //! back for the caller to report.
 
-use daolib_sys::{Index, Strings};
+use paragon_assets::{Index, Strings};
 use paragon_formats::gff3::{LocString, NO_STRREF};
 use std::sync::{Arc, Mutex};
 
@@ -28,7 +28,7 @@ struct TalkState {
 impl Talks {
     /// The game's tables for the install the index reads, in the order for a male hero until `set_female` says
     /// otherwise. Where they cannot be read there are none, and the error comes back with them.
-    pub fn new(index: Arc<Index>) -> (Self, Option<daolib_sys::Error>) {
+    pub fn new(index: Arc<Index>) -> (Self, Option<paragon_assets::Error>) {
         let (strings, unread) = match Strings::build(&index, false) {
             Ok(strings) => (Some(Arc::new(strings)), None),
             Err(e) => (None, Some(e)),
@@ -55,7 +55,7 @@ impl Talks {
     /// gender hold the same id with different text. paragon-formats' list keeps the engine's order setting by setting;
     /// [`Strings`] builds its tables whole for a gender and both lookup paths share them. The error of a reading
     /// that failed comes back.
-    pub fn set_female(&self, female: bool) -> Option<daolib_sys::Error> {
+    pub fn set_female(&self, female: bool) -> Option<paragon_assets::Error> {
         let mut state = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.female == female {
             return None;

@@ -1,6 +1,6 @@
 //! Times a creature template's read: `cargo run --release --example resolve_time -- bhm600cr_valor gen00fl_alistair`.
 //! Prints the first resolve (tables and worksheets cold) and the mean of 200 more, in milliseconds.
-use daolib_sys::{Index, Resolved};
+use paragon_assets::{Index, Resolved};
 use std::time::Instant;
 fn main() {
     let game = std::env::var("PARAGON_GAME")

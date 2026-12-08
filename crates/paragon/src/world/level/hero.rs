@@ -88,7 +88,7 @@ impl Walker {
 /// (the clips that are not the normal tree's by their own flags).
 struct HeroClips<'m, 'w> {
     clips: &'m mut crate::audio::creature_sound::NamedClips<'w>,
-    install: &'m daolib_sys::Index,
+    install: &'m paragon_assets::Index,
     rest: &'m HashMap<String, Vec3>,
     scale: Vec3,
     graph: AnimationGraph,
@@ -98,7 +98,7 @@ struct HeroClips<'m, 'w> {
 
 impl HeroClips<'_, '_> {
     /// `clip`, read from `file`, as a node of the graph.
-    fn node(&mut self, file: &str, clip: &daolib_sys::Clip) -> AnimationNodeIndex {
+    fn node(&mut self, file: &str, clip: &paragon_assets::Clip) -> AnimationNodeIndex {
         let handle = crate::creature::anim::figure_clip(
             self.clips,
             self.install,
@@ -158,7 +158,7 @@ pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
     let Some(grid) = crate::movement::walk::shown_grid(w, world.get_resource::<ShownArea>()) else {
         return;
     };
-    let _phase = daolib_sys::profile::phase("spawn_character (self)");
+    let _phase = paragon_assets::profile::phase("spawn_character (self)");
     let start_at = world.get_resource::<StartAt>();
     let turn = start_at.and_then(|s| s.1);
     let start = start_at.and_then(|s| s.0).or_else(|| {

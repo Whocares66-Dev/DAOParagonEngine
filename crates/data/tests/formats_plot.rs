@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use daolib_sys::Index;
+use paragon_assets::Index;
 use paragon_formats::plot::{self, FIRST_DEFINED, Flag};
 
 fn install() -> Option<Index> {

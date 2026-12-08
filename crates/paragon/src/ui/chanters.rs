@@ -53,7 +53,7 @@ pub(crate) fn message(
     message: &str,
     tree: &SharedTree,
     world: &mut paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &crate::scripting::ScriptCache,
     talks: &crate::conversation::dialogue::talks::Talks,
 ) -> bool {

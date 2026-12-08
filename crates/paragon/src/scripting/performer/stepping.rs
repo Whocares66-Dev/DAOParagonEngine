@@ -60,7 +60,7 @@ pub(in crate::scripting) fn trace_clips(
 /// `TransitionTo`s lead on to up to the first loop (core's `animation_step_length`), over the creature's own nodes. A
 /// row its trees lack but which has an AnimName is -1 s (0x00A5F7FB, core's `get_node_length_by_id`), not 0.
 pub(in crate::scripting) fn step_seconds(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     world: &paragon_core::world::World,
     object: u32,
@@ -107,7 +107,7 @@ pub(in crate::scripting) fn step_seconds(
 /// the length -1 s (`ModelAnimationTree::GetClipLength` 0x00813E60), so the step is untimed and the command ends at its
 /// next step, as vanilla's arcane horror's taunt 149 (talent_threaten, which its trees lack) ends in 0.05 s (#213).
 pub(in crate::scripting) fn own_clip_seconds(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     performer: &Performer,
     row: i32,
 ) -> Option<f32> {

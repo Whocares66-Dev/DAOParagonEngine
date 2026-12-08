@@ -4,7 +4,7 @@ use super::Ground;
 use super::walking::WALK_MASK;
 use crate::vector::ToCore;
 use bevy::prelude::*;
-use daolib_sys::{Collision, Geometry, Hit};
+use paragon_assets::{Collision, Geometry, Hit};
 use paragon_core::input::pick::SELECTION;
 use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::physics::physics_scene::raycast_all_segment_casts;
@@ -289,7 +289,7 @@ impl Ground {
     /// `RaycastObjectIds` does, and with no scene casts nothing (0x00648BD7). A segment too short for that function to
     /// cast ([`raycast_all_segment_casts`]) therefore meets nothing. The query's flag of 1 (0x00A2C845, passed through
     /// at 0x00648BE2) is the report's +0x30 (`RaycastReportAll::RaycastReportAll` 0x008220C6), which has
-    /// `RaycastReportAll::onHit` (0x00828612) work out each hit's edge angle ([`daolib_sys::Hit::edge_angle`]).
+    /// `RaycastReportAll::onHit` (0x00828612) work out each hit's edge angle ([`paragon_assets::Hit::edge_angle`]).
     pub fn sound_ray(&self, from: [f32; 3], to: [f32; 3]) -> Vec<(Hit, Option<u32>)> {
         let Ok(c) = self.0.collision.read() else {
             return Vec::new();

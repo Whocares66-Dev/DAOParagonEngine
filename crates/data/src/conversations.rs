@@ -17,7 +17,7 @@ const TEST_DEFAULT: u8 = 1;
 
 /// The conversation `name` from the install: none where it does not open (no name, no resource, no conversation header)
 /// or does not parse, with the reason for the caller's log.
-pub fn read(install: &daolib_sys::Index, name: &str) -> Result<Arc<ConversationFile>, String> {
+pub fn read(install: &paragon_assets::Index, name: &str) -> Result<Arc<ConversationFile>, String> {
     let bytes =
         paragon_core::conversation::file::open(name, |resource| install.read(resource).ok()).ok_or_else(|| {
             format!("conversation {name:?} does not open (no name, no resource or no conversation header)")

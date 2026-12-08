@@ -8,13 +8,13 @@ use crate::scripting::install_data::InstallData;
 use paragon_core::animation::trees::{AppearanceTrees, TreeSet};
 
 /// Whether the install has a resource of this name (the test `LoadAppearanceTree` makes of a `_fem` tree, 0x006A1470).
-pub(crate) fn has_resource(install: &daolib_sys::Index) -> impl Fn(&str) -> bool + '_ {
+pub(crate) fn has_resource(install: &paragon_assets::Index) -> impl Fn(&str) -> bool + '_ {
     |name| install.read(name).is_ok()
 }
 
 /// The trees an appearance's model loads (`TreeSet::for_appearance`), no weapon's among them: what a creature seen only
 /// by its row of apr_base has, with the gender 2 for a woman.
-pub(crate) fn appearance_set(install: &daolib_sys::Index, appearance: i32, gender: i32) -> TreeSet {
+pub(crate) fn appearance_set(install: &paragon_assets::Index, appearance: i32, gender: i32) -> TreeSet {
     let data = InstallData::new(install, None);
     TreeSet::for_appearance(
         &AppearanceTrees::of(&data, appearance),

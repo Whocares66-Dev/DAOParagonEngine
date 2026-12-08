@@ -9,7 +9,7 @@ use bevy::log::{info, warn};
 use paragon_core::world::plots::plot::PlotFile;
 
 /// The install's plot files, read on the first world made.
-fn plot_files(install: &daolib_sys::Index) -> &'static [PlotFile] {
+fn plot_files(install: &paragon_assets::Index) -> &'static [PlotFile] {
     static FILES: OnceLock<Vec<PlotFile>> = OnceLock::new();
     FILES.get_or_init(|| match paragon_data::plot_files::read_plot_files(install) {
         Ok(read) => {
@@ -35,7 +35,7 @@ fn plot_files(install: &daolib_sys::Index) -> &'static [PlotFile] {
 
 /// A new world's journal and plots (`Functions::load_plot_resources`): the codex's sections, every plot entered with
 /// its file's flags, the codex articles and the quest headings.
-pub(crate) fn enter_plots(world: &mut paragon_core::world::World, install: &daolib_sys::Index) {
+pub(crate) fn enter_plots(world: &mut paragon_core::world::World, install: &paragon_assets::Index) {
     let files = plot_files(install);
     super::install_data::with_install_data(world, install, |f| f.load_plot_resources(files.iter().cloned()));
 }
@@ -43,7 +43,7 @@ pub(crate) fn enter_plots(world: &mut paragon_core::world::World, install: &daol
 /// A plot's flag as the engine reads it for a conversation's condition (0x007F0D30, the plot's script always called).
 pub fn plot_flag(
     world: &mut paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     plot: &str,
@@ -56,7 +56,7 @@ pub fn plot_flag(
 /// A plot's flag set as the engine sets it for a conversation's action (0x007F0560, the plot's script always called).
 pub fn set_plot_flag(
     world: &mut paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     plot: &str,

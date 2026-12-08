@@ -277,7 +277,7 @@ pub struct LookAt {
 /// on, as the exe's controller does (`PartLookAtController::Update` 0x007F53E0); a creature with none of the three has
 /// no look-at.
 pub fn make(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     appearance: i32,
     gender: i32,
     bones: &HashMap<String, Entity>,

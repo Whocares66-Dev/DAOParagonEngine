@@ -611,7 +611,7 @@ fn drive_movies(
                     // `gui_movie` (0x0051A040) gives it its own name too (the engine's record name, which a message
                     // box's callbacks name the movie by) and starts its cursor again.
                     let init = gui_movie(&mut tree.lock(), &movie.name, own);
-                    let _device_phase = daolib_sys::profile::phase("gui Gui::on_device");
+                    let _device_phase = paragon_assets::profile::phase("gui Gui::on_device");
                     let mut gui = Gui::on_device(
                         device,
                         &swf,

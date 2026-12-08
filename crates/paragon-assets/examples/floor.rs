@@ -1,7 +1,7 @@
 //! Prints the heights of a level's surfaces under a point (every triangle of every placed model
 //! whose footprint holds it), for checking the walk grid's heights against the geometry:
 //! `cargo run --example floor -- lak303d 14.5 8.0`.
-use daolib_sys::{Index, Mesh, Model, Room, Usage};
+use paragon_assets::{Index, Mesh, Model, Room, Usage};
 
 fn quat(q: [f32; 4]) -> [f32; 4] {
     let n = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt().max(1e-9);

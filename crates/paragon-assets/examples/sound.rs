@@ -1,5 +1,5 @@
 //! Prints what an area says of its sound: `cargo run --example sound -- <area>`.
-use daolib_sys::{Area, Index};
+use paragon_assets::{Area, Index};
 use std::path::PathBuf;
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();

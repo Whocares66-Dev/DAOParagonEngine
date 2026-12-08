@@ -1,9 +1,9 @@
 //! A saved game of the original, read into Paragon's model by paragon-data's `savegame` (over paragon-formats' reader)
 //! and written by DAOLib's typed writer (#221), over one of the profile's saves: PARAGON_TEST_SAVE names it
-//! (`<character>/<slot>`); skipped where it is not set or there is no such save. Moved from daolib-sys's tests when the
+//! (`<character>/<slot>`); skipped where it is not set or there is no such save. Moved from paragon-assets's tests when the
 //! reading left it (#565): the writer's tests read back what it wrote.
 
-use daolib_sys::save::{Meta, Save, find_save};
+use paragon_assets::save::{Meta, Save, find_save};
 use paragon_data::savegame;
 
 fn the_save() -> Option<std::path::PathBuf> {
@@ -11,7 +11,7 @@ fn the_save() -> Option<std::path::PathBuf> {
 }
 
 /// The save's area of the same tag replaced by `area`: a save read holds every area it keeps.
-fn put_area(save: &mut Save, area: daolib_sys::save::SavedArea) {
+fn put_area(save: &mut Save, area: paragon_assets::save::SavedArea) {
     let held = save
         .areas
         .iter_mut()
@@ -101,7 +101,12 @@ fn the_save_carries_commands_tactics_and_the_clock() {
     }
     let party: Vec<_> = std::iter::once(&save.hero).chain(&save.party.pool).collect();
     let with_tactics: Vec<_> = party.iter().filter_map(|c| c.tactics.as_ref()).collect();
-    if save.party.pool.iter().any(daolib_sys::save::SavedCreature::in_party) {
+    if save
+        .party
+        .pool
+        .iter()
+        .any(paragon_assets::save::SavedCreature::in_party)
+    {
         assert!(!with_tactics.is_empty(), "a party member has a tactics table");
     }
     assert!(with_tactics.iter().all(|t| !t.entries.is_empty()));
@@ -410,7 +415,7 @@ fn the_event_queue_written_is_the_models() {
     let mut save = savegame::parse(&original).expect("save");
     eprintln!("events in the file: {}", save.events.len());
     save.events.clear();
-    save.events.push(daolib_sys::save::SavedEvent {
+    save.events.push(paragon_assets::save::SavedEvent {
         kind: "EBAS".into(),
         day: 450_280,
         time: 7_199_000,
@@ -419,14 +424,14 @@ fn the_event_queue_written_is_the_models() {
         id: 7,
         script: None,
     });
-    save.events.push(daolib_sys::save::SavedEvent {
+    save.events.push(paragon_assets::save::SavedEvent {
         kind: "ESCR".into(),
         day: 450_281,
         time: 12_000,
         caller: save.hero.id,
         target: save.hero.id,
         id: 10,
-        script: Some(daolib_sys::save::SavedScriptEvent {
+        script: Some(paragon_assets::save::SavedScriptEvent {
             kind: 1001,
             creator: save.hero.id,
             target: save.hero.id,
@@ -599,7 +604,7 @@ fn a_maps_route_round_trips() {
     };
     let same = savegame::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
     assert_eq!(same.campaign.world_map_maps, before);
-    let changed = daolib_sys::save::SavedWorldMapMap {
+    let changed = paragon_assets::save::SavedWorldMapMap {
         tag: first.tag.clone(),
         player: "lot100ar_lothering".into(),
         before: vec![(1.0, 2.0), (3.5, 4.0)],
@@ -634,23 +639,23 @@ fn the_world_maps_secondary_map_round_trips() {
     assert_eq!(json["world_map_secondary"], "wm_test");
     let mut old = json;
     old.as_object_mut().unwrap().remove("world_map_secondary");
-    let back: daolib_sys::save::SavedCampaign = serde_json::from_value(old).unwrap();
+    let back: paragon_assets::save::SavedCampaign = serde_json::from_value(old).unwrap();
     assert_eq!(back.world_map_secondary, "");
 }
 
 /// The flag in Paragon's own JSON: kept as a list, and a save of the older JSON, with none, reads as `None`.
 #[test]
 fn a_pins_activated_flag_is_kept_in_json() {
-    let c = daolib_sys::save::SavedCampaign {
+    let c = paragon_assets::save::SavedCampaign {
         world_map_activated: Some(vec![("wm_wow".into(), "wml_wow_camp".into())]),
         ..Default::default()
     };
     let json = serde_json::to_string(&c).unwrap();
-    let back: daolib_sys::save::SavedCampaign = serde_json::from_str(&json).unwrap();
+    let back: paragon_assets::save::SavedCampaign = serde_json::from_str(&json).unwrap();
     assert_eq!(back.world_map_activated, c.world_map_activated);
     let mut old: serde_json::Value = serde_json::from_str(&json).unwrap();
     old.as_object_mut().unwrap().remove("world_map_activated");
-    let back: daolib_sys::save::SavedCampaign = serde_json::from_value(old).unwrap();
+    let back: paragon_assets::save::SavedCampaign = serde_json::from_value(old).unwrap();
     assert_eq!(back.world_map_activated, None);
 }
 
@@ -707,7 +712,7 @@ fn every_save_in_a_folder_is_written_back_byte_for_byte() {
         let written = savegame::parse_with_story(&original).and_then(|(s, story)| {
             let typed = s.write_original(&original).map_err(|e| e.to_string())?;
             let bytes = savegame::write_story_so_far(&typed.bytes, &story)?;
-            Ok(daolib_sys::save::Written { bytes, ..typed })
+            Ok(paragon_assets::save::Written { bytes, ..typed })
         });
         match written {
             Ok(w) if w.bytes == original => {}
@@ -849,7 +854,7 @@ fn every_variable_list_the_exe_wrote_whole_writes_back_in_its_order() {
         }
     }
 
-    use daolib_sys::save::{Var, VarValue};
+    use paragon_assets::save::{Var, VarValue};
     use paragon_core::world::state::script_variables::{Locals, SavedVar};
     let Some(root) = std::env::var_os("PARAGON_TEST_SAVES") else {
         return;
@@ -931,7 +936,7 @@ fn the_journals_conversations_round_trip() {
     // An older JSON without the field reads as none.
     let mut json = serde_json::to_value(&save.campaign).unwrap();
     json.as_object_mut().unwrap().remove("journal_conversations");
-    let back: daolib_sys::save::SavedCampaign = serde_json::from_value(json).unwrap();
+    let back: paragon_assets::save::SavedCampaign = serde_json::from_value(json).unwrap();
     assert!(back.journal_conversations.is_empty());
 }
 
@@ -960,8 +965,8 @@ fn the_heros_module_history_round_trips() {
 /// install: written over core's blank save and read again.
 #[test]
 fn a_triggers_outline_and_class_round_trip_through_a_das() {
-    use daolib_sys::save::{SavedArea, SavedTrigger};
-    let music = daolib_sys::save::SavedMusic {
+    use paragon_assets::save::{SavedArea, SavedTrigger};
+    let music = paragon_assets::save::SavedMusic {
         enter_state: 4,
         exit_state: 2,
         enter_delay_s: 1.5,
@@ -995,7 +1000,7 @@ fn a_triggers_outline_and_class_round_trip_through_a_das() {
         4001,
     );
     let written = save
-        .write_original(&daolib_sys::save::blank().expect("blank"))
+        .write_original(&paragon_assets::save::blank().expect("blank"))
         .expect("written");
     let again = savegame::parse(&written.bytes).expect("reads");
     let back = &again.area("tst100ar").expect("area").triggers[0];
@@ -1009,7 +1014,7 @@ fn a_triggers_outline_and_class_round_trip_through_a_das() {
 /// the save written again over itself is the same bytes (#542). With no install: over a save written on core's blank.
 #[test]
 fn prepare_save_structs_0x006fb3a0_adds_an_area_the_save_laid_over_lacks() {
-    use daolib_sys::save::{SavedArea, SavedTrigger};
+    use paragon_assets::save::{SavedArea, SavedTrigger};
     let mut save = Save::from_parts(
         Default::default(),
         Default::default(),
@@ -1028,7 +1033,7 @@ fn prepare_save_structs_0x006fb3a0_adds_an_area_the_save_laid_over_lacks() {
     save.hero.template = "default_player".into();
     save.hero.tag = "player".into();
     let first = save
-        .write_original(&daolib_sys::save::blank().expect("blank"))
+        .write_original(&paragon_assets::save::blank().expect("blank"))
         .expect("written");
     let mut travelled = savegame::parse(&first.bytes).expect("reads");
     let before = travelled.area("tst100ar").expect("the file's area");
@@ -1067,7 +1072,7 @@ fn prepare_save_structs_0x006fb3a0_adds_an_area_the_save_laid_over_lacks() {
 /// save written on core's blank.
 #[test]
 fn journal_write_to_save_0x006ee250_keeps_two_entries_of_one_resref_apart() {
-    use daolib_sys::save::SavedQuest;
+    use paragon_assets::save::SavedQuest;
     let quest = |text| SavedQuest {
         resref: "tst100pt_sub".into(),
         parent: "tst100pt".into(),
@@ -1090,7 +1095,7 @@ fn journal_write_to_save_0x006ee250_keeps_two_entries_of_one_resref_apart() {
     save.hero.tag = "player".into();
     save.campaign.journal_bare = vec![quest(101), quest(102)];
     let first = save
-        .write_original(&daolib_sys::save::blank().expect("blank"))
+        .write_original(&paragon_assets::save::blank().expect("blank"))
         .expect("written");
     let back = savegame::parse(&first.bytes).expect("reads");
     let texts = |s: &Save| s.campaign.journal_bare.iter().map(|q| q.text).collect::<Vec<_>>();
@@ -1123,7 +1128,7 @@ fn load_from_savegame_0x0069dbb0_keeps_the_maps_zoom_and_legend() {
         save.map_zoom = zoom;
         save.map_legend = legend;
         let written = save
-            .write_original(&daolib_sys::save::blank().expect("blank"))
+            .write_original(&paragon_assets::save::blank().expect("blank"))
             .expect("written");
         savegame::parse(&written.bytes).expect("reads")
     };
@@ -1139,7 +1144,7 @@ fn load_from_savegame_0x0069dbb0_keeps_the_maps_zoom_and_legend() {
 /// has, so a save without one is not made here). No install or profile is read.
 #[test]
 fn party_list_0x00642f60_an_empty_party_list_reads_as_present() {
-    let blank = daolib_sys::save::blank().expect("blank");
+    let blank = paragon_assets::save::blank().expect("blank");
     let mut save = Save::from_parts(
         Default::default(),
         Default::default(),
@@ -1341,7 +1346,7 @@ fn write_metadata_0x00648110_writes_the_module_lists_given() {
 /// blank save (no install or profile).
 #[test]
 fn world_map_write_to_save_0x00700fe0_writes_the_last_pin_clicked() {
-    let blank = daolib_sys::save::blank().expect("blank");
+    let blank = paragon_assets::save::blank().expect("blank");
     let mut save = Save::from_parts(
         Default::default(),
         Default::default(),
@@ -1364,8 +1369,8 @@ fn world_map_write_to_save_0x00700fe0_writes_the_last_pin_clicked() {
 /// all; a plot the model lacks is not kept from the original.
 #[test]
 fn plot_manager_write_to_save_0x0075ce00_writes_the_models_list_in_its_order() {
-    use daolib_sys::save::SavedPlot;
-    let blank = daolib_sys::save::blank().expect("blank");
+    use paragon_assets::save::SavedPlot;
+    let blank = paragon_assets::save::blank().expect("blank");
     let mut save = Save::from_parts(
         Default::default(),
         Default::default(),
@@ -1398,7 +1403,7 @@ fn plot_manager_write_to_save_0x0075ce00_writes_the_models_list_in_its_order() {
 /// (`GetSlotHeraldry` 0x00747D70), read back as written, over core's blank save.
 #[test]
 fn appearance_save_to_struct_0x00748e90_writes_the_seven_heraldry_slots() {
-    let blank = daolib_sys::save::blank().expect("blank");
+    let blank = paragon_assets::save::blank().expect("blank");
     let mut save = Save::from_parts(
         Default::default(),
         Default::default(),
@@ -1443,7 +1448,7 @@ fn placeable_saved_fields(bytes: &[u8], tag: &str) -> std::collections::BTreeMap
     const AREA_PLACEABLES: u32 = 16010;
     const TAG: u32 = 1;
     const OBJECT_ID: u32 = 23;
-    let file = daolib_sys::Gff4::parse(bytes).expect("the file parses");
+    let file = paragon_assets::Gff4::parse(bytes).expect("the file parses");
     let root = file.root().expect("a top struct");
     let area = root
         .list(AREA_LIST)

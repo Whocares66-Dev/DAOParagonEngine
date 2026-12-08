@@ -11,7 +11,7 @@ use crate::scripting::install_data::InstallData;
 use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
-use daolib_sys::Index;
+use paragon_assets::Index;
 use paragon_core::gui::tree::Tree;
 
 /// `GetItemRequirements`' answer ([`paragon_core::game::items::can_use::get_item_requirements`], 0x00715440) for the

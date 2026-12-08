@@ -213,7 +213,7 @@ pub struct QuickSlot {
 /// The controlled creature's quickbar: the slots of its current bar (the script world's quick bars, SetQuickslot's and
 /// the save's), in slot order. Nobody controlled, or a creature without the party's data: none.
 pub fn quickbar(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     talks: &crate::conversation::dialogue::talks::Talks,
     w: &paragon_core::world::World,
 ) -> Vec<QuickSlot> {

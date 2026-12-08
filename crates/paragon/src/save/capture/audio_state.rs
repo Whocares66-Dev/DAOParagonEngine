@@ -1,7 +1,7 @@
 //! The audio's state kept for a save: the sounds playing, the audio triggers.
 
 use bevy::prelude::*;
-use daolib_sys::save::{SavedArea, SavedMusic, SavedSound, SavedTrigger};
+use paragon_assets::save::{SavedArea, SavedMusic, SavedSound, SavedTrigger};
 
 /// An area's audio carried from its earlier struct (`before`): what the script world does not hold whole, since a sound
 /// object's fields (its event, volume, cones) and the reverb and sounds regions' are the audio host's (a music region
@@ -26,7 +26,7 @@ pub(crate) fn keep_audio(saved: &mut SavedArea, before: &SavedArea) {
 }
 
 /// A sound object as the save holds it (0x007C2970).
-fn sound_of(s: &daolib_sys::AreaSound) -> SavedSound {
+fn sound_of(s: &paragon_assets::AreaSound) -> SavedSound {
     SavedSound {
         id: s.id,
         tag: s.tag.clone(),
@@ -84,7 +84,7 @@ pub(crate) struct AudioNow {
 /// its Active flag (core's `Sound::active`). One with no such object is written as the list holds it.
 fn own_sounds_of(
     script: Option<&paragon_core::world::World>,
-    list: &[daolib_sys::AreaSound],
+    list: &[paragon_assets::AreaSound],
     objects: &[u32],
 ) -> Vec<SavedSound> {
     list.iter()
@@ -294,7 +294,7 @@ mod tests {
             ..Default::default()
         };
         // The sound objects the host made, one of them switched off by a script.
-        saved.sound_objects = vec![daolib_sys::save::SavedSound {
+        saved.sound_objects = vec![paragon_assets::save::SavedSound {
             tag: "amb_a".into(),
             active: false,
             ..Default::default()
@@ -372,7 +372,7 @@ mod tests {
     }
 
     /// The sounds region (TRAV) of `audio_area` with `sounds`, saved as the area's writer lays the audio host over it.
-    fn saved_sounds_region(sounds: Vec<daolib_sys::AreaSound>) -> SavedTrigger {
+    fn saved_sounds_region(sounds: Vec<paragon_assets::AreaSound>) -> SavedTrigger {
         let mut area = audio_area();
         area.triggers[0].sounds = sounds;
         let saved = SavedArea {
@@ -391,7 +391,7 @@ mod tests {
     /// same index, 0x00799BD0): one entry for each sound, in the region's order.
     #[test]
     fn a_sounds_regions_list_holds_each_of_its_sounds_in_its_order() {
-        let sound = |tag: &str| daolib_sys::AreaSound {
+        let sound = |tag: &str| paragon_assets::AreaSound {
             tag: tag.into(),
             active: true,
             ..Default::default()
@@ -406,7 +406,7 @@ mod tests {
     /// them.
     #[test]
     fn each_entry_is_its_sound_object_written_whole() {
-        let s = daolib_sys::AreaSound {
+        let s = paragon_assets::AreaSound {
             id: 7,
             event: "amb/cave/drip".into(),
             tag: "drip".into(),
@@ -428,7 +428,7 @@ mod tests {
         let region = saved_sounds_region(vec![s]);
         assert_eq!(
             region.sounds,
-            [daolib_sys::save::SavedSound {
+            [paragon_assets::save::SavedSound {
                 id: 7,
                 tag: "drip".into(),
                 event: "amb/cave/drip".into(),
@@ -516,7 +516,7 @@ mod tests {
     /// its struct carries the preset (16108) as well as its sound list (16111).
     #[test]
     fn a_sounds_region_carries_its_reverb_preset() {
-        let region = saved_sounds_region(vec![daolib_sys::AreaSound {
+        let region = saved_sounds_region(vec![paragon_assets::AreaSound {
             tag: "in_region".into(),
             ..Default::default()
         }]);
@@ -546,11 +546,11 @@ mod tests {
         let mut area = audio_area();
         area.triggers.truncate(1);
         area.triggers[0].sounds = vec![
-            daolib_sys::AreaSound {
+            paragon_assets::AreaSound {
                 tag: "first".into(),
                 ..Default::default()
             },
-            daolib_sys::AreaSound {
+            paragon_assets::AreaSound {
                 tag: "second".into(),
                 ..Default::default()
             },

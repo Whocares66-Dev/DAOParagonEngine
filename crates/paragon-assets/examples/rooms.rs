@@ -1,5 +1,5 @@
 //! Prints a level's rooms and where they place their models: `cargo run --example rooms -- den000d`.
-use daolib_sys::{Index, Room};
+use paragon_assets::{Index, Room};
 fn main() {
     let level = std::env::args().nth(1).unwrap_or_else(|| "den000d".into());
     let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");

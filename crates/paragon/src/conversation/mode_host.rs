@@ -78,7 +78,7 @@ pub(crate) fn begin_frame(
 pub(crate) struct ModeHost<'a> {
     /// What the host's parts queue of the app, applied after core's call ([`begin_frame`]).
     pub queue: &'a mut CommandQueue,
-    pub install: &'a daolib_sys::Index,
+    pub install: &'a paragon_assets::Index,
     pub cache: &'a mut ScriptCache,
     pub talks: &'a Talks,
     /// The install's tables, which a conversation's and a cut's enter read for the area's placeables

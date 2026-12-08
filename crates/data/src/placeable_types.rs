@@ -4,7 +4,7 @@
 //! its base type (1 a door).
 
 use crate::tables::Tables;
-use daolib_sys::Index;
+use paragon_assets::Index;
 use paragon_core::ai::pathfinding::placeable_patch::WalkPatch;
 use paragon_core::math::Vec2;
 use std::sync::Arc;
@@ -61,8 +61,8 @@ pub fn patches_of(install: &Index, appearance: i32) -> Option<Arc<Vec<WalkPatch>
 }
 
 /// A placeable's walk-grid patches (a `.pwk`, DAOLib's `navigation::PatchesOf`), one a state, in the engine's order.
-pub fn patches(pwk: &[u8]) -> daolib_sys::Result<Vec<WalkPatch>> {
-    Ok(daolib_sys::walk_patches(pwk)?
+pub fn patches(pwk: &[u8]) -> paragon_assets::Result<Vec<WalkPatch>> {
+    Ok(paragon_assets::walk_patches(pwk)?
         .into_iter()
         .map(|p| WalkPatch {
             columns: p.columns,
@@ -105,7 +105,7 @@ pub fn groups_mask(install: &Index, appearance: i32) -> Option<u32> {
         return Some(0);
     };
     let mmh = install.read(&format!("{model}.mmh")).unwrap_or_default();
-    Some(daolib_sys::physics_object_get_groups_mask(&phy, &mmh))
+    Some(paragon_assets::physics_object_get_groups_mask(&phy, &mmh))
 }
 
 /// `CCPlaceable::IsRemovedWhenDead` (0x0074D1B0): the type's `RemoveWhenDead` set.

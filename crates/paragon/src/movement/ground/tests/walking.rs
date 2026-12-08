@@ -11,11 +11,11 @@ fn a_capsule_stands_along_the_files_z() {
         return;
     };
     let (phy, mmh) = model_shapes(&install, "plc_fade_pedestal_0").expect("the pedestal's shapes");
-    let shapes = daolib_sys::physics_shapes(&phy);
+    let shapes = paragon_assets::physics_shapes(&phy);
     let [capsule] = shapes.as_slice() else {
         panic!("one shape")
     };
-    assert_eq!(capsule.kind, daolib_sys::ShapeKind::Capsule);
+    assert_eq!(capsule.kind, paragon_assets::ShapeKind::Capsule);
     // The centre: radius + height / 2 above the file's -0.235, the middle of the model's 0 to 1.19.
     assert!((capsule.position[2] - 0.5935).abs() < 1e-3, "{:?}", capsule.position);
     let g = scene(&[]);

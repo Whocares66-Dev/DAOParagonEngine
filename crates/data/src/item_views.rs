@@ -61,7 +61,7 @@ fn icon_stem(icon: &str) -> &str {
 }
 
 impl ItemCache {
-    fn template(&mut self, install: &daolib_sys::Index, talks: &Talks, resref: &str) -> &TemplateTexts {
+    fn template(&mut self, install: &paragon_assets::Index, talks: &Talks, resref: &str) -> &TemplateTexts {
         self.templates.entry(resref.to_owned()).or_insert_with(|| {
             let bytes = install.read(&format!("{resref}.uti")).ok();
             let file = bytes.as_deref().and_then(|b| Template::parse(b).ok());
@@ -79,7 +79,7 @@ impl ItemCache {
     }
 
     /// Whether an item property is a restriction (itemprps `IPType`, hash 0x4FE5E973).
-    fn is_restriction(&mut self, install: &daolib_sys::Index, property: i32) -> bool {
+    fn is_restriction(&mut self, install: &paragon_assets::Index, property: i32) -> bool {
         *self.restriction.entry(property).or_insert_with(|| {
             install
                 .worksheet_cell_hashed(107, property, 0x4FE5_E973)
@@ -92,7 +92,7 @@ impl ItemCache {
     /// The icon a variation of a base item names (`Items::GetVariationNames` 0x00A665C0): none for variation 0 or base
     /// item 0 (the test at its head), for a base item with no Variation_Worksheet (hash 0x43B54707) or a sheet the game
     /// has not, and for a row with no IconName.
-    fn variation_icon(&mut self, install: &daolib_sys::Index, base_item: i32, variation: i32) -> &str {
+    fn variation_icon(&mut self, install: &paragon_assets::Index, base_item: i32, variation: i32) -> &str {
         self.variation_icons.entry((base_item, variation)).or_insert_with(|| {
             if variation <= 0 || base_item == 0 {
                 return String::new();
@@ -107,7 +107,7 @@ impl ItemCache {
         })
     }
 
-    fn base(&mut self, install: &daolib_sys::Index, talks: &Talks, base_item: i32) -> &BaseTexts {
+    fn base(&mut self, install: &paragon_assets::Index, talks: &Talks, base_item: i32) -> &BaseTexts {
         self.bases.entry(base_item).or_insert_with(|| {
             let cell = |column: &str| install.worksheet_cell(6, base_item, column).ok();
             let number = |column: &str| cell(column).and_then(|c| c.number()).map_or(0, |n| n as i32);
@@ -134,7 +134,7 @@ impl ItemCache {
 /// (bitm_base's NameStrRef); its icon as [`icon_of`] says.
 pub fn item_view(
     w: &paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     talks: &Talks,
     cache: &mut ItemCache,
     id: u32,
@@ -197,7 +197,7 @@ pub fn item_view(
 /// A quickbar slot's item that is gone, from the copies the slot keeps (its tag and template): the template's icon and
 /// name, a stack of 0.
 pub fn gone_item_view(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     talks: &Talks,
     cache: &mut ItemCache,
     id: u32,

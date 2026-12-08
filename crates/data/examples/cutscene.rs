@@ -1,7 +1,7 @@
 //! Prints a cutscene: its length, frames a second, blend tree and stage, and each actor with its
 //! actions (type, times, curves' vertices): `cargo run -p paragon-data --example cutscene -- bhmcs_intro`, or a
 //! conversation's line's cut `-- bhm100_jowan 23`.
-use daolib_sys::Index;
+use paragon_assets::Index;
 use paragon_formats::conversation::{Conversation, Cut};
 use paragon_formats::cutscene::{Cutscene, Kind};
 use paragon_formats::gff4;

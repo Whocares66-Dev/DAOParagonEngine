@@ -122,9 +122,9 @@ impl Plugin for DaoMaterialPlugin {
 /// of the pass parameter's name and kind, are over the object's (`ApplyPassParameters` 0x004F3340, which asks the
 /// instance first, 0x004F339A; core's `apply_pass_parameters`).
 pub fn parameter_values(
-    pass: &[daolib_sys::PassParameter],
-    object: &[daolib_sys::MaoParameter],
-    instance: &[daolib_sys::MaoParameter],
+    pass: &[paragon_assets::PassParameter],
+    object: &[paragon_assets::MaoParameter],
+    instance: &[paragon_assets::MaoParameter],
 ) -> bevy::platform::collections::HashMap<String, String> {
     let mut values = bevy::platform::collections::HashMap::default();
     for p in object {
@@ -253,12 +253,12 @@ pub fn vector(value: &str) -> Option<Vec4> {
 
 /// The draw state of a pass by its state file's name ("Clouds.sta"): the file over DefaultState.sta mapped
 /// (`state::draw`), or Direct3D's defaults where the install has no such file.
-pub fn pass_draw(definitions: &daolib_sys::Materials, file: &str) -> Draw {
+pub fn pass_draw(definitions: &paragon_assets::Materials, file: &str) -> Draw {
     definitions.state(file).map_or_else(
         || {
-            crate::render::state::draw(&daolib_sys::RenderState {
-                device: [None; daolib_sys::STATE_COUNT],
-                samplers: [[None; daolib_sys::SAMPLER_STATE_COUNT]; daolib_sys::SAMPLER_STAGES],
+            crate::render::state::draw(&paragon_assets::RenderState {
+                device: [None; paragon_assets::STATE_COUNT],
+                samplers: [[None; paragon_assets::SAMPLER_STATE_COUNT]; paragon_assets::SAMPLER_STAGES],
             })
         },
         |state| crate::render::state::draw(&state),
@@ -335,7 +335,7 @@ mod shader_tests {
 #[cfg(test)]
 mod parameter_tests {
     use super::parameter_values;
-    use daolib_sys::{MaoParameter, PassParameter};
+    use paragon_assets::{MaoParameter, PassParameter};
 
     fn pass(name: &str, kind: &str, unset: &str) -> PassParameter {
         PassParameter {

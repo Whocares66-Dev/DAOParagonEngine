@@ -1,6 +1,6 @@
 //! Prints a level's frame effects, atmosphere and clouds (its .arl's AtmoData and CloudData, as core reads them) and
 //! its sky dome: `cargo run --example atmosphere -- oth000d`.
-use daolib_sys::{Index, LevelLayout};
+use paragon_assets::{Index, LevelLayout};
 fn main() {
     let level = std::env::args().nth(1).expect("a level's name");
     let game = std::env::var_os("PARAGON_GAME").map_or_else(

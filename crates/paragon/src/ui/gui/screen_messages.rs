@@ -72,7 +72,7 @@ pub(super) fn screen_message(
     message: &str,
     tree: &SharedTree,
     world: &mut paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &mut crate::scripting::ScriptCache,
     talks: &Talks,
 ) -> bool {
@@ -526,7 +526,7 @@ pub(super) fn script_screen_asks(world: &mut World) {
 fn full_screen_shown(
     tree: &SharedTree,
     world: &mut paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &crate::scripting::ScriptCache,
     talks: &Talks,
     screen: Screen,
@@ -551,7 +551,7 @@ fn full_screen_shown(
 pub(super) fn make_chains(
     tree: &SharedTree,
     world: &mut paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &crate::scripting::ScriptCache,
     talks: &Talks,
     creature: u32,
@@ -613,7 +613,7 @@ pub(super) fn make_chains(
 fn abilities_chains(
     tree: &SharedTree,
     world: &mut paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &crate::scripting::ScriptCache,
     talks: &Talks,
     creature: u32,
@@ -700,7 +700,7 @@ pub(super) fn levelup_chains(world: &mut World, mut last: Local<Option<(u32, u64
 /// One of the level-up screen's events on the module, its errors logged.
 fn run_chargen(
     world: &mut paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &crate::scripting::ScriptCache,
     talks: &Talks,
     creature: u32,
@@ -735,7 +735,7 @@ pub(crate) fn character_record_show(cx: &mut Cx) {
 /// A screen's event a core rule made, run at once on its module, its errors logged.
 fn run_event(
     world: &mut paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &crate::scripting::ScriptCache,
     talks: &Talks,
     event: paragon_core::scripting::events::EventData,

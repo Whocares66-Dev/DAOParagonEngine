@@ -1,6 +1,6 @@
 //! Prints a stage (.stg): its places and cameras, for looking at what a cutscene cuts to:
 //! `cargo run --example stage -- meet_duncan`.
-use daolib_sys::Index;
+use paragon_assets::Index;
 use paragon_formats::stage::Stage;
 fn main() {
     let name = std::env::args().nth(1).expect("a stage's name");

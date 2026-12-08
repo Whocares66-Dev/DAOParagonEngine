@@ -78,7 +78,7 @@ pub struct WalkGrid {
     /// AreaGridSoundData, a byte a cell: the footstep surface (low nibble) and the vegetation (high).
     pub(super) sounds: Arc<Vec<i8>>,
     /// The layout's light subset of each cell ([`NO_LIGHT_SUBSET`] for none; the 8-bit list, else the 16-bit one,
-    /// daolib-sys `Grid::light_subsets`), which the renderer dims a figure's sun by (lights::manager). Empty where
+    /// paragon-assets `Grid::light_subsets`), which the renderer dims a figure's sun by (lights::manager). Empty where
     /// the file has neither.
     pub(super) light_subsets: Arc<Vec<u16>>,
     pub heights: Arc<Vec<i16>>,

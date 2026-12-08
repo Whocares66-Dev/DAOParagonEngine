@@ -28,7 +28,7 @@ pub(super) fn stop_clip(
 /// mapped creature's are dispatched ([`hear_clips`]).
 pub(super) fn with_sounds(
     acted: &mut Acted,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     clip: Option<Clip>,
     file: &str,
 ) -> Option<Clip> {
@@ -97,7 +97,7 @@ mod tests {
     fn a_mapped_creatures_clips_sound_from_their_second_update_while_an_animation_plays() {
         use crate::audio::creature_sound::ClipSounds;
         let node = AnimationNodeIndex::new(1);
-        let step = daolib_sys::ClipEvent {
+        let step = paragon_assets::ClipEvent {
             time: 0.5,
             id: 9,
             text: "step".into(),
@@ -159,7 +159,7 @@ mod tests {
     fn load_0x007e1910_a_cut_whose_file_stops_clip_events_hears_none() {
         use crate::audio::creature_sound::ClipSounds;
         let node = AnimationNodeIndex::new(1);
-        let step = daolib_sys::ClipEvent {
+        let step = paragon_assets::ClipEvent {
             time: 0.5,
             id: 9,
             text: "step".into(),

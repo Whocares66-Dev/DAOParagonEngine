@@ -11,13 +11,13 @@ use paragon_core::game::commands::CommandData;
 
 /// A clip's events that move the weapons: 3 EquipR, 4 EquipL, 5 UnequipR, 6 UnequipL, each its time
 /// in seconds and id, by time; and its BlendStart (11), which fades an override layer out (`additive_animations`).
-pub fn weapon_events(install: &daolib_sys::Index, file: &str) -> Vec<(f32, i32)> {
-    let _phase = daolib_sys::profile::phase("weapon_events");
+pub fn weapon_events(install: &paragon_assets::Index, file: &str) -> Vec<(f32, i32)> {
+    let _phase = paragon_assets::profile::phase("weapon_events");
     let stem = file.strip_suffix(".ani").unwrap_or(file);
     let mut events: Vec<(f32, i32)> = install
         .read(&format!("{stem}.evt"))
         .ok()
-        .and_then(|b| daolib_sys::clip_events(&b).ok())
+        .and_then(|b| paragon_assets::clip_events(&b).ok())
         .unwrap_or_default()
         .into_iter()
         .filter(|e| (3..=6).contains(&e.id) || e.id == paragon_core::animation::clip_end::EVENT_BLEND_START as u32)

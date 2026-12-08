@@ -33,7 +33,7 @@ pub fn variables(campaign: &Campaign) -> Vec<(String, CampaignVar)> {
 /// install's eight offers' files, three hold a table, of names singleplayer.cif declares, which the campaign's own read
 /// after them then sets.
 pub fn add_in_variables(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     records: &[paragon_core::app::add_ins::AddInRecord],
     module: &str,
 ) -> Vec<Vec<(String, CampaignVar)>> {

@@ -180,7 +180,7 @@ pub const REMOTE_SECOND_W: f32 = 1.0;
 /// (1, 1, 1, 1), (0, 1, 0, 1): the owner is reached only through the remote material's +0x38, behind the null test at
 /// 0x004F9029, so an owner colour given with no remote material is ignored.
 pub fn provide_remote_material_params(
-    remote: Option<&daolib_sys::RemoteMaterial>,
+    remote: Option<&paragon_assets::RemoteMaterial>,
     owner_colour: Option<Vec4>,
 ) -> [Vec4; 2] {
     let (tint, owner, alpha, falloff, inverted) = match remote {
@@ -351,7 +351,7 @@ impl TakesDynamicLight for DaoCharacter {
 #[cfg(test)]
 mod remote_material_tests {
     use super::*;
-    use daolib_sys::RemoteMaterial;
+    use paragon_assets::RemoteMaterial;
 
     fn remote(tint: [f32; 4], falloff: f32, invert: bool, alpha: f32) -> RemoteMaterial {
         RemoteMaterial {

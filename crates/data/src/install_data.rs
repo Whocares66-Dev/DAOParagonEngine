@@ -24,7 +24,7 @@ use std::rc::Rc;
 /// The data tables as `GetM2DA*` read them: core's merged tables by their m2da_base number, or for the table -1 the
 /// table file named; and the talk tables.
 pub struct InstallData<'a> {
-    install: &'a daolib_sys::Index,
+    install: &'a paragon_assets::Index,
     talks: Option<&'a Talks>,
     /// Each table's row IDs in order, as asked for (`GetM2DARowIdFromRowIndex` walks a table
     /// index by index).
@@ -48,7 +48,7 @@ enum Named {
 }
 
 impl<'a> InstallData<'a> {
-    pub fn new(install: &'a daolib_sys::Index, talks: Option<&'a Talks>) -> Self {
+    pub fn new(install: &'a paragon_assets::Index, talks: Option<&'a Talks>) -> Self {
         Self {
             install,
             talks,
@@ -347,7 +347,7 @@ impl paragon_core::world::game::Data for InstallData<'_> {
             .install
             .read(&format!("{name}.mmh"))
             .ok()
-            .and_then(|bytes| daolib_sys::Model::parse(&bytes).ok())
+            .and_then(|bytes| paragon_assets::Model::parse(&bytes).ok())
         else {
             return Vec::new();
         };
@@ -440,7 +440,7 @@ impl paragon_core::world::game::Data for InstallData<'_> {
             self.install
                 .read(&format!("{name}.mmh"))
                 .ok()
-                .is_some_and(|bytes| daolib_sys::Model::parse(&bytes).is_ok()),
+                .is_some_and(|bytes| paragon_assets::Model::parse(&bytes).is_ok()),
         )
     }
 
@@ -664,7 +664,7 @@ fn template_item_list(entries: &[InventoryEntry<'_>], equipped: bool) -> Vec<par
 }
 
 /// The install's tables, owned, for a clip set to keep.
-pub struct InstallTable(pub std::sync::Arc<daolib_sys::Index>);
+pub struct InstallTable(pub std::sync::Arc<paragon_assets::Index>);
 
 impl paragon_core::world::game::Data for InstallTable {
     fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
@@ -691,7 +691,7 @@ impl paragon_core::world::game::Data for InstallTable {
 /// DAOLib dev/script_commands/item_prop.md): apr_base's `CombatModelTree` contains "combat_humanoid", with its case
 /// (`CAppearance::IsCombatHumanoid` 0x0069F030). The exe asks the appearance each time and keeps no such state on the
 /// creature.
-pub fn is_combat_humanoid(install: &daolib_sys::Index, appearance: i32) -> bool {
+pub fn is_combat_humanoid(install: &paragon_assets::Index, appearance: i32) -> bool {
     let text = |column: &str| {
         install
             .table_cell("apr_base.gda", appearance, column)
@@ -710,7 +710,7 @@ pub fn is_combat_humanoid(install: &daolib_sys::Index, appearance: i32) -> bool 
 
 /// `GdaStore::FindTableByName` (0x004E0590): the merged table whose m2da_base row has the name as its label, in any
 /// case; none where no m2da_base file has such a row.
-pub fn worksheet_named(install: &daolib_sys::Index, name: &str) -> Option<i32> {
+pub fn worksheet_named(install: &paragon_assets::Index, name: &str) -> Option<i32> {
     install.prefix_files("m2da_base").ok()?.into_iter().find_map(|file| {
         install.table_rows(&file).ok()?.into_iter().find(|&id| {
             install
@@ -728,19 +728,19 @@ pub fn worksheet_named(install: &daolib_sys::Index, name: &str) -> Option<i32> {
 /// labelled "ModuleOverrides", whose ID names the worksheet; the table is that worksheet as core merges it
 /// (`Index::Worksheet`, DAOLib 0206a7e: every m2da_base file the game merges, an add-in's among them; of one ID the
 /// first file's row, the rows by ID).
-pub fn module_overrides(install: &daolib_sys::Index) -> Option<Vec<(String, String)>> {
+pub fn module_overrides(install: &paragon_assets::Index) -> Option<Vec<(String, String)>> {
     const OVERRIDES: u32 = 0x4612_C7F7;
     module_overrides_column(install, OVERRIDES)
 }
 
 /// The ModuleOverrides table's rows as (ModuleName, the tag column 0x634D845D), which
 /// `GetModuleOverrideListWithCurrent` (0x0062A560) adds to a save's override list.
-pub fn module_override_tags(install: &daolib_sys::Index) -> Option<Vec<(String, String)>> {
+pub fn module_override_tags(install: &paragon_assets::Index) -> Option<Vec<(String, String)>> {
     const TAG: u32 = 0x634D_845D; // the tag column read at 0x0062A560's loop
     module_overrides_column(install, TAG)
 }
 
-fn module_overrides_column(install: &daolib_sys::Index, column: u32) -> Option<Vec<(String, String)>> {
+fn module_overrides_column(install: &paragon_assets::Index, column: u32) -> Option<Vec<(String, String)>> {
     const MODULE_NAME: u32 = 0xC911_2DDA; // ModuleName, 0x0062A560's and 0x006CFB60's tests
     let worksheet = worksheet_named(install, "ModuleOverrides")?;
     let rows = install.worksheet_rows(worksheet).ok()?;

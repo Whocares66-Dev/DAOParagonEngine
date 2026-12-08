@@ -22,7 +22,7 @@ pub struct Landed {
 
 impl Landed {
     /// A projectile arrived as prj_base's row gives it: its ImpactTimeout and AlphaFade.
-    pub fn of_row(install: &daolib_sys::Index, row: i32) -> Self {
+    pub fn of_row(install: &paragon_assets::Index, row: i32) -> Self {
         let cell = |column: &str| {
             install
                 .worksheet_cell(PROJECTILES, row, column)

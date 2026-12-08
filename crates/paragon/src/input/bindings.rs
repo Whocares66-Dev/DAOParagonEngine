@@ -26,7 +26,7 @@ pub struct ActionKeys(pub paragon_core::input::bindings::ActionKeys);
 const KEY_BINDINGS_FILE: &str = "KeyBindings.ini";
 
 /// keymap.gda's rows (table 292), each row's `Label` and its `en-us` text; a row with no label is passed over.
-pub fn keymap_rows(install: &daolib_sys::Index) -> Vec<(String, String)> {
+pub fn keymap_rows(install: &paragon_assets::Index) -> Vec<(String, String)> {
     let rows = install.worksheet_rows(292).unwrap_or_default();
     rows.into_iter()
         .filter_map(|row| {
@@ -56,7 +56,7 @@ fn key_binding_files() -> impl Iterator<Item = String> {
 impl ActionKeys {
     /// The keys as the game starts with them (core's `load`, `ResetKeys` then `LoadKeyBindings`): keymap.gda's rows and
     /// the key bindings' files.
-    pub fn load(install: &daolib_sys::Index) -> Self {
+    pub fn load(install: &paragon_assets::Index) -> Self {
         let mut keys = Self(paragon_core::input::bindings::ActionKeys::load(
             keymap_rows(install),
             None,

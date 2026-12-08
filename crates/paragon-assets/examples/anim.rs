@@ -1,6 +1,6 @@
 //! Prints the clip an animation row plays in a named blend tree, and the clip's length and events:
 //! `cargo run --example anim -- ow.anb 100 101 177 178`.
-use daolib_sys::{Clip, Index, clip_events};
+use paragon_assets::{Clip, Index, clip_events};
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let game = std::env::var("PARAGON_GAME")

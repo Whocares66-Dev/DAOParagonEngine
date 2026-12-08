@@ -3,7 +3,7 @@
 use super::Ground;
 use crate::scripting::install_data::InstallData;
 use bevy::platform::collections::HashMap;
-use daolib_sys::Index;
+use paragon_assets::Index;
 use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::world::rooms::RoomMasks;
 
@@ -143,13 +143,13 @@ pub(super) type RoomLists = (HashMap<i32, Vec<i32>>, HashMap<i32, Vec<i32>>);
 /// two) alone. Between the constructor and the test run the room's slot 8, called with no argument (0x005C8E0C) and
 /// before the room has a placement, and `LoadRml`, which calls neither and writes no state: the state is never 3
 /// there.
-pub(super) fn room_visibility(install: &Index, layout: &daolib_sys::LevelLayout) -> RoomLists {
+pub(super) fn room_visibility(install: &Index, layout: &paragon_assets::LevelLayout) -> RoomLists {
     let mut sees = HashMap::default();
     let mut connects = HashMap::default();
     for (id, file) in &layout.rooms {
         if let Ok(room) = install
             .read(&paragon_core::world::rooms::interior_room_file(file))
-            .and_then(|bytes| daolib_sys::Room::parse(&bytes))
+            .and_then(|bytes| paragon_assets::Room::parse(&bytes))
         {
             sees.insert(
                 *id,

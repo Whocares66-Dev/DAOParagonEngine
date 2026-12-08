@@ -78,7 +78,7 @@ impl PortraitRecord {
     /// `SavePortraitSettingsToPlayerChar` (0x007FECF0): the record written over the save's portrait fields, field by
     /// field where the save has them (`HasField` 0x004D9F90 before each `WriteFloatById`). A save with no portrait (a
     /// hero the save gives none) is left as it is; `saved` models the fields as all there or all missing, as
-    /// daolib-sys's `SavedPortrait` does. The engine tests each field alone (`HasField`'s result at 0x007FED37 for
+    /// paragon-assets's `SavedPortrait` does. The engine tests each field alone (`HasField`'s result at 0x007FED37 for
     /// pitch, then 0x007FED6F, 0x007FEDA7 and the rest); which of them a save's struct holds is the save's data
     /// (INFERRED: 0x007FED37, a save made by the game has all seven or none). True where it was written.
     pub fn save_portrait_settings_to_player_char(&self, saved: Option<&mut Self>) -> bool {

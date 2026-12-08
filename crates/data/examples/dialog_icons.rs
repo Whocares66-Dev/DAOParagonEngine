@@ -1,6 +1,6 @@
 //! Lists the conversations with a reply that has an icon (investigate, persuade, intimidate ...), the icon and the
 //! reply's text: `cargo run -p paragon-data --example dialog_icons`.
-use daolib_sys::Index;
+use paragon_assets::Index;
 use paragon_data::talk_tables::Talks;
 use paragon_formats::conversation::{Conversation, Kind};
 use std::sync::Arc;

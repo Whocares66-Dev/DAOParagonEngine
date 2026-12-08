@@ -1,6 +1,6 @@
 //! What this crate's tests over the player's install share: the install's index, built once per process.
 
-use daolib_sys::Index;
+use paragon_assets::Index;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 

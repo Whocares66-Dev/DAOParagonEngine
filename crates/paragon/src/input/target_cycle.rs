@@ -45,7 +45,7 @@ use paragon_core::gui::target_cycle::{Candidate, TargetRule};
 /// [`paragon_core::world::interact::can_glow`].
 fn pending_can_glow(
     w: &paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     id: u32,
     o: &paragon_core::world::state::object::Object,
 ) -> bool {

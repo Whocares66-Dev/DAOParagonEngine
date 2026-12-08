@@ -1,7 +1,7 @@
 //! A saved game of the original, summarised: `cargo run --example save -- Hero/Slot_1` (`-- Hero/Slot_1 effects`:
 //! the party's stats, effects and queued events whole).
 
-use daolib_sys::save::find_save;
+use paragon_assets::save::find_save;
 
 fn main() {
     let name = std::env::args().nth(1).expect("a save: <character>/<slot>");
@@ -119,7 +119,7 @@ hero heroic {:?}",
         }
     }
     // The commands and tactics the save keeps: the party's, then every creature of every area.
-    let mut every: Vec<(String, &daolib_sys::save::SavedCreature)> = vec![("hero".into(), &save.hero)];
+    let mut every: Vec<(String, &paragon_assets::save::SavedCreature)> = vec![("hero".into(), &save.hero)];
     every.extend(save.party.pool.iter().map(|m| ("pool".to_owned(), m)));
     // The effects each party creature holds, and the duration-4 ones an item put on its wearer (creator, type).
     for (who, m) in &every {

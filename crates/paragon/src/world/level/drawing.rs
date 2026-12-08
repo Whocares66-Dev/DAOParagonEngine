@@ -42,7 +42,7 @@ pub(super) struct Drawing<'l, 'a, 'w, 's> {
 /// returns has them all, as when they were made where they were asked for.
 impl Drop for Drawing<'_, '_, '_, '_> {
     fn drop(&mut self) {
-        let _phase = daolib_sys::profile::phase("waiting for the pool's clips");
+        let _phase = paragon_assets::profile::phase("waiting for the pool's clips");
         for (handle, waiting) in std::mem::take(&mut self.made_clips) {
             if let Some(clip) = waiting.wait() {
                 _ = self.clips.insert(handle.id(), clip);
@@ -110,7 +110,7 @@ impl Drawing<'_, '_, '_, '_> {
         let mut own = Assembly::default();
         // Its nodes animated by it (a door's leaf, a chest's lid: rigid nodes its state's clips move,
         // doors.rs), their rest translations kept for the clips' offsets.
-        let _phase = daolib_sys::profile::phase("draw_placeable (self)");
+        let _phase = paragon_assets::profile::phase("draw_placeable (self)");
         let drawn = spawn_model_tree(
             self.loader,
             self.commands,
@@ -132,7 +132,7 @@ impl Drawing<'_, '_, '_, '_> {
     pub(super) fn draw_creature(
         &mut self,
         placed: &crate::world::area::Placed,
-        look: Option<&daolib_sys::Look>,
+        look: Option<&paragon_assets::Look>,
     ) -> (Entity, Creature) {
         let entity = self.commands.spawn_empty().id();
         self.draw_creature_into(entity, placed, look)
@@ -143,7 +143,7 @@ impl Drawing<'_, '_, '_, '_> {
         &mut self,
         entity: Entity,
         placed: &crate::world::area::Placed,
-        look: Option<&daolib_sys::Look>,
+        look: Option<&paragon_assets::Look>,
     ) -> (Entity, Creature) {
         let entity = self.place_into(entity, format!("creature {}", placed.template), placed);
         let lighting = match self.lights {
@@ -169,7 +169,7 @@ impl Drawing<'_, '_, '_, '_> {
     /// A creature's clips and its Performer and Walker, for the commands the scripts give it;
     /// whether it plays an ambient pattern.
     pub(super) fn animate_creature(&mut self, entity: Entity, placed: &crate::world::area::Placed, built: &Creature) {
-        let _phase = daolib_sys::profile::phase("animate_creature (self)");
+        let _phase = paragon_assets::profile::phase("animate_creature (self)");
         let install = self.loader.install;
         // Animated by its trees, a humanoid or not (the rat, the wolves, the wisps), where it has
         // a skeleton and an appearance.
@@ -201,12 +201,12 @@ impl Drawing<'_, '_, '_, '_> {
                 let (rest, install) = (built.rest.clone(), shared.clone());
                 let scale = built.animation_scale;
                 let waiting = crate::world::pool::spawn(move || {
-                    daolib_sys::profile::on_pool(|| {
+                    paragon_assets::profile::on_pool(|| {
                         let mut c = {
-                            let _phase = daolib_sys::profile::phase("anim::bevy_clip");
+                            let _phase = paragon_assets::profile::phase("anim::bevy_clip");
                             crate::creature::anim::bevy_clip_scaled(&clip, &rest, scale)
                         };
-                        let _phase = daolib_sys::profile::phase("creature_sound::add_events");
+                        let _phase = paragon_assets::profile::phase("creature_sound::add_events");
                         crate::audio::creature_sound::add_events(&install, &name, &mut c);
                         c
                     })
@@ -536,7 +536,7 @@ impl Drawing<'_, '_, '_, '_> {
             },
         ));
         // Its head and eyes turned toward what it looks at (lookat.rs), where its trees have the clips.
-        let _look_phase = daolib_sys::profile::phase("lookat::make");
+        let _look_phase = paragon_assets::profile::phase("lookat::make");
         if let Some(look) = crate::creature::lookat::make(
             install,
             appearance,
@@ -560,7 +560,7 @@ impl Drawing<'_, '_, '_, '_> {
 /// apr_base's CorpseModel of the appearance cached on it (+0x668), or PLC_BonePile_01_0 where it is empty. The bag is
 /// drawn and met (ground.rs `placeable_shapes`: the model's `.phy`, plc_corpsehmn_01_0's Items box) by it.
 pub fn corpse_model_of(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     placeable: Option<&paragon_core::world::objects::placeable::Placeable>,
 ) -> Option<String> {
     if placeable.map_or(0, |h| h.container.is_body_bag) != 0 {
@@ -678,7 +678,7 @@ pub fn draw_made(
         })
         .collect();
     // Each creature's looks, read from the rules before the drawing.
-    let looks: Vec<Option<daolib_sys::Look>> = made
+    let looks: Vec<Option<paragon_assets::Look>> = made
         .iter()
         .map(|(id, _, creature, model)| {
             (model.is_none() && *creature)
@@ -883,8 +883,8 @@ impl DrawAssets<'_> {
     /// lamps and fills and its baked probes; and where in the lamps the fills begin (none without lights).
     pub(super) fn loader<'a>(
         &'a mut self,
-        install: &'a std::sync::Arc<daolib_sys::Index>,
-        definitions: &'a daolib_sys::Materials,
+        install: &'a std::sync::Arc<paragon_assets::Index>,
+        definitions: &'a paragon_assets::Materials,
         defaults: &'a DefaultTextures,
         look: AreaLook,
         lights: Option<&LevelLights>,

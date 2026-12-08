@@ -1,5 +1,5 @@
 //! Prints the weapons a creature template is drawn with: `cargo run --example weapons -- bhm100cr_door_templar_1`.
-use daolib_sys::{Index, Resolved};
+use paragon_assets::{Index, Resolved};
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let game = std::env::var("PARAGON_GAME")

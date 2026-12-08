@@ -1,5 +1,5 @@
 //! The level's collision (issue #72): its static shapes and its placeables', as a scene a ray is cast through
-//! (daolib-sys's `Collision`: DAOLib's decoded assets queried by CPU PhysX), and what the engine asks of it.
+//! (paragon-assets's `Collision`: DAOLib's decoded assets queried by CPU PhysX), and what the engine asks of it.
 //!
 //! - **GroundHeight** (0x00685430, lib-agent-2's reading, DAOLib dev/PATHFINDING.md and the listing read for this; its
 //!   block in PATHFINDING.md): ray 1 from z + 3.0 m straight down, unbounded; its hit is the ground unless it is

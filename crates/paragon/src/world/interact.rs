@@ -158,7 +158,7 @@ fn cross_triggers(world: &mut World) {
 #[cfg_attr(not(feature = "remote"), allow(dead_code))] // the remote control's use (remote.rs); a click goes through the core's rules
 pub fn use_object(
     world: &mut paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     object: u32,
@@ -182,7 +182,7 @@ use paragon_core::world::interact::interactive;
 /// install's tables.
 pub fn placeable_action_of(
     world: &paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     object: u32,
     n: usize,
 ) -> i32 {

@@ -4,7 +4,7 @@ use super::queries::{REACH, SOUND_RAY_HITS, raycast_all_segment};
 use super::{Ground, SIGHT_MASK};
 use crate::vector::ToCore;
 use bevy::prelude::*;
-use daolib_sys::Hit;
+use paragon_assets::Hit;
 use paragon_core::ai::movement::controller;
 use paragon_core::ai::pathfinding::placement::walk_segment;
 use paragon_core::input::pick::NONWALKABLE;
@@ -137,7 +137,7 @@ impl Ground {
             slide,
             dt,
         );
-        let mut movement = daolib_sys::ControllerMove {
+        let mut movement = paragon_assets::ControllerMove {
             centre: [feet[0], feet[1], feet[2] + capsule.above],
             radius: capsule.radius,
             height: capsule.height,

@@ -1,6 +1,6 @@
 //! Prints a texture's size and each channel's mean and share above a half, as decoded:
 //! `cargo run --example texture -- uh_har_0d.dds`.
-use daolib_sys::{Index, Picture};
+use paragon_assets::{Index, Picture};
 fn main() {
     let name = std::env::args().nth(1).expect("a texture's name");
     let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");

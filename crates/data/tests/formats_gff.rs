@@ -1,4 +1,4 @@
-//! The oracle for paragon-formats' GFF4 reader: the install's own files read both ways, by DAOLib (through daolib-sys)
+//! The oracle for paragon-formats' GFF4 reader: the install's own files read both ways, by DAOLib (through paragon-assets)
 //! and by `paragon_formats::gff4`, and every value compared; and paragon-formats' GFF3 reader over the install's own
 //! files, DAOLib's GFF3 reading gone with the templates' switch (#565). While Paragon moves off DAOLib, a reader takes
 //! over only once this agrees over the install.
@@ -15,7 +15,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use daolib_sys::{Element, Gff4 as TheirGff4, Gff4Node, Index};
+use paragon_assets::{Element, Gff4 as TheirGff4, Gff4Node, Index};
 use paragon_formats::{gff3, gff4};
 
 /// How many files of one extension are read.

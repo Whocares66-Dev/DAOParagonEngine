@@ -1,6 +1,6 @@
 //! The oracle for paragon-formats' campaign reader: every `.cif` of the install (the campaign's, the add-ins' and the
-//! offers') read both ways, by DAOLib (through daolib-sys) and by `paragon_formats::campaign`, and every value
-//! daolib-sys gives compared. Skipped where there is no install (PARAGON_GAME names another).
+//! offers') read both ways, by DAOLib (through paragon-assets) and by `paragon_formats::campaign`, and every value
+//! paragon-assets gives compared. Skipped where there is no install (PARAGON_GAME names another).
 //!
 //! Where the two differ by design: DAOLib reads a variable's value by the value's own type and gives none where it is
 //! unset, where the new reader reads it by the variable's kind as `ReadFromListField17000` (0x00704F60) does; so an
@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
-use daolib_sys::CampaignValue;
+use paragon_assets::CampaignValue;
 use paragon_formats::campaign::{Campaign, Variable};
 
 /// The install's campaign files: 49 (the campaign's, 40 add-ins' and 8 offers').
@@ -46,7 +46,7 @@ fn c(text: &str) -> String {
     text.split('\0').next().unwrap_or_default().to_owned()
 }
 
-/// A variable of ours as daolib-sys gives it: its kind as written, and its value read by the value's own type.
+/// A variable of ours as paragon-assets gives it: its kind as written, and its value read by the value's own type.
 fn as_theirs((name, value): &(String, Variable)) -> (String, u8, CampaignValue) {
     let (kind, value) = match value {
         Variable::Int(v) => (1, CampaignValue::Int(*v)),
@@ -77,7 +77,7 @@ fn every_campaign_file_reads_as_daolib_reads_it() {
     let mut bad = Vec::new();
     for path in &files {
         let bytes = std::fs::read(path).expect("read");
-        let theirs = daolib_sys::Campaign::parse(&bytes).expect("DAOLib reads it");
+        let theirs = paragon_assets::Campaign::parse(&bytes).expect("DAOLib reads it");
         let ours = Campaign::parse(&bytes).expect("ours reads it");
         let mut wrong = Vec::new();
         if theirs.script != c(&ours.script) || theirs.entry_area != c(&ours.entry_area) {

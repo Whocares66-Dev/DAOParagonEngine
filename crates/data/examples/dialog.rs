@@ -1,6 +1,6 @@
 //! Prints a conversation's lines with their text, conditions and actions, and what follows each:
 //! `cargo run -p paragon-data --example dialog -- bhm100_child_m_1`.
-use daolib_sys::Index;
+use paragon_assets::Index;
 use paragon_data::talk_tables::Talks;
 use paragon_formats::conversation::{Conversation, Kind};
 use std::sync::Arc;

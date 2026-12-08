@@ -21,7 +21,7 @@ impl Loader<'_> {
         object: &MaterialObject,
         lighting: &ObjectLighting,
     ) -> Handle<crate::render::material::character::DaoCharacter> {
-        let _phase = daolib_sys::profile::phase("character_material");
+        let _phase = paragon_assets::profile::phase("character_material");
         let defaults = self.defaults;
         let mut texture = |slot: &str, fallback: &Handle<Image>| {
             object
@@ -246,7 +246,7 @@ impl Loader<'_> {
         own: &MorphNodeParameters,
         lighting: &ObjectLighting,
     ) -> Option<Handle<crate::render::material::character::DaoCharacter>> {
-        let _phase = daolib_sys::profile::phase("tinted_material");
+        let _phase = paragon_assets::profile::phase("tinted_material");
         let lower = name.to_ascii_lowercase();
         let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
         let object = self.object(&key)?;
@@ -301,7 +301,7 @@ impl Loader<'_> {
         // works in the game's gamma space).
         let key = format!("{kind:?} {look:?}");
         let stored = if let Some(made) = self.cache.bakes.get(&key) {
-            if daolib_sys::profile::enabled() {
+            if paragon_assets::profile::enabled() {
                 self.picture_stats.reused_bakes.push(made.id());
             }
             made.clone()

@@ -20,7 +20,7 @@ use paragon_formats::cutscene::{Action, Curve, Cutscene, Kind, Transition};
 use paragon_formats::gff4::NULL;
 
 /// The map 0x00C38E10 (core's [`AniHacks::load`]) from the install's table 289 and the list tables its rows name.
-pub(super) fn ani_hacks(install: &daolib_sys::Index) -> AniHacks {
+pub(super) fn ani_hacks(install: &paragon_assets::Index) -> AniHacks {
     const TABLE: i32 = paragon_core::conversation::cutscene::follower_ani_hack::FOLLOWER_ANI_HACK_TABLE;
     let cell = |row: i32, column: &str| {
         install
@@ -58,7 +58,7 @@ pub(super) fn ani_hacks(install: &daolib_sys::Index) -> AniHacks {
 /// An animation's row by its AnimName, for the hack's idle: the clip of the creature's own trees (the actor's tree name
 /// +0x45C is emptied, 0x007E3618; inferred that an empty one means those).
 pub(super) fn idle_clip(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     tree: crate::world::level::ClipTree,
     idle: &str,
 ) -> Option<String> {
@@ -94,10 +94,10 @@ fn keyed(curve: &Curve) -> impl Iterator<Item = (f32, f32, u8, [f32; 2], [f32; 2
 }
 
 /// A curve's value at a time on the cut's clock (`Curve::ValueAt` 0x007D2440): DAOLib's sampler through the shim
-/// (`daolib_sys::curve_value_at`, DAOLib #184), the one part of the cut the shim still answers.
+/// (`paragon_assets::curve_value_at`, DAOLib #184), the one part of the cut the shim still answers.
 pub(crate) fn value_at(curve: &Curve, time: f32) -> f32 {
     let vertices = keyed(curve).map(
-        |(time, value, transition, control1, control2)| daolib_sys::CurveVertex {
+        |(time, value, transition, control1, control2)| paragon_assets::CurveVertex {
             time,
             value,
             transition,
@@ -105,7 +105,7 @@ pub(crate) fn value_at(curve: &Curve, time: f32) -> f32 {
             control2,
         },
     );
-    daolib_sys::curve_value_at(curve.base, vertices, time)
+    paragon_assets::curve_value_at(curve.base, vertices, time)
 }
 
 /// An action's curve at a time; 0 for a curve it lacks.
@@ -139,8 +139,8 @@ pub(super) fn travel_at(x: &Action, time: f32) -> (Option<[f32; 3]>, Option<[f32
         })
         .collect();
     (
-        daolib_sys::gad_keys_position_at(&positions, local),
-        daolib_sys::gad_keys_orientation_at(&orientations, local),
+        paragon_assets::gad_keys_position_at(&positions, local),
+        paragon_assets::gad_keys_orientation_at(&orientations, local),
     )
 }
 

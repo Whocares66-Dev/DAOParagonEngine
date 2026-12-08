@@ -12,7 +12,7 @@ use crate::vector::ToCore;
 use crate::world::level::quat;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use daolib_sys::{Index, Layout, LevelLayout, Room};
+use paragon_assets::{Index, Layout, LevelLayout, Room};
 use paragon_core::rendering::lights::LightId;
 use paragon_core::rendering::lights::manager::{Flicker, LightManager, LightsChoice, NewLight, choice_for};
 use paragon_core::rendering::lights::node::{Body, Domain, LightKind, PointLight, RoomLights, SceneLight};
@@ -281,7 +281,7 @@ impl LevelLamp {
     /// A layout's lamp placed at `at` (the level's space) by the room `room`: the blueprint's colour, radius
     /// (bp+0x140), Version (bp+0x15D), staticness and flicker values (bp+0x148, +0x14C, +0x150), as
     /// `ObjectNodePointLightBlueprint::Instantiate` (0x0055FAC0) copies them to its node (0x0055FB0C-0x0055FB47).
-    pub(crate) fn of(lamp: &daolib_sys::Lamp, at: Vec3, room: Option<i32>) -> Self {
+    pub(crate) fn of(lamp: &paragon_assets::Lamp, at: Vec3, room: Option<i32>) -> Self {
         Self {
             at,
             colour: Vec3::from_array(lamp.colour),
@@ -521,7 +521,7 @@ mod lamp_tests {
     /// Version (0x0055FB41) and staticness, and the lamp keeps its flicker values for its wave (0x0055FC31-0x0055FC50).
     #[test]
     fn a_layout_lamp_takes_its_blueprints_colour_radius_version_staticness_and_flicker() {
-        let layout = daolib_sys::Lamp {
+        let layout = paragon_assets::Lamp {
             name: "torch".into(),
             at: [1.0, 2.0, 3.0],
             colour: [0.8, 0.4, 0.2],
@@ -550,7 +550,7 @@ mod lamp_tests {
 #[cfg(test)]
 mod live_atmosphere_tests {
     use super::area_look_live;
-    use daolib_sys::LevelLayout;
+    use paragon_assets::LevelLayout;
 
     /// The layout's fog intensity and the one a script sets.
     const LAYOUT_INTENSITY: f32 = 0.25;

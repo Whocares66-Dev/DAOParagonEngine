@@ -17,7 +17,7 @@ use paragon_core::world::game::Data;
 /// Core's data for the running game: the install's files (`files`, paragon-data's reader) and, in the trait's own
 /// methods below, the level being played.
 pub(crate) struct InstallData<'a> {
-    install: &'a daolib_sys::Index,
+    install: &'a paragon_assets::Index,
     files: paragon_data::install_data::InstallData<'a>,
 }
 
@@ -25,7 +25,7 @@ pub(crate) struct InstallData<'a> {
 /// (a save's restore) needs to ask the game's tables.
 pub fn with_install_data<T>(
     world: &mut World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     call: impl FnOnce(&mut paragon_core::scripting::commands::Functions<'_>) -> T,
 ) -> T {
     let data = InstallData::new(install, None);
@@ -40,7 +40,7 @@ pub fn with_install_data<T>(
 
 /// A dead creature's lootable body bag ([`paragon_core::game::items::loot::lootable_body_bag`]) with the install's
 /// state controllers.
-pub(crate) fn lootable_body_bag(world: &World, install: &daolib_sys::Index, creature: u32) -> Option<u32> {
+pub(crate) fn lootable_body_bag(world: &World, install: &paragon_assets::Index, creature: u32) -> Option<u32> {
     let data = InstallData::new(install, None);
     paragon_core::game::items::loot::lootable_body_bag(world, &data, creature)
 }
@@ -57,12 +57,12 @@ impl<'a> InstallData<'a> {
             )?
             .trim()
             .to_ascii_lowercase();
-        let model = daolib_sys::Model::parse(&self.install.read(&format!("{name}.mmh")).ok()?).ok()?;
+        let model = paragon_assets::Model::parse(&self.install.read(&format!("{name}.mmh")).ok()?).ok()?;
         let mut file = model.mesh_file().trim().to_ascii_lowercase();
         if !file.ends_with(".msh") {
             file.push_str(".msh");
         }
-        let mesh = daolib_sys::Mesh::parse(&self.install.read(&file).ok()?).ok()?;
+        let mesh = paragon_assets::Mesh::parse(&self.install.read(&file).ok()?).ok()?;
         let nodes = model.nodes();
         let bounds = |chunk: &str| {
             let c = (0..mesh.chunk_count()).find(|&c| mesh.chunk_name(c).eq_ignore_ascii_case(chunk))?;
@@ -72,7 +72,7 @@ impl<'a> InstallData<'a> {
     }
 
     pub(crate) fn new(
-        install: &'a daolib_sys::Index,
+        install: &'a paragon_assets::Index,
         talks: Option<&'a crate::conversation::dialogue::talks::Talks>,
     ) -> Self {
         Self {
@@ -83,7 +83,7 @@ impl<'a> InstallData<'a> {
 
     /// The data of the install a world holds (`crate::world::level::Install::of`), none before it is read; core's
     /// rules take it through [`as_data`].
-    pub(crate) fn of(install: Option<&'a daolib_sys::Index>) -> Option<Self> {
+    pub(crate) fn of(install: Option<&'a paragon_assets::Index>) -> Option<Self> {
         install.map(|install| Self::new(install, None))
     }
 }
@@ -409,7 +409,7 @@ impl paragon_core::world::game::Data for InstallData<'_> {
 /// the object's second vtable). INFERRED (#169): that the cache is filled when `LoadModel` reads it (the arrow's
 /// measured stop depth, 0.68 to 0.46 m, says it is: a model copied from one the cull has measured would carry its box)
 /// and the object's orientation at that moment is the identity (a projectile is placed before it turns).
-fn model_length(nodes: &[daolib_sys::Node], bounds_of: impl Fn(&str) -> Option<([f32; 3], [f32; 3])>) -> f32 {
+fn model_length(nodes: &[paragon_assets::Node], bounds_of: impl Fn(&str) -> Option<([f32; 3], [f32; 3])>) -> f32 {
     model_extent(nodes, bounds_of, LENGTH_AXIS)
 }
 
@@ -417,7 +417,7 @@ fn model_length(nodes: &[daolib_sys::Node], bounds_of: impl Fn(&str) -> Option<(
 /// 1 and corner 2 of the same box (`GetWorldBoundingBoxCorners` 0x00543010: corner 1 the box's x most, y least, z most,
 /// corner 2 its x least, y least, z most), the box's extent along X, across the flight. See [`model_length`] for the
 /// box.
-fn model_width(nodes: &[daolib_sys::Node], bounds_of: impl Fn(&str) -> Option<([f32; 3], [f32; 3])>) -> f32 {
+fn model_width(nodes: &[paragon_assets::Node], bounds_of: impl Fn(&str) -> Option<([f32; 3], [f32; 3])>) -> f32 {
     model_extent(nodes, bounds_of, WIDTH_AXIS)
 }
 
@@ -427,7 +427,7 @@ const LENGTH_AXIS: usize = 1;
 const WIDTH_AXIS: usize = 0;
 
 fn model_extent(
-    nodes: &[daolib_sys::Node],
+    nodes: &[paragon_assets::Node],
     bounds_of: impl Fn(&str) -> Option<([f32; 3], [f32; 3])>,
     axis: usize,
 ) -> f32 {
@@ -463,8 +463,8 @@ fn model_extent(
 mod model_length_tests {
     use super::{model_length, model_width};
 
-    fn node(parent: Option<usize>, at: [f32; 3], chunk: Option<&str>) -> daolib_sys::Node {
-        daolib_sys::Node {
+    fn node(parent: Option<usize>, at: [f32; 3], chunk: Option<&str>) -> paragon_assets::Node {
+        paragon_assets::Node {
             name: String::new(),
             kind: String::new(),
             parent,
@@ -472,7 +472,7 @@ mod model_length_tests {
             rotation: [0.0, 0.0, 0.0, 1.0],
             scale: 1.0,
             bone: None,
-            mesh: chunk.map(|c| daolib_sys::MeshRef {
+            mesh: chunk.map(|c| paragon_assets::MeshRef {
                 chunk: c.to_owned(),
                 material: String::new(),
                 part: String::new(),

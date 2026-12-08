@@ -137,7 +137,7 @@ struct Frame<'a> {
     area: Option<u32>,
     /// This frame's stats floaties' names, by owner.
     names: HashMap<u32, String>,
-    install: &'a daolib_sys::Index,
+    install: &'a paragon_assets::Index,
     data: InstallData<'a>,
     /// The apr_base heights read, by appearance and whether a woman's.
     heights: &'a std::cell::RefCell<HashMap<(i32, bool), Option<f32>>>,

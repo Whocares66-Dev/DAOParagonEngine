@@ -4,7 +4,7 @@
 //! below it; [`store_template`] gives a store's prices and stock.
 
 use crate::tables::Tables;
-use daolib_sys::Index;
+use paragon_assets::Index;
 use paragon_formats::template::{
     AbilityList, Creature, Placeable, Template, Trigger as TriggerTemplate, VarEntry, Variable,
 };

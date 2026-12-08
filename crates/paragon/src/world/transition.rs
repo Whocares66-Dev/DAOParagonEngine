@@ -79,12 +79,12 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
     }
     impl Drop for Report<'_> {
         fn drop(&mut self) {
-            if daolib_sys::profile::enabled() {
+            if paragon_assets::profile::enabled() {
                 info!(
                     "area transition took {:.2} s
 {}",
                     self.started.elapsed().as_secs_f32(),
-                    daolib_sys::profile::take_report()
+                    paragon_assets::profile::take_report()
                 );
                 if let Some(stats) = self.world.get_resource::<crate::world::level::pictures::PictureStats>() {
                     crate::world::level::pictures::report_pictures(stats, "after the transition");
@@ -112,7 +112,7 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
         world,
     };
     let world = &mut *report.world;
-    let _phase = daolib_sys::profile::phase("change_area (self)");
+    let _phase = paragon_assets::profile::phase("change_area (self)");
     let install = world.resource::<Install>().0.clone();
     let mut area = match crate::world::area::Area::read(&install, &tag) {
         Ok(area) => area,

@@ -82,7 +82,7 @@ fn duck(
     volumes: Res<crate::audio::mixer::Volumes>,
     mut loaded: Local<bool>,
 ) {
-    let _phase = daolib_sys::profile::phase("sys ducking::duck");
+    let _phase = paragon_assets::profile::phase("sys ducking::duck");
     let dt = time.delta_secs();
     let mut on: Vec<(Source, Option<EventRef>)> = Vec::new();
     // `ApplyVolumeOptions` (0x005BC2F0): a music option silenced stops the music's ducking events.

@@ -39,7 +39,7 @@ pub fn load_opened(world: &mut bevy::ecs::world::World, loaded: LoadedGame) -> R
     if !module.is_empty() && !crate::scripting::module_file_opens(&game, module) {
         let add_ins = paragon_core::gui::load_slot::load_add_in_names(
             save.add_ins.iter().map(|a| (a.uid.as_str(), a.names.as_slice())),
-            &daolib_sys::language(),
+            &paragon_assets::language(),
         );
         let talks = world.resource::<crate::conversation::dialogue::talks::Talks>().clone();
         rules::rules_mut(world)
@@ -406,7 +406,7 @@ pub fn leave_areas(world: &mut bevy::ecs::world::World, areas: &[u32]) -> Vec<St
 mod tests {
     use super::*;
     use crate::vector::ToCore;
-    use daolib_sys::save::Save;
+    use paragon_assets::save::Save;
     use std::sync::Arc;
 
     /// A new game's first transition leaves no area (the hero is in none): the save tree must still be there for the
@@ -481,7 +481,7 @@ mod tests {
         };
         let level = world.spawn(crate::world::level::LevelRoot).id();
         let save = Save::from_parts(
-            daolib_sys::save::SavedCampaign {
+            paragon_assets::save::SavedCampaign {
                 entry_area: NO_SUCH_AREA.into(),
                 ..Default::default()
             },

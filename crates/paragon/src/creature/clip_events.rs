@@ -75,7 +75,7 @@ impl Plugin for ClipEventsPlugin {
 ///
 /// Left: a clip played by its share of the movement tree is weighed by its place in that tree, not by its own node's
 /// tween, so its marks are raised whatever its share.
-pub fn add_events(file: &str, events: &[daolib_sys::ClipEvent], clip: &mut AnimationClip) {
+pub fn add_events(file: &str, events: &[paragon_assets::ClipEvent], clip: &mut AnimationClip) {
     let raising: Arc<str> = Arc::from(file);
     for e in events {
         let (id, text, raising) = (e.id, Arc::<str>::from(e.text.as_str()), raising.clone());
@@ -295,7 +295,7 @@ impl ClipEventBody for EventBody<'_> {
 /// The hand-out's asks made on the frame's entities, each object's found by its id ([`ObjectDrawings`]: an object the
 /// hand-out destroyed still has its drawing through the frame).
 struct BodyWrites<'a, 'w, 's> {
-    install: Option<&'a daolib_sys::Index>,
+    install: Option<&'a paragon_assets::Index>,
     of: &'a mut Bodies<'w, 's>,
 }
 
@@ -612,7 +612,7 @@ mod tests {
                 },
             );
         let mut clip = AnimationClip::default();
-        let mark = daolib_sys::ClipEvent {
+        let mark = paragon_assets::ClipEvent {
             time: MARK_AT,
             id: SHOW_NODE,
             target: 0,

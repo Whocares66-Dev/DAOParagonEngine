@@ -80,7 +80,7 @@ impl LoopingRows {
     /// have one: their loads reach `CCObject::LoadFromStruct` (0x00698ED0) as an area creature's does (the hero's from
     /// `CCPlayer::LoadFromSavegame` 0x0069DBB0, a pool member's from `CCParty::Load` 0x00637D50, each through
     /// `CCCreature::Load` 0x006ABDC0), and they are drawn after the load's area.
-    pub fn of_party(save: &daolib_sys::save::Save) -> Self {
+    pub fn of_party(save: &paragon_assets::save::Save) -> Self {
         let mut kept = paragon_core::animation::playing::KeptRows::default();
         for c in std::iter::once(&save.hero).chain(&save.party.pool) {
             if let Some(row) = c.looping_animation {

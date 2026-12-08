@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 /// The install's scripts and plots.
 pub(crate) struct Installed<'a> {
-    pub install: &'a daolib_sys::Index,
+    pub install: &'a paragon_assets::Index,
     pub cache: &'a mut ScriptCache,
     pub talks: Option<&'a Talks>,
 }
@@ -71,7 +71,7 @@ impl rules::Scripts for Installed<'_> {
 
 /// The install's conversations (paragon-data's reading, a failure logged) and the talk tables.
 pub(crate) struct InstallFiles<'a> {
-    pub install: &'a daolib_sys::Index,
+    pub install: &'a paragon_assets::Index,
     pub talks: &'a Talks,
 }
 

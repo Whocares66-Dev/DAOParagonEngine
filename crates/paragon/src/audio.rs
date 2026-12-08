@@ -158,12 +158,12 @@ impl VoiceSource for Tone {
 }
 
 /// The folders of the install's voice projects and banks (`<bank>.fev`, `<bank>.fsb`): the campaign's, then the core's,
-/// in the voice's language ([`daolib_sys::voice`], the folders the aliases CAMP_AUDIO_VO 0x00410916 and AUDIO_VO
+/// in the voice's language ([`paragon_assets::voice`], the folders the aliases CAMP_AUDIO_VO 0x00410916 and AUDIO_VO
 /// 0x0041058A name), then the add-ins' own (the GOG install keeps its DLC as plain files: Shale's `shale_new.fsb` is in
 /// `Addins\dao_prc_cp_2\module\audio\vo\en-us\vo`). INFERRED: every installed add-in's folder, enabled or not, in the
 /// directory's order rather than AddIns.xml's (listed on #169); a bank's name is the speaker's, so a clash is rare.
 pub(crate) fn voice_folders(game: &Path) -> Vec<PathBuf> {
-    let voice = daolib_sys::voice();
+    let voice = paragon_assets::voice();
     let mut folders: Vec<PathBuf> = [
         format!("modules/single player/audio/vo/{voice}/vo"),
         format!("packages/core/audio/vo/{voice}/vo"),
@@ -408,7 +408,7 @@ pub(crate) fn speak(
     speakers: Query<&GlobalTransform>,
     objects: crate::scripting::ObjectDrawings,
 ) {
-    let _phase = daolib_sys::profile::phase("sys audio::speak");
+    let _phase = paragon_assets::profile::phase("sys audio::speak");
     let dialog = volumes.map_or(1.0, |v| v.dialog);
     // The voices of each slot, those spawned this frame too (not yet in the query).
     let mut voices: Vec<(VoiceSlot, Entity, Vec<crate::audio::mixer::VoiceId>)> = playing
@@ -576,7 +576,7 @@ fn hush_orphans(
     alive: Query<()>,
     mut mixer: Option<ResMut<crate::audio::mixer::Mixer>>,
 ) {
-    let _phase = daolib_sys::profile::phase("sys audio::hush_orphans");
+    let _phase = paragon_assets::profile::phase("sys audio::hush_orphans");
     for (e, s, m) in &playing {
         if let VoiceSlot::Bark(owner) = s.0
             && alive.get(owner).is_err()

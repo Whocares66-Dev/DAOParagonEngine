@@ -5,7 +5,7 @@ use crate::save::capture::game_record::capture;
 use crate::save::capture::{read, write};
 use crate::save::savegame;
 use bevy::prelude::*;
-use daolib_sys::save::{Save, SavedArea, SavedCreature, SavedEffect};
+use paragon_assets::save::{Save, SavedArea, SavedCreature, SavedEffect};
 use paragon_core::world::World;
 use paragon_core::world::state::object::ObjectType;
 
@@ -116,7 +116,7 @@ pub(super) fn empty_save() -> Save {
 }
 
 fn placed(tag: &str, at: Vec3) -> crate::world::area::Placed {
-    let mut placed = crate::world::area::Placed::from(&daolib_sys::AreaObject {
+    let mut placed = crate::world::area::Placed::from(&paragon_assets::AreaObject {
         template: String::new(),
         tag: tag.into(),
         at: at.to_array(),
@@ -151,7 +151,7 @@ pub(super) fn audio_area() -> crate::world::area::Area {
     let (a, b) = (Vec3::new(10.0, 10.0, 0.0), Vec3::new(30.0, 10.0, 0.0));
     Area {
         tag: "tst100ar_audio".into(),
-        sounds: vec![daolib_sys::AreaSound {
+        sounds: vec![paragon_assets::AreaSound {
             tag: "amb_a".into(),
             active: true,
             ..Default::default()
@@ -165,7 +165,7 @@ pub(super) fn audio_area() -> crate::world::area::Area {
                 outline: ring(a),
                 geometry: Vec::new(),
                 reverb: "cave".into(),
-                sounds: vec![daolib_sys::AreaSound {
+                sounds: vec![paragon_assets::AreaSound {
                     tag: "in_region".into(),
                     active: true,
                     ..Default::default()
@@ -182,7 +182,7 @@ pub(super) fn audio_area() -> crate::world::area::Area {
                 geometry: Vec::new(),
                 reverb: String::new(),
                 sounds: Vec::new(),
-                music: daolib_sys::MusicRegion {
+                music: paragon_assets::MusicRegion {
                     enter_state: 3,
                     enter_delay_ms: 500,
                     exit_state: 1,
@@ -208,7 +208,7 @@ pub(super) fn saved_effect() -> SavedEffect {
         creator: 77,
         ability: 10_001,
         flags: 0x30,
-        engine: daolib_sys::save::DataArrays {
+        engine: paragon_assets::save::DataArrays {
             ints: vec![1, 2, 3],
             floats: vec![0.5],
             bools: vec![1],
@@ -217,7 +217,7 @@ pub(super) fn saved_effect() -> SavedEffect {
             vectors: vec![[1.0, 2.0, 3.0]],
             quaternions: vec![[0.0, 0.0, 0.0, 1.0]],
         },
-        data: daolib_sys::save::DataArrays {
+        data: paragon_assets::save::DataArrays {
             ints: vec![7, 8],
             floats: vec![1.5, 2.5],
             bools: vec![0, 1],

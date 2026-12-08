@@ -235,7 +235,7 @@ fn game<T>(
 /// are loaded, for a host's helper made over them (the seam's `with_scripts`), or [`no_game`].
 fn scripts<T>(
     world: &mut World,
-    call: impl FnOnce(&mut paragon_core::world::World, &daolib_sys::Index, &mut ScriptCache, Option<&Talks>) -> T,
+    call: impl FnOnce(&mut paragon_core::world::World, &paragon_assets::Index, &mut ScriptCache, Option<&Talks>) -> T,
 ) -> Result<T, BrpError> {
     rules::with_scripts(world, call).ok_or_else(no_game)
 }

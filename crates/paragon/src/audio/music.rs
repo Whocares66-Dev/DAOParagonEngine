@@ -245,7 +245,7 @@ fn update(
     mut music: ResMut<Music>,
     mut mixer: ResMut<Mixer>,
 ) {
-    let _phase = daolib_sys::profile::phase("sys music::update");
+    let _phase = paragon_assets::profile::phase("sys music::update");
     let music = &mut *music;
     music.events.clock += time.delta_secs();
     let mut player = ThemePlayer::new(&mut music.events, &mut mixer);
@@ -513,11 +513,11 @@ mod tests {
 
     /// The music regions of an area made from a whole save holding one music region (class 5) with the given music
     /// fields, as the area shown gives them to the music: the save's load (`overlay_area`) and then `area_theme`.
-    fn regions_loaded(music: Option<daolib_sys::save::SavedMusic>) -> Vec<(usize, MusicVolumeTrigger)> {
+    fn regions_loaded(music: Option<paragon_assets::save::SavedMusic>) -> Vec<(usize, MusicVolumeTrigger)> {
         use bevy::ecs::system::RunSystemOnce;
-        let saved = daolib_sys::save::SavedArea {
+        let saved = paragon_assets::save::SavedArea {
             whole: true,
-            triggers: vec![daolib_sys::save::SavedTrigger {
+            triggers: vec![paragon_assets::save::SavedTrigger {
                 tag: "music_region".into(),
                 position: [10.0, 20.0, 0.0],
                 orientation: [0.0, 0.0, 0.0, 1.0],
@@ -547,7 +547,7 @@ mod tests {
     fn a_saved_music_region_takes_each_field_from_its_own_and_zero_where_the_save_lacks_it() {
         let cases = [
             (
-                Some(daolib_sys::save::SavedMusic {
+                Some(paragon_assets::save::SavedMusic {
                     enter_state: 4,
                     exit_state: 2,
                     enter_delay_s: 1.5,
@@ -558,7 +558,7 @@ mod tests {
             ),
             (None, (0, 0, 0.0, 0.0), "none"),
             (
-                Some(daolib_sys::save::SavedMusic {
+                Some(paragon_assets::save::SavedMusic {
                     exit_state: 6,
                     ..Default::default()
                 }),

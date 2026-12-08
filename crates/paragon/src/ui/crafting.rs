@@ -30,7 +30,7 @@ use paragon_data::tables::Tables;
 use paragon_formats::template::Template;
 
 /// bitm_base's DefaultIcon of a base item: the fallback icon of `ItemTemplate::ReadDisplay` (0x00753475, 0x00A2CC40).
-fn default_icon(install: &daolib_sys::Index, base: i32) -> Option<String> {
+fn default_icon(install: &paragon_assets::Index, base: i32) -> Option<String> {
     install
         .worksheet_cell(BITM_BASE_TABLE, base, "DefaultIcon")
         .ok()
@@ -41,7 +41,7 @@ fn default_icon(install: &daolib_sys::Index, base: i32) -> Option<String> {
 /// texts through the talk tables. The exe's allocation of the file (0x0075334E), its root cursor (0x00753399) and its
 /// release (0x0075363D) are the template's parse and drop here.
 fn template_fields(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     talks: &crate::conversation::dialogue::talks::Talks,
     resref: &str,
 ) -> Option<TemplateFields> {
@@ -64,7 +64,7 @@ fn template_fields(
 /// `ReadDisplay` (0x007532E0, paragon-core's `read_display`) over the resref's .uti, the outputs starting empty and 0
 /// as the callers' do.
 fn template(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     talks: &crate::conversation::dialogue::talks::Talks,
     resref: &str,
 ) -> ItemDisplay {
@@ -76,7 +76,7 @@ fn template(
 /// `ReadDisplay` (0x007532E0) over the resref's .uti, written over `out` as the caller holds it (the tactics row's own
 /// name and icon, `PartyTacticEntry::RefreshItem` 0x007ACDF0): nothing written where there is no template.
 pub(crate) fn read_template_display(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     talks: &crate::conversation::dialogue::talks::Talks,
     resref: &str,
     out: &mut ItemDisplay,
@@ -92,7 +92,7 @@ pub(crate) fn read_template_display(
 /// from the install.
 fn recipes(
     f: &paragon_core::scripting::commands::Functions<'_>,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     talks: &crate::conversation::dialogue::talks::Talks,
 ) -> Vec<RecipeView> {
     gui_crafting_on_show(f, |resref| template(install, talks, resref)).unwrap_or_default()
@@ -125,7 +125,7 @@ pub(crate) fn message(
     message: &str,
     tree: &SharedTree,
     world: &mut paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &crate::scripting::ScriptCache,
     talks: &crate::conversation::dialogue::talks::Talks,
 ) -> bool {

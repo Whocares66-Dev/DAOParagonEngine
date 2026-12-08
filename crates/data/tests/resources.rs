@@ -11,7 +11,7 @@
 //! Where the two differ and DAOLib's copy has no bytes, the difference is the exe's rule this reader follows and
 //! DAOLib does not (a resource of no bytes is passed over, `ResourceSource::Find` 0x004E6880): counted, not failed.
 
-use daolib_sys::Index;
+use paragon_assets::Index;
 use paragon_formats::erf::{Directory, HEADER_SIZE_V22, read_header};
 use paragon_formats::resources::{Index as Sources, Kind, Resource, Source};
 use std::collections::BTreeMap;
@@ -258,13 +258,13 @@ fn read(place: &Place) -> std::io::Result<Vec<u8>> {
 /// crate's index and reader give against the bytes DAOLib reads.
 fn compare(chosen: impl Fn(usize, &str) -> bool) {
     let Some(game) = game() else { return };
-    if daolib_sys::campaign() != "Single Player" {
+    if paragon_assets::campaign() != "Single Player" {
         return;
     }
     let (language, voice, textures) = (
-        daolib_sys::language(),
-        daolib_sys::voice(),
-        daolib_sys::texture_folder(),
+        paragon_assets::language(),
+        paragon_assets::voice(),
+        paragon_assets::texture_folder(),
     );
     let mut tiers = Tiers::default();
     add_root(

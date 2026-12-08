@@ -3,7 +3,7 @@
 use crate::world::level::loader::{Loader, Made, build_named_chunk, read_mesh, read_model};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use daolib_sys::{Index, Model};
+use paragon_assets::{Index, Model};
 use std::sync::Arc;
 
 /// What the creatures about to be drawn read and build from the install that is theirs alone and needs no world (issue
@@ -13,10 +13,10 @@ use std::sync::Arc;
 #[derive(Default)]
 pub(super) struct Prepared {
     /// Each creature asked for: its template or model, its looks, and the pool's work on it.
-    asked: HashMap<(String, Option<daolib_sys::Look>), crate::world::pool::Waiting<PreparedCreature>>,
+    asked: HashMap<(String, Option<paragon_assets::Look>), crate::world::pool::Waiting<PreparedCreature>>,
     /// By the keys of [`Cache::models`] and [`Cache::meshes`], and of [`Cache::chunks`] with whether it takes colours.
     pub(super) models: HashMap<String, Made<Arc<Model>>>,
-    pub(super) meshes: HashMap<String, Made<Arc<daolib_sys::Mesh>>>,
+    pub(super) meshes: HashMap<String, Made<Arc<paragon_assets::Mesh>>>,
     pub(super) chunks: HashMap<(String, String, bool), Option<(Mesh, Vec3, Vec3)>>,
 }
 
@@ -25,15 +25,15 @@ struct PreparedCreature {
     /// What `spawn_creature` assembles it from: none for a model drawn alone.
     parts: Option<Result<crate::creature::character::CharacterParts, String>>,
     models: Vec<(String, Made<Arc<Model>>)>,
-    meshes: Vec<(String, Made<Arc<daolib_sys::Mesh>>)>,
+    meshes: Vec<(String, Made<Arc<paragon_assets::Mesh>>)>,
     chunks: Vec<((String, String, bool), Option<(Mesh, Vec3, Vec3)>)>,
 }
 
 /// What `spawn_creature` reads and builds for a creature (`file` its template or model, `look` its looks): its parts as
 /// it assembles them, and the models it spawns (each part, its levels of detail and its weapons) with their mesh files
 /// and chunks. The levels of detail are made whether or not the drawing takes them (`lod_drawable` asks the materials).
-fn prepare_creature(install: &Index, file: &str, look: Option<&daolib_sys::Look>) -> PreparedCreature {
-    let _phase = daolib_sys::profile::phase("prepare creature");
+fn prepare_creature(install: &Index, file: &str, look: Option<&paragon_assets::Look>) -> PreparedCreature {
+    let _phase = paragon_assets::profile::phase("prepare creature");
     let parts = match look {
         Some(look) => Some(crate::creature::character::assemble_look(install, look)),
         None => crate::creature::character::has_template(install, file)
@@ -66,7 +66,7 @@ fn prepare_creature(install: &Index, file: &str, look: Option<&daolib_sys::Look>
         meshes: Vec::new(),
         chunks: Vec::new(),
     };
-    let mut meshes: HashMap<String, Made<Arc<daolib_sys::Mesh>>> = HashMap::default();
+    let mut meshes: HashMap<String, Made<Arc<paragon_assets::Mesh>>> = HashMap::default();
     let mut chunks = std::collections::HashSet::new();
     for name in names {
         let key = name.to_ascii_lowercase();
@@ -104,7 +104,7 @@ impl Loader<'_> {
     /// made ready on the pool, one piece of work a creature not asked for already.
     pub(super) fn prepare_creatures(
         &mut self,
-        creatures: impl IntoIterator<Item = (String, Option<daolib_sys::Look>)>,
+        creatures: impl IntoIterator<Item = (String, Option<paragon_assets::Look>)>,
     ) {
         for (file, look) in creatures {
             let key = (file, look);
@@ -113,7 +113,7 @@ impl Loader<'_> {
             }
             let (install, f, l) = (self.shared.clone(), key.0.clone(), key.1.clone());
             let waiting = crate::world::pool::spawn(move || {
-                daolib_sys::profile::on_pool(|| prepare_creature(&install, &f, l.as_ref()))
+                paragon_assets::profile::on_pool(|| prepare_creature(&install, &f, l.as_ref()))
             });
             self.cache.prepared.asked.insert(key, waiting);
         }
@@ -124,12 +124,12 @@ impl Loader<'_> {
     pub(super) fn prepared_parts(
         &mut self,
         file: &str,
-        look: Option<&daolib_sys::Look>,
+        look: Option<&paragon_assets::Look>,
     ) -> Option<Option<Result<crate::creature::character::CharacterParts, String>>> {
         let prepared = &mut self.cache.prepared;
         let waiting = prepared.asked.remove(&(file.to_owned(), look.cloned()))?;
         let made = {
-            let _phase = daolib_sys::profile::phase("waiting for the prepared creature");
+            let _phase = paragon_assets::profile::phase("waiting for the prepared creature");
             waiting.wait()?
         };
         for (key, model) in made.models {

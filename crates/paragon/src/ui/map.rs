@@ -26,7 +26,7 @@ use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
 use crate::world::level::{Install, LevelName};
 use bevy::prelude::*;
-use daolib_sys::Gff4;
+use paragon_assets::Gff4;
 use paragon_core::gui::full_screen::Screen;
 use paragon_core::gui::panels::fog::{Grid, compose};
 use paragon_data::tables::Tables;
@@ -44,7 +44,7 @@ use paragon_core::world::worldmap::maps::map_image_name;
 /// A level's map as the area's load sets it (core's `area_load_minimap`, `CCArea::Load` 0x0068B1B0): the level's
 /// `<layout>_mmi.gff` read, or the layout's bounds where it has none, and the picture's size read from the texture
 /// chosen (0 by 0 where the install has no such picture).
-fn area_map(install: &daolib_sys::Index, layout: &str, resref: &str) -> Option<AreaMap> {
+fn area_map(install: &paragon_assets::Index, layout: &str, resref: &str) -> Option<AreaMap> {
     let mmi = install
         .read(&format!("{layout}_mmi.gff"))
         .ok()
@@ -302,7 +302,7 @@ pub fn map_view(
             .0
             .read(&format!("{tag}.are"))
             .ok()
-            .and_then(|b| daolib_sys::Area::parse(&b).ok())
+            .and_then(|b| paragon_assets::Area::parse(&b).ok())
             .map_or(0, |a| a.north);
         batch.north = Some((tag, north));
     }
@@ -437,7 +437,7 @@ pub fn world_map_view(
             .copied()
             .find(|r| *r == kind)
             .and_then(|r| install.0.worksheet_cell(171, r, "Map").ok()?.text().map(str::to_owned))
-            .map_or_default(|n| map_image_name(&n, &daolib_sys::language(), |file| install.0.has(file)))
+            .map_or_default(|n| map_image_name(&n, &paragon_assets::language(), |file| install.0.has(file)))
     };
     // What the movie wrote: a pin's RecentlyActivated, kept on the pin (it clears it once the flash is shown).
     paragon_core::gui::panels::world_map::take_recently_activated(&mut t, &mut world_map);
@@ -472,7 +472,7 @@ pub fn message(
     message: &str,
     tree: &SharedTree,
     world: &mut paragon_core::world::World,
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     cache: &crate::scripting::ScriptCache,
     talks: &crate::conversation::dialogue::talks::Talks,
 ) -> bool {

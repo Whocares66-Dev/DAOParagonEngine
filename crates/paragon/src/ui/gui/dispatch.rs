@@ -17,7 +17,7 @@ use paragon_core::gui::system::changes_hero;
 pub(crate) struct Cx<'a> {
     pub(crate) tree: &'a SharedTree,
     pub(crate) world: &'a mut paragon_core::world::World,
-    pub(crate) install: &'a daolib_sys::Index,
+    pub(crate) install: &'a paragon_assets::Index,
     pub(crate) cache: &'a mut crate::scripting::ScriptCache,
     pub(crate) talks: &'a Talks,
     pub(crate) job: &'a mut crate::ui::saves::SaveJob,

@@ -77,14 +77,14 @@ impl EmitterSim {
 
 /// The emitter blueprints of an effect's model, by item, as core reads them: each of the shim's made core's plain
 /// struct of the same fields, once, where the effect is loaded.
-pub(crate) fn blueprints(effect: &daolib_sys::Effect) -> Vec<Option<Emitter>> {
+pub(crate) fn blueprints(effect: &paragon_assets::Effect) -> Vec<Option<Emitter>> {
     effect.items.iter().map(|i| i.emitter.as_ref().map(blueprint)).collect()
 }
 
 /// One emitter's blueprint as core's.
-pub(crate) fn blueprint(e: &daolib_sys::Emitter) -> Emitter {
+pub(crate) fn blueprint(e: &paragon_assets::Emitter) -> Emitter {
     use paragon_core::rendering::emitter::blueprint as core;
-    let age_key = |k: &daolib_sys::AgeKey| core::AgeKey {
+    let age_key = |k: &paragon_assets::AgeKey| core::AgeKey {
         life_elapsed: k.life_elapsed,
         scale_x: k.scale_x,
         scale_y: k.scale_y,
@@ -187,7 +187,7 @@ pub(crate) fn blueprint(e: &daolib_sys::Emitter) -> Emitter {
 
 /// The target an emitter of item `item` of this effect's model is given when its model is made (core's
 /// [`Target::resolve`], 0x00560370): looked for once, by name, among the model's nodes.
-pub(crate) fn resolve_target(effect: &daolib_sys::Effect, emitter: &Emitter) -> Target {
+pub(crate) fn resolve_target(effect: &paragon_assets::Effect, emitter: &Emitter) -> Target {
     let items = &effect.items;
     let names: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
     let parents: Vec<Option<usize>> = items.iter().map(|i| i.parent).collect();
@@ -195,12 +195,12 @@ pub(crate) fn resolve_target(effect: &daolib_sys::Effect, emitter: &Emitter) -> 
 }
 
 /// A shape's kind as core names it.
-fn shape_kind(kind: daolib_sys::ShapeKind) -> ShapeKind {
+fn shape_kind(kind: paragon_assets::ShapeKind) -> ShapeKind {
     match kind {
-        daolib_sys::ShapeKind::Sphere => ShapeKind::Sphere,
-        daolib_sys::ShapeKind::Box => ShapeKind::Box,
-        daolib_sys::ShapeKind::Capsule => ShapeKind::Capsule,
-        daolib_sys::ShapeKind::Other => ShapeKind::Other,
+        paragon_assets::ShapeKind::Sphere => ShapeKind::Sphere,
+        paragon_assets::ShapeKind::Box => ShapeKind::Box,
+        paragon_assets::ShapeKind::Capsule => ShapeKind::Capsule,
+        paragon_assets::ShapeKind::Other => ShapeKind::Other,
     }
 }
 
@@ -510,7 +510,7 @@ fn world_shape(at: Affine3A, b: &BoundShape) -> WorldShape {
     let axes = [at.matrix3.x_axis, at.matrix3.y_axis, at.matrix3.z_axis].map(|a| Vec3::from(a).core());
     let radius = s.radius * at.matrix3.y_axis.length();
     match s.kind {
-        daolib_sys::ShapeKind::Capsule => WorldShape {
+        paragon_assets::ShapeKind::Capsule => WorldShape {
             kind: shape_kind(s.kind),
             a: at.transform_point3(Vec3::new(0.0, -s.height * 0.5, 0.0)).core(),
             b: at.transform_point3(Vec3::new(0.0, s.height * 0.5, 0.0)).core(),
@@ -570,14 +570,14 @@ mod tests {
         let emitter = Emitter::default();
         let asset = crate::render::vfx::asset::EffectAsset {
             emitters: vec![Some(emitter.clone()), Some(emitter.clone())],
-            effect: daolib_sys::Effect {
+            effect: paragon_assets::Effect {
                 items: vec![
-                    daolib_sys::EffectItem {
-                        emitter: Some(daolib_sys::Emitter::default()),
+                    paragon_assets::EffectItem {
+                        emitter: Some(paragon_assets::Emitter::default()),
                         ..Default::default()
                     },
-                    daolib_sys::EffectItem {
-                        emitter: Some(daolib_sys::Emitter::default()),
+                    paragon_assets::EffectItem {
+                        emitter: Some(paragon_assets::Emitter::default()),
                         ..Default::default()
                     },
                 ],

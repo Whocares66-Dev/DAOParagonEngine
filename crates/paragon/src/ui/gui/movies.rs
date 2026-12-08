@@ -35,15 +35,15 @@ static CONVERTED: std::sync::LazyLock<Mutex<std::collections::HashMap<String, Ar
 /// The atlases' lists, read once a run.
 static ATLASES: std::sync::OnceLock<Atlases> = std::sync::OnceLock::new();
 
-pub(super) fn atlases(index: &Arc<daolib_sys::Index>) -> &'static Atlases {
+pub(super) fn atlases(index: &Arc<paragon_assets::Index>) -> &'static Atlases {
     ATLASES.get_or_init(|| Atlases::new(index.clone()))
 }
 
 /// The movie `file` (`quickbar.gfx`) as plain SWF, converted the first time it is asked for; a second asker while it is
 /// being converted waits for that conversion.
-pub(super) fn converted(index: &Arc<daolib_sys::Index>, file: &str) -> Converted {
+pub(super) fn converted(index: &Arc<paragon_assets::Index>, file: &str) -> Converted {
     kept_movie(file, || {
-        let _phase = daolib_sys::profile::phase("gui to_swf");
+        let _phase = paragon_assets::profile::phase("gui to_swf");
         let mut at = atlases(index).fresh();
         let bytes = index.read(file).map_err(|e| e.to_string())?;
         let (swf, report) = gfx::to_swf(&bytes, &mut |n| at.image(n))?;
@@ -111,12 +111,12 @@ fn kept_movie(file: &str, make: impl FnOnce() -> Converted) -> Converted {
 
 /// The movies played converted ahead, in their order, on a thread of their own while the first area loads, so that the
 /// first frames and the screens' first opens find them made.
-pub(super) fn convert_ahead(index: Arc<daolib_sys::Index>, movies: Vec<String>) {
+pub(super) fn convert_ahead(index: Arc<paragon_assets::Index>, movies: Vec<String>) {
     let spawned = std::thread::Builder::new()
         .name("gui movies converted ahead".into())
         .spawn(move || {
             for movie in movies {
-                let _ = daolib_sys::profile::on_pool(|| converted(&index, &format!("{movie}.gfx")));
+                let _ = paragon_assets::profile::on_pool(|| converted(&index, &format!("{movie}.gfx")));
             }
         });
     if let Err(e) = spawned {

@@ -13,7 +13,7 @@ use crate::world::level::{AreaToShow, Install, LevelRoot, MaterialDefinitions, S
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::prelude::*;
-use daolib_sys::Index;
+use paragon_assets::Index;
 use std::sync::Arc;
 
 /// What the area places, on its level: its placeables by their models and its active creatures
@@ -63,10 +63,10 @@ fn load_area(
         return;
     };
     if let Some(handle) = world.get_resource::<WarmUp>().and_then(|w| w.0.lock().ok()?.take()) {
-        let _phase = daolib_sys::profile::phase("waiting for the warm-up");
+        let _phase = paragon_assets::profile::phase("waiting for the warm-up");
         let _ = handle.join();
     }
-    let _phase = daolib_sys::profile::phase("spawn_area (self)");
+    let _phase = paragon_assets::profile::phase("spawn_area (self)");
     // An area of the list in memory is entered as it is: every area of a list is built at the list's load
     // (`CSAreaList::LoadAreas` 0x006FABB0) and kept until the list is dropped (0x006FBEE0), so a transition within the
     // list finds its objects made (`draw_made` draws them). Another list's area is built from the save tree's struct
@@ -333,7 +333,7 @@ impl Pen {
         install: &Arc<Index>,
         root: Entity,
         area: &crate::world::area::Area,
-        creature_looks: &[Option<daolib_sys::Look>],
+        creature_looks: &[Option<paragon_assets::Look>],
     ) -> Option<Self> {
         let (lamps, fills_from, probes) = {
             let AreaDraw {
@@ -477,7 +477,7 @@ fn draw_area(
     d: &mut Drawing,
     area: &crate::world::area::Area,
     models: &[Option<String>],
-    creature_looks: &[Option<daolib_sys::Look>],
+    creature_looks: &[Option<paragon_assets::Look>],
     skipped: &[bool],
 ) -> AreaDrawn {
     let mut drawn = 0;
@@ -617,7 +617,7 @@ fn make_area_object(world: &mut paragon_core::world::World, area: &crate::world:
 }
 
 /// Each creature's looks, a save's where a save keeps it (`character::saved_look`).
-fn creature_looks_of(install: &Index, area: &crate::world::area::Area) -> Vec<Option<daolib_sys::Look>> {
+fn creature_looks_of(install: &Index, area: &crate::world::area::Area) -> Vec<Option<paragon_assets::Look>> {
     area.creatures
         .iter()
         .map(|placed| match &placed.saved {
@@ -630,11 +630,11 @@ fn creature_looks_of(install: &Index, area: &crate::world::area::Area) -> Vec<Op
 }
 
 /// A creature's appearance where it is not drawn: its looks', else its template's (what the drawing's parts answer).
-fn creature_appearance(install: &Index, template: &str, look: Option<&daolib_sys::Look>) -> Option<i32> {
+fn creature_appearance(install: &Index, template: &str, look: Option<&paragon_assets::Look>) -> Option<i32> {
     look.map(|l| l.appearance).or_else(|| {
         install
             .read(&format!("{template}.utc"))
-            .and_then(|b| daolib_sys::Resolved::resolve(install, &b))
+            .and_then(|b| paragon_assets::Resolved::resolve(install, &b))
             .ok()
             .map(|r| r.appearance)
     })
@@ -675,7 +675,7 @@ fn make_area_contents(
     script_cache: &crate::scripting::ScriptCache,
     area: &crate::world::area::Area,
     area_object: u32,
-    creature_looks: &[Option<daolib_sys::Look>],
+    creature_looks: &[Option<paragon_assets::Look>],
     models: &[Option<String>],
     drawn: Option<&AreaDrawn>,
 ) -> (MadeObjects, Vec<Finish>) {
@@ -773,7 +773,7 @@ fn make_area_contents(
             }
         }
         let template = {
-            let _phase = daolib_sys::profile::phase("template_script utp");
+            let _phase = paragon_assets::profile::phase("template_script utp");
             paragon_data::templates::template_script(install, &format!("{}.utp", placed.template))
         };
         // Its Appearance, for its state controller (paragon-core's objects.rs).
@@ -957,7 +957,7 @@ fn make_area_contents(
         // Its script and its template's variables, the instance's ints over them; then the
         // engine's EVENT_TYPE_SPAWN (3), which the creature's script (creature_core) handles.
         let mut template = {
-            let _phase = daolib_sys::profile::phase("template_script utc");
+            let _phase = paragon_assets::profile::phase("template_script utc");
             paragon_data::templates::template_script(install, &format!("{}.utc", placed.template))
         };
         // The template load's sound set (0x006C06F0): its default and its set, a save's laid over them below.
@@ -1098,7 +1098,7 @@ fn make_area_contents(
             // its SPAWN to itself, the event naming no creator, when the area's waiting list is entered (DAOLib
             // dev/LOAD_EVENTS.md "SPAWN at the first entry"; `World::enter_waiting_objects`).
             {
-                let _phase = daolib_sys::profile::phase("give_template_items");
+                let _phase = paragon_assets::profile::phase("give_template_items");
                 // With the scripts: an equipped item's property effects (a weapon's -1 Dexterity, its armour
                 // penetration) are scripted effects, whose APPLY_EFFECT runs rules_core's handler (the modifier
                 // is that script's ApplyEffectModifyProperty), as on any equip. The area load's equip is any equip:
@@ -1306,9 +1306,9 @@ mod tests {
             .find(|p| p.tag == KITCHEN_DOOR)
             .expect("the kitchen door");
         let mut restored = area.clone();
-        let saved = daolib_sys::save::SavedArea {
+        let saved = paragon_assets::save::SavedArea {
             tag: area.tag.clone(),
-            placeables: vec![daolib_sys::save::SavedPlaceable {
+            placeables: vec![paragon_assets::save::SavedPlaceable {
                 id: SAVED_DOOR_ID,
                 template: format!("{}.utp", door.template),
                 tag: door.tag.clone(),

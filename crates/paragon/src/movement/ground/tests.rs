@@ -9,7 +9,7 @@ use crate::vector::ToCore;
 use bevy::math::Affine3A;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use daolib_sys::{Collision, Index, TreeActor};
+use paragon_assets::{Collision, Index, TreeActor};
 use paragon_core::ai::movement::controller;
 use paragon_core::ai::pathfinding::placement::WALK_SEGMENT_LIFT;
 use paragon_core::game::traps::TRIGGER_MARGIN;
@@ -58,7 +58,7 @@ fn tree_scene(static_physics: bool) -> Ground {
 
 /// A tree at `at`, unturned and unscaled, of one collision object of `kind` at `position` with `dimensions`.
 fn tree(kind: i32, position: [f32; 3], dimensions: [f32; 3], at: [f32; 3]) -> TreeActor {
-    let object = daolib_sys::TreeObject {
+    let object = paragon_assets::TreeObject {
         kind,
         position,
         dimensions,

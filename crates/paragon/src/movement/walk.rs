@@ -119,7 +119,7 @@ pub struct LevelGrid(pub Option<WalkGrid>);
 pub fn install_level_grid(
     world: &mut paragon_core::world::World,
     level: &mut LevelGrid,
-    install: &std::sync::Arc<daolib_sys::Index>,
+    install: &std::sync::Arc<paragon_assets::Index>,
     area: Option<u32>,
 ) {
     let Some(grid) = level.0.take() else { return };

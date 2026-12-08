@@ -571,7 +571,7 @@ mod tests {
     /// switches it back when the cut is let go.
     #[test]
     fn action_toggle_physics_update_0x007cfc90_switches_its_own_actors_model_and_keeps_after_the_cut() {
-        let cloth = || daolib_sys::Cloth {
+        let cloth = || paragon_assets::Cloth {
             material: String::new(),
             stretching_stiffness: 1.0,
             bending_stiffness: 0.1,
@@ -579,7 +579,7 @@ mod tests {
             density: 1.0,
             solver_iterations: 5,
             external_acceleration: [0.0; 3],
-            flags: daolib_sys::Cloth::GRAVITY,
+            flags: paragon_assets::Cloth::GRAVITY,
             positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0]],
             uvs: vec![[0.0, 0.0]; 3],
             indices: vec![0, 1, 2],

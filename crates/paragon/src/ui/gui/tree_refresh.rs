@@ -129,7 +129,7 @@ pub(super) fn refresh_tree(
             .0
             .read(&format!("{}.are", area.tag.to_ascii_lowercase()))
             .ok()
-            .and_then(|b| daolib_sys::Area::parse(&b).ok())
+            .and_then(|b| paragon_assets::Area::parse(&b).ok())
             .and_then(|a| a.name)
             .filter(|id| *id > 0)
             .and_then(|id| talks.string(id))
@@ -726,7 +726,7 @@ pub(super) fn write_back_newly_acquired(world: &mut World) {
 }
 
 /// A quickbar slot of an ability: its abi_base row's name, icon and the columns the movie reads.
-fn ability_slot(install: &daolib_sys::Index, talks: &Talks, ability: i32) -> Slot {
+fn ability_slot(install: &paragon_assets::Index, talks: &Talks, ability: i32) -> Slot {
     let number = |column: &str| {
         install
             .worksheet_cell(1, ability, column)

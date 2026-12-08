@@ -521,7 +521,7 @@ pub(crate) fn carry_out(world: &mut World, frame: &mut SystemState<StepFrame>) {
                             walker.orientation = facing;
                         }
                         // A clip not fetched with the creature's is made for its figure's rest and scale.
-                        let mut make = |file: &str, clip: &daolib_sys::Clip| {
+                        let mut make = |file: &str, clip: &paragon_assets::Clip| {
                             let rest = rest.expect("a figure with its rest");
                             crate::creature::anim::figure_clip_in(
                                 &mut &mut *assets,
@@ -765,7 +765,7 @@ struct CommandBody<'a> {
     commands: &'a mut CommandQueue,
     entity: Entity,
     clip_tree: Option<&'a crate::world::level::ClipTree>,
-    install: &'a daolib_sys::Index,
+    install: &'a paragon_assets::Index,
     talks: Option<&'a crate::conversation::dialogue::talks::Talks>,
     ground: Option<&'a crate::movement::ground::Ground>,
     focus: Option<paragon_core::math::Vec3>,
@@ -776,7 +776,7 @@ struct CommandBody<'a> {
     /// the maker of a file's clip for the figure's rest and scale, and the figure's own graph, where it has one and a
     /// rest pose.
     graphs: &'a mut Assets<AnimationGraph>,
-    make_clip: &'a mut dyn FnMut(&str, &daolib_sys::Clip) -> Handle<AnimationClip>,
+    make_clip: &'a mut dyn FnMut(&str, &paragon_assets::Clip) -> Handle<AnimationClip>,
     figure: Option<&'a AnimationGraphHandle>,
     /// The target of the deathblow at its queue's head, as its figure shows it.
     blow_target: Option<TargetFigure>,
@@ -1164,7 +1164,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
 /// in milliseconds, -1 for none (`AnimBase::ClipEventsEntry::GetEventTimeMs` 0x00A38780, CALLs at 0x007A2F7A and
 /// 0x007A2F9D), and its length (`CCCreature::AnimationLength`).
 fn fly_clip(
-    install: &daolib_sys::Index,
+    install: &paragon_assets::Index,
     clip_tree: Option<&crate::world::level::ClipTree>,
     performer: &Performer,
     row: i32,

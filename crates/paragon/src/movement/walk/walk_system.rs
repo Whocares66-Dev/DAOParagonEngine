@@ -1043,8 +1043,8 @@ mod physics_tests {
     fn floor(with: bool) -> Ground {
         let g = Ground::empty();
         if with {
-            let added = g.add_trees(&[daolib_sys::TreeActor {
-                objects: std::sync::Arc::new(vec![daolib_sys::TreeObject {
+            let added = g.add_trees(&[paragon_assets::TreeActor {
+                objects: std::sync::Arc::new(vec![paragon_assets::TreeObject {
                     kind: 2,
                     position: [0.0, 0.0, -0.5],
                     dimensions: [20.0, 20.0, 0.5],
