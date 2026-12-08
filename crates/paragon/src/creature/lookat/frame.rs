@@ -1,5 +1,5 @@
 use bevy::ecs::system::SystemParam;
-use bevy::platform::collections::{HashMap, HashSet};
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::animation::look_at::{
     AttackSlot, ModelPose, attack_slot_from_target, eyes_from_model, get_model_placement,
@@ -12,6 +12,7 @@ use paragon_core::game::end_shared::LoadedShots;
 use paragon_core::random::Randoms;
 use paragon_core::scripting::value::OBJECT_INVALID;
 use paragon_core::world::ActiveHero;
+use paragon_core::world::properties::{is_dead_creature, set::CreatureProperties};
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object::place::Place;
@@ -48,33 +49,6 @@ fn talk_pair(dialogue: Option<&Dialogue>, hero: u32, controlled: u32) -> Option<
         OBJECT_INVALID,
     );
     Some((dialogue.speaker()?, partner))
-}
-
-/// Core's health property is read through its world API. Keep just the dead owners for the look-at pass.
-#[derive(Resource, Default)]
-pub(super) struct DeadLookOwners(HashSet<u32>);
-
-pub(super) fn read_dead_look_owners(
-    mut access: ParamSet<(&World, ResMut<DeadLookOwners>)>,
-    figures: Query<&crate::creature::figure::FigureOf, With<LookAt>>,
-    naming: Query<Naming>,
-    ids: Query<&ObjectId>,
-    mut dead: Local<HashSet<u32>>,
-) {
-    dead.clear();
-    if !figures.is_empty() {
-        let world = access.p0();
-        if crate::scripting::rules::has_rules(world) {
-            let script = paragon_core::world::World::from_ecs(world);
-            dead.extend(
-                figures
-                    .iter()
-                    .filter_map(|of| named_in(&ids, naming.get(of.0).ok()?))
-                    .filter(|&id| script.creature_dead(id)),
-            );
-        }
-    }
-    std::mem::swap(&mut access.p1().0, &mut dead);
 }
 
 /// Hear the creature's look-at writes, place its eyes, and update its aim before the animation draws its bones.
@@ -176,7 +150,12 @@ pub(crate) fn update_look_at(
         }
         let shots = owner.and_then(|e| objects.shots.get(e).ok());
         hear_look_at(look, &heard, shots, written);
-        let dead = object.is_some_and(|id| f.dead.0.contains(&id));
+        let dead = owner.is_some_and(|e| {
+            objects
+                .objects
+                .get(e)
+                .is_ok_and(|o| is_dead_creature(o, objects.properties.get(e).ok()))
+        });
         let level = object.map(|_| lods.map_or(-1, crate::creature::model_lod::ModelLods::level));
         let far = !model_level_at_most_2_or_null(level);
         let pose = model
@@ -293,7 +272,8 @@ fn take_writes(In((figure, id)): In<(Entity, u32)>, mut access: ParamSet<(&World
 #[derive(SystemParam)]
 pub(crate) struct LookObjects<'w, 's> {
     table: Res<'w, Objects>,
-    objects: Query<'w, 's, (), With<Object>>,
+    objects: Query<'w, 's, &'static Object>,
+    properties: Query<'w, 's, &'static CreatureProperties>,
     creatures: Query<'w, 's, &'static CreatureData>,
     models: Query<'w, 's, &'static ModelState>,
     positions: Query<'w, 's, &'static Place>,
@@ -310,7 +290,6 @@ pub(crate) struct LookFrame<'w, 's> {
     hero: Res<'w, ActiveHero>,
     install: Option<Res<'w, crate::world::level::Install>>,
     random: ResMut<'w, Randoms>,
-    dead: Res<'w, DeadLookOwners>,
     ids: Query<'w, 's, &'static ObjectId>,
     dialogue: Option<Res<'w, Dialogue>>,
     cutscenes: Option<ResMut<'w, Cutscenes>>,

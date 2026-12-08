@@ -16,8 +16,9 @@ pub use movies::{
     movie_record_step_dt, movies_under_point,
 };
 pub use objects::{
-    bar_value, first_prereq_of, gui_external_ability_exists, gui_external_id, gui_fs_command_get_item_stat,
-    gui_fs_command_has_ability, gui_fs_command_is_modal_ability_active, gui_item_examine, pick_skips, targeted_player,
+    bar_value, bar_value_of, first_prereq_of, gui_external_ability_exists, gui_external_id,
+    gui_fs_command_get_item_stat, gui_fs_command_has_ability, gui_fs_command_is_modal_ability_active, gui_item_examine,
+    pick_skips, targeted_player,
 };
 pub use scenes::{
     GUI_OPENED, changes_hero, edges, go_to_gui_with_follower, gui_closed, gui_opened,

@@ -22,6 +22,7 @@ use paragon_core::game::party::PartyData;
 use paragon_core::input::tables::NumberedInput;
 use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::world::World as ScriptWorld;
+use paragon_core::world::properties::{is_dead_creature, set::CreatureProperties};
 use paragon_core::world::state::effects_holder::Effects;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object::{Object, ObjectType};
@@ -102,6 +103,7 @@ pub(crate) struct Steering<'w, 's> {
 /// Read-only rules components on the steered creature's object entity.
 type SteeredObject = (
     Option<&'static Object>,
+    Option<&'static CreatureProperties>,
     Option<&'static Effects>,
     Option<&'static ModelState>,
     Option<&'static Orders>,
@@ -129,55 +131,54 @@ pub(crate) struct SteeringRules<'w, 's> {
 
 // GameModeExplore::UpdatePlayerSteering (0x0070BE60) gives the controlled walker its input.
 pub(crate) fn drive_leader(
-    mut params: ParamSet<(&World, Option<Steering>)>,
+    scene: Option<Steering>,
     rules: SteeringRules,
     mut commands: Commands,
     mut locals: Local<SteeringLocals>,
 ) {
     let locals = &mut *locals;
-    let (Some(clock), Some(party), Some(mode)) =
-        (rules.clock.as_deref(), rules.party.as_deref(), rules.mode.as_deref())
-    else {
+    let (Some(mut scene), Some(clock), Some(party), Some(mode)) = (
+        scene,
+        rules.clock.as_deref(),
+        rules.party.as_deref(),
+        rules.mode.as_deref(),
+    ) else {
         return;
     };
-    let object = {
-        let Some(mut scene) = params.p1() else { return };
-        if !scene.game.is_on() {
-            return;
-        }
-        let Ok((_, _, drawn, mut walker)) = scene.walkers.single_mut() else {
-            return;
-        };
-        // The explore mode does not steer through a conversation, a cut's hold, or a pause.
-        if scene.dialogue.is_playing() {
-            if walker.driven {
-                stop_drive(&mut walker);
-            }
-            return;
-        }
-        if clock.world_held() {
-            return;
-        }
-        if clock.paused() {
-            locals.was_paused = true;
-            return;
-        }
-        if std::mem::take(&mut locals.was_paused) && PlayerSteering::ends_drive(locals.kept.direction, walker.driven) {
-            walker.stop_if_no_input(locals.kept.direction);
-        }
-        drawn.and_then(|d| scene.ids.get(d.0).ok()).map(|id| id.0)
+    if !scene.game.is_on() {
+        return;
+    }
+    let Ok((entity, at, drawn, mut walker)) = scene.walkers.single_mut() else {
+        return;
     };
-    // `creature_dead` reads core's private property current slot; effects and orders are read directly off ECS components.
-    let (flags, driving) = if let Some(id) = object {
-        if ScriptWorld::from_ecs(params.p0()).creature_dead(id) {
-            return;
+    // The explore mode does not steer through a conversation, a cut's hold, or a pause.
+    if scene.dialogue.is_playing() {
+        if walker.driven {
+            stop_drive(&mut walker);
         }
+        return;
+    }
+    if clock.world_held() {
+        return;
+    }
+    if clock.paused() {
+        locals.was_paused = true;
+        return;
+    }
+    if std::mem::take(&mut locals.was_paused) && PlayerSteering::ends_drive(locals.kept.direction, walker.driven) {
+        walker.stop_if_no_input(locals.kept.direction);
+    }
+    let object = drawn.and_then(|d| scene.ids.get(d.0).ok()).map(|id| id.0);
+    let (flags, driving) = if let Some(id) = object {
         let state = rules
             .table
             .as_deref()
             .and_then(|table| table.entity(id))
             .and_then(|entity| rules.objects.get(entity).ok());
-        if let Some((obj, effects, model, orders)) = state {
+        if let Some((obj, properties, effects, model, orders)) = state {
+            if obj.is_some_and(|o| is_dead_creature(o, properties)) {
+                return;
+            }
             let flags = obj
                 .filter(|o| !matches!(o.kind, ObjectType::Area | ObjectType::Module))
                 .and(effects)
@@ -209,10 +210,6 @@ pub(crate) fn drive_leader(
         }
     } else {
         (0, false)
-    };
-    let Some(mut scene) = params.p1() else { return };
-    let Ok((entity, at, _, mut walker)) = scene.walkers.single_mut() else {
-        return;
     };
     let explore_or_combat = mode.mode().is_explore_or_combat();
     if explore_or_combat {

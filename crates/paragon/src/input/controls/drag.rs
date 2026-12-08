@@ -4,7 +4,8 @@ use super::{MouseButtons, Pointer};
 use crate::scripting::Draws;
 use bevy::prelude::*;
 use paragon_core::world::World as RulesWorld;
-use paragon_core::world::state::object::ObjectType;
+use paragon_core::world::properties::{is_dead_creature, set::CreatureProperties};
+use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::Objects;
 
 /// The select button's drag box (DAOLib dev/PARTY.md "Box selection", "In detail"; b6602c8, read statically): a drag
@@ -88,14 +89,15 @@ pub(crate) fn drag_box(
     object_table: Option<Res<Objects>>,
     mode: Option<Res<paragon_core::game_modes::game_mode_controller::GameModeController>>,
     input: Option<Res<paragon_core::input::InputState>>,
-    mut access: ParamSet<(&World, (Option<ResMut<DragBox>>, DragOutlines))>,
+    drag: Option<ResMut<DragBox>>,
+    mut outlines: DragOutlines,
+    objects: Query<(&Object, Option<&CreatureProperties>)>,
     mut members: Local<Vec<u32>>,
     mut commands: Commands,
 ) {
     use paragon_core::input::tables::NumberedInput;
 
-    let (drag, mut outlines) = access.p1();
-    let (Some(_), Some(mode), Some(input), Some(mut drag)) = (object_table, mode, input, drag) else {
+    let (Some(table), Some(mode), Some(input), Some(mut drag)) = (object_table, mode, input, drag) else {
         return;
     };
     // The mode's leave hides the box (0x0071160B). Only explore and combat can start one.
@@ -160,16 +162,16 @@ pub(crate) fn drag_box(
         )
     });
     if rebuild && let Some(([lx, ly], [hx, hy])) = corners {
-        let world = RulesWorld::from_ecs(access.p0());
         let camera = f.cameras.iter().find(|(c, _)| c.is_active);
         members.clear();
         members.extend(f.party.membership.active().iter().copied().filter(|&id| {
-            if world.creature_dead(id) {
+            let entry = table.entity(id).and_then(|e| objects.get(e).ok());
+            if entry.is_some_and(|(obj, props)| is_dead_creature(obj, props)) {
                 return false;
             }
             if inclusive
                 && f.party.selection.ids().contains(&id)
-                && world.get(id).is_some_and(|o| o.kind == ObjectType::Creature)
+                && entry.is_some_and(|(obj, _)| obj.kind == ObjectType::Creature)
             {
                 return true;
             }
@@ -181,11 +183,7 @@ pub(crate) fn drag_box(
             point.is_some_and(|point| lx <= point.x && point.x < hx && ly <= point.y && point.y < hy)
         }));
     }
-    let (drag, mut outlines) = access.p1();
-    if rebuild
-        && corners.is_some()
-        && let Some(mut drag) = drag
-    {
+    if rebuild && corners.is_some() {
         std::mem::swap(&mut drag.members, &mut members);
         drag.marked = true;
     }

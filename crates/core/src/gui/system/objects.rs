@@ -117,6 +117,16 @@ pub fn bar_value(world: &crate::world::World, id: u32, property: i32) -> (f32, f
     (now, crate::gui::views::fill_of(now, total))
 }
 
+/// `bar_value` directly from an object's [`CreatureProperties`] for own/heroic properties (e.g. health, mana/stamina).
+pub fn bar_value_of(
+    properties: Option<&crate::world::properties::set::CreatureProperties>,
+    property: i32,
+) -> (f32, f32) {
+    let now = properties.map_or(0.0, |p| p.current(property));
+    let total = properties.map_or(0.0, |p| p.total(property));
+    (now, crate::gui::views::fill_of(now, total))
+}
+
 /// The creature the pick passes over (`GameModeExplore::PickUnderCursor` 0x0070EAA0): a creature that is the one
 /// selected member (the selection's size 1 at 0x0070EC46, its entry the creature's id at 0x0070EC5E) is skipped while
 /// the camera is not the tactical one (slot 0x3C, `IsTacticalCamera` 0x0076EF50, 0x0070EC76) and nothing is aimed

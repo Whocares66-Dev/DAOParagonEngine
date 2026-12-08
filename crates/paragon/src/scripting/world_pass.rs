@@ -27,15 +27,16 @@ use paragon_core::ai::ai_slice::SliceState;
 use paragon_core::app::host_orders::HostOrders;
 use paragon_core::frame::{CreatureHost, FrameRun, HostPart};
 use paragon_core::scripting::events::Dispatched;
-use paragon_core::world::ActiveHero;
 use paragon_core::world::objects::door::door_blocks_sight;
+use paragon_core::world::properties::{is_dead_creature, set::CreatureProperties};
 use paragon_core::world::resources::{AreaObjects, ReleasedWalkers};
 use paragon_core::world::rooms::Door;
 use paragon_core::world::state::death_effect::Deaths;
 use paragon_core::world::state::object::{Object, place::Place};
-use paragon_core::world::state::object_table::Objects;
+use paragon_core::world::state::object_table::{ObjectId, Objects};
 use paragon_core::world::state::script_variables::ScriptState;
 use paragon_core::world::state::timer::WorldClock;
+use paragon_core::world::{ActiveHero, ActiveModule};
 
 /// The creature whose turn it is in the world pass, its entity (none for a creature with no body), and its turn: what
 /// of its update runs, which the systems of its schedules take as decided and do not test again. A step that acts on
@@ -84,11 +85,13 @@ pub(crate) struct CreatureStatue;
 #[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct CreatureStep;
 
-/// A turn's schedule: its systems are chained, and run once per creature, so on this thread, with no executor's tasks.
+/// A schedule for a host part of the world frame. Per-creature micro-schedules (`CreatureTwitch`, `CreatureStatue`,
+/// `CreatureStep`, `FrameSwitched`, `ClientProjectiles`) run single-threaded to avoid thread-pool wakeup overhead for
+/// tiny sequential passes; [`ClientPass`] runs once per frame across all shown creatures and uses Bevy's default
+/// multi-threaded executor so independent client systems run in parallel.
 pub(crate) fn schedule(label: impl ScheduleLabel) -> Schedule {
     let label = label.intern();
     let mut schedule = Schedule::new(label);
-    schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
     if label == ClientPass.intern() {
         schedule.add_systems(
             client_walkers
@@ -97,8 +100,11 @@ pub(crate) fn schedule(label: impl ScheduleLabel) -> Schedule {
                 .before(super::commands::carry_out_frame)
                 .before(crate::creature::root_motion::RootMotionSet),
         );
-    } else if label == CreatureStep.intern() {
-        schedule.add_systems(stance_health.before(super::commands::stance));
+    } else {
+        schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
+        if label == CreatureStep.intern() {
+            schedule.add_systems(stance_health.before(super::commands::stance));
+        }
     }
     schedule
 }
@@ -106,29 +112,32 @@ pub(crate) fn schedule(label: impl ScheduleLabel) -> Schedule {
 fn client_walkers(
     mut commands: Commands,
     time: Option<Res<Time>>,
+    has_rules: Option<Res<ActiveModule>>,
+    table: Option<Res<Objects>>,
     drawings: Query<&super::Draws, With<crate::world::level::Walker>>,
-    mut access: ParamSet<(&World, (Option<ResMut<ReleasedWalkers>>, Option<ResMut<ClientWalkers>>))>,
+    ids: Query<&ObjectId>,
+    objects: Query<(&Object, Option<&CreatureProperties>)>,
+    mut released: Option<ResMut<ReleasedWalkers>>,
+    walkers: Option<ResMut<ClientWalkers>>,
     mut dead: Local<HashSet<u32>>,
 ) {
     // A client pass run on its own can place drawings without advancing the game clock.
     if time.is_none() {
         commands.init_resource::<Time>();
     }
-    {
-        let world = access.p0();
-        if !rules::has_rules(world) {
-            return;
-        }
-        dead.clear();
-        let rules = rules::rules(world);
-        dead.extend(
-            drawings
-                .iter()
-                .filter_map(|draws| draws.id(world))
-                .filter(|&id| rules.creature_dead(id)),
-        );
+    if has_rules.is_none() {
+        return;
     }
-    let (mut released, walkers) = access.p1();
+    let Some(table) = table else {
+        return;
+    };
+    dead.clear();
+    dead.extend(drawings.iter().filter_map(|draws| {
+        let id = draws.id_in(&ids)?;
+        let entity = table.entity(id)?;
+        let (object, properties) = objects.get(entity).ok()?;
+        is_dead_creature(object, properties).then_some(id)
+    }));
     let released = released
         .as_mut()
         .filter(|released| !released.0.is_empty())
@@ -150,18 +159,24 @@ fn client_walkers(
 
 fn stance_health(
     mut commands: Commands,
+    has_rules: Option<Res<ActiveModule>>,
+    table: Option<Res<Objects>>,
     pass: Option<Res<PassCreature>>,
-    mut access: ParamSet<(&World, Option<ResMut<StanceDead>>)>,
+    drawings: Query<&super::Draws>,
+    ids: Query<&ObjectId>,
+    objects: Query<(&Object, Option<&CreatureProperties>)>,
+    stance: Option<ResMut<StanceDead>>,
 ) {
-    let dead = {
-        let world = access.p0();
-        rules::has_rules(world)
-            && pass
-                .and_then(|pass| pass.entity)
-                .and_then(|entity| super::objects::drawn_id(world, entity))
-                .is_some_and(|id| rules::rules(world).creature_dead(id))
-    };
-    if let Some(stance) = access.p1() {
+    let dead = has_rules.is_some()
+        && table.is_some_and(|table| {
+            pass.and_then(|pass| pass.entity)
+                .and_then(|entity| drawings.get(entity).ok())
+                .and_then(|draws| draws.id_in(&ids))
+                .and_then(|id| table.entity(id))
+                .and_then(|entity| objects.get(entity).ok())
+                .is_some_and(|(object, properties)| is_dead_creature(object, properties))
+        });
+    if let Some(stance) = stance {
         stance.map_unchanged(|stance| &mut stance.0).set_if_neq(dead);
     } else {
         commands.insert_resource(StanceDead(dead));

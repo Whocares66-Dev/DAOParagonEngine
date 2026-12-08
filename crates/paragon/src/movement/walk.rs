@@ -133,11 +133,6 @@ pub fn install_level_grid(
     );
 }
 
-/// The walk grid of the area shown, as the world holds it.
-pub fn shown_grid<'w>(world: &'w paragon_core::world::World, shown: Option<&ShownArea>) -> Option<&'w WalkGrid> {
-    grid_for_area(world.ecs().resource::<AreaGrids>(), shown)
-}
-
 fn grid_for_area<'w>(grids: &'w AreaGrids, shown: Option<&ShownArea>) -> Option<&'w WalkGrid> {
     grids.get(
         shown

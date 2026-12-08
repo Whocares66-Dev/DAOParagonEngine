@@ -15,9 +15,10 @@
 use crate::scripting::rules;
 use bevy::prelude::*;
 use paragon_core::game::party::{PartyData, selection::controlled};
-use paragon_core::gui::{Interface, system::bar_value};
+use paragon_core::gui::{Interface, system::bar_value_of};
 use paragon_core::input::InputState;
 use paragon_core::world::ActiveHero;
+use paragon_core::world::properties::{is_dead_creature, set::CreatureProperties};
 use paragon_core::world::state::object::{Object, place::Place};
 use paragon_core::world::state::object_table::Objects;
 use paragon_data::tables::Tables;
@@ -419,7 +420,6 @@ struct HudView {
 }
 
 fn hud_view(
-    world: &World,
     table: Res<Objects>,
     hero: Res<ActiveHero>,
     party: Res<PartyData>,
@@ -427,7 +427,7 @@ fn hud_view(
     selected: Res<Selected>,
     install: Option<Res<crate::world::level::Install>>,
     talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
-    objects: Query<&Object>,
+    objects: Query<(&Object, Option<&CreatureProperties>)>,
     mut quickbar_cache: Local<HudQuickbar>,
     nodes: Query<(), Or<(With<HudText>, With<QuickbarText>, With<TargetText>, With<Bar>)>>,
 ) -> Option<HudView> {
@@ -435,13 +435,12 @@ fn hud_view(
         return None;
     }
     let hero = hero.0;
-    objects.get(table.entity(hero)?).ok()?;
-    let w = paragon_core::world::World::from_ecs(world);
-    let (health, health_fill) = bar_value(w, hero, paragon_core::game::combat::HEALTH);
-    let (mana, mana_fill) = bar_value(w, hero, paragon_core::game::combat::MANA_STAMINA);
+    let (_, hero_props) = objects.get(table.entity(hero)?).ok()?;
+    let (health, health_fill) = bar_value_of(hero_props, paragon_core::game::combat::HEALTH);
+    let (mana, mana_fill) = bar_value_of(hero_props, paragon_core::game::combat::MANA_STAMINA);
     let target = selected
         .0
-        .filter(|&id| table.entity(id).is_some_and(|entity| objects.contains(entity)));
+        .and_then(|id| Some((id, objects.get(table.entity(id)?).ok()?)));
     let install = install?;
     let quickbar = talks
         .as_deref()
@@ -449,12 +448,14 @@ fn hud_view(
     Some(HudView {
         hero,
         quickbar,
-        target: target.map(|id| (id, w.creature_dead(id))),
+        target: target.map(|(id, (obj, props))| (id, is_dead_creature(obj, props))),
         health,
         mana,
         health_fill,
         mana_fill,
-        target_fill: target.map_or(0.0, |id| bar_value(w, id, paragon_core::game::combat::HEALTH).1),
+        target_fill: target.map_or(0.0, |(_, (_, props))| {
+            bar_value_of(props, paragon_core::game::combat::HEALTH).1
+        }),
     })
 }
 

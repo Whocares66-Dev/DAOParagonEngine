@@ -6,7 +6,6 @@ use super::creatures::{BodyCapsules, active_creature, creature_bodies};
 use super::{Creatures, body_hit, body_size, selection_capsule};
 use crate::camera::projection::Segment;
 use crate::movement::ground::{CURSOR_HITS, Ground};
-#[cfg(feature = "remote")]
 use bevy::prelude::*;
 use paragon_core::input::InputState;
 use paragon_core::input::pick::{Hit, Met, Picked, Verdict, creature_verdict, pick};

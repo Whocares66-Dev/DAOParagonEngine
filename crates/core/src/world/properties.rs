@@ -232,13 +232,17 @@ impl World {
         };
         let ecs = self.ecs();
         ecs.get::<Object>(entity)
-            .is_some_and(|o| o.kind == ObjectType::Creature)
-            && health_from_properties(ecs.get::<CreatureProperties>(entity)) <= 0
+            .is_some_and(|o| is_dead_creature(o, ecs.get::<CreatureProperties>(entity)))
     }
 }
 
+/// Whether an object is a dead creature (`ObjectType::Creature` with health <= 0), matching `World::creature_dead`.
+pub fn is_dead_creature(object: &Object, properties: Option<&CreatureProperties>) -> bool {
+    object.kind == ObjectType::Creature && health_from_properties(properties) <= 0
+}
+
 /// The creature's health slot, truncated to the integer read by IsDead.
-pub(crate) fn health_from_properties(properties: Option<&CreatureProperties>) -> i32 {
+pub fn health_from_properties(properties: Option<&CreatureProperties>) -> i32 {
     properties.map_or(-1, |p| p.current(crate::game::combat::HEALTH) as i32)
 }
 

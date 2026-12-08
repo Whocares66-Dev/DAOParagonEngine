@@ -242,11 +242,11 @@ impl CreatureProperties {
         }
     }
 
-    pub(crate) fn total(&self, id: i32) -> f32 {
+    pub fn total(&self, id: i32) -> f32 {
         self.value(id, PropertyValue::Total)
     }
 
-    pub(crate) fn current(&self, id: i32) -> f32 {
+    pub fn current(&self, id: i32) -> f32 {
         self.value(id, PropertyValue::Current)
     }
 

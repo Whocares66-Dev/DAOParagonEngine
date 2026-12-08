@@ -91,8 +91,7 @@ pub struct LookAtPlugin;
 
 impl Plugin for LookAtPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<frame::DeadLookOwners>()
-            .add_message::<ResetCursor>()
+        app.add_message::<ResetCursor>()
             .add_systems(
                 Update,
                 (controlled::cursor_spot
@@ -103,9 +102,7 @@ impl Plugin for LookAtPlugin {
             // motion.
             .add_systems(
                 crate::scripting::world_pass::ClientPass,
-                (frame::read_dead_look_owners, update_look_at)
-                    .chain()
-                    .after(crate::creature::root_motion::RootMotionSet),
+                update_look_at.after(crate::creature::root_motion::RootMotionSet),
             )
             .add_systems(
                 PostUpdate,
