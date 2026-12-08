@@ -1,7 +1,6 @@
 //! The movies' drive each frame: the window's input given to them, their frames stepped, their calls served.
 
 use crate::conversation::dialogue::talks::Talks;
-use crate::scripting::rules;
 use crate::ui::gui::hook::Hook;
 use crate::ui::gui::lend::{Lend, Lending};
 use crate::ui::gui::movies::{
@@ -13,13 +12,14 @@ use crate::ui::gui::screen_messages::TalkAsked;
 use crate::ui::gui::{GuiCalls, Messages, Shared, SharedTree};
 use crate::ui::hud::GuiTaken;
 use crate::world::level::Install;
-use bevy::ecs::system::SystemState;
+use bevy::ecs::message::{MessageCursor, Messages as BevyMessages};
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use paragon_core::gui::screens::{hidden_not_closed, is_hud_movie};
 use paragon_core::gui::system::unescape;
 use paragon_core::gui::tree::Invoke;
+use paragon_gui::ime::{Message, ResultString};
 use paragon_gui::keys::RawKey;
 use paragon_gui::player::{ExternalValue, Gui};
 use paragon_gui::pointer::{ButtonCall, Call, HideCall, MovieInfo, Pointer, Viewport, ViewportCache};
@@ -33,13 +33,13 @@ use std::sync::{Arc, Mutex};
 /// step and the render thread's) is Bevy's schedule.
 const GUI_FRAME_STEP_LIMIT: f32 = 0.1;
 
-/// The window's raw input, in one parameter (a system takes sixteen).
-#[derive(bevy::ecs::system::SystemParam)]
-pub(super) struct Raw<'w, 's> {
-    wheel: MessageReader<'w, 's, MouseWheel>,
-    keys: MessageReader<'w, 's, bevy::input::keyboard::KeyboardInput>,
-    ime: MessageReader<'w, 's, bevy::window::Ime>,
-    focus: MessageReader<'w, 's, bevy::window::WindowFocused>,
+/// The drive's place in each window input stream.
+#[derive(Default)]
+pub(super) struct Raw {
+    wheel: MessageCursor<MouseWheel>,
+    keys: MessageCursor<bevy::input::keyboard::KeyboardInput>,
+    ime: MessageCursor<bevy::window::Ime>,
+    focus: MessageCursor<bevy::window::WindowFocused>,
 }
 
 /// What the drive keeps from one frame to the next outside the world: the manager's pointer state, the viewport cache,
@@ -59,126 +59,92 @@ pub(super) struct Kept {
     infos: Vec<MovieInfo>,
     with_view: Vec<bool>,
     illegal: String,
+    button_events: Vec<(u8, bool)>,
+    typed: Vec<char>,
+    records: Vec<RawKey>,
+    focus_events: Vec<bool>,
+    ime_messages: Vec<(Message, ResultString)>,
+    dragging: Vec<usize>,
+    drag_sync: Vec<Call>,
+    event_targets: Vec<Vec<usize>>,
+    resized: Vec<(AssetId<Image>, (u32, u32))>,
+    invokes: Vec<Invoke>,
 }
 
-/// What the movies share with the engine's side, in one parameter (a system takes sixteen).
-#[derive(bevy::ecs::system::SystemParam)]
-pub(super) struct Shares<'w> {
-    tree: Res<'w, SharedTree>,
-    calls: Res<'w, GuiCalls>,
-    messages: Res<'w, Messages>,
-    sounds: Res<'w, crate::audio::gamesound::InterfaceSounds>,
-    contexts: Res<'w, crate::input::contexts::ContextCommands>,
-    registered: Res<'w, crate::ui::portrait::Registered>,
-    lend: NonSend<'w, Lend>,
-    paperdoll: Option<Res<'w, crate::ui::paperdoll::FigureTarget>>,
-    pillarbox: Res<'w, crate::render::pillarbox::Pillarbox>,
-}
-
-/// What the drive reads and writes of the app before the movies are stepped: the window's input, the pointer's settings
-/// and the handles the movies share with the engine.
-#[derive(bevy::ecs::system::SystemParam)]
-pub(super) struct Drive<'w, 's> {
-    time: Res<'w, Time<Real>>,
-    shared: Res<'w, Shared>,
-    install: Res<'w, Install>,
-    shares: Shares<'w>,
-    talks: Res<'w, Talks>,
-    taken: ResMut<'w, GuiTaken>,
-    windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
-    mouse: Res<'w, ButtonInput<MouseButton>>,
-    remote: ResMut<'w, GuiInput>,
-    raw: Raw<'w, 's>,
-    keyboard: Res<'w, ButtonInput<KeyCode>>,
-}
-
-/// What the drive writes of the app once the movies are stepped and the world is back.
-#[derive(bevy::ecs::system::SystemParam)]
-pub(super) struct After<'w> {
-    images: ResMut<'w, Assets<Image>>,
-    taken: ResMut<'w, GuiTaken>,
-    asked: ResMut<'w, TalkAsked>,
-    pointer_over: ResMut<'w, crate::ui::hud::PointerOverGui>,
-}
-
-/// The movies driven for a frame: the rules lent to their hooks while they are stepped ([`Lend`]), so a movie's message
-/// is answered at once. Exclusive: the hooks run the rules over the whole world. The rules' world is the app's own, so
-/// the drive's parts leave it first: the movies are taken out for the frame, what the drive reads of the app is read
-/// (or its shared handles cloned) before the step, the world is lent whole while the movies step, and what the step
-/// writes of the app is written once the world is back.
+/// Movie hooks answer ActionScript synchronously and can run arbitrary NSS scripts. The drive lends them the
+/// app's world during playback, then publishes the frame's input and image changes after the world is returned.
 pub(super) fn drive(
     world: &mut World,
-    params: &mut SystemState<Drive>,
-    after: &mut SystemState<After>,
+    windows: &mut QueryState<&Window, With<PrimaryWindow>>,
+    mut raw: Local<Raw>,
     mut keep: Local<Kept>,
 ) {
-    if !rules::has_rules(world)
-        || !Lending::can_lend(world)
-        || after.get_mut(world).is_err()
-        || !world.contains_non_send::<Movies>()
+    if !Lending::can_lend(world)
+        || !world.contains_resource::<Assets<Image>>()
+        || !world.contains_resource::<TalkAsked>()
+        || !world.contains_resource::<crate::ui::hud::PointerOverGui>()
+        || !world.contains_resource::<GuiTaken>()
+        || !world.contains_resource::<GuiInput>()
+        || !world.contains_resource::<Install>()
+        || !world.contains_resource::<Talks>()
+        || !world.contains_resource::<GuiCalls>()
+        || !world.contains_resource::<Messages>()
+        || !world.contains_resource::<crate::audio::gamesound::InterfaceSounds>()
+        || !world.contains_resource::<crate::input::contexts::ContextCommands>()
+        || !world.contains_resource::<crate::ui::portrait::Registered>()
+        || !world.contains_resource::<SharedTree>()
+        || !world.contains_resource::<Shared>()
+        || !world.contains_resource::<crate::render::pillarbox::Pillarbox>()
+        || !world.contains_resource::<Time<Real>>()
+        || !world.contains_resource::<ButtonInput<MouseButton>>()
+        || !world.contains_resource::<ButtonInput<KeyCode>>()
+        || !world.contains_resource::<BevyMessages<MouseWheel>>()
+        || !world.contains_resource::<BevyMessages<bevy::input::keyboard::KeyboardInput>>()
+        || !world.contains_resource::<BevyMessages<bevy::window::WindowFocused>>()
+        || !world.contains_resource::<BevyMessages<bevy::window::Ime>>()
+        || world.get_non_send::<Lend>().is_none()
+        || world.get_non_send::<Movies>().is_none()
     {
         return;
     }
     let mut movies = std::mem::take(&mut *world.non_send_mut::<Movies>());
-    drive_movies(world, params, after, &mut keep, &mut movies);
+    drive_movies(world, windows, &mut raw, &mut keep, &mut movies);
     *world.non_send_mut::<Movies>() = movies;
 }
 
 fn drive_movies(
     world: &mut World,
-    params: &mut SystemState<Drive>,
-    after: &mut SystemState<After>,
+    windows: &mut QueryState<&Window, With<PrimaryWindow>>,
+    raw: &mut Raw,
     keep: &mut Kept,
     movies: &mut Movies,
 ) {
-    // `CloseHud` closed the HUD's seven (core's `Interface::hud_closed`), read before the world is lent to the movies.
-    let hud_was_closed = rules::rules(world).interface().hud_closed;
-    let Ok(drive) = params.get_mut(world) else { return };
-    let Drive {
-        time,
-        shared,
-        install,
-        shares,
-        talks,
-        mut taken,
-        windows,
-        mouse,
-        mut remote,
-        mut raw,
-        keyboard,
-    } = drive;
-    let Shares {
-        tree,
-        calls,
-        messages,
-        sounds,
-        contexts,
-        registered,
-        lend,
-        paperdoll,
-        pillarbox,
-    } = shares;
+    let hud_was_closed = world.resource::<paragon_core::gui::Interface>().hud_closed;
     // The lists and `GUI.SelectedChar` set to what the views now hold, once a frame before any movie's observers look
     // (the tree's lists.rs): what changed tells the observers on its way.
-    tree.lock().file_lists();
+    world.resource::<SharedTree>().lock().file_lists();
     // The party member whose portrait a left click landed on: the portrait's rollover wrote its id to
     // `GameModeExplore.GUITargetedPlayer` (Portrait.as:69-82), which the engine reads as the cursor's target; the click
     // selects it (Party::Select, Shift adds).
     let mut portrait_clicked: Option<u32> = None;
     let mut talk_asked: Option<u32> = None;
-    taken.0 = false;
-    let Ok(window) = windows.single() else { return };
+    world.resource_mut::<GuiTaken>().0 = false;
+    let windows = windows.query(world);
+    let Ok(window) = windows.single() else {
+        return;
+    };
     let size = (window.physical_width(), window.physical_height());
     if size.0 == 0 || size.1 == 0 {
         return;
     }
+    // ResizeView uses the interface's rectangle. The data the movies observe stays the window's.
+    let (view_x, view) = world.resource::<crate::render::pillarbox::Pillarbox>().interface(size);
+    let delta = world.resource::<Time<Real>>().delta_secs();
     // After a long frame the interface's animation runs slower than real time rather than jumping.
-    let dt = time.delta_secs().min(GUI_FRAME_STEP_LIMIT);
-    // The views are the interface's rectangle (ResizeView 0x005111B0); the data the movies observe stays the window's.
-    let (view_x, view) = pillarbox.interface(size);
+    let dt = delta.min(GUI_FRAME_STEP_LIMIT);
     // The pointer: the window's, or what the remote control set (a test with no window to point at), in the interface's
     // rectangle (`MouseToViewport` 0x00510850); outside it, or with the pointer out of the window, there is none.
-    let raw_pointer = remote.cursor.or_else(|| {
+    let raw_pointer = world.resource::<GuiInput>().cursor.or_else(|| {
         window
             .physical_cursor_position()
             .map(|c| (f64::from(c.x), f64::from(c.y)))
@@ -203,7 +169,7 @@ fn drive_movies(
         .changed(screen_rect, window.mode != bevy::window::WindowMode::Windowed);
     let mut notches: f32 = raw
         .wheel
-        .read()
+        .read(world.resource())
         .map(|e| {
             if e.unit == MouseScrollUnit::Line {
                 e.y
@@ -212,47 +178,52 @@ fn drive_movies(
             }
         })
         .sum();
-    let mut button_events: Vec<(u8, bool)> = Vec::new();
-    let mut typed: Vec<char> = Vec::new();
-    for (button, id) in [
-        (MouseButton::Left, 0u8),
-        (MouseButton::Right, 1),
-        (MouseButton::Middle, 2),
-    ] {
-        if mouse.just_pressed(button) {
+    let button_events = &mut keep.button_events;
+    button_events.clear();
+    let typed = &mut keep.typed;
+    typed.clear();
+    let mouse = world.resource::<ButtonInput<MouseButton>>();
+    let mouse_buttons = [MouseButton::Left, MouseButton::Right, MouseButton::Middle];
+    let pointer_buttons = mouse_buttons.map(|button| mouse.pressed(button));
+    for (id, button) in (0u8..).zip(mouse_buttons) {
+        let pressed = mouse.just_pressed(button);
+        let released = mouse.just_released(button);
+        if pressed {
             button_events.push((id, true));
         }
-        if mouse.just_released(button) {
+        if released {
             button_events.push((id, false));
         }
     }
-    let GuiInput {
-        events,
-        down: remote_down,
-        ..
-    } = &mut *remote;
-    for event in events.drain(..) {
-        match event {
-            RemoteEvent::Button(id, down) => {
-                button_events.push((id, down));
-                if let Some(state) = remote_down.get_mut(usize::from(id)) {
-                    *state = down;
+    let remote_down = {
+        let GuiInput { events, down, .. } = world.resource_mut::<GuiInput>().into_inner();
+        for event in events.drain(..) {
+            match event {
+                RemoteEvent::Button(id, pressed) => {
+                    button_events.push((id, pressed));
+                    if let Some(state) = down.get_mut(usize::from(id)) {
+                        *state = pressed;
+                    }
                 }
+                RemoteEvent::Wheel(n) => notches += n,
+                RemoteEvent::Text(t) => typed.extend(t.chars()),
             }
-            RemoteEvent::Wheel(n) => notches += n,
-            RemoteEvent::Text(t) => typed.extend(t.chars()),
         }
-    }
+        *down
+    };
     // The raw input `SendKeysAndText` 0x00514C90 reads: the typed characters (the keys' text, an input method's
     // commits, a test's typing) and the key records, the modifiers being what is held as each key goes.
+    let keyboard = world.resource::<ButtonInput<KeyCode>>();
     let held = |a: KeyCode, b: KeyCode| keyboard.pressed(a) || keyboard.pressed(b);
+    let shift = held(KeyCode::ShiftLeft, KeyCode::ShiftRight);
     let modifiers = keys::modifier_flags(
-        held(KeyCode::ShiftLeft, KeyCode::ShiftRight),
+        shift,
         held(KeyCode::ControlLeft, KeyCode::ControlRight),
         held(KeyCode::AltLeft, KeyCode::AltRight),
     );
-    let mut records: Vec<RawKey> = Vec::new();
-    for k in raw.keys.read() {
+    let records = &mut keep.records;
+    records.clear();
+    for k in raw.keys.read(world.resource()) {
         if let Some(code) = vk_of(k.key_code) {
             records.push(RawKey {
                 code,
@@ -268,15 +239,18 @@ fn drive_movies(
     }
     // The window's focus, as `HandleEvent` 0x009503F0 is told it: SetFocus (type 8) and KillFocus (type 9), to every
     // movie.
-    let focus_events: Vec<bool> = raw.focus.read().map(|f| f.focused).collect();
+    let focus_events = &mut keep.focus_events;
+    focus_events.clear();
+    focus_events.extend(raw.focus.read(world.resource()).map(|f| f.focused));
     // An input method's events. Under the Korean layout they are the exe's IME messages (type 14, `FUN_009D64C0`: a
     // composition shows in the text field and a result string is inserted); under another the exe leaves them
     // (answers 0) and a result is typed text.
     let layout = keyboard_layout();
     let korean = layout == paragon_gui::ime::KOREAN;
-    let mut ime_messages: Vec<(paragon_gui::ime::Message, paragon_gui::ime::ResultString)> = Vec::new();
-    for event in raw.ime.read() {
-        use paragon_gui::ime::{self, Message, ResultString};
+    let ime_messages = &mut keep.ime_messages;
+    ime_messages.clear();
+    for event in raw.ime.read(world.resource()) {
+        use paragon_gui::ime;
         let message = |message, wparam, lparam| Message {
             kind: 0,
             message,
@@ -316,11 +290,19 @@ fn drive_movies(
         }
     }
     // A press begins: whether the interface takes it is told below, by the movie it is over.
-    for &(id, down) in &button_events {
-        if down && let Some(took) = taken.1.get_mut(usize::from(id)) {
-            *took = false;
+    let mut taken = {
+        let mut taken = world.resource_mut::<GuiTaken>();
+        for &(id, down) in button_events.iter() {
+            if down && let Some(took) = taken.1.get_mut(usize::from(id)) {
+                *took = false;
+            }
         }
-    }
+        GuiTaken(taken.0, taken.1)
+    };
+    let tree = world.resource::<SharedTree>().clone();
+    let shared = world.resource::<Shared>().clone();
+    let lend = world.non_send::<Lend>().clone();
+    let sounds = world.resource::<crate::audio::gamesound::InterfaceSounds>().clone();
     let device = shared.0.device.lock().unwrap().clone();
     // The front screen: the last of the movies up that is not one of the HUD's; the message box's while one is up, and
     // never the popup layer's with none (its scene is up the whole run, core's `client_initialize_scenes`).
@@ -373,49 +355,47 @@ fn drive_movies(
         });
     }
     // `Input::IsDown` of the three mouse inputs (0x36 left, 0x37 middle, 0x38 right).
-    let [remote_left, remote_right, remote_middle] = remote.down;
-    let buttons = [
-        mouse.pressed(MouseButton::Left) || remote_left,
-        mouse.pressed(MouseButton::Middle) || remote_middle,
-        mouse.pressed(MouseButton::Right) || remote_right,
-    ];
+    let [left, right, middle] = pointer_buttons;
+    let [remote_left, remote_right, remote_middle] = remote_down;
+    let buttons = [left || remote_left, middle || remote_middle, right || remote_right];
     // The manager's drag list (`StartDragging` 0x005159A0 adds Tooltips, `StopDragging` 0x005129F0 removes it): a movie
     // that joins has the capture's buttons brought to the input's first (0x00515A33).
-    let dragging: Vec<usize> = if tree.lock().drag.active {
-        movies
-            .0
-            .iter()
-            .enumerate()
-            .filter(|(_, m)| m.name == "tooltips")
-            .map(|(i, _)| i)
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let mut moves: Vec<Call> = Vec::new();
-    for &movie in &dragging {
+    let dragging = &mut keep.dragging;
+    dragging.clear();
+    if tree.lock().drag.active {
+        dragging.extend(
+            movies
+                .0
+                .iter()
+                .enumerate()
+                .filter(|(_, m)| m.name == "tooltips")
+                .map(|(i, _)| i),
+        );
+    }
+    let drag_sync = &mut keep.drag_sync;
+    drag_sync.clear();
+    for &movie in dragging.iter() {
         if !keep.pointer.drag.contains(&movie) {
-            moves.extend(keep.pointer.start_dragging(movie, buttons)); // 0x0060F5A3
+            drag_sync.extend(keep.pointer.start_dragging(movie, buttons)); // 0x0060F5A3
         }
     }
-    keep.pointer.drag = dragging;
-    moves.extend(keep.pointer.send_mouse_moves(at, under, infos, buttons)); // 0x0051679A
+    std::mem::swap(&mut keep.pointer.drag, dragging);
+    let moves = keep.pointer.send_mouse_moves(at, under, infos, buttons); // 0x0051679A
     for (i, m) in movies.0.iter_mut().enumerate() {
         m.over = keep.pointer.hits().contains(&i);
     }
     // The movies each press and release of the frame goes to (`DispatchMouseDown` 0x00512340, `DispatchMouseUp`
     // 0x00512480); a press also makes the front the capture, which the next event then sees.
     let outside = cursor.is_none();
-    let event_targets: Vec<Vec<usize>> = button_events
-        .iter()
-        .map(|&(_, down)| {
-            if down {
-                keep.pointer.mouse_down_targets(outside) // 0x00512964
-            } else {
-                keep.pointer.mouse_up_targets(outside) // 0x00512972
-            }
-        })
-        .collect();
+    let event_targets = &mut keep.event_targets;
+    event_targets.clear();
+    event_targets.extend(button_events.iter().map(|&(_, down)| {
+        if down {
+            keep.pointer.mouse_down_targets(outside) // 0x00512964
+        } else {
+            keep.pointer.mouse_up_targets(outside) // 0x00512972
+        }
+    }));
     // The full-screen scenes closed since the last frame (`CloseScene` 0x00606650 → `GUISystem::CloseScreen`
     // 0x00523FF0): each movie is told below; a scene whose movie is not played has nothing to tell.
     let closed = tree.lock().full_screens.take_closed();
@@ -437,23 +417,8 @@ fn drive_movies(
         let t = tree.lock();
         t.loading_up && !t.loading_outro
     };
-    // What the step reads of the app, owned for it (the shared handles cloned), and what it writes, kept to be written
-    // once the world is back: the presses taken, the pictures of the movies resized.
-    let delta = time.delta_secs();
-    let shift = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
-    let mut taken = GuiTaken(taken.0, taken.1);
-    let mut resized: Vec<(bevy::asset::AssetId<Image>, _)> = Vec::new();
-    let shared = (*shared).clone();
-    let install = (*install).clone();
-    let talks = (*talks).clone();
-    let tree = (*tree).clone();
-    let calls = crate::ui::gui::GuiCalls(calls.0.clone());
-    let messages = (*messages).clone();
-    let sounds = (*sounds).clone();
-    let contexts = (*contexts).clone();
-    let registered = crate::ui::portrait::Registered(registered.0.clone());
-    let lend = (*lend).clone();
-    let paperdoll = paperdoll.as_deref().cloned();
+    let resized = &mut keep.resized;
+    resized.clear();
     // From here to the end of the movies' step the world is theirs to answer with.
     let lending = Lending::new(&lend, world, &mut keep.spare);
     let stepped = 'step: {
@@ -558,7 +523,19 @@ fn drive_movies(
                 let Some(device) = device.clone() else {
                     break 'step false;
                 };
-                let index = install.0.clone();
+                let (index, registered, talks, calls, messages, contexts) = lend
+                    .with(|lent| {
+                        let ecs = lent.world.ecs();
+                        (
+                            ecs.resource::<Install>().0.clone(),
+                            ecs.resource::<crate::ui::portrait::Registered>().0.clone(),
+                            ecs.resource::<Talks>().clone(),
+                            ecs.resource::<GuiCalls>().0.clone(),
+                            ecs.resource::<Messages>().0.clone(),
+                            ecs.resource::<crate::input::contexts::ContextCommands>().clone(),
+                        )
+                    })
+                    .expect("movie creation runs with the world lent");
                 let file = format!("{}.gfx", movie.name.trim_end_matches(".gfx"));
                 let mut movie_size = view;
                 // A new movie's scale is real speed (`GuiMovie::GuiMovie` 0x0051A040).
@@ -567,7 +544,7 @@ fn drive_movies(
                 let result = (|| {
                     let swf = converted(&index, &file)?;
                     // What a movie loads: other movies (the fonts), and pictures by `img://`.
-                    let pictures = RefCell::new(atlases(&index).fresh().with_registered(registered.0.clone()));
+                    let pictures = RefCell::new(atlases(&index).fresh().with_registered(registered));
                     let install = index.clone();
                     let files = Box::new(move |url: &str| {
                         let rest = url.strip_prefix("img://").or_else(|| url.strip_prefix("imgps://"));
@@ -598,12 +575,12 @@ fn drive_movies(
                         advanced: 0,
                         advances: advances.clone(),
                         install: index.clone(),
-                        talks: talks.clone(),
+                        talks,
                         tree: tree.clone(),
-                        calls: calls.0.clone(),
-                        messages: messages.0.clone(),
+                        calls,
+                        messages,
                         sounds: sounds.clone(),
-                        contexts: contexts.clone(),
+                        contexts,
                         movie: movie.name.clone(),
                         tags: crate::conversation::dialogue::talks::dialog_tags(&index),
                         lend: lend.clone(),
@@ -657,7 +634,7 @@ fn drive_movies(
             // The manager's moves for this movie (`SendMouseMoves`), before it is stepped as the update does
             // (0x00516760).
             if gui.is_ready() {
-                for call in &moves {
+                for call in drag_sync.iter().chain(&moves) {
                     if let Call::Move { movie: m, to } = call
                         && *m == i
                     {
@@ -688,11 +665,17 @@ fn drive_movies(
             // (gui::paperdoll.rs).
             if !movie.picture_bound {
                 movie.picture_bound = true;
-                if let Some(target) = paperdoll
-                    .as_ref()
-                    .filter(|_| PAPERDOLL_ART.iter().any(|(m, _)| *m == movie.name))
+                if PAPERDOLL_ART.iter().any(|(m, _)| *m == movie.name)
                     && let Some(device) = device.as_ref()
-                    && !gui.bind_bitmap(crate::ui::paperdoll::PICTURE, target.texture(&device.device))
+                    && let Some(texture) = lend
+                        .with(|lent| {
+                            lent.world
+                                .ecs()
+                                .get_resource::<crate::ui::paperdoll::FigureTarget>()
+                                .map(|target| target.texture(&device.device))
+                        })
+                        .flatten()
+                    && !gui.bind_bitmap(crate::ui::paperdoll::PICTURE, texture)
                 {
                     warn!(
                         "gui {}: no picture {} for the paperdoll",
@@ -864,19 +847,16 @@ fn drive_movies(
                 }
             }
             // The engine's calls into this movie (`InvokeCallbackMessage`, the message box's buttons, a screen's show).
-            let calls: Vec<Invoke> = {
+            {
                 let mut t = tree.lock();
                 for row in t.gui_sounds.drain(..) {
                     sounds.push(row, "Click");
                 }
-                let (mine, rest) = std::mem::take(&mut t.invokes)
-                    .into_iter()
-                    .partition(|c| c.movie == movie.name);
-                t.invokes = rest;
-                mine
-            };
-            let stopped = calls.iter().any(Invoke::is_stop_movie);
-            for call in calls {
+                keep.invokes
+                    .extend(t.invokes.extract_if(.., |call| call.movie == movie.name));
+            }
+            let stopped = keep.invokes.iter().any(Invoke::is_stop_movie);
+            for call in keep.invokes.drain(..) {
                 if call.is_stop_movie() {
                     continue;
                 }
@@ -938,7 +918,7 @@ fn drive_movies(
             if let Some((x, y)) = live
                 && (!button_events.is_empty() || notches != 0.0)
             {
-                for (&(id, down), targets) in button_events.iter().zip(&event_targets) {
+                for (&(id, down), targets) in button_events.iter().zip(event_targets.iter()) {
                     let slot = usize::from(id);
                     // The front, the drag list's other movies (0x0051243C, 0x00512573, 0x0051258A) and the capture
                     // other than the front (0x0051245F, 0x005125AB); a release outside the viewport goes to none
@@ -1001,7 +981,7 @@ fn drive_movies(
                 }
             }
             // `SyncButtons` on the capture, brought to the input's buttons (`SendMouseMoves`' last step).
-            for call in &moves {
+            for call in drag_sync.iter().chain(&moves) {
                 if let Call::Sync { movie: m, down } = call
                     && *m == i
                 {
@@ -1021,19 +1001,19 @@ fn drive_movies(
                     }
                 }
             }
-            for &focused in &focus_events {
+            for &focused in focus_events.iter() {
                 gui.set_focus(focused);
             }
             // The keys and the typed characters go to the movie in front under the pointer (`SendKeysAndText`
             // 0x00514C90).
             if keys_to == Some(i) {
-                for (message, result) in &ime_messages {
-                    gui.ime(*message, layout, result.clone());
+                for (message, result) in ime_messages.drain(..) {
+                    gui.ime(message, layout, result);
                 }
-                for c in keys::typed_characters(&typed, illegal) {
+                for c in keys::typed_characters(typed, illegal) {
                     gui.text_input(c);
                 }
-                for event in keys::key_events(&records) {
+                for event in keys::key_events(records) {
                     gui.key(event);
                 }
             }
@@ -1067,25 +1047,21 @@ fn drive_movies(
         true
     };
     drop(lending);
-    let Ok(After {
-        mut images,
-        taken: mut taken_now,
-        mut asked,
-        mut pointer_over,
-    }) = after.get_mut(world)
-    else {
-        return;
-    };
-    *taken_now = taken;
-    for (image, view) in resized {
-        if let Some(mut image) = images.get_mut(image) {
-            *image = blank_image(view);
+    ime_messages.clear();
+    *world.resource_mut::<GuiTaken>() = taken;
+    if !resized.is_empty() {
+        let mut images = world.resource_mut::<Assets<Image>>();
+        for (image, view) in resized.drain(..) {
+            if let Some(mut image) = images.get_mut(image) {
+                *image = blank_image(view);
+            }
         }
     }
     if !stepped {
         return;
     }
     // For the cursor's pick (controls.rs `update_cursor`): MouseOverInterface (0x00511420) and GUITargetedPlayer.
+    let mut pointer_over = world.resource_mut::<crate::ui::hud::PointerOverGui>();
     pointer_over.over = keep.pointer.over_interface(true);
     // The default cursor (`ScaleformManager::Update` 0x00516760): the capture movie's, else the topmost one under the
     // pointer's.
@@ -1121,35 +1097,33 @@ fn drive_movies(
         .and_then(|v| v.trim().parse::<i64>().ok())
         .and_then(paragon_core::gui::system::targeted_player);
     if talk_asked.is_some() {
-        asked.0 = talk_asked;
+        world.resource_mut::<TalkAsked>().0 = talk_asked;
     }
-    if let Some(member) = portrait_clicked {
-        let add = shift;
-        let world = rules::rules_mut(world);
-        if paragon_core::game::party::membership::members(world).contains(&member) {
-            let changed = paragon_core::game::party::selection::select(
-                &mut paragon_core::scripting::delivery::functions(world).game,
-                member,
-                add,
-            );
-            info!(
-                "portrait click: {} {}",
-                world.get(member).map_or("?", |o| o.tag.as_str()),
-                if changed { "selected" } else { "kept" }
-            );
-        }
+    if let Some(member) = portrait_clicked
+        && world
+            .resource::<paragon_core::game::party::PartyData>()
+            .membership
+            .active()
+            .contains(&member)
+    {
+        // Selecting a party member can synchronously run the member's ON_SELECT script.
+        let world = paragon_core::world::World::from_ecs_mut(world);
+        let changed = paragon_core::game::party::selection::select(
+            &mut paragon_core::scripting::delivery::functions(world).game,
+            member,
+            shift,
+        );
+        info!(
+            "portrait click: {} {}",
+            world.get(member).map_or("?", |o| o.tag.as_str()),
+            if changed { "selected" } else { "kept" }
+        );
     }
     // `HandleMessage_InvokeCallbackMessage` (0x0060ED40) finds the movie by name and calls it now, hidden or not, and
     // comes to nothing with none loaded: what the loop above has left of the callbacks.
-    let left = {
-        let mut t = tree.lock();
-        let (callbacks, rest): (Vec<Invoke>, Vec<Invoke>) = std::mem::take(&mut t.invokes)
-            .into_iter()
-            .partition(|c| c.argument.is_some());
-        t.invokes = rest;
-        callbacks
-    };
-    for call in left {
+    keep.invokes
+        .extend(tree.lock().invokes.extract_if(.., |call| call.argument.is_some()));
+    for call in keep.invokes.drain(..) {
         if let Some(gui) = movies
             .0
             .iter_mut()
@@ -1165,15 +1139,9 @@ fn drive_movies(
     // The posted stops the loop above has left (`HandleMessage_StopMovieMessage` 0x00511A50, delivered in the GUI
     // update after the movies' step): each stops the loaded movie of its name, hidden or not, and is dropped with none
     // loaded.
-    let stops = {
-        let mut t = tree.lock();
-        let (stops, rest): (Vec<Invoke>, Vec<Invoke>) = std::mem::take(&mut t.invokes)
-            .into_iter()
-            .partition(Invoke::is_stop_movie);
-        t.invokes = rest;
-        stops
-    };
-    for stop in stops {
+    keep.invokes
+        .extend(tree.lock().invokes.extract_if(.., |call| call.is_stop_movie()));
+    for stop in keep.invokes.drain(..) {
         if let Some(movie) = movies.0.iter_mut().find(|m| m.gui.is_some() && m.name == stop.movie) {
             stop_movie(movie, at);
         } else {

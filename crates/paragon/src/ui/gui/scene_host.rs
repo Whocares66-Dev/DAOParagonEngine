@@ -8,8 +8,14 @@ use crate::ui::gui::chargen_messages::CharGenState;
 use crate::ui::gui::movies::MovieNode;
 use crate::world::level::Install;
 use bevy::prelude::*;
-use paragon_core::gui::GameMode;
+use paragon_core::game::party::{PartyData, selection};
+use paragon_core::game_modes::game_mode_controller::GameModeController;
+use paragon_core::game_modes::game_mode_loading::LoadingRequest;
 use paragon_core::gui::full_screen::Screen;
+use paragon_core::gui::{GameMode, Interface, ModeData};
+use paragon_core::world::WorldState;
+use paragon_core::world::state::{effects_holder::Effects, object_table::Objects};
+use paragon_core::world::worldmap::WorldMap;
 
 /// The world behind a full-screen screen blurred and desaturated (da_blurdesaturate, switched on by the scene's
 /// book-frame bit): in over 0.25 s, out over 1 s (lib-agent-2), off on the book back's close (`GUIBookback::Close`
@@ -49,8 +55,8 @@ pub(super) fn screens(tree: Res<SharedTree>, mut nodes: Query<(&MovieNode, &mut 
 pub(super) fn hud_on_mode_change(
     tree: Option<Res<SharedTree>>,
     world: Option<rules::Rules>,
-    mut interface: Option<ResMut<paragon_core::gui::Interface>>,
-    mode: Option<Res<paragon_core::game_modes::game_mode_controller::GameModeController>>,
+    mut interface: Option<ResMut<Interface>>,
+    mode: Option<Res<GameModeController>>,
     mut last_training: Local<Option<i32>>,
     mut menu_was_up: Local<bool>,
 ) {
@@ -90,29 +96,22 @@ pub(super) fn scene_events(world: &mut World) {
     let up = scene_snapshot(&tree.lock());
     let shown = |scene: &i32| up.iter().flatten().any(|&(id, _)| id == *scene);
     if world
-        .resource::<paragon_core::gui::Interface>()
+        .resource::<Interface>()
         .gui_shown
         .iter()
         .any(|scene| !shown(scene))
     {
-        world
-            .resource_mut::<paragon_core::gui::Interface>()
-            .gui_shown
-            .retain(|scene| {
-                if shown(scene) {
-                    true
-                } else {
-                    debug!("gui: scene {scene} hidden");
-                    false
-                }
-            });
+        world.resource_mut::<Interface>().gui_shown.retain(|scene| {
+            if shown(scene) {
+                true
+            } else {
+                debug!("gui: scene {scene} hidden");
+                false
+            }
+        });
     }
     for (scene, container) in up.into_iter().flatten() {
-        if world
-            .resource::<paragon_core::gui::Interface>()
-            .gui_shown
-            .contains(&scene)
-        {
+        if world.resource::<Interface>().gui_shown.contains(&scene) {
             continue;
         }
         rules::with_game(world, |f| paragon_core::gui::system::gui_opened(f, scene, container));
@@ -165,12 +164,26 @@ fn scene_snapshot(
 pub struct QuickSaveKey(pub(super) bool);
 
 /// The Saving scene's state between the save (saving.rs) and the tree the movie is shown by, and the quicksave key.
-pub(super) fn saving_scene(world: &mut World) {
-    let tree = world.resource::<SharedTree>().clone();
-    if std::mem::take(&mut world.resource_mut::<QuickSaveKey>().0) {
-        crate::save::saving::quicksave(world);
+pub(super) fn saving_scene(
+    tree: Res<SharedTree>,
+    mut key: ResMut<QuickSaveKey>,
+    saving: ResMut<crate::save::saving::Saving>,
+    mut commands: Commands,
+) {
+    if key.0 {
+        key.0 = false;
+        // A quicksave can run MODULE_PRESAVE. Publish the scene after that handler returns.
+        let tree = tree.clone();
+        commands.queue(move |world: &mut World| {
+            crate::save::saving::quicksave(world);
+            sync_saving_scene(&tree, world.resource_mut::<crate::save::saving::Saving>());
+        });
+    } else {
+        sync_saving_scene(&tree, saving.into());
     }
-    let mut saving = world.resource_mut::<crate::save::saving::Saving>();
+}
+
+fn sync_saving_scene(tree: &SharedTree, mut saving: Mut<crate::save::saving::Saving>) {
     let mut t = tree.lock();
     if std::mem::take(&mut t.saving_key_frame) {
         saving.screen.key_frame = true;
@@ -216,17 +229,102 @@ pub(super) fn quit_asked(tree: Res<SharedTree>, mut exit: MessageWriter<AppExit>
     }
 }
 
-/// The GUI mode as the screens make it (core's [`paragon_core::gui::tree::Tree::follow_gui_mode`]): asked for by a
-/// screen up, finished by the last going, its enter's default character selected and its leave's screens popped.
-/// Exclusive: the mode's request and its enter and leave are rules over the whole world.
-pub(super) fn screen_pause(world: &mut World, mut follow: Local<paragon_core::gui::full_screen::GuiModeFollow>) {
-    let Some(tree) = world.get_resource::<SharedTree>().cloned() else {
+// Keep the host's screen-stack rules in step with Tree::follow_gui_mode.
+const IN_GAME: u8 = 2;
+const SUMMON_LINK: i32 = 0x3F1;
+
+/// What the screens asked of the GUI mode, and whether that mode has entered since the request.
+#[derive(Default)]
+pub(super) struct GuiModeFollow {
+    asked: bool,
+    entered: bool,
+    over_death: bool,
+}
+
+/// Follow the full-screen stack and report its panels before filing a mode change.
+pub(super) fn screen_pause(
+    state: Option<Res<WorldState>>,
+    tree: Option<Res<SharedTree>>,
+    mut mode: Option<ResMut<GameModeController>>,
+    mut interface: Option<ResMut<Interface>>,
+    map: Option<Res<WorldMap>>,
+    party: Option<Res<PartyData>>,
+    objects: Option<Res<Objects>>,
+    effects: Query<&Effects>,
+    mut follow: Local<GuiModeFollow>,
+    mut commands: Commands,
+) {
+    let (Some(_), Some(tree), Some(mode), Some(interface), Some(map), Some(party), Some(objects)) =
+        (state, tree, mode.as_mut(), interface.as_mut(), map, party, objects)
+    else {
         return;
     };
-    if !rules::has_rules(world) {
+    let mut tree = tree.lock();
+    let current = mode.mode();
+    let any_screen = tree.any_screen();
+    follow.over_death = paragon_core::game_modes::screens::pushed_over_death(follow.over_death, current, any_screen);
+    let asks = tree.front_end == IN_GAME
+        && (tree.full_screens.ids().contains(&Screen::PopupLayer)
+            || (!matches!(tree.full_screens.base(), Screen::PartyPicker | Screen::LevelUp)
+                && any_screen
+                && !follow.over_death));
+    let panel_shown = tree.is_full_screen_panel_shown();
+    if interface.full_screen_panel != panel_shown {
+        interface.full_screen_panel = panel_shown;
+    }
+    if std::mem::replace(&mut follow.asked, asks) != asks {
+        follow.entered = false;
+        if asks && current != GameMode::Gui {
+            mode.set_game_mode(GameMode::Gui, false, None);
+        } else if !asks && current == GameMode::Gui {
+            // Core owns the GUI mode's private finished flag.
+            commands.queue(|world: &mut World| {
+                paragon_core::world::World::from_ecs_mut(world).finish_gui_mode();
+            });
+        }
         return;
     }
-    tree.lock().follow_gui_mode(rules::rules_mut(world), &mut follow);
+    if !asks {
+        return;
+    }
+    if current == GameMode::Gui && !follow.entered {
+        follow.entered = true;
+        let controlled = selection::controlled(&party);
+        let redirect = objects
+            .entity(controlled)
+            .and_then(|entity| effects.get(entity).ok())
+            .and_then(|effects| summoned_default(&party, controlled, effects));
+        tree.select_default_character(redirect);
+    } else if current != GameMode::Gui && follow.entered {
+        follow.entered = false;
+        let map_loading = current == GameMode::Loading && interface.loading_world_map_asked;
+        if !paragon_core::gui::system::keeps_world_map_up(
+            map_loading,
+            tree.up(Screen::WorldMap),
+            map.travel_state().number(),
+        ) {
+            tree.pop_full_screens();
+        }
+    }
+}
+
+/// The GUI mode selects a controlled party summon's summoner when it has exactly one summon link.
+fn summoned_default(party: &PartyData, controlled: u32, effects: &Effects) -> Option<u32> {
+    use paragon_core::scripting::value::OBJECT_INVALID;
+
+    if !party.membership.pool().contains(&controlled) {
+        return None;
+    }
+    let mut links = effects
+        .with_invalid()
+        .iter()
+        .filter(|effect| effect.kind == SUMMON_LINK);
+    let link = links.next()?;
+    if links.next().is_some() {
+        return None;
+    }
+    let summoner = *link.script.objects().first()?;
+    (summoner != controlled && summoner != OBJECT_INVALID).then_some(summoner)
 }
 
 /// `GameModeExplore::Enter` (0x0070E820, the combat mode's enter too) has the GUI system select its default character
@@ -240,44 +338,53 @@ pub(super) fn explore_select_default(tree: Res<SharedTree>) {
 /// The front end's steps the engine takes outside the movies: the module's load New Game asked for (MODULE_LOAD and
 /// MODULE_START sent to the module, whose start plays the intro), creation opened when a script starts it
 /// (StartCharGen, mode 0, at the intro's end: sp_module_start's `GEN_START_CHARGEN`, DAOLib dev/CHARGEN.md), and the
-/// hero list the menu's Load Game and Resume are enabled by. (The screens the menu pushes show its buttons again
-/// themselves as they close: SaveLoad.as:295, the options' likewise.) Then character creation's mode as it is entered
-/// and left (`chargen_mode`). Exclusive: creation's mode entered is a rule over the whole world.
-pub(super) fn front_end(world: &mut World, mut listed: Local<bool>, mut in_chargen: Local<bool>) {
-    let (Some(tree), Some(module), Some(video)) = (
-        world.get_resource::<SharedTree>().cloned(),
-        world.get_resource::<crate::world::level::module_events::ModuleLoaded>(),
-        world.get_resource::<crate::ui::video::Movies>(),
-    ) else {
+/// hero list the menu's Load Game and Resume are enabled by. Then follow character creation's mode.
+pub(super) fn front_end(
+    tree: Option<Res<SharedTree>>,
+    module: Option<Res<crate::world::level::module_events::ModuleLoaded>>,
+    video: Option<Res<crate::ui::video::Movies>>,
+    p: FrontEndState,
+    mut listed: Local<bool>,
+    mut in_chargen: Local<bool>,
+    mut commands: Commands,
+) {
+    let (Some(tree), Some(module), Some(video)) = (tree, module, video) else {
         return;
     };
-    let (held, busy) = (module.held, video.busy());
-    if !rules::has_rules(world)
-        || !world.contains_resource::<Install>()
-        || !world.contains_resource::<Talks>()
-        || !world.contains_resource::<CharGenState>()
-    {
+    let FrontEndState {
+        state,
+        install,
+        talks,
+        mode,
+        interface,
+        party,
+        chargen,
+    } = p;
+    let (Some(_), Some(_), Some(_), Some(mut mode), Some(mut interface), Some(party), Some(mut chargen)) =
+        (state, install, talks, mode, interface, party, chargen)
+    else {
         return;
+    };
+    let request = interface.start_chargen;
+    if request.is_some() {
+        interface.start_chargen = None;
     }
-    // The world is borrowed to write only for a request, a New Game or creation's mode entered: the other frames leave
-    // it unchanged.
-    let request = world
-        .resource_mut::<paragon_core::gui::Interface>()
-        .start_chargen
-        .take();
     let front = {
         let mut t = tree.lock();
-        t.movie_playing = busy;
-        // New Game's module load asked for (`CClientExoApp::LoadModule` 0x005D95C0, a kind 8 request): the loading
-        // mode's routine makes it (savegame::loading::new_game_routine).
-        if std::mem::take(&mut t.module_asked) && held {
-            rules::rules_mut(world).ask_new_game();
+        t.movie_playing = video.busy();
+        // New Game's module load is a forced kind 8 request.
+        if std::mem::take(&mut t.module_asked) && module.held {
+            mode.set_game_mode(
+                GameMode::Loading,
+                true,
+                Some(ModeData::Loading(LoadingRequest::Game { from_save: false })),
+            );
         }
         match request {
             Some((_, 0)) if t.front_end == 3 => {
                 t.front_end = 1;
-                t.chargen_import = world.resource::<paragon_core::gui::Interface>().chargen_import_enabled;
-                *world.resource_mut::<CharGenState>() = CharGenState::default();
+                t.chargen_import = interface.chargen_import_enabled;
+                *chargen = CharGenState::default();
                 crate::creature::character::make_head(None);
                 info!("front end: character creation");
             }
@@ -296,18 +403,33 @@ pub(super) fn front_end(world: &mut World, mut listed: Local<bool>, mut in_charg
     // The hero list, and its first character chosen, as the start menu comes up (GameModePregame's start, 0x0064CB50 →
     // 0x006D0720).
     if front == 0 && !*listed {
-        let reset = crate::ui::saves::Choose::ResetForPregame;
-        let (install, talks) = (world.resource::<Install>(), world.resource::<Talks>());
-        crate::ui::saves::refresh(&tree, rules::rules(world), &install.0, talks, reset); // CALL 0x0064CC20
+        commands.queue(|world: &mut World| {
+            crate::ui::saves::refresh(
+                world.resource::<SharedTree>(),
+                rules::rules(world),
+                &world.resource::<Install>().0,
+                world.resource::<Talks>(),
+                crate::ui::saves::Choose::ResetForPregame,
+            );
+        });
     }
     *listed = front == 0;
-    let now = world
-        .resource::<paragon_core::game_modes::game_mode_controller::GameModeController>()
-        .mode()
-        == GameMode::CharGen;
-    if now != *in_chargen {
-        chargen_mode(&tree, rules::rules_mut(world), &mut in_chargen);
+    let now = mode.mode() == GameMode::CharGen;
+    if now && !*in_chargen {
+        chargen_entered(&tree, selection::controlled(&party), &mut interface);
     }
+    *in_chargen = now;
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct FrontEndState<'w> {
+    state: Option<Res<'w, WorldState>>,
+    install: Option<Res<'w, Install>>,
+    talks: Option<Res<'w, Talks>>,
+    mode: Option<ResMut<'w, GameModeController>>,
+    interface: Option<ResMut<'w, Interface>>,
+    party: Option<Res<'w, PartyData>>,
+    chargen: Option<ResMut<'w, CharGenState>>,
 }
 
 /// Character creation's mode (11, `GameModeCharGen`) as the host sees it entered, the controller's switch having made
@@ -323,20 +445,15 @@ pub(super) fn front_end(world: &mut World, mut listed: Local<bool>, mut in_charg
 /// A creation the front end did not open (front_end not 1: the hero PARAGON_NEW_GAME makes, which has no creation
 /// screen) has no screen whose hide (`HideFullScreenGUIMessage` 0x0060B2E0) finishes the mode, so it is finished at its
 /// enter (`World::finish_chargen`), and the controller's next update leaves it.
-fn chargen_mode(tree: &SharedTree, world: &mut paragon_core::world::World, inside: &mut bool) {
-    let now = world.game_mode_controller().mode() == GameMode::CharGen;
-    if now && !*inside {
-        let mut t = tree.lock();
-        let enter = paragon_core::gui::mode_effects::game_mode_char_gen_entered(world, &mut t);
-        if enter.screen == Screen::LevelUp.id() {
-            t.full_screens.show_only(Screen::LevelUp);
-            world.interface_mut().open_container = None;
-        } else if t.front_end != 1 {
-            drop(t);
-            world.finish_chargen(true);
-        }
+fn chargen_entered(tree: &SharedTree, controlled: u32, interface: &mut Interface) {
+    let mut tree = tree.lock();
+    tree.set_selected_char(Some(controlled));
+    if interface.chargen.entered().screen == Screen::LevelUp.id() {
+        tree.full_screens.show_only(Screen::LevelUp);
+        interface.open_container = None;
+    } else if tree.front_end != 1 {
+        interface.chargen.finish();
     }
-    *inside = now;
 }
 
 #[cfg(test)]
@@ -493,15 +610,14 @@ mod tests {
     #[test]
     fn creations_mode_pauses_the_world_but_not_its_figure_and_its_leave_unpauses() {
         let (tree, mut world) = chargen_asked(1, false, false);
-        let mut inside = false;
-        chargen_mode(&tree, &mut world, &mut inside);
+        let controlled = selection::controlled(world.party_state());
+        chargen_entered(&tree, controlled, world.interface_mut());
         assert!(world.paused());
         assert!(!world.clock().animation_pause.paused(), "creation's figure moves");
         assert!(!world.interface().chargen.finished, "the creation screen ends it");
         assert!(world.finish_chargen(true));
         world.tick(0.0);
         assert_eq!(world.game_mode_controller().mode(), GameMode::Explore);
-        chargen_mode(&tree, &mut world, &mut inside);
         assert!(!world.paused());
     }
 
@@ -511,13 +627,12 @@ mod tests {
     #[test]
     fn a_level_up_entered_paused_shows_its_screen_and_leaves_the_game_paused() {
         let (tree, mut world) = chargen_asked(2, true, true);
-        let mut inside = false;
-        chargen_mode(&tree, &mut world, &mut inside);
+        let controlled = selection::controlled(world.party_state());
+        chargen_entered(&tree, controlled, world.interface_mut());
         assert_eq!(tree.lock().full_screens.base(), Screen::LevelUp);
         assert!(world.clock().animation_pause.paused());
         assert!(world.finish_chargen(true));
         world.tick(0.0);
-        chargen_mode(&tree, &mut world, &mut inside);
         assert_eq!(world.game_mode_controller().mode(), GameMode::Explore);
         assert!(world.paused());
     }
@@ -527,12 +642,11 @@ mod tests {
     #[test]
     fn a_creation_with_no_screen_up_is_finished_at_its_enter() {
         let (tree, mut world) = chargen_asked(2, false, false);
-        let mut inside = false;
-        chargen_mode(&tree, &mut world, &mut inside);
+        let controlled = selection::controlled(world.party_state());
+        chargen_entered(&tree, controlled, world.interface_mut());
         assert!(world.interface().chargen.finished);
         world.tick(0.0);
         assert_eq!(world.game_mode_controller().mode(), GameMode::Explore);
-        chargen_mode(&tree, &mut world, &mut inside);
         assert!(!world.paused());
     }
 
@@ -560,7 +674,7 @@ mod tests {
         assert!(!rules::rules(app.world()).interface().hud_closed, "hidden, not closed");
         assert!(!rules::rules(app.world()).interface().tutorials.enabled);
         // Only the show does it: the menu left up, a tutorial switched back on stays on.
-        rules::rules_mut(app.world_mut()).interface_mut().tutorials.enabled = true;
+        app.world_mut().resource_mut::<Interface>().tutorials.enabled = true;
         app.update();
         assert!(rules::rules(app.world()).interface().tutorials.enabled);
     }
@@ -579,7 +693,7 @@ mod tests {
     /// then the head of the world's frame as `world_pass::world_frame` makes it: the controller's update.
     fn gui_mode_app(tree: &SharedTree) -> App {
         fn frame_head(world: &mut World) {
-            rules::rules_mut(world).update_game_mode(&mut NoHost);
+            paragon_core::world::World::from_ecs_mut(world).update_game_mode(&mut NoHost);
         }
         let mut app = App::new();
         rules::rules_into(app.world_mut(), paragon_core::world::World::default());
@@ -619,7 +733,7 @@ mod tests {
     fn game_mode_gui_enter_0x007187d0_keeps_a_pause_already_there() {
         let tree = tree_with(Screen::Inventory);
         let mut app = gui_mode_app(&tree);
-        rules::rules_mut(app.world_mut()).set_paused(true);
+        paragon_core::world::World::from_ecs_mut(app.world_mut()).set_paused(true);
         app.update();
         assert_eq!(mode(&app), GameMode::Gui);
         assert!(paused(&app));
@@ -654,6 +768,55 @@ mod tests {
         app.update();
         assert_eq!(mode(&app), GameMode::Gui);
         assert_eq!(tree.lock().selected_char, None);
+    }
+
+    #[test]
+    fn gui_mode_uses_the_controlled_summons_single_link_including_invalid_effects() {
+        use paragon_core::game::data_arrays::{DataArrays, Lists};
+        use paragon_core::game::effects::EffectData;
+        use paragon_core::game::party::membership::{ACTIVE, set_follower_state};
+        use paragon_core::math::Vec3;
+        use paragon_core::world::state::object::ObjectType;
+
+        for link_count in [0, 1, 2] {
+            let tree = tree_with(Screen::Inventory);
+            let mut app = gui_mode_app(&tree);
+            let world = paragon_core::world::World::from_ecs_mut(app.world_mut());
+            let area = world.module();
+            let summoner = world.add(ObjectType::Creature, "summoner", "", area, Vec3::ZERO);
+            let summon = world.add(ObjectType::Creature, "summon", "", area, Vec3::ZERO);
+            set_follower_state(world, summon, ACTIVE);
+            selection::restore_selected(world, summon, summoner);
+            let link = EffectData {
+                kind: SUMMON_LINK,
+                script: DataArrays::from(Lists {
+                    objects: vec![summoner],
+                    ..Default::default()
+                }),
+                invalid: true,
+                ..Default::default()
+            };
+            *world.effects_mut(summon).unwrap() = vec![link; link_count].into();
+
+            app.update();
+            app.update();
+            assert_eq!(mode(&app), GameMode::Gui);
+            assert_eq!(tree.lock().selected_char, (link_count == 1).then_some(summoner));
+        }
+    }
+
+    #[test]
+    fn ui_plugins_build_in_the_frame_schedule() {
+        let mut app = App::new();
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        app.add_plugins((
+            bevy::asset::AssetPlugin::default(),
+            crate::frame::FrameOrderPlugin,
+            crate::ui::gui::GuiPlugin(Vec::new()),
+            crate::ui::video::VideoPlugin,
+        ));
+        app.world_mut()
+            .schedule_scope(Update, |world, schedule| schedule.initialize(world).unwrap());
     }
 
     /// The book backing after `message` is given a fresh tree whose backing is `before`, with no travel: whether the

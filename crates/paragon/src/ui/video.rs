@@ -35,7 +35,6 @@
 //! 0x0064CB50 (at 0x0064CCE2)).
 
 use crate::audio::audio_device::AddDeviceAudio;
-use crate::scripting::rules;
 use crate::world::level::Install;
 use bevy::audio::{ChannelCount, Decodable, SampleRate, Source};
 use bevy::image::ImageSampler;
@@ -43,7 +42,8 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::window::PrimaryWindow;
 use paragon_assets::{Decoded, Video, VideoInfo};
-use paragon_core::gui::GameMode;
+use paragon_core::gui::{GameMode, Interface};
+use paragon_core::world::World as RulesWorld;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
@@ -381,8 +381,8 @@ pub fn start_up(world: &mut World) {
 fn start_with(world: &mut World, names: Vec<String>) {
     // `PlayStartupMovies` 0x006DC730: false with no list or the no-movies byte set, and the game goes to the start
     // menu.
-    // Called synchronously by main before schedules run; keep this public startup API intact.
-    let rules = rules::rules_mut(world);
+    // Main calls this synchronously before the schedules run.
+    let rules = RulesWorld::from_ecs_mut(world);
     if !rules.play_startup_movies(&names) {
         info!("start-up movies: none");
         rules.return_to_start_menu(false);
@@ -399,8 +399,11 @@ fn start_with(world: &mut World, names: Vec<String>) {
 
 /// The script's queue (`GameModeMovie::QueueMovie` 0x006DC660 queues at once, whatever the mode; the mode's Update
 /// plays it). Drained every frame, nearly always empty.
-fn take(mut movies: ResMut<Movies>, mut interface: ResMut<paragon_core::gui::Interface>) {
-    for name in std::mem::take(&mut interface.movies) {
+fn take(mut movies: ResMut<Movies>, mut interface: ResMut<Interface>) {
+    if interface.movies.is_empty() {
+        return;
+    }
+    for name in interface.movies.drain(..) {
         movies.push(Request {
             name,
             origin: Origin::Script,
@@ -469,7 +472,7 @@ struct PlayFrame<'w, 's> {
 fn play(
     mut frame: PlayFrame,
     mode: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
-    mut interface: ResMut<paragon_core::gui::Interface>,
+    mut interface: ResMut<Interface>,
     mut sounds: MessageWriter<paragon_core::gui::sound::SoundRequest>,
 ) {
     let movie_mode = mode.mode() == GameMode::Movie;
@@ -486,7 +489,8 @@ fn play(
         });
         interface.movie.finish();
         if std::mem::take(&mut interface.movie.return_to_start_menu) {
-            commands.queue(|world: &mut World| rules::rules_mut(world).return_to_start_menu(false));
+            // Unpausing goes through core's training-mode gate and can refresh its popup.
+            commands.queue(|world: &mut World| RulesWorld::from_ecs_mut(world).return_to_start_menu(false));
         }
     }
 }
@@ -882,6 +886,7 @@ mod tests {
 #[cfg(test)]
 mod start_tests {
     use super::*;
+    use crate::scripting::rules;
 
     fn app() -> App {
         let mut app = App::new();
@@ -897,7 +902,7 @@ mod start_tests {
     #[test]
     fn no_list_goes_to_the_start_menu_unpaused() {
         let mut app = app();
-        rules::rules_mut(app.world_mut()).set_paused(true);
+        RulesWorld::from_ecs_mut(app.world_mut()).set_paused(true);
         let before = rules::rules(app.world()).game_mode_controller().mode();
         start_with(app.world_mut(), Vec::new());
         {
@@ -925,7 +930,7 @@ mod start_tests {
         assert!(app.world().resource::<Movies>().queue.is_empty());
         assert!(!rules::rules(app.world()).interface().movie.return_to_start_menu);
         // The controller's update takes it (0x00641F9A).
-        rules::rules_mut(app.world_mut()).tick(0.0);
+        RulesWorld::from_ecs_mut(app.world_mut()).tick(0.0);
         let world = rules::rules(app.world());
         assert_eq!(world.game_mode_controller().mode(), GameMode::Pregame);
         assert!(!world.paused());
@@ -954,7 +959,7 @@ mod start_tests {
             assert!(world.interface().movie.active, "+0x84 set (0x006DC713)");
         }
         // Filed (0x006DC6D0); the controller's update takes it (0x00641F9A).
-        rules::rules_mut(app.world_mut()).tick(0.0);
+        RulesWorld::from_ecs_mut(app.world_mut()).tick(0.0);
         assert_eq!(rules::rules(app.world()).game_mode_controller().mode(), GameMode::Movie);
         let movies = app.world().resource::<Movies>();
         let names: Vec<&str> = movies.queue.iter().map(|r| r.name.as_str()).collect();
