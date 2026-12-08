@@ -18,6 +18,7 @@ use crate::tables::abi_base;
 use crate::world::World;
 use crate::world::game::Data;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// The numbers a script and the interface see for the types (script.ldf's `ABILITY_TYPE_TALENT`, `_SPELL`, `_SKILL`,
 /// `_ITEM`).
@@ -84,10 +85,7 @@ impl AbilityType {
 /// entity, which a drawing's `Draws` names. A write marks this component changed, not the object.
 #[derive(Clone, Debug, Default, PartialEq, bevy_ecs::component::Component)]
 pub struct Abilities {
-    talents: Vec<i32>,
-    spells: Vec<i32>,
-    skills: Vec<i32>,
-    items: Vec<i32>,
+    lists: Option<Arc<[Vec<i32>; 4]>>,
     /// The cooldowns' timers (stats +0xF4).
     pub(super) cooldowns: Cooldowns,
     /// The weapon style the passives stand put on for (stats +0x1B8; the constructor's 0xFF, no style, at 0x0071EA8F).
@@ -123,21 +121,18 @@ pub fn reapply_animation_trees(world: &World, creature: u32) -> Vec<crate::world
 impl Abilities {
     /// One type's list, in the order given.
     pub fn of_type(&self, kind: AbilityType) -> &[i32] {
-        match kind {
-            AbilityType::Talent => &self.talents,
-            AbilityType::Spell => &self.spells,
-            AbilityType::Skill => &self.skills,
-            AbilityType::Item => &self.items,
-        }
+        self.lists
+            .as_deref()
+            .map_or(&[], |lists| lists[kind as usize].as_slice())
     }
 
     fn of_type_mut(&mut self, kind: AbilityType) -> &mut Vec<i32> {
-        match kind {
-            AbilityType::Talent => &mut self.talents,
-            AbilityType::Spell => &mut self.spells,
-            AbilityType::Skill => &mut self.skills,
-            AbilityType::Item => &mut self.items,
-        }
+        &mut Arc::make_mut(self.lists.get_or_insert_with(Default::default))[kind as usize]
+    }
+
+    /// Keep the original lists while a passive update can call back into the world.
+    pub(super) fn snapshot(&self) -> Option<Arc<[Vec<i32>; 4]>> {
+        self.lists.clone()
     }
 
     /// Whether the creature holds the ability (`HasAbility` 0x0071BEC0 asked with the ability's own type: an ability is
@@ -158,28 +153,26 @@ impl Abilities {
     /// The talents, then the spells, then the skills (`GetAbilityList` 0x0071D920's type 0; the tactics' list
     /// 0x007AED50).
     pub(crate) fn talents_spells_skills(&self) -> Vec<i32> {
-        AbilityType::NOT_ITEMS
-            .into_iter()
-            .flat_map(|kind| self.of_type(kind).iter().copied())
-            .collect()
+        let lists = AbilityType::NOT_ITEMS.map(|kind| self.of_type(kind));
+        let mut abilities = Vec::with_capacity(lists.iter().map(|list| list.len()).sum());
+        for list in lists {
+            abilities.extend_from_slice(list);
+        }
+        abilities
     }
 
-    /// The ability appended to its type's list unless it is held there; whether it was new (`FindOrAppend` 0x0076B540).
+    /// The ability appended to its type's list after the caller checked that it is new.
     /// This is the list's own step only: a creature is given an ability through [`super::giving`], which does the rest.
-    pub(super) fn push(&mut self, kind: AbilityType, ability: i32) -> bool {
-        let list = self.of_type_mut(kind);
-        if list.contains(&ability) {
-            return false;
-        }
-        list.push(ability);
-        true
+    pub(super) fn push(&mut self, kind: AbilityType, ability: i32) {
+        self.of_type_mut(kind).push(ability);
     }
 
     /// A test's creature given an ability as `AddAbility` files it, in its type's list with its timer, and nothing else
     /// of the flow (no passive, no tree, no party tracking).
     #[cfg(test)]
     pub(crate) fn give(&mut self, kind: AbilityType, ability: i32) {
-        if self.push(kind, ability) {
+        if !self.of_type(kind).contains(&ability) {
+            self.push(kind, ability);
             self.cooldowns.find_or_create(ability, "");
         }
     }
@@ -207,10 +200,15 @@ impl Abilities {
     /// The ability erased from its type's list, the others keeping their order (`VectorRemoveValue` 0x004E9640);
     /// whether it was there.
     pub(super) fn erase(&mut self, kind: AbilityType, ability: i32) -> bool {
+        let Some(index) = self.of_type(kind).iter().position(|&a| a == ability) else {
+            return false;
+        };
         let list = self.of_type_mut(kind);
-        let before = list.len();
-        list.retain(|&a| a != ability);
-        list.len() != before
+        list.remove(index);
+        if self.iter().next().is_none() {
+            self.lists = None;
+        }
+        true
     }
 
     /// The cooldowns' timers, for the readers: the scripts, the gate, the quickbar.

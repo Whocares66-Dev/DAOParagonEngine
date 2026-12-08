@@ -171,7 +171,7 @@ pub fn queue_new_command(
         return false;
     }
     command.id = game.world.next_command_id();
-    queue_command(game, object, command, behaviour, front)
+    enqueue(game, object, command, behaviour, front)
 }
 
 /// `CCObject::QueueCommand` (0x0073CD10): the command filed as it is, its id kept. A player's (`player_issued`, its
@@ -189,6 +189,10 @@ pub(crate) fn queue_command(
     if game.world.get(object).is_none() {
         return false;
     }
+    enqueue(game, object, command, behaviour, front)
+}
+
+fn enqueue(game: &mut Game<'_>, object: u32, command: CommandData, behaviour: i32, front: bool) -> bool {
     if command.player_issued {
         player_command_added(game, object, command.kind);
     }

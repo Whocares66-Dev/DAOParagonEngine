@@ -26,7 +26,7 @@ use crate::tables::{abi_base, passive_abilities};
 use crate::world::World;
 use crate::world::creature::life;
 use crate::world::game::Data;
-use crate::world::properties::set::CreatureProperties;
+use crate::world::properties::set::{CreatureProperties, List};
 use crate::world::properties::{CURRENT, MODIFIER, TOTAL};
 
 /// How a creature wields its weapons, for the conditional passives (`GetWeaponStyleCondition` 0x0071A0C0); a script and
@@ -89,30 +89,38 @@ pub enum Direction {
 /// or the first Modifier the row lacks (0x0071B8FB). Every pair the walk reaches is answered, an amount of 0 too: the
 /// exe adds each (`AddModifier` 0x0071B2D0 with flag 1), which puts a depletable's current back within its total
 /// (0x0079C8B0) and tells health, whatever the amount.
-fn passive_of(tables: &dyn Data, ability: i32, style: WeaponStyle) -> impl Iterator<Item = (i32, f32)> + use<> {
-    let row = abi_base::passive_id(tables, ability);
-    let (factor, pairs) = if row == 0 {
-        (0.0, [(0, None); 3])
-    } else {
-        let conditional = passive_abilities::conditional(tables, row);
-        let factor = if conditional == 0 || style.bit().is_some_and(|bit| conditional & bit != 0) {
+struct Passive {
+    conditional: i32,
+    pairs: [(i32, Option<f32>); 3],
+}
+
+impl Passive {
+    fn read(tables: &dyn Data, ability: i32) -> Option<Self> {
+        let row = abi_base::passive_id(tables, ability);
+        (row != 0).then(|| Self {
+            conditional: passive_abilities::conditional(tables, row),
+            pairs: passive_abilities::pairs(tables, row),
+        })
+    }
+
+    fn amounts(&self, style: WeaponStyle) -> impl Iterator<Item = (i32, f32)> + use<> {
+        let factor = if self.conditional == 0 || style.bit().is_some_and(|bit| self.conditional & bit != 0) {
             1.0
         } else {
             0.0
         };
-        (factor, passive_abilities::pairs(tables, row))
-    };
-    pairs
-        .into_iter()
-        // 0x0071B8FB: a Prop of 0, or a Modifier the row lacks, ends the walk.
-        .map_while(move |(property, amount)| Some((property, amount.filter(|_| property != 0)? * factor)))
+        self.pairs
+            .into_iter()
+            // 0x0071B8FB: a Prop of 0, or a Modifier the row lacks, ends the walk.
+            .map_while(move |(property, amount)| Some((property, amount.filter(|_| property != 0)? * factor)))
+    }
 }
 
 /// Whether a health passive put on raises the current with it: the property is health, the maximum (health's total,
 /// truncated: `CCCreature::GetMaxHealth` 0x006AB530) moved with the pair, and the current after the add, truncated, is
 /// the maximum from before it (0x0071B873..0x0071B897). So a creature at full health stays full.
-fn tops_up(property: i32, max_before: i32, max_after: i32, current_after: i32) -> bool {
-    property == HEALTH && max_before != max_after && current_after == max_before
+fn tops_up(max_before: i32, max_after: i32, current_after: i32) -> bool {
+    max_before != max_after && current_after == max_before
 }
 
 /// An ability's passive put on or taken off for `style` (`CCCreatureStats::ApplyPassive` 0x0071B600): each pair in
@@ -126,6 +134,12 @@ pub(crate) fn apply_passive(
     style: WeaponStyle,
     direction: Direction,
 ) {
+    if let Some(passive) = Passive::read(game.tables(), ability) {
+        apply(game, creature, &passive, style, direction);
+    }
+}
+
+fn apply(game: &mut Game<'_>, creature: u32, passive: &Passive, style: WeaponStyle, direction: Direction) {
     let sign = match direction {
         Direction::On => 1.0,
         Direction::Off => -1.0,
@@ -133,13 +147,19 @@ pub(crate) fn apply_passive(
     let max_health = |game: &mut Game<'_>| {
         life::property(game.world, game.tables(), creature, HEALTH, TOTAL).map_or(-1, |t| t as i32)
     };
-    for (property, amount) in passive_of(game.tables(), ability, style) {
-        let max_before = max_health(game);
+    for (property, amount) in passive.amounts(style) {
+        if List::of(property).is_some_and(|(list, _)| list == List::Party) {
+            crate::world::properties::read_property_tables(game.world, game.tables());
+            continue;
+        }
+        let max_before = (direction == Direction::On && property == HEALTH).then(|| max_health(game));
         life::update_property_flagged(game, creature, property, MODIFIER, amount * sign, true);
-        let current_after =
-            life::property(game.world, game.tables(), creature, property, CURRENT).map_or(0, |c| c as i32);
-        if direction == Direction::On && tops_up(property, max_before, max_health(game), current_after) {
-            life::update_property(game, creature, property, CURRENT, amount);
+        if let Some(max_before) = max_before {
+            let current_after =
+                life::property(game.world, game.tables(), creature, property, CURRENT).map_or(0, |c| c as i32);
+            if tops_up(max_before, max_health(game), current_after) {
+                life::update_property(game, creature, property, CURRENT, amount);
+            }
         }
     }
 }
@@ -158,21 +178,20 @@ pub(crate) fn weapon_style_of_hands(world: &World, tables: &dyn Data, creature: 
 /// abilities in turn, has its passive taken off for the old style and put on for the new before the next; then the
 /// new style is kept. No other moment looks at the style.
 pub(crate) fn reapply_passives_for_weapons(game: &mut Game<'_>, creature: u32) {
-    if !is_creature(game.world, creature) {
-        return;
-    }
-    let style = weapon_style_of_hands(game.world, game.tables(), creature);
     let Some(o) = game.world.abilities(creature) else {
         return;
     };
+    let style = weapon_style_of_hands(game.world, game.tables(), creature);
     let held = o.weapon_style();
-    if held == style {
+    if held == style || !is_creature(game.world, creature) {
         return;
     }
-    let abilities: Vec<i32> = o.iter().copied().collect();
-    for ability in abilities {
-        apply_passive(game, creature, ability, held, Direction::Off);
-        apply_passive(game, creature, ability, style, Direction::On);
+    let abilities = o.snapshot();
+    for &ability in abilities.iter().flat_map(|lists| lists.iter().flatten()) {
+        if let Some(passive) = Passive::read(game.tables(), ability) {
+            apply(game, creature, &passive, held, Direction::Off);
+            apply(game, creature, &passive, style, Direction::On);
+        }
     }
     if let Some(o) = game.world.abilities_mut(creature) {
         o.style = style;
@@ -192,14 +211,22 @@ pub fn saved_properties(
     let mut saved = properties.clone();
     let style = abilities.weapon_style();
     for &ability in abilities.iter() {
-        for (property, amount) in passive_of(tables, ability, style) {
+        let Some(passive) = Passive::read(tables, ability) else {
+            continue;
+        };
+        for (property, amount) in passive.amounts(style) {
             saved.add(property, MODIFIER, -amount);
         }
-        for (property, amount) in passive_of(tables, ability, WeaponStyle::NoStyle) {
-            let max_before = saved.value(HEALTH, TOTAL) as i32;
+        for (property, amount) in passive.amounts(WeaponStyle::NoStyle) {
+            let max_before = (property == HEALTH).then(|| saved.value(HEALTH, TOTAL) as i32);
             saved.add(property, MODIFIER, amount);
-            let current_after = saved.value(property, CURRENT) as i32;
-            if tops_up(property, max_before, saved.value(HEALTH, TOTAL) as i32, current_after) {
+            if let Some(max_before) = max_before
+                && tops_up(
+                    max_before,
+                    saved.value(HEALTH, TOTAL) as i32,
+                    saved.value(property, CURRENT) as i32,
+                )
+            {
                 saved.add(property, CURRENT, amount);
             }
         }

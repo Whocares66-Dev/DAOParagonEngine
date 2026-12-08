@@ -132,7 +132,11 @@ pub(crate) const COMMAND_INTS: usize = 6;
 /// 3 (1.0 from the mode and the evade, 0x0073D1C1) is the play's speed, which `CSSubActionHandler::PlayAnimation`
 /// (0x007A4390) applies only above 0 and which at 1.0 leaves the length and rate as they are.
 pub(crate) fn command_ints(row: i32, kind: i32) -> Vec<i32> {
-    vec![row, 0, 0, 1, 0, 0, kind]
+    animation_ints(row, kind).to_vec()
+}
+
+fn animation_ints(row: i32, kind: i32) -> [i32; COMMAND_INTS + 1] {
+    [row, 0, 0, 1, 0, 0, kind]
 }
 
 /// The index, in a PlayAnimation command's ints here, of the block's blend as `QueuePlayAnimation` (0x0073D150) stores
@@ -152,9 +156,7 @@ pub(crate) const BLEND_CODE_INSTANT: i32 = 2;
 /// (the block's +4, the data's int 7): [`command_ints`] of the row and the kind (the block's +8), then the blend at
 /// [`BLOCK_BLEND_INT`].
 pub(crate) fn block_ints(row: i32, kind: i32, blend: i32) -> Vec<i32> {
-    let mut ints = command_ints(row, kind);
-    ints.push(blend);
-    ints
+    animation_ints(row, kind).into_iter().chain([blend]).collect()
 }
 
 impl PlayingAnimation {
@@ -329,7 +331,15 @@ impl PlayingAnimation {
     /// (0x007A4723).
     pub fn step(&mut self, data: &dyn Data, rows: &PlayRows) -> AnimationStep {
         // GetAnimNameOrEmpty (0x005CB810): a row with no name is no row.
-        let has_row = |a: i32| a != 0 && !crate::animation::rows::name_or_empty(data, a).is_empty();
+        let has_row = |a: i32| {
+            a != 0
+                && data
+                    .m2da_string(crate::tables::anim_base::ID, "AnimName", a, "")
+                    .is_some_and(|name| {
+                        name.chars()
+                            .any(|c| !crate::animation::rows::ANIM_NAME_TRIM.contains(&c))
+                    })
+        };
         let looping = rows.loops;
         let length = rows.length;
         let transition = |a: i32| crate::tables::anim_base::transition_to(data, a);
@@ -343,9 +353,14 @@ impl PlayingAnimation {
         let next = self.next || self.explicit != 0;
         let mut play = None;
         let mut first = Blend::DEFAULT;
+        let mut own_transition = None;
         if self.phase.is_none() {
-            if self.explicit != 0 && self.explicit != transition(self.animation) {
-                self.lead = self.lead.max(100);
+            if self.explicit != 0 {
+                let own = transition(self.animation);
+                if self.explicit != own {
+                    self.lead = self.lead.max(100);
+                }
+                own_transition = Some(own);
             }
             let own = if next {
                 length(self.animation)
@@ -384,7 +399,7 @@ impl PlayingAnimation {
                 };
             }
             Some(0) if next => {
-                let own = transition(self.animation);
+                let own = own_transition.unwrap_or_else(|| transition(self.animation));
                 let t = if self.explicit != 0 { self.explicit } else { own };
                 let blend = if self.lead > 0 {
                     Blend::Rate(1000.0 / self.lead as f32)
@@ -410,7 +425,7 @@ impl PlayingAnimation {
             }
             Some(1) if next => {
                 self.lead = 0;
-                self.animation = transition(self.animation);
+                self.animation = own_transition.unwrap_or_else(|| transition(self.animation));
                 (2, (rows.step_length)(self.animation), Blend::ExitClip)
             }
             _ => {

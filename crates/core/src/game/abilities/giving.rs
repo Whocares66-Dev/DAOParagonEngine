@@ -33,6 +33,7 @@ use crate::world::World;
 use crate::world::game::Data;
 use crate::world::properties::TreeOrder;
 use crate::world::state::object::ObjectType;
+use std::collections::btree_map::Entry;
 
 /// Whether the creature is being read from a save (creature +0xC58, set by `CCCreature::Load` 0x006ABDC0 across the
 /// template's lists and the save's): an ability given then adds no passive and tells no script.
@@ -139,11 +140,21 @@ fn count_tree_in(world: &mut World, creature: u32, tables: &dyn Data, ability: i
     let Some(abilities) = world.abilities_mut(creature) else {
         return;
     };
-    let count = abilities.trees.entry(name.clone()).or_insert(0);
-    *count += 1;
-    if *count == 1
-        && let Some(c) = world.creature_mut(creature)
-    {
+    let name = match abilities.trees.entry(name) {
+        Entry::Occupied(mut entry) => {
+            *entry.get_mut() += 1;
+            if *entry.get() != 1 {
+                return;
+            }
+            entry.key().clone()
+        }
+        Entry::Vacant(entry) => {
+            let name = entry.key().clone();
+            entry.insert(1);
+            name
+        }
+    };
+    if let Some(c) = world.creature_mut(creature) {
         c.tree_orders.push(TreeOrder::Apply { kind: 0, name });
     }
 }
@@ -155,14 +166,14 @@ fn count_tree_out(world: &mut World, creature: u32, tables: &dyn Data, ability: 
     let Some(abilities) = world.abilities_mut(creature) else {
         return;
     };
-    let Some(count) = abilities.trees.get_mut(&name) else {
+    let Entry::Occupied(mut tree) = abilities.trees.entry(name) else {
         return;
     };
-    *count -= 1;
-    if *count != 0 {
+    *tree.get_mut() -= 1;
+    if *tree.get() != 0 {
         return;
     }
-    abilities.trees.remove(&name);
+    let (name, _) = tree.remove_entry();
     if let Some(c) = world.creature_mut(creature) {
         c.tree_orders.push(TreeOrder::Apply { kind: 2, name });
     }

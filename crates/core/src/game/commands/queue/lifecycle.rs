@@ -12,6 +12,7 @@ use crate::scripting::events;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
+use std::collections::VecDeque;
 
 impl World {
     /// The object's current command, its queue's first taken as current if it had none: what
@@ -54,12 +55,17 @@ impl World {
         // `CSCommandHandler::Start` (0x00742DA0) tells the creature the command's type
         // (`CCCreature::OnCommandStarted` 0x006A00B0, the vtable +0xEC call at 0x00742DD5), whose answer for any
         // but ExecuteEffect is a sync rate of 0.
-        if self.get(object).is_some_and(|o| o.kind == ObjectType::Creature) {
+        let creature = self.get(object).is_some_and(|o| o.kind == ObjectType::Creature);
+        if creature {
             sync_align::on_command_started(self, object, next.kind);
         }
-        let steps = sub_actions::started(self, tables, object, &next);
-        let started_in_step =
-            matches!(next.kind, ATTACK | USE_ABILITY) && !sub_actions::adds_nothing(self, object, &next);
+        let deferred_start = matches!(next.kind, ATTACK | USE_ABILITY);
+        let steps = if deferred_start {
+            Vec::new()
+        } else {
+            sub_actions::started(self, tables, object, &next)
+        };
+        let started_in_step = deferred_start && creature;
         if steps.is_empty() && !started_in_step {
             let o = self.orders_mut(object)?;
             o.sub_actions = crate::game::carry_out::SubActionList::default();
@@ -99,7 +105,15 @@ impl World {
     /// The next step outside the frame's pass (a test, a host with no pass of its own): the finished commands ended
     /// (`events::end_finished_command`), each COMMAND_COMPLETE run inside its end, each end's work over `tables`.
     pub fn advance_step(&mut self, tables: &dyn Data) {
-        for id in self.update_order() {
+        if !self.world_runs() {
+            return;
+        }
+        let order = if self.slice().order().is_empty() {
+            self.ids()
+        } else {
+            self.update_order()
+        };
+        for id in order {
             events::end_finished_command(self, tables, id);
         }
     }
@@ -184,20 +198,22 @@ impl World {
         queue: Vec<CommandData>,
         resumed: Option<Vec<Subaction>>,
     ) -> bool {
-        // 0x00747199: a current command read with no list has the empty list the object starts with.
-        let resume = if current.is_some() {
-            Some(resumed.unwrap_or_default())
-        } else {
-            resumed
-        };
+        self.restore_command_queue(object, current, queue.into(), resumed)
+    }
+
+    pub(in crate::game::commands) fn restore_command_queue(
+        &mut self,
+        object: u32,
+        current: Option<CommandData>,
+        mut commands: VecDeque<CommandData>,
+        resumed: Option<Vec<Subaction>>,
+    ) -> bool {
         let current = current.map(|mut c| {
             c.id = self.next_command_id();
             c
         });
-        let mut commands = std::collections::VecDeque::with_capacity(queue.len());
-        for mut c in queue {
+        for c in &mut commands {
             c.id = self.next_command_id();
-            commands.push_back(c);
         }
         let Some(o) = self.orders_mut(object) else { return false };
         o.current = current;
@@ -207,7 +223,7 @@ impl World {
         // is ended by the object's first step, as StepCommands' head ends it (0x0073D360).
         // A list read with no command (0x00747199 reads it apart) is kept by the exe where nothing runs it; here it is
         // dropped with nothing to read it.
-        let list = match (o.current.as_ref(), resume) {
+        let list = match (o.current.as_ref(), resumed) {
             (Some(c), Some(saved)) => sub_actions::loaded(c, saved),
             _ => Vec::new(),
         };

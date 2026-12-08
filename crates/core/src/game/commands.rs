@@ -371,7 +371,7 @@ impl CommandData {
     /// `CommandMoveToMultiLocations` (0x00673280) never sets (it sets ints 4, 5 and 6 alone): it reads that place, not
     /// the exe's 0. The layout is [`Self::to_saved`]'s to correct, with the save's.
     pub(crate) fn get_integer(&self, index: usize) -> i32 {
-        self.to_saved().data.ints().get(index).copied().unwrap_or(0)
+        self.with_saved_ints(|ints| ints.get(index).copied().unwrap_or(0))
     }
 
     /// Its float `index` as the exe's parameter block holds it (`CDataArrays::GetFloat` 0x00A5A250): the floats of
@@ -379,7 +379,7 @@ impl CommandData {
     /// 0x0066FDB0), and an animation keep none; 0.0 at or past the list's end, the index compared unsigned (`JNC` at
     /// 0x00A5A26C, `FLDZ` at 0x00A5A279). `GetCommandFloat` (0x0066EDB0) reads it.
     pub(crate) fn get_float(&self, index: usize) -> f32 {
-        self.to_saved().data.floats().get(index).copied().unwrap_or(0.0)
+        self.saved_floats().get(index).copied().unwrap_or(0.0)
     }
 
     /// Sets its float `index` (`CDataArrays::SetFloat` 0x00A5B7D0), as `SetCommandFloat` (0x0066EE60) does: the floats

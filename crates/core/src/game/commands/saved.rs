@@ -57,11 +57,33 @@ impl CommandData {
                 None => place.unoriented(),
             }
         };
+        let kind = i32::from(c.kind);
         let mut out = Self {
-            kind: i32::from(c.kind),
-            ints: d.ints().to_vec(),
-            floats: d.floats().to_vec(),
-            objects: d.objects().to_vec(),
+            kind,
+            ints: match kind {
+                WAIT => Vec::new(),
+                PLAY_ANIMATION => vec![
+                    int(0),
+                    int(2),
+                    i32::from(flag(4)),
+                    i32::from(int(7) != BLEND_CODE_INSTANT),
+                ],
+                ATTACK => vec![int(2)],
+                USE_ABILITY => vec![int(0)],
+                MOVE_TO_LOCATION => vec![i32::from(flag(1))],
+                _ => d.ints().to_vec(),
+            },
+            floats: match kind {
+                WAIT => vec![int(0) as f32 / crate::ai::ai_slice::MS_PER_SECOND],
+                PLAY_ANIMATION => Vec::new(),
+                USE_ABILITY => vec![d.floats().first().copied().unwrap_or(-1.0)],
+                _ => d.floats().to_vec(),
+            },
+            objects: match kind {
+                JUMP_TO_LOCATION => Vec::new(),
+                USE_ABILITY => d.objects().first().copied().into_iter().collect(),
+                _ => d.objects().to_vec(),
+            },
             strings: d.strings().to_vec(),
             flags: d.flags().iter().map(|b| *b != 0).collect(),
             is_static: c.is_static,
@@ -70,47 +92,17 @@ impl CommandData {
             player_issued: c.player_issued,
             ..Self::default()
         };
-        match out.kind {
-            // Int 0 the milliseconds (CommandWait, 0x0066FDB0), as they are: the lowest int where the script's time was
-            // no number or past an int's milliseconds, which the wait's step (`CSSubActionHandler::Wait` 0x007A20C0)
-            // finds nothing left of at once.
-            WAIT => {
-                out.ints.clear();
-                out.floats = vec![int(0) as f32 / crate::ai::ai_slice::MS_PER_SECOND];
-            }
-            // Int 0 the animation, int 2 the loops, int 7 the blend (2: none), flag 4 play next (0x0066FC20); as
-            // the script's arguments, in their order.
-            PLAY_ANIMATION => {
-                out.ints = vec![
-                    int(0),
-                    int(2),
-                    i32::from(flag(4)),
-                    i32::from(int(7) != BLEND_CODE_INSTANT),
-                ];
-                out.floats.clear();
-            }
+        match kind {
             // Vector 0 the direction (0x0066E9D0).
             TURN => out.vectors = d.vectors().to_vec(),
-            // Int 2 the forced result, object 0 the target (0x0066E710).
-            ATTACK => out.ints = vec![int(2)],
-            // Int 0 the ability, object 0 the target, vector 0 the point, float 0 the conjure time, string 0 the item.
-            USE_ABILITY => {
-                out.ints = vec![int(0)];
-                out.floats = vec![d.floats().first().copied().unwrap_or(-1.0)];
-                out.location = d.vectors().first().map(|p| at(*p, None));
-                out.objects.truncate(1);
-            }
-            // Vector 0 the position and vector 1 the orientation, flag 1 the run (0x0066F080); the run is also int 0
-            // for the host.
-            MOVE_TO_LOCATION => {
-                out.ints = vec![i32::from(flag(1))];
+            // A use keeps vector 0 alone. Moves and flights also keep the orientation in vector 1.
+            USE_ABILITY => out.location = d.vectors().first().map(|p| at(*p, None)),
+            MOVE_TO_LOCATION | FLY => {
                 out.location = d.vectors().first().map(|p| at(*p, d.vectors().get(1).copied()));
             }
-            FLY => out.location = d.vectors().first().map(|p| at(*p, d.vectors().get(1).copied())),
             // The same, and object 0 the location's area (0x00670010).
             JUMP_TO_LOCATION => {
-                let area = out.objects.first().copied().unwrap_or(area);
-                out.objects.clear();
+                let area = d.objects().first().copied().unwrap_or(area);
                 out.location = d.vectors().first().map(|p| Location {
                     area,
                     ..at(*p, d.vectors().get(1).copied())
@@ -135,6 +127,40 @@ impl CommandData {
         out
     }
 
+    /// Read the integers in save order without allocating a parameter block.
+    pub(super) fn with_saved_ints<R>(&self, read: impl FnOnce(&[i32]) -> R) -> R {
+        match self.kind {
+            WAIT => {
+                let seconds = self.floats.first().copied().unwrap_or(0.0);
+                read(&[(seconds * crate::ai::ai_slice::MS_PER_SECOND).round() as i32])
+            }
+            // Ints 4 and 5 hold the explicit next animation and the lead. Int 7 holds a queued block's blend.
+            PLAY_ANIMATION => {
+                use super::animation::{BLOCK_BLEND_FOLLOW_ON, BLOCK_BLEND_INT};
+                let blend = if self.ints.get(3) == Some(&0) {
+                    BLEND_CODE_INSTANT
+                } else if self.int(BLOCK_BLEND_INT) == BLOCK_BLEND_FOLLOW_ON {
+                    BLOCK_BLEND_FOLLOW_ON
+                } else {
+                    0
+                };
+                read(&[self.int(0), 0, self.int(1), 0, self.int(4), self.int(5), 0, blend])
+            }
+            ATTACK => read(&[0, 0, self.int(0)]),
+            USE_ABILITY => read(&[self.int(0)]),
+            MOVE_TO_LOCATION | FLY | JUMP_TO_LOCATION => read(&[]),
+            _ => read(&self.ints),
+        }
+    }
+
+    pub(super) fn saved_floats(&self) -> &[f32] {
+        match self.kind {
+            WAIT | PLAY_ANIMATION => &[],
+            USE_ABILITY => self.floats.get(..1).unwrap_or(&[-1.0]),
+            _ => &self.floats,
+        }
+    }
+
     /// The command as a save keeps it: the exe's layout, which [`Self::from_saved`] reads back.
     ///
     /// A place's vector 1 is its orientation vector as the location holds it ([`Location::vector`]: the vector kept,
@@ -142,69 +168,41 @@ impl CommandData {
     /// [`Location::unoriented`]: a click's move, which `QueueMoveToLocation` 0x0069EF30 builds with vector 0 alone)
     /// writes none.
     pub fn to_saved(&self) -> SavedCommand {
-        let mut d = DataArrays::from(Lists {
-            ints: self.ints.clone(),
-            floats: self.floats.clone(),
-            flags: self.flags.iter().map(|b| i32::from(*b)).collect(),
-            objects: self.objects.clone(),
-            strings: self.strings.clone(),
-            ..Lists::default()
-        });
-        let float = |i: usize| self.floats.get(i).copied().unwrap_or(0.0);
-        let place = |l: &Location| {
+        let place = |l: Location| {
             let toward = (l.orientation != Some(Vec3::ZERO)).then(|| l.vector());
             std::iter::once(l.position).chain(toward)
         };
-        match self.kind {
-            WAIT => {
-                d.set_ints(vec![(float(0) * crate::ai::ai_slice::MS_PER_SECOND).round() as i32]);
-                d.set_floats(Vec::new());
-            }
-            // The explicit next and the lead are the data's ints 4 and 5 (the idle twitch's lead of 400,
-            // `UpdateIdleTwitch` 0x006AB6E0 at 0x006AB890), and a queued block's blend its int 7 (`QueuePlayAnimation`
-            // 0x0073D150), which `Commands::PlayAnimationStart` (0x00744870) copies to the play's sub-action.
-            PLAY_ANIMATION => {
-                use super::animation::{BLOCK_BLEND_FOLLOW_ON, BLOCK_BLEND_INT};
-                let blend = if self.ints.len() > 3 && self.int(3) == 0 {
-                    BLEND_CODE_INSTANT
-                } else if self.int(BLOCK_BLEND_INT) == BLOCK_BLEND_FOLLOW_ON {
-                    BLOCK_BLEND_FOLLOW_ON
-                } else {
-                    0
-                };
-                d.set_ints(vec![self.int(0), 0, self.int(1), 0, self.int(4), self.int(5), 0, blend]);
-                d.set_flags(vec![0, 0, 0, 0, i32::from(self.int(2) != 0)]);
-                d.set_floats(Vec::new());
-            }
-            TURN => d.set_vectors(self.vectors.clone()),
-            ATTACK => d.set_ints(vec![0, 0, self.int(0)]),
-            USE_ABILITY => {
-                d.set_ints(vec![self.int(0)]);
-                d.set_vectors(vec![self.location.map_or(Vec3::ZERO, |l| l.position)]);
-                d.set_floats(vec![self.floats.first().copied().unwrap_or(-1.0)]);
-                d.set_objects(vec![
-                    self.objects.first().copied().unwrap_or(OBJECT_INVALID),
-                    OBJECT_INVALID,
-                ]);
-            }
-            MOVE_TO_LOCATION | FLY | JUMP_TO_LOCATION => {
-                d.set_ints(Vec::new());
-                d.set_vectors(self.location.iter().flat_map(place).collect());
-                if self.kind == JUMP_TO_LOCATION {
-                    d.set_objects(self.location.iter().map(|l| l.area).collect());
-                }
-            }
-            MOVE_TO_POINTS => {
-                d.set_vectors(vec![Vec3::ZERO; POINTS_FIRST_VECTOR]);
-                d.extend_vectors(self.locations.iter().map(|l| l.position));
-            }
-            _ => {}
-        }
         SavedCommand {
             kind: self.kind as u8,
             is_static: self.is_static,
             player_issued: self.player_issued,
-            data: d,
+            data: DataArrays::from(Lists {
+                ints: self.with_saved_ints(<[i32]>::to_vec),
+                floats: self.saved_floats().to_vec(),
+                flags: if self.kind == PLAY_ANIMATION {
+                    vec![0, 0, 0, 0, i32::from(self.int(2) != 0)]
+                } else {
+                    self.flags.iter().map(|b| i32::from(*b)).collect()
+                },
+                objects: match self.kind {
+                    USE_ABILITY => vec![self.object(0), OBJECT_INVALID],
+                    JUMP_TO_LOCATION => self.location.iter().map(|l| l.area).collect(),
+                    _ => self.objects.clone(),
+                },
+                strings: self.strings.clone(),
+                vectors: match self.kind {
+                    TURN => self.vectors.clone(),
+                    USE_ABILITY => vec![self.location.map_or(Vec3::ZERO, |l| l.position)],
+                    MOVE_TO_LOCATION | FLY | JUMP_TO_LOCATION => {
+                        self.location.map_or_else(Vec::new, |l| place(l).collect())
+                    }
+                    MOVE_TO_POINTS => std::iter::repeat_n(Vec3::ZERO, POINTS_FIRST_VECTOR)
+                        .chain(self.locations.iter().map(|l| l.position))
+                        .collect(),
+                    _ => Vec::new(),
+                },
+                ..Lists::default()
+            }),
         }
     }
 }
@@ -230,7 +228,7 @@ impl World {
         if current.is_none() && queued.is_empty() {
             return;
         }
-        self.restore_commands(
+        self.restore_command_queue(
             object,
             current.map(|c| CommandData::from_saved(c, area, facing)),
             queued
@@ -259,7 +257,7 @@ impl World {
         let Some(current) = o.current.as_ref() else {
             return (queue, None, None);
         };
-        let subs = if self.finished(object) {
+        let subs = if o.sub_actions.is_empty() {
             Vec::new()
         } else {
             live(object, current).unwrap_or_else(|| o.sub_actions.saved(current))

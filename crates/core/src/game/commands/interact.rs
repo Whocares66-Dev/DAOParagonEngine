@@ -89,13 +89,7 @@ pub(crate) const REPOSITION_RANGE: f32 = 0.1;
 /// The start's choice (0x00743690). `row` is the table-123 row where the partner is a placeable that has a usable one;
 /// `partner` its position and orientation (+0x130); `creature` the creature's position and `per_space` its
 /// PersonalSpace (slot 0x9C).
-fn reposition(skip: bool, row: Option<(SyncPlacement, Vec3, Vec3)>, creature: Vec3, per_space: f32) -> Reposition {
-    if skip {
-        return Reposition::Nothing;
-    }
-    let Some((row, position, direction)) = row else {
-        return Reposition::Approach;
-    };
+fn reposition(row: SyncPlacement, position: Vec3, direction: Vec3, creature: Vec3, per_space: f32) -> Reposition {
     let (spot, facing) = compute_sync_placement(&row, position, direction);
     // CALL 0x0067A000 at 0x00743768.
     if perception::distance_2d(spot, creature) <= per_space {
@@ -151,13 +145,16 @@ pub fn clip_of(data: &dyn Data, table: i32, first: bool, phase: u8, id: i32, pos
 
 /// Every clip a row of the table may play for this side, to be made ready before the phases run.
 pub(crate) fn clips_of(data: &dyn Data, table: i32, first: bool, id: i32) -> Vec<i32> {
-    let mut rows: Vec<i32> = [(ENTER, 0), (POSE, 1), (POSE, 2), (POSE, 3), (EXIT, 0)]
-        .into_iter()
-        .map(|(phase, pose)| clip_of(data, table, first, phase, id, pose))
-        .filter(|a| *a > 0)
-        .collect();
-    rows.dedup();
-    rows
+    let mut rows = [0; 5];
+    let mut len = 0;
+    for (phase, pose) in [(ENTER, 0), (POSE, 1), (POSE, 2), (POSE, 3), (EXIT, 0)] {
+        let row = clip_of(data, table, first, phase, id, pose);
+        if row > 0 && rows[..len].last() != Some(&row) {
+            rows[len] = row;
+            len += 1;
+        }
+    }
+    rows[..len].to_vec()
 }
 
 /// A clip a phase hands a creature to play (`PlayClipWithPlacement` 0x007A6C10): its row, whether it is placed against
@@ -431,13 +428,21 @@ pub fn begin(
     let (Some(p_place), Some(me_place)) = (world.place(partner), world.place(object)) else {
         return Err(crate::game::combat::attack::TARGET_DESTROYED);
     };
-    let (id, ..) = asks(command);
-    let row = (p.kind == ObjectType::Placeable)
-        .then(|| sync_placement(tables, id))
-        .flatten()
-        .map(|r| (r, p_place.position, p_place.orientation));
-    let per_space = reach::per_space_of(tables, me.appearance);
-    let choice = reposition(command.flag(FLAG_SKIP), row, me_place.position, per_space);
+    let choice = if command.flag(FLAG_SKIP) {
+        Reposition::Nothing
+    } else if p.kind == ObjectType::Placeable
+        && let Some(row) = sync_placement(tables, command.int(0))
+    {
+        reposition(
+            row,
+            p_place.position,
+            p_place.orientation,
+            me_place.position,
+            reach::per_space_of(tables, me.appearance),
+        )
+    } else {
+        Reposition::Approach
+    };
     Ok((partner, plan_start(choice, p_place.position)))
 }
 

@@ -24,6 +24,7 @@ use crate::game::items;
 use crate::game::items::can_use;
 use crate::game::party::item_abilities;
 use crate::gui::quickbar;
+use crate::scripting::value::OBJECT_INVALID;
 use crate::tables::{abi_base, apr_base, cla_data};
 use crate::world::World;
 use crate::world::game::Data;
@@ -78,14 +79,6 @@ fn engine_cost(cost: f32, fatigue: f32) -> f32 {
     factor * cost
 }
 
-/// `CreatureAbilities::CanUseItem` (0x0062AA80): the instance of the ability and `tag`, its source item an item that
-/// exists, and the creature's use test of that item (`ForScript_CanUseItem` 0x006AE8B0).
-fn can_use_item(game: &mut Game<'_>, creature: u32, ability: i32, tag: &str) -> bool {
-    item_abilities::instance_of(game.world, creature, ability, tag)
-        .map(|i| i.item)
-        .is_some_and(|item| can_use::can_use_item(game, creature, item))
-}
-
 /// `CCCreatureStats::CanUseAbility(ability, reason, tag)` (0x0071CE90): the module's head, in its order. `tag` is the
 /// item's tag for an item ability. Ok is the line a pass leaves written (the conditions' stray one, or none).
 pub(crate) fn can_use_ability(
@@ -105,15 +98,24 @@ pub(crate) fn can_use_ability(
     // `ScriptBackend::GetAbilityType` 0x00719990, called by CanUseAbility: 0 where absent (0x007199BC).
     let ability_type = abi_base::ability_type(tables, ability).unwrap_or(0);
     if ability_type == ITEM_TYPE {
-        if !item_abilities::has_ability_source(game.world, caster, ability, tag, None) {
+        let has_party_data = quickbar::has_party_data(game.world, caster);
+        let item = if has_party_data {
+            item_abilities::instance_of(game.world, caster, ability, tag)
+                .map(|i| i.item)
+                .filter(|&item| item != OBJECT_INVALID)
+        } else {
+            None
+        };
+        if let Some(item) = item {
+            if !can_use::can_use_item(game, caster, item) {
+                return Err(no(FAILED, Some(0), "the caster may not use the ability's item".into()));
+            }
+        } else if has_party_data || !game.world.abilities(caster).is_some_and(|o| o.holds(ability)) {
             return Err(no(
                 FAILED,
                 Some(REASON_NO_ITEM),
                 "the caster has no source of that item ability (and tag)".into(),
             ));
-        }
-        if quickbar::has_party_data(game.world, caster) && !can_use_item(game, caster, ability, tag) {
-            return Err(no(FAILED, Some(0), "the caster may not use the ability's item".into()));
         }
     }
     let world = &*game.world;

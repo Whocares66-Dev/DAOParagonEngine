@@ -18,6 +18,7 @@ use crate::world::resources::SyncRequests;
 use crate::world::state::engine_structures::EngineData;
 use crate::world::state::movement_controller::{MovementPathSetUp, PathCleared};
 use crate::world::state::object::ObjectType;
+use std::sync::Arc;
 
 /// Whether a name is a resource's as the exe's check 0x004C55F0 takes it (`GetEventResource`,
 /// DAOLib dev/script_commands/events.md): 1 to 32 characters, each a letter, a digit or one of
@@ -98,10 +99,19 @@ pub(crate) fn pop_location(m: &mut Machine) -> Result<Location, String> {
 /// A command popped; the null command as a type-0 one.
 pub(crate) fn pop_command(m: &mut Machine) -> Result<CommandData, String> {
     match m.pop()? {
-        Value::Engine(Engine { kind: COMMAND, data }) => Ok(match data.as_deref() {
-            Some(EngineData::Command(c)) => c.clone(),
-            _ => CommandData::default(),
-        }),
+        Value::Engine(Engine { kind: COMMAND, data }) => {
+            let Some(data) = data else {
+                return Ok(CommandData::default());
+            };
+            Ok(match Arc::try_unwrap(data) {
+                Ok(EngineData::Command(c)) => c,
+                Err(data) => match data.as_ref() {
+                    EngineData::Command(c) => c.clone(),
+                    _ => CommandData::default(),
+                },
+                Ok(_) => CommandData::default(),
+            })
+        }
         v => Err(format!("a command wanted, {v:?} found")),
     }
 }
@@ -118,7 +128,9 @@ pub(crate) fn interact_with_object(game: &mut Game<'_>, creature: u32, other: u3
         return;
     };
     if let Some(c) = o.current.as_mut().filter(|c| c.kind == INTERACT) {
-        c.ints = ints[..3].to_vec();
+        let parameters = &ints[..3];
+        c.ints.clear();
+        c.ints.extend_from_slice(parameters);
         c.set_flag(FLAG_PLAY_EXIT, ints[3] != 0);
         return;
     }

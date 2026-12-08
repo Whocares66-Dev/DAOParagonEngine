@@ -28,23 +28,12 @@ impl World {
     /// `CCCreatureStats::RemoveQueuedAbilityCommands` (0x0071E0D0), which `RemoveAbility` (0x0071EF00, at 0x0071F12C)
     /// runs whenever the creature held the ability: the queue (+0x2CC, not the command under way) is walked from its
     /// last command back, the ids of each USE_ABILITY command whose int 0 is the ability are kept, then each is removed
-    /// as `RemoveCommand` removes a queued one (`ForScript_RemoveCommand`, 0x0073C9E0), silently. Returns the ids, in
-    /// the order removed.
-    pub(crate) fn remove_queued_ability_commands(&mut self, creature: u32, ability: i32) -> Vec<u64> {
-        let Some(o) = self.orders_mut(creature) else {
-            return Vec::new();
-        };
-        let mut ids = Vec::new();
-        o.commands.retain(|c| {
-            if c.kind == USE_ABILITY && c.ints.first() == Some(&ability) {
-                ids.push(c.id);
-                false
-            } else {
-                true
-            }
-        });
-        ids.reverse();
-        ids
+    /// as `RemoveCommand` removes a queued one (`ForScript_RemoveCommand`, 0x0073C9E0), silently.
+    pub(crate) fn remove_queued_ability_commands(&mut self, creature: u32, ability: i32) {
+        if let Some(o) = self.orders_mut(creature) {
+            o.commands
+                .retain(|c| c.kind != USE_ABILITY || c.ints.first() != Some(&ability));
+        }
     }
 
     /// Clears an object's queue and the command under way, which completes as cleared, as the
@@ -81,15 +70,11 @@ impl World {
         let Some(o) = self.ecs().get::<Orders>(entity) else {
             return false;
         };
-        let has_non_static = o.commands.iter().any(|c| !c.is_static);
-        let freed = if has_non_static {
-            if let Some(mut o) = self.ecs_mut().get_mut::<Orders>(entity) {
-                let queued = o.commands.len();
-                o.commands.retain(|c| c.is_static);
-                o.commands.len() < queued
-            } else {
-                false
-            }
+        let freed = if o.commands.iter().any(|c| !c.is_static)
+            && let Some(mut o) = self.ecs_mut().get_mut::<Orders>(entity)
+        {
+            o.commands.retain(|c| c.is_static);
+            true
         } else {
             false
         };

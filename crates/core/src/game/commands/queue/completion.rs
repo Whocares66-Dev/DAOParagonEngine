@@ -7,7 +7,6 @@ use crate::game::commands::{
     ATTACK, COMMAND_COMPLETE, CommandData, DEATHBLOW, EXECUTE_EFFECT, FLY, INTERACT, MOVE_TO_LOCATION, MOVE_TO_POINTS,
     PATH_ACTION_REQUIRED, PLAY_ANIMATION, SUCCESSFUL, TURN, USE_ABILITY,
 };
-use crate::game::creature_update;
 use crate::game::effects::animation;
 use crate::game::effects::death;
 use crate::game::items::can_use;
@@ -209,7 +208,8 @@ impl World {
         let silent = done.silent;
         let first_object = done.objects.first().copied().unwrap_or(OBJECT_INVALID);
         let third_int = if kind == USE_ABILITY { done.int(0) } else { 0 };
-        let is_creature = self.get(object).is_some_and(|o| o.kind == ObjectType::Creature);
+        let creature_animation = matches!(kind, PLAY_ANIMATION | EXECUTE_EFFECT)
+            && self.get(object).is_some_and(|o| o.kind == ObjectType::Creature);
         if kind == DEATHBLOW {
             self.deathblow_end(tables, object, &done);
         }
@@ -218,7 +218,7 @@ impl World {
         // (0x00746EBC) for a command whose flag 5 is 1, which no PlayAnimation command carries: COMMANDPLAYANIMATION
         // (0x0066FC20) sets flag 4 alone, the idle twitch (0x006AB6E0) 3, 4 and 7, `QueuePlayAnimation` (0x0073D150)
         // none, and the flag 5 the sub-action 37 clears (0x007A4689) is its own data's (+0x1C), not the command's.
-        if kind == PLAY_ANIMATION && is_creature {
+        if kind == PLAY_ANIMATION && creature_animation {
             sync_align::reverse_if_positive(self, object);
         }
         // ExecuteEffectEnd's (0x00747250), whatever the status, for an object that is a creature (its slot 0x10 at
@@ -227,7 +227,7 @@ impl World {
         // reverse (`ReverseIfPositive` 0x007C1A30 at 0x00747298) and its partner's stopped (`StopPartnerRate`
         // 0x007C1EA0 at 0x0074729F): what `OnSyncEffectApplied` (0x006B9170) took for the effect's clip is given back
         // as the 32 ends.
-        if kind == EXECUTE_EFFECT && is_creature {
+        if kind == EXECUTE_EFFECT && creature_animation {
             movement::set_controller_interaction_count(self, object, 1);
             self.end_manual_placement(tables, object);
             sync_align::reverse_if_positive(self, object);
@@ -240,7 +240,7 @@ impl World {
         // animation object's pause alone, which is the host's clips and has no state here, and nothing pauses it under
         // a paralysis (the 32's sub-action 51, which pauses, is added for a creature alone: 0x00742B70).
         if kind == EXECUTE_EFFECT
-            && is_creature
+            && creature_animation
             && self
                 .effects(object)
                 .and_then(animation::top_animation_effect)
@@ -268,27 +268,25 @@ impl World {
         }
         // UseAbilityEnd's whole body is for an object that is a creature (its slot 0x10, CALL at 0x00746BD8; else the
         // jump at 0x00746BE0 straight to EndShared).
-        if kind == USE_ABILITY && self.creature(object).is_some() {
+        if kind == USE_ABILITY {
             // The end's write of the attack target (0x00746D32), the record's.
-            let in_party = creature_update::party_byte(self, object);
-            if let Some(o) = self.creature_mut(object) {
-                o.combat.ability_ended(in_party);
-            }
             // UseAbilityEnd (0x00746BA0) does nothing of the effects' and the item's part for a command that ended in
             // success (its status, +0x50, 1: 0x00746BE6; the impact let the place go already); else it lets go the
             // place an item ability held (0x00746CDE), by the cast record's item (ability type 4, 0x00746CB1). The
             // type's test is not made here, the world having no ability rows: the record's item is the use's object 1
             // (`SetAbilityResult`, -1 after every end's reset), and only an item ability's use reserves a place, so
             // letting go for any other type takes nothing.
-            if status != SUCCESSFUL {
-                // The conjure visual's removal by the ability's ConjureVFX (0x00746C29), told for the tables' side
-                // (`take_failed_uses`), past the status test's jump (0x00746BEC).
-                self.tell(crate::game::cast::use_ability::FailedUse {
-                    creature: object,
-                    ability: third_int,
-                });
-                let item = self.creature(object).map_or(OBJECT_INVALID, |o| o.cast.item);
-                can_use::release_for_use(self, object, item);
+            if let Some(o) = self.creature_mut(object) {
+                o.combat.ability_ended(o.timers.party_byte);
+                let item = o.cast.item;
+                if status != SUCCESSFUL {
+                    // The ability's ConjureVFX is removed past the failure test (0x00746BEC, 0x00746C29).
+                    self.tell(crate::game::cast::use_ability::FailedUse {
+                        creature: object,
+                        ability: third_int,
+                    });
+                    can_use::release_for_use(self, object, item);
+                }
             }
         }
         if let Some(o) = self.orders_mut(object) {

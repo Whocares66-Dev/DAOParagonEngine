@@ -72,6 +72,8 @@ impl CooldownEntry {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Cooldowns {
     entries: Vec<CooldownEntry>,
+    /// Running and orphaned timers; both keep ticking until they reach zero.
+    active: usize,
 }
 
 impl Cooldowns {
@@ -89,6 +91,9 @@ impl Cooldowns {
     /// The seconds left on the timer of an ability and a tag, 0 for none
     /// (`ScriptBackend::ForScript_GetRemainingCooldown` 0x0071CE60).
     pub fn remaining(&self, ability: i32, tag: &str) -> f32 {
+        if self.active == 0 {
+            return 0.0;
+        }
         self.find(ability, tag).map_or(0.0, |at| self.entries[at].left)
     }
 
@@ -124,6 +129,7 @@ impl Cooldowns {
         if entry.standing == Standing::Orphaned {
             return false;
         }
+        self.active += usize::from(entry.standing == Standing::Idle);
         let duration = if duration < 0.0 { 0.0 } else { duration };
         entry.duration = duration;
         entry.left = duration;
@@ -136,6 +142,9 @@ impl Cooldowns {
     /// below 0 and a NaN made 0, the fraction worked out again (0 for a timer of no duration); a timer at 0 stops, and
     /// an orphaned one goes.
     pub fn tick(&mut self, seconds: f32) {
+        if self.active == 0 {
+            return;
+        }
         self.entries.retain_mut(|entry| {
             if entry.standing == Standing::Idle {
                 return true;
@@ -152,6 +161,7 @@ impl Cooldowns {
             if 0.0 < left {
                 return true;
             }
+            self.active -= 1;
             if entry.standing == Standing::Orphaned {
                 false
             } else {
@@ -167,6 +177,7 @@ impl Cooldowns {
         self.find_or_create(ability, tag);
         if let Some(at) = self.find(ability, tag) {
             let entry = &mut self.entries[at];
+            self.active += usize::from(entry.standing == Standing::Idle);
             entry.duration = duration;
             entry.left = left;
             entry.fraction = left / duration;
