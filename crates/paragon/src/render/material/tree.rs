@@ -1,5 +1,6 @@
 //! The SpeedTree materials: [`DaoTree`], its uniform block, its parts and vertex attributes.
 
+use crate::render::shadow::compute::NEAR_COVER_IMAGE;
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
@@ -75,6 +76,8 @@ impl Default for DaoTreeParams {
 #[bind_group_data(DaoTreeKey)]
 pub struct DaoTree {
     #[uniform(0)]
+    #[texture(15, visibility(fragment))]
+    #[sampler(16, visibility(fragment))]
     pub params: DaoTreeParams,
     /// smpDiffuseMap: the bark, or the level's composite map for fronds and leaves.
     #[texture(1)]
@@ -87,6 +90,13 @@ pub struct DaoTree {
     /// The area's wind: five winds' matrices and leaf angles over a minute (trees.rs's wind table).
     #[texture(5, dimension = "2d_array", sample_type = "float", filterable = false)]
     pub wind: Handle<Image>,
+}
+
+// AsBindGroup resolves the shared image without another field on every material instance.
+impl From<&DaoTreeParams> for Option<&Handle<Image>> {
+    fn from(_: &DaoTreeParams) -> Self {
+        Some(&NEAR_COVER_IMAGE)
+    }
 }
 
 /// A tree vertex's wind (the exe's TEXCOORD0 of branches and fronds, TEXCOORD3 of leaf cards): the two wind matrices'

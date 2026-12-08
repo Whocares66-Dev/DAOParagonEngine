@@ -37,7 +37,7 @@
 import paragon::render::shaders::dao_common::{game_axes, apply_fog, alpha_test_discard};
 import bevy_pbr::render::mesh_functions::{get_world_from_local, get_tag, mesh_normal_local_to_world, mesh_tangent_local_to_world};
 import bevy_pbr::render::mesh_view_bindings::{view, lights, globals};
-import paragon::render::shaders::dao_shadow::sun_shadow;
+import paragon::render::shaders::dao_shadow::sun_shadow_prefiltered;
 
 struct DaoTree {
     color_multiplier: vec4<f32>, // g_vColorMultiplier
@@ -55,6 +55,8 @@ struct DaoTree {
 const TAU: f32 = 6.28318548;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoTree;
+@group(constants::MATERIAL_BIND_GROUP) @binding(15) var near_cover: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(16) var near_cover_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var diffuse_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var diffuse_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var normal_texture: texture_2d<f32>;
@@ -397,7 +399,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // Unlike static/terrain, this is a lerp, not max(shadow, back_face).
         // Only a zero shadow coefficient permits an exact lookup early-out.
         if (1.0 + n_dot_l != 0.0) {
-            shadow = sun_shadow(in.world_position);
+            shadow = sun_shadow_prefiltered(in.world_position, near_cover, near_cover_sampler);
         }
         let sh = -n_dot_l + (1.0 + n_dot_l) * shadow;
         let d = darkening(in.height, sh);
@@ -408,7 +410,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // spt_leafcards.psh per pixel, both on the geometric normal; the darkening alone.
         lit = material.color_multiplier.rgb + max(dot(geometric, l), 0.0) * sun;
         // The fronds' shadow is the maps' alone, and takes half its lack from the darkening again.
-        let sh = sun_shadow(in.world_position);
+        let sh = sun_shadow_prefiltered(in.world_position, near_cover, near_cover_sampler);
         kept = max(darkening(in.height, sh) - 0.5 * (1.0 - sh), 0.25);
     }
     var colour = saturate(decal.rgb * lit * kept);

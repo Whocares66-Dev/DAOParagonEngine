@@ -90,7 +90,7 @@ use paragon_core::rendering::shadow_partition::{
 const NEAR_REACH: f32 = paragon_core::rendering::shadow_maps::CREATED_REACHES.0;
 const FAR_REACH: f32 = paragon_core::rendering::shadow_maps::CREATED_REACHES.1;
 
-mod compute;
+pub(crate) mod compute;
 
 pub struct SunShadowPlugin;
 

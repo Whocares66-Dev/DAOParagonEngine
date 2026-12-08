@@ -1,5 +1,6 @@
 //! Terrain.mat's and Vista.mat's families: a terrain tile's ground and the distant scenery.
 
+use crate::render::shadow::compute::NEAR_COVER_IMAGE;
 use crate::render::state::Draw;
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
@@ -32,6 +33,8 @@ pub struct DaoTerrainParams {
 #[bind_group_data(Draw)]
 pub struct DaoTerrain {
     #[uniform(0)]
+    #[texture(15, visibility(fragment))]
+    #[sampler(16, visibility(fragment))]
     pub params: DaoTerrainParams,
     #[texture(1)]
     #[sampler(2)]
@@ -57,6 +60,13 @@ pub struct DaoTerrain {
     pub reflection: Handle<Image>,
     /// Its pass's render state (`render::state::draw`).
     pub state: Draw,
+}
+
+// AsBindGroup resolves the shared image without another field on every material instance.
+impl From<&DaoTerrainParams> for Option<&Handle<Image>> {
+    fn from(_: &DaoTerrainParams) -> Self {
+        Some(&NEAR_COVER_IMAGE)
+    }
 }
 
 draw_state!(DaoTerrain);

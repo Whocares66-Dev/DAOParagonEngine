@@ -45,7 +45,7 @@
 import paragon::render::shaders::dao_common::{game_axes, apply_fog, half_lambert_squared};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
-import paragon::render::shaders::dao_shadow::sun_shadow;
+import paragon::render::shaders::dao_shadow::sun_shadow_prefiltered;
 
 struct DaoTerrain {
     lightmap_offset_scale: vec4<f32>, // c27, mml_vLightmapOffsetAndScale
@@ -63,6 +63,8 @@ struct DaoTerrain {
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoTerrain;
+@group(constants::MATERIAL_BIND_GROUP) @binding(15) var near_cover: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(16) var near_cover_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var palette_texture: texture_2d<f32>;   // s0, smpDecal
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var palette_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var lightmap_texture: texture_2d<f32>;  // s1
@@ -213,7 +215,7 @@ fn terrain3(in: VertexOutput, sm2: bool) -> vec4<f32> {
     if (sm2) {
         lit = lightmap.rgb + lightmap.a * sun;
     } else {
-        let shadow = sun_shadow(p);
+        let shadow = sun_shadow_prefiltered(p, near_cover, near_cover_sampler);
         lit = lightmap.rgb * mix(1.0, shadow, 0.15) + sun * shadow * lightmap.a;
     }
     var colour = lit * albedo;
@@ -269,7 +271,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let back_face = 1.0 - saturate(dot(n, -material.sun_direction.xyz) * 10.0);
     var shadow = 1.0;
     if (back_face < 1.0) {
-        shadow = max(sun_shadow(p), back_face);
+        shadow = max(sun_shadow_prefiltered(p, near_cover, near_cover_sampler), back_face);
     }
     let lit_shadow = shadow * lightmap.a;
     var colour = (lit * lightmap.a * lit_shadow + lightmap.rgb * mix(1.0, shadow, 0.15) + material.ambient.rgb) * albedo.rgb;

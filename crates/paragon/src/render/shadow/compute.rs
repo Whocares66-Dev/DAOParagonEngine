@@ -1,72 +1,101 @@
-//! Near-cover prefilter. Receivers retain their existing bindings and shared-block fallback.
-//! The independent R32Float result is prepared after the near depth map has been drawn.
+//! Prefilter the near cascade's cover between Bevy's shadow and main passes.
 
-use super::Quality;
+use super::{Quality, apply};
+use crate::render::material::{terrain::DaoTerrain, tree::DaoTree};
+use bevy::asset::{AssetEventSystems, uuid_handle};
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::light::DirectionalLightShadowMap;
 use bevy::pbr::{LATE_SHADOW_PASS, ViewShadowBindings, per_view_shadow_pass, shared_shadow_pass};
 use bevy::prelude::*;
+use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::binding_types::{texture_2d, texture_2d_array, texture_storage_2d};
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderContext, RenderDevice, ViewQuery};
+use bevy::render::texture::GpuImage;
 use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderStartup, RenderSystems};
+
+/// Reserved render-world image ID shared by the receiver bind groups.
+pub(crate) static NEAR_COVER_IMAGE: Handle<Image> = uuid_handle!("0418786d-da6c-4d3b-a76e-0a5eb3ef017c");
 
 pub(super) struct ShadowBlurPlugin;
 
 impl Plugin for ShadowBlurPlugin {
     fn build(&self, app: &mut App) {
+        let opt_in = std::env::var_os("PARAGON_SHADOW_COMPUTE").is_some();
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
             return;
         };
-        let opt_in = std::env::var_os("PARAGON_SHADOW_COMPUTE").is_some();
         render_app
-            .insert_resource(BlurSettings {
-                opt_in,
-                ..Default::default()
-            })
+            .init_resource::<BlurSettings>()
             .init_resource::<NearShadowCover>()
-            .add_systems(ExtractSchedule, extract_settings)
-            .add_systems(RenderStartup, init_pipelines)
-            .add_systems(Render, allocate_cover.in_set(RenderSystems::PrepareResources))
+            .add_systems(RenderStartup, reset_cover)
             .add_systems(
-                Core3d,
-                blur_near
-                    .after(per_view_shadow_pass::<LATE_SHADOW_PASS>)
-                    .after(shared_shadow_pass::<LATE_SHADOW_PASS>)
-                    .before(Core3dSystems::MainPass),
+                Render,
+                allocate_cover
+                    .after(RenderSystems::ExtractCommands)
+                    .before(RenderSystems::PrepareAssets),
             );
+        if opt_in {
+            render_app
+                .add_systems(ExtractSchedule, extract_settings)
+                .add_systems(RenderStartup, init_pipelines)
+                .add_systems(
+                    Core3d,
+                    blur_near
+                        .after(per_view_shadow_pass::<LATE_SHADOW_PASS>)
+                        .after(shared_shadow_pass::<LATE_SHADOW_PASS>)
+                        .before(Core3dSystems::MainPass),
+                );
+            app.init_resource::<BlurSettings>()
+                .add_systems(PostUpdate, update_settings.after(apply).before(AssetEventSystems));
+        }
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Resource, Default, Clone, Copy, PartialEq, Eq)]
 struct BlurSettings {
     size: u32,
-    enabled: bool,
-    opt_in: bool,
 }
 
-fn extract_settings(
+fn update_settings(
     mut settings: ResMut<BlurSettings>,
-    map: Extract<Res<DirectionalLightShadowMap>>,
-    quality: Extract<Option<Res<Quality>>>,
+    map: Res<DirectionalLightShadowMap>,
+    quality: Res<Quality>,
+    mut terrain: ResMut<Assets<DaoTerrain>>,
+    mut trees: ResMut<Assets<DaoTree>>,
 ) {
-    settings.size = map.size as u32;
-    settings.enabled = settings.opt_in
-        && quality
-            .as_ref()
-            .is_some_and(|q| q.0.maps().is_some_and(|m| m.near_blurred));
+    let size = if quality.0.maps().is_some_and(|maps| maps.near_blurred) {
+        map.size as u32
+    } else {
+        0
+    };
+    if settings.size != size {
+        settings.size = size;
+        // Changing a GpuImage entry does not update existing material bind groups.
+        // Emit material modification events before Bevy extracts this frame's assets.
+        terrain.iter_mut().for_each(drop);
+        trees.iter_mut().for_each(drop);
+    }
+}
+
+fn extract_settings(mut settings: ResMut<BlurSettings>, source: Extract<Res<BlurSettings>>) {
+    settings.set_if_neq(**source);
 }
 
 #[derive(Resource)]
-pub(super) struct ShadowBlurPipelines {
-    horizontal_layout: BindGroupLayoutDescriptor,
-    vertical_layout: BindGroupLayoutDescriptor,
-    horizontal: CachedComputePipelineId,
-    vertical: CachedComputePipelineId,
+struct ShadowBlurPipelines {
+    horizontal_layout: BindGroupLayout,
+    vertical_layout: BindGroupLayout,
+    horizontal: ComputePipeline,
+    vertical: ComputePipeline,
 }
 
-fn init_pipelines(mut commands: Commands, assets: Res<AssetServer>, cache: Res<PipelineCache>) {
-    let horizontal_layout = BindGroupLayoutDescriptor::new(
+fn init_pipelines(mut commands: Commands, device: Res<RenderDevice>) {
+    if !device.features().contains(WgpuFeatures::FLOAT32_FILTERABLE) {
+        commands.remove_resource::<ShadowBlurPipelines>();
+        return;
+    }
+    let horizontal_layout = device.create_bind_group_layout(
         "dao_shadow_blur_h_layout",
         &BindGroupLayoutEntries::with_indices(
             ShaderStages::COMPUTE,
@@ -79,7 +108,7 @@ fn init_pipelines(mut commands: Commands, assets: Res<AssetServer>, cache: Res<P
             ),
         ),
     );
-    let vertical_layout = BindGroupLayoutDescriptor::new(
+    let vertical_layout = device.create_bind_group_layout(
         "dao_shadow_blur_v_layout",
         &BindGroupLayoutEntries::with_indices(
             ShaderStages::COMPUTE,
@@ -92,104 +121,181 @@ fn init_pipelines(mut commands: Commands, assets: Res<AssetServer>, cache: Res<P
             ),
         ),
     );
-    let shader = assets.load("embedded://paragon/render/shaders/dao_shadow_blur.wgsl");
-    let queue = |entry: &'static str, layout: &BindGroupLayoutDescriptor| {
-        cache.queue_compute_pipeline(ComputePipelineDescriptor {
-            label: Some(entry.into()),
-            layout: vec![layout.clone()],
-            shader: shader.clone(),
-            entry_point: Some(entry.into()),
+    // Compile at RenderStartup so no receiver can see an allocated cover before its passes are ready.
+    let module = device.create_and_validate_shader_module(ShaderModuleDescriptor {
+        label: Some("dao_shadow_blur"),
+        source: ShaderSource::Wgsl(include_str!("../shaders/dao_shadow_blur.wgsl").into()),
+    });
+    let compile = |entry, layout: &BindGroupLayout| {
+        let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            bind_group_layouts: &[Some(layout.value())],
             ..default()
+        });
+        device.create_compute_pipeline(&RawComputePipelineDescriptor {
+            label: Some(entry),
+            layout: Some(&pipeline_layout),
+            module: &module,
+            entry_point: Some(entry),
+            compilation_options: default(),
+            cache: None,
         })
     };
     commands.insert_resource(ShadowBlurPipelines {
-        horizontal: queue("shadow_blur_h", &horizontal_layout),
-        vertical: queue("shadow_blur_v", &vertical_layout),
+        horizontal: compile("shadow_blur_h", &horizontal_layout),
+        vertical: compile("shadow_blur_v", &vertical_layout),
         horizontal_layout,
         vertical_layout,
     });
 }
 
-/// Scratch and output are separate textures: no storage read/write or filterable-float features.
-/// Camera schedules execute sequentially, so this scratch pair can be reused for each view.
 #[derive(Resource, Default)]
-pub(super) struct NearShadowCover {
+pub(crate) struct NearShadowCover {
     size: u32,
-    textures: Option<(TextureView, TextureView)>,
+    passes: Option<CoverPasses>,
+    sampler: Option<Sampler>,
 }
 
-fn allocate_cover(mut cover: ResMut<NearShadowCover>, settings: Res<BlurSettings>, device: Res<RenderDevice>) {
-    if !settings.enabled || settings.size == 0 {
-        cover.textures = None;
-        cover.size = 0;
-        return;
+struct CoverPasses {
+    output: TextureView,
+    horizontal: TextureView,
+    vertical_group: BindGroup,
+    depth: Option<DepthInput>,
+}
+
+struct DepthInput {
+    id: TextureId,
+    _view: TextureView,
+    group: BindGroup,
+}
+
+impl NearShadowCover {
+    pub(crate) fn near_cover_view(&self) -> Option<&TextureView> {
+        self.passes.as_ref().map(|passes| &passes.output)
     }
-    if cover.size == settings.size && cover.textures.is_some() {
-        return;
-    }
-    let make = |label| {
-        device
-            .create_texture(&TextureDescriptor {
-                label: Some(label),
-                size: Extent3d {
-                    width: settings.size,
-                    height: settings.size,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: TextureDimension::D2,
-                format: TextureFormat::R32Float,
-                usage: TextureUsages::TEXTURE_BINDING | TextureUsages::STORAGE_BINDING,
-                view_formats: &[],
-            })
-            .create_view(&TextureViewDescriptor::default())
+}
+
+fn reset_cover(mut cover: ResMut<NearShadowCover>) {
+    *cover = NearShadowCover::default();
+}
+
+fn cover_descriptor(label: &'static str, size: u32, compute: bool) -> TextureDescriptor<'static> {
+    let (format, usage) = if compute {
+        (TextureFormat::R32Float, TextureUsages::STORAGE_BINDING)
+    } else {
+        (TextureFormat::Rgba8Unorm, TextureUsages::empty())
     };
-    cover.textures = Some((make("dao_shadow_horizontal"), make("dao_shadow_cover")));
-    cover.size = settings.size;
+    TextureDescriptor {
+        label: Some(label),
+        size: Extent3d {
+            width: size,
+            height: size,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format,
+        usage: TextureUsages::TEXTURE_BINDING | usage,
+        view_formats: &[],
+    }
+}
+
+fn allocate_cover(
+    mut cover: ResMut<NearShadowCover>,
+    settings: Res<BlurSettings>,
+    pipelines: Option<Res<ShadowBlurPipelines>>,
+    device: Res<RenderDevice>,
+    mut images: ResMut<RenderAssets<GpuImage>>,
+) {
+    let size = pipelines
+        .as_ref()
+        .map_or(0, |_| settings.size.min(device.limits().max_texture_dimension_2d));
+    if cover.size == size && cover.sampler.is_some() {
+        return;
+    }
+
+    let output_descriptor = cover_descriptor("dao_shadow_cover", size.max(1), size != 0);
+    let output = device.create_texture(&output_descriptor);
+    cover.passes = pipelines.filter(|_| size != 0).map(|pipelines| {
+        let horizontal = device
+            .create_texture(&cover_descriptor("dao_shadow_horizontal", size, true))
+            .create_view(&TextureViewDescriptor::default());
+        let output = output.create_view(&TextureViewDescriptor::default());
+        let vertical_group = device.create_bind_group(
+            "dao_shadow_blur_v_group",
+            &pipelines.vertical_layout,
+            &BindGroupEntries::with_indices(((2, &horizontal), (3, &output))),
+        );
+        CoverPasses {
+            output,
+            horizontal,
+            vertical_group,
+            depth: None,
+        }
+    });
+    let texture_view = cover
+        .near_cover_view()
+        .cloned()
+        .unwrap_or_else(|| output.create_view(&TextureViewDescriptor::default()));
+    let sampler = cover.sampler.get_or_insert_with(|| {
+        device.create_sampler(&SamplerDescriptor {
+            label: Some("dao_shadow_cover_linear_clamp"),
+            mag_filter: FilterMode::Linear,
+            min_filter: FilterMode::Linear,
+            ..default()
+        })
+    });
+    images.insert(
+        NEAR_COVER_IMAGE.id(),
+        GpuImage {
+            texture: output,
+            texture_view,
+            sampler: sampler.clone(),
+            texture_descriptor: output_descriptor,
+            texture_view_descriptor: None,
+            had_data: false,
+        },
+    );
+    cover.size = size;
 }
 
 fn blur_near(
     view: ViewQuery<&ViewShadowBindings>,
-    cover: Res<NearShadowCover>,
-    pipelines: Res<ShadowBlurPipelines>,
-    cache: Res<PipelineCache>,
+    mut cover: ResMut<NearShadowCover>,
+    pipelines: Option<Res<ShadowBlurPipelines>>,
     mut ctx: RenderContext,
 ) {
-    let (Some((horizontal, output)), Some(h), Some(v)) = (
-        cover.textures.as_ref(),
-        cache.get_compute_pipeline(pipelines.horizontal),
-        cache.get_compute_pipeline(pipelines.vertical),
-    ) else {
+    let size = cover.size;
+    let (Some(passes), Some(pipelines)) = (cover.passes.as_mut(), pipelines) else {
         return;
     };
-    // The receivers read directional_lights[0]; its first shadow cascade starts at layer zero.
-    // Use an array view even with one layer, matching texture_depth_2d_array on every backend.
-    let depth = view
-        .into_inner()
-        .directional_light_depth_texture
-        .create_view(&TextureViewDescriptor {
+    // Bevy shares the depth array across cameras and renders each camera's cascades before
+    // its main pass. The first directional light's near cascade starts at layer zero.
+    let texture = &view.into_inner().directional_light_depth_texture;
+    if passes.depth.as_ref().is_none_or(|depth| depth.id != texture.id()) {
+        let depth = texture.create_view(&TextureViewDescriptor {
             label: Some("dao_shadow_near_depth"),
             dimension: Some(TextureViewDimension::D2Array),
-            base_array_layer: 0,
+            aspect: TextureAspect::DepthOnly,
             array_layer_count: Some(1),
             ..default()
         });
-    let device = ctx.render_device();
-    let h_group = device.create_bind_group(
-        "dao_shadow_blur_h_group",
-        &cache.get_bind_group_layout(&pipelines.horizontal_layout),
-        &BindGroupEntries::with_indices(((0, &depth), (1, horizontal))),
-    );
-    let v_group = device.create_bind_group(
-        "dao_shadow_blur_v_group",
-        &cache.get_bind_group_layout(&pipelines.vertical_layout),
-        &BindGroupEntries::with_indices(((2, horizontal), (3, output))),
-    );
-    // Separate passes make the storage-write -> texture-read dependency explicit to wgpu.
+        let group = ctx.render_device().create_bind_group(
+            "dao_shadow_blur_h_group",
+            &pipelines.horizontal_layout,
+            &BindGroupEntries::with_indices(((0, &depth), (1, &passes.horizontal))),
+        );
+        passes.depth = Some(DepthInput {
+            id: texture.id(),
+            _view: depth,
+            group,
+        });
+    }
+    let depth = passes.depth.as_ref().expect("near depth binding");
+    // Separate passes make the storage-write to texture-read dependency explicit to wgpu.
     for (pipeline, group, x, y) in [
-        (h, &h_group, cover.size.div_ceil(64), cover.size),
-        (v, &v_group, cover.size, cover.size.div_ceil(64)),
+        (&pipelines.horizontal, &depth.group, size.div_ceil(64), size),
+        (&pipelines.vertical, &passes.vertical_group, size, size.div_ceil(64)),
     ] {
         let mut pass = ctx.command_encoder().begin_compute_pass(&ComputePassDescriptor {
             label: Some("dao_shadow_blur"),
@@ -364,5 +470,75 @@ mod tests {
             assert!(kernel.find("workgroupBarrier();") < kernel.find("textureStore("));
         }
         assert!(!COMPUTE.contains("textureSample"));
+    }
+
+    #[test]
+    fn linked_shadow_receivers_lower_to_vulkan_and_metal() {
+        use bevy::asset::{AssetId, uuid_handle};
+        use bevy::shader::{Shader, ShaderCache, ShaderCacheSource, ShaderDefVal};
+        use naga::back::{msl, spv};
+        use naga::valid::{Capabilities, ValidationFlags, Validator};
+
+        let mut cache = ShaderCache::new((), |_, source, _| match source {
+            ShaderCacheSource::Wgsl(wgsl) => Ok(wgsl),
+            _ => panic!("expected WGSL"),
+        });
+        let shadow: AssetId<Shader> = uuid_handle!("de09b6f4-31e4-4b24-9732-1e801c627240").id();
+        let view: AssetId<Shader> = uuid_handle!("3a3c4a80-3362-4606-8fbc-cfc9eb579ca2").id();
+        let caller: AssetId<Shader> = uuid_handle!("7635c9aa-95e6-4cbe-bd96-a4f389888a5a").id();
+        cache.set_shader(
+            view,
+            Shader::from_wesl(
+                r#"
+struct View { view_from_world: mat4x4<f32> }
+struct Cascade { clip_from_world: mat4x4<f32>, far_bound: f32 }
+struct Sun { flags: u32, depth_texture_base_index: u32, cascades: array<Cascade, 2> }
+struct Lights { directional_lights: array<Sun, 1>, n_directional_lights: u32 }
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var<uniform> lights: Lights;
+@group(0) @binding(5) var directional_shadow_textures: texture_depth_2d_array;
+"#,
+                "embedded://bevy_pbr/render/mesh_view_bindings.wesl",
+            ),
+        );
+        cache.set_shader(
+            shadow,
+            Shader::from_wesl(RECEIVER, "embedded://paragon/render/shaders/dao_shadow.wesl"),
+        );
+        cache.set_shader(
+            caller,
+            Shader::from_wesl(
+                r#"
+import paragon::render::shaders::dao_shadow::{sun_shadow, sun_shadow_taps, sun_shadow_prefiltered};
+@group(3) @binding(15) var cover_tex: texture_2d<f32>;
+@group(3) @binding(16) var cover_sampler: sampler;
+@fragment
+fn fragment(@location(0) p: vec3<f32>) -> @location(0) vec4<f32> {
+    return vec4<f32>(sun_shadow(p), sun_shadow_taps(p, true),
+        sun_shadow_prefiltered(p, cover_tex, cover_sampler), 1.0);
+}
+"#,
+                "shaders/shadow_caller.wesl",
+            ),
+        );
+        for blur in [false, true] {
+            let wgsl = cache
+                .get(0, caller, &[ShaderDefVal::Bool("SHADOW_NEAR_BLUR".into(), blur)])
+                .unwrap();
+            let module =
+                naga::front::wgsl::parse_str(&wgsl).unwrap_or_else(|err| panic!("{}", err.emit_to_string(&wgsl)));
+            let info = Validator::new(ValidationFlags::all(), Capabilities::all())
+                .validate(&module)
+                .unwrap();
+            spv::write_vec(&module, &info, &spv::Options::default(), None).unwrap();
+            let (_, translation) = msl::write_string(
+                &module,
+                &info,
+                &msl::Options::default(),
+                &msl::PipelineOptions::default(),
+            )
+            .unwrap();
+            assert!(translation.entry_point_names[0].is_ok());
+        }
     }
 }

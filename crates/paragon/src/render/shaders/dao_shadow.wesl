@@ -207,3 +207,46 @@ fn sun_shadow_taps(p: vec3<f32>, single: bool) -> f32 {
     let fade = saturate((reach - d) / (0.25 * reach));
     return fade * (far_shadow(base + 1, map_place(1u, world), single) - 1.0) + 1.0;
 }
+
+// The filtered texture stores just cover. Test the original depth first, as on the legacy path.
+fn near_shadow_prefiltered(layer: i32, at: MapPlace, cover_tex: texture_2d<f32>, cover_sampler: sampler) -> f32 {
+    if (depth_at(layer, at.uv) - at.depth >= 0.0) {
+        return 1.0;
+    }
+    let sum = textureSampleLevel(cover_tex, cover_sampler, at.uv, 0.0).x
+        + textureSampleLevel(cover_tex, cover_sampler, at.uv + TAP_0, 0.0).x
+        + textureSampleLevel(cover_tex, cover_sampler, at.uv + TAP_1, 0.0).x
+        + textureSampleLevel(cover_tex, cover_sampler, at.uv + TAP_2, 0.0).x
+        + textureSampleLevel(cover_tex, cover_sampler, at.uv + TAP_3, 0.0).x;
+    return saturate(sum * 0.200000003);
+}
+
+fn sun_shadow_prefiltered(p: vec3<f32>, cover_tex: texture_2d<f32>, cover_sampler: sampler) -> f32 {
+    if (lights.n_directional_lights == 0u || (lights.directional_lights[0].flags & 1u) == 0u) {
+        return 1.0;
+    }
+    let world = vec4<f32>(p, 1.0);
+    let view_z = dot(
+        vec4<f32>(view.view_from_world[0].z, view.view_from_world[1].z, view.view_from_world[2].z, view.view_from_world[3].z),
+        world,
+    );
+    let sun = &lights.directional_lights[0];
+    let near_reach = (*sun).cascades[0].far_bound;
+    let far_reach = (*sun).cascades[1].far_bound;
+    let base = i32((*sun).depth_texture_base_index);
+    let d = near_reach + view_z;
+    if (d > 0.0) {
+        let at = map_place(0u, world);
+        // A 1x1 image is bound when compute is off or R32Float filtering is unavailable.
+        if (base == 0) {
+            let cover_size = textureDimensions(cover_tex);
+            if (cover_size.x > 1u && all(cover_size == textureDimensions(directional_shadow_textures))) {
+                return near_shadow_prefiltered(base, at, cover_tex, cover_sampler);
+            }
+        }
+        return near_shadow(base, at, false);
+    }
+    let reach = near_reach - far_reach;
+    let fade = saturate((reach - d) / (0.25 * reach));
+    return fade * (far_shadow(base + 1, map_place(1u, world), false) - 1.0) + 1.0;
+}
