@@ -44,10 +44,12 @@
 //! Not ported: the darkness of families without a tint constant here (water, sky, clouds, lava, terrain, trees),
 //! the SpeedTree trees of a room, and the room effects' own particles (candles) in a dimmed room.
 
+use crate::movement::ground::Ground;
 use crate::render::material::{character::DaoCharacter, static_mesh::DaoStatic};
 use crate::render::render_path::{PathMaterials, Vanilla};
-use crate::scripting::{Draws, rules};
-use crate::world::level::{Install, LevelName};
+use crate::scripting::Draws;
+use crate::scripting::install_data::InstallData;
+use crate::world::level::{Install, LevelName, ShownArea};
 use bevy::asset::{UntypedAssetId, UntypedHandle};
 use bevy::ecs::system::SystemParam;
 use bevy::platform::collections::{HashMap, HashSet};
@@ -56,7 +58,18 @@ use std::ops::{Deref, DerefMut};
 
 // The room rules (the script object state keys of a placeable's RoomIDs, the states, the darkness fade, the walk of the
 // room graph, the doors) are paragon-core's `world::rooms`.
-use paragon_core::world::rooms::room_shown;
+use paragon_core::game::party::PartyData;
+use paragon_core::game_modes::game_mode_controller::GameModeController;
+use paragon_core::gui::GameMode;
+use paragon_core::world::WorldState;
+use paragon_core::world::objects::door::door_blocks_sight;
+use paragon_core::world::objects::placeable::Placeable;
+use paragon_core::world::resources::AreaObjects;
+use paragon_core::world::rooms::{Door, collect_doors, gather_member_rooms, room_shown, update_room_visibility};
+use paragon_core::world::state::activity::Activity;
+use paragon_core::world::state::object::model_state::ModelState;
+use paragon_core::world::state::object::{Object, ObjectType};
+use paragon_core::world::state::object_table::{ObjectId, Objects};
 
 /// The entity of a room (its `.rml`), by its number.
 #[derive(Component, Clone, Copy)]
@@ -77,9 +90,17 @@ impl Plugin for RoomsPlugin {
         app.init_resource::<RoomVisibility>()
             .init_resource::<RoomLook>()
             .init_resource::<PlaceableAlphas>()
+            .init_resource::<RoomParty>()
             .add_systems(
                 Update,
-                (update_rooms, placeable_ai_updates, tint_placeables, apply_rooms)
+                (
+                    prepare_rooms,
+                    update_rooms,
+                    hide_unseen_objects,
+                    placeable_ai_updates,
+                    tint_placeables,
+                    apply_rooms,
+                )
                     .chain()
                     .after(crate::scripting::world_pass::world_frame)
                     .before(crate::scripting::ShowActiveSet),
@@ -127,106 +148,154 @@ impl DerefMut for RoomVisibility {
     }
 }
 
-/// The area's rooms each frame (`CCArea::Update` 0x0068AF30): the level's room lists taken when its ground changes, the
-/// party's rooms worked out (core's `World::update_area_rooms`), each room's fade stepped and the objects of rooms
-/// never seen hidden. Exclusive: the area's update is a rule over the rules' world, the level's rooms held out of the
-/// world for it.
-pub(crate) fn update_rooms(world: &mut World, objects: &mut QueryState<&'static Draws>) {
-    if !rules::has_rules(world) || !world.contains_resource::<Time<crate::frame::Frame>>() {
-        return;
-    }
-    world.try_resource_scope(|world, mut vis: Mut<RoomVisibility>| update_area_rooms(world, objects, &mut vis));
-}
+/// The shown area's party rooms, when the layout runs room visibility.
+#[derive(Resource, Default)]
+pub(crate) struct RoomParty(Option<(u32, Vec<i32>)>);
 
-/// [`update_rooms`]'s body, the level's rooms held.
-fn update_area_rooms(world: &mut World, objects: &mut QueryState<&'static Draws>, vis: &mut Mut<RoomVisibility>) {
-    let area = world.get_resource::<crate::world::level::ShownArea>().and_then(|s| s.0);
-    let (Some(area), true, true) = (
-        area,
-        crate::movement::ground::Ground::walk_of(world).is_some(),
-        world.contains_resource::<Install>(),
-    ) else {
-        if vis.engaged || !vis.hidden.is_empty() {
-            **vis = RoomVisibility::default();
+/// Takes the level's room graph when the ground changes and resolves the party's rooms using Ground's cached rays.
+fn prepare_rooms(
+    mut commands: Commands,
+    mut access: ParamSet<(&World, (ResMut<RoomVisibility>, ResMut<RoomParty>))>,
+    ground: Option<Res<Ground>>,
+    area: Option<Res<ShownArea>>,
+    install: Option<Res<Install>>,
+    name: Option<Res<LevelName>>,
+    party: Option<Res<PartyData>>,
+    state: Option<Res<WorldState>>,
+    time: Option<Res<Time<crate::frame::Frame>>>,
+) {
+    {
+        let (mut vis, mut input) = access.p1();
+        input.0 = None;
+        if state.is_none() || time.is_none() {
+            return;
         }
+        let (Some(area), Some(ground), Some(_)) = (
+            area.as_ref().and_then(|s| s.0),
+            ground.as_ref().filter(|g| g.walk().is_some()),
+            install,
+        ) else {
+            if vis.engaged || !vis.hidden.is_empty() {
+                *vis = RoomVisibility::default();
+            }
+            return;
+        };
+        if ground.is_changed() {
+            let name = name.map_or_default(|l| l.0.to_ascii_lowercase());
+            let (sees, connects) = ground.room_lists();
+            let lists = |m: &HashMap<i32, Vec<i32>>| m.iter().map(|(k, v)| (*k, v.clone())).collect();
+            *vis = RoomVisibility(paragon_core::world::rooms::RoomVisibility::for_level(
+                name,
+                lists(sees),
+                lists(connects),
+            ));
+            // This core entry point marks the area's private dirty flag before the visibility pass.
+            commands.queue(move |world: &mut World| {
+                world.resource_mut::<WorldState>().set_changed();
+                paragon_core::world::World::from_ecs_mut(world).mark_rooms_changed(area);
+            });
+        }
+        if ground.chunked() || vis.sees.is_empty() || party.as_ref().is_none_or(|p| p.membership.active().is_empty()) {
+            vis.disengage();
+            return;
+        }
+    }
+    let (Some(area), Some(ground), Some(party)) = (area.and_then(|s| s.0), ground, party) else {
         return;
     };
-    let ground = world.resource_ref::<crate::movement::ground::Ground>();
-    if ground.is_changed() {
-        let name = world
-            .get_resource::<LevelName>()
-            .map_or_default(|l| l.0.to_ascii_lowercase());
-        let (sees, connects) = ground.room_lists();
-        let lists = |m: &HashMap<i32, Vec<i32>>| m.iter().map(|(k, v)| (*k, v.clone())).collect();
-        **vis = RoomVisibility(paragon_core::world::rooms::RoomVisibility::for_level(
-            name,
-            lists(sees),
-            lists(connects),
-        ));
-        // The load steps' last step works the arrival's rooms out as its layout is shown (`RoomsSeen` at 0x006C947D).
-        rules::rules_mut(world).mark_rooms_changed(area);
-    }
-    let ground = world.resource::<crate::movement::ground::Ground>();
-    // A terrain area, or a level with no room list, shows everything.
-    if ground.chunked() || vis.sees.is_empty() {
-        vis.disengage();
+    let rules = paragon_core::world::World::from_ecs(access.p0());
+    let rooms = gather_member_rooms(party.membership.active(), |id| ground.room_of(rules, id));
+    let (_, mut input) = access.p1();
+    input.0 = Some((area, rooms));
+}
+
+/// The rule inputs for a registered door. An existing object without the parts of a door does not block sight.
+#[derive(bevy::ecs::query::QueryData)]
+pub(crate) struct DoorParts {
+    object: &'static Object,
+    placeable: Option<&'static Placeable>,
+    activity: Option<&'static Activity>,
+    model: Option<&'static ModelState>,
+}
+
+/// Works out the area's visibility and steps its fades on the frame clock, including while the world is paused.
+pub(crate) fn update_rooms(
+    party: Res<RoomParty>,
+    mut vis: ResMut<RoomVisibility>,
+    areas: Option<ResMut<AreaObjects>>,
+    table: Option<Res<Objects>>,
+    install: Option<Res<Install>>,
+    mode: Option<Res<GameModeController>>,
+    cutscenes: Option<Res<crate::conversation::cutscene::Cutscenes>>,
+    time: Option<Res<Time<crate::frame::Frame>>>,
+    parts: Query<DoorParts>,
+    mut doors: Local<Vec<Door>>,
+) {
+    let (Some((area, party)), Some(mut areas), Some(table), Some(install), Some(mode), Some(time)) =
+        (&party.0, areas, table, install, mode, time)
+    else {
         return;
-    }
-    let w = rules::rules(world);
-    let members = paragon_core::game::party::membership::members(w); // CALL 0x005D57C0 at 0x0068AF78
-    if members.is_empty() {
-        // A level shown alone, with no party (a Paragon view the game has no state for): everything is shown.
-        vis.disengage();
-        return;
-    }
-    // A cut suspends the area (the module's head says how), once as it starts (`SuspendForCutscene`, +0x3FC cleared),
-    // and the area's update then skips the rooms until the cut lets it go (`ResumeAfterCutscene` 0x0067CAD0, +0x3FC
-    // set; +0x608 was set by the suspend, so the next update works them out again): core's `World::update_area_rooms`.
-    let cut = world
-        .get_resource::<crate::conversation::cutscene::Cutscenes>()
-        .is_some_and(|c| c.playing.is_some()); // CALL 0x0067C980 at 0x007E3F76, 0x0067CAD0 at 0x007E1784
-    let party = paragon_core::world::rooms::gather_member_rooms(&members, |m| ground.room_of(w, m)); // CALL 0x00635FD0 at 0x0068AF97
-    let install = world.resource::<Install>().0.clone();
-    let data = crate::scripting::install_data::InstallData::new(&install, None);
-    if let Some(view) = rules::rules_mut(world).update_area_rooms(area, vis, &party, cut, &data) {
-        debug!("rooms: party in {party:?}, in view {view:?}");
-    }
-    if vis.suspended {
-        return; // the test of +0x3FC at 0x0068AF68
-    }
-    // Each room's fade steps by the frame clock (`EclipseGame` +0xB4's slot 8, CALL at 0x0068AFE5 in `CCArea::Update`
-    // 0x0068AF30: the timer `FrameStep` 0x004025C0 advances), which the game's pause does not stop
-    // (`SetWorldClocksStopped` 0x005D5540 stops the world timer, the animation manager and physics alone): a fade under
-    // way runs on while paused, as the mode's update does.
-    vis.advance_fades(world.resource::<Time<crate::frame::Frame>>().delta_secs());
-    // The objects of a never-seen room are not drawn (`RoomVisibility::unseen`). A creature or a placeable is not among
-    // them: each is drawn by its shown-in-room flag, which its update makes from its room's darkness or its rooms'
-    // state (`paragon_core::world::creature::room_visibility::shown_in_its_room`).
-    let ground = world.resource::<crate::movement::ground::Ground>();
-    let w = rules::rules(world);
-    let mut hidden = std::collections::HashSet::new();
-    for drawn in objects.iter(world) {
-        let Some(o) = world
-            .get::<paragon_core::world::state::object::Object>(drawn.0)
-            .filter(|o| {
-                !matches!(
-                    o.kind,
-                    paragon_core::world::state::object::ObjectType::Creature
-                        | paragon_core::world::state::object::ObjectType::Placeable
-                )
-            })
-        else {
-            continue;
-        };
-        let rooms = w
-            .placeable(o.id)
-            .map(|h| (h.rooms.room_1, h.rooms.room_2))
-            .filter(|&(a, b)| a >= 0 && b >= 0 && a != b);
-        if vis.unseen(rooms, || ground.room_of(w, o.id)) {
-            hidden.insert(o.id);
+    };
+    let area = *area;
+    if table
+        .entity(area)
+        .and_then(|entity| parts.get(entity).ok())
+        .is_some_and(|p| p.object.kind == ObjectType::Area)
+    {
+        let data = InstallData::new(&install.0, None);
+        collect_doors(areas.rooms(area), &mut doors, |id| {
+            let parts = parts.get(table.entity(id)?).ok()?;
+            Some(door_blocks_sight(
+                parts.placeable,
+                parts.activity,
+                parts.model,
+                Some(&data),
+            ))
+        });
+        let cut = cutscenes.is_some_and(|c| c.playing.is_some());
+        let loading = mode.mode() == GameMode::Loading;
+        if let Some(view) = update_room_visibility(areas.rooms_mut(area), &mut vis, party, &doors, cut, loading) {
+            debug!("rooms: party in {party:?}, in view {view:?}");
         }
     }
-    vis.hidden = hidden;
+    if !vis.suspended {
+        vis.advance_fades(time.delta_secs());
+    }
+}
+
+/// Hides other drawings in never-seen rooms. Creatures and placeables use their own shown-in-room flags.
+fn hide_unseen_objects(
+    mut access: ParamSet<(&World, ResMut<RoomVisibility>)>,
+    party: Res<RoomParty>,
+    ground: Option<Res<Ground>>,
+    drawings: Query<&Draws>,
+    objects: Query<&Object>,
+) {
+    let (Some(_), Some(ground)) = (&party.0, ground) else {
+        return;
+    };
+    let world = access.p0();
+    let vis = world.resource::<RoomVisibility>();
+    if vis.suspended {
+        return;
+    }
+    let rules = paragon_core::world::World::from_ecs(world);
+    let hidden = drawings
+        .iter()
+        .filter_map(|drawn| {
+            let object = objects.get(drawn.0).ok()?;
+            if matches!(object.kind, ObjectType::Creature | ObjectType::Placeable) {
+                return None;
+            }
+            let rooms = rules
+                .placeable(object.id)
+                .map(|p| (p.rooms.room_1, p.rooms.room_2))
+                .filter(|&(a, b)| a >= 0 && b >= 0 && a != b);
+            vis.unseen(rooms, || ground.room_of(rules, object.id))
+                .then_some(object.id)
+        })
+        .collect();
+    access.p1().hidden = hidden;
 }
 
 /// Tints handed from the core client rule to the renderer, reusing their storage each frame.
@@ -243,58 +312,58 @@ struct PlaceableTint<'w, 's> {
     characters: ResMut<'w, Assets<DaoCharacter>>,
 }
 
-/// The client pass's update of each placeable (`ClientAIMaster::Update` 0x0064A2D0, slot 0x160: `CCPlaceable::AIUpdate`
-/// 0x0074D8C0, `paragon_core::world::objects::placeables::placeable_ai_update`), every unpaused frame, after the rooms'
-/// states are worked out: the room it stands in is the one its place casts into (`Ground::room_of`). A darkness it
-/// answers is its model's tint alpha (`Object::SetTintAlpha` 0x00546970: the alpha given, the colour the mesh's own;
-/// `ObjectNodeMesh::SetTintColor` 0x0055A970). Exclusive: each placeable's update is a rule over the rules' world; the
-/// alphas it answers are given to the meshes after.
-fn placeable_ai_updates(world: &mut World, objects: &mut QueryState<(Entity, &'static Draws)>) {
-    world.resource_mut::<PlaceableAlphas>().0.clear();
-    if !rules::has_rules(world)
+/// Finds drawn placeables' rooms on the world clock and schedules the core client update before tinting.
+fn placeable_ai_updates(
+    world: &World,
+    mut commands: Commands,
+    drawings: Query<(Entity, &Draws)>,
+    ids: Query<&ObjectId>,
+) {
+    if !world.contains_resource::<WorldState>()
         || !world.contains_resource::<RoomVisibility>()
         || !world.contains_resource::<Assets<DaoStatic>>()
         || !world.contains_resource::<Assets<DaoCharacter>>()
     {
         return;
     }
-    // `GameModeController::Update` (0x00641F90) runs the client pass only in a mode that runs the world, unpaused, and
-    // not while a cut holds it (as the creatures' pass, creature/update_gate.rs).
-    if !rules::rules(world).world_runs() {
+    let rules = paragon_core::world::World::from_ecs(world);
+    if !rules.world_runs() {
         return;
     }
-    let objects: Vec<(Entity, u32)> = objects
-        .iter(world)
-        .filter_map(|(entity, object)| Some((entity, object.id(world)?)))
-        .collect();
-    let mut alphas = std::mem::take(&mut world.resource_mut::<PlaceableAlphas>().0);
-    world.resource_scope(|world, vis: Mut<RoomVisibility>| {
-        for (entity, id) in objects {
-            let w = rules::rules(world);
-            if !w
-                .get(id)
-                .is_some_and(|o| o.kind == paragon_core::world::state::object::ObjectType::Placeable)
-            {
-                continue;
-            }
-            // +0x610 clear: the placeable is a registered door of its area (`SetLocation` 0x00750C47).
-            let door = w
+    let ground = Ground::walk_of(world);
+    let updates: Vec<_> = drawings
+        .iter()
+        .filter_map(|(entity, drawn)| {
+            let id = drawn.id_in(&ids)?;
+            rules.get(id).filter(|o| o.kind == ObjectType::Placeable)?;
+            let door = rules
                 .place(id)
-                .and_then(|o| w.area_rooms(o.area))
+                .and_then(|place| rules.area_rooms(place.area))
                 .is_some_and(|rooms| rooms.is_door(id));
-            let stands_in = crate::movement::ground::Ground::walk_of(world).and_then(|g| g.room_of(w, id));
-            if let Some(alpha) = paragon_core::world::objects::placeables::placeable_ai_update(
-                rules::rules_mut(world),
-                &vis,
-                id,
-                door,
-                stands_in,
-            ) {
-                alphas.push((entity, alpha));
+            let room = ground.and_then(|g| g.room_of(rules, id));
+            Some((entity, id, door, room))
+        })
+        .collect();
+    if updates.is_empty() {
+        return;
+    }
+
+    // Core's placeable update also keeps its private room darkness and room-state flags.
+    commands.queue(move |world: &mut World| {
+        world.resource_mut::<WorldState>().set_changed();
+        let mut alphas = std::mem::take(&mut world.resource_mut::<PlaceableAlphas>().0);
+        world.resource_scope(|world, vis: Mut<RoomVisibility>| {
+            let rules = paragon_core::world::World::from_ecs_mut(world);
+            for (entity, id, door, room) in updates {
+                if let Some(alpha) =
+                    paragon_core::world::objects::placeables::placeable_ai_update(rules, &vis, id, door, room)
+                {
+                    alphas.push((entity, alpha));
+                }
             }
-        }
+        });
+        world.resource_mut::<PlaceableAlphas>().0 = alphas;
     });
-    world.resource_mut::<PlaceableAlphas>().0 = alphas;
 }
 
 /// Apply the client pass's tints with ordinary ECS access to the renderer.
@@ -307,6 +376,7 @@ fn tint_placeables(mut alphas: ResMut<PlaceableAlphas>, tint: Option<PlaceableTi
         mut characters,
     }) = tint
     else {
+        alphas.0.clear();
         return;
     };
     for (entity, alpha) in alphas.0.drain(..) {

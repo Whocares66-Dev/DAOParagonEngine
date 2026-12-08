@@ -18,6 +18,7 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::game::party::PartyData;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
+use paragon_core::world::WorldState;
 use paragon_core::world::doors::{facing_direction, patch_index};
 use paragon_core::world::objects::placeable::Placeable;
 use paragon_core::world::state::activity::Activity;
@@ -198,7 +199,12 @@ fn placeable_looks(
         let install = install.0.clone();
         commands.queue(move |world: &mut World| {
             let data = crate::scripting::install_data::InstallData::new(&install, None);
-            paragon_core::world::objects::placeable::placeable_animation_done(rules::rules_mut(world), Some(&data), id);
+            world.resource_mut::<WorldState>().set_changed();
+            paragon_core::world::objects::placeable::placeable_animation_done(
+                paragon_core::world::World::from_ecs_mut(world),
+                Some(&data),
+                id,
+            );
         });
     }
 }
@@ -315,7 +321,6 @@ pub(crate) fn show_doors_for_scene(
     mut doors: Query<(&Object, &Place, &Placeable, Option<&Activity>, &mut ModelState)>,
     mut in_scene: Local<bool>,
 ) {
-    use paragon_core::world::game::Data;
     use paragon_core::world::state::object::ObjectType;
     let (Some(install), Some(mode), Some(party), Some(table)) = (install, mode, party, table) else {
         return;
@@ -354,11 +359,8 @@ pub(crate) fn show_doors_for_scene(
         if base_type != paragon_core::world::objects::door::DOOR_BASE_TYPE {
             continue;
         }
-        let blocks = activity.is_some_and(|a| a.active)
-            && data
-                .placeable_state(model.appearance, i32::from(placeable.state() as u16))
-                .map(paragon_core::world::objects::placeable::StateRow::from_cells)
-                .is_some_and(|row| row.blocks_sight());
+        let blocks =
+            paragon_core::world::objects::door::door_blocks_sight(Some(placeable), activity, Some(&model), Some(&data));
         // At entry doors are opaque; at exit their state supplies the open-door alpha again.
         model.fade_scale = if !blocks && !now {
             paragon_core::world::objects::door::OPEN_DOOR_ALPHA
