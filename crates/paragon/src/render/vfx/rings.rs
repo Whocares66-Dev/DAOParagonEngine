@@ -8,7 +8,7 @@ use crate::render::render_path::AreaLook;
 use crate::render::vfx::asset::EffectLibrary;
 use crate::render::vfx::materials::VfxAssets;
 use crate::render::vfx::playing::{VisualEffect, end, kept_life_of, spawn_visual};
-use crate::render::vfx::start::{LocationAnchor, spawn_effect};
+use crate::render::vfx::start::{LocationAnchor, spawn_effect, spawn_location_anchor};
 use crate::scripting::objects::Drawings;
 use crate::scripting::{Draws, rules};
 use crate::world::level::{Install, LevelRoot, MaterialDefinitions};
@@ -314,15 +314,13 @@ pub(crate) fn aim_ring(
     let Some((asset, ratio)) = library.effect(&install.0, &definitions.0, &mut assets, &look, mark.row, 0.0) else {
         return;
     };
-    let anchor = commands
-        .spawn((
-            Name::new(format!("aim mark {}", mark.row)),
-            LocationAnchor,
-            Transform::from_translation(mark.at).with_rotation(rotation),
-            Visibility::default(),
-            ChildOf(level_root),
-        ))
-        .id();
+    let anchor = spawn_location_anchor(
+        &mut commands,
+        format!("aim mark {}", mark.row),
+        mark.at,
+        rotation,
+        level_root,
+    );
     let mut effect = spawn_effect(
         &mut commands,
         &mut assets.meshes,

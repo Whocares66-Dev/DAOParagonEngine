@@ -32,16 +32,7 @@ pub(crate) fn draw_splats(
     } else {
         fill_splats(records, splat, colour_multiplier)
     };
-    let want = if colours.is_none() {
-        Visibility::Hidden
-    } else {
-        Visibility::Inherited
-    };
-    if let Ok(mut v) = visibility.get_mut(*entity)
-        && *v != want
-    {
-        *v = want;
-    }
+    crate::render::vfx::emitter::show(visibility, *entity, colours.is_some());
     let Some(colours) = colours else {
         return;
     };

@@ -90,6 +90,39 @@ impl Default for QuadScratch {
     }
 }
 
+fn clear_vec2(values: &mut VertexAttributeValues) -> &mut Vec<[f32; 2]> {
+    if !matches!(values, VertexAttributeValues::Float32x2(_)) {
+        *values = Vec::<[f32; 2]>::new().into();
+    }
+    let VertexAttributeValues::Float32x2(vec) = values else {
+        unreachable!()
+    };
+    vec.clear();
+    vec
+}
+
+fn clear_vec3(values: &mut VertexAttributeValues) -> &mut Vec<[f32; 3]> {
+    if !matches!(values, VertexAttributeValues::Float32x3(_)) {
+        *values = Vec::<[f32; 3]>::new().into();
+    }
+    let VertexAttributeValues::Float32x3(vec) = values else {
+        unreachable!()
+    };
+    vec.clear();
+    vec
+}
+
+fn clear_vec4(values: &mut VertexAttributeValues) -> &mut Vec<[f32; 4]> {
+    if !matches!(values, VertexAttributeValues::Float32x4(_)) {
+        *values = Vec::<[f32; 4]>::new().into();
+    }
+    let VertexAttributeValues::Float32x4(vec) = values else {
+        unreachable!()
+    };
+    vec.clear();
+    vec
+}
+
 /// An emitter's quads written into its mesh, the quads it holds past them collapsed. Returns the quads' bounds and how
 /// many were written, or none where there is nothing to draw: the bounds are the emitter's place for the transparent
 /// sort, which orders emitters farthest first, per emitter (DAOLib EFFECTS.md, "Sorting"; #380).
@@ -108,55 +141,13 @@ pub(crate) fn write_quads(
         return None;
     }
     let [positions, uvs, frames, colours, normals, tangents, binormals] = &mut scratch.0;
-    if !matches!(positions.1, VertexAttributeValues::Float32x3(_)) {
-        positions.1 = Vec::<[f32; 3]>::new().into();
-    }
-    let VertexAttributeValues::Float32x3(positions) = &mut positions.1 else {
-        unreachable!()
-    };
-    positions.clear();
-    if !matches!(uvs.1, VertexAttributeValues::Float32x2(_)) {
-        uvs.1 = Vec::<[f32; 2]>::new().into();
-    }
-    let VertexAttributeValues::Float32x2(uvs) = &mut uvs.1 else {
-        unreachable!()
-    };
-    uvs.clear();
-    if !matches!(frames.1, VertexAttributeValues::Float32x2(_)) {
-        frames.1 = Vec::<[f32; 2]>::new().into();
-    }
-    let VertexAttributeValues::Float32x2(frames) = &mut frames.1 else {
-        unreachable!()
-    };
-    frames.clear();
-    if !matches!(colours.1, VertexAttributeValues::Float32x4(_)) {
-        colours.1 = Vec::<[f32; 4]>::new().into();
-    }
-    let VertexAttributeValues::Float32x4(colours) = &mut colours.1 else {
-        unreachable!()
-    };
-    colours.clear();
-    if !matches!(normals.1, VertexAttributeValues::Float32x3(_)) {
-        normals.1 = Vec::<[f32; 3]>::new().into();
-    }
-    let VertexAttributeValues::Float32x3(normals) = &mut normals.1 else {
-        unreachable!()
-    };
-    normals.clear();
-    if !matches!(tangents.1, VertexAttributeValues::Float32x4(_)) {
-        tangents.1 = Vec::<[f32; 4]>::new().into();
-    }
-    let VertexAttributeValues::Float32x4(tangents) = &mut tangents.1 else {
-        unreachable!()
-    };
-    tangents.clear();
-    if !matches!(binormals.1, VertexAttributeValues::Float32x3(_)) {
-        binormals.1 = Vec::<[f32; 3]>::new().into();
-    }
-    let VertexAttributeValues::Float32x3(binormals) = &mut binormals.1 else {
-        unreachable!()
-    };
-    binormals.clear();
+    let positions = clear_vec3(&mut positions.1);
+    let uvs = clear_vec2(&mut uvs.1);
+    let frames = clear_vec2(&mut frames.1);
+    let colours = clear_vec4(&mut colours.1);
+    let normals = clear_vec3(&mut normals.1);
+    let tangents = clear_vec4(&mut tangents.1);
+    let binormals = clear_vec3(&mut binormals.1);
     for quad in quads {
         let (normal, tangent, binormal) = facing(&quad);
         for v in quad.corners {

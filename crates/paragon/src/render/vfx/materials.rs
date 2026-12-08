@@ -152,58 +152,39 @@ impl EffectLibrary {
             return found.clone();
         }
         let made = (|| -> Result<VfxMaterial, String> {
-            let mao = install
-                .read(&format!("{object}.mao"))
-                .and_then(|b| daolib_sys::Mao::parse(&b))
-                .map_err(|e| format!("{object}.mao: {e}"))?;
-            let semantic = mao.semantic();
-            let pass = definitions
-                .pass(&mao.material(), &semantic)
-                .map_err(|e| format!("{object}.mao's pass: {e}"))?;
-            let pixel =
-                paragon_core::rendering::material_instance::family_shader(&pass.pixel_shader.to_ascii_lowercase())
-                    .to_owned();
-            let vertex = pass.vertex_shader.to_ascii_lowercase();
-            let values = crate::render::material::parameter_values(&pass.parameters, &mao.parameters(), &[]);
-            let parameter = |name: &str| values.get(&name.to_ascii_lowercase()).cloned();
-            let texture_of = |slot: &str| {
-                mao.textures()
-                    .into_iter()
-                    .find(|t| t.slot.eq_ignore_ascii_case(slot))
-                    .map(|t| t.resource)
-            };
+            let loaded = load_mao_pass(install, definitions, &object)?;
             // The node's sheet, or the material's own value where the node sets none (0x00560C65 skips SetParameter).
             let sheet = sheet
                 .or_else(|| {
-                    parameter("mml_vContactSheetParams")
-                        .and_then(|v| crate::render::material::vector(&v))
+                    loaded
+                        .values
+                        .get("mml_vcontactsheetparams")
+                        .and_then(|v| crate::render::material::vector(v))
                         .map(bevy::math::Vec4::truncate)
                 })
                 .unwrap_or(Vec3::ONE);
-            if pixel == "distortiongeom.psh" {
+            if loaded.pixel == "distortiongeom.psh" {
                 // DADistortionMask.mat's Particle (DistortionVFX.vsh) and Particle_CS
                 // (DistortionVFX_CS.vsh).
-                let number = |name: &str, default: f32| {
-                    parameter(name)
-                        .and_then(|v| v.trim().trim_end_matches(['f', 'F']).parse::<f32>().ok())
-                        .unwrap_or(default)
-                };
-                let normal = texture_of("mml_tDistortion").ok_or_else(|| format!("{object}.mao has no distortion"))?;
+                let normal = loaded
+                    .texture("mml_tDistortion")
+                    .ok_or_else(|| format!("{object}.mao has no distortion"))?;
                 let distortion = self
                     .image(install, &mut assets.images, &normal)
                     .ok_or_else(|| format!("{object}.mao: {normal} not read"))?;
                 let (white, _) = self.blanks(&mut assets.images);
-                let modifiers = texture_of("mml_tDistortionModifiers")
+                let modifiers = loaded
+                    .texture("mml_tDistortionModifiers")
                     .and_then(|m| self.image(install, &mut assets.images, &m))
                     .unwrap_or(white);
-                let sheet_shader = vertex.contains("_cs");
+                let sheet_shader = loaded.vertex.contains("_cs");
                 return Ok(VfxMaterial::Distortion(assets.distortions.add(DaoDistortion {
                     params: DaoDistortionParams {
                         params: Vec4::new(
-                            number("mml_fdistortion_magnitude", 5.0),
-                            number("mml_fdistortion_invert", 1.0),
-                            number("mml_fdistortion_fade_distance", 50.0).max(1e-3),
-                            number("mml_fdistortion_fade_multiplier", 0.0),
+                            loaded.float("mml_fdistortion_magnitude", 5.0),
+                            loaded.float("mml_fdistortion_invert", 1.0),
+                            loaded.float("mml_fdistortion_fade_distance", 50.0).max(1e-3),
+                            loaded.float("mml_fdistortion_fade_multiplier", 0.0),
                         ),
                         contact_sheet: sheet.extend(if sheet_shader { 1.0 } else { 0.0 }),
                     },
@@ -214,35 +195,21 @@ impl EffectLibrary {
             }
             // The pixel shader's family: vfx0.psh (Blend, Blend_Atm, the _DBA's colour) or
             // vfx0_addv.psh; the alternate decals' drawn with their first decal alone.
-            let (addv, volume) = match pixel.as_str() {
+            let (addv, volume) = match loaded.pixel.as_str() {
                 "vfx0.psh" | "vfx0_atm.psh" | "vfx0_dba.psh" | "vfx0_alt.psh" | "sm2_vfx0.psh" => (false, false),
                 "vfx0_addv.psh" | "vfx0_addv_alt.psh" => (true, false),
                 "vfx0_volumetexture.psh" => (false, true),
                 "vfx0_vt_addv.psh" => (true, true),
-                other => return Err(format!("{object}.mao: {semantic}'s {other} is not ported")),
+                other => return Err(format!("{object}.mao: {}'s {other} is not ported", loaded.semantic)),
             };
-            let state = crate::render::material::pass_draw(definitions, &pass.state);
-            // The material's own multiplier, or the effect's tint on a UseVariationTint node
-            // (SetVariationTint, 0x00546700, writes the parameter).
-            let own = parameter("mml_vUserColorMultiplier").and_then(|v| crate::render::material::vector(&v));
-            let user_colour = set_variation_tint(tint, use_variation_tint, own).unwrap_or(Vec4::ONE);
-            let texture = mao
-                .textures()
-                .into_iter()
-                .find(|t| {
-                    let slot = t.slot.to_ascii_lowercase();
-                    slot == "mml_tdiffuse" || slot == "mml_tdecal"
-                })
-                .map(|t| t.resource)
-                .ok_or_else(|| format!("{object}.mao has no decal"))?;
-            let read = self
-                .image(install, &mut assets.images, &texture)
-                .ok_or_else(|| format!("{object}.mao: {texture} not read"))?;
+            let state = crate::render::material::pass_draw(definitions, &loaded.state);
+            let user_colour = loaded.user_colour(tint, use_variation_tint);
+            let read = self.load_mao_decal(install, &mut assets.images, &object, &loaded.mao)?;
             let (blank_2d, blank_3d) = self.blanks(&mut assets.images);
             let (decal, volume_decal) = if volume { (blank_2d, read) } else { (read, blank_3d) };
             // The contact sheet's vertex shader takes (columns, rows, columns times rows) from
             // the emitter's blueprint where its flipbook has a type (0x00560CB7).
-            let sheet_shader = vertex.contains("contactsheet") || vertex.contains("_cs");
+            let sheet_shader = loaded.vertex.contains("contactsheet") || loaded.vertex.contains("_cs");
             let mut params = DaoVfxParams {
                 user_colour,
                 contact_sheet: sheet.extend(if sheet_shader { 1.0 } else { 0.0 }),
@@ -250,7 +217,7 @@ impl EffectLibrary {
                     0.0,
                     if addv {
                         1.0
-                    } else if pixel == "sm2_vfx0.psh" {
+                    } else if loaded.pixel == "sm2_vfx0.psh" {
                         2.0
                     } else {
                         0.0
@@ -288,10 +255,7 @@ impl EffectLibrary {
         let model = emitter.mesh_particle_model.trim().to_ascii_lowercase();
         let bytes = install.read(&format!("{model}.mmh")).ok()?;
         let parsed = daolib_sys::Model::parse(&bytes).ok()?;
-        let mut file = parsed.mesh_file().trim().to_ascii_lowercase();
-        if !file.ends_with(".msh") {
-            file.push_str(".msh");
-        }
+        let file = ensure_ext(&parsed.mesh_file(), ".msh");
         let mesh = install.read(&file).and_then(|b| daolib_sys::Mesh::parse(&b)).ok()?;
         let chunks: Vec<Handle<Mesh>> = (0..mesh.chunk_count())
             .filter_map(|c| crate::world::level::mesh::build_chunk(&mesh, c, false))
@@ -326,14 +290,7 @@ impl EffectLibrary {
         let Ok(model) = daolib_sys::Model::parse(&bytes) else {
             return Vec::new();
         };
-        let msh = |name: &str| {
-            let mut name = name.trim().to_ascii_lowercase();
-            if !name.ends_with(".msh") {
-                name.push_str(".msh");
-            }
-            name
-        };
-        let mesh_file = msh(&model.mesh_file());
+        let mesh_file = ensure_ext(&model.mesh_file(), ".msh");
         // A VFX mesh node (MMHMeshIsVFXMesh) names the .msh its chunk is in (MMHNodeMeshName): the aimed ability's
         // marks (fxg_aoe_p's Indicator, in fx_l_plane.msh; #340), whose model's own .msh is empty.
         let own = node_meshes(&bytes);
@@ -351,7 +308,7 @@ impl EffectLibrary {
             let fields = own.get(&node.name.to_ascii_lowercase());
             let name = fields
                 .and_then(|f| f.file.as_deref())
-                .map_or_else(|| mesh_file.clone(), msh);
+                .map_or_else(|| mesh_file.clone(), |n| ensure_ext(n, ".msh"));
             let material_colour = fields.and_then(|f| f.material_colour);
             let chunks = files.entry(name.clone()).or_insert_with(|| {
                 install
@@ -426,66 +383,37 @@ impl EffectLibrary {
             return found.clone();
         }
         let made = (|| -> Result<Handle<DaoVfxMesh>, String> {
-            let mao = install
-                .read(&format!("{object}.mao"))
-                .and_then(|b| daolib_sys::Mao::parse(&b))
-                .map_err(|e| format!("{object}.mao: {e}"))?;
-            let semantic = mao.semantic();
-            let pass = definitions
-                .pass(&mao.material(), &semantic)
-                .map_err(|e| format!("{object}.mao's pass: {e}"))?;
-            let pixel =
-                paragon_core::rendering::material_instance::family_shader(&pass.pixel_shader.to_ascii_lowercase())
-                    .to_owned();
-            let values = crate::render::material::parameter_values(&pass.parameters, &mao.parameters(), &[]);
-            let parameter = |name: &str| values.get(&name.to_ascii_lowercase()).cloned();
-            let number = |name: &str, default: f32| {
-                parameter(name)
-                    .and_then(|v| v.trim().trim_end_matches(['f', 'F']).parse::<f32>().ok())
-                    .unwrap_or(default)
-            };
-            let state = crate::render::material::pass_draw(definitions, &pass.state);
-            let family = match pixel.as_str() {
+            let loaded = load_mao_pass(install, definitions, &object)?;
+            let state = crate::render::material::pass_draw(definitions, &loaded.state);
+            let family = match loaded.pixel.as_str() {
                 "vfxchunky0.psh" => 0.0,
                 "reticle.psh" => 1.0,
                 "reticletint.psh" => 2.0,
                 other => {
                     return Err(format!(
-                        "{object}.mao: {semantic}'s {other} is not ported for an effect's mesh"
+                        "{object}.mao: {}'s {other} is not ported for an effect's mesh",
+                        loaded.semantic
                     ));
                 }
             };
             // GeneralGui.mat's pass has no depth test (Reticle.sta), as drawn: the game draws its group (3dGUI) after
             // the world and before the characters, which cover the ring (draw_order.rs).
-            let texture = mao
-                .textures()
-                .into_iter()
-                .find(|t| {
-                    let slot = t.slot.to_ascii_lowercase();
-                    slot == "mml_tdiffuse" || slot == "mml_tdecal"
-                })
-                .map(|t| t.resource)
-                .ok_or_else(|| format!("{object}.mao has no decal"))?;
-            let decal = self
-                .image(install, &mut assets.images, &texture)
-                .ok_or_else(|| format!("{object}.mao: {texture} not read"))?;
-            let own = parameter("mml_vUserColorMultiplier").and_then(|v| crate::render::material::vector(&v));
-            let user_colour = set_variation_tint(tint, use_variation_tint, own).unwrap_or(Vec4::ONE);
-            let mut fog = DaoVfxParams::default();
-            fog_into(&mut fog, look);
+            let decal = self.load_mao_decal(install, &mut assets.images, &object, &loaded.mao)?;
+            let user_colour = loaded.user_colour(tint, use_variation_tint);
+            let (fog_colour, fog_cap) = fog_values(look);
             Ok(assets.mesh_materials.add(DaoVfxMesh {
                 params: DaoVfxMeshParams {
                     user_colour,
                     external_colour,
-                    fog_colour: fog.fog_colour,
+                    fog_colour,
                     misc: Vec4::new(
-                        fog.misc.x,
-                        number("mml_fOpacityMultiplier", 1.0),
-                        number("mml_fStartAlphaFresnel", 0.0),
-                        number("mml_fEndAlphaFresnel", 1.0),
+                        fog_cap,
+                        loaded.float("mml_fOpacityMultiplier", 1.0),
+                        loaded.float("mml_fStartAlphaFresnel", 0.0),
+                        loaded.float("mml_fEndAlphaFresnel", 1.0),
                     ),
                     family: Vec4::new(
-                        number("mml_fInvertAlphaFresnel", 0.0),
+                        loaded.float("mml_fInvertAlphaFresnel", 0.0),
                         family,
                         // Alpha tested above 0 (Reticle.sta).
                         if state.alpha_test.is_some() { 1.0 } else { 0.0 },
@@ -499,6 +427,24 @@ impl EffectLibrary {
         let made = made.map_err(|e| warn!("{e}")).ok();
         self.mesh_materials.insert(key, made.clone());
         made
+    }
+
+    /// Reads the diffuse/decal texture referenced by `mao`'s `mml_tDiffuse` or `mml_tDecal` slot.
+    fn load_mao_decal(
+        &mut self,
+        install: &daolib_sys::Index,
+        images: &mut Assets<Image>,
+        object: &str,
+        mao: &daolib_sys::Mao,
+    ) -> Result<Handle<Image>, String> {
+        let texture = mao
+            .textures()
+            .into_iter()
+            .find(|t| t.slot.eq_ignore_ascii_case("mml_tdiffuse") || t.slot.eq_ignore_ascii_case("mml_tdecal"))
+            .map(|t| t.resource)
+            .ok_or_else(|| format!("{object}.mao has no decal"))?;
+        self.image(install, images, &texture)
+            .ok_or_else(|| format!("{object}.mao: {texture} not read"))
     }
 
     /// A white texel of each dimension, bound where a family samples the other.
@@ -528,10 +474,7 @@ impl EffectLibrary {
 
     /// A texture bound as stored (the shader works in the game's gamma space), tiling.
     fn image(&mut self, install: &daolib_sys::Index, images: &mut Assets<Image>, name: &str) -> Option<Handle<Image>> {
-        let mut file = name.to_ascii_lowercase();
-        if !file.ends_with(".dds") {
-            file.push_str(".dds");
-        }
+        let file = ensure_ext(name, ".dds");
         if let Some(found) = self.images.get(&file) {
             return found.clone();
         }
@@ -555,15 +498,87 @@ impl EffectLibrary {
     }
 }
 
+struct LoadedMao {
+    mao: daolib_sys::Mao,
+    semantic: String,
+    pixel: String,
+    vertex: String,
+    state: String,
+    values: HashMap<String, String>,
+}
+
+impl LoadedMao {
+    fn texture(&self, slot: &str) -> Option<String> {
+        self.mao
+            .textures()
+            .into_iter()
+            .find(|t| t.slot.eq_ignore_ascii_case(slot))
+            .map(|t| t.resource)
+    }
+
+    fn float(&self, name: &str, default: f32) -> f32 {
+        self.values
+            .get(&name.to_ascii_lowercase())
+            .and_then(|v| v.trim().trim_end_matches(['f', 'F']).parse::<f32>().ok())
+            .unwrap_or(default)
+    }
+
+    fn user_colour(&self, tint: Option<Vec4>, use_variation_tint: bool) -> Vec4 {
+        let own = self
+            .values
+            .get("mml_vusercolormultiplier")
+            .and_then(|v| crate::render::material::vector(v));
+        set_variation_tint(tint, use_variation_tint, own).unwrap_or(Vec4::ONE)
+    }
+}
+
+/// Reads `<object>.mao` and resolves its material definition pass, shader family names, and merged parameter values.
+fn load_mao_pass(
+    install: &daolib_sys::Index,
+    definitions: &daolib_sys::Materials,
+    object: &str,
+) -> Result<LoadedMao, String> {
+    let mao = install
+        .read(&format!("{object}.mao"))
+        .and_then(|b| daolib_sys::Mao::parse(&b))
+        .map_err(|e| format!("{object}.mao: {e}"))?;
+    let semantic = mao.semantic();
+    let pass = definitions
+        .pass(&mao.material(), &semantic)
+        .map_err(|e| format!("{object}.mao's pass: {e}"))?;
+    let values = crate::render::material::parameter_values(&pass.parameters, &mao.parameters(), &[]);
+    Ok(LoadedMao {
+        mao,
+        semantic,
+        pixel: paragon_core::rendering::material_instance::family_shader(&pass.pixel_shader.to_ascii_lowercase())
+            .to_owned(),
+        vertex: pass.vertex_shader.to_ascii_lowercase(),
+        state: pass.state.clone(),
+        values,
+    })
+}
+
+fn ensure_ext(name: &str, ext: &str) -> String {
+    let mut file = name.trim().to_ascii_lowercase();
+    if !file.ends_with(ext) {
+        file.push_str(ext);
+    }
+    file
+}
+
+fn fog_values(look: &AreaLook) -> (Vec4, f32) {
+    if let Some((colour, intensity, cap)) = look.fog {
+        (colour.extend(intensity * intensity), 1.0 - cap)
+    } else {
+        (Vec4::ZERO, 0.0)
+    }
+}
+
 /// The level's fog in a VFX material: mml_vFogParams as the level's shaders take it.
 fn fog_into(params: &mut DaoVfxParams, look: &AreaLook) {
-    if let Some((colour, intensity, cap)) = look.fog {
-        params.fog_colour = colour.extend(intensity * intensity);
-        params.misc.x = 1.0 - cap;
-    } else {
-        params.fog_colour = Vec4::ZERO;
-        params.misc.x = 0.0;
-    }
+    let (colour, cap) = fog_values(look);
+    params.fog_colour = colour;
+    params.misc.x = cap;
 }
 
 #[derive(bevy::ecs::system::SystemParam)]

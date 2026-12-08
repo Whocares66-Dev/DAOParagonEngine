@@ -120,15 +120,10 @@ pub(crate) fn remote_materials(
     }
     let mut wanted: HashMap<Entity, ([Vec4; 2], Handle<Image>)> = HashMap::new();
     for (&owner, &effect) in &laid {
-        let Some(r) = effects.get(effect).ok().and_then(|(_, e)| e.remote) else {
-            continue;
-        };
+        let Ok((_, eff)) = effects.get(effect) else { continue };
+        let Some(r) = eff.remote else { continue };
         // The decal its model names, as stored (the shader works in the game's gamma space), read once.
-        let file = decal_file(
-            effects
-                .get(effect)
-                .map_or("", |(_, e)| e.asset.effect.remote_decal.as_str()),
-        );
+        let file = decal_file(eff.asset.effect.remote_decal.as_str());
         let decal = decals
             .entry(file.clone())
             .or_insert_with(
@@ -150,10 +145,6 @@ pub(crate) fn remote_materials(
             ),
         );
     }
-    let none = (
-        crate::render::material::character::provide_remote_material_params(None, None),
-        defaults.white.clone(),
-    );
     let mut set = |owner: Entity, (rmp, decal): &([Vec4; 2], Handle<Image>)| {
         for e in std::iter::once(owner).chain(children.iter_descendants(owner)) {
             let bound = handles.get(e).ok().map(|h| &h.0);
@@ -178,9 +169,16 @@ pub(crate) fn remote_materials(
         set(owner, laying);
         commands.entity(owner).try_insert(RemoteOn);
     }
+    let mut none = None;
     for owner in &marked {
         if !wanted.contains_key(&owner) {
-            set(owner, &none);
+            let cleared = none.get_or_insert_with(|| {
+                (
+                    crate::render::material::character::provide_remote_material_params(None, None),
+                    defaults.white.clone(),
+                )
+            });
+            set(owner, cleared);
             commands.entity(owner).try_remove::<RemoteOn>();
         }
     }

@@ -139,6 +139,15 @@ impl EffectLibrary {
         })
     }
 
+    /// A creature's size where `appearance > 0`, else `0.0`.
+    pub(crate) fn appearance_size(&mut self, install: &daolib_sys::Index, appearance: i32) -> f32 {
+        if appearance > 0 {
+            self.space_of(install, appearance)
+        } else {
+            0.0
+        }
+    }
+
     /// A model played as an effect, its tree the model's name (as a projectile's model's is).
     pub(crate) fn model_effect(
         &mut self,

@@ -121,6 +121,48 @@ pub struct VisualEffect {
     pub(crate) remote: Option<daolib_sys::RemoteMaterial>,
 }
 
+impl VisualEffect {
+    /// Constructs a [`VisualEffect`] with default runtime state for `asset`, `life`, `root`, and `owner`.
+    pub(crate) fn new(asset: Arc<EffectAsset>, life: EffectLife, root: Entity, owner: Entity) -> Self {
+        let presimulate = asset.effect.presimulate_time;
+        let remote = asset.effect.remote_material;
+        Self {
+            asset,
+            life,
+            presimulate,
+            time: 0.0,
+            weight: 0.0,
+            leaving: None,
+            bound: Vec::new(),
+            stop_after: None,
+            removed: false,
+            remote_attached: false,
+            remote_removed: false,
+            key: None,
+            follows: None,
+            nodes: Vec::new(),
+            extra_nodes: Vec::new(),
+            rest: Vec::new(),
+            root,
+            emitters: Vec::new(),
+            step: 0.0,
+            owner,
+            objects: Default::default(),
+            scale: 1.0,
+            opacity: 1.0,
+            cut_away: false,
+            object_flags: 0,
+            lights: Vec::new(),
+            vfx_meshes: Vec::new(),
+            shapes: Vec::new(),
+            bones: Vec::new(),
+            followed: Vec::new(),
+            anchor: None,
+            remote,
+        }
+    }
+}
+
 #[cfg(test)]
 impl VisualEffect {
     /// An effect of `phases` on `owner` with no nodes and nothing to draw, started and playing its duration, as the
@@ -135,38 +177,8 @@ impl VisualEffect {
             life.advance();
         }
         Self {
-            asset,
-            life,
-            presimulate: 0.0,
-            time: 0.0,
             weight: 1.0,
-            leaving: None,
-            bound: Vec::new(),
-            followed: Vec::new(),
-            stop_after: None,
-            removed: false,
-            remote_attached: false,
-            remote_removed: false,
-            key: None,
-            follows: None,
-            nodes: Vec::new(),
-            extra_nodes: Vec::new(),
-            rest: Vec::new(),
-            root: owner,
-            emitters: Vec::new(),
-            step: 0.0,
-            owner,
-            objects: Default::default(),
-            scale: 1.0,
-            opacity: 1.0,
-            cut_away: false,
-            object_flags: 0,
-            lights: Vec::new(),
-            vfx_meshes: Vec::new(),
-            shapes: Vec::new(),
-            bones: Vec::new(),
-            anchor: None,
-            remote: None,
+            ..Self::new(asset, life, owner, owner)
         }
     }
 }
@@ -365,6 +377,155 @@ fn arm_bursts(emitters: &mut [EmitterSim], asset: &EffectAsset, name: &str) {
     }
 }
 
+/// Advances `effect`'s temporary timer, fade weights, phase time, clip events, and phase transitions by `step`.
+/// Returns `false` if the effect ended and was despawned.
+fn step_effect(
+    commands: &mut Commands,
+    entity: Entity,
+    effect: &mut VisualEffect,
+    asset: &EffectAsset,
+    step: f32,
+) -> bool {
+    // An instant effect made temporary runs out (AgeEffect 0x007A0B9E, its end 0x007A0A90).
+    if let Some(left) = effect.stop_after.as_mut() {
+        *left -= step;
+        if *left <= 0.0 {
+            effect.stop_after = None;
+            effect.removed = true;
+            if stop(commands, entity, effect) {
+                return false;
+            }
+        }
+    }
+    // A frame's weights move before its times (0x00546B90: 0x100, then 1), by the rate (0x008151F0); a clip at no
+    // weight is out of the blend (0x008149D0).
+    effect.weight = (effect.weight + BLEND_RATE * step).min(1.0);
+    let fading = effect.leaving.as_mut().map(|l| {
+        l.weight -= BLEND_RATE * step;
+        l.time += step;
+        l.weight
+    });
+    if fading.is_some_and(|w| w <= 0.0) {
+        effect.leaving = None;
+    }
+    let before = effect.time;
+    effect.time += step;
+    let Some(clip) = clip_of_phase(asset, effect.life.phase()) else {
+        return true;
+    };
+    if step > 0.0 {
+        // The events the step passes; one at the phase's start with its first step.
+        for (at, name) in &clip.events {
+            if (*at > before && *at <= effect.time) || (before == 0.0 && *at == 0.0) {
+                arm_bursts(&mut effect.emitters, asset, name);
+            }
+        }
+    }
+    if effect.time >= clip.length {
+        // The clip's end (the animation system's event 13), which core's phases answer
+        // (`DestroyEffectIfFinished` 0x0079E3A0).
+        match effect.life.clip_ended() {
+            ClipEnd::Loops => {
+                // The events at the duration's start fire again.
+                effect.time -= clip.length;
+                let t = effect.time;
+                for (at, name) in &clip.events {
+                    if *at <= t {
+                        arm_bursts(&mut effect.emitters, asset, name);
+                    }
+                }
+            }
+            // The clips a phase leaves behind stop outright (0x007EAC30); its own starts at the blend rate.
+            ClipEnd::Entered(_) => {
+                effect.time = 0.0;
+                effect.weight = (BLEND_RATE * step).min(1.0);
+            }
+            ClipEnd::Destroyed => {
+                end(commands, entity);
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Evaluates each bound channel of `effect` against `active` and drives its target node, material, light, or emitter.
+fn drive_bound_channels(
+    commands: &mut Commands,
+    effect: &mut VisualEffect,
+    active: &[Option<(&PhaseClip, f32, f32)>],
+    transforms: &mut Query<&mut Transform>,
+    drawn: &Query<&MeshMaterial3d<DaoVfxMesh>>,
+    mesh_materials: &mut Assets<DaoVfxMesh>,
+) {
+    // Each bound channel, its controller's value from the active clips (core's `channel_value`: 0x00544F30,
+    // 0x00544410), a normal clip that does not key it counting as the channel's rest, as nothing active does: so a
+    // phase's values do not outlast it (#237).
+    for at in 0..effect.bound.len() {
+        let (item, parameter) = effect.bound[at];
+        // The field the item's node answers for the tag (`ObjectNode::GetExportValue` 0x0055DBE0), where the tag is
+        // none of its kind's own.
+        let field = get_export_value(parameter);
+        // A GOB or box tag is the effect object's field, not the node's (0x0055DC14 to 0x0055DC51): no node moves
+        // by it. The object's place and turn are its attachment's, which sets both again at each update before the
+        // nodes are made (`ObjectAttachDependency::Update` 0x00568ECB, 0x00568EDE), as the root's parent places it
+        // here; its scale and box are not driven (left: core's `get_export_value`).
+        if matches!(field, Some(ExportValue::Object(_))) {
+            continue;
+        }
+        let rest = rest_value(effect, item, parameter);
+        let mut keyed = [(None, 0.0, paragon_core::animation::clip_set::Sampling::Normal); 2];
+        for (key, &(clip, t, w)) in keyed.iter_mut().zip(active.iter().flatten()) {
+            *key = (clip.value(item, parameter, t), w, clip.sampling);
+        }
+        let value = channel_value(parameter, rest, &keyed[..active.len()]);
+        if let Some(ExportValue::Node(field)) = field {
+            let Some(&first) = effect.nodes.get(item) else {
+                continue;
+            };
+            let rest = effect.rest[item];
+            let copies = effect.extra_nodes.iter().filter(|n| n.0 == item).map(|n| n.2);
+            for node in std::iter::once(first).chain(copies) {
+                if let Ok(mut transform) = transforms.get_mut(node) {
+                    match field {
+                        NodeField::Rotation => transform.rotation = Quat::from_array(value).normalize(),
+                        // A key is the node's scale (+0x110).
+                        NodeField::Scale => transform.scale = Vec3::new(value[0], value[1], value[2]),
+                        // A translation key is an offset from the node's rest (core's Clip.h).
+                        NodeField::Translation => {
+                            transform.translation = rest.translation + Vec3::new(value[0], value[1], value[2]);
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        match parameter {
+            tag::REMOTE_TINT | tag::REMOTE_FALLOFF | tag::REMOTE_ALPHA => {
+                use paragon_core::rendering::remote_material::{RemoteMaterialField, get_remote_material_field};
+                if let Some((r, field)) = get_remote_material_field(effect.remote.as_mut(), parameter) {
+                    match field {
+                        RemoteMaterialField::Tint => r.tint = value,
+                        RemoteMaterialField::FresnelFalloff => r.falloff = value[0],
+                        RemoteMaterialField::Alpha => r.alpha = value[0],
+                    }
+                }
+            }
+            tag::LIGHT_COLOUR | tag::LIGHT_RADIUS => {
+                drive_lights(&mut effect.lights, item, parameter, value);
+            }
+            tag::MATERIAL_COLOUR => {
+                drive_material_colour(commands, &mut effect.vfx_meshes, item, value, drawn, mesh_materials);
+            }
+            parameter => {
+                for e in effect.emitters.iter_mut().filter(|e| e.item() == item) {
+                    e.set_live(parameter, value);
+                }
+            }
+        }
+    }
+}
+
 /// Moves each effect's phase on by the frame's step and puts its clip's values on its nodes and
 /// emitters; fires its clip's events. The step is the engine's (at most 0.1 s), none while the
 /// game is paused unless the row animates when paused (PauseAnimate).
@@ -398,72 +559,8 @@ pub(crate) fn advance_effects(
             _ => {}
         }
         let asset = effect.asset.clone();
-        // An instant effect made temporary runs out (AgeEffect 0x007A0B9E, its end 0x007A0A90).
-        if let Some(left) = effect.stop_after.as_mut() {
-            *left -= step;
-            if *left <= 0.0 {
-                effect.stop_after = None;
-                effect.removed = true;
-                if stop(&mut commands, entity, &mut effect) {
-                    continue;
-                }
-            }
-        }
-        // A frame's weights move before its times (0x00546B90: 0x100, then 1), by the rate (0x008151F0); a clip at no
-        // weight is out of the blend (0x008149D0).
-        effect.weight = (effect.weight + BLEND_RATE * step).min(1.0);
-        let fading = effect.leaving.as_mut().map(|l| {
-            l.weight -= BLEND_RATE * step;
-            l.time += step;
-            l.weight
-        });
-        if fading.is_some_and(|w| w <= 0.0) {
-            effect.leaving = None;
-        }
-        let before = effect.time;
-        effect.time += step;
-        let mut fired: Vec<&str> = Vec::new();
-        if let Some(clip) = clip_of_phase(&asset, effect.life.phase())
-            && step > 0.0
-        {
-            // The events the step passes; one at the phase's start with its first step.
-            fired.extend(
-                clip.events
-                    .iter()
-                    .filter(|(at, _)| *at > before && *at <= effect.time || (before == 0.0 && *at == 0.0))
-                    .map(|(_, name)| name.as_str()),
-            );
-        }
-        if let Some(clip) = clip_of_phase(&asset, effect.life.phase())
-            && effect.time >= clip.length
-        {
-            // The clip's end (the animation system's event 13), which core's phases answer
-            // (`DestroyEffectIfFinished` 0x0079E3A0).
-            match effect.life.clip_ended() {
-                ClipEnd::Loops => {
-                    // The events at the duration's start fire again.
-                    effect.time -= clip.length;
-                    let t = effect.time;
-                    fired.extend(
-                        clip.events
-                            .iter()
-                            .filter(|(at, _)| *at <= t)
-                            .map(|(_, name)| name.as_str()),
-                    );
-                }
-                // The clips a phase leaves behind stop outright (0x007EAC30); its own starts at the blend rate.
-                ClipEnd::Entered(_) => {
-                    effect.time = 0.0;
-                    effect.weight = (BLEND_RATE * step).min(1.0);
-                }
-                ClipEnd::Destroyed => {
-                    end(&mut commands, entity);
-                    continue;
-                }
-            }
-        }
-        for name in fired {
-            arm_bursts(&mut effect.emitters, &asset, name);
+        if !step_effect(&mut commands, entity, &mut effect, &asset, step) {
+            continue;
         }
         // The active clips, heaviest last as the tree's list has them: the cessation over the fading duration.
         let mut active = [None; 2];
@@ -478,86 +575,22 @@ pub(crate) fn advance_effects(
             active[active_len] = Some((clip, clip.quantised(effect.time), effect.weight));
             active_len += 1;
         }
-        for &(clip, _, _) in active[..active_len].iter().flatten() {
+        let active = &active[..active_len];
+        for &(clip, _, _) in active.iter().flatten() {
             for c in &clip.channels {
                 if !effect.bound.contains(&(c.item, c.parameter)) {
                     effect.bound.push((c.item, c.parameter));
                 }
             }
         }
-        // Each bound channel, its controller's value from the active clips (core's `channel_value`: 0x00544F30,
-        // 0x00544410), a normal clip that does not key it counting as the channel's rest, as nothing active does: so a
-        // phase's values do not outlast it (#237).
-        for at in 0..effect.bound.len() {
-            let (item, parameter) = effect.bound[at];
-            // The field the item's node answers for the tag (`ObjectNode::GetExportValue` 0x0055DBE0), where the tag is
-            // none of its kind's own.
-            let field = get_export_value(parameter);
-            // A GOB or box tag is the effect object's field, not the node's (0x0055DC14 to 0x0055DC51): no node moves
-            // by it. The object's place and turn are its attachment's, which sets both again at each update before the
-            // nodes are made (`ObjectAttachDependency::Update` 0x00568ECB, 0x00568EDE), as the root's parent places it
-            // here; its scale and box are not driven (left: core's `get_export_value`).
-            if matches!(field, Some(ExportValue::Object(_))) {
-                continue;
-            }
-            let rest = rest_value(&effect, item, parameter);
-            let mut keyed = [(None, 0.0, paragon_core::animation::clip_set::Sampling::Normal); 2];
-            for (key, &(clip, t, w)) in keyed.iter_mut().zip(active[..active_len].iter().flatten()) {
-                *key = (clip.value(item, parameter, t), w, clip.sampling);
-            }
-            let value = channel_value(parameter, rest, &keyed[..active_len]);
-            if let Some(ExportValue::Node(field)) = field {
-                let Some(&first) = effect.nodes.get(item) else {
-                    continue;
-                };
-                let rest = effect.rest[item];
-                let copies = effect.extra_nodes.iter().filter(|n| n.0 == item).map(|n| n.2);
-                for node in std::iter::once(first).chain(copies) {
-                    if let Ok(mut transform) = transforms.get_mut(node) {
-                        match field {
-                            NodeField::Rotation => transform.rotation = Quat::from_array(value).normalize(),
-                            // A key is the node's scale (+0x110).
-                            NodeField::Scale => transform.scale = Vec3::new(value[0], value[1], value[2]),
-                            // A translation key is an offset from the node's rest (core's Clip.h).
-                            NodeField::Translation => {
-                                transform.translation = rest.translation + Vec3::new(value[0], value[1], value[2]);
-                            }
-                        }
-                    }
-                }
-                continue;
-            }
-            match parameter {
-                tag::REMOTE_TINT | tag::REMOTE_FALLOFF | tag::REMOTE_ALPHA => {
-                    use paragon_core::rendering::remote_material::{RemoteMaterialField, get_remote_material_field};
-                    if let Some((r, field)) = get_remote_material_field(effect.remote.as_mut(), parameter) {
-                        match field {
-                            RemoteMaterialField::Tint => r.tint = value,
-                            RemoteMaterialField::FresnelFalloff => r.falloff = value[0],
-                            RemoteMaterialField::Alpha => r.alpha = value[0],
-                        }
-                    }
-                }
-                tag::LIGHT_COLOUR | tag::LIGHT_RADIUS => {
-                    drive_lights(&mut effect.lights, item, parameter, value);
-                }
-                tag::MATERIAL_COLOUR => {
-                    drive_material_colour(
-                        &mut commands,
-                        &mut effect.vfx_meshes,
-                        item,
-                        value,
-                        &drawn,
-                        &mut mesh_materials,
-                    );
-                }
-                parameter => {
-                    for e in effect.emitters.iter_mut().filter(|e| e.item() == item) {
-                        e.set_live(parameter, value);
-                    }
-                }
-            }
-        }
+        drive_bound_channels(
+            &mut commands,
+            &mut effect,
+            active,
+            &mut transforms,
+            &drawn,
+            &mut mesh_materials,
+        );
     }
 }
 

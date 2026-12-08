@@ -277,7 +277,7 @@ pub(crate) struct EmitterDraw<'w, 's> {
 }
 
 /// An entity's visibility set where it changes, so Bevy does not see a change each frame.
-fn show(visibility: &mut Query<&mut Visibility>, entity: Entity, shown: bool) {
+pub(super) fn show(visibility: &mut Query<&mut Visibility>, entity: Entity, shown: bool) {
     if let Ok(mut v) = visibility.get_mut(entity) {
         v.set_if_neq(if shown {
             Visibility::Inherited
@@ -371,7 +371,8 @@ pub(crate) fn simulate_emitters(
     let in_level = |entity: Entity| globals.get(entity).ok().map(|g| to_level * g.affine());
     for (effect_entity, mut effect) in &mut effects {
         let effect = &mut *effect;
-        let asset = effect.asset.clone();
+        let seen = effect_seen(effect, frusta.single().ok(), &globals);
+        let asset = &*effect.asset;
         // The Object's emit bit, which the game writes (`CCObject::ApplyShownInRoomFlag` 0x0069A7A0 and its kin).
         let emit = !silent.contains(&effect_entity);
         let level_shape = |b: &BoundShape| -> Option<WorldShape> { Some(world_shape(in_level(b.node)? * b.local, b)) };
@@ -385,7 +386,6 @@ pub(crate) fn simulate_emitters(
             world_shapes.extend(effect.shapes.iter().filter_map(level_shape));
             followed_shapes.extend(effect.followed.iter().filter_map(level_shape));
         }
-        let seen = effect_seen(effect, frusta.single().ok(), &globals);
         // The cutoff's walk (0x004670C0) sets the emitters' opacity to the scene's cutoff for an owner with Object flag
         // bit 8 (DAOLib dev/CAMERA.md, "The cutoff").
         let opacity = effect.opacity * emitter_cutoff_opacity(effect.cut_away, cutoff.shown);
@@ -413,12 +413,11 @@ pub(crate) fn simulate_emitters(
                 sim.bind_shapes(shapes);
             }
             // A node that is gone (a hook on a part taken off) leaves nothing to draw from: its last quads are hidden.
-            let Some(now) = node_of(&effect.nodes, &effect.extra_nodes, sim.item(), sim.copy()).and_then(in_level)
-            else {
+            let node = node_of(&effect.nodes, &effect.extra_nodes, sim.item(), sim.copy());
+            let Some(now) = node.and_then(in_level) else {
                 show(&mut visibility, sim.mesh_entity, false);
                 continue;
             };
-            let node = node_of(&effect.nodes, &effect.extra_nodes, sim.item(), sim.copy());
             // The carrying frame by ParticleInheritance: 1 the emitter, 2 its parent, 3 the model's root. The shipped
             // models use 0 to 3 (DAOLib dev/EFFECTS.md, the emitter's fields); 4 and 5, the toolset's, are taken as 1.
             let carrier = match (emitter.particle_inheritance, node) {
@@ -590,38 +589,9 @@ mod tests {
         let second = EmitterSim::bare(1, &emitter);
         let life = crate::render::vfx::playing::life_of(&asset, false);
         VisualEffect {
-            asset: std::sync::Arc::new(asset),
-            life,
-            presimulate: 0.0,
-            time: 0.0,
-            weight: 0.0,
-            leaving: None,
-            bound: Vec::new(),
-            stop_after: None,
-            removed: false,
-            remote_attached: false,
-            remote_removed: false,
-            key: None,
-            follows: None,
             nodes,
-            extra_nodes: Vec::new(),
-            rest: Vec::new(),
-            root: object,
             emitters: vec![first, second],
-            step: 0.0,
-            owner: object,
-            objects: Default::default(),
-            scale: 1.0,
-            opacity: 1.0,
-            cut_away: false,
-            object_flags: 0,
-            lights: Vec::new(),
-            vfx_meshes: Vec::new(),
-            shapes: Vec::new(),
-            bones: Vec::new(),
-            followed: Vec::new(),
-            anchor: None,
-            remote: None,
+            ..VisualEffect::new(std::sync::Arc::new(asset), life, object, object)
         }
     }
 
