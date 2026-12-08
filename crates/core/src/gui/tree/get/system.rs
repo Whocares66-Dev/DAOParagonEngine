@@ -1,0 +1,146 @@
+//! The GUI system's own attributes and the miscellaneous roots with no panel.
+
+use super::with_tail;
+use crate::gui::tree::{NO_BOOK_PAGE, Tree, version_string};
+
+impl Tree {
+    pub(super) fn system_path(&self, root: &str, tail: Option<&str>) -> Option<String> {
+        match root {
+            "GUICharacterRecord" if tail == Some("GameCompletionPercentage") => Some(self.completion.to_string()),
+            "GUIDeath" if tail == Some("DeathHint") => Some(self.death_hint.clone()),
+            "GUILoading" if tail == Some("LoadingText") => Some(if self.loading_text.is_empty() {
+                " ".into()
+            } else {
+                self.loading_text.clone()
+            }),
+            // The item split's stack (`GUIPopupLayer.ItemStack` is the item's id, which the store's
+            // Popups.ShowItemSplitDialog writes): its cost, trade state and icon, for the sale's value.
+            "GUIPopupLayer" => {
+                let tail = tail?;
+                if let Some(field) = tail.strip_prefix("ItemStack.") {
+                    let id = self.written.get("GUIPopupLayer.ItemStack")?.parse().ok()?;
+                    let item = self.item(id)?;
+                    return with_tail(Some(field), |parts| item.field(parts));
+                }
+                // Not yet written: as ResetPopup (0x00708C70) leaves it (popup.rs).
+                crate::gui::panels::popup::unset(tail)
+            }
+            // Not yet written: as the scene's constructor (0x00720460) makes them (examine.rs).
+            "GUIItemExamine" => crate::gui::system::gui_item_examine(tail?),
+            "GUIBookback" => match tail {
+                Some("ShowBlack") => Some(u8::from(self.bookback.show_black).to_string()),
+                Some("ShowContents") => Some(u8::from(self.bookback.show_contents).to_string()),
+                _ => None,
+            },
+            "GameModeController" => match tail {
+                Some("CurrentGameMode") => Some((self.game_mode as i32).to_string()),
+                _ => None,
+            },
+            "GameMode" => match tail {
+                // The start menu's buttons are shown at once (the movie waits on this; nothing else is loading under
+                // it), and its module list (Other Campaigns) is empty: the add-ins' campaigns are not played.
+                Some("CloseSceneCompletely" | "ShowStartMenuContents") => Some("1".into()),
+                _ => None,
+            },
+            // The titles of the credits' entries (`GameModePregame`'s CreditEntryNames, the list of string attributes
+            // at +0x9C registered at 0x0064D6ED), which the start menu's module list shows.
+            "GameModePregame" => {
+                let n = tail?.strip_prefix("CreditEntryNames.")?.parse::<usize>().ok()?;
+                self.credit_entries.get(n).map(|e| e.title.clone())
+            }
+            "GUICredits" => match tail {
+                Some("CreditsText") => self.credits_text.as_ref().map(|c| c.0.clone()),
+                Some("CreditsNewlines") => self.credits_text.as_ref().map(|c| c.1.to_string()),
+                _ => None,
+            },
+            "Client" if tail == Some("VersionString") => Some(version_string()),
+            // The content manager's attributes (`ContentManager::ContentManager` 0x004AE9B0, panels/content.rs). It
+            // names no `DlcEnabled`, nor does anything else in the exe (no such string in it): `GuiExternal::GetValue`
+            // (0x0051EC60) finds nothing and answers null, which the journal's NavIco6_init (Journal.as) tests `!=
+            // false`, so it shows its fifth tab, the available content, whatever the install holds (a string "0" equals
+            // false in ActionScript and hid it, #569).
+            "ContentManager" => with_tail(tail, |rest| self.content.get(rest)),
+            // The manager's `Scaleform` token object holds two attributes, `EnableDebugMovie` (+0x190) and `Platform`
+            // (+0x1A0, L"PC" stored at 0x00517BB3; DAOLib dev/GUI.md): no `IsMac`, so `GuiExternal::GetValue`
+            // (0x0051EC60) finds nothing for `Scaleform.IsMac` and answers null, false to the movies (a string "0" is
+            // true in a SWF 7 or later movie, and hid the options' Full Screen box, #497).
+            "Scaleform" => match tail {
+                Some("Platform") => Some("PC".into()),
+                _ => None,
+            },
+            "DebugOptions" => Some("0".into()),
+            // Online features are the game's own servers': Paragon is offline, so the login widget offers the log in it
+            // shows a profile that has not logged in.
+            "OnlineFeatures" => match tail {
+                Some("LoggedIn") => Some("0".into()),
+                Some("AccountName") => Some(String::new()),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// A path below `GUI`, the GUI system's own attributes (`DragonAgeGUISystem`'s constructor 0x00613B40 files eleven,
+    /// `GUISystem`'s 0x00524240 six), the screens' creature among them.
+    pub(super) fn gui_path(&self, rest: &[&str]) -> Option<String> {
+        match rest {
+            ["SelectedChar", tail @ ..] => self.selected_member(tail),
+            // [`NO_BOOK_PAGE`], the value a book screen also writes back as it finishes (characterrecord.gfx's
+            // FinishScene). 0 is the character record's scene (`GUI_CHARACTER_RECORD`): navbar.gfx's NavButton selects
+            // the button whose scene is the page, so 0 lit its first button.
+            ["SelectedBookPage"] => Some(NO_BOOK_PAGE.to_string()),
+            // Open: the constructor (0x00613B40) builds `MinimapOpen` (+0x148) from a byte set to 1 (0x00613BCD).
+            ["MinimapOpen"] => Some("1".into()),
+            // The tooltip's text, a string the GUI keeps that the movies write: blank until one does (the GUI system's
+            // constructor makes the attribute at +0x16C from an empty string, 0x00613C04 to 0x00613C13; the blank
+            // reaches the movie as the empty string, player.rs, #162).
+            ["TooltipText"] => Some(String::new()),
+            // `GUI::GUISystem::GUISystem` 0x00524240 files six of its attributes in the same GUI node by name (slots
+            // 0xC and 0x14 of the node at +0x1C, 0x0052442E to 0x0052461D), each as it makes it: the two debug switches
+            // clear (+0x124 at 0x005243A2, +0xE0 at 0x00524358), the test string "Default" (+0x84, the wide string at
+            // 0x00AE75C0, 0x005242CB), the two test numbers 0 (+0xAC at 0x00524316, +0xBC at 0x0052432A) and the test
+            // switch clear (+0xCC at 0x0052433E). A movie's write to one is answered by what it wrote.
+            ["DebugDirtyTokenObservers" | "DebugMoviesUnderMouse" | "TestBool"] => Some("0".into()),
+            ["TestString"] => Some("Default".into()),
+            ["TestInt" | "TestInt2"] => Some("0".into()),
+            ["Dragging"] => Some(u8::from(self.drag.active).to_string()),
+            // `GuiHighlights.<n>`: the `HighlightInfo` (ctor 0x0060E840) of slot n, its `Highlight` (bool, +0x58) and
+            // `HighlightArg` (int, +0x68) as `SetGuiHighlight` (0x0060EA60) wrote them; a slot cleared by
+            // `SetAllGuiHighlights` (0x0060EAE0) or never set reads false and 0. No member past the array's count.
+            ["GuiHighlights", n, field] => {
+                let slot = self.gui_highlights.get(n.parse::<usize>().ok()?)?;
+                match *field {
+                    "Highlight" => Some(u8::from(slot.is_some()).to_string()),
+                    "HighlightArg" => Some(slot.unwrap_or(0).to_string()),
+                    _ => None,
+                }
+            }
+            // `DragData::DragData` (0x0060DD80): the fields as the constructor leaves them.
+            ["DragData", field] => crate::gui::views::drag_data_default(field).map(Into::into),
+            // The book the screens are read in, drawn behind and over them while one is up.
+            ["ShowBookBack"] => Some(u8::from(self.book_up()).to_string()),
+            // Clear, until a movie writes them: the constructor (0x00613B40) builds `ShowRawFormattingTags` (+0x238)
+            // from a byte of 0 (0x00613D16, attribute at 0x00613D1A) and `QuickbarXMax` (+0x258) from an int of 0
+            // (0x00613D3E, attribute at 0x00613D42).
+            ["ShowRawFormattingTags" | "QuickbarXMax"] => Some("0".into()),
+            _ => None,
+        }
+    }
+
+    /// A path below `Objects.<id>`: an object by its id, as the tactics screen names one.
+    pub(super) fn objects_path(&self, rest: &[&str]) -> Option<String> {
+        let [id, tail @ ..] = rest else {
+            return None;
+        };
+        let id: u32 = id.parse().ok()?;
+        let member = || self.members.iter().find(|m| m.id == id);
+        match tail {
+            ["IsInParty"] => Some(u8::from(member().is_some()).to_string()),
+            ["Name"] => Some(member().map_or_else(String::new, |m| m.name.clone())),
+            ["Rank"] => Some("0".into()),
+            ["Stats", "RaceName"] => Some(member().map_or_else(String::new, |m| m.race_name.clone())),
+            ["Attributes", _, _] => Some("0".into()),
+            _ => None,
+        }
+    }
+}
