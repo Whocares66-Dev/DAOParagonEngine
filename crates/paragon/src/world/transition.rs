@@ -13,6 +13,8 @@
 //! conversation's or a cutscene's end), and carried out by the mode's update ([`update_loading_mode`]); the area's load
 //! steps end it.
 
+mod loading;
+
 use crate::scripting::install_data::{InstallData, as_data};
 use crate::scripting::rules;
 use crate::vector::{ToCore, ToGlam};
@@ -23,8 +25,8 @@ use bevy::prelude::*;
 use paragon_core::gui::{Interface, mode_effects::LoadKind};
 use paragon_core::world::area_list::ModuleLists;
 use paragon_core::world::resources::AreaListIndex;
-use paragon_core::world::state::object::{Object, ObjectType};
-use paragon_core::world::state::object_table::Objects;
+
+pub(crate) use loading::update_loading_mode;
 
 pub struct TransitionPlugin;
 
@@ -38,7 +40,8 @@ impl Plugin for TransitionPlugin {
             .init_resource::<crate::world::area::KeptAreas>()
             .add_systems(
                 Last,
-                update_loading_mode
+                (update_loading_mode, run_world_load.run_if(loading::world_load_pending))
+                    .chain()
                     .run_if(in_state(paragon_core::gui::GameMode::Loading))
                     .run_if(load_in_progress),
             )
@@ -64,19 +67,13 @@ fn load_in_progress(interface: Option<Res<Interface>>) -> bool {
     interface.is_some_and(|ui| !ui.loading.is_finished() && ui.loading_kind != LoadKind::Save as i32)
 }
 
-/// The loading mode's update (`GameModeLoading::Update` 0x006C9680): the routine core names for the load's kind
-/// (`World::loading_routine`) carried out where it needs the install and the scene: an area transition's
-/// ([`change_area`]), a saved game's load (`savegame::loading::load_routine`), the end of the area's load steps (core's
-/// `World::update_loading_mode`). A save's worker is saving.rs's. Run in the loading mode alone (its run condition);
-/// the routine is none once the load is finished.
-pub(crate) fn update_loading_mode(world: &mut World) {
+/// Dispatch the loading routines that replace the scene and its world graph.
+fn run_world_load(world: &mut World) {
     use paragon_core::game_modes::game_mode_loading::LoadRoutine;
-    let routine = rules::rules(world).loading_routine();
-    match routine {
+    match rules::rules(world).loading_routine() {
         Some(LoadRoutine::AreaTransition(arrival)) => change_area(world, &arrival.area, &arrival.waypoint),
         Some(LoadRoutine::GameLoad) => crate::save::savegame::loading::load_routine(world),
-        Some(LoadRoutine::AreaLoadSteps) => rules::rules_mut(world).update_loading_mode(),
-        Some(LoadRoutine::Save) | None => {}
+        _ => {}
     }
 }
 
@@ -94,7 +91,9 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
     );
     if current {
         info!("area transition to {tag} at {waypoint}: the area is the current one, so nothing is done");
-        rules::rules_mut(world).update_area_transition(tag, |_| false);
+        world
+            .run_system_cached_with(loading::accept_arrival, (tag.is_empty(), None))
+            .expect("arrival state can be updated");
         return;
     }
     let started = std::time::Instant::now();
@@ -115,12 +114,14 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
 fn load_area(world: &mut World, tag: &str, waypoint: &str) {
     let _phase = paragon_assets::profile::phase("change_area (self)");
     let install = world.resource::<Install>().0.clone();
-    let mut area = match crate::world::area::Area::read(&install, tag) {
+    let area = match crate::world::area::Area::read(&install, tag) {
         Ok(area) => area,
         Err(e) => {
             // The area's file does not open: the load fails (`FailLoad` 0x006C5A60 with 0x12, the swap's and the light
             // loading's failure), to the front end with its box.
-            let failure = rules::rules_mut(world).fail_load(paragon_core::gui::mode_effects::FAIL_LOAD_AREA);
+            let failure = world
+                .run_system_cached(loading::fail_area_load)
+                .expect("area load failure can be recorded");
             warn!("area transition to {tag}: {e}: {:?}", failure.reason);
             return;
         }
@@ -176,10 +177,9 @@ fn load_area(world: &mut World, tag: &str, waypoint: &str) {
     // (0x006B5F76); the area's load steps end it (core's `World::update_loading_mode`). The kind's routine
     // (`UpdateAreaTransition` 0x006C7380): the arrival found above, `ReadArrivalPoint` (0x006C7080) sets the light
     // loading's kind or the list swap's.
-    let failed = rules::rules_mut(world).update_area_transition(tag, |w| {
-        w.set_load_kind(paragon_core::world::transition::arrival_load_kind(same_list) as i32);
-        true
-    });
+    let failed = world
+        .run_system_cached_with(loading::accept_arrival, (tag.is_empty(), Some(same_list)))
+        .expect("arrival state can be updated");
     if let Some(failure) = failed {
         warn!("area transition to {tag}: the load failed: {:?}", failure.reason);
         return;
@@ -191,29 +191,9 @@ fn load_area(world: &mut World, tag: &str, waypoint: &str) {
         rules::rules_mut(world)
             .with_installed_tables(|f| paragon_core::game_modes::game_mode_loading::reset_world_for_load(&mut f.game));
     }
-    // The creatures the graphics detail chooses (CCArea::ReadCreatureList 0x00683820, ClientOptions +0x4F0; #438).
-    let detail = world.resource::<Interface>().graphics_detail_level;
-    // The object table walks in id order, so the first matching area has the lowest id.
-    let kept = world
-        .resource::<Objects>()
-        .iter()
-        .find(|&(_, entity)| {
-            world
-                .get::<Object>(entity)
-                .is_some_and(|o| o.kind == ObjectType::Area && o.tag.eq_ignore_ascii_case(&area.tag))
-        })
-        .and_then(|(id, _)| world.resource::<crate::world::area::KeptAreas>().0.get(&id));
-    if let Some(kept) = kept {
-        // An area of the list in memory: shown as its load read it, its objects as they are, the rooms seen in it its
-        // own.
-        area = kept.area.clone();
-        info!("area {} entered as the list in memory keeps it", area.tag);
-    } else if let Some(saved) = world.resource::<crate::save::savegame::SaveTree>().area(&area.tag) {
-        crate::save::savegame::area_overlay::overlay_area(&mut area, &saved, detail);
-        info!("area {} built from the save tree", area.tag);
-    } else {
-        area.select_creatures(detail);
-    }
+    let area = world
+        .run_system_cached_with(crate::world::area::prepare_arrival, area)
+        .expect("arrival area can be prepared");
     // The area left: its level and everything placed under it, and any drawing of the hero left
     // outside it (one spawned for the area as its root went is left without a parent). The next rows of the creatures
     // that stay in it are kept for their drawing again (a creature seated sits when the party comes back, #571).
@@ -265,13 +245,7 @@ fn load_area(world: &mut World, tag: &str, waypoint: &str) {
     // The hero where the transition put it: a teleport a script or a cutscene's end told of it (World::is_placed)
     // belongs to the area left, and is let go.
     let mut heroes = world.query_filtered::<&Transform, With<Player>>();
-    if let Some(at) = heroes.iter(world).next().copied() {
-        paragon_core::world::transition::put_hero(
-            rules::rules_mut(world),
-            at.translation.core(),
-            at.rotation.to_euler(EulerRot::ZYX).0.to_degrees(),
-        );
-    }
+    let hero_pose = heroes.iter(world).next().copied();
     // The party's other members come along, placed by `paragon_core::world::transition::place_party` (the engine's
     // arrival formation, PlaceParty 0x006C73C0); the nearest safe place about each slot is found here, on the walk grid
     // and the ground.
@@ -286,32 +260,41 @@ fn load_area(world: &mut World, tag: &str, waypoint: &str) {
         ahead: (turn * Vec3::Y).core(),
         facing: turn.to_euler(EulerRot::ZYX).0.to_degrees(),
     };
-    let played =
-        paragon_core::world::transition::place_party(rules::rules_mut(world), arrival, |script, member, spot| {
-            let grid = crate::movement::walk::shown_grid_in(script.ecs())?;
-            // `GetSafeLocation` about the slot as the arrival asks it (`GameModeLoading`, PlaceParty 0x006C73C0):
-            // within 20 m, the member's movement path (IsLocationSafe's radius and ray, its own controller passing),
-            // reachable 1, snap 1, no creature check, a least radius of 0; over the area's scene.
-            let probe = paragon_core::world::placement::safe_probe(script, tables, member, false);
-            let ask = paragon_core::ai::pathfinding::placement::SafeLocationAsk {
-                min_radius: 0.0,
-                max_radius: paragon_core::ai::pathfinding::placement::ARRIVAL_REACH,
-                reachable: true,
-                snap: true,
-            };
-            let scene = crate::movement::walkgrid::SceneOf(ground.as_ref());
-            match grid.get_safe_location(Some(&scene), spot, ask, &probe) {
-                paragon_core::world::placement::SafeSearch::Found(found) => Some(found),
-                paragon_core::world::placement::SafeSearch::Stopped(_)
-                | paragon_core::world::placement::SafeSearch::Nothing => None,
-            }
-        });
+    // Placement transfers creatures between area indexes and updates their activation, effects and AI levels.
+    let rules = rules::rules_mut(world);
+    if let Some(at) = hero_pose {
+        paragon_core::world::transition::put_hero(
+            rules,
+            at.translation.core(),
+            at.rotation.to_euler(EulerRot::ZYX).0.to_degrees(),
+        );
+    }
+    let played = paragon_core::world::transition::place_party(rules, arrival, |rules, member, spot| {
+        let grid = crate::movement::walk::shown_grid_in(rules.ecs())?;
+        // `GetSafeLocation` about the slot as the arrival asks it (`GameModeLoading`, PlaceParty 0x006C73C0):
+        // within 20 m, the member's movement path (IsLocationSafe's radius and ray, its own controller passing),
+        // reachable 1, snap 1, no creature check, a least radius of 0; over the area's scene.
+        let probe = paragon_core::world::placement::safe_probe(rules, tables, member, false);
+        let ask = paragon_core::ai::pathfinding::placement::SafeLocationAsk {
+            min_radius: 0.0,
+            max_radius: paragon_core::ai::pathfinding::placement::ARRIVAL_REACH,
+            reachable: true,
+            snap: true,
+        };
+        let scene = crate::movement::walkgrid::SceneOf(ground.as_ref());
+        match grid.get_safe_location(Some(&scene), spot, ask, &probe) {
+            paragon_core::world::placement::SafeSearch::Found(found) => Some(found),
+            paragon_core::world::placement::SafeSearch::Stopped(_)
+            | paragon_core::world::placement::SafeSearch::Nothing => None,
+        }
+    });
     // `UpdateLightLoading` sets the loading mode's LOD gate right after `PlaceParty` (0x006C8650); the swap's steps
     // 0xD and 0xE set none and unpause the game (`UpdateAreaListSwap` 0x006C8800).
     if same_list {
         world.resource_mut::<Interface>().loading_lod = true;
     } else {
-        rules::rules_mut(world).update_area_list_swap_end();
+        // Training can refuse the unpause and send the popup refresh through the rules.
+        rules.update_area_list_swap_end();
     }
     // The pool's members in the party play the pause row (`CCCreature::Play(1, 1.0, 0x00AFF63C, 1)`, PlaceParty
     // 0x006C7511).

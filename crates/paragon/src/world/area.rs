@@ -5,8 +5,12 @@
 //! world takes of a template is paragon-data's reading (`paragon_data::templates`); a placeable's
 //! appearance and model are read here.
 
+use bevy::ecs::{entity_disabling::Disabled, query::Allow};
 use bevy::prelude::*;
 use paragon_assets::Index;
+use paragon_core::gui::Interface;
+use paragon_core::world::state::object::{Object, ObjectType};
+use paragon_core::world::state::object_table::Objects;
 use paragon_data::tables::Tables;
 use paragon_formats::template::Template;
 
@@ -185,6 +189,35 @@ pub struct Fixtures {
 /// an area entered again within the list is shown from its objects as they are, not built again.
 #[derive(Resource, Default)]
 pub struct KeptAreas(pub std::collections::HashMap<u32, KeptArea>);
+
+/// Resolve an arrival from the areas in memory, the saved area, or its templates, in that order.
+pub(super) fn prepare_arrival(
+    In(mut area): In<Area>,
+    interface: Res<Interface>,
+    table: Res<Objects>,
+    objects: Query<&Object, Allow<Disabled>>,
+    kept: Res<KeptAreas>,
+    saves: Res<crate::save::savegame::SaveTree>,
+) -> Area {
+    // The object table walks in id order, so the first matching area has the lowest id.
+    let existing = table.iter().find(|&(_, entity)| {
+        objects
+            .get(entity)
+            .is_ok_and(|object| object.kind == ObjectType::Area && object.tag.eq_ignore_ascii_case(&area.tag))
+    });
+    if let Some(kept) = existing.and_then(|(id, _)| kept.0.get(&id)) {
+        info!("area {} entered as the list in memory keeps it", kept.area.tag);
+        return kept.area.clone();
+    }
+    let detail = interface.graphics_detail_level;
+    if let Some(saved) = saves.area(&area.tag) {
+        crate::save::savegame::area_overlay::overlay_area(&mut area, &saved, detail);
+        info!("area {} built from the save tree", area.tag);
+    } else {
+        area.select_creatures(detail);
+    }
+    area
+}
 
 /// One area of the list in memory ([`KeptAreas`]).
 pub struct KeptArea {
