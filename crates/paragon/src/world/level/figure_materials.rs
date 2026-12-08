@@ -1,7 +1,11 @@
 //! The materials of a figure's parts: the character shader's, the eye's, the tinted bakes and the hair's passes.
 
 use crate::convert;
-use crate::render::material::{static_mesh::PointLight as ObjectLight, vector};
+use crate::render::material::{
+    character::{DaoCharacter, DaoCharacterParams, FaceMaps},
+    static_mesh::PointLight as ObjectLight,
+    vector,
+};
 use crate::world::level::bevy_space;
 use crate::world::level::lights::ObjectLighting;
 use crate::world::level::loader::Loader;
@@ -10,7 +14,26 @@ use crate::world::level::model_tree::{MorphNodeParameters, MorphValue};
 use crate::world::level::pictures::Bake;
 use crate::world::level::surface_materials::{fog_uniforms, sun_uniforms};
 use bevy::prelude::*;
-use std::sync::Arc;
+use std::borrow::Cow;
+
+struct CharacterTextures {
+    decal: Handle<Image>,
+    tint_mask: Handle<Image>,
+    normal_map: Handle<Image>,
+    specular_mask: Handle<Image>,
+    noise: Handle<Image>,
+    reflection: Handle<Image>,
+    emissive: Handle<Image>,
+}
+
+fn vector_array<const N: usize>(text: &str) -> Option<[Vec4; N]> {
+    let mut values = text.split_whitespace().filter_map(|n| n.parse::<f32>().ok());
+    let mut vectors = [Vec4::ZERO; N];
+    for vector in &mut vectors {
+        *vector = Vec4::new(values.next()?, values.next()?, values.next()?, values.next()?);
+    }
+    Some(vectors)
+}
 
 impl Loader<'_> {
     /// The game's character shader for a figure's part (material.rs's DaoCharacter): its textures
@@ -20,15 +43,11 @@ impl Loader<'_> {
         &mut self,
         object: &MaterialObject,
         lighting: &ObjectLighting,
-    ) -> Handle<crate::render::material::character::DaoCharacter> {
+    ) -> Handle<DaoCharacter> {
         let _phase = paragon_assets::profile::phase("character_material");
         let defaults = self.defaults;
-        let mut texture = |slot: &str, fallback: &Handle<Image>| {
-            object
-                .texture(slot)
-                .and_then(|name| self.object_image(object, slot, name))
-                .unwrap_or_else(|| object.default_texture(slot, defaults).unwrap_or(fallback).clone())
-        };
+        let mut texture =
+            |slot: &str, fallback: &Handle<Image>| self.character_texture(object, slot, object.texture(slot), fallback);
         let decal = texture("mml_tdiffuse", &defaults.missing);
         let tint_mask = texture("mml_ttintmask", &defaults.black);
         let normal_map = texture("mml_tnormalmap", &defaults.flat_normal);
@@ -43,49 +62,36 @@ impl Loader<'_> {
         // noise slot, which only hair reads besides. Weapon.mat's (SM3 Weapon1.psh pass) is `mml_tHeraldryMap` Default
         // = "Default_Black", as Cloth.mat's is (materials.erf); the default is applied as
         // `MaterialObject::ApplyParamDefaults` 0x005028C0 gives.
-        let mut noise = self.defaults.black.clone();
-        if (params.variant.x == f32::from(paragon_core::rendering::material_instance::CLOTH_VARIANT)
-            || object.pixel_shader == "weapon1.psh")
-            && let Some(name) = object.texture("mml_theraldrymap")
-            && let Some(map) = self.object_image(object, "mml_theraldrymap", name)
+        let cloth = params.variant.x == f32::from(paragon_core::rendering::material_instance::CLOTH_VARIANT);
+        let noise = (cloth || object.pixel_shader == "weapon1.psh")
+            .then(|| object.texture("mml_theraldrymap"))
+            .flatten()
+            .and_then(|name| self.object_image(object, "mml_theraldrymap", name))
+            .unwrap_or_else(|| defaults.black.clone());
+        // Cloth.mat's tint array as the object gives it, else the definition's default.
+        if cloth
+            && let Some(tint) = object
+                .parameters
+                .get("mml_vtintmaskcolours")
+                .and_then(|v| vector_array(v))
         {
-            noise = map;
-        }
-        // Cloth.mat's tint array as the object gives it, else the definition's default (the opacities 0, the colours
-        // 1).
-        if params.variant.x == f32::from(paragon_core::rendering::material_instance::CLOTH_VARIANT) {
-            let given = object.parameters.get("mml_vtintmaskcolours").and_then(|v| {
-                let values: Vec<f32> = v.split_whitespace().filter_map(|n| n.parse().ok()).collect();
-                (values.len() >= 40).then(|| std::array::from_fn(|i| Vec4::from_slice(&values[i * 4..])))
-            });
-            if let Some(tint) = given {
-                params.tint_mask = tint;
-            }
+            params.tint_mask = tint;
         }
         let reflection = self.probe_cube(lighting);
-        let face = crate::render::material::character::FaceMaps::none(self.defaults);
-        let gore = self.gore_map();
-        self.characters.add(crate::render::material::character::DaoCharacter {
+        self.add_character(
+            object,
             params,
-            decal,
-            tint_mask,
-            normal_map,
-            specular_mask,
-            noise,
-            reflection,
-            emissive,
-            emotions_mask0: face.mask0,
-            emotions_mask1: face.mask1,
-            emotions_normal: face.normal,
-            age_normal: face.age_normal,
-            brow_stubble: face.brow_stubble,
-            brow_stubble_normal: face.brow_stubble_normal,
-            gore,
-            remote_decal: self.defaults.white.clone(),
-            state: object.draw,
-            order: self.order(object),
-            after_opaque: false,
-        })
+            CharacterTextures {
+                decal,
+                tint_mask,
+                normal_map,
+                specular_mask,
+                noise,
+                reflection,
+                emissive,
+            },
+            FaceMaps::none(defaults),
+        )
     }
 
     /// Eye.mat's two semantics (`shaders/dao_character.wesl`'s `eye` and `eyelash`): the eyeball (Default: Eye0.psh,
@@ -100,7 +106,27 @@ impl Loader<'_> {
         textures: &[(String, String)],
         tint: Option<[Vec4; 10]>,
         lighting: &ObjectLighting,
-    ) -> Handle<crate::render::material::character::DaoCharacter> {
+    ) -> Handle<DaoCharacter> {
+        self.eye_material_with(
+            object,
+            |slot| {
+                textures
+                    .iter()
+                    .find(|(name, _)| name.eq_ignore_ascii_case(slot))
+                    .map(|(_, texture)| texture.as_str())
+            },
+            tint,
+            lighting,
+        )
+    }
+
+    fn eye_material_with<'a>(
+        &mut self,
+        object: &MaterialObject,
+        own_texture: impl Fn(&str) -> Option<&'a str>,
+        tint: Option<[Vec4; 10]>,
+        lighting: &ObjectLighting,
+    ) -> Handle<DaoCharacter> {
         let lashes = object.pixel_shader == "eyelash0.psh";
         let mut params = self.character_params(object, lighting);
         let variant = if lashes {
@@ -116,22 +142,18 @@ impl Loader<'_> {
         {
             params.eye = eye;
         }
-        let given = object.parameters.get("mml_vtintmaskcolours").and_then(|v| {
-            let values: Vec<f32> = v.split_whitespace().filter_map(|n| n.parse().ok()).collect();
-            (values.len() >= 40).then(|| std::array::from_fn(|i| Vec4::from_slice(&values[i * 4..])))
-        });
-        if let Some(tint) = tint.or(given) {
+        if let Some(tint) = tint.or_else(|| {
+            object
+                .parameters
+                .get("mml_vtintmaskcolours")
+                .and_then(|v| vector_array(v))
+        }) {
             params.tint_mask = tint;
         }
         let defaults = self.defaults;
         let mut texture = |slot: &str, fallback: &Handle<Image>| {
-            textures
-                .iter()
-                .find(|(n, _)| n.eq_ignore_ascii_case(slot))
-                .map(|(_, t)| t.as_str())
-                .or_else(|| object.texture(slot))
-                .and_then(|name| self.object_image(object, slot, name))
-                .unwrap_or_else(|| object.default_texture(slot, defaults).unwrap_or(fallback).clone())
+            let name = own_texture(slot).or_else(|| object.texture(slot));
+            self.character_texture(object, slot, name, fallback)
         };
         let decal = texture("mml_tdiffuse", &defaults.missing);
         let (tint_mask, normal_map, cornea) = if lashes {
@@ -147,17 +169,50 @@ impl Loader<'_> {
                 texture("mml_tcorneanormalmap", &defaults.flat_normal),
             )
         };
-        let face = crate::render::material::character::FaceMaps::none(defaults);
-        let gore = self.gore_map();
-        self.characters.add(crate::render::material::character::DaoCharacter {
+        self.add_character(
+            object,
             params,
-            decal,
-            tint_mask,
-            normal_map,
-            specular_mask: cornea,
-            noise: defaults.black.clone(),
-            reflection: defaults.black_cube.clone(),
-            emissive: defaults.black.clone(),
+            CharacterTextures {
+                decal,
+                tint_mask,
+                normal_map,
+                specular_mask: cornea,
+                noise: defaults.black.clone(),
+                reflection: defaults.black_cube.clone(),
+                emissive: defaults.black.clone(),
+            },
+            FaceMaps::none(defaults),
+        )
+    }
+
+    fn character_texture(
+        &mut self,
+        object: &MaterialObject,
+        slot: &str,
+        name: Option<&str>,
+        fallback: &Handle<Image>,
+    ) -> Handle<Image> {
+        name.and_then(|name| self.object_image(object, slot, name))
+            .unwrap_or_else(|| object.default_texture(slot, self.defaults).unwrap_or(fallback).clone())
+    }
+
+    fn add_character(
+        &mut self,
+        object: &MaterialObject,
+        params: DaoCharacterParams,
+        textures: CharacterTextures,
+        face: FaceMaps,
+    ) -> Handle<DaoCharacter> {
+        let gore = self.gore_map();
+        self.characters.add(DaoCharacter {
+            params,
+            decal: textures.decal,
+            tint_mask: textures.tint_mask,
+            normal_map: textures.normal_map,
+            specular_mask: textures.specular_mask,
+            noise: textures.noise,
+            reflection: textures.reflection,
+            emissive: textures.emissive,
             emotions_mask0: face.mask0,
             emotions_mask1: face.mask1,
             emotions_normal: face.normal,
@@ -174,28 +229,30 @@ impl Loader<'_> {
 
     /// A figure part's uniform block: its lights, probe and ambient, the area's sun and fog, the
     /// object's parameters over Character.mat's defaults.
-    fn character_params(
-        &self,
-        object: &MaterialObject,
-        lighting: &ObjectLighting,
-    ) -> crate::render::material::character::DaoCharacterParams {
+    fn character_params(&self, object: &MaterialObject, lighting: &ObjectLighting) -> DaoCharacterParams {
         // g_vLightParams[4] is 0 in the unmodified game's figure draws (elgara-agent's capture on the
         // character-creation stage, 2026-10-19): a figure's ambient comes only from its probe, not
         // from the area's flat ambient colour.
-        let mut params = crate::render::material::character::DaoCharacterParams::default();
-        let lights: Vec<ObjectLight> = lighting
-            .lamps
-            .iter()
-            .map(|&i| {
-                let lamp = &self.lamps[i];
+        let mut params = DaoCharacterParams::default();
+        let count = lighting.lamps.len().min(params.light_position_reach.len());
+        let lights = std::array::from_fn::<_, 4, _>(|i| {
+            lighting.lamps.get(i).map_or(
                 ObjectLight {
-                    position: bevy_space(lamp.at),
-                    reach: lamp.radius,
-                    colour: lamp.colour,
-                }
-            })
-            .collect();
-        params.set_lights(&lights);
+                    position: Vec3::ZERO,
+                    reach: 0.0,
+                    colour: Vec3::ZERO,
+                },
+                |&i| {
+                    let lamp = &self.lamps[i];
+                    ObjectLight {
+                        position: bevy_space(lamp.at),
+                        reach: lamp.radius,
+                        colour: lamp.colour,
+                    }
+                },
+            )
+        });
+        params.set_lights(&lights[..count]);
         let parameter = |name: &str| object.parameters.get(name).map(String::as_str);
         if let Some(tint) = parameter("mml_vtintcolor").and_then(vector) {
             params.tint = tint;
@@ -245,47 +302,47 @@ impl Loader<'_> {
         look: &convert::FaceLook,
         own: &MorphNodeParameters,
         lighting: &ObjectLighting,
-    ) -> Option<Handle<crate::render::material::character::DaoCharacter>> {
+    ) -> Option<Handle<DaoCharacter>> {
         let _phase = paragon_assets::profile::phase("tinted_material");
         let lower = name.to_ascii_lowercase();
-        let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
-        let object = self.object(&key)?;
-        let object = if own.is_empty() {
-            object
-        } else {
-            Arc::new(object.with_own(own))
-        };
-        let textures: Vec<(String, String)> = own
-            .iter()
-            .filter_map(|((_, name), value)| match value {
-                MorphValue::Texture(texture) => Some((name.clone(), texture.clone())),
+        let key = lower.strip_suffix(".mao").unwrap_or(&lower);
+        let object = self.object(key)?;
+        let own_texture = |slot: &str| {
+            own.iter().find_map(|((_, name), value)| match value {
+                MorphValue::Texture(texture) if name.eq_ignore_ascii_case(slot) => Some(texture.as_str()),
                 _ => None,
             })
-            .collect();
-        let textures = textures.as_slice();
-        // The files its family bakes: a morph's own textures over the object's. A texture the install has none of
-        // takes the figure to its untinted material, as one that did not read did.
-        let file_of = |slot: &str| -> Option<String> {
-            let own = textures
-                .iter()
-                .find(|(n, _)| n.eq_ignore_ascii_case(slot))
-                .map(|(_, t)| t.as_str());
-            own.or_else(|| object.texture(slot)).map(|t| {
-                if t.to_ascii_lowercase().ends_with(".dds") {
-                    t.to_owned()
-                } else {
-                    format!("{t}.dds")
-                }
-            })
         };
-        let wanted = |slot: &str| file_of(slot).filter(|f| self.install.has(f));
+        let texture_name = |slot: &str| own_texture(slot).or_else(|| object.texture(slot));
+        // A texture the install lacks takes the figure to its untinted material.
+        let file_of = |slot: &str| {
+            let name = texture_name(slot)?;
+            let file = if name
+                .as_bytes()
+                .last_chunk::<4>()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case(b".dds"))
+            {
+                Cow::Borrowed(name)
+            } else {
+                Cow::Owned(format!("{name}.dds"))
+            };
+            self.install.has(&file).then_some(file)
+        };
+        let wanted = |slot: &str| file_of(slot).map(Cow::into_owned);
+        let with_parameters = || {
+            own.values()
+                .any(|value| !matches!(value, MorphValue::Texture(_)))
+                .then(|| object.with_own(own))
+        };
         let kind = match object.definition.as_str() {
             "hairalpha.mat" => Bake::Hair(wanted("mml_tpackedtexture")?),
             "eye.mat" if object.pixel_shader == "eye0.psh" => {
                 // The eyeball by Eye0.psh's own port, its textures as stored; nothing is baked.
-                wanted("mml_tdiffuse")?;
-                wanted("mml_ttintmask")?;
-                return Some(self.eye_material(&object, textures, Some(look.tint), lighting));
+                file_of("mml_tdiffuse")?;
+                file_of("mml_ttintmask")?;
+                let parameters = with_parameters();
+                let object = parameters.as_ref().unwrap_or(&object);
+                return Some(self.eye_material_with(object, own_texture, Some(look.tint), lighting));
             }
             "face.mat" => Bake::Face {
                 diffuse: wanted("mml_tdiffuse")?,
@@ -310,14 +367,12 @@ impl Loader<'_> {
             self.cache.bakes.insert(key, made.clone());
             made
         };
-        let normal_map = textures
-            .iter()
-            .find(|(n, _)| n.eq_ignore_ascii_case("mml_tnormalmap"))
-            .map(|(_, t)| t.as_str())
-            .or_else(|| object.texture("mml_tnormalmap"))
-            .and_then(|t| self.object_image(&object, "mml_tnormalmap", t))
+        let parameters = with_parameters();
+        let object = parameters.as_ref().unwrap_or(&object);
+        let normal_map = texture_name("mml_tnormalmap")
+            .and_then(|t| self.object_image(object, "mml_tnormalmap", t))
             .unwrap_or_else(|| self.defaults.flat_normal.clone());
-        let mut params = self.character_params(&object, lighting);
+        let mut params = self.character_params(object, lighting);
         // Face.mat's skin is drawn by Face0.psh's lighting (variant 4), and a lower head's by Face2.psh's, which is
         // Face0's with the vertex's normal (`family.x` 1: shaders/dao_character.wesl); the rest as a figure.
         params.variant.x = if object.definition == "face.mat" { 4.0 } else { 2.0 };
@@ -341,19 +396,12 @@ impl Loader<'_> {
         let mut decal = stored;
         let mut noise = self.defaults.black.clone();
         let mut tint_mask = self.defaults.black.clone();
-        let mut maps = crate::render::material::character::FaceMaps::none(self.defaults);
+        let mut maps = FaceMaps::none(self.defaults);
         if object.definition == "face.mat" {
             // Face0.psh's two emotion masks and the emotions' normal map, which the face animation's weights
             // (mml_fEmotionsMapWeight) bring up as it plays; the age normal map, and the brow and stubble texture
             // and its normal map, which the age and facial hair weights blend into the normal (face0.psh.asm lines
             // 103-109 and 115-116); Face.mat's defaults black and flat.
-            let own = |slot: &str| {
-                textures
-                    .iter()
-                    .find(|(n, _)| n.eq_ignore_ascii_case(slot))
-                    .map(|(_, t)| t.clone())
-                    .or_else(|| object.texture(slot).map(str::to_owned))
-            };
             for (slot, map) in [
                 ("mml_temotionsmask0", &mut maps.mask0),
                 ("mml_temotionsmask1", &mut maps.mask1),
@@ -362,29 +410,26 @@ impl Loader<'_> {
                 ("mml_tbrowstubble", &mut maps.brow_stubble),
                 ("mml_tbrowstubblenormal", &mut maps.brow_stubble_normal),
             ] {
-                if let Some(image) = own(slot).and_then(|t| self.object_image(&object, slot, &t)) {
+                if let Some(image) = texture_name(slot).and_then(|t| self.object_image(object, slot, t)) {
                     *map = image;
                 }
             }
             params.facial_hair = look.facial_hair_weights;
             params.age_normal = [look.age[3], look.age[4], look.age[5]];
-            if let Some(exponents) = object.parameters.get("g_vspecularexponents") {
-                let values: Vec<f32> = exponents.split_whitespace().filter_map(|v| v.parse().ok()).collect();
-                if values.len() >= 12 {
-                    params.specular_exponents = std::array::from_fn(|i| Vec4::from_slice(&values[i * 4..]));
-                }
+            if let Some(exponents) = object
+                .parameters
+                .get("g_vspecularexponents")
+                .and_then(|v| vector_array(v))
+            {
+                params.specular_exponents = exponents;
             }
             // Face0.psh's smpBeckmann in the noise slot, and the tint mask (its red sets the roughness).
             let beckmann = object.texture("mml_tbeckmann").unwrap_or("beckmann");
-            if let Some(beckmann) = self.object_image(&object, "mml_tbeckmann", beckmann) {
+            if let Some(beckmann) = self.object_image(object, "mml_tbeckmann", beckmann) {
                 noise = beckmann;
             }
-            if let Some(mask) = textures
-                .iter()
-                .find(|(n, _)| n.eq_ignore_ascii_case("mml_ttintmask"))
-                .map(|(_, t)| t.as_str())
-                .or_else(|| object.texture("mml_ttintmask"))
-                .and_then(|t| self.object_image(&object, "mml_ttintmask", t))
+            if let Some(mask) =
+                texture_name("mml_ttintmask").and_then(|t| self.object_image(object, "mml_ttintmask", t))
             {
                 tint_mask = mask;
             }
@@ -403,48 +448,32 @@ impl Loader<'_> {
             if let Some(hair) = object.parameters.get("mml_vhairparameters").and_then(|v| vector(v)) {
                 params.hair = hair;
             }
-            let own = |slot: &str| {
-                textures
-                    .iter()
-                    .find(|(n, _)| n.eq_ignore_ascii_case(slot))
-                    .map(|(_, t)| t.clone())
-                    .or_else(|| object.texture(slot).map(str::to_owned))
-            };
             // A slot the .mao leaves empty takes HairAlpha.mat's Default_Missing, flat grey (an L3 hair names
             // neither; DAOLib dev/CHARACTERS.md, 9dfe1ce); the engine falls back to the material's default for a
             // texture the .mao lacks (`MaterialObject::ApplyParamDefaults` 0x005028C0: `HasTextureParameter`
             // 0x00502955, then `SetTextureParameterByName` 0x0050297C with the declared default's name; run by
             // `ApplyMaterialDefaults` 0x00502BB0).
-            decal = own("mml_tpackedtexture")
-                .and_then(|t| self.object_image(&object, "mml_tpackedtexture", &t))
+            decal = texture_name("mml_tpackedtexture")
+                .and_then(|t| self.object_image(object, "mml_tpackedtexture", t))
                 .unwrap_or_else(|| self.defaults.missing.clone());
-            noise = own("mml_ttintnoise")
-                .and_then(|t| self.object_image(&object, "mml_ttintnoise", &t))
+            noise = texture_name("mml_ttintnoise")
+                .and_then(|t| self.object_image(object, "mml_ttintnoise", t))
                 .unwrap_or_else(|| self.defaults.missing.clone());
         }
-        let gore = self.gore_map();
-        let character = self.characters.add(crate::render::material::character::DaoCharacter {
+        Some(self.add_character(
+            object,
             params,
-            decal,
-            tint_mask,
-            normal_map,
-            specular_mask: self.defaults.specular_mask.clone(),
-            noise,
-            reflection: self.defaults.black_cube.clone(),
-            emissive: self.defaults.black.clone(),
-            emotions_mask0: maps.mask0,
-            emotions_mask1: maps.mask1,
-            emotions_normal: maps.normal,
-            age_normal: maps.age_normal,
-            brow_stubble: maps.brow_stubble,
-            brow_stubble_normal: maps.brow_stubble_normal,
-            gore,
-            remote_decal: self.defaults.white.clone(),
-            state: object.draw,
-            order: self.order(&object),
-            after_opaque: false,
-        });
-        Some(character)
+            CharacterTextures {
+                decal,
+                tint_mask,
+                normal_map,
+                specular_mask: self.defaults.specular_mask.clone(),
+                noise,
+                reflection: self.defaults.black_cube.clone(),
+                emissive: self.defaults.black.clone(),
+            },
+            maps,
+        ))
     }
 
     /// For a hair card's material (Hair0.psh, drawn first as HairAlpha.mat's pass 1, the depth of its solid core), the
@@ -454,23 +483,24 @@ impl Loader<'_> {
     /// a pass. A child entity draws each (the caller).
     pub(super) fn hair_passes(
         &mut self,
-        core: &Handle<crate::render::material::character::DaoCharacter>,
+        core: &Handle<DaoCharacter>,
         later: &[crate::render::state::Draw],
-    ) -> Vec<Handle<crate::render::material::character::DaoCharacter>> {
-        let Some(first) = self.characters.get(core).cloned() else {
-            return Vec::new();
-        };
-        if first.params.variant.x != f32::from(paragon_core::rendering::material_instance::HAIR_VARIANT) {
+    ) -> Vec<Handle<DaoCharacter>> {
+        if later.is_empty()
+            || self.characters.get(core).is_none_or(|first| {
+                first.params.variant.x != f32::from(paragon_core::rendering::material_instance::HAIR_VARIANT)
+            })
+        {
             return Vec::new();
         }
         later
             .iter()
             .enumerate()
             .map(|(at, state)| {
-                let mut pass = first.clone();
+                let mut pass = self.characters.get(core).expect("hair core material").clone();
                 pass.state = *state;
                 pass.params.alpha_test = crate::render::state::AlphaTest::uniform(state.alpha_test);
-                pass.order = first.order + (at + 1) as f32;
+                pass.order += (at + 1) as f32;
                 pass.after_opaque = at == 0;
                 self.characters.add(pass)
             })

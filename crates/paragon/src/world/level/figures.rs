@@ -3,6 +3,7 @@
 
 use crate::render::material::DefaultTextures;
 use crate::render::render_path::{AreaLight, AreaLook};
+use crate::world::area::Placed;
 use crate::world::level::creature_spawn::{ClipRest, ClipTree, spawn_creature};
 use crate::world::level::drawing::{DrawAssets, Drawing};
 use crate::world::level::hero::Walker;
@@ -11,6 +12,28 @@ use crate::world::level::redraw::{Redress, keep_through_redress};
 use crate::world::level::{Install, LevelRoot, MaterialDefinitions};
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::prelude::*;
+use paragon_core::world::state::{activity::Activity, object::Object};
+
+fn placed_figure(template: &str, tag: &str, at: Vec3, turn: Quat, active: bool) -> Placed {
+    Placed {
+        template: template.into(),
+        tag: tag.into(),
+        at,
+        turn,
+        active,
+        vars: Vec::new(),
+        floats: Vec::new(),
+        texts: Vec::new(),
+        importance: None,
+        weapons_drawn: false,
+        state: 0,
+        rooms: (-1, -1),
+        map_note: None,
+        fields: Default::default(),
+        reactions: Default::default(),
+        saved: None,
+    }
+}
 
 /// A cutscene's figures (cutscene.rs's `Figure`: an actor with no creature of the area's) drawn into
 /// their own entities, each from its template assembled and animated as an area's creature is, or as
@@ -34,8 +57,7 @@ pub fn draw_figures(
     mut paperdolls: Query<(Entity, &mut Paperdoll)>,
     redressed: Query<(Entity, &Redress, &Transform, &crate::scripting::Draws)>,
     mut doing: Query<(&mut crate::scripting::performer::Performer, &mut Walker), With<Redress>>,
-    rules: Option<crate::scripting::rules::Rules>,
-    activities: Query<&paragon_core::world::state::activity::Activity>,
+    objects: Query<(&Object, Option<&Activity>)>,
 ) {
     let Ok(root) = roots.single() else { return };
     if figures.iter().all(|(_, f)| f.drawn) && paperdolls.iter().all(|(_, p)| p.drawn) && redressed.is_empty() {
@@ -61,24 +83,7 @@ pub fn draw_figures(
             continue;
         }
         figure.drawn = true;
-        let placed = crate::world::area::Placed {
-            template: figure.template.clone(),
-            tag: figure.template.clone(),
-            at: figure.at,
-            turn: figure.turn,
-            active: true,
-            vars: Vec::new(),
-            floats: Vec::new(),
-            texts: Vec::new(),
-            importance: None,
-            weapons_drawn: false,
-            state: 0,
-            rooms: (-1, -1),
-            map_note: None,
-            fields: Default::default(),
-            reactions: Default::default(),
-            saved: None,
-        };
+        let placed = placed_figure(&figure.template, &figure.template, figure.at, figure.turn, true);
         // A figure of a template wears what its actor keeps on of that template's items (Actor::Bind's unmapped branch:
         // LoadFromCreatureTemplate, then ClearUnmaskedSlots, at 0x007E3928; the file's 255 keeps them all).
         let look = (figure.inventory != 255)
@@ -106,27 +111,16 @@ pub fn draw_figures(
     // where it stands. Its walker and pause are made anew: it is frozen with no commands, as the bind and the release
     // leave it.
     for (entity, redress, at, object) in &redressed {
-        let Some(o) = rules.as_ref().and_then(|r| r.drawn(*object)) else {
+        let Ok((object, activity)) = objects.get(object.0) else {
             continue;
         };
-        let placed = crate::world::area::Placed {
-            template: o.resref.clone(),
-            tag: o.tag.clone(),
-            at: at.translation,
-            turn: at.rotation,
-            active: activities.get(object.0).is_ok_and(|a| a.active),
-            vars: Vec::new(),
-            floats: Vec::new(),
-            texts: Vec::new(),
-            importance: None,
-            weapons_drawn: false,
-            state: 0,
-            rooms: (-1, -1),
-            map_note: None,
-            fields: Default::default(),
-            reactions: Default::default(),
-            saved: None,
-        };
+        let placed = placed_figure(
+            &object.resref,
+            &object.tag,
+            at.translation,
+            at.rotation,
+            activity.is_some_and(|a| a.active),
+        );
         // What it is doing goes through its new figure (as the hero's does, `refigure`): its commands, its walk, its
         // drawn state.
         let kept = doing.get_mut(entity).ok().map(|(mut p, mut w)| {
@@ -153,29 +147,12 @@ pub fn draw_figures(
             continue;
         }
         paper.drawn = true;
-        let placed = crate::world::area::Placed {
-            template: if paper.look.is_some() {
-                "paperdoll"
-            } else {
-                "default_player"
-            }
-            .into(),
-            tag: "paperdoll".into(),
-            at: paper.at,
-            turn: paper.turn,
-            active: true,
-            vars: Vec::new(),
-            floats: Vec::new(),
-            texts: Vec::new(),
-            importance: None,
-            weapons_drawn: false,
-            state: 0,
-            rooms: (-1, -1),
-            map_note: None,
-            fields: Default::default(),
-            reactions: Default::default(),
-            saved: None,
+        let template = if paper.look.is_some() {
+            "paperdoll"
+        } else {
+            "default_player"
         };
+        let placed = placed_figure(template, "paperdoll", paper.at, paper.turn, true);
         let (entity, built) = d.draw_creature_into(entity, &placed, paper.look.as_ref());
         d.animate_creature(entity, &placed, &built);
         // The walker leaves it be (walk.rs): the stage turns it.
@@ -183,14 +160,16 @@ pub fn draw_figures(
             .entity(built.figure)
             .remove::<crate::creature::lookat::LookAt>();
         d.commands.entity(entity).insert(crate::conversation::cutscene::Acting);
-        info!("paperdoll: {} meshes", built.drawn);
+        info!(
+            "paperdoll (appearance {}, gender {}): {} meshes",
+            paper.appearance, paper.gender, built.drawn
+        );
     }
 }
 
 /// The figure of character creation's paperdoll (GUIPaperdoll's `PaperCreature`, tag "paperdoll"): drawn by
 /// `draw_figures` from the looks it is given, a creature of its own and not the hero's model.
 #[derive(Component, Clone)]
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub struct Paperdoll {
     /// The hero's looks; none before a race is chosen, when the figure is the default player's template (as the game
     /// shows a human man in the first page).
@@ -243,12 +222,13 @@ pub fn draw_sitters(
             continue;
         }
         sitter.drawn = true;
-        loader.probes = vec![LevelProbe {
+        loader.probes.clear();
+        loader.probes.push(LevelProbe {
             at: Vec3::ZERO,
             irradiance: [0.0; 48],
             cube: sitter.cube.clone(),
             room: None,
-        }];
+        });
         let lighting = ObjectLighting {
             lamps: Vec::new(),
             ambient: Vec3::ZERO,
@@ -270,7 +250,7 @@ pub fn draw_sitters(
             .remove::<crate::creature::model_lod::ModelLods>();
         commands
             .entity(entity)
-            .insert(ClipRest(built.rest.clone(), built.animation_scale));
+            .insert(ClipRest(built.rest, built.animation_scale));
         if let Some(appearance) = built.appearance.filter(|_| sitter.posed) {
             commands.entity(entity).insert(ClipTree {
                 appearance,

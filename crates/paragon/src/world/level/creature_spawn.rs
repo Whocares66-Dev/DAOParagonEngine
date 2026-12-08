@@ -3,12 +3,13 @@
 use crate::convert;
 use crate::world::level::lights::ObjectLighting;
 use crate::world::level::loader::Loader;
-use crate::world::level::model_tree::{Assembly, lod_drawable, lod_masks, morph_node_parameters, spawn_model_tree};
+use crate::world::level::model_tree::{Assembly, lod_drawable, morph_node_parameters, spawn_model_tree};
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_assets::Index;
 use paragon_core::animation::character::tint_slot;
+use paragon_core::rendering::model_node::{LodUndrawn, level_bit};
 use paragon_core::world::area::{height_from_apr_base, size_from_apr_base};
 use paragon_data::tables::Tables;
 
@@ -117,20 +118,12 @@ fn base_item_of(install: &Index, equipment: &[paragon_assets::LookItem], slot: i
 fn weapon_record(
     install: &Index,
     appearance: Option<i32>,
-    equipment: &[paragon_assets::LookItem],
+    main: Option<i32>,
+    offhand: Option<i32>,
 ) -> paragon_core::game::combat::combat_data::WeaponSet {
-    const MAIN: i32 = 0;
-    const OFFHAND: i32 = 1;
     let data = crate::scripting::install_data::InstallData::new(install, None);
     appearance
-        .and_then(|a| {
-            paragon_core::game::combat::combat_data::WeaponSet::of_hands(
-                &data,
-                a,
-                base_item_of(install, equipment, MAIN),
-                base_item_of(install, equipment, OFFHAND),
-            )
-        })
+        .and_then(|a| paragon_core::game::combat::combat_data::WeaponSet::of_hands(&data, a, main, offhand))
         .unwrap_or(paragon_core::game::combat::combat_data::WeaponSet::None)
 }
 
@@ -142,13 +135,13 @@ fn built_arrangements(
     install: &Index,
     appearance: Option<i32>,
     gender: i32,
-    equipment: &[paragon_assets::LookItem],
+    main: Option<i32>,
     record: paragon_core::game::combat::combat_data::WeaponSet,
 ) -> Vec<paragon_core::animation::trees::TreeSet> {
     use paragon_core::animation::trees::{AppearanceTrees, WieldModel, WieldTrees, built_trees};
     let data = crate::scripting::install_data::InstallData::new(install, None);
     let a = AppearanceTrees::of(&data, appearance.unwrap_or(1));
-    let main = base_item_of(install, equipment, 0).map(|base| WieldModel::of(&data, base));
+    let main = main.map(|base| WieldModel::of(&data, base));
     let base = built_trees(
         &a,
         gender == 2,
@@ -159,9 +152,10 @@ fn built_arrangements(
         main.as_ref(),
     );
     let wield = WieldTrees::of(record, main.as_ref());
-    let mut all = vec![base.clone()];
+    let mut all = Vec::with_capacity(5);
+    all.push(base);
     for (on, equip) in [(true, true), (true, false), (false, true), (false, false)] {
-        let mut set = base.clone();
+        let mut set = all[0].clone();
         set.set_combat_trees(on, &a, &[]);
         set.update_weapon_trees(equip, &a, &wield);
         all.push(set);
@@ -236,47 +230,80 @@ pub struct ClipRest(pub bevy::platform::collections::HashMap<String, Vec3>, pub 
 /// her disguise; a scaled item's material): the appearance's slots are its items' whoever it is (0x006C16E0 ->
 /// 0x00748DA0).
 pub fn creature_look(install: &Index, world: &paragon_core::world::World, id: u32) -> Option<paragon_assets::Look> {
-    // Its appearance as the scripts set it, where that is not its template's (a shape
-    // taken): drawn from it alone.
+    let object = world.get(id)?;
+    let creature = world.creature(id);
     let appearance = world.model_state(id).map_or(0, |m| m.appearance);
-    let look = world.get(id).filter(|_| appearance > 0).and_then(|o| {
+    if appearance > 0 {
         let template = install
-            .read(&format!("{}.utc", o.resref))
+            .read(&format!("{}.utc", object.resref))
             .and_then(|b| paragon_assets::Resolved::resolve(install, &b))
             .ok()
             .map(|r| r.appearance);
-        (template != Some(appearance)).then(|| paragon_assets::Look {
-            appearance,
-            gender: paragon_core::world::creature::appearance::gender(world.creature(id)),
-            head_morph: String::new(),
-            hair_color: 0,
-            skin_tint: 0,
-            eyes_color: 0,
-            body_tint: 0,
-            body_tint_mask: 0,
-            tattoo_tint: 0,
-            tattoo: 0,
-            head_rows: [0xFF; 6],
-            equipment: Vec::new(),
-        })
-    });
-    // A creature wearing items is drawn in them (a loaded game's), not its template's; any creature a cut has bound in
-    // what that cut leaves it (`CreatureData::cut_worn`).
-    look.or_else(|| {
-        let o = world.get(id)?;
-        let worn = world.creature(id).is_some_and(|c| c.cut_worn.is_some());
-        (world.holdings(id).is_some_and(|h| !h.equipped.is_empty()) || worn)
-            .then(|| {
-                let mut look = crate::creature::character::template_look(
-                    install,
-                    &o.resref,
-                    crate::creature::character::worn_items(world, id),
-                )?;
-                crate::creature::character::worn_in_cut(world.creature(id), &mut look.equipment);
-                Some(look)
-            })
-            .flatten()
-    })
+        if template != Some(appearance) {
+            return Some(paragon_assets::Look {
+                appearance,
+                gender: paragon_core::world::creature::appearance::gender(creature),
+                head_morph: String::new(),
+                hair_color: 0,
+                skin_tint: 0,
+                eyes_color: 0,
+                body_tint: 0,
+                body_tint_mask: 0,
+                tattoo_tint: 0,
+                tattoo: 0,
+                head_rows: [0xFF; 6],
+                equipment: Vec::new(),
+            });
+        }
+    }
+    // Draw a creature in the equipment the save or cut gave it.
+    if world.holdings(id).is_some_and(|h| !h.equipped.is_empty()) || creature.is_some_and(|c| c.cut_worn.is_some()) {
+        let mut look = crate::creature::character::template_look(
+            install,
+            &object.resref,
+            crate::creature::character::worn_items(world, id),
+        )?;
+        crate::creature::character::worn_in_cut(creature, &mut look.equipment);
+        return Some(look);
+    }
+    None
+}
+
+/// Draw each distinct lower file once, assigning an unavailable variant's level to the base file.
+fn draw_lower_lods(
+    loader: &mut Loader,
+    undrawn: &LodUndrawn,
+    model: &str,
+    base: Vec<Entity>,
+    lods: &mut Vec<(Entity, u8)>,
+    mut draw: impl FnMut(&mut Loader, &str) -> Vec<Entity>,
+) {
+    let mut lower: [Option<(String, Vec<Entity>, u8)>; 2] = [None, None];
+    let mut base_levels = 0;
+    for (i, lod) in [2, 3].into_iter().enumerate() {
+        let Some(file) = crate::creature::character::lod_file(loader.install, undrawn, model, lod) else {
+            continue;
+        };
+        if let Some((_, _, levels)) = lower.iter_mut().flatten().find(|(f, _, _)| *f == file) {
+            *levels |= level_bit(lod);
+        } else if file != model && lod_drawable(loader, &file) {
+            let meshes = draw(loader, &file);
+            lower[i] = Some((file, meshes, level_bit(lod)));
+        } else {
+            base_levels |= level_bit(lod);
+        }
+    }
+    if let Some(file) = crate::creature::character::lod_file(loader.install, undrawn, model, 0) {
+        if let Some((_, _, levels)) = lower.iter_mut().flatten().find(|(f, _, _)| *f == file) {
+            *levels |= level_bit(0);
+        } else {
+            base_levels |= level_bit(0);
+        }
+    }
+    lods.extend(base.into_iter().map(|mesh| (mesh, base_levels)));
+    for (_, meshes, levels) in lower.into_iter().flatten() {
+        lods.extend(meshes.into_iter().map(|mesh| (mesh, levels)));
+    }
 }
 
 pub(super) fn spawn_creature(
@@ -301,13 +328,13 @@ pub(super) fn spawn_creature(
     let mut head_built = false;
     let mut gender = 1;
     let mut weapons: Vec<crate::creature::character::WeaponPart> = Vec::new();
-    let mut models = vec![file.to_owned()];
+    let mut models = None;
     // How many of the models are the body's; the head's parts follow.
     let mut body = usize::MAX;
     // The names its holder draws nothing for at a level (the head's eyes and lashes at 2 and 3); a weapon's own holder
     // has none.
-    let mut lod_undrawn = paragon_core::rendering::model_node::LodUndrawn::default();
-    let no_undrawn = paragon_core::rendering::model_node::LodUndrawn::default();
+    let mut lod_undrawn = LodUndrawn::default();
+    let no_undrawn = LodUndrawn::default();
     // Or, given its looks as the scripts left them, from those.
     let parts = match loader.prepared_parts(file, look) {
         Some(parts) => parts,
@@ -323,25 +350,31 @@ pub(super) fn spawn_creature(
         match parts {
             Ok(parts) => {
                 info!("{file}: {parts:?}");
-                lod_undrawn = parts.lod_undrawn.clone();
-                for (model, tint, slot) in &parts.tints {
-                    if let Ok(read) = install.read(tint).and_then(|b| convert::tint(&b)) {
-                        assembly.item_tints.insert(model.to_ascii_lowercase(), read);
+                lod_undrawn = parts.lod_undrawn;
+                for (mut model, tint, slot) in parts.tints {
+                    if let Ok(read) = install.read(&tint).and_then(|b| convert::tint(&b)) {
+                        model.make_ascii_lowercase();
                         if let Some(slot) = slot {
-                            assembly.item_slots.insert(model.to_ascii_lowercase(), *slot);
+                            assembly.item_slots.insert(model.clone(), slot);
                         }
+                        assembly.item_tints.insert(model, read);
                     }
                 }
                 appearance = parts.appearance;
                 gender = parts.gender;
-                weapons = parts.weapons.clone();
-                models = parts.skeleton.into_iter().chain(parts.pieces).collect();
-                let skin_of = |name: Option<&String>| {
-                    name.filter(|t| !t.is_empty())
-                        .map(|t| if t.contains('.') { t.clone() } else { format!("{t}.tnt") })
-                        .and_then(|f| install.read(&f).and_then(|b| convert::tint(&b)).ok())
+                weapons = parts.weapons;
+                let mut parts_models: Vec<_> = parts.skeleton.into_iter().chain(parts.pieces).collect();
+                let read_tint = |file: &str| install.read(file).and_then(|b| convert::tint(&b)).ok();
+                let skin_of = |name: &str| {
+                    if name.is_empty() {
+                        None
+                    } else if name.contains('.') {
+                        read_tint(name)
+                    } else {
+                        read_tint(&format!("{name}.tnt"))
+                    }
                 };
-                assembly.morph_skin = skin_of(parts.head.as_ref().and_then(|h| h.tints.first()));
+                assembly.morph_skin = parts.head.as_ref().and_then(|h| skin_of(h.tints.first()?));
                 // The head's setup once the model is loaded (CAppearance::SetupHeadParts 0x006BFCD0): the tint files
                 // of the template's rows, and what they are written on by the model's kind.
                 {
@@ -349,7 +382,7 @@ pub(super) fn spawn_creature(
                         HeadTintFiles, MODEL_KIND_S, MODEL_KIND_W, model_kind_of_row, setup_head_parts,
                     };
                     let [skin, hair, eyes, tattoo, tattoo_mask, body_tint, body_mask] = &parts.head_tints;
-                    let colours = |name: &String| skin_of(Some(name)).map(|t| t.map(|v| v.to_array()));
+                    let colours = |name: &String| skin_of(name).map(|t| t.map(|v| v.to_array()));
                     let files = HeadTintFiles {
                         body: colours(body_tint),
                         skin: colours(skin),
@@ -366,16 +399,16 @@ pub(super) fn spawn_creature(
                         })
                     });
                     // The one model's nodes, which a whole model's setup looks its body's mesh up in.
-                    let body_nodes: Vec<String> = if matches!(kind, MODEL_KIND_S | MODEL_KIND_W) {
-                        models
+                    let body_nodes = if matches!(kind, MODEL_KIND_S | MODEL_KIND_W) {
+                        parts_models
                             .first()
                             .and_then(|m| loader.model(m))
-                            .map_or_default(|m| m.nodes().into_iter().map(|n| n.name).collect())
+                            .map_or_default(|m| m.nodes())
                     } else {
                         Vec::new()
                     };
                     let setup = setup_head_parts(kind, parts.head.is_some(), &files, body_mask, tattoo_mask, |node| {
-                        body_nodes.iter().any(|n| n.eq_ignore_ascii_case(node))
+                        body_nodes.iter().any(|n| n.name.eq_ignore_ascii_case(node))
                     });
                     head_built = setup.built;
                     // Which nodes carry a part's block is BodyModels' (0x0074B7E0): where no file gave the body's block
@@ -392,28 +425,20 @@ pub(super) fn spawn_creature(
                     // the slots (0 skin for the head, 2 eyes, 3 hair). The neck piece (apr_base's
                     // Neck_Model) is loaded and tinted as the head's, but its meshes are spawned
                     // hidden (`is_stump`).
-                    let necks = models.iter().filter(|m| m.to_ascii_lowercase().contains("_hed_"));
+                    let necks = parts_models
+                        .iter()
+                        .filter(|m| m.as_bytes().windows(5).any(|part| part.eq_ignore_ascii_case(b"_hed_")));
+                    let slot_tint = |slot: usize| {
+                        let name = head.tints.get(slot).filter(|t| !t.is_empty())?;
+                        read_tint(&format!("{name}.tnt"))
+                    };
                     for part in head.parts.iter().filter(|p| !p.is_empty()).chain(necks) {
                         let lower = part.to_ascii_lowercase();
-                        let Some(slot) = tint_slot(&lower) else { continue };
-                        if let Some(name) = head.tints.get(slot).filter(|t| !t.is_empty())
-                            && let Ok(tint) = install.read(&format!("{name}.tnt")).and_then(|b| convert::tint(&b))
-                        {
+                        if let Some(tint) = tint_slot(&lower).and_then(slot_tint) {
                             assembly.tints.insert(lower, tint);
                         }
                     }
-                    // A tint slot not named leaves its block at the constructor's defaults (`TintBlock::TintBlock`
-                    // 0x00748280: an empty name, (0,0,0,0) at +0x1C and +0x2C, (1,1,1,1) in the eight from +0x3C to
-                    // +0xAC; DAOLib dev/CHARACTERS.md, "A tint block's defaults", lib-agent-3 2026-11-06), so the
-                    // tattoo's four colours are white where its slot is empty.
-                    let slot_tint = |slot: usize| {
-                        head.tints.get(slot).filter(|t| !t.is_empty()).and_then(|name| {
-                            install
-                                .read(&format!("{name}.tnt"))
-                                .and_then(|b| convert::tint(&b))
-                                .ok()
-                        })
-                    };
+                    // A tint slot with no file leaves the tattoo's four colours at the tint block's default white.
                     // The tattoo's tint block is block 6 itself (`ApplyTattooTintParameters` 0x006AB170 at 0x006BDB06,
                     // DAOLib dev/CHARACTERS.md, "The tattoo's block"): its +0x4C, +0x5C, +0x6C and +0x3C, the file's
                     // labels 14000, 14001, 14002 and 14006 (`TintFile::Load` 0x00749600), go into elements 1 to 4 of
@@ -436,22 +461,32 @@ pub(super) fn spawn_creature(
                     }
                     assembly.offsets = head
                         .bones
-                        .iter()
-                        .map(|(name, at)| (name.to_ascii_lowercase(), Vec3::from_array(*at)))
+                        .into_iter()
+                        .map(|(mut name, at)| {
+                            name.make_ascii_lowercase();
+                            (name, Vec3::from_array(at))
+                        })
                         .collect();
                     assembly.parameters = head
                         .parameters
                         .into_iter()
-                        .map(|(name, p)| (name.to_ascii_lowercase(), morph_node_parameters(&p)))
+                        .map(|(mut name, p)| {
+                            name.make_ascii_lowercase();
+                            (name, morph_node_parameters(p))
+                        })
                         .collect();
-                    body = models.len();
-                    models.extend(head.parts.into_iter().filter(|p| !p.is_empty()));
+                    body = parts_models.len();
+                    parts_models.extend(head.parts.into_iter().filter(|p| !p.is_empty()));
                     assembly.places = head
                         .meshes
                         .into_iter()
-                        .map(|(name, places)| (name.to_ascii_lowercase(), places))
+                        .map(|(mut name, places)| {
+                            name.make_ascii_lowercase();
+                            (name, places)
+                        })
                         .collect();
                 }
+                models = Some(parts_models);
             }
             Err(e) => warn!("{file}: {e}"),
         }
@@ -487,6 +522,7 @@ pub(super) fn spawn_creature(
             ChildOf(parent),
         ))
         .id();
+    let models = models.unwrap_or_else(|| vec![file.to_owned()]);
     let mut drawn = 0;
     // Each mesh drawn and the levels of detail it is drawn at (model_lod.rs).
     let mut lods: Vec<(Entity, u8)> = Vec::new();
@@ -523,20 +559,15 @@ pub(super) fn spawn_creature(
         // model's own shape and the morph's textures, tints and bone offsets. The lower file's face bones are the
         // level 0 head's: the engine loads the lower head anew with its own rest, taken here to be the level 0 head's
         // (inferred, #169).
-        let mut files = vec![(model.clone(), meshes)];
-        for lod in [2, 3] {
-            let Some(file) = crate::creature::character::lod_file(install, &lod_undrawn, model, lod) else {
-                continue;
-            };
-            if files.iter().any(|(f, _)| *f == file) || !lod_drawable(loader, &file) {
-                continue;
-            }
-            if let Some(slot) = assembly.item_slots.get(&model.to_ascii_lowercase()).copied() {
-                assembly.item_slots.insert(file.to_ascii_lowercase(), slot);
+        let model_key = model.to_ascii_lowercase();
+        draw_lower_lods(loader, &lod_undrawn, model, meshes, &mut lods, |loader, file| {
+            let file_key = file.to_ascii_lowercase();
+            if let Some(slot) = assembly.item_slots.get(&model_key).copied() {
+                assembly.item_slots.insert(file_key.clone(), slot);
             }
             for tints in [&mut assembly.item_tints, &mut assembly.tints] {
-                if let Some(tint) = tints.get(&model.to_ascii_lowercase()).copied() {
-                    tints.insert(file.to_ascii_lowercase(), tint);
+                if let Some(tint) = tints.get(&model_key).copied() {
+                    tints.insert(file_key.clone(), tint);
                 }
             }
             assembly.head_part = false;
@@ -546,16 +577,15 @@ pub(super) fn spawn_creature(
                 commands,
                 bindposes,
                 body_node,
-                &file,
+                file,
                 lighting,
                 animated_by,
                 &mut assembly,
                 false,
             );
             assembly.lower_head = false;
-            files.push((file, std::mem::take(&mut assembly.meshes)));
-        }
-        lods.extend(lod_masks(install, &lod_undrawn, model, files));
+            std::mem::take(&mut assembly.meshes)
+        });
     }
     // The body's one Object: the skeleton's model with every other part merged into it, the head's among them (the head
     // base node is the Object's own, `Object::RegisterBoneNode` 0x00546D10), lit as one figure (render/lights.rs).
@@ -569,10 +599,15 @@ pub(super) fn spawn_creature(
     // Each weapon held by a holder under its sheathed node, and moved to its drawn node in combat
     // (scripting/commands.rs's `stance`).
     let mut wielded = Vec::new();
-    let equipment = match look {
-        Some(look) => look.equipment.clone(),
-        None => template_equipment(install, file),
+    let template_items;
+    let equipment = if let Some(look) = look {
+        look.equipment.as_slice()
+    } else {
+        template_items = template_equipment(install, file);
+        &template_items
     };
+    let main = base_item_of(install, equipment, 0);
+    let offhand = appearance.and_then(|_| base_item_of(install, equipment, 1));
     // A table's cell as a number: apr_base 2, bitm_base 6 and weaponparts 91, as the exe numbers them.
     let cell = |table: i32, row: Option<i32>, column: &str| {
         install
@@ -587,7 +622,11 @@ pub(super) fn spawn_creature(
             .iter()
             .find(|i| i.slot == slot && i.base_item > 0)
             .map(|i| i.base_item)
-            .or_else(|| base_item_of(install, &equipment, slot))
+            .or_else(|| match slot {
+                0 => main,
+                1 if appearance.is_some() => offhand,
+                _ => base_item_of(install, equipment, slot),
+            })
     };
     let chest_base = base_of(CHEST);
     for weapon in &weapons {
@@ -662,15 +701,12 @@ pub(super) fn spawn_creature(
             .tint
             .as_ref()
             .and_then(|tint| install.read(tint).and_then(|b| convert::tint(&b)).ok());
-        let weapon_assembly = |model: &str| Assembly {
-            item_tints: weapon_tint
-                .iter()
-                .map(|tint| (model.to_ascii_lowercase(), *tint))
-                .collect(),
-            heraldry: weapon.heraldry.clone(),
+        let weapon_assembly = || Assembly {
+            weapon_tint,
+            heraldry: weapon.heraldry.as_deref(),
             ..Assembly::default()
         };
-        let mut own = weapon_assembly(&weapon.model);
+        let mut own = weapon_assembly();
         drawn += spawn_model_tree(
             loader,
             commands,
@@ -690,29 +726,28 @@ pub(super) fn spawn_creature(
         }
         // A weapon's model is changed with the body's (AnimBaseWield's slot 0x44, 0x00A669C0: the body's, then its two
         // held items').
-        let mut files = vec![(weapon.model.clone(), std::mem::take(&mut own.meshes))];
-        for lod in [2, 3] {
-            let Some(file) = crate::creature::character::lod_file(install, &no_undrawn, &weapon.model, lod) else {
-                continue;
-            };
-            if files.iter().any(|(f, _)| *f == file) || !lod_drawable(loader, &file) {
-                continue;
-            }
-            let mut variant = weapon_assembly(&file);
-            drawn += spawn_model_tree(
-                loader,
-                commands,
-                bindposes,
-                holder,
-                &file,
-                lighting,
-                None,
-                &mut variant,
-                true,
-            );
-            files.push((file, variant.meshes));
-        }
-        lods.extend(lod_masks(install, &no_undrawn, &weapon.model, files));
+        draw_lower_lods(
+            loader,
+            &no_undrawn,
+            &weapon.model,
+            own.meshes,
+            &mut lods,
+            |loader, file| {
+                let mut variant = weapon_assembly();
+                drawn += spawn_model_tree(
+                    loader,
+                    commands,
+                    bindposes,
+                    holder,
+                    file,
+                    lighting,
+                    None,
+                    &mut variant,
+                    true,
+                );
+                variant.meshes
+            },
+        );
         let drawn_at = push(&weapon.drawn, push_on(wield));
         wielded.push(Wielded {
             holder,
@@ -721,12 +756,10 @@ pub(super) fn spawn_creature(
             drawn: drawn_at,
         });
     }
-    let record = weapon_record(install, appearance, &equipment);
-    let arrangements = built_arrangements(install, appearance, gender, &equipment, record);
+    let record = weapon_record(install, appearance, main, offhand);
+    let arrangements = built_arrangements(install, appearance, gender, main, record);
     if !wielded.is_empty() {
         info!("{file}: fights in the weapon set record {record:?}");
-    }
-    if !wielded.is_empty() {
         commands.entity(body_node).insert(Weapons(wielded));
     }
     // Drawn at level 0 until the first choice; the other levels' meshes hidden.
@@ -738,11 +771,18 @@ pub(super) fn spawn_creature(
     commands
         .entity(body_node)
         .insert(crate::creature::model_lod::ModelLods::new(lods));
-    let face = {
-        let mut all = assembly.bones.clone();
-        all.extend(assembly.face_bones.iter().map(|(k, v)| (k.clone(), *v)));
-        crate::creature::face::rig(loader.install, &models, &all, &assembly.parent_of, &assembly.written)
-    };
+    let look_bones = crate::creature::lookat::BONES
+        .iter()
+        .filter_map(|n| assembly.bones.get(*n).map(|e| ((*n).to_owned(), *e)))
+        .collect();
+    assembly.bones.extend(assembly.face_bones);
+    let face = crate::creature::face::rig(
+        loader.install,
+        &models,
+        &assembly.bones,
+        &assembly.parent_of,
+        &assembly.written,
+    );
     Creature {
         figure: body_node,
         models,
@@ -753,14 +793,11 @@ pub(super) fn spawn_creature(
             .iter()
             .filter_map(|name| Some((name.to_string(), assembly.rest.get(*name)?.w_axis.truncate())))
             .collect(),
-        rest: assembly.translations.into_iter().collect(),
+        rest: assembly.translations,
         animation_scale,
         record,
         arrangements,
-        look_bones: crate::creature::lookat::BONES
-            .iter()
-            .filter_map(|n| assembly.bones.get(*n).map(|e| ((*n).to_owned(), *e)))
-            .collect(),
+        look_bones,
         face,
     }
 }
