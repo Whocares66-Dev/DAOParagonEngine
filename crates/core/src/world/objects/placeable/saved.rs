@@ -17,7 +17,7 @@
 //! Every field is named by its record's line or by a handle here; the struct's template places them, so the order of a
 //! write is not the file's.
 
-use super::{Container, Durability};
+use super::{Container, Durability, Placeable};
 use crate::game::Game;
 use crate::save::labels;
 use crate::scripting::delivery::through_functions;
@@ -110,7 +110,13 @@ pub fn save_to_struct(world: &World, id: u32, s: &mut dyn Sink, lists: &mut dyn 
     ) else {
         return;
     };
-    let p = world.placeable(id).cloned().unwrap_or_default();
+    let fallback;
+    let p = if let Some(p) = world.placeable(id) {
+        p
+    } else {
+        fallback = Placeable::default();
+        &fallback
+    };
     object::save_to_struct(world, id, s, lists); // CALL 0x0074D60F
     record::write_save(&p.durability, s); // MaxHealth, Health: GetMaxHealth, GetHealth
     STATE.write_save(s, &p.state());

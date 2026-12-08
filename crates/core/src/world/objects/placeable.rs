@@ -386,7 +386,10 @@ impl Placeable {
         use crate::world::state::record::get;
         let (name, rest) = path.split_once('.').unwrap_or((path, ""));
         match name {
+            // Read a nested field directly to avoid building the whole key or checks record.
+            "lock" if let Some(field) = rest.strip_prefix("key.") => get(&self.lock.key, field),
             "lock" => get(&self.lock, rest),
+            "trap" if let Some(field) = rest.strip_prefix("checks.") => get(&self.trap.checks, field),
             "trap" => get(&self.trap, rest),
             "container" => get(&self.container, rest),
             "durability" => get(&self.durability, rest),
