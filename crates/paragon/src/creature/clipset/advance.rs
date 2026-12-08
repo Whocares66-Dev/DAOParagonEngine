@@ -3,8 +3,8 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::animation::clip_end::{AnimationDone, EndedClip, clip_done};
 use paragon_core::animation::playing::PlayingRows;
-use paragon_core::world::WorldState;
 use paragon_core::world::state::object_table::ObjectId;
+use paragon_core::world::state::object_table::Objects;
 
 use super::weights::advance_weights;
 use super::{ClipSet, MOVEMENT_ANIMATION, RowsMut};
@@ -55,7 +55,7 @@ fn ended_clip(
 pub fn advance(
     mut commands: Commands,
     mut frame: super::Advancing,
-    rules: Option<Res<WorldState>>,
+    rules: Option<Res<Objects>>,
     install: Option<Res<crate::world::level::Install>>,
 ) {
     let dt = frame.time.delta_secs();

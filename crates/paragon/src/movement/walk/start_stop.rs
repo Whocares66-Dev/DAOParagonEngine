@@ -14,6 +14,7 @@ use bevy::prelude::*;
 use paragon_core::ai::movement::movement_controller::MovementController;
 use paragon_core::ai::movement::transition::{Held, Kind, start_translation_scale, stop_translation_scale};
 use paragon_core::animation::playing::PlayingRows;
+use paragon_core::world::state::object_table::Objects;
 use std::sync::Arc;
 
 /// A transition row's clip for a creature (its node in its graph, its `.gad` and the root motion's totals): none in
@@ -241,7 +242,7 @@ impl TransitionWalkers<'_, '_> {
     }
 }
 
-type TransitionEvents<'w, 's, E> = Option<(Res<'w, paragon_core::world::WorldState>, MessageReader<'w, 's, E>)>;
+type TransitionEvents<'w, 's, E> = Option<(Res<'w, Objects>, MessageReader<'w, 's, E>)>;
 
 type TransitionRows = HashMap<(i32, i32), HashMap<Arc<str>, i32>>;
 type LockClips = HashMap<(i32, i32, i32), Option<String>>;

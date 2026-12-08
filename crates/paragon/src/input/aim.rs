@@ -30,6 +30,7 @@ use bevy::prelude::*;
 use paragon_core::gui::explore_targeting::{CursorPick, Order, PerformAbility, handle_message_perform_ability_message};
 use paragon_core::input::aim::Aim;
 use paragon_core::scripting::value::OBJECT_INVALID;
+use paragon_core::world::state::object_table::Objects;
 use paragon_data::tables::Tables;
 
 /// The aim's mark this frame (`UpdateAim`), for vfx.rs to draw: its row, where (the game's axes), the level direction
@@ -214,9 +215,9 @@ fn perform_on_selected(
     keys: Option<MessageReader<crate::input::KeyMessage>>,
     input: Option<Res<paragon_core::input::InputState>>,
     install: Option<Res<crate::world::level::Install>>,
-    state: Option<Res<paragon_core::world::WorldState>>,
+    object_table: Option<Res<Objects>>,
 ) {
-    let (Some(mut keys), Some(input), Some(_), Some(_)) = (keys, input, install, state) else {
+    let (Some(mut keys), Some(input), Some(_), Some(_)) = (keys, input, install, object_table) else {
         return;
     };
     let asked = keys.read().any(|m| {

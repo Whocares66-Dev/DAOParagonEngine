@@ -106,6 +106,7 @@ pub(super) fn update_character_portrait(
     mut commands: Commands,
     mut chargen: ResMut<crate::ui::gui::chargen_messages::CharGenState>,
     rules: rules::Rules,
+    hero: Res<paragon_core::world::ActiveHero>,
     mut folder: ResMut<crate::save::savewrite::HeroFolder>,
     names: Res<PortraitNames>,
     registered: Res<Registered>,
@@ -125,7 +126,7 @@ pub(super) fn update_character_portrait(
             .get(&name.to_ascii_lowercase())
             .map(Picture::png)
     });
-    let hero_name = name_of(rules.get(rules.hero()));
+    let hero_name = name_of(rules.get(hero.0));
     let written = paragon_core::gui::paperdoll::update_character_portrait(
         &mut folder.0,
         &players,

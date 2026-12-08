@@ -145,7 +145,7 @@ fn a_switch_records_the_mode_left() {
 #[test]
 fn with_no_module_the_switch_is_made_and_no_event_given() {
     let mut w = world();
-    w.module = OBJECT_INVALID;
+    w.ecs_mut().resource_mut::<crate::world::ActiveModule>().0 = OBJECT_INVALID;
     let trace = timeline(&mut w, |w| w.set_game_mode(GameMode::Dead, false), 1);
     trace.at_next_update(&Shown::Mode(GameMode::Dead));
     trace.never(&Shown::Changed(GameMode::Dead as i32, GameMode::Explore as i32));

@@ -20,6 +20,7 @@ use paragon_core::conversation::state::ConversationState;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::gui::sound::SoundRequest;
 use paragon_core::gui::{GameMode, Interface};
+use paragon_core::world::state::object_table::Objects;
 use paragon_formats::cutscene::Kind;
 
 /// What the skip reads of the app beside the rules: the keys, and the remote control's choice.
@@ -169,7 +170,7 @@ pub(super) fn update(
     cutscenes: Option<ResMut<Cutscenes>>,
     animatics: Option<Animatics>,
     ready: Option<(
-        Res<paragon_core::world::WorldState>,
+        Res<Objects>,
         Res<crate::world::level::Install>,
         Res<ScriptCache>,
         Res<Time<crate::frame::Frame>>,

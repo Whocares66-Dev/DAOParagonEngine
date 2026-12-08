@@ -39,6 +39,7 @@ use crate::scripting::{Draws, rules};
 use bevy::prelude::*;
 use paragon_core::gui::target_cycle::{Candidate, TargetRule, select_target, step_sorted_target};
 use paragon_core::input::InputState;
+use paragon_core::world::state::object_table::Objects;
 
 #[derive(Default)]
 pub struct CycleScratch {
@@ -188,12 +189,8 @@ pub fn select_cycled(In(selected): In<Option<Option<u32>>>, mut input: ResMut<In
 /// under the cursor, and `PerformDefaultActionOnTargetMessage` (0x00713350) and `PerformSecondaryActionOnTargetMessage`
 /// (0x00713390) on the target the cycling messages selected (`g_selectedTarget`): the object's primary or secondary
 /// kind, carried out as a click does (core `gui/explore_actions.rs`). An object gone does nothing.
-pub fn perform_actions(
-    frame: Option<ActionFrame>,
-    state: Option<Res<paragon_core::world::WorldState>>,
-    mut commands: Commands,
-) {
-    let (Some(mut f), Some(_)) = (frame, state) else {
+pub fn perform_actions(frame: Option<ActionFrame>, object_table: Option<Res<Objects>>, mut commands: Commands) {
+    let (Some(mut f), Some(_)) = (frame, object_table) else {
         return;
     };
     let under = *f.under;

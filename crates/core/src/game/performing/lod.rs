@@ -221,7 +221,7 @@ pub fn update_origin(world: &World) -> Option<Vec3> {
 /// ([`update_origin`], `LodManager::UpdateOrigin` 0x006170B0) and `IsObjectNearCameraFocus` (0x007C4AE0) measures a
 /// floaty's range from: the explore camera's focus, a conversation camera's or a cutscene's LOD position, whichever
 /// wrote it last. None: no layout (the exe's null at 0x007C4B2D). The host's band pass writes it. One resource of the
-/// Bevy world under [`World`], the level of detail's concern of what `WorldState` held (#532), reached through
+/// Bevy world under [`World`], reached through
 /// [`World::layout_origin`] and [`World::layout_origin_mut`]; a world moved in or a module unloaded brings its own.
 #[derive(Debug, Clone, Copy, Default, PartialEq, bevy_ecs::resource::Resource)]
 pub struct LayoutOrigin(pub Option<Vec3>);

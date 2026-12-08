@@ -12,8 +12,9 @@ use crate::world::level::{AreaToShow, Install, LevelRoot, MaterialDefinitions, S
 use bevy::ecs::system::SystemParam;
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::prelude::*;
-use paragon_core::world::WorldState;
+use paragon_core::world::ActiveHero;
 use paragon_core::world::state::object::ObjectType;
+use paragon_core::world::state::object_table::Objects;
 use paragon_data::tables::{Cell, Tables};
 use std::collections::{HashMap, HashSet};
 
@@ -59,7 +60,7 @@ pub fn draw_made(
     };
     let MadeRead {
         world,
-        state,
+        hero,
         shown,
         shown_area,
         roots,
@@ -101,7 +102,7 @@ pub fn draw_made(
         *tried_root = Some(root);
         models.clear();
     }
-    let hero = state.hero();
+    let hero = hero.0;
     made.extend(
         table
             .iter()
@@ -235,7 +236,6 @@ pub fn draw_made(
     if !modelled.is_empty() {
         let install = install.clone();
         commands.queue(move |world: &mut World| {
-            world.resource_mut::<WorldState>().set_changed();
             crate::scripting::install_data::with_install_data(
                 paragon_core::world::World::from_ecs_mut(world),
                 &install,
@@ -275,8 +275,8 @@ struct MadeObject {
 #[derive(SystemParam)]
 pub struct MadeRead<'w, 's> {
     world: &'w World,
-    state: Res<'w, WorldState>,
-    table: Res<'w, paragon_core::world::state::object_table::Objects>,
+    hero: Res<'w, ActiveHero>,
+    table: Res<'w, Objects>,
     ids: Query<'w, 's, &'static paragon_core::world::state::object_table::ObjectId>,
     shown: Res<'w, AreaToShow>,
     shown_area: Res<'w, ShownArea>,

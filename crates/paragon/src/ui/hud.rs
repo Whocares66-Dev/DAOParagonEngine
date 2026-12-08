@@ -15,6 +15,8 @@
 use crate::scripting::rules;
 use bevy::prelude::*;
 use paragon_core::gui::system::bar_value;
+use paragon_core::world::ActiveHero;
+use paragon_core::world::state::object_table::Objects;
 use paragon_data::tables::Tables;
 use std::fmt::Write;
 use std::sync::Arc;
@@ -27,9 +29,9 @@ pub struct Selected(pub Option<u32>);
 /// target among them) acts on it, as the engine looks its target up afresh (`GetObjectById(g_selectedTarget)`,
 /// 0x00711B50). A load keeps it: the target is written by `GameModeExplore::SelectTarget` 0x0070D030 alone, which
 /// nothing on a load calls.
-fn drop_stale_selection(rules: rules::Rules, mut selected: ResMut<Selected>) {
+fn drop_stale_selection(rules: rules::Rules, hero: Res<ActiveHero>, mut selected: ResMut<Selected>) {
     let Some(id) = selected.0 else { return };
-    let here = rules.place(rules.hero()).map(|h| h.area);
+    let here = rules.place(hero.0).map(|h| h.area);
     if rules.place(id).map(|o| o.area) != here || here.is_none() {
         selected.0 = None;
     }
@@ -291,9 +293,9 @@ fn quickbar_key(
     mut messages: MessageReader<crate::input::KeyMessage>,
     inputs: Res<crate::input::Inputs>,
     install: Option<Res<crate::world::level::Install>>,
-    state: Option<Res<paragon_core::world::WorldState>>,
+    object_table: Option<Res<Objects>>,
 ) -> Option<(i32, bool)> {
-    if install.is_none() || state.is_none() {
+    if install.is_none() || object_table.is_none() {
         return None;
     }
     let n = messages.read().find_map(|m| match *m {

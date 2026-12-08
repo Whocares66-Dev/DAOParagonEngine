@@ -34,7 +34,6 @@ impl World {
     pub fn unload_module(&mut self, mut made: Self) {
         self.replace_objects(&mut made);
         crate::world::told::replace(self.ecs_mut(), made.ecs_mut());
-        **self = std::mem::take(&mut *made);
         self.replace_module_concerns(&mut made);
         let gone_clock = std::mem::replace(self.clock_mut(), std::mem::take(made.clock_mut()));
         self.take_resource::<crate::ai::pathfinding::area_grids::AreaGrids>(&mut made);

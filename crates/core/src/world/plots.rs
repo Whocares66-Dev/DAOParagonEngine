@@ -25,9 +25,8 @@ use crate::world::objects::plot_actions::PlotActions;
 use crate::world::plots::journal::Journal;
 use crate::world::plots::manager::PlotManager;
 
-/// The story's plots as the world keeps them: one resource of the Bevy world under [`World`], the plots' concern of
-/// what `WorldState` held (#532, the objects' plan, section 3: the world's fields that are no object's become
-/// resources, one per concern). The rules reach it through [`World::plots`] and [`World::plots_mut`], a host through
+/// The story's plots are a resource of the Bevy world under [`World`]. The rules reach it through [`World::plots`]
+/// and [`World::plots_mut`], a host through
 /// `Res<Plots>`; a new world has the default ([`World::install`]), a world moved in or a module unloaded brings its
 /// own.
 #[derive(Clone, Debug, Default, bevy_ecs::resource::Resource)]

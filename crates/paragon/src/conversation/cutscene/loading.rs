@@ -24,7 +24,8 @@ use paragon_core::conversation::state::ConversationState;
 use paragon_core::game::party::PartyData;
 use paragon_core::game_modes::game_mode_controller::{CutscenesAsked, FrameHost, GameModeController};
 use paragon_core::gui::{GameMode, ModeData};
-use paragon_core::world::{World as ScriptWorld, WorldState};
+use paragon_core::world::World as ScriptWorld;
+use paragon_core::world::state::object_table::Objects;
 use paragon_data::tables::Tables;
 use paragon_formats::cutscene::{Cutscene, Kind};
 
@@ -296,8 +297,8 @@ impl FrameHost for CutsceneEnd<'_> {
 /// A conversation line's cut let go at once, for an area transition (transition.rs): the conversation
 /// stopped there would have it let go by `follow_dialogue` a frame later, after the party's arrival,
 /// whose places its release would then undo (#63).
-pub fn let_go_line(mut commands: Commands, cutscenes: Option<ResMut<Cutscenes>>, state: Option<Res<WorldState>>) {
-    let (Some(mut cutscenes), Some(_)) = (cutscenes, state) else {
+pub fn let_go_line(mut commands: Commands, cutscenes: Option<ResMut<Cutscenes>>, object_table: Option<Res<Objects>>) {
+    let (Some(mut cutscenes), Some(_)) = (cutscenes, object_table) else {
         return;
     };
     if cutscenes.playing.as_ref().is_some_and(|p| p.line.is_some())

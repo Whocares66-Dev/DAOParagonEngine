@@ -119,7 +119,7 @@ pub(in crate::scripting) fn give_kept_rows(
 /// the party travel and are drawn again at once in the area entered: theirs are not kept. A creature let go (an area of
 /// another list, dropped by `leave_areas`) is no longer in the world and keeps nothing.
 pub(crate) fn keep_drawn_rows(world: &mut bevy::ecs::world::World) {
-    if !world.contains_resource::<paragon_core::world::WorldState>() {
+    if !crate::scripting::rules::has_rules(world) {
         return;
     }
     world.init_resource::<LoopingRows>();
@@ -129,19 +129,19 @@ pub(crate) fn keep_drawn_rows(world: &mut bevy::ecs::world::World) {
 }
 
 fn keep_rows(
-    state: Option<Res<paragon_core::world::WorldState>>,
+    hero: Option<Res<paragon_core::world::ActiveHero>>,
     party: Option<Res<paragon_core::game::party::PartyData>>,
     drawn: Query<(Entity, &Draws), With<ClipSet>>,
     creatures: Query<&ObjectId, With<paragon_core::game::combat::CreatureData>>,
     rows: crate::creature::clipset::Rows,
     mut kept: ResMut<LoopingRows>,
 ) {
-    let (Some(state), Some(party)) = (state, party) else {
+    let (Some(hero), Some(party)) = (hero, party) else {
         return;
     };
     for (entity, draws) in &drawn {
         if let Ok(&ObjectId(object)) = creatures.get(draws.0)
-            && object != state.hero()
+            && object != hero.0
             && !party.membership.pool().contains(&object)
             && let Some(rows) = rows.of(entity)
         {

@@ -108,7 +108,7 @@ impl World {
     /// Equipment stays on each creature (+0xBE0).
     pub fn pack_of(&self, o: u32) -> u32 {
         if crate::game::combat::is_creature(self, o) && membership::in_pool(self, o) {
-            self.party
+            self.party()
         } else {
             o
         }

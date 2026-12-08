@@ -18,7 +18,7 @@ use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::gui::{GameMode, Interface};
 use paragon_core::world::objects::placeable::Placeable;
 use paragon_core::world::{
-    World as RulesWorld, WorldState,
+    ActiveHero, World as RulesWorld,
     plots::Plots,
     properties::set::CreatureProperties,
     state::{
@@ -123,7 +123,7 @@ pub(super) fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
     let id = match (param_str(params.as_ref(), "tag"), param_u64(params.as_ref(), "id")) {
         (Some(tag), _) => object_of(world, tag)?,
         (None, Some(id)) => id as u32,
-        (None, None) => world.resource::<WorldState>().hero(),
+        (None, None) => world.resource::<ActiveHero>().0,
     };
     if let Some(script) = param_str(params.as_ref(), "script")
         && let Some(mut o) = object_component_mut::<ScriptState>(world, id)
@@ -393,9 +393,8 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
         Some(_) => return Err(bad(r#"snapshot: `plots` lists plots by name, like ["bed000pt_main"]"#)),
     };
     let script = rules::rules(world);
-    let state = world.resource::<WorldState>();
     let party = world.resource::<PartyData>();
-    let hero = state.hero();
+    let hero = script.hero();
     let area = object_component::<Place>(world, hero).map_or(OBJECT_INVALID, |h| h.area);
     let creatures: Vec<_> = world
         .resource::<Objects>()
@@ -503,7 +502,7 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
             let object = var.get("object").and_then(Value::as_str).unwrap_or("module");
             let kind = var.get("type").and_then(Value::as_str).unwrap_or("int");
             let id = match object {
-                "module" => state.module(),
+                "module" => script.module(),
                 "area" => area,
                 "hero" => hero,
                 "controlled" => controlled,
@@ -564,7 +563,7 @@ fn snapshot_plots<'a>(world: &mut World, names: impl Iterator<Item = &'a str>) -
             .plot(name)
             .cloned()
             .ok_or_else(|| bad(format!("snapshot: no plot {name}")))?;
-        let hero = world.resource::<WorldState>().hero();
+        let hero = world.resource::<ActiveHero>().0;
         let values = game(world, |f| {
             plot.flags
                 .iter()

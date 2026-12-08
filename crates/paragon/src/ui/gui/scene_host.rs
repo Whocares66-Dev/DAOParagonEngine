@@ -14,7 +14,7 @@ use bevy::prelude::*;
 use paragon_core::game::party::PartyData;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::gui::Interface;
-use paragon_core::world::WorldState;
+use paragon_core::world::state::object_table::Objects;
 
 pub(super) use front_end::front_end;
 pub(super) use mode::{explore_select_default, hud_on_mode_change, screen_pause};
@@ -28,7 +28,7 @@ pub struct QuickSaveKey(pub(super) bool);
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct FrontEndState<'w> {
-    state: Option<Res<'w, WorldState>>,
+    object_table: Option<Res<'w, Objects>>,
     install: Option<Res<'w, Install>>,
     talks: Option<Res<'w, Talks>>,
     mode: Option<ResMut<'w, GameModeController>>,

@@ -766,7 +766,7 @@ impl World {
             entered: mode,
             left: old,
         };
-        let module = self.module;
+        let module = self.module();
         if module == OBJECT_INVALID {
             return Some(switch);
         }

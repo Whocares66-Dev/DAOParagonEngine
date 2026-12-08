@@ -256,12 +256,12 @@ fn ecs_systems_can_use_direct_access_alongside_the_object_lookup_param() {
     }
 
     fn inspect_hero(
-        state: Res<WorldState>,
+        hero: Res<ActiveHero>,
         lookup: ParagonObjects,
         objects: Res<Objects>,
         parts: Query<(&Place, &CreatureData, &CreatureProperties, &Holdings, &Effects)>,
     ) {
-        let id = state.hero();
+        let id = hero.0;
         let entity = objects.entity(id).unwrap();
         assert_eq!(lookup.entity(id), Some(entity));
         let hero = lookup.get(id).unwrap();
@@ -314,11 +314,13 @@ fn core_installs_module_resources_for_parallel_sdk_systems() {
 
     let mut app = App::new();
     ParagonWorld::install(app.world_mut());
-    app.world_mut().remove_resource::<WorldState>();
     app.edit_schedule(Update, |schedule| {
         schedule.set_executor(MultiThreadedExecutor::new());
     });
     let accesses = [
+        add_resource_system::<ActiveModule>(&mut app),
+        add_resource_system::<ActiveHero>(&mut app),
+        add_resource_system::<ActiveParty>(&mut app),
         add_resource_system::<AreaListIndex>(&mut app),
         add_resource_system::<AreaObjects>(&mut app),
         add_resource_system::<BarkClears>(&mut app),

@@ -124,8 +124,7 @@ pub fn refresh_survival(world: &mut World, data: &dyn Data) {
 const PERCENT: f64 = 100.0;
 
 /// The party's tracking as the world keeps it (`CCParty` +0x414..+0x430): what [`refresh_survival`] last stored and the
-/// creatures tracked that the leader does not perceive. One resource of the Bevy world under [`World`], the tracking's
-/// concern of what `WorldState` held (#532, the objects' plan, section 3). The rules reach it through
+/// creatures tracked that the leader does not perceive. One resource of the Bevy world under [`World`], which the rules reach through
 /// [`World::tracking`] and [`World::tracking_mut`], a host through `Res<Tracking>`; a new party starts its tracking and
 /// its tracked creatures afresh (`CreateParty` 0x0069D200), a world moved in or a module unloaded brings its own.
 #[derive(Clone, Debug, Default, PartialEq, bevy_ecs::resource::Resource)]

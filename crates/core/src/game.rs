@@ -45,7 +45,7 @@
 //! `Functions` to print into. Later, family 4 adds the frame's orders.
 //!
 //! The world stays a borrow, not owned by `Game`, for two reasons. The rules' world is the app's own Bevy world (its
-//! `WorldState` and objects installed there) and the app builds a `Game` for each call into core. A test keeps its own
+//! resources and objects installed there) and the app builds a `Game` for each call into core. A test keeps its own
 //! `w` and reads it after the call (`w.get(c)`), so its assert lines stay as they are. Level 6 may make an owned `Game`
 //! the app's resource, once the frame function is core's; nothing here prevents it.
 //!

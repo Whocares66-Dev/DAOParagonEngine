@@ -5,7 +5,7 @@ use crate::remote::status::LoadGate;
 use crate::remote::{bad, param_bool, param_i64, param_str};
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
-use paragon_core::world::{WorldState, state::object::Object};
+use paragon_core::world::{ActiveHero, state::object::Object};
 use serde_json::{Value, json};
 
 /// A saved game of the original loaded (issue #20): `save` as `<character>/<slot>` (`Hero/Slot_4`), or `character`,
@@ -61,7 +61,7 @@ pub(super) fn save(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
     if let Some(kind @ ("manual" | "auto")) = param_str(params.as_ref(), "kind") {
         let name = param_str(params.as_ref(), "name").unwrap_or_default().to_owned();
         let slot = param_i64(params.as_ref(), "slot").unwrap_or(1) as i32;
-        let hero = world.resource::<WorldState>().hero();
+        let hero = world.resource::<ActiveHero>().0;
         let character = object_component::<Object>(world, hero)
             .map_or_default(|h| h.name.text.clone().unwrap_or_else(|| h.tag.clone()));
         // The manual save's message carries its slot; the autosave's is the proxy's (+0x7C), given here.

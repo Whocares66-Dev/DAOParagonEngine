@@ -26,7 +26,8 @@ use paragon_core::camera::MANAGER_STEP;
 use paragon_core::camera::near_fade::{
     NEAR_FADE_ALPHA, NEAR_FADE_MASK, NEAR_FADE_RADIUS, NEAR_FADE_RATE, get_object_fade, set_object_fade,
 };
-use paragon_core::world::{World as RulesWorld, WorldState};
+use paragon_core::world::World as RulesWorld;
+use paragon_core::world::state::object_table::Objects;
 use std::sync::Arc;
 
 /// The rig's fade list (`paragon_core::camera::near_fade::NearFade`, where its rules are: `CameraRig::IsFadedObject`
@@ -114,12 +115,12 @@ pub fn overlap_sphere<'a, O>(
 pub(super) fn fade_near(
     mut shapes: NearShapes,
     pass: NearPass,
-    state: Option<Res<WorldState>>,
+    object_table: Option<Res<Objects>>,
     controller: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
     near: Option<ResMut<NearFade>>,
     mut read: Local<HashMap<String, Arc<Vec<paragon_assets::PhysicsShape>>>>,
 ) {
-    let (Some(_), Some(install), Some(mut near)) = (state, &shapes.install, near) else {
+    let (Some(_), Some(install), Some(mut near)) = (object_table, &shapes.install, near) else {
         return;
     };
     // A figure with no parts is given none, so it is not looked at again.
@@ -190,7 +191,6 @@ pub(super) fn fade_near(
             });
             for (id, alpha) in written.drain(..) {
                 if get_object_fade(RulesWorld::from_ecs(world), id) != alpha {
-                    world.resource_mut::<WorldState>().set_changed();
                     set_object_fade(RulesWorld::from_ecs_mut(world), id, alpha);
                 }
             }

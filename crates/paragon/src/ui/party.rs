@@ -32,6 +32,7 @@ use crate::world::level::Install;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use paragon_core::gui::full_screen::Screen;
+use paragon_core::world::state::object_table::Objects;
 use paragon_data::tables::Tables;
 
 use paragon_core::game_modes::screens::PARTYPICKER_INIT;
@@ -62,14 +63,14 @@ pub(crate) fn open(tree: Res<SharedTree>, left: Option<Res<PreviousState<GameMod
 /// module's PARTYPICKER_INIT is run, the entries are built, scene 0x1B is shown and the cover 0x22 hidden. Run in mode
 /// 12 alone (its run condition, gui.rs).
 pub(crate) fn open_step(
-    state: Option<Res<paragon_core::world::WorldState>>,
+    object_table: Option<Res<Objects>>,
     tree: Option<Res<SharedTree>>,
     install: Option<Res<Install>>,
     talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
     time: Res<Time<Real>>,
     mut commands: Commands,
 ) {
-    let (Some(_), Some(tree), Some(install), Some(_)) = (state, tree, install, talks) else {
+    let (Some(_), Some(tree), Some(install), Some(_)) = (object_table, tree, install, talks) else {
         return;
     };
     let delta = time.delta_secs();
@@ -250,6 +251,7 @@ pub(crate) struct PointerScratch {
 /// stage's clones and their bodies.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct PointerRead<'w, 's> {
+    hero: Res<'w, paragon_core::world::ActiveHero>,
     tree: Res<'w, SharedTree>,
     install: Res<'w, Install>,
     talks: Res<'w, crate::conversation::dialogue::talks::Talks>,
@@ -280,6 +282,7 @@ fn pointer_over(
     scratch: &mut PointerScratch,
 ) -> Option<Option<u32>> {
     let PointerRead {
+        hero,
         tree,
         install,
         talks,
@@ -295,10 +298,11 @@ fn pointer_over(
     t.picker_status = interface.party_picker;
     // The update picks only while the picker is open (0x0076C720, core's `runs`): a closing one keeps the entry it had.
     let picker = t.picker.as_mut()?;
+    let hero = hero.0;
     scratch.offered.clear();
     scratch.offered.extend(picker.order.iter().flat_map(|tag| {
         w.party_state().membership.pool().iter().copied().filter(move |&id| {
-            id != w.hero()
+            id != hero
                 && id != paragon_core::scripting::value::OBJECT_INVALID
                 && w.get(id).is_some_and(|o| {
                     o.kind == paragon_core::world::state::object::ObjectType::Creature && o.tag == *tag
@@ -457,7 +461,7 @@ pub(crate) fn hold(tree: Res<SharedTree>, holds: Option<ResMut<crate::frame::Clo
 pub(crate) fn keys(
     keys: Option<Res<ButtonInput<KeyCode>>>,
     tree: Option<Res<SharedTree>>,
-    rules: Option<Res<paragon_core::world::WorldState>>,
+    rules: Option<Res<Objects>>,
 ) {
     let (Some(keys), Some(tree), Some(_)) = (keys, tree, rules) else {
         return;

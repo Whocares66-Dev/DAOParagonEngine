@@ -256,11 +256,14 @@ impl World {
         self.slice_mut().rekey(old, new);
         self.tag_index_mut().rekey(old, new);
         self.rekey_in_area(old, new);
-        let state = &mut **self;
-        for slot in [&mut state.hero, &mut state.module, &mut state.party] {
-            if *slot == old {
-                *slot = new;
-            }
+        if self.hero() == old {
+            self.0.resource_mut::<crate::world::ActiveHero>().0 = new;
+        }
+        if self.module() == old {
+            self.0.resource_mut::<crate::world::ActiveModule>().0 = new;
+        }
+        if self.party() == old {
+            self.0.resource_mut::<crate::world::ActiveParty>().0 = new;
         }
         let p = self.party_state_mut();
         p.membership.rekey(old, new);

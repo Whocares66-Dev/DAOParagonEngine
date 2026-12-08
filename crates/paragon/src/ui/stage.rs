@@ -46,7 +46,7 @@ use bevy::animation::AnimationPlayer;
 use bevy::prelude::*;
 use bevy::transform::helper::TransformHelper;
 use paragon_core::random::Randoms;
-use paragon_core::world::WorldState;
+use paragon_core::world::ActiveHero;
 use paragon_core::world::module::TagIndex;
 use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::Objects;
@@ -233,7 +233,7 @@ pub(crate) fn dress_as_default_player(
 /// CHARGEN_START raised. Run on the frame the screen opens, before [`keep_figure`] draws the figure from the hero.
 fn open_creation(
     tree: Option<Res<SharedTree>>,
-    state: Option<Res<WorldState>>,
+    hero: Option<Res<ActiveHero>>,
     install: Option<Res<crate::world::level::Install>>,
     talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
     area: Option<Res<AreaToShow>>,
@@ -241,8 +241,8 @@ fn open_creation(
     stage: Option<ResMut<Stage>>,
     mut commands: Commands,
 ) {
-    let (Some(tree), Some(state), Some(install), Some(_), Some(area), Some(mut random), Some(mut stage)) =
-        (tree, state, install, talks, area, random, stage)
+    let (Some(tree), Some(hero), Some(install), Some(_), Some(area), Some(mut random), Some(mut stage)) =
+        (tree, hero, install, talks, area, random, stage)
     else {
         return;
     };
@@ -263,7 +263,7 @@ fn open_creation(
     stage.construct(|| random.crt_rand());
     stage.opened(Some(mark));
 
-    let hero = state.hero();
+    let hero = hero.0;
     let install = install.0.clone();
     commands.queue(move |world: &mut World| {
         dress_as_default_player(rules::rules_mut(world), &install, hero);

@@ -37,7 +37,7 @@ use crate::scripting::install_data::{InstallData, as_data};
 use crate::scripting::rules;
 use crate::world::level::Install;
 use bevy::prelude::*;
-use paragon_core::world::WorldState;
+use paragon_core::world::state::object_table::Objects;
 use paragon_core::world::state::timer::WorldClock;
 
 /// The input's two steps, in `PreUpdate` after Bevy's input.
@@ -114,7 +114,7 @@ impl Plugin for InputPlugin {
                 Update,
                 user_pause
                     .run_if(resource_exists::<Install>)
-                    .run_if(resource_exists::<WorldState>)
+                    .run_if(resource_exists::<Objects>)
                     .in_set(crate::frame::InputDispatchSet),
             );
     }
@@ -133,11 +133,11 @@ mod game_mode_explore {
     /// sampling, using the object graph.
     pub(super) fn update(
         mut commands: Commands,
-        state: Option<Res<WorldState>>,
+        object_table: Option<Res<Objects>>,
         clock: Option<Res<Time<crate::frame::Frame>>>,
         inputs: Option<Res<Inputs>>,
     ) {
-        let (Some(_), Some(clock), Some(inputs)) = (state, clock, inputs) else {
+        let (Some(_), Some(clock), Some(inputs)) = (object_table, clock, inputs) else {
             return;
         };
         let seconds = clock.delta_secs();

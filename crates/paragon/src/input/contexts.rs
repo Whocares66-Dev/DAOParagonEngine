@@ -24,8 +24,8 @@ use paragon_core::input::contexts::{
 };
 use paragon_core::input::modes::Slot;
 use paragon_core::input::tables::Group;
+use paragon_core::world::World as RulesWorld;
 use paragon_core::world::state::{object::Object, object_table::Objects};
-use paragon_core::world::{World as RulesWorld, WorldState};
 use std::sync::{Arc, Mutex};
 
 /// The movies' commands since the last frame, shared with the interface's hosts (gui.rs), which run apart.
@@ -128,8 +128,8 @@ pub fn training(
 
 /// `CCCreature::RefreshInputEffectGroups` (0x0069F200) on the gate for each creature the party asked it of (core's
 /// `World::refresh_input_effect_groups`), with the install's tables. Every frame, its list nearly always empty.
-pub fn effect_groups(mut commands: Commands, state: Option<Res<WorldState>>) {
-    if state.is_some() {
+pub fn effect_groups(mut commands: Commands, object_table: Option<Res<Objects>>) {
+    if object_table.is_some() {
         // The pending refreshes and their effect queries are owned by core.
         commands.queue(|world: &mut World| {
             let install = crate::world::level::Install::of(world);
@@ -144,11 +144,11 @@ pub fn effect_groups(mut commands: Commands, state: Option<Res<WorldState>>) {
 pub fn cursor(
     mut commands: Commands,
     controller: Option<Res<GameModeController>>,
-    state: Option<Res<WorldState>>,
+    object_table: Option<Res<Objects>>,
     scene: Option<CursorScene>,
     mut access: ParamSet<(&World, ResMut<InputState>)>,
 ) {
-    let (Some(controller), Some(_), Some(scene)) = (controller, state, scene) else {
+    let (Some(controller), Some(_), Some(scene)) = (controller, object_table, scene) else {
         return;
     };
     if !controller.mode().is_explore_or_combat() {

@@ -29,7 +29,7 @@ pub(in crate::ui::gui) fn front_end(
         return;
     };
     let FrontEndState {
-        state,
+        object_table,
         install,
         talks,
         mode,
@@ -38,7 +38,7 @@ pub(in crate::ui::gui) fn front_end(
         chargen,
     } = p;
     let (Some(_), Some(_), Some(_), Some(mut mode), Some(mut interface), Some(party), Some(mut chargen)) =
-        (state, install, talks, mode, interface, party, chargen)
+        (object_table, install, talks, mode, interface, party, chargen)
     else {
         return;
     };

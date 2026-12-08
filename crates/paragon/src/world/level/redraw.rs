@@ -245,13 +245,13 @@ pub(super) fn keep_through_redress(
 pub fn redraw_hero(
     mut commands: Commands,
     world: &World,
-    state: Option<Res<paragon_core::world::WorldState>>,
+    hero: Option<Res<paragon_core::world::ActiveHero>>,
     table: Option<Res<Objects>>,
     walked: Query<(Entity, Option<&Draws>, Option<&HeroDrawnFrom>), With<Player>>,
 ) {
-    let Some(state) = state else { return };
+    let Some(hero) = hero else { return };
     // A hero made again or a loaded hero under the same id can have a new object entity.
-    let hero = state.hero();
+    let hero = hero.0;
     let object = table.and_then(|table| table.entity(hero));
     for (entity, draws, _) in &walked {
         if draws.map(|d| d.0) != object {

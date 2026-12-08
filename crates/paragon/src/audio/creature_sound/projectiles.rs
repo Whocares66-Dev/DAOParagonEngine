@@ -1,6 +1,7 @@
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::audio::materials as sound_tables;
+use paragon_core::world::state::object_table::Objects;
 use paragon_data::tables::Tables;
 
 use super::{play_event, start_event};
@@ -70,14 +71,14 @@ pub(super) fn projectile_sounds(
     time: Res<Time>,
     install: Res<Install>,
     listener: Res<Listener>,
-    state: Option<Res<paragon_core::world::WorldState>>,
+    object_table: Option<Res<Objects>>,
 ) {
     let now = time.elapsed_secs();
     let install = &install.0;
     let data = InstallData::new(install, None);
     for ev in events.read() {
         let impact = match ev.phase {
-            ProjectilePhase::Arrived { ended: Some((on, _)) } if state.is_some() => {
+            ProjectilePhase::Arrived { ended: Some((on, _)) } if object_table.is_some() => {
                 paragon_core::game::effects::projectiles::arrival_on(&data, rules::rules(access.p0()), ev.row, on)
                     .and_then(|arrival| arrival.impact_sound)
             }

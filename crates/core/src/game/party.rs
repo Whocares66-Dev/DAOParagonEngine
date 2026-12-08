@@ -36,8 +36,8 @@ pub(crate) mod tests_support;
 
 /// The party (`CCParty`): who is in it ([`membership::Membership`]), who is selected and controlled
 /// ([`selection::Selection`]), who leads, the approval records, and the words the party keeps for following, the
-/// options and the interface. One resource of the Bevy world under [`World`](crate::world::World), the party's concern
-/// of what `WorldState` held (#532, the objects' plan, section 3): the rules reach it through
+/// options and the interface. One resource of the Bevy world under [`World`](crate::world::World), which the rules reach
+/// through
 /// [`World::party_state`](crate::world::World::party_state) and
 /// [`World::party_state_mut`](crate::world::World::party_state_mut), a host through `Res<PartyData>`.
 #[derive(Clone, Debug, bevy_ecs::resource::Resource)]

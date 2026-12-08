@@ -3,6 +3,7 @@
 use super::{MouseButtons, Pointer};
 use crate::scripting::Draws;
 use bevy::prelude::*;
+use paragon_core::world::state::object_table::Objects;
 
 /// The select button's drag box (DAOLib dev/PARTY.md "Box selection", "In detail"; b6602c8, read statically): a drag
 /// begins once the pointer has moved 4 pixels across from the press (x only, no time test, in the close view as in the
@@ -81,7 +82,7 @@ pub(crate) type DragOutlines<'w, 's> =
 /// The box's input and projections. Core owns the drag state and applies its selection on release.
 pub(crate) fn drag_box(
     frame: Option<DragFrame>,
-    state: Option<Res<paragon_core::world::WorldState>>,
+    object_table: Option<Res<Objects>>,
     mode: Option<Res<paragon_core::game_modes::game_mode_controller::GameModeController>>,
     input: Option<Res<paragon_core::input::InputState>>,
     mut drag: Option<ResMut<DragBox>>,
@@ -90,7 +91,7 @@ pub(crate) fn drag_box(
 ) {
     use paragon_core::input::tables::NumberedInput;
 
-    let (Some(_), Some(mode), Some(input), Some(drag)) = (state, mode, input, &mut drag) else {
+    let (Some(_), Some(mode), Some(input), Some(drag)) = (object_table, mode, input, &mut drag) else {
         return;
     };
     // The mode's leave hides the box (0x0071160B). Only explore and combat can start one.

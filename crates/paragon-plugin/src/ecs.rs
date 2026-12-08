@@ -32,6 +32,7 @@ pub use paragon_core::{
     rendering::frame_effects::FrameEffects,
     save::marks::SaveMarks,
     world::{
+        ActiveHero, ActiveModule, ActiveParty,
         area::creature_tree::SceneCreatures,
         area_list::ModuleLists,
         creature::group_hostility::GroupHostility,
@@ -84,10 +85,10 @@ pub use paragon_core::{
 /// ```
 /// use paragon_plugin::prelude::*;
 ///
-/// fn check_hero(state: Res<WorldState>, objects: ParagonObjects, creatures: Query<&CreatureData>) {
-///     let hero = objects.get(state.hero()).unwrap();
-///     assert_eq!(hero.tag, "player");
-///     assert!(creatures.get(objects.entity(state.hero()).unwrap()).is_ok());
+/// fn check_hero(hero: Res<ActiveHero>, objects: ParagonObjects, creatures: Query<&CreatureData>) {
+///     let player = objects.get(hero.0).unwrap();
+///     assert_eq!(player.tag, "player");
+///     assert!(creatures.get(objects.entity(hero.0).unwrap()).is_ok());
 /// }
 ///
 /// let mut app = App::new();

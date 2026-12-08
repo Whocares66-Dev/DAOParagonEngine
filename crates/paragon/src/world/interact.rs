@@ -14,7 +14,6 @@ use bevy::ecs::world::DeferredWorld;
 use bevy::prelude::*;
 use paragon_core::game::party::{PartyData, selection::controlled};
 use paragon_core::game::traps::{self, PlaceableShape, ShapePair, TriggerReports};
-use paragon_core::world::WorldState;
 use paragon_core::world::placement;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object::place::Place;
@@ -209,10 +208,10 @@ struct ReportShapes<'w, 's> {
 /// areas of effect and queues the crossings together.
 fn cross_triggers(
     mut commands: Commands,
-    state: Option<Res<WorldState>>,
+    object_table: Option<Res<Objects>>,
     creatures: Query<&Object, With<paragon_core::world::state::object_table::ObjectId>>,
 ) {
-    if state.is_some() && creatures.iter().any(|o| o.kind == ObjectType::Creature) {
+    if object_table.is_some() && creatures.iter().any(|o| o.kind == ObjectType::Creature) {
         commands.queue(|world: &mut World| {
             paragon_core::game::combat::aoe::creatures_moved(rules::rules_mut(world));
         });

@@ -18,8 +18,7 @@ pub struct Dying {
 }
 
 /// What the world keeps of the deaths: the creatures a death effect took whose death is not finished, and the corpses'
-/// decay. One resource of the Bevy world under [`World`], the deaths' concern of what `WorldState` held (#532, the
-/// objects' plan, section 3). The rules reach it through [`World::deaths`] and [`World::deaths_mut`], a host through
+/// decay. One resource of the Bevy world under [`World`], which the rules reach through [`World::deaths`] and [`World::deaths_mut`], a host through
 /// `Res<Deaths>`; a new world has the default ([`World::install`]), a world moved in or a module unloaded brings its
 /// own.
 #[derive(Clone, Debug, Default, bevy_ecs::resource::Resource)]

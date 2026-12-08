@@ -4,7 +4,6 @@ use bevy::ecs::system::{Deferred, SystemBuffer, SystemMeta, SystemParam};
 use bevy::ecs::world::DeferredWorld;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use paragon_core::world::WorldState;
 use std::sync::Arc;
 
 /// The look a placeable's model plays (the count of the core's ask, `Placeable::look`), and the idle that follows a
@@ -180,7 +179,6 @@ fn finish_animations(world: &mut World, install: &paragon_assets::Index, ids: im
     // The core completion rule clears transition flags and can fade and queue a dead placeable for removal.
     let data = crate::scripting::install_data::InstallData::new(install, None);
     for id in ids {
-        world.resource_mut::<WorldState>().set_changed();
         paragon_core::world::objects::placeable::placeable_animation_done(
             paragon_core::world::World::from_ecs_mut(world),
             Some(&data),

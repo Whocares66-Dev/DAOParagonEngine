@@ -2,8 +2,8 @@
 
 use crate::math::Vec3;
 use crate::scripting::value::OBJECT_INVALID;
-use crate::world::World;
 use crate::world::state::object::ObjectType;
+use crate::world::{ActiveHero, ActiveParty, World};
 
 impl World {
     /// The seconds played in this playthrough (GetPlayTime, the saves' `SavegamePlayerTimePlayed`): counted on the
@@ -29,15 +29,15 @@ impl World {
     /// (`SetIsPlayerCharacter(true)` 0x0069E480, the call at 0x0069DA05). Its template (default_player, or the save
     /// record's resref) is the host's to load.
     pub(crate) fn create_hero(&mut self) -> u32 {
-        self.hero = self.add(
+        let hero = self.add(
             ObjectType::Creature,
             "player",
             "default_player",
             OBJECT_INVALID,
             Vec3::ZERO,
         );
+        self.0.resource_mut::<ActiveHero>().0 = hero;
         // A new creature has no tactics (the constructor leaves +0xC00 null); its join to the pool gives it them.
-        let hero = self.hero;
         if let Some(c) = self.creature_mut(hero) {
             c.profile.char_type = 1;
         }
@@ -48,8 +48,8 @@ impl World {
         }
         // Its party data, which its join to the pool (`AddToPool` 0x0063A020, CALL at 0x0063A11C) makes where it has
         // none.
-        crate::gui::quickbar::ensure_party_data(self, self.hero);
-        self.hero
+        crate::gui::quickbar::ensure_party_data(self, hero);
+        hero
     }
 
     /// `CCPlayer::CreateParty` (0x0069D200): a new `CCParty` (0x4B0 bytes, its constructor 0x0063A3C0, a new object id)
@@ -58,7 +58,8 @@ impl World {
     /// (+0x414..+0x430) and the plot manager it makes afresh (`EnsurePlotManager` 0x0062EBC0: +0x210 is 0 from the
     /// constructor), and the player's MapZoom 1.0 and LegendVisible false (the Set calls through slot 0x54 after it).
     pub(crate) fn create_party(&mut self) {
-        self.party = self.add(ObjectType::Party, "", "", OBJECT_INVALID, Vec3::ZERO);
+        let party = self.add(ObjectType::Party, "", "", OBJECT_INVALID, Vec3::ZERO);
+        self.0.resource_mut::<ActiveParty>().0 = party;
         *self.party_state_mut() = crate::game::party::PartyData::default();
         self.tracking_mut().survival = Default::default();
         self.tracking_mut().tracked.clear();

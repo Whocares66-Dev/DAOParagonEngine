@@ -19,7 +19,7 @@ use paragon_core::game_modes::{
 use paragon_core::gui::{GameMode, Interface, ModeData};
 use paragon_core::scripting::commands::NO_PERM_DEATH_CLEAR;
 use paragon_core::world::{
-    World as RulesWorld, WorldState,
+    ActiveHero, World as RulesWorld,
     creature::group_hostility::GroupHostility,
     state::{object::place::Place, standing::Standing, timer::WorldClock},
 };
@@ -43,7 +43,7 @@ pub(super) fn spawn(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     let placeable = param_bool(params.as_ref(), "placeable").unwrap_or(false);
     let facing = param_f64(params.as_ref(), "facing").unwrap_or(0.0) as f32;
     let group = param_i64(params.as_ref(), "group");
-    let hero = world.resource::<WorldState>().hero();
+    let hero = world.resource::<ActiveHero>().0;
     let place = object_component::<Place>(world, hero).ok_or_else(|| bad("no hero"))?;
     let (area, here) = (place.area, place.position);
     let at = float3(param(params.as_ref(), "at")).unwrap_or(here.to_array());
@@ -206,7 +206,7 @@ pub(super) fn event(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     let delay = param_f64(params.as_ref(), "delay").unwrap_or(0.0).max(0.0);
     let mut e = paragon_core::scripting::events::EventData::new(kind as i32);
     e.target = object;
-    e.creator = world.resource::<WorldState>().hero();
+    e.creator = world.resource::<ActiveHero>().0;
     // `creator`: an object's id (or a tag) for the event's creator, as an attacker is the ATTACKED event's.
     if let Some(c) = param(params.as_ref(), "creator") {
         e.creator = match (c.as_u64(), c.as_str()) {
@@ -276,7 +276,7 @@ pub(super) fn chargen(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
         crate::scripting::chargen::make_character(rules, install, cache, talks, &c)
     })?;
     let log = log.map_err(bad)?;
-    let hero = world.resource::<WorldState>().hero();
+    let hero = world.resource::<ActiveHero>().0;
     let mut answer = object_json(world, hero);
     answer["log"] = json!(log);
     Ok(answer)

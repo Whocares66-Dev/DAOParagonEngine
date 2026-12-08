@@ -296,7 +296,7 @@ pub fn world_timer(world: &mut World, clock_us: i64) {
 }
 
 /// The world's clock: the world timer (`EC::WorldTimer`, the app's +0xD4) with what stops it, held once. One resource
-/// of the Bevy world beside [`WorldState`](crate::world::WorldState) (#532, the time plan's step 8): a system that only
+/// of the Bevy world under [`World`]. A system that only
 /// reads the time, the pause or the hold takes it alone (`Res<WorldClock>`), and the rules reach it through
 /// [`World::clock`] and [`World::clock_mut`].
 #[derive(Clone, Debug, bevy_ecs::resource::Resource)]

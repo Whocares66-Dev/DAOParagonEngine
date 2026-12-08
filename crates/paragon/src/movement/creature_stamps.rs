@@ -12,7 +12,6 @@ use bevy::prelude::*;
 use paragon_core::ai::movement::creature_stamps::{StampComponents, StampSync, sync_stamps};
 use paragon_core::ai::movement::movement_controller::MovementController;
 use paragon_core::ai::pathfinding::area_grids::AreaGrids;
-use paragon_core::world::WorldState;
 use paragon_core::world::state::object_table::{ObjectId, Objects};
 
 type StampController = MovementController<AnimationNodeIndex>;
@@ -25,7 +24,6 @@ struct StampScratch {
 
 #[derive(SystemParam)]
 pub struct StampFrame<'w, 's> {
-    state: Option<Res<'w, WorldState>>,
     install: Option<Res<'w, Install>>,
     area: Option<Res<'w, ShownArea>>,
     grids: Option<ResMut<'w, AreaGrids>>,
@@ -54,7 +52,6 @@ pub fn cost(world: &World) -> serde_json::Value {
 /// Sets each drawn creature's stamp on the walk grid of the area shown.
 pub fn sync(
     StampFrame {
-        state,
         install,
         area,
         grids,
@@ -68,7 +65,7 @@ pub fn sync(
         mut commands,
     }: StampFrame,
 ) {
-    let (Some(_), Some(install), Some(mut grids), Some(table)) = (state, install, grids, table) else {
+    let (Some(install), Some(mut grids), Some(table)) = (install, grids, table) else {
         return;
     };
     let area = area

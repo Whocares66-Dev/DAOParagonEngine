@@ -8,7 +8,6 @@ use bevy::prelude::*;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::gui::{ConversationRequest, GameMode, Interface, ModeData};
 use paragon_core::scripting::value::OBJECT_INVALID;
-use paragon_core::world::WorldState;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object_table::{ObjectId, Objects};
 
@@ -71,12 +70,7 @@ pub(super) fn entry_acts(
 pub(super) fn start(
     mut starts: MessageReader<StartConversation>,
     mode: Option<(ResMut<GameModeController>, ResMut<Interface>)>,
-    talk_parts: Option<(
-        Res<WorldState>,
-        Res<crate::world::level::Install>,
-        Res<ScriptCache>,
-        Res<Talks>,
-    )>,
+    talk_parts: Option<(Res<crate::world::level::Install>, Res<ScriptCache>, Res<Talks>)>,
 ) {
     let (Some((mut controller, mut interface)), Some(_)) = (mode, talk_parts) else {
         return;
@@ -156,11 +150,13 @@ pub(super) fn test_talk(
     time: Res<Time>,
     mut done: Local<bool>,
     world: &World,
-    state: Option<Res<WorldState>>,
     ids: Option<Res<Objects>>,
     objects: Query<&Object>,
 ) -> Option<StartConversation> {
-    let (_, ids) = (state?, ids?);
+    if !seam::has_rules(world) {
+        return None;
+    }
+    let ids = ids?;
     if *done || time.elapsed_secs() < 3.0 {
         return None;
     }

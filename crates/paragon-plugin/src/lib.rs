@@ -19,11 +19,11 @@
 //! }
 //! fn inspect_hero(
 //!     clock: Res<WorldClock>,
-//!     state: Res<WorldState>,
+//!     hero: Res<ActiveHero>,
 //!     objects: Res<Objects>,
 //!     creatures: Query<(&Object, &Place), With<CreatureData>>,
 //! ) {
-//!     if let Some(entity) = objects.entity(state.hero()) {
+//!     if let Some(entity) = objects.entity(hero.0) {
 //!         let (hero, place) = creatures.get(entity).unwrap();
 //!         assert_eq!(hero.tag, "player");
 //!         println!("{} at {:?} (game time {})", hero.tag, place.position, clock.now);
@@ -79,7 +79,7 @@ pub mod prelude {
     pub use bevy_app::prelude::*;
     pub use bevy_ecs::prelude::*;
     pub use bevy_state::prelude::*;
-    pub use paragon_core::world::{World as ParagonWorld, WorldState};
+    pub use paragon_core::world::World as ParagonWorld;
     pub use paragon_math::math::vec4::Vec4;
     pub use paragon_math::math::{Mat4, Quat, Vec2, Vec3};
     pub use paragon_types::{ExploreOrCombat, GameMode, ModeSlots};

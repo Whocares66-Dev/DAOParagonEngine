@@ -1,6 +1,5 @@
 //! What the world keeps of the conversations and the cut a script plays: one resource of the Bevy world under
-//! [`World`], the conversation's concern of what `WorldState` held (#532, the objects' plan, section 3: the world's
-//! fields that are no object's become resources, one per concern).
+//! [`World`].
 
 use crate::conversation::cutscene::cutscene_mode::CutsceneMode;
 use crate::conversation::globals::ConversationGlobals;

@@ -23,6 +23,7 @@ use bevy::prelude::*;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::input::{InputState, explore::MoveClick};
 use paragon_core::world::World as RulesWorld;
+use paragon_core::world::state::object_table::Objects;
 
 /// The click messages' handling, after the frame's dispatch and before the mode's update.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
@@ -54,11 +55,11 @@ pub(crate) struct ClickFrame<'w, 's> {
 pub(crate) fn handle(
     mut commands: Commands,
     install: Option<Res<crate::world::level::Install>>,
-    state: Option<Res<paragon_core::world::WorldState>>,
+    object_table: Option<Res<Objects>>,
     frame: Option<ClickFrame>,
     sounds: Option<Res<crate::audio::gamesound::InterfaceSounds>>,
 ) {
-    let Some(mut frame) = frame.filter(|_| install.is_some() && state.is_some() && sounds.is_some()) else {
+    let Some(mut frame) = frame.filter(|_| install.is_some() && object_table.is_some() && sounds.is_some()) else {
         return;
     };
     frame.ground.0 = None;

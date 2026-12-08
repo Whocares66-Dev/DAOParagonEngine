@@ -13,7 +13,7 @@ use paragon_core::game::creature_update::{build_foot_down_sound_key, should_play
 use paragon_core::game::party::{PartyData, selection::controlled};
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::rendering::model_lod_level::{ModelLevel, NO_MODEL_LEVEL};
-use paragon_core::world::WorldState;
+use paragon_core::world::state::object_table::Objects;
 use paragon_core::world::state::{object::model_state::ModelState, object_table::ObjectId};
 
 use super::emitters::game_at;
@@ -64,7 +64,7 @@ pub(super) fn release_clip_sounds(
 
 #[derive(SystemParam)]
 pub(super) struct ClipInputs<'w, 's> {
-    state: Option<Res<'w, WorldState>>,
+    object_table: Option<Res<'w, Objects>>,
     party: Option<Res<'w, PartyData>>,
     mode: Option<Res<'w, GameModeController>>,
     drawings: Query<
@@ -121,7 +121,7 @@ pub(super) fn clip_sounds(
     mut to_stop: Local<Vec<VoiceId>>,
 ) {
     let _phase = paragon_assets::profile::phase("sys creature_sound::clip_sounds");
-    if inputs.state.is_none() || access.p1().mixer.off {
+    if inputs.object_table.is_none() || access.p1().mixer.off {
         events.clear();
         return;
     }

@@ -7,7 +7,7 @@ use paragon_core::game::party::{PartyData, selection};
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::gui::full_screen::Screen;
 use paragon_core::gui::{GameMode, Interface};
-use paragon_core::world::WorldState;
+use paragon_core::world::ActiveModule;
 use paragon_core::world::state::{effects_holder::Effects, object_table::Objects};
 use paragon_core::world::worldmap::WorldMap;
 
@@ -20,7 +20,7 @@ use paragon_core::world::worldmap::WorldMap;
 /// turns the tutorials off first ([`paragon_core::world::World::gui_main_menu_on_show`]).
 pub(in crate::ui::gui) fn hud_on_mode_change(
     tree: Option<Res<SharedTree>>,
-    state: Option<Res<WorldState>>,
+    module: Option<Res<ActiveModule>>,
     objects: Option<Res<Objects>>,
     mut interface: Option<ResMut<Interface>>,
     mode: Option<Res<GameModeController>>,
@@ -28,8 +28,8 @@ pub(in crate::ui::gui) fn hud_on_mode_change(
     mut last_training: Local<Option<i32>>,
     mut menu_was_up: Local<bool>,
 ) {
-    let (Some(tree), Some(state), Some(objects), Some(interface), Some(mode)) =
-        (tree, state, objects, interface.as_deref_mut(), mode)
+    let (Some(tree), Some(module), Some(objects), Some(interface), Some(mode)) =
+        (tree, module, objects, interface.as_deref_mut(), mode)
     else {
         return;
     };
@@ -44,7 +44,7 @@ pub(in crate::ui::gui) fn hud_on_mode_change(
     let menu = t.up(Screen::MainMenu);
     if menu && !*menu_was_up {
         if objects
-            .entity(state.module())
+            .entity(module.0)
             .is_some_and(|entity| object_data.contains(entity))
         {
             interface.tutorials.enabled = false;
@@ -61,7 +61,6 @@ pub(super) const SUMMON_LINK: i32 = 0x3F1;
 
 /// Follow the full-screen stack and report its panels before filing a mode change.
 pub(in crate::ui::gui) fn screen_pause(
-    state: Option<Res<WorldState>>,
     tree: Option<Res<SharedTree>>,
     mut mode: Option<ResMut<GameModeController>>,
     mut interface: Option<ResMut<Interface>>,
@@ -72,8 +71,8 @@ pub(in crate::ui::gui) fn screen_pause(
     mut follow: Local<GuiModeFollow>,
     mut commands: Commands,
 ) {
-    let (Some(_), Some(tree), Some(mode), Some(interface), Some(map), Some(party), Some(objects)) =
-        (state, tree, mode.as_mut(), interface.as_mut(), map, party, objects)
+    let (Some(tree), Some(mode), Some(interface), Some(map), Some(party), Some(objects)) =
+        (tree, mode.as_mut(), interface.as_mut(), map, party, objects)
     else {
         return;
     };

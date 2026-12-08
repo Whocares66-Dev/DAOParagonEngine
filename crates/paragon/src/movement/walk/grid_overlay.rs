@@ -209,14 +209,11 @@ pub(crate) struct ClickScene<'w, 's> {
 /// A click on the ground issues a group move, or computes the route directly for an unscripted level.
 pub(crate) fn click_route(
     scene: Option<ClickScene>,
-    rules: Option<(
-        Res<paragon_core::world::WorldState>,
-        ResMut<paragon_core::random::Randoms>,
-    )>,
+    random: Option<ResMut<paragon_core::random::Randoms>>,
     mut route: ResMut<Route>,
     mut commands: Commands,
 ) {
-    let (Some(mut scene), Some((_, mut random))) = (scene, rules) else {
+    let (Some(mut scene), Some(mut random)) = (scene, random) else {
         return;
     };
     let Some(at) = scene.ground_click.0 else { return };

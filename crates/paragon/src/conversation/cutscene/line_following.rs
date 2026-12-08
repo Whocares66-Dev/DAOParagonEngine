@@ -15,7 +15,7 @@ use paragon_core::conversation::dialog_participant::Frozen;
 use paragon_core::conversation::participants::release_effects;
 use paragon_core::conversation::state::ConversationState;
 use paragon_core::game::party::PartyData;
-use paragon_core::world::WorldState;
+use paragon_core::world::ActiveHero;
 use paragon_core::world::state::object::place::Place;
 use paragon_core::world::state::object_table::Objects;
 use paragon_formats::conversation::Cut;
@@ -37,7 +37,7 @@ pub(super) fn follow_dialogue(
     mut started: Local<Option<LineKey>>,
     mut shown_line: Local<Option<LineKey>>,
     ready: Option<(
-        Res<WorldState>,
+        Res<Objects>,
         Res<crate::world::level::Install>,
         Res<ScriptCache>,
         Res<crate::world::level::AreaToShow>,
@@ -281,7 +281,7 @@ fn follow_with(
         let partner = paragon_core::game_modes::staging::partner_is(
             paragon_core::game::party::selection::controlled(world.resource::<PartyData>()),
             owner,
-            world.resource::<WorldState>().hero(),
+            world.resource::<ActiveHero>().0,
             paragon_core::scripting::value::OBJECT_INVALID,
         );
         // The box walkers are kept out of: the speaker's place and the camera partner's, widened by a metre (`ShowLine`

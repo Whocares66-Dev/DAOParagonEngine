@@ -59,7 +59,6 @@ use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::input::InputState;
 use paragon_core::input::cursor::{Early, Idle, ModeCursor, Picked, early, explore_pick, update_cursor_shape};
 use paragon_core::input::cursor::{STANDARD, set_cursor};
-use paragon_core::world::WorldState;
 use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::Objects;
 use std::collections::HashMap;
@@ -280,7 +279,6 @@ struct ChooseFrame<'w, 's> {
     install: Res<'w, crate::world::level::Install>,
     mode: Res<'w, GameModeController>,
     input: ResMut<'w, InputState>,
-    _state: Res<'w, WorldState>,
     table: Res<'w, Objects>,
     objects: Query<'w, 's, &'static Object>,
     resets: MessageReader<'w, 's, ResetCursor>,

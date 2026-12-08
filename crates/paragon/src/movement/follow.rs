@@ -27,7 +27,8 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::game::party::PartyData;
 use paragon_core::math::Vec3 as CoreVec3;
-use paragon_core::world::{World as ScriptWorld, WorldState};
+use paragon_core::world::World as ScriptWorld;
+use paragon_core::world::state::object_table::Objects;
 
 /// A formation spot on free ground (`paragon_core::game::party::follow::Ground`): the engine's cleanup takes the spot
 /// if it is free (IsFree 0x00A46FC0, `WalkGrid::is_free`), else the nearest free ground within 2 m back toward the
@@ -102,7 +103,7 @@ impl Plugin for FollowPlugin {
 ///
 /// The keys' messages (input.rs: `SelectPartyMember1Inclusive`, Shift+F1, sends `SelectPartyMemberIndexMessage 0 1`),
 /// let through by the modes that take them (Input::RegisterInputMessages 0x006DC900).
-fn party_keys(input: Option<(Res<WorldState>, MessageReader<KeyMessage>)>, mut commands: Commands) {
+fn party_keys(input: Option<(Res<Objects>, MessageReader<KeyMessage>)>, mut commands: Commands) {
     use paragon_core::game::party::selection;
     let Some((_, mut messages)) = input else { return };
     for &message in messages.read() {
@@ -228,13 +229,13 @@ pub(crate) fn leader_motion(walker: &Walker, at: Vec3) -> Option<paragon_core::g
 
 /// Place the party as the conversation's mode leaves, on the frame it ends.
 fn party_after_talk(
-    state: Option<Res<WorldState>>,
+    object_table: Option<Res<Objects>>,
     dialogue: Option<Res<crate::conversation::dialogue::open_conversation::Dialogue>>,
     level: Option<Res<crate::movement::ground::Ground>>,
     mut talking: Local<bool>,
     mut commands: Commands,
 ) {
-    let (Some(_), Some(dialogue)) = (state, dialogue) else {
+    let (Some(_), Some(dialogue)) = (object_table, dialogue) else {
         return;
     };
     let playing = dialogue.is_playing();

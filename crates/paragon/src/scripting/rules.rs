@@ -3,13 +3,9 @@
 //! object table and state there (the script plugin's build), each object an entity, and core's `World` is a cast of the
 //! whole app world:
 //!
-//! - [`State`], the rules' state (`Res<WorldState>`) read by a system that touches no object (no system of the app
-//!   writes it alone: what one writes is a resource that has left it); the world's clock is a resource of its own
-//!   (`Res<WorldClock>`), which a system that needs only the time, the pause or the hold takes alone, and so are the
-//!   concerns that have left the state (the plots, the party, the conversation's state, the deaths, the tracking:
-//!   `Res<Plots>`, `Res<PartyData>`, ...).
-//! - [`Rules`], the read view a system that reads objects by id takes: the state, the party, the object table and the
-//!   objects.
+//! - Systems can take the resources they need directly, such as the active module, hero or party ID, the clock,
+//!   or the party's data.
+//! - [`Rules`], the read view for systems that look up objects by ID or read party data.
 //! - [`rules`] and [`rules_mut`], core's world in an exclusive system or a `&World` reader (core's `World::from_ecs`),
 //!   and [`has_rules`], whether there is one.
 //! - [`with_scripts`] and [`with_game`], the one maker of a script call's parts and of core's `Functions` over them:
@@ -18,31 +14,24 @@
 //!   the next module's world in place of the one held (a load, a new game); each counted in [`RulesReplaced`].
 //! - [`body_scope`] (and [`body_scope_or`] for a component with no default), one of a creature's components held across
 //!   the command step's core call that needs the whole world.
-//!
-//! No reader waits on the state's change ticks (plan-b2c step C2): the redraws wait on an object's (`Changed<Object>`
-//! or `Changed<ModelState>`, world/level/redraw.rs), and every write marks the state as a `ResMut` written does. A
-//! reader that would wait on the state's says so here.
 
 use super::{ScriptCache, with_world_functions};
 use crate::conversation::dialogue::talks::Talks;
 use bevy::ecs::component::Mutable;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use paragon_core::world::WorldState;
 use paragon_core::world::state::activity::Activity;
 use paragon_core::world::state::effects_holder::Effects;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object::place::Place;
 use paragon_core::world::state::object_table::Objects;
+use paragon_core::world::{ActiveHero, ActiveModule, ActiveParty};
 
-/// The rules read by a system that reads objects by their id and calls no rule: the state (through `Deref`), the
-/// party's state ([`Rules::party_state`]), and each object found by its id through core's object table, or every id
-/// walked ascending, the order every pass over the objects takes. It conflicts only with the objects' writers, which
-/// are exclusive.
+/// A read view of the party's data ([`Rules::party_state`]) and the components of objects found by ID. Object IDs
+/// follow the order of the object table, which every pass over the objects uses.
 #[derive(SystemParam)]
 pub(crate) struct Rules<'w, 's> {
-    state: Res<'w, WorldState>,
     party: Res<'w, paragon_core::game::party::PartyData>,
     table: Res<'w, Objects>,
     objects: Query<'w, 's, &'static Object>,
@@ -115,11 +104,6 @@ impl Rules<'_, '_> {
         self.projectiles.get(self.table.entity(id)?).ok()
     }
 
-    /// The hero's id (core's `WorldState::hero`): the object a reader of the rules looks up most.
-    pub(crate) fn hero(&self) -> u32 {
-        self.state.hero()
-    }
-
     /// The party's state (core's `World::party_state`): who is selected, controlled and leads.
     pub(crate) fn party_state(&self) -> &paragon_core::game::party::PartyData {
         &self.party
@@ -131,21 +115,13 @@ impl Rules<'_, '_> {
     }
 }
 
-impl std::ops::Deref for Rules<'_, '_> {
-    type Target = WorldState;
-
-    fn deref(&self) -> &WorldState {
-        &self.state
-    }
-}
-
 /// Whether the app holds a rules' world (a test's app may have none).
 pub(crate) fn has_rules(world: &World) -> bool {
-    world.contains_resource::<WorldState>()
+    world.contains_resource::<ActiveModule>()
 }
 
 /// The components through which a system has access to the rules' world, for the frame's order check
-/// (`frame::unordered_world_writers`): the state, the clock, the concerns that have left the state (the plots, the
+/// (`frame::unordered_world_writers`): the active IDs, the clock and other resources (the plots, the
 /// party, the conversation's state, the deaths, the tracking, the interface, the world map, the game mode controller,
 /// the input, the frame effects, the save marks, the module's lists, the AI slice, the swing rows, the Chanter's board,
 /// the random streams, the layout's point, the cuts asked), the object table, the objects and the components that have
@@ -155,7 +131,9 @@ pub(crate) fn has_rules(world: &World) -> bool {
 /// declared variables, a creature's throttle store); none before the rules' world is registered.
 pub(crate) fn rules_components(world: &World) -> Vec<bevy::ecs::component::ComponentId> {
     [
-        world.component_id::<WorldState>(),
+        world.component_id::<ActiveModule>(),
+        world.component_id::<ActiveHero>(),
+        world.component_id::<ActiveParty>(),
         world.component_id::<paragon_core::world::state::timer::WorldClock>(),
         world.component_id::<paragon_core::world::plots::Plots>(),
         world.component_id::<paragon_core::game::party::PartyData>(),
@@ -228,9 +206,8 @@ pub(crate) fn rules(world: &World) -> &paragon_core::world::World {
     paragon_core::world::World::from_ecs(world)
 }
 
-/// Core's world, to change it: for an exclusive system. The rules' state is marked changed, as a `ResMut` written is.
+/// Core's world, to change it from an exclusive system.
 pub(crate) fn rules_mut(world: &mut World) -> &mut paragon_core::world::World {
-    world.resource_mut::<WorldState>().set_changed();
     paragon_core::world::World::from_ecs_mut(world)
 }
 

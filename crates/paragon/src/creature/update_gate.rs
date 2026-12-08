@@ -52,10 +52,10 @@ use bevy::prelude::*;
 use paragon_core::ai::ai_slice::{SliceState, get_microseconds, secs_of_ms};
 use paragon_core::game::creature_throttle::{ThrottleStore, UpdateThrottle, byte_0xcfc_set};
 use paragon_core::game::party::PartyData;
+use paragon_core::world::World as RulesWorld;
 use paragon_core::world::state::object::{Object, ObjectType, model_state::ModelState};
 use paragon_core::world::state::object_table::{ObjectId, Objects};
 use paragon_core::world::state::timer::{WorldClock, world_timer};
-use paragon_core::world::{World as RulesWorld, WorldState};
 
 pub struct UpdateGatePlugin;
 
@@ -93,7 +93,7 @@ pub struct ClientAiMaster {
 /// machine's `Clock::Microseconds` then, so the main menu's world time, and the gap a load from it gives, are
 /// vanilla's. Exclusive: the date is set over the rules' world (core's `world_timer`).
 fn start_world_timer(world: &mut World) {
-    if world.contains_resource::<WorldState>() {
+    if crate::scripting::rules::has_rules(world) {
         world_timer(RulesWorld::from_ecs_mut(world), microseconds()); // CALL 0x00A35FA3
     }
 }
@@ -154,11 +154,10 @@ pub(crate) fn gate(
     frame: Option<GateFrame>,
     stores: Stores,
     clock: Option<Res<WorldClock>>,
-    state: Option<Res<WorldState>>,
     ticks: SystemChangeTick,
     mut previous: Local<Option<Tick>>,
 ) {
-    let (Some(mut f), Some(clock), Some(_)) = (frame, clock, state) else {
+    let (Some(mut f), Some(clock)) = (frame, clock) else {
         return;
     };
     // Stores remain pending while required resources are absent, just as the old query state did.

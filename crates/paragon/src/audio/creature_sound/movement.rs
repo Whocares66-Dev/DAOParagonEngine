@@ -2,7 +2,7 @@ use bevy::ecs::system::{Deferred, SystemBuffer, SystemMeta};
 use bevy::ecs::world::DeferredWorld;
 use bevy::prelude::*;
 use paragon_core::audio::movement_sound_state::{self, MovementSoundHost, VegetationSound};
-use paragon_core::world::WorldState;
+use paragon_core::world::state::object_table::Objects;
 
 use super::emitters::{Voices, game_at};
 use super::play_event;
@@ -80,7 +80,7 @@ fn apply_movement_sound_turns(world: &mut World, turns: &mut Vec<(u32, f32, Move
 pub(crate) fn movement_sound_turns(
     client: Option<ResMut<crate::creature::update_gate::ClientAiMaster>>,
     install: Option<Res<Install>>,
-    state: Option<Res<WorldState>>,
+    object_table: Option<Res<Objects>>,
     frame: super::TurnFrame,
     mut voices: Option<ResMut<Voices>>,
     mut pending: Deferred<super::MovementSoundTurns>,
@@ -88,7 +88,7 @@ pub(crate) fn movement_sound_turns(
     let _phase = paragon_assets::profile::phase("sys creature_sound::movement_sound_turns");
     let Some(mut client) = client else { return };
     let turns = client.turns.drain(..);
-    if install.is_none() || state.is_none() {
+    if install.is_none() || object_table.is_none() {
         return;
     }
     pending.0.extend(turns.filter_map(|(entity, id, dt)| {

@@ -9,7 +9,7 @@ use bevy::prelude::*;
 use paragon_assets::save::Save;
 use paragon_core::gui::Interface;
 use paragon_core::gui::panels::saves::{autosave_name, post_campaign_name};
-use paragon_core::world::{World as RulesWorld, WorldState};
+use paragon_core::world::World as RulesWorld;
 use std::path::PathBuf;
 
 /// The running game as a save (the model), with the save it was loaded from if there was one.
@@ -82,7 +82,7 @@ pub fn capture_saving(world: &mut World, save_kind: i32) -> Result<(Save, Option
 /// install (no table).
 fn worker_hero_place(world: &mut World, save_kind: i32) -> Option<([f32; 3], [f32; 4])> {
     let install = world.get_resource::<crate::world::level::Install>()?.0.clone();
-    if !world.contains_resource::<crate::scripting::ScriptCache>() || !world.contains_resource::<WorldState>() {
+    if !world.contains_resource::<crate::scripting::ScriptCache>() || !crate::scripting::rules::has_rules(world) {
         return None;
     }
     let tables = InstallData::new(&install, None);

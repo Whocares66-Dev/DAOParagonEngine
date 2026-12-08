@@ -41,7 +41,7 @@ pub fn background_defaults_index(world: &World, o: u32) -> i32 {
 /// `background_defaults` its background index names gives the dog's name (a talk-table id in the hashed column), kept
 /// where the row is not found (a row whose id has no text gives the empty name, as the exe's assignment does). A hero
 /// without stats looks row 0 up. The party's hero attribute (+0x1F8) the exe also sets is
-/// [`WorldState::hero`](crate::world::WorldState::hero) here. No creature: nothing.
+/// [`World::hero`] here. No creature: nothing.
 pub fn set_hero(world: &mut World, tables: &dyn Data, hero: u32) {
     let Some(h) = world.get(hero) else { return };
     let first = h.name.text.clone().unwrap_or_default();

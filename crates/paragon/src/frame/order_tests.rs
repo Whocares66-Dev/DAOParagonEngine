@@ -2,13 +2,15 @@
 
 use super::*;
 
-fn one_writer(_state: ResMut<paragon_core::world::WorldState>) {}
+fn one_writer(_state: ResMut<paragon_core::world::ActiveHero>) {}
 
-fn another_writer(_state: ResMut<paragon_core::world::WorldState>) {}
+fn another_writer(_state: ResMut<paragon_core::world::ActiveHero>) {}
 
-fn a_reader(_state: Res<paragon_core::world::WorldState>) {}
+fn a_reader(_state: Res<paragon_core::world::ActiveHero>) {}
 
-fn another_reader(_state: Res<paragon_core::world::WorldState>) {}
+fn another_reader(_hero: Res<paragon_core::world::ActiveHero>) {}
+
+fn other_ids(_module: ResMut<paragon_core::world::ActiveModule>, _party: ResMut<paragon_core::world::ActiveParty>) {}
 
 fn an_exclusive_user(_world: &mut World) {}
 
@@ -33,6 +35,10 @@ fn two_users_of_the_world_one_writing_with_no_order_between_them_are_found() {
     let mut writer_and_reader = app();
     writer_and_reader.add_systems(Update, (one_writer, a_reader));
     assert_eq!(unordered_world_writers(writer_and_reader.world_mut(), Update).len(), 1);
+
+    let mut distinct_ids = app();
+    distinct_ids.add_systems(Update, (one_writer, other_ids));
+    assert!(unordered_world_writers(distinct_ids.world_mut(), Update).is_empty());
 
     let mut readers = app();
     readers.add_systems(Update, (a_reader, another_reader));

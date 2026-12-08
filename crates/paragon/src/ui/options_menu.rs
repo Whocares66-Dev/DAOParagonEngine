@@ -6,7 +6,7 @@ use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 use paragon_core::gui::panels::options::DisplayChange;
 use paragon_core::scripting::events::{EventData, Queued};
-use paragon_core::world::WorldState;
+use paragon_core::world::ActiveModule;
 use paragon_core::world::resources::EventQueue;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object_table::Objects;
@@ -99,7 +99,7 @@ struct OptionsTold {
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct ModuleEvents<'w, 's> {
-    state: Res<'w, WorldState>,
+    module: Res<'w, ActiveModule>,
     table: Res<'w, Objects>,
     objects: Query<'w, 's, (), With<Object>>,
     clock: Res<'w, WorldClock>,
@@ -108,7 +108,7 @@ pub struct ModuleEvents<'w, 's> {
 
 impl ModuleEvents<'_, '_> {
     fn options_changed(&mut self) {
-        let module = self.state.module();
+        let module = self.module.0;
         if !self
             .table
             .entity(module)

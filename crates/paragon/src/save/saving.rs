@@ -32,7 +32,7 @@ use paragon_core::save::ask::{MANUAL_SAVE_CLICK, QUICK_SAVE_CLICK, SaveAsked, Sa
 use paragon_core::save::marks::SaveMarks;
 use paragon_core::save::worker::KEY_FRAME_WAIT;
 #[cfg(any(feature = "gui", feature = "remote"))]
-use paragon_core::world::{WorldState, state::object::Object, state::object_table::Objects};
+use paragon_core::world::{ActiveHero, state::object::Object, state::object_table::Objects};
 #[cfg(feature = "gui")]
 use std::sync::{Arc, Mutex};
 
@@ -373,9 +373,9 @@ pub fn quicksave_ignoring_gate(world: &mut World) -> bool {
 
 /// The quicksave's file, named for the hero.
 #[cfg(any(feature = "gui", feature = "remote"))]
-fn quicksave_file(state: Res<WorldState>, table: Res<Objects>, objects: Query<&Object>) -> String {
+fn quicksave_file(hero: Res<ActiveHero>, table: Res<Objects>, objects: Query<&Object>) -> String {
     let character = table
-        .entity(state.hero())
+        .entity(hero.0)
         .and_then(|entity| objects.get(entity).ok())
         .map_or("", |h| h.name.text.as_deref().unwrap_or(&h.tag));
     paragon_core::gui::panels::saves::quicksave_name(character)

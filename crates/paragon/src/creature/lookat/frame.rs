@@ -11,7 +11,7 @@ use paragon_core::game::effects::projectiles::Projectile;
 use paragon_core::game::end_shared::LoadedShots;
 use paragon_core::random::Randoms;
 use paragon_core::scripting::value::OBJECT_INVALID;
-use paragon_core::world::WorldState;
+use paragon_core::world::ActiveHero;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object::place::Place;
@@ -64,7 +64,7 @@ pub(super) fn read_dead_look_owners(
     dead.clear();
     if !figures.is_empty() {
         let world = access.p0();
-        if world.contains_resource::<WorldState>() {
+        if crate::scripting::rules::has_rules(world) {
             let script = paragon_core::world::World::from_ecs(world);
             dead.extend(
                 figures
@@ -87,7 +87,7 @@ pub(crate) fn update_look_at(
     let (Some(mut f), Some(objects)) = (frame, objects) else {
         return;
     };
-    let hero = f.state.hero();
+    let hero = f.hero.0;
     let dt = f.time.delta_secs().min(0.1);
     let leader = f.controlled.iter().next().map(|drawn| {
         drawn
@@ -306,7 +306,7 @@ pub(crate) struct LookObjects<'w, 's> {
 #[derive(SystemParam)]
 pub(crate) struct LookFrame<'w, 's> {
     time: Res<'w, Time>,
-    state: Res<'w, WorldState>,
+    hero: Res<'w, ActiveHero>,
     install: Option<Res<'w, crate::world::level::Install>>,
     random: ResMut<'w, Randoms>,
     dead: Res<'w, DeadLookOwners>,

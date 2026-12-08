@@ -7,6 +7,7 @@ use crate::math::Vec3;
 use crate::random::Randoms;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::state::object::ObjectType;
+use crate::world::state::object_table::Objects;
 use crate::world::state::timer::WorldClock;
 use resources::*;
 
@@ -45,47 +46,38 @@ pub const TRAINING_UNPAUSE: i32 = 1069;
 /// B2). It is the Bevy world itself, made transparent so that a host holding the Bevy world reaches the same rules by a
 /// cast ([`World::from_ecs_mut`]), never by a copy. Each object is an entity, found by its id through
 /// [`Objects`](crate::world::state::object_table::Objects) ([`World::get`]); what the world keeps besides its objects
-/// includes [`WorldState`], which `World` dereferences to, and its clock, [`WorldClock`] ([`World::clock`]). Other
-/// concerns are resources of their own,
-/// reached through its accessors (the interface, [`World::interface`]; the mode controller,
-/// [`World::game_mode_controller`]; ...).
+/// includes the active module, hero and party IDs, its clock ([`WorldClock`]), and other resources reached through
+/// accessors such as [`World::interface`] and [`World::game_mode_controller`].
 #[repr(transparent)]
 pub struct World(bevy_ecs::world::World);
 
-/// The module, hero, and party object IDs, reached through [`World`]'s `Deref` and `DerefMut`.
-#[derive(Debug, bevy_ecs::resource::Resource)]
-pub struct WorldState {
-    pub(crate) module: u32,
-    hero: u32,
-    pub(crate) party: u32,
-}
+/// The active module's object ID.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::resource::Resource)]
+pub struct ActiveModule(pub u32);
 
-impl WorldState {
-    /// The module's id: the object the world's module is.
-    pub fn module(&self) -> u32 {
-        self.module
-    }
-
-    /// The hero's id (the player's creature, tag "player").
-    pub fn hero(&self) -> u32 {
-        self.hero
-    }
-
-    /// The party's id.
-    pub fn party(&self) -> u32 {
-        self.party
-    }
-}
-
-impl Default for WorldState {
-    /// The state of a world before anything is made in it: no module, no hero, no party ([`World::install`] makes
-    /// them).
+impl Default for ActiveModule {
     fn default() -> Self {
-        Self {
-            module: OBJECT_INVALID,
-            hero: OBJECT_INVALID,
-            party: OBJECT_INVALID,
-        }
+        Self(OBJECT_INVALID)
+    }
+}
+
+/// The hero's object ID (the player's creature, tag "player").
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::resource::Resource)]
+pub struct ActiveHero(pub u32);
+
+impl Default for ActiveHero {
+    fn default() -> Self {
+        Self(OBJECT_INVALID)
+    }
+}
+
+/// The active party's object ID.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::resource::Resource)]
+pub struct ActiveParty(pub u32);
+
+impl Default for ActiveParty {
+    fn default() -> Self {
+        Self(OBJECT_INVALID)
     }
 }
 
@@ -96,20 +88,6 @@ impl Default for World {
         let mut ecs = bevy_ecs::world::World::new();
         Self::install(&mut ecs);
         Self(ecs)
-    }
-}
-
-impl std::ops::Deref for World {
-    type Target = WorldState;
-
-    fn deref(&self) -> &WorldState {
-        self.0.resource::<WorldState>()
-    }
-}
-
-impl std::ops::DerefMut for World {
-    fn deref_mut(&mut self) -> &mut WorldState {
-        self.0.resource_mut::<WorldState>().into_inner()
     }
 }
 
@@ -197,7 +175,9 @@ impl std::fmt::Debug for World {
             .field("scene_creatures", self.scene_creatures())
             .field("tag_index", self.tag_index())
             .field("effect_events", self.effect_events())
-            .field("state", &**self)
+            .field("module", &self.module())
+            .field("hero", &self.hero())
+            .field("party", &self.party())
             .field("areas", self.ecs().resource::<AreaObjects>())
             .field("event_queue", self.ecs().resource::<EventQueue>())
             .field("command_sequence", self.ecs().resource::<CommandSequence>())
@@ -245,17 +225,17 @@ impl std::fmt::Debug for World {
 
 struct Concern {
     install_or_move: fn(&mut bevy_ecs::world::World, Option<&mut World>),
-    replace_with_state: bool,
+    replace_on_unload: bool,
 }
 
 impl Concern {
-    const fn new<R>(replace_with_state: bool) -> Self
+    const fn new<R>(replace_on_unload: bool) -> Self
     where
         R: bevy_ecs::resource::Resource<Mutability = bevy_ecs::component::Mutable> + Default,
     {
         Self {
             install_or_move: install_or_move::<R>,
-            replace_with_state,
+            replace_on_unload,
         }
     }
 }
@@ -273,8 +253,7 @@ where
     }
 }
 
-/// Every concern that has left [`WorldState`] for a resource of its own, which [`World::install`] makes and
-/// [`World::move_into`] carries.
+/// Resources that [`World::install`] initializes and [`World::move_into`] transfers.
 const CONCERNS: &[Concern] = &[
     Concern::new::<crate::gui::Interface>(false),
     Concern::new::<crate::world::worldmap::WorldMap>(false),
@@ -302,7 +281,10 @@ const CONCERNS: &[Concern] = &[
     Concern::new::<Randoms>(false),
     Concern::new::<crate::game::performing::LayoutOrigin>(false),
     Concern::new::<crate::game_modes::game_mode_controller::CutscenesAsked>(false),
-    // These resources follow the same replacement policy as WorldState on module unload.
+    // These resources are transferred together when a module is unloaded.
+    Concern::new::<ActiveModule>(true),
+    Concern::new::<ActiveHero>(true),
+    Concern::new::<ActiveParty>(true),
     Concern::new::<AreaObjects>(true),
     Concern::new::<EventQueue>(true),
     Concern::new::<CommandSequence>(true),
@@ -331,7 +313,7 @@ impl World {
     /// The rules' world in `ecs`, which [`World::install`] has made one.
     pub fn from_ecs(ecs: &bevy_ecs::world::World) -> &Self {
         debug_assert!(
-            ecs.contains_resource::<WorldState>(),
+            ecs.contains_resource::<Objects>(),
             "a Bevy world the rules' world was installed in"
         );
         // SAFETY: `World` is `#[repr(transparent)]` over `bevy_ecs::world::World`, its only field, so the two have one
@@ -342,7 +324,7 @@ impl World {
     /// [`World::from_ecs`], to change it.
     pub fn from_ecs_mut(ecs: &mut bevy_ecs::world::World) -> &mut Self {
         debug_assert!(
-            ecs.contains_resource::<WorldState>(),
+            ecs.contains_resource::<Objects>(),
             "a Bevy world the rules' world was installed in"
         );
         // SAFETY: as in `from_ecs`: one layout, so the exclusive borrow of the Bevy world is the exclusive borrow of
@@ -353,23 +335,22 @@ impl World {
     /// Makes the rules' world in `ecs`: its object table, state and clock, then its module, the party and the hero, as
     /// a new world has them.
     pub fn install(ecs: &mut bevy_ecs::world::World) -> &mut Self {
-        ecs.insert_resource(crate::world::state::object_table::Objects::default());
-        ecs.insert_resource(WorldState::default());
+        ecs.insert_resource(Objects::default());
         ecs.insert_resource(WorldClock::default());
         for concern in CONCERNS {
             (concern.install_or_move)(ecs, None);
         }
         told::register(ecs);
         let world = Self::from_ecs_mut(ecs);
-        world.module = world.add(ObjectType::Module, "", "", OBJECT_INVALID, Vec3::ZERO);
+        let module = world.add(ObjectType::Module, "", "", OBJECT_INVALID, Vec3::ZERO);
+        world.0.resource_mut::<ActiveModule>().0 = module;
         // The hero (the player's creature, tag "player") and the party, which exist from the
         // start; the hero is placed where the player is.
         world.create_party();
-        world.create_hero();
+        let hero = world.create_hero();
         // The hero's making ends in its `RestoreState` (0x006A8AC0), whose `SetFollowerState(hero, 1)` joins it to the
         // empty party, which makes it the leader and the selection (`CCParty::Add` 0x006376A3). A save's load starts
         // again from an empty party (`membership::empty_for_load`).
-        let hero = world.hero;
         crate::game::party::membership::set_follower_state(world, hero, crate::game::party::membership::ACTIVE);
         world
     }
@@ -380,11 +361,8 @@ impl World {
     /// resources stay. A host's start takes the campaign's world it made beside so (the exe's first module is made in
     /// place, no `UnloadModule`: [`World::unload_module`] is the change of module), and a test the world it made.
     pub fn move_into(mut self, ecs: &mut bevy_ecs::world::World) -> &mut Self {
-        if !ecs.contains_resource::<crate::world::state::object_table::Objects>() {
-            ecs.insert_resource(crate::world::state::object_table::Objects::default());
-        }
-        if !ecs.contains_resource::<WorldState>() {
-            ecs.insert_resource(WorldState::default());
+        if !ecs.contains_resource::<Objects>() {
+            ecs.insert_resource(Objects::default());
         }
         if !ecs.contains_resource::<WorldClock>() {
             ecs.insert_resource(WorldClock::default());
@@ -393,7 +371,6 @@ impl World {
         let world = Self::from_ecs_mut(ecs);
         world.replace_objects(&mut self);
         told::replace(&mut world.0, &mut self.0);
-        **world = std::mem::take(&mut *self);
         *world.clock_mut() = std::mem::take(self.clock_mut());
         for concern in CONCERNS {
             (concern.install_or_move)(&mut world.0, Some(&mut self));
@@ -401,16 +378,15 @@ impl World {
         world
     }
 
-    /// Replace the module's extracted state alongside its remaining `WorldState`.
+    /// Replace the resources that transfer together on module unload.
     pub(crate) fn replace_module_concerns(&mut self, made: &mut Self) {
-        for concern in CONCERNS.iter().filter(|c| c.replace_with_state) {
+        for concern in CONCERNS.iter().filter(|c| c.replace_on_unload) {
             (concern.install_or_move)(&mut self.0, Some(made));
         }
     }
 
     /// `made`'s resource `R` in place of this world's (put in where this world has none yet), `made` left with `R`'s
-    /// default; the one this world held is handed back. What a world moved in or a module unloaded does with each
-    /// concern that has left [`WorldState`] for a resource of its own.
+    /// default. Returns the value previously held by this world.
     pub(crate) fn take_resource<R>(&mut self, made: &mut Self) -> R
     where
         R: bevy_ecs::resource::Resource<Mutability = bevy_ecs::component::Mutable> + Default,
@@ -432,15 +408,22 @@ impl World {
         &mut self.0
     }
 
-    /// This world with its remaining [`WorldState`] changed by `set`.
-    pub fn with(mut self, set: impl FnOnce(&mut WorldState)) -> Self {
-        let state: &mut WorldState = &mut self;
-        set(state);
-        self
+    /// The active module's object ID.
+    pub fn module(&self) -> u32 {
+        self.0.resource::<ActiveModule>().0
     }
 
-    /// This world with its clock changed by `set`, as [`World::with`] changes its state
-    /// (`World::default().with_clock(|c| c.now = 5.0)`).
+    /// The hero's object ID.
+    pub fn hero(&self) -> u32 {
+        self.0.resource::<ActiveHero>().0
+    }
+
+    /// The active party's object ID.
+    pub fn party(&self) -> u32 {
+        self.0.resource::<ActiveParty>().0
+    }
+
+    /// This world with its clock changed by `set` (`World::default().with_clock(|c| c.now = 5.0)`).
     pub fn with_clock(mut self, set: impl FnOnce(&mut WorldClock)) -> Self {
         set(self.clock_mut());
         self
@@ -671,8 +654,7 @@ mod tests {
         assert_eq!(world.chanter_board().as_ref().map(|b| b.id), Some(MADE_BOARD));
     }
 
-    /// All extracted concerns are installed before object creation and can be borrowed independently
-    /// by Bevy systems, without borrowing WorldState.
+    /// These resources are installed before object creation and can be borrowed independently by Bevy systems.
     #[test]
     fn extracted_concerns_are_installed_as_independent_resources() {
         use crate::ai::pathfinding::area_grids::AreaGrids;
@@ -701,8 +683,6 @@ mod tests {
 
         let mut ecs = bevy_ecs::world::World::new();
         World::install(&mut ecs);
-        // With WorldState removed, a system can still use every extracted resource.
-        ecs.remove_resource::<WorldState>();
         let mut schedule = bevy_ecs::schedule::Schedule::default();
         schedule.add_systems(borrow_concerns);
         schedule.run(&mut ecs);
@@ -944,6 +924,9 @@ mod tests {
         world.mode_states_mut().dialog.owner = Some(marker);
         world.mode_states_mut().gui.finished = true;
         world.scene_creatures_mut().join(123, marker);
+        world.rekey(world.hero(), 1000 + marker);
+        world.rekey(world.party(), 2000 + marker);
+        world.rekey(world.module(), 3000 + marker);
         let module = world.module();
         world.retag(module, &format!("module_{marker}"));
         world.effect_events_mut().valid = Some(false);
@@ -966,6 +949,11 @@ mod tests {
         assert_eq!(world.mode_states().dialog.owner, Some(marker));
         assert!(world.mode_states().gui.finished);
         assert_eq!(world.scene_creatures().of(123), [marker]);
+        assert_eq!(world.hero(), 1000 + marker);
+        assert_eq!(world.party(), 2000 + marker);
+        assert_eq!(world.module(), 3000 + marker);
+        assert_eq!(world.get(world.hero()).unwrap().kind, ObjectType::Creature);
+        assert_eq!(world.get(world.party()).unwrap().kind, ObjectType::Party);
         assert_eq!(world.by_tag(&format!("module_{marker}"), 0), Some(world.module()));
         assert_eq!(world.effect_events().valid, Some(false));
         assert_eq!(world.effect_events().last_id, marker as i32);
@@ -989,7 +977,7 @@ mod tests {
     }
 
     /// Module replacement transfers module concerns while retaining the application's loading
-    /// mode and its arrival point, just as before these concerns left WorldState.
+    /// mode and its arrival point.
     #[test]
     fn extracted_concerns_follow_module_unload_lifetimes() {
         let mut world = World::default();
@@ -1013,7 +1001,7 @@ mod tests {
         assert_eq!(credits_module(&w).as_deref(), Some("My Campaign"));
         w.return_to_start_menu(false);
         assert_eq!(credits_module(&w), None);
-        w.module = OBJECT_INVALID;
+        w.ecs_mut().resource_mut::<ActiveModule>().0 = OBJECT_INVALID;
         w.return_to_start_menu(true);
         assert_eq!(credits_module(&w), None, "no module");
     }

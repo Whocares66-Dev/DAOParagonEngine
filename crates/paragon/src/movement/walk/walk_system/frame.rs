@@ -20,13 +20,13 @@ use paragon_core::ai::movement::{Motion, controller_ms, obstacles};
 use paragon_core::animation::playing::PlayingRows;
 use paragon_core::game::combat::CreatureData;
 use paragon_core::math::Vec3 as CoreVec3;
+use paragon_core::world::World as RulesWorld;
 use paragon_core::world::game::Data;
 use paragon_core::world::placement;
 use paragon_core::world::state::movement_controller::{MoveDirection, MovementOff, Moving};
 use paragon_core::world::state::object::place::Place;
 use paragon_core::world::state::object_table::{ObjectId, Objects};
 use paragon_core::world::state::timer::WorldClock;
-use paragon_core::world::{World as RulesWorld, WorldState};
 
 /// The walkers' drawings, in movement order. Cutscene actors move by their tracks.
 type DrawnWalker = (Entity, Naming);
@@ -64,14 +64,13 @@ pub(in crate::movement::walk) fn walk(
     walkers: Query<DrawnWalker, WalkFilter>,
     ids: Query<&ObjectId>,
     objects: Option<Res<Objects>>,
-    state: Option<Res<WorldState>>,
     clock: Option<Res<WorldClock>>,
     time: Option<Res<Time>>,
     ground: Option<Res<Ground>>,
     install: Option<Res<Install>>,
     mut pass: Deferred<WalkPass>,
 ) {
-    let (Some(objects), Some(_), Some(clock), Some(time)) = (objects, state, clock, time) else {
+    let (Some(objects), Some(clock), Some(time)) = (objects, clock, time) else {
         return;
     };
     if clock.world_held() || walkers.is_empty() {

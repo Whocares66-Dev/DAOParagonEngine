@@ -291,6 +291,6 @@ fn a_script_boxs_button_makes_popup_result_for_the_module() {
 fn with_no_module_a_script_boxs_button_makes_nothing() {
     let mut w = picker_world(&POOL);
     let owner = w.hero();
-    w.module = OBJECT_INVALID;
+    w.ecs_mut().resource_mut::<crate::world::ActiveModule>().0 = OBJECT_INVALID;
     assert!(popup_result(&w, owner, 1, 2, "").is_none());
 }

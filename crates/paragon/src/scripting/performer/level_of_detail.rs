@@ -11,7 +11,6 @@ use paragon_core::conversation::dialog_participant::SceneBound;
 use paragon_core::game::performing::{BandPassAsked, Candidate, ChunkOrigin, LayoutOrigin, LodManager, PassContext};
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::gui::{GameMode, Interface};
-use paragon_core::world::WorldState;
 use paragon_core::world::state::activity::Activity;
 use paragon_core::world::state::object::{Object, ObjectType, model_state::ModelState};
 use paragon_core::world::state::object_table::{ObjectId, Objects};
@@ -42,13 +41,13 @@ use std::sync::Arc;
 /// Not modelled: the bands' cost cap.
 pub(in crate::scripting) fn lod_bands(
     mut commands: Commands,
-    state: Option<Res<WorldState>>,
+    object_table: Option<Res<Objects>>,
     mut asked: Option<MessageReader<BandPassAsked>>,
     scene: Option<LodScene>,
     mut bindings: Option<SceneBindings>,
     mut pass: Local<LodPass>,
 ) {
-    if state.is_none() {
+    if object_table.is_none() {
         return;
     }
     // An ask survives until the next update, even when the mode currently gates the pass.
@@ -284,11 +283,11 @@ impl BandClassifier {
 /// the game's (`paragon_core::world::objects::scene::tick_scene`).
 pub(in crate::scripting) fn scene_fades(
     mut commands: Commands,
-    state: Option<Res<WorldState>>,
+    object_table: Option<Res<Objects>>,
     time: Option<Res<Time>>,
     real: Option<Res<Time<Real>>>,
 ) {
-    let (Some(_), Some(time), Some(real)) = (state, time, real) else {
+    let (Some(_), Some(time), Some(real)) = (object_table, time, real) else {
         return;
     };
     let (game_dt, dt) = (time.delta_secs(), real.delta_secs());

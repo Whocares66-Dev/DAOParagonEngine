@@ -63,7 +63,6 @@ use std::ops::{Deref, DerefMut};
 use paragon_core::game::party::PartyData;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::gui::GameMode;
-use paragon_core::world::WorldState;
 use paragon_core::world::objects::door::door_blocks_sight;
 use paragon_core::world::objects::placeable::Placeable;
 use paragon_core::world::resources::AreaObjects;
@@ -166,13 +165,13 @@ fn prepare_rooms(
     install: Option<Res<Install>>,
     name: Option<Res<LevelName>>,
     party: Option<Res<PartyData>>,
-    state: Option<Res<WorldState>>,
+    object_table: Option<Res<Objects>>,
     time: Option<Res<Time<crate::frame::Frame>>>,
 ) {
     let (area, ground, party, mut rooms) = {
         let (mut vis, mut input) = access.p1();
         input.area = None;
-        if state.is_none() || time.is_none() {
+        if object_table.is_none() || time.is_none() {
             return;
         }
         let (Some(area), Some(ground), Some(_)) = (
@@ -196,7 +195,6 @@ fn prepare_rooms(
             ));
             // This core entry point marks the area's private dirty flag before the visibility pass.
             commands.queue(move |world: &mut World| {
-                world.resource_mut::<WorldState>().set_changed();
                 paragon_core::world::World::from_ecs_mut(world).mark_rooms_changed(area);
             });
         }
@@ -337,7 +335,7 @@ fn placeable_ai_updates(
     ids: Query<&ObjectId>,
     mut updates: Deferred<PlaceableUpdates>,
 ) {
-    if !world.contains_resource::<WorldState>()
+    if !crate::scripting::rules::has_rules(world)
         || !world.contains_resource::<RoomVisibility>()
         || !world.contains_resource::<Assets<DaoStatic>>()
         || !world.contains_resource::<Assets<DaoCharacter>>()
@@ -391,7 +389,6 @@ fn apply_placeable_updates(world: &mut World, updates: impl ExactSizeIterator<It
         return;
     }
     // Core's placeable update also keeps its private room darkness and room-state flags.
-    world.resource_mut::<WorldState>().set_changed();
     let mut alphas = std::mem::take(&mut world.resource_mut::<PlaceableAlphas>().0);
     world.resource_scope(|world, vis: Mut<RoomVisibility>| {
         let rules = paragon_core::world::World::from_ecs_mut(world);

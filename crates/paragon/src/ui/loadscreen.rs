@@ -35,7 +35,8 @@ use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::gui::scenes::SceneLeave;
 use paragon_core::gui::{GameMode, Interface};
 use paragon_core::save::marks::SaveMarks;
-use paragon_core::world::{WorldState, worldmap::WorldMap};
+use paragon_core::world::state::object_table::Objects;
+use paragon_core::world::worldmap::WorldMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -199,7 +200,7 @@ fn run(
     meshes: Query<(), With<Mesh3d>>,
     mut last_mode: Local<GameMode>,
     mut last_sent: Local<bool>,
-    state: Option<Res<WorldState>>,
+    object_table: Option<Res<Objects>>,
     controller: Option<Res<GameModeController>>,
     interface: Option<ResMut<Interface>>,
     marks: Option<Res<SaveMarks>>,
@@ -208,7 +209,7 @@ fn run(
     mut commands: Commands,
 ) {
     let (Some(talks), Some(module), Some(_), Some(controller), Some(mut interface), Some(marks), Some(world_map)) =
-        (talks, module, state, controller, interface, marks, world_map)
+        (talks, module, object_table, controller, interface, marks, world_map)
     else {
         return;
     };

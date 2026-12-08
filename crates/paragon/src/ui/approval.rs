@@ -35,7 +35,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::game::party::{PartyData, approval::ApprovalRecord};
 use paragon_core::gui::{AlertRequest, ApprovalNotice, ItemsReceived, LevelUpNotice, QuestBanner, QuestNotice};
-use paragon_core::world::WorldState;
+use paragon_core::world::ActiveParty;
 use paragon_core::world::codex::CodexUpdate;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object_table::Objects;
@@ -69,7 +69,7 @@ pub(crate) struct Notices<'w, 's> {
 /// Each frame: the approval records as the world holds them, and the notices the scripts raised taken into the alerts.
 /// The rules are read, not written: the alerts are the tree's.
 pub(crate) fn refresh(
-    state: Res<WorldState>,
+    active_party: Res<ActiveParty>,
     party: Res<PartyData>,
     table: Res<Objects>,
     objects: Query<&Object>,
@@ -90,7 +90,7 @@ pub(crate) fn refresh(
     let mut tree = tree.lock();
     // Before the notices are taken in: they were raised on the party the world has now, whose container a new party's
     // constructor built empty (`Tree::set_party`).
-    tree.set_party(state.party());
+    tree.set_party(active_party.0);
     if *previous != party.approval || talks.is_changed() || tree.approvals.len() != party.approval.len() {
         tree.approvals.clear();
         tree.approvals.extend(party.approval.iter().map(|r| {
@@ -214,7 +214,7 @@ mod tests {
         rules::rules_into(app.world_mut(), paragon_core::world::World::default());
         add_notices(&mut app);
         app.world_mut().resource_mut::<Time<Virtual>>().pause();
-        let follower = app.world().resource::<paragon_core::world::WorldState>().hero();
+        let follower = app.world().resource::<paragon_core::world::ActiveHero>().0;
         app.world_mut().write_message(ApprovalNotice {
             follower,
             amount: AMOUNT,

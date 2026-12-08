@@ -34,7 +34,7 @@ use paragon_core::world::objects::trigger::TriggerOutline;
 use paragon_core::world::resources::PendingGameLoad;
 use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::Objects;
-use paragon_core::world::{World as RulesWorld, WorldState, area as core_area};
+use paragon_core::world::{World as RulesWorld, area as core_area};
 use std::sync::Arc;
 
 /// The resources needed to load an area. Validate them before any scripts run or objects are made.
@@ -47,7 +47,6 @@ pub struct AreaLoad<'w, 's> {
     objects: Res<'w, Objects>,
     grid: ResMut<'w, LevelGrid>,
     warm_up: Option<Res<'w, WarmUp>>,
-    _rules: Res<'w, WorldState>,
     _module: Res<'w, ModuleLoaded>,
     _shown_area: Res<'w, ShownArea>,
     _save_tree: Res<'w, SaveTree>,
