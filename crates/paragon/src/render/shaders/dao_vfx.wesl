@@ -20,7 +20,7 @@
 // past the particle over mml_fDepthAlphaBias, which wants the depth prepass), the alternate decal
 // (vfx0_alt.psh: lerp to a second texture by TEXCOORD0.w), and the mesh particles (Chunky*).
 
-import paragon::render::shaders::dao_common::{frame_colour, mix_hdr_fog};
+import paragon::render::shaders::dao_common::{frame_colour, linear_to_srgb_extended, mix_hdr_fog};
 import bevy_pbr::render::mesh_functions::{get_world_from_local, mesh_position_local_to_clip};
 import bevy_pbr::render::mesh_view_bindings::view;
 
@@ -95,7 +95,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         out = tinted;
     } else if (material.misc.y > 0.5) {
         // vfx0_addv.psh: the colour times the multiplier, its alpha no more than its brightest
-        // channel (min(a, max(r, g, b))); drawn SRCALPHA, ONE.
+        // channel (min(a, max(r, g, b))); drawn SRCALPHA, ONE. In the linear HDR frame, compute
+        // the brightness cap in sRGB so the alpha is not double-linearized.
+        @if(DAO_HDR_FRAME) {
+            let peak = linear_to_srgb_extended(tinted.rgb);
+            out = vec4<f32>(tinted.rgb, min(tinted.a, max(max(peak.r, peak.g), peak.b)));
+        }
+        @if(!DAO_HDR_FRAME)
         out = vec4<f32>(tinted.rgb, min(tinted.a, max(max(tinted.r, tinted.g), tinted.b)));
     } else {
         // vfx0.psh: the colour times the multiplier, fogged by max(the share kept, the cap's

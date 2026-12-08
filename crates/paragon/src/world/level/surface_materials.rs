@@ -35,14 +35,15 @@ pub(super) fn fog_uniforms(fog: Option<(Vec3, f32, f32)>) -> Option<(Vec4, Vec4)
     })
 }
 
-/// Reads groups of four floats, skipping invalid tokens and padding with zeroes.
+/// Reads groups of four floats, replacing invalid or non-finite tokens (e.g. `-1.#QNAN0` in shipped
+/// terrain `.mao` arrays) with `0.0` in-place so subsequent elements keep their slot indices.
 fn parameter_vectors<const N: usize>(object: &MaterialObject, name: &str) -> [Vec4; N] {
     let mut numbers = object
         .parameters
         .get(name)
         .into_iter()
         .flat_map(|value| value.split_whitespace())
-        .filter_map(|n| n.parse().ok());
+        .map(|n| n.parse::<f32>().ok().filter(|v| v.is_finite()).unwrap_or(0.0));
     std::array::from_fn(|_| Vec4::from_array(std::array::from_fn(|_| numbers.next().unwrap_or(0.0))))
 }
 

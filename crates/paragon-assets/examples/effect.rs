@@ -5,7 +5,10 @@ fn main() {
     let arg = std::env::args()
         .nth(1)
         .expect("a row of the visual effects table, or a model");
-    let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+    let game = std::env::var_os("PARAGON_GAME").map_or_else(
+        || std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"),
+        std::path::PathBuf::from,
+    );
     let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).unwrap();
     let row = match arg.parse::<i64>() {
         Ok(id) => index.effect_row(id).unwrap(),
@@ -54,8 +57,8 @@ fn main() {
                 .iter()
                 .map(|k| {
                     format!(
-                        "[{:.2} a{:.2} sx{:.2} sy{:.2}]",
-                        k.life_elapsed, k.colour[3], k.scale_x, k.scale_y
+                        "[{:.2} rgba({:.2},{:.2},{:.2},{:.2}) sx{:.2} sy{:.2}]",
+                        k.life_elapsed, k.colour[0], k.colour[1], k.colour[2], k.colour[3], k.scale_x, k.scale_y
                     )
                 })
                 .collect();
@@ -86,7 +89,7 @@ fn main() {
         let clip = Clip::parse(&index.read(&file).unwrap()).unwrap();
         println!("{phase}: {file}, {} s", clip.length);
         for c in &clip.channels {
-            let keys: Vec<_> = c.keys.iter().map(|(t, v)| format!("{t:.2}:{:.2}", v[0])).collect();
+            let keys: Vec<_> = c.keys.iter().map(|(t, v)| format!("{t:.2}:{v:.2?}")).collect();
             println!("  {}_{}: {}", c.node, c.what, keys.join(" "));
         }
         let stem = file.strip_suffix(".ani").unwrap_or(&file);

@@ -47,13 +47,18 @@ fn keep_gamma(mut views: Query<&mut ResolvedCompositingSpace, With<GameFrameEffe
 }
 
 /// Decodes sRGB RGB channels to linear light using the IEC 61966-2-1 transfer function.
-/// Values above one retain their headroom.
+/// Values above one retain their headroom while non-finite or uninitialized toolset values
+/// (e.g. `oth000d`'s `mml_vSpecularColor[6].y = 1.95e35`) stay finite so `0.0 * color`
+/// never produces `NaN` in shaders.
 pub(crate) fn srgb_to_linear_rgb(c: Vec3) -> Vec3 {
+    const MAX_FINITE_CHANNEL: f32 = 1.0e6;
     c.map(|channel| {
-        if channel <= 0.04045 {
-            channel / 12.92
+        if !channel.is_finite() {
+            0.0
+        } else if channel <= 0.04045 {
+            channel.max(-MAX_FINITE_CHANNEL) / 12.92
         } else {
-            ((channel + 0.055) / 1.055).powf(2.4)
+            ((channel.min(MAX_FINITE_CHANNEL) + 0.055) / 1.055).powf(2.4)
         }
     })
 }
@@ -97,6 +102,15 @@ mod tests {
         let decoded = srgb_to_linear_rgb(Vec3::new(0.04045, 0.5, 1.5));
         let expected = Vec3::new(0.003_130_805, 0.214_041_14, 2.537_155_2);
         assert!(decoded.abs_diff_eq(expected, 5e-7), "{decoded}");
+    }
+
+    #[test]
+    fn srgb_decode_keeps_extreme_and_non_finite_mao_values_finite() {
+        let decoded = srgb_to_linear_rgb(Vec3::new(1.95e35, f32::NAN, f32::INFINITY));
+        assert!(decoded.is_finite(), "{decoded}");
+        assert_eq!(decoded.y, 0.0);
+        assert_eq!(decoded.z, 0.0);
+        assert_eq!(0.0 * decoded.x, 0.0);
     }
 
     #[test]
