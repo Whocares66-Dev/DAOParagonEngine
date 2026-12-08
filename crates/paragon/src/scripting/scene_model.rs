@@ -9,7 +9,6 @@
 //! decides whether it is in the scene: that is the script world's, read each frame.
 
 use super::objects::{Drawing, Draws};
-use super::rules;
 use crate::render::material_fade::{CameraFaded, FadeAssets, FadeMode};
 use crate::render::render_path::PathMaterials;
 use crate::world::doors::PlaceableRest;
@@ -17,6 +16,9 @@ use bevy::animation::AnimationPlayer;
 use bevy::animation::graph::AnimationNodeIndex;
 use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
+use paragon_core::game::combat::CreatureData;
+use paragon_core::world::ActiveModule;
+use paragon_core::world::state::{object::Object, object_table::ObjectId};
 
 /// On an object whose model the scene has faded: the alpha last written to its parts, which are given back their own
 /// materials when it is 1 again.
@@ -60,24 +62,32 @@ pub(super) struct SceneState {
 }
 
 /// [`scene_model`]'s reading of the rules.
-pub(super) fn scene_states(world: &World, objects: Query<(Entity, Option<&Draws>), Drawing>) -> Vec<SceneState> {
-    if !rules::has_rules(world) {
+pub(super) fn scene_states(
+    world: &World,
+    module: Option<Res<ActiveModule>>,
+    drawings: Query<(Entity, Option<&Draws>), Drawing>,
+    objects: Query<(&ObjectId, Has<Object>, Option<&CreatureData>)>,
+) -> Vec<SceneState> {
+    if module.is_none() {
         return Vec::new();
     }
-    let w = rules::rules(world);
-    objects
+    let script = paragon_core::world::World::from_ecs(world);
+    drawings
         .iter()
         .map(|(entity, draws)| {
-            // A drawing of no object (the walked entity before the hero is made) is out of the scene.
-            let o = draws
-                .and_then(|d| d.id(world))
-                .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
-            // A corpse's own fade (death.rs's `fade_corpses`) has its materials, as the camera's near fade lets it.
-            let alpha = (w.get(o).is_some() && paragon_core::game::combat::decay::corpse_fade(w, o).is_none())
-                .then(|| paragon_core::world::objects::scene::draw_alpha(w, o));
+            let Some((&ObjectId(id), exists, creature)) = draws.and_then(|draws| objects.get(draws.0).ok()) else {
+                return SceneState {
+                    entity,
+                    in_scene: true,
+                    alpha: None,
+                };
+            };
+            // The corpse fade owns the materials while its alpha is stored.
+            let alpha = (exists && creature.is_none_or(|creature| creature.decay.fade.is_none()))
+                .then(|| paragon_core::world::objects::scene::draw_alpha(script, id));
             SceneState {
                 entity,
-                in_scene: paragon_core::world::objects::scene::in_scene(w, o),
+                in_scene: paragon_core::world::objects::scene::in_scene(script, id),
                 alpha,
             }
         })

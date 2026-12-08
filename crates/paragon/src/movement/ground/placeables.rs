@@ -7,6 +7,7 @@ use bevy::platform::collections::HashMap;
 use bevy::platform::collections::hash_map::Entry;
 use bevy::prelude::*;
 use paragon_assets::{Index, PhysicsShape};
+use paragon_core::world::ActiveHero;
 use paragon_core::world::objects::placeable::Placeable;
 use paragon_core::world::objects::placeables::Shapes;
 use paragon_core::world::state::object::model_state::ModelState;
@@ -178,6 +179,11 @@ pub(crate) struct PlaceableModels {
 /// entered). Read over the rules (the hero's area, the placeables); the scene is written through its own lock.
 pub(crate) fn placeable_shapes(
     world: &World,
+    hero: Option<Res<ActiveHero>>,
+    table: Option<Res<Objects>>,
+    objects: Query<&Object>,
+    places: Query<&Place>,
+    placeables: Query<(&ModelState, Option<&Placeable>)>,
     install: Res<crate::world::level::Install>,
     ground: Option<Res<Ground>>,
     mut added: Local<HashMap<u32, (u32, Shapes)>>,
@@ -187,24 +193,23 @@ pub(crate) fn placeable_shapes(
     if install.is_changed() {
         models.corpse_names.clear();
     }
-    if !crate::scripting::rules::has_rules(world) {
+    let (Some(hero), Some(table), Some(ground)) = (hero, table, ground.as_deref()) else {
         return;
-    }
-    let w = crate::scripting::rules::rules(world);
-    // The area's one scene, whatever static physics it holds.
-    let Some(ground) = &ground else { return };
-    let ground: &Ground = ground;
+    };
     if ground.replaces(&mut scene) {
         added.clear();
     }
     let PlaceableModels { physics, corpse_names } = &mut *models;
-    let hero_area = w.place(w.hero()).map(|h| h.area);
+    let hero_area = table
+        .entity(hero.0)
+        .and_then(|entity| places.get(entity).ok())
+        .map(|place| place.area);
     // A placeable destroyed takes its shapes with it (#296: the Alienage's gate, removed when dead; a bricked wall
     // DestroyObject takes): its prop out of the scene once the object is gone. INFERRED (#169): the deleting destructor
     // (0x007515B0) and the area's remove (0x00697060) are not read for the physics object's release; that a destroyed
     // object blocks nothing is taken as given.
     added.retain(|&id, (prop, _)| {
-        if w.get(id).is_some() {
+        if table.entity(id).is_some_and(|entity| objects.get(entity).is_ok()) {
             return true;
         }
         if *prop != u32::MAX {
@@ -213,20 +218,25 @@ pub(crate) fn placeable_shapes(
         false
     });
     let data = InstallData::new(&install.0, None);
-    for (id, entity) in world.resource::<Objects>().iter() {
-        let Ok(object) = world.get_entity(entity) else { continue };
-        if object.get::<Object>().is_none_or(|o| o.kind != ObjectType::Placeable) {
+    let script = paragon_core::world::World::from_ecs(world);
+    for (id, entity) in table.iter() {
+        if !objects
+            .get(entity)
+            .is_ok_and(|object| object.kind == ObjectType::Placeable)
+        {
             continue;
         }
-        let Some(place) = object.get::<Place>().filter(|place| Some(place.area) == hero_area) else {
+        let Ok(place) = places.get(entity) else { continue };
+        let Ok((model, placeable)) = placeables.get(entity) else {
             continue;
         };
-        let Some(appearance) = object.get::<ModelState>().map(|m| m.appearance).filter(|&a| a > 0) else {
+        let appearance = model.appearance;
+        if Some(place.area) != hero_area || appearance <= 0 {
             continue;
-        };
+        }
         // A bag whose corpse has decayed has a model now: its shapes are asked for again, once (a corpse model
         // already tried, with or without a .phy, is not asked again).
-        let corpse = object.get::<Placeable>().filter(|placeable| {
+        let corpse = placeable.filter(|placeable| {
             let bag = &placeable.container;
             bag.is_body_bag == 0 && bag.body_bag_appearance != 0
         });
@@ -252,7 +262,7 @@ pub(crate) fn placeable_shapes(
             }
             entry => entry,
         };
-        let Some(shapes) = super::shapes_now(w, &data, &install.0, id, appearance) else {
+        let Some(shapes) = super::shapes_now(script, &data, &install.0, id, appearance) else {
             continue;
         };
         // Where its state's animation puts a kinematic shape (a door's leaf, a secret doorway's sliding wall) is

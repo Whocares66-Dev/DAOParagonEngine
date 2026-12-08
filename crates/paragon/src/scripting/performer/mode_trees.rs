@@ -1,14 +1,16 @@
 //! The blend trees of a creature's mode applied, and the clips of its appearing.
 
 use crate::creature::clipset::ClipSet;
+use crate::scripting::Draws;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::Performer;
 use crate::scripting::performer::clips::{load_row, tree_file};
 use crate::scripting::performer::play_rows::PlayRow;
-use crate::scripting::{Draws, rules};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use paragon_core::animation::trees::{WieldModel, WieldTrees};
 use paragon_core::game::combat::CreatureData;
+use paragon_core::game::items::{ItemData, list_item_location::Holdings};
 use paragon_core::world::properties::TreeOrder;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object_table::{ObjectId, Objects};
@@ -48,14 +50,12 @@ pub(super) fn tree_has(install: &paragon_assets::Index, tree: &str, row: i32) ->
 pub(in crate::scripting) fn apply_mode_trees(
     install: Option<Res<crate::world::level::Install>>,
     table: Option<Res<Objects>>,
-    objects: Query<&Object>,
+    objects: Query<(&Object, Option<&Holdings>)>,
+    items: Query<&ItemData>,
     mut access: ParamSet<(&World, ModeTrees)>,
     mut scratch: Local<ModeTreeScratch>,
 ) {
     let Some(table) = table else { return };
-    if !rules::has_rules(access.p0()) {
-        return;
-    }
     let install = install.as_ref().map(|install| install.0.as_ref());
     let data = InstallData::of(install);
     let ModeTreeScratch { figures, drawn, orders } = &mut *scratch;
@@ -75,22 +75,25 @@ pub(in crate::scripting) fn apply_mode_trees(
     }
 
     for &(entity, id, new_figure) in figures.iter() {
-        let Some(object) = table.entity(id).filter(|&entity| objects.get(entity).is_ok()) else {
+        let Some(object) = table.entity(id) else { continue };
+        let Ok((_, holdings)) = objects.get(object) else {
             continue;
         };
-        if let Ok(mut creature) = access.p1().data.get_mut(object)
-            && !creature.tree_orders.is_empty()
-        {
-            orders.extend(
-                creature
-                    .tree_orders
-                    .drain(..)
-                    .filter(|order| !matches!(order, TreeOrder::Apply { name, .. } if name.is_empty())),
-            );
+        let mut weapon_set = None;
+        if let Ok(mut creature) = access.p1().data.get_mut(object) {
+            weapon_set = Some(creature.combat.weapon_set());
+            if !creature.tree_orders.is_empty() {
+                orders.extend(
+                    creature
+                        .tree_orders
+                        .drain(..)
+                        .filter(|order| !matches!(order, TreeOrder::Apply { name, .. } if name.is_empty())),
+                );
+            }
         }
         if new_figure {
             orders.extend(paragon_core::game::abilities::held::reapply_animation_trees(
-                rules::rules(access.p0()),
+                paragon_core::world::World::from_ecs(access.p0()),
                 id,
             ));
         }
@@ -108,7 +111,14 @@ pub(in crate::scripting) fn apply_mode_trees(
         let wield = data
             .as_ref()
             .filter(|_| orders.iter().any(|o| matches!(o, TreeOrder::WeaponTrees { .. })))
-            .map(|data| paragon_core::animation::trees::wield_trees_of(rules::rules(access.p0()), data, id));
+            .map(|data| {
+                let main_hand = holdings
+                    .and_then(|held| held.equipped.get(&0))
+                    .and_then(|id| table.entity(*id))
+                    .and_then(|entity| items.get(entity).ok())
+                    .map(|item| WieldModel::of(data, item.base_item));
+                WieldTrees::of(weapon_set.unwrap_or_default(), main_hand.as_ref())
+            });
         let mut trees = access.p1();
         let Ok((_, _, mut performer, tree, set)) = trees.creatures.get_mut(entity) else {
             orders.clear();

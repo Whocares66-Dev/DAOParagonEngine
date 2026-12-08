@@ -1,14 +1,17 @@
 //! The drawings and rules state of creatures in the area.
 
+use crate::movement::ground::Ground;
 use crate::remote::{float3, param, param_f64};
-use crate::scripting::{Draws, rules};
+use crate::scripting::Draws;
 use crate::world::level::hero::Walker;
+use crate::world::rooms::RoomVisibility;
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
 use paragon_core::game::commands::{mirror_facing, queue::Orders};
 use paragon_core::world::state::{
     activity::Activity,
     object::{Object, place::Place},
+    object_table::ObjectId,
     script_variables::ScriptState,
 };
 use serde_json::{Value, json};
@@ -23,6 +26,16 @@ pub(in crate::remote) fn creatures(
     In(params): In<Option<Value>>,
     world: &World,
     placed: Query<(&Draws, Option<&Walker>)>,
+    objects: Query<(
+        &ObjectId,
+        &Object,
+        &Place,
+        &ScriptState,
+        Option<&Orders>,
+        Option<&Activity>,
+    )>,
+    ground: Option<Res<Ground>>,
+    rooms: Res<RoomVisibility>,
 ) -> BrpResult {
     let range = float3(param(params.as_ref(), "near"))
         .zip(param_f64(params.as_ref(), "radius"))
@@ -30,27 +43,17 @@ pub(in crate::remote) fn creatures(
             let radius = radius as f32;
             (paragon_core::math::Vec2::new(center[0], center[1]), radius * radius)
         });
-    let script = rules::rules(world);
-    let ground = crate::movement::ground::Ground::walk_of(world);
-    let rooms = world.resource::<crate::world::rooms::RoomVisibility>();
+    let script = paragon_core::world::World::from_ecs(world);
+    let ground = ground.as_deref().and_then(Ground::walk);
     let mut out = Vec::new();
     for (draws, walker) in &placed {
-        let Some(place) = world.get::<Place>(draws.0) else {
+        let Ok((&ObjectId(id), o, place, state, orders, activity)) = objects.get(draws.0) else {
             continue;
         };
         if range.is_some_and(|(center, radius_squared)| place.position.xy().distance_squared(center) > radius_squared) {
             continue;
         }
-        let (Some(id), Some(o), Some(state)) = (
-            draws.id(world),
-            world.get::<Object>(draws.0),
-            world.get::<ScriptState>(draws.0),
-        ) else {
-            continue;
-        };
         let dialog = o.dialog.is_set().then_some(o.dialog.conversation.as_str());
-        let orders = world.get::<Orders>(draws.0);
-        let activity = world.get::<Activity>(draws.0);
         // Its room and that room's seen state (0 never, 1 in view, 2 seen before) and darkness, as Eluvian's creatures
         // tool gives them (rooms.rs); `shown` is false for one the room visibility culls.
         let room = ground.and_then(|g| g.room_of(script, id));
@@ -70,7 +73,7 @@ pub(in crate::remote) fn creatures(
             "room": room,
             "seen": seen,
             "dark": room.map(|r| rooms.dark_of(r)),
-            "shown": paragon_core::world::creature::room_visibility::shown_in_its_room(script, rooms, id),
+            "shown": paragon_core::world::creature::room_visibility::shown_in_its_room(script, &rooms, id),
             "conversation": dialog,
             // The walker's speed, which the walk cycle is rated from (the controller's, `MovementAnimController`
             // [+0x134]).

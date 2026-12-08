@@ -9,7 +9,6 @@ use crate::scripting::performer::{
     clips::{load_row, row_file},
     effects::clip_event_times,
 };
-use crate::scripting::rules;
 use bevy::prelude::*;
 use paragon_core::animation::sync_align::SyncAlign;
 use paragon_core::animation::{StateRows, StepRows, animation_step_length, body_animation_loops};
@@ -50,7 +49,7 @@ pub(super) fn start_death(
     // Sub-action 51's first tick (`paragon_core::game::effects::death::death_step`): the death's row
     // through SkipToStateLoop from the creature's current row, and how it plays; a creature dead with no
     // death effect (its health set to 0 alone) plays Die.
-    let world = rules::rules(access.p0());
+    let world = paragon_core::world::World::from_ecs(access.p0());
     let (row, play) = death_step(world, data, object, current).unwrap_or((DIE, DeathPlay::Once));
     let holder = world.entity_of(object);
     let killer = death::killer_rows(world, object);

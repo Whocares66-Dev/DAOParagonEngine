@@ -6,7 +6,6 @@ use super::{DeathBodies, DeathRestarted, DeathScratch};
 use crate::creature::clipset::PAUSE_ROW;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::{BLEND, clips::load_row};
-use crate::scripting::rules;
 use bevy::prelude::*;
 use paragon_core::animation::playing::PlayingRows;
 use paragon_core::game::effects::death;
@@ -22,16 +21,14 @@ pub(crate) struct Dying;
 pub(in crate::scripting) fn die(
     install: Option<Res<crate::world::level::Install>>,
     clock: Option<Res<WorldClock>>,
+    table: Option<Res<paragon_core::world::state::object_table::Objects>>,
     mut commands: Commands,
     mut access: ParamSet<(&World, DeathBodies)>,
     mut scratch: Local<DeathScratch>,
 ) {
-    let (Some(install), Some(clock)) = (install, clock) else {
+    let (Some(install), Some(clock), Some(_)) = (install, clock, table) else {
         return;
     };
-    if !rules::has_rules(access.p0()) {
-        return;
-    }
     let data = InstallData::new(&install.0, None);
     let DeathScratch { restarted, drawings } = &mut *scratch;
     restarted.clear();
@@ -53,7 +50,7 @@ pub(in crate::scripting) fn die(
             }),
     );
     for &(entity, object, dying) in drawings.iter() {
-        let dead = rules::rules(access.p0()).creature_dead(object);
+        let dead = paragon_core::world::World::from_ecs(access.p0()).creature_dead(object);
         match (dying, dead) {
             (false, false) => {}
             (true, false) => {
@@ -77,7 +74,12 @@ pub(in crate::scripting) fn die(
                 let Some(playing) = access.p1().rows.of(entity).map(PlayingRows::current) else {
                     continue;
                 };
-                if !death::execute_effect_holds_dead(rules::rules(access.p0()), &data, object, playing) {
+                if !death::execute_effect_holds_dead(
+                    paragon_core::world::World::from_ecs(access.p0()),
+                    &data,
+                    object,
+                    playing,
+                ) {
                     continue;
                 }
                 let DeathBodies {

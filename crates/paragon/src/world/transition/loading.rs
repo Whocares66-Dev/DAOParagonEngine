@@ -103,7 +103,7 @@ mod tests {
         rules.begin_area_load_steps();
 
         let mut world = World::new();
-        crate::scripting::rules::rules_into(&mut world, rules);
+        rules.move_into(&mut world);
         let final_step = AREALOAD_POSTLOADEXIT + SAVED_LOAD_STEP;
         let mut queued = Queued {
             at: 0,

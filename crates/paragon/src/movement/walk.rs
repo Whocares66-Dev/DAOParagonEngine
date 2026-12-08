@@ -10,9 +10,9 @@ use crate::movement::walk::grid_overlay::{
 };
 use crate::movement::walk::start_stop::{set_locks, set_offsets, set_transitions};
 use crate::movement::walk::walk_system::{route_to_walker, step_move_weights, walk};
-use crate::scripting::rules;
 use crate::world::level::ShownArea;
 use bevy::prelude::*;
+use paragon_core::ai::pathfinding::area_grids::AreaGrids;
 use paragon_core::ai::pathfinding::grid::WalkGrid;
 use std::sync::{Arc, RwLock};
 
@@ -135,7 +135,11 @@ pub fn install_level_grid(
 
 /// The walk grid of the area shown, as the world holds it.
 pub fn shown_grid<'w>(world: &'w paragon_core::world::World, shown: Option<&ShownArea>) -> Option<&'w WalkGrid> {
-    world.walk_grid(
+    grid_for_area(world.ecs().resource::<AreaGrids>(), shown)
+}
+
+fn grid_for_area<'w>(grids: &'w AreaGrids, shown: Option<&ShownArea>) -> Option<&'w WalkGrid> {
+    grids.get(
         shown
             .and_then(|s| s.0)
             .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID),
@@ -144,10 +148,7 @@ pub fn shown_grid<'w>(world: &'w paragon_core::world::World, shown: Option<&Show
 
 /// The walk grid of the area shown in the app's world (the remote control's and a transition's readers).
 pub fn shown_grid_in(world: &World) -> Option<&WalkGrid> {
-    if !rules::has_rules(world) {
-        return None;
-    }
-    shown_grid(rules::rules(world), world.get_resource::<ShownArea>())
+    grid_for_area(world.get_resource::<AreaGrids>()?, world.get_resource::<ShownArea>())
 }
 
 /// The walk grid of the area shown, for the script host and the readers of the layout's static cells (a `Data` is made
@@ -163,13 +164,10 @@ pub fn current() -> Option<Arc<WalkGrid>> {
 /// placeable's or a trap's or an area effect's stamp), cleared when there is none. A creature's stamp moves no
 /// revision: the copy is of the level's and the placeables' ground, which the safe-place searches read. Read over the
 /// rules (the grids are the world's).
-fn keep_current(world: &World, shown: Option<Res<ShownArea>>) {
-    if !rules::has_rules(world) {
-        return;
-    }
-    let w = rules::rules(world);
-    let revision = w.walk_grid_revision();
-    let grid = shown_grid(w, shown.as_deref());
+fn keep_current(grids: Option<Res<AreaGrids>>, shown: Option<Res<ShownArea>>) {
+    let Some(grids) = grids else { return };
+    let revision = grids.revision();
+    let grid = grid_for_area(&grids, shown.as_deref());
     if let Ok(current) = CURRENT.read() {
         match (&*current, grid) {
             (Some((r, _)), Some(_)) if *r == revision => return,

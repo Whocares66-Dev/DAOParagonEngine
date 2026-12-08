@@ -1,7 +1,7 @@
 use super::PlaceableRest;
 use crate::render::material_fade::{CameraFaded, FadeAssets, FadeMode};
 use crate::render::render_path::PathMaterials;
-use crate::scripting::{Draws, rules};
+use crate::scripting::Draws;
 use bevy::ecs::system::SystemParam;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -85,19 +85,15 @@ pub(crate) fn show_doors_for_scene(
 /// `UpdateFade` 0x00695A90 times the fade scale `SetFadeScale` (0x00699F60) keeps, which `UpdateDoorCollision`
 /// (0x0074E850) writes through slot 0x5C.
 pub(crate) fn placeable_alphas(
-    world: &World,
+    world: &paragon_core::world::World,
     placeables: &Query<(Entity, &Draws), With<PlaceableRest>>,
     ids: &Query<&ObjectId>,
     alphas: &mut Vec<(Entity, f32)>,
 ) {
-    if rules::has_rules(world) {
-        let rules = rules::rules(world);
-        alphas.extend(placeables.iter().filter_map(|(entity, drawn)| {
-            let id = drawn.id_in(ids)?;
-            let alpha = paragon_core::world::objects::scene::draw_alpha(rules, id);
-            Some((entity, alpha))
-        }));
-    }
+    alphas.extend(placeables.iter().filter_map(|(entity, drawn)| {
+        let id = drawn.id_in(ids)?;
+        Some((entity, paragon_core::world::objects::scene::draw_alpha(world, id)))
+    }));
 }
 
 #[derive(SystemParam)]
@@ -112,12 +108,21 @@ pub(crate) struct FadePlaceables<'w, 's> {
 /// Each drawn placeable's alpha ([`placeable_alphas`]) given to its meshes where it changed.
 pub(crate) fn fade_placeables(
     mut access: ParamSet<(&World, super::FadePlaceables)>,
+    table: Option<Res<Objects>>,
     placeables: Query<(Entity, &Draws), With<PlaceableRest>>,
     ids: Query<&ObjectId>,
     mut alphas: Local<Vec<(Entity, f32)>>,
     mut descendants: Local<VecDeque<Entity>>,
 ) {
-    super::placeable_alphas(access.p0(), &placeables, &ids, &mut alphas);
+    if table.is_none() {
+        return;
+    }
+    super::placeable_alphas(
+        paragon_core::world::World::from_ecs(access.p0()),
+        &placeables,
+        &ids,
+        &mut alphas,
+    );
     let FadePlaceables {
         mut commands,
         children,

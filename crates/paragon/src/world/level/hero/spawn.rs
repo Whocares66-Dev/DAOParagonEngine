@@ -1,5 +1,5 @@
 use super::{HeroDraw, Player, Walker, animation::animate_hero};
-use crate::scripting::rules;
+use crate::movement::ground::Ground;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::creature_spawn::spawn_creature;
 use crate::world::level::lights::ObjectLighting;
@@ -7,29 +7,35 @@ use crate::world::level::redraw::HeroDrawnFrom;
 use crate::world::level::{ShownArea, StartAt};
 use bevy::prelude::*;
 use paragon_core::ai::pathfinding::area_grids::AreaGrids;
+use paragon_core::game::combat::CreatureData;
 use paragon_core::scripting::value::OBJECT_INVALID;
+use paragon_core::world::ActiveHero;
+use paragon_core::world::state::{movement_controller::Placed, object::place::Place, object_table::Objects};
 use std::borrow::Cow;
 
 /// A creature to walk the level with, at the start: PARAGON_CHARACTER's model (a man in heavy
 /// armour, hm_arm_hvya_0, unless said), at PARAGON_START ("x,y" in the level) or the walkable cell
 /// nearest the grid's middle, with PARAGON_WALK's clip as its walk cycle (mov.walkf.ani, the
 /// humanoid walk, unless said; the ogre's own are in enciphered add-in archives).
-pub fn spawn_character(mut params: ParamSet<(&World, Option<HeroDraw>)>) {
-    let world = params.p0();
+pub fn spawn_character(
+    mut params: ParamSet<(&World, Option<HeroDraw>)>,
+    hero: Option<Res<ActiveHero>>,
+    shown: Option<Res<ShownArea>>,
+    grids: Option<Res<AreaGrids>>,
+    start_at: Option<Res<StartAt>>,
+    ground: Option<Res<Ground>>,
+    table: Option<Res<Objects>>,
+    creatures: Query<&CreatureData>,
+) {
     // What the rules give the drawing, read first: the walk grid of the area shown and the start on it, the hero, its
     // looks and its model's level.
-    let Some(w) = rules::has_rules(world).then(|| rules::rules(world)) else {
+    let (Some(hero), Some(grids), Some(table)) = (hero, grids, table) else {
         return;
     };
-    let area = world
-        .get_resource::<ShownArea>()
-        .and_then(|area| area.0)
-        .unwrap_or(OBJECT_INVALID);
-    let Some(grid) = world.get_resource::<AreaGrids>().and_then(|grids| grids.get(area)) else {
-        return;
-    };
+    let area = shown.and_then(|area| area.0).unwrap_or(OBJECT_INVALID);
+    let Some(grid) = grids.get(area) else { return };
     let _phase = paragon_assets::profile::phase("spawn_character (self)");
-    let start_at = world.get_resource::<StartAt>();
+    let start_at = start_at.as_deref();
     let turn = start_at.and_then(|s| s.1);
     let start = start_at.and_then(|s| s.0).or_else(|| {
         std::env::var("PARAGON_START")
@@ -51,15 +57,19 @@ pub fn spawn_character(mut params: ParamSet<(&World, Option<HeroDraw>)>) {
     let Some(start) = start else { return };
     let (row, column) = grid.cell_of(start.core());
     let mut at = start.extend(grid.height(row, column));
-    if let Some(ground) = crate::movement::ground::Ground::walk_of(world) {
+    if let Some(ground) = ground.as_deref().and_then(Ground::walk) {
         at.z = ground.height(at.to_array());
     }
-    let hero = w.hero();
+    let hero = hero.0;
+    let w = paragon_core::world::World::from_ecs(params.p0());
     let current_look = crate::creature::character::hero_look(w);
     // `BuildModel` ends with `SetupMovementPath` (0x006BE2C7): a figure drawn again gives its controller the model's
     // level.
-    let model_lod =
-        paragon_core::rendering::model_node::lod_of_band(paragon_core::rendering::lod_band::band(w, hero)) as i32;
+    let band = table
+        .entity(hero)
+        .and_then(|entity| creatures.get(entity).ok())
+        .and_then(|creature| creature.model_levels.level);
+    let model_lod = paragon_core::rendering::model_node::lod_of_band(band) as i32;
     let (mut commands, started) = {
         let Some(HeroDraw {
             mut commands,
@@ -199,12 +209,23 @@ pub fn spawn_character(mut params: ParamSet<(&World, Option<HeroDraw>)>) {
     };
     // The start's place becomes authoritative once the drawing exists. A redrawn hero keeps its place.
     if let Some((at, orientation)) = started {
-        commands.queue(move |world: &mut World| {
-            paragon_core::world::transition::put_hero(
-                paragon_core::world::World::from_ecs_mut(world),
-                at.core(),
-                orientation.to_angle(),
-            );
-        });
+        commands.run_system_cached_with(place_hero, (at.core(), orientation.to_angle()));
+    }
+}
+
+fn place_hero(
+    In((position, facing)): In<(paragon_core::math::Vec3, f32)>,
+    hero: Res<ActiveHero>,
+    table: Res<Objects>,
+    mut placed: ResMut<Messages<Placed>>,
+    mut places: Query<&mut Place>,
+) {
+    let pending: Vec<_> = placed.drain().filter(|message| message.object != hero.0).collect();
+    placed.write_batch(pending);
+    if let Some(entity) = table.entity(hero.0)
+        && let Ok(mut place) = places.get_mut(entity)
+    {
+        place.position = position;
+        place.set_facing(facing);
     }
 }

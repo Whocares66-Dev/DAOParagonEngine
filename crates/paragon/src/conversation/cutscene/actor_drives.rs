@@ -1,7 +1,7 @@
 //! What a playing cutscene drives on its actors each frame: gore, cloth, links to other actors, weapons.
 
 use crate::conversation::cutscene::{Cutscenes, SET_GORE};
-use crate::scripting::{ObjectDrawings, rules as seam};
+use crate::scripting::ObjectDrawings;
 use crate::vector::ToGlam;
 use bevy::ecs::system::SystemParam;
 use bevy::mesh::MeshTag;
@@ -239,7 +239,8 @@ pub(super) fn drive_links(
 pub(super) fn drive_weapons(
     cutscenes: Res<Cutscenes>,
     dialogue: Res<crate::conversation::dialogue::open_conversation::Dialogue>,
-    world: seam::Rules,
+    table: Res<Objects>,
+    creatures: Query<&paragon_core::game::combat::CreatureData>,
     mut commands: Commands,
     objects: ObjectDrawings,
     weapons: crate::creature::figure::Figured<&crate::world::level::Weapons>,
@@ -282,9 +283,12 @@ pub(super) fn drive_weapons(
         if wanted.iter().any(|(o, _)| o == object) {
             return true;
         }
-        let hands = world.creature(*object).map_or((false, false), |o| {
-            (o.combat.main_hand_drawn(), o.combat.off_hand_drawn())
-        });
+        let hands = table
+            .entity(*object)
+            .and_then(|entity| creatures.get(entity).ok())
+            .map_or((false, false), |o| {
+                (o.combat.main_hand_drawn(), o.combat.off_hand_drawn())
+            });
         for w in weapons.of(*entity).iter().flat_map(|w| &w.0) {
             hang(&mut commands, w, w.of_hands(hands));
         }
@@ -435,7 +439,7 @@ mod tests {
     /// An app running [`drive_gore`] over `cut`, playing, with `world` as the script world.
     fn gore_app_with(world: paragon_core::world::World, cut: Cutscene) -> App {
         let mut app = App::new();
-        seam::rules_into(app.world_mut(), world);
+        world.move_into(app.world_mut());
         app.init_resource::<Cutscenes>().add_systems(Update, drive_gore);
         app.world_mut().resource_mut::<Cutscenes>().playing = Some(play(cut));
         app
@@ -476,7 +480,12 @@ mod tests {
 
     /// The gore of object `o` in the app's rules' world.
     fn gore_of(app: &App, o: u32) -> f32 {
-        seam::rules(app.world()).model_state(o).unwrap().gore
+        let entity = app
+            .world()
+            .resource::<paragon_core::world::state::object_table::Objects>()
+            .entity(o)
+            .unwrap();
+        app.world().get::<ModelState>(entity).unwrap().gore
     }
 
     /// 0x007CFCA0 hands the action's level to `CAppearance::SetGore` (0x00747C40): one within 0 and 1 is stored as

@@ -221,7 +221,6 @@ pub(crate) fn spawn_drawing(world: &mut World, id: u32, bundle: impl Bundle) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scripting::rules;
     use paragon_core::math::Vec3;
     use paragon_core::world::objects::placeable::Placeable;
     use paragon_core::world::state::activity::Activity;
@@ -235,7 +234,7 @@ mod tests {
         let mut world = paragon_core::world::World::default();
         let ids = objects.map(|(kind, tag)| world.add(kind, tag, "", world.module(), Vec3::ZERO));
         let mut app = App::new();
-        rules::rules_into(app.world_mut(), world);
+        world.move_into(app.world_mut());
         app.add_observer(mark_gone).add_systems(Last, despawn_gone);
         (app, ids)
     }
@@ -306,7 +305,7 @@ mod tests {
             (ObjectType::Placeable, "second"),
             (ObjectType::Placeable, "kept"),
         ]);
-        let hero = rules::rules(app.world()).hero();
+        let hero = app.world().resource::<paragon_core::world::ActiveHero>().0;
         let first_e = spawn_drawing(app.world_mut(), first, ());
         let second_e = spawn_drawing(app.world_mut(), second, ());
         let kept_e = spawn_drawing(app.world_mut(), kept, ());

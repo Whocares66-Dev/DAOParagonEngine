@@ -1,7 +1,6 @@
 //! The cutscene's picture: the subtitle and letterbox, its camera, the render state, the frame effects, the fog.
 
 use crate::conversation::cutscene::Cutscenes;
-use crate::scripting::rules as seam;
 use crate::vector::ToCore;
 use bevy::prelude::*;
 use paragon_core::conversation::cutscene as rules;
@@ -88,6 +87,7 @@ pub(super) fn setup_subtitle(mut commands: Commands) {
 /// it on screen); none where the app has no rules' world.
 pub(super) fn subtitle_text(
     world: &World,
+    state: Option<Res<paragon_core::conversation::state::ConversationState>>,
     cutscenes: Res<Cutscenes>,
     talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
     real: Option<Res<crate::conversation::dialogue::RealConversation>>,
@@ -95,13 +95,10 @@ pub(super) fn subtitle_text(
     mut shown: Local<Option<u32>>,
     mut tags: Local<Vec<(String, String)>>,
 ) -> Option<Option<String>> {
-    if !seam::has_rules(world) {
-        return None;
-    }
-    let world = seam::rules(world);
+    let state = state?;
     let script = cutscenes.playing.as_ref().filter(|p| p.line.is_none());
     let wanted = script
-        .and_then(|_| world.conversation_state().cutscene_mode.subtitle().shown(1))
+        .and_then(|_| state.cutscene_mode.subtitle().shown(1))
         .filter(|_| real.is_none());
     if *shown == wanted {
         return Some(None);
@@ -113,7 +110,9 @@ pub(super) fn subtitle_text(
     Some(Some(
         wanted
             .and_then(|id| talks.as_ref().and_then(|t| t.string(id)))
-            .map_or_default(|line| paragon_core::conversation::text::plain_line(&tags, world, &line)),
+            .map_or_default(|line| {
+                paragon_core::conversation::text::plain_line(&tags, paragon_core::world::World::from_ecs(world), &line)
+            }),
     ))
 }
 
@@ -266,7 +265,7 @@ mod tests {
         /// Fixture: a cut's CutsceneShadowRadius.
         const RANGE: f32 = 12.0;
         let mut app = App::new();
-        seam::rules_into(app.world_mut(), area_current());
+        area_current().move_into(app.world_mut());
         app.init_resource::<Cutscenes>()
             .init_resource::<crate::render::shadow::Reach>()
             .insert_resource(crate::world::level::lights::LevelLights::of_fills(Vec::new(), 3))
@@ -296,7 +295,11 @@ mod tests {
         let mut loaded = paragon_core::rendering::shadow_maps::ShadowReach::default();
         loaded.begin_cut(RANGE);
         assert_eq!(app.world().resource::<crate::render::shadow::Reach>().0, loaded);
-        assert!(!seam::rules(app.world()).frame_effects().level_effects_on());
+        assert!(
+            !app.world()
+                .resource::<paragon_core::rendering::frame_effects::FrameEffects>()
+                .level_effects_on()
+        );
         app.world_mut().resource_mut::<Cutscenes>().playing = None;
         app.update();
         stamp += 1;
@@ -306,7 +309,11 @@ mod tests {
             app.world().resource::<crate::render::shadow::Reach>().0,
             paragon_core::rendering::shadow_maps::ShadowReach::default()
         );
-        assert!(seam::rules(app.world()).frame_effects().level_effects_on());
+        assert!(
+            app.world()
+                .resource::<paragon_core::rendering::frame_effects::FrameEffects>()
+                .level_effects_on()
+        );
     }
 
     /// `ActionSetFog::Reset` (0x007CD3F0), run at the teardown by `Actor::Reset` (slot +0x8, 0x007D8A91): the fog

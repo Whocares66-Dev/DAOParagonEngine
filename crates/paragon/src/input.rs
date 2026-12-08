@@ -150,7 +150,7 @@ mod game_mode_explore {
                 update_target_and_pause(rules, Some(install), pausing);
             });
             // The aim and filter wait for the script host. The target marker and pause still run.
-            if updated.is_none() && rules::has_rules(world) {
+            if updated.is_none() && world.contains_resource::<paragon_core::world::ActiveModule>() {
                 let install = Install::of(world);
                 update_target_and_pause(
                     paragon_core::world::World::from_ecs_mut(world),
@@ -187,7 +187,7 @@ fn user_pause(mut commands: Commands, mut messages: MessageReader<KeyMessage>) {
     let toggles = messages.read().filter(|m| **m == KeyMessage::UserTogglePause).count();
     if toggles != 0 {
         commands.queue(move |world: &mut World| {
-            if !rules::has_rules(world) {
+            if !world.contains_resource::<paragon_core::world::ActiveModule>() {
                 return;
             }
             for _ in 0..toggles {
@@ -209,7 +209,7 @@ mod tests {
         let mut app = App::new();
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/empty-install");
         let install = paragon_assets::Index::build(&path, None, None).unwrap();
-        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        paragon_core::world::World::install(app.world_mut());
         app.add_plugins(FrameOrderPlugin)
             .insert_resource(Install(std::sync::Arc::new(install)))
             .init_resource::<crate::scripting::ScriptCache>()

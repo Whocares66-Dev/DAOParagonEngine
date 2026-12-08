@@ -10,7 +10,7 @@ use crate::world::level::{Install, LevelName, Walker};
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
-use paragon_core::ai::pathfinding::grid::WalkGrid;
+use paragon_core::ai::pathfinding::{area_grids::AreaGrids, grid::WalkGrid};
 
 /// The overlay of walkable cells.
 #[derive(Component)]
@@ -119,19 +119,16 @@ pub fn read_grid(
 /// as the searches read it. Read over the rules (the grids are the world's); the cells are given to the overlay by
 /// [`refresh_overlay`].
 pub(super) fn overlay_cells(
-    world: &World,
+    grids: Option<Res<AreaGrids>>,
     shown: Option<Res<crate::world::level::ShownArea>>,
     mut drawn: Local<Option<u64>>,
 ) -> Option<Mesh> {
-    if !rules::has_rules(world) {
-        return None;
-    }
-    let w = rules::rules(world);
-    let revision = w.walk_grid_revision();
+    let grids = grids?;
+    let revision = grids.revision();
     if *drawn == Some(revision) {
         return None;
     }
-    let grid = crate::movement::walk::shown_grid(w, shown.as_deref())?;
+    let grid = super::grid_for_area(&grids, shown.as_deref())?;
     *drawn = Some(revision);
     Some(overlay_mesh(grid))
 }

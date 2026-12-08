@@ -77,7 +77,7 @@ mod tests {
         let area = made.add(ObjectType::Area, "a", "a", made.module(), Vec3::ZERO);
         let id = made.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
         let mut app = App::new();
-        crate::scripting::rules::rules_into(app.world_mut(), made);
+        made.move_into(app.world_mut());
         app.add_systems(Update, apply_command_ends);
         let walker = Walker {
             controller: MovementController {
@@ -104,9 +104,6 @@ mod tests {
         let walker = app.world().get::<Walker>(creature).unwrap();
         assert!(walker.path.is_empty(), "its path dropped by the stop");
         assert_eq!(walker.move_target, None, "its move target dropped");
-        assert!(
-            crate::scripting::rules::rules(app.world()).command_ends(id).is_empty(),
-            "the end let go"
-        );
+        assert!(app.world().get::<CommandEnds>(object).is_none(), "the end let go");
     }
 }

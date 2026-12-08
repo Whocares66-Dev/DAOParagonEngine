@@ -2,9 +2,10 @@
 
 use super::picking::cursor_pick;
 use super::{Creatures, PickScene, Pointer};
-use crate::scripting::rules;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use paragon_core::game::party::PartyData;
+use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::gui::Interface;
 use paragon_core::input::pick::Picked;
 use paragon_core::world::state::object::{ObjectType, model_state::ModelState};
@@ -57,6 +58,8 @@ pub struct Pick;
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct CursorFrame<'w, 's> {
     time: Res<'w, Time<crate::frame::Frame>>,
+    mode: Res<'w, GameModeController>,
+    party: Res<'w, PartyData>,
     countdown: Local<'s, paragon_core::input::cursor::PickCountdowns>,
     pointer: Pointer<'w, 's>,
     inputs: Res<'w, crate::input::Inputs>,
@@ -83,28 +86,28 @@ pub struct CursorWrites<'w, 's> {
 /// the frame after one with no pointer in the window. Between runs the last answer stands, and so do the cursor shape's
 /// and the look-at hover's (their own dt is the frame's: INFERRED, that `UpdateCursorShape` is called every frame).
 /// The pick reads the scene in parallel; its resulting cursor and highlight writes are applied together.
-pub fn update_cursor(mut frame: Option<CursorFrame>, mut access: ParamSet<(&World, CursorWrites)>) {
+pub fn update_cursor(
+    mut frame: Option<CursorFrame>,
+    mut access: ParamSet<((&World, Res<LastPick>, Res<Interface>), CursorWrites)>,
+) {
     let Some(f) = &mut frame else { return };
     let (found, kept, highlight) = {
-        let world = access.p0();
-        if !rules::has_rules(world) {
-            return;
-        }
-        let w = rules::rules(world);
+        let (world, last_pick, interface) = access.p0();
+        let w = paragon_core::world::World::from_ecs(world);
         // `AxisPair(CursorPosition)` (input 0x2B, 0x0071308F): -1 on both with the cursor held or out of the client
         // area.
         let point = f
             .inputs
             .axis_pair(paragon_core::input::tables::NumberedInput::CursorPosition);
-        let aiming = w.input().aim.is_in_targeting_mode();
+        let aiming = f.scene.aiming();
         let dt = f.time.delta_secs();
-        let mode = w.game_mode_controller().mode();
+        let mode = f.mode.mode();
         if !f.countdown.of(mode).explore_update(dt, aiming, point) {
             return;
         }
         // CanMoveTo's mover: the controlled creature's safe-location probe (its movement parameters' +4 and the other
         // creatures' controllers), read from the world and the install's tables.
-        let controlled = paragon_core::game::party::selection::controlled(w.party_state());
+        let controlled = paragon_core::game::party::selection::controlled(&f.party);
         // The id the pick keeps ([`LastPick`]), where this pick set it.
         let mut kept = None;
         let picked = 'pick: {
@@ -136,7 +139,7 @@ pub fn update_cursor(mut frame: Option<CursorFrame>, mut access: ParamSet<(&Worl
                 kept = Some(None); // MOV dword ptr [EBX + 0x6e8], ESI at 0x0070EDF2
                 break 'pick Picked::Nothing;
             };
-            let mut last = world.resource::<LastPick>().0;
+            let mut last = last_pick.0;
             let picked = cursor_pick(
                 w,
                 &f.install.0,
@@ -172,7 +175,7 @@ pub fn update_cursor(mut frame: Option<CursorFrame>, mut access: ParamSet<(&Worl
         };
         // UpdateHighlightedObject (0x0070D6E0) resolves each id first. If both are missing, keep the stored id.
         let highlight = if mode.is_explore_or_combat() {
-            let old = w.interface().highlighted_object.filter(|&id| w.get(id).is_some());
+            let old = interface.highlighted_object.filter(|&id| w.get(id).is_some());
             let new = found.object().filter(|&id| w.get(id).is_some());
             (old != new).then(|| {
                 (

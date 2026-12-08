@@ -1,9 +1,12 @@
 //! The remote control's status, answered while an area load holds the main thread too.
 
+use crate::conversation::cutscene::Cutscenes;
 use crate::conversation::dialogue::open_conversation::{Dialogue, RepliesHeld};
 use crate::remote::bad;
 use crate::remote::talk::cutscene_status;
-use crate::scripting::rules;
+use crate::ui::loadscreen::LoadScreen;
+use crate::world::level::AreaToShow;
+use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
 use paragon_core::conversation::dialog_participant::Frozen;
@@ -16,62 +19,58 @@ use serde_json::{Value, json};
     clippy::unnecessary_wraps,
     reason = "a remote method's handler, registered with Bevy's remote plugin, answers a BrpResult whether or not it can fail"
 )]
-pub(super) fn status(In(_): In<Option<Value>>, world: &World) -> BrpResult {
-    let shown = loading(world);
-    Ok(status_of(world, shown))
+pub(super) fn status(In(_): In<Option<Value>>, world: &World, fields: StatusFields) -> BrpResult {
+    let loading = loading(paragon_core::world::World::from_ecs(world), fields.screen.as_deref());
+    Ok(fields.answer(loading))
 }
 
 /// Whether a load is under way as a player sees it (#570): the engine's load mode, then the load screen until it is
 /// down (the area ready to draw and the movie's Outro ended), so a driver waiting on it goes on when a player could.
 /// The mode alone ends while the screen is still drawn.
-fn loading(world: &World) -> bool {
-    crate::ui::loadscreen::load_mode(rules::rules(world))
-        || world
-            .get_resource::<crate::ui::loadscreen::LoadScreen>()
-            .is_some_and(crate::ui::loadscreen::LoadScreen::shown)
+fn loading(world: &paragon_core::world::World, screen: Option<&LoadScreen>) -> bool {
+    crate::ui::loadscreen::load_mode(world) || screen.is_some_and(LoadScreen::shown)
 }
 
-/// What `paragon/status` answers; `loading` while an area load holds the main thread (#207, [`LoadGate`]) and after it,
-/// while the load is still shown ([`loading`]).
-fn status_of(world: &World, loading: bool) -> Value {
-    let time = world.resource::<Time<Virtual>>();
-    let (elapsed, paused) = (time.elapsed_secs_f64(), world.resource::<WorldClock>().paused());
-    let area = world
-        .resource::<crate::world::level::AreaToShow>()
-        .0
-        .as_ref()
-        .map(|a| a.tag.clone());
-    let talking = world.resource::<Dialogue>().is_playing();
-    // sf-creatures: the scripts' game mode (GM_*: 2 GM_DEAD once the party is dead).
-    let mode = world.resource::<GameModeController>().mode() as i32;
-    // A conversation's participants, whose update stops (`Frozen`).
-    let frozen: Vec<_> = world
-        .resource::<Objects>()
-        .iter()
-        .filter_map(|(id, entity)| world.get::<Frozen>(entity).map(|_| id))
-        .collect();
-    let cutscene = cutscene_status(
-        world.resource::<crate::conversation::cutscene::Cutscenes>(),
-        world.get_resource::<RepliesHeld>().is_some_and(|held| held.0),
-    );
-    json!({ "seconds": elapsed, "paused": paused, "area": area, "conversation": talking, "gameMode": mode,
-        "frozen": frozen, "cutscene": cutscene, "loading": loading, "interfaceHidden": interface_hidden(world) })
+#[derive(SystemParam)]
+pub(super) struct StatusFields<'w, 's> {
+    time: Res<'w, Time<Virtual>>,
+    clock: Res<'w, WorldClock>,
+    area: Res<'w, AreaToShow>,
+    dialogue: Res<'w, Dialogue>,
+    mode: Res<'w, GameModeController>,
+    table: Res<'w, Objects>,
+    frozen: Query<'w, 's, (), With<Frozen>>,
+    cutscenes: Res<'w, Cutscenes>,
+    replies: Option<Res<'w, RepliesHeld>>,
+    screen: Option<Res<'w, LoadScreen>>,
+    #[cfg(feature = "gui")]
+    tree: Option<Res<'w, crate::ui::gui::SharedTree>>,
 }
 
-/// Whether the interface key has the main interface down (the tree's `interface_hidden`:
-/// `DragonAgeGUISystem::HandleMessage` 0x00606720 flips +0x1F8 on `ToggleMainInterfaceMessage`), so a driver that wants
-/// the frame alone (tools/paragon_mcp.py's paragon_compare, #84) knows whether to press it; None without the game's
-/// interface.
+impl StatusFields<'_, '_> {
+    fn answer(&self, loading: bool) -> Value {
+        let area = self.area.0.as_ref().map(|area| &area.tag);
+        let frozen: Vec<_> = self
+            .table
+            .iter()
+            .filter_map(|(id, entity)| self.frozen.contains(entity).then_some(id))
+            .collect();
+        let cutscene = cutscene_status(&self.cutscenes, self.replies.as_ref().is_some_and(|held| held.0));
+        #[cfg(feature = "gui")]
+        let interface_hidden = interface_hidden(self.tree.as_deref());
+        #[cfg(not(feature = "gui"))]
+        let interface_hidden: Option<bool> = None;
+        json!({
+            "seconds": self.time.elapsed_secs_f64(), "paused": self.clock.paused(), "area": area,
+            "conversation": self.dialogue.is_playing(), "gameMode": self.mode.mode() as i32,
+            "frozen": frozen, "cutscene": cutscene, "loading": loading, "interfaceHidden": interface_hidden
+        })
+    }
+}
+
 #[cfg(feature = "gui")]
-fn interface_hidden(world: &World) -> Option<bool> {
-    world
-        .get_resource::<crate::ui::gui::SharedTree>()
-        .and_then(|tree| tree.0.lock().ok().map(|t| t.interface_hidden))
-}
-
-#[cfg(not(feature = "gui"))]
-fn interface_hidden(_: &World) -> Option<bool> {
-    None
+fn interface_hidden(tree: Option<&crate::ui::gui::SharedTree>) -> Option<bool> {
+    tree.and_then(|tree| tree.0.lock().ok().map(|t| t.interface_hidden))
 }
 
 /// The remote control answering while an area load holds the main thread (#207: a status took over 20 s, and a quit
@@ -87,10 +86,10 @@ pub struct LoadGate {
 
 impl LoadGate {
     /// Opens the gate, when the remote control runs.
-    pub fn open(world: &World) -> Option<Self> {
+    pub fn open(world: &mut World) -> Option<Self> {
         let receiver = (**world.get_resource::<bevy::remote::BrpReceiver>()?).clone();
         let sender = (**world.get_resource::<bevy::remote::BrpSender>()?).clone();
-        let answer = status_of(world, true);
+        let answer = SystemState::<StatusFields>::new(world).get(world).ok()?.answer(true);
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stopped = stop.clone();
         let thread = std::thread::Builder::new()
@@ -155,16 +154,22 @@ mod tests {
         use super::loading;
         use crate::ui::loadscreen::LoadScreen;
         let mut world = bevy::prelude::World::new();
-        crate::scripting::rules::rules_into(&mut world, paragon_core::world::World::default());
-        assert!(!loading(&world), "no load screen");
+        paragon_core::world::World::install(&mut world);
+        let is_loading = |world: &bevy::prelude::World| {
+            loading(
+                paragon_core::world::World::from_ecs(world),
+                world.get_resource::<LoadScreen>(),
+            )
+        };
+        assert!(!is_loading(&world), "no load screen");
         world.init_resource::<LoadScreen>();
-        assert!(!loading(&world), "the screen down");
+        assert!(!is_loading(&world), "the screen down");
         world.resource_mut::<LoadScreen>().up = true;
-        assert!(loading(&world), "the screen up");
+        assert!(is_loading(&world), "the screen up");
         world.resource_mut::<LoadScreen>().outro = true;
-        assert!(loading(&world), "its Outro playing");
+        assert!(is_loading(&world), "its Outro playing");
         world.resource_mut::<LoadScreen>().up = false;
-        assert!(!loading(&world), "the screen down");
+        assert!(!is_loading(&world), "the screen down");
     }
 
     /// The status says the main interface is up until the interface key takes it down, and down after (the constructor
@@ -173,14 +178,12 @@ mod tests {
     #[test]
     fn the_status_says_whether_the_interface_key_has_the_interface_down() {
         use super::interface_hidden;
-        let mut world = bevy::prelude::World::new();
-        assert_eq!(interface_hidden(&world), None);
+        assert_eq!(interface_hidden(None), None);
         let tree = crate::ui::gui::SharedTree::default();
-        world.insert_resource(tree.clone());
-        assert_eq!(interface_hidden(&world), Some(false));
+        assert_eq!(interface_hidden(Some(&tree)), Some(false));
         tree.0.lock().unwrap().toggle_main_interface();
-        assert_eq!(interface_hidden(&world), Some(true));
+        assert_eq!(interface_hidden(Some(&tree)), Some(true));
         tree.0.lock().unwrap().toggle_main_interface();
-        assert_eq!(interface_hidden(&world), Some(false));
+        assert_eq!(interface_hidden(Some(&tree)), Some(false));
     }
 }

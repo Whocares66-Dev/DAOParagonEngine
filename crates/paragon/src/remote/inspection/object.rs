@@ -3,7 +3,6 @@
 use super::object_state::set_state;
 use super::{object_component, object_component_mut};
 use crate::remote::{float3, object_of, param, param_i64, param_str, param_u64};
-use crate::scripting::rules;
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
 use paragon_core::game::{
@@ -98,7 +97,7 @@ fn records_json(records: impl IntoIterator<Item = (&'static str, record::Value)>
 pub(in crate::remote) fn object_json(world: &World, id: u32) -> Value {
     use paragon_core::world::properties::PropertyValue;
 
-    let script = rules::rules(world);
+    let script = paragon_core::world::World::from_ecs(world);
     let Some(entity) = world.resource::<Objects>().entity(id) else {
         return Value::Null;
     };
@@ -116,6 +115,12 @@ pub(in crate::remote) fn object_json(world: &World, id: u32) -> Value {
         object.get::<Holdings>(),
     ) else {
         return Value::Null;
+    };
+    let pack_owner = script.pack_of(o.id);
+    let backpack = if pack_owner == o.id {
+        Some(held)
+    } else {
+        object_component::<Holdings>(world, pack_owner)
     };
     let listed = &effects.0;
     let activity = object.get::<Activity>();
@@ -219,16 +224,16 @@ pub(in crate::remote) fn object_json(world: &World, id: u32) -> Value {
             .collect::<serde_json::Map<_, _>>(),
         "weaponSets": held.weapon_sets.iter().map(|((set, slot), i)| (set, slot, i)).collect::<Vec<_>>(),
         // A member of the party pool's backpack is the party's (`World::pack_of`), its purse too.
-        "inventory": script
-            .backpack(o.id)
-            .iter()
+        "inventory": backpack
+            .into_iter()
+            .flat_map(|pack| &pack.inventory)
             .map(|i| json!({ "id": i, "template": object_component::<Object>(world, *i).map(|i| &i.resref) }))
             .collect::<Vec<_>>(),
-        "money": object_component::<Holdings>(world, script.pack_of(o.id)).map_or(0, |p| p.purse.money),
+        "money": backpack.map_or(0, |pack| pack.purse.money),
         // The corpse decay (paragon-core's decay.rs): ms since death, whether the step ran, the fade alpha.
         "decay": json!({ "deadMs": creature.map(|c| c.decay.dead_ms), "stepped": creature.map(|c| c.decay.stepped), "fade": creature.and_then(|c| c.decay.fade), "destroyAt": paragon_core::world::destroy::due_at(script, o.id), "totalMs": world.resource::<Deaths>().decay.total_ms, "limit": paragon_core::game::combat::decay::get_corpse_limit(world.resource::<Interface>().graphics_detail_level) }),
-        "maxInventory": script.max_slots(o.id),
-        "sharedInventory": script.pack_of(o.id) != o.id,
+        "maxInventory": backpack.map_or(paragon_core::game::items::loot::BACKPACK_MAX as i32, |pack| pack.purse.max_slots),
+        "sharedInventory": pack_owner != o.id,
         "item": object.get::<ItemData>().map(|i| json!({ "owner": i.owner, "baseItem": i.base_item, "material": i.material, "stack": i.stack })),
         // A placeable's state machine (paragon-core's world/objects/placeable.rs): its state, the action a use is
         // carrying out, whether a transition plays, the trap's detected word.

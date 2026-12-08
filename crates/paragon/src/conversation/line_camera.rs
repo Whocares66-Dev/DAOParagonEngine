@@ -4,6 +4,10 @@
 
 use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
+use paragon_core::game::party::PartyData;
+use paragon_core::world::ActiveHero;
+use paragon_core::world::state::object::{Object, ObjectType};
+use paragon_core::world::state::object_table::Objects;
 
 /// A creature's eyes in its model (`CCCreature::EyesLocal` 0x006A1BF0,
 /// `paragon_core::game_modes::staging::eyes_local`): the bind places of its eye nodes, not the bones' places as
@@ -29,26 +33,27 @@ pub struct ShotHidden;
 /// conversation, `GetHeroCreature` 0x0068CFA0), and whether the speaker is a creature (the cast, slot 4). None where
 /// the app has no rules' world.
 pub(crate) fn shot_parties(
-    world: &World,
+    party: Option<Res<PartyData>>,
+    hero: Option<Res<ActiveHero>>,
+    table: Option<Res<Objects>>,
+    objects: Query<&Object>,
     dialogue: Res<crate::conversation::dialogue::Dialogue>,
 ) -> Option<(u32, bool)> {
-    if !crate::scripting::rules::has_rules(world) {
-        return None;
-    }
-    let world = crate::scripting::rules::rules(world);
-    let controlled = paragon_core::game::party::selection::controlled(world.party_state());
+    let (party, hero, table) = (party?, hero?, table?);
+    let controlled = paragon_core::game::party::selection::controlled(&party);
     let partner = paragon_core::game_modes::staging::partner_is(
         controlled,
         dialogue
             .owner()
             .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID),
-        world.hero(),
+        hero.0,
         paragon_core::scripting::value::OBJECT_INVALID,
     );
     let creature = dialogue
         .speaker()
-        .and_then(|speaker| world.get(speaker))
-        .is_some_and(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature);
+        .and_then(|speaker| table.entity(speaker))
+        .and_then(|entity| objects.get(entity).ok())
+        .is_some_and(|o| o.kind == ObjectType::Creature);
     Some((partner, creature))
 }
 

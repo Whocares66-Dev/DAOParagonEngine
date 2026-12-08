@@ -12,7 +12,6 @@ use super::{
 };
 use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::{TRANSITION_BLEND, clips::load_row};
-use crate::scripting::rules;
 use bevy::ecs::message::MessageCursor;
 use bevy::prelude::*;
 use paragon_core::game::effects::animation::{TYPE_PARALYZE, effect_command_running, top_pose};
@@ -48,9 +47,6 @@ pub(in crate::scripting) fn effect_poses(
     let (Some(install), Some(clock), Some(table)) = (install, clock, table) else {
         return;
     };
-    if !rules::has_rules(access.p0()) {
-        return;
-    }
     let install = &install.0;
     let now = clock.now as f32;
     let data = InstallData::new(install, None);
@@ -109,7 +105,7 @@ pub(in crate::scripting) fn effect_poses(
         }
         // An ended 32 resumes the body here and the rules-side animation in command completion.
         // A creature that died during the pose must also release its rules-side pause here.
-        let dead = rules::rules(access.p0()).creature_dead(object);
+        let dead = paragon_core::world::World::from_ecs(access.p0()).creature_dead(object);
         if dead || !executing {
             let mut p = access.p1();
             let Ok((_, _, mut performer, mut player, ..)) = p.creatures.get_mut(entity) else {
@@ -305,7 +301,7 @@ pub(in crate::scripting) fn effect_poses(
     }
     // A creature with no body shows nothing. Other object kinds begin their 32 in their own update.
     for (object, holder) in table.iter() {
-        if bodied.contains(&object) || rules::rules(access.p0()).creature_dead(object) {
+        if bodied.contains(&object) || paragon_core::world::World::from_ecs(access.p0()).creature_dead(object) {
             continue;
         }
         let mut rules = access.p3();

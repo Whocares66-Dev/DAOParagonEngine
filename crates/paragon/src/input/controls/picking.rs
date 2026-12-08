@@ -7,8 +7,8 @@ use super::{Creatures, body_hit, body_size, selection_capsule};
 use crate::camera::projection::Segment;
 use crate::movement::ground::{CURSOR_HITS, Ground};
 #[cfg(feature = "remote")]
-use crate::scripting::rules;
 use bevy::prelude::*;
+use paragon_core::input::InputState;
 use paragon_core::input::pick::{Hit, Met, Picked, Verdict, creature_verdict, pick};
 
 /// Where a remote pick's ray comes from.
@@ -54,7 +54,7 @@ fn pick_system(
             to: ray.origin + *ray.direction * scene.clip.far,
         },
     };
-    let w = rules::rules(world);
+    let w = paragon_core::world::World::from_ecs(world);
     let collision = scene.scene().ok_or("the area has no physics scene")?;
     let mut trace = Vec::new();
     // A pick beside the cursor's: the id the cursor's pick keeps is read, not written.
@@ -82,6 +82,7 @@ fn pick_system(
 pub struct PickScene<'w, 's> {
     ground: Option<Res<'w, crate::movement::ground::Ground>>,
     rooms: Res<'w, crate::world::rooms::RoomVisibility>,
+    input: Res<'w, InputState>,
     cutoff: Option<Res<'w, crate::camera::cutoff::Cutoff>>,
     camera: Option<Res<'w, crate::camera::GameCamera>>,
     near_fade: Option<Res<'w, crate::camera::near_fade::NearFade>>,
@@ -117,12 +118,16 @@ impl PickScene<'_, '_> {
         }
     }
 
+    pub(super) fn aiming(&self) -> bool {
+        self.input.aim.is_in_targeting_mode()
+    }
+
     /// The creature the pick passes over (0x0070EC41 to 0x0070EC88, core's `pick_skips`): by the explore camera
     /// controller's `IsTacticalCamera` (slot 0x3C, 0x0076EF50) and the targeting attribute (`g_abilityTargeting`
     /// 0x00C35F60).
     fn skips(&self, w: &paragon_core::world::World) -> u32 {
         let tactical = self.camera.as_ref().is_some_and(|c| c.is_tactical_view());
-        paragon_core::gui::system::pick_skips(w, tactical, w.input().aim.is_in_targeting_mode())
+        paragon_core::gui::system::pick_skips(w, tactical, self.aiming())
     }
 }
 
@@ -210,7 +215,7 @@ pub(super) fn cursor_pick(
     let hidden_room = |at: [f32; 3]| {
         scene.rooms.state_of(collision.room_at(at)) == Some(paragon_core::world::rooms::RoomSeen::NeverSeen)
     };
-    let (skips, aim_target_type) = (scene.skips(w), w.input().aim.aim_target_type());
+    let (skips, aim_target_type) = (scene.skips(w), scene.input.aim.aim_target_type());
     pick(
         hits.as_slice(),
         scene.flag_b(),

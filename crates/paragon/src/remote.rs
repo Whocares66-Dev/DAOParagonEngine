@@ -182,13 +182,12 @@ fn game_space(v: Vec3) -> [f32; 3] {
 fn object_of(world: &World, tag: &str) -> Result<u32, BrpError> {
     // `#<id>` names an object by its id, `#module` the module (which has no tag): for an event to it.
     if let Some(rest) = tag.strip_prefix('#') {
-        let script = rules::rules(world);
         return match rest {
-            "module" => Ok(script.module()),
+            "module" => Ok(world.resource::<paragon_core::world::ActiveModule>().0),
             _ => rest.parse::<u32>().map_err(|_| bad(format!("no object {tag}"))),
         };
     }
-    rules::rules(world)
+    paragon_core::world::World::from_ecs(world)
         .by_tag(tag, 0)
         .ok_or_else(|| bad(format!("no object tagged {tag}")))
 }

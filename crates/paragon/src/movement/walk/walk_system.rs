@@ -16,7 +16,7 @@ pub(super) use frame::*;
 pub(crate) use placement::{CapsuleStep, controller_move, leave, leave_object, write_place};
 
 use crate::movement::walk::grid_overlay::Route;
-use crate::scripting::rules;
+
 use crate::vector::ToCore;
 use crate::world::level::Walker;
 use bevy::prelude::*;
@@ -26,8 +26,9 @@ use bevy::prelude::*;
 /// drops it, and so does a drawing with no walker or no creature.
 pub(super) fn reaches_walker(world: &World, entity: Entity) -> bool {
     world.get::<Walker>(entity).is_some()
-        && crate::scripting::objects::drawn_id(world, entity)
-            .is_some_and(|o| paragon_core::ai::movement::on_anim_event(rules::rules(world), o))
+        && crate::scripting::objects::drawn_id(world, entity).is_some_and(|object| {
+            paragon_core::world::objects::scene::controller_drawn(paragon_core::world::World::from_ecs(world), object)
+        })
 }
 
 /// A route found at the start (PARAGON_ROUTE) is the creature's to walk, where there is one.

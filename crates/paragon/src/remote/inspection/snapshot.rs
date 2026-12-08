@@ -2,7 +2,6 @@
 
 use super::object_component;
 use crate::remote::{bad, game, param, param_str};
-use crate::scripting::rules;
 use bevy::prelude::*;
 use bevy::remote::{BrpError, BrpResult};
 use paragon_core::game::{
@@ -13,7 +12,7 @@ use paragon_core::game::{
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::gui::GameMode;
 use paragon_core::world::{
-    ActiveHero,
+    ActiveHero, ActiveModule,
     plots::Plots,
     state::{
         activity::Activity,
@@ -66,9 +65,9 @@ pub(in crate::remote) fn snapshot(In(params): In<Option<Value>>, world: &mut Wor
         Some(Value::Array(names)) => Some(snapshot_plots(world, names.iter().filter_map(Value::as_str))?),
         Some(_) => return Err(bad(r#"snapshot: `plots` lists plots by name, like ["bed000pt_main"]"#)),
     };
-    let script = rules::rules(world);
+    let script = paragon_core::world::World::from_ecs(world);
     let party = world.resource::<PartyData>();
-    let hero = script.hero();
+    let hero = world.resource::<ActiveHero>().0;
     let area = object_component::<Place>(world, hero).map_or(OBJECT_INVALID, |h| h.area);
     let creatures: Vec<_> = world
         .resource::<Objects>()
@@ -174,7 +173,7 @@ pub(in crate::remote) fn snapshot(In(params): In<Option<Value>>, world: &mut Wor
             let object = var.get("object").and_then(Value::as_str).unwrap_or("module");
             let kind = var.get("type").and_then(Value::as_str).unwrap_or("int");
             let id = match object {
-                "module" => script.module(),
+                "module" => world.resource::<ActiveModule>().0,
                 "area" => area,
                 "hero" => hero,
                 "controlled" => controlled,

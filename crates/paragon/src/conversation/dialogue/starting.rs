@@ -3,11 +3,12 @@
 use crate::conversation::dialogue::StartConversation;
 use crate::conversation::dialogue::open_conversation::Dialogue;
 use crate::conversation::dialogue::talks::Talks;
-use crate::scripting::{Draws, ScriptCache, rules as seam};
+use crate::scripting::{Draws, ScriptCache};
 use bevy::prelude::*;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::gui::{ConversationRequest, GameMode, Interface, ModeData};
 use paragon_core::scripting::value::OBJECT_INVALID;
+use paragon_core::world::ActiveModule;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object_table::{ObjectId, Objects};
 
@@ -111,10 +112,10 @@ pub(super) fn talk_key(
     dialogue: Res<Dialogue>,
     cameras: Query<&GlobalTransform, With<crate::render::render_path::PathCamera>>,
     creatures: Query<(&Draws, &GlobalTransform), With<Name>>,
-    ids: Query<&ObjectId>,
-    world: Option<seam::Rules>,
+    objects: Query<(&ObjectId, &Object)>,
+    module: Option<Res<ActiveModule>>,
 ) -> Option<StartConversation> {
-    let world = world?;
+    module?;
     if dialogue.is_playing() || !keys.just_pressed(KeyCode::KeyT) {
         return None;
     }
@@ -122,8 +123,7 @@ pub(super) fn talk_key(
     let nearest = creatures
         .iter()
         .filter_map(|(draws, at)| {
-            let id = ids.get(draws.0).ok()?.0;
-            let object = world.get(id)?;
+            let (&ObjectId(id), object) = objects.get(draws.0).ok()?;
             object
                 .dialog
                 .is_set()
@@ -150,12 +150,11 @@ pub(super) fn test_talk(
     time: Res<Time>,
     mut done: Local<bool>,
     world: &World,
+    module: Option<Res<ActiveModule>>,
     ids: Option<Res<Objects>>,
     objects: Query<&Object>,
 ) -> Option<StartConversation> {
-    if !seam::has_rules(world) {
-        return None;
-    }
+    module?;
     let ids = ids?;
     if *done || time.elapsed_secs() < 3.0 {
         return None;
@@ -233,7 +232,7 @@ mod tests {
         use paragon_core::ai::movement::Motion;
         use paragon_core::game_modes::staging::EntryStep;
         let mut app = App::new();
-        crate::scripting::rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        paragon_core::world::World::install(app.world_mut());
         app.add_message::<EntryAct>()
             .add_message::<PlayRowNow>()
             .add_systems(Update, entry_acts);
@@ -255,7 +254,7 @@ mod tests {
         // A creature of the rules' world, drawn running: its id and its drawing.
         let creature = |app: &mut App| {
             let id = {
-                let w = crate::scripting::rules::rules_mut(app.world_mut());
+                let w = paragon_core::world::World::from_ecs_mut(app.world_mut());
                 let area = w.module();
                 w.add(
                     paragon_core::world::state::object::ObjectType::Creature,

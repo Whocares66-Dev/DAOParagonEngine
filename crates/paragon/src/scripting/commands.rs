@@ -17,7 +17,6 @@ pub(super) use stance::{StanceFrame, stance};
 pub(crate) use step::{StepFrame, StepOutput, carry_out};
 pub(crate) use visibility::{active_wanted, show_active};
 
-use super::rules;
 use paragon_core::game::commands::CommandData;
 
 /// The sub-actions a save takes of an object's command under way where the list alone does not say them: an
@@ -26,7 +25,9 @@ use paragon_core::game::commands::CommandData;
 pub(crate) fn live_of(
     world: &bevy::ecs::world::World,
 ) -> impl Fn(u32, &CommandData) -> Option<Vec<paragon_core::game::commands::Subaction>> + '_ {
-    let script = rules::has_rules(world).then(|| rules::rules(world));
+    let script = world
+        .contains_resource::<paragon_core::world::state::object_table::Objects>()
+        .then(|| paragon_core::world::World::from_ecs(world));
     move |object, command| {
         if command.kind != paragon_core::game::commands::EXECUTE_EFFECT {
             return None;

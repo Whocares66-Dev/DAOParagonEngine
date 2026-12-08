@@ -5,7 +5,6 @@ use crate::remote::inspection::object_component;
 use crate::remote::{
     bad, game, named_object, object_named, object_of, param, param_i64, param_str, param_u64, scripts, tagged,
 };
-use crate::scripting::rules;
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
 use paragon_core::game::{
@@ -278,31 +277,34 @@ pub(super) fn loot(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
         return Err(bad("nobody is controlled, give `into`"));
     }
     let to = into.unwrap_or(to_default);
-    let script = rules::rules(world);
     let placeable = object_component::<Object>(world, to).is_some_and(|o| o.kind == ObjectType::Placeable);
-    // The tags before the take: a merged item is gone after it.
-    let tags: std::collections::HashMap<u32, String> = container
-        .into_iter()
-        .filter_map(|c| object_component::<Object>(world, c))
-        .flat_map(|c| script.backpack(c.id).iter().copied())
-        .chain(item)
-        .filter_map(|i| Some((i, object_component::<Object>(world, i)?.tag.clone())))
-        .collect();
-    let taken = game(world, |f| match (container, item) {
-        (Some(c), None) => Ok(paragon_core::game::items::loot::acquire_all_items(&mut f.game, to, c)),
-        (c, Some(i)) => {
-            if let Some(c) = c
-                && !f.game.world.backpack(c).contains(&i)
-            {
-                return Err(bad("the container does not hold that item"));
+    let (taken, tags) = game(world, |f| {
+        // A merged item is gone after the take, so read its tag first.
+        let world = &f.game.world;
+        let tags: std::collections::HashMap<u32, String> = container
+            .into_iter()
+            .filter_map(|c| world.get(c))
+            .flat_map(|c| world.backpack(c.id).iter().copied())
+            .chain(item)
+            .filter_map(|i| Some((i, world.get(i)?.tag.clone())))
+            .collect();
+        let taken = match (container, item) {
+            (Some(c), None) => Ok(paragon_core::game::items::loot::acquire_all_items(&mut f.game, to, c)),
+            (c, Some(i)) => {
+                if let Some(c) = c
+                    && !f.game.world.backpack(c).contains(&i)
+                {
+                    return Err(bad("the container does not hold that item"));
+                }
+                Ok(if placeable {
+                    paragon_core::game::items::loot::container_acquire_item(&mut f.game, to, i)
+                } else {
+                    paragon_core::game::items::loot::acquire_item(&mut f.game, to, i)
+                })
             }
-            Ok(if placeable {
-                paragon_core::game::items::loot::container_acquire_item(&mut f.game, to, i)
-            } else {
-                paragon_core::game::items::loot::acquire_item(&mut f.game, to, i)
-            })
-        }
-        (None, None) => Err(bad("loot wants a container or an item")),
+            (None, None) => Err(bad("loot wants a container or an item")),
+        }?;
+        Ok((taken, tags))
     })??;
     let moved: Vec<Value> = taken
         .moved

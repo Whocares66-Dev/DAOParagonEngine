@@ -83,7 +83,7 @@ pub(crate) struct AudioNow {
 /// (`objects`, the area's load's, in the list's order), which is what the scripts' sound commands change: its id and
 /// its Active flag (core's `Sound::active`). One with no such object is written as the list holds it.
 fn own_sounds_of(
-    script: Option<&paragon_core::world::World>,
+    sound_of_id: impl Fn(u32) -> Option<bool>,
     list: &[paragon_assets::AreaSound],
     objects: &[u32],
 ) -> Vec<SavedSound> {
@@ -91,10 +91,10 @@ fn own_sounds_of(
         .enumerate()
         .map(|(i, s)| {
             let mut saved = sound_of(s);
-            let object = objects.get(i).and_then(|&id| Some((id, script?.sound(id)?)));
-            if let Some((id, sound)) = object {
+            let object = objects.get(i).and_then(|&id| Some((id, sound_of_id(id)?)));
+            if let Some((id, active)) = object {
                 saved.id = id;
-                saved.active = sound.active;
+                saved.active = active;
             }
             saved
         })
@@ -111,7 +111,13 @@ impl AudioNow {
         objects: &[u32],
     ) -> Self {
         let ambience = world.get_resource::<crate::audio::ambience::Ambience>();
-        let script = crate::scripting::rules::has_rules(world).then(|| crate::scripting::rules::rules(world));
+        let table = world.get_resource::<paragon_core::world::state::object_table::Objects>();
+        let active = |id| {
+            let entity = table?.entity(id)?;
+            world
+                .get::<paragon_core::world::objects::sound::Sound>(entity)
+                .map(|sound| sound.active)
+        };
         let made = ambience.and_then(|a| a.saved(&shown.tag));
         let triggers = shown
             .triggers
@@ -171,8 +177,8 @@ impl AudioNow {
         Self {
             tag: shown.tag.clone(),
             unsaved: shown.saved_id.is_none(),
-            sounds: made.map(|(own, _)| own_sounds_of(script, &own, objects)),
-            own_sounds: own_sounds_of(script, &shown.sounds, objects),
+            sounds: made.map(|(own, _)| own_sounds_of(active, &own, objects)),
+            own_sounds: own_sounds_of(active, &shown.sounds, objects),
             triggers,
         }
     }
@@ -344,7 +350,7 @@ mod tests {
         // ActivateSoundByTag("amb_a", FALSE), as core keeps it on the object.
         script.sound_mut(sound).unwrap().active = false;
         let mut host = bevy::ecs::world::World::new();
-        crate::scripting::rules::rules_into(&mut host, script);
+        script.move_into(&mut host);
         host.insert_resource(crate::world::level::AreaToShow(Some(audio_area())));
         host.insert_resource(crate::world::level::ShownArea(Some(area)));
         let kept = crate::world::area::KeptArea {
