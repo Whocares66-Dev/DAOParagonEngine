@@ -20,8 +20,10 @@ use paragon_core::conversation::cutscene::follower_ani_hack::AniHacks;
 use paragon_core::conversation::cutscene::follower_ani_hack::apply_follower_ani_hack;
 use paragon_core::conversation::scene_objects;
 use paragon_core::conversation::state::ConversationState;
+use paragon_core::game::party::PartyData;
 use paragon_core::game_modes::game_mode_controller::{CutscenesAsked, FrameHost, GameModeController};
 use paragon_core::gui::{GameMode, ModeData};
+use paragon_core::world::{World as ScriptWorld, WorldState};
 use paragon_data::tables::Tables;
 use paragon_formats::cutscene::{Cutscene, Kind};
 
@@ -112,48 +114,60 @@ pub(crate) fn load(
     asked: Option<ResMut<CutscenesAsked>>,
     controller: Option<ResMut<GameModeController>>,
     conversation: Option<ResMut<ConversationState>>,
-    cutscenes: Option<Res<Cutscenes>>,
+    cutscenes: Option<ResMut<Cutscenes>>,
 ) {
-    let (Some(install), Some(_), Some(shown), Some(mut asked), Some(mut controller), Some(mut conversation), Some(_)) =
-        (install, cache, shown, asked, controller, conversation, cutscenes)
+    let (
+        Some(install),
+        Some(_),
+        Some(shown),
+        Some(mut asked),
+        Some(mut controller),
+        Some(mut conversation),
+        Some(mut cutscenes),
+    ) = (install, cache, shown, asked, controller, conversation, cutscenes)
     else {
         return;
     };
     if !asked.0.is_empty() {
         drain_asked(&mut asked, &mut controller, &install.0, shown.0.is_some());
     }
-    if let Some(request) = conversation.cutscene_mode.take_request() {
-        commands.queue(move |world: &mut World| {
-            let mut later = CommandQueue::default();
-            world.resource_scope(|world, mut cutscenes: Mut<Cutscenes>| {
-                bind_requested(world, request, &mut cutscenes, &mut later);
+    let Some(request) = conversation.cutscene_mode.take_request() else {
+        return;
+    };
+    // A line's cut still held by a conversation that has just ended is let go first. The controller only
+    // takes a new script cut after the one playing has finished.
+    let old = cutscenes.playing.take();
+    let stem = request.name.strip_suffix(".cut").unwrap_or(&request.name);
+    match read_cut(&install.0, stem) {
+        Ok(cut) => {
+            let stem = stem.to_owned();
+            commands.queue(move |world: &mut World| {
+                let mut later = CommandQueue::default();
+                if let Some(old) = old {
+                    release(&mut later, old, ScriptWorld::from_ecs_mut(world), None, None);
+                }
+                bind_requested(world, stem, request.pairs, cut, &mut later);
+                later.apply(world);
             });
-            later.apply(world);
-        });
+        }
+        Err(e) => {
+            warn!("cutscene {stem}: {e}");
+            // Core owns the private finished flag. Complete its transition after releasing the old line.
+            commands.queue(move |world: &mut World| {
+                let mut later = CommandQueue::default();
+                let script = ScriptWorld::from_ecs_mut(world);
+                if let Some(old) = old {
+                    release(&mut later, old, script, None, None);
+                }
+                script.mark_cutscene_finished();
+                later.apply(world);
+            });
+        }
     }
 }
 
-/// Release the old line and bind the accepted cut. Binding can run scripts.
-fn bind_requested(
-    world: &mut World,
-    request: paragon_core::conversation::cutscene::cutscene_mode::CutsceneRequest,
-    cutscenes: &mut Cutscenes,
-    later: &mut CommandQueue,
-) {
-    let stem = request.name.strip_suffix(".cut").unwrap_or(&request.name);
-    // A line's cut still held by a conversation that has just ended is let go first. A script's cut is never playing
-    // here: the take hands a cut over only once the one playing has finished (`World::takes_request_now`).
-    if let Some(old) = cutscenes.playing.take() {
-        release(later, old, seam::rules_mut(world), None, None);
-    }
-    let cut = match read_cut(&world.resource::<Install>().0, stem) {
-        Ok(c) => c,
-        Err(e) => {
-            warn!("cutscene {stem}: {e}");
-            seam::rules_mut(world).mark_cutscene_finished();
-            return;
-        }
-    };
+/// Bind the accepted cut. Core's bind can run scripts.
+fn bind_requested(world: &mut World, stem: String, pairs: Vec<(String, u32)>, cut: Cutscene, later: &mut CommandQueue) {
     info!(
         "cutscene {stem}: {:.1} s at {} fps, {} actors, tree {}, end script {}",
         cut.run_time,
@@ -170,32 +184,33 @@ fn bind_requested(
     // (`MovementController::HardStop` 0x00A63AF0 on its +0xA30) before the player starts and binds its actors: a hero
     // walking when the cut began stands through it. HardStop stops the controller alone: its move command stays current
     // (the world held through the cut, its sub-action next runs at the creature's first update after it).
-    let hero = paragon_core::game::party::selection::controlled(seam::rules(world).party_state());
-    let Ok(drawn) = world.run_system_cached_with(enter_drawings, (hero, &mut *later)) else {
+    let Ok(drawn) = world.run_system_cached_with(enter_drawings, &mut *later) else {
         return;
     };
-    let mut playing = Playing::new(stem.to_owned(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+    let mut playing = Playing::new(stem, cut, (Vec3::ZERO, Quat::IDENTITY), None);
     // LoadCutscene's pairs, each bound to the actor named by its tag (`BindObjectIdToActorByTag` 0x007E3390, the CALL
     // at 0x0066D4CC) once the player is built; a script's cut has no owner (-1, the constructors 0x007E26E0 and
     // 0x007E2A70).
-    let names: Vec<&str> = playing.cut.actors.iter().map(|a| a.name.as_str()).collect();
-    let mut paired = vec![rules::player::Paired::default(); names.len()];
-    for (tag, object) in &request.pairs {
-        rules::player::bind_object_id_to_actor_by_tag(seam::rules(world), &names, tag, *object, &mut paired);
-    }
-    playing.paired = paired;
     let ids = world.entity_allocator().build_remote_allocator();
     seam::with_scripts(world, |state, install, cache, talks| {
+        let names: Vec<&str> = playing.cut.actors.iter().map(|a| a.name.as_str()).collect();
+        let mut paired = vec![rules::player::Paired::default(); names.len()];
+        for (tag, object) in &pairs {
+            rules::player::bind_object_id_to_actor_by_tag(state, &names, tag, *object, &mut paired);
+        }
+        playing.paired = paired;
         let mut scripts = crate::conversation::dialogue::rules_host::Installed { install, cache, talks };
         bind(later, &ids, &mut playing, state, &mut scripts, &[], &drawn, None);
     });
-    cutscenes.playing = Some(playing);
+    world.resource_mut::<Cutscenes>().playing = Some(playing);
 }
 
 fn enter_drawings(
-    (In(hero), InMut(later)): (In<u32>, InMut<CommandQueue>),
+    InMut(later): InMut<CommandQueue>,
     mut frame: EnterFrame,
+    party: Res<PartyData>,
 ) -> HashMap<u32, (Entity, Transform)> {
+    let hero = paragon_core::game::party::selection::controlled(&party);
     if let Some((entity, mut walker)) = frame
         .objects
         .entity(hero)
@@ -281,25 +296,25 @@ impl FrameHost for CutsceneEnd<'_> {
 
 /// A conversation line's cut let go at once, for an area transition (transition.rs): the conversation
 /// stopped there would have it let go by `follow_dialogue` a frame later, after the party's arrival,
-/// whose places its release would then undo (#63). Exclusive: the release is a rule over the whole world.
-pub fn let_go_line(world: &mut World) {
-    if !seam::has_rules(world) {
+/// whose places its release would then undo (#63).
+pub fn let_go_line(mut commands: Commands, cutscenes: Option<ResMut<Cutscenes>>, state: Option<Res<WorldState>>) {
+    let (Some(mut cutscenes), Some(_)) = (cutscenes, state) else {
         return;
-    }
-    let old = {
-        let Some(mut cutscenes) = world.get_resource_mut::<Cutscenes>() else {
-            return;
-        };
-        if !cutscenes.playing.as_ref().is_some_and(|p| p.line.is_some()) {
-            return;
-        }
-        cutscenes.playing.take()
     };
-    if let Some(old) = old {
-        let mut later = CommandQueue::default();
-        release(&mut later, old, seam::rules_mut(world), None, None);
-        later.apply(world);
+    if cutscenes.playing.as_ref().is_some_and(|p| p.line.is_some())
+        && let Some(old) = cutscenes.playing.take()
+    {
+        queue_release(&mut commands, old);
     }
+}
+
+/// Restoring visibility and moving bound actors can call script-side effects.
+fn queue_release(commands: &mut Commands, old: Playing) {
+    commands.queue(move |world: &mut World| {
+        let mut later = CommandQueue::default();
+        release(&mut later, old, ScriptWorld::from_ecs_mut(world), None, None);
+        later.apply(world);
+    });
 }
 
 /// Each actor's clips made ready once it is drawn: its animations' clips from the cut's own blend
@@ -580,12 +595,15 @@ mod tests {
         let mut app = App::new();
         seam::rules_into(app.world_mut(), paragon_core::world::World::default());
         app.init_resource::<Cutscenes>().add_systems(Update, load);
-        seam::rules_mut(app.world_mut()).ask_cutscene(ASKED.to_owned(), Vec::new());
+        app.world_mut()
+            .resource_mut::<CutscenesAsked>()
+            .0
+            .push((ASKED.to_owned(), Vec::new()));
         for _ in 0..FRAMES_WAITED {
             app.update();
         }
         assert_eq!(
-            seam::rules(app.world()).cutscenes_asked(),
+            app.world().resource::<CutscenesAsked>().0,
             [(ASKED.to_owned(), Vec::<(String, u32)>::new())],
             "kept for the loader"
         );
@@ -596,7 +614,7 @@ mod tests {
             .init_resource::<ScriptCache>();
         app.update();
         assert!(
-            seam::rules(app.world()).cutscenes_asked().is_empty(),
+            app.world().resource::<CutscenesAsked>().0.is_empty(),
             "read by the loader once it runs"
         );
     }
