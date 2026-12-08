@@ -1,0 +1,207 @@
+//! An object's live sub-action queue (`CurrentActionQueue` 0x00745AE0).
+
+use super::{Entry, SubAction};
+use crate::game::cast::use_ability::{Casting, UseStep};
+use crate::game::commands::{CommandData, Subaction};
+use crate::game::swing::carry_out::StrikeKind;
+
+/// The owner's list of the steps of its command under way (the exe's `CurrentActionQueue`, 0x1C bytes at
+/// `CCObject+0x2DC`: +0xC the list, +8 the step whose handler runs now, +4 "the list was released under it"). The
+/// runner takes the front out while its handler runs; the list then remembers its byte and whether a clear released the
+/// list meanwhile.
+#[derive(Clone, Debug, Default)]
+pub struct SubActionList {
+    entries: Vec<Entry>,
+    /// The step whose handler runs now (+8 set), none between runs: its uninterruptible byte and its type, which the
+    /// exe reads off the list's front, where the running step stays while its handler runs.
+    running: Option<Running>,
+    /// The list was released while a step's handler ran (+4, `ReleaseSubActions` 0x00745B10): that step does not come
+    /// back.
+    released_under_run: bool,
+}
+
+/// What the list remembers of the step taken out to run.
+#[derive(Clone, Copy, Debug)]
+struct Running {
+    /// The step's byte (+0x10 of the record): a soft clear does not end its command.
+    uninterruptible: bool,
+    /// The step's type (the record's +0).
+    number: u32,
+}
+
+impl SubActionList {
+    /// A list of these steps, none running (`CurrentActionQueue::Read` 0x00747100 appends a save's in order).
+    pub fn of(entries: Vec<Entry>) -> Self {
+        Self {
+            entries,
+            ..Self::default()
+        }
+    }
+
+    /// Whether no step is left and none runs: a command under way with such a list is done, and its owner's next step
+    /// ends it with success (`StepCommands` 0x0073D320 at 0x0073D360).
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty() && self.running.is_none()
+    }
+
+    /// The steps waiting, the front first (the running one is not among them).
+    pub fn entries(&self) -> &[Entry] {
+        &self.entries
+    }
+
+    /// `CCCreature::ForScript_IsConjuring` (0x0073C7B0): the type of the list's front step (the record's +0, read
+    /// through the queue's list at +0xC), none for an empty list (the null test at 0x0073C7C7). IsConjuring
+    /// (0x00659CC0) asks it for the conjure, 7. The step whose handler runs is the front while it runs
+    /// (`RunCurrentCommand` 0x0073CB60 takes it off the list only after `Execute` returns), so a script that step runs
+    /// is answered with that step's type, not the type of the one behind it.
+    pub(crate) fn front_type(&self) -> Option<u32> {
+        match self.running {
+            Some(running) => Some(running.number),
+            None => self.entries.first().map(|e| e.action.number()),
+        }
+    }
+
+    /// Whether a soft clear ends the command (`ClearCurrentCommand` 0x0073C730 at 0x0073C76D..0x0073C77F): an empty
+    /// list does, and a front step (the running one first) whose byte is clear.
+    pub(crate) fn front_gives_way(&self) -> bool {
+        match self.running {
+            Some(running) => !running.uninterruptible,
+            None => self.entries.first().is_none_or(|e| !e.uninterruptible),
+        }
+    }
+
+    /// The steps let go at a command's end or clear (`CurrentActionQueue::ReleaseSubActions` 0x00745B10): every waiting
+    /// one, and the running one marked so the runner does not put it back. The list is then empty, the running step
+    /// counted out with it.
+    ///
+    /// Left: the exe's walk does not let go of the steps behind a running one. It moves on from an element only in
+    /// the branch that releases it (`CMP ESI, [EBP+8]; JE` at 0x00745B5C sets the byte +4 and loops with ESI as it
+    /// was), so once it meets the step whose handler runs, every later step is compared as that one and stays; the
+    /// runner then drops the running step (`RunCurrentCommand` 0x0073CB60 answers -2, which `ClearCurrentCommand`
+    /// 0x0073C730 finds no command for), and `StepCommands` (0x0073D320), whose start of the next command waits for an
+    /// empty list, runs the steps left with no command current until they are done. That needs a command ended from
+    /// inside a step's handler with steps behind it. The handlers run a script at once in four places
+    /// (`RunEventScript` in 0x007A3440, 0x007A6490 and 0x007A83F0 for COMMAND_PENDING, 0x007A3700 for DIALOGUE,
+    /// 0x007A9BD0 for REACHED_WAYPOINT, 0x007AAC10 for DEATH); the last three are the only step of their list or its
+    /// last (0x007452A0, 0x007457C0, 0x00742B70), so only a COMMAND_PENDING script that clears its creature's commands
+    /// leaves steps (a use's conjure and cast, added after the script by 0x007A83F0). Of the 2,766 scripts of the
+    /// install and the 1,106 of the add-ins, no case of event 35 reaches ClearAllCommands, RemoveCommand or
+    /// RemoveCommandByIndex, and the twelve that reach AddCommand or SetObjectActive are placeable and plot scripts,
+    /// which no pending step runs (rules_core's and ability_core's cases reach none of the five), so no shipped script
+    /// meets it. The steps here read their command, so they cannot run without one; a script that does this gets the
+    /// whole list let go.
+    pub fn release(&mut self) {
+        self.entries.clear();
+        if self.running.take().is_some() {
+            self.released_under_run = true;
+        }
+    }
+
+    /// The front step taken out to run (+8 set to it); none on an empty list.
+    pub(crate) fn take_front(&mut self) -> Option<Entry> {
+        if self.entries.is_empty() {
+            return None;
+        }
+        let front = self.entries.remove(0);
+        self.running = Some(Running {
+            uninterruptible: front.uninterruptible,
+            number: front.action.number(),
+        });
+        self.released_under_run = false;
+        Some(front)
+    }
+
+    /// The run of the step taken out is over (+8 cleared): whether the list was released under it.
+    pub(crate) fn end_run(&mut self) -> bool {
+        self.running = None;
+        std::mem::take(&mut self.released_under_run)
+    }
+
+    /// A list of one step of that byte which goes on until something else ends it (a drive's): a command under way, for
+    /// a test that makes the command current itself.
+    #[cfg(test)]
+    pub(crate) fn under_way(uninterruptible: bool) -> Self {
+        Self::of(vec![Entry::new(SubAction::Drive, uninterruptible)])
+    }
+
+    /// The steps waiting, to be changed by a test that sets a step's state itself.
+    #[cfg(test)]
+    pub(crate) fn entries_mut(&mut self) -> &mut [Entry] {
+        &mut self.entries
+    }
+
+    /// The approach countdown of an attack's or a use's approach on the list ticked by the creature's update
+    /// (`CCCreature::TickApproachTimer` 0x006A2D10, the creature's +0xCEC that the approach under way armed).
+    pub fn tick_approach(&mut self, update_ms: f32) {
+        for entry in &mut self.entries {
+            match &mut entry.action {
+                SubAction::AttackApproach(step) => step.approach.tick_in_update(update_ms),
+                SubAction::Use(step) if step.step == UseStep::Approach => {
+                    step.casting.approach.tick_in_update(update_ms);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The ability a use on the list is conjuring now (its conjure the front step, set up): what `CanUseAbility`'s last
+    /// test asks (395779, "Ability is being cast"; DAOLib dev/ABILITIES.md, "Why an ability is greyed").
+    pub fn conjuring(&self) -> Option<i32> {
+        match &self.entries.first()?.action {
+            SubAction::Use(step) if step.step == UseStep::Conjure => step.casting.conjuring(),
+            _ => None,
+        }
+    }
+
+    /// The target and the hands' records of the melee swing the front step plays (sub-action 1 set up, `IsConjuring` 1
+    /// as `PlayMissEvadeReaction` 0x006AAE20 asks it at 0x006AAEE4), none in any other step.
+    pub fn swinging(&self) -> Option<(u32, &crate::game::combat::attack::attack_record::Swing)> {
+        match &self.entries.first()?.action {
+            SubAction::Strike(strike) if strike.kind == StrikeKind::Swing => {
+                strike.swing.as_ref().map(|s| (strike.order.target, &s.swing))
+            }
+            _ => None,
+        }
+    }
+
+    /// A use's state handed on to its steps waiting behind the one that ran, which go on from where it left it.
+    pub(crate) fn hand_on_use(&mut self, casting: Casting) {
+        for entry in &mut self.entries {
+            if let SubAction::Use(step) = &mut entry.action {
+                step.casting = casting;
+            }
+        }
+    }
+
+    /// The step that answered going on put back at the front.
+    pub fn put_back(&mut self, entry: Entry) {
+        self.entries.insert(0, entry);
+    }
+
+    /// A step added at the back by a handler or a start that needs the body (`LinkSubAction` with its front flag clear:
+    /// `AddSubAction(.., 0, ..)`), behind any step already waiting.
+    pub fn push(&mut self, entry: Entry) {
+        self.entries.push(entry);
+    }
+
+    /// The list as a save writes it for its command (`SubAction::Write` 0x00743C70 for each, in order).
+    pub fn saved(&self, command: &CommandData) -> Vec<Subaction> {
+        self.entries.iter().map(|e| e.saved(command)).collect()
+    }
+
+    /// The record a load put back for an effect's pose under way (sub-action 51's), which a save writes again while the
+    /// same effect shows (`crate::game::effects::animation::executing_effect_subactions`).
+    pub fn kept_effect(&self) -> Option<&Subaction> {
+        self.entries.iter().find_map(|e| match &e.action {
+            SubAction::ExecuteEffect { kept } => kept.as_deref(),
+            _ => None,
+        })
+    }
+
+    /// Whether a play is set up on the list (sub-action 37 past its first run): its clips are the creature's already.
+    pub fn plays_animation(&self) -> bool {
+        self.entries
+            .iter()
+            .any(|e| matches!(&e.action, SubAction::PlayAnimation(step) if step.playing.phase().is_some()))
+    }
+}

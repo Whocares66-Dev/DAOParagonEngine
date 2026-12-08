@@ -251,7 +251,6 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     };
     // The path is the whole walk here, its start the creature's place and its goal the away goal (`SetStart`
     // 0x00A62990, `SetGoal` 0x00A629C0 in `RequestPath` 0x0073EA80).
-    let path = vec![here, goal];
     let flag = cx
         .game
         .world
@@ -260,8 +259,9 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
         .is_some_and(run_flag);
     let fighting = approach::fighting(cx.game.world, object);
     let w = host.parts().1;
-    w.running = runs(flag, fighting, here, goal, &path);
-    w.path = path;
+    w.running = runs(flag, fighting, here, goal, &[here, goal]);
+    w.path.clear();
+    w.path.extend([here, goal]);
     w.next = 1;
     // Away from the target: the away goal is vector 1, float 2 = float 0 - float 1 (0x007A99E5's twin, 0x007AA2B5).
     step.walk.band = Some(Band::ranged(goal.xy(), range, least));

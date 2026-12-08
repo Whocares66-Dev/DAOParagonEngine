@@ -1,0 +1,254 @@
+//! Test harness for command execution (`Bare` `CommandHost` and `step_with_tables`).
+
+use super::*;
+use crate::ai::movement::movement_controller::MovementController;
+use crate::ai::pathfinding::grid::WalkGrid;
+use crate::game::commands::CommandData;
+use crate::math::{Vec2, Vec3};
+use crate::world::World;
+
+/// A body that has no clips, poses or level: the step's rule alone.
+#[derive(Default)]
+pub(crate) struct Bare {
+    pub(crate) carrying: Carrying,
+    /// The clock's time of the harness's last step of it ([`step_with_tables`]): its next step is told the time since,
+    /// as the owner's timer tells it.
+    pub(crate) stepped_at: Option<f32>,
+    pub(crate) controller: MovementController<()>,
+    /// Where it is drawn: the origin by default.
+    pub(crate) here: Vec3,
+    /// The draws or sheathes (sub-action 48) it was asked: the command's ints and the time.
+    pub(crate) sheathed: Vec<(Vec<i32>, f32)>,
+    /// The data each draw or sheathe was handed, with the object's active weapon set when it was asked.
+    pub(crate) drew: Vec<(CommandData, Option<i32>)>,
+    /// The use spot it finds for any placeable: none by default.
+    pub(crate) spot: Option<Vec2>,
+    /// The radius the last use spot was asked with.
+    pub(crate) asked_radius: std::cell::Cell<Option<f32>>,
+    /// Whether it has the combat movement tree's strafe leaves.
+    pub(crate) strafes: bool,
+    /// The modes its weapon state was set with (`SetWeaponState`'s second argument), in order.
+    pub(crate) weapon_modes: Vec<i32>,
+    /// The safe spot it finds for a jump: none by default.
+    pub(crate) landing: Option<Vec3>,
+    /// What the last jump's safe spot was asked: the centre, the reach, whether reachable, and the creatures'
+    /// discs.
+    pub(crate) jump_asked: std::cell::RefCell<Option<(Vec3, f32, bool, Vec<u32>)>>,
+    /// The rows it has clips for, and their seconds: its own nodes' lengths and its rows' step lengths.
+    pub(crate) clips: std::collections::HashMap<i32, f32>,
+    /// The rows it was asked to play, each with its blend and whether looping.
+    pub(crate) played: Vec<(i32, crate::game::commands::animation::Blend, bool)>,
+    /// The rows whose clips it was asked to let run out.
+    pub(crate) ran_out: Vec<Option<i32>>,
+    /// A row's step length where its clip runs on into another: longer than the clip's own seconds.
+    pub(crate) step_lengths: std::collections::HashMap<i32, f32>,
+    /// The clips it was asked to place: the row, the seconds and the placement.
+    pub(crate) placed: Vec<(i32, f32, crate::game::sync::Placement)>,
+    /// What a deathblow's start reads of its figure and its target's.
+    pub(crate) figures: super::DeathblowFigures,
+    /// The row it shows: 0 by default.
+    pub(crate) showing: i32,
+    /// The clips it was asked to play on a partner: the partner, the row, the blend, whether looping, the
+    /// placement.
+    pub(crate) partner_played: Vec<(
+        u32,
+        i32,
+        crate::game::commands::animation::Blend,
+        bool,
+        Option<crate::game::sync::Placement>,
+    )>,
+    /// What an attack's and a use's steps asked of the body (their hosts' questions, recorded), told the step's
+    /// clock and standing where the body is drawn.
+    pub(crate) carrier: crate::game::carrier::recorded::Recorded,
+    /// The projectiles its uses launched, as the world objects made for them.
+    pub(crate) launched: Vec<u32>,
+    /// How often `AttackEnd`'s pause was played.
+    pub(crate) paused_at_end: usize,
+}
+
+impl Bare {
+    /// The recorded carrier body at this step's clock, where the body stands.
+    fn carrier_at(&mut self, now: f32) -> &mut crate::game::carrier::recorded::Recorded {
+        self.carrier.now = now;
+        self.carrier.here = self.here;
+        &mut self.carrier
+    }
+}
+
+impl CommandHost<()> for Bare {
+    fn parts(&mut self) -> (&mut Carrying, &mut MovementController<()>) {
+        (&mut self.carrying, &mut self.controller)
+    }
+    fn here(&self) -> Vec3 {
+        self.here
+    }
+    fn forward(&self) -> Vec3 {
+        Vec3::Y
+    }
+    fn posed(&self) -> bool {
+        false
+    }
+    fn strafes(&self) -> bool {
+        self.strafes
+    }
+    fn has_clip(&self, _: i32) -> bool {
+        false
+    }
+    fn fly_clip(&self, _: i32) -> Option<FlyClip> {
+        None
+    }
+    fn step_seconds(&self, _: &World, _: u32, row: i32) -> f32 {
+        let seconds = self.step_lengths.get(&row).or_else(|| self.clips.get(&row));
+        seconds.copied().unwrap_or(0.0)
+    }
+    fn clip_seconds(&self, row: i32) -> Option<f32> {
+        self.clips.get(&row).copied()
+    }
+    fn played_clip_seconds(&self, row: i32) -> Option<f32> {
+        self.clips.get(&row).copied()
+    }
+    fn playing_row(&self) -> i32 {
+        self.showing
+    }
+    fn stop_left(&self, _: &World, _: u32) -> f32 {
+        0.0
+    }
+    fn use_spot(
+        &self,
+        _: &WalkGrid,
+        _: &World,
+        _: u32,
+        _: Vec3,
+        radius: f32,
+        _: f32,
+        _: bool,
+        _: &crate::world::placement::SafeProbe,
+    ) -> Option<Vec2> {
+        self.asked_radius.set(Some(radius));
+        self.spot
+    }
+    fn jump_spot(
+        &self,
+        _: &WalkGrid,
+        at: Vec3,
+        reach: f32,
+        reachable: bool,
+        probe: &crate::world::placement::SafeProbe,
+    ) -> Option<Vec3> {
+        let discs = probe.discs.iter().map(|d| d.id).collect();
+        *self.jump_asked.borrow_mut() = Some((at, reach, reachable, discs));
+        self.landing
+    }
+    fn sees(&self, _: Option<crate::game::combat::attack::line_of_sight::SightRay>, _: u32) -> bool {
+        true
+    }
+    fn views(&self, _: &World, _: u32, _: u32) -> bool {
+        true
+    }
+    fn play_pause(&mut self) {}
+    fn enter_idle(&mut self) {}
+    fn begin_move(&mut self) {}
+    fn set_weapon_state(&mut self, _: &mut World, _: u32, mode: i32, _: f32) {
+        self.weapon_modes.push(mode);
+    }
+    fn let_clip_run_out(&mut self, row: Option<i32>) {
+        self.ran_out.push(row);
+    }
+    fn play_looping(&mut self, _: i32) {}
+    fn play_row(&mut self, row: i32, blend: crate::game::commands::animation::Blend, looping: bool) {
+        self.played.push((row, blend, looping));
+    }
+    fn clip_placed(&mut self, row: i32, seconds: f32, placement: crate::game::sync::Placement) {
+        self.placed.push((row, seconds, placement));
+    }
+    fn play_on_partner(
+        &mut self,
+        partner: u32,
+        row: i32,
+        blend: crate::game::commands::animation::Blend,
+        looping: bool,
+        placement: Option<crate::game::sync::Placement>,
+    ) {
+        self.partner_played.push((partner, row, blend, looping, placement));
+    }
+    fn fetch_clips(&mut self, _: i32) {}
+    fn deathblow_figures(&self, _: u32) -> super::DeathblowFigures {
+        self.figures
+    }
+    fn random(&mut self) -> u32 {
+        0
+    }
+    fn sheathing(&mut self, world: &mut World, object: u32, command: &CommandData, now: f32) -> Option<f32> {
+        self.sheathed.push((command.ints.clone(), now));
+        let set = world
+            .get(object)
+            .map(|_| world.creature_data(object).gear.active_weapon_set);
+        self.drew.push((command.clone(), set));
+        // The draw's clip runs a second.
+        Some(DRAW_SECONDS)
+    }
+    fn controller_off_at(&mut self, _: f32) {}
+    fn end_commands(&mut self, _: &mut World, _: u32) {}
+    fn pause_at_end(&mut self) {
+        self.paused_at_end += 1;
+    }
+    fn attacking(&mut self, now: f32, _: f32, run: &mut dyn FnMut(&mut dyn crate::game::swing::carry_out::AttackHost)) {
+        run(self.carrier_at(now));
+    }
+    fn using(&mut self, now: f32, _: f32, run: &mut dyn FnMut(&mut dyn crate::game::cast::use_ability::UseHost)) {
+        run(self.carrier_at(now));
+    }
+    fn launched(&mut self, projectile: u32, _: &crate::game::cast::use_ability::Launched) {
+        self.launched.push(projectile);
+    }
+    fn say(&mut self, _: String) {}
+    fn log(&mut self, _: &str) {}
+    fn info(&mut self, _: &str) {}
+    fn debug(&mut self, _: &str) {}
+}
+
+/// The seconds of the [`Bare`] body's draw or sheathe clip.
+const DRAW_SECONDS: f32 = 1.0;
+
+pub(crate) fn nowhere(
+    _: &WalkGrid,
+    _: Vec3,
+    _: f32,
+    _: Option<Vec2>,
+    _: &crate::world::placement::SafeProbe,
+) -> Option<Vec3> {
+    None
+}
+
+/// Steps `c`'s commands with the game's tables as `data` gives them.
+pub(crate) fn step_with_tables(
+    w: &mut World,
+    host: &mut Bare,
+    c: u32,
+    now: f32,
+    data: Option<&dyn crate::world::game::Data>,
+) {
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = data;
+    // The owner's timer step: the time since its last step here, a frame's for its first.
+    let update_ms = host
+        .stepped_at
+        .replace(now)
+        .map_or(FRAME_MS, |then| (now - then) * 1000.0);
+    let mut cx = StepCx {
+        game: &mut f.game,
+        ctx: crate::ai::move_update::PathContext {
+            scene: None,
+            focus: None,
+            safe_spot: &nowhere,
+        },
+        object: c,
+        now,
+        frame_ms: FRAME_MS,
+        update_ms,
+    };
+    step_commands(&mut cx, host);
+}
+
+/// The harness's frame, milliseconds: a creature's first step is told it.
+const FRAME_MS: f32 = 50.0;

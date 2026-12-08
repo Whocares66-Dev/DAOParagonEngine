@@ -103,7 +103,13 @@ pub(in crate::game::carry_out) fn interact_start(
 /// command. An end as COMMAND_LOOPING leaves the pose playing; any other end goes back to the pause.
 pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, st: &mut Interacting) -> Answer {
     let (object, now) = (cx.object, cx.now);
-    let Some(command) = cx.game.world.orders(object).and_then(|o| o.current.clone()) else {
+    let Some(((id, pose, loops, play_exit), initiator)) = cx
+        .game
+        .world
+        .orders(object)
+        .and_then(|o| o.current.as_ref())
+        .map(|c| (interact::asks(c), c.flag(interact::FLAG_INITIATOR)))
+    else {
         return Answer::GoingOn;
     };
     let partner_is_creature = match interact::interact_with_object_partner(cx.game.world, st.partner) {
@@ -113,10 +119,9 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, st:
     if !std::mem::replace(&mut st.playing, true) {
         interact::controller_off(cx.game.world, object);
     }
-    let (id, pose, loops, play_exit) = interact::asks(&command);
     match st.sequence.step(id, pose, loops, play_exit, now >= st.ends) {
         Step::Wait => Answer::GoingOn,
-        Step::Play(phase) => match play_phase(cx, host, st, &command, partner_is_creature, phase) {
+        Step::Play(phase) => match play_phase(cx, host, st, (id, pose, loops, initiator), partner_is_creature, phase) {
             Ok(()) => Answer::GoingOn,
             Err(status) => {
                 host.say(format!(
@@ -152,15 +157,13 @@ fn play_phase<N>(
     cx: &StepCx<'_, '_>,
     host: &mut dyn CommandHost<N>,
     st: &mut Interacting,
-    command: &CommandData,
+    (id, pose, loops, initiator): (i32, i32, i32, bool),
     partner_is_creature: bool,
     phase: u8,
 ) -> Result<(), i32> {
     let (object, now) = (cx.object, cx.now);
     let data = cx.game.tables();
-    let (id, pose, loops, _) = interact::asks(command);
     let table = interact::table_of(partner_is_creature);
-    let initiator = command.flag(interact::FLAG_INITIATOR);
     let clips = interact::interact_with_object_clips(
         data,
         partner_is_creature,

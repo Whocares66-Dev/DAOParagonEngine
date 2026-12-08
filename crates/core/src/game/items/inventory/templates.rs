@@ -50,7 +50,11 @@ pub fn read_fields(world: &mut World, id: u32, s: &dyn crate::world::state::reco
 /// - a template with no PropertiesList, which gets no on-hit property either (0x0075768E): every item template of
 ///   the install has the list.
 pub(crate) fn make_item(game: &mut Game<'_>, resref: &str) -> Option<u32> {
-    let resref = resref.to_ascii_lowercase();
+    let resref: std::borrow::Cow<'_, str> = if resref.bytes().any(|b| b.is_ascii_uppercase()) {
+        std::borrow::Cow::Owned(resref.to_ascii_lowercase())
+    } else {
+        std::borrow::Cow::Borrowed(resref)
+    };
     let resref = resref.strip_suffix(".uti").unwrap_or(&resref);
     let t = game.tables().item_template(resref)?;
     // `CCItem::LoadTemplate` (0x00755820) is called with no tag by both its callers (`CreateFromTemplate` 0x00757F0F,

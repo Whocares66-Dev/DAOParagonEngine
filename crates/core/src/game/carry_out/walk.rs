@@ -187,7 +187,8 @@ impl Walk {
     fn nothing_to_walk<N>(&mut self, host: &mut dyn CommandHost<N>) {
         let here = host.here();
         let w = host.parts().1;
-        w.path = vec![here];
+        w.path.clear();
+        w.path.push(here);
         w.next = 1;
         self.moving = true;
     }
@@ -300,7 +301,8 @@ pub(super) fn step_search<N>(
         // waypoint; a walker with no path holds nothing and stands.
         if let Some(held) = held {
             let w = host.parts().1;
-            w.path = vec![held, held];
+            w.path.clear();
+            w.path.extend([held, held]);
             w.next = 1;
         }
         // Vector 2, the standing count's last place, is the creature's place (0x007A9460).

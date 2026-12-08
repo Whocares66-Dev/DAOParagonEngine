@@ -362,8 +362,9 @@ fn learn_recipe(game: &mut Game<'_>, item: u32, to: u32) -> bool {
 /// ability (the compare with 200000 at 0x006314B9). Nothing for an item that was not the party's.
 pub(crate) fn forget_party_item_ability(world: &mut World, owner: u32, item: u32) {
     if owner == world.party()
-        && let Some(o) = world.get(item)
         && let Some(ability) = world.item(item).map(|i| i.ability)
+        && crate::game::items::can_use::has_item_ability(ability)
+        && let Some(o) = world.get(item)
     {
         let tag = o.tag.clone();
         crate::game::party::item_abilities::remove_item_ability_from_members(world, item, ability, &tag); // CALL 0x006314C4

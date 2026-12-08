@@ -47,11 +47,15 @@ pub(crate) fn read_entry_fields(world: &mut World, item: u32, entry: &TemplateIt
 /// (bReplaceInventory). `template` is the resref, with or without ".utc"; nothing where there are no tables or no such
 /// template.
 pub fn load_items_from_template(game: &mut Game<'_>, creature: u32, template: &str, replace: bool) {
-    let template = template.to_ascii_lowercase();
-    let template = template.strip_suffix(".utc").unwrap_or(&template);
     if !crate::game::combat::is_creature(game.world, creature) {
         return;
     }
+    let template: std::borrow::Cow<'_, str> = if template.bytes().any(|b| b.is_ascii_uppercase()) {
+        std::borrow::Cow::Owned(template.to_ascii_lowercase())
+    } else {
+        std::borrow::Cow::Borrowed(template)
+    };
+    let template = template.strip_suffix(".utc").unwrap_or(&template);
     let Some(items) = game.tables().creature_items(template) else {
         game.note(format!("LoadItemsFromTemplate: no template {template}"));
         return;

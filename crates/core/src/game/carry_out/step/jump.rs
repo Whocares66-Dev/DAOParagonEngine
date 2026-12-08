@@ -12,9 +12,9 @@ use crate::game::carry_out::step::CommandHost;
 use crate::game::carry_out::step::StepCx;
 use crate::game::carry_out::sub_actions::Answer;
 use crate::game::combat::aoe;
-use crate::game::commands::CommandData;
 use crate::game::commands::JUMP_TO_LOCATION;
 use crate::game::commands::JUMP_TO_OBJECT;
+use crate::game::commands::Location;
 use crate::game::commands::script_commands;
 use crate::game::effects::sync_pair;
 use crate::game::party::follow;
@@ -22,29 +22,55 @@ use crate::math::Vec3;
 use crate::scripting::delivery;
 use crate::world::placement;
 
+/// The `Copy` fields a jump reads off its command, extracted without cloning `CommandData`.
+#[derive(Clone, Copy)]
+struct JumpArgs {
+    kind: i32,
+    location: Option<Location>,
+    target_object: Option<u32>,
+    reachable: bool,
+}
+
 /// One run of a jump on its command's data: to a location's place or to an object's; a target that is not there fails
 /// the command (`crate::game::carry_out::no_target_status`).
 pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Answer {
     let (object, now) = (cx.object, cx.now);
-    let Some(command) = cx.game.world.orders(object).and_then(|o| o.current.clone()) else {
+    let Some(args) = cx
+        .game
+        .world
+        .orders(object)
+        .and_then(|o| o.current.as_ref())
+        .map(|c| JumpArgs {
+            kind: c.kind,
+            location: c.location,
+            target_object: c.objects.first().copied(),
+            reachable: carry_out::jump_reachable(c),
+        })
+    else {
         return Answer::GoingOn;
     };
-    let target = match command.kind {
-        JUMP_TO_LOCATION => command.location.map(|l| l.position),
-        _ => command
-            .objects
-            .first()
-            .and_then(|o| cx.game.world.place(*o))
+    let target = match args.kind {
+        JUMP_TO_LOCATION => args.location.map(|l| l.position),
+        _ => args
+            .target_object
+            .and_then(|o| cx.game.world.place(o))
             .map(|o| o.position),
     };
     let Some(target) = target else {
-        host.log(&format!(
-            "{now:.2} s: object {object} has no target to jump to ({:?})",
-            command.objects
-        ));
-        return Answer::Failed(carry_out::no_target_status(command.kind));
+        if let Some(objects) = cx
+            .game
+            .world
+            .orders(object)
+            .and_then(|o| o.current.as_ref())
+            .map(|c| &c.objects)
+        {
+            host.log(&format!(
+                "{now:.2} s: object {object} has no target to jump to ({objects:?})"
+            ));
+        }
+        return Answer::Failed(carry_out::no_target_status(args.kind));
     };
-    jump(cx, host, &command, target)
+    jump(cx, host, args, target)
 }
 
 /// A jump (`Commands::JumpToObjectStart` 0x007426D0 adds sub-action 32, `JumpToLocationStart` 0x00742770 sub-action 33,
@@ -54,15 +80,14 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> 
 /// 0x007A3C80) aims where [`crate::game::party::follow::jump_spot`] puts it by the target's kind, turned as it says, in
 /// the target's area. A jump to a location (`CSSubActionHandler::JumpToLocation` 0x007A4100) first plays the pause,
 /// past its refusals and whether or not a safe spot is then found (0x007A41F5).
-fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &CommandData, target: Vec3) -> Answer {
+fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, args: JumpArgs, target: Vec3) -> Answer {
     let object = cx.object;
-    let kind = command.kind;
+    let kind = args.kind;
     // JumpToLocation's own refusals (`CSSubActionHandler::JumpToLocation` 0x007A4100): the creature dead (slot 0x1D0
     // answering 1, 0x007A41A5) or the location's area none (`GetAreaById` null, 0x007A41AD) fails the command; a
     // creature in no area that is a hero (+0x7D4 is 1) answers 0, the sub-action left as it is (0x007A41CA).
     let jump_area = (kind == JUMP_TO_LOCATION).then(|| {
-        command
-            .location
+        args.location
             .map_or(crate::scripting::value::OBJECT_INVALID, |l| l.area)
     });
     if let Some(area) = jump_area {
@@ -88,8 +113,8 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
     }
     let mut face = None;
     let mut jump_area = jump_area;
-    let target = match (kind, command.objects.first()) {
-        (JUMP_TO_OBJECT, Some(&to)) => {
+    let target = match (kind, args.target_object) {
+        (JUMP_TO_OBJECT, Some(to)) => {
             // JumpToObject's refusal of a jump to itself (the two ids equal, 0x007A3D1E): -3 before anything is drawn.
             // Its refusal of a dead creature (slot 0x1D0 answering 1, 0x007A3CFB) is not reached: the dead step no
             // commands (`step_commands`).
@@ -134,8 +159,7 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
             // Reachable: a jump to a location asks its command's flag 0 (0x007A4166, kept 0x007A4178, pushed
             // 0x007A4272..0x007A427D), which CommandJumpToLocation sets (0x00670010); a jump to an object asks 0 (`push
             // 0` at 0x007A3F20). DAOLib PATHFINDING.md a91beef.
-            let reachable = carry_out::jump_reachable(command);
-            if let Some(spot) = host.jump_spot(g, target, reach, reachable, &probe) {
+            if let Some(spot) = host.jump_spot(g, target, reach, args.reachable, &probe) {
                 spot
             } else {
                 // GetSafeLocation answered other than 1 (`JNZ` 0x007A42A4 to 0x007A436C): the movement path is
@@ -168,7 +192,7 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
         && cx.game.world.place(object).is_some_and(|o| o.area != area)
     {
         let orientation = (kind == JUMP_TO_LOCATION)
-            .then(|| command.location.map(|l| l.vector()))
+            .then(|| args.location.map(|l| l.vector()))
             .flatten();
         script_commands::set_location(cx.game, object, area, target, orientation);
         host.parts().1.stop_movement(true);
@@ -184,13 +208,13 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
     // (`CCObject::SetOrientation` at 0x007A4359 in `CSSubActionHandler::JumpToLocation` 0x007A4100), (0, 0, 0) for one
     // never set; the model takes its yaw (0x00A5CBE0).
     if kind == JUMP_TO_LOCATION
-        && let Some(l) = command.location
+        && let Some(l) = args.location
     {
         face = Some(l.vector());
     }
     if let Some(o) = cx.game.world.place_mut(object) {
         o.position = target;
-        match (kind, command.location, face) {
+        match (kind, args.location, face) {
             (JUMP_TO_LOCATION, Some(l), _) => o.orientation = l.vector(),
             (_, _, Some(facing)) => o.orientation = facing,
             _ => {}

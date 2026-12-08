@@ -171,7 +171,7 @@ pub(super) fn use_placeable<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHo
             carry_out::use_object(cx.game.world, cx.game.tables(), target, user, action)
         }
     };
-    let tag = cx.game.world.get(target).map_or("?", |o| o.tag.as_str()).to_owned();
+    let tag = cx.game.world.get(target).map_or("?", |o| o.tag.as_str());
     host.info(&format!("use {tag}: {answer}"));
     if answer == SUCCESSFUL {
         Answer::Done

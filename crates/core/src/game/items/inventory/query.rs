@@ -55,11 +55,21 @@ pub(crate) fn held(world: &World, o: u32, option: i32) -> Vec<u32> {
 /// walks them in it). An item with the plot flag is kept in PlotItems, any other in the Backpack
 /// (`Inventory::FindLocationFor` 0x0073F710 tests the byte +0x2C4 first), so the plot items go last, each group in the
 /// pack's own order.
-pub(crate) fn backpack_then_plot(world: &World, items: Vec<u32>) -> Vec<u32> {
-    let (plot, mut rest): (Vec<u32>, Vec<u32>) =
-        items.into_iter().partition(|&i| world.item(i).is_some_and(|d| d.plot));
-    rest.extend(plot);
-    rest
+pub(crate) fn backpack_then_plot(world: &World, mut items: Vec<u32>) -> Vec<u32> {
+    if !items.iter().any(|&i| world.item(i).is_some_and(|d| d.plot)) {
+        return items;
+    }
+    let mut plot = Vec::new();
+    items.retain(|&i| {
+        if world.item(i).is_some_and(|d| d.plot) {
+            plot.push(i);
+            false
+        } else {
+            true
+        }
+    });
+    items.extend(plot);
+    items
 }
 
 /// The items of a possessor's item location (its slot +0x18, `GetItemLocation`) in the order the location's iterator

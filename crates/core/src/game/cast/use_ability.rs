@@ -270,7 +270,10 @@ impl UseAbility {
     /// for a row with an unreadable conjure column (`AbilityRow::conjure_unread`, 0x00744576, 0x00744596, 0x007445B6):
     /// the approach and the turn are then all there is, and the command ends with success after them.
     pub fn started(casting: Casting) -> Vec<Entry> {
-        let mut steps = Vec::new();
+        let count = usize::from(casting.moves.approach)
+            + usize::from(casting.moves.turn)
+            + usize::from(!casting.row.conjure_unread);
+        let mut steps = Vec::with_capacity(count);
         let entry = |step| Entry::giving_way(SubAction::Use(Box::new(Self { step, casting })));
         if casting.moves.approach {
             steps.push(entry(UseStep::Approach));

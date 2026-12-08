@@ -223,14 +223,14 @@ pub(crate) fn can_use_item(game: &mut Game<'_>, creature: u32, item: u32) -> boo
         return false;
     };
     let (damaged, ability, base, material) = (i.damaged, i.ability, i.base_item, i.material);
-    let properties = i.props.properties.clone();
     // Only the one value is no ability here (`CMP EAX, 0x30D40` at 0x006AE916): any other, a negative one too, is held
     // by the lock.
     if damaged || (ability != NO_ITEM_ABILITY && quickbar_locked_out(game.world, creature)) {
         return false;
     }
     let d = game.tables();
-    if !ignores_requirements(d, &properties) {
+    let ignores = ignores_requirements(d, &i.props.properties);
+    if !ignores {
         let in_pool = membership::in_pool(game.world, creature);
         let has_magic = game.world.abilities(creature).is_some_and(|o| o.holds(COMBAT_MAGIC));
         let strength = life::property(game.world, d, creature, 1, TOTAL).unwrap_or(0.0);
@@ -245,9 +245,25 @@ pub(crate) fn can_use_item(game: &mut Game<'_>, creature: u32, item: u32) -> boo
             }
         }
     }
-    for property in properties {
-        if itemprps::ip_type(d, property) == RESTRICTION && item_restriction_answer(game, creature, item, property) == 0
-        {
+    // Collect any RESTRICTION properties up front (preserving the snapshot semantics if a restriction script mutates
+    // the list), using stack storage for the common case of <= 4 restrictions and overflowing only if needed.
+    let mut stack_restrictions = [0i32; 4];
+    let mut stack_len = 0usize;
+    let mut overflow = Vec::new();
+    if let Some(i) = game.world.item(item) {
+        for &property in &i.props.properties {
+            if itemprps::ip_type(d, property) == RESTRICTION {
+                if stack_len < stack_restrictions.len() {
+                    stack_restrictions[stack_len] = property;
+                    stack_len += 1;
+                } else {
+                    overflow.push(property);
+                }
+            }
+        }
+    }
+    for property in stack_restrictions[..stack_len].iter().copied().chain(overflow) {
+        if item_restriction_answer(game, creature, item, property) == 0 {
             return false;
         }
     }

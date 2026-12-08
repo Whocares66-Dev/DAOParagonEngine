@@ -37,16 +37,17 @@ impl Casting {
             .copied()
             .unwrap_or(crate::scripting::value::OBJECT_INVALID);
         let tag = command.strings.first().map_or("", String::as_str);
-        host.say(format!(
-            "{now:.2} s: object {object} begins command {USE_ABILITY} {:?} {:?}: ability {ability} at {target}{}",
-            command.ints,
-            command.floats,
-            if tag.is_empty() {
-                String::new()
-            } else {
-                format!(" with item {tag:?}")
-            }
-        ));
+        if tag.is_empty() {
+            host.say(format!(
+                "{now:.2} s: object {object} begins command {USE_ABILITY} {:?} {:?}: ability {ability} at {target}",
+                command.ints, command.floats,
+            ));
+        } else {
+            host.say(format!(
+                "{now:.2} s: object {object} begins command {USE_ABILITY} {:?} {:?}: ability {ability} at {target} with item {tag:?}",
+                command.ints, command.floats,
+            ));
+        }
         let checked = (|| {
             let (mut row, item) = crate::game::combat::ability::check_use_why(game, object, ability, tag, given)?;
             // An archer's shot (Flags bit 0) flies the weapon's projectile, any other its own (0x006B71B8).

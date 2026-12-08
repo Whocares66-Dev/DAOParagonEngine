@@ -324,13 +324,20 @@ fn start_next<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
     cx.game.world.start_next(object, cx.game.tables());
     end_on_body(cx, host);
     host.end_commands(cx.game.world, object);
-    let Some(command) = cx.game.world.orders(object).and_then(|o| o.current.clone()) else {
+    let Some(kind) = cx
+        .game
+        .world
+        .orders(object)
+        .and_then(|o| o.current.as_ref().map(|c| c.kind))
+    else {
         return;
     };
     // #34, #277: run or walked is decided as each walk's path comes (`runs`); until then it walks.
     host.parts().1.running = false;
     // A use announces itself as its checks run ([`crate::game::cast::use_ability::Casting::begin`]).
-    if command.kind != USE_ABILITY {
+    if kind != USE_ABILITY
+        && let Some(command) = cx.game.world.orders(object).and_then(|o| o.current.as_ref())
+    {
         announce(
             host,
             format!(
@@ -339,11 +346,15 @@ fn start_next<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
             ),
         );
     }
-    match command.kind {
-        DEATHBLOW => begin_deathblow(cx, host, &command),
-        ATTACK => attack::attack_start(cx, &command),
-        USE_ABILITY => use_ability::use_start(cx, host, &command),
-        _ => {}
+    if matches!(kind, DEATHBLOW | ATTACK | USE_ABILITY)
+        && let Some(command) = cx.game.world.orders(object).and_then(|o| o.current.clone())
+    {
+        match kind {
+            DEATHBLOW => begin_deathblow(cx, host, &command),
+            ATTACK => attack::attack_start(cx, &command),
+            USE_ABILITY => use_ability::use_start(cx, host, &command),
+            _ => {}
+        }
     }
 }
 
@@ -352,15 +363,20 @@ fn start_next<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
 /// any).
 fn end_on_body<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
     let object = cx.object;
-    let ended: Vec<(i32, i32)> = cx
-        .game
-        .world
-        .command_ends(object)
-        .iter()
-        .filter(|e| matches!(e.kind, ATTACK | USE_ABILITY))
-        .map(|e| (e.kind, e.status))
-        .collect();
-    if ended.is_empty() {
+    let mut stack = [(0i32, 0i32); 4];
+    let mut stack_len = 0usize;
+    let mut overflow = Vec::new();
+    for e in cx.game.world.command_ends(object) {
+        if matches!(e.kind, ATTACK | USE_ABILITY) {
+            if stack_len < stack.len() {
+                stack[stack_len] = (e.kind, e.status);
+                stack_len += 1;
+            } else {
+                overflow.push((e.kind, e.status));
+            }
+        }
+    }
+    if stack_len == 0 {
         return;
     }
     let after = cx
@@ -369,7 +385,7 @@ fn end_on_body<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
         .orders(object)
         .and_then(|o| o.current.as_ref())
         .map(|c| c.kind);
-    for (kind, status) in ended {
+    for (kind, status) in stack[..stack_len].iter().copied().chain(overflow) {
         match kind {
             ATTACK => attack::attack_end(cx, host, status, after),
             _ if status != SUCCESSFUL => use_ability::use_end(cx, host, after),

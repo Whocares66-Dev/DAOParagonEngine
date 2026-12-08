@@ -97,10 +97,10 @@ fn property_effect(world: &mut World, tables: &dyn Data, creator: u32, id: i32, 
     }
     let scaling = itemprps::scaling_vector(tables, id);
     let mut floats = [itemprps::float0(tables, id), itemprps::float1(tables, id)];
-    match scaling.to_ascii_lowercase().as_str() {
-        "float0" => floats[0] *= power as f32,
-        "float1" => floats[1] *= power as f32,
-        _ => {}
+    if scaling.eq_ignore_ascii_case("float0") {
+        floats[0] *= power as f32;
+    } else if scaling.eq_ignore_ascii_case("float1") {
+        floats[1] *= power as f32;
     }
     let mut e = record::new_effect(world, Some(tables), kind, creator);
     e.duration_type = DURATION_EQUIPPED;
@@ -171,7 +171,8 @@ fn apply_item_properties_in(game: &mut Game<'_>, wearer: u32, item: u32, outer: 
         apply_item_property(game, wearer, item, outer, at);
     }
     // 0x00759A40 does the runes' too (ITEMS.md), passing the outer item on: it creates the runes' effects too.
-    for rune in runes_of(game.world, item) {
+    let (runes, overflow) = collect_runes(game.world, item);
+    for rune in runes.into_iter().chain(overflow) {
         apply_item_properties_in(game, wearer, rune, outer);
     }
 }
@@ -192,17 +193,28 @@ fn unapply_item_properties_in(game: &mut Game<'_>, wearer: u32, item: u32, outer
     if let Some(i) = game.world.item_mut(item) {
         i.props.property_effects.iter_mut().for_each(|e| *e = -1);
     }
-    let ids: Vec<i32> = game.world.effects(wearer).map_or(Vec::new(), |o| {
-        o.valid()
+    let mut stack_ids = [0i32; 4];
+    let mut stack_len = 0usize;
+    let mut overflow_ids = Vec::new();
+    if let Some(o) = game.world.effects(wearer) {
+        for e in o
+            .valid()
             .filter(|e| e.creator == outer && e.duration_type == DURATION_EQUIPPED)
-            .map(|e| e.id)
-            .collect()
-    });
-    for id in ids {
+        {
+            if stack_len < stack_ids.len() {
+                stack_ids[stack_len] = e.id;
+                stack_len += 1;
+            } else {
+                overflow_ids.push(e.id);
+            }
+        }
+    }
+    for id in stack_ids[..stack_len].iter().copied().chain(overflow_ids) {
         life::remove_effect(game, wearer, id);
     }
     // Each rune in +0x4BC that resolves to an item (ITEMS.md).
-    for rune in runes_of(game.world, item) {
+    let (runes, overflow) = collect_runes(game.world, item);
+    for rune in runes.into_iter().chain(overflow) {
         if game.world.item(rune).is_some() {
             unapply_item_properties_in(game, wearer, rune, outer);
         }
@@ -293,7 +305,8 @@ pub(crate) fn item_on_hit(world: &mut World, tables: &dyn Data, creator: u32, ta
     // The raise recurses over the runes (+0x4BC) after the item's own events are posted: the post loop at 0x007581D0
     // ends (0x007581E3, the post `CALL` at 0x00758210) before the rune loop at 0x0075824B, so the item's events run
     // first among those due together.
-    for rune in runes_of(world, item) {
+    let (runes, overflow) = collect_runes(world, item);
+    for rune in runes.into_iter().chain(overflow) {
         item_on_hit(world, tables, creator, target, rune);
     }
 }
@@ -342,6 +355,37 @@ fn runes_iter(world: &World, item: u32) -> impl Iterator<Item = u32> + '_ {
             .copied()
             .filter(move |&r| r != crate::scripting::value::OBJECT_INVALID && r != item)
     })
+}
+
+/// Stack-backed snapshot of an item's attached runes (at most 5 in standard play, overflowing to a `Vec` only beyond
+/// that), so callers that need `&mut World`/`&mut Game` avoid heap allocations on every equip, unequip, or hit.
+struct InlineRunes {
+    buf: [u32; 5],
+    len: usize,
+}
+
+impl IntoIterator for InlineRunes {
+    type Item = u32;
+    type IntoIter = std::iter::Take<std::array::IntoIter<u32, 5>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.buf.into_iter().take(self.len)
+    }
+}
+
+fn collect_runes(world: &World, item: u32) -> (InlineRunes, Vec<u32>) {
+    let mut buf = [0u32; 5];
+    let mut len = 0usize;
+    let mut overflow = Vec::new();
+    for rune in runes_iter(world, item) {
+        if len < buf.len() {
+            buf[len] = rune;
+            len += 1;
+        } else {
+            overflow.push(rune);
+        }
+    }
+    (InlineRunes { buf, len }, overflow)
 }
 
 /// The runes attached to an item (+0x4BC), the empty slots left out.
