@@ -563,7 +563,7 @@ pub fn set_quickslot(f: &mut Functions<'_>, o: u32, slot: i32, ability: i32, tag
         let from = if skill { 9 } else { 0 };
         // `NextFreeQuickslot` (0x0062AD80, 0x0062ADDE): an empty bar answers max(from, 1), so slot 0 is only reached
         // when the bar holds keys above it.
-        let from = if bar.slots.keys().any(|(b, _)| *b == current) {
+        let from = if bar.current_slots().next().is_some() {
             from
         } else {
             from.max(1)
@@ -695,7 +695,7 @@ fn party_quickbar(world: &mut World, o: u32) -> Option<&mut Quickbar> {
     if !has_party_data(world, o) {
         return None;
     }
-    Some(world.interface_mut().quickbars.entry(o).or_default())
+    world.interface_mut().quickbars.get_mut(&o)
 }
 
 /// `CreatureAbilities::RemoveQuickslotsFor` (0x0062BFA0), which `CreatureAbilities::RemoveAbility` (0x0062CF60) runs
@@ -718,10 +718,7 @@ const TRAINING_QUICKSLOT: i32 = 0x428;
 impl Functions<'_> {
     /// A creature's quickbars, where it has them (`has_party_data`).
     pub(crate) fn quickbar(&mut self, o: u32) -> Option<&mut Quickbar> {
-        if !has_party_data(self.game.world, o) {
-            return None;
-        }
-        Some(self.game.world.interface_mut().quickbars.entry(o).or_default())
+        party_quickbar(self.game.world, o)
     }
 }
 
