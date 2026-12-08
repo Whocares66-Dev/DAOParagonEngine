@@ -287,7 +287,13 @@ struct FollowScene<'w, 's> {
 }
 
 /// The party's update runs at the controlled creature's turn, with the walkers as they stand then.
-fn follow_party(scene: Option<FollowScene>, party: Option<ResMut<PartyData>>, mut commands: Commands) {
+fn follow_party(
+    scene: Option<FollowScene>,
+    party: Option<ResMut<PartyData>>,
+    mut scratch_on_screen: Local<std::collections::HashSet<u32>>,
+    mut scratch_motion: Local<std::collections::HashMap<u32, paragon_core::game::party::follow::Motion>>,
+    mut commands: Commands,
+) {
     let (Some(scene), Some(mut party)) = (scene, party) else {
         return;
     };
@@ -300,8 +306,8 @@ fn follow_party(scene: Option<FollowScene>, party: Option<ResMut<PartyData>>, mu
         .iter()
         .find(|(c, _)| c.is_active)
         .and_then(|(c, eye)| Some((c, eye, c.physical_viewport_size()?.as_vec2())));
-    party.on_screen.clear();
-    party.motion.clear();
+    scratch_on_screen.clear();
+    scratch_motion.clear();
     for (entity, drawn, at, walker, parented) in &scene.walkers {
         let Some(id) = drawn.id_in(&scene.ids) else { continue };
         if view.is_some_and(|(camera, eye, size)| {
@@ -314,16 +320,25 @@ fn follow_party(scene: Option<FollowScene>, party: Option<ResMut<PartyData>>, mu
                 crate::camera::projection::is_object_on_screen(camera, eye, size, position, [0.0; 2])
             })
         }) {
-            party.on_screen.insert(id);
+            scratch_on_screen.insert(id);
         }
         if let Some(motion) = leader_motion(walker, at.translation) {
-            party.motion.insert(id, motion);
+            scratch_motion.insert(id, motion);
         }
     }
+    if *scratch_on_screen != party.on_screen {
+        std::mem::swap(&mut party.on_screen, &mut *scratch_on_screen);
+    }
+    if *scratch_motion != party.motion {
+        std::mem::swap(&mut party.motion, &mut *scratch_motion);
+    }
     let seconds = scene.time.delta_secs();
-    let grid = crate::movement::walk::current();
     commands.queue(move |world: &mut World| {
-        let ground = |spot, toward| free_toward(grid.as_deref()?, spot, toward);
+        let grid = std::cell::OnceCell::new();
+        let ground = |spot, toward| {
+            let grid = grid.get_or_init(crate::movement::walk::current);
+            free_toward(grid.as_deref()?, spot, toward)
+        };
         rules::with_game(world, |f| {
             paragon_core::game::party::follow::party_follow(&mut f.game, seconds, Some(&ground));
         });

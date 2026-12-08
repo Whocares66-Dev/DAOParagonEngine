@@ -167,10 +167,18 @@ fn keep_current(world: &World, shown: Option<Res<ShownArea>>) {
     if !rules::has_rules(world) {
         return;
     }
-    let Ok(mut current) = CURRENT.write() else { return };
     let w = rules::rules(world);
     let revision = w.walk_grid_revision();
-    match shown_grid(w, shown.as_deref()) {
+    let grid = shown_grid(w, shown.as_deref());
+    if let Ok(current) = CURRENT.read() {
+        match (&*current, grid) {
+            (Some((r, _)), Some(_)) if *r == revision => return,
+            (None, None) => return,
+            _ => {}
+        }
+    }
+    let Ok(mut current) = CURRENT.write() else { return };
+    match grid {
         Some(grid) if current.as_ref().is_none_or(|(r, _)| *r != revision) => {
             *current = Some((revision, Arc::new(grid.clone())));
         }

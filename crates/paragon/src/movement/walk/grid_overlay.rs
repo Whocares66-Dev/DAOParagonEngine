@@ -155,7 +155,8 @@ pub(super) fn refresh_overlay(
 
 /// A quad a walkable cell, a little above its height so it shows over the floor.
 fn overlay_mesh(grid: &WalkGrid) -> Mesh {
-    let (mut positions, mut indices) = (Vec::new(), Vec::new());
+    let walkable = grid.walkable_count();
+    let (mut positions, mut indices) = (Vec::with_capacity(walkable * 4), Vec::with_capacity(walkable * 6));
     let half = grid.cell * 0.45;
     for row in 0..grid.rows {
         for column in 0..grid.columns {
@@ -238,7 +239,9 @@ pub(crate) fn click_route(
                 } else {
                     paragon_core::world::World::from_ecs_mut(world).with_installed_tables(order);
                 }
-                world.resource_mut::<Route>().start = None;
+                if world.resource::<Route>().start.is_some() {
+                    world.resource_mut::<Route>().start = None;
+                }
             });
             return;
         }
@@ -274,7 +277,8 @@ pub(crate) fn click_route(
             ) {
                 let length: f32 = path.windows(2).map(|w| w[0].distance(w[1])).sum();
                 info!("route to {hit:?}: {} waypoints, {length:.1} m", path.len());
-                route.path = path.glam();
+                route.path.clear();
+                route.path.extend(path.iter().map(|p| p.glam()));
             } else {
                 info!("no route to {hit:?}");
             }
@@ -283,6 +287,9 @@ pub(crate) fn click_route(
 }
 
 pub(super) fn draw_route(route: Res<Route>, mut gizmos: Gizmos) {
+    if route.start.is_none() && route.path.len() < 2 {
+        return;
+    }
     let lift = Vec3::Z * 0.15;
     if let Some(start) = route.start {
         gizmos.sphere(
@@ -291,8 +298,10 @@ pub(super) fn draw_route(route: Res<Route>, mut gizmos: Gizmos) {
             as_stored(Color::srgb(1.0, 0.8, 0.1)),
         );
     }
-    gizmos.linestrip(
-        route.path.iter().map(|p| bevy_space(*p + lift)),
-        as_stored(Color::srgb(1.0, 0.6, 0.1)),
-    );
+    if route.path.len() >= 2 {
+        gizmos.linestrip(
+            route.path.iter().map(|p| bevy_space(*p + lift)),
+            as_stored(Color::srgb(1.0, 0.6, 0.1)),
+        );
+    }
 }

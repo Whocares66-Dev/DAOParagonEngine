@@ -87,15 +87,11 @@ pub(in crate::movement::walk) fn walk(
     });
     pass.bodies.extend(walkers.iter().map(|(entity, naming)| {
         let object = named_in(&ids, naming);
-        HeldBody {
+        WalkEntry {
             entity,
             object,
             creature: object.and_then(|id| objects.entity(id)),
             holder: crate::creature::clipset::rows_holder(entity, naming.0),
-            walker: None,
-            player: None,
-            transitions: None,
-            rows: None,
         }
     }));
 }
@@ -103,8 +99,11 @@ pub(in crate::movement::walk) fn walk(
 #[derive(Default)]
 pub(in crate::movement::walk) struct WalkPass {
     frame: Option<WalkInputs>,
-    bodies: Vec<HeldBody>,
-    empty_rows: PlayingRows,
+    bodies: Vec<WalkEntry>,
+    scratch_walker: Walker,
+    scratch_player: AnimationPlayer,
+    scratch_transitions: ClipSet,
+    scratch_rows: PlayingRows,
     commands: CommandQueue,
 }
 
@@ -134,7 +133,15 @@ impl WalkPass {
         let Some(input) = self.frame.take() else {
             return;
         };
-        let (bodies, queue) = (&mut self.bodies, &mut self.commands);
+        let Self {
+            bodies,
+            scratch_walker,
+            scratch_player,
+            scratch_transitions,
+            scratch_rows,
+            commands: queue,
+            ..
+        } = self;
         let data = InstallData::of(input.install.as_ref().map(|i| &*i.0));
         let frame = WalkFrame {
             dt: input.dt,
@@ -146,35 +153,63 @@ impl WalkPass {
             position_overrides: std::collections::HashMap::new(),
         };
         world.try_resource_scope(|world, mut motions: Mut<ClipMotions>| {
-            for body in &mut *bodies {
-                body.walker = take_body(world, body.entity, |_| Walker::default());
-                body.player = take_body(world, body.entity, |_| AnimationPlayer::default());
-                body.transitions = take_body(world, body.entity, |_| ClipSet::default());
-                body.rows = take_body(world, body.holder, |rows: &PlayingRows| {
-                    let mut empty = self.empty_rows.clone();
-                    *empty.trees_mut() = rows.trees().clone();
-                    empty
-                });
-            }
-            for body in &mut *bodies {
-                if let Some(walker) = body.walker.as_mut() {
-                    let walker = WalkerBody {
-                        entity: body.entity,
-                        object: body.object,
-                        creature: body.creature,
-                        walker,
-                        player: body.player.as_mut(),
-                        transitions: body.transitions.as_mut(),
-                        rows: body.rows.as_mut(),
-                    };
-                    walk_one(world, queue, &mut motions, &frame, walker);
+            for entry in bodies.drain(..) {
+                let Some(mut at) = world.get::<Transform>(entry.entity).copied() else {
+                    continue;
+                };
+                // The creature as the rules have it: `CCCreature::UpdateMovement` (0x006BB890) reads its +0x120 and
+                // +0x130 into the controller's frame, so its controller turns from its orientation vector as the rules
+                // last left it (a script's facing, a jump's). A walker with no creature (a level shown alone) stands
+                // where it is drawn.
+                let mut began_facing = None;
+                if let Some(place) = entry.creature.and_then(|e| world.get::<Place>(e)) {
+                    at.translation = place.position.glam();
+                    at.rotation = yaw_rotation(place.orientation);
+                    began_facing = Some(place.orientation);
                 }
-            }
-            for body in bodies.drain(..) {
-                put_body(world, body.entity, body.walker);
-                put_body(world, body.entity, body.player);
-                put_body(world, body.entity, body.transitions);
-                put_body(world, body.holder, body.rows);
+                // `CCCreature::ThrottleUpdate` (0x006A5200): a throttled frame skips the movement controller (slot
+                // 0x110 of slot 0x160), a passing one is given all the time since the last (creature/update_gate.rs).
+                let gate = world.get::<crate::creature::update_gate::UpdateGate>(entry.entity);
+                let Some(gated_dt) = crate::creature::update_gate::UpdateGate::dt(gate, frame.dt) else {
+                    if let Some(facing) = began_facing
+                        && let Some(mut walker) = world.get_mut::<Walker>(entry.entity)
+                    {
+                        walker.bypass_change_detection().orientation = facing;
+                    }
+                    continue;
+                };
+                if !swap_body(world, entry.entity, scratch_walker) {
+                    continue;
+                }
+                if let Some(facing) = began_facing {
+                    scratch_walker.orientation = facing;
+                }
+                let has_player = swap_body(world, entry.entity, scratch_player);
+                let has_transitions = swap_body(world, entry.entity, scratch_transitions);
+                let has_rows = swap_body(world, entry.holder, scratch_rows);
+                let walker = WalkerBody {
+                    entity: entry.entity,
+                    object: entry.object,
+                    creature: entry.creature,
+                    at,
+                    began_facing,
+                    gated_dt,
+                    walker: scratch_walker,
+                    player: has_player.then_some(scratch_player),
+                    transitions: has_transitions.then_some(scratch_transitions),
+                    rows: has_rows.then_some(scratch_rows),
+                };
+                walk_one(world, queue, &mut motions, &frame, walker);
+                swap_body(world, entry.entity, scratch_walker);
+                if has_player {
+                    swap_body(world, entry.entity, scratch_player);
+                }
+                if has_transitions {
+                    swap_body(world, entry.entity, scratch_transitions);
+                }
+                if has_rows {
+                    swap_body(world, entry.holder, scratch_rows);
+                }
             }
         });
         bodies.clear();
@@ -182,36 +217,39 @@ impl WalkPass {
     }
 }
 
-struct HeldBody {
+struct WalkEntry {
     entity: Entity,
     object: Option<u32>,
     creature: Option<Entity>,
     holder: Entity,
-    walker: Option<Walker>,
-    player: Option<AnimationPlayer>,
-    transitions: Option<ClipSet>,
-    rows: Option<PlayingRows>,
 }
 
-fn take_body<C: Component<Mutability = bevy::ecs::component::Mutable>>(
+fn swap_body<C: Component<Mutability = bevy::ecs::component::Mutable>>(
     world: &mut World,
     entity: Entity,
-    placeholder: impl FnOnce(&C) -> C,
-) -> Option<C> {
-    let mut slot = world.get_mut::<C>(entity)?;
-    let held = placeholder(&slot);
-    Some(std::mem::replace(slot.bypass_change_detection(), held))
+    scratch: &mut C,
+) -> bool {
+    let Some(mut slot) = world.get_mut::<C>(entity) else {
+        return false;
+    };
+    std::mem::swap(slot.bypass_change_detection(), scratch);
+    true
 }
 
-fn put_body<C: Component<Mutability = bevy::ecs::component::Mutable>>(
+fn leave_walker(
     world: &mut World,
     entity: Entity,
-    held: Option<C>,
+    creature: Option<Entity>,
+    object: Option<u32>,
+    translation: Option<Vec3>,
+    orientation: Option<CoreVec3>,
 ) {
-    if let Some(held) = held
-        && let Some(mut slot) = world.get_mut::<C>(entity)
-    {
-        *slot.bypass_change_detection() = held;
+    if let Some(creature) = creature {
+        if let Some(place) = world.get_mut::<Place>(creature) {
+            super::write_place(place, translation, orientation);
+        }
+    } else if object.is_none() {
+        leave(world, entity, None, translation, orientation);
     }
 }
 
@@ -232,6 +270,9 @@ struct WalkerBody<'b> {
     entity: Entity,
     object: Option<u32>,
     creature: Option<Entity>,
+    at: Transform,
+    began_facing: Option<CoreVec3>,
+    gated_dt: f32,
     walker: &'b mut Walker,
     player: Option<&'b mut AnimationPlayer>,
     transitions: Option<&'b mut ClipSet>,
@@ -251,27 +292,11 @@ fn walk_one(
         entity,
         object,
         creature,
+        at,
+        began_facing,
+        gated_dt,
         ..
     } = body;
-    let Some(mut at) = world.get::<Transform>(entity).copied() else {
-        return;
-    };
-    // The creature as the rules have it: `CCCreature::UpdateMovement` (0x006BB890) reads its +0x120 and +0x130 into the
-    // controller's frame, so its controller turns from its orientation vector as the rules last left it (a script's
-    // facing, a jump's). A walker with no creature (a level shown alone) stands where it is drawn.
-    let mut began_facing = None;
-    if let Some(place) = creature.and_then(|e| world.get::<Place>(e)) {
-        at.translation = place.position.glam();
-        at.rotation = yaw_rotation(place.orientation);
-        body.walker.orientation = place.orientation;
-        began_facing = Some(place.orientation);
-    }
-    // `CCCreature::ThrottleUpdate` (0x006A5200): a throttled frame skips the movement controller (slot 0x110 of slot
-    // 0x160), a passing one is given all the time since the last (creature/update_gate.rs).
-    let gate = world.get::<crate::creature::update_gate::UpdateGate>(entity);
-    let Some(gated_dt) = crate::creature::update_gate::UpdateGate::dt(gate, frame.dt) else {
-        return;
-    };
     // A script's facing ask (the facing apply 0x00655170 calls `MovementController::SetDesiredFacing` 0x00A638B0 inside
     // the script's call) is handed to the creature's controller, which makes the call once at this update's head.
     if let Some(mut c) = creature.and_then(|e| world.get_mut::<CreatureData>(e))
@@ -290,14 +315,21 @@ fn walk_one(
     // `CCCreature::UpdateMovement` (0x006BB890) tells the camera rig of the controlled creature's walk: the controller
     // answering false (state 0 with its anim controller still active) clears the trail, answering true with path points
     // and not driven (+0xB24) starts its half second's countdown (camera trail, `paragon_core::camera::Trail`).
-    if controlled_here && let Some(mut camera) = world.get_resource_mut::<crate::camera::GameCamera>() {
-        let camera = &mut *camera;
-        if controlled {
-            if !walker.path.is_empty() && !walker.driven {
-                camera.rig.trail.arm();
+    if controlled_here {
+        let arm = controlled && !walker.path.is_empty() && !walker.driven;
+        let clear = !controlled && walker.anim.held().is_some();
+        if (arm || clear)
+            && let Some(mut camera) = world.get_resource_mut::<crate::camera::GameCamera>()
+        {
+            let mut trail = camera.rig.trail;
+            if arm {
+                trail.arm();
+            } else {
+                trail.clear();
             }
-        } else if walker.anim.held().is_some() {
-            camera.rig.trail.clear();
+            if trail != camera.rig.trail {
+                camera.rig.trail = trail;
+            }
         }
     }
     // What the snap's search reads (`MovementController::IsMoving` 0x00A630E0, World::moving). A way given and not yet
@@ -305,8 +337,10 @@ fn walk_one(
     if let Some(entity) = creature {
         let mut creature = world.entity_mut(entity);
         if moving || walker.is_moving(!creature.contains::<MovementOff>(), drawn) {
-            creature.insert(Moving);
-        } else {
+            if !creature.contains::<Moving>() {
+                creature.insert(Moving);
+            }
+        } else if creature.contains::<Moving>() || creature.contains::<MoveDirection>() {
             creature.remove::<(Moving, MoveDirection)>();
         }
     }
@@ -355,7 +389,7 @@ fn walk_one(
     // (`SetOrientation` 0x00694CE0 writes the frame's copy back), as the end of the world pass copied it before the
     // place was the rules' alone; a vector the update left as it was stays the rules' as they have it.
     if write_facing || began_facing.is_some_and(|began| began != walker.orientation) {
-        leave(world, entity, object, None, Some(walker.orientation));
+        leave_walker(world, entity, creature, object, None, Some(walker.orientation));
     }
 
     // The capsule moved to the frame's place (0x006B6880, at 0x006BBA39) where the controller answered and no clip
@@ -422,11 +456,18 @@ fn walk_one(
     // The controller's move direction (+0x80, creature+0xAB0), which the snap's NearestFree search negates: the step
     // just taken, kept when the creature did not move.
     let stepped = (feet - at.translation).truncate();
-    leave(world, entity, object, Some(feet), None);
+    leave_walker(world, entity, creature, object, Some(feet), None);
     if let Some(entity) = creature
         && stepped.length_squared() > 1e-10
     {
-        world.entity_mut(entity).insert(MoveDirection(stepped.core()));
+        let dir = stepped.core();
+        if let Some(mut existing) = world.get_mut::<MoveDirection>(entity) {
+            if existing.0 != dir {
+                existing.0 = dir;
+            }
+        } else {
+            world.entity_mut(entity).insert(MoveDirection(dir));
+        }
     }
 }
 

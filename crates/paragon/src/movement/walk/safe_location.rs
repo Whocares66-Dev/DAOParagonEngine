@@ -59,6 +59,9 @@ pub fn get_safe_location(grid: &WalkGrid, at: [f32; 3], ask: SafeLocationAsk, pr
 /// is the creature's).
 pub(crate) fn ray_clear(ground: Option<&Ground>, probe: &SafeProbe, at: [f32; 3]) -> bool {
     const LIFT: f32 = paragon_core::world::placement::RAY_LIFT;
+    if !probe.creatures_clear(Vec2::new(at[0], at[1]).core()) {
+        return false;
+    }
     let s = probe.half;
     let from = [at[0] - s, at[1] - s, at[2] + LIFT];
     let to = [at[0] + s, at[1] + s, at[2] + 2.0 * s + LIFT];
@@ -67,16 +70,15 @@ pub(crate) fn ray_clear(ground: Option<&Ground>, probe: &SafeProbe, at: [f32; 3]
     let along = |c: Placed| crate::movement::ground::controller_geometry(c).raycast(from, direction.to_array(), reach);
     // The closest hit alone decides (0x0067D0A9: the scene's closest-hit ray): the segment passes where nothing is hit,
     // or the hit has the controller flag 0x10 and the mover's id (0x0067D0C9, 0x0067D0D7), the mover's own controller.
-    let level = ground.and_then(|g| g.segment_hit_distance(from, to));
-    let others = probe.others.iter().filter_map(|&c| along(c)).min_by(f32::total_cmp);
     let mover = probe.mover.and_then(along);
-    let blocked_by = [level, others].into_iter().flatten().min_by(f32::total_cmp);
-    let passes = match (blocked_by, mover) {
-        (None, _) => true,
-        (Some(blocker), Some(own)) => own <= blocker,
-        (Some(_), None) => false,
-    };
-    passes && probe.creatures_clear(Vec2::new(at[0], at[1]).core())
+    let blocks = |hit: f32| !matches!(mover, Some(own) if own <= hit);
+    if ground
+        .and_then(|g| g.segment_hit_distance(from, to))
+        .is_some_and(blocks)
+    {
+        return false;
+    }
+    !probe.others.iter().filter_map(|&c| along(c)).any(blocks)
 }
 
 /// Part of `ScriptCommand::ISLOCATIONSAFE`: `ISLOCATIONSAFE`'s test (0x0065AF40 over `CCArea::IsLocationSafe`

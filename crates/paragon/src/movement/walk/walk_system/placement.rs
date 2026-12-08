@@ -25,11 +25,16 @@ pub(crate) fn leave(
         return;
     }
     if let Some(mut drawn) = world.get_mut::<Transform>(entity) {
-        if let Some(translation) = translation {
+        if let Some(translation) = translation
+            && drawn.translation != translation
+        {
             drawn.translation = translation;
         }
         if let Some(orientation) = orientation {
-            drawn.rotation = yaw_rotation(orientation);
+            let rotation = yaw_rotation(orientation);
+            if drawn.rotation != rotation {
+                drawn.rotation = rotation;
+            }
         }
     }
 }
@@ -315,6 +320,39 @@ mod physics_tests {
             capsule,
             Vec3::new(placed.x, placed.y, GROUND_Z),
             "the capsule on the ground"
+        );
+    }
+
+    #[test]
+    fn leave_preserves_standalone_transform_change_tick_when_unchanged() {
+        let mut world = World::new();
+        let translation = Vec3::new(1.0, 2.0, 3.0);
+        let orientation = CoreVec3::Y;
+        let entity = world
+            .spawn(Transform {
+                translation,
+                rotation: yaw_rotation(orientation),
+                ..Default::default()
+            })
+            .id();
+        world.clear_trackers();
+        leave(&mut world, entity, None, Some(translation), Some(orientation));
+        assert_eq!(
+            world
+                .query_filtered::<Entity, Changed<Transform>>()
+                .iter(&world)
+                .count(),
+            0,
+            "unchanged standalone transform is not dirtied"
+        );
+        leave(&mut world, entity, None, Some(translation + Vec3::X), Some(orientation));
+        assert_eq!(
+            world
+                .query_filtered::<Entity, Changed<Transform>>()
+                .iter(&world)
+                .count(),
+            1,
+            "changed standalone transform is dirtied"
         );
     }
 }

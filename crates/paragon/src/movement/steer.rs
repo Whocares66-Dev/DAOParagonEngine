@@ -136,7 +136,7 @@ pub(crate) fn drive_leader(
             *was_paused = true;
             return;
         }
-        if std::mem::take(&mut *was_paused) {
+        if std::mem::take(&mut *was_paused) && PlayerSteering::ends_drive(kept.direction, walker.driven) {
             walker.stop_if_no_input(kept.direction);
         }
         drawn.and_then(|d| scene.ids.get(d.0).ok()).map(|id| id.0)
@@ -188,7 +188,11 @@ pub(crate) fn drive_leader(
         down(NumberedInput::MoveCameraLeft),
         down(NumberedInput::MoveCameraRight),
     );
-    let (unit, length) = read_direction(wanted, &mut scene.game.rig.trail);
+    let mut trail = scene.game.rig.trail;
+    let (unit, length) = read_direction(wanted, &mut trail);
+    if trail != scene.game.rig.trail {
+        scene.game.rig.trail = trail;
+    }
     let direction = kept.limit_turn_rate(unit, scene.time.delta_secs());
     kept.keep_direction(direction, length);
     let camera = camera_angle(scene.game.yaw());
@@ -215,7 +219,10 @@ pub(crate) fn drive_leader(
         });
     } else {
         if let Some(camera) = turn {
-            walker.turning = Some(CoreVec3::from_angle(camera));
+            let facing = CoreVec3::from_angle(camera);
+            if walker.turning != Some(facing) {
+                walker.turning = Some(facing);
+            }
         }
         if let Some(steer) = steer {
             let heading = CoreVec3::from_angle(steer.heading).xy();
@@ -333,11 +340,16 @@ fn drive_scripted(
             )
         });
         if let Some(mut walker) = world.get_mut::<Walker>(entity) {
-            walker.take_move_target(target);
+            let before = walker.move_target;
+            walker.bypass_change_detection().take_move_target(target);
+            if walker.move_target != before {
+                walker.set_changed();
+            }
         }
     }
     if step.ended
         && let Some(mut walker) = world.get_mut::<Walker>(entity)
+        && walker.move_target.is_some()
     {
         walker.clear_move_target();
     }
@@ -489,5 +501,30 @@ mod tests {
         rules::rules_mut(app.world_mut()).set_held(false);
         app.update();
         assert_eq!(app.world().get::<Walker>(controlled).unwrap().motion, Motion::Stopping);
+    }
+
+    #[test]
+    fn idle_steering_does_not_dirty_camera_or_walker() {
+        let mut app = app();
+        let controlled = app
+            .world_mut()
+            .spawn((Transform::default(), Walker::default(), Controlled))
+            .id();
+        app.update();
+        app.world_mut().clear_trackers();
+        app.update();
+        assert!(
+            !app.world().is_resource_changed::<crate::camera::GameCamera>(),
+            "no steering input leaves GameCamera unchanged"
+        );
+        assert_eq!(
+            app.world_mut()
+                .query_filtered::<Entity, Changed<Walker>>()
+                .iter(app.world())
+                .count(),
+            0,
+            "no steering input leaves Walker unchanged"
+        );
+        assert!(app.world().get::<Walker>(controlled).is_some());
     }
 }

@@ -36,7 +36,8 @@ pub(super) fn route_to_walker(route: Res<Route>, mut walkers: Query<&mut Walker,
         return;
     }
     if let Ok(mut walker) = walkers.single_mut() {
-        walker.path = route.path.clone().core();
+        walker.path.clear();
+        walker.path.extend(route.path.iter().copied().map(ToCore::core));
         walker.next = 1;
     }
 }

@@ -271,7 +271,11 @@ pub(super) fn set_transitions(
             }
             _ => 0,
         };
-        walker.anim.on_set_transition(raising, e.row);
+        let before = walker.anim.stop_row();
+        walker.bypass_change_detection().anim.on_set_transition(raising, e.row);
+        if walker.anim.stop_row() != before {
+            walker.set_changed();
+        }
     }
 }
 
@@ -291,13 +295,17 @@ pub(super) fn set_locks(
         let (Some((Some(tree), mut walker)), Some(install)) = (walkers.get_mut(e.entity), install.as_deref()) else {
             continue;
         };
-        walker.anim.on_mvmt_lock(e.locked, |row| {
-            clips
-                .entry((tree.appearance, tree.gender, row))
-                .or_insert_with(|| install.0.anim_clip(tree.appearance, tree.gender, row))
-                .as_deref()
-                .is_some_and(|file| file.eq_ignore_ascii_case(&e.clip))
-        });
+        let Some(held_row) = walker.anim.held().map(|held| held.row) else {
+            continue;
+        };
+        let matches = clips
+            .entry((tree.appearance, tree.gender, held_row))
+            .or_insert_with(|| install.0.anim_clip(tree.appearance, tree.gender, held_row))
+            .as_deref()
+            .is_some_and(|file| file.eq_ignore_ascii_case(&e.clip));
+        if matches {
+            walker.anim.on_mvmt_lock(e.locked, |_| true);
+        }
     }
 }
 

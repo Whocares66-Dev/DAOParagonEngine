@@ -516,10 +516,24 @@ pub fn step_move_weights(
 ) {
     let dt = step.delta_secs();
     for (mut walker, set) in &mut walkers {
-        let Some(weights) = walker.anim.step_weights(dt) else {
+        let Some(before) = walker.anim.weights() else {
             continue;
         };
-        if let Some(mut set) = set {
+        let weights = if dt == 0.0 {
+            before
+        } else {
+            let before_loop = walker.anim.loop_weights();
+            let Some(after) = walker.bypass_change_detection().anim.step_weights(dt) else {
+                continue;
+            };
+            if after != before || walker.anim.loop_weights() != before_loop {
+                walker.set_changed();
+            }
+            after
+        };
+        if !walker.anim.shares().is_empty()
+            && let Some(mut set) = set
+        {
             set.add_shares(
                 walker
                     .anim
@@ -612,5 +626,45 @@ mod tree_weight_tests {
         let (full, _) = one_frame(FRAME);
         let (slowed, _) = one_frame(FRAME * QUARTER);
         assert!((slowed - full * QUARTER).abs() < 1e-6, "{slowed} against {full}");
+    }
+
+    #[test]
+    fn step_move_weights_leaves_idle_and_paused_walkers_unchanged() {
+        let mut world = World::new();
+        let mut clock = Time::<crate::frame::Animation>::default();
+        clock.advance_by(std::time::Duration::from_secs_f32(FRAME));
+        world.insert_resource(clock);
+        let idle = world.spawn((Walker::default(), ClipSet::default())).id();
+        let steady = {
+            let mut walker = Walker::default();
+            walker.anim.set_move_weights(true, 1.0, Some(1.0), Some((0.0, 0.0)));
+            world.spawn((walker, ClipSet::default())).id()
+        };
+        world.clear_trackers();
+        world.run_system_once(step_move_weights).unwrap();
+        assert_eq!(
+            world.query_filtered::<Entity, Changed<Walker>>().iter(&world).count(),
+            0,
+            "idle and steady-state walkers are not dirtied"
+        );
+        assert_eq!(
+            world.query_filtered::<Entity, Changed<ClipSet>>().iter(&world).count(),
+            0,
+            "empty move shares do not dirty ClipSet"
+        );
+        assert!(world.get::<Walker>(idle).is_some());
+        assert!(world.get::<Walker>(steady).is_some());
+
+        // Paused frame (dt = 0) does not dirty a fading walker either.
+        let fading = world.spawn((fading_to_a_run(), ClipSet::default())).id();
+        world.insert_resource(Time::<crate::frame::Animation>::default());
+        world.clear_trackers();
+        world.run_system_once(step_move_weights).unwrap();
+        assert_eq!(
+            world.query_filtered::<Entity, Changed<Walker>>().iter(&world).count(),
+            0,
+            "a zero-dt frame does not dirty a fading walker"
+        );
+        assert!(world.get::<Walker>(fading).is_some());
     }
 }
