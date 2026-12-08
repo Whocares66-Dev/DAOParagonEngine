@@ -381,9 +381,11 @@ pub fn start_up(world: &mut World) {
 fn start_with(world: &mut World, names: Vec<String>) {
     // `PlayStartupMovies` 0x006DC730: false with no list or the no-movies byte set, and the game goes to the start
     // menu.
-    if !rules::rules_mut(world).play_startup_movies(&names) {
+    // Called synchronously by main before schedules run; keep this public startup API intact.
+    let rules = rules::rules_mut(world);
+    if !rules.play_startup_movies(&names) {
         info!("start-up movies: none");
-        rules::rules_mut(world).return_to_start_menu(false);
+        rules.return_to_start_menu(false);
         return;
     }
     let mut movies = world.resource_mut::<Movies>();
@@ -462,25 +464,30 @@ struct PlayFrame<'w, 's> {
     cutscenes: Res<'w, crate::conversation::cutscene::Cutscenes>,
 }
 
-/// The movie mode's update (`GameModeMovie::Update` 0x006DC200): the movie playing ended where it is over, the next one
-/// begun, and the mode finished with the queue empty. Exclusive: the finish is the rules' world's (`Finish` 0x006DC040
-/// asks the start menu, which reads the module); the mode is read first, the movies played, then the finish made.
-fn play(world: &mut World, frame: &mut bevy::ecs::system::SystemState<PlayFrame>) {
-    if !rules::has_rules(world) {
-        return;
-    }
-    // A script's movie plays only in its mode (`GameModeMovie::Update` 0x006DC200 pops the queue): one asked under a
-    // cut or a conversation waits for the mode, which waits on the controller's stack.
-    let movie_mode = rules::rules(world).game_mode_controller().mode() == GameMode::Movie;
-    let Ok(params) = frame.get_mut(world) else {
-        return;
-    };
-    let finished = play_movies(params, movie_mode);
-    frame.apply(world);
-    if finished {
-        // The OnMovie ducking stopped, +0x84 cleared, and the start-up list's start menu asked for once; the request is
-        // taken by the controller's update (CALL 0x00641F9A, `World::tick`).
-        rules::rules_mut(world).finish_movie(); // CALL 0x006DC040 at 0x006DC2F0
+/// Updates movie playback using direct ECS parameters. The rare return to the start menu uses core's
+/// pause and mode-request API after the playback commands have been applied.
+fn play(
+    mut frame: PlayFrame,
+    mode: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
+    mut interface: ResMut<paragon_core::gui::Interface>,
+    mut sounds: MessageWriter<paragon_core::gui::sound::SoundRequest>,
+) {
+    let movie_mode = mode.mode() == GameMode::Movie;
+    let mut commands = frame.commands.reborrow();
+    if play_movies(
+        PlayFrame {
+            commands: commands.reborrow(),
+            ..frame
+        },
+        movie_mode,
+    ) {
+        sounds.write(paragon_core::gui::sound::SoundRequest::Stop {
+            event: paragon_core::audio::ducking::ON_MOVIE.into(),
+        });
+        interface.movie.finish();
+        if std::mem::take(&mut interface.movie.return_to_start_menu) {
+            commands.queue(|world: &mut World| rules::rules_mut(world).return_to_start_menu(false));
+        }
     }
 }
 

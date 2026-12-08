@@ -22,9 +22,9 @@
 
 use crate::audio::mixer::{Listener, Mixer, Spatial, VoiceId, VoiceSpec};
 use crate::audio::soundbank::{EventRef, Part, parts, rand};
-use crate::scripting::rules;
+
 use crate::vector::{ToCore, ToGlam};
-use bevy::ecs::system::{SystemParam, SystemState};
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_assets::AreaSound;
 use paragon_core::audio::event::Repeat;
@@ -118,6 +118,7 @@ impl Object {
 
     /// Its object in the script world, while it is a sound object of the area it was linked in (core's
     /// `World::sound_object_mut`).
+    #[cfg(test)]
     fn world_object<'w>(
         &self,
         world: &'w mut paragon_core::world::World,
@@ -273,7 +274,19 @@ impl Ambience {
     /// many as the own list, else nothing is linked (the load has not made them yet). Whether they are linked. A new
     /// link is the load's end for them: the area's sound objects put in the world
     /// (`CCArea::SetSoundsAndMusicActive(true)` 0x0067C160, core's `set_area_sounds_in_world`).
+    #[cfg(test)]
     pub fn link(&mut self, world: &mut paragon_core::world::World, area: u32, tag: &str, objects: &[u32]) -> bool {
+        if self.linked.is_some() {
+            return true;
+        }
+        if !self.link_objects(area, tag, objects) {
+            return false;
+        }
+        world.set_area_sounds_in_world(area, true);
+        true
+    }
+
+    fn link_objects(&mut self, area: u32, tag: &str, objects: &[u32]) -> bool {
         if self.linked.is_some() {
             return true;
         }
@@ -288,12 +301,12 @@ impl Ambience {
             o.object = Some(id);
         }
         self.linked = Some(area);
-        world.set_area_sounds_in_world(area, true);
         true
     }
 
     /// The flags of the own list's objects as their objects in the script world hold them (the scripts'
     /// `ActivateSoundByTag`, `PlaySoundObject` and `StopSoundObject` change them there), before the tick reads them.
+    #[cfg(test)]
     pub fn follow(&mut self, world: &mut paragon_core::world::World) {
         let Some(area) = self.linked else { return };
         for o in &mut self.objects {
@@ -306,6 +319,7 @@ impl Ambience {
 
     /// The flags the tick changed (its start sets the playing flag, `AIUpdate` 0x007C2150 calling `PlaySoundObject`)
     /// given back to the objects in the script world.
+    #[cfg(test)]
     pub fn give_back(&self, world: &mut paragon_core::world::World) {
         let Some(area) = self.linked else { return };
         for o in &self.objects {
@@ -387,13 +401,10 @@ impl Plugin for AmbiencePlugin {
 
 /// The area shown sets its sound objects (and ends those of the one left).
 ///
-/// Exclusive: the old area's objects are taken out of the world in the rules' world (core's `set_area_sounds_in_world`)
-/// after the area's objects are set (nothing here reads them back).
-fn area_sounds(world: &mut World, frame: &mut SystemState<AreaSounds>) {
+/// The old area's sound components are taken out of the world after the new area's objects are set.
+fn area_sounds(mut f: AreaSounds, mut sounds: SoundObjects) {
     let _phase = paragon_assets::profile::phase("sys ambience::area_sounds");
-    let has_rules = rules::has_rules(world);
     let left = {
-        let Ok(mut f) = frame.get_mut(world) else { return };
         if !f.shown.is_changed() {
             return;
         }
@@ -480,8 +491,8 @@ fn area_sounds(world: &mut World, frame: &mut SystemState<AreaSounds>) {
         ambience.area = area.tag.clone();
         left
     };
-    if has_rules && let Some(area) = left {
-        rules::rules_mut(world).set_area_sounds_in_world(area, false);
+    if let Some(area) = left {
+        sounds.set_in_world(area, false);
     }
 }
 
@@ -493,47 +504,101 @@ struct AreaSounds<'w> {
     mixer: ResMut<'w, Mixer>,
 }
 
-/// Exclusive: the area's own objects follow their objects in the rules' world and give their flags back to them (core's
-/// `sound_object_mut`), with the ambience and the mixer scoped out of the world for the frame.
-fn play_sounds(world: &mut World, frame: &mut SystemState<SoundsFrame>) {
-    if !rules::has_rules(world) {
+/// Links and updates the area's sound components, then plays them through the mixer.
+fn play_sounds(
+    frame: SoundsFrame,
+    mut ambience: ResMut<Ambience>,
+    mut mixer: ResMut<Mixer>,
+    mode: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
+    mut random: ResMut<paragon_core::random::Randoms>,
+    mut sounds: SoundObjects,
+) {
+    let _phase = paragon_assets::profile::phase("sys ambience::play_sounds");
+    if ambience.linked.is_none()
+        && let Some((area, kept)) = frame.shown_area.as_ref().and_then(|s| s.0).zip(frame.kept.as_ref())
+        && let Some(kept) = kept.0.get(&area)
+        && ambience.link_objects(area, &kept.area.tag, &kept.sounds)
+    {
+        sounds.set_in_world(area, true);
+    }
+    if let Some(area) = ambience.linked {
+        for o in &mut ambience.objects {
+            if let Some(w) = o.object.and_then(|id| sounds.get_mut(id, area)) {
+                o.sound.active = w.active;
+                o.started = w.playing;
+                o.in_world = w.in_world;
+            }
+        }
+    }
+    if !frame.listener.placed {
         return;
     }
-    let mode = rules::rules(world).game_mode_controller().mode();
-    let _phase = paragon_assets::profile::phase("sys ambience::play_sounds");
-    let (seconds, listener) = {
-        let Ok(f) = frame.get(world) else { return };
-        (f.time.delta_secs(), *f.listener)
-    };
-    world.resource_scope(|world, mut ambience: Mut<Ambience>| {
-        // The own list's objects follow their objects in the script world, once the area's load has made them.
-        // A list linked already stays as it is (`Ambience::link`).
-        let linked = ambience
-            .linked
-            .is_none()
-            .then(|| frame.get(world).ok())
-            .flatten()
-            .and_then(|f| {
-                f.shown_area
-                    .as_ref()
-                    .and_then(|s| s.0)
-                    .zip(f.kept.as_ref())
-                    .and_then(|(area, kept)| kept.0.get(&area).map(|k| (area, k.area.tag.clone(), k.sounds.clone())))
-            });
-        if let Some((area, tag, sounds)) = linked {
-            ambience.link(rules::rules_mut(world), area, &tag, &sounds);
+    play(
+        &mut random,
+        &mut ambience,
+        &mut mixer,
+        &frame.listener,
+        frame.time.delta_secs(),
+        mode.mode(),
+    );
+    if let Some(area) = ambience.linked {
+        for o in &ambience.objects {
+            if let Some(mut w) = o.object.and_then(|id| sounds.get_mut(id, area)) {
+                (w.active, w.playing) = (o.sound.active, o.started);
+            }
         }
-        world.resource_scope(|world, mut mixer: Mut<Mixer>| {
-            play(
-                rules::rules_mut(world),
-                &mut ambience,
-                &mut mixer,
-                &listener,
-                seconds,
-                mode,
-            );
-        });
-    });
+    }
+}
+
+/// Sound flags reached by object id, with the same kind and area gates as core's sound-object helpers.
+#[derive(SystemParam)]
+struct SoundObjects<'w, 's> {
+    table: Option<Res<'w, paragon_core::world::state::object_table::Objects>>,
+    objects: Query<'w, 's, &'static paragon_core::world::state::object::Object>,
+    sounds: Query<
+        'w,
+        's,
+        (
+            Option<&'static paragon_core::world::state::object::Object>,
+            &'static paragon_core::world::state::object::place::Place,
+            &'static mut paragon_core::world::objects::sound::Sound,
+        ),
+    >,
+}
+
+impl SoundObjects<'_, '_> {
+    fn get_mut(&mut self, id: u32, area: u32) -> Option<Mut<'_, paragon_core::world::objects::sound::Sound>> {
+        let entity = self.table.as_ref()?.entity(id)?;
+        let (_, place, sound) = self.sounds.get_mut(entity).ok()?;
+        (place.area == area).then_some(sound)
+    }
+
+    fn set_in_world(&mut self, area: u32, in_world: bool) {
+        use paragon_core::world::state::object::ObjectType;
+        let Some(entity) = self.table.as_ref().and_then(|t| t.entity(area)) else {
+            return;
+        };
+        if !self.objects.get(entity).is_ok_and(|o| o.kind == ObjectType::Area) {
+            return;
+        }
+        let Some(table) = &self.table else { return };
+        for (_, entity) in table.iter() {
+            let Ok((object, place, mut sound)) = self.sounds.get_mut(entity) else {
+                continue;
+            };
+            if object.is_none_or(|o| o.kind != ObjectType::Sound) || place.area != area {
+                continue;
+            }
+            let mut state = SoundObjectState {
+                active: sound.active,
+                playing: sound.playing,
+                in_world: sound.in_world,
+                has_instance: sound.in_world,
+            };
+            state.set_in_world(in_world);
+            (sound.playing, sound.in_world) = (state.playing, state.in_world);
+        }
+    }
 }
 
 /// What the ambience's frame reads of the app: the clock, the listener, the area shown and the areas' objects kept.
@@ -547,14 +612,13 @@ struct SoundsFrame<'w> {
 
 /// The area's own objects followed from the rules' world, ticked and played by the mixer, and their flags given back.
 fn play(
-    world: &mut paragon_core::world::World,
+    random: &mut paragon_core::random::Randoms,
     ambience: &mut Ambience,
     mixer: &mut Mixer,
     listener: &Listener,
     seconds: f32,
     mode: GameMode,
 ) {
-    ambience.follow(world);
     if !listener.placed {
         return;
     }
@@ -577,7 +641,7 @@ fn play(
         let Some(event) = o.event.clone() else { continue };
         // A sounds region's object is placed by its own tick, the C runtime's rand() drawn for its timer.
         let range = o.range();
-        o.pannable_ai_update(seconds, mixer.mode, listener, range, || world.random_mut().crt_rand());
+        o.pannable_ai_update(seconds, mixer.mode, listener, range, || random.crt_rand());
         let at = o.heard;
         let d = at.distance(listener.at);
         // Sounding is the event's, FMOD's: an active object, or one a script played (PlaySoundObject leaves Active
@@ -695,7 +759,6 @@ fn play(
             r.next_at = None;
         }
     }
-    ambience.give_back(world);
 }
 
 /// The area's reverb each frame, after the listener is placed (`CClientExoApp::UpdateSound` 0x005D54B0 runs after
@@ -742,6 +805,7 @@ pub(crate) fn listener_reverb(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::ecs::system::RunSystemOnce;
 
     fn object(tag: &str, trigger: Option<usize>) -> Object {
         Object {
@@ -822,5 +886,23 @@ mod tests {
         ambience.give_back(&mut world);
         let sound = world.sound(amb).cloned().unwrap();
         assert_eq!((sound.active, sound.playing), (true, true));
+        // Exercise the parallel system's component access against the same core-created objects.
+        let mut app = App::new();
+        crate::scripting::rules::rules_into(app.world_mut(), world);
+        app.world_mut()
+            .run_system_once(move |mut sounds: SoundObjects| {
+                assert!(sounds.get_mut(amb, module).is_none(), "another area's sound is refused");
+                sounds.set_in_world(module, false);
+                assert!(sounds.get_mut(amb, area).unwrap().in_world, "a non-area is ignored");
+                sounds.set_in_world(area, false);
+                {
+                    let sound = sounds.get_mut(amb, area).unwrap();
+                    assert!(!sound.in_world && !sound.playing && sound.active);
+                }
+                sounds.set_in_world(area, true);
+                let sound = sounds.get_mut(amb, area).unwrap();
+                assert!(sound.in_world && !sound.playing && sound.active);
+            })
+            .unwrap();
     }
 }
