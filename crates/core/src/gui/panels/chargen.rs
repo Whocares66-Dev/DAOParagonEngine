@@ -24,7 +24,7 @@ impl Tree {
             return Some(None);
         };
         Some(with_parts(tail, |parts| match parts {
-            ["Stats", rest @ ..] => chain_field(self, rest),
+            ["Stats", "SkillChains" | "SpellChains" | "TalentChains", ..] => chain_field(self, &parts[1..]),
             ["ID"] => Some(self.levelup.to_string()),
             rest => self.member(at, rest),
         }))
@@ -52,7 +52,7 @@ impl Tree {
         let m = self.chargen_creature.as_ref()?;
         Some(with_parts(tail, |parts| match parts {
             // The lists FindAbilityChains made for it, as the level-up's.
-            ["Stats", rest @ ..] => chain_field(self, rest),
+            ["Stats", "SkillChains" | "SpellChains" | "TalentChains", ..] => chain_field(self, &parts[1..]),
             rest => self.member_fields(m, false, rest),
         }))
     }
