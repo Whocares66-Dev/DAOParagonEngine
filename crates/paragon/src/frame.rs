@@ -44,6 +44,7 @@
 //! shown is one frame behind the input read, in the exe as here.
 
 use bevy::prelude::*;
+use paragon_plugin::{ModStage, ParagonModHostPlugin};
 
 /// The input's messages turned into orders (F1, `DispatchInput` 0x00412EB0), before the world pass.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
@@ -141,12 +142,23 @@ pub struct FrameOrderPlugin;
 
 impl Plugin for FrameOrderPlugin {
     fn build(&self, app: &mut App) {
+        if !app.is_plugin_added::<ParagonModHostPlugin>() {
+            app.add_plugins(ParagonModHostPlugin);
+        }
         app.init_resource::<Time<Frame>>()
             .init_resource::<Time<Animation>>()
             .init_resource::<Time<Virtual>>()
             .configure_sets(
                 Update,
                 (InputDispatchSet, WorldPassSet, ModeUpdateSet, InterfaceUpdateSet).chain(),
+            )
+            .configure_sets(
+                Update,
+                (
+                    ModStage::PreWorldTick.after(InputDispatchSet),
+                    WorldPassSet.in_set(ModStage::WorldTick),
+                    ModStage::PostWorldTick.before(ModeUpdateSet),
+                ),
             )
             .configure_sets(Update, FrameStepSet.after(ModeUpdateSet).before(InterfaceUpdateSet))
             .add_systems(Update, frame_step.in_set(FrameStepSet))
@@ -834,5 +846,29 @@ mod tests {
             .try_schedule_scope(crate::scripting::world_pass::FrameSwitched, |world, schedule| {
                 check(schedule, world);
             });
+    }
+
+    #[test]
+    fn mod_stages_bracket_world_pass_between_input_and_mode_update() {
+        #[derive(Resource, Default)]
+        struct Log(Vec<&'static str>);
+
+        let mut app = App::new();
+        app.init_resource::<Log>().add_plugins(FrameOrderPlugin).add_systems(
+            Update,
+            (
+                (|mut log: ResMut<Log>| log.0.push("input")).in_set(InputDispatchSet),
+                (|mut log: ResMut<Log>| log.0.push("pre_mod")).in_set(ModStage::PreWorldTick),
+                (|mut log: ResMut<Log>| log.0.push("world_pass")).in_set(WorldPassSet),
+                (|mut log: ResMut<Log>| log.0.push("post_mod")).in_set(ModStage::PostWorldTick),
+                (|mut log: ResMut<Log>| log.0.push("mode")).in_set(ModeUpdateSet),
+            ),
+        );
+        app.world_mut().run_schedule(Update);
+        assert!(app.world().contains_resource::<paragon_plugin::ModRegistry>());
+        assert_eq!(
+            app.world().resource::<Log>().0,
+            vec!["input", "pre_mod", "world_pass", "post_mod", "mode"]
+        );
     }
 }

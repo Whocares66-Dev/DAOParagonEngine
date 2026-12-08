@@ -24,6 +24,7 @@ serde_json = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 paragon-assets.workspace = true
 paragon-core.workspace = true
+paragon-plugin.workspace = true
 paragon-data.workspace = true
 paragon-formats.workspace = true
 paragon-convert.workspace = true
