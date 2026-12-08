@@ -7,6 +7,7 @@ use bevy::prelude::*;
 use paragon_assets::save::{DataArrays, SavedCommand, SavedSubaction, SavedTacticEntry, SavedTactics};
 use paragon_core::ai::tactics::party_tactics::PartyTactics;
 use paragon_core::ai::tactics::saved::{TacticRowRecord, TacticsRecord};
+use paragon_core::game::data_arrays::Lists;
 use paragon_core::{
     game::commands::{CommandData, Subaction},
     world::World,
@@ -14,12 +15,11 @@ use paragon_core::{
 
 /// The shim's record as core's.
 fn record(c: &SavedCommand) -> paragon_core::game::commands::saved::SavedCommand {
-    let d = &c.data;
     paragon_core::game::commands::saved::SavedCommand {
         kind: c.kind,
         is_static: c.is_static,
         player_issued: c.player_issued,
-        data: paragon_data::saved_effects::core_arrays(d),
+        data: paragon_data::saved_effects::core_arrays(&c.data),
     }
 }
 
@@ -29,7 +29,28 @@ fn saved(c: paragon_core::game::commands::saved::SavedCommand) -> SavedCommand {
         kind: c.kind,
         is_static: c.is_static,
         player_issued: c.player_issued,
-        data: paragon_data::saved_effects::saved_arrays(&c.data),
+        data: saved_arrays(c.data),
+    }
+}
+
+fn saved_arrays(data: paragon_core::game::data_arrays::DataArrays) -> DataArrays {
+    let lists = Lists::from(data);
+    DataArrays {
+        ints: lists.ints,
+        floats: lists.floats,
+        bools: lists.flags,
+        objects: lists.objects,
+        strings: lists.strings,
+        vectors: lists
+            .vectors
+            .into_iter()
+            .map(paragon_core::math::Vec3::to_array)
+            .collect(),
+        quaternions: lists
+            .quaternions
+            .into_iter()
+            .map(paragon_core::math::Quat::to_array)
+            .collect(),
     }
 }
 
@@ -64,11 +85,16 @@ pub fn restore_commands(
     queued: &[SavedCommand],
     subactions: Option<&[SavedSubaction]>,
 ) {
-    let queued: Vec<_> = queued.iter().map(record).collect();
-    world.load_commands(
+    let Some(place) = world.place(object) else { return };
+    if current.is_none() && queued.is_empty() {
+        return;
+    }
+    let (area, facing) = (place.area, place.facing());
+    let decode = |c| command_from_saved(c, area, facing);
+    world.restore_commands(
         object,
-        current.map(record).as_ref(),
-        &queued,
+        current.map(decode),
+        queued.iter().map(decode).collect(),
         subactions.map(|l| l.iter().map(subaction_from_saved).collect()),
     );
 }
@@ -87,11 +113,11 @@ pub fn commands_of(
     (
         queue.into_iter().map(saved).collect(),
         current.map(saved),
-        subs.map(|l| l.iter().map(subaction_to_saved).collect()),
+        subs.map(|l| l.into_iter().map(subaction_to_saved).collect()),
     )
 }
 
-fn subaction_to_saved(s: &Subaction) -> SavedSubaction {
+fn subaction_to_saved(s: Subaction) -> SavedSubaction {
     let bools = paragon_core::game::carry_out::saved_subaction_flags(s.kind, s.data.flags());
     SavedSubaction {
         kind: s.kind,
@@ -103,7 +129,7 @@ fn subaction_to_saved(s: &Subaction) -> SavedSubaction {
         delay_ms: s.delay_ms,
         data: DataArrays {
             bools,
-            ..paragon_data::saved_effects::saved_arrays(&s.data)
+            ..saved_arrays(s.data)
         },
     }
 }
@@ -123,7 +149,7 @@ fn row_record(e: &SavedTacticEntry) -> TacticRowRecord {
     }
 }
 
-fn saved_row(r: &TacticRowRecord) -> SavedTacticEntry {
+fn saved_row(r: TacticRowRecord) -> SavedTacticEntry {
     SavedTacticEntry {
         target_object: r.target_follower,
         condition_object: r.condition_follower,
@@ -132,8 +158,8 @@ fn saved_row(r: &TacticRowRecord) -> SavedTacticEntry {
         condition: r.condition,
         command: r.command,
         command_param: r.command_param,
-        item_tag: r.item_tag.clone(),
-        item_resref: r.item_resref.clone(),
+        item_tag: r.item_tag,
+        item_resref: r.item_resref,
     }
 }
 
@@ -164,12 +190,12 @@ pub fn tactics_of(world: &World, object: u32) -> Option<SavedTactics> {
         dirty: r.edited,
         preset_type: r.preset_kind,
         preset_index: r.preset_index,
-        entries: r.rows.iter().map(saved_row).collect(),
+        entries: r.rows.into_iter().map(saved_row).collect(),
         preset_list: r.preset_ids,
         custom: r
             .custom_slots
-            .iter()
-            .map(|slot| slot.iter().map(saved_row).collect())
+            .into_iter()
+            .map(|slot| slot.into_iter().map(saved_row).collect())
             .collect(),
     })
 }
@@ -211,7 +237,7 @@ mod tests {
         };
         let sub = subaction_from_saved(&saved);
         assert_eq!(sub.data.flags(), [2, 0, 1]);
-        assert_eq!(subaction_to_saved(&sub).data.bools, [2, 0, 1]);
+        assert_eq!(subaction_to_saved(sub).data.bools, [2, 0, 1]);
     }
 
     /// vectors bit for bit.
@@ -258,7 +284,7 @@ mod tests {
             }
             .into(),
         };
-        let saved = subaction_to_saved(&sub);
+        let saved = subaction_to_saved(sub);
         assert_eq!(
             (saved.kind, saved.flag, saved.interruptable),
             (paragon_core::game::commands::SUBACTION_WAIT, true, 3)
@@ -288,7 +314,7 @@ mod tests {
             .into(),
             ..Subaction::default()
         };
-        assert_eq!(subaction_to_saved(&sub).data.bools, [0, 1]);
+        assert_eq!(subaction_to_saved(sub.clone()).data.bools, [0, 1]);
         assert_eq!(
             sub.data.flags().iter().map(|f| *f != 0).collect::<Vec<_>>(),
             [true, true]

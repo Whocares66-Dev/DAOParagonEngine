@@ -3,14 +3,19 @@
 use crate::save::savegame::saved_objects::{apply_creature, item_of, restore_quickbars, set_vars};
 use bevy::prelude::*;
 use paragon_assets::save::{Save, SavedCreature};
+use paragon_core::conversation::state::ConversationState;
+use paragon_core::game::party::PartyData;
+use paragon_core::gui::Interface;
 use paragon_core::scripting::commands::Functions;
 use paragon_core::world::World;
+use paragon_core::world::plots::Plots;
+use paragon_core::world::state::death_effect::Deaths;
 use paragon_core::world::state::object::ObjectType;
+use paragon_core::world::state::timer::WorldClock;
 
-/// The cheat flag the save carries (the version struct's SavegameCheatUsed 16007 = 0x3E87, which `SetCheatUsedFlag`
-/// 0x00643570 sets on the game's save and nothing clears): the game goes on having used a cheat, and saves it so.
+/// The save's version struct carries the cheat flag (16007), which SetCheatUsedFlag (0x00643570) sets.
 fn restore_cheat(world: &mut World, save: &Save) {
-    world.interface_mut().cheat_used = save.cheat_used;
+    world.ecs_mut().resource_mut::<Interface>().cheat_used = save.cheat_used;
 }
 
 /// The player's map settings from the save's PlayerChar (`CCPlayer::LoadFromSavegame` 0x0069DBB0): with its MapZoom
@@ -19,15 +24,16 @@ fn restore_cheat(world: &mut World, save: &Save) {
 /// the original always has them; one of Paragon's own from before carries a new party's, which the load's own
 /// `CreateParty` (0x0069D200) left.
 fn restore_map_settings(world: &mut World, save: &Save) {
-    world.interface_mut().map_zoom = save.map_zoom;
-    world.interface_mut().legend_visible = save.map_legend;
+    let mut interface = world.ecs_mut().resource_mut::<Interface>();
+    interface.map_zoom = save.map_zoom;
+    interface.legend_visible = save.map_legend;
 }
 
 /// The corpse decay's total time as the save kept it (SavegameCreatureTimeBeforeDecay, ms; what script command 702
 /// set); a save with none leaves the world's default.
 fn restore_decay(world: &mut World, save: &Save) {
     if let Some(ms) = save.campaign.creature_time_before_decay {
-        world.deaths_mut().decay.total_ms = f64::from(ms);
+        world.ecs_mut().resource_mut::<Deaths>().decay.total_ms = f64::from(ms);
     }
 }
 
@@ -97,7 +103,7 @@ fn module_made(
 ) -> World {
     let mut world = crate::scripting::world_of_campaign(game, install);
     let (now, frame_clock) = clocks;
-    world.clock_mut().now = now;
+    world.ecs_mut().resource_mut::<WorldClock>().now = now;
     if let Some(total) = frame_clock {
         world.set_frame_clock(total);
     }
@@ -173,8 +179,8 @@ fn read_module_state(
         story_text: save.campaign.journal_story_text.unwrap_or(u32::MAX),
         active_quest: save.campaign.journal_marked.clone(),
     };
+    let data = crate::scripting::install_data::InstallData::new(install, Some(talks));
     {
-        let data = crate::scripting::install_data::InstallData::new(install, Some(talks));
         let mut f = paragon_core::scripting::delivery::functions(world);
         f.game.tables = Some(&data);
         f.read_journal_from_save(journal);
@@ -190,9 +196,9 @@ fn read_module_state(
     // (`LoadArmyInfosFromGda` 0x006FDA30), so a saved action the list lacks is passed by and SetPlotActionSet builds
     // the shown list at once. DAOLib's record carries Updated as a byte with no word of its presence: it is read as
     // present.
-    let data = crate::scripting::install_data::InstallData::new(install, Some(talks));
-    world.plots_mut().actions.load_army_infos_from_gda(&data);
-    world.plots_mut().actions.army_control_read_from_save(
+    let actions = &mut world.ecs_mut().resource_mut::<Plots>().into_inner().actions;
+    actions.load_army_infos_from_gda(&data);
+    actions.army_control_read_from_save(
         &save.campaign.plot_actions,
         set.is_none() || save.campaign.plot_actions_enabled,
         set.unwrap_or(0),
@@ -243,7 +249,8 @@ fn read_party(
     save: &Save,
 ) {
     world
-        .conversation_state_mut()
+        .ecs_mut()
+        .resource_mut::<ConversationState>()
         .lines_spoken
         .extend(save.party.seen_lines.iter().copied());
     let (hero, party) = (world.hero(), world.party());
@@ -251,7 +258,8 @@ fn read_party(
     crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
         let h = &save.hero;
         // The pool: each member where it was, in the party or out of it.
-        let mut barred = vec![(hero, h)];
+        let mut barred = Vec::with_capacity(save.party.pool.len() + 1);
+        barred.push((hero, h));
         for m in &save.party.pool {
             let id = f.game.world.add_as(
                 Some(m.id),
@@ -372,12 +380,10 @@ fn restore_hero(f: &mut Functions<'_>, hero: u32, h: &SavedCreature) {
     // saved ACTIVE or LOCKED_ACTIVE, which the creature's read puts back in play (`load_from_struct_active`,
     // 0x006BEA6D).
     apply_creature(f, hero, h);
-    if let Some(o) = f.game.world.script_state_mut(hero) {
-        o.script = if h.event_script.is_empty() {
-            o.script.clone()
-        } else {
-            h.event_script.clone()
-        };
+    if !h.event_script.is_empty()
+        && let Some(o) = f.game.world.script_state_mut(hero)
+    {
+        o.script.clone_from(&h.event_script);
     }
     // The end of the hero's `CCCreature::Load` (0x006ABDC0, from `LoadCreatureFromTemplate` at 0x0069D834) over the
     // saved record: `OnCreated` (0x006C2010, slot 0x1D8 at 0x006AC060), its melee rings built for the appearance the
@@ -435,9 +441,8 @@ pub fn import_hero(
         });
         true
     };
-    let cache = crate::scripting::ScriptCache::default();
-    let saved_plots: Vec<_> = save.party.plots.iter().map(|p| (p.guid.clone(), p.words)).collect();
     let load_party = |w: &mut World| {
+        let saved_plots: Vec<_> = save.party.plots.iter().map(|p| (p.guid.clone(), p.words)).collect();
         crate::scripting::install_data::with_install_data(w, install, |f| {
             f.load_plots_from_save(&saved_plots, &save.party.unread_codex);
         });
@@ -458,7 +463,9 @@ pub fn import_hero(
 /// The party's own settings, its stored items and its newly acquired items, as `CCParty::Load` (0x00637D50) reads them
 /// once the pool and the backpack are back.
 pub(crate) fn restore_party_settings(world: &mut World, p: &paragon_assets::save::SavedParty) {
-    world.interface_mut().party_picker = p.picker_gui_status;
+    let ecs = world.ecs_mut();
+    ecs.resource_mut::<Interface>().party_picker = p.picker_gui_status;
+    let party = ecs.resource_mut::<PartyData>().into_inner();
     // The party's settings as `CCParty::Load` (0x00637D50) reads them after the lines seen: AutoLevelDefault (16291),
     // QuickbarLocked (16292), HoldPositions (16293), RunInDriveMode (16294), QuickbarExpandValue (16310), the picker's
     // status (above) and the backpack's sort (16299); then the stored items (16288, the map at +0x434 keyed by item)
@@ -466,30 +473,30 @@ pub(crate) fn restore_party_settings(world: &mut World, p: &paragon_assets::save
     // Each flag only where the save has its field (a HasField gate before each: 0x00637FFE for AutoLevelDefault,
     // QuickbarLocked and HoldPositions, 0x006380DF for RunInDriveMode); else the party's value stays.
     if let Some(v) = p.auto_level_default {
-        world.party_state_mut().auto_level_default = v;
+        party.auto_level_default = v;
     }
     if let Some(v) = p.quickbar_locked {
-        world.party_state_mut().quickbar_locked = v;
+        party.quickbar_locked = v;
     }
     if let Some(v) = p.hold_positions {
-        world.party_state_mut().hold = v;
+        party.hold = v;
     }
     if let Some(v) = p.run_in_drive_mode {
-        world.party_state_mut().run = v;
+        party.run = v;
     }
     // `CCParty::Load` (0x00637D50) sets the quickbar's expand value only where the save has the field set (`HasField`
     // and not `IsFieldUnset` of 0x3FB6) and the backpack's sort mode only where its field is not unset (0x3FAB), else
     // the party keeps what it has. The record carries neither field's presence, so both are assigned: the same result,
     // since a load reads into a party just made, whose values are the 0 an absent field gives here.
-    world.party_state_mut().quickbar_expand = p.quickbar_expand;
-    world.party_state_mut().backpack_sort = p.backpack_sort;
+    party.quickbar_expand = p.quickbar_expand;
+    party.backpack_sort = p.backpack_sort;
     for s in &p.stored_items {
         let at = paragon_core::game::party::stored_items::StoredItem {
             owner: s.owner,
             slot: s.slot,
             weapon_set: s.weapon_set,
         };
-        world.party_state_mut().stored_items.insert(s.item, at);
+        party.stored_items.insert(s.item, at);
     }
     for &id in &p.new_items {
         if let Some(item) = world.item_mut(id) {
@@ -650,7 +657,7 @@ mod tests {
         save.world_timer = (SAVED_DAY, SAVED_MS);
         save.events = events;
         let mut world = World::default();
-        world.clock_mut().now = 50.0;
+        world.ecs_mut().resource_mut::<WorldClock>().now = 50.0;
         world.set_clocks(SAVED_DAY, SAVED_MS, 0.0);
         restore_events(&mut world, &save);
         world
@@ -672,9 +679,9 @@ mod tests {
             Some(script_event(81, "gen00pt_test", floats)),
         )]);
         assert_eq!(world.queue_len(), 1);
-        world.clock_mut().now = 52.4;
+        world.ecs_mut().resource_mut::<WorldClock>().now = 52.4;
         assert!(world.next_due().is_none());
-        world.clock_mut().now = 52.6;
+        world.ecs_mut().resource_mut::<WorldClock>().now = 52.6;
         let due = world.next_due().expect("due 2.5 s after the load");
         assert_eq!((due.event.kind, due.event.creator, due.event.target), (81, 7, 9));
         assert_eq!(due.event.data.floats(), vec![1.013]);

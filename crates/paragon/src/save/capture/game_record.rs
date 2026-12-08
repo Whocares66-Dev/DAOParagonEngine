@@ -12,8 +12,12 @@ use paragon_assets::save::{
     DataArrays, Save, SavedArea, SavedCampaign, SavedCommand, SavedCreature, SavedEvent, SavedParty, SavedPlaceable,
     SavedPlot, SavedScriptEvent, SavedSubaction,
 };
+use paragon_core::game::party::PartyData;
+use paragon_core::gui::Interface;
 use paragon_core::world::World;
-use paragon_core::world::state::object::ObjectType;
+use paragon_core::world::plots::Plots;
+use paragon_core::world::state::object::{Object, ObjectType};
+use paragon_core::world::state::object_table::Objects;
 
 /// The tests' [`capture_of_kind`]: a manual save's, with no tables.
 #[cfg(test)]
@@ -61,27 +65,37 @@ pub fn capture_of_kind(
     let lead = entry
         .as_ref()
         .and_then(|e| world.place(e.creature))
-        .or_else(|| world.place(paragon_core::game::party::selection::controlled(world.party_state())))
+        .or_else(|| {
+            world.place(paragon_core::game::party::selection::controlled(
+                world.ecs().resource::<PartyData>(),
+            ))
+        })
         .unwrap_or(h);
-    let here = world.get(h.area).map_or_default(|a| a.tag.clone());
     // The areas the script world has objects of: each as a saved struct, the list's in its order (`WriteNextAreaToSave`
     // 0x006FA5C0, the worker's step 3), any other by id; the base's others kept.
     let mut area_objects = paragon_core::world::transition::areas_in_list_order(world);
-    let mut others: Vec<u32> = world
-        .ids()
-        .into_iter()
-        .filter(|id| !area_objects.contains(id) && world.get(*id).is_some_and(|o| o.kind == ObjectType::Area))
-        .collect();
-    others.sort_unstable();
-    area_objects.extend(others);
+    let listed = area_objects.len();
+    let ecs = world.ecs();
+    for (id, entity) in ecs.resource::<Objects>().iter() {
+        if ecs.get::<Object>(entity).is_some_and(|o| o.kind == ObjectType::Area)
+            && !area_objects[..listed].contains(&id)
+        {
+            area_objects.push(id);
+        }
+    }
     let mut areas: Vec<SavedArea> = area_objects
         .into_iter()
         .filter_map(|id| {
             let mut a = area_of(world, id, fixtures, live)?;
-            if let Some(before) = tree.area(&a.tag)
-                && !a.whole
+            if (base.is_some() || !a.whole)
+                && let Some(before) = tree.area(&a.tag)
             {
-                keep_audio(&mut a, &before);
+                if !a.whole {
+                    keep_audio(&mut a, &before);
+                }
+                if base.is_some() {
+                    keep_area_poses(&mut a, &before);
+                }
             }
             Some(a)
         })
@@ -89,19 +103,31 @@ pub fn capture_of_kind(
     // The areas not loaded are the tree's: those left, and those of the save the game came from.
     for tag in tree.tags() {
         if !areas.iter().any(|a| a.tag.eq_ignore_ascii_case(&tag))
-            && let Some(a) = tree.area(&tag)
+            && let Some(mut a) = tree.area(&tag)
         {
+            // A tree record can contain repeated ids. Match the first record for each id, as for live areas.
+            if base.is_some()
+                && let Some(before) = tree.area(&a.tag)
+            {
+                keep_area_poses(&mut a, &before);
+            }
             areas.push(a);
         }
     }
     let module = world.script_state(world.module());
-    let groups = world.saved_hostility_rows();
+    let plots = world.ecs().resource::<Plots>();
+    let journal = &plots.journal;
+    let actions = &plots.actions;
+    let (entry_area, entry_area_list) = match entry {
+        Some(e) => (e.area, e.area_list),
+        None => (
+            world.get(h.area).map_or_default(|a| a.tag.clone()),
+            base.map_or_default(|b| b.campaign.entry_area_list.clone()),
+        ),
+    };
     // The journal's three lists (`Journal::WriteToSave` 0x006ED770).
-    let [journal_active, journal_completed, journal_bare] = world
-        .plots()
-        .journal
-        .write_to_save()
-        .map(|list| list.iter().map(quest_of).collect());
+    let [journal_active, journal_completed, journal_bare] =
+        journal.write_to_save().map(|list| list.iter().map(quest_of).collect());
     let mut campaign = SavedCampaign {
         id: world.module(),
         resource: base.map_or_default(|b| b.campaign.resource.clone()),
@@ -109,11 +135,8 @@ pub fn capture_of_kind(
         vars: module
             // Only the changed ones, as for every object (`script_variable_table_write_to_save`).
             .map_or_default(|m| script_variable_table_write_to_save(&m.locals)),
-        entry_area: entry.as_ref().map_or(here, |e| e.area.clone()),
-        entry_area_list: entry.as_ref().map_or_else(
-            || base.map_or_default(|b| b.campaign.entry_area_list.clone()),
-            |e| e.area_list.clone(),
-        ),
+        entry_area,
+        entry_area_list,
         // The controlled character's place, not the hero's: an original save (Brecilian Forest, the
         // hero leading and Morrigan selected, SavegameSelectedCharacter 26306) keeps hers here, 0.8 m
         // from the hero's own record: `CCModule::WriteToSave` (0x005FEC00) writes the controlled creature's place (the
@@ -123,15 +146,13 @@ pub fn capture_of_kind(
             let t = Quat::from_rotation_z(lead.facing().to_radians()) * Vec3::Y;
             [t.x, t.y, t.z]
         },
-        groups,
+        groups: world.saved_hostility_rows(),
         journal_active,
         journal_completed,
         journal_bare,
         // Every group of the journal's PlotGroups, in its order (the GROU list, 0x408D: `Journal::WriteToSave`
         // 0x006ED770 writes each of +0xA0, the loop at 0x006EE182 to 0x006EE23B, an unset Priority as its 0xFFFF).
-        journal_groups: world
-            .plots()
-            .journal
+        journal_groups: journal
             .groups
             .iter()
             .map(|g| paragon_assets::save::SavedJournalGroup {
@@ -142,16 +163,16 @@ pub fn capture_of_kind(
             })
             .collect(),
         // Every action of the list in its order (`ArmyControl::WriteToSave` 0x006FCAE0).
-        plot_actions: world.plots().actions.saved_army_infos(),
-        plot_actions_enabled: world.plots().actions.enabled,
-        plot_actions_set: Some(world.plots().actions.set),
-        plot_destinations: world.plots().journal.destinations.clone(),
-        journal_marked: world.plots().journal.active_quest.clone(),
+        plot_actions: actions.saved_army_infos(),
+        plot_actions_enabled: actions.enabled,
+        plot_actions_set: Some(actions.set),
+        plot_destinations: journal.destinations.clone(),
+        journal_marked: journal.active_quest.clone(),
         // The journal's story text (+0x1A4), written as 0x407F by `Journal::WriteToSave` (0x006ED770: `LEA
         // EAX,[ESI+0x1a4] / PUSH 0x407f / CALL 0x00630810` at 0x006EE249-0x006EE257), the current one, before the
         // marked resref (0x407E, 0x006EE2B6).
-        journal_story_text: (world.plots().journal.story_text != u32::MAX).then_some(world.plots().journal.story_text),
-        journal_conversations: world.plots().journal.conversations.clone(),
+        journal_story_text: (journal.story_text != u32::MAX).then_some(journal.story_text),
+        journal_conversations: journal.conversations.clone(),
         // The barks are the dialogue's (`capture_any` fills them).
         ambient_dialogs: Vec::new(),
         ..SavedCampaign::default()
@@ -207,8 +228,7 @@ pub fn capture_of_kind(
         new_items: written.new_items,
         // Every plot the manager holds, touched or not, save-only ones included (`PlotManager::WriteToSave`
         // 0x0075CE00).
-        plots: world
-            .plots()
+        plots: plots
             .manager
             .write_to_save()
             .into_iter()
@@ -216,15 +236,14 @@ pub fn capture_of_kind(
             .collect(),
         // The plot manager's list (PLMR 0x4089, `PlotManager::WriteToSave` 0x0075CE00): the codex's Updated entries
         // (`GetUnreadCodexEntryNames` 0x006F1EE0).
-        unread_codex: world.plots().journal.codex.get_unread_codex_entry_names(),
+        unread_codex: journal.codex.get_unread_codex_entry_names(),
         seen_lines: written.seen_lines,
     };
     // The hero's own save carries its record's state as any member's does (0x006B2470).
     let hero_saved = creature_of(world, hero, true, live).ok_or("no hero")?;
     let area_tags = areas.iter().map(|a| a.tag.clone()).collect();
     // The first id pool's cursor: the last object id the world handed out (`WorldDatabase::WriteToSave` 0x004D5AD0).
-    let mut next = world.id_cursors()[0];
-    next = next.max(base.map_or(0, |b| b.last_object_id));
+    let next = world.id_cursors()[0].max(base.map_or(0, |b| b.last_object_id));
     let mut save = Save::from_parts(
         campaign,
         hero_saved,
@@ -241,13 +260,14 @@ pub fn capture_of_kind(
     save.world_timer = world.world_timer();
     save.next_effect_id = paragon_core::game::effects::effect_counter(world);
     // The version struct's cheat byte (16007), which SetCheatUsedFlag (0x00643570) sets on the game's save.
-    save.cheat_used = world.interface().cheat_used;
+    let interface = world.ecs().resource::<Interface>();
+    save.cheat_used = interface.cheat_used;
     // The player's map settings, PLYR's 16295 and 16296.
-    save.map_zoom = world.interface().map_zoom;
-    save.map_legend = world.interface().legend_visible;
+    save.map_zoom = interface.map_zoom;
+    save.map_legend = interface.legend_visible;
     save.events = events_of(world);
     if let Some(base) = base {
-        keep_stored_poses(&mut save, base, tree);
+        keep_stored_poses(&mut save, base);
         // An imported hero's module history stands as the file had it.
         save.hero.module_names.clone_from(&base.hero.module_names);
         save.hero.module_overrides.clone_from(&base.hero.module_overrides);
@@ -300,7 +320,7 @@ fn keep_pose(position: &mut [f32; 3], orientation: &mut [f32; 4], before: ([f32;
 /// and facing, a unit in the last place off the file's: within [`POSE_EPSILON`] the stored ones stay.
 fn keep_vectors(data: &mut DataArrays, before: &DataArrays) {
     if data.vectors.len() == before.vectors.len() && data.vectors.iter().zip(&before.vectors).all(|(a, b)| near(a, b)) {
-        data.vectors.clone_from(&before.vectors);
+        data.vectors.copy_from_slice(&before.vectors);
     }
 }
 
@@ -321,7 +341,7 @@ fn command_values(
         if c.kind == b.kind {
             keep_vectors(&mut c.data, &b.data);
             if *c == savecommand::saved_from_command(&savecommand::command_from_saved(b, 0, 0.0)) {
-                *c = b.clone();
+                c.clone_from(b);
             }
         }
     };
@@ -335,8 +355,8 @@ fn command_values(
         for (c, b) in c.iter_mut().zip(b) {
             if c.kind == b.kind {
                 keep_vectors(&mut c.data, &b.data);
-                if savecommand::subaction_from_saved(c) == savecommand::subaction_from_saved(b) {
-                    *c = b.clone();
+                if c == b {
+                    c.clone_from(b);
                 }
             }
         }
@@ -360,7 +380,7 @@ fn keep_placeable(p: &mut SavedPlaceable, b: &SavedPlaceable) {
     );
 }
 
-fn keep_stored_poses(save: &mut Save, base: &Save, tree: &savegame::SaveTree) {
+fn keep_stored_poses(save: &mut Save, base: &Save) {
     // An event due at the same moment, to the millisecond or so of the clocks' rounding, keeps the file's day and time.
     // An event already due when the file was saved keeps its own moment (`World::load`, 0x0064AAD0), and one the file
     // has that is still overdue keeps the file's moment.
@@ -371,14 +391,6 @@ fn keep_stored_poses(save: &mut Save, base: &Save, tree: &savegame::SaveTree) {
     );
     // The script's own target is the entry's where the file had none, and the caller the script's creator
     // (`World::load`): an event that is the file's still is written as the file has it, with its none and its caller.
-    let script = |e: &SavedEvent| {
-        e.script.clone().map(|mut s| {
-            if s.target == u32::MAX {
-                s.target = e.target;
-            }
-            s
-        })
-    };
     for e in &mut save.events {
         let m_e = to_ms(e.day, e.time);
         let due = |b: &SavedEvent| {
@@ -388,9 +400,9 @@ fn keep_stored_poses(save: &mut Save, base: &Save, tree: &savegame::SaveTree) {
         if let Some(b) = base
             .events
             .iter()
-            .find(|b| (b.id, b.target) == (e.id, e.target) && script(b) == script(e) && due(b))
+            .find(|b| (b.id, b.target) == (e.id, e.target) && same_event_script(b, e) && due(b))
         {
-            *e = b.clone();
+            e.clone_from(b);
         }
     }
     keep_creature(&mut save.hero, &base.hero);
@@ -401,25 +413,44 @@ fn keep_stored_poses(save: &mut Save, base: &Save, tree: &savegame::SaveTree) {
         keep_near(&mut entry.entry_position, before.entry_position);
         keep_near(&mut entry.entry_orientation, before.entry_orientation);
     }
-    for a in &mut save.areas {
-        let Some(b) = tree.area(&a.tag) else {
-            continue;
-        };
-        keep_by_id(&mut a.creatures, &b.creatures, |c| c.id, keep_creature);
-        keep_by_id(&mut a.placeables, &b.placeables, |p| p.id, keep_placeable);
-        keep_by_id(
-            &mut a.stores,
-            &b.stores,
-            |s| s.id,
-            |s, b| keep_near(&mut s.position, b.position),
-        );
-        keep_by_id(
-            &mut a.waypoints,
-            &b.waypoints,
-            |w| w.id,
-            |w, b| keep_pose(&mut w.position, &mut w.orientation, (b.position, b.orientation)),
-        );
+}
+
+fn same_event_script(a: &SavedEvent, b: &SavedEvent) -> bool {
+    let target = |event: &SavedEvent, script: &SavedScriptEvent| {
+        if script.target == u32::MAX {
+            event.target
+        } else {
+            script.target
+        }
+    };
+    match (&a.script, &b.script) {
+        (Some(x), Some(y)) => {
+            x.kind == y.kind
+                && x.creator == y.creator
+                && target(a, x) == target(b, y)
+                && x.script == y.script
+                && x.data == y.data
+        }
+        (None, None) => true,
+        _ => false,
     }
+}
+
+fn keep_area_poses(a: &mut SavedArea, b: &SavedArea) {
+    keep_by_id(&mut a.creatures, &b.creatures, |c| c.id, keep_creature);
+    keep_by_id(&mut a.placeables, &b.placeables, |p| p.id, keep_placeable);
+    keep_by_id(
+        &mut a.stores,
+        &b.stores,
+        |s| s.id,
+        |s, b| keep_near(&mut s.position, b.position),
+    );
+    keep_by_id(
+        &mut a.waypoints,
+        &b.waypoints,
+        |w| w.id,
+        |w, b| keep_pose(&mut w.position, &mut w.orientation, (b.position, b.orientation)),
+    );
 }
 
 /// The events waiting in the world's queue as the save keeps them: [`World::write_event_queue`]

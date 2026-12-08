@@ -7,6 +7,7 @@ use bevy::prelude::*;
 use paragon_assets::save::{SavedCreature, SavedEffect, SavedItem, SavedPlaceable, SavedStore, Var, VarValue};
 use paragon_core::game::effects::EffectData;
 use paragon_core::game::items::saved::Holding;
+use paragon_core::game::party::membership;
 use paragon_core::scripting::commands::Functions;
 use paragon_core::world::World;
 use paragon_core::world::state::script_variables::Locals;
@@ -52,14 +53,16 @@ pub(super) fn apply_script_state(world: &mut World, id: u32, vars: &[Var], event
     if let Some(s) = world.script_state_mut(id) {
         set_vars(&mut s.locals, vars);
         if !event_script.is_empty() {
-            s.script = event_script.to_owned();
+            event_script.clone_into(&mut s.script);
         }
     }
 }
 
 pub(super) fn apply_effects(world: &mut World, id: u32, effects: &[SavedEffect], make_loaded: bool) {
     if let Some(listed) = world.effects_mut(id) {
-        *listed = effects.iter().map(effect_of).collect();
+        let list = listed.with_invalid_mut();
+        list.clear();
+        list.extend(effects.iter().map(effect_of));
         if make_loaded {
             paragon_core::game::effects::visuals::make_loaded(listed);
         }
@@ -226,7 +229,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     // LoadFromStruct 0x006BF5E0..: the name (0x405E) ensures the reference, and the byte (0x405F), where the save has
     // one, sets it (its constructor leaves it available); then SetLocation adds it to its area's pool.
     if !pool_name.is_empty()
-        && !paragon_core::game::party::membership::pool(f.game.world).contains(&id)
+        && !membership::in_pool(f.game.world, id)
         && let Some(area) = f.game.world.place(id).map(|o| o.area)
     {
         f.game.world.ensure_pool_ref(id, pool_name);
@@ -446,7 +449,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         let heraldry: Vec<u8> = c.appearance.heraldry.iter().map(|&h| h as u8).collect(); // GetListElementByte: one byte
         cd.slot_looks.load_from_struct(&heraldry);
     }
-    if !paragon_core::game::party::membership::pool(f.game.world).contains(&id) && id != f.game.world.hero() {
+    if !membership::in_pool(f.game.world, id) && id != f.game.world.hero() {
         for item in c.backpack.iter().chain(&c.plot_items) {
             paragon_core::game::items::saved::restore_item(&mut f.game, id, &item_of(item), Holding::Pack);
         }
@@ -607,6 +610,9 @@ pub fn apply_store(
         position: _, // the store object is placed by its area
         max_items,
     } = s;
+    if template.is_none() || f.game.world.store(id).is_none() {
+        return false;
+    }
     let items: Vec<_> = items.iter().map(item_of).collect();
     let rows = |list: &[u32]| list.iter().map(|r| *r as i32).collect();
     let saved = paragon_core::game::store::load::SavedStore {

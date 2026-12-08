@@ -6,9 +6,12 @@ use paragon_assets::save::{
     Quickslot, Save, SavedAppearance, SavedCreature, SavedEffect, SavedItem, SavedPlaceable, SavedQuest, SavedStore,
     Stat, Var, VarValue,
 };
+use paragon_core::game::combat::CreatureData;
 use paragon_core::world::World;
+use paragon_core::world::state::death_effect::Deaths;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object::place::Place;
+use paragon_core::world::state::object_table::Objects;
 use paragon_core::world::state::script_variables::Locals;
 
 /// Each live creature's looping animation as a save writes it (SavegameObjectLoopingAnimation, `CCObject::SaveToStruct`
@@ -26,18 +29,16 @@ impl LoopingNow {
         let kept = world
             .get_resource::<crate::scripting::performer::play_rows::LoopingRows>()
             .map_or(&none, |l| &l.0);
-        if !crate::scripting::rules::has_rules(world) {
+        let Some(objects) = world.get_resource::<Objects>() else {
             return Self(Default::default());
-        }
-        let script = crate::scripting::rules::rules(world);
+        };
         Self(
-            script
-                .ids()
-                .into_iter()
-                .filter(|&id| script.creature(id).is_some())
-                .map(|id| {
-                    let drawn = script
-                        .playing_rows(id)
+            objects
+                .iter()
+                .filter(|&(_, entity)| world.get::<CreatureData>(entity).is_some())
+                .map(|(id, entity)| {
+                    let drawn = world
+                        .get::<paragon_core::animation::playing::PlayingRows>(entity)
                         .map(paragon_core::animation::playing::PlayingRows::next);
                     (id, kept.saved(id, drawn))
                 })
@@ -69,7 +70,7 @@ impl LoopingNow {
 /// one.
 pub(super) fn decay_total(world: &World, base: Option<&Save>) -> Option<i32> {
     let had = base.is_some_and(|b| b.campaign.creature_time_before_decay.is_some());
-    world.deaths().decay.saved_total(had)
+    world.ecs().resource::<Deaths>().decay.saved_total(had)
 }
 
 /// An object's variables as `ScriptVariableTable::WriteToSave` (0x00705A70) writes them (`Locals::write_to_save`).
@@ -107,7 +108,7 @@ pub(super) fn quest_of(w: &paragon_core::world::plots::journal::JournalWritten<'
         title: e.title,
         text: e.text,
         updated: w.updated,
-        area: Some(e.area.clone()).filter(|s| !s.is_empty()),
+        area: (!e.area.is_empty()).then(|| e.area.clone()),
         offer_id: w.offer_id.filter(|s| !s.is_empty()).map(str::to_owned),
     }
 }
@@ -197,11 +198,26 @@ pub(super) fn inventory_items_of(world: &World, id: u32) -> Vec<SavedItem> {
 
 /// Splits `ids` into `(plot_items, plain_items)` and converts each list into saved items.
 pub(super) fn partition_items_of(world: &World, ids: &[u32]) -> (Vec<SavedItem>, Vec<SavedItem>) {
-    let (plot, plain): (Vec<u32>, Vec<u32>) = ids
-        .iter()
-        .copied()
-        .partition(|&id| world.item(id).is_some_and(|i| i.plot));
-    (items_of(world, &plot), items_of(world, &plain))
+    let mut plot = Vec::new();
+    let mut plain = Vec::new();
+    let mut plot_index = 0;
+    let mut plain_index = 0;
+    for &id in ids {
+        let item = world.item(id);
+        let (items, index) = if item.is_some_and(|i| i.plot) {
+            (&mut plot, &mut plot_index)
+        } else {
+            (&mut plain, &mut plain_index)
+        };
+        // Every entry occupies a position in its list, even if the writer skips it.
+        if let Some(i) = item
+            && let Some(saved) = item_of(world, id, [*index as f32, i.props.stacking_group, 0.0])
+        {
+            items.push(saved);
+        }
+        *index += 1;
+    }
+    (plot, plain)
 }
 
 /// A save element as the record keeps it: what the property's `WriteToSave` wrote (core's
@@ -254,7 +270,7 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         .chain(held.weapon_sets.iter().map(|(&(s, slot), &item)| (slot, s, item)))
         .filter_map(|(slot, s, item)| item_of(world, item, [slot as f32, s as f32, 0.0]))
         .collect();
-    let pooled = membership::pool(world).contains(&id) || id == world.hero();
+    let pooled = membership::in_pool(world, id) || id == world.hero();
     let (plot_items, backpack) = if pooled {
         (Vec::new(), Vec::new())
     } else {
@@ -906,6 +922,23 @@ mod tests {
         let ids = list_items(&mut world, &[(false, 0.0), (true, 0.0), (false, 0.0)]);
         let xs: Vec<f32> = items_of(&world, &ids).iter().map(|i| i.position[0]).collect();
         assert_eq!(xs, [0.0, 2.0]);
+    }
+
+    #[test]
+    fn partitioned_inventory_keeps_each_lists_positions_when_entries_are_skipped() {
+        let mut world = World::default();
+        let made_plot = add_item(&mut world, true, 0.0, 1);
+        let plot = add_item(&mut world, false, 3.0, 1);
+        let plain = add_item(&mut world, false, 5.0, 1);
+        for id in [made_plot, plot] {
+            world.item_mut(id).unwrap().plot = true;
+        }
+        let missing = paragon_core::scripting::value::OBJECT_INVALID;
+        let (plot_items, plain_items) = partition_items_of(&world, &[made_plot, missing, plot, plain]);
+        assert_eq!(plot_items.len(), 1);
+        assert_eq!(plain_items.len(), 1);
+        assert_eq!((plot_items[0].id, plot_items[0].position), (plot, [1.0, 3.0, 0.0]));
+        assert_eq!((plain_items[0].id, plain_items[0].position), (plain, [1.0, 5.0, 0.0]));
     }
 
     /// A list location's Position is (index, stacking group, 0) (0x007CA730), set over the item's own (0x00761E90).

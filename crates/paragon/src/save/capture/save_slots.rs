@@ -5,40 +5,38 @@ use crate::save::capture::game_record::capture_of_kind;
 use crate::save::capture::{save_file, saves_dir, write};
 use crate::save::savegame;
 use crate::scripting::install_data::{InstallData, as_data};
-use crate::scripting::rules;
 use bevy::prelude::*;
 use paragon_assets::save::Save;
+use paragon_core::gui::Interface;
 use paragon_core::gui::panels::saves::{autosave_name, post_campaign_name};
+use paragon_core::world::{World as RulesWorld, WorldState};
 use std::path::PathBuf;
 
 /// The running game as a save (the model), with the save it was loaded from if there was one.
 /// Whether a save may be taken is not asked here but where it is asked for (`saving::ask`, core's
 /// `save::ask::ask_for_save`: the handler 0x006D1C60 gates the message, and the write runs later in the loading mode,
 /// whose flag is off).
-pub fn capture_game(world: &bevy::ecs::world::World) -> Result<(Save, Option<std::sync::Arc<Save>>), String> {
+pub fn capture_game(world: &World) -> Result<(Save, Option<std::sync::Arc<Save>>), String> {
     capture_any(world, paragon_core::save::ask::SaveKind::Manual.number())
 }
 
 /// The running game as a save of the proxy's kind `save_kind`, whatever the mode (the gate is `saving::ask`'s).
-pub fn capture_any(
-    world: &bevy::ecs::world::World,
-    save_kind: i32,
-) -> Result<(Save, Option<std::sync::Arc<Save>>), String> {
-    let script = rules::rules(world);
-    let base = world.get_resource::<savegame::LoadedGame>().map(|l| l.save.clone());
+pub fn capture_any(world: &World, save_kind: i32) -> Result<(Save, Option<std::sync::Arc<Save>>), String> {
+    let base = world.get_resource::<savegame::LoadedGame>().map(|l| &l.save);
+    let empty_fixtures = crate::world::area::Fixtures::default();
     let fixtures = world
         .get_resource::<crate::world::area::Fixtures>()
-        .cloned()
-        .unwrap_or_default();
-    let tree = world.get_resource::<savegame::SaveTree>().cloned().unwrap_or_default();
+        .unwrap_or(&empty_fixtures);
+    let empty_tree = savegame::SaveTree::default();
+    let tree = world.get_resource::<savegame::SaveTree>().unwrap_or(&empty_tree);
     let live = crate::scripting::commands::live_of(world);
     let install = world.get_resource::<crate::world::level::Install>();
     let data = InstallData::of(install.map(|i| &*i.0));
     let mut save = capture_of_kind(
-        script,
-        base.as_deref(),
-        &tree,
-        &fixtures,
+        RulesWorld::from_ecs(world),
+        base.map(std::sync::Arc::as_ref),
+        tree,
+        fixtures,
         &live,
         save_kind,
         as_data(data.as_ref()),
@@ -61,7 +59,7 @@ pub fn capture_any(
     crate::save::capture::object_records::LoopingNow::of(world).apply_save(&mut save);
     // The ambient dialogue manager's barks (list 16530), which live with the dialogue's entities.
     save.campaign.ambient_dialogs = crate::conversation::dialogue::barks::saved_barks(world);
-    Ok((save, base))
+    Ok((save, base.cloned()))
 }
 
 /// The running game as the loading mode's worker saves it (`GameModeLoading::Worker` 0x006C6520): [`capture_any`], with
@@ -70,10 +68,7 @@ pub fn capture_any(
 /// The state's move of the hero there and back is made first: it leaves the world as it was but for the events it
 /// queues, which the engine's later state 7 writes too, and what the states before it write (the module's entry, the
 /// areas, the party) is of the hero where it stands, as it does again by then.
-pub fn capture_saving(
-    world: &mut bevy::ecs::world::World,
-    save_kind: i32,
-) -> Result<(Save, Option<std::sync::Arc<Save>>), String> {
+pub fn capture_saving(world: &mut World, save_kind: i32) -> Result<(Save, Option<std::sync::Arc<Save>>), String> {
     let place = worker_hero_place(world, save_kind);
     let (mut save, base) = capture_any(world, save_kind)?;
     if let Some((position, orientation)) = place {
@@ -85,28 +80,28 @@ pub fn capture_saving(
 
 /// The worker's state 5 over the app's rules' world, with the install's tables and no talk tables; none without an
 /// install (no table).
-fn worker_hero_place(world: &mut bevy::ecs::world::World, save_kind: i32) -> Option<([f32; 3], [f32; 4])> {
-    rules::with_scripts(world, |w, install, cache, _| {
-        crate::scripting::with_world_functions(w, install, cache, None, |f| {
-            paragon_core::world::transition::game_mode_loading_worker_hero_place(
-                f.game.world,
-                f.game.tables(),
-                save_kind,
-            )
-        })
-    })
-    .flatten()
+fn worker_hero_place(world: &mut World, save_kind: i32) -> Option<([f32; 3], [f32; 4])> {
+    let install = world.get_resource::<crate::world::level::Install>()?.0.clone();
+    if !world.contains_resource::<crate::scripting::ScriptCache>() || !world.contains_resource::<WorldState>() {
+        return None;
+    }
+    let tables = InstallData::new(&install, None);
+    paragon_core::world::transition::game_mode_loading_worker_hero_place(
+        RulesWorld::from_ecs_mut(world),
+        &tables,
+        save_kind,
+    )
 }
 
 /// The running game saved under `name` (a file of Paragon's saves folder); its path.
-pub fn save_game(world: &bevy::ecs::world::World, name: &str) -> Result<PathBuf, String> {
+pub fn save_game(world: &World, name: &str) -> Result<PathBuf, String> {
     let (save, _) = capture_game(world)?;
     write_named(&save, name)
 }
 
 /// The running game saved under `name` as a save of the proxy's kind `save_kind`, whatever the mode ([`capture_any`]);
 /// its path.
-pub fn save_game_any(world: &mut bevy::ecs::world::World, name: &str, save_kind: i32) -> Result<PathBuf, String> {
+pub fn save_game_any(world: &mut World, name: &str, save_kind: i32) -> Result<PathBuf, String> {
     let (save, _) = capture_saving(world, save_kind)?;
     write_named(&save, name)
 }
@@ -121,18 +116,15 @@ fn write_named(save: &Save, name: &str) -> Result<PathBuf, String> {
 /// SaveGamePostCampaign's request (script command 832, kind 3), answered as the proxy does
 /// (`HandleMessage_SaveGameMessage` 0x006D1C60, whose BeginSave call is 0x006D1E0C): the save at slot 1, no name
 /// ([`autosave`] is the kind 1's). The save itself is the loading mode's, under the Saving scene (saving.rs).
-pub fn post_campaign_save(world: &mut bevy::ecs::world::World) {
-    let asked = rules::has_rules(world)
-        && paragon_core::gui::interface_queues::take_post_campaign_save(rules::rules_mut(world));
+pub fn post_campaign_save(world: &mut World) {
+    let asked = world
+        .get_resource_mut::<Interface>()
+        .is_some_and(|mut ui| std::mem::take(&mut ui.post_campaign_save_asked));
     if !asked {
         return;
     }
-    let character = {
-        let w = rules::rules(world);
-        w.get(w.hero())
-            .map_or_default(|h| h.name.text.clone().unwrap_or_else(|| h.tag.clone()))
-    };
-    if world.get_resource::<crate::save::saving::Saving>().is_some() {
+    if world.contains_resource::<crate::save::saving::Saving>() {
+        let character = save_character(world);
         // SaveGameMessage slot -1, kind 3 (`case 3` of 0x006D1C60); the proxy's +0x9C as its listing leaves it, the one
         // slot.
         crate::save::saving::ask(
@@ -165,16 +157,14 @@ pub fn autosave_slot(character: &str, file: impl Fn(&str) -> PathBuf) -> u32 {
 /// The option is read from the game's ini when asked for. The save itself is the loading mode's, under the Saving scene
 /// (saving.rs); beside it go the sidecar the load list reads (`gui_saves::write_meta`, with no name: the engine's
 /// autosave has none, so the list shows `Auto-save (<n>) - <area>`) and the picture.
-pub fn autosave(world: &mut bevy::ecs::world::World) {
-    let asked = rules::has_rules(world) && paragon_core::gui::interface_queues::take_autosave(rules::rules_mut(world));
+pub fn autosave(world: &mut World) {
+    let asked = world
+        .get_resource_mut::<Interface>()
+        .is_some_and(|mut ui| std::mem::take(&mut ui.autosave_asked));
     if !asked || crate::ui::options::load().number("GameOptions.AutoSave") == 0.0 {
         return;
     }
-    let character = {
-        let w = rules::rules(world);
-        w.get(w.hero())
-            .map_or_default(|h| h.name.text.clone().unwrap_or_else(|| h.tag.clone()))
-    };
+    let character = save_character(world);
     // The slot's file by its stem, in the format saves are written in now (saving.rs).
     let file = |stem: &str| {
         if crate::save::saving::json_format() {
@@ -202,6 +192,13 @@ pub fn autosave(world: &mut bevy::ecs::world::World) {
             String::new(),
         );
     }
+}
+
+fn save_character(world: &World) -> String {
+    let rules = RulesWorld::from_ecs(world);
+    rules
+        .get(rules.hero())
+        .map_or_default(|hero| hero.name.text.as_deref().unwrap_or(&hero.tag).to_owned())
 }
 
 /// Where the last game saved or loaded is kept: the engine's client option LastPlayedGame (DragonAge.ini's GameOptions,

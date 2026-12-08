@@ -18,19 +18,28 @@ use bevy::ecs::world::World;
 use paragon_assets::save::{Meta, Save, SavedCreature, SavedItem, find_save};
 use paragon_core::game::abilities::gate::CURRENT_CLASS;
 use paragon_core::game::creature_update::LEVEL;
-use paragon_core::game::items::saved::tag_of;
+use paragon_core::gui::Interface;
 use paragon_core::gui::hero_stats::BACKGROUND;
+use paragon_core::world::World as RulesWorld;
+use paragon_core::world::area_list::ModuleLists;
+use paragon_core::world::plots::Plots;
 use paragon_core::world::properties::PropertyValue;
 use std::path::{Path, PathBuf};
 
+fn clear_default_tag(tag: &mut String, template: &str) {
+    if *tag == template {
+        tag.clear();
+    }
+}
+
 fn item_quirks(items: &mut [SavedItem]) {
     for i in items {
-        i.tag = tag_of(&i.tag, &i.template);
+        clear_default_tag(&mut i.tag, &i.template);
     }
 }
 
 fn creature_quirks(c: &mut SavedCreature, deactivating: &dyn Fn(u32) -> bool) {
-    c.tag = tag_of(&c.tag, &c.template);
+    clear_default_tag(&mut c.tag, &c.template);
     c.active = c.active && !deactivating(c.id);
     item_quirks(&mut c.equipment);
     item_quirks(&mut c.backpack);
@@ -64,15 +73,15 @@ pub fn quirks(save: &mut Save, deactivating: &dyn Fn(u32) -> bool) {
             creature_quirks(c, deactivating);
         }
         for p in &mut a.placeables {
-            p.tag = tag_of(&p.tag, &p.template);
+            clear_default_tag(&mut p.tag, &p.template);
             p.active = p.active && !deactivating(p.id);
             item_quirks(&mut p.items);
         }
         for t in &mut a.triggers {
-            t.tag = tag_of(&t.tag, &t.template);
+            clear_default_tag(&mut t.tag, &t.template);
         }
         for s in &mut a.stores {
-            s.tag = tag_of(&s.tag, &s.template);
+            clear_default_tag(&mut s.tag, &s.template);
             item_quirks(&mut s.items);
         }
     }
@@ -81,10 +90,10 @@ pub fn quirks(save: &mut Save, deactivating: &dyn Fn(u32) -> bool) {
 /// The save's areas held whole, so that the quirks reach them: the areas the model reads from the base file are
 /// taken in, each once.
 pub(crate) fn with_areas(save: &mut Save) {
-    let held: Vec<String> = save.areas.iter().map(|a| a.tag.clone()).collect();
-    for tag in save.area_tags.clone() {
-        if !held.iter().any(|h| h.eq_ignore_ascii_case(&tag))
-            && let Some(a) = save.area(&tag)
+    let held = save.areas.len();
+    for tag in &save.area_tags {
+        if !save.areas[..held].iter().any(|a| a.tag.eq_ignore_ascii_case(tag))
+            && let Some(a) = save.area(tag)
         {
             save.areas.push(a);
         }
@@ -232,7 +241,10 @@ pub fn write_slot(
     // read as the world's (a load keeps the file's tree, `SaveGame::ParseData` 0x006488A0, and the game only appends to
     // them), else written anew (paragon-data's `write_story_so_far`).
     if let Some(world) = target.objects {
-        written.bytes = paragon_data::savegame::write_story_so_far(&written.bytes, &world.interface().story_so_far)?;
+        written.bytes = paragon_data::savegame::write_story_so_far(
+            &written.bytes,
+            &world.ecs().resource::<Interface>().story_so_far,
+        )?;
     }
     // The metadata, made fresh for every save as `WriteMetadata` (0x00648110) makes it, its `CreateMetaFile`
     // (0x00648050) first: core's blank metadata with this one's fields set, nothing of the base's `.das.met` taken.
@@ -378,8 +390,8 @@ use paragon_core::gui::panels::saves::{hero_folder, save_file_stem, slot_folder_
 /// text of the journal's LocString at +0x1A4 (`GetText`, called at 0x00648330), which `Journal::SetStoryText`
 /// (0x006EAF40, from `PlotManager::SetFlag`) sets to a plot flag's story string: core's `journal.story_text`, empty
 /// where no story was set.
-fn meta_of(world: &World, save: &Save) -> Meta {
-    let w = crate::scripting::rules::rules(world);
+fn meta_of(world: &World, save: &Save, module: Option<(&str, &str)>) -> Meta {
+    let w = RulesWorld::from_ecs(world);
     let h = w.hero();
     let character = w.get(h).map_or_default(|o| {
         o.name.text.clone().unwrap_or_else(|| {
@@ -389,7 +401,7 @@ fn meta_of(world: &World, save: &Save) -> Meta {
                 .unwrap_or_default()
         })
     });
-    let (modules, module_overrides) = module_lists(world, save);
+    let (modules, module_overrides) = module_lists(save, module);
     // The area the player's controlled creature is in (`GetControlledCreatureAreaId` 0x0069D320, then `GetAreaById`):
     // the text of its name LocString, empty with no area (the local `LocString` left as made).
     let area = w
@@ -413,7 +425,7 @@ fn meta_of(world: &World, save: &Save) -> Meta {
         gender: paragon_core::world::creature::appearance::gender(w.creature(h)),
         race: w.creature(h).map_or(0, |o| o.identity.race),
         background: w.property(h, BACKGROUND, PropertyValue::Total) as i32,
-        story: Some(w.plots().journal.story_text)
+        story: Some(world.resource::<Plots>().journal.story_text)
             .filter(|&id| id != u32::MAX)
             .zip(world.get_resource::<crate::conversation::dialogue::talks::Talks>())
             .and_then(|(id, talks)| talks.string(id))
@@ -429,22 +441,22 @@ fn meta_of(world: &World, save: &Save) -> Meta {
 /// 0x00648206): both empty, which leaves the file's. The separator the engine stores back into the hero's list changes
 /// neither answer, so the lists are read from the hero's stored ones as captured, before [`with_current_module`] writes
 /// the creatures' own.
-fn module_lists(world: &World, save: &Save) -> (String, String) {
-    let Some((module, tag)) = current_module(world) else {
+fn module_lists(save: &Save, module: Option<(&str, &str)>) -> (String, String) {
+    let Some((module, tag)) = module else {
         return Default::default();
     };
     paragon_core::gui::panels::saves::save_quickbars_module_lists(
         &save.hero.module_names,
         &save.hero.module_overrides,
-        &module,
-        &tag,
+        module,
+        tag,
     )
 }
 
 /// The module being played and its override tag ([`paragon_core::gui::panels::saves::module_override_tag`]); none where
 /// no module is.
-fn current_module(world: &World) -> Option<(String, String)> {
-    let module = crate::scripting::rules::rules(world).module_lists().module_name.clone();
+fn current_module(world: &World) -> Option<(&str, String)> {
+    let module = world.resource::<ModuleLists>().module_name.as_str();
     if module.is_empty() {
         return None;
     }
@@ -454,7 +466,7 @@ fn current_module(world: &World) -> Option<(String, String)> {
         .and_then(|i| paragon_data::install_data::module_override_tags(&i.0));
     #[cfg(not(feature = "gui"))]
     let table: Option<Vec<(String, String)>> = None;
-    let tag = paragon_core::gui::panels::saves::module_override_tag(&module, table.as_deref());
+    let tag = paragon_core::gui::panels::saves::module_override_tag(module, table.as_deref());
     Some((module, tag))
 }
 
@@ -462,8 +474,8 @@ fn current_module(world: &World) -> Option<(String, String)> {
 /// written, `SaveToStruct` 0x0071BCC7): [`paragon_core::gui::panels::saves::save_quickbars_module_lists`]. The
 /// metadata's lists ([`module_lists`]) are read from the stored ones before this. Nothing where no module is being
 /// played.
-fn with_current_module(world: &World, save: &mut Save) {
-    let Some((module, tag)) = current_module(world) else {
+fn with_current_module(save: &mut Save, module: Option<(&str, &str)>) {
+    let Some((module, tag)) = module else {
         return;
     };
     for c in std::iter::once(&mut save.hero).chain(save.party.pool.iter_mut()) {
@@ -471,8 +483,8 @@ fn with_current_module(world: &World, save: &mut Save) {
             (c.module_names, c.module_overrides) = paragon_core::gui::panels::saves::save_quickbars_module_lists(
                 &c.module_names,
                 &c.module_overrides,
-                &module,
-                &tag,
+                module,
+                tag,
             );
         }
     }
@@ -489,20 +501,22 @@ pub fn save_original(
 ) -> Result<Made, String> {
     let (mut save, _) = crate::save::capture::save_slots::capture_game(world)?;
     let base = match base {
-        Some(b) => Some(b.to_owned()),
+        Some(b) => Some(b),
         None if blank => None,
         None => world
             .get_resource::<crate::save::savegame::LoadedGame>()
-            .map(|l| l.name.clone())
+            .map(|l| l.name.as_str())
             .filter(|n| !n.starts_with("paragon:") && !n.ends_with(".json")),
     };
-    let meta = meta_of(world, &save); // WriteMetadata's call, 0x006C699E
-    with_current_module(world, &mut save);
-    let script = crate::scripting::rules::rules(world);
+    let current = current_module(world);
+    let module = current.as_ref().map(|(name, tag)| (*name, tag.as_str()));
+    let meta = meta_of(world, &save, module); // WriteMetadata's call, 0x006C699E
+    with_current_module(&mut save, module);
+    let script = RulesWorld::from_ecs(world);
     let deactivating = |id: u32| script.activity(id).is_some_and(|o| o.deactivating);
     write_slot(
         save,
-        base.as_deref(),
+        base,
         slot,
         name,
         &deactivating,
@@ -517,10 +531,10 @@ pub fn save_original(
 /// The game a save is laid over: the one it was loaded from where that is a save of the original's format (the
 /// profile's, or one of Paragon's own written so), so that what the model does not hold rides along from it; else none,
 /// and the blank.
-fn loaded_base(world: &World) -> Option<String> {
+fn loaded_base(world: &World) -> Option<&str> {
     world
         .get_resource::<crate::save::savegame::LoadedGame>()
-        .map(|l| l.name.clone())
+        .map(|l| l.name.as_str())
         .filter(|n| !n.starts_with("paragon:") && !n.ends_with(".json"))
         .filter(|n| find_save(n).is_some())
 }
@@ -534,38 +548,40 @@ pub fn save_own(world: &mut World, file: &str, name: &str, save_kind: i32) -> Re
     let slot = slot_folder_of(file).ok_or_else(|| format!("{file}: not a slot's name"))?;
     world.init_resource::<HeroFolder>();
     let (mut save, _) = crate::save::capture::save_slots::capture_saving(world, save_kind)?;
-    let base = loaded_base(world);
-    let meta = meta_of(world, &save); // WriteMetadata's call, 0x006C699E
-    with_current_module(world, &mut save);
-    let script = crate::scripting::rules::rules(world);
-    let deactivating = |id: u32| script.activity(id).is_some_and(|o| o.deactivating);
+    let current = current_module(world);
+    let module = current.as_ref().map(|(name, tag)| (*name, tag.as_str()));
+    let meta = meta_of(world, &save, module); // WriteMetadata's call, 0x006C699E
+    with_current_module(&mut save, module);
     let root = paragon_assets::save::own_characters_dir();
-    let mut known = world.resource::<HeroFolder>().0.clone().or_else(|| {
-        // A game loaded from a save has that save's character folder (`<character>/<slot>`, `own:` for Paragon's own).
-        let loaded = world.get_resource::<crate::save::savegame::LoadedGame>()?;
-        let name = loaded.name.strip_prefix("own:").unwrap_or(&loaded.name);
-        (!loaded.name.starts_with("paragon:") && !loaded.name.ends_with(".json"))
-            .then(|| name.split_once(['/', '\\']).map(|(c, _)| c.to_owned()))
-            .flatten()
-    });
-    // `SaveGame::CreateSlotFolder` 0x006460E0: a game with no hero folder is given an unused one, which it keeps
-    // whatever the write answers (the name is the `SaveGame`'s before the folder is made).
-    let hero_name = meta.character.clone();
-    let made = paragon_core::gui::panels::saves::create_slot_folder(
-        &mut known,
-        || make_new_hero_folder_name(&root, &hero_name),
-        |hero| {
-            let target = Target {
-                characters: Some(&root),
-                replace: true,
-                hero_folder: Some(hero),
-                objects: Some(script),
-            };
-            write_slot(save, base.as_deref(), Some(&slot), name, &deactivating, meta, &target)
-        },
-    );
-    world.resource_mut::<HeroFolder>().0 = known;
-    let made = made?;
+    // CreateSlotFolder (0x006460E0) assigns a name before the write, and the game keeps it even if the write fails.
+    if world.resource::<HeroFolder>().0.is_none() {
+        let folder = world
+            .get_resource::<crate::save::savegame::LoadedGame>()
+            .filter(|l| !l.name.starts_with("paragon:") && !l.name.ends_with(".json"))
+            .and_then(|l| {
+                let name = l.name.strip_prefix("own:").unwrap_or(&l.name);
+                name.split_once(['/', '\\']).map(|(character, _)| character)
+            })
+            .map_or_else(|| make_new_hero_folder_name(&root, &meta.character), str::to_owned);
+        world.resource_mut::<HeroFolder>().0 = Some(folder);
+    }
+    let script = RulesWorld::from_ecs(world);
+    let deactivating = |id: u32| script.activity(id).is_some_and(|o| o.deactivating);
+    let target = Target {
+        characters: Some(&root),
+        replace: true,
+        hero_folder: world.resource::<HeroFolder>().0.as_deref(),
+        objects: Some(script),
+    };
+    let made = write_slot(
+        save,
+        loaded_base(world),
+        Some(&slot),
+        name,
+        &deactivating,
+        meta,
+        &target,
+    )?;
     crate::save::capture::save_slots::remember_played(&format!("own:{}/{}", made.character, made.slot));
     Ok(made)
 }
