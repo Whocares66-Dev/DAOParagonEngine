@@ -1,22 +1,9 @@
-//! Bevy-native modding for Paragon: the engine's own types, without a second world or an ABI bridge.
+//! Write Paragon mods as ordinary Bevy systems. Import [`prelude`] for Bevy's system parameters
+//! and the engine's live ECS types from [`ecs`]. Declare access with `Res`, `ResMut`, and `Query`
+//! so Bevy can run systems with compatible access in parallel.
 //!
-//! Implement [`ParagonMod`] and submit all mutually dependent mods together through
-//! [`AppModExt::register_paragon_mods`]. Registration validates the entire batch before any callback,
-//! then runs callbacks in dependency order (lexicographic ID order breaks ties). Dependencies name
-//! exact, case-sensitive IDs, not version requirements. Versions are descriptive metadata.
-//!
-//! Mods register ordinary Bevy plugins, resources, components, messages and systems. The host must
-//! install [`paragon_core::world::World::install`] into its app's ECS world once before running game
-//! rules; the SDK does not create or replace game state. Exclusive systems can use
-//! [`paragon_core::world::World::from_ecs_mut`] to call the rules directly.
-//!
-//! [`ModStage`] orders systems in [`bevy_app::Update`]. The game host must place its tick in
-//! [`ModStage::WorldTick`] to bracket it. Save sets are ordering points, not save requests: gate save
-//! systems with host-owned `run_if` conditions. Systems within one set need explicit ordering when
-//! order matters. Registration order alone does not order Bevy systems.
-//!
-//! Native PhysX/FFmpeg assets are opt-in through the `native` feature. This is an in-process Rust
-//! SDK tied to the engine's dependency versions, not a dynamic-library ABI or a sandbox.
+//! The host calls [`prelude::ParagonWorld::install`] once to install the game state. In a mod,
+//! register your systems through [`ParagonMod`] and [`AppModExt`].
 //!
 //! ```
 //! use paragon_plugin::prelude::*;
@@ -27,11 +14,20 @@
 //!         ModMetadata { id: "my_mod".into(), version: "1.0.0".into(), ..Default::default() }
 //!     }
 //!     fn register(&self, app: &mut App) {
-//!         app.add_systems(Update, tick.in_set(ModStage::WorldTick));
+//!         app.add_systems(Update, inspect_hero.in_set(ModStage::PostWorldTick));
 //!     }
 //! }
-//! fn tick(mut state: ResMut<paragon_core::world::state::timer::WorldClock>) {
-//!     state.now += 1.0;
+//! fn inspect_hero(
+//!     clock: Res<WorldClock>,
+//!     state: Res<WorldState>,
+//!     objects: Res<Objects>,
+//!     creatures: Query<(&Object, &Place), With<CreatureData>>,
+//! ) {
+//!     if let Some(entity) = objects.entity(state.hero()) {
+//!         let (hero, place) = creatures.get(entity).unwrap();
+//!         assert_eq!(hero.tag, "player");
+//!         println!("{} at {:?} (game time {})", hero.tag, place.position, clock.now);
+//!     }
 //! }
 //! let mut app = App::new();
 //! ParagonWorld::install(app.world_mut());
@@ -39,6 +35,24 @@
 //! app.update();
 //! # Ok::<(), ModError>(())
 //! ```
+//!
+//! Use [`ecs::ParagonObjects`] to combine the object table and base-object query. Add other
+//! parameters, such as `Res<WorldClock>` or `Query<&Place>`, when the system needs them.
+//! For NSS script execution and other operations that require the rules world, use
+//! [`prelude::ParagonWorld::from_ecs_mut`] in an exclusive system to call APIs such as
+//! [`prelude::ParagonWorld::deliver_now`].
+//!
+//! Submit mutually dependent mods together through [`AppModExt::register_paragon_mods`].
+//! Registration validates the entire batch before any callback, then runs callbacks in dependency
+//! order with lexicographic ID order breaking ties. Dependencies name exact, case-sensitive IDs.
+//! Versions are descriptive metadata.
+//!
+//! [`ModStage`] orders systems in [`bevy_app::Update`]. The host places its tick in
+//! [`ModStage::WorldTick`] so mods can run before or after it. Gate save systems with host-owned
+//! `run_if` conditions. Use explicit system ordering when systems within a set depend on each other.
+//!
+//! This in-process Rust SDK uses the engine's dependency versions. Enable the `native` feature to
+//! use native PhysX/FFmpeg assets.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -51,8 +65,11 @@ pub use {
     paragon_input, paragon_math, paragon_pathfinding, paragon_physics, paragon_rendering, paragon_types, paragon_video,
 };
 
+pub mod ecs;
+
 /// Common SDK, Bevy and shared Paragon vocabulary. Engine crates retain their original names.
 pub mod prelude {
+    pub use crate::ecs::{self, *};
     pub use crate::{
         AppModExt, ModError, ModMetadata, ModRegistry, ModStage, ParagonMod, ParagonModHostPlugin, paragon_anim,
         paragon_assets, paragon_audio, paragon_camera, paragon_core, paragon_input, paragon_math, paragon_pathfinding,

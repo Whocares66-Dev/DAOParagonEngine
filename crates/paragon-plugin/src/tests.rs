@@ -1,6 +1,5 @@
 use crate::prelude::*;
 use paragon_core::gui::ApprovalNotice;
-use paragon_core::world::state::{object::Object, timer::WorldClock};
 
 #[derive(Resource, Default)]
 struct Registered(Vec<String>);
@@ -247,6 +246,55 @@ fn mods_share_the_hosts_real_core_resources_components_and_messages() {
     );
     let entity = world.entity_of(hero).unwrap();
     assert_eq!(app.world().get::<Object>(entity).unwrap().resref, "modded_hero");
+}
+
+#[test]
+fn ecs_systems_can_use_direct_access_alongside_the_object_lookup_param() {
+    fn update_clock(mut clock: ResMut<WorldClock>, tags: Res<TagIndex>) {
+        assert!(tags.is_added());
+        clock.now = 42.0;
+    }
+
+    fn inspect_hero(
+        state: Res<WorldState>,
+        lookup: ParagonObjects,
+        objects: Res<Objects>,
+        parts: Query<(&Place, &CreatureData, &CreatureProperties, &Holdings, &Effects)>,
+    ) {
+        let id = state.hero();
+        let entity = objects.entity(id).unwrap();
+        assert_eq!(lookup.entity(id), Some(entity));
+        let hero = lookup.get(id).unwrap();
+        assert_eq!(hero.tag, "player");
+        assert!(parts.get(entity).is_ok());
+        assert!(lookup.get(u32::MAX).is_none());
+    }
+
+    let mut app = App::new();
+    ParagonWorld::install(app.world_mut());
+    let clock_access = IntoSystem::into_system(update_clock).initialize(app.world_mut());
+    let lookup_access = IntoSystem::into_system(inspect_hero).initialize(app.world_mut());
+    assert!(clock_access.is_shared());
+    assert!(lookup_access.is_shared());
+    assert!(clock_access.is_compatible(&lookup_access));
+
+    app.add_systems(Update, (update_clock, inspect_hero));
+    app.update();
+    assert_eq!(app.world().resource::<WorldClock>().now, 42.0);
+}
+
+#[test]
+fn core_installs_the_wave_seven_resources_exported_by_the_sdk() {
+    let mut app = App::new();
+    ParagonWorld::install(app.world_mut());
+    let world = app.world();
+    assert!(world.contains_resource::<ecs::AreaGrids>());
+    assert!(world.contains_resource::<ecs::GroupHostility>());
+    assert!(world.contains_resource::<ecs::GameModeLoading>());
+    assert!(world.contains_resource::<ecs::ModeStates>());
+    assert!(world.contains_resource::<ecs::SceneCreatures>());
+    assert!(world.contains_resource::<ecs::TagIndex>());
+    assert!(world.contains_resource::<ecs::Running>());
 }
 
 #[test]
