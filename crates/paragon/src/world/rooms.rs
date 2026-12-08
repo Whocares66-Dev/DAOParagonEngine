@@ -49,7 +49,7 @@ use crate::render::render_path::{PathMaterials, Vanilla};
 use crate::scripting::{Draws, rules};
 use crate::world::level::{Install, LevelName};
 use bevy::asset::{UntypedAssetId, UntypedHandle};
-use bevy::ecs::system::{SystemParam, SystemState};
+use bevy::ecs::system::SystemParam;
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use std::ops::{Deref, DerefMut};
@@ -76,9 +76,10 @@ impl Plugin for RoomsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<RoomVisibility>()
             .init_resource::<RoomLook>()
+            .init_resource::<PlaceableAlphas>()
             .add_systems(
                 Update,
-                (update_rooms, placeable_ai_updates, apply_rooms)
+                (update_rooms, placeable_ai_updates, tint_placeables, apply_rooms)
                     .chain()
                     .after(crate::scripting::world_pass::world_frame)
                     .before(crate::scripting::ShowActiveSet),
@@ -228,6 +229,10 @@ fn update_area_rooms(world: &mut World, objects: &mut QueryState<&'static Draws>
     vis.hidden = hidden;
 }
 
+/// Tints handed from the core client rule to the renderer, reusing their storage each frame.
+#[derive(Resource, Default)]
+struct PlaceableAlphas(Vec<(Entity, f32)>);
+
 /// What a placeable's darkness is given to: its meshes' materials.
 #[derive(SystemParam)]
 struct PlaceableTint<'w, 's> {
@@ -244,11 +249,8 @@ struct PlaceableTint<'w, 's> {
 /// answers is its model's tint alpha (`Object::SetTintAlpha` 0x00546970: the alpha given, the colour the mesh's own;
 /// `ObjectNodeMesh::SetTintColor` 0x0055A970). Exclusive: each placeable's update is a rule over the rules' world; the
 /// alphas it answers are given to the meshes after.
-fn placeable_ai_updates(
-    world: &mut World,
-    objects: &mut QueryState<(Entity, &'static Draws)>,
-    tint: &mut SystemState<PlaceableTint>,
-) {
+fn placeable_ai_updates(world: &mut World, objects: &mut QueryState<(Entity, &'static Draws)>) {
+    world.resource_mut::<PlaceableAlphas>().0.clear();
     if !rules::has_rules(world)
         || !world.contains_resource::<RoomVisibility>()
         || !world.contains_resource::<Assets<DaoStatic>>()
@@ -265,8 +267,8 @@ fn placeable_ai_updates(
         .iter(world)
         .filter_map(|(entity, object)| Some((entity, object.id(world)?)))
         .collect();
-    let alphas = world.resource_scope(|world, vis: Mut<RoomVisibility>| {
-        let mut alphas = Vec::new();
+    let mut alphas = std::mem::take(&mut world.resource_mut::<PlaceableAlphas>().0);
+    world.resource_scope(|world, vis: Mut<RoomVisibility>| {
         for (entity, id) in objects {
             let w = rules::rules(world);
             if !w
@@ -291,19 +293,23 @@ fn placeable_ai_updates(
                 alphas.push((entity, alpha));
             }
         }
-        alphas
     });
-    let Ok(PlaceableTint {
+    world.resource_mut::<PlaceableAlphas>().0 = alphas;
+}
+
+/// Apply the client pass's tints with ordinary ECS access to the renderer.
+fn tint_placeables(mut alphas: ResMut<PlaceableAlphas>, tint: Option<PlaceableTint>) {
+    let Some(PlaceableTint {
         mut commands,
         children,
         mut meshes,
         mut statics,
         mut characters,
-    }) = tint.get_mut(world)
+    }) = tint
     else {
         return;
     };
-    for (entity, alpha) in alphas {
+    for (entity, alpha) in alphas.0.drain(..) {
         crate::render::glow::tint_meshes(
             &mut commands,
             entity,
@@ -322,7 +328,6 @@ fn placeable_ai_updates(
             },
         );
     }
-    tint.apply(world);
 }
 
 /// The clones of a room's materials that carry its darkness.

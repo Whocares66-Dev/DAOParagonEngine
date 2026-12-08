@@ -45,14 +45,14 @@ use crate::creature::model_lod::ModelLods;
 use crate::scripting::install_data::{InstallData, as_data};
 use crate::scripting::{Draws, rules};
 use crate::world::level::creature_spawn::DrawnAs;
-use bevy::ecs::system::{SystemParam, SystemState};
+use bevy::ecs::change_detection::Tick;
+use bevy::ecs::system::{SystemChangeTick, SystemParam};
 use bevy::prelude::*;
 use paragon_core::ai::ai_slice::get_microseconds;
 use paragon_core::game::creature_throttle::{ThrottleStore, UpdateThrottle, byte_0xcfc_set};
 use paragon_core::game::party::membership::members;
 use paragon_core::world::state::object::ObjectType;
 use paragon_core::world::state::object_table::ObjectId;
-use std::collections::{HashMap, HashSet};
 
 pub struct UpdateGatePlugin;
 
@@ -145,62 +145,64 @@ impl UpdateGate {
     }
 }
 
-/// Exclusive, in the client pass: each creature's update past its throttle (core's `client_update`) runs over the whole
-/// world, between the gate's reads and writes of the creature. What the gate reads of the drawing is read first, for
-/// every creature, with the stores the rules made into the creatures' accumulators since its last pass
-/// ([`ThrottleStore`] changed since then: the later of two stores is the one the accumulator holds); each creature's
-/// gate is then written and its update run, in the creatures' order; the frame's lists last.
-pub(crate) fn gate(world: &mut World, frame: &mut SystemState<GateFrame>, stores: &mut SystemState<Stores>) {
-    // Nothing is taken from the world where the frame's resources are missing, as when the system did not run.
-    if !rules::has_rules(world) || frame.get_mut(world).is_err() {
+/// Read the drawing and throttle stores in parallel. The ordered client updates that follow can refresh
+/// effects through core's game functions, so they run together at this system's command flush.
+pub(crate) fn gate(
+    mut commands: Commands,
+    frame: Option<GateFrame>,
+    stores: Stores,
+    clock: Option<Res<paragon_core::world::state::timer::WorldClock>>,
+    state: Option<Res<paragon_core::world::WorldState>>,
+    ticks: SystemChangeTick,
+    mut previous: Local<Option<Tick>>,
+) {
+    let (Some(mut f), Some(clock), Some(_)) = (frame, clock, state) else {
         return;
-    }
-    // `CCCreature::SetVisible` (0x006AA890) and `SetShownInRoom` (0x006A0EA0) store the throttle's accumulator inside
-    // the rule's call: each store made since the last pass, the last of each creature's.
-    let stored: HashMap<u32, ThrottleStore> = stores.get(world).map_or_default(|stores| {
-        stores
-            .iter()
-            .filter(|(_, store)| store.is_changed())
-            .map(|(id, store)| (id.0, *store))
-            .collect()
-    });
+    };
+    // Stores remain pending while required resources are absent, just as the old query state did.
+    let last_run = previous.replace(ticks.this_run()).unwrap_or(ticks.last_run());
+    // `ClientAIMaster::Update`'s timer, its milliseconds as seconds (FMUL by 0.001 at 0x0064A2F1).
+    let dt = paragon_core::ai::ai_slice::secs_of_ms(f.client.timer.update(clock.world_timer()) as f32);
+    let creatures: Vec<Seen> = f
+        .creatures
+        .iter()
+        .filter_map(|(entity, draws, gate, figure, drawn, ring)| {
+            let object = f.ids.get(draws.0).ok()?.0;
+            let lods = figure.and_then(|fig| f.figures.get(fig.entity()).ok());
+            let drawn_view = |e: Entity| f.views.get(e).is_ok_and(|v| v.get());
+            let flag_0x20 = lods.is_some_and(|l| l.mesh_entities().any(drawn_view));
+            let ring_flag = ring.is_some_and(|r| {
+                let effect = r.effect();
+                drawn_view(effect) || f.children.iter_descendants(effect).any(drawn_view)
+            });
+            Some(Seen {
+                entity,
+                object,
+                gated: gate,
+                store: stores.get(draws.0).ok().and_then(|(_, store)| {
+                    store
+                        .last_changed()
+                        .is_newer_than(last_run, ticks.this_run())
+                        .then_some(*store)
+                }),
+                flagged: byte_0xcfc_set(lods.is_some(), flag_0x20, drawn.map_or(0, |d| d.0), ring_flag),
+                lod: lods.map_or(-1, ModelLods::level),
+            })
+        })
+        .collect();
+    commands.queue(move |world: &mut World| apply_gate(world, dt, creatures));
+}
+
+/// Keep each creature's gate and core update interleaved in drawing order.
+fn apply_gate(world: &mut World, dt: f32, creatures: Vec<Seen>) {
     let install = crate::world::level::Install::of(world);
     let data = InstallData::of(install.as_deref());
-    let w = rules::rules(world);
-    let held = w.world_held();
-    let world_timer = w.world_timer();
-    let party: HashSet<u32> = members(w).into_iter().collect();
-    let (dt, creatures) = {
-        let Ok(mut f) = frame.get_mut(world) else { return };
-        // `ClientAIMaster::Update`'s timer, its milliseconds as seconds (FMUL by 0.001 at 0x0064A2F1).
-        let dt = paragon_core::ai::ai_slice::secs_of_ms(f.client.timer.update(world_timer) as f32); // CALL 0x0064A2D9, CALL 0x006FA201, FMUL 0x0064A2F1
-        let creatures: Vec<Seen> = f
-            .creatures
-            .iter()
-            .filter_map(|(entity, draws, gate, figure, drawn, ring)| {
-                let object = f.ids.get(draws.0).ok()?.0;
-                let lods = figure.and_then(|fig| f.figures.get(fig.entity()).ok());
-                let drawn_view = |e: Entity| f.views.get(e).is_ok_and(|v| v.get());
-                let flag_0x20 = lods.is_some_and(|l| l.mesh_entities().any(drawn_view));
-                let ring_flag = ring.is_some_and(|r| {
-                    let effect = r.effect();
-                    drawn_view(effect) || f.children.iter_descendants(effect).any(drawn_view)
-                });
-                Some(Seen {
-                    entity,
-                    object,
-                    gated: gate,
-                    flagged: byte_0xcfc_set(lods.is_some(), flag_0x20, drawn.map_or(0, |d| d.0), ring_flag),
-                    lod: lods.map_or(-1, ModelLods::level),
-                })
-            })
-            .collect();
-        (dt, creatures)
-    };
+    let held = rules::rules(world).world_held();
+    let party = members(rules::rules(world));
     let mut flags = Vec::new();
     let mut pass = Vec::new();
-    let mut fresh = Vec::new();
-    let mut turns = Vec::new();
+    let mut turns = std::mem::take(&mut world.resource_mut::<ClientAiMaster>().turns);
+    turns.clear();
     for seen in creatures {
         let object = seen.object;
         if !rules::rules(world)
@@ -213,14 +215,16 @@ pub(crate) fn gate(world: &mut World, frame: &mut SystemState<GateFrame>, stores
             flags.push(object);
         }
         if !seen.gated {
-            fresh.push(seen.entity);
+            if let Ok(mut creature) = world.get_entity_mut(seen.entity) {
+                creature.insert(UpdateGate::default());
+            }
             continue;
         }
         let listed = paragon_core::world::objects::scene::client_listed(rules::rules(world), object);
         let Some(mut gate) = world.get_mut::<UpdateGate>(seen.entity) else {
             continue;
         };
-        if let Some(&store) = stored.get(&object) {
+        if let Some(store) = seen.store {
             gate.take_store(store); // SetVisible's store at 0x006AA8BC, SetShownInRoom's at 0x006A0EC0
         }
         let was_listed = gate.listed;
@@ -252,11 +256,6 @@ pub(crate) fn gate(world: &mut World, frame: &mut SystemState<GateFrame>, stores
             }
         }
     }
-    for entity in fresh {
-        if let Ok(mut creature) = world.get_entity_mut(entity) {
-            creature.insert(UpdateGate::default());
-        }
-    }
     if let Some(mut client) = world.get_resource_mut::<ClientAiMaster>() {
         client.turns = turns;
     }
@@ -267,7 +266,7 @@ pub(crate) fn gate(world: &mut World, frame: &mut SystemState<GateFrame>, stores
 
 /// The stores the rules made into the creatures' accumulators ([`ThrottleStore`]), each with the id of the object whose
 /// entity holds it: the gate's own reading, whose changes are those since its last pass.
-pub(crate) type Stores = Query<'static, 'static, (&'static ObjectId, Ref<'static, ThrottleStore>)>;
+pub(crate) type Stores<'w, 's> = Query<'w, 's, (&'static ObjectId, Ref<'static, ThrottleStore>)>;
 
 /// What the gate reads of the app: its own timer, and each creature's gate, drawing and the id of the object it draws.
 #[derive(SystemParam)]
@@ -297,6 +296,7 @@ struct Seen {
     entity: Entity,
     object: u32,
     gated: bool,
+    store: Option<ThrottleStore>,
     flagged: bool,
     lod: i32,
 }
@@ -340,5 +340,30 @@ mod tests {
         // The first frame gives the drawing its gate; the second runs it as it comes on the list; the third is
         // throttled.
         assert_eq!(ran, [false, true, false, true, false]);
+    }
+
+    /// A resource-less frame must not consume stores that the next successful pass needs.
+    #[test]
+    fn a_throttle_store_remains_pending_while_the_client_resource_is_missing() {
+        let mut app = App::new();
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        app.init_resource::<ClientAiMaster>().add_systems(Update, gate);
+        let w = rules::rules_mut(app.world_mut());
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), paragon_core::math::Vec3::ZERO);
+        let id = w.add(ObjectType::Creature, "c", "c", area, paragon_core::math::Vec3::ZERO);
+        w.model_state_mut(id).unwrap().shown_automatic = false;
+        let drawing = crate::scripting::objects::spawn_drawing(app.world_mut(), id, ());
+        for _ in 0..3 {
+            app.update();
+        }
+        assert!(app.world().get::<UpdateGate>(drawing).unwrap().dt.is_none());
+        let client = app.world_mut().remove_resource::<ClientAiMaster>().unwrap();
+        set_shown_in_room(rules::rules_mut(app.world_mut()), id, true);
+        app.update();
+        app.insert_resource(client);
+        app.update();
+        assert!(app.world().get::<UpdateGate>(drawing).unwrap().dt.is_some());
+        app.update();
+        assert!(app.world().get::<UpdateGate>(drawing).unwrap().dt.is_none());
     }
 }

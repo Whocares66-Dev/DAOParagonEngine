@@ -192,15 +192,13 @@ pub struct CursorFrame<'w, 's> {
 /// [`crate::frame::Frame`]: a paused move order needs the pick, #519), at every frame while an ability is aimed, and on
 /// the frame after one with no pointer in the window. Between runs the last answer stands, and so do the cursor shape's
 /// and the look-at hover's (their own dt is the frame's: INFERRED, that `UpdateCursorShape` is called every frame).
-/// Exclusive: the highlight it moves is the rules' objects' own.
-pub fn update_cursor(world: &mut World, frame: &mut SystemState<CursorFrame>) {
+/// The pick reads the scene in parallel; its resulting cursor and highlight writes are applied together.
+pub fn update_cursor(world: &World, frame: Option<CursorFrame>, mut commands: Commands) {
     if !rules::has_rules(world) {
         return;
     }
+    let Some(mut f) = frame else { return };
     let (before, found, kept) = {
-        let Ok(mut f) = frame.get(world) else {
-            return;
-        };
         let w = rules::rules(world);
         // `AxisPair(CursorPosition)` (input 0x2B, 0x0071308F): -1 on both with the cursor held or out of the client
         // area.
@@ -280,17 +278,19 @@ pub fn update_cursor(world: &mut World, frame: &mut SystemState<CursorFrame>) {
         };
         (*f.under, found, kept)
     };
-    if let Some(kept) = kept {
-        world.resource_mut::<LastPick>().set_if_neq(LastPick(kept));
-    }
-    if before != found {
-        *world.resource_mut::<UnderCursor>() = found;
-    }
-    // `UpdateHighlightedObject` (0x0070D6E0), called on the pick at 0x00713071 by the explore mode's update (combat's
-    // inherits it): the highlight moves to the cursor object. The bytes are read by the floaties' pass each frame.
-    if rules::rules(world).game_mode_controller().mode().is_explore_or_combat() {
-        paragon_core::input::pick::update_highlighted_object(rules::rules_mut(world), found.object());
-    }
+    commands.queue(move |world: &mut World| {
+        if let Some(kept) = kept {
+            world.resource_mut::<LastPick>().set_if_neq(LastPick(kept));
+        }
+        if before != found {
+            *world.resource_mut::<UnderCursor>() = found;
+        }
+        // `UpdateHighlightedObject` (0x0070D6E0), called on the pick at 0x00713071 by the explore mode's update (combat's
+        // inherits it): the highlight moves to the cursor object. The bytes are read by the floaties' pass each frame.
+        if rules::rules(world).game_mode_controller().mode().is_explore_or_combat() {
+            paragon_core::input::pick::update_highlighted_object(rules::rules_mut(world), found.object());
+        }
+    });
 }
 
 /// `GameModeExplore::CanMoveTo` (0x0070C840) for the pick's ground record: the record is ground (kind 1) and its

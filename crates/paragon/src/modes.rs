@@ -29,6 +29,7 @@
 //!   already dropped an unforced request for the current mode, so a switch it made, a forced re-entry of the current
 //!   mode included, is a leave and an enter.
 
+#[cfg(test)]
 use crate::scripting::rules;
 use bevy::prelude::*;
 use bevy::state::app::StatesPlugin;
@@ -46,11 +47,9 @@ impl Plugin for ModesPlugin {
             app.add_plugins(StatesPlugin);
         }
         let world = app.world();
-        let mode = if rules::has_rules(world) {
-            rules::rules(world).game_mode_controller().mode()
-        } else {
-            Default::default()
-        };
+        let mode = world
+            .get_resource::<paragon_core::game_modes::game_mode_controller::GameModeController>()
+            .map_or_default(paragon_core::game_modes::game_mode_controller::GameModeController::mode);
         app.insert_state(mode).add_computed_state::<ExploreOrCombat>();
     }
 }

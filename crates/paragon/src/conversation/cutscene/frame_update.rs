@@ -25,31 +25,17 @@ pub(super) struct SkipKeys<'w, 's> {
 
 /// The skip (or the remote control's): a script's cutscene to its next skip marker, else to its end, on
 /// `SkipCutsceneMessage` (Escape, the cutscene mode's); a line's cut to its next skip marker, else its replies offered
-/// at once, on `SkipDialogMessage` (Escape, the conversation mode's), for as long as the line's cut plays. Exclusive: a
-/// line cut's skip offers the replies, whose conditions are the conversation's rules over the whole world.
-pub(super) fn skip(world: &mut World, frame: &mut SystemState<SkipKeys>) {
-    if !world.contains_resource::<crate::ui::video::Movies>() {
-        return;
-    }
-    world.try_resource_scope(|world, mut cutscenes: Mut<Cutscenes>| {
-        if world.contains_resource::<Dialogue>() {
-            world.resource_scope(|world, mut dialogue: Mut<Dialogue>| {
-                skip_with(world, frame, &mut cutscenes, Some(&mut dialogue));
-            });
-        } else {
-            skip_with(world, frame, &mut cutscenes, None);
-        }
-    });
-}
-
-/// [`skip`] with the cutscenes and the dialogue, where there is one, held out of the world.
-fn skip_with(
-    world: &mut World,
-    frame: &mut SystemState<SkipKeys>,
-    cutscenes: &mut Mut<Cutscenes>,
-    mut dialogue: Option<&mut Mut<Dialogue>>,
+/// at once, on `SkipDialogMessage` (Escape, the conversation mode's), for as long as the line's cut plays. Only the
+/// line skip that offers replies needs an exclusive command, because availability conditions can run scripts.
+pub(super) fn skip(
+    mut commands: Commands,
+    frame: Option<SkipKeys>,
+    cutscenes: Option<ResMut<Cutscenes>>,
+    dialogue: Option<Res<Dialogue>>,
+    movies: Option<ResMut<crate::ui::video::Movies>>,
+    music: Option<MessageWriter<crate::audio::music::MusicCommand>>,
 ) {
-    let Ok(mut f) = frame.get_mut(world) else {
+    let (Some(mut f), Some(mut cutscenes), Some(mut movies)) = (frame, cutscenes, movies) else {
         return;
     };
     let asked = std::mem::take(&mut cutscenes.skip);
@@ -83,28 +69,12 @@ fn skip_with(
     if !(asked || pressed || given) {
         return;
     }
-    let sought = match dialogue.as_mut().filter(|_| line) {
-        // `HandleMessage_SkipDialogMessage` 0x0068DC10 (core's `Playing::handle_message_skip_dialog_message`): ignored
-        // within the lockout, the cut never asked; a cut with no marker left has its player's +0x1B4 set (0x0068DCCE),
-        // the byte a script cutscene's skip to its end sets too.
-        Some(dialogue) => {
-            use paragon_core::conversation::dialogue_mode::SkipDialog;
-            let skip = dialogue.cut_skipped(world, &mut || playing.player.seek_to_next_skip_marker());
-            match skip {
-                None | Some(SkipDialog::Ignored) => return,
-                Some(SkipDialog::Sought) => true,
-                Some(SkipDialog::Passed { cut_skipped, .. }) => {
-                    if cut_skipped {
-                        playing.player.mark_skipped_to_end();
-                    }
-                    false
-                }
-            }
-        }
-        // A script cutscene's skip is `HandleMessage_SkipCutsceneMessage` (0x00691D60, core's `CutsceneMode::skip`):
-        // with no marker left it also sets the player's +0x1B4 and skips it to its end, over at its next update.
-        None => playing.skip_cutscene(),
-    };
+    if line {
+        // Offering replies can execute NSS conditions. Keep only that call exclusive, at this system's flush.
+        commands.queue(skip_dialogue);
+        return;
+    }
+    let sought = playing.skip_cutscene();
     if sought {
         // The clock's next update goes to the marker and resets the actors (`update`).
         info!("cutscene {}: seeking to its next skip marker", playing.name);
@@ -112,17 +82,37 @@ fn skip_with(
     }
     // No marker left: the music hands back to `main` (SeekToNextSkipMarker 0x007CF2E0), from either skip (0x0068DCA8,
     // 0x00691E23).
-    world.write_message(crate::audio::music::MusicCommand::ReturnToMain);
-    // A line's Skip with no marker left offers the replies and takes a first empty one (`Dialogue::cut_skipped`,
-    // above).
-    if !line {
-        // A seek to a marker stops the cut's movie in its own step (`Playing::stop_movies`, ActionPlayMovie::Stop
-        // 0x007CE880); a skip to the end, the cut let go at once, stops it here. SeekToNextSkipMarker with none left,
-        // CALL 0x00691E23.
-        world.resource_mut::<crate::ui::video::Movies>().skip_cut();
-        // Ended, the cut is let go as at its last frame, its sounds stopped by the +0x1B4 the skip set (`release`).
-        info!("cutscene {} skipped to its end", playing.name);
+    if let Some(mut music) = music {
+        music.write(crate::audio::music::MusicCommand::ReturnToMain);
     }
+    // A seek stops the movie in its own step; a skip to the end stops it here before the cut is let go.
+    movies.skip_cut();
+    info!("cutscene {} skipped to its end", playing.name);
+}
+
+/// A line skip offers replies whose availability conditions can run arbitrary scripts.
+fn skip_dialogue(world: &mut World) {
+    use paragon_core::conversation::dialogue_mode::SkipDialog;
+    world.resource_scope(|world, mut cutscenes: Mut<Cutscenes>| {
+        world.resource_scope(|world, mut dialogue: Mut<Dialogue>| {
+            let Some(playing) = cutscenes.playing.as_mut() else {
+                return;
+            };
+            match dialogue.cut_skipped(world, &mut || playing.player.seek_to_next_skip_marker()) {
+                None | Some(SkipDialog::Ignored) => return,
+                Some(SkipDialog::Sought) => {
+                    info!("cutscene {}: seeking to its next skip marker", playing.name);
+                    return;
+                }
+                Some(SkipDialog::Passed { cut_skipped, .. }) => {
+                    if cut_skipped {
+                        playing.player.mark_skipped_to_end();
+                    }
+                }
+            }
+            world.write_message(crate::audio::music::MusicCommand::ReturnToMain);
+        });
+    });
 }
 
 /// What the cutscene's frame reads and writes of the app between its rules: the actors' places and clips, the movies,
@@ -551,11 +541,10 @@ fn update_with(
                 record.time = time;
             }
         }
-        let wanted: Vec<AnimationNodeIndex> = playing_now.iter().map(|p| p.0).collect();
         let stale: Vec<AnimationNodeIndex> = player
             .playing_animations()
             .map(|(node, _)| *node)
-            .filter(|node| !wanted.contains(node))
+            .filter(|node| !playing_now.iter().any(|played| played.0 == *node))
             .collect();
         for node in stale {
             // A clip of the cut's no longer covering the time is removed (`RemoveAnimationsNotCovering` 0x007D6080 ->
