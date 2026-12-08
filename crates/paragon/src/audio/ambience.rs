@@ -22,7 +22,6 @@
 
 use crate::audio::mixer::{Listener, Mixer, Spatial, VoiceId, VoiceSpec};
 use crate::audio::soundbank::{EventRef, Part, parts, rand};
-
 use crate::vector::{ToCore, ToGlam};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -39,6 +38,15 @@ use paragon_core::audio::sound_object_pannable::PannableOrder;
 use paragon_core::audio::sound_object_pannable::PannableRegion;
 use paragon_core::audio::sound_object_pannable::audio_volume_radius;
 use paragon_core::gui::GameMode;
+use paragon_core::math::Vec2 as CoreVec2;
+use paragon_core::world::interact::contains_point;
+use std::cell::RefCell;
+use std::sync::Arc;
+
+thread_local! {
+    // Point queries can run before the listener's area state is available.
+    static REVERB_OUTLINE: RefCell<Vec<CoreVec2>> = const { RefCell::new(Vec::new()) };
+}
 
 struct Run {
     part: Part,
@@ -50,8 +58,8 @@ struct Run {
 
 /// The sounds region a pannable object belongs to (`CCTriggerAudioVolume`, the object's +0x4B8).
 struct Region {
-    /// Its outline on the ground, which `inside` tests.
-    outline: Vec<Vec2>,
+    /// Its outline on the ground, in the coordinates the containment test reads.
+    outline: Vec<CoreVec2>,
     /// Its corners in the world, x, y and z (+0x490).
     corners: Vec<paragon_core::math::Vec3>,
     /// Its place (+0x120).
@@ -64,7 +72,7 @@ struct Object {
     sound: AreaSound,
     event: Option<EventRef>,
     /// A sounds region's: its region, and the pannable's own state (+0x4C0, +0x4D0).
-    region: Option<Region>,
+    region: Option<Arc<Region>>,
     pannable: Pannable,
     /// Where its event is heard from, the game's space (Z up): its own place (`CreateEventInstance` 0x007C23D0 sets
     /// +0x120) until a pannable's tick moves it.
@@ -134,22 +142,23 @@ impl Object {
         &mut self,
         seconds: f32,
         mode: GameMode,
-        listener: &Listener,
+        listener: paragon_core::math::Vec3,
         max_distance: f32,
+        inside: bool,
         rand: impl FnOnce() -> u32,
     ) {
         let Some(region) = &self.region else { return };
         let order = self.pannable.ai_update(
             seconds,
             mode,
-            listener.at.core(),
+            listener,
             PannableRegion {
                 at: region.at,
                 radius: region.radius,
                 outline: &region.corners,
             },
             max_distance,
-            inside(listener.at.truncate(), &region.outline),
+            inside,
             rand,
         );
         match order {
@@ -161,20 +170,14 @@ impl Object {
     }
 
     /// The farthest the event is heard, metres.
-    fn range(&self) -> f32 {
-        let Some(e) = &self.event else { return 0.0 };
+    fn range(&self, event: &EventRef) -> f32 {
         let mult = if self.sound.max_distance_mult > 0.0 {
             self.sound.max_distance_mult
         } else {
             1.0
         };
-        e.event().max_distance * mult
+        event.event().max_distance * mult
     }
-}
-
-/// A trigger volume holds a point by `CCTrigger::ContainsPoint` 0x00799130.
-fn inside(p: Vec2, outline: &[Vec2]) -> bool {
-    paragon_core::world::interact::contains_point(p.core(), &outline.iter().map(|v| v.core()).collect::<Vec<_>>())
 }
 
 /// A sound object's flags as `play_sounds` knows them, with an instance while it is in the world.
@@ -208,16 +211,23 @@ pub fn reverb_preset_at<'a>(
     triggers: impl IntoIterator<Item = (i32, &'a [Vec2], &'a str)>,
     point: Vec2,
 ) -> &'a str {
-    let outlines: Vec<(i32, Vec<paragon_core::math::Vec2>, &'a str)> = triggers
-        .into_iter()
-        .map(|(kind, outline, reverb)| (kind, outline.iter().map(|p| p.core()).collect(), reverb))
-        .collect();
-    paragon_core::audio::reverb_regions::reverb_preset_at_point(
+    let point = point.core();
+    paragon_core::audio::reverb_regions::reverb_preset_at(
         own,
-        outlines
-            .iter()
-            .map(|(kind, outline, reverb)| (*kind, outline.as_slice(), *reverb)),
-        point.core(),
+        triggers.into_iter().filter_map(|(kind, outline, preset)| {
+            ReverbRegionKind::of_type(kind)?;
+            REVERB_OUTLINE.with_borrow_mut(|scratch| {
+                scratch.clear();
+                let (mut min, mut max) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+                for &vertex in outline {
+                    scratch.push(vertex.core());
+                    min = Vec2::new(min.x.min(vertex.x), min.y.min(vertex.y));
+                    max = Vec2::new(max.x.max(vertex.x), max.y.max(vertex.y));
+                }
+                let holds = contains_point(point, scratch);
+                Some((preset, holds, max.x - min.x, max.y - min.y))
+            })
+        }),
     )
 }
 
@@ -237,6 +247,8 @@ pub fn area_reverb_preset_at(area: &crate::world::area::Area, point: Vec2) -> &s
 pub struct Ambience {
     objects: Vec<Object>,
     clock: f32,
+    /// Objects with active runs, including those waiting to respawn a voice.
+    playing: usize,
     /// The area the objects are of.
     area: String,
     /// The area object the own list's objects were linked under ([`Ambience::link`]), none before.
@@ -245,7 +257,7 @@ pub struct Ambience {
 
 impl Ambience {
     pub fn playing(&self) -> usize {
-        self.objects.iter().filter(|o| o.playing()).count()
+        self.playing
     }
 
     /// The sound objects of the area `tag` as they stand, for a save (the area's own list at 0x007C2970, which writes
@@ -293,11 +305,12 @@ impl Ambience {
         if !self.area.eq_ignore_ascii_case(tag) {
             return false;
         }
-        let own: Vec<&mut Object> = self.objects.iter_mut().filter(|o| o.trigger.is_none()).collect();
-        if own.len() != objects.len() {
+        // Area loading appends region sounds after the area's own list.
+        let own = self.objects.partition_point(|o| o.trigger.is_none());
+        if own != objects.len() {
             return false;
         }
-        for (o, &id) in own.into_iter().zip(objects) {
+        for (o, &id) in self.objects[..own].iter_mut().zip(objects) {
             o.object = Some(id);
         }
         self.linked = Some(area);
@@ -351,10 +364,11 @@ impl Ambience {
     /// and the event stopped; Active left, so the tick starts an active object again.
     pub fn stop(&mut self, object: u32) -> Vec<VoiceId> {
         let mut voices = Vec::new();
-        self.each(object, |s| {
-            s.stop_sound_object();
-        });
         for o in self.objects.iter_mut().filter(|o| o.object == Some(object)) {
+            let mut state = o.state();
+            state.stop_sound_object();
+            o.keep(state);
+            self.playing -= usize::from(o.playing());
             voices.extend(o.take_voices());
         }
         voices
@@ -378,7 +392,11 @@ impl Ambience {
 #[derive(Resource, Default)]
 pub struct ListenerReverbState {
     pub groups: paragon_core::audio::reverb_groups::ReverbGroups,
-    area: AreaReverb,
+    own: String,
+    regions: Vec<ReverbRegion>,
+    holding: Vec<bool>,
+    stack: Vec<usize>,
+    leaving: Vec<usize>,
 }
 
 pub struct AmbiencePlugin;
@@ -431,8 +449,9 @@ fn area_sounds(mut f: AreaSounds, mut sounds: SoundObjects) {
                 }
             }
         }
-        let mut objects = Vec::new();
-        let mut add = |sound: &AreaSound, region: Option<(usize, Region)>| {
+        ambience.playing = 0;
+        let objects = &mut ambience.objects;
+        let mut add = |sound: &AreaSound, region: Option<(usize, Arc<Region>)>| {
             let event = (!sound.event.is_empty())
                 .then(|| mixer.bank.event(&sound.event))
                 .flatten();
@@ -459,7 +478,12 @@ fn area_sounds(mut f: AreaSounds, mut sounds: SoundObjects) {
         for s in &area.sounds {
             add(s, None);
         }
-        for (i, t) in area.triggers.iter().enumerate().filter(|(_, t)| t.kind == 4) {
+        for (i, t) in area
+            .triggers
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.kind == 4 && !t.sounds.is_empty())
+        {
             // Its corners as the outline places them (its place added, not turned), with their heights.
             let at = t.placed.at.core();
             let corners: Vec<paragon_core::math::Vec3> = t
@@ -467,14 +491,14 @@ fn area_sounds(mut f: AreaSounds, mut sounds: SoundObjects) {
                 .iter()
                 .map(|p| (t.placed.at + Vec3::from_array(*p)).core())
                 .collect();
-            let region = || Region {
-                outline: t.outline.clone(),
+            let region = Arc::new(Region {
+                outline: t.outline.iter().map(|p| p.core()).collect(),
                 radius: audio_volume_radius(at, &corners),
-                corners: corners.clone(),
+                corners,
                 at,
-            };
-            for s in &t.sounds {
-                add(s, Some((i, region())));
+            });
+            for sound in &t.sounds {
+                add(sound, Some((i, Arc::clone(&region))));
             }
         }
         info!(
@@ -487,8 +511,7 @@ fn area_sounds(mut f: AreaSounds, mut sounds: SoundObjects) {
             objects.iter().filter(|o| o.reverb != area.reverb_preset).count(),
             objects.iter().filter(|o| o.event.is_some()).count()
         );
-        ambience.objects = objects;
-        ambience.area = area.tag.clone();
+        ambience.area.clone_from(&area.tag);
         left
     };
     if let Some(area) = left {
@@ -625,6 +648,9 @@ fn play(
     ambience.clock += seconds;
     let now = ambience.clock;
     let mut playing = ambience.playing();
+    let listener_at = listener.at.core();
+    let listener_xy = listener.at.truncate().core();
+    let mut region_at_listener = None;
     for o in &mut ambience.objects {
         // An object taken out of the world (a script's SetObjectActive, `CCSoundObject::SetActive(unsigned char)`
         // 0x007C2090) is stopped and its instance deleted at once, which cuts the fade as the area's teardown does
@@ -638,10 +664,19 @@ fn play(
             }
             continue;
         }
-        let Some(event) = o.event.clone() else { continue };
-        // A sounds region's object is placed by its own tick, the C runtime's rand() drawn for its timer.
-        let range = o.range();
-        o.pannable_ai_update(seconds, mixer.mode, listener, range, || random.crt_rand());
+        let Some(event) = &o.event else { continue };
+        let range = o.range(event);
+        // Sounds sharing a region are contiguous and use the same point-in-polygon result.
+        if let Some((trigger, region)) = o.trigger.zip(o.region.as_deref()) {
+            let inside = match region_at_listener {
+                Some((last, inside)) if last == trigger => inside,
+                _ => contains_point(listener_xy, &region.outline),
+            };
+            region_at_listener = Some((trigger, inside));
+            // Each object's timer draws its own random value.
+            o.pannable_ai_update(seconds, mixer.mode, listener_at, range, inside, || random.crt_rand());
+        }
+        let Some(event) = &o.event else { continue };
         let at = o.heard;
         let d = at.distance(listener.at);
         // Sounding is the event's, FMOD's: an active object, or one a script played (PlaySoundObject leaves Active
@@ -677,23 +712,20 @@ fn play(
                 }
                 let mut state = o.state();
                 state.play_sound_object();
-                o.keep(state);
+                o.started = state.playing;
             }
-            let ps = parts(&event, &[]);
+            let ps = parts(event, &[]);
             if ps.is_empty() {
                 continue;
             }
             playing += 1;
-            o.runs = ps
-                .into_iter()
-                .map(|part| Run {
-                    part,
-                    voice: None,
-                    next_at: None,
-                    last_entry: None,
-                    done: false,
-                })
-                .collect();
+            o.runs.extend(ps.into_iter().map(|part| Run {
+                part,
+                voice: None,
+                next_at: None,
+                last_entry: None,
+                done: false,
+            }));
         }
         for r in &mut o.runs {
             if let Some(v) = r.voice {
@@ -754,11 +786,12 @@ fn play(
                 relative: event.event().mode & MODE_HEAD_RELATIVE != 0,
             });
             let voice = mixer.play(spec);
-            mixer.on_start(&[voice], &event);
+            mixer.on_start(&[voice], event);
             r.voice = Some(voice);
             r.next_at = None;
         }
     }
+    ambience.playing = playing;
 }
 
 /// The area's reverb each frame, after the listener is placed (`CClientExoApp::UpdateSound` 0x005D54B0 runs after
@@ -775,30 +808,57 @@ pub(crate) fn listener_reverb(
     let state = &mut *state;
     if shown.is_changed() {
         let Some(area) = &shown.0 else { return };
-        state.area = AreaReverb::new(
-            &area.reverb_preset,
-            area.triggers
-                .iter()
-                .enumerate()
-                .filter_map(|(i, t)| {
-                    Some(ReverbRegion {
-                        id: i as u32,
-                        kind: ReverbRegionKind::of_type(t.kind)?,
-                        preset: t.reverb.clone(),
-                        outline: t.outline.iter().map(|p| p.core()).collect(),
-                    })
+        state.regions.clear();
+        state
+            .regions
+            .extend(area.triggers.iter().enumerate().filter_map(|(i, t)| {
+                Some(ReverbRegion {
+                    id: i as u32,
+                    kind: ReverbRegionKind::of_type(t.kind)?,
+                    preset: t.reverb.clone(),
+                    outline: t.outline.iter().map(|p| p.core()).collect(),
                 })
-                .collect(),
-        );
-        info!("reverb: area {} gives the presets {:?}", area.tag, state.area.presets());
-        state.area.make_current(&mut state.groups);
+            }));
+        let reverb = AreaReverb::new(&area.reverb_preset, state.regions.clone());
+        info!("reverb: area {} gives the presets {:?}", area.tag, reverb.presets());
+        reverb.make_current(&mut state.groups);
+        state.own.clone_from(&area.reverb_preset);
+        state.holding.clear();
+        state.holding.resize(state.regions.len(), false);
+        state.stack.clear();
+        state.stack.reserve(state.regions.len());
+        state.leaving.reserve(state.regions.len());
     }
     state.groups.update_fade(time.delta_secs());
-    if shown.0.is_some() {
-        let at = listener.at.core();
-        state
-            .area
-            .update_at_listener(paragon_core::math::Vec2::new(at.x, at.y), &mut state.groups);
+    if shown.0.is_none() {
+        return;
+    }
+    state.update_at_listener(listener.at.truncate().core());
+}
+
+impl ListenerReverbState {
+    fn update_at_listener(&mut self, point: CoreVec2) {
+        const CROSS_FADE: f32 = -1.0;
+        // Enter in area order first, then leave in the previous frame's area order.
+        for (i, (region, held)) in self.regions.iter().zip(&mut self.holding).enumerate() {
+            let holds = contains_point(point, &region.outline);
+            match (std::mem::replace(held, holds), holds) {
+                (false, true) => {
+                    self.groups.set_reverb(&region.preset, CROSS_FADE);
+                    self.stack.push(i);
+                }
+                (true, false) => self.leaving.push(i),
+                _ => {}
+            }
+        }
+        for i in self.leaving.drain(..) {
+            self.stack.retain(|&j| j != i);
+            let preset = self
+                .stack
+                .last()
+                .map_or(self.own.as_str(), |&j| &self.regions[j].preset);
+            self.groups.set_reverb(preset, CROSS_FADE);
+        }
     }
 }
 
@@ -806,6 +866,37 @@ pub(crate) fn listener_reverb(
 mod tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
+
+    #[test]
+    fn listener_reverb_matches_core_when_regions_overlap_and_cross_in_one_step() {
+        let region = |id, preset: &str, x| ReverbRegion {
+            id,
+            kind: ReverbRegionKind::Reverb,
+            preset: preset.into(),
+            outline: [(x, 0.0), (x + 2.0, 0.0), (x + 2.0, 2.0), (x, 2.0)]
+                .map(|(x, y)| CoreVec2::new(x, y))
+                .to_vec(),
+        };
+        let regions = vec![region(0, "hall", 0.0), region(2, "cave", 1.0), region(3, "room", 2.0)];
+        let mut core = AreaReverb::new("outside", regions.clone());
+        let mut expected = Default::default();
+        core.make_current(&mut expected);
+        let mut state = ListenerReverbState {
+            groups: expected.clone(),
+            own: "outside".into(),
+            holding: vec![false; regions.len()],
+            regions,
+            ..Default::default()
+        };
+        for x in [0.5, 1.5, 2.5, 2.5, 4.5, 3.5, 0.5, -0.5] {
+            let point = CoreVec2::new(x, 1.0);
+            core.update_at_listener(point, &mut expected);
+            state.update_at_listener(point);
+            assert_eq!(state.groups, expected, "listener at x={x}");
+            expected.update_fade(0.1);
+            state.groups.update_fade(0.1);
+        }
+    }
 
     fn object(tag: &str, trigger: Option<usize>) -> Object {
         Object {
@@ -857,6 +948,7 @@ mod tests {
         let mut ambience = Ambience {
             objects: vec![object("amb", None), object("amb", Some(3))],
             clock: 0.0,
+            playing: 0,
             area: "tst100ar_audio".into(),
             linked: None,
         };

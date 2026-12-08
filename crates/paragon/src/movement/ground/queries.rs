@@ -264,15 +264,15 @@ impl Ground {
     /// and give none. The scene's own order is PhysX's; the nearest comes first here. The creatures' shapes are the
     /// host's other half (input/controls.rs `CreatureShapes`).
     pub fn object_ids(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> Vec<(f32, u32)> {
-        let Ok(c) = self.0.collision.read() else {
+        let (Ok(c), Ok(props)) = (self.0.collision.read(), self.0.props.lock()) else {
             return Vec::new();
         };
-        let props = self.0.props.lock().ok();
-        let mut out: Vec<(f32, u32)> = Vec::new();
+        if props.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
         for hit in raycast_all_segment(&c, from, to, mask, OBJECT_IDS_HITS) {
-            let owner = hit
-                .prop
-                .and_then(|p| props.as_ref().and_then(|o| o.get(&p).map(|prop| prop.owner)));
+            let owner = hit.prop.and_then(|p| props.get(&p)).map(|prop| prop.owner);
             if let Some(owner) = owner.filter(|owner| !out.iter().any(|(_, id)| id == owner)) {
                 out.push((hit.distance, owner));
             }
@@ -345,8 +345,12 @@ impl Ground {
 /// first and at most `capacity`. A segment [`raycast_all_segment_casts`] refuses casts nothing and meets nothing
 /// (0x0082E4BD-0x0082E4C4).
 pub(super) fn raycast_all_segment(c: &Collision, from: [f32; 3], to: [f32; 3], mask: u32, capacity: usize) -> Vec<Hit> {
-    if !raycast_all_segment_casts(from, to) {
+    if capacity == 0 || !raycast_all_segment_casts(from, to) {
         return Vec::new();
+    }
+    // The first hit of an unfiltered batch is the same nearest hit as the single cast.
+    if capacity == 1 {
+        return c.cast(from, to, mask).into_iter().collect();
     }
     c.cast_all(from, to, mask, capacity)
 }

@@ -17,12 +17,16 @@
 //! as the exe's object applies its stored fade in its own update after the camera's (`CCObject::ApplyFade` 0x00695080).
 
 use crate::creature::body_shapes::{BodyShapes, body_shapes};
-use crate::scripting::rules;
+use crate::scripting::Draws;
 use bevy::ecs::system::SystemParam;
 use bevy::math::Affine3A;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::camera::MANAGER_STEP;
+use paragon_core::camera::near_fade::{
+    NEAR_FADE_ALPHA, NEAR_FADE_MASK, NEAR_FADE_RADIUS, NEAR_FADE_RATE, get_object_fade, set_object_fade,
+};
+use paragon_core::world::{World as RulesWorld, WorldState};
 use std::sync::Arc;
 
 /// The rig's fade list (`paragon_core::camera::near_fade::NearFade`, where its rules are: `CameraRig::IsFadedObject`
@@ -110,7 +114,7 @@ pub fn overlap_sphere<'a, O>(
 pub(super) fn fade_near(
     mut shapes: NearShapes,
     pass: NearPass,
-    state: Option<Res<paragon_core::world::WorldState>>,
+    state: Option<Res<WorldState>>,
     controller: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
     near: Option<ResMut<NearFade>>,
     mut read: Local<HashMap<String, Arc<Vec<paragon_assets::PhysicsShape>>>>,
@@ -119,19 +123,17 @@ pub(super) fn fade_near(
         return;
     };
     // A figure with no parts is given none, so it is not looked at again.
-    for (figure, held) in &shapes.figures {
-        if held.is_none() {
-            let bound = body_shapes(
-                &install.0,
-                &mut read,
-                figure,
-                &shapes.children,
-                &shapes.parts,
-                &shapes.names,
-            )
-            .unwrap_or_default();
-            shapes.commands.entity(figure).try_insert(BodyShapes(bound));
-        }
+    for figure in &shapes.unbound {
+        let bound = body_shapes(
+            &install.0,
+            &mut read,
+            figure,
+            &shapes.children,
+            &shapes.parts,
+            &shapes.names,
+        )
+        .unwrap_or_default();
+        shapes.commands.entity(figure).try_insert(BodyShapes(bound));
     }
     let (Some(time), Some(game)) = (&pass.time, &pass.game) else {
         return;
@@ -147,50 +149,49 @@ pub(super) fn fade_near(
     {
         let to_level = root.affine().inverse();
         let globals = &pass.globals;
-        let bodies = pass.figures.iter().flat_map(|(_, of, shapes)| {
-            shapes.into_iter().flat_map(move |shapes| {
-                shapes.0.iter().filter_map(move |(node, local, shape)| {
-                    globals
-                        .get(*node)
-                        .ok()
-                        .map(|g| (of.0, shape, to_level * g.affine() * *local))
-                })
+        let bodies = pass.figures.iter().flat_map(|(of, shapes)| {
+            shapes.0.iter().filter_map(move |(node, local, shape)| {
+                if shape.mask & NEAR_FADE_MASK == 0 {
+                    return None;
+                }
+                let global = globals.get(*node).ok()?;
+                Some((of.0, shape, to_level * global.affine() * *local))
             })
         });
-        overlap_sphere(
-            &mut near.hits,
-            bodies,
-            eye,
-            paragon_core::camera::near_fade::NEAR_FADE_RADIUS,
-            paragon_core::camera::near_fade::NEAR_FADE_MASK,
-        );
+        overlap_sphere(&mut near.hits, bodies, eye, NEAR_FADE_RADIUS, NEAR_FADE_MASK);
     }
-    let dt = time.delta_secs().min(MANAGER_STEP);
+    if near.targets.is_empty() && near.hits.is_empty() {
+        return;
+    }
+    let step = time.delta_secs().min(MANAGER_STEP) * NEAR_FADE_RATE;
     shapes.commands.queue(move |world: &mut World| {
         world.resource_scope(|world, mut near: Mut<NearFade>| {
             let NearFade { list, hits, written } = &mut *near;
-            written.clear();
-            list.fade_nearby_objects(
-                dt,
-                mode,
-                |found, _, _| found.extend(hits.iter().copied()),
-                |entity| {
-                    world
-                        .get::<crate::scripting::Draws>(entity)
-                        .and_then(|d| d.id(world))
-                        .map_or(1.0, |id| {
-                            paragon_core::camera::near_fade::get_object_fade(rules::rules(world), id)
-                        })
-                },
-                |entity, alpha| {
-                    if let Some(id) = world.get::<crate::scripting::Draws>(entity).and_then(|d| d.id(world)) {
-                        written.push((id, alpha));
-                    }
-                },
-            );
+            list.set_near_fade_target(1.0, None);
+            for &entity in hits.iter() {
+                list.set_near_fade_target(NEAR_FADE_ALPHA, Some(entity));
+            }
+            // The core rule takes an owned hit buffer. Step the same targets here using the retained hits.
+            let script = RulesWorld::from_ecs(world);
+            list.targets.retain(|&entity, target| {
+                let id = world.get::<Draws>(entity).and_then(|draws| draws.id(world));
+                let was = id.map_or(1.0, |id| get_object_fade(script, id));
+                let alpha = if was > *target {
+                    let down = was - step;
+                    if down > *target { down } else { *target }
+                } else {
+                    let up = was + step;
+                    if up < *target { up } else { *target }
+                };
+                if let Some(id) = id {
+                    written.push((id, alpha));
+                }
+                alpha != 1.0
+            });
             for (id, alpha) in written.drain(..) {
-                if paragon_core::camera::near_fade::get_object_fade(rules::rules(world), id) != alpha {
-                    paragon_core::camera::near_fade::set_object_fade(rules::rules_mut(world), id, alpha);
+                if get_object_fade(RulesWorld::from_ecs(world), id) != alpha {
+                    world.resource_mut::<WorldState>().set_changed();
+                    set_object_fade(RulesWorld::from_ecs_mut(world), id, alpha);
                 }
             }
         });
@@ -202,7 +203,7 @@ pub(super) fn fade_near(
 pub(super) struct NearShapes<'w, 's> {
     commands: Commands<'w, 's>,
     install: Option<Res<'w, crate::world::level::Install>>,
-    figures: Query<'w, 's, (Entity, Option<&'static BodyShapes>), With<crate::creature::figure::FigureOf>>,
+    unbound: Query<'w, 's, Entity, (With<crate::creature::figure::FigureOf>, Without<BodyShapes>)>,
     children: Query<'w, 's, &'static Children>,
     parts: Query<'w, 's, &'static crate::creature::model_parts::PhysicsPart>,
     names: Query<'w, 's, &'static Name>,
@@ -213,15 +214,7 @@ pub(super) struct NearShapes<'w, 's> {
 pub(super) struct NearPass<'w, 's> {
     time: Option<Res<'w, Time<Real>>>,
     game: Option<Res<'w, crate::camera::GameCamera>>,
-    figures: Query<
-        'w,
-        's,
-        (
-            Entity,
-            &'static crate::creature::figure::FigureOf,
-            Option<&'static BodyShapes>,
-        ),
-    >,
+    figures: Query<'w, 's, (&'static crate::creature::figure::FigureOf, &'static BodyShapes)>,
     roots: Query<'w, 's, &'static GlobalTransform, With<crate::world::level::LevelRoot>>,
     globals: Query<'w, 's, &'static GlobalTransform>,
 }

@@ -180,10 +180,6 @@ pub(crate) fn controlled_look(
             );
             offset = controlled_look_offset(view, facing.core(), free_look, above);
         }
-        let globals = figures
-            .iter()
-            .find(|(of, _)| of.0 == lead_entity)
-            .map_or_else(Globals::shipped, |(_, look)| *look.look.globals());
         // Whether the cursor's choice (0x0070F600) reaches the hover this frame, read as `input::cursor::choose` reads
         // it.
         let panning = inputs
@@ -201,7 +197,13 @@ pub(crate) fn controlled_look(
         let hovered = match cursor_hover_step(panning, over_interface, object, selecting, aiming) {
             HoverStep::Untouched => None,
             HoverStep::Clear => hover.clear_cursor_look_target(),
-            HoverStep::Hover => hover.update(dt, spot, &globals, &mut random),
+            HoverStep::Hover => {
+                let globals = figures
+                    .iter()
+                    .find(|(of, _)| of.0 == lead_entity)
+                    .map_or_else(Globals::shipped, |(_, look)| *look.look.globals());
+                hover.update(dt, spot, &globals, &mut random)
+            }
         };
         cursor_cleared |= hovered == Some(Slot2::Clear);
         writes[0] = hovered;
@@ -288,6 +290,7 @@ pub struct LookAt {
     by_owner: bool,
     /// Its owner updated it this frame ([`LookAt::update_by_owner`]) and its parts' clips are yet to be drawn on the
     /// bones ([`LookAt::write_by_owner`]).
+    #[cfg(feature = "gui")]
     owner_updated: bool,
     /// Reusable per-part delta map for [`Self::write`] to avoid per-frame heap allocations.
     scratch: HashMap<Entity, Quat>,
@@ -376,6 +379,7 @@ pub fn make(
         look: paragon_core::animation::looking::LookAt::new(config, lengths, globals),
         written: HashMap::default(),
         by_owner: false,
+        #[cfg(feature = "gui")]
         owner_updated: false,
         scratch: HashMap::default(),
     })
@@ -417,6 +421,7 @@ impl LookAt {
             ),
             written: HashMap::default(),
             by_owner: false,
+            #[cfg(feature = "gui")]
             owner_updated: false,
             scratch: HashMap::default(),
         }
@@ -427,7 +432,6 @@ impl LookAt {
     /// The look-at of a creature its owner runs, enabled as `GameModePartyPicker::CreateStageClone` (0x007662A0)
     /// enables its clone's (`LookAt::Enable` 0x006CAB00 at 0x0076645C, as core's look-at is made): [`update_look_at`]
     /// leaves it to [`Self::update_by_owner`].
-    #[cfg_attr(not(feature = "gui"), allow(dead_code))]
     pub(crate) fn enabled_by_owner(mut self) -> Self {
         self.by_owner = true;
         self
@@ -439,7 +443,7 @@ impl LookAt {
     /// core's `stage_clone_look_slots`), `dt` the owner's clock's step, `random` the world's streams its target's
     /// change draws. The parts' clips are drawn on the bones after the animation has posed them
     /// ([`Self::write_by_owner`]).
-    #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+    #[cfg(feature = "gui")]
     pub(crate) fn update_by_owner(
         &mut self,
         at: &Transform,
@@ -461,7 +465,7 @@ impl LookAt {
 
     /// The parts' clips of a look-at its owner updated this frame ([`Self::update_by_owner`]) drawn on the bones, over
     /// what the animation left there; nothing in a frame its owner did not update it.
-    #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+    #[cfg(feature = "gui")]
     pub(crate) fn write_by_owner<F: bevy::ecs::query::QueryFilter>(&mut self, bones: &mut Query<&mut Transform, F>) {
         if std::mem::take(&mut self.owner_updated) {
             self.write(bones);
@@ -623,14 +627,18 @@ pub(crate) fn update_look_at(
                 let at = f.places.get(t).ok()?;
                 let object = f.creatures.get(t).ok().and_then(|(n, _)| named_in(&f.ids, n));
                 let entity = object.and_then(|id| objects.table.entity(id));
-                let Some((_, model)) = entity.and_then(|e| objects.objects.get(e).ok().zip(objects.models.get(e).ok()))
+                let position = at.translation.core();
+                let Some((owner, model)) = entity
+                    .filter(|&e| objects.objects.contains(e))
+                    .and_then(|e| objects.models.get(e).ok().map(|m| (e, m)))
                 else {
-                    return Some(at.translation.core() + paragon_core::math::Vec3::Z * NO_MODEL_EYES);
+                    return Some(position + paragon_core::math::Vec3::Z * NO_MODEL_EYES);
                 };
-                let pose = entity
-                    .filter(|&e| objects.creatures.contains(e))
-                    .map(|_| ModelPose::of(&model.posed));
-                Some(get_model_placement(pose.as_ref(), None, at.translation.core(), at.rotation.core()).position)
+                // Only the position from GetModelPlacement is read for the target.
+                if !objects.creatures.contains(owner) {
+                    return Some(position);
+                }
+                Some(eyes_from_model(&Place::new(OBJECT_INVALID, position), model, None))
             });
             (
                 entity,
@@ -645,7 +653,7 @@ pub(crate) fn update_look_at(
     for (figure, of, mut figure_look, lods) in &mut f.figures {
         let entity = of.0;
         // A step expires even if the figure's owner updates its own look-at.
-        let cut_steps = cut.as_mut().map_or_else(Vec::new, |cut| cut.take_head_steps(entity));
+        let cut_steps = cut.as_mut().map_or_default(|cut| cut.take_head_steps(entity));
         if figure_look.by_owner {
             continue;
         }

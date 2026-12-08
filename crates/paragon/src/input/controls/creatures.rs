@@ -2,8 +2,11 @@
 
 use crate::scripting::Draws;
 use bevy::prelude::*;
-use paragon_data::tables::Tables;
+use paragon_assets::GdaTables;
+use paragon_formats::gda;
+use std::cell::RefCell;
 use std::ops::Range;
+use std::sync::{Arc, LazyLock};
 
 /// The creatures the pick looks at: entity, the object it draws, place, visibility.
 pub type Creatures<'w, 's> = Query<'w, 's, (Entity, &'static Draws, &'static GlobalTransform, &'static Visibility)>;
@@ -17,6 +20,7 @@ pub struct CreatureShapes<'w, 's> {
     creatures: Creatures<'w, 's>,
     ids: Query<'w, 's, &'static paragon_core::world::state::object_table::ObjectId>,
     bodies: BodyCapsules<'w, 's>,
+    held: Local<'s, RefCell<Arc<ShapeBuffers>>>,
 }
 
 /// The group of a creature's model's body shapes: the Creatures bit of the Items and Creatures pair
@@ -29,10 +33,14 @@ impl CreatureShapes<'_, '_> {
     /// projectiles' flight, scripting/abilities.rs): each creature not hidden, its object, its place and its model's
     /// body capsules.
     pub fn held(&self) -> HeldShapes {
-        let mut held = HeldShapes {
-            creatures: Vec::new(),
-            capsules: Vec::new(),
-        };
+        let mut cached = self.held.borrow_mut();
+        // The projectile pass normally drops its snapshot before the next one is read.
+        if Arc::get_mut(&mut cached).is_none() {
+            *cached = Arc::default();
+        }
+        let held = Arc::get_mut(&mut cached).unwrap();
+        held.creatures.clear();
+        held.capsules.clear();
         for (entity, drawn, at, visibility) in &self.creatures {
             if *visibility == Visibility::Hidden {
                 continue;
@@ -48,12 +56,15 @@ impl CreatureShapes<'_, '_> {
                 capsules: start..held.capsules.len(),
             });
         }
-        held
+        HeldShapes(Arc::clone(&cached))
     }
 }
 
 /// [`CreatureShapes`] as [`CreatureShapes::held`] read them: each creature's object, place and body capsules.
-pub struct HeldShapes {
+pub struct HeldShapes(Arc<ShapeBuffers>);
+
+#[derive(Default)]
+struct ShapeBuffers {
     creatures: Vec<HeldCreature>,
     capsules: Vec<(Vec3, Vec3, f32)>,
 }
@@ -75,6 +86,11 @@ impl HeldShapes {
         to: [f32; 3],
         mask: u32,
     ) -> Vec<(f32, u32)> {
+        let selection_mask = mask & paragon_core::input::pick::SELECTION != 0;
+        let body_mask = mask & BODY_GROUP != 0;
+        if !selection_mask && !body_mask {
+            return Vec::new();
+        }
         let bevy = |p: [f32; 3]| crate::coords::to_bevy(Vec3::from_array(p));
         let (origin, end) = (bevy(from), bevy(to));
         let reach = origin.distance(end);
@@ -84,6 +100,7 @@ impl HeldShapes {
         let direction = (end - origin) / reach;
         let meets = |(a, b, radius)| capsule_hit(origin, direction, reach, a, b, radius);
         let mut found: Vec<(f32, u32)> = self
+            .0
             .creatures
             .iter()
             .filter_map(|creature| {
@@ -91,12 +108,14 @@ impl HeldShapes {
                 w.get(id)
                     .filter(|c| c.kind == paragon_core::world::state::object::ObjectType::Creature)
                     .filter(|_| w.activity(id).is_some_and(|a| a.active))?;
-                let (ps, height) = body_size(install, w.creature(id), w.model_state(id)?);
+                let model = w.model_state(id)?;
                 // The selection actor is posed by `UpdateCoarseSelectionActor` (0x006A6FF0, called at 0x006AA8CE).
-                let selection = (mask & paragon_core::input::pick::SELECTION != 0 && !w.creature_dead(id))
-                    .then(|| selection_capsule(creature.feet, ps, height));
-                let bodies = if mask & BODY_GROUP != 0 {
-                    &self.capsules[creature.capsules.clone()]
+                let selection = (selection_mask && !w.creature_dead(id)).then(|| {
+                    let (ps, height) = body_size(install, w.creature(id), model);
+                    selection_capsule(creature.feet, ps, height)
+                });
+                let bodies = if body_mask {
+                    &self.0.capsules[creature.capsules.start..creature.capsules.end]
                 } else {
                     &[]
                 };
@@ -174,18 +193,28 @@ pub(crate) fn body_size(
     creature: Option<&paragon_core::game::combat::CreatureData>,
     model: &paragon_core::world::state::object::model_state::ModelState,
 ) -> (f32, f32) {
-    let number = |column: &str| {
-        install
-            .worksheet_cell(2, model.appearance, column)
-            .ok()
-            .and_then(|v| v.number())
-            .map(|n| n as f32)
-            .filter(|n| *n > 0.0)
+    static COLUMNS: LazyLock<[u32; 3]> = LazyLock::new(|| ["PerSpace", "Height", "Height_F"].map(gda::hash));
+    let tables = GdaTables::of(install);
+    let Some(appearance) = tables.worksheet(install, 2) else {
+        return (0.4, 1.8);
+    };
+    let Some(row) = appearance.find_row(model.appearance) else {
+        return (0.4, 1.8);
+    };
+    let number = |hash| {
+        let cell = appearance.cell(row, appearance.find_column(hash)?)?;
+        let value = match cell {
+            gda::Cell::Int(n) => n as f64,
+            gda::Cell::Float(n) => n,
+            gda::Cell::Text(_) => return None,
+        } as f32;
+        (value > 0.0).then_some(value)
     };
     let female =
         paragon_core::world::creature::appearance::gender(creature) == paragon_core::gui::portrait::GENDER_FEMALE;
-    let radius = number("PerSpace").unwrap_or(0.4);
-    let height = number(if female { "Height_F" } else { "Height" }).unwrap_or(1.8);
+    let [per_space, height, height_female] = *COLUMNS;
+    let radius = number(per_space).unwrap_or(0.4);
+    let height = number(if female { height_female } else { height }).unwrap_or(1.8);
     (radius, height)
 }
 
@@ -231,11 +260,13 @@ pub(super) fn creature_bodies<'a, B: IntoIterator<Item = (Vec3, Vec3, f32)>>(
             let model = w
                 .ecs()
                 .get::<paragon_core::world::state::object::model_state::ModelState>(drawn.0)?;
-            let (ps, height) = size(c, model);
             let id = c.id;
             let met = |(a, b, r): (Vec3, Vec3, f32)| body_hit(ray, a, b, r);
             let selection = (!w.creature_dead(id))
-                .then(|| selection_capsule(at.translation(), ps, height))
+                .then(|| {
+                    let (ps, height) = size(c, model);
+                    selection_capsule(at.translation(), ps, height)
+                })
                 .and_then(met)
                 .map(|t| (id, t, true));
             let bodies = body(entity)
