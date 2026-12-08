@@ -30,6 +30,11 @@ impl Draws {
     pub fn id(self, world: &World) -> Option<u32> {
         world.get::<ObjectId>(self.0).map(|id| id.0)
     }
+
+    /// The id of the object drawn, resolved through a system's object-id query.
+    pub(crate) fn id_in(self, ids: &Query<&ObjectId>) -> Option<u32> {
+        ids.get(self.0).ok().map(|id| id.0)
+    }
 }
 
 /// Every drawing, its object standing or not: an entity that [`Draws`] an object, and the walked entity, which is the
@@ -51,21 +56,21 @@ pub(crate) type Naming = (
 /// the hero's id then (OBJECT_INVALID). None for an entity that draws nothing. For a reader that tells a drawing whose
 /// object is not there from an entity that is no drawing, as the id the drawing was made with told them.
 pub(crate) fn named(world: &World, naming: (Option<&Draws>, Option<&Gone>, bool)) -> Option<u32> {
-    name(naming, |object| world.get::<ObjectId>(object).map(|id| id.0))
+    name(naming, |draws| draws.id(world))
 }
 
 /// [`named`] for a system that reads the objects' ids through a query of its own.
 pub(crate) fn named_in(ids: &Query<&ObjectId>, naming: (Option<&Draws>, Option<&Gone>, bool)) -> Option<u32> {
-    name(naming, |object| ids.get(object).ok().map(|id| id.0))
+    name(naming, |draws| draws.id_in(ids))
 }
 
 /// [`named`]'s rule, the object's id read off its entity by `id_of`.
 fn name(
     (draws, gone, walked): (Option<&Draws>, Option<&Gone>, bool),
-    id_of: impl FnOnce(Entity) -> Option<u32>,
+    id_of: impl FnOnce(Draws) -> Option<u32>,
 ) -> Option<u32> {
     match (draws, gone) {
-        (Some(draws), _) => id_of(draws.0),
+        (Some(draws), _) => id_of(*draws),
         (None, Some(gone)) => Some(gone.0),
         (None, None) => walked.then_some(paragon_core::scripting::value::OBJECT_INVALID),
     }

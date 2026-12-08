@@ -6,7 +6,7 @@
 use super::attack::Body;
 use super::install_data::InstallData;
 use super::objects::Draws;
-use super::performer::{BLEND, MOVE_BLEND, Performer, combat_moves::play_overlay_animation, weapons::sheathing};
+use super::performer::{BLEND, MOVE_BLEND, Performer, combat_moves::play_overlay_for_weapons, weapons::sheathing};
 use super::{ScriptTrace, creature_clock, rules, with_world_functions};
 use crate::creature::clipset::{ClipSet, PAUSE_ROW};
 use crate::vector::{ToCore, ToGlam};
@@ -18,11 +18,15 @@ use paragon_core::ai::movement::movement_controller::MovementController;
 use paragon_core::ai::pathfinding::grid::WalkGrid;
 use paragon_core::animation::playing::PlayingRows;
 use paragon_core::game::carry_out::{self, Carrying, CommandHost, StepCx, step_commands};
-use paragon_core::game::combat::combat_state;
+use paragon_core::game::combat::{CreatureData, combat_state};
 use paragon_core::game::commands::CommandData;
+use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::math::Vec3 as CoreVec3;
+use paragon_core::world::WorldState;
+use paragon_core::world::game::Data;
 use paragon_core::world::state::movement_controller::{HardStopped, MovementPathSetUp, PathCleared};
 use paragon_core::world::state::object_table::ObjectId;
+use paragon_core::world::state::timer::WorldClock;
 
 /// The movement paths the rules cleared (told [`PathCleared`]: `MovementPath::Clear` 0x00A62F30, which
 /// `CCCreature::RemoveFromArea` 0x006B6E60 runs on a creature's `Movement` at 0x006B6E93): the walker's path and search
@@ -32,13 +36,15 @@ pub(super) fn clear_paths(
     mut cleared: MessageReader<PathCleared>,
     mut creatures: Query<(&Draws, &mut crate::world::level::Walker)>,
     ids: Query<&ObjectId>,
+    mut asked: Local<Vec<u32>>,
 ) {
-    let asked: Vec<u32> = cleared.read().map(|c| c.creature).collect();
+    asked.clear();
+    asked.extend(cleared.read().map(|c| c.creature));
     if asked.is_empty() {
         return;
     }
     for (draws, mut walker) in &mut creatures {
-        if ids.get(draws.0).is_ok_and(|id| asked.contains(&id.0)) {
+        if draws.id_in(&ids).is_some_and(|id| asked.contains(&id)) {
             walker.clear_path();
         }
     }
@@ -50,15 +56,17 @@ pub(super) fn clear_paths(
 pub(super) fn hard_stops(
     mut commands: Commands,
     mut stopped: MessageReader<HardStopped>,
-    mut creatures: Query<(Entity, &Draws, &mut Performer, &mut crate::world::level::Walker)>,
+    mut creatures: Query<(Entity, &Draws, &mut crate::world::level::Walker), With<Performer>>,
     ids: Query<&ObjectId>,
+    mut asked: Local<Vec<u32>>,
 ) {
-    let asked: Vec<u32> = stopped.read().map(|s| s.creature).collect();
+    asked.clear();
+    asked.extend(stopped.read().map(|s| s.creature));
     if asked.is_empty() {
         return;
     }
-    for (entity, draws, _, mut walker) in &mut creatures {
-        if ids.get(draws.0).is_ok_and(|id| asked.contains(&id.0)) {
+    for (entity, draws, mut walker) in &mut creatures {
+        if draws.id_in(&ids).is_some_and(|id| asked.contains(&id)) {
             super::performer::stops::hard_stop(&mut commands, entity, &mut walker);
         }
     }
@@ -72,8 +80,10 @@ pub(super) fn setup_movement_paths(
     mut set_up: MessageReader<MovementPathSetUp>,
     mut creatures: Query<(&Draws, &mut crate::world::level::Walker)>,
     ids: Query<&ObjectId>,
+    mut asked: Local<Vec<MovementPathSetUp>>,
 ) {
-    let asked: Vec<MovementPathSetUp> = set_up.read().copied().collect();
+    asked.clear();
+    asked.extend(set_up.read().copied());
     if asked.is_empty() {
         return;
     }
@@ -92,41 +102,38 @@ pub(super) fn setup_movement_paths(
 /// movement, apr_base); out of combat its exploring pause and walk again. An idle creature takes up
 /// the new idle at once; one under way keeps its clip until its command ends. The hero's walk cycle
 /// and pause are walk.rs's (its Walker's), swapped the same way.
-pub(super) fn stance(world: &mut World) {
-    if !rules::has_rules(world) {
+pub(super) fn stance(
+    mut commands: Commands,
+    state: Option<ResMut<WorldState>>,
+    clock: Option<Res<WorldClock>>,
+    pass: Option<Res<super::world_pass::PassCreature>>,
+    install: Option<Res<crate::world::level::Install>>,
+    mut frame: StanceFrame,
+    mut replays: Option<MessageWriter<super::performer::play_rows::ReplayRow>>,
+) {
+    // Worksheet 1 is the merged abi_base table (core's animation::trees::mode_trees).
+    const ABILITIES_WORKSHEET: i32 = 1;
+
+    let (Some(mut state), Some(clock), Some(entity)) = (state, clock, pass.and_then(|p| p.entity)) else {
         return;
-    }
-    let Some(entity) = world
-        .get_resource::<super::world_pass::PassCreature>()
-        .and_then(|pass| pass.entity)
+    };
+    let Ok((draws, mut performer, mut player, mut transitions, mut walker, clip_tree)) = frame.bodies.get_mut(entity)
     else {
         return;
     };
-    // The creature's entity where it has no performer is passed by (`with_body` finds no body).
-    let Some(object) = super::objects::drawn_id(world, entity) else {
+    let (Ok((&ObjectId(object), creature)), Some(mut rows)) = (frame.objects.get(draws.0), frame.rows.of_mut(entity))
+    else {
         return;
     };
-    let clip_tree = world.get::<crate::world::level::ClipTree>(entity).copied();
-    let install = crate::world::level::Install::of(world);
-    let now = creature_clock(rules::rules(world));
-    let replay = with_body(world, entity, |world, performer, player, transitions, rows, walker| {
-        // What changes of the combat state asked of this body (`CCCreature::EnterCombat` 0x006ABA40, `LeaveCombat`
-        // 0x006ABBF0, decided and queued inside the script's call by core's `combat_state`), taken at the creature's
-        // turn.
-        let mut asked = Vec::new();
-        rules::rules_mut(world).combat_body.retain(|&(c, change)| {
-            if c == object {
-                asked.push(change);
-            }
-            c != object
-        });
-        let w = rules::rules(world);
-        let o = w.creature(object)?;
-        // The dead change no stance: their clips are `die`'s (Die, then Dead), which a pause of the exploring idle,
-        // played as combat ended with the death, cut after 36 ms to 80 ms (#139).
-        if w.creature_dead(object) {
-            return None;
-        }
+    let now = clock.now as f32;
+    // Consume this creature's requests even when it died before its turn.
+    let asked = state.combat_body.extract_if(.., |(id, _)| *id == object);
+    let Some(o) = creature.filter(|_| !frame.dead.as_ref().is_some_and(|dead| dead.0)) else {
+        asked.for_each(drop);
+        return;
+    };
+    let install = install.as_ref().map(|i| i.0.as_ref());
+    let replay = (|| {
         if !performer.stance_known {
             // The creature's load.
             let keeps_drawn = o.combat.keeps_weapons_drawn();
@@ -134,7 +141,7 @@ pub(super) fn stance(world: &mut World) {
             performer.stance_wanted =
                 combat_state::combat_trees_at_load(o.combat.state(), keeps_drawn, o.combat.weapons_drawn());
         }
-        for change in asked {
+        for (_, change) in asked {
             match change {
                 combat_state::BodyChange::Overlay { row, unless } => {
                     // `CCObject::IsAnimationActive` (0x00694E20): the row's clip has weight, as the playing animation
@@ -145,7 +152,7 @@ pub(super) fn stance(world: &mut World) {
                         .any(|&r| is_animation_active(playing, performer.drawing, r, now))
                     {
                         let draw = row == combat_state::OVERLAY_DRAW;
-                        play_overlay_animation(rules::rules(world), performer, player, object, draw, now);
+                        play_overlay_for_weapons(&mut performer, &mut player, o.combat.weapons_drawn(), draw, now);
                     }
                 }
                 combat_state::BodyChange::Trees(on) => performer.stance_wanted = on,
@@ -167,21 +174,25 @@ pub(super) fn stance(world: &mut World) {
         let current = Some(rows.current()); // SetCombatTrees reads +0x13C at 0x006A80FF
         let file_of = |performer: &Performer, row: i32| {
             install
-                .as_deref()
-                .zip(clip_tree.as_ref())
+                .zip(clip_tree)
                 .and_then(|(i, tree)| super::performer::clips::row_file(i, *tree, performer, row))
                 .map(|(file, _)| file)
         };
-        let before = current.and_then(|row| file_of(&*performer, row));
+        let before = current.and_then(|row| file_of(&performer, row));
         // `SetCombatTrees` (0x006A7F30): the list's moves with the creature's modes, and the combat flag. An appearance
         // whose ModelTree or CombatModelTree is empty has its trees left alone and nothing replayed (0x006A82DA is not
         // reached).
         let mut trees_touched = false;
-        if let (Some(i), Some(tree)) = (install.as_deref(), clip_tree.as_ref()) {
+        if let (Some(i), Some(tree)) = (install, clip_tree) {
             let data = InstallData::new(i, None);
             let appearance = paragon_core::animation::trees::AppearanceTrees::of(&data, tree.appearance);
             trees_touched = !appearance.model.is_empty() && !appearance.combat_model.is_empty();
-            let modes = paragon_core::animation::trees::mode_trees(rules::rules(world), &data, object);
+            let modes: Vec<_> = o
+                .modal
+                .iter()
+                .filter_map(|&ability| data.m2da_string(ABILITIES_WORKSHEET, "BlendTree", ability, ""))
+                .filter(|tree| !tree.is_empty())
+                .collect();
             // The body's list moved (the rows' own, the base's +0x64), and the clips followed.
             rows.trees_mut().set_combat_trees(fighting, &appearance, &modes);
             performer.clips.follow(rows.trees(), |set, row| {
@@ -189,7 +200,7 @@ pub(super) fn stance(world: &mut World) {
             });
         }
         performer.clips.set_combat_flag(fighting);
-        let after = current.and_then(|row| file_of(&*performer, row));
+        let after = current.and_then(|row| file_of(&performer, row));
         // The root tree name of the animation playing, before and after (0x006A82DA), for the pause row as for any
         // other: its clip is that of the first tree of the list that has it.
         let replay = current.filter(|_| {
@@ -213,19 +224,41 @@ pub(super) fn stance(world: &mut World) {
             Some(row) if row == crate::creature::clipset::PAUSE_ROW => {
                 let blend =
                     std::time::Duration::from_secs_f32(1.0 / paragon_core::game::performing::COMBAT_TREES_REPLAY_BLEND);
-                transitions.play(rows, player, PAUSE_ROW, to.pause, blend).repeat();
+                transitions
+                    .play(&mut rows, &mut player, PAUSE_ROW, to.pause, blend)
+                    .repeat();
                 // The replay is `CCCreature::Play(anim, 1.0, 2.5, 1)` (0x006A8301), which lets go of the pair
                 // (0x006AA820).
-                paragon_core::animation::sync_align::after_play(rules::rules_mut(world), object, PAUSE_ROW, true);
+                commands.queue(move |world: &mut World| {
+                    paragon_core::animation::sync_align::after_play(rules::rules_mut(world), object, PAUSE_ROW, true);
+                });
                 None
             }
             other => other,
         }
-    })
-    .flatten();
-    if let Some(row) = replay {
-        world.write_message(super::performer::play_rows::ReplayRow { object, row });
+    })();
+    if let (Some(row), Some(replays)) = (replay, replays.as_mut()) {
+        replays.write(super::performer::play_rows::ReplayRow { object, row });
     }
+}
+
+#[derive(SystemParam)]
+pub(super) struct StanceFrame<'w, 's> {
+    bodies: Query<
+        'w,
+        's,
+        (
+            &'static Draws,
+            &'static mut Performer,
+            &'static mut AnimationPlayer,
+            &'static mut ClipSet,
+            &'static mut crate::world::level::Walker,
+            Option<&'static crate::world::level::ClipTree>,
+        ),
+    >,
+    objects: Query<'w, 's, (&'static ObjectId, Option<&'static CreatureData>)>,
+    rows: crate::creature::clipset::RowsMut<'w, 's>,
+    dead: Option<Res<'w, super::world_pass::StanceDead>>,
 }
 
 /// A creature's body held apart from the app's world across a rule over the whole world, at its turn in the world pass
@@ -337,38 +370,27 @@ pub(crate) fn active_wanted(
 /// `UpdateMovement` 0x006BB890), which `GameModeController::Update` (0x00641F90) runs before `World_Update`. The tick
 /// is the head of `UpdateMovement` (0x006BB8C6-0x006BB909), so it runs before the walk (movement/walk.rs), the
 /// controller's update after it (0x006BB9CA): a walk the tick drops is not stepped that frame.
-pub(crate) fn carry_out_frame(world: &mut World, frame: &mut SystemState<ClientFrame>) {
-    if !rules::has_rules(world) {
-        return;
-    }
-    let now = creature_clock(rules::rules(world));
-    // The walkers the dialogue mode's leave let go have their wait's timer set to 0 (`GameModeDialog::Leave`
-    // 0x006910D0's loop over +0x2F4), before the creature's movement tick below counts it.
-    let released = rules::rules_mut(world).take_released_walkers();
-    let held = rules::rules(world).client_update_held();
-    // sf-creatures: the dead do nothing (their death is `die`'s): read of the rules before the bodies are taken.
-    let Ok(f) = frame.get_mut(world) else {
-        return;
-    };
-    let drawn: Vec<u32> = f
-        .creatures
-        .iter()
-        .filter_map(|(_, draws, ..)| f.ids.get(draws.0).ok())
-        .map(|id| id.0)
-        .collect();
-    let rules = rules::rules(world);
-    let dead: bevy::platform::collections::HashSet<u32> =
-        drawn.into_iter().filter(|&id| rules.creature_dead(id)).collect();
-    let Ok(ClientFrame {
+pub(crate) fn carry_out_frame(
+    frame: Option<ClientFrame>,
+    mut walkers: Option<ResMut<super::world_pass::ClientWalkers>>,
+) {
+    let released = walkers
+        .as_mut()
+        .map_or_else(Vec::new, |w| std::mem::take(&mut w.released));
+    let Some(ClientFrame {
         time,
+        clock,
+        mode,
         mut creatures,
         ids,
         mut rows,
         mut trace_lines,
-    }) = frame.get_mut(world)
+    }) = frame
     else {
         return;
     };
+    let now = clock.now as f32;
+    let held = !mode.runs_world() || clock.world_held() || clock.paused();
     for (entity, draws, mut performer, mut player, mut transitions, mut walker, gate) in &mut creatures {
         let Ok(&ObjectId(object)) = ids.get(draws.0) else {
             continue;
@@ -376,7 +398,7 @@ pub(crate) fn carry_out_frame(world: &mut World, frame: &mut SystemState<ClientF
         if released.contains(&object) {
             performer.carrying.blocked.release();
         }
-        if dead.contains(&object) {
+        if walkers.as_ref().is_some_and(|w| w.dead.contains(&object)) {
             continue;
         }
         // The creature's movement tick (`CCCreature::UpdateMovement` 0x006BB890, `Carrying::movement_tick`), counted in
@@ -407,6 +429,8 @@ pub(crate) fn carry_out_frame(world: &mut World, frame: &mut SystemState<ClientF
 #[derive(SystemParam)]
 pub(crate) struct ClientFrame<'w, 's> {
     time: Res<'w, Time>,
+    clock: Res<'w, WorldClock>,
+    mode: Res<'w, GameModeController>,
     creatures: Query<
         'w,
         's,
@@ -432,7 +456,7 @@ pub(crate) struct ClientFrame<'w, 's> {
 /// creature's components ([`CommandBody`]), an attack's and a use's questions of the body answered within it. Then the
 /// projectiles the uses launched are made, the root motions the attacks asked for are put on their creatures, and the
 /// clips the interactions asked for on their partners.
-pub(crate) fn carry_out(world: &mut World, frame: &mut SystemState<StepFrame>) {
+pub(crate) fn carry_out(world: &mut World, frame: &mut SystemState<StepFrame>, mut output: Local<StepOutput>) {
     if !rules::has_rules(world) || !world.contains_resource::<crate::world::level::Install>() {
         return;
     }
@@ -449,9 +473,14 @@ pub(crate) fn carry_out(world: &mut World, frame: &mut SystemState<StepFrame>) {
     let focus = crate::camera::focus(world);
     let area = super::route::Area::new();
     let scene = area.scene();
-    let mut shots = Vec::new();
-    let mut motions = Vec::new();
-    let mut launched = Vec::new();
+    let StepOutput {
+        shots,
+        motions,
+        launched,
+    } = &mut *output;
+    shots.clear();
+    motions.clear();
+    launched.clear();
     // What the step queues of the app's world while the rules have the whole world (a clip's root motion, the
     // controller let go), applied once the turn's body is put back, with the partners' clips after it, as the system's
     // commands were.
@@ -555,9 +584,9 @@ pub(crate) fn carry_out(world: &mut World, frame: &mut SystemState<StepFrame>) {
                             make_clip: &mut make,
                             figure: graph.as_ref().filter(|_| rest.is_some()),
                             blow_target,
-                            motions: &mut motions,
-                            shots: &mut shots,
-                            launched: &mut launched,
+                            motions,
+                            shots,
+                            launched,
                         };
                         with_world_functions(rules, install, cache, talks, |f| {
                             let mut cx = StepCx {
@@ -584,8 +613,8 @@ pub(crate) fn carry_out(world: &mut World, frame: &mut SystemState<StepFrame>) {
     // The projectiles the uses launched, made at their casters' hold nodes by core (`launch_ability_projectile`), heard
     // leaving.
     let rules = rules::rules(world);
-    for (projectile, launched) in &launched {
-        super::abilities::projectile_launched_sound(rules, &mut shots, *projectile, launched);
+    for (projectile, launched) in launched.drain(..) {
+        super::abilities::projectile_launched_sound(rules, shots, projectile, &launched);
     }
     let Ok(StepFrame {
         install,
@@ -599,7 +628,7 @@ pub(crate) fn carry_out(world: &mut World, frame: &mut SystemState<StepFrame>) {
         return;
     };
     // The root motions the attacks asked for: a side turn attack's placement, an interaction partner's clip.
-    for ask in motions {
+    for ask in motions.drain(..) {
         let object = ask.object();
         if let super::attack::MotionAsk::PartnerClip {
             row,
@@ -664,8 +693,15 @@ pub(crate) fn carry_out(world: &mut World, frame: &mut SystemState<StepFrame>) {
             }
         }
     }
-    projectile_sounds.write_batch(shots);
+    projectile_sounds.write_batch(shots.drain(..));
     queue.apply(world);
+}
+
+#[derive(Default)]
+pub(crate) struct StepOutput {
+    shots: Vec<crate::audio::creature_sound::ProjectileSound>,
+    motions: Vec<super::attack::MotionAsk>,
+    launched: Vec<(u32, paragon_core::game::cast::use_ability::Launched)>,
 }
 
 /// What the command step reads and writes of the app beside the turn's body ([`carry_out`]).

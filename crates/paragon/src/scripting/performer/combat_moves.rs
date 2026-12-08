@@ -2,15 +2,17 @@
 
 use crate::creature::clipset::ClipSet;
 use crate::scripting::install_data::{InstallData, as_data};
-use crate::scripting::objects::{Naming, named_in};
+use crate::scripting::objects::{Naming, drawing_in, named_in};
 use crate::scripting::performer::Performer;
 use crate::scripting::performer::stops::hard_stop;
-use crate::scripting::{Draws, creature_clock, rules};
-use bevy::ecs::system::SystemState;
+use crate::scripting::{Draws, rules};
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::animation::play::AdditivePlay;
+use paragon_core::game::combat::CreatureData;
 use paragon_core::game::performing::EVADE_V1;
-use paragon_core::world::state::object_table::ObjectId;
+use paragon_core::world::state::object_table::{ObjectId, Objects};
+use paragon_core::world::state::timer::WorldClock;
 
 /// `CCObject::PlayOverlayAnimation` (0x00696B50) of the draw or sheathe row at a 3.0 blend, not forced: played only
 /// where the weapons are not as asked, the creature has the clip, an override or additive one, and its own layer has no
@@ -26,6 +28,16 @@ pub(in crate::scripting) fn play_overlay_animation(
     let Some(was) = world.creature(object).map(|o| o.combat.weapons_drawn()) else {
         return false;
     };
+    play_overlay_for_weapons(performer, player, was, drawn, now)
+}
+
+pub(in crate::scripting) fn play_overlay_for_weapons(
+    performer: &mut Performer,
+    player: &mut AnimationPlayer,
+    was: bool,
+    drawn: bool,
+    now: f32,
+) -> bool {
     let row = paragon_core::game::performing::overlay_row(drawn);
     let blocked = paragon_core::game::performing::overlay_blocked(performer.drawing.map(|d| (d.1, now - d.0)), drawn);
     if was != drawn
@@ -45,64 +57,33 @@ pub(in crate::scripting) fn play_overlay_animation(
 /// face bones it moves): played once on a node of its own (the transitions leave it be), weighed in
 /// and out over the base clips. The asks are the rules' [`AdditivePlay`]s, read in the frame they are told, in their
 /// order.
-///
-/// Exclusive: each creature's combat state and drawn weapons are read in core's world (the unequip's end asks them),
-/// before the clips are played; nothing here changes either.
 pub(in crate::scripting) fn additive_animations(
-    world: &mut World,
-    creatures: &mut SystemState<(
-        Query<
-            'static,
-            'static,
-            (
-                Entity,
-                &'static Draws,
-                &'static mut Performer,
-                &'static mut AnimationPlayer,
-                &'static mut ClipSet,
-            ),
-        >,
-        Query<'static, 'static, &'static ObjectId>,
-        crate::creature::clipset::Rows<'static, 'static>,
-        MessageReader<'static, 'static, AdditivePlay>,
-    )>,
+    clock: Option<Res<WorldClock>>,
+    install: Option<Res<crate::world::level::Install>>,
+    table: Option<Res<Objects>>,
+    mut told: Option<MessageReader<AdditivePlay>>,
+    bodies: AdditiveBodies,
+    mut asked: Local<Vec<AdditivePlay>>,
 ) {
-    if !rules::has_rules(world) {
-        return;
-    }
-    let install = crate::world::level::Install::of(world);
-    let Ok((ids, asked)) = creatures.get_mut(world).map(|(creatures, objects, _, mut told)| {
-        let ids = creatures
-            .iter()
-            .filter_map(|(_, draws, ..)| objects.get(draws.0).ok().map(|id| id.0))
-            .collect::<Vec<u32>>();
-        // Read every frame, nearly always none.
-        (ids, told.read().copied().collect::<Vec<AdditivePlay>>())
-    }) else {
+    let (Some(clock), Some(table), Some(told)) = (clock, table, told.as_mut()) else {
         return;
     };
-    let now = creature_clock(rules::rules(world));
-    // Each creature's combat state and whether its weapons are drawn, as its unequip's end reads them.
-    let combat: bevy::platform::collections::HashMap<u32, _> = {
-        let w = rules::rules(world);
-        ids.iter()
-            .filter_map(|&id| {
-                w.creature(id)
-                    .map(|c| (id, (c.combat.state(), c.combat.weapons_drawn())))
-            })
-            .collect()
-    };
-    // The animation table's states decide a request; with no install there is no table to read them from.
-    let data = InstallData::of(install.as_deref());
-    let Ok((mut creatures, objects, bodies, _)) = creatures.get_mut(world) else {
-        return;
-    };
+    let now = clock.now as f32;
+    let data = InstallData::of(install.as_ref().map(|i| i.0.as_ref()));
+    asked.clear();
+    asked.extend(told.read().copied());
+    let AdditiveBodies {
+        mut creatures,
+        objects,
+        combat,
+        rows,
+    } = bodies;
     for (entity, draws, mut performer, mut player, mut set) in &mut creatures {
         let Ok(&ObjectId(object)) = objects.get(draws.0) else {
             continue;
         };
         // GetPlayingAnimation 0x006956B0, the recorded +0x13C.
-        let playing = bodies
+        let playing = rows
             .of(entity)
             .map(paragon_core::animation::playing::PlayingRows::current);
         for &AdditivePlay { row, force, .. } in asked.iter().filter(|a| a.creature == object) {
@@ -161,11 +142,11 @@ pub(in crate::scripting) fn additive_animations(
                         .map(|c| c.0)
                         == Some(node);
                     if unequip
-                        && let Some(&(state, drawn)) = combat.get(&object)
+                        && let Some(combat) = table.entity(object).and_then(|e| combat.get(e).ok())
                         && paragon_core::game::performing::finished_animation_ends_stance(
                             paragon_core::game::performing::UNEQUIP_ROW,
-                            state,
-                            drawn,
+                            combat.combat.state(),
+                            combat.combat.weapons_drawn(),
                         )
                     {
                         performer.stance_wanted = false;
@@ -209,79 +190,75 @@ pub(in crate::scripting) fn additive_animations(
     // What was asked of a creature without clips for it is let go.
 }
 
+#[derive(SystemParam)]
+pub(in crate::scripting) struct AdditiveBodies<'w, 's> {
+    creatures: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static Draws,
+            &'static mut Performer,
+            &'static mut AnimationPlayer,
+            &'static mut ClipSet,
+        ),
+    >,
+    objects: Query<'w, 's, &'static ObjectId>,
+    combat: Query<'w, 's, &'static CreatureData>,
+    rows: crate::creature::clipset::Rows<'w, 's>,
+}
+
 /// The target's evade on a miss (lib-agent-2, anim2hit 3 and cbt-ev, 0x006AAE20): the attacker's swing clip reached its
 /// event 2 with the blow a miss (the event's own hand's record: the "Left" event the off hand's, so a dual wielder's
 /// hit and miss can be evaded on the miss). The rule is `paragon_core::game::performing::play_miss_evade_reaction`;
 /// here the target's evade clip (row 181, its tree's own), its attack under way and its draw are handed to it. The
 /// evade queued in front with override 2 (`0x0073D150`: `ClearAllCommands(1, 0)` first) clears the target's whole queue
 /// (its own swing cancelled, -2).
-///
-/// Exclusive: the evade is core's over the whole world. The target's small generator (its performer's) is lent to the
-/// rule and kept after it.
 pub(in crate::scripting) fn evade(
-    world: &mut World,
-    bodies: &mut SystemState<(
-        Query<'static, 'static, (Naming, &'static mut Performer)>,
-        crate::scripting::ObjectDrawings<'static, 'static>,
-        Query<'static, 'static, &'static ObjectId>,
-    )>,
+    mut commands: Commands,
+    clock: Option<Res<WorldClock>>,
+    mut creatures: Query<(Naming, &mut Performer)>,
+    objects: Query<&ObjectId>,
 ) {
-    if !rules::has_rules(world) {
+    let Some(clock) = clock else { return };
+    let now = clock.now as f32;
+    for (naming, mut performer) in &mut creatures {
+        // An attacker destroyed earlier in the frame is named by the drawing it left.
+        if let Some(attacker) = named_in(&objects, naming)
+            && let Some(target) = performer.evade_for.take()
+        {
+            commands.queue(move |world: &mut World| queue_evade(world, attacker, target, now));
+        }
+    }
+}
+
+fn queue_evade(world: &mut World, attacker: u32, target: u32, now: f32) {
+    let rules = rules::rules(world);
+    if rules.creature_dead(target) || rules.update_held(target) {
         return;
     }
-    let install = crate::world::level::Install::of(world);
-    // The tables the target's ranged weapon and the attacker's reach are read from.
-    let data = InstallData::of(install.as_deref());
-    let asked: Vec<(u32, u32)> = {
-        let Ok((mut creatures, _, objects)) = bodies.get_mut(world) else {
-            return;
-        };
-        creatures
-            .iter_mut()
-            .filter_map(|(naming, mut performer)| {
-                // An attacker destroyed earlier in the frame is named by the drawing it left.
-                let attacker = named_in(&objects, naming)?;
-                performer.evade_for.take().map(|t| (attacker, t))
-            })
-            .collect()
+    let Some(entity) = drawing_in(world, target) else {
+        return;
     };
-    let now = creature_clock(rules::rules(world));
-    for (attacker, target) in asked {
-        let w = rules::rules(world);
-        if w.creature_dead(target) || w.update_held(target) {
-            continue;
-        }
-        // The target's body: whether it has its own evade clip, and its generator.
-        let (entity, has_clip, mut rng) = {
-            let Ok((mut creatures, objects, _)) = bodies.get_mut(world) else {
-                continue;
-            };
-            let Some(entity) = objects.entity(target) else {
-                continue;
-            };
-            let Ok((_, performer)) = creatures.get_mut(entity) else {
-                continue;
-            };
-            // The clip must be the tree's own: a creature without an evade node (wolf, ogre) resolves row 181 to its
-            // pause.
-            let has_clip = performer.clips.get(&EVADE_V1).is_some_and(|c| c.0 != performer.pause);
-            (entity, has_clip, performer.rng)
-        };
-        let evaded = {
-            let mut functions = paragon_core::scripting::delivery::functions(rules::rules_mut(world));
-            functions.game.tables = as_data(data.as_ref());
-            paragon_core::game::performing::play_miss_evade_reaction(&mut functions, attacker, target, has_clip, || {
-                paragon_core::game::performing::xorshift(&mut rng)
-            })
-        };
-        if let Ok((mut creatures, ..)) = bodies.get_mut(world)
-            && let Ok((_, mut performer)) = creatures.get_mut(entity)
-        {
-            performer.rng = rng;
-        }
-        if let Some(row) = evaded {
-            info!("{now:.2} s: object {target} evades {attacker} (row {row})");
-        }
+    let Some(performer) = world.get::<Performer>(entity) else {
+        return;
+    };
+    // A creature without an evade node resolves the row to its pause.
+    let has_clip = performer.clips.get(&EVADE_V1).is_some_and(|c| c.0 != performer.pause);
+    let mut rng = performer.rng;
+    let install = crate::world::level::Install::of(world);
+    let data = InstallData::of(install.as_deref());
+    let mut functions = paragon_core::scripting::delivery::functions(rules::rules_mut(world));
+    functions.game.tables = as_data(data.as_ref());
+    let evaded =
+        paragon_core::game::performing::play_miss_evade_reaction(&mut functions, attacker, target, has_clip, || {
+            paragon_core::game::performing::xorshift(&mut rng)
+        });
+    if let Some(mut performer) = world.get_mut::<Performer>(entity) {
+        performer.rng = rng;
+    }
+    if let Some(row) = evaded {
+        info!("{now:.2} s: object {target} evades {attacker} (row {row})");
     }
 }
 

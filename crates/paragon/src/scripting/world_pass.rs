@@ -21,10 +21,13 @@
 
 use super::{ScriptTrace, log_slice, rules, trace_ran};
 use bevy::ecs::schedule::ScheduleLabel;
-use bevy::ecs::system::{SystemParam, SystemState};
+use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
+use paragon_core::ai::ai_slice::SliceState;
 use paragon_core::frame::{CreatureHost, FrameRun, HostPart};
 use paragon_core::scripting::events::Dispatched;
+use paragon_core::world::state::death_effect::Deaths;
+use paragon_core::world::state::timer::WorldClock;
 
 /// The creature whose turn it is in the world pass, its entity (none for a creature with no body), and its turn: what
 /// of its update runs, which the systems of its schedules take as decided and do not test again. A step that acts on
@@ -35,6 +38,17 @@ pub(crate) struct PassCreature {
     pub entity: Option<Entity>,
     pub turn: paragon_core::frame::Turn,
 }
+
+/// Core's health reading and the released waits needed by the client movement tick.
+#[derive(Resource, Default)]
+pub(crate) struct ClientWalkers {
+    pub(crate) released: Vec<u32>,
+    pub(crate) dead: HashSet<u32>,
+}
+
+/// Whether the creature whose stance is about to change has died.
+#[derive(Resource)]
+pub(super) struct StanceDead(pub(super) bool);
 
 /// What the frame's switch asked of the bodies ([`HostPart::Switched`]), right after it.
 #[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
@@ -64,17 +78,57 @@ pub(crate) struct CreatureStep;
 
 /// A turn's schedule: its systems are chained, and run once per creature, so on this thread, with no executor's tasks.
 pub(crate) fn schedule(label: impl ScheduleLabel) -> Schedule {
+    let label = label.intern();
     let mut schedule = Schedule::new(label);
     schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
+    if label == ClientPass.intern() {
+        schedule.add_systems(
+            client_walkers
+                .after(crate::creature::update_gate::UpdateGateSet)
+                .after(crate::movement::command_end::apply_command_ends)
+                .before(super::commands::carry_out_frame)
+                .before(crate::creature::root_motion::RootMotionSet),
+        );
+    } else if label == CreatureStep.intern() {
+        schedule.add_systems(stance_health.before(super::commands::stance));
+    }
     schedule
+}
+
+fn client_walkers(world: &mut World, drawings: &mut QueryState<&super::Draws, With<crate::world::level::Walker>>) {
+    // A client pass run on its own can place drawings without advancing the game clock.
+    world.init_resource::<Time>();
+    if !rules::has_rules(world) {
+        return;
+    }
+    let released = rules::rules_mut(world).take_released_walkers();
+    world.init_resource::<ClientWalkers>();
+    world.resource_scope(|world, mut walkers: Mut<ClientWalkers>| {
+        walkers.released = released;
+        walkers.dead.clear();
+        let rules = rules::rules(world);
+        walkers.dead.extend(
+            drawings
+                .iter(world)
+                .filter_map(|draws| draws.id(world))
+                .filter(|&id| rules.creature_dead(id)),
+        );
+    });
+}
+
+fn stance_health(world: &mut World) {
+    let drawing = world.get_resource::<PassCreature>().and_then(|pass| pass.entity);
+    let dead = rules::has_rules(world)
+        && drawing
+            .and_then(|e| super::objects::drawn_id(world, e))
+            .is_some_and(|id| rules::rules(world).creature_dead(id));
+    world.insert_resource(StanceDead(dead));
 }
 
 /// One of a creature's schedules run, its time kept for the slice's profile (`PARAGON_SLICE_PROFILE`) under the
 /// schedule's name.
 fn run_timed(world: &mut World, id: u32, part: &'static str, label: impl ScheduleLabel) {
-    let timed = rules::has_rules(world)
-        .then(|| rules::rules(world).slice().time_part(id, part))
-        .flatten();
+    let timed = world.get_resource::<SliceState>().and_then(|s| s.time_part(id, part));
     world.run_schedule(label);
     drop(timed);
 }
@@ -91,7 +145,7 @@ fn begin(world: &mut World) -> FrameRun {
         let time = world.resource::<Time>();
         (time.elapsed_secs_f64(), time.delta_secs())
     };
-    rules::rules_mut(world).set_frame_clock(frame);
+    world.resource_mut::<WorldClock>().set_frame_clock(frame);
     let lines = world
         .try_resource_scope(|world, mut orders: Mut<paragon_core::app::host_orders::HostOrders>| {
             orders.apply(rules::rules_mut(world))
@@ -103,11 +157,11 @@ fn begin(world: &mut World) -> FrameRun {
     crate::conversation::mode_host::begin_frame(world, elapsed, seconds).expect("the frame head's resources")
 }
 
-/// What core's steps need of the app beside the rules: the clock. The creatures' playing rows are the rules' own, read
-/// by core's parts off the creatures' objects (core's `World::playing`).
-#[derive(SystemParam)]
-pub(crate) struct Core<'w> {
-    time: Res<'w, Time>,
+/// Storage reused across the script dispatches within and between frames.
+#[derive(Default)]
+pub(crate) struct FrameTrace {
+    dying: Vec<u32>,
+    finished: Vec<(u32, String)>,
 }
 
 /// The level's rooms and sight, as core's parts ask them.
@@ -162,9 +216,12 @@ fn doors(world: &World) -> Vec<paragon_core::world::rooms::Door> {
 /// Core's steps of the frame up to its next host part ([`FrameRun::next`]), over the game with the install's scripts
 /// and the level's rooms and sight; what they ran logged and traced, and a death they finished traced as the queued
 /// events are.
-fn next(world: &mut World, run: &mut FrameRun) -> Option<HostPart> {
+fn next(world: &mut World, run: &mut FrameRun, trace: &mut FrameTrace) -> Option<HostPart> {
     let doors = doors(world);
-    let dying: Vec<u32> = rules::rules(world).deaths().dying.iter().map(|d| d.creature).collect();
+    trace.dying.clear();
+    trace
+        .dying
+        .extend(world.resource::<Deaths>().dying.iter().map(|d| d.creature));
     // The area's scene, shared (`Arc`), held for the call.
     let scene = world.get_resource::<crate::movement::ground::Ground>().cloned();
     let host = Host {
@@ -178,21 +235,25 @@ fn next(world: &mut World, run: &mut FrameRun) -> Option<HostPart> {
     // are.
     let rules = rules::rules(world);
     let now = rules.clock().now;
-    let finished: Vec<(u32, String)> = dying
-        .into_iter()
-        .filter(|&id| !rules.deaths().dying.iter().any(|d| d.creature == id))
-        .map(|id| (id, rules.script_state(id).map_or_default(|o| o.script.clone())))
-        .collect();
-    let Some(mut trace) = world.get_resource_mut::<ScriptTrace>() else {
+    trace.finished.clear();
+    trace.finished.extend(
+        trace
+            .dying
+            .iter()
+            .copied()
+            .filter(|&id| !rules.deaths().dying.iter().any(|d| d.creature == id))
+            .map(|id| (id, rules.script_state(id).map_or_default(|o| o.script.clone()))),
+    );
+    let Some(mut lines) = world.get_resource_mut::<ScriptTrace>() else {
         return part;
     };
-    for (id, script) in finished {
-        trace.push(format!("{now:.2} s: event 4 to {id}: {script}"));
+    for (id, script) in trace.finished.drain(..) {
+        lines.push(format!("{now:.2} s: event 4 to {id}: {script}"));
     }
     for line in done.log {
         info!("script: {line}");
     }
-    trace_ran(&mut trace, now, done.ran);
+    trace_ran(&mut lines, now, done.ran);
     part
 }
 
@@ -220,7 +281,7 @@ fn host_part(world: &mut World, part: HostPart) {
 
 /// The world's frame, walked: the head (the clock, the switch, the gate), then core's steps and the app's parts in
 /// core's order until the frame is over (the module's head).
-pub(crate) fn world_frame(world: &mut World, core: &mut SystemState<Core>) {
+pub(crate) fn world_frame(world: &mut World, mut trace: Local<FrameTrace>) {
     // PARAGON_SLICE_PROFILE: each pass logged, per level and per creature, as measured against the budgets.
     static SLICE_PROFILE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
@@ -229,21 +290,17 @@ pub(crate) fn world_frame(world: &mut World, core: &mut SystemState<Core>) {
     }
     let mut run = begin(world);
     if *SLICE_PROFILE.get_or_init(|| std::env::var_os("PARAGON_SLICE_PROFILE").is_some()) {
-        rules::rules_mut(world).slice_mut().set_profiling(true);
+        world.resource_mut::<SliceState>().set_profiling(true);
     }
     world.init_resource::<PassCreature>();
-    while let Some(part) = next(world, &mut run) {
+    while let Some(part) = next(world, &mut run, &mut trace) {
         if let (HostPart::Switched, Some(switch)) = (&part, run.switched()) {
             crate::modes::publish_switch(world, switch);
         }
         host_part(world, part);
     }
-    let elapsed = core
-        .get_mut(world)
-        .expect("the world pass's resources")
-        .time
-        .elapsed_secs();
-    if let Some(report) = rules::rules(world).slice().report() {
+    let elapsed = world.resource::<Time>().elapsed_secs();
+    if let Some(report) = world.resource::<SliceState>().report() {
         log_slice(report, elapsed);
     }
 }
