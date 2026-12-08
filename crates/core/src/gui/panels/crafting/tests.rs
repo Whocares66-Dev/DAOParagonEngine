@@ -1,0 +1,47 @@
+use super::*;
+
+fn view() -> CraftingView {
+    let ingredient = |tag: &str, need, have| IngredientView {
+        tag: tag.into(),
+        name: tag.into(),
+        need,
+        have,
+        ..Default::default()
+    };
+    CraftingView {
+        skill: 100061,
+        recipes: vec![
+            RecipeView {
+                id: 1,
+                name: "?Mabari Crunch".into(),
+                skill: 100061,
+                ingredients: vec![ingredient("elfroot", 1, 2), ingredient("mushroom", 1, 25)],
+                ..Default::default()
+            },
+            RecipeView {
+                id: 2,
+                skill: 100061,
+                ingredients: vec![ingredient("elfroot", 1, 2), ingredient("flask", 1, 0)],
+                ..Default::default()
+            },
+        ],
+    }
+}
+
+#[test]
+fn the_movie_reads_the_recipes() {
+    let v = view();
+    assert_eq!(get(&v, &["Skill"]).as_deref(), Some("100061"));
+    assert_eq!(get(&v, &["Recipes", "0", "Name"]).as_deref(), Some("?Mabari Crunch"));
+    assert_eq!(get(&v, &["Recipes", "0", "HaveAllIngredients"]).as_deref(), Some("1"));
+    assert_eq!(get(&v, &["Recipes", "1", "HaveAllIngredients"]).as_deref(), Some("0"));
+    assert_eq!(
+        get(&v, &["Recipes", "0", "Ingredients", "1", "Have"]).as_deref(),
+        Some("25")
+    );
+    assert_eq!(get(&v, &["Recipes", "2", "ID"]), None);
+    assert_eq!(count(&v, RECIPES), Some(2));
+    assert_eq!(count(&v, "GUICrafting.Recipes.1.Ingredients"), Some(2));
+    assert_eq!(count(&CraftingView::default(), RECIPES), Some(0));
+    assert_eq!(count(&v, "Journal.PlotList"), None);
+}
