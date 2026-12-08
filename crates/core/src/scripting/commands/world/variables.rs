@@ -15,73 +15,56 @@ impl Functions<'_> {
     // 0x00704200).
     // GetLocalResource 0x00657980: handler (DAOLib dev/script_commands)
     pub(crate) fn get_local_resource(&self, m: &mut Machine) -> Result<(), String> {
-        let o = m.pop_object()?;
-        let name = m.pop_string()?;
         // The table is an area's (+0x260, type byte 4), the module's (+0x394, type 3) or a CCObject's (+0x2E0, its slot
         // 0x18 non-null); the party, a world map and a pin have none (the `JZ` at 0x00657A69), nor has an id
         // `GetGameObjectById` (0x00657A28) does not find: the empty resource is pushed (0x00657AC8). A name not in the
         // table answers "" too (`ForScript_GetLocalResource` 0x00703370).
-        let r = self
-            .game
-            .world
-            .kept_script_state(o)
-            .and_then(|o| o.locals.resources.get(&*name))
-            .cloned();
-        m.push(Value::Resource(Arc::from(r.unwrap_or_default())));
-        Ok(())
+        self.get_local_with(
+            m,
+            || Value::Resource(Arc::from("")),
+            |l, name| Value::Resource(Arc::from(l.resources.get(name).cloned().unwrap_or_default())),
+        )
     }
 
     // SetLocalResource 0x00657B40: handler (DAOLib dev/script_commands)
     pub(crate) fn set_local_resource(&mut self, m: &mut Machine) -> Result<(), String> {
-        let o = m.pop_object()?;
-        let name = m.pop_string()?.to_string();
-        let r = m.stack_pop_resource()?.to_string(); // StackPopResource, 0x00657BE8
         // ForScript_SetLocalResource (0x00704200, called at 0x00657C77 with create 0 and the changed flag 1): a
         // declared name only. The table is GetLocalResource's: the module's, an area's or a CCObject's; the party, a
         // world map and a pin have none (slot 0x18 null, the `JZ` at 0x00657C37) and are left alone, as is an id
         // `GetGameObjectById` (0x00657BFC) does not find.
-        if let Some(o) = self.game.world.kept_script_state_mut(o) {
-            commands::store(&mut o.locals.resources, name, r);
-        }
-        Ok(())
+        self.set_local_with(
+            m,
+            |m| Ok(m.stack_pop_resource()?.to_string()), // StackPopResource, 0x00657BE8
+            |l, name, r| commands::store(&mut l.resources, name, r),
+        )
     }
 
     // Locals of type location, player and item property (a location's: `ScriptBackend::ForScript_GetLocalLocation`
     // 0x00702FE0, `ForScript_SetLocalLocation` 0x00703EB0).
     // GetLocalLocation 0x00656BC0: handler (DAOLib dev/script_commands)
     pub(crate) fn get_local_location(&self, m: &mut Machine) -> Result<(), String> {
-        let o = m.pop_object()?;
-        let name = m.pop_string()?;
         // The table is an area's (+0x260, type byte 4), the module's (+0x394, type 3) or a CCObject's (+0x2E0, its slot
         // 0x18 non-null); the party, a world map and a pin have none (slot 0x18 null, the `JZ` at 0x00656CA5), nor
         // has an id `GetGameObjectById` (0x00656C68) does not find: the null location is pushed then
         // (StackPushEngineStructure(1, 0) at 0x00656CED, `CopyGameDefinedStructure` 0x00674AF0 copying none).
-        let v = match self.game.world.kept_script_state(o) {
-            None => Value::Engine(Engine::null(crate::game::commands::LOCATION)),
+        self.get_local_with(
+            m,
+            || Value::Engine(Engine::null(crate::game::commands::LOCATION)),
             // A local never set reads back the default CScriptLocation (ForScript_GetLocalLocation 0x00702FE0 calls
             // 0x007ABD00 when FindVariable finds nothing): zero vectors, facing -90.
-            Some(x) => {
-                let l = x.locals.locations.get(&*name).copied();
-                script_commands::location_value(l.unwrap_or_else(Location::empty)) // 0x0070301B
-            }
-        };
-        m.push(v);
-        Ok(())
+            |l, name| script_commands::location_value(l.locations.get(name).copied().unwrap_or_else(Location::empty)), // 0x0070301B
+        )
     }
 
     // SetLocalLocation 0x00656D60: handler (DAOLib dev/script_commands)
     pub(crate) fn set_local_location(&mut self, m: &mut Machine) -> Result<(), String> {
-        let o = m.pop_object()?;
-        let name = m.pop_string()?.to_string();
-        let l = script_commands::pop_location(m)?;
         // ForScript_SetLocalLocation (0x00703EB0, called at 0x00656E97 with create 0): a declared name only, as the
         // other setters. The table is GetLocalLocation's: the module's, an area's or a CCObject's; the party, a world
         // map and a pin have none (slot 0x18 null, the `JZ` at 0x00656E56) and are left alone, as is an id
         // `GetGameObjectById` (0x00656E1B) does not find.
-        if let Some(o) = self.game.world.kept_script_state_mut(o) {
-            commands::store(&mut o.locals.locations, name, l);
-        }
-        Ok(())
+        self.set_local_with(m, script_commands::pop_location, |l, name, loc| {
+            commands::store(&mut l.locations, name, loc);
+        })
     }
 
     // A player is kept as the handle given (no player structure is made here yet), the null handle where none was set.
@@ -89,44 +72,38 @@ impl Functions<'_> {
     // value at +0xC; 0 for none)
     /// The handler of `GET_LOCAL_PLAYER`.
     pub(crate) fn get_local_player(&self, m: &mut Machine) -> Result<(), String> {
-        let o = m.pop_object()?;
-        let name = m.pop_string()?;
         // The table is an area's (+0x260, type byte 4), the module's (+0x394, type 3) or a CCObject's (+0x2E0,
         // its slot 0x18 non-null); with none (the party, a world map, a pin: the `JZ` at 0x00656FD5) or no
         // object found (0x00656FA1), the handle -1 is pushed as it is (0x00656FE6; type 5 is copied as given
         // by `CopyGameDefinedStructure` 0x00674AF0). A name not in the table answers 0 (0x007030BA).
-        let v = match self.game.world.kept_script_state(o) {
-            None => Value::Engine(Engine::player(NO_TABLE_PLAYER)),
-            Some(x) => x
-                .locals
-                .players
-                .get(&*name)
-                .cloned()
-                .unwrap_or(Value::Engine(Engine::null(PLAYER))),
-        };
-        m.push(v);
-        Ok(())
+        self.get_local_with(
+            m,
+            || Value::Engine(Engine::player(NO_TABLE_PLAYER)),
+            |l, name| {
+                l.players
+                    .get(name)
+                    .cloned()
+                    .unwrap_or(Value::Engine(Engine::null(PLAYER)))
+            },
+        )
     }
 
     // SetLocalPlayer 0x00657070: handler (DAOLib dev/script_commands)
     /// The handler of `SET_LOCAL_PLAYER`.
     pub(crate) fn set_local_player(&mut self, m: &mut Machine) -> Result<(), String> {
-        let o = m.pop_object()?;
-        let name = m.pop_string()?.to_string();
-        let v = m.pop()?;
-        if !matches!(&v, Value::Engine(e) if e.kind == PLAYER) {
-            return Err(format!("SetLocalPlayer given {v:?}"));
-        }
-        // 0x00657166: an object whose class has no variable table (the party, a world map, a pin) is left alone.
-        if let Some(o) = self.game.world.kept_script_state_mut(o) {
-            // ForScript_SetLocalPlayer (0x00703F50, called at 0x006571A9 with create 0): a declared name only, as for
-            // the other setters. (The entry's flag byte, +0x10, which
-            // the call's last argument sets at 0x00703F71, is not kept: a player-typed variable is neither saved nor
-            // read back, `GetSaveLabelForType` 0x007024A0 and `WriteValueField` 0x00702BC0 handling the five saved
-            // types alone; a `left` row in dev/ledger_notes.csv says so.)
-            commands::store(&mut o.locals.players, name, v);
-        }
-        Ok(())
+        // ForScript_SetLocalPlayer (0x00703F50, called at 0x006571A9 with create 0): a declared name only, as for
+        // the other setters. (The entry's flag byte, +0x10, which the call's last argument sets at 0x00703F71, is not
+        // kept: a player-typed variable is neither saved nor read back, `GetSaveLabelForType` 0x007024A0 and
+        // `WriteValueField` 0x00702BC0 handling the five saved types alone; a `left` row in dev/ledger_notes.csv says
+        // so.) 0x00657166: an object whose class has no variable table (the party, a world map, a pin) is left alone.
+        self.set_local_with(
+            m,
+            |m| match m.pop()? {
+                v @ Value::Engine(Engine { kind: PLAYER, .. }) => Ok(v),
+                v => Err(format!("SetLocalPlayer given {v:?}")),
+            },
+            |l, name, v| commands::store(&mut l.players, name, v),
+        )
     }
 }
 

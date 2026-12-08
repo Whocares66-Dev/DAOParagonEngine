@@ -2,6 +2,7 @@
 //! GetM2DAResource, GetM2DAColumns, GetTlkTableString), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::scripting::commands::Functions;
+use crate::scripting::commands::machine::helpers::opt_string;
 use crate::scripting::commands::names::{GET_M2DA_FLOAT, GET_M2DA_INT, GET_M2DA_RESOURCE};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
@@ -18,7 +19,7 @@ impl Functions<'_> {
         let row = m.pop_int()?;
         // GetM2DAString 9, GetM2DAResource 13, GetM2DAFloat 138, GetM2DAInt 667: `CMP argc,3 / JLE` skips the file's
         // pop.
-        let file = if args > 3 { m.pop_string()? } else { Arc::from("") };
+        let file = opt_string(m, args, 4)?;
         // The column is cut of spaces and tabs at its ends (`ECString::Trim` with 0x00ADEE0C: 0x0065404E in
         // GetM2DAString, 0x006542AB, 0x0065461E, 0x006548F0) and lowered (`String::ToLowerAscii` 0x004C3970) into the
         // CRC-32 the table's getter takes (0x004C1150); the host's column hash lowers it, the cut is here. A column

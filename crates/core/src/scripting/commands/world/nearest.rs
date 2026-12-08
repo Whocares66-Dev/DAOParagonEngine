@@ -3,6 +3,7 @@
 
 use crate::game::commands::script_commands;
 use crate::scripting::commands::Functions;
+use crate::scripting::commands::machine::helpers::objects_array;
 use crate::scripting::commands::names::{
     GET_NEAREST_OBJECT, GET_NEAREST_OBJECT_BY_GROUP, GET_NEAREST_OBJECT_BY_HOSTILITY, GET_NEAREST_OBJECT_BY_TAG,
     GET_NEAREST_OBJECT_TO_LOCATION,
@@ -20,8 +21,7 @@ impl Functions<'_> {
         // slot +0x18, 0x00655AC9/0x00655ADA, as `GetObjectById` 0x005D5BE0 takes it): the module, an area or the
         // party is no object, and the answer stays -1 (0x00655A59). No area test: two objects in different areas
         // give the plain difference of their positions (+0x120, `SUBPS` at 0x00655B2A, `Magnitude` 0x00451990).
-        let w = &self.game.world;
-        let d = match (w.object(a).and(w.place(a)), w.object(b).and(w.place(b))) {
+        let d = match (self.placed_object(a), self.placed_object(b)) {
             (Some(a), Some(b)) => a.position.distance(b.position),
             _ => -1.0,
         };
@@ -72,12 +72,10 @@ impl Functions<'_> {
             let living = m.pop_int()? != 0;
             let perceived = m.pop_int()? != 0;
             let include_self_from = if command == GET_NEAREST_OBJECT { 6 } else { 7 };
-            let include_self = (if args >= include_self_from { m.pop_int()? } else { 0 }) != 0;
+            let include_self =
+                crate::scripting::commands::machine::helpers::opt_bool(m, args, include_self_from, false)?;
             let source = self
-                .game
-                .world
-                .object(from)
-                .and(self.game.world.place(from))
+                .placed_object(from)
                 .and_then(|o| self.game.world.area(from).map(|area| (area, o.position)));
             let found = source.map_or_else(Vec::new, |(area, at)| {
                 crate::world::creature::get_nearest_objects(
@@ -119,8 +117,7 @@ impl Functions<'_> {
             },
             |id| world.place(id).map(|o| o.position.x),
         );
-        let found: Vec<Value> = found.into_iter().take(count).map(Value::Object).collect();
-        m.push(Value::array(crate::scripting::value::OBJECTS, found)); // StackPushArray called at 0x006718C4
+        m.push(objects_array(found.into_iter().take(count))); // StackPushArray called at 0x006718C4
         Ok(())
     }
 }

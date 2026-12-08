@@ -6,10 +6,10 @@ use crate::game::commands::Location;
 use crate::game::commands::script_commands;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
+use crate::scripting::commands::machine::helpers::opt_int;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 use crate::world::objects::shapes;
-use crate::world::state::object::ObjectType;
 
 #[expect(
     clippy::unused_self,
@@ -28,20 +28,14 @@ impl Functions<'_> {
         // Left: the -0x27E of a push out of memory (0x0065514F): `Machine::push` cannot fail.
         let object = m.pop_object()?;
         // The int is popped only with more than 1 argument (`JLE` at 0x006550CE), the flag else 1.
-        let mirror = if args > 1 { m.pop_int()? } else { 1 };
-        m.push(Value::Float(
-            self.game
-                .world
-                .object(object)
-                .and(self.game.world.place(object))
-                .map_or(-1.0, |o| {
-                    let mut v = o.orientation;
-                    if mirror == 1 {
-                        v.y = -v.y;
-                    }
-                    v.to_angle()
-                }),
-        ));
+        let mirror = opt_int(m, args, 2, 1)?;
+        m.push(Value::Float(self.placed_object(object).map_or(-1.0, |o| {
+            let mut v = o.orientation;
+            if mirror == 1 {
+                v.y = -v.y;
+            }
+            v.to_angle()
+        })));
         Ok(())
     }
 
@@ -54,7 +48,7 @@ impl Functions<'_> {
         let object = m.pop_object()?;
         let facing = m.pop_float()?;
         // The int is popped only with more than 2 arguments (`JLE` at 0x00655218), the flag else 1.
-        let mirror = if args > 2 { m.pop_int()? } else { 1 };
+        let mirror = opt_int(m, args, 3, 1)?;
         let mut direction = Vec3::from_angle(facing); // `Vector3::FromAngle` 0x004EAE30
         if mirror == 1 {
             direction.y = -direction.y;
@@ -85,13 +79,7 @@ impl Functions<'_> {
     // `MOVAPS` copies (+0x12C, 0x00655477): `StackPushVector` (0x00A2D6D0) pushes x, y and z alone.
     pub(crate) fn get_position(&self, m: &mut Machine) -> Result<(), String> {
         let object = m.pop_object()?;
-        m.push_vector(
-            self.game
-                .world
-                .object(object)
-                .and(self.game.world.place(object))
-                .map_or(Vec3::ZERO, |o| o.position),
-        );
+        m.push_vector(self.placed_object(object).map_or(Vec3::ZERO, |o| o.position));
         Ok(())
     }
 
@@ -143,7 +131,7 @@ impl Functions<'_> {
         // (0x0065AF2C): memory management, the location a value here.
         let l = script_commands::pop_location(m)?;
         let empty = l.position == Vec3::ZERO && l.vector().length() == 0.0;
-        let valid = !empty && self.game.world.get(l.area).is_some_and(|a| a.kind == ObjectType::Area);
+        let valid = !empty && self.is_area(l.area);
         m.push(Value::Int(valid.into()));
         Ok(())
     }
@@ -154,11 +142,7 @@ impl Functions<'_> {
         // The default location (0x007ABD00: zero vectors, area -1) for an id `GetObjectById` (0x005D5BE0) does not
         // find, the module, an area and the party among them (`World::object`, the `JZ` at 0x0065B337); else the
         // object's position, orientation vector (+0x130, raw) and area.
-        let world = &self.game.world;
-        let l = world
-            .object(object)
-            .and(world.place(object))
-            .map_or(Location::empty(), Location::of);
+        let l = self.placed_object(object).map_or(Location::empty(), Location::of);
         let v = script_commands::location_value(l);
         m.push(v);
         Ok(())

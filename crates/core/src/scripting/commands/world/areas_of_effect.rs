@@ -2,8 +2,8 @@
 //! the exe's `CVirtualMachineCommands` table.
 
 use crate::scripting::commands::Functions;
+use crate::scripting::commands::machine::helpers::objects_array;
 use crate::scripting::machine::Machine;
-use crate::scripting::value::OBJECTS;
 use crate::scripting::value::Value;
 
 impl Functions<'_> {
@@ -29,10 +29,7 @@ impl Functions<'_> {
         // GetCreaturesInAOE (0x00672CC0 → 0x007E5E60): the area's creatures listed in the area of effect.
         let aoe = m.pop_object()?;
         let creatures = crate::game::combat::aoe::creatures_in(self.game.world, aoe);
-        m.push(Value::array(
-            OBJECTS,
-            creatures.into_iter().map(Value::Object).collect(),
-        ));
+        m.push(objects_array(creatures));
         Ok(())
     }
 

@@ -9,13 +9,14 @@ use crate::game::effects::script_commands::null_effect;
 use crate::game::effects::{
     EffectData, TYPE_AOE, TYPE_DAMAGE, TYPE_DECREASE_PROPERTY, TYPE_IMPACT, TYPE_MODIFY_PROPERTY,
 };
-use crate::scripting::commands;
 use crate::scripting::commands::Functions;
+use crate::scripting::commands::machine::helpers::opt_int;
 use crate::scripting::commands::names::{
     EFFECT_MODIFY_PROPERTY_HOSTILE, GET_EFFECT_ABILITY_ID, GET_EFFECT_ANIMATION, GET_EFFECT_CREATOR,
     GET_EFFECT_DURATION_TYPE, GET_EFFECT_FLAGS, GET_EFFECT_FLOAT, GET_EFFECT_INTEGER, GET_EFFECT_OBJECT,
     GET_EFFECT_TYPE, SET_EFFECT_ABILITY_ID, SET_EFFECT_CREATOR, SET_EFFECT_ENGINE_FLOAT, SET_EFFECT_ENGINE_INTEGER,
-    SET_EFFECT_ENGINE_VECTOR, SET_EFFECT_FLAGS, SET_EFFECT_FLOAT, SET_EFFECT_INTEGER, SET_EFFECT_OBJECT,
+    SET_EFFECT_ENGINE_OBJECT, SET_EFFECT_ENGINE_VECTOR, SET_EFFECT_FLAGS, SET_EFFECT_FLOAT, SET_EFFECT_INTEGER,
+    SET_EFFECT_OBJECT, SET_EFFECT_STRING,
 };
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, Value};
@@ -131,16 +132,12 @@ impl Functions<'_> {
         // Left: the null effect (an `effect` variable never assigned), which the exe hands on unchecked
         // (0x00657927) and both copies read through (`MOV EAX,[EDI+0x20]` at 0x00A65169, `MOV EDX,[ECX+0x4]` at
         // 0x007023D6): a crash under a name found. Here it is stored as an empty effect (`pop_effect`).
-        let object = m.pop_object()?;
-        let name = m.pop_string()?.to_string();
-        let e = script_commands::pop_effect(m)?;
         // ForScript_SetLocalEffect (0x007040C0): a declared name only (`FindOrCreateVariable` 0x00703BF0 with
         // create 0, `PUSH 0x0` at 0x0065792D), as the other setters; the effect stored as a copy
         // (`CGameEffect_copy` 0x00A65130 into a new one, `operator=` 0x007023D0 over one already there).
-        if let Some(o) = self.game.world.kept_script_state_mut(object) {
-            commands::store(&mut o.locals.effects, name, e);
-        }
-        Ok(())
+        self.set_local_with(m, script_commands::pop_effect, |l, name, e| {
+            crate::scripting::commands::store(&mut l.effects, name, e);
+        })
     }
 
     // GetCurrentEffect 0x006604D0: handler (DAOLib dev/script_commands)
@@ -260,7 +257,7 @@ impl Functions<'_> {
         let id = m.pop_int()?;
         let script = m.stack_pop_resource()?; // StackPopResource, 0x0066269D
         // The visual effect is popped for more than 2 arguments alone (`006626cc CMP argc,2 / JLE`), else 0.
-        let vfx = if args > 2 { m.pop_int()? } else { 0 };
+        let vfx = opt_int(m, args, 3, 0)?;
         // The creator is the caller's id itself wherever `GetGameObjectById` (0x005D5840 at 0x006627B2) answers it,
         // an area and the module too but not the party, which the object array does not hold: `CGameEffect::SetCreator`
         // (0x00A65250 at 0x006627C1) stores it as given, so an area of effect calling stays the creator, not its own
@@ -326,78 +323,53 @@ impl Functions<'_> {
         Ok(())
     }
 
-    /// SetEffectInteger (684), SetEffectFloat (686), SetEffectObject (688) and SetEffectString (690): one handler in
-    /// the exe (`ScriptCommand::SetEffectValue` 0x00651430). It pops the effect and the index, then the value by the
-    /// number's own typed pop (`StackPopInteger`, `StackPopFloat`, `StackPopObject`, `StackPopString`), which fails
-    /// the command for a value of another type before the effect is looked at, a null effect's too. The value goes
-    /// into the script's arguments of the effect (`CDataArrays::SetInteger` and its like: the list grows to the index;
-    /// -1 empties it, [`DataArrays::set_int_at`](crate::game::data_arrays::DataArrays::set_int_at) and its kin) and
-    /// the effect is pushed back; for a null effect nothing is written and the null is pushed back.
+    /// The handler of `SET_EFFECT_INTEGER | SET_EFFECT_FLOAT | SET_EFFECT_OBJECT | SET_EFFECT_STRING`
+    /// (`ScriptCommand::SetEffectValue` 0x00651430) and `SET_EFFECT_ENGINE_INTEGER | SET_EFFECT_ENGINE_VECTOR |
+    /// SET_EFFECT_ENGINE_FLOAT | SET_EFFECT_ENGINE_OBJECT` (`ScriptCommand::SetEffectEngineValue` 0x00660650):
+    /// pops the effect, the index, then the typed value (failing on wrong type even for a null effect), writes to the
+    /// effect's `script` or `engine` arrays, and pushes the effect (or null) back.
     pub(crate) fn set_effect_value(&self, m: &mut Machine, command: u16) -> Result<(), String> {
         let mut e = script_commands::pop_effect_or_null(m)?;
         let i = m.pop_int()?;
+        let arrays = e.as_mut().map(|e| {
+            if matches!(
+                command,
+                SET_EFFECT_INTEGER | SET_EFFECT_FLOAT | SET_EFFECT_OBJECT | SET_EFFECT_STRING
+            ) {
+                &mut e.script
+            } else {
+                &mut e.engine
+            }
+        });
         match command {
-            SET_EFFECT_INTEGER => {
+            SET_EFFECT_INTEGER | SET_EFFECT_ENGINE_INTEGER => {
                 let v = m.pop_int()?;
-                if let Some(e) = e.as_mut() {
-                    e.script.set_int_at(i, v);
+                if let Some(a) = arrays {
+                    a.set_int_at(i, v);
                 }
             }
-            SET_EFFECT_FLOAT => {
+            SET_EFFECT_FLOAT | SET_EFFECT_ENGINE_FLOAT => {
                 let v = m.pop_float()?;
-                if let Some(e) = e.as_mut() {
-                    e.script.set_float_at(i, v);
+                if let Some(a) = arrays {
+                    a.set_float_at(i, v);
                 }
             }
-            SET_EFFECT_OBJECT => {
+            SET_EFFECT_OBJECT | SET_EFFECT_ENGINE_OBJECT => {
                 let v = m.pop_object()?;
-                if let Some(e) = e.as_mut() {
-                    e.script.set_object_at(i, v);
-                }
-            }
-            _ => {
-                let v = m.pop_string()?;
-                if let Some(e) = e.as_mut() {
-                    e.script.set_string_at(i, v.to_string());
-                }
-            }
-        }
-        m.push(e.map_or_else(null_effect, script_commands::effect_value));
-        Ok(())
-    }
-
-    /// SetEffectEngineInteger (655), SetEffectEngineVector (727), SetEffectEngineFloat (761) and SetEffectEngineObject
-    /// (762): one handler in the exe (`ScriptCommand::SetEffectEngineValue` 0x00660650). It pops the effect and the
-    /// index, then the value by the number's own typed pop (0x006606C7's table) before it tests the effect
-    /// (0x00660752), so a value of another type fails the command for a null effect too (0xFFFFFD81). The value goes
-    /// into the engine's arguments of the effect, apart from the script's (effect+0x54, effect_access.md), and the
-    /// effect is pushed back; for a null effect nothing is written and the null is pushed back.
-    pub(crate) fn set_effect_engine_value(&self, m: &mut Machine, command: u16) -> Result<(), String> {
-        let mut e = script_commands::pop_effect_or_null(m)?;
-        let i = m.pop_int()?;
-        match command {
-            SET_EFFECT_ENGINE_INTEGER => {
-                let v = m.pop_int()?;
-                if let Some(e) = e.as_mut() {
-                    e.engine.set_int_at(i, v);
+                if let Some(a) = arrays {
+                    a.set_object_at(i, v);
                 }
             }
             SET_EFFECT_ENGINE_VECTOR => {
                 let v = m.pop_vector()?;
-                if let Some(e) = e.as_mut() {
-                    e.engine.set_vector_at(i, v);
-                }
-            }
-            SET_EFFECT_ENGINE_FLOAT => {
-                let v = m.pop_float()?;
-                if let Some(e) = e.as_mut() {
-                    e.engine.set_float_at(i, v);
+                if let Some(a) = arrays {
+                    a.set_vector_at(i, v);
                 }
             }
             _ => {
-                let v = m.pop_object()?;
-                if let Some(e) = e.as_mut() {
-                    e.engine.set_object_at(i, v);
+                let v = m.pop_string()?;
+                if let Some(a) = arrays {
+                    a.set_string_at(i, v.to_string());
                 }
             }
         }

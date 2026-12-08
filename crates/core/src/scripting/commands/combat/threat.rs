@@ -1,6 +1,5 @@
 //! The threat table's script commands' handlers, each a slot of the exe's `CVirtualMachineCommands` table.
 
-use crate::game::combat;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::GET_THREAT_ENEMY;
 use crate::scripting::machine::Machine;
@@ -16,7 +15,7 @@ impl Functions<'_> {
             .game
             .world
             .creature(o)
-            .filter(|_| combat::is_creature(self.game.world, o))
+            .filter(|_| self.is_creature(o))
             .map_or(0, |c| c.combat.threat().len());
         m.push(Value::Int(n as i32));
         Ok(())

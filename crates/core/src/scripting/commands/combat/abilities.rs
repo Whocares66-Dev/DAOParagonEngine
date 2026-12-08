@@ -6,11 +6,10 @@ use crate::game::combat::script_commands::{SKILLS, TALENTS};
 use crate::gui::quickbar;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
+use crate::scripting::commands::machine::helpers::{ints_array, opt_int, opt_string};
 use crate::scripting::machine::Machine;
-use crate::scripting::value::INTS;
 use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::state::object::ObjectType;
-use std::sync::Arc;
 
 impl Functions<'_> {
     // GetRemainingCooldown 0x0066A280 (COMMAND_GETREMAININGCOOLDOWN 195): the seconds left on the creature's timer of
@@ -20,7 +19,7 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let ability = m.pop_int()?;
         // The tag for 3 or more arguments alone (`CMP argc,3 / JL` at 0x0066A2FC).
-        let tag = if args >= 3 { m.pop_string()? } else { Arc::from("") };
+        let tag = opt_string(m, args, 3)?;
         let world = &*self.game.world;
         let left = world
             .get(o)
@@ -39,7 +38,7 @@ impl Functions<'_> {
         let ability = m.pop_int()?;
         let seconds = m.pop_float()?;
         // The tag for 4 or more arguments alone, else the empty string (`CMP argc,4 / JL` at 0x0066A1E6).
-        let tag = if args >= 4 { m.pop_string()? } else { Arc::from("") };
+        let tag = opt_string(m, args, 4)?;
         if combat::is_creature(self.game.world, o)
             && let Some(c) = self.game.world.abilities_mut(o)
         {
@@ -79,7 +78,7 @@ impl Functions<'_> {
                 }
                 found
             });
-        m.push(Value::array(INTS, found.into_iter().map(Value::Int).collect()));
+        m.push(ints_array(found));
         Ok(())
     }
 
@@ -117,7 +116,7 @@ impl Functions<'_> {
         // is looked up with `GetAreaOfEffectObjectById` (0x005D5B90, called at 0x00673568): an id that names no
         // area of effect, a trigger or one gone, is skipped (0x0067356F).
         let o = m.pop_object()?;
-        let abilities: Vec<Value> = self
+        let abilities = self
             .game
             .world
             .creature(o)
@@ -132,10 +131,8 @@ impl Functions<'_> {
                     .and(self.game.world.aoe(r))
                     .map(|a| a.ability)
             })
-            .filter(|&a| a != 0)
-            .map(Value::Int)
-            .collect();
-        m.push(Value::array(INTS, abilities));
+            .filter(|&a| a != 0);
+        m.push(ints_array(abilities));
         Ok(())
     }
 
@@ -149,7 +146,7 @@ impl Functions<'_> {
         let conditions = m.pop_int()?;
         let mut modes: Vec<i32> = self.game.world.creature(o).map_or(Vec::new(), |c| c.modal.clone());
         modes.retain(|&a| !combat::conditions_met(self.game.world, self.game.tables(), o, a, conditions));
-        m.push(Value::array(INTS, modes.into_iter().map(Value::Int).collect()));
+        m.push(ints_array(modes));
         Ok(())
     }
 
@@ -186,7 +183,7 @@ impl Functions<'_> {
         let resistance = m.pop_int()?;
         // SetAbilityResult (handler 0x0065E050): the projectile target is popped only for more than 2 arguments (`CMP
         // [EBP+0xc],2` at 0x0065E09D, `JLE` at 0x0065E0A9); a call with fewer leaves it 0 (0x0065E0A1).
-        let projectile_target = if args > 2 { m.pop_int()? } else { 0 };
+        let projectile_target = opt_int(m, args, 3, 0)?;
         if let Some(current) = self.game.world.orders(o).and_then(|q| q.current.clone()) {
             // +0 the command's int 0, +4 its object 0, +0x10 its vector 0, +0x3C its object 1 (the item), +8
             // and +0x40 the arguments; the counter (+0xC) is kept (spells_combat.md, corrected 2026-10-24).

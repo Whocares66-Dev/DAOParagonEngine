@@ -4,7 +4,9 @@
 use crate::game::combat;
 use crate::game::combat::MANA_STAMINA;
 use crate::scripting::commands::Functions;
-use crate::scripting::commands::names::{GET_CREATURE_MANA, GET_CREATURE_STAMINA};
+use crate::scripting::commands::names::{
+    GET_CREATURE_MANA, GET_CREATURE_STAMINA, SET_CREATURE_MANA, SET_CREATURE_STAMINA,
+};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 use crate::world::creature::life;
@@ -49,38 +51,18 @@ impl Functions<'_> {
         Ok(())
     }
 
-    /// The handler of `SET_CREATURE_MAX_STAMINA | SET_CREATURE_MAX_MANA`.
-    pub(crate) fn set_creature_max_stamina(&mut self, m: &mut Machine) -> Result<(), String> {
-        // SetCreatureMaxStamina, SetCreatureMaxMana (one handler, 0x0066CE90, stats.md): property 8's SetBase, so the
-        // maximum is the value plus WIL's share and the modifier; the current is pulled down to a lower total, not
-        // filled to a higher. A creature alone (`GetCreatureById` 0x005D58C0, the `JZ` at 0x0066CED6). The handler
-        // calls the property's own SetBase (slot +0x10, 0x0066CF3A), not `CCCreatureStats::SetBase` (0x0071B230): no
-        // `NotifyPropertyChanged`, so a current pulled down to 0 raises no MANA_STAM_DEPLETED. The stats' dirty byte
-        // (+0x1B0, 0x0066CF45), set only where the creature holds no property 8, is the mirror's, which
-        // `refresh_creature_attribute` reads fresh.
-        let o = m.pop_object()?;
-        let n = m.pop_int()? as f32; // FILD at 0x0066CEEA
-        if combat::is_creature(self.game.world, o) {
-            properties::read_property_tables(self.game.world, self.game.tables());
-            if let Some(x) = self.game.world.properties_mut(o) {
-                x.set(MANA_STAMINA, BASE, n);
-            }
-        }
-        Ok(())
-    }
-
     /// The handler of `GET_CREATURE_MANA | GET_CREATURE_MAX_MANA | GET_CREATURE_STAMINA | GET_CREATURE_MAX_STAMINA`.
     pub(crate) fn get_creature_mana(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         // GetCreatureMana, GetCreatureMaxMana, GetCreatureStamina, GetCreatureMaxStamina
         // (0x0066CC30 and 0x0066CDC0, each pair one handler, stats.md): property 8's
         // current or total, truncated, whatever the class; -1 for anything not a creature.
         let o = m.pop_object()?;
-        let kind = if command == GET_CREATURE_MANA || command == GET_CREATURE_STAMINA {
+        let kind = if matches!(command, GET_CREATURE_MANA | GET_CREATURE_STAMINA) {
             CURRENT
         } else {
             TOTAL
         };
-        let v = if combat::is_creature(self.game.world, o) {
+        let v = if self.is_creature(o) {
             life::property(self.game.world, self.game.tables(), o, MANA_STAMINA, kind).map_or(0, |v| v as i32)
         } else {
             -1
@@ -89,19 +71,22 @@ impl Functions<'_> {
         Ok(())
     }
 
-    /// The handler of `SET_CREATURE_MANA | SET_CREATURE_STAMINA`.
-    pub(crate) fn set_creature_mana(&mut self, m: &mut Machine) -> Result<(), String> {
-        // SetCreatureMana, SetCreatureStamina (one handler, 0x0066CD00, stats.md): property 8's current, within its
-        // minimum and its total; a creature alone (`GetCreatureById` 0x005D58C0, the `JZ` at 0x0066CD46). The handler
-        // calls the property's own SetCurrent (slot +0x2C, 0x0066CDAA), not `CCCreatureStats::SetCurrent` (0x0071B320):
-        // no `NotifyPropertyChanged`, so a current taken to 0 raises no MANA_STAM_DEPLETED. The stats' dirty byte it
-        // sets (+0x1B0, 0x0066CDAC) is the mirror's, which `refresh_creature_attribute` reads fresh.
+    /// The handler of `SET_CREATURE_MANA | SET_CREATURE_STAMINA | SET_CREATURE_MAX_MANA | SET_CREATURE_MAX_STAMINA`.
+    pub(crate) fn set_creature_mana(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+        // SetCreatureMana, SetCreatureStamina (one handler, 0x0066CD00, stats.md) and SetCreatureMaxMana,
+        // SetCreatureMaxStamina (one handler, 0x0066CE90): property 8's current or base, on a creature alone
+        // (`GetCreatureById` 0x005D58C0). Each calls the property's own setter (no `NotifyPropertyChanged`).
         let o = m.pop_object()?;
-        let n = m.pop_int()?;
-        if combat::is_creature(self.game.world, o) {
+        let n = m.pop_int()? as f32;
+        let kind = if matches!(command, SET_CREATURE_MANA | SET_CREATURE_STAMINA) {
+            CURRENT
+        } else {
+            BASE
+        };
+        if self.is_creature(o) {
             properties::read_property_tables(self.game.world, self.game.tables());
             if let Some(x) = self.game.world.properties_mut(o) {
-                x.set(MANA_STAMINA, CURRENT, n as f32);
+                x.set(MANA_STAMINA, kind, n);
             }
         }
         Ok(())
@@ -129,16 +114,8 @@ impl Functions<'_> {
         // (`_ftol2_sse` at 0x0066D0BB); -1 for anything not a creature (the `JZ` at 0x0066CFC3) or a value type outside
         // 1 to 4 (0x0066CFE9): the helper's -1.0 (0x00AE2E00) left as it is. GetCreatureProperty (0x0066D0E0) is the
         // same helper's float.
-        let o = m.pop_object()?;
-        let p = m.pop_int()?;
-        let kind = m.pop_int()?;
-        let v = match crate::world::properties::PropertyValue::from_script(kind)
-            .filter(|_| combat::is_creature(self.game.world, o))
-        {
-            Some(kind) => life::property(self.game.world, self.game.tables(), o, p, kind).map_or(-1, |v| v as i32),
-            None => -1,
-        };
-        m.push(Value::Int(v));
+        let v = self.pop_creature_property_value(m)?;
+        m.push(Value::Int(v as i32));
         Ok(())
     }
 

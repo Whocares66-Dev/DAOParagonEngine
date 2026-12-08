@@ -3,8 +3,9 @@
 
 use crate::game::items::item_props;
 use crate::scripting::commands::Functions;
+use crate::scripting::commands::machine::helpers::ints_array;
 use crate::scripting::machine::Machine;
-use crate::scripting::value::{INTS, Value};
+use crate::scripting::value::Value;
 
 impl Functions<'_> {
     /// AddItemProperty (`ScriptCommand::ADDITEMPROPERTY` 0x00665290): the item, the property and its power popped;
@@ -45,11 +46,8 @@ impl Functions<'_> {
     pub(crate) fn get_item_properties(&self, m: &mut Machine) -> Result<(), String> {
         let item = m.pop_object()?;
         let sub_items = m.pop_int()? != 0;
-        let ids = item_props::item_property_ids(self.game.world, item, sub_items)
-            .into_iter()
-            .map(Value::Int)
-            .collect();
-        m.push(Value::array(INTS, ids));
+        let ids = item_props::item_property_ids(self.game.world, item, sub_items);
+        m.push(ints_array(ids));
         Ok(())
     }
 }

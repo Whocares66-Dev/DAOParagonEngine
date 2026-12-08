@@ -1,15 +1,14 @@
 //! The script commands' handlers that open the game's screens (SetGameMode, the cutscene, the start menu, the
 //! inventory, the party picker, the store, the death screen), each a slot of the exe's `CVirtualMachineCommands` table.
 
-use crate::game::combat::is_creature;
 use crate::game::store::visit;
 use crate::gui::GameMode;
 use crate::gui::full_screen::Screen;
 use crate::gui::panels::openers;
 use crate::gui::panels::openers::ScreenAsk;
-use crate::gui::script_commands::GUIS;
-use crate::gui::script_commands::{set_death_hint, set_load_hint};
+use crate::gui::script_commands::{GUIS, set_death_hint, set_load_hint};
 use crate::scripting::commands::Functions;
+use crate::scripting::commands::machine::helpers::{opt_bool, opt_int};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 use crate::world::objects::placeables;
@@ -25,7 +24,7 @@ impl Functions<'_> {
         // SETLOADHINT 0x00660EE0 (COMMAND_SETLOADHINT 322): the 2DA reference is popped for 2 or more arguments alone
         // (`CMP argc,2 / JL` at 0x00660F38), else it stays 206 (0xCE, set at 0x00660F3D).
         // CALL 0x00A2F3C0 at 0x00660F52 (206 for a shorter call)
-        let table = if args >= 2 { m.pop_int()? } else { 206 };
+        let table = opt_int(m, args, 2, 206)?;
         // Looked up at the call: a table or row not found returns before ForScript_SetLoadHint (0x00660F8A,
         // 0x00660FA6), the earlier hint kept.
         if let Some(strref) = set_load_hint(self.game.tables(), table, hint) {
@@ -93,11 +92,7 @@ impl Functions<'_> {
         // credits' scene and the main menu are the host's.
         // SHOWSTARTMENU 0x0066A5A0: bShowCredits is popped for 1 or more arguments alone (`CMP argc,0 / JLE` at
         // 0x0066A5DC), else it stays 0 (0x0066A5D4); a cell that is no int fails the command with -639 (0x0066A5F2).
-        let credits = (if args >= crate::scripting::commands::SHOW_START_MENU_CREDITS_ARGS {
-            m.pop_int()?
-        } else {
-            0
-        }) != 0; // StackPopInteger, CALL 0x0066A5E9
+        let credits = opt_bool(m, args, crate::scripting::commands::SHOW_START_MENU_CREDITS_ARGS, false)?;
         self.game.world.interface_mut().end_credits_music = credits; // 0x0066A61D
         // `ReturnToStartMenu(credits)`, the CALL at 0x0066A633: unpaused through SetPaused, the pregame scene, and
         // GM_PREGAME filed, not switched (the controller's update takes it).
@@ -123,8 +118,8 @@ impl Functions<'_> {
         // (scene 8) as the container's view (0x0060C670), the host's.
         let container = m.pop_object()?;
         let player = m.pop_object()?;
-        let can_add = (if args > 2 { m.pop_int()? } else { 0 }) != 0;
-        let opener = is_creature(self.game.world, player);
+        let can_add = opt_bool(m, args, 3, false)?;
+        let opener = self.is_creature(player);
         let kind = self.game.world.get(container).map(|o| o.kind);
         let inventory = matches!(
             kind,
@@ -243,7 +238,7 @@ impl Functions<'_> {
         // SETDEATHHINT 0x00660DC0 (COMMAND_SETDEATHHINT 321: `00676ff5 PUSH 0x660dc0 / PUSH 0x141`): the 2DA reference
         // is popped for 2 or more arguments alone (`00660e25`), else it stays 205 (0xCD).
         // CALL 0x00A2F3C0 at 0x00660E32 (205 for a shorter call)
-        let table = if args >= 2 { m.pop_int()? } else { 205 };
+        let table = opt_int(m, args, 2, 205)?;
         if let Some(strref) = set_death_hint(self.game.tables(), table, hint) {
             self.game.world.interface_mut().death_hint = Some(strref);
         }

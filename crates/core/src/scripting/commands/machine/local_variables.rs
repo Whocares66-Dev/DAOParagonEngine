@@ -89,23 +89,15 @@ impl Functions<'_> {
         // or a new default one (type 0) for a name not stored. With no object, or no table, the pointer stays
         // null (EDI zeroed at 0x0065723C) and StackPushEngineStructure(0, null) (0x0065731D) pushes the null
         // event, which GetEventInteger answers -1 for, not the default one.
-        let object = m.pop_object()?;
-        let name = m.pop_string()?;
-        let Some(locals) = self.game.world.kept_script_state(object).map(|o| &o.locals) else {
-            m.push(Value::Engine(Engine::null(EVENT)));
-            return Ok(());
-        };
-        let e = locals.events.get(&*name).cloned().unwrap_or_else(|| EventData::new(0));
-        let v = Self::event_value(e);
-        m.push(v);
-        Ok(())
+        self.get_local_with(
+            m,
+            || Value::Engine(Engine::null(EVENT)),
+            |l, name| Self::event_value(l.events.get(name).cloned().unwrap_or_else(|| EventData::new(0))),
+        )
     }
 
     // SetLocalEvent 0x00657380: handler (DAOLib dev/script_commands)
     pub(in crate::scripting::commands) fn set_local_event(&mut self, m: &mut Machine) -> Result<(), String> {
-        let object = m.pop_object()?;
-        let name = m.pop_string()?.to_string();
-        let e = Self::pop_event(m)?;
         // ForScript_SetLocalEvent (0x00703F80): a declared name only, as the other setters (`create` 0, pushed at
         // 0x006574AD); a copy of the event stored. The table as GetLocalEvent finds it (0x00657446-0x00657489):
         // an area's, the module's, else slot 0x18's, which the party, a world map and a pin do not answer (`JZ`
@@ -115,9 +107,6 @@ impl Functions<'_> {
         // a set over an event already held: CScriptEvent::operator= (0x00702650) copies the popped event's array
         // pointers, not the arrays, and the handler then frees the popped event (0x006574CA), so the exe's
         // stored event is left on freed memory; here the stored event is the value given.
-        if let Some(o) = self.game.world.kept_script_state_mut(object) {
-            store(&mut o.locals.events, name, e);
-        }
-        Ok(())
+        self.set_local_with(m, Self::pop_event, |l, name, e| store(&mut l.events, name, e))
     }
 }

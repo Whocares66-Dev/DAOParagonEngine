@@ -1,9 +1,10 @@
 //! The event script commands' handlers (Event, SignalEvent, DelayEvent, HandleEvent, the event's getters and setters),
 //! each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::scripting::commands::machine::helpers::{opt_bool, opt_string};
 use crate::scripting::commands::names::{
-    GET_EVENT_CREATOR, GET_EVENT_FLOAT, GET_EVENT_INTEGER, GET_EVENT_OBJECT, GET_EVENT_TYPE, SET_EVENT_FLOAT,
-    SET_EVENT_INTEGER, SET_EVENT_OBJECT, SET_EVENT_STRING,
+    GET_EVENT_CREATOR, GET_EVENT_FLOAT, GET_EVENT_INTEGER, GET_EVENT_OBJECT, GET_EVENT_TYPE, SET_EVENT_CREATOR,
+    SET_EVENT_FLOAT, SET_EVENT_INTEGER, SET_EVENT_OBJECT, SET_EVENT_STRING,
 };
 use crate::scripting::commands::{EVENT, Functions};
 use crate::scripting::events::EventData;
@@ -12,7 +13,6 @@ use crate::scripting::strings::text;
 use crate::scripting::value::{Engine, Value};
 use crate::world::state::object::ObjectType;
 use crate::world::state::timer;
-use std::sync::Arc;
 
 #[expect(
     clippy::unused_self,
@@ -40,7 +40,7 @@ impl Functions<'_> {
         let e = Self::pop_event(m)?;
         // SIGNALEVENT 0x00657E40 (command 105): bProcessImmediate is popped for more than 2 arguments alone (`00657e84
         // CMP argc,2 / JLE 0x00657e9f`), else it stays 0, queued (zeroed at 0x00657E51).
-        let immediate = (if args > 2 { m.pop_int()? } else { 0 }) != 0;
+        let immediate = opt_bool(m, args, 3, false)?;
         // An id GetGameObjectById does not answer (`JZ` at 0x00657EB1), the party among them (the object array
         // does not hold it, as IsObjectValid finds), has the event freed (0x00657F18): nothing run or queued.
         if self.game.world.get(object).is_none_or(|o| o.kind == ObjectType::Party) {
@@ -112,32 +112,24 @@ impl Functions<'_> {
     // SetEventCreator 0x00658310: the event popped, then the object (StackPopObject 0x00658343, either failure the
     // script's -639); the creator (+0x24) written only on an event that is there (`JZ` at 0x0065834C), and the
     // pointer pushed back as it is (0x00658361): the null event stays null, its creator still -1.
-    pub(in crate::scripting::commands) fn set_event_creator(&self, m: &mut Machine) -> Result<(), String> {
-        let event = Self::pop_event_or_null(m)?;
-        let creator = m.pop_object()?;
-        let Some(mut e) = event else {
-            m.push(Value::Engine(Engine::null(EVENT)));
-            return Ok(());
-        };
-        e.creator = creator;
-        let v = Self::event_value(e);
-        m.push(v);
-        Ok(())
-    }
-
     // SetEventType 0x006583F0: the event popped, then the type (StackPopInteger 0x0065841E, either failure the
     // script's -639); the type (+0x20) written only on an event that is there (`JZ` at 0x0065842C), and the
     // pointer pushed back as it is (0x00658441): the null event stays null, its type still 0.
-    pub(in crate::scripting::commands) fn set_event_type(&self, m: &mut Machine) -> Result<(), String> {
-        let event = Self::pop_event_or_null(m)?;
-        let kind = m.pop_int()?;
-        let Some(mut e) = event else {
-            m.push(Value::Engine(Engine::null(EVENT)));
-            return Ok(());
-        };
-        e.kind = kind;
-        let v = Self::event_value(e);
-        m.push(v);
+    /// The handler of `SET_EVENT_CREATOR | SET_EVENT_TYPE`.
+    pub(in crate::scripting::commands) fn set_event_field(&self, m: &mut Machine, command: u16) -> Result<(), String> {
+        let mut event = Self::pop_event_or_null(m)?;
+        if command == SET_EVENT_CREATOR {
+            let creator = m.pop_object()?;
+            if let Some(e) = event.as_mut() {
+                e.creator = creator;
+            }
+        } else {
+            let kind = m.pop_int()?;
+            if let Some(e) = event.as_mut() {
+                e.kind = kind;
+            }
+        }
+        m.push(event.map_or_else(|| Value::Engine(Engine::null(EVENT)), Self::event_value));
         Ok(())
     }
 
@@ -237,26 +229,11 @@ impl Functions<'_> {
         // pointer (0x0067BFC5, 0x005FE855), a fault. The null handle here is also the one an undefined event
         // variable holds, read as the empty event (`pop_event`), as SignalEvent takes it; the shipped scripts
         // hand on the event GetCurrentEvent gave them inside an event's own script, never null.
-        let e = Self::pop_event(m)?;
-        let name = m.stack_pop_resource()?; // StackPopResource, 0x0065874C
-        let caller = m.caller;
-        let stem = name.split_once('.').map_or(&*name, |(stem, _)| stem);
-        let name = if stem.is_empty() {
-            self.game
-                .world
-                .script_state(caller)
-                .map_or_default(|o| o.script.clone())
-        } else {
-            stem.to_owned()
-        };
         // The handler reads no answer from the run: `CCArea::RunEventScript` (the CALL at 0x0065884C),
         // `CCModule::RunEventScript` (0x00658886) and `CCObject::DeliverEventScript` (0x0065880E) return nothing,
         // each dropping `CVirtualMachine::RunScript`'s EAX (0x0067BFDF, 0x005FE86F, 0x006986A0), and HANDLEEVENT
         // answers 0 (`XOR EAX,EAX` at 0x006588BF). A handed script that fails ends alone; this one goes on.
-        if let Err(error) = self.hand_on(caller, e, &name) {
-            self.game.note(format!("HandleEvent {name}: {error}"));
-        }
-        Ok(())
+        self.dispatch_handle_event(m, true, "HandleEvent")
     }
 
     pub(in crate::scripting::commands) fn delay_event(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
@@ -277,7 +254,7 @@ impl Functions<'_> {
         let e = Self::pop_event(m)?;
         // DELAYEVENT 0x00657F30 (command 128): the script name is popped for 4 or more arguments alone (`00657faa CMP
         // argc,4 / JL 0x00657fe8`), else it stays the empty string (constructed at 0x00657FA5): none given.
-        let script = if args >= 4 { m.pop_string()? } else { Arc::from("") };
+        let script = opt_string(m, args, 4)?;
         let script = (!script.is_empty()).then(|| script.to_string());
         // AddEventDeltaTime even at 0 s: delivered by AIMaster::Update alone, held with the world. The object receives
         // it; the event's own target field is left as it was (see SignalEvent). The delay goes in as the timer's whole

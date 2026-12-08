@@ -1,9 +1,9 @@
 //! The money script commands' handlers (GetCreatureMoney, SetCreatureMoney, AddCreatureMoney), each a slot of the exe's
 //! `CVirtualMachineCommands` table.
 
-use crate::game::combat::is_creature;
 use crate::game::party::membership::in_party;
 use crate::scripting::commands::Functions;
+use crate::scripting::commands::names::SET_CREATURE_MONEY;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 
@@ -16,7 +16,7 @@ impl Functions<'_> {
     pub(crate) fn get_creature_money(&self, m: &mut Machine) -> Result<(), String> {
         // GetCreatureMoney (0x0066A980): 0 for anything not a creature.
         let o = m.pop_object()?;
-        let v = if is_creature(self.game.world, o) {
+        let v = if self.is_creature(o) {
             self.game.world.money(o)
         } else {
             0
@@ -25,36 +25,24 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn set_creature_money(&mut self, m: &mut Machine) -> Result<(), String> {
-        // SetCreatureMoney (0x0066AA00 = SETGOLD): the total as given, no clamp (a negative one is
-        // kept); nothing for anything not a creature. A member of the active party, bNotify set and the total
-        // changed: `Notifications::AddMoney(new - old)` (0x0066AB16).
+    /// The handler of `SET_CREATURE_MONEY | ADD_CREATURE_MONEY`.
+    pub(crate) fn set_creature_money(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+        // SetCreatureMoney (0x0066AA00 = SETGOLD) and AddCreatureMoney (0x0066AB30 = ADDGOLD): nothing for anything
+        // not a creature; for an active party member with bNotify set and non-zero delta, `Notifications::AddMoney`.
         let coppers = m.pop_int()?;
         let o = m.pop_object()?;
         let notify = m.pop_int()? != 0;
-        if is_creature(self.game.world, o) {
-            let old = self.game.world.money(o);
-            self.game.world.set_money(o, coppers);
-            if notify && coppers != old && in_party(self.game.world, o) {
-                let change = coppers.wrapping_sub(old);
-                self.game.world.tell(crate::gui::AlertRequest::Money(change));
-            }
-        }
-        Ok(())
-    }
-
-    // AddCreatureMoney 0x0066AB30: handler (DAOLib dev/script_commands)
-    pub(crate) fn add_creature_money(&mut self, m: &mut Machine) -> Result<(), String> {
-        // AddCreatureMoney (0x0066AB30 = ADDGOLD): `Money::Add` (0x007C9FE0) adds the amount to the total with no
-        // clamp (a debit may take the purse below 0). A member of the active party, bNotify set and the amount
-        // not 0: `Notifications::AddMoney(amount)` (0x0066AC04).
-        let coppers = m.pop_int()?;
-        let o = m.pop_object()?;
-        let notify = m.pop_int()? != 0;
-        if is_creature(self.game.world, o) {
-            self.game.world.purse_add(o, coppers);
-            if notify && coppers != 0 && in_party(self.game.world, o) {
-                self.game.world.tell(crate::gui::AlertRequest::Money(coppers));
+        if self.is_creature(o) {
+            let delta = if command == SET_CREATURE_MONEY {
+                let old = self.game.world.money(o);
+                self.game.world.set_money(o, coppers);
+                coppers.wrapping_sub(old)
+            } else {
+                self.game.world.purse_add(o, coppers);
+                coppers
+            };
+            if notify && delta != 0 && in_party(self.game.world, o) {
+                self.game.world.tell(crate::gui::AlertRequest::Money(delta));
             }
         }
         Ok(())

@@ -3,6 +3,8 @@
 //! status, its name and a map's player pin are set whatever the module. A failed pop fails the script.
 
 use crate::scripting::commands::Functions;
+use crate::scripting::commands::machine::helpers::opt_bool;
+use crate::scripting::commands::names::{CLOSE_PRIMARY_WORLD_MAP, OPEN_PRIMARY_WORLD_MAP, SET_WORLD_MAP_PRIMARY};
 use crate::scripting::machine::Machine;
 use crate::world::worldmap::PinStatus;
 use crate::world::worldmap::WorldMap;
@@ -14,8 +16,7 @@ use crate::world::worldmap::WorldMap;
 impl Functions<'_> {
     /// The world map, where the module that holds it exists.
     fn module_world_map(&mut self) -> Option<&mut WorldMap> {
-        self.game.world.get(self.game.world.module())?;
-        Some(self.game.world.world_map_mut())
+        self.has_module().then(|| self.game.world.world_map_mut())
     }
 
     /// `SetWorldMapLocationStatus(pin, status[, suppress flash])` (0x0066DC90 over `MapLocation::SetStatus`
@@ -23,7 +24,7 @@ impl Functions<'_> {
     pub(crate) fn set_world_map_location_status(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let pin = m.pop_object()?;
         let status = m.pop_int()?;
-        let suppress = args > 2 && m.pop_int()? != 0;
+        let suppress = opt_bool(m, args, 3, false)?;
         self.game
             .world
             .world_map_mut()
@@ -48,18 +49,13 @@ impl Functions<'_> {
         Ok(())
     }
 
-    /// `OpenPrimaryWorldMap()` (0x00664FD0).
-    pub(crate) fn open_primary_world_map(&mut self) -> Result<(), String> {
-        if let Some(wm) = self.module_world_map() {
-            wm.open_screen();
-        }
-        Ok(())
-    }
-
-    /// `ClosePrimaryWorldMap()` (0x00664FF0).
-    pub(crate) fn close_primary_world_map(&mut self) -> Result<(), String> {
-        if let Some(wm) = self.module_world_map() {
-            wm.close_screen();
+    /// The handler of `OPEN_PRIMARY_WORLD_MAP | CLOSE_PRIMARY_WORLD_MAP | WORLD_MAP_COMPLETE_RANDOM_ENCOUNTER`.
+    pub(crate) fn world_map_action(&mut self, command: u16) -> Result<(), String> {
+        match (command, self.module_world_map()) {
+            (OPEN_PRIMARY_WORLD_MAP, Some(wm)) => wm.open_screen(),
+            (CLOSE_PRIMARY_WORLD_MAP, Some(wm)) => wm.close_screen(),
+            (_, Some(_)) => self.game.world.world_map_complete_random_encounter(),
+            _ => {}
         }
         Ok(())
     }
@@ -87,28 +83,15 @@ impl Functions<'_> {
         Ok(())
     }
 
-    /// `WorldMapCompleteRandomEncounter()` (0x006651A0).
-    pub(crate) fn world_map_complete_random_encounter(&mut self) -> Result<(), String> {
-        if self.module_world_map().is_some() {
-            self.game.world.world_map_complete_random_encounter();
-        }
-        Ok(())
-    }
-
-    /// `SetWorldMapPrimary(map)` (0x00664F50).
-    pub(crate) fn set_world_map_primary(&mut self, m: &mut Machine) -> Result<(), String> {
+    /// The handler of `SET_WORLD_MAP_PRIMARY | SET_WORLD_MAP_SECONDARY`.
+    pub(crate) fn set_world_map_map(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let map = m.pop_object()?;
-        if self.module_world_map().is_some() {
-            self.game.world.set_world_map_primary(map);
-        }
-        Ok(())
-    }
-
-    /// `SetWorldMapSecondary(map)` (0x00664F90).
-    pub(crate) fn set_world_map_secondary(&mut self, m: &mut Machine) -> Result<(), String> {
-        let map = m.pop_object()?;
-        if self.module_world_map().is_some() {
-            self.game.world.set_world_map_secondary(map);
+        if self.has_module() {
+            if command == SET_WORLD_MAP_PRIMARY {
+                self.game.world.set_world_map_primary(map);
+            } else {
+                self.game.world.set_world_map_secondary(map);
+            }
         }
         Ok(())
     }

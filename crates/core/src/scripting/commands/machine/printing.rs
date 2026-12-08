@@ -1,6 +1,7 @@
 //! The printing and logging script commands' handlers (PrintInteger to PrintToLogWindow, Probe), each a slot of the
 //! exe's `CVirtualMachineCommands` table.
 
+use crate::scripting::commands::machine::helpers::opt_string;
 use crate::scripting::commands::{Functions, float_to_string};
 use crate::scripting::machine::Machine;
 
@@ -29,9 +30,7 @@ impl Functions<'_> {
     ) -> Result<(), String> {
         let s = m.pop_string()?; // 0x0064E3BA
         // 0x0064E370: `CMP argcount,2 / JL` at 0x0064E3D6 skips the second StackPopString (0x0064E3E3).
-        if args >= 2 {
-            m.pop_string()?;
-        }
+        opt_string(m, args, 2)?;
         self.game.print(s.to_string());
         Ok(())
     }
@@ -53,9 +52,7 @@ impl Functions<'_> {
         m.pop_string()?; // 0x0064E63C
         // 0x0064E4E0: `CMP argcount,8 / JL` at 0x0064E64D skips the eighth pop (0x0064E65E); a failed pop leaves by the
         // error exit at 0x0064E6E9 (the pop's `?` here).
-        if args >= 8 {
-            m.pop_string()?;
-        }
+        opt_string(m, args, 8)?;
         Ok(())
     }
 

@@ -11,14 +11,31 @@ use crate::game::party::follower_info::{
     for_script_get_follow_party_leader, for_script_get_follower_sub_state, for_script_is_follower_locked,
     for_script_set_follow_party_leader, for_script_set_follower_locked, for_script_set_follower_sub_state,
 };
-use crate::game::party::membership::{ACTIVE, add_non_party_follower, get_party, in_pool};
+use crate::game::party::membership::{ACTIVE, add_non_party_follower, in_pool};
 use crate::game::party::selection::controlled;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
+use crate::scripting::commands::machine::helpers::opt_bool;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 
 impl Functions<'_> {
+    fn party_object_int(&mut self, m: &mut Machine, read: impl FnOnce(&mut Self, u32) -> i32) -> Result<(), String> {
+        let o = m.pop_object()?;
+        let v = if self.has_party() { read(self, o) } else { 0 };
+        m.push(Value::Int(v));
+        Ok(())
+    }
+
+    fn party_object_set_int(&mut self, m: &mut Machine, write: impl FnOnce(&mut Self, u32, i32)) -> Result<(), String> {
+        let o = m.pop_object()?;
+        let v = m.pop_int()?;
+        if self.has_party() {
+            write(self, o, v);
+        }
+        Ok(())
+    }
+
     // Followers.
     pub(crate) fn set_follower_state_command(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetFollowerState (0x0065E6E0): only where the client has a party (`g_clientExoApp`+0xD0 then its +0x58,
@@ -28,27 +45,22 @@ impl Functions<'_> {
         // module's party picker table (column 0x88578372, 0x0065E8F9), the tag from its ninth character as the
         // text. `ForScript_SendOnlineTelemetry` (0x0047D4D0 at 0x0065E96A) returns at once with no online service
         // and changes no game state (gui/functions.rs), so it is not kept.
-        let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065E732
-        let state = m.pop_int()?; // CALL 0x00A2F3C0 at 0x0065E750
-        if get_party(self.game.world).is_some() {
+        self.party_object_set_int(m, |this, o, state| {
             // CALL 0x0063B9A0 at 0x0065E9B4
-            crate::game::party::membership::script_backend_set_follower_state(&mut self.game, o, state);
-        }
-        Ok(())
+            crate::game::party::membership::script_backend_set_follower_state(&mut this.game, o, state);
+        })
     }
 
     // GetFollowPartyLeader 0x0065EBC0: handler (DAOLib dev/script_commands)
-    pub(crate) fn get_follow_party_leader(&self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_follow_party_leader(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetFollowPartyLeader (0x00632A80, Party.md): the follower map's entry +9; TRUE
         // for a creature with no entry (the backend's default). #34: a new entry is made
         // with it 1 (0x0063A0D5, DAOLib dev/PARTY.md), whoever the creature is. The handler asks only where the client
         // has a party (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x0065EBF8 and 0x0065EBFF: `get_party`); with
         // none, 0 is pushed (`XOR ESI,ESI` at 0x0065EBD5), not the backend's TRUE.
-        let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065EBD7
-        // CALL 0x00632A80 at 0x0065EC06
-        let v = get_party(self.game.world).is_some() && for_script_get_follow_party_leader(self.game.world, o);
-        m.push(Value::Int(v.into())); // CALL 0x00A2D650 at 0x0065EC15
-        Ok(())
+        self.party_object_int(m, |this, o| {
+            i32::from(for_script_get_follow_party_leader(this.game.world, o))
+        })
     }
 
     // SetFollowPartyLeader 0x0065EC30: handler (DAOLib dev/script_commands)
@@ -57,27 +69,17 @@ impl Functions<'_> {
         // follower map's entry, none given to a creature without one. Following itself is
         // the host's to play. The handler writes only where the client has a party (`g_clientExoApp`+0xD0 then its
         // +0x58, the JZs at 0x0065EC83 and 0x0065EC8A: `get_party`); with none, nothing.
-        let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065EC4E
-        let follow = m.pop_int()? != 0; // CALL 0x00A2F3C0 at 0x0065EC6C, SETNZ 0x0065EC94
-        if get_party(self.game.world).is_some() {
-            for_script_set_follow_party_leader(self.game.world, o, follow); // CALL 0x00632A20 at 0x0065EC99
-        }
-        Ok(())
+        self.party_object_set_int(m, |this, o, v| {
+            for_script_set_follow_party_leader(this.game.world, o, v != 0);
+        })
     }
 
     // GetFollowerApproval 0x00661190 (ForScript_GetFollowerApproval 0x006341C0: the approval record of that follower id
     // in the party's list, its approval attribute; 0 for none)
-    pub(crate) fn get_follower_approval(&self, m: &mut Machine) -> Result<(), String> {
+    pub(crate) fn get_follower_approval(&mut self, m: &mut Machine) -> Result<(), String> {
         // Asked only where the client has a party (`GetParty` 0x005D57C0 at 0x006611B3, the JZ at 0x006611BE:
         // `get_party`); with none, the 0 set at 0x006611BA is pushed.
-        let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0066119B
-        let v = if get_party(self.game.world).is_some() {
-            for_script_get_follower_approval(self.game.world, o) // CALL 0x006341C0 at 0x006611C4
-        } else {
-            0
-        };
-        m.push(Value::Int(v)); // CALL 0x00A2D650 at 0x006611D0
-        Ok(())
+        self.party_object_int(m, |this, o| for_script_get_follower_approval(this.game.world, o))
     }
 
     // AdjustFollowerApproval 0x006610D0: handler (DAOLib dev/script_commands)
@@ -92,8 +94,8 @@ impl Functions<'_> {
         // it (`Alerts::add_approval_change`), so none is queued here.
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x006610E5
         let amount = m.pop_int()?; // CALL 0x00A2F3C0 at 0x00661104
-        let notify = (if args > 2 { m.pop_int()? } else { 0 }) != 0; // CALL 0x00A2F3C0 at 0x0066111F
-        if get_party(self.game.world).is_none() {
+        let notify = opt_bool(m, args, 3, false)?; // CALL 0x00A2F3C0 at 0x0066111F
+        if !self.has_party() {
             return Ok(());
         }
         modify_follower_approval(self.game.world, o, amount); // CALL 0x006311A0 at 0x00661142
@@ -109,12 +111,9 @@ impl Functions<'_> {
         // Enabled with no record makes one, approval 0 and no description; disabled with
         // one deletes it, its approval and description lost (0x00635960, Party.md). Only where the client has a
         // party (`GetParty` 0x005D57C0 at 0x0066122B, the JZ at 0x00661232: `get_party`); with none, nothing.
-        let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x006611FE
-        let enabled = m.pop_int()? != 0; // CALL 0x00A2F3C0 at 0x0066121C, SETNZ 0x0066123C
-        if get_party(self.game.world).is_some() {
-            for_script_set_follower_approval_enabled(self.game.world, o, enabled); // CALL 0x00635960 at 0x00661243
-        }
-        Ok(())
+        self.party_object_set_int(m, |this, o, v| {
+            for_script_set_follower_approval_enabled(this.game.world, o, v != 0);
+        })
     }
 
     // SetFollowerApprovalDescription 0x00661250 (ForScript_SetFollowerApprovalDescription 0x00631290: the record of
@@ -122,13 +121,9 @@ impl Functions<'_> {
     pub(crate) fn set_follower_approval_description(&mut self, m: &mut Machine) -> Result<(), String> {
         // Only where the client has a party (`GetParty` 0x005D57C0 at 0x006612BA, the JZ at 0x006612C3: `get_party`);
         // with none, nothing. The int is the LocString's string reference (0x004D1C70 at 0x006612CE).
-        let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0066127F
-        let strref = m.pop_int()?; // CALL 0x00A2F3C0 at 0x006612AB
-        if get_party(self.game.world).is_some() {
-            // CALL 0x00631290 at 0x006612E7
-            for_script_set_follower_approval_description(self.game.world, o, strref as u32);
-        }
-        Ok(())
+        self.party_object_set_int(m, |this, o, strref| {
+            for_script_set_follower_approval_description(this.game.world, o, strref as u32);
+        })
     }
 
     // AddNonPartyFollower 0x00661370: handler (DAOLib dev/script_commands)
@@ -139,13 +134,7 @@ impl Functions<'_> {
         // it (0x00634347), its LOD class +0x240 made 0 (the party's, read where the band pass lists its candidates: a
         // member of the list is class 0) and it is made active if IsActive says it is not (0x0063436E); TRUE. Else
         // FALSE. The party's slot +0x64 is a no-op.
-        let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x00661387
-        // The LOD class +0x240 = 0 (`MOV [ESI+0x240],0` at 0x00634352) is the list's membership: the band pass reads a
-        // member of it as class 0 (performer.rs), so there is no field to write.
-        // CALL 0x006342E0 at 0x006613B0
-        let added = get_party(self.game.world).is_some() && add_non_party_follower(&mut self.game, o);
-        m.push(Value::Int(added.into())); // CALL 0x00A2D650 at 0x006613BE
-        Ok(())
+        self.party_object_int(m, |this, o| i32::from(add_non_party_follower(&mut this.game, o)))
     }
 
     // RemoveNonPartyFollower 0x006613E0: handler (DAOLib dev/script_commands)
@@ -153,11 +142,10 @@ impl Functions<'_> {
         // RemoveNonPartyFollower (0x00631E00, membership.rs), only where the client has a party (`GetParty` 0x005D57C0
         // at 0x0066140B, the JZ at 0x00661412: `get_party`); with none, nothing.
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x006613F3
-        if get_party(self.game.world).is_none() {
-            return Ok(());
+        if self.has_party() {
+            // CALL 0x00631E00 at 0x0066141A
+            crate::game::party::membership::for_script_remove_non_party_follower(self.game.world, o);
         }
-        // CALL 0x00631E00 at 0x0066141A
-        crate::game::party::membership::for_script_remove_non_party_follower(self.game.world, o);
         Ok(())
     }
 
@@ -169,7 +157,7 @@ impl Functions<'_> {
         // `get_party`); with none, nothing.
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065E56D
         m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065E58C
-        if get_party(self.game.world).is_some() {
+        if self.has_party() {
             // CALL 0x0063B9A0 at 0x0065E5B2
             crate::game::party::membership::script_backend_set_follower_state(&mut self.game, o, ACTIVE);
         }
@@ -182,7 +170,7 @@ impl Functions<'_> {
         // (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x0065E5F3 and 0x0065E5FA:
         // `get_party`); with none, nothing.
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065E5D3
-        if get_party(self.game.world).is_some() {
+        if self.has_party() {
             // CALL 0x0063B9A0 at 0x0065E602
             crate::game::party::membership::script_backend_set_follower_state(&mut self.game, o, 0);
         }
@@ -226,30 +214,18 @@ impl Functions<'_> {
     /// 0x0065E9F7); the follower map's entry +4, 0 for a creature with no entry (not in the pool, or not a creature
     /// at all). Asked only where the client has a party (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x0065EA18
     /// and 0x0065EA1F: `get_party`); with none, 0 is pushed (`XOR ESI,ESI` at 0x0065E9F5).
-    pub(crate) fn get_follower_sub_state(&self, m: &mut Machine) -> Result<(), String> {
-        let o = m.pop_object()?;
-        let v = if get_party(self.game.world).is_some() {
-            for_script_get_follower_sub_state(self.game.world, o) // 0x006328E0
-        } else {
-            0
-        };
-        m.push(Value::Int(v));
-        Ok(())
+    pub(crate) fn get_follower_sub_state(&mut self, m: &mut Machine) -> Result<(), String> {
+        self.party_object_int(m, |this, o| for_script_get_follower_sub_state(this.game.world, o))
     }
 
     /// IsFollowerLocked (`ScriptCommand::ISFOLLOWERLOCKED` 0x0065EAD0 over `ScriptBackend::ForScript_IsFollowerLocked`
     /// 0x006329B0, Party.md): the object popped (CALL 0x00A2F6D0 at 0x0065EAE7); the follower map's entry +8, 0 for a
     /// creature with no entry. Asked only where the client has a party (the JZs at 0x0065EB08 and 0x0065EB0F:
     /// `get_party`); with none, 0 is pushed (`XOR ESI,ESI` at 0x0065EAE5).
-    pub(crate) fn is_follower_locked(&self, m: &mut Machine) -> Result<(), String> {
-        let o = m.pop_object()?;
-        let v = if get_party(self.game.world).is_some() {
-            i32::from(for_script_is_follower_locked(self.game.world, o)) // 0x006329B0
-        } else {
-            0
-        };
-        m.push(Value::Int(v));
-        Ok(())
+    pub(crate) fn is_follower_locked(&mut self, m: &mut Machine) -> Result<(), String> {
+        self.party_object_int(m, |this, o| {
+            i32::from(for_script_is_follower_locked(this.game.world, o))
+        })
     }
 
     /// SetFollowerSubState (`ScriptCommand::SETFOLLOWERSUBSTATE` 0x0065EA50 over
@@ -258,12 +234,7 @@ impl Functions<'_> {
     /// with no entry is given none. Written only where the client has a party (the JZs at 0x0065EAA3 and 0x0065EAAA:
     /// `get_party`); with none, nothing.
     pub(crate) fn set_follower_sub_state(&mut self, m: &mut Machine) -> Result<(), String> {
-        let o = m.pop_object()?;
-        let v = m.pop_int()?;
-        if get_party(self.game.world).is_some() {
-            for_script_set_follower_sub_state(self.game.world, o, v); // CALL 0x00632880 at 0x0065EAB5
-        }
-        Ok(())
+        self.party_object_set_int(m, |this, o, v| for_script_set_follower_sub_state(this.game.world, o, v))
     }
 
     /// SetFollowerLocked (`ScriptCommand::SETFOLLOWERLOCKED` 0x0065EB40 over
@@ -273,13 +244,9 @@ impl Functions<'_> {
     /// interface (its doc comment); scripts may still change it. Written only where the client has a party (the JZs
     /// at 0x0065EB93 and 0x0065EB9A: `get_party`); with none, nothing.
     pub(crate) fn set_follower_locked(&mut self, m: &mut Machine) -> Result<(), String> {
-        let o = m.pop_object()?;
-        let v = m.pop_int()?;
-        if get_party(self.game.world).is_some() {
-            // SETNZ 0x0065EBA4, CALL 0x00632950 at 0x0065EBA9
-            for_script_set_follower_locked(self.game.world, o, v != 0);
-        }
-        Ok(())
+        self.party_object_set_int(m, |this, o, v| {
+            for_script_set_follower_locked(this.game.world, o, v != 0);
+        })
     }
 }
 

@@ -2,6 +2,7 @@
 //! a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::scripting::commands::Functions;
+use crate::scripting::commands::machine::helpers::opt_string;
 use crate::scripting::delivery;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, Value};
@@ -32,11 +33,7 @@ impl Functions<'_> {
         let _unused = m.pop_float()?;
         let event = m.pop_int()?;
         let receiver = m.pop_object()?;
-        let text = if args > 4 {
-            m.pop_string()?.to_string()
-        } else {
-            String::new()
-        };
+        let text = opt_string(m, args, 5)?.to_string();
         let caller = m.caller;
         let mode = self.game.world.game_mode_controller().mode();
         self.game

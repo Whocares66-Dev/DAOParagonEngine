@@ -2,7 +2,6 @@
 //! SetLookAtEnabled, CreatePool), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::ai::movement;
-use crate::game::combat::is_creature;
 use crate::game::party::selection;
 use crate::gui::PHYSICS_DISABLED;
 use crate::scripting::commands::Functions;
@@ -52,7 +51,7 @@ impl Functions<'_> {
         // from the gates, so such a creature is only taken out of the controllers' interaction (the count's 0, below).
         let (o, enable) = Self::pop_object_property_value(m, args)?;
         let enable = enable != 0;
-        if !is_creature(self.game.world, o) {
+        if !self.is_creature(o) {
             return Ok(()); // the creature cast, slot 0x10 at 0x0066BEB8
         }
         let had = placement::has_controller(self.game.world, self.game.tables(), o);
@@ -88,7 +87,7 @@ impl Functions<'_> {
         // 0x325, and nothing is asked. The flag is any non-zero (`SETNZ` at 0x0066BFDF).
         let (o, enabled) = Self::pop_object_property_value(m, args)?;
         let enabled = enabled != 0;
-        if is_creature(self.game.world, o)
+        if self.is_creature(o)
             && let Some(look) = self.game.world.look_at(o)
         {
             look.set_look_at_enabled(enabled); // CALL 0x0069EA50 at 0x0066BFE3

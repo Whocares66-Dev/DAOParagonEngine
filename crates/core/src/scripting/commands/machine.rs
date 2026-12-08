@@ -3,6 +3,7 @@
 
 mod conversions;
 mod events;
+pub(in crate::scripting::commands) mod helpers;
 mod local_variables;
 mod maths;
 mod object_identity;

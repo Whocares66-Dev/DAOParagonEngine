@@ -1,9 +1,9 @@
 //! The sound script commands' handlers (PlaySound, StopSound, the sound objects, the music's intensity and volume
 //! state, PlaySoundSet), each a slot of the exe's `CVirtualMachineCommands` table.
 
-use crate::game::combat::is_creature;
 use crate::gui::sound::SoundRequest;
 use crate::scripting::commands::Functions;
+use crate::scripting::commands::machine::helpers::opt_float;
 use crate::scripting::machine::Machine;
 use crate::world::objects::trigger::TriggerClass;
 use crate::world::state::object::ObjectType;
@@ -16,13 +16,7 @@ impl Functions<'_> {
     pub(crate) fn play_sound(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let event = m.pop_string()?.to_string();
-        let at = self
-            .game
-            .world
-            .get(o)
-            .filter(|x| !matches!(x.kind, ObjectType::Area | ObjectType::Module | ObjectType::Party))
-            .and(self.game.world.place(o))
-            .map(|x| (x.area, x.position));
+        let at = self.placed_object(o).map(|x| (x.area, x.position));
         if let Some((area, position)) = at
             && !event.is_empty()
         {
@@ -124,8 +118,8 @@ impl Functions<'_> {
     pub(crate) fn play_sound_set(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let o = m.pop_object()?;
         let entry = m.pop_int()?;
-        let probability = if args > 2 { m.pop_float()? } else { 0.0 };
-        if is_creature(self.game.world, o) {
+        let probability = opt_float(m, args, 3, 0.0)?;
+        if self.is_creature(o) {
             self.game.world.tell(SoundRequest::SoundSet {
                 creature: o,
                 entry,

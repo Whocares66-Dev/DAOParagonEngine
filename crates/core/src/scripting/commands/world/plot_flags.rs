@@ -1,8 +1,8 @@
 //! The plot flag script commands' handlers (GetPartyPlotFlag, SetPartyPlotFlag, a plot's names), each a slot of the
 //! exe's `CVirtualMachineCommands` table.
 
-use crate::game::party::membership;
 use crate::scripting::commands::Functions;
+use crate::scripting::commands::machine::helpers::opt_bool;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 use std::sync::Arc;
@@ -54,10 +54,10 @@ impl Functions<'_> {
         let plot = m.pop_string()?;
         let flag = m.pop_int()?;
         // GETPARTYPLOTFLAG 0x00660200: `006602c4 CMP dword ptr [ESP+0x50],0x3 / JLE 0x006602df` skips the pop.
-        let call_script = (if args > 3 { m.pop_int()? } else { 0 }) != 0;
+        let call_script = opt_bool(m, args, 4, false)?;
         let set =
             // CALL 0x0075EA60 at 0x00660337
-            membership::get_party(self.game.world).is_some() && self.plot_flag(&plot, flag, m.caller, call_script);
+            self.has_party() && self.plot_flag(&plot, flag, m.caller, call_script);
         m.push(Value::Int(set.into())); // CALL 0x00A2D650 at 0x00660346
         Ok(())
     }
@@ -73,7 +73,7 @@ impl Functions<'_> {
         let flag = m.pop_int()?;
         let value = m.pop_int()? != 0;
         // SETPARTYPLOTFLAG 0x0065FB90: `0065fc74 CMP dword ptr [ESP+0x54],0x5 / JL 0x0065fc8f`.
-        let call_script = (if args >= 5 { m.pop_int()? } else { 0 }) != 0;
+        let call_script = opt_bool(m, args, 5, false)?;
         self.set_plot_flag(&plot, flag, value, m.caller, call_script);
         Ok(())
     }

@@ -1,13 +1,13 @@
 //! The script commands' handlers of a creature's body in combat (SetAppearanceType, IsMoving, the body bag, SetDead,
 //! PlayAdditiveAnimation), each a slot of the exe's `CVirtualMachineCommands` table.
 
-use crate::game::combat;
 use crate::game::combat::body_bag;
 use crate::game::combat::body_bag::get_creature_body_bag;
 use crate::game::combat::decay;
 use crate::game::items::equipment;
 use crate::game::party::membership;
 use crate::scripting::commands::Functions;
+use crate::scripting::commands::machine::helpers::opt_bool;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 use crate::world::state::object::ObjectType;
@@ -29,7 +29,7 @@ impl Functions<'_> {
         // `SetAppearance` answers at once (0x006C1452) and the row stays.
         let o = m.pop_object()?;
         let id = m.pop_int()?;
-        let as_original = (if args >= 3 { m.pop_int()? } else { 0 }) != 0;
+        let as_original = opt_bool(m, args, 3, false)?;
         if !(id == -1 || id > 0) {
             return Ok(());
         }
@@ -86,7 +86,7 @@ impl Functions<'_> {
         // turning in place, whatever drives it, not only a move command. The host keeps those creatures in
         // `World::moving` as its walkers move.
         let o = m.pop_object()?;
-        let moving = combat::is_creature(self.game.world, o) && self.game.world.moving(o);
+        let moving = self.is_creature(o) && self.game.world.moving(o);
         m.push(Value::Int(moving.into()));
         Ok(())
     }
@@ -97,7 +97,7 @@ impl Functions<'_> {
         // NoPermDeath (+0xBD8, `Profile::no_permanent_death`) is 0; anything not a creature FALSE. Death is not
         // consulted. The pool is `CCParty::IsInPartyPool` (0x006316F0, called at 0x0066460B), which holds the hero too.
         let o = m.pop_object()?;
-        let can = combat::is_creature(self.game.world, o)
+        let can = self.is_creature(o)
             && !membership::in_pool(self.game.world, o)
             && self
                 .game
@@ -120,7 +120,7 @@ impl Functions<'_> {
     pub(crate) fn spawn_body_bag(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let o = m.pop_object()?;
         // SpawnBodyBag 672: bForce is popped only for more than 1 argument (0x0065E3D6).
-        let force = (if args >= 2 { m.pop_int()? } else { 0 }) != 0;
+        let force = opt_bool(m, args, 2, false)?;
         body_bag::spawn_body_bag(&mut self.game, o, force);
         Ok(())
     }
@@ -160,7 +160,7 @@ impl Functions<'_> {
             .and(self.game.world.placeable(o))
             .filter(|h| h.container.is_body_bag != 0)
             .and_then(|h| h.container.lootable_object)
-            .filter(|&c| combat::is_creature(self.game.world, c));
+            .filter(|&c| self.is_creature(c));
         if let Some(creature) = creature {
             decay::set_decay_delay(self.game.world, creature, f64::from(ms)); // CALL 0x0069F360 at 0x0066C153
         }

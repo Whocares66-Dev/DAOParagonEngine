@@ -6,6 +6,7 @@ use crate::game::effects::engine_adds;
 use crate::game::effects::shimmer;
 use crate::game::performing;
 use crate::scripting::commands::Functions;
+use crate::scripting::commands::machine::helpers::opt_int;
 use crate::scripting::machine::Machine;
 use crate::world::creature::appearance;
 use crate::world::objects::script_commands;
@@ -19,8 +20,8 @@ impl Functions<'_> {
         // `GetTopEffectAnimationPriority` 0x0079F270): above 0 it skips the clip, the Wait and the vfx.
         let o = m.pop_object()?;
         let active = m.pop_int()? != 0;
-        let animation = if args > 2 { m.pop_int()? } else { 0 };
-        let vfx = if args > 3 { m.pop_int()? } else { 0 };
+        let animation = opt_int(m, args, 3, 0)?;
+        let vfx = opt_int(m, args, 4, 0)?;
         // `GetObjectById` (0x005D5BE0, called at 0x00661958): an area, the module or the party answers null as no
         // object does, and nothing is done (0x00661961): `World::object`.
         let Some(object) = self.game.world.object(o) else {

@@ -4,8 +4,8 @@
 use crate::game::combat;
 use crate::game::party::selection;
 use crate::scripting::commands::Functions;
+use crate::scripting::commands::machine::helpers::{objects_array, opt_int};
 use crate::scripting::machine::Machine;
-use crate::scripting::value::OBJECTS;
 use crate::scripting::value::Value;
 use crate::world::creature::life;
 use crate::world::objects::script_commands::DOG_TAG;
@@ -22,22 +22,15 @@ impl Functions<'_> {
         let team = m.pop_int()?;
         // GetTeam 808 (0x0066E570): the type is popped for more than 1 argument alone (`0066E5D6 CMP argc,1 / JLE`),
         // else it stays 6, the creature's number, OBJECT_TYPE_CREATURE (32) as a script's mask.
-        let kind = if args > 1 {
-            m.pop_int()?
-        } else {
-            1 << (crate::scripting::commands::GET_TEAM_DEFAULT_TYPE - 1)
-        };
+        let kind = opt_int(m, args, 2, 1 << (crate::scripting::commands::GET_TEAM_DEFAULT_TYPE - 1))?;
         let type_byte = object::type_byte_of_bit(kind.max(0));
         // Only the module's current area's team (0x0066E638 CurrentArea, then CCArea::GetTeam 0x0066E3D0); none without
         // one.
         let area = selection::current_area(self.game.world); // CurrentArea called at 0x0066E631
-        let members: Vec<Value> = area
+        let members = area
             .and_then(|a| self.game.world.area_lists(a))
-            .map_or(&[][..], |a| a.team(type_byte, team))
-            .iter()
-            .map(|&id| Value::Object(id))
-            .collect();
-        m.push(Value::array(OBJECTS, members));
+            .map_or(&[][..], |a| a.team(type_byte, team));
+        m.push(objects_array(members.iter().copied()));
         Ok(())
     }
 

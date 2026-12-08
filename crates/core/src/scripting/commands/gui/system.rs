@@ -3,6 +3,10 @@
 
 use crate::gui::script_commands::NOTHING_YET;
 use crate::scripting::commands::Functions;
+use crate::scripting::commands::names::{
+    GET_AUTO_PAUSE_COMBAT_STATUS, GET_DEBUG_HELPERS_ENABLED, GET_GAME_PLOT_ASSIST, GET_GRAPHICS_DETAIL_LEVEL,
+    GET_PLATFORM, GET_PLAY_TIME, GET_SHOW_SPECIAL_MOVE_FLOATIES, GET_TIME,
+};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 use std::sync::Arc;
@@ -128,23 +132,29 @@ impl Functions<'_> {
         Ok(())
     }
 
-    // GetTime: the timer's running total in seconds (the scripts' AI timers count seconds). A load leaves it
-    // alone (`WorldTimer::Load` sets the day and ms offsets, not the total: DAOLib dev/SAVES.md).
-    // GetTime 0x00653C50: handler (DAOLib dev/script_commands)
-    pub(crate) fn get_time(&self, m: &mut Machine) -> Result<(), String> {
-        m.push(Value::Int(self.game.world.clock().now as i32));
-        Ok(())
-    }
-
-    // GetPlayTime: this playthrough's seconds, from the save's time played. `ForScript_GetPlayTime` 0x0069D340 adds
-    // each call the whole seconds the frame clock has moved since the last call (a truncation per call), so its total
-    // can be up to a second behind this one, which truncates the sum.
-    // GetPlayTime 0x00666B40 (ForScript_GetPlayTime 0x0069D340: the frame clock's whole seconds, the change since its
-    // last reading added to the running total). Each reading's added change telescopes to the clock's whole seconds now
-    // less those at the sample the reset or load took (`World::set_clocks`, `reset_play_time`), which is what
-    // truncating `play_time` gives.
-    pub(crate) fn get_play_time(&self, m: &mut Machine) -> Result<(), String> {
-        m.push(Value::Int(self.game.world.play_time() as i32));
+    /// Zero-argument system/options integer getters (`GetTime`, `GetPlayTime`, `GetPlatform`,
+    /// `GetGraphicsDetailLevel`, `GetAutoPauseCombatStatus`, `GetShowSpecialMoveFloaties`, `GetGamePlotAssist`,
+    /// `GetDebugHelpersEnabled`, `IsPRCAvailable`).
+    pub(crate) fn get_system_int(&self, m: &mut Machine, command: u16) -> Result<(), String> {
+        let ui = self.game.world.interface();
+        let v = match command {
+            // GetTime: the timer's running total in seconds (0x00653C50).
+            GET_TIME => self.game.world.clock().now as i32,
+            // GetPlayTime: this playthrough's seconds (0x00666B40).
+            GET_PLAY_TIME => self.game.world.play_time() as i32,
+            // GetPlatform: PLATFORM_PC (0x00651AB0).
+            GET_PLATFORM => 1,
+            // ClientOptions: graphics detail, auto-pause, floaties, plot assist.
+            GET_GRAPHICS_DETAIL_LEVEL => ui.graphics_detail_level,
+            GET_AUTO_PAUSE_COMBAT_STATUS => ui.auto_pause_combat.into(),
+            GET_SHOW_SPECIAL_MOVE_FLOATIES => ui.show_special_move_floaties.into(),
+            GET_GAME_PLOT_ASSIST => ui.plot_assist,
+            // GetDebugHelpersEnabled 0x00653C30: always 0.
+            GET_DEBUG_HELPERS_ENABLED => 0,
+            // IsPRCAvailable (0x0066D930): 1 where any add-in is listed.
+            _ => (self.game.tables().addin_count() > 0).into(),
+        };
+        m.push(Value::Int(v));
         Ok(())
     }
 
@@ -156,13 +166,6 @@ impl Functions<'_> {
         let uid = m.pop_string()?;
         let whole = !uid.is_empty() && self.game.tables().addin_whole(&uid);
         m.push(Value::Int(whole.into()));
-        Ok(())
-    }
-
-    // GetPlatform: PLATFORM_PC.
-    // GetPlatform 0x00651AB0: handler (DAOLib dev/script_commands)
-    pub(crate) fn get_platform(&self, m: &mut Machine) -> Result<(), String> {
-        m.push(Value::Int(1));
         Ok(())
     }
 
@@ -179,48 +182,6 @@ impl Functions<'_> {
         m.pop_string()?;
         m.pop_int()?;
         m.push(Value::Int(0));
-        Ok(())
-    }
-
-    // GetGraphicsDetailLevel: the host's option.
-    pub(crate) fn get_graphics_detail_level(&self, m: &mut Machine) -> Result<(), String> {
-        m.push(Value::Int(self.game.world.interface().graphics_detail_level));
-        Ok(())
-    }
-
-    // The options the host sets (DragonAge.ini): GetAutoPauseCombatStatus 0x0065E520, GetShowSpecialMoveFloaties
-    // 0x00666340 and GetGamePlotAssist 0x00666B10 read them from ClientOptions.
-    pub(crate) fn get_auto_pause_combat_status(&self, m: &mut Machine) -> Result<(), String> {
-        m.push(Value::Int(self.game.world.interface().auto_pause_combat.into()));
-        Ok(())
-    }
-
-    pub(crate) fn get_show_special_move_floaties(&self, m: &mut Machine) -> Result<(), String> {
-        m.push(Value::Int(
-            self.game.world.interface().show_special_move_floaties.into(),
-        ));
-        Ok(())
-    }
-
-    pub(crate) fn get_game_plot_assist(&self, m: &mut Machine) -> Result<(), String> {
-        m.push(Value::Int(self.game.world.interface().plot_assist));
-        Ok(())
-    }
-
-    // Debug helpers off (GetDebugHelpersEnabled 0x00653C30: always 0).
-    pub(crate) fn get_debug_helpers_enabled(&self, m: &mut Machine) -> Result<(), String> {
-        m.push(Value::Int(0));
-        Ok(())
-    }
-
-    // StackPushInteger, 0x00653C38
-    // IsPRCAvailable (0x0066D930): 1 where the add-in manager lists any add-in (the vector's size over 0x2A4 above 0:
-    // 0x0066D97B, `SETG` at 0x0066D97E, answered at 0x0066D9C8..0x0066D9D2), else the online features' list (+0x6D1C,
-    // 0x1D0 an entry: 0x0066D99B..0x0066D9C0). That list is filled over the network by the store's offers; Paragon
-    // makes no such connection, so it lists none and only the add-ins count.
-    pub(crate) fn is_prc_available(&self, m: &mut Machine) -> Result<(), String> {
-        let listed = self.game.tables().addin_count() > 0; // the manager's list, CALL 0x0066D955
-        m.push(Value::Int(listed.into())); // StackPushInteger, CALL 0x0066D9DF
         Ok(())
     }
 }

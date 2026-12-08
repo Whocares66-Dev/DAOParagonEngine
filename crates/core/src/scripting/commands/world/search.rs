@@ -4,14 +4,13 @@
 use crate::game::commands::script_commands;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
+use crate::scripting::commands::machine::helpers::{objects_array, opt_bool, opt_string};
 use crate::scripting::commands::names::FILTER_OBJECTS_IN_SHAPE;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::OBJECTS;
 use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::creature;
 use crate::world::objects::shapes;
-use crate::world::state::object::ObjectType;
-use std::sync::Arc;
 
 /// A ground point raised by `EYE_HEIGHT` (the float at 0x00B0F264), the ends of a line-of-sight command's ray.
 fn eye(p: Vec3) -> Vec3 {
@@ -41,10 +40,7 @@ impl Functions<'_> {
         // area by `CCObject::Area` (0x00695180 at 0x0066DBE5: an area id naming no area is none); either missing
         // pushes OBJECT_INVALID, the handler's -1 (0x0066DB51), unsearched.
         let source = self
-            .game
-            .world
-            .object(from)
-            .and(self.game.world.place(from))
+            .placed_object(from)
             .map(|f| f.position)
             .zip(self.game.world.area(from));
         let found = source.and_then(|(at, area)| {
@@ -74,11 +70,10 @@ impl Functions<'_> {
     pub(crate) fn get_objects_in_area(&self, m: &mut Machine, args: u8) -> Result<(), String> {
         let area = m.pop_object()?;
         // The tag is popped for more than 1 argument alone (`JLE` at 0x00672D3A), else empty.
-        let tag = if args > 1 { m.pop_string()? } else { Arc::from("") };
+        let tag = opt_string(m, args, 2)?;
         // `GetAreaById` (0x005D5960, called at 0x00672D7B): an id that is no area (the module, any other object,
         // none at all) answers null and the empty vector is pushed (`JZ` at 0x00672D82, then 0x00672DC0).
-        let is_area = self.game.world.get(area).is_some_and(|o| o.kind == ObjectType::Area);
-        let ids: Vec<u32> = if !is_area {
+        let ids: Vec<u32> = if !self.is_area(area) {
             Vec::new()
         } else if tag.is_empty() {
             // No tag: the area's own list, +0x690 (0x00672D8A: `objectVector = area + 0x690`), in its x order.
@@ -99,7 +94,7 @@ impl Functions<'_> {
                 .filter(|&id| self.game.world.place(id).is_some_and(|o| o.area == area))
                 .collect()
         };
-        m.push(Value::array(OBJECTS, ids.into_iter().map(Value::Object).collect()));
+        m.push(objects_array(ids));
         Ok(())
     }
 
@@ -129,11 +124,7 @@ impl Functions<'_> {
         let a = m.pop_float()?;
         let b = m.pop_float()?;
         m.pop_float()?; // fC: no shape here uses it
-        let exclude_dead = (if usize::from(args) > among.as_ref().map_or(6, |_| 7) {
-            m.pop_int()?
-        } else {
-            0
-        }) != 0;
+        let exclude_dead = opt_bool(m, args, among.as_ref().map_or(7, |_| 8), false)?;
         let found = shapes::filter_or_get_objects_in_shape(
             self.game.world,
             self.game.tables(),
@@ -161,8 +152,7 @@ impl Functions<'_> {
         // ray (the `JZ` at 0x00668ECB) and is FALSE; else its id must be the target's own area id (+0x254, the `CMP`
         // at 0x00668EA8).
         let source_area = self.game.world.area(a);
-        let w = &self.game.world;
-        let seen = match (w.object(a).and(w.place(a)), w.object(b).and(w.place(b)), source_area) {
+        let seen = match (self.placed_object(a), self.placed_object(b), source_area) {
             (Some(a), Some(b), Some(area)) if b.area == area => self
                 .game
                 .tables()

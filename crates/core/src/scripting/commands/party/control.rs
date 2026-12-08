@@ -1,8 +1,7 @@
 //! The script commands' handlers of who the player controls and leads, the followers' auto level, the party AI and a
 //! creature's heartbeat, each a slot of the exe's `CVirtualMachineCommands` table.
 
-use crate::game::combat::is_creature;
-use crate::game::party::membership::{for_script_set_party_leader, get_party};
+use crate::game::party::membership::for_script_set_party_leader;
 use crate::game::party::selection::{controlled, for_script_set_controllable, set_selection};
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
@@ -19,7 +18,7 @@ impl Functions<'_> {
         // GetControlled (0x00660AE0): `GetControlledCreatureId` (0x005D5CA0 at 0x00660AF9) only where the client has a
         // party (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x00660AF1 and 0x00660AF7: `get_party`); with none,
         // the -1 set up front (`OR EAX,-1` at 0x00660AEC), OBJECT_INVALID.
-        let o = if get_party(self.game.world).is_some() {
+        let o = if self.has_party() {
             controlled(self.game.world.party_state())
         } else {
             OBJECT_INVALID
@@ -38,7 +37,7 @@ impl Functions<'_> {
         // 0x00661074, the JZ at 0x0066107D: `get_party`); with none, nothing. The exe crashes on an invalid or
         // non-creature object (SetControllable's null `this`, 0x00661092); here nothing is done.
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0066105B
-        if get_party(self.game.world).is_some() && is_creature(self.game.world, o) {
+        if self.has_party() && self.is_creature(o) {
             for_script_set_controllable(self.game.world, o, true); // CALL 0x006A5F40 at 0x00661096
             // The controllable byte (+0x7F9, 0x0066109F) was just set; the dead test is slot 0x1D0 (0x006610B2).
             if !self.game.world.creature_dead(o) {
@@ -57,7 +56,7 @@ impl Functions<'_> {
         // 2), which the host's tables follow. Only where the client has a party (`GetParty` 0x005D57C0 at 0x0066134B,
         // the JZ at 0x00661352: `get_party`); with none, nothing.
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x00661333
-        if get_party(self.game.world).is_some() {
+        if self.has_party() {
             for_script_set_party_leader(self.game.world, o); // CALL 0x00636180 at 0x0066135A
         }
         Ok(())
@@ -72,10 +71,9 @@ impl Functions<'_> {
         // and alive made the selection (0x00636C00), or none (-1: lib-agent-2-sel-start.md).
         let o = m.pop_object()?;
         let controllable = m.pop_int()? != 0;
-        if !is_creature(self.game.world, o) {
-            return Ok(());
+        if self.is_creature(o) {
+            for_script_set_controllable(self.game.world, o, controllable);
         }
-        for_script_set_controllable(self.game.world, o, controllable);
         Ok(())
     }
 
@@ -86,38 +84,28 @@ impl Functions<'_> {
         Ok(())
     }
 
+    fn set_heartbeat(&mut self, o: u32, interval: Option<f32>) {
+        if self.is_creature(o)
+            && let Some(c) = self.game.world.creature_mut(o)
+        {
+            c.heartbeat = interval;
+            c.timers.heartbeat_s = 0.0;
+        }
+    }
+
     // The heartbeat: kept on the creature; the host raises its events.
     // InitHeartbeat 0x00666380: handler (DAOLib dev/script_commands)
     pub(crate) fn init_heartbeat(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x00666395
         let interval = m.pop_float()?; // CALL 0x00A2F410 at 0x006663CC
-        // `GetCreatureById` (0x005D58C0 at 0x006663B4): a creature alone; anything else, nothing (the JZ at
-        // 0x006663E3).
-        if !is_creature(self.game.world, o) {
-            return Ok(());
-        }
-        if let Some(c) = self.game.world.creature_mut(o) {
-            // ForScript_InitHeartbeat (0x0069F440): the interval (+0xC98) and the accumulator (+0xC9C) = 0.
-            c.heartbeat = Some(interval);
-            c.timers.heartbeat_s = 0.0;
-        }
+        self.set_heartbeat(o, Some(interval));
         Ok(())
     }
 
     // EndHeartbeat 0x00666400: handler (DAOLib dev/script_commands)
     pub(crate) fn end_heartbeat(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x00666413
-        // `GetCreatureById` (0x005D58C0 at 0x0066642F): a creature alone; anything else, nothing (the JZ at
-        // 0x00666436).
-        if !is_creature(self.game.world, o) {
-            return Ok(());
-        }
-        // ForScript_EndHeartbeat (0x0069F460): the interval (+0xC98) and the sum (+0xC9C) both 0.0; an interval of 0
-        // never beats (the update's `> 0` test), which `None` is.
-        if let Some(c) = self.game.world.creature_mut(o) {
-            c.heartbeat = None;
-            c.timers.heartbeat_s = 0.0;
-        }
+        self.set_heartbeat(o, None);
         Ok(())
     }
 }

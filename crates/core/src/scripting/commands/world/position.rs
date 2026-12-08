@@ -87,12 +87,7 @@ impl Functions<'_> {
         // Its +0x130 as it is (not normalized, z kept, 0x00655307); (0, 0, 0) for no object, and for an area, the
         // module or the party, which `GetGameObjectById` (0x005D5840) finds but whose slot 0x18 (AsCCObject, called at
         // 0x006552E5) answers null (0x006552E9): `World::object`.
-        let v = self
-            .game
-            .world
-            .object(o)
-            .and(self.game.world.place(o))
-            .map_or(Vec3::ZERO, |o| o.orientation);
+        let v = self.placed_object(o).map_or(Vec3::ZERO, |o| o.orientation);
         m.push_vector(v);
         Ok(())
     }
@@ -123,8 +118,7 @@ impl Functions<'_> {
         // (the `JZ`s at 0x00655978 and 0x00655980), `World::object`.
         let a = m.pop_object()?;
         let b = m.pop_object()?;
-        let w = &self.game.world;
-        let angle = match (w.object(a).and(w.place(a)), w.object(b).and(w.place(b))) {
+        let angle = match (self.placed_object(a), self.placed_object(b)) {
             (Some(a), Some(b)) => {
                 let d = (a.position - b.position).normalized();
                 // SignedAngleBetween 0x004D4D10 (core's `angle`, 0x004D4CC0 and AngleBetweenUnit 0x004D4B80), A's
@@ -145,13 +139,7 @@ impl Functions<'_> {
         // object is east; then the facing apply. An area, the module or the party is found by `GetGameObjectById`
         // (0x00655713) but its slot 0x18 (AsCCObject, 0x00655725) answers null (0x00655729): nothing, as for no object
         // (`World::object`).
-        if let Some(at) = self
-            .game
-            .world
-            .object(o)
-            .and(self.game.world.place(o))
-            .map(|o| o.position)
-        {
+        if let Some(at) = self.placed_object(o).map(|o| o.position) {
             let d = (p - at).normalized();
             // SETFACINGPOSITION's call, 0x00655778.
             if apply_facing(self.game.world, self.game.tables(), o, d) {
@@ -168,24 +156,14 @@ impl Functions<'_> {
         let target = m.pop_object()?;
         // SETFACINGOBJECT 0x00655790 (command 24): bInvert is popped for more than 2 arguments alone (`006557de CMP
         // argc,2 / JLE`), else it stays 1, toward the target (set at 0x006557E2).
-        let toward = (if args > 2 { m.pop_int()? } else { 1 }) != 0;
+        let toward = crate::scripting::commands::machine::helpers::opt_bool(m, args, 3, true)?;
         // SetFacingObject 0x00655790, as SetFacingPosition; the same spot is east, or west when facing away (the
         // normalized 3D direction negated, 0x006558C9). Both ids must be objects: an area, the module or the party is
         // found by `GetGameObjectById` (0x0065580B, 0x0065581D) but its slot 0x18 (AsCCObject, 0x00655833 and
         // 0x0065584C) answers null, and nothing is done (`World::object`), the facer's place not reported either.
-        let at = self
-            .game
-            .world
-            .object(target)
-            .and(self.game.world.place(target))
-            .map(|t| t.position);
         if let (Some(at), Some(from)) = (
-            at,
-            self.game
-                .world
-                .object(o)
-                .and(self.game.world.place(o))
-                .map(|o| o.position),
+            self.placed_object(target).map(|t| t.position),
+            self.placed_object(o).map(|o| o.position),
         ) {
             let mut d = (at - from).normalized();
             if !toward {

@@ -3,7 +3,12 @@
 //! else a getter pushes its default and a setter does nothing. The prices they change are
 //! [`crate::game::store::Store`]'s.
 
+use crate::game::store::Store;
 use crate::scripting::commands::Functions;
+use crate::scripting::commands::names::{
+    GET_STORE_MAX_BUY_PRICE, GET_STORE_MONEY, SET_STORE_MARK_DOWN, SET_STORE_MARK_UP, SET_STORE_MAX_BUY_PRICE,
+    SET_STORE_MONEY,
+};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 
@@ -13,77 +18,34 @@ const NO_STORE_COPPER: i32 = -1;
 const NO_STORE_PERCENT: i32 = 100;
 
 impl Functions<'_> {
-    /// GetStoreMoney (448) and SetStoreMoney (449): one handler in the exe
-    /// (`ScriptCommand::STOREGETMONEY_STORESETMONEY` 0x0065A980, registered for both by `InitializeCommands`,
-    /// 0x00677881 and 0x00677897). It pops the object and pushes its store's money, -1 where the object is no store. So
-    /// SetStoreMoney sets nothing: nMoney is never popped, and the script's stack is then two cells off what its
-    /// compiler expected, as in the exe (whose VM does not check the depth). No shipped script calls it.
-    pub(crate) fn get_store_money(&self, m: &mut Machine) -> Result<(), String> {
+    /// The handler of `GET_STORE_MONEY | SET_STORE_MONEY | GET_STORE_MAX_BUY_PRICE | GET_STORE_MARK_UP |
+    /// GET_STORE_MARK_DOWN`.
+    ///
+    /// Note: `SET_STORE_MONEY` shares `ScriptCommand::STOREGETMONEY_STORESETMONEY` (0x0065A980) with `GET_STORE_MONEY`
+    /// and pops only the object; `GET_STORE_MARK_UP` and `GET_STORE_MARK_DOWN` share `0x0065AB50` and read
+    /// `max_buy_price` with default 100.
+    pub(crate) fn get_store_int(&self, m: &mut Machine, command: u16) -> Result<(), String> {
         let store = m.pop_object()?;
-        m.push(Value::Int(
-            self.game
-                .world
-                .store(store)
-                .map_or(NO_STORE_COPPER, crate::game::store::Store::money),
-        ));
+        let (default, read): (i32, fn(&Store) -> i32) = match command {
+            GET_STORE_MONEY | SET_STORE_MONEY => (NO_STORE_COPPER, Store::money),
+            GET_STORE_MAX_BUY_PRICE => (NO_STORE_COPPER, Store::max_buy_price),
+            _ => (NO_STORE_PERCENT, Store::max_buy_price),
+        };
+        m.push(Value::Int(self.game.world.store(store).map_or(default, read)));
         Ok(())
     }
 
-    /// GetStoreMaxBuyPrice (`ScriptCommand::STOREGETMAXBUYPRICE` 0x0065A9F0): the most the store pays for a sale, -1
-    /// where the object is no store.
-    pub(crate) fn get_store_max_buy_price(&self, m: &mut Machine) -> Result<(), String> {
+    /// The handler of `SET_STORE_MAX_BUY_PRICE | SET_STORE_MARK_UP | SET_STORE_MARK_DOWN`.
+    pub(crate) fn set_store_int(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let store = m.pop_object()?;
-        m.push(Value::Int(
-            self.game
-                .world
-                .store(store)
-                .map_or(NO_STORE_COPPER, crate::game::store::Store::max_buy_price),
-        ));
-        Ok(())
-    }
-
-    /// GetStoreMarkUp (452) and GetStoreMarkDown (313): one handler in the exe
-    /// (`ScriptCommand::STOREGETMARKUP_STOREGETMARKDOWN` 0x0065AB50, registered for both, 0x006778D9 and 0x00677905).
-    /// It pushes the most the store pays for a sale (+0x478), not either percentage; 100 where the object is no store.
-    /// No shipped script calls either.
-    pub(crate) fn get_store_mark_up_or_down(&self, m: &mut Machine) -> Result<(), String> {
-        let store = m.pop_object()?;
-        m.push(Value::Int(
-            self.game
-                .world
-                .store(store)
-                .map_or(NO_STORE_PERCENT, crate::game::store::Store::max_buy_price),
-        ));
-        Ok(())
-    }
-
-    /// SetStoreMaxBuyPrice (`ScriptCommand::STORESETMAXBUYPRICE` 0x0065AA60): the object, then the copper, set as
-    /// given.
-    pub(crate) fn set_store_max_buy_price(&mut self, m: &mut Machine) -> Result<(), String> {
-        let store = m.pop_object()?;
-        let copper = m.pop_int()?;
+        let value = m.pop_int()?;
         if let Some(s) = self.game.world.store_mut(store) {
-            s.set_max_buy_price(copper);
-        }
-        Ok(())
-    }
-
-    /// SetStoreMarkUp (`ScriptCommand::STORESETMARKUP` 0x0065AAD0): the object, then the percentage, set as given.
-    pub(crate) fn set_store_mark_up(&mut self, m: &mut Machine) -> Result<(), String> {
-        let store = m.pop_object()?;
-        let percent = m.pop_int()?;
-        if let Some(s) = self.game.world.store_mut(store) {
-            s.set_markup(percent);
-        }
-        Ok(())
-    }
-
-    /// SetStoreMarkDown (`ScriptCommand::STORESETMARKDOWN` 0x0065ABC0): the object, then the percentage, set as given.
-    pub(crate) fn set_store_mark_down(&mut self, m: &mut Machine) -> Result<(), String> {
-        let store = m.pop_object()?;
-        let percent = m.pop_int()?;
-        if let Some(s) = self.game.world.store_mut(store) {
-            s.set_markdown(percent);
+            match command {
+                SET_STORE_MAX_BUY_PRICE => s.set_max_buy_price(value),
+                SET_STORE_MARK_UP => s.set_markup(value),
+                SET_STORE_MARK_DOWN => s.set_markdown(value),
+                _ => {}
+            }
         }
         Ok(())
     }

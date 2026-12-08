@@ -7,6 +7,7 @@ use crate::game::commands::script_commands;
 use crate::game::commands::script_commands::ADD_COMMAND_FRONT;
 use crate::scripting::commands;
 use crate::scripting::commands::Functions;
+use crate::scripting::commands::machine::helpers::opt_int;
 use crate::scripting::commands::names::{
     GET_COMMAND_BY_INDEX, GET_COMMAND_FLOAT, GET_COMMAND_INT, SET_COMMAND_FLOAT, SET_COMMAND_OBJECT,
 };
@@ -37,11 +38,7 @@ impl Functions<'_> {
         // script passes TRUE, and UT_ExitDestroy's walk-out is static by it.
         c.is_static = m.pop_int()? != 0;
         // The behaviour is popped for more than 4 arguments alone (`0066e165 CMP argc,4 / JLE`), else -1.
-        let behaviour = if args > 4 {
-            m.pop_int()? // CALL StackPopInteger at 0x0066E172
-        } else {
-            crate::scripting::commands::BEHAVIOUR_UNSET
-        };
+        let behaviour = opt_int(m, args, 5, crate::scripting::commands::BEHAVIOUR_UNSET)?;
         let added = self.game.world.object(object).is_some()
             && c.kind != 0
             && queue::queue_command(&mut self.game, object, c, behaviour, front);
@@ -92,11 +89,7 @@ impl Functions<'_> {
     pub(crate) fn get_command_queue_size(&self, m: &mut Machine) -> Result<(), String> {
         let object = m.pop_object()?;
         m.push(Value::Int(
-            self.game
-                .world
-                .object(object)
-                .and(self.game.world.orders(object))
-                .map_or(0, |o| o.commands.len() as i32),
+            self.object_orders(object).map_or(0, |o| o.commands.len() as i32),
         ));
         Ok(())
     }
@@ -120,12 +113,7 @@ impl Functions<'_> {
             // The object is `GetObjectById`'s (0x005D5BE0 at 0x0065BF1D, `World::object`): an id not found, or the
             // module's, an area's or the party's, pushes the null command (ESI cleared at 0x0065BEFD).
             // Left: the -0x27E of a push out of memory (0x0065BF46): `Machine::push` cannot fail.
-            None => self
-                .game
-                .world
-                .object(object)
-                .and(self.game.world.orders(object))
-                .and_then(|o| o.current.clone()),
+            None => self.object_orders(object).and_then(|o| o.current.clone()),
             // `CCObject::GetCommandByIndex` (0x0073C6D0, at 0x0065C009): the queue (+0x2CC) walked from its front,
             // the index compared as its low 16 bits (`MOVZX` at 0x0073C6FB, `queue_index`), null past the end. The
             // object is `GetObjectById`'s (0x005D5BE0 at 0x0065BFD6, `World::object`): an id not found, or the
@@ -133,10 +121,7 @@ impl Functions<'_> {
             // 0x0065C000). Both pops come first (0x0065BFB5, 0x0065BFE8), the object looked up between them.
             // Left: the -0x27E of a push out of memory (0x0065C028): `Machine::push` cannot fail.
             Some(i) => self
-                .game
-                .world
-                .object(object)
-                .and(self.game.world.orders(object))
+                .object_orders(object)
                 .and_then(|o| o.commands.get(queue_index(i)).cloned()),
         };
         self.push_command(m, c.unwrap_or_default());
@@ -240,10 +225,7 @@ impl Functions<'_> {
     pub(crate) fn get_previous_command(&mut self, m: &mut Machine) -> Result<(), String> {
         let object = m.pop_object()?;
         let c = self
-            .game
-            .world
-            .object(object)
-            .and(self.game.world.orders(object))
+            .object_orders(object)
             .and_then(|o| o.previous.clone())
             .unwrap_or_default();
         self.push_command(m, c);
@@ -323,16 +305,12 @@ impl Functions<'_> {
     // `CCObject` by its cast (slot +0x18, +0x2E0 at 0x0066E4F4); the party, a world map or a pin, as an id not
     // found, keeps nothing (`ObjectType::has_script_state`). Nothing is pushed (0x0066E54C returns 0).
     pub(crate) fn set_local_command(&mut self, m: &mut Machine) -> Result<(), String> {
-        // SetLocalCommand (`ScriptBackend::ForScript_SetLocalCommand` 0x00704020).
-        let object = m.pop_object()?;
-        let name = m.pop_string()?.to_string();
-        let c = script_commands::pop_command(m)?;
-        // ForScript_SetLocalCommand (0x00704020): a declared name only (`FindOrCreateVariable` 0x00703BF0 with
-        // create 0, `PUSH 0x0` at 0x0066E520), as the other setters; the command stored as a copy (`Command_copy`
-        // 0x00741F30 into a new record, `CopyFrom` 0x00741FC0 over one already there).
-        if let Some(o) = self.game.world.kept_script_state_mut(object) {
-            commands::store(&mut o.locals.commands, name, c);
-        }
-        Ok(())
+        // SetLocalCommand (`ScriptBackend::ForScript_SetLocalCommand` 0x00704020): a declared name only
+        // (`FindOrCreateVariable` 0x00703BF0 with create 0, `PUSH 0x0` at 0x0066E520), as the other setters; the
+        // command stored as a copy (`Command_copy` 0x00741F30 into a new record, `CopyFrom` 0x00741FC0 over one
+        // already there).
+        self.set_local_with(m, script_commands::pop_command, |l, name, c| {
+            commands::store(&mut l.commands, name, c);
+        })
     }
 }

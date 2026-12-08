@@ -1,10 +1,10 @@
 //! The message script commands' handlers (the floaty, portrait and status messages, ShowPopup, the notifications), each
 //! a slot of the exe's `CVirtualMachineCommands` table.
 
-use crate::game::combat::is_creature;
 use crate::gui::views::Invoke;
 use crate::gui::{FloatyRequest, Popup};
 use crate::scripting::commands::Functions;
+use crate::scripting::commands::machine::helpers::{opt_bool, opt_float, opt_int, opt_string};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 use crate::tables::cla_data;
@@ -36,7 +36,7 @@ impl Functions<'_> {
         let text = m.pop_string()?.to_string(); // StackPopString, CALL 0x00A2F4C0 at 0x00663C27
         // SHOWAREAUNLOCKEDNOTIFICATION 0x00663BD0 (command 723): the image is popped for more than 1 argument alone
         // (`00663c55 CMP argc,1 / JLE 0x00663c70`), else it stays the empty string (constructed at 0x00663C12).
-        let icon = (if args > 1 { m.pop_string()? } else { Arc::from("") }).to_string(); // StackPopString at 0x00663C67
+        let icon = opt_string(m, args, 2)?.to_string(); // StackPopString at 0x00663C67
         let kind = crate::gui::panels::approval::ALERT_AREA_UNLOCKED;
         self.game
             .world
@@ -49,7 +49,7 @@ impl Functions<'_> {
         // replaced by the layer (`ShowFloatyIcon` 0x0063FCF0).
         let creature = m.pop_object()?;
         let icon = m.pop_string()?;
-        if is_creature(self.game.world, creature) {
+        if self.is_creature(creature) {
             self.game.world.interface_mut().floaties.push(FloatyRequest::Icon {
                 creature,
                 icon: icon.to_string(),
@@ -78,7 +78,7 @@ impl Functions<'_> {
         // DisplayFloatyMessage 744 (`ScriptCommand::DISPLAYFLOATYMESSAGE` 0x00662180): the duration is popped for more
         // than 4 arguments alone (`00662258 CMP argc,4 / JLE`), else it stays 0.0 (`FLDZ` 0x006621C0, stored at
         // 0x006621C8).
-        let duration = if args > 4 { m.pop_float()? } else { 0.0 };
+        let duration = opt_float(m, args, 5, 0.0)?;
         self.game.print(format!("floaty: {text}"));
         let ui = self.game.world.interface_mut();
         ui.floaties.push(FloatyRequest::Message {
@@ -134,8 +134,8 @@ impl Functions<'_> {
         let message = m.pop_int()?;
         let kind = m.pop_int()?;
         let owner = m.pop_object()?;
-        let input = (if args > 3 { m.pop_int()? } else { 0 }) != 0;
-        let default_input = if args > 4 { m.pop_int()? } else { 0 };
+        let input = opt_bool(m, args, 4, false)?;
+        let default_input = opt_int(m, args, 5, 0)?;
         let text = self
             .game
             .tables()

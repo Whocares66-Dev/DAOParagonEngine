@@ -28,7 +28,7 @@ impl Functions<'_> {
     pub(crate) fn open_fade_map(&mut self) -> Result<(), String> {
         // OpenFadeMap (0x00665010, DAOLib dev/script_commands/arrays.md): only with a module (0x005D57E0), then
         // `ForScript_OpenFadeMap` (0x007000A0): `SetFullScreenGUIMessage("FadeMap")` (scene 0x1F, GUI mode 3).
-        if self.game.world.get(self.game.world.module()).is_some() {
+        if self.has_module() {
             openers::ask(
                 self.game.world,
                 crate::gui::panels::openers::ScreenAsk::FullScreen(crate::gui::full_screen::Screen::FadeMap),

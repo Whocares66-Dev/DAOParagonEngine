@@ -94,18 +94,23 @@ impl Functions<'_> {
         Ok(())
     }
 
-    pub(crate) fn get_creature_property(&mut self, m: &mut Machine) -> Result<(), String> {
+    /// Reads a creature's property value (1..=4), or `-1.0` for anything not a creature or unknown kind.
+    pub(in crate::scripting::commands) fn pop_creature_property_value(
+        &mut self,
+        m: &mut Machine,
+    ) -> Result<f32, String> {
         let o = m.pop_object()?;
         let property = m.pop_int()?;
         let kind = m.pop_int()?;
-        // GetCreatureProperty (over 0x0066CF60): the result starts at -1.0 and only a creature (0x0066CFC3)
-        // and a kind of 1 to 4 (0x0066CFE9) write it, with the total worked out as the engine does (properties.rs).
-        let creature = self.game.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature);
-        let known_kind = PropertyValue::from_script(kind); // 0x0066CF60
-        let v = match known_kind.filter(|_| creature) {
+        let known_kind = PropertyValue::from_script(kind).filter(|_| self.is_creature(o));
+        Ok(match known_kind {
             Some(kind) => life::property(self.game.world, self.game.tables(), o, property, kind).unwrap_or(-1.0),
             None => -1.0,
-        };
+        })
+    }
+
+    pub(crate) fn get_creature_property(&mut self, m: &mut Machine) -> Result<(), String> {
+        let v = self.pop_creature_property_value(m)?;
         m.push(Value::Float(v));
         Ok(())
     }
@@ -118,7 +123,7 @@ impl Functions<'_> {
         // property the store has not (properties.rs's rows; none with no tables at hand).
         let o = m.pop_object()?;
         let property = m.pop_int()?;
-        let creature = self.game.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature);
+        let creature = self.is_creature(o);
         properties::read_property_tables(self.game.world, self.game.tables());
         let v = match self.game.world.property_kind(o, property) {
             Some(kind) if creature => kind.script_number(),
@@ -137,8 +142,7 @@ impl Functions<'_> {
         // Only a creature (`GetCreatureById` 0x005D58C0, the JZ at 0x00669907) and a kind of 1 to 4 (the jump
         // table's bound, `ADD EAX,-1; CMP EAX,3; JA` at 0x00669923) reach a setter: TOTAL and BASE `SetBase`, CURRENT
         // `SetCurrent`, MODIFIER `SetModifier`. Anything else writes nothing and notifies nothing.
-        let creature = self.game.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature);
-        if let Some(kind) = PropertyValue::from_script(kind).filter(|_| creature) {
+        if let Some(kind) = PropertyValue::from_script(kind).filter(|_| self.is_creature(o)) {
             life::set_property(&mut self.game, o, property, kind, value);
         }
         Ok(())

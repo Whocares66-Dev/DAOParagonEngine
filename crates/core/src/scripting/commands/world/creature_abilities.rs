@@ -8,12 +8,12 @@ use crate::game::combat::modal;
 use crate::game::items::equipment;
 use crate::game::party::membership;
 use crate::scripting::commands::Functions;
+use crate::scripting::commands::machine::helpers::opt_int;
 use crate::scripting::commands::names::{ADD_ABILITY, HAS_ABILITY};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 use crate::tables::abi_base;
 use crate::world::creature::setters::set_class_rank;
-use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
     // Engine_SetModalAbilityGUI 0x00669E80: handler (DAOLib dev/script_commands)
@@ -28,7 +28,7 @@ impl Functions<'_> {
         // `GetCreatureById` (CALL 0x005D58C0 at 0x00669EE8): anything not a creature is none and nothing is done
         // (`JZ` at 0x00669EEF). The first int popped is the ability, the second the switch (pushed in that order
         // before the call, 0x00669EFB..0x00669EFC).
-        if self.game.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
+        if self.is_creature(o) {
             modal::set_modal_ability(&mut self.game, o, ability, on, false); // call at 0x00669F0A
         }
         Ok(())
@@ -56,7 +56,7 @@ impl Functions<'_> {
         let creature = m.pop_object()?;
         // GETITEMINEQUIPSLOT 0x00669C70: the set is popped for 3 or more arguments alone (`0x00669CB2 CMP argc,0x3`,
         // `0x00669CBB JL`), else -1.
-        let set = if args >= 3 { m.pop_int()? } else { -1 };
+        let set = opt_int(m, args, 3, -1)?;
         m.push(Value::Object(equipment::item_in_equip_slot(
             self.game.world,
             creature,
@@ -115,8 +115,8 @@ impl Functions<'_> {
     pub(crate) fn has_add_or_remove_ability(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         let o = m.pop_object()?;
         let ability = m.pop_int()?;
-        let third = if args > 2 { m.pop_int()? } else { 0 };
-        let creature = self.game.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature);
+        let third = opt_int(m, args, 3, 0)?;
+        let creature = self.is_creature(o);
         let kind = abi_base::ability_type(self.game.tables(), ability);
         let known = ability > 0 && creature && kind.is_some();
         let item_ability = kind == Some(4);

@@ -1,7 +1,6 @@
 //! The weapon script commands' handlers (GetWeaponStyle, the weapon's ratings, SwitchWeaponSet), each a slot of the
 //! exe's `CVirtualMachineCommands` table.
 
-use crate::game::combat;
 use crate::game::combat::script_commands::WEAPON_DEFAULT;
 use crate::game::items;
 use crate::game::items::equipment;
@@ -29,7 +28,7 @@ impl Functions<'_> {
         // DEPRECATED_GetCreatureStrengthModifier (0x0066A490, spells_combat.md): computes
         // nothing; 0 for a creature (which has its stats), -1 for anything else.
         let o = m.pop_object()?;
-        m.push(Value::Int(if combat::is_creature(self.game.world, o) { 0 } else { -1 }));
+        m.push(Value::Int(if self.is_creature(o) { 0 } else { -1 }));
         Ok(())
     }
 
@@ -46,8 +45,7 @@ impl Functions<'_> {
             None
         };
         let main_hand = m.pop_int()? == 1;
-        let valid =
-            combat::is_creature(self.game.world, o) && target.is_none_or(|t| combat::is_creature(self.game.world, t));
+        let valid = self.is_creature(o) && target.is_none_or(|t| self.is_creature(t));
         m.push(match (command, valid) {
             (GET_WEAPON_BASE_DAMAGE, false) => Value::Int(-1),
             (_, false) => Value::Float(WEAPON_DEFAULT),
@@ -84,7 +82,7 @@ impl Functions<'_> {
         // count is switched to, -1 the next after the active one, any other number nothing. Nothing is pushed.
         let o = m.pop_object()?;
         let set = m.pop_int()?;
-        if combat::is_creature(self.game.world, o) {
+        if self.is_creature(o) {
             items::switch_weapon_set(&mut self.game, o, set);
         }
         Ok(())

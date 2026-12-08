@@ -74,23 +74,9 @@ impl Functions<'_> {
         // (0x004D5BA0), lower-casing it and keying the type on its last three characters, finds the
         // type and no source: nothing runs, silently (events.md and FILES.md, read 2026-10-29 by
         // lib-agent-2). handle_event takes the name as given, so the same.
-        let e = Self::pop_event(m)?;
-        let name = m.pop_string()?;
-        let caller = m.caller;
-        let name = if name.is_empty() {
-            self.game
-                .world
-                .script_state(caller)
-                .map_or_default(|o| o.script.clone())
-        } else {
-            name.to_string()
-        };
         // As HANDLEEVENT, no answer is read from the run (the CALLs at 0x006589D3, 0x00658A11 and 0x00658A4B
         // return nothing; `XOR EAX,EAX` at 0x00658A77): a handed script that fails ends alone.
-        if let Err(error) = self.hand_on(caller, e, &name) {
-            self.game.note(format!("HandleEvent_String {name}: {error}"));
-        }
-        Ok(())
+        self.dispatch_handle_event(m, false, "HandleEvent_String")
     }
 
     // The running script: its name, and as a resource with its extension.
@@ -120,12 +106,7 @@ impl Functions<'_> {
             // creator `GetObjectById` (0x005D5BE0 at 0x00658520, `World::object`) does not find: one not there, or
             // the module, an area or the party; the orientation (0, 0, 0, w) the empty one, which
             // GetFacingFromLocation reads back as -90 (0x00658577).
-            let area = self
-                .game
-                .world
-                .object(e.creator)
-                .and(self.game.world.place(e.creator))
-                .map_or(0, |o| o.area);
+            let area = self.placed_object(e.creator).map_or(0, |o| o.area);
             let position = e.data.vectors().get(i).copied().unwrap_or(Vec3::ZERO);
             let v = script_commands::location_value(Location {
                 area,

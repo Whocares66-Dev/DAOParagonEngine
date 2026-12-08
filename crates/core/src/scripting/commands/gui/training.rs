@@ -3,6 +3,7 @@
 
 use crate::gui::GUI_HIGHLIGHTS;
 use crate::scripting::commands::Functions;
+use crate::scripting::commands::machine::helpers::opt_int;
 use crate::scripting::machine::Machine;
 
 impl Functions<'_> {
@@ -17,8 +18,8 @@ impl Functions<'_> {
         let kind = m.pop_int()?; // StackPopInteger at 0x0066378D
         // BeginTrainingStep (0x00663760): the event argument is popped only for more than 2 arguments, else it is 0
         // (`006637a2 JLE 0x006637b7` after `CMP argc,2` at 0x00663796, the local zeroed at 0x0066379b).
-        let arg = if args > 2 { m.pop_int()? } else { 0 }; // StackPopInteger at 0x006637AE
-        if self.game.world.get(self.game.world.module()).is_none() {
+        let arg = opt_int(m, args, 3, 0)?; // StackPopInteger at 0x006637AE
+        if !self.has_module() {
             return Ok(());
         }
         let ui = self.game.world.interface_mut(); // ForScript_BeginTrainingStep, CALL 0x00693190 at 0x006637FD
@@ -37,7 +38,7 @@ impl Functions<'_> {
         let element = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
         // HighlightGuiElement (0x00663D30): the argument is popped only for more than 1 argument, else it is 0
         // (`00663d5e JLE 0x00663d73` after `CMP argc,1` at 0x00663d52, the local zeroed at 0x00663d57).
-        let arg = if args > 1 { m.pop_int()? } else { 0 };
+        let arg = opt_int(m, args, 2, 0)?;
         if let Some(slot) = self.game.world.interface_mut().gui_highlights.get_mut(element) {
             *slot = Some(arg);
         }
@@ -50,7 +51,7 @@ impl Functions<'_> {
     // (0x0066373A) is left: the control here is a value of the world's interface, always there. It answers 0.
     pub(crate) fn set_training_mode_command(&mut self, m: &mut Machine) -> Result<(), String> {
         let mode = m.pop_int()?; // StackPopInteger, CALL 0x00A2F3C0 at 0x00663703
-        if self.game.world.get(self.game.world.module()).is_some() {
+        if self.has_module() {
             self.set_training_mode(mode); // CALL 0x00692E90 at 0x00663751
         }
         Ok(())

@@ -1,7 +1,6 @@
 //! The journal script commands' handlers (LogStoryEvent, CloseQuestGroup, RemoveQuest, SetStoryPlot), each a slot of
 //! the exe's `CVirtualMachineCommands` table.
 
-use crate::game::party::membership;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::CLOSE_QUEST_GROUP;
 use crate::scripting::machine::Machine;
@@ -26,7 +25,7 @@ impl Functions<'_> {
         // command (-639, `JNZ` at 0x00663F52 not taken). Nothing more without a journal, the module's (`GetJournal`
         // 0x005D5810 null without a module: `JZ` at 0x00663F7B, and RemoveQuest's after its call).
         let name = m.pop_string()?; // StackPopString, CALL 0x00A2F4C0 at 0x00663F4B
-        if self.game.world.get(self.game.world.module()).is_none() {
+        if !self.has_module() {
             return Ok(()); // CALL 0x005D5810 at 0x00663F72
         }
         // `Journal::IsInPlotGroups` CALL 0x00663F84 (CloseQuestGroup), 0x00664064 (RemoveQuest).
@@ -50,9 +49,7 @@ impl Functions<'_> {
         // 0x005D57C0, `JZ` at 0x00663E1A) or a journal, the module's (`GetJournal` 0x005D5810 null without a
         // module, `JZ` at 0x00663E31).
         let plot = m.pop_string()?; // StackPopString, CALL 0x00A2F4C0 at 0x00663DEC
-        let party = membership::get_party(self.game.world); // CALL 0x005D57C0 at 0x00663E13
-        let journal = self.game.world.get(self.game.world.module()).is_some(); // CALL 0x005D5810 at 0x00663E28
-        if party.is_none() || !journal {
+        if !self.has_party() || !self.has_module() {
             return Ok(());
         }
         let resref = self.plot(&plot).map_or_default(|p| p.resref.clone()); // CALL 0x0075F070 at 0x00663E48

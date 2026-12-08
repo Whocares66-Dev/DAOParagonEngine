@@ -16,6 +16,7 @@ use crate::game::effects::{
 use crate::game::effects::{death::has_top_death_effect, queries::effects_flags};
 use crate::game::party::membership;
 use crate::scripting::commands::Functions;
+use crate::scripting::commands::machine::helpers::{opt_int, opt_object};
 use crate::scripting::commands::names::{GET_EFFECTS, REMOVE_EFFECT_MODIFY_PROPERTY};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, Value};
@@ -37,7 +38,7 @@ impl Functions<'_> {
         let duration = m.pop_float()?;
         let creator = m.pop_object()?;
         // The ability is popped for more than 5 arguments alone (`5 < argc` at 0x0065CAB5), else it stays 0.
-        let ability = if args >= 6 { m.pop_int()? } else { 0 };
+        let ability = opt_int(m, args, 6, 0)?;
         // A null effect: nothing applied (effect_access.md).
         let Some(mut e) = e else { return Ok(()) };
         // Only an object whose type byte (+0x14) is 6 (a creature), 10 (a placeable), 12 (an area of effect) or 4 (an
@@ -75,10 +76,10 @@ impl Functions<'_> {
         let l = crate::game::commands::script_commands::pop_location(m)?;
         let duration = m.pop_float()?;
         let creator = m.pop_object()?;
-        let ability = if args > 5 { m.pop_int()? } else { 0 };
+        let ability = opt_int(m, args, 6, 0)?;
         // A null effect copy: nothing (effect_access.md).
         let Some(mut e) = e else { return Ok(()) };
-        if self.game.world.get(l.area).is_none_or(|a| a.kind != ObjectType::Area) {
+        if !self.is_area(l.area) {
             return Ok(());
         }
         let creator = if creator == OBJECT_INVALID { l.area } else { creator };
@@ -162,7 +163,7 @@ impl Functions<'_> {
             .filter(|o| !matches!(o.kind, ObjectType::Area | ObjectType::Module))
             .and(self.game.world.place(creator))
             .map(|o| o.area)
-            .filter(|&a| self.game.world.get(a).is_some_and(|a| a.kind == ObjectType::Area))
+            .filter(|&a| self.is_area(a))
         else {
             return Ok(());
         };
@@ -193,7 +194,7 @@ impl Functions<'_> {
         // 0x00674184): `?` here, `Machine::push` cannot fail.
         let creator = m.pop_object()?;
         let ability = m.pop_int()?;
-        let kind = if args > 2 { m.pop_int()? } else { 0 };
+        let kind = opt_int(m, args, 3, 0)?;
         let area = self
             .game
             .world
@@ -204,7 +205,7 @@ impl Functions<'_> {
                 k if k.is_object() => Some(c_place.area),
                 _ => None,
             })
-            .filter(|&a| self.game.world.get(a).is_some_and(|a| a.kind == ObjectType::Area));
+            .filter(|&a| self.is_area(a));
         let mut holders: Vec<u32> = area.map_or_else(Vec::new, |area| self.game.world.objects_by_x(area));
         holders.extend(area);
         let found: Vec<EffectData> = holders
@@ -281,9 +282,7 @@ impl Functions<'_> {
         // any other effect, or an OBJECT_SELF not a creature, is ignored (0x0066B3C0,
         // effect_access.md). Validity is not checked; twice applied is twice added.
         let e = script_commands::pop_effect(m)?;
-        if is_creature(self.game.world, m.caller)
-            && (e.kind == TYPE_MODIFY_PROPERTY || e.kind == TYPE_DECREASE_PROPERTY)
-        {
+        if self.is_creature(m.caller) && (e.kind == TYPE_MODIFY_PROPERTY || e.kind == TYPE_DECREASE_PROPERTY) {
             let sign = if command == REMOVE_EFFECT_MODIFY_PROPERTY {
                 -1.0
             } else {
@@ -324,7 +323,7 @@ impl Functions<'_> {
         // (`FloatyRequest::Damage`).
         let damager = m.pop_object()?;
         let target = m.pop_object()?;
-        if is_creature(self.game.world, damager) && is_creature(self.game.world, target) {
+        if self.is_creature(damager) && self.is_creature(target) {
             self.game
                 .world
                 .interface_mut()
@@ -349,9 +348,9 @@ impl Functions<'_> {
         let kind = m.pop_int()?;
         let ability = m.pop_int()?;
         let ability = if ability == -1 { 0 } else { ability };
-        let creator = if args > 3 { m.pop_object()? } else { OBJECT_INVALID };
-        let duration_type = if args > 4 { m.pop_int()? } else { 0 };
-        let id = if args > 5 { m.pop_int()? } else { -1 };
+        let creator = opt_object(m, args, 4)?;
+        let duration_type = opt_int(m, args, 5, 0)?;
+        let id = opt_int(m, args, 6, -1)?;
         let found: Vec<EffectData> = self.game.world.effects(object).map_or_else(Vec::new, |o| {
             o.list
                 .iter()

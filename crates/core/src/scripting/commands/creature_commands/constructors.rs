@@ -11,10 +11,10 @@ use crate::game::commands::{
     SWITCH_WEAPON_SETS, UNEQUIP_ITEM, USE_ABILITY, USE_OBJECT, WAIT,
 };
 use crate::scripting::commands::Functions;
+use crate::scripting::commands::machine::helpers::{opt_bool, opt_int};
 use crate::scripting::commands::names::{COMMAND_EQUIP_ITEM, COMMAND_MOVE_TO_LOCATION, COMMAND_UNSHEATHE_WEAPONS};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, Value};
-use crate::world::World;
 
 /// The least product of seconds and 1000 that no int holds (2^31), from which `_ftol2_sse`'s CVTTSD2SI (0x008E3505)
 /// answers the lowest int, as it does for a NaN.
@@ -85,7 +85,7 @@ impl Functions<'_> {
         let l = script_commands::pop_location(m)?;
         let (ints, flags) = if command == COMMAND_MOVE_TO_LOCATION {
             let run = m.pop_int()? != 0;
-            let deactivate = (if args > 2 { m.pop_int()? } else { 0 }) != 0; // 0x0066F104
+            let deactivate = opt_bool(m, args, 3, false)?; // 0x0066F104
             let mut flags = vec![false; FLAG_DEACTIVATE + 1];
             (flags[FLAG_RUN], flags[FLAG_DEACTIVATE]) = (run, deactivate);
             (vec![i32::from(run)], flags)
@@ -201,7 +201,7 @@ impl Functions<'_> {
 
     pub(crate) fn command_attack(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let target = m.pop_object()?;
-        let forced = if args > 1 { m.pop_int()? } else { 0 };
+        let forced = opt_int(m, args, 2, 0)?;
         self.push_command(
             m,
             CommandData {
@@ -301,7 +301,7 @@ impl Functions<'_> {
         // the location only when the call gives more than one argument (`if (1 < paramCount)`). The
         // shipped scripts give it: rules_core and ai_main_h_2's users push FALSE then the location.
         let l = script_commands::pop_location(m)?;
-        let flag = if args > 1 { m.pop_int()? != 0 } else { false };
+        let flag = opt_bool(m, args, 2, false)?;
         self.push_command(
             m,
             CommandData {
@@ -397,13 +397,9 @@ impl Functions<'_> {
         let creature = m.pop_object()?;
         let target = m.pop_object()?;
         let ints = (0..5).map(|_| m.pop_int()).collect::<Result<Vec<_>, _>>()?;
-        let is_creature = |w: &World, o: u32| {
-            w.get(o)
-                .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
-        };
-        if is_creature(self.game.world, creature) {
+        if self.is_creature(creature) {
             script_commands::interact_with_object(&mut self.game, creature, target, true, &ints);
-            if is_creature(self.game.world, target) {
+            if self.is_creature(target) {
                 script_commands::interact_with_object(&mut self.game, target, creature, false, &ints);
             }
         }

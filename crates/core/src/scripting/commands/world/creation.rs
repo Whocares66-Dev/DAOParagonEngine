@@ -83,7 +83,7 @@ impl Functions<'_> {
         let script = m.pop_string()?;
         let active = m.pop_int()? != 0;
         // kept as +0xBD8 by a pooled creature only (0x00669550)
-        let no_perm_death = if args > 5 { m.pop_int()? } else { 0 };
+        let no_perm_death = crate::scripting::commands::machine::helpers::opt_int(m, args, 6, 0)?;
         // CALL 0x00687830 at 0x00669705
         let made = create::create_object(&mut self.game, kind, &template, l, &script, active, no_perm_death);
         m.push(Value::Object(made));

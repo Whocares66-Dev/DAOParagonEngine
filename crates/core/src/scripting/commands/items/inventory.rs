@@ -1,7 +1,6 @@
 //! The inventory script commands' handlers (the items a creature holds: created, moved, counted, removed, equipped,
 //! stored), each a slot of the exe's `CVirtualMachineCommands` table.
 
-use crate::game::combat::is_creature;
 use crate::game::effects::shimmer;
 use crate::game::items::inventory::InventoryList;
 use crate::game::items::script_commands::MAX_INVENTORY;
@@ -9,8 +8,9 @@ use crate::game::items::{NO_ALERT, NO_CAN_ADD, NO_WRAPPER_CHECK, OPTION_BACKPACK
 use crate::game::party::selection;
 use crate::game::party::stored_items::StoredItem;
 use crate::scripting::commands::Functions;
+use crate::scripting::commands::machine::helpers::{objects_array, opt_bool, opt_int};
 use crate::scripting::machine::Machine;
-use crate::scripting::value::{OBJECT_INVALID, OBJECTS, Value};
+use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 
@@ -31,7 +31,7 @@ impl Functions<'_> {
         // controlled creature (`GetControlledCreatureId` 0x005D5CA0 at 0x0066C2D5), not the hero: with none
         // controlled the -1 it answers is no creature, and the command -1.
         let o = or_controlled(self.game.world, m.pop_object()?);
-        let creature = is_creature(self.game.world, o);
+        let creature = self.is_creature(o);
         m.push(Value::Int(if creature { self.game.world.max_slots(o) } else { -1 }));
         Ok(())
     }
@@ -45,7 +45,7 @@ impl Functions<'_> {
         // controlled nothing is set. Nothing is dropped when the size falls below the count.
         let size = m.pop_int()?;
         let o = or_controlled(self.game.world, m.pop_object()?);
-        if is_creature(self.game.world, o) {
+        if self.is_creature(o) {
             let pack = self.game.world.pack_of(o);
             if let Some(p) = self.game.world.holdings_mut(pack) {
                 p.purse.max_slots = size.clamp(1, MAX_INVENTORY);
@@ -72,7 +72,7 @@ impl Functions<'_> {
         let tag = m.pop_string()?;
         // GetItemsInInventory 180 (0x00672410): bIgnorePlotItems is popped for more than 4 arguments alone
         // (`006724F7`), else 0.
-        let ignore_plot = (if args > 4 { m.pop_int()? } else { 0 }) != 0;
+        let ignore_plot = opt_bool(m, args, 5, false)?;
         let matches_tag = |object: &crate::world::state::object::Object| tag.is_empty() || *object.tag == *tag;
         let found: Vec<u32> = match self.game.world.get(o).map(|o| o.kind) {
             Some(ObjectType::Creature) => {
@@ -116,7 +116,7 @@ impl Functions<'_> {
             }
             _ => Vec::new(),
         };
-        m.push(Value::array(OBJECTS, found.into_iter().map(Value::Object).collect()));
+        m.push(objects_array(found));
         Ok(())
     }
 
@@ -146,7 +146,7 @@ impl Functions<'_> {
         let count = m.pop_int()?;
         let tag = m.pop_string()?;
         let suppress = m.pop_int()? != 0;
-        let droppable = (if args >= 6 { m.pop_int()? } else { 1 }) != 0;
+        let droppable = opt_bool(m, args, 6, true)?;
         // The global inventory flags 0x10, or 0x14 with bSuppressNotification, around the adds (0x00673630,
         // DAOLib dev/ITEMS.md): 0x4 keeps the party's "Items received" alert back (OnItemAdded 0x006313A0).
         let bits = if suppress { NO_CAN_ADD | NO_ALERT } else { NO_CAN_ADD };
@@ -176,7 +176,7 @@ impl Functions<'_> {
         let item = m.pop_object()?;
         // REMOVEITEMFROMINVENTORY 0x0066C400 (RemoveItem): the count is popped for 2 or more arguments alone, else it
         // stays -1, the whole item (`CMP argc,2 / JL` at 0x0066C45D, the -1 set at 0x0066C455).
-        let n = if args >= 2 { m.pop_int()? } else { -1 };
+        let n = opt_int(m, args, 2, -1)?;
         crate::game::items::inventory::remove_item(&mut self.game, item, n);
         Ok(())
     }
@@ -187,7 +187,7 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let tag = m.pop_string()?;
         // The count is popped for 3 or more arguments alone, else it stays -1, all (`CMP argc,3 / JL` at 0x00666161).
-        let n = if args >= 3 { m.pop_int()? } else { -1 };
+        let n = opt_int(m, args, 3, -1)?;
         // The tag match is exact (`std::operator==` in `ItemLocation::RemoveByTag` 0x00761B30); `held_by_tag_in`
         // ignores case.
         let exact = |f: &Self, option| {
@@ -213,7 +213,7 @@ impl Functions<'_> {
             }
             // `CCCreature::TakeItemsByTag` (0x006B3410): short of `n`, the equipment's move for the rest is answered in
             // place of the Inventory's (0x006B34CF), whose items are out of their lists and destroyed by no one.
-            if is_creature(self.game.world, o) && taken < n {
+            if self.is_creature(o) && taken < n {
                 let worn = exact(self, OPTION_EQUIPPED);
                 moved = crate::game::items::inventory::remove_by_tag(&mut self.game, &worn, n - taken).0;
             }
@@ -364,9 +364,7 @@ impl Functions<'_> {
         // the live slots (+0x24), then set 0's and set 1's storage (+0x48, +0x68), so every set's go.
         let follower = m.pop_object()?;
         let chest = m.pop_object()?;
-        if !crate::game::items::inventory::is_placeable(self.game.world, chest)
-            || !is_creature(self.game.world, follower)
-        {
+        if !crate::game::items::inventory::is_placeable(self.game.world, chest) || !self.is_creature(follower) {
             return Ok(());
         }
         let active = active_set(self.game.world, follower);
@@ -419,9 +417,7 @@ impl Functions<'_> {
         // 0x00639467).
         let follower = m.pop_object()?;
         let chest = m.pop_object()?;
-        if !crate::game::items::inventory::is_placeable(self.game.world, chest)
-            || !is_creature(self.game.world, follower)
-        {
+        if !crate::game::items::inventory::is_placeable(self.game.world, chest) || !self.is_creature(follower) {
             return Ok(());
         }
         for item in crate::game::items::inventory::stored_in(self.game.world, chest, follower) {

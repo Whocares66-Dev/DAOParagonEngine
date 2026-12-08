@@ -3,6 +3,10 @@
 
 use crate::game::party::membership;
 use crate::scripting::commands::Functions;
+use crate::scripting::commands::machine::helpers::opt_string;
+use crate::scripting::commands::names::{
+    GET_PLOT_ACTION_STATE, SET_PLOT_ACTION_COUNT, SET_PLOT_ACTION_SET, SET_PLOT_ACTION_STATE,
+};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 use crate::world::objects::script_commands::get_plot_summary;
@@ -22,46 +26,31 @@ impl Functions<'_> {
     }
 
     // The plot actions control.
-    // SetPlotActionState 0x00665980: handler (DAOLib dev/script_commands)
-    pub(crate) fn set_plot_action_state(&mut self, m: &mut Machine) -> Result<(), String> {
-        let id = m.pop_int()?;
-        let state = m.pop_int()?;
+    /// The handler of `SET_PLOT_ACTION_STATE | SET_PLOT_ACTION_COUNT | SET_PLOT_ACTION_SET`.
+    pub(crate) fn set_plot_action(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+        let first = m.pop_int()?;
+        let second = (command != SET_PLOT_ACTION_SET).then(|| m.pop_int()).transpose()?;
         self.plot_action_table();
-        self.game.world.plots_mut().actions.set_state(id, state);
+        let actions = &mut self.game.world.plots_mut().actions;
+        match command {
+            SET_PLOT_ACTION_STATE => actions.set_state(first, second.unwrap_or(0)),
+            SET_PLOT_ACTION_COUNT => actions.set_plot_action_count(first, second.unwrap_or(0)),
+            _ => actions.set_set(first),
+        }
         Ok(())
     }
 
-    // GetPlotActionState 0x006659E0 (ForScript_GetPlotActionState 0x006FD020: the action found by `FindArmyInfoById`
-    // 0x006FCA50, 0 for none)
-    pub(crate) fn get_plot_action_state(&mut self, m: &mut Machine) -> Result<(), String> {
+    /// The handler of `GET_PLOT_ACTION_STATE | GET_PLOT_ACTION_COUNT`.
+    pub(crate) fn get_plot_action(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let id = m.pop_int()?;
         self.plot_action_table();
-        m.push(Value::Int(self.game.world.plots().actions.get_plot_action_state(id)));
-        Ok(())
-    }
-
-    // SetPlotActionCount 0x00665A50 (ForScript_SetPlotActionCount 0x006FD050: only an action in the list)
-    pub(crate) fn set_plot_action_count(&mut self, m: &mut Machine) -> Result<(), String> {
-        let id = m.pop_int()?;
-        let count = m.pop_int()?;
-        self.plot_action_table();
-        self.game.world.plots_mut().actions.set_plot_action_count(id, count);
-        Ok(())
-    }
-
-    // GetPlotActionCount 0x00665AB0 (ForScript_GetPlotActionCount 0x006FD080)
-    pub(crate) fn get_plot_action_count(&mut self, m: &mut Machine) -> Result<(), String> {
-        let id = m.pop_int()?;
-        self.plot_action_table();
-        m.push(Value::Int(self.game.world.plots().actions.get_plot_action_count(id)));
-        Ok(())
-    }
-
-    // SetPlotActionSet 0x006658E0: handler (DAOLib dev/script_commands)
-    pub(crate) fn set_plot_action_set(&mut self, m: &mut Machine) -> Result<(), String> {
-        let set = m.pop_int()?;
-        self.plot_action_table();
-        self.game.world.plots_mut().actions.set_set(set);
+        let actions = &self.game.world.plots().actions;
+        let v = if command == GET_PLOT_ACTION_STATE {
+            actions.get_plot_action_state(id)
+        } else {
+            actions.get_plot_action_count(id)
+        };
+        m.push(Value::Int(v));
         Ok(())
     }
 
@@ -82,11 +71,7 @@ impl Functions<'_> {
         let target = m.pop_object()?;
         // SetPlotActionCooldown 861 (0x00665B20): the script name is popped for more than 4 arguments alone
         // (`CMP argc,5 / JL` at 0x00665BBD), else it stays empty.
-        let script = if args >= crate::scripting::commands::PLOT_ACTION_COOLDOWN_SCRIPT_ARGS {
-            m.pop_string()?
-        } else {
-            Arc::from("")
-        };
+        let script = opt_string(m, args, crate::scripting::commands::PLOT_ACTION_COOLDOWN_SCRIPT_ARGS)?;
         self.plot_action_table();
         let caller = m.caller;
         self.game

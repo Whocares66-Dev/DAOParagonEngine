@@ -5,6 +5,7 @@ use crate::game::commands::script_commands;
 use crate::game::effects::projectiles;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
+use crate::scripting::commands::machine::helpers::opt_int;
 use crate::scripting::commands::names::{FIRE_HOMING_PROJECTILE, FIRE_PROJECTILE};
 use crate::scripting::events::EventData;
 use crate::scripting::machine::Machine;
@@ -55,7 +56,7 @@ impl Functions<'_> {
         let target = m.pop_object()?;
         let ability = m.pop_int()?;
         let l = script_commands::pop_location(m)?;
-        let delay = if args > 4 { m.pop_int()? } else { 0 };
+        let delay = opt_int(m, args, 5, 0)?;
         let me = m.caller;
         let delay = delay.wrapping_add(self.game.world.random_below(IMPACT_SPREAD_MS));
         // The day's bound is AddEventDeltaTime's own ([`World::add_event_delta_time`]); a negative delay is due that

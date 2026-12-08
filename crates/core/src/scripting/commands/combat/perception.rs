@@ -8,8 +8,8 @@ use crate::game::combat::perception;
 use crate::game::combat::script_commands::{HOSTILE_ONLY_FLAG, VISUAL_RADIUS};
 use crate::game::party::membership;
 use crate::scripting::commands::Functions;
+use crate::scripting::commands::machine::helpers::{objects_array, opt_int};
 use crate::scripting::machine::Machine;
-use crate::scripting::value::OBJECTS;
 use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::state::object::ObjectType;
 
@@ -124,10 +124,8 @@ impl Functions<'_> {
                 0 => true,
                 1 => hostile_to(self.game.world, o, p), // IsHostileTo, 0x006B33AC
                 _ => false,
-            })
-            .map(Value::Object)
-            .collect();
-        m.push(Value::array(OBJECTS, found));
+            });
+        m.push(objects_array(found));
         Ok(())
     }
 
@@ -156,12 +154,9 @@ impl Functions<'_> {
         let hostile_only = m.pop_int()? == HOSTILE_ONLY_FLAG; // StackPopInteger called at 0x0067138F
         // GetCreaturesInMeleeRing 205 (0x006712F0): the ring is popped for more than 4 arguments alone (`0x006713A1`),
         // else 0.
-        let ring = if args > 4 { m.pop_int()? } else { 0 }; // StackPopInteger called at 0x006713AE
-        let found = melee_ring::creatures_in_ring(self.game.world, owner, start, end, hostile_only, ring)
-            .into_iter()
-            .map(Value::Object)
-            .collect();
-        m.push(Value::array(OBJECTS, found));
+        let ring = opt_int(m, args, 5, 0)?; // StackPopInteger called at 0x006713AE
+        let found = melee_ring::creatures_in_ring(self.game.world, owner, start, end, hostile_only, ring);
+        m.push(objects_array(found));
         Ok(())
     }
 }
