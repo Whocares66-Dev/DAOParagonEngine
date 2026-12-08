@@ -199,33 +199,37 @@ pub fn perform_on_object(
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     object: u32,
 ) {
-    let aim = world.input().aim.aim().cloned();
-    let target_type = aim.as_ref().map(|a| a.target_type);
+    let target_type = world.input().aim.aim().map(|a| a.target_type);
     let picked = paragon_core::gui::explore_targeting::perform_ability_on_player_message(world, target_type, object);
-    if let (Some(aim), Some(picked)) = (aim, picked) {
+    if let Some(picked) = picked
+        && let Some(aim) = world.input().aim.aim().cloned()
+    {
         pick_for_aim(world, install, cache, talks, &aim, picked, None);
     }
 }
 
-/// `PerformAbilityOnSelectedTargetMessage` from its key (0x00711A00). Exclusive: the aim's pick runs the rules whole.
+/// `PerformAbilityOnSelectedTargetMessage` from its key (0x00711A00).
 fn perform_on_selected(
-    world: &mut World,
-    keys: &mut bevy::ecs::system::SystemState<MessageReader<'static, 'static, crate::input::KeyMessage>>,
+    mut commands: Commands,
+    keys: Option<MessageReader<crate::input::KeyMessage>>,
+    input: Option<Res<paragon_core::input::InputState>>,
+    install: Option<Res<crate::world::level::Install>>,
+    state: Option<Res<paragon_core::world::WorldState>>,
 ) {
-    if !world.contains_resource::<crate::world::level::Install>() || !rules::has_rules(world) {
+    let (Some(mut keys), Some(input), Some(_), Some(_)) = (keys, input, install, state) else {
         return;
-    }
-    let Ok(mut keys) = keys.get_mut(world) else { return };
+    };
     let asked = keys.read().any(|m| {
         matches!(
             m,
             crate::input::KeyMessage::Other("PerformAbilityOnSelectedTargetMessage")
         )
     });
-    let selected = rules::rules(world).input().explore.selected_target;
-    if let (true, Some(id)) = (asked, selected) {
-        rules::with_scripts(world, |rules, install, cache, talks| {
-            perform_on_object(rules, install, cache, talks, id);
+    if let (true, Some(id)) = (asked, input.explore.selected_target) {
+        commands.queue(move |world: &mut World| {
+            rules::with_scripts(world, |rules, install, cache, talks| {
+                perform_on_object(rules, install, cache, talks, id);
+            });
         });
     }
 }
@@ -270,7 +274,7 @@ pub fn perform_on_target_under_cursor(
     portrait: Option<u32>,
 ) {
     let w = &*world;
-    let Some(aim) = w.input().aim.aim().cloned() else {
+    let Some(aim) = w.input().aim.aim() else {
         return;
     };
     let portrait = portrait.filter(|id| w.get(*id).is_some());
@@ -289,6 +293,7 @@ pub fn perform_on_target_under_cursor(
         Some(CursorPick::Point(p)) => (OBJECT_INVALID, Some(p.glam())),
         None => return,
     };
+    let aim = aim.clone();
     pick_for_aim(world, install, cache, talks, &aim, target, point);
 }
 
@@ -314,11 +319,7 @@ fn aim_area(
             let good =
                 paragon_core::gui::explore_targeting::aim_good(w, aim.target_type, object, pointed(&under), portrait);
             let me = w.place(paragon_core::game::party::selection::controlled(w.party_state()))?;
-            let at = object
-                .and_then(|id| w.place(id))
-                .map(|o| o.position.glam())
-                .or_else(|| pick_point(&under, w))
-                .unwrap_or_default();
+            let at = pick_point(&under, w).unwrap_or_default();
             let reach = (aim.ability != 0).then_some(aim.reach);
             let placed =
                 paragon_core::gui::explore_targeting::update_aim(good, aim.shape, at.core(), me.position, reach)?;

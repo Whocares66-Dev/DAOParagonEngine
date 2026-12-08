@@ -10,12 +10,14 @@ use crate::creature::clipset::ClipSet;
 use crate::render::frame_space::linearize_unclamped_if_hdr;
 use crate::scripting::{Draws, ScriptCache, rules as seam};
 use crate::vector::ToGlam;
-use bevy::ecs::system::{SystemParam, SystemState};
+use bevy::ecs::system::{InMut, SystemParam};
 use bevy::ecs::world::CommandQueue;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::conversation::cutscene::cutscene_player::PlayerUpdate;
 use paragon_core::conversation::cutscene::follower_ani_hack::release_rows;
+use paragon_core::conversation::state::ConversationState;
+use paragon_core::gui::sound::SoundRequest;
 use paragon_formats::cutscene::Kind;
 
 /// What the skip reads of the app beside the rules: the keys, and the remote control's choice.
@@ -117,20 +119,17 @@ fn skip_dialogue(world: &mut World) {
     });
 }
 
-/// What the cutscene's frame reads and writes of the app between its rules: the actors' places and clips, the movies,
-/// the voices and sounds, the area shown.
+/// The audio and movies that a cutscene step can start or stop.
 #[derive(SystemParam)]
-pub(super) struct CutFrame<'w, 's> {
-    commands: Commands<'w, 's>,
+struct CutMedia<'w, 's> {
     time: Res<'w, Time>,
     movies: ResMut<'w, crate::ui::video::Movies>,
     voices: Res<'w, crate::audio::Voices>,
     speak: MessageWriter<'w, crate::audio::Speak>,
-    clip_sounds: MessageWriter<'w, crate::audio::creature_sound::ClipSound>,
     sounds: MessageWriter<'w, CutsceneSound>,
     speaking: Query<'w, 's, &'static crate::audio::Speaking>,
-    actors: Query<'w, 's, (&'static mut Transform, Option<&'static mut AnimationPlayer>)>,
     shown: Res<'w, crate::world::level::AreaToShow>,
+    conversation: ResMut<'w, ConversationState>,
 }
 
 /// The clock moved on, the actors placed and their clips weighted; a script's cutscene finished at its end. This is
@@ -142,7 +141,7 @@ pub(super) struct CutFrame<'w, 's> {
 /// the bound objects `GameModeCutscene::HasActor` (0x00691EE0) answers for are `SceneBound`. Exclusive: the
 /// step and the finish are rules over the whole world (a finish runs the end script); the app's writes are made between
 /// them, and what a finish writes to the app is queued and applied after the frame's own, in the order made.
-pub(super) fn update(world: &mut World, frame: &mut SystemState<CutFrame>) {
+pub(super) fn update(world: &mut World) {
     if !seam::has_rules(world)
         || !world.contains_resource::<crate::world::level::Install>()
         || !world.contains_resource::<ScriptCache>()
@@ -155,18 +154,10 @@ pub(super) fn update(world: &mut World, frame: &mut SystemState<CutFrame>) {
     let mut later = CommandQueue::default();
     world.try_resource_scope(|world, mut cutscenes: Mut<Cutscenes>| {
         world.try_resource_scope(|world, mut dialogue: Mut<Dialogue>| {
-            update_with(world, frame, &mut cutscenes, &mut dialogue, &mut later);
+            update_with(world, &mut cutscenes, &mut dialogue, &mut later);
         });
     });
-    frame.apply(world);
     later.apply(world);
-}
-
-/// The cutscene's subtitle changes the step's lines ask (a line's text and whether it is voiced, or the line cleared),
-/// made on the cutscene mode in order after them.
-enum SubtitleChange {
-    Set(Option<u32>, bool),
-    Clear(Option<u32>),
 }
 
 fn update_player(playing: &mut Playing, dt: f32, world: &mut paragon_core::world::World) -> PlayerUpdate {
@@ -193,12 +184,10 @@ fn update_player(playing: &mut Playing, dt: f32, world: &mut paragon_core::world
 /// [`update`] with the cutscenes and the dialogue held out of the world; a finish's writes to the app go to `later`.
 fn update_with(
     world: &mut World,
-    frame: &mut SystemState<CutFrame>,
     cutscenes: &mut Mut<Cutscenes>,
     dialogue: &mut Mut<Dialogue>,
     later: &mut CommandQueue,
 ) {
-    let install = world.resource::<crate::world::level::Install>().0.clone();
     let dt = world.resource::<Time<crate::frame::Frame>>().delta_secs();
     let Some(area_shown) = world
         .get_resource::<crate::world::level::AreaToShow>()
@@ -241,69 +230,120 @@ fn update_with(
     };
     let sought = matches!(update, PlayerUpdate::Step { step, .. } if step.jumped);
     if !matches!(update, PlayerUpdate::Step { .. }) {
-        if playing.line.is_none()
-            && let Some(done) = cutscenes.playing.take()
-        {
-            let finished = &mut cutscenes.finished;
-            seam::with_scripts(world, |state, install, cache, talks| {
-                finish(later, done, finished, state, install, cache, talks, area_shown);
-            });
-        }
+        finish_script_cut(world, cutscenes, later, area_shown);
         return;
     }
-    // A movie action's Stop ran (0x007CE880: at its length, ActionPlayMovie::Update 0x007CE867, or by a seek's
-    // ResetActions): the player is stopped (its slot +0x18, 0x007CE8CF) before what the step started after it is
-    // queued, and the OnMovie ducking's stops go to the sounds.
+    // Stop a movie action before queuing any media that the step just started (0x007CE880).
     let movie_stopped = !playing.movie_stops.is_empty();
     if movie_stopped {
-        let rules = seam::rules_mut(world);
-        for stop in playing.movie_stops.drain(..) {
-            rules.tell(stop);
-        }
+        world
+            .resource_mut::<Messages<SoundRequest>>()
+            .write_batch(playing.movie_stops.drain(..));
     }
-    // ActionSpeakLine's CALL to BuildVoiceOverName, 0x007DC329.
+    if !world.contains_resource::<Messages<crate::audio::creature_sound::ClipSound>>() {
+        return;
+    }
+    // ActionSpeakLine's call to BuildVoiceOverName (0x007DC329).
     let female = paragon_core::conversation::voice::voice_female(seam::rules(world));
-    let mut subtitles = Vec::new();
+    if world
+        .run_system_cached_with(play_media, (&mut *playing, &mut *dialogue, female, movie_stopped))
+        .is_err()
     {
-        let Ok(mut f) = frame.get_mut(world) else {
-            return;
-        };
-        if movie_stopped {
-            f.movies.skip_cut();
+        return;
+    }
+    // ActionChangeVisibility (0x007D44C0) runs or takes off the creature's effects inside the call over the rules'
+    // game with the tables. A model that is not prepared yet keeps the calls for the frame when it is.
+    for i in 0..playing.actors.len() {
+        if !playing.actors[i].prepared || playing.actors[i].set_visible_calls.is_empty() {
+            continue;
         }
-        // Its movies (APBM) go to the player, its spoken lines (ASLN) to the voices.
-        for request in playing.movie_requests.drain(..) {
-            info!(
-                "cutscene {}: movie {} at {:.2} s",
-                playing.name,
-                request.name,
-                playing.player.time()
+        let mut calls = std::mem::take(&mut playing.actors[i].set_visible_calls);
+        seam::with_tables(world, |game| {
+            for visible in calls.drain(..) {
+                set_visible(game, &playing.cut.actors, i, &mut playing.actors[i], visible);
+            }
+        });
+        playing.actors[i].set_visible_calls = calls;
+    }
+    if world
+        .run_system_cached_with(draw_step, (&mut *playing, &mut *dialogue, &mut *later, sought))
+        .is_err()
+    {
+        return;
+    }
+    if playing.player.clock().has_ended() && !was_ended {
+        info!("cutscene {} at its end ({:.2} s)", playing.name, playing.player.time());
+    }
+    if over {
+        finish_script_cut(world, cutscenes, later, area_shown);
+    }
+}
+
+fn finish_script_cut(world: &mut World, cutscenes: &mut Cutscenes, later: &mut CommandQueue, area_shown: bool) {
+    if cutscenes.playing.as_ref().is_some_and(|playing| playing.line.is_none())
+        && let Some(done) = cutscenes.playing.take()
+    {
+        seam::with_scripts(world, |state, install, cache, talks| {
+            finish(
+                later,
+                done,
+                &mut cutscenes.finished,
+                state,
+                install,
+                cache,
+                talks,
+                area_shown,
             );
-            f.movies.push(request);
-        }
-        for path in playing.engine_sounds.drain(..) {
-            f.sounds.write(CutsceneSound::Engine { path });
-        }
-        for (path, actor) in playing.sound_requests.drain(..) {
-            info!(
-                "cutscene {}: sound {path} at {:.2} s",
-                playing.name,
-                playing.player.time()
-            );
-            f.sounds.write(CutsceneSound::Play { path, actor });
-        }
-        for start in std::mem::take(&mut playing.line_starts) {
-            let mut voiced = false;
-            if let Some((bank, text, speaker)) = start.voice {
-                // At the line's start, where the player has an area, the line's event takes the reverb preset of the
-                // actor's place (`CCArea::GetReverbPresetAtPoint` CALL 0x007CF906, `SetReverbPresetName` CALL
-                // 0x007CF913).
+        });
+    }
+}
+
+fn play_media(
+    (InMut(playing), InMut(dialogue), In(female), In(movie_stopped)): (
+        InMut<Playing>,
+        InMut<Dialogue>,
+        In<bool>,
+        In<bool>,
+    ),
+    mut f: CutMedia,
+) {
+    if movie_stopped {
+        f.movies.skip_cut();
+    }
+    // Its movies (APBM) go to the player, its spoken lines (ASLN) to the voices.
+    for request in playing.movie_requests.drain(..) {
+        info!(
+            "cutscene {}: movie {} at {:.2} s",
+            playing.name,
+            request.name,
+            playing.player.time()
+        );
+        f.movies.push(request);
+    }
+    for path in playing.engine_sounds.drain(..) {
+        f.sounds.write(CutsceneSound::Engine { path });
+    }
+    for (path, actor) in playing.sound_requests.drain(..) {
+        info!(
+            "cutscene {}: sound {path} at {:.2} s",
+            playing.name,
+            playing.player.time()
+        );
+        f.sounds.write(CutsceneSound::Play { path, actor });
+    }
+    for start in playing.line_starts.drain(..) {
+        let mut voiced = false;
+        if let Some((bank, text, speaker)) = start.voice {
+            // At the line's start, where the player has an area, the line's event takes the reverb preset of the
+            // actor's place (`CCArea::GetReverbPresetAtPoint` CALL 0x007CF906, `SetReverbPresetName` CALL
+            // 0x007CF913).
+            let reverb = || {
                 let at = playing
                     .actors
                     .get(start.actor)
                     .and_then(|a| a.position.glam())
                     .unwrap_or(Vec3::ZERO);
-                let reverb = f.shown.0.as_ref().map_or_else(String::new, |area| {
+                f.shown.0.as_ref().map_or_else(String::new, |area| {
                     crate::audio::ambience::reverb_preset_at(
                         &area.reverb_preset,
                         area.triggers
@@ -312,87 +352,93 @@ fn update_with(
                         Vec2::new(at.x, at.y),
                     )
                     .to_owned()
-                });
-                // A line cut's voice: in the conversation's slot, started in the call of its action's first run
-                // (0x007CF9E9, or by the speaker's face), and ending the line's voice then (LineFinished once the voice
-                // has played out).
-                if let Some(key) = playing.line.clone() {
-                    if playing.no_voice {
-                        continue;
-                    }
-                    let now = f.time.elapsed_secs();
-                    let Some(clip) = f.voices.voice(&bank, text, female) else {
-                        dialogue.cut_is_silent(&key.0, key.1, now);
-                        continue;
-                    };
-                    info!(
-                        "line cut {}: voice {} ({:.2} s) at {:.2} s",
-                        playing.name,
-                        clip.name,
-                        clip.seconds,
-                        playing.player.time()
-                    );
-                    // Pending until it sounds: the speaker's face starts it (creature/face.rs), a speaker with none at
-                    // once.
-                    dialogue.cut_voice_until(&key.0, key.1, f32::INFINITY);
-                    f.speak.write(crate::audio::Speak {
-                        slot: crate::audio::VoiceSlot::Conversation,
-                        clip,
-                        speaker,
-                        reverb,
-                        keep_previous: None,
-                    });
+                })
+            };
+            // A line cut's voice: in the conversation's slot, started in the call of its action's first run
+            // (0x007CF9E9, or by the speaker's face), and ending the line's voice then (LineFinished once the voice
+            // has played out).
+            if let Some(key) = playing.line.as_ref() {
+                if playing.no_voice {
                     continue;
                 }
-                if let Some(clip) = f.voices.voice(&bank, text, female) {
-                    info!(
-                        "cutscene {}: voice {} at {:.2} s",
-                        playing.name,
-                        clip.name,
-                        playing.player.time()
-                    );
-                    playing.voiced = Some(text);
-                    playing.voice_heard = false;
-                    voiced = true;
-                    f.speak.write(crate::audio::Speak {
-                        slot: crate::audio::VoiceSlot::Cutscene,
-                        clip,
-                        speaker,
-                        reverb,
-                        keep_previous: None,
-                    });
-                }
+                let now = f.time.elapsed_secs();
+                let Some(clip) = f.voices.voice(&bank, text, female) else {
+                    dialogue.cut_is_silent(&key.0, key.1, now);
+                    continue;
+                };
+                info!(
+                    "line cut {}: voice {} ({:.2} s) at {:.2} s",
+                    playing.name,
+                    clip.name,
+                    clip.seconds,
+                    playing.player.time()
+                );
+                // Pending until it sounds: the speaker's face starts it (creature/face.rs), a speaker with none at
+                // once.
+                dialogue.cut_voice_until(&key.0, key.1, f32::INFINITY);
+                f.speak.write(crate::audio::Speak {
+                    slot: crate::audio::VoiceSlot::Conversation,
+                    clip,
+                    speaker,
+                    reverb: reverb(),
+                    keep_previous: None,
+                });
+                continue;
             }
-            // A script's cut hands the line's text to the cutscene mode (`GameModeCutscene::SetSubtitle` 0x00691FF0,
-            // CALL 0x007CFA94), with whether its voice plays; a line's cut hands it to the conversation, which shows
-            // its own line.
-            if playing.line.is_none() {
-                subtitles.push(SubtitleChange::Set(start.text, voiced));
+            if let Some(clip) = f.voices.voice(&bank, text, female) {
+                info!(
+                    "cutscene {}: voice {} at {:.2} s",
+                    playing.name,
+                    clip.name,
+                    playing.player.time()
+                );
+                playing.voiced = Some(text);
+                playing.voice_heard = false;
+                voiced = true;
+                f.speak.write(crate::audio::Speak {
+                    slot: crate::audio::VoiceSlot::Cutscene,
+                    clip,
+                    speaker,
+                    reverb: reverb(),
+                    keep_previous: None,
+                });
             }
         }
-        // `ActionSpeakLine`'s update (0x007CFA94): once the line's voice is over, the cutscene mode's text is cleared
-        // where it is still that line (`ClearSubtitle` 0x006920B0).
-        let sounding = f.speaking.iter().any(|s| s.0 == crate::audio::VoiceSlot::Cutscene);
-        if sounding {
-            playing.voice_heard = true;
-        } else if playing.voice_heard {
-            playing.voice_heard = false;
-            if playing.line.is_none() {
-                subtitles.push(SubtitleChange::Clear(playing.voiced));
-            }
+        // A script's cut hands the line's text to the cutscene mode (`GameModeCutscene::SetSubtitle` 0x00691FF0,
+        // CALL 0x007CFA94), with whether its voice plays; a line's cut hands it to the conversation, which shows
+        // its own line.
+        if playing.line.is_none() {
+            f.conversation.cutscene_mode.subtitle_mut().set(start.text, voiced);
         }
     }
-    // The subtitle's changes, in the order the step's lines made them.
-    for change in subtitles {
-        let subtitle = seam::rules_mut(world)
-            .conversation_state_mut()
-            .cutscene_mode
-            .subtitle_mut();
-        match change {
-            SubtitleChange::Set(text, voiced) => subtitle.set(text, voiced),
-            SubtitleChange::Clear(voiced) => subtitle.clear(voiced),
+    // `ActionSpeakLine`'s update (0x007CFA94): once the line's voice is over, the cutscene mode's text is cleared
+    // where it is still that line (`ClearSubtitle` 0x006920B0).
+    let sounding = f.speaking.iter().any(|s| s.0 == crate::audio::VoiceSlot::Cutscene);
+    if sounding {
+        playing.voice_heard = true;
+    } else if playing.voice_heard {
+        playing.voice_heard = false;
+        if playing.line.is_none() {
+            f.conversation.cutscene_mode.subtitle_mut().clear(playing.voiced);
         }
     }
+}
+
+type ActorDrawing<'a> = (&'a mut Transform, Option<&'a mut AnimationPlayer>);
+
+fn draw_step(
+    (InMut(playing), InMut(dialogue), InMut(later), In(sought)): (
+        InMut<Playing>,
+        InMut<Dialogue>,
+        InMut<CommandQueue>,
+        In<bool>,
+    ),
+    commands: Commands,
+    install: Res<crate::world::level::Install>,
+    mut actors: Query<ActorDrawing>,
+    mut clip_sounds: MessageWriter<crate::audio::creature_sound::ClipSound>,
+) {
+    let mut commands = commands.rebound_to(later);
     // The face actions whose first run fell in this frame's runs (`ActionAnimateFace::Update` 0x007CE9A0, asked for by
     // `start_actions`), by actor: the latest of each. Each is marked begun (+0x60, 0x007CEA3E) only once its face plays
     // below: one that cannot play (no player or no animation, 0x007CEA1E and 0x007CEA3C) is asked again while its
@@ -405,28 +451,10 @@ fn update_with(
             faces_begun.push((i, n, line_text(x), x.start, face_moves_head(x)));
         }
     }
-    let mut faces_played: Vec<(usize, usize)> = Vec::new();
-    // ActionChangeVisibility (0x007D44C0): `Actor::SetVisible` once for each live update the step made (core's
-    // `set_visible_calls`), which runs or takes off the creature's effects where its model changes sides of the scene,
-    // inside the call over the rules' game with the tables (exclusive).
-    // The engine's actor has its model from its bind; one not prepared here yet keeps its calls for the frame it is.
-    for i in 0..playing.actors.len() {
-        if !playing.actors[i].prepared {
-            continue;
-        }
-        for visible in std::mem::take(&mut playing.actors[i].set_visible_calls) {
-            seam::with_tables(world, |game| {
-                set_visible(game, &playing.cut.actors, i, &mut playing.actors[i], visible);
-            });
-        }
-    }
-    let Ok(mut f) = frame.get_mut(world) else {
-        return;
-    };
     // The light subset `SetModelPlace` (0x007CF450) set on the model, held by the figure until the cut lets it go.
     for acted in &playing.actors {
         if let (Some(entity), Some(held)) = (acted.entity, acted.subset.held) {
-            f.commands
+            commands
                 .entity(entity)
                 .try_insert(crate::render::lights::HeldSubset(held));
         }
@@ -434,26 +462,27 @@ fn update_with(
         // gives one.
         let own = acted.figure || acted.object.is_none();
         if let (Some(entity), Some(room), true) = (acted.entity, acted.room, own) {
-            f.commands
+            commands
                 .entity(entity)
                 .try_insert(crate::render::lights::HeldRoom(room));
         }
     }
-    let live: Vec<Vec<(usize, f32, f32)>> = (0..playing.actors.len()).map(|i| playing.weights(i)).collect();
     // Whether the cut's clips' events fire (the player's +0x11B, `CutscenePlayer::Load` 0x007E1910): the file's field
     // 5012 as the reader takes it, on for any byte but 0 and where the file has none.
     let fires = playing.cut.clip_events;
-    for (i, acted) in playing.actors.iter_mut().enumerate() {
-        let Some(entity) = acted.entity.filter(|_| acted.prepared) else {
+    for i in 0..playing.actors.len() {
+        let Some(entity) = playing.actors[i].entity.filter(|_| playing.actors[i].prepared) else {
             continue;
         };
+        let live = playing.weights(i);
+        let acted = &mut playing.actors[i];
         if sought {
             // Inferred (#169): the seek's `ResetActions` (0x007D0B20) runs each action's slot 0xC,
             // ActionPlayAnimation's unread; taken as starting its clips again, so that the jump's span fires none of
             // their events.
             acted.heard.clear();
         }
-        let Ok((mut at, player)) = f.actors.get_mut(entity) else {
+        let Ok((mut at, player)) = actors.get_mut(entity) else {
             continue;
         };
         if playing.cut.actors[i]
@@ -462,7 +491,7 @@ fn update_with(
             .any(|x| x.kind.number() == CHANGE_VISIBILITY)
         {
             let hidden = acted.hidden;
-            let mut e = f.commands.entity(entity);
+            let mut e = commands.entity(entity);
             if hidden {
                 e.try_insert(CutHidden);
             } else {
@@ -478,7 +507,7 @@ fn update_with(
             }
         }
         // The actor's model's lights are marked priority when the model is set, and take the light actions' writes.
-        f.commands
+        commands
             .entity(entity)
             .try_insert(crate::render::vfx::lights::CutLight(acted.light));
         // A linked model is placed by its node ([`drive_links`]).
@@ -493,16 +522,16 @@ fn update_with(
         // A line's face the cut begins (ActionAnimateFace's first run, `Play(name, anim, 0, level, 0)` through the
         // player's slot 6): `PlayAnimation` stops whatever face it had first, whose pose eases out under the new one.
         if let Some(&(_, n, text, _, head_move)) = faces_begun.iter().find(|b| b.0 == i)
-            && let Some(face) = crate::creature::face::named(&install, &format!("{text}_m"))
+            && let Some(face) = crate::creature::face::named(&install.0, &format!("{text}_m"))
         {
             let level = i32::from(head_move);
             // A set without the animation still stops the face (PlayAnimation runs, its PlayAnim fails): not begun.
             let played = face.is_some();
-            f.commands.entity(entity).queue_silenced(move |mut e: EntityWorldMut| {
+            commands.entity(entity).queue_silenced(move |mut e: EntityWorldMut| {
                 crate::creature::face::play_animation(&mut e, face, level);
             });
             if played {
-                faces_played.push((i, n));
+                playing.started.insert((i, n));
             }
         }
         // A seek leaves the face where it is: the action's seek path (`SeekAnimation` 0x00850BB0, called at 0x007CEAA9)
@@ -517,7 +546,7 @@ fn update_with(
         // `Sampling::layer_weight`).
         let mut playing_now: Vec<(AnimationNodeIndex, f32, f32, f32)> = Vec::new();
         let mut total = 0.0;
-        for &(n, weight, clip_time) in &live[i] {
+        for &(n, weight, clip_time) in &live {
             if let Some(clip) = acted.clips.get(&n) {
                 if !clip.overlay() {
                     total += weight;
@@ -574,7 +603,7 @@ fn update_with(
             // `RemoveAnimation` 0x007CE290): stopped through the creature's animation set ([`stop_clip`]); any other
             // node the player has is only stopped.
             match acted.stop_names.get(&node) {
-                Some(name) => f.commands.queue(stop_clip(entity, name, node)),
+                Some(name) => commands.queue(stop_clip(entity, name, node)),
                 None => {
                     player.stop(node);
                 }
@@ -593,25 +622,11 @@ fn update_with(
             }
             set.push((node, weight, seek));
         }
-        let animating = !live[i].is_empty();
+        let animating = !live.is_empty();
         let mapped = acted.object.is_some();
         for sound in hear_clips(entity, mapped, fires, animating, &acted.sounds, &set, &mut acted.heard) {
-            f.clip_sounds.write(sound);
+            clip_sounds.write(sound);
         }
-    }
-    playing.started.extend(faces_played);
-    if playing.player.clock().has_ended() && !was_ended {
-        info!("cutscene {} at its end ({:.2} s)", playing.name, playing.player.time());
-    }
-    // A script's cutscene ends at its last frame; a line's holds it.
-    if over
-        && playing.line.is_none()
-        && let Some(done) = cutscenes.playing.take()
-    {
-        let finished = &mut cutscenes.finished;
-        seam::with_scripts(world, |state, install, cache, talks| {
-            finish(later, done, finished, state, install, cache, talks, area_shown);
-        });
     }
 }
 

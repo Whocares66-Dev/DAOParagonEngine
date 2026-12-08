@@ -6,10 +6,11 @@ use crate::audio::{Hush, Speak, VoiceSlot, Voices};
 use crate::conversation::dialogue::rules_host::{talk, talk_parts};
 use crate::conversation::dialogue::talks::{Talks, dialog_tags, voice_of};
 use crate::scripting::rules as seam;
-use bevy::ecs::system::{SystemParam, SystemState};
+use bevy::ecs::system::InMut;
 use bevy::prelude::*;
 use paragon_core::conversation::ambient::{AmbientDialogs, BARK_RANGE, BarkEvent, BarkSave};
 use paragon_core::game::party::{PartyData, selection};
+use paragon_core::world::resources::BarkClears;
 
 /// The bark manager, core's.
 #[derive(Resource, Default)]
@@ -21,11 +22,13 @@ pub(crate) struct Bark {
     owner: u32,
     speaker: u32,
     /// The line's text strref, which the floaty layer keys a new line by.
+    #[cfg(feature = "gui")]
     line: u32,
+    #[cfg(feature = "gui")]
     voiced: bool,
 }
 
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+#[cfg(feature = "gui")]
 impl Bark {
     /// The line spoken, its speaker, and whether it is voiced: what the floaty layer shows of it (floaty.rs).
     pub(crate) fn line(&self) -> u32 {
@@ -39,17 +42,6 @@ impl Bark {
     pub(crate) fn voiced(&self) -> bool {
         self.voiced
     }
-}
-
-/// What the bark manager's frame reads of the app beside the rules, and the commands it makes its lines' entities with.
-#[derive(SystemParam)]
-pub(super) struct BarkScene<'w, 's> {
-    commands: Commands<'w, 's>,
-    clock: Res<'w, Time<crate::frame::Frame>>,
-    voices: Res<'w, Voices>,
-    shown: Query<'w, 's, (Entity, &'static Bark)>,
-    speaking: Query<'w, 's, &'static crate::audio::Speaking>,
-    tags: Local<'s, Vec<(String, String)>>,
 }
 
 /// What the barks tell the audio and the performers: their voices, their gestures, written once their rules have run.
@@ -83,58 +75,73 @@ impl BarkOut {
 /// seconds are the mode's (`GameMode::Update` 0x00694640 hands its own `dt` on at 0x00694640's call of the manager),
 /// the frame clock's and not the world timer's: a line's 7 seconds do not stretch with the game's time scale.
 /// Exclusive: the entries run the conversation's rules over the whole world.
-pub(super) fn bark_on(world: &mut World, scene: &mut SystemState<BarkScene>, mut done: Local<Vec<(u32, bool)>>) {
-    if !talk_parts(world) {
+pub(super) fn bark_on(
+    world: &mut World,
+    shown: &mut QueryState<(Entity, &Bark)>,
+    speaking: &mut QueryState<&crate::audio::Speaking>,
+    mut done: Local<Vec<(u32, bool)>>,
+) {
+    if !talk_parts(world) || !world.contains_resource::<Voices>() {
         return;
     }
+    let Some(dt) = world.get_resource::<Time<crate::frame::Frame>>().map(Time::delta_secs) else {
+        return;
+    };
     world.try_resource_scope(|world, mut barks: Mut<Barks>| {
-        let Ok(s) = scene.get(world) else {
-            return;
-        };
         // Keep the voice state from before any entry runs its line actions this frame.
         done.clear();
         done.extend(barks.0.entries().iter().filter_map(|entry| {
             if !entry.voiced() {
                 return None;
             }
-            let (entity, _) = s.shown.iter().find(|(_, bark)| bark.owner == entry.owner())?;
-            let speaking = s.speaking.iter().any(|sp| sp.0 == VoiceSlot::Bark(entity));
+            let (entity, _) = shown.iter(world).find(|(_, bark)| bark.owner == entry.owner())?;
+            let speaking = speaking.iter(world).any(|sp| sp.0 == VoiceSlot::Bark(entity));
             Some((entry.owner(), !speaking))
         }));
-        let dt = s.clock.delta_secs();
-        let ambient = &mut barks.0;
+        let clear = world
+            .get_resource::<BarkClears>()
+            .is_some_and(|clears| !clears.0.is_empty());
         talk(world, |talk| {
-            ambient.clear_asked(talk);
-            ambient.update(talk, dt, &|owner| {
+            if clear {
+                barks.0.clear_asked(talk);
+            }
+            barks.0.update(talk, dt, &|owner| {
                 done.iter().find(|(o, _)| *o == owner).map(|(_, d)| *d)
             });
         });
-        let mut out = BarkOut::default();
-        if let Ok(mut s) = scene.get(world) {
-            if s.tags.is_empty() {
-                *s.tags = dialog_tags(&world.resource::<crate::world::level::Install>().0);
-            }
-            let BarkScene {
-                commands,
-                voices,
-                shown,
-                tags,
-                ..
-            } = &mut s;
-            play_events(
-                commands,
-                seam::rules(world),
-                world.resource::<Talks>(),
-                &mut barks.0,
-                voices,
-                &mut out,
-                shown,
-                tags,
-            );
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        if let Ok(out) = world.run_system_cached_with(draw_events, (&mut barks.0, &mut queue)) {
+            out.write(world);
         }
-        out.write(world);
-        scene.apply(world);
+        queue.apply(world);
     });
+}
+
+fn draw_events(
+    (InMut(ambient), InMut(queue)): (InMut<AmbientDialogs>, InMut<bevy::ecs::world::CommandQueue>),
+    commands: Commands,
+    world: &World,
+    talks: Res<Talks>,
+    install: Res<crate::world::level::Install>,
+    voices: Res<Voices>,
+    shown: Query<(Entity, &Bark)>,
+    mut tags: Local<Vec<(String, String)>>,
+) -> BarkOut {
+    if tags.is_empty() {
+        *tags = dialog_tags(&install.0);
+    }
+    let mut out = BarkOut::default();
+    play_events(
+        &mut commands.rebound_to(queue),
+        seam::rules(world),
+        &talks,
+        ambient,
+        &voices,
+        &mut out,
+        &shown,
+        &tags,
+    );
+    out
 }
 
 /// What the manager told the host, in order: a line played (its entity made where the entry has none, its voice asked
@@ -181,7 +188,9 @@ pub(super) fn play_events(
                 let bark = Bark {
                     owner: play.owner,
                     speaker: play.speaker,
+                    #[cfg(feature = "gui")]
                     line: play.text,
+                    #[cfg(feature = "gui")]
                     voiced: voice.is_some(),
                 };
                 let entity = if let Some(entity) = entity_of(play.owner, &made) {

@@ -7,7 +7,8 @@ use crate::conversation::cutscene::{ANIMATION, Clip, Cutscenes, Figure, Playing,
 use crate::creature::anim::Layers;
 use crate::creature::clipset::ClipSet;
 use crate::scripting::{ScriptCache, rules as seam};
-use bevy::ecs::system::{SystemParam, SystemState};
+use crate::world::level::{AreaToShow, Install};
+use bevy::ecs::system::{InMut, SystemParam};
 use bevy::ecs::world::CommandQueue;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -19,7 +20,8 @@ use paragon_core::conversation::cutscene::follower_ani_hack::AniHacks;
 use paragon_core::conversation::cutscene::follower_ani_hack::apply_follower_ani_hack;
 use paragon_core::conversation::scene_objects;
 use paragon_core::conversation::state::ConversationState;
-use paragon_core::game_modes::game_mode_controller::FrameHost;
+use paragon_core::game_modes::game_mode_controller::{CutscenesAsked, FrameHost, GameModeController};
+use paragon_core::gui::{GameMode, ModeData};
 use paragon_data::tables::Tables;
 use paragon_formats::cutscene::{Cutscene, Kind};
 
@@ -49,7 +51,25 @@ pub(super) fn read_line_cut(conversation: &[u8], line: u32) -> Result<Cutscene, 
 /// asks for none and nothing happens (no event 60, #367 review 3.4); one that loads asks for mode 5
 /// (`World::load_cutscene`), taken by the controller's next update, or on the stack behind the mode playing.
 pub(crate) fn take_asked(world: &mut paragon_core::world::World, install: &paragon_assets::Index, area_shown: bool) {
-    for (name, pairs) in std::mem::take(world.cutscenes_asked_mut()) {
+    if !world.cutscenes_asked().is_empty() {
+        world.ecs_mut().resource_scope(|world, mut asked: Mut<CutscenesAsked>| {
+            drain_asked(
+                &mut asked,
+                &mut world.resource_mut::<GameModeController>(),
+                install,
+                area_shown,
+            );
+        });
+    }
+}
+
+fn drain_asked(
+    asked: &mut CutscenesAsked,
+    controller: &mut GameModeController,
+    install: &paragon_assets::Index,
+    area_shown: bool,
+) {
+    for (name, replacements) in asked.0.drain(..) {
         let stem = name.strip_suffix(".cut").unwrap_or(&name);
         let bytes = install.read(&format!("{stem}.cut")).ok();
         // `Load` reads the file's area-required byte (field 5019, 1 where unwritten); a file Paragon's reader cannot
@@ -61,7 +81,11 @@ pub(crate) fn take_asked(world: &mut paragon_core::world::World, install: &parag
                 .is_none_or(|c| c.as_ref().is_ok_and(|c| c.area_required))
         };
         if loads(bytes.as_deref(), area_required, area_shown) && parsed.as_ref().is_some_and(Result::is_ok) {
-            world.load_cutscene(name, pairs);
+            controller.set_game_mode(
+                GameMode::Cutscene,
+                true,
+                Some(ModeData::Cutscene { name, replacements }),
+            );
         } else {
             warn!("cutscene {stem}: not loaded");
         }
@@ -79,49 +103,50 @@ pub(crate) struct EnterFrame<'w, 's> {
         Query<'w, 's, (Entity, &'static mut crate::world::level::Walker), With<crate::scripting::performer::Performer>>,
 }
 
-/// The cut a script asked for, taken by the cutscene mode as it is entered (`GameModeCutscene::Enter` 0x00692980,
-/// core's `CutsceneMode::take_request`): read and bound, LoadCutscene's pairs first, and started. A cut that no longer
-/// reads ends at once, its mode left as a finished cut's is. Exclusive: the take and the bind are rules over the whole
-/// world (a bind runs scripts); the app's writes are queued beside them and applied after, in the order made.
-pub(crate) fn load(world: &mut World, frame: &mut SystemState<EnterFrame>) {
-    if !seam::has_rules(world)
-        || !world.contains_resource::<crate::world::level::Install>()
-        || !world.contains_resource::<ScriptCache>()
-        || !world.contains_resource::<crate::world::level::AreaToShow>()
-    {
-        return;
-    }
-    let mut later = CommandQueue::default();
-    world.try_resource_scope(|world, mut cutscenes: Mut<Cutscenes>| {
-        load_with(world, frame, &mut cutscenes, &mut later);
-    });
-    frame.apply(world);
-    later.apply(world);
-}
-
-/// [`load`] with the cutscenes held out of the world; the release's writes and the bind's go to `later`, after the
-/// frame's.
-fn load_with(
-    world: &mut World,
-    frame: &mut SystemState<EnterFrame>,
-    cutscenes: &mut Mut<Cutscenes>,
-    later: &mut CommandQueue,
+/// Read the queued cuts and take the request accepted by `GameModeCutscene::Enter` (0x00692980).
+pub(crate) fn load(
+    mut commands: Commands,
+    install: Option<Res<Install>>,
+    cache: Option<Res<ScriptCache>>,
+    shown: Option<Res<AreaToShow>>,
+    asked: Option<ResMut<CutscenesAsked>>,
+    controller: Option<ResMut<GameModeController>>,
+    conversation: Option<ResMut<ConversationState>>,
+    cutscenes: Option<Res<Cutscenes>>,
 ) {
-    let install = world.resource::<crate::world::level::Install>().0.clone();
-    let area_shown = world.resource::<crate::world::level::AreaToShow>().0.is_some();
-    if !seam::rules(world).cutscenes_asked().is_empty() {
-        take_asked(seam::rules_mut(world), &install, area_shown);
-    }
-    let Some(request) = world.resource_mut::<ConversationState>().cutscene_mode.take_request() else {
+    let (Some(install), Some(_), Some(shown), Some(mut asked), Some(mut controller), Some(mut conversation), Some(_)) =
+        (install, cache, shown, asked, controller, conversation, cutscenes)
+    else {
         return;
     };
+    if !asked.0.is_empty() {
+        drain_asked(&mut asked, &mut controller, &install.0, shown.0.is_some());
+    }
+    if let Some(request) = conversation.cutscene_mode.take_request() {
+        commands.queue(move |world: &mut World| {
+            let mut later = CommandQueue::default();
+            world.resource_scope(|world, mut cutscenes: Mut<Cutscenes>| {
+                bind_requested(world, request, &mut cutscenes, &mut later);
+            });
+            later.apply(world);
+        });
+    }
+}
+
+/// Release the old line and bind the accepted cut. Binding can run scripts.
+fn bind_requested(
+    world: &mut World,
+    request: paragon_core::conversation::cutscene::cutscene_mode::CutsceneRequest,
+    cutscenes: &mut Cutscenes,
+    later: &mut CommandQueue,
+) {
     let stem = request.name.strip_suffix(".cut").unwrap_or(&request.name);
     // A line's cut still held by a conversation that has just ended is let go first. A script's cut is never playing
     // here: the take hands a cut over only once the one playing has finished (`World::takes_request_now`).
     if let Some(old) = cutscenes.playing.take() {
         release(later, old, seam::rules_mut(world), None, None);
     }
-    let cut = match read_cut(&install, stem) {
+    let cut = match read_cut(&world.resource::<Install>().0, stem) {
         Ok(c) => c,
         Err(e) => {
             warn!("cutscene {stem}: {e}");
@@ -146,16 +171,8 @@ fn load_with(
     // walking when the cut began stands through it. HardStop stops the controller alone: its move command stays current
     // (the world held through the cut, its sub-action next runs at the creature's first update after it).
     let hero = paragon_core::game::party::selection::controlled(seam::rules(world).party_state());
-    let drawn = {
-        let Ok(mut f) = frame.get_mut(world) else {
-            return;
-        };
-        // The release's writes come before the stop's, as they were made.
-        f.commands.append(later);
-        if let Some((entity, mut walker)) = f.objects.entity(hero).and_then(|e| f.controlled.get_mut(e).ok()) {
-            crate::scripting::performer::stops::hard_stop(&mut f.commands, entity, &mut walker);
-        }
-        f.drawings.places()
+    let Ok(drawn) = world.run_system_cached_with(enter_drawings, (hero, &mut *later)) else {
+        return;
     };
     let mut playing = Playing::new(stem.to_owned(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
     // LoadCutscene's pairs, each bound to the actor named by its tag (`BindObjectIdToActorByTag` 0x007E3390, the CALL
@@ -173,6 +190,20 @@ fn load_with(
         bind(later, &ids, &mut playing, state, &mut scripts, &[], &drawn, None);
     });
     cutscenes.playing = Some(playing);
+}
+
+fn enter_drawings(
+    (In(hero), InMut(later)): (In<u32>, InMut<CommandQueue>),
+    mut frame: EnterFrame,
+) -> HashMap<u32, (Entity, Transform)> {
+    if let Some((entity, mut walker)) = frame
+        .objects
+        .entity(hero)
+        .and_then(|e| frame.controlled.get_mut(e).ok())
+    {
+        crate::scripting::performer::stops::hard_stop(&mut frame.commands.rebound_to(later), entity, &mut walker);
+    }
+    frame.drawings.places()
 }
 
 /// A script's cut at its end (`GameModeCutscene::Update` 0x00692C60 answering false): the mode marked finished
@@ -558,10 +589,9 @@ mod tests {
             [(ASKED.to_owned(), Vec::<(String, u32)>::new())],
             "kept for the loader"
         );
-        let Some(install) = crate::test_support::install() else {
-            return;
-        };
-        app.insert_resource(crate::world::level::Install(install))
+        let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/empty-install");
+        let install = paragon_assets::Index::build(&empty, None, None).expect("empty install index");
+        app.insert_resource(Install(std::sync::Arc::new(install)))
             .insert_resource(crate::world::level::AreaToShow(None))
             .init_resource::<ScriptCache>();
         app.update();

@@ -9,23 +9,11 @@ use crate::conversation::dialogue::rules_host::Installed;
 use crate::scripting::{ScriptCache, rules as seam};
 use crate::vector::ToCore;
 use crate::vector::ToGlam;
-use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::ecs::world::CommandQueue;
 use bevy::prelude::*;
 use paragon_core::conversation::participants::{admit, erase, release_effects};
 use paragon_core::conversation::state::ConversationState;
 use paragon_formats::conversation::Cut;
-
-/// What following the conversation's lines reads of the app beside the rules: the clock, the area shown, the drawings a
-/// line's cut binds, and the lines it has seen.
-#[derive(SystemParam)]
-pub(super) struct LineFrame<'w, 's> {
-    time: Res<'w, Time>,
-    shown: Res<'w, crate::world::level::AreaToShow>,
-    drawings: Drawings<'w, 's>,
-    started: Local<'s, Option<LineKey>>,
-    shown_line: Local<'s, Option<LineKey>>,
-}
 
 /// A line's cut made ready to bind, and what its making read of the rules.
 struct LineCut {
@@ -40,7 +28,11 @@ struct LineCut {
 /// the replies held until its timer (`GameModeDialog::Update` 0x0068DDD0 offers them once the cut is finished).
 /// Exclusive: the release, the bind and the participants' changes are rules over the whole world (they run scripts);
 /// the app's writes are queued beside them and applied after, in the order made.
-pub(super) fn follow_dialogue(world: &mut World, frame: &mut SystemState<LineFrame>) {
+pub(super) fn follow_dialogue(
+    world: &mut World,
+    mut started: Local<Option<LineKey>>,
+    mut shown_line: Local<Option<LineKey>>,
+) {
     if !seam::has_rules(world)
         || !world.contains_resource::<crate::world::level::Install>()
         || !world.contains_resource::<ScriptCache>()
@@ -51,7 +43,14 @@ pub(super) fn follow_dialogue(world: &mut World, frame: &mut SystemState<LineFra
     let mut later = CommandQueue::default();
     world.try_resource_scope(|world, mut dialogue: Mut<Dialogue>| {
         world.try_resource_scope(|world, mut cutscenes: Mut<Cutscenes>| {
-            follow_with(world, frame, &mut dialogue, &mut cutscenes, &mut later);
+            follow_with(
+                world,
+                &mut started,
+                &mut shown_line,
+                &mut dialogue,
+                &mut cutscenes,
+                &mut later,
+            );
         });
     });
     later.apply(world);
@@ -60,7 +59,8 @@ pub(super) fn follow_dialogue(world: &mut World, frame: &mut SystemState<LineFra
 /// [`follow_dialogue`] with the dialogue and the cutscenes held out of the world.
 fn follow_with(
     world: &mut World,
-    frame: &mut SystemState<LineFrame>,
+    started: &mut Option<LineKey>,
+    shown_line: &mut Option<LineKey>,
     dialogue: &mut Mut<Dialogue>,
     cutscenes: &mut Mut<Cutscenes>,
     later: &mut CommandQueue,
@@ -75,17 +75,17 @@ fn follow_with(
         dialogue.set_camera_offset(old.offset);
         release(later, old, seam::rules_mut(world), dialogue.participants_mut(), None);
     }
-    let Ok(mut f) = frame.get(world) else {
+    let Some(now) = world.get_resource::<Time>().map(Time::elapsed_secs) else {
         return;
     };
     let Some((file, at, line, owner)) = dialogue.current_line_ref() else {
-        *f.started = None;
-        *f.shown_line = None;
+        *started = None;
+        *shown_line = None;
         return;
     };
-    let new_line = f.shown_line.as_ref().map(|(file, at)| (file.as_str(), *at)) != Some((file, at));
+    let new_line = shown_line.as_ref().map(|(file, at)| (file.as_str(), *at)) != Some((file, at));
     if new_line {
-        *f.shown_line = Some((file.to_owned(), at));
+        *shown_line = Some((file.to_owned(), at));
     }
     // A Skip line's cut never plays (PlayLine passes it over first, 0x007F20E5), nor does a slideshow's line stage
     // anything, cut or none (`ShowLine` 0x0068E476, core's `Playing::stages_line`).
@@ -94,7 +94,7 @@ fn follow_with(
         && line.cut.is_some()
         && line.skip.unwrap_or(0) == 0
         && cutscenes.playing.is_none()
-        && f.started.as_ref().map(|(file, at)| (file.as_str(), *at)) != Some((file, at));
+        && started.as_ref().map(|(file, at)| (file.as_str(), *at)) != Some((file, at));
     let stage_new_line = new_line && staged && cutscenes.playing.is_none();
     if !(try_cut || stage_new_line) {
         return;
@@ -105,8 +105,7 @@ fn follow_with(
     let mut line_cut = None;
     if try_cut {
         let install = world.resource::<crate::world::level::Install>();
-        let key = (file.to_owned(), at);
-        *f.started = Some(key.clone());
+        let key = started.insert((file.to_owned(), at));
         // `GetLineCutResRef` (0x007EFD80): the .cut a CUTR names; "" for a cut of another kind.
         let cut_name = match &line.cut {
             Some(Cut::Named(Some(name))) => name.as_str(),
@@ -137,7 +136,7 @@ fn follow_with(
                     &cut.stage,
                     stage_name,
                     at_speaker,
-                    f.shown.0.as_ref(),
+                    world.resource::<crate::world::level::AreaToShow>().0.as_ref(),
                     hero,
                     speaker_place,
                 );
@@ -160,7 +159,7 @@ fn follow_with(
                 playing.no_voice = line.no_vo_in_game.unwrap_or(0) != 0;
                 dialogue.cut_line_shown(&key.0, at, playing.line_length());
                 if !playing.has_voice_action() {
-                    dialogue.cut_is_silent(&key.0, at, f.time.elapsed_secs());
+                    dialogue.cut_is_silent(&key.0, at, now);
                 }
                 // The cut's .stg is bound only where SetStageByTag succeeded (0x007D2BBC, the find and the store to
                 // +0xC0 after the success path's SetStage); each of its false returns leaves +0xC0 null.
@@ -180,7 +179,9 @@ fn follow_with(
                     owner,
                     at_speaker,
                     speaker,
-                    drawn: f.drawings.places(),
+                    drawn: world
+                        .run_system_cached(|drawings: Drawings| drawings.places())
+                        .expect("drawings only queries components"),
                 });
             }
             Err(e) => warn!("line cut of {file} line {at}: {e}"),
@@ -282,30 +283,40 @@ fn follow_with(
 /// line still speaking): `GameModeDialog::Update` (0x0068DDD0) offers the replies at once where the line's timer has
 /// not (0x0068DE8E) and takes a lone empty continue by itself when no "(Continue.)" is shown (0x0068DED1)
 /// (`Dialogue::cut_finished`). Then the conversation's replies are held while the line's cut has them not yet offered.
-/// Exclusive: the offer runs the conversation's rules (each reply's conditions) over the whole world.
-pub(crate) fn hold_replies(world: &mut World) {
-    let Some(now) = world.get_resource::<Time>().map(Time::elapsed_secs) else {
+/// Offering the replies can execute their NSS conditions.
+pub(crate) fn hold_replies(
+    mut commands: Commands,
+    time: Option<Res<Time>>,
+    cutscenes: Option<Res<Cutscenes>>,
+    dialogue: Option<Res<Dialogue>>,
+    held: Option<ResMut<RepliesHeld>>,
+) {
+    let (Some(time), Some(cutscenes), Some(dialogue)) = (time, cutscenes, dialogue) else {
         return;
     };
-    let (Some(cutscenes), Some(dialogue)) = (world.get_resource::<Cutscenes>(), world.get_resource::<Dialogue>())
-    else {
-        return;
-    };
-    let speaking = dialogue.mode.voice_speaking(now);
+    let speaking = dialogue.mode.voice_speaking(time.elapsed_secs());
     if cutscenes
         .playing
         .as_ref()
         .is_some_and(|playing| playing.line.is_some() && !playing.continued && playing.finished(speaking))
     {
-        world.resource_scope(|world, mut cutscenes: Mut<Cutscenes>| {
-            world.resource_scope(|world, mut dialogue: Mut<Dialogue>| {
-                if let Some(playing) = cutscenes.playing.as_mut() {
-                    playing.continued = true;
-                    dialogue.cut_finished(world, playing.shows_continue());
-                }
-            });
-        });
+        commands.queue(offer_cut_replies);
+    } else if let Some(mut held) = held
+        && held.0 != dialogue.mode.cut_holds_replies()
+    {
+        held.0 = dialogue.mode.cut_holds_replies();
     }
+}
+
+fn offer_cut_replies(world: &mut World) {
+    world.resource_scope(|world, mut cutscenes: Mut<Cutscenes>| {
+        world.resource_scope(|world, mut dialogue: Mut<Dialogue>| {
+            if let Some(playing) = cutscenes.playing.as_mut() {
+                playing.continued = true;
+                dialogue.cut_finished(world, playing.shows_continue());
+            }
+        });
+    });
     let hold = world.resource::<Dialogue>().mode.cut_holds_replies();
     if let Some(mut held) = world.get_resource_mut::<RepliesHeld>()
         && held.0 != hold
