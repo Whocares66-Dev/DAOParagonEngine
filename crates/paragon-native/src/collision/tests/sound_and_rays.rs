@@ -1,0 +1,277 @@
+//! Edge-angle, sound-material, and `RaycastAllRay` tests.
+
+use super::{
+    BOX_DIM, CAPSULE, CHILDREN, CREATURES, Collision, GENERIC, LIST, MASK_PLACEABLES, MMH_NAME, MODEL_MESH_FILE,
+    NODE_SOUND_MATERIAL, NULL, PLACEABLES, REFERENCE, SHAPE_TYPE, STATIC_GEOMETRY, STRUCT, T_STRING, TREE_MASK,
+    TYPE_STRUCT, Template, U8, U32, UNTURNED, VECTOR3, box_part, gff4, level, placeable, root_of_one_child, round_part,
+    spheres,
+};
+
+/// A `.phy` of one box, 1 m each way, in the Placeables group.
+fn box_phy() -> Vec<u8> {
+    let templates: Vec<Template> = vec![
+        (b"root", vec![(CHILDREN, GENERIC | ((LIST | REFERENCE) << 16), 0)], 4),
+        (
+            b"shap",
+            vec![
+                (SHAPE_TYPE, U32, 0),
+                (MASK_PLACEABLES, U8, 4),
+                (TYPE_STRUCT, 2 | (STRUCT << 16), 5),
+            ],
+            17,
+        ),
+        (b"kind", vec![(BOX_DIM, VECTOR3, 0)], 12),
+    ];
+    let mut data = root_of_one_child(&[4]);
+    data.extend_from_slice(&2u32.to_le_bytes());
+    data.push(1);
+    for f in [1.0f32, 1.0, 1.0] {
+        data.extend_from_slice(&f.to_le_bytes());
+    }
+    gff4(*b"PHY ", &templates, &data)
+}
+
+/// A `.mmh` of one top node, with the given MMHNodeSoundMaterial byte or without the field.
+fn mmh(sound_material: Option<u8>) -> Vec<u8> {
+    let mut node = vec![
+        (MMH_NAME, T_STRING, 0),
+        (CHILDREN, GENERIC | ((LIST | REFERENCE) << 16), 4),
+    ];
+    if sound_material.is_some() {
+        node.push((NODE_SOUND_MATERIAL, U8, 8));
+    }
+    let templates: Vec<Template> = vec![
+        (
+            b"MMH ",
+            vec![
+                (MODEL_MESH_FILE, T_STRING, 0),
+                (CHILDREN, GENERIC | ((LIST | REFERENCE) << 16), 4),
+            ],
+            8,
+        ),
+        (b"node", node, 8 + u32::from(sound_material.is_some())),
+    ];
+    let mut data = root_of_one_child(&[NULL, 8]);
+    data.extend_from_slice(&NULL.to_le_bytes());
+    data.extend_from_slice(&NULL.to_le_bytes());
+    data.extend(sound_material);
+    gff4(*b"MMH ", &templates, &data)
+}
+
+/// The sound of what a ray straight down at `x` meets under `mask`.
+fn sound_under(scene: &Collision, x: f32, mask: u32) -> i32 {
+    scene
+        .cast([x, 0.0, 5.0], [x, 0.0, -5.0], mask)
+        .expect("the ray meets the box")
+        .sound
+}
+
+/// The sound a ray gets from a scene of one placeable alone: the box with the given model bytes.
+fn placeable_sound(mmh: &[u8]) -> i32 {
+    let mut scene = Collision::new();
+    scene
+        .add_prop(&box_phy(), mmh, [0.0; 3], [0.0, 0.0, 0.0, 1.0])
+        .expect("the box");
+    sound_under(&scene, 0.0, PLACEABLES)
+}
+
+/// Whenever a ray that asks for the edge angle hits a capsule, the report shall measure the ray's point nearest the
+/// capsule's centre along the capsule's axis, divide it by the ray's end measured the same way, hold the quotient
+/// to the capsule's height either way, and answer the sphere edge angle about the axis' point there.
+/// [RaycastReportAll::onHit 0x00828400: the quotient 0x00828844-0x008288C0, AngleToSphereEdgeDegrees 0x008220D0]
+#[test]
+fn a_capsules_edge_angle_divides_by_the_rays_end_along_the_axis() {
+    type V = [f32; 3];
+    let minus = |a: V, b: V| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let plus = |a: V, b: V| [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+    let times = |a: V, k: f32| [a[0] * k, a[1] * k, a[2] * k];
+    let dot = |a: V, b: V| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let unit = |a: V| times(a, 1.0 / dot(a, a).sqrt());
+    let (radius, height) = (0.5_f32, 4.0_f32);
+    let mut scene = Collision::new();
+    placeable(
+        &mut scene,
+        &[round_part(CAPSULE, [0.0; 3], radius, height)],
+        [0.0; 3],
+        UNTURNED,
+    );
+    // A .phy capsule stands on its shape's position: its own y is the model's -z and its centre is its radius and
+    // half its height above the position (core's `LocalPoseOf`). The ray crosses it off its centre, and ends two
+    // metres along the axis from the centre.
+    let (start, end): (V, V) = ([-5.0, 0.3, 1.5], [5.0, 0.3, 0.5]);
+    let (centre, axis): (V, V) = ([0.0, 0.0, radius + height / 2.0], [0.0, 0.0, -1.0]);
+    let d = minus(end, start);
+    let nearest = |to: V| plus(start, times(d, dot(minus(to, start), d) / dot(d, d)));
+    let along = dot(minus(nearest(centre), centre), axis) / dot(minus(end, centre), axis);
+    assert!(
+        along > -height && along < height,
+        "the quotient is within the height here"
+    );
+    let on_axis = plus(centre, times(axis, along));
+    let edge = plus(on_axis, times(unit(minus(nearest(on_axis), on_axis)), radius));
+    let want = dot(unit(minus(edge, start)), unit(d))
+        .clamp(-1.0, 1.0)
+        .acos()
+        .to_degrees();
+    let hit = scene.cast(start, end, PLACEABLES).expect("the ray hits the capsule");
+    assert!(
+        (hit.edge_angle - want).abs() < 1e-3,
+        "{} against {want}",
+        hit.edge_angle
+    );
+    // Without the division the axis' point is the nearest point's own y, and the angle another.
+    let undivided = plus(centre, times(axis, dot(minus(nearest(centre), centre), axis)));
+    let other_edge = plus(undivided, times(unit(minus(nearest(undivided), undivided)), radius));
+    let other = dot(unit(minus(other_edge, start)), unit(d))
+        .clamp(-1.0, 1.0)
+        .acos()
+        .to_degrees();
+    assert!((other - want).abs() > 1e-2, "the case tells the two apart");
+}
+
+/// `Physics::GetActorSoundMaterial` 0x0081C4F0: an actor whose record has no owner (its +0x4 is 0, 0x0081C511)
+/// gives the record's fourth word, its +0xC (0x0081C54C), whatever the record's other words are.
+#[test]
+fn get_actor_sound_material_of_a_level_actor_is_its_records_fourth_word() {
+    assert_eq!(sound_under(&level(Some([-1, 0, 7, 9])), 0.0, STATIC_GEOMETRY), 9);
+    assert_eq!(sound_under(&level(Some([-1, 0, 1101, 15])), 0.0, STATIC_GEOMETRY), 15);
+    assert_eq!(sound_under(&level(Some([-1, 0, 7, 0])), 0.0, STATIC_GEOMETRY), 0);
+    // No clamp on this path: the word is returned as it is.
+    assert_eq!(sound_under(&level(Some([-1, 0, 7, -3])), 0.0, STATIC_GEOMETRY), -3);
+}
+
+/// `Physics::GetActorSoundMaterial` 0x0081C4F0: an actor with no record (its +0x4 is 0, 0x0081C4F9) gives 0
+/// (0x0081C551).
+#[test]
+fn get_actor_sound_material_of_an_actor_with_no_record_is_zero() {
+    assert_eq!(sound_under(&level(None), 0.0, STATIC_GEOMETRY), 0);
+}
+
+/// `Physics::GetActorSoundMaterial` 0x0081C4F0: an actor whose record has an owner gives the owner's model
+/// Object's +0x2F0 (0x0081C517-0x0081C546, `GetSoundMaterial` 0x005429C0), which `CacheSoundMaterial` 0x00543E70
+/// takes from the top node's blueprint byte, widened without its sign (MOVZX, 0x00543EA0): 200 stays 200. A top
+/// node without the field leaves the byte 0.
+#[test]
+fn get_actor_sound_material_of_a_placeable_is_its_models_sound_material() {
+    assert_eq!(placeable_sound(&mmh(Some(7))), 7);
+    assert_eq!(placeable_sound(&mmh(Some(1))), 1);
+    assert_eq!(placeable_sound(&mmh(Some(200))), 200);
+    assert_eq!(placeable_sound(&mmh(Some(0))), 0);
+    assert_eq!(placeable_sound(&mmh(None)), 0);
+}
+
+/// `GetSoundMaterial` 0x005429C0 answers false for a negative +0x2F0 (0x005429C8) and leaves the caller's slot
+/// unwritten, so `GetActorSoundMaterial` gives the 0 it set first (0x0081C51A). The cache is only ever written
+/// unsigned (MOVZX, 0x00543EA0), and a model with no top node never caches one (0x00543E78): its placeable gives 0.
+#[test]
+fn get_sound_material_of_a_model_with_no_top_node_is_zero() {
+    let templates: Vec<Template> = vec![(
+        b"MMH ",
+        vec![
+            (MODEL_MESH_FILE, T_STRING, 0),
+            (CHILDREN, GENERIC | ((LIST | REFERENCE) << 16), 4),
+        ],
+        8,
+    )];
+    let mut data = NULL.to_le_bytes().to_vec();
+    data.extend_from_slice(&NULL.to_le_bytes());
+    assert_eq!(placeable_sound(&gff4(*b"MMH ", &templates, &data)), 0);
+}
+
+/// `Physics::GetActorSoundMaterial` 0x0081C4F0: an owner with no model Object (either lookup null, 0x0081C52B,
+/// 0x0081C538) leaves the result the 0 it was set to (0x0081C51A).
+#[test]
+fn get_actor_sound_material_of_a_placeable_with_no_model_is_zero() {
+    assert_eq!(placeable_sound(&[]), 0);
+    assert_eq!(placeable_sound(b"not a model"), 0);
+}
+
+/// `Physics::GetActorSoundMaterial` 0x0081C4F0 is asked for the actor of the shape the ray met
+/// (`RaycastReportClosest::onHit` 0x00821F10): in one scene the level's box answers with its record's word and
+/// the placeable's with its model's material, neither with the other's.
+#[test]
+fn get_actor_sound_material_is_of_the_actor_the_ray_met() {
+    let mut scene = level(Some([-1, 0, 7, 9]));
+    let prop = scene
+        .add_prop(&box_phy(), &mmh(Some(4)), [10.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0])
+        .expect("the box");
+    let both = STATIC_GEOMETRY | PLACEABLES;
+    let level_hit = scene
+        .cast([0.0, 0.0, 5.0], [0.0, 0.0, -5.0], both)
+        .expect("the level's box");
+    assert_eq!((level_hit.prop, level_hit.sound), (None, 9));
+    let prop_hit = scene
+        .cast([10.0, 0.0, 5.0], [10.0, 0.0, -5.0], both)
+        .expect("the placeable's box");
+    assert_eq!((prop_hit.prop, prop_hit.sound), (Some(prop), 4));
+}
+
+/// `PhysicsScene::RaycastAllRay` 0x0082E830 puts the caller's mask into the first word of the scene's groups mask
+/// (0x0082E8F4, the other words 0) under the AND filter (`PushFilter` 0x0082E904): a shape is reported when its
+/// bits share a bit with the mask, and not when they share none, though it lies across the ray.
+#[test]
+fn raycast_all_ray_reports_only_the_shapes_whose_bits_share_one_with_the_mask() {
+    let mut scene = Collision::new();
+    spheres(&mut scene, &[[10.0, 0.0, 0.0]]);
+    let prop = placeable(
+        &mut scene,
+        &[box_part(PLACEABLES, [0.0; 3], [1.0; 3])],
+        [20.0, 0.0, 0.0],
+        UNTURNED,
+    );
+    let cast = |mask| scene.cast_all_front([0.0; 3], [40.0, 0.0, 0.0], mask, 8);
+
+    let trees = cast(STATIC_GEOMETRY);
+    assert_eq!(trees.len(), 1, "only the tree has 0x20: {trees:?}");
+    assert_eq!((trees[0].prop, trees[0].bits0), (None, TREE_MASK));
+    let props = cast(PLACEABLES);
+    assert_eq!(props.len(), 1, "only the placeable has 0x4: {props:?}");
+    assert_eq!(props[0].prop, Some(prop));
+    assert_eq!(cast(STATIC_GEOMETRY | PLACEABLES).len(), 2);
+    assert!(
+        cast(CREATURES).is_empty(),
+        "a mask neither shares a bit with meets nothing"
+    );
+}
+
+/// `PhysicsScene::RaycastAllRay` 0x0082E830 asks for shapesType 3 (static and dynamic, 0x0082E931) in every group
+/// (-1, 0x0082E92F): one ray reports the level's static box and a placeable's shape both.
+#[test]
+fn raycast_all_ray_reports_the_levels_shapes_and_the_placeables_both() {
+    let mut scene = level(None);
+    let prop = placeable(
+        &mut scene,
+        &[box_part(PLACEABLES, [0.0; 3], [1.0; 3])],
+        [10.0, 0.0, 0.0],
+        UNTURNED,
+    );
+    let hits = scene.cast_all_front([-20.0, 0.0, 0.0], [40.0, 0.0, 0.0], STATIC_GEOMETRY | PLACEABLES, 8);
+    let mut owners: Vec<Option<u32>> = hits.iter().map(|h| h.prop).collect();
+    owners.sort();
+    assert_eq!(owners, vec![None, Some(prop)], "{hits:?}");
+}
+
+/// `PhysicsScene::RaycastAllRay` 0x0082E830 casts from the origin along the direction with maxDist FLT_MAX (the
+/// float at 0x00AF0D18, 0x0082E913): a shape kilometres out, past any level, is still reported on a ray as long as
+/// the cursor's, and one behind the origin is not. (Kept within 8 km: the cast steps past each hit by a millimetre,
+/// which a float still resolves there.)
+#[test]
+fn raycast_all_ray_reaches_far_ahead_and_not_behind() {
+    let mut scene = Collision::new();
+    spheres(&mut scene, &[[-10.0, 0.0, 0.0], [5_000.0, 0.0, 0.0]]);
+    let hits = scene.cast_all_front([0.0; 3], [100_000.0, 0.0, 0.0], TREE_MASK, 8);
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert!((hits[0].point[0] - 4_999.0).abs() < 0.1, "the far sphere: {hits:?}");
+}
+
+/// `PhysicsScene::RaycastAllRay` 0x0082E830 is raycastAllShapes (scene slot 0x1B8, 0x0082E93D): every shape the
+/// ray meets under the mask is reported, not only the nearest.
+#[test]
+fn raycast_all_ray_reports_every_shape_the_ray_meets() {
+    let mut scene = Collision::new();
+    spheres(&mut scene, &[[10.0, 0.0, 0.0], [20.0, 0.0, 0.0], [30.0, 0.0, 0.0]]);
+    let hits = scene.cast_all_front([0.0; 3], [40.0, 0.0, 0.0], TREE_MASK, 8);
+    let mut met: Vec<f32> = hits.iter().map(|h| h.point[0].round()).collect();
+    met.sort_by(f32::total_cmp);
+    assert_eq!(met, vec![9.0, 19.0, 29.0], "{hits:?}");
+}
