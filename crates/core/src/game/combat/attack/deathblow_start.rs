@@ -2,6 +2,7 @@
 
 use crate::TABLE_APPEARANCE;
 use crate::game::Game;
+use crate::game::combat::attack::combat_anim_table::CombatAnimTable;
 use crate::game::combat::attack::deathblow_sync_position;
 use crate::game::effects::death;
 use crate::world::World;
@@ -24,9 +25,15 @@ pub fn combat_humanoid(world: &World, tables: &dyn Data, creature: u32) -> bool 
 
 /// [`combat_humanoid`] of an apr_base row.
 pub fn combat_humanoid_look(tables: &dyn Data, appearance: i32) -> bool {
-    tables
-        .m2da_string(TABLE_APPEARANCE, "CombatModelTree", appearance, "")
-        .is_some_and(|tree| tree.contains("combat_humanoid"))
+    is_humanoid_tree(combat_model_tree(tables, appearance).as_deref())
+}
+
+fn combat_model_tree(tables: &dyn Data, appearance: i32) -> Option<String> {
+    tables.m2da_string(TABLE_APPEARANCE, "CombatModelTree", appearance, "")
+}
+
+fn is_humanoid_tree(tree: Option<&str>) -> bool {
+    tree.is_some_and(|tree| tree.contains("combat_humanoid"))
 }
 
 /// What [`deathblow_choice`] answers where the start handler refuses (the weapon class test): no kill, no clip.
@@ -96,15 +103,14 @@ pub fn deathblow_choice(
         return choice(kind, script_placement(kind), victim, "the script's row".into());
     }
     let data = game.tables();
-    let piercing = match crate::game::items::equipment::main_hand_piercing(game.world, game.tables(), attacker)
-        .or(standin.map(|s| s.0))
-    {
-        Some(PIERCING_BLUNT) => 0,
-        Some(PIERCING_BLADE) => 1,
-        // The class test (0x00745F29..0x00745F3D): a main hand with no item, or one whose PiercingType (0x007532A0) is
-        // neither 1 nor 2, ends the handler there (0x00746456: answer 0), no kill and no clip.
-        other => return choice(DEATHBLOW_REFUSED, 0, None, format!("main-hand PiercingType {other:?}")),
-    };
+    let piercing =
+        match crate::game::items::equipment::main_hand_piercing(game.world, data, attacker).or(standin.map(|s| s.0)) {
+            Some(PIERCING_BLUNT) => 0,
+            Some(PIERCING_BLADE) => 1,
+            // The class test (0x00745F29..0x00745F3D): a main hand with no item, or one whose PiercingType (0x007532A0) is
+            // neither 1 nor 2, ends the handler there (0x00746456: answer 0), no kill and no clip.
+            other => return choice(DEATHBLOW_REFUSED, 0, None, format!("main-hand PiercingType {other:?}")),
+        };
     let style = match crate::game::items::equipment::weapon_style(game.world, attacker) {
         0 => standin.map_or(0, |(_, wield)| wield),
         style => style,
@@ -136,18 +142,19 @@ pub fn deathblow_choice(
     // The target's apr_base row: the script world's, else the host's (a template with no Appearance field leaves the
     // world's at 0).
     let appearance = Some(o.appearance).filter(|a| *a != 0).or(target_look).unwrap_or(0);
-    let neck = data
-        .m2da_string(TABLE_APPEARANCE, "Neck_Model", appearance, "")
-        .is_some_and(|n| !n.is_empty());
-    let partsbased = i32::from(gore && neck);
+    let partsbased = i32::from(
+        gore && data
+            .m2da_string(TABLE_APPEARANCE, "Neck_Model", appearance, "")
+            .is_some_and(|n| !n.is_empty()),
+    );
     let (mut position, mut look) = (0, 0);
-    if !combat_humanoid_look(game.tables(), appearance) {
+    let tree = combat_model_tree(data, appearance);
+    if !is_humanoid_tree(tree.as_deref()) {
         match data
             .m2da_int(TABLE_APPEARANCE, "ValidDeathBlows", appearance, "")
             .unwrap_or(-1)
         {
             v if v < 0 => {
-                let tree = data.m2da_string(TABLE_APPEARANCE, "CombatModelTree", appearance, "");
                 return choice(
                     0,
                     0,
@@ -159,8 +166,7 @@ pub fn deathblow_choice(
                 look = 1;
                 // At least the first spot: `max(FindDeathblowSyncPlacement, 1)` (0x00746069-0x00746071).
                 position =
-                    deathblow_sync_position::deathblow_position_of(game.world, game.tables(), attacker, t, appearance)
-                        .max(1);
+                    deathblow_sync_position::deathblow_position_of(game.world, data, attacker, t, appearance).max(1);
             }
             v => look = v,
         }
@@ -189,8 +195,9 @@ fn sync_death_match(
     let second = [position as u32, look as u32, wield as u32];
     let third = [partsbased as u32];
     let key = table.pack_key_from_lists([&first, &second, &third]) as i32;
-    let n = table.rows(key).len();
-    let row = table.pick_random_row(key, rand);
+    let rows = table.rows(key);
+    let n = rows.len();
+    let row = CombatAnimTable::pick_from_rows(rows, rand);
     let key = format!(
         "Partsbased {partsbased} PiercingType {piercing} Position {position} Appearance {look} WeaponWield {wield}: {n} rows"
     );

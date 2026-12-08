@@ -87,6 +87,7 @@ pub fn set_combat_state(game: &mut Game<'_>, o: u32, value: i32) {
     if state.is_in_combat() {
         enter(game, o);
     } else {
+        x.combat.set_attack_target(None);
         leave(game, o);
     }
     ai_level::update_ai_level(game.world, o);
@@ -139,9 +140,6 @@ fn enter(game: &mut Game<'_>, o: u32) {
 
 /// `CCCreature::LeaveCombat` (0x006ABBF0).
 fn leave(game: &mut Game<'_>, o: u32) {
-    if let Some(x) = game.world.creature_mut(o) {
-        x.combat.set_attack_target(None);
-    }
     let me = Readiness::of(game.world, game.tables(), o);
     if !me.humanoid {
         if !me.busy {

@@ -207,26 +207,27 @@ fn blend_tree(tables: &dyn Data, ability: i32) -> Option<String> {
 /// [`CreatureData::ability_gui`](crate::game::combat::CreatureData). `SwitchModalAbilityOff`
 /// ([`switch_modal_off`](crate::game::combat::modal::switch_modal_off)) is another path with no hand test.
 pub fn set_modal_ability(game: &mut Game<'_>, creature: u32, ability: i32, on: bool, quiet: bool) {
-    if game.world.creature(creature).is_none() {
-        return;
-    }
-    let tree = blend_tree(game.tables(), ability);
-    let hands_allow = held_items_allow_tree(game.world, game.tables(), creature);
     let Some(c) = game.world.creature_mut(creature) else {
         return;
     };
-    let listed = c.modal.contains(&ability);
-    let changed = on != listed;
-    if on && changed {
-        c.modal.push(ability);
-    } else if changed {
+    let changed = if !on {
+        let count = c.modal.len();
         c.modal.retain(|&a| a != ability);
-    }
+        c.modal.len() != count
+    } else if c.modal.contains(&ability) {
+        false
+    } else {
+        c.modal.push(ability);
+        true
+    };
     // A call that changed nothing still tells the interface, with INT_MIN (the jumps at 0x0071DBBD and 0x0071DC2C past
     // the tree to the call, 0x0071DAD2): SetAbilityGuiAttribute (0x00719A40) stores what it is given in the instance's
     // Status (Attribute<int>::Set), so a repeat of the state it is in leaves INT_MIN there.
     let value = if changed { i32::from(on) } else { i32::MIN };
-    if changed && let Some(tree) = tree.filter(|_| hands_allow) {
+    if changed
+        && let Some(tree) = blend_tree(game.tables(), ability)
+        && held_items_allow_tree(game.world, game.tables(), creature)
+    {
         queue_blend_tree(game, creature, tree, on, quiet);
     }
     set_ability_gui_status(game.world, game.tables(), creature, ability, value); // CALL 0x0071DCA8
@@ -236,7 +237,7 @@ pub fn set_modal_ability(game: &mut Game<'_>, creature: u32, ability: i32, on: b
 /// its stats hold party data and an instance of `ability`.
 pub(crate) fn set_ability_gui_status(world: &mut World, data: &dyn Data, creature: u32, ability: i32, value: i32) {
     let has_party_data = quickbar::has_party_data(world, creature);
-    let found = crate::game::combat::ability::find_instance(world, data, creature, ability);
+    let found = has_party_data && crate::game::combat::ability::find_instance(world, data, creature, ability);
     if let Some(c) = world.creature_mut(creature) {
         c.set_ability_gui_attribute(has_party_data, found, ability, value);
     }
@@ -271,27 +272,21 @@ pub fn cancel_auto_modals(game: &mut Game<'_>, creature: u32) {
 fn shapechange_ability(world: &World, creature: u32) -> i32 {
     world.effects(creature).map_or(0, |o| {
         o.valid()
-            .filter(|e| {
-                e.ability != 0
+            .find(|e| {
+                e.kind == TYPE_SHAPECHANGE
+                    && e.ability != 0
                     && !matches!(
                         e.duration_type,
                         DURATION_INSTANT | crate::game::effects::DURATION_INNATE | crate::game::effects::DURATION_DEATH
                     )
-                    && !matches!(e.kind, 4 | 6 | 10)
             })
-            .find(|e| e.kind == TYPE_SHAPECHANGE)
             .map_or(0, |e| e.ability)
     })
 }
 
-/// The creature's `i`th mode switched on now, in the order the check walks them.
-fn nth_mode(world: &World, creature: u32, i: usize) -> Option<i32> {
-    world.creature(creature).and_then(|o| o.modal.get(i).copied())
-}
-
 /// `0x0071DEE0`: the creature's modal abilities switched off by the rules of the module's head.
 ///
-/// The modal abilities are walked in the order they were switched on, the list read again at each step (a switch-off
+/// The modal abilities are walked in the order they were switched on, the list read again after each event (a switch-off
 /// during the walk moves the later ones up and the next is passed over, as the exe's index walk does).
 pub(crate) fn check_modal_abilities(
     game: &mut Game<'_>,
@@ -315,10 +310,12 @@ pub(crate) fn check_modal_abilities(
     } else {
         0
     };
+    if !auto_cancel && group == 0 && shape == 0 {
+        return;
+    }
     // The column values the exe keeps across the walk (param_3 and local_24, 0 at first).
     let (mut auto, mut other_group) = (0, 0);
-    let mut i = 0;
-    while let Some(modal) = nth_mode(game.world, creature, i) {
+    let mut should_cancel = |modal| {
         let by_auto = auto_cancel && {
             if let Some(v) = abi_base::auto_cancel(data, modal) {
                 auto = v;
@@ -331,11 +328,20 @@ pub(crate) fn check_modal_abilities(
             }
             other_group == group
         };
-        let by_shape = !by_auto && !by_group && shapechange && shape != 0 && modal != shape;
-        if by_auto || by_group || by_shape {
-            switch_modal_off(game, creature, modal);
-        }
-        i += 1;
+        let by_shape = !by_auto && !by_group && shape != 0 && modal != shape;
+        by_auto || by_group || by_shape
+    };
+    let mut i = 0;
+    while let Some((offset, modal)) = game.world.creature(creature).and_then(|c| {
+        c.modal
+            .get(i..)?
+            .iter()
+            .copied()
+            .enumerate()
+            .find(|&(_, modal)| should_cancel(modal))
+    }) {
+        switch_modal_off(game, creature, modal);
+        i += offset + 1;
     }
 }
 

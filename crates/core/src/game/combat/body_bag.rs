@@ -43,21 +43,15 @@ pub(crate) fn get_creature_body_bag(world: &World, creature: u32) -> u32 {
 /// money first (the count at +0xBF0), then a droppable item (`CCItem::IsDroppableByte` `0x006A4440`, item +0x4B0) in
 /// the equipment (+0xBE0), then one in the inventory (+0xBF0).
 pub(crate) fn has_loot(world: &World, o: &crate::world::state::object::Object) -> bool {
-    world.money(o.id) > 0
-        || world
-            .backpack(o.id)
-            .iter()
-            .chain(world.holdings(o.id).into_iter().flat_map(|h| h.equipped.values()))
-            .chain(world.holdings(o.id).into_iter().flat_map(|h| h.weapon_sets.values()))
-            .any(|&i| world.item(i).is_some_and(|i| i.droppable))
-}
+    let pack = world.pack_of(o.id);
+    let holdings = world.holdings(pack);
+    let droppable = |&id: &u32| world.item(id).is_some_and(|item| item.droppable);
+    if holdings.is_some_and(|h| h.purse.money > 0 || h.inventory.iter().any(droppable)) {
+        return true;
+    }
 
-/// The name LocString slot 0x130 (0x0074CFC0) copies to the bag, the creature's (+0xD4) whole: its text and its strref,
-/// as its template's read gave them (`CCObject::ReadFields` 0x0069AAD0) or SetName and SetLocName changed them.
-fn bag_name(world: &World, creature: u32) -> (Option<String>, Option<i32>) {
-    world
-        .get(creature)
-        .map_or((None, None), |c| (c.name.text.clone(), c.name.strref))
+    let equipment = if pack == o.id { holdings } else { world.holdings(o.id) };
+    equipment.is_some_and(|h| h.equipped.values().chain(h.weapon_sets.values()).any(droppable))
 }
 
 /// SpawnBodyBag, as `CCCreature::ForScript_SpawnBodyBag` (`0x006A91E0`, read here): first, whatever follows, a
@@ -71,8 +65,8 @@ fn bag_name(world: &World, creature: u32) -> (Option<String>, Option<i32>) {
 /// bag is moved to the creature's place (`SetPosition` 0x00695540) and given its orientation vector as it is
 /// (`SetOrientation` 0x00694CE0 copies +0x130), made interactive (`SetObjectInteractive(1)` 0x0069BA70); the creature
 /// keeps its body bag (+0x790) and the bag its creature (+0x664 on the placeable: its container's `lootable_object`).
-/// Nothing moves into it here (the bag's slot 0x130 only copies the creature's name, lib-agent-2's reading;
-/// `bag_name`): the creature's droppable items, backpack then worn, and its money go into the bag when it is opened or
+/// Nothing moves into it here (the bag's slot 0x130 only copies the creature's name): the creature's droppable items,
+/// backpack then worn, and its money go into the bag when it is opened or
 /// the corpse decays (0x006B9620; decay.rs). Nothing for a creature in no area. The bag is the script world's: drawing
 /// it is the host's.
 pub(crate) fn spawn_body_bag(game: &mut Game<'_>, creature: u32, force: bool) {
@@ -82,7 +76,6 @@ pub(crate) fn spawn_body_bag(game: &mut Game<'_>, creature: u32, force: bool) {
     if decay::behaviour(game.world, game.tables(), creature) == decay::BEHAVIOUR_SHORT_DELAY {
         decay::set_decay_delay(game.world, creature, 1000.0);
     }
-    let name = bag_name(game.world, creature);
     let world = &mut *game.world;
     let (Some(o), Some(place)) = (world.get(creature), world.place(creature)) else {
         return;
@@ -94,11 +87,16 @@ pub(crate) fn spawn_body_bag(game: &mut Game<'_>, creature: u32, force: bool) {
     let recorded = world.creature(creature).map_or(OBJECT_INVALID, recorded_body_bag);
     if !force
         && !(world.creature_dead(creature)
-            && (has_loot(world, o) || recorded != OBJECT_INVALID)
-            && !decay::pooled(world, creature))
+            && !decay::pooled(world, creature)
+            && (recorded != OBJECT_INVALID || has_loot(world, o)))
     {
         return;
     }
+    // `GetPlaceableById` answering null (0x006A92EA `JZ 0x006A9370`): nothing more.
+    if recorded != OBJECT_INVALID && !world.get(recorded).is_some_and(|b| b.kind == ObjectType::Placeable) {
+        return;
+    }
+    let (text, strref) = (o.name.text.clone(), o.name.strref);
     let (area, position, orientation) = (place.area, place.position, place.orientation);
     let bag = if recorded == OBJECT_INVALID {
         let bag = world.add(ObjectType::Placeable, BODY_BAG, BODY_BAG, area, position);
@@ -109,11 +107,8 @@ pub(crate) fn spawn_body_bag(game: &mut Game<'_>, creature: u32, force: bool) {
             b.script = BODY_BAG_SCRIPT.to_owned();
         }
         bag
-    } else if world.get(recorded).is_some_and(|b| b.kind == ObjectType::Placeable) {
-        recorded
     } else {
-        // `GetPlaceableById` answering null (0x006A92EA `JZ 0x006A9370`): nothing more.
-        return;
+        recorded
     };
     // `CCObject::AddInteractiveEffect` on the creature (0x006A92F2), first: its slot 0x94 decides (a dead, interactive
     // creature with something to loot shows the marker).
@@ -143,6 +138,5 @@ pub(crate) fn spawn_body_bag(game: &mut Game<'_>, creature: u32, force: bool) {
     shimmer::set_object_interactive(game, bag, true);
     // Slot 0x130 (0x0074CFC0) copies the creature's name to the bag, so the loot panel is titled with it and keeps
     // it after the corpse has decayed.
-    let (text, strref) = name;
     placeables::for_script_set_loc_name(game.world, bag, text, strref);
 }

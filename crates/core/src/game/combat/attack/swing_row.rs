@@ -22,7 +22,7 @@ use crate::game::combat::attack::{RESULT_BACKSTAB, RESULT_HIT, RESULT_MISS};
 use crate::game::swing::{NO_LIST_ANSWER, SWING_TABLE};
 use crate::random::Randoms;
 use crate::world::game::Data;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 /// Table 104's columns as `CSSubActionHandler::Initialize` (0x007AB8D0, the `Load` call at 0x007ABC79) hands them: the
 /// first field WeaponWield (0x1DE44006), the second AttackerResult (0xE4D64BCE), the third none (TargetResult is never
@@ -113,6 +113,7 @@ impl CombatAnimPicker {
 pub fn swing_animations(data: &dyn Data) -> Vec<i32> {
     let count = data.m2da_rows(SWING_TABLE, "").unwrap_or(0);
     let mut animations = Vec::new();
+    let mut seen = HashSet::new();
     for row in 1..count {
         if data.m2da_int(SWING_TABLE, SWING_COLUMNS[0][0], row, "").is_none() {
             continue;
@@ -122,7 +123,7 @@ pub fn swing_animations(data: &dyn Data) -> Vec<i32> {
             Some(RESULT_HIT | RESULT_MISS | RESULT_BACKSTAB)
         ) {
             let animation = data.m2da_int(SWING_TABLE, "AttackerAnimation", row, "").unwrap_or(0);
-            if !animations.contains(&animation) {
+            if seen.insert(animation) {
                 animations.push(animation);
             }
         }

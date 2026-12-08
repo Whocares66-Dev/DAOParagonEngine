@@ -28,8 +28,12 @@
 
 use crate::ai::ai_slice;
 use crate::game::Game;
-use crate::scripting::delivery::through_functions;
+use crate::game::combat::CreatureData;
 use crate::world::properties::TOTAL;
+use crate::world::properties::set::CreatureProperties;
+use crate::world::state::object::place::Place;
+use crate::world::state::object::{Object, ObjectType};
+use crate::world::state::object_table::Objects;
 
 /// `PROPERTY_SIMPLE_THREAT_DECREASE_RATE`: the threat every entry gains each second, negative (-0.5 by the scripts'
 /// `AS_SetCommonStats`); the property's total, its modifier counted (`UpdateThreatTable` 0x006AB679).
@@ -136,12 +140,12 @@ impl ThreatTable {
         self.entries.clear();
     }
 
-    /// `ThreatTable::UpdateAndSort` (0x00741AC0): every threat moved by `by`, floored at 0; every proximity the next of
-    /// `proximities`, entry by entry; the table sorted.
-    fn cool_and_sort(&mut self, by: f32, proximities: impl IntoIterator<Item = f32>) {
-        for (entry, proximity) in self.entries.iter_mut().zip(proximities) {
+    /// `ThreatTable::UpdateAndSort` (0x00741AC0): every threat moved by `by`, floored at 0, and every proximity
+    /// recomputed for its enemy before sorting the table.
+    fn cool_and_sort(&mut self, by: f32, mut enemy_proximity: impl FnMut(u32) -> f32) {
+        for entry in &mut self.entries {
             entry.threat = floor_at_zero(entry.threat + by);
-            entry.proximity = proximity;
+            entry.proximity = enemy_proximity(entry.enemy);
         }
         self.sort();
     }
@@ -189,38 +193,44 @@ fn floor_at_zero(v: f32) -> f32 {
 /// update's statue block, which the creature's turn decides): only while its combat state is not 0, dead or alive (the
 /// one test, 0x006AB62C); the update's milliseconds are the creature's own timer's once the pass has given it its time.
 pub fn threat_update(game: &mut Game<'_>, id: u32, ms: f32) {
-    through_functions(game, |f| {
-        crate::world::properties::read_property_tables(f.game.world, f.game.tables());
-    });
+    crate::world::properties::read_property_tables(game.world, game.tables());
     let world = &mut *game.world;
     let ms = world.update_ms(id, ms);
-    let (Some(_), Some(place), Some(properties)) = (world.get(id), world.place(id), world.properties(id)) else {
+    let Some(entity) = world.entity_of(id) else { return };
+    let ecs = world.ecs_mut();
+    let (Some(_), Some(place), Some(properties), Some(c)) = (
+        ecs.get::<Object>(entity),
+        ecs.get::<Place>(entity),
+        ecs.get::<CreatureProperties>(entity),
+        ecs.get::<CreatureData>(entity),
+    ) else {
         return;
     };
-    let Some(c) = world.creature(id) else { return };
     if c.combat.threat().is_empty() || c.combat.state().is_out() {
         return;
     }
     // The seconds (`secs_of_ms`, 0x006AB6A3) times the rate, a float (0x006AB6BB-0x006AB6BF).
     let by = ai_slice::secs_of_ms(ms) * properties.value(THREAT_DECREASE_RATE, TOTAL);
     let at = place.position;
+    // Keep the entries' allocation while releasing the creature borrow for the enemy lookups.
+    let mut table = std::mem::take(ecs.get_mut::<CreatureData>(entity).unwrap().combat.threat_mut());
     // Only a creature (`GetCreatureById` at 0x00741B7E) is hated for being close; anything else, and an id no object
     // has, gets 0.
-    let proximities: Vec<f32> = c
+    let ecs = world.ecs();
+    let objects = ecs.resource::<Objects>();
+    table.cool_and_sort(by, |enemy| {
+        objects
+            .entity(enemy)
+            .filter(|&enemy| ecs.get::<Object>(enemy).is_some_and(|o| o.kind == ObjectType::Creature))
+            .and_then(|enemy| ecs.get::<Place>(enemy))
+            .map_or(0.0, |place| proximity(at, place.position))
+    });
+    *world
+        .ecs_mut()
+        .get_mut::<CreatureData>(entity)
+        .unwrap()
         .combat
-        .threat()
-        .entries
-        .iter()
-        .map(|e| {
-            world
-                .place(e.enemy)
-                .filter(|_| crate::game::combat::is_creature(world, e.enemy))
-                .map_or(0.0, |x| proximity(at, x.position))
-        })
-        .collect();
-    if let Some(o) = world.creature_mut(id) {
-        o.combat.threat_mut().cool_and_sort(by, proximities);
-    }
+        .threat_mut() = table;
 }
 
 /// How much an enemy at `enemy` is hated for being close to a creature at `at` (0x00741B90-0x00741C39): the flat

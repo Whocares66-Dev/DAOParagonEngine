@@ -142,6 +142,7 @@ pub fn in_striking_reach(world: &World, tables: &dyn Data, attacker: u32, target
     }
     let point = melee_ring::striking_point(world, target, a.position);
     let d = perception::distance_2d(a.position, point);
-    let within = reach(world, tables, attacker, target) + STRIKING_EXTRA;
+    let spaces = space_of_target(world, tables, attacker) + per_space(world, tables, target);
+    let within = spaces + MELEE_REACH + STRIKING_EXTRA;
     within.partial_cmp(&d) != Some(std::cmp::Ordering::Less)
 }

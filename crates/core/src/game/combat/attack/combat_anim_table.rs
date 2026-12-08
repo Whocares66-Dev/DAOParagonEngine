@@ -109,7 +109,11 @@ impl CombatAnimTable {
                 })
                 .collect()
         });
-        Self::filed(widths, rows.iter().cloned())
+        Self::filed(
+            widths,
+            rows.iter()
+                .map(|(row, values)| (*row, values.each_ref().map(Vec::as_slice))),
+        )
     }
 
     /// `Load`'s filing (0x00A3B240, from its row loop on): each row under its own packed key (the requirements' map,
@@ -122,7 +126,7 @@ impl CombatAnimTable {
     /// - each of its third field's columns (`SplitKey` 0x00A3AD20) shares a bit with the requirement's, the AND above 0
     ///   as an int (`TEST` / `JG` at 0x00A3B6AA), or equals it, or is set where the requirement's is 0
     ///   (0x00A3B6AA..0x00A3B726).
-    fn filed(widths: [Vec<u32>; 3], rows: impl IntoIterator<Item = (i32, [Vec<u32>; 3])>) -> Self {
+    fn filed<T: AsRef<[u32]>>(widths: [Vec<u32>; 3], rows: impl IntoIterator<Item = (i32, [T; 3])>) -> Self {
         let bits = std::array::from_fn(|field| widths[field].iter().fold(0u32, |sum, w| sum.wrapping_add(*w)));
         let mut table = Self {
             widths,
@@ -131,7 +135,7 @@ impl CombatAnimTable {
         };
         let mut by_requirement: BTreeMap<i32, Vec<i32>> = BTreeMap::new();
         for (row, values) in rows {
-            let key = table.pack_key_from_lists([&values[0], &values[1], &values[2]]) as i32;
+            let key = table.pack_key_from_lists(values.each_ref().map(AsRef::as_ref)) as i32;
             by_requirement.entry(key).or_default().push(row);
         }
         let keys = |field: usize| {
@@ -145,13 +149,13 @@ impl CombatAnimTable {
                 for first in keys(0) {
                     for (&required, rows) in &by_requirement {
                         let [req_first, req_second, req_third] = table.unpack_key(required as u32);
-                        let candidate = table.split_key(2, third);
-                        let wanted = table.split_key(2, req_third);
-                        let third_meets = candidate
-                            .iter()
-                            .zip(&wanted)
-                            .all(|(&c, &r)| (c & r) as i32 > 0 || r == c || (c != 0 && r == 0));
-                        if first & req_first == req_first && req_second == second && third_meets {
+                        if first & req_first == req_first
+                            && req_second == second
+                            && table
+                                .split_key(2, third)
+                                .zip(table.split_key(2, req_third))
+                                .all(|(c, r)| (c & r) as i32 > 0 || r == c || (c != 0 && r == 0))
+                        {
                             filed
                                 .entry(table.pack_key(first, second, third) as i32)
                                 .or_default()
@@ -198,15 +202,12 @@ impl CombatAnimTable {
 
     /// `CombatAnimTable::SplitKey` (0x00A3AD20): field `field`'s `value` split back into its columns' values, each
     /// shifted down as an int and masked to its column's width.
-    fn split_key(&self, field: usize, value: u32) -> Vec<u32> {
+    fn split_key(&self, field: usize, value: u32) -> impl Iterator<Item = u32> + '_ {
         let mut bits = self.bits[field];
-        self.widths[field]
-            .iter()
-            .map(|&width| {
-                bits = bits.wrapping_sub(width);
-                (value as i32).wrapping_shr(bits) as u32 & low_mask(width)
-            })
-            .collect()
+        self.widths[field].iter().map(move |&width| {
+            bits = bits.wrapping_sub(width);
+            (value as i32).wrapping_shr(bits) as u32 & low_mask(width)
+        })
     }
 
     /// `CombatAnimTable::PackKeyFromLists` (0x00A3A440): each field's values packed by its own widths
@@ -225,7 +226,11 @@ impl CombatAnimTable {
     /// no draw (`CMP ESI,0x1 / JBE` at 0x00A3A4CC skips the `rand()` call); more, the row at `rand() % n` (`DIV ESI`
     /// 0x00A3A4D5).
     pub fn pick_random_row(&self, key: i32, rand: &mut dyn FnMut() -> u32) -> i32 {
-        match self.rows(key) {
+        Self::pick_from_rows(self.rows(key), rand)
+    }
+
+    pub(super) fn pick_from_rows(rows: &[i32], rand: &mut dyn FnMut() -> u32) -> i32 {
+        match rows {
             [] => 0,
             [row] => *row,
             list => list[rand() as usize % list.len()],

@@ -74,11 +74,12 @@ impl World {
     /// camera following the attacker. The controller's count is the cast's play's (its flag 5,
     /// `carry_out/step/play_animation.rs`).
     pub fn deathblow_begun(&mut self, attacker: u32, placement: i32) {
-        self.interface_mut().time_scale.acquire(attacker);
+        let interface = self.interface_mut();
+        interface.time_scale.acquire(attacker);
         if placement == 0 {
             return;
         }
-        self.interface_mut().camera_followed.push(attacker);
+        interface.camera_followed.push(attacker);
         if let Some(c) = current_deathblow(self, attacker) {
             if c.flags.len() <= FLAG_FOLLOWED {
                 c.flags.resize(FLAG_FOLLOWED + 1, false);
@@ -96,10 +97,11 @@ impl World {
         if !crate::game::combat::is_creature(self, attacker) {
             return;
         }
+        let interface = self.interface_mut();
         if done.flags.get(FLAG_FOLLOWED).copied().unwrap_or(false) {
-            self.interface_mut().camera_followed.retain(|&c| c != attacker);
+            interface.camera_followed.retain(|&c| c != attacker);
         }
-        self.interface_mut().time_scale.release(attacker);
+        interface.time_scale.release(attacker);
         movement::set_controller_interaction_count(self, attacker, 1); // SetControllerInteractionCount 0x0069EBB0
         // The creature's vtable call after it in 0x00747360: `EndManualPlacement`'s snap (0x006BA870) before the safe
         // place.
@@ -234,10 +236,11 @@ pub fn deathblow_start(
             game.world
                 .apply_animation_tree(attacker, crate::animation::trees::APPLY_FIRST, &tree, true);
             if let Some(c) = current_deathblow(game.world, attacker) {
-                if c.strings.is_empty() {
-                    c.strings.push(String::new());
+                if let Some(first) = c.strings.first_mut() {
+                    *first = tree;
+                } else {
+                    c.strings.push(tree);
                 }
-                c.strings[0] = tree;
             }
         }
     }

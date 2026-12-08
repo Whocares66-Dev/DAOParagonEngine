@@ -13,7 +13,26 @@ use crate::game::combat::attack::{RESULT_DEATHBLOW, RESULT_MISS};
 use crate::game::effects::projectiles;
 use crate::world::World;
 use crate::world::state::object_table::ObjectId;
-use bevy_ecs::query::With;
+use bevy_ecs::change_detection::Mut;
+use bevy_ecs::query::{QueryState, With};
+use bevy_ecs::resource::Resource;
+use bevy_ecs::world::FromWorld;
+use std::sync::Arc;
+
+#[derive(Resource)]
+struct ProjectilePass {
+    query: QueryState<&'static ObjectId, With<projectiles::Projectile>>,
+    ids: Arc<Vec<u32>>,
+}
+
+impl FromWorld for ProjectilePass {
+    fn from_world(ecs: &mut bevy_ecs::world::World) -> Self {
+        Self {
+            query: ecs.query_filtered(),
+            ids: Arc::default(),
+        }
+    }
+}
 
 /// A creature whose stuck projectiles go (`CProjectileManager::RemoveProjectilesStuckInTarget` 0x00679A00, which
 /// `CCCreature::SetAppearance` calls at 0x006C15AA when the appearance changes), told to the host
@@ -51,12 +70,18 @@ pub fn collect_projectile_ids<'a>(ids: impl IntoIterator<Item = &'a ObjectId>, o
     out.sort_unstable();
 }
 
-fn projectile_ids(world: &mut World) -> Vec<u32> {
+fn projectile_ids(world: &mut World) -> Arc<Vec<u32>> {
     let ecs = world.ecs_mut();
-    let mut query = ecs.query_filtered::<&ObjectId, With<projectiles::Projectile>>();
-    let mut ids = Vec::new();
-    collect_projectile_ids(query.iter(ecs), &mut ids);
-    ids
+    ecs.init_resource::<ProjectilePass>();
+    ecs.resource_scope(|ecs, pass: Mut<ProjectilePass>| {
+        let ProjectilePass { query, ids } = pass.into_inner();
+        // A nested pass needs its own snapshot while the outer pass is still reading these IDs.
+        if Arc::get_mut(ids).is_none() {
+            *ids = Arc::default();
+        }
+        collect_projectile_ids(query.iter(ecs), Arc::make_mut(ids));
+        Arc::clone(ids)
+    })
 }
 
 /// `CProjectileManager::Update` (0x00679D20): each projectile's update (its slot 0x1C4, `CProjectile::Update`
@@ -109,4 +134,34 @@ pub fn start_hook(target: u32, result: i32, roll: impl FnOnce() -> u32) -> u32 {
         return 0;
     }
     pick_target_hook(result, roll)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::Vec3;
+    use crate::scripting::delivery;
+    use crate::world::state::object::ObjectType;
+
+    #[test]
+    fn update_reuses_the_sorted_snapshot_after_a_projectile_is_removed() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "area", "area", world.module(), Vec3::ZERO);
+        for id in [100, 99] {
+            let id = world.add_as(Some(id), ObjectType::Projectile, "", "", area, Vec3::ZERO);
+            world.insert_part(id, projectiles::Projectile::default());
+        }
+        world.projectile_mut(99).unwrap().phase = projectiles::Phase::Removed;
+
+        update_projectiles(&mut delivery::functions(&mut world).game, &mut projectiles::NoLevel);
+        assert!(world.projectile(99).is_none());
+        let ids = &world.ecs().resource::<ProjectilePass>().ids;
+        assert_eq!(ids.as_slice(), [99, 100]);
+        let buffer = ids.as_ptr();
+
+        update_projectiles(&mut delivery::functions(&mut world).game, &mut projectiles::NoLevel);
+        let ids = &world.ecs().resource::<ProjectilePass>().ids;
+        assert_eq!(ids.as_slice(), [100]);
+        assert_eq!(ids.as_ptr(), buffer);
+    }
 }
