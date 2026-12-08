@@ -61,8 +61,8 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> 
         skip_walk_test,
         personal_space,
         &walks,
-        &|row| host.has_clip(row),
-        &|row| host.fly_clip(row),
+        &|row| host.has_clip(cx.game.world, row),
+        &|row| host.fly_clip(cx.game.world, row),
     );
     match flight {
         Fly::Failed(code) => Answer::Failed(code),
@@ -75,7 +75,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> 
         } => {
             if no_collision {
                 movement::disable_controller_collision(cx.game.world, object); // CALL at 0x007A2F86
-            } else if let Some(events) = host.fly_clip(clip) {
+            } else if let Some(events) = host.fly_clip(cx.game.world, clip) {
                 host.controller_off_at(now + movement::ms_seconds(events.collision_ms));
             }
             // The play's data (0x007A2F9D..0x007A3043): the clip, its placement at the place with the facing over the

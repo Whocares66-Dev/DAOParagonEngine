@@ -20,8 +20,7 @@ use crate::game::effects::projectiles;
 pub(super) fn use_start<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &CommandData) {
     let (object, now, ms) = (cx.object, cx.now, cx.update_ms);
     let mut casting = None;
-    let game = &mut *cx.game;
-    host.using(now, ms, &mut |caster| {
+    host.using(cx.game, now, ms, &mut |game, caster| {
         casting = Casting::begin(game, caster, object, command);
     });
     let Some(casting) = casting else { return };
@@ -62,8 +61,7 @@ pub(super) fn run<N>(
     let (object, now, ms) = (cx.object, cx.now, cx.update_ms);
     let mut answer = Answer::GoingOn;
     let mut launched = None;
-    let game = &mut *cx.game;
-    host.using(now, ms, &mut |caster| {
+    host.using(cx.game, now, ms, &mut |game, caster| {
         let casting = &mut step.casting;
         answer = match step.step {
             UseStep::Approach => casting.approach_run(game, caster, object),
@@ -105,9 +103,9 @@ pub(super) fn begin_again<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost
 /// `Commands::UseAbilityEnd` (0x00746BA0) on the caster's body for a use that did not succeed: handed back, or only its
 /// path let go where a command that plays its own clips has taken its place ([`Casting::end_on_body`]). A use that
 /// succeeded handed its body back as its cast was done.
-pub(super) fn use_end<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, after: Option<i32>) {
+pub(super) fn use_end<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, after: Option<i32>) {
     let (now, ms) = (cx.now, cx.update_ms);
-    host.using(now, ms, &mut |caster| {
+    host.using(cx.game, now, ms, &mut |_, caster| {
         Casting::end_on_body(caster, after);
     });
 }

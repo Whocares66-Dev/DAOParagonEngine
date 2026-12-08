@@ -76,8 +76,14 @@ impl Bare {
 }
 
 impl CommandHost<()> for Bare {
-    fn parts(&mut self) -> (&mut Carrying, &mut MovementController<()>) {
-        (&mut self.carrying, &mut self.controller)
+    fn parts(&self) -> (&Carrying, &MovementController<()>) {
+        (&self.carrying, &self.controller)
+    }
+    fn carrying_mut(&mut self) -> &mut Carrying {
+        &mut self.carrying
+    }
+    fn controller_mut(&mut self) -> &mut MovementController<()> {
+        &mut self.controller
     }
     fn here(&self) -> Vec3 {
         self.here
@@ -85,29 +91,29 @@ impl CommandHost<()> for Bare {
     fn forward(&self) -> Vec3 {
         Vec3::Y
     }
-    fn posed(&self) -> bool {
+    fn posed(&self, _: &World) -> bool {
         false
     }
     fn strafes(&self) -> bool {
         self.strafes
     }
-    fn has_clip(&self, _: i32) -> bool {
+    fn has_clip(&self, _: &World, _: i32) -> bool {
         false
     }
-    fn fly_clip(&self, _: i32) -> Option<FlyClip> {
+    fn fly_clip(&self, _: &World, _: i32) -> Option<FlyClip> {
         None
     }
     fn step_seconds(&self, _: &World, _: u32, row: i32) -> f32 {
         let seconds = self.step_lengths.get(&row).or_else(|| self.clips.get(&row));
         seconds.copied().unwrap_or(0.0)
     }
-    fn clip_seconds(&self, row: i32) -> Option<f32> {
+    fn clip_seconds(&self, _: &World, row: i32) -> Option<f32> {
         self.clips.get(&row).copied()
     }
-    fn played_clip_seconds(&self, row: i32) -> Option<f32> {
+    fn played_clip_seconds(&self, _: &World, row: i32) -> Option<f32> {
         self.clips.get(&row).copied()
     }
-    fn playing_row(&self) -> i32 {
+    fn playing_row(&self, _: &World) -> i32 {
         self.showing
     }
     fn stop_left(&self, _: &World, _: u32) -> f32 {
@@ -145,20 +151,20 @@ impl CommandHost<()> for Bare {
     fn views(&self, _: &World, _: u32, _: u32) -> bool {
         true
     }
-    fn play_pause(&mut self) {}
-    fn enter_idle(&mut self) {}
-    fn begin_move(&mut self) {}
+    fn play_pause(&mut self, _: &mut World) {}
+    fn enter_idle(&mut self, _: &mut World) {}
+    fn begin_move(&mut self, _: &mut World) {}
     fn set_weapon_state(&mut self, _: &mut World, _: u32, mode: i32, _: f32) {
         self.weapon_modes.push(mode);
     }
-    fn let_clip_run_out(&mut self, row: Option<i32>) {
+    fn let_clip_run_out(&mut self, _: &mut World, row: Option<i32>) {
         self.ran_out.push(row);
     }
-    fn play_looping(&mut self, _: i32) {}
-    fn play_row(&mut self, row: i32, blend: crate::game::commands::animation::Blend, looping: bool) {
+    fn play_looping(&mut self, _: &mut World, _: i32) {}
+    fn play_row(&mut self, _: &mut World, row: i32, blend: crate::game::commands::animation::Blend, looping: bool) {
         self.played.push((row, blend, looping));
     }
-    fn clip_placed(&mut self, row: i32, seconds: f32, placement: crate::game::sync::Placement) {
+    fn clip_placed(&mut self, _: &World, row: i32, seconds: f32, placement: crate::game::sync::Placement) {
         self.placed.push((row, seconds, placement));
     }
     fn play_on_partner(
@@ -171,11 +177,11 @@ impl CommandHost<()> for Bare {
     ) {
         self.partner_played.push((partner, row, blend, looping, placement));
     }
-    fn fetch_clips(&mut self, _: i32) {}
-    fn deathblow_figures(&self, _: u32) -> super::DeathblowFigures {
+    fn fetch_clips(&mut self, _: &mut World, _: i32) {}
+    fn deathblow_figures(&self, _: &World, _: u32) -> super::DeathblowFigures {
         self.figures
     }
-    fn random(&mut self) -> u32 {
+    fn random(&mut self, _: &mut World) -> u32 {
         0
     }
     fn sheathing(&mut self, world: &mut World, object: u32, command: &CommandData, now: f32) -> Option<f32> {
@@ -189,14 +195,26 @@ impl CommandHost<()> for Bare {
     }
     fn controller_off_at(&mut self, _: f32) {}
     fn end_commands(&mut self, _: &mut World, _: u32) {}
-    fn pause_at_end(&mut self) {
+    fn pause_at_end(&mut self, _: &mut World) {
         self.paused_at_end += 1;
     }
-    fn attacking(&mut self, now: f32, _: f32, run: &mut dyn FnMut(&mut dyn crate::game::swing::carry_out::AttackHost)) {
-        run(self.carrier_at(now));
+    fn attacking(
+        &mut self,
+        game: &mut crate::game::Game<'_>,
+        now: f32,
+        _: f32,
+        run: &mut dyn FnMut(&mut crate::game::Game<'_>, &mut dyn crate::game::swing::carry_out::AttackHost),
+    ) {
+        run(game, self.carrier_at(now));
     }
-    fn using(&mut self, now: f32, _: f32, run: &mut dyn FnMut(&mut dyn crate::game::cast::use_ability::UseHost)) {
-        run(self.carrier_at(now));
+    fn using(
+        &mut self,
+        game: &mut crate::game::Game<'_>,
+        now: f32,
+        _: f32,
+        run: &mut dyn FnMut(&mut crate::game::Game<'_>, &mut dyn crate::game::cast::use_ability::UseHost),
+    ) {
+        run(game, self.carrier_at(now));
     }
     fn launched(&mut self, projectile: u32, _: &crate::game::cast::use_ability::Launched) {
         self.launched.push(projectile);

@@ -1,11 +1,12 @@
 //! Answer the command rules with the creature’s body and the level scene.
 
+mod carrier;
 use crate::creature::clipset::{ClipSet, PAUSE_ROW};
 use crate::scripting::ScriptTrace;
-use crate::scripting::attack::Body;
 use crate::scripting::install_data::InstallData;
-use crate::scripting::performer::{BLEND, MOVE_BLEND, Performer, weapons::sheathing};
+use crate::scripting::performer::{BLEND, MOVE_BLEND, Performer};
 use crate::vector::{ToCore, ToGlam};
+use crate::world::level::Walker;
 use bevy::animation::graph::AnimationNodeIndex;
 use bevy::ecs::world::CommandQueue;
 use bevy::prelude::*;
@@ -15,20 +16,20 @@ use paragon_core::animation::playing::PlayingRows;
 use paragon_core::game::carry_out::{self, Carrying, CommandHost};
 use paragon_core::game::commands::CommandData;
 use paragon_core::math::Vec3 as CoreVec3;
+use paragon_core::world::World as RulesWorld;
 
 /// What a creature's command step asks of its body and the level ([`CommandHost`]): its components for the frame, the
 /// install's files and the physics scene. The rule is core's; this plays the clips, places the root motion and the
 /// drawing, and asks the level's searches and rays.
 pub(super) struct CommandBody<'a> {
-    pub(super) performer: &'a mut Performer,
-    pub(super) player: &'a mut AnimationPlayer,
-    pub(super) transitions: &'a mut ClipSet,
-    /// The rows its plays record (core's `PlayingRows`, held out of its object with the clip set).
-    pub(super) rows: &'a mut PlayingRows,
+    pub(super) holder: Entity,
+    pub(super) carrying: Carrying,
+    pub(super) carrying_changed: bool,
+    pub(super) walker_changed: bool,
     /// The creature's place and the bearing of its orientation vector, the rules' as its step began: what its step
     /// reads of where it stands and faces.
-    pub(super) at: &'a mut Transform,
-    pub(super) walker: &'a mut crate::world::level::Walker,
+    pub(super) at: Transform,
+    pub(super) walker: Walker,
     /// What the step queues of the app's world, applied once the rules let it go.
     pub(super) commands: &'a mut CommandQueue,
     pub(super) entity: Entity,
@@ -57,34 +58,27 @@ pub(super) struct CommandBody<'a> {
     pub(super) launched: &'a mut Vec<(u32, paragon_core::game::cast::use_ability::Launched)>,
 }
 
-/// The carriers' shared host (abilities.rs's `Host`) over a creature's components as the command step's host holds
-/// them, `own` what one carrier's own questions need beside, handed to `run`.
-macro_rules! carrier_host {
-    ($body:ident, $now:expr, $ms:expr, $own:expr, $run:expr) => {{
-        let own = $own;
-        let mut caster = crate::scripting::abilities::Caster {
-            at: &$body.at,
-            tree: $body.clip_tree.copied(),
-            walker: &mut *$body.walker,
-            performer: Some(&mut *$body.performer),
-            player: Some(&mut *$body.player),
-            transitions: Some(&mut *$body.transitions),
-            rows: Some(&mut *$body.rows),
-        };
-        let mut host = crate::scripting::abilities::Host {
-            ground: $body.ground,
-            focus: $body.focus,
-            now: $now,
-            ms: $ms,
-            install: $body.install,
-            talks: $body.talks,
-            trace: &mut *$body.trace,
-            log: $body.log,
-            body: &mut caster,
-            own,
-        };
-        ($run)(&mut host);
-    }};
+/// Borrow the animation components from their drawing and the rows from their holder.
+type Playback<'w> = (
+    Mut<'w, Performer>,
+    Mut<'w, AnimationPlayer>,
+    Mut<'w, ClipSet>,
+    Mut<'w, PlayingRows>,
+);
+
+impl CommandBody<'_> {
+    fn performer<'w>(&self, world: &'w RulesWorld) -> Option<&'w Performer> {
+        world.ecs().get::<Performer>(self.entity)
+    }
+
+    fn playback<'w>(&self, world: &'w mut RulesWorld) -> Option<Playback<'w>> {
+        let [drawing, holder] = world.ecs_mut().get_entity_mut([self.entity, self.holder]).ok()?;
+        let (performer, player, transitions) = drawing
+            .into_components_mut::<(&mut Performer, &mut AnimationPlayer, &mut ClipSet)>()
+            .ok()?;
+        let rows = holder.into_mut::<PlayingRows>()?;
+        Some((performer, player, transitions, rows))
+    }
 }
 
 /// A deathblow's target as its figure shows it when the attacker's turn begins: its apr_base row and the animation it
@@ -97,8 +91,18 @@ pub(super) struct TargetFigure {
 }
 
 impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
-    fn parts(&mut self) -> (&mut Carrying, &mut MovementController<AnimationNodeIndex>) {
-        (&mut self.performer.carrying, &mut self.walker.controller)
+    fn parts(&self) -> (&Carrying, &MovementController<AnimationNodeIndex>) {
+        (&self.carrying, &self.walker.controller)
+    }
+
+    fn carrying_mut(&mut self) -> &mut Carrying {
+        self.carrying_changed = true;
+        &mut self.carrying
+    }
+
+    fn controller_mut(&mut self) -> &mut MovementController<AnimationNodeIndex> {
+        self.walker_changed = true;
+        &mut self.walker.controller
     }
 
     fn here(&self) -> CoreVec3 {
@@ -109,54 +113,53 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
         (self.at.rotation * Vec3::Y).core()
     }
 
-    fn posed(&self) -> bool {
-        self.performer.pose.is_some()
+    fn posed(&self, world: &RulesWorld) -> bool {
+        self.performer(world).is_some_and(|performer| performer.pose.is_some())
     }
 
     fn strafes(&self) -> bool {
         self.walker.strafe.is_some()
     }
 
-    fn has_clip(&self, row: i32) -> bool {
-        self.performer.clips.contains_key(&row)
+    fn has_clip(&self, world: &RulesWorld, row: i32) -> bool {
+        self.performer(world)
+            .is_some_and(|performer| performer.clips.contains_key(&row))
     }
 
-    fn fly_clip(&self, row: i32) -> Option<carry_out::FlyClip> {
-        fly_clip(self.install, self.clip_tree, &*self.performer, row)
+    fn fly_clip(&self, world: &RulesWorld, row: i32) -> Option<carry_out::FlyClip> {
+        fly_clip(self.install, self.clip_tree, self.performer(world)?, row)
     }
 
-    fn step_seconds(&self, world: &paragon_core::world::World, object: u32, row: i32) -> f32 {
-        crate::scripting::performer::stepping::step_seconds(
-            self.install,
-            self.talks,
-            world,
-            object,
-            &*self.performer,
-            row,
-        )
+    fn step_seconds(&self, world: &RulesWorld, object: u32, row: i32) -> f32 {
+        self.performer(world).map_or(0.0, |performer| {
+            crate::scripting::performer::stepping::step_seconds(self.install, self.talks, world, object, performer, row)
+        })
     }
 
-    fn clip_seconds(&self, row: i32) -> Option<f32> {
-        crate::scripting::performer::stepping::own_clip_seconds(self.install, &*self.performer, row)
+    fn clip_seconds(&self, world: &RulesWorld, row: i32) -> Option<f32> {
+        crate::scripting::performer::stepping::own_clip_seconds(self.install, self.performer(world)?, row)
     }
 
-    fn played_clip_seconds(&self, row: i32) -> Option<f32> {
-        self.performer.clips.get(&row).map(|&(_, seconds)| seconds)
+    fn played_clip_seconds(&self, world: &RulesWorld, row: i32) -> Option<f32> {
+        self.performer(world)?.clips.get(&row).map(|&(_, seconds)| seconds)
     }
 
-    fn playing_row(&self) -> i32 {
-        self.rows.current()
+    fn playing_row(&self, world: &RulesWorld) -> i32 {
+        world
+            .ecs()
+            .get::<PlayingRows>(self.holder)
+            .map_or(0, PlayingRows::current)
     }
 
-    fn stop_left(&self, world: &paragon_core::world::World, object: u32) -> f32 {
+    fn stop_left(&self, world: &RulesWorld, object: u32) -> f32 {
         crate::scripting::approach::stop_left(
             self.install,
             world,
             object,
             None,
-            &*self.walker,
-            Some(&*self.performer),
-            Some(&*self.player),
+            &self.walker,
+            self.performer(world),
+            world.ecs().get::<AnimationPlayer>(self.entity),
         )
     }
 
@@ -208,70 +211,104 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
         self.ground.is_none_or(|g| g.views(world, a, b))
     }
 
-    fn play_pause(&mut self) {
-        let pause = self.performer.pause;
-        self.transitions
-            .play(self.rows, self.player, PAUSE_ROW, pause, BLEND)
-            .repeat();
+    fn play_pause(&mut self, world: &mut RulesWorld) {
+        if let Some((performer, mut player, mut transitions, mut rows)) = self.playback(world) {
+            transitions
+                .play(&mut rows, &mut player, PAUSE_ROW, performer.pause, BLEND)
+                .repeat();
+        }
     }
 
-    fn enter_idle(&mut self) {
-        // `EnterIdle` 0x00A6ABF0: the pause over the movement tree (0x00A6AC81).
-        if let Some(pause) = self
-            .transitions
-            .enter_idle(self.rows, self.player, self.performer.pause, MOVE_BLEND)
+    fn enter_idle(&mut self, world: &mut RulesWorld) {
+        if let Some((performer, mut player, mut transitions, mut rows)) = self.playback(world)
+            && paragon_core::ai::movement::transition::enter_idle(rows.current()).is_some()
+            && let Some(pause) = transitions.enter_idle(&mut rows, &mut player, performer.pause, MOVE_BLEND)
         {
             pause.repeat();
         }
     }
 
-    fn begin_move(&mut self) {
-        self.performer
-            .begin_move(self.walker, self.player, self.transitions, self.rows);
-    }
-
-    fn set_weapon_state(&mut self, world: &mut paragon_core::world::World, object: u32, mode: i32, now: f32) {
-        crate::scripting::performer::weapons::set_weapon_state(world, self.performer, self.player, object, mode, now);
-    }
-
-    fn let_clip_run_out(&mut self, row: Option<i32>) {
-        let row = row.unwrap_or_else(|| self.rows.current()); // 0x006956B8
-        crate::scripting::performer::stepping::let_clip_run_out(
-            &*self.performer,
-            &mut *self.transitions,
-            &*self.player,
-            self.rows.trees(),
-            &InstallData::new(self.install, None),
-            row,
-        );
-    }
-
-    fn play_looping(&mut self, row: i32) {
-        if let Some(&(node, _)) = self.performer.clips.get(&row) {
-            self.transitions.play(self.rows, self.player, row, node, BLEND).repeat();
+    fn begin_move(&mut self, world: &mut RulesWorld) {
+        if self.walker.motion != paragon_core::ai::movement::Motion::Moving || self.walker.anim.held().is_some() {
+            return;
+        }
+        if let Some((performer, mut player, mut transitions, mut rows)) = self.playback(world)
+            && let Some((cycle, _)) = performer.cycle(self.walker.running)
+            && transitions.main() != Some(cycle)
+        {
+            performer.begin_move(&self.walker, &mut player, &mut transitions, &mut rows);
         }
     }
 
-    fn play_row(&mut self, row: i32, blend: paragon_core::game::commands::animation::Blend, looping: bool) {
-        crate::scripting::performer::stepping::play_row(
-            self.performer,
-            self.transitions,
-            self.rows,
-            self.player,
-            row,
-            blend,
-            looping,
-        );
+    fn set_weapon_state(&mut self, world: &mut RulesWorld, object: u32, mode: i32, now: f32) {
+        crate::scripting::rules::drive_weapon_state(world.ecs_mut(), self.entity, object, mode, now);
     }
 
-    fn clip_placed(&mut self, row: i32, seconds: f32, placement: paragon_core::game::sync::Placement) {
-        // Only a clip with a gob track moves the creature.
-        if let Some(tree) = self.clip_tree {
+    fn let_clip_run_out(&mut self, world: &mut RulesWorld, row: Option<i32>) {
+        if let Some((performer, player, mut transitions, rows)) = self.playback(world)
+            && transitions
+                .main()
+                .and_then(|main| player.animation(main))
+                .is_some_and(|animation| animation.repeat_mode() == bevy::animation::RepeatAnimation::Never)
+        {
+            crate::scripting::performer::stepping::let_clip_run_out(
+                &performer,
+                &mut transitions,
+                &player,
+                rows.trees(),
+                &InstallData::new(self.install, None),
+                row.unwrap_or_else(|| rows.current()),
+            );
+        }
+    }
+
+    fn play_looping(&mut self, world: &mut RulesWorld, row: i32) {
+        if let Some((performer, mut player, mut transitions, mut rows)) = self.playback(world)
+            && let Some(&(node, _)) = performer.clips.get(&row)
+        {
+            transitions.play(&mut rows, &mut player, row, node, BLEND).repeat();
+        }
+    }
+
+    fn play_row(
+        &mut self,
+        world: &mut RulesWorld,
+        row: i32,
+        blend: paragon_core::game::commands::animation::Blend,
+        looping: bool,
+    ) {
+        if let Some((mut performer, mut player, mut transitions, mut rows)) = self.playback(world)
+            && performer.clip(row).is_some()
+        {
+            let stance = performer.stance_wanted;
+            crate::scripting::performer::stepping::play_row(
+                performer.bypass_change_detection(),
+                &mut transitions,
+                &mut rows,
+                &mut player,
+                row,
+                blend,
+                looping,
+            );
+            if stance != performer.stance_wanted {
+                performer.set_changed();
+            }
+        }
+    }
+
+    fn clip_placed(
+        &mut self,
+        world: &RulesWorld,
+        row: i32,
+        seconds: f32,
+        placement: paragon_core::game::sync::Placement,
+    ) {
+        if let (Some(tree), Some(performer)) = (self.clip_tree, world.ecs().get::<Performer>(self.entity)) {
             self.commands.push(crate::scripting::performer::effects::start_motion(
                 self.entity,
                 self.install,
                 tree,
-                &*self.performer,
+                performer,
                 row,
                 seconds,
                 self.at.translation,
@@ -298,11 +335,15 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
         });
     }
 
-    fn fetch_clips(&mut self, row: i32) {
+    fn fetch_clips(&mut self, world: &mut RulesWorld, row: i32) {
         /// The most rows of a chain made ready: a clip and what it hands on to, as far as core's `death_chain_lengths`
         /// walks.
         const CHAIN_ROWS: usize = 6;
-        let (Some(graph), Some(tree)) = (self.figure, self.clip_tree) else {
+        let (Some(graph), Some(tree), Some(mut performer)) = (
+            self.figure,
+            self.clip_tree,
+            world.ecs_mut().get_mut::<Performer>(self.entity),
+        ) else {
             return;
         };
         let data = InstallData::new(self.install, None);
@@ -314,7 +355,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
                 self.make_clip,
                 graph,
                 *tree,
-                self.performer,
+                &mut performer,
                 at,
             );
             at = paragon_core::game::performing::row_transition(&data, at);
@@ -324,39 +365,27 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
         }
     }
 
-    fn deathblow_figures(&self, target: u32) -> carry_out::DeathblowFigures {
+    fn deathblow_figures(&self, world: &RulesWorld, target: u32) -> carry_out::DeathblowFigures {
         let seen = self.blow_target.filter(|figure| figure.object == target);
         carry_out::DeathblowFigures {
             // The gore option taken as on (the game's default; its byte, 0x00838210, is not identified).
             gore: true,
-            built_wield: self.performer.wield,
+            built_wield: self.performer(world).map_or(0, |performer| performer.wield),
             attacker_look: self.clip_tree.map(|tree| tree.appearance),
             target_look: seen.and_then(|figure| figure.look),
             target_playing: seen.map(|figure| figure.playing),
         }
     }
 
-    fn random(&mut self) -> u32 {
-        self.performer.random()
+    fn random(&mut self, world: &mut RulesWorld) -> u32 {
+        world
+            .ecs_mut()
+            .get_mut::<Performer>(self.entity)
+            .map_or(0, |mut performer| performer.random())
     }
 
-    fn sheathing(
-        &mut self,
-        world: &mut paragon_core::world::World,
-        object: u32,
-        command: &CommandData,
-        now: f32,
-    ) -> Option<f32> {
-        sheathing(
-            world,
-            self.performer,
-            self.player,
-            self.transitions,
-            self.rows,
-            object,
-            command,
-            now,
-        )
+    fn sheathing(&mut self, world: &mut RulesWorld, object: u32, command: &CommandData, now: f32) -> Option<f32> {
+        self.sheathe(world, object, command, now)
     }
 
     fn controller_off_at(&mut self, at: f32) {
@@ -368,49 +397,48 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
         });
     }
 
-    fn end_commands(&mut self, world: &mut paragon_core::world::World, object: u32) {
-        crate::movement::command_end::apply_ends_of(world, object, self.walker);
+    fn end_commands(&mut self, world: &mut RulesWorld, object: u32) {
+        if !world.command_ends(object).is_empty() {
+            self.walker_changed = true;
+            crate::movement::command_end::apply_ends_of(world, object, &mut self.walker);
+        }
     }
 
-    fn pause_at_end(&mut self) {
-        Body {
-            performer: &mut *self.performer,
-            player: &mut *self.player,
-            transitions: &mut *self.transitions,
-            rows: &mut *self.rows,
-            walker: &mut *self.walker,
+    fn pause_at_end(&mut self, world: &mut RulesWorld) {
+        self.walker_changed = true;
+        if let Some((mut performer, mut player, mut transitions, mut rows)) = self.playback(world) {
+            crate::scripting::attack::Body {
+                performer: performer.bypass_change_detection(),
+                player: &mut player,
+                transitions: &mut transitions,
+                rows: &mut rows,
+                walker: &mut self.walker,
+            }
+            .stand_blended(crate::scripting::attack::PAUSE_ROW);
         }
-        .stand_blended(crate::scripting::attack::PAUSE_ROW);
     }
 
     fn attacking(
         &mut self,
+        game: &mut paragon_core::game::Game<'_>,
         now: f32,
         ms: f32,
-        run: &mut dyn FnMut(&mut dyn paragon_core::game::swing::carry_out::AttackHost),
+        run: &mut dyn FnMut(
+            &mut paragon_core::game::Game<'_>,
+            &mut dyn paragon_core::game::swing::carry_out::AttackHost,
+        ),
     ) {
-        let own = crate::scripting::attack::Shown {
-            shots: &mut *self.shots,
-            motions: &mut *self.motions,
-        };
-        carrier_host!(self, now, ms, own, |host: &mut crate::scripting::abilities::Host<
-            '_,
-            '_,
-            crate::scripting::attack::Shown<'_>,
-        >| run(host));
+        self.attack(game, now, ms, run);
     }
 
     fn using(
         &mut self,
+        game: &mut paragon_core::game::Game<'_>,
         now: f32,
         ms: f32,
-        run: &mut dyn FnMut(&mut dyn paragon_core::game::cast::use_ability::UseHost),
+        run: &mut dyn FnMut(&mut paragon_core::game::Game<'_>, &mut dyn paragon_core::game::cast::use_ability::UseHost),
     ) {
-        carrier_host!(self, now, ms, (), |host: &mut crate::scripting::abilities::Host<
-            '_,
-            '_,
-            (),
-        >| run(host));
+        self.use_ability(game, now, ms, run);
     }
 
     fn launched(&mut self, projectile: u32, launched: &paragon_core::game::cast::use_ability::Launched) {

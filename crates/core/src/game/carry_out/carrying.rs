@@ -43,9 +43,4 @@ impl Carrying {
             timer.tick_in_update(update_ms);
         }
     }
-
-    /// `ApproachTimedOut` (0x007A2210) of a walk's approach: its countdown armed and run out.
-    pub(crate) fn approach_timed_out(&mut self) -> bool {
-        self.approach_timer.as_mut().is_some_and(Approach::timed_out)
-    }
 }

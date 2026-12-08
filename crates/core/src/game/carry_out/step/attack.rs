@@ -55,8 +55,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
     let (object, now, ms) = (cx.object, cx.now, cx.update_ms);
     let mut answer = Answer::GoingOn;
     let Entry { action, length_ms, .. } = entry;
-    let game = &mut *cx.game;
-    host.attacking(now, ms, &mut |attacker| {
+    host.attacking(cx.game, now, ms, &mut |game, attacker| {
         answer = delivery::through_functions(game, |f| match action {
             SubAction::AttackApproach(step) => approach_run(f, attacker, object, step),
             SubAction::AttackPrepare(order) => prepare_run(f, attacker, object, *order),
@@ -76,15 +75,15 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
 pub(super) fn attack_end<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, status: i32, after: Option<i32>) {
     use crate::game::commands::{EXECUTE_EFFECT, USE_ABILITY};
     if after.is_some_and(|k| k == USE_ABILITY || k == EXECUTE_EFFECT) {
-        let walker = host.parts().1;
+        let walker = host.controller_mut();
         walker.path.clear();
         walker.next = 0;
         return;
     }
     let ranged = reach::has_ranged_weapon(cx.game, cx.object);
     if crate::game::combat::attack::swing::attack_end(status, ranged) {
-        host.pause_at_end();
+        host.pause_at_end(cx.game.world);
     } else {
-        stand(host);
+        stand(cx.game.world, host);
     }
 }

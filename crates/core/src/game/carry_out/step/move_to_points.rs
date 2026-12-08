@@ -113,14 +113,14 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, wal
     if answer == SUCCESSFUL {
         // The movement controller goes idle (`EnterIdle` 0x00A6ABF0: the pause over the movement tree, 0x00A6AC81).
         if host.parts().1.anim.held().is_none() {
-            host.enter_idle();
+            host.enter_idle(cx.game.world);
         }
         return Answer::Done;
     }
     // Its end drops the walk with no stop clip (`Commands::MoveToPointsEnd` 0x00746DC0 → `CCCreature::DropWalk`
     // 0x006A2A20); the pause plays, as a move's failed end has it.
-    host.parts().1.drop_walk();
-    host.play_pause();
+    host.controller_mut().drop_walk();
+    host.play_pause(cx.game.world);
     Answer::Failed(answer)
 }
 
@@ -147,13 +147,14 @@ fn walk_points<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: 
         )
     });
     let Points { walk, slots, .. } = points;
-    let (c, w) = host.parts();
+    let blocked = host.parts().0.blocked;
+    let w = host.controller_mut();
     {
         let slot = slots.current();
         slot.path = std::mem::take(&mut w.path);
         slot.next = w.next;
         slot.search = w.search.take();
-        slot.blocked = c.blocked;
+        slot.blocked = blocked;
     }
     let mut mover = MultiMoveWalker {
         game: &mut *cx.game,
@@ -177,7 +178,9 @@ fn walk_points<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: 
     w.path = std::mem::take(&mut slot.path);
     w.next = slot.next;
     w.search = slot.search.take();
-    c.blocked = slot.blocked;
+    if blocked != slot.blocked {
+        host.carrying_mut().blocked = slot.blocked;
+    }
     deliver_reached(reached, object, |event| {
         delivery::through_functions(cx.game, |f| f.run_event_script(object, event));
     });

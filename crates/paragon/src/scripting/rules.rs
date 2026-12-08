@@ -12,12 +12,9 @@
 //!   the install, the scripts read so far ([`ScriptCache`]) and the talk tables.
 //! - [`rules_into`], a world made beside (a test's, the campaign's at the start) made the app's, and [`unload_module`],
 //!   the next module's world in place of the one held (a load, a new game); each counted in [`RulesReplaced`].
-//! - [`body_scope`] (and [`body_scope_or`] for a component with no default), one of a creature's components held across
-//!   the command step's core call that needs the whole world.
 
 use super::{ScriptCache, with_world_functions};
 use crate::conversation::dialogue::talks::Talks;
-use bevy::ecs::component::Mutable;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::world::state::activity::Activity;
@@ -314,40 +311,6 @@ pub(crate) fn drive_weapon_state(world: &mut World, stance: Entity, object: u32,
     }
 }
 
-/// One component of `entity` held by `call` across a core call that needs the whole world: taken out in place (the
-/// component's default left, change detection bypassed, so no archetype moves and nothing reads as added), handed to
-/// `call` with the world, and put back after, marked changed as a `Mut` written is. Where `call` despawned the entity
-/// (a creature destroyed by its own step), the component is dropped. None where the entity has none.
-pub(crate) fn body_scope<C, T>(
-    world: &mut World,
-    entity: Entity,
-    call: impl FnOnce(&mut World, &mut C) -> T,
-) -> Option<T>
-where
-    C: Component<Mutability = Mutable> + Default,
-{
-    body_scope_or(world, entity, C::default(), call)
-}
-
-/// [`body_scope`] for a component with no default of its own: `placeholder` left in its place for the call (a
-/// creature's performer during its command step).
-pub(crate) fn body_scope_or<C, T>(
-    world: &mut World,
-    entity: Entity,
-    placeholder: C,
-    call: impl FnOnce(&mut World, &mut C) -> T,
-) -> Option<T>
-where
-    C: Component<Mutability = Mutable>,
-{
-    let mut held = std::mem::replace(world.get_mut::<C>(entity)?.bypass_change_detection(), placeholder);
-    let answer = call(world, &mut held);
-    if let Some(mut slot) = world.get_mut::<C>(entity) {
-        *slot = held;
-    }
-    Some(answer)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -382,30 +345,6 @@ mod tests {
         for id in SAVED {
             assert!(walked.contains(&id), "{id} walked");
         }
-    }
-
-    /// A creature's part held across a core call, with a value its own.
-    #[derive(Component, Default, Debug, PartialEq)]
-    struct Body(u32);
-
-    /// Fixture: the value the creature's body has.
-    const HELD: u32 = 3;
-
-    /// When a creature's step destroys the creature's drawing while the step holds one of its parts, the call shall end
-    /// with its answer, and the part shall be dropped with the drawing: nothing put back on an entity that is gone,
-    /// nothing spawned in its place.
-    #[test]
-    fn a_creature_destroyed_by_its_own_step_drops_its_scoped_body() {
-        let mut world = World::new();
-        let creature = world.spawn(Body(HELD)).id();
-        let answer = body_scope(&mut world, creature, |world, body: &mut Body| {
-            assert_eq!(*body, Body(HELD), "the part held is the creature's");
-            world.despawn(creature);
-            body.0
-        });
-        assert_eq!(answer, Some(HELD));
-        assert!(world.get_entity(creature).is_err());
-        assert_eq!(world.query::<&Body>().iter(&world).count(), 0, "the part dropped");
     }
 
     /// Fixture: the time the call sets.

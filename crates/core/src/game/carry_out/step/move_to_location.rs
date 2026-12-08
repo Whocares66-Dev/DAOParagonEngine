@@ -151,13 +151,18 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ste
 /// What sub-actions 14 and 15 (ApproachRanged) answer for their walk's run: arrived, it is done; with no path, the
 /// command fails with -9 and the creature's PathBlocker or -4 (`World::no_path_status`), a move under way stopping
 /// where it is.
-pub(super) fn answer<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: &mut Walk, walked: Walked) -> Answer {
+pub(super) fn answer<N>(
+    cx: &mut StepCx<'_, '_>,
+    host: &mut dyn CommandHost<N>,
+    walk: &mut Walk,
+    walked: Walked,
+) -> Answer {
     match walked {
         Walked::GoingOn => Answer::GoingOn,
         Walked::Arrived => Answer::Done,
         Walked::Failed(status) => Answer::Failed(status),
         Walked::NoPath => {
-            walk.let_go(host);
+            walk.let_go(cx.game.world, host);
             Answer::Failed(cx.game.world.no_path_status(cx.object))
         }
     }
@@ -196,7 +201,9 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
         return Answer::Failed(carry_out::no_target_status(MOVE_TO_LOCATION));
     };
     // A walk to a place arms no approach countdown (only the approaches read it, `ApproachTimedOut` 0x007A2210).
-    host.parts().0.approach_timer = None;
+    if host.parts().0.approach_timer.is_some() {
+        host.carrying_mut().approach_timer = None;
+    }
     let place = place
         .xy()
         .extend(cx.game.tables().ground_height(place).unwrap_or(place.z));
@@ -265,7 +272,7 @@ pub(super) fn move_update<N>(
     if walk.searching.is_some() {
         return step_search(cx, host, walk, walking);
     }
-    if host.parts().0.approach_timed_out() {
+    if host.approach_timed_out() {
         fail_walk(cx, host, "times out");
         return Walked::Failed(TIMEOUT);
     }
@@ -303,7 +310,7 @@ pub(super) fn move_update<N>(
     // the update on the later runs of ApproachMelee.
     let in_band = walk.band.is_some_and(|b| b.holds(here.xy()));
     if in_band {
-        host.parts().1.stop_movement(true);
+        host.controller_mut().stop_movement(true);
     } else if met_controlled {
         walk.band = None;
     } else if let Some(walked) = stands(cx, host, walk, here) {
@@ -331,15 +338,15 @@ pub(super) fn walk_part<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
         let appearance = cx.game.world.model_state(object).map_or(0, |o| o.appearance);
         let space = reach::per_space_of(cx.game.tables(), appearance);
         let forward = host.forward();
-        let c = host.parts().0;
+        let state = host.parts().0.blocked.state();
         if cx
             .game
             .world
             .conversation_state_mut()
             .keep_out
-            .keep_walker_out_of_conversation(true, Some(c.blocked.state()), object, here.xy(), forward.xy(), space)
+            .keep_walker_out_of_conversation(true, Some(state), object, here.xy(), forward.xy(), space)
         {
-            c.blocked.keep();
+            host.carrying_mut().blocked.keep();
         }
     }
     met_controlled
@@ -347,17 +354,17 @@ pub(super) fn walk_part<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
 
 /// A walk's end with a failure: the walk dropped with no stop clip (the move's end, `MoveToLocationEnd` 0x00746D60),
 /// the pause played; the step answers the failure, which ends the command.
-pub(super) fn fail_walk<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, line: &str) {
+pub(super) fn fail_walk<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, line: &str) {
     let (object, now) = (cx.object, cx.now);
-    host.parts().1.drop_walk();
-    host.play_pause();
+    host.controller_mut().drop_walk();
+    host.play_pause(cx.game.world);
     host.say(format!("{now:.2} s: object {object} {line}"));
 }
 
 /// The move update's answer 0 (going on) is -8 where hold position blocks the creature (FilterMoveResult 0x007A3190 at
 /// 0x007A9190, 0x007A96B5 and 0x007A9894; [`crate::game::commands::queue::filter_move_result`]): the walk ends as a
 /// stall's does.
-fn hold_fails<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Walked {
+fn hold_fails<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Walked {
     let disabled = crate::game::combat::ability::DISABLED;
     if queue::filter_move_result(cx.game.world, cx.game.tables(), cx.object, 0) != disabled {
         return Walked::GoingOn;
@@ -370,20 +377,22 @@ fn hold_fails<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Walked {
 /// in (the anim controller's stop with no clip goes to its idle, `EndTransition` 0x00A6BF70; a run's stop clip hands
 /// back to the pause itself), and the step is done: what follows it on the list (a move's turn, a use, a talk) runs
 /// with the time the walk left.
-fn arrived_walk<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: &mut Walk) -> Walked {
+fn arrived_walk<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: &mut Walk) -> Walked {
     walk.moving = false;
     walk.band = None;
-    host.parts().0.approach_timer = None;
+    if host.parts().0.approach_timer.is_some() {
+        host.carrying_mut().approach_timer = None;
+    }
     let (object, now) = (cx.object, cx.now);
     announce(host, format!("{now:.2} s: object {object} arrives"));
     if host.parts().1.anim.held().is_none() {
-        host.enter_idle();
+        host.enter_idle(cx.game.world);
     }
     Walked::Arrived
 }
 
 /// A walk whose first run found its creature within its band already: done, as a walk that arrived.
-pub(super) fn arrived<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: &mut Walk) -> Answer {
+pub(super) fn arrived<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: &mut Walk) -> Answer {
     arrived_walk(cx, host, walk);
     Answer::Done
 }
@@ -412,7 +421,7 @@ fn step_undrawn<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, updat
     let pace = movement::get_speed(cx.game.world, cx.game.tables(), object, column);
     let (moved, moving, facing) = {
         let world = &*cx.game.world;
-        let w = host.parts().1;
+        let w = host.controller_mut();
         let target = w.move_target;
         let aim = |from: Vec3| target.map(|t| strafe::direction_to_target(from, strafe::aim_point(world, t, from)));
         let mut frame = UndrawnFrame {
@@ -465,10 +474,12 @@ fn take_move_target<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, here:
         .and_then(|o| o.current.as_ref())
         .is_some_and(crate::ai::strafe::walk_takes_no_move_target);
     let strafes = host.strafes();
-    let w = host.parts().1;
     if no_move_target {
-        w.clear_move_target();
+        if host.parts().1.move_target.is_some() {
+            host.controller_mut().clear_move_target();
+        }
     } else if strafes {
+        let w = host.parts().1;
         let goal = w.path.last().copied().unwrap_or(here);
         let target = strafe::within_approach_range(
             cx.game.world,
@@ -478,7 +489,9 @@ fn take_move_target<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, here:
             false,
             w.move_target.is_some(),
         );
-        w.take_move_target(target);
+        if w.move_target != target {
+            host.controller_mut().take_move_target(target);
+        }
     }
 }
 
@@ -516,11 +529,12 @@ fn in_the_way<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, here: V
         // The rooms' visibility (the candidates' room mask, as perception's; every room without a ground).
         &|w, a, b| host.views(w, a, b),
     );
-    let (c, w) = host.parts();
-    c.blocked = blocked;
+    if host.parts().0.blocked != blocked {
+        host.carrying_mut().blocked = blocked;
+    }
     let met = verdict == Verdict::Done;
     if met {
-        w.stop_movement(true);
+        host.controller_mut().stop_movement(true);
     }
     match verdict {
         Verdict::Done => host.say(format!("{now:.2} s: object {object} met the controlled creature")),
@@ -532,7 +546,7 @@ fn in_the_way<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, here: V
 
 /// A walk not in its band: standing too long fails it; a walk still going holds (the hold position's -8). None where
 /// the walk has ended its moving and goes on to its arrival.
-fn stands<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: &mut Walk, here: Vec3) -> Option<Walked> {
+fn stands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: &mut Walk, here: Vec3) -> Option<Walked> {
     let object = cx.object;
     // Standing too long fails the move with -4 (#72): sub-action 14, a move to a location (0x007A99B0), ends in the
     // move update 0x007A9130, whose counter fails a walker that has stood under 2 cm for 1 s of updates under 300 ms (2

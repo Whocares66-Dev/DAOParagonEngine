@@ -201,7 +201,7 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     let here = host.here();
     let (range, least) = approach::clamp_range(step.range.0, step.range.1);
     step.range = (range, least);
-    host.parts().0.approach_timer = step.timeout.map(|t| Approach::new(now, Some(t)));
+    host.carrying_mut().approach_timer = step.timeout.map(|t| Approach::new(now, Some(t)));
     // Away from a creature (0x007A5450): a point `away` from the target, straight to walk, none else.
     let flee = approach::asks_away_goal(step.away).then(|| reach::per_space(cx.game.world, cx.game.tables(), object));
     let searches = carry_out::approach_searches(flee.is_some(), here.xy(), there, range, least);
@@ -258,7 +258,7 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
         .and_then(|o| o.current.as_ref())
         .is_some_and(run_flag);
     let fighting = approach::fighting(cx.game.world, object);
-    let w = host.parts().1;
+    let w = host.controller_mut();
     w.running = runs(flag, fighting, here, goal, &[here, goal]);
     w.path.clear();
     w.path.extend([here, goal]);
@@ -268,7 +268,7 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     step.walk.goal = Some(goal);
     step.walk.moving = true;
     step.walk.stall.restart();
-    host.begin_move();
+    host.begin_move(cx.game.world);
     Answer::GoingOn
 }
 
@@ -279,7 +279,7 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
 /// one from call 1 even while one is under way (0x007A9240); then the timeout, -10 (ApproachTimedOut 0x007A2210).
 /// Before the move update's own tests, as there. A walk away follows nothing (its flag 5 skips the re-goal,
 /// 0x007AA4D0). Some where the run ends here.
-fn follow<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut ApproachRanged) -> Option<Answer> {
+fn follow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut ApproachRanged) -> Option<Answer> {
     let object = cx.object;
     let seen = step.seen?;
     if !(step.walk.moving || step.walk.searching.is_some()) {
@@ -302,7 +302,7 @@ fn follow<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut Appr
     }
     // The timeout is tested on the re-goal's run too: a target that keeps moving re-goals every update
     // (ApproachTimedOut 0x007A2210).
-    if host.parts().0.approach_timed_out() {
+    if host.approach_timed_out() {
         fail_walk(cx, host, "times out");
         return Some(Answer::Failed(TIMEOUT));
     }

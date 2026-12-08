@@ -157,9 +157,9 @@ pub enum Walked {
 impl Walk {
     /// A walk that has stopped where it is, its path's state let go, a move under way stopping where it is with its
     /// pause (the retarget's: 0x00A62BC0, 0x006A9430).
-    pub(super) fn let_go<N>(&mut self, host: &mut dyn CommandHost<N>) {
+    pub(super) fn let_go<N>(&mut self, world: &mut crate::world::World, host: &mut dyn CommandHost<N>) {
         if std::mem::take(&mut self.moving) {
-            stand(host);
+            stand(world, host);
         }
     }
 
@@ -173,7 +173,7 @@ impl Walk {
             .orders(object)
             .and_then(|o| o.current.as_ref())
             .map_or((false, false), |c| (run_flag(c), fighting(cx.game.world, object)));
-        let w = host.parts().1;
+        let w = host.controller_mut();
         w.running = runs(flag, fighting, points[0], goal, &points);
         w.path = points;
         w.next = PathSearch::first_waypoint(w.search.as_ref());
@@ -186,7 +186,7 @@ impl Walk {
     /// walker's place alone, walked).
     fn nothing_to_walk<N>(&mut self, host: &mut dyn CommandHost<N>) {
         let here = host.here();
-        let w = host.parts().1;
+        let w = host.controller_mut();
         w.path.clear();
         w.path.push(here);
         w.next = 1;
@@ -236,7 +236,7 @@ pub(super) fn step_search<N>(
     // (ApproachTimedOut 0x007A2210, its float 5 test at 0x007A2226); the first run does not test it. A use spot asked
     // again is a later run's fresh search (0x007AAA25 after 0x007AA9BD; the run after 0x007AA841's).
     let later = search.calls > 0 || search.kind == Search::Respot;
-    if later && host.parts().0.approach_timed_out() {
+    if later && host.approach_timed_out() {
         return Walked::Failed(crate::game::approach::TIMEOUT);
     }
     search.calls += 1;
@@ -279,12 +279,12 @@ pub(super) fn step_search<N>(
     let mut held = None;
     if first {
         let request_stop = search.kind.asks_stop();
-        let (c, w) = host.parts();
+        let w = host.controller_mut();
         if !request_stop {
             held = w.hold_at_waypoint();
         }
         w.stop_movement(request_stop);
-        c.blocked.searched();
+        host.carrying_mut().blocked.searched();
         if search.kind != Search::Repath {
             walk.stall.restart();
         }
@@ -300,7 +300,7 @@ pub(super) fn step_search<N>(
         // only once the search's legs are under way, which is the call its path comes on). A walked path holds its last
         // waypoint; a walker with no path holds nothing and stands.
         if let Some(held) = held {
-            let w = host.parts().1;
+            let w = host.controller_mut();
             w.path.clear();
             w.path.extend([held, held]);
             w.next = 1;
@@ -336,7 +336,7 @@ pub(super) fn step_search<N>(
             }
             walk.set_walking(cx, host, points, goal);
             walk.band = Some(Band::ranged(goal.xy(), most, least));
-            host.begin_move();
+            host.begin_move(cx.game.world);
         }
         // The new path in place of the old, the walk going on (the clip as it plays); none to walk, the band or the
         // standing count ends it. #277: run or walk decided again on the new path: the settling search block cleared
@@ -361,7 +361,7 @@ pub(super) fn step_search<N>(
                 let stall = walk.stall;
                 walk.set_walking(cx, host, points, goal);
                 walk.stall = stall;
-                host.begin_move();
+                host.begin_move(cx.game.world);
             }
         }
     }
@@ -382,7 +382,7 @@ pub(super) fn grow_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
     }
     match request_path(cx, host, growing.goal) {
         Answer::Path { points, done } => {
-            let w = host.parts().1;
+            let w = host.controller_mut();
             if points.len() > 1 {
                 let first = PathSearch::first_waypoint(w.search.as_ref());
                 w.next = movement::grown_path_next(w.next, points.len(), first);
@@ -412,7 +412,7 @@ pub(super) fn grow_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
 fn request_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, goal: Vec3) -> Answer {
     let object = cx.object;
     let here = host.here();
-    let w = host.parts().1;
+    let w = host.controller_mut();
     let call = PathCall {
         object,
         follower: w.next,

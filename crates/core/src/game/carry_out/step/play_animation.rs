@@ -108,7 +108,7 @@ pub(super) fn run<N>(
     length_ms: &mut i32,
 ) -> Answer {
     if std::mem::take(&mut step.replay_loop) {
-        host.play_looping(step.playing.animation);
+        host.play_looping(cx.game.world, step.playing.animation);
     }
     // `SubAction::RemainingMs` (0x007A1AE0) against the lead the rule has already taken off the length.
     let left = if *length_ms > 0 { *length_ms - spent_ms } else { 0 };
@@ -133,6 +133,7 @@ pub(super) fn run<N>(
         AnimationStep::Run { play, seconds, blend } => {
             if let Some(row) = play {
                 host.play_row(
+                    cx.game.world,
                     row,
                     blend,
                     object_animation_loops(cx.game.world, cx.game.tables(), object, row),
@@ -143,7 +144,7 @@ pub(super) fn run<N>(
                 if step.added_by == PlayAddedBy::Deathblow {
                     // The cast's clip hands on by itself when it is done, along its row's TransitionTo (the animation
                     // player's Done handler, `CCObject::OnAnimEventAnimationDone` 0x00696C50).
-                    host.let_clip_run_out(Some(step.playing.animation));
+                    host.let_clip_run_out(cx.game.world, Some(step.playing.animation));
                 }
             }
             // +0x14 = +0xC + the next clip's time (0x007A44E0, 0x007A4732, 0x007A47FA).
@@ -166,7 +167,7 @@ fn what_comes_now<N>(cx: &StepCx<'_, '_>, host: &dyn CommandHost<N>, playing: &m
         &PlayRows {
             // A row the creature's own trees lack has the length -1 s (`ModelAnimationTree::GetClipLength` 0x00813E60),
             // so its step is untimed and the command ends at its next step.
-            length: &|row| model_animation_tree_get_clip_length(host.clip_seconds(row)),
+            length: &|row| model_animation_tree_get_clip_length(host.clip_seconds(cx.game.world, row)),
             step_length: &|row| host.step_seconds(world, object, row),
             loops: &|row| object_animation_loops(world, data, object, row),
             deactivating: world.activity(object).is_some_and(|o| o.deactivating),
@@ -182,7 +183,7 @@ fn set_up<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, playing: &P
     if playing.counted_out() {
         adjust_controller_interaction_count(cx.game.world, cx.object, false);
     }
-    host.parts().1.drop_walk();
+    host.controller_mut().drop_walk();
 }
 
 /// The first clip's placement (`ApplyAnimationPlacement` 0x007A3370, called at 0x007A460D after the play): the clip's
@@ -194,17 +195,17 @@ fn place<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, playing: &Playin
         return;
     };
     if placement.facing.is_some() {
-        host.parts().1.desired_facing = Vec3::ZERO;
+        host.controller_mut().desired_facing = Vec3::ZERO;
     }
     let seconds = host.step_seconds(cx.game.world, cx.object, playing.animation);
-    host.clip_placed(playing.animation, seconds, placement);
+    host.clip_placed(cx.game.world, playing.animation, seconds, placement);
 }
 
 /// The play's end: the step's answer for its status (1 done, any other the command's result), and its clip left as the
 /// exe leaves it: a loop that ends as "looping" goes on, a one-shot of a command or a cast is let run out, a flight's
 /// is left to its clip set.
 fn end<N>(
-    cx: &StepCx<'_, '_>,
+    cx: &mut StepCx<'_, '_>,
     host: &mut dyn CommandHost<N>,
     added_by: PlayAddedBy,
     status: i32,
@@ -218,9 +219,9 @@ fn end<N>(
     );
     match play {
         // A loop reached with nLoops below 0 ends the command at once and goes on looping on the creature.
-        Some(row) if status == LOOPING => host.play_row(row, blend, true),
+        Some(row) if status == LOOPING => host.play_row(cx.game.world, row, blend, true),
         _ if status == LOOPING || added_by == PlayAddedBy::Flight => {}
-        _ => host.let_clip_run_out(Some(play.unwrap_or(PAUSE_ROW))),
+        _ => host.let_clip_run_out(cx.game.world, Some(play.unwrap_or(PAUSE_ROW))),
     }
     if status == SUCCESSFUL {
         Answer::Done

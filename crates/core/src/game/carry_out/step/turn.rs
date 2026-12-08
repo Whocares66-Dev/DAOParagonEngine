@@ -141,7 +141,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, tur
         TurnRun::Done => Answer::Done,
         TurnRun::Turning => {
             turning.begun = true;
-            host.parts().1.running = false;
+            host.controller_mut().running = false;
             Answer::GoingOn
         }
     }
@@ -171,7 +171,7 @@ fn turn_toward<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, way: V
         crate::game::combat::attack::turn_toward::turn_toward_run(cx.game.world, cx.game.tables(), object, way, facing);
     let drawn = scene::controller_drawn(cx.game.world, object);
     let ms = cx.update_ms as i32;
-    let w = host.parts().1;
+    let w = host.controller_mut();
     match (run, turn) {
         (TurnRun::Disabled, _) | (TurnRun::Done, Turn::Starting) => {}
         (TurnRun::Done, Turn::UnderWay) => {

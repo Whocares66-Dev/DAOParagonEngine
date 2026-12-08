@@ -137,7 +137,7 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, args: JumpArg
             };
             jump_area = Some(area);
             // `MovementPath::Clear` (0x00A62F30 on `Movement`, 0x007A3F00) before the safe-location search.
-            host.parts().1.clear_path();
+            host.controller_mut().clear_path();
             spot
         }
         // JumpToLocation (0x007A4100): a party member sent onto the controlled creature's own spot takes its slot of
@@ -166,7 +166,7 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, args: JumpArg
                 // cleared (`MovementPath::Clear` 0x00A62F30 on `Movement`, no stop requested) and the sub-action
                 // answers -1.
                 if kind == JUMP_TO_LOCATION {
-                    host.parts().1.clear_path();
+                    host.controller_mut().clear_path();
                 }
                 return Answer::Failed(crate::game::combat::attack::FAILED);
             }
@@ -195,7 +195,7 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, args: JumpArg
             .then(|| args.location.map(|l| l.vector()))
             .flatten();
         script_commands::set_location(cx.game, object, area, target, orientation);
-        host.parts().1.stop_movement(true);
+        host.controller_mut().stop_movement(true);
         return Answer::Done;
     }
     // The jump ends in SetPosition, whose snap (0x006B1790, placement.rs) moves the creature off a shape or another
@@ -221,11 +221,11 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, args: JumpArg
         }
     }
     if let Some(facing) = face {
-        host.parts().1.orientation = facing;
+        host.controller_mut().orientation = facing;
     }
     // The jump commands re-attach the creature's own areas of effect (0x006B3070, DAOLib dev/script_commands/aoe.md):
     // they are set where it landed, as walking never does.
     aoe::carry_attached(cx.game, object);
-    host.parts().1.stop_movement(true);
+    host.controller_mut().stop_movement(true);
     Answer::Done
 }

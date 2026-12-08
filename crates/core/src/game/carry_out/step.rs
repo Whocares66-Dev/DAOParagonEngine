@@ -89,32 +89,47 @@ pub struct StepCx<'a, 'f> {
 /// What a command's step asks of the creature's body and the level about it: the app's answer with Bevy's players, the
 /// install and the physics scene.
 pub trait CommandHost<N> {
-    /// The command's state and the creature's movement controller, apart.
-    fn parts(&mut self) -> (&mut Carrying, &mut MovementController<N>);
+    /// The command's state and the creature's movement controller.
+    fn parts(&self) -> (&Carrying, &MovementController<N>);
+    /// Edit each part independently so only writes are sent back to the creature.
+    fn carrying_mut(&mut self) -> &mut Carrying;
+    fn controller_mut(&mut self) -> &mut MovementController<N>;
+    /// Read the approach countdown and update its ticking flag when it runs out.
+    fn approach_timed_out(&mut self) -> bool {
+        let Some(mut timer) = self.parts().0.approach_timer else {
+            return false;
+        };
+        let was_ticking = timer.ticking;
+        let timed_out = timer.timed_out();
+        if was_ticking != timer.ticking {
+            self.carrying_mut().approach_timer = Some(timer);
+        }
+        timed_out
+    }
     /// Where the creature is drawn.
     fn here(&self) -> Vec3;
     /// The way its drawing faces (its turn's y axis).
     fn forward(&self) -> Vec3;
     /// Whether it stands in an effect's pose: nothing else is done until that ends.
-    fn posed(&self) -> bool;
+    fn posed(&self, world: &World) -> bool;
     /// Whether it has the combat movement tree's strafe leaves: only such a one takes a move target.
     fn strafes(&self) -> bool;
     /// `HasAnimation` (0x00694E70): a node of the creature's trees for the row.
-    fn has_clip(&self, row: i32) -> bool;
+    fn has_clip(&self, world: &World, row: i32) -> bool;
     /// A flight clip's events as `CSSubActionHandler::Fly` (0x007A2B60) reads them; none where the creature has no clip
     /// for the row.
-    fn fly_clip(&self, row: i32) -> Option<FlyClip>;
+    fn fly_clip(&self, world: &World, row: i32) -> Option<FlyClip>;
     /// `CCCreature::AnimationStepLength` (0x006957A0) of the row, seconds.
     fn step_seconds(&self, world: &World, object: u32, row: i32) -> f32;
     /// The seconds of the clip of the creature's own node for the row (the entry `ModelAnimationTree::GetClipLength`
     /// 0x00813E60 reads over its trees, a Replacement's clip not counted); none where its trees have no such node.
-    fn clip_seconds(&self, row: i32) -> Option<f32>;
+    fn clip_seconds(&self, world: &World, row: i32) -> Option<f32>;
     /// The seconds of the clip the creature plays for the row, its own node's or the one it was given in its place;
     /// none where it has no clip for the row.
-    fn played_clip_seconds(&self, row: i32) -> Option<f32>;
+    fn played_clip_seconds(&self, world: &World, row: i32) -> Option<f32>;
     /// The row the creature shows (`CCObject::GetPlayingAnimation` 0x006956B0): that of its last play, 0 before the
     /// first.
-    fn playing_row(&self) -> i32;
+    fn playing_row(&self, world: &World) -> i32;
     /// What is left of the stop clip's travel (`MovementController::StopClipTravelLeft` 0x00A636B0).
     fn stop_left(&self, world: &World, object: u32) -> f32;
     /// The placeable's use spot (`CCPlaceable::GetUseSpot` 0x0074F240) for a user at `user` of that personal space and
@@ -140,11 +155,11 @@ pub trait CommandHost<N> {
     fn views(&self, world: &World, a: u32, b: u32) -> bool;
 
     /// The pause played, looping, at the commands' blend.
-    fn play_pause(&mut self);
+    fn play_pause(&mut self, world: &mut World);
     /// The movement controller goes idle (`EnterIdle` 0x00A6ABF0: the pause over the movement tree, 0x00A6AC81).
-    fn enter_idle(&mut self);
+    fn enter_idle(&mut self, world: &mut World);
     /// A move's cycle where the controller is moving already (a move retargeted, a path found again).
-    fn begin_move(&mut self);
+    fn begin_move(&mut self, world: &mut World);
     /// `CSSubActionHandler::SetWeaponState` (0x007A4F90) with its overlay set, as a walk's first run calls it with its
     /// int 2, `mode` ([`crate::game::performing::weapon_state_wanted`]: 0 nothing, 2 sheathes, any other draws):
     /// weapons not as asked are drawn or sheathed over the legs' clip, as asked only the combat trees follow.
@@ -152,26 +167,26 @@ pub trait CommandHost<N> {
     /// A clip left as a command's end leaves it (`Commands::PlayAnimationEnd` 0x00746E80 stops none): a loop goes on, a
     /// one-shot runs to its end and hands on to what follows `row` in the animation table (`CCObject::
     /// OnAnimEventAnimationDone` 0x00696C50); `row` none: the row the creature shows.
-    fn let_clip_run_out(&mut self, row: Option<i32>);
+    fn let_clip_run_out(&mut self, world: &mut World, row: Option<i32>);
     /// The row's clip played, looping, at the commands' blend, where the creature has one.
-    fn play_looping(&mut self, row: i32);
+    fn play_looping(&mut self, world: &mut World, row: i32);
     /// The row's clip played at `blend`, looping or once (`CCCreature::Play` 0x006AA7E0), where the creature has one.
-    fn play_row(&mut self, row: i32, blend: Blend, looping: bool);
+    fn play_row(&mut self, world: &mut World, row: i32, blend: Blend, looping: bool);
     /// The row's clip, playing, given its placement (`ApplyAnimationPlacement` 0x007A3370): its root motion eased to
     /// the placement's target over `seconds`, the step's length.
-    fn clip_placed(&mut self, row: i32, seconds: f32, placement: Placement);
+    fn clip_placed(&mut self, world: &World, row: i32, seconds: f32, placement: Placement);
     /// The row's clip played on another creature, the partner of this one's interaction, at `blend`, looping or once,
     /// and placed where a placement is given (`PlayClipWithPlacement` 0x007A6C10 on the partner, 0x007A7261); nothing
     /// where the partner has no clip for the row.
     fn play_on_partner(&mut self, partner: u32, row: i32, blend: Blend, looping: bool, placement: Option<Placement>);
     /// The clips of `row` and of what its TransitionTo leads on to made ready, where the creature's clips were not
     /// fetched with them: a deathblow's cast, known only when the blow starts.
-    fn fetch_clips(&mut self, row: i32);
+    fn fetch_clips(&mut self, world: &mut World, row: i32);
     /// What a deathblow's start reads of this creature's figure and of its `target`'s
     /// ([`deathblow::DeathblowFigures`]).
-    fn deathblow_figures(&self, target: u32) -> deathblow::DeathblowFigures;
+    fn deathblow_figures(&self, world: &World, target: u32) -> deathblow::DeathblowFigures;
     /// The next draw of the body's own generator, for a pick the engine makes with `rand()` among a deathblow's rows.
-    fn random(&mut self) -> u32;
+    fn random(&mut self, world: &mut World) -> u32;
     /// The draw or sheathe (sub-action 48, `CSSubActionHandler::DrawOrSheathe` 0x007A26E0) on `command`'s data (a
     /// Sheathing command's, or a weapon switch's draw: [`sheathing`]): the seconds of the clip it plays, none where it
     /// is done at once (the weapons as asked already, or no clip for the change).
@@ -183,13 +198,19 @@ pub trait CommandHost<N> {
     fn end_commands(&mut self, world: &mut World, object: u32);
     /// `AttackEnd`'s pause (0x00746B50): stopped where it is, row 1 played through the creature's slot 44 at speed 1.0
     /// with the blend code -2.0 (0x00AFF63C), a fade over a fifth of the clip.
-    fn pause_at_end(&mut self);
+    fn pause_at_end(&mut self, world: &mut World);
     /// An attack's questions of the body and the scene ([`AttackHost`]) answered within `run`, with the creatures'
     /// clock and the creature's milliseconds.
-    fn attacking(&mut self, now: f32, ms: f32, run: &mut dyn FnMut(&mut dyn AttackHost));
+    fn attacking(
+        &mut self,
+        game: &mut Game<'_>,
+        now: f32,
+        ms: f32,
+        run: &mut dyn FnMut(&mut Game<'_>, &mut dyn AttackHost),
+    );
     /// A use of an ability's questions of the body and the scene ([`UseHost`]) answered within `run`, as
     /// [`Self::attacking`].
-    fn using(&mut self, now: f32, ms: f32, run: &mut dyn FnMut(&mut dyn UseHost));
+    fn using(&mut self, game: &mut Game<'_>, now: f32, ms: f32, run: &mut dyn FnMut(&mut Game<'_>, &mut dyn UseHost));
     /// A projectile a use launched (the creature's slot 61, 0x006B6F60), made as the world object `projectile`: the
     /// host puts it at the caster's hold node it leaves from and sounds its launch.
     fn launched(&mut self, projectile: u32, launched: &Launched);
@@ -213,12 +234,12 @@ fn announce<N>(host: &mut dyn CommandHost<N>, line: String) {
 /// The exe's stop (`Commands::EndShared` 0x00746A0C: `RequestStop` 0x00A63AC0 unless the keys drive it,
 /// [`crate::game::end_shared`]), its pause playing where it was already standing; a walker that was moving goes to
 /// state 3 and its stop clip hands back to the pause.
-pub(super) fn stand<N>(host: &mut dyn CommandHost<N>) {
-    let w = host.parts().1;
+pub(super) fn stand<N>(world: &mut World, host: &mut dyn CommandHost<N>) {
+    let w = host.controller_mut();
     let driven = w.driven;
     w.stop_movement(!driven);
     if w.motion == Motion::Idle {
-        host.play_pause();
+        host.play_pause(world);
     }
 }
 
@@ -234,7 +255,7 @@ pub fn step_commands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) 
         return;
     }
     // In an effect's pose: nothing else is done until it ends.
-    if host.posed() {
+    if host.posed(cx.game.world) {
         return;
     }
     let step_ms = whole_ms(cx.update_ms);
@@ -333,7 +354,9 @@ fn start_next<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
         return;
     };
     // #34, #277: run or walked is decided as each walk's path comes (`runs`); until then it walks.
-    host.parts().1.running = false;
+    if host.parts().1.running {
+        host.controller_mut().running = false;
+    }
     // A use announces itself as its checks run ([`crate::game::cast::use_ability::Casting::begin`]).
     if kind != USE_ABILITY
         && let Some(command) = cx.game.world.orders(object).and_then(|o| o.current.as_ref())
@@ -439,12 +462,12 @@ fn run_sub_action<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
 
 /// A swing or a conjure a load put back set up ([`SubAction::CountedDown`]): done once nothing is left of its length,
 /// the creature standing in its pause (no clip is played again, as the exe's: DAOLib dev/SAVES.md :98).
-fn counted_down<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, left_ms: i32) -> Answer {
+fn counted_down<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, left_ms: i32) -> Answer {
     if left_ms > 0 {
         return Answer::GoingOn;
     }
     let (object, now) = (cx.object, cx.now);
     announce(host, format!("{now:.2} s: object {object} completes its command"));
-    host.play_pause();
+    host.play_pause(cx.game.world);
     Answer::Done
 }

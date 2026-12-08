@@ -67,8 +67,39 @@ pub(super) fn begin_deathblow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn Command
     let (attacker, now) = (cx.object, cx.now);
     let target = command.objects.first().copied().unwrap_or(OBJECT_INVALID);
     let script_type = command.ints.first().copied().unwrap_or(0);
-    let figures = host.deathblow_figures(target);
+    let figures = host.deathblow_figures(cx.game.world, target);
     let bare_model = cx.game.world.holdings(attacker).is_some_and(|o| o.equipped.is_empty());
+    let standin = bare_model.then_some((BARE_MODEL_PIERCING, figures.built_wield));
+    // The selection's callback runs while core borrows the game. Find out whether it needs a draw
+    // before borrowing the host's generator from that same world.
+    let mut needs_random = false;
+    let look = cx
+        .game
+        .world
+        .model_state(attacker)
+        .map(|o| o.appearance)
+        .filter(|&look| look != 0)
+        .or(figures.attacker_look);
+    if script_type == 0
+        && crate::game::combat::is_creature(cx.game.world, attacker)
+        && crate::game::combat::attack::deathblow_start::combat_humanoid_look(cx.game.tables(), look.unwrap_or(0))
+    {
+        crate::game::combat::attack::deathblow_start::deathblow_choice(
+            cx.game,
+            attacker,
+            target,
+            script_type,
+            figures.gore,
+            standin,
+            figures.target_look,
+            figures.target_playing,
+            &mut || {
+                needs_random = true;
+                0
+            },
+        );
+    }
+    let random = if needs_random { host.random(cx.game.world) } else { 0 };
     let started = deathblow::deathblow_start(
         cx.game,
         attacker,
@@ -76,11 +107,11 @@ pub(super) fn begin_deathblow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn Command
         script_type,
         DeathblowHost {
             gore: figures.gore,
-            standin: bare_model.then_some((BARE_MODEL_PIERCING, figures.built_wield)),
+            standin,
             attacker_look: figures.attacker_look,
             target_look: figures.target_look,
             target_playing: figures.target_playing,
-            rand: &mut || host.random(),
+            rand: &mut || random,
         },
     );
     let (choice, cast, placed) = match started {
@@ -116,7 +147,7 @@ pub(super) fn begin_deathblow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn Command
         cx.game.world.complete(tables, attacker, START_REFUSED_END);
         return;
     }
-    host.fetch_clips(cast);
+    host.fetch_clips(cx.game.world, cast);
     // `AddPlayAnimationSubAction(cast, 0, 0, 1, -1, placement)` at 0x007463EF: the play at the list's back with byte 0
     // (`AddSubAction(0x25, .., 0, 0, 0)` at 0x007A5FC0), which the runner runs in this step.
     let play = PlayingAnimation::added_by_start(cast, placed, true);
@@ -131,5 +162,5 @@ pub(super) fn begin_deathblow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn Command
 /// `MovementController::SetState(0)` at the start's head (0x00745EC4), for every attacker that is a combat humanoid:
 /// the walk dropped, the controller idle with its speed zeroed, no stop clip asked.
 fn stop_dead<N>(host: &mut dyn CommandHost<N>) {
-    host.parts().1.drop_walk();
+    host.controller_mut().drop_walk();
 }

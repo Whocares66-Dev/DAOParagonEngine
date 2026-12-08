@@ -17,7 +17,7 @@ use crate::world::World;
 /// (`SubAction::RemainingMs` 0x007A1AE0 below 1). A wait that is its command's last step plays the pause as it ends
 /// (departure: the exe's wait plays nothing; the body's carrier played it at a Wait command's end before the list, and
 /// the pause stands until the body is told otherwise).
-pub(super) fn wait<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, entry: &mut Entry, ms: i32) -> Answer {
+pub(super) fn wait<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, entry: &mut Entry, ms: i32) -> Answer {
     let answer = wait_answer(cx.game.world, cx.object, entry, ms);
     if answer != Answer::Done {
         return answer;
@@ -30,7 +30,7 @@ pub(super) fn wait<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, entry:
     if last {
         let (object, now) = (cx.object, cx.now);
         announce(host, format!("{now:.2} s: object {object} completes its command"));
-        host.play_pause();
+        host.play_pause(cx.game.world);
     }
     Answer::Done
 }

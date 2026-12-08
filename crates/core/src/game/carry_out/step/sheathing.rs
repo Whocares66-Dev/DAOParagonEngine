@@ -56,6 +56,6 @@ pub(super) fn draw_or_sheathe<N>(
         return Answer::GoingOn;
     }
     announce(host, format!("{now:.2} s: object {object} completes its command"));
-    host.play_pause();
+    host.play_pause(cx.game.world);
     Answer::Done
 }

@@ -135,7 +135,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, st:
                 "{now:.2} s: object {object} completes its interaction, {status}"
             ));
             if status != LOOPING {
-                host.play_pause();
+                host.play_pause(cx.game.world);
             }
             if status == SUCCESSFUL {
                 Answer::Done
@@ -154,7 +154,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, st:
 /// 0x007A7206 and 0x007A7261). A clip the creature has not got plays nothing and lasts no time: the phase is over at
 /// the next run.
 fn play_phase<N>(
-    cx: &StepCx<'_, '_>,
+    cx: &mut StepCx<'_, '_>,
     host: &mut dyn CommandHost<N>,
     st: &mut Interacting,
     (id, pose, loops, initiator): (i32, i32, i32, bool),
@@ -171,11 +171,11 @@ fn play_phase<N>(
         phase,
         id,
         pose,
-        host.playing_row(),
+        host.playing_row(cx.game.world),
     )?;
     let row = clips.row;
     let looping = object_animation_loops(cx.game.world, data, object, row);
-    let length = host.played_clip_seconds(row);
+    let length = host.played_clip_seconds(cx.game.world, row);
     let step_length = if looping {
         length.unwrap_or(0.0)
     } else {
@@ -187,9 +187,9 @@ fn play_phase<N>(
             .placed
             .then_some(ClipRequest::new(st.partner, own.initiator, table, id))
             .and_then(|r| compute_clip_placement(cx.game.world, data, object, &r));
-        host.play_row(row, placed_blend(placement.as_ref()), looping);
+        host.play_row(cx.game.world, row, placed_blend(placement.as_ref()), looping);
         if let Some(placement) = placement {
-            host.clip_placed(row, length, placement);
+            host.clip_placed(cx.game.world, row, length, placement);
         }
     }
     if let Some(other) = clips.partner {
