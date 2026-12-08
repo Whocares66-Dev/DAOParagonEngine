@@ -27,6 +27,12 @@ pub struct SaveJob {
     click: bool,
 }
 
+impl SaveJob {
+    fn is_pending(&self) -> bool {
+        self.click || self.load.is_some() || self.save.is_some() || self.delete.is_some() || self.delete_das.is_some()
+    }
+}
+
 /// The save screens' messages. True where it was one.
 /// `SaveLoad.SetSaveLoadMode` is the handler 0x006D1C40, which calls SetMode.
 pub fn message(
@@ -38,12 +44,13 @@ pub fn message(
     job: &mut SaveJob,
 ) -> bool {
     let (name, args) = message.split_once(' ').unwrap_or((message, ""));
-    let n: Vec<i32> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
+    let mut numbers = args.split_whitespace().filter_map(|a| a.parse::<i32>().ok());
+    let n = [numbers.next(), numbers.next()];
     match name {
         // 1 saves, 2 loads (the load screen keeps a character chosen; a save is of the one played).
         // `SaveLoadProxy::HandleMessage_SetSaveLoadModeMessage` 0x006D1C40 sets the mode (SetMode).
         "SaveLoad.SetSaveLoadMode" => {
-            let mode = n.first().copied().unwrap_or(0);
+            let mode = n[0].unwrap_or(0);
             // SetMode (0x006D1A50, `SaveView::set_mode`): modes 1 and 2 choose the hero and list again, mode 0 empties
             // the list, another does nothing.
             let mut t = tree.lock();
@@ -63,9 +70,7 @@ pub fn message(
         "SaveLoad.SaveKeyFrame" => tree.lock().saving_key_frame = true,
         // 0x006D1790: the hero chosen, then its saves listed again (the hero list is not made again).
         "SaveLoad.SelectHero" => {
-            tree.0
-                .lock()
-                .unwrap()
+            tree.lock()
                 .handle_message_select_hero_message(message, |t| refresh_saves(t, world, install, talks));
         }
         // `<slot> <kind>`: the save the entry stands for, as `HandleMessage_LoadGameMessage` (0x006D1E60) takes it:
@@ -75,7 +80,7 @@ pub fn message(
         // and with the click like any load, and kind 2 with slot -1 is the proxy's Resume (0x006D1EF6 not taken, the
         // call to `HandleMessage_ResumeGameMessage` 0x006D15E0), the latest save, not the quicksave slot.
         "SaveLoad.LoadGame" | "LoadGameMessage" => {
-            let (slot, kind) = (n.first().copied().unwrap_or(-1), n.get(1).copied().unwrap_or(0));
+            let (slot, kind) = (n[0].unwrap_or(-1), n[1].unwrap_or(0));
             let mode = tree.lock().saves.mode;
             let ask = paragon_core::save::ask::load_game_message(world, mode, slot, kind);
             job.click |= ask.click;
@@ -90,9 +95,7 @@ pub fn message(
                 paragon_core::save::ask::LoadGameAsk::Slot { .. } => {}
             }
             let load = tree
-                .0
                 .lock()
-                .unwrap()
                 .saves
                 .files
                 .iter()
@@ -107,7 +110,7 @@ pub fn message(
         // `<slot>`: -1 a new one, which takes the open slot; the name is what the movie wrote to `SaveLoad.SaveName`.
         // The handler's rules (0x006D1C60) are `saving::ask`'s.
         "SaveLoad.SaveGame" => {
-            let slot = n.first().copied().unwrap_or(-1);
+            let slot = n[0].unwrap_or(-1);
             let t = tree.lock();
             let text = t
                 .written
@@ -117,11 +120,9 @@ pub fn message(
             job.save = Some((slot, t.saves.open_slot, text));
         }
         "SaveLoad.DeleteSaveGame" => {
-            let (slot, kind) = (n.first().copied().unwrap_or(-1), n.get(1).copied().unwrap_or(0));
+            let (slot, kind) = (n[0].unwrap_or(-1), n[1].unwrap_or(0));
             let own = tree
-                .0
                 .lock()
-                .unwrap()
                 .saves
                 .files
                 .iter()
@@ -171,15 +172,41 @@ pub fn message(
 /// the slot and the kind the message gave (the save `job.load` names); the load's own unload of the module
 /// (`GameModeLoading::UpdateGameLoad` 0x006C76F0 calls `UnloadModule` at 0x006C78CB) is the world made again in
 /// `load_opened`.
-pub fn run_jobs(world: &mut World) {
-    let back = std::mem::take(
-        &mut world
-            .resource::<crate::ui::gui::SharedTree>()
-            .0
-            .lock()
-            .unwrap()
-            .to_start_menu,
-    );
+pub fn run_jobs(
+    tree: Res<crate::ui::gui::SharedTree>,
+    mut job: ResMut<SaveJob>,
+    sounds: Option<Res<crate::audio::gamesound::InterfaceSounds>>,
+    mut commands: Commands,
+) {
+    let back = std::mem::take(&mut tree.lock().to_start_menu);
+    let pending = if job.is_pending() {
+        std::mem::take(&mut *job)
+    } else {
+        SaveJob::default()
+    };
+    if !back && !pending.is_pending() {
+        return;
+    }
+    if pending.click
+        && let Some(sounds) = sounds
+    {
+        // PlayGUISound(0x45, "Click"), 0x006D1E60.
+        sounds.push(paragon_core::save::ask::LOAD_CLICK, "Click");
+    }
+    if back
+        || pending.delete.is_some()
+        || pending.delete_das.is_some()
+        || pending.save.is_some()
+        || pending.load.is_some()
+    {
+        commands.queue(move |world: &mut World| {
+            run_world_jobs(world, back, pending);
+        });
+    }
+}
+
+/// Full-world transitions and catalog refreshes requested by [`run_jobs`].
+fn run_world_jobs(world: &mut World, back: bool, job: SaveJob) {
     if back {
         close_screens(world);
         match crate::save::savegame::loading::start_over(world) {
@@ -196,13 +223,6 @@ pub fn run_jobs(world: &mut World) {
             let stage = crate::ui::stage::Stage::from_world(world);
             world.insert_resource(stage);
         }
-    }
-    let job = std::mem::take(&mut *world.resource_mut::<SaveJob>());
-    if job.click
-        && let Some(sounds) = world.get_resource::<crate::audio::gamesound::InterfaceSounds>()
-    {
-        // PlayGUISound(0x45, "Click"), 0x006D1E60.
-        sounds.push(paragon_core::save::ask::LOAD_CLICK, "Click");
     }
     if let Some(s) = job.delete {
         for path in [crate::save::capture::save_file(&s), meta_path(&s), picture_path(&s)] {
@@ -227,11 +247,10 @@ pub fn run_jobs(world: &mut World) {
         let loaded = match crate::save::savegame::open(&name) {
             Ok(loaded) => crate::save::savegame::loading::load_opened(world, loaded),
             Err(e) => {
-                world.resource_scope(|world, talks: Mut<Talks>| {
-                    world
-                        .resource_mut::<paragon_core::gui::Interface>()
-                        .load_game_from_slot_unreadable(|id| talks.string(id));
-                });
+                let talks = world.resource::<Talks>().clone();
+                world
+                    .resource_mut::<paragon_core::gui::Interface>()
+                    .load_game_from_slot_unreadable(|id| talks.string(id));
                 Err(e)
             }
         };
@@ -268,4 +287,31 @@ fn refresh_world(world: &World) {
     let install = world.resource::<crate::world::level::Install>();
     let talks = world.resource::<Talks>();
     refresh(tree, rules::rules(world), &install.0, talks, Choose::Keep); // DeleteSaveGame's CALL 0x006D174B
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audio::gamesound::InterfaceSounds;
+    use crate::ui::gui::SharedTree;
+
+    #[test]
+    fn idle_run_jobs_leaves_save_job_clean_and_handles_click_directly() {
+        let mut app = App::new();
+        app.init_resource::<SharedTree>()
+            .init_resource::<SaveJob>()
+            .init_resource::<InterfaceSounds>()
+            .add_systems(Last, run_jobs);
+
+        app.world_mut().clear_trackers();
+        app.world_mut().run_schedule(Last);
+        assert!(
+            !app.world().resource_ref::<SaveJob>().is_changed(),
+            "idle run_jobs should not mark SaveJob changed"
+        );
+
+        app.world_mut().resource_mut::<SaveJob>().click = true;
+        app.world_mut().run_schedule(Last);
+        assert!(!app.world().resource::<SaveJob>().is_pending());
+    }
 }

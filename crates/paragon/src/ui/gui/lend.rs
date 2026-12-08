@@ -39,7 +39,7 @@ impl<'a> Lending<'a> {
     /// Whether the app has what is lent: the rules' world, the scripts read so far, the save screens' job and
     /// creation's state.
     pub(super) fn can_lend(world: &bevy::prelude::World) -> bool {
-        crate::scripting::rules::has_rules(world)
+        world.contains_resource::<paragon_core::world::ActiveModule>()
             && world.contains_resource::<crate::scripting::ScriptCache>()
             && world.contains_resource::<crate::ui::saves::SaveJob>()
             && world.contains_resource::<CharGenState>()
@@ -100,7 +100,7 @@ mod tests {
         world.init_resource::<CharGenState>();
         world.insert_resource(AppOwn);
         assert!(Lending::can_lend(&world));
-        let hero = crate::scripting::rules::rules(&world).hero();
+        let hero = world.resource::<paragon_core::world::ActiveHero>().0;
         // Nothing lent: a hook queues the message for the frame.
         assert!(lend.with(|_| ()).is_none());
         let mut spare = None;
@@ -112,7 +112,7 @@ mod tests {
             assert_eq!(lend.with(|_| lend.with(|_| ()).is_none()), Some(true));
         }
         assert!(lend.with(|_| ()).is_none());
-        assert_eq!(crate::scripting::rules::rules(&world).hero(), hero);
+        assert_eq!(world.resource::<paragon_core::world::ActiveHero>().0, hero);
         assert!(world.contains_resource::<AppOwn>(), "the app's own resources back");
         assert!(Lending::can_lend(&world), "the lent parts back");
     }

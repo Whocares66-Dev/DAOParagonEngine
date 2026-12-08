@@ -25,6 +25,22 @@ use chains::abilities_chains;
 use levelup::run_event;
 use navigation::full_screen_shown;
 
+/// Typed readiness check for GUI systems that defer script calls (`crate::ui::gui::scripts_ready`): the rules' world,
+/// the install, the script cache and the talk tables.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(in crate::ui::gui) struct ScriptsReady<'w> {
+    active_module: Option<Res<'w, paragon_core::world::ActiveModule>>,
+    install: Option<Res<'w, crate::world::level::Install>>,
+    cache: Option<Res<'w, crate::scripting::ScriptCache>>,
+    pub(in crate::ui::gui) talks: Option<Res<'w, Talks>>,
+}
+
+impl ScriptsReady<'_> {
+    pub(in crate::ui::gui) fn is_ready(&self) -> bool {
+        self.active_module.is_some() && self.install.is_some() && self.cache.is_some() && self.talks.is_some()
+    }
+}
+
 /// The book screens' messages (the inventory, the character record, the level-up): which is up, and what the
 /// inventory's equip, unequip, drop, tabs, sort and character arrows do. True where it was one.
 pub(super) fn screen_message(

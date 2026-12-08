@@ -1,56 +1,79 @@
+use super::ScriptsReady;
 use super::chains::abilities_chains;
 use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 use paragon_core::gui::full_screen::Screen;
+use paragon_core::gui::panels::openers::ScreenAsk;
 
 /// The panels' messages the scripts sent since the last frame (core's panels/openers.rs: OpenStore, ShowChantersGUI,
 /// ShowCraftingGUI, OpenItemUpgradeGUI, OpenFadeMap), each handed to the GUI system once, in order, as each command's
 /// `Messages::Send` does in its call; a scene shown runs what a message's show runs. Kept until the game is up.
 ///
-/// Showing a scene can run scripts synchronously, so defer only when there are requests to open.
+/// Most screen opens are pure ECS/tree mutations handled inline; only Skills/SpellsTalents chain building defers a
+/// script-capable command.
 pub(in crate::ui::gui) fn script_screen_asks(
     tree: Option<Res<SharedTree>>,
-    interface: Option<Res<paragon_core::gui::Interface>>,
+    interface: Option<ResMut<paragon_core::gui::Interface>>,
+    world_map: Option<Res<paragon_core::world::worldmap::WorldMap>>,
+    controller: Option<Res<paragon_core::game_modes::game_mode_controller::GameModeController>>,
+    plots: Option<Res<paragon_core::world::plots::Plots>>,
+    scripts: ScriptsReady,
+    mut asks: Local<Vec<ScreenAsk>>,
     mut commands: Commands,
 ) {
-    if interface.is_some_and(|interface| !interface.screen_asks.is_empty())
-        && tree.is_some_and(|tree| tree.lock().front_end == 2)
-    {
-        commands.run_system_cached(deliver_screen_asks);
-    }
-}
-
-fn deliver_screen_asks(world: &mut World, mut asks: Local<Vec<paragon_core::gui::panels::openers::ScreenAsk>>) {
-    let Some(tree) = world.get_resource::<SharedTree>() else {
+    let (Some(tree), Some(mut interface), Some(world_map), Some(controller), Some(plots)) =
+        (tree, interface, world_map, controller, plots)
+    else {
         return;
     };
-    if !crate::ui::gui::scripts_ready(world) || tree.lock().front_end != 2 {
+    if !scripts.is_ready() || interface.screen_asks.is_empty() || tree.lock().front_end != 2 {
         return;
     }
-    // Drained every frame, nearly always empty.
-    if world.resource::<paragon_core::gui::Interface>().screen_asks.is_empty() {
-        return;
-    }
-    let tree = tree.clone();
-    std::mem::swap(
-        &mut *asks,
-        &mut world.resource_mut::<paragon_core::gui::Interface>().screen_asks,
-    );
+    let talks = scripts.talks.as_deref().expect("checked by scripts.is_ready()");
+    std::mem::swap(&mut *asks, &mut interface.screen_asks);
+    let status = world_map.gui_status();
+    let mode = controller.mode();
+    let mut needs_chains = None;
     for ask in asks.drain(..) {
-        let shown = tree
-            .lock()
-            .handle_screen_ask(paragon_core::world::World::from_ecs_mut(world), ask);
+        let shown = {
+            let mut t = tree.lock();
+            match ask {
+                ScreenAsk::FullScreen(screen) => {
+                    t.handle_message_set_full_screen_gui_message(screen.name(), status, mode)
+                }
+                ScreenAsk::Crafting { skill } => t.handle_message_show_crafting_gui_message(skill, status, mode),
+                ScreenAsk::Container => {
+                    t.written.remove("GUIInventory.ShowContainer");
+                    t.handle_message_set_full_screen_gui_message(Screen::Inventory.name(), status, mode)
+                }
+            }
+        };
         info!("gui: {ask:?}: {shown:?}");
         // The container's own inventory is its view: shown, it keeps the container the others let go.
-        if let Some(screen) = shown.filter(|_| ask != paragon_core::gui::panels::openers::ScreenAsk::Container) {
+        if let Some(screen) = shown.filter(|_| ask != ScreenAsk::Container) {
+            if interface.open_container.is_some() {
+                interface.open_container = None;
+            }
+            if screen == Screen::Journal {
+                crate::ui::journal::on_show(&tree, &plots.journal, talks);
+            }
+            let t = tree.lock();
+            needs_chains = matches!(t.full_screens.base(), Screen::Skills | Screen::SpellsTalents)
+                .then(|| t.members.get(t.selected).map(|m| m.id))
+                .flatten();
+        }
+    }
+    if let Some(creature) = needs_chains {
+        let tree = tree.clone();
+        commands.queue(move |world: &mut World| {
             rules::with_scripts(world, |world, install, cache, talks| {
                 if let Some(talks) = talks {
-                    full_screen_shown(&tree, world, install, cache, talks, screen);
+                    abilities_chains(&tree, world, install, cache, talks, creature);
                 }
             });
-        }
+        });
     }
 }
 

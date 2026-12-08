@@ -12,46 +12,61 @@ use std::collections::HashMap;
 /// `CanUseAbility` and the reasons published once a bar's cycle ends (0x0071D4A0), before the tree reads them. The
 /// interface's selected character, which the step also refreshes, is the screens' creature (the tree's), handed to the
 /// world first: each `SetSelectedChar` (0x0060C830) the tree took since the last frame, in order
-/// (`paragon_core::gui::quickbar::set_selected_char`), then the one it holds. Exclusive: the step is a rule over the
-/// whole world.
-pub(in crate::ui::gui) fn quickbars_update(world: &mut World, mut asks: Local<Vec<u32>>) {
+/// (`paragon_core::gui::quickbar::set_selected_char`), then the one it holds.
+pub(in crate::ui::gui) fn quickbars_update(
+    tree: Option<Res<SharedTree>>,
+    party: Option<Res<paragon_core::game::party::PartyData>>,
+    interface: Option<ResMut<paragon_core::gui::Interface>>,
+    mode: Option<Res<paragon_core::game_modes::game_mode_controller::GameModeController>>,
+    scripts: crate::ui::gui::screen_messages::ScriptsReady,
+    mut commands: Commands,
+) {
     use paragon_core::gui::GameMode;
 
-    let Some(tree) = world.get_resource::<SharedTree>() else {
+    let (Some(tree), Some(party), Some(interface), Some(mode)) = (tree, party, interface, mode) else {
         return;
     };
-    if !crate::ui::gui::scripts_ready(world) {
+    if !scripts.is_ready() {
         return;
     }
-    let selected = {
+    let (asks, selected) = {
         let mut t = tree.lock();
-        if !t.selected_asks.is_empty() {
-            std::mem::swap(&mut *asks, &mut t.selected_asks);
-        }
-        t.selected_char
+        let asks = if t.selected_asks.is_empty() {
+            Vec::new()
+        } else {
+            std::mem::take(&mut t.selected_asks)
+        };
+        (asks, t.selected_char)
     };
-    if !asks.is_empty() {
-        rules::with_game(world, |f| {
-            for creature in asks.drain(..) {
-                paragon_core::gui::quickbar::set_selected_char(f, creature);
-            }
-        });
-    }
-    let selected = selected.unwrap_or_else(|| {
-        paragon_core::game::party::selection::controlled(world.resource::<paragon_core::game::party::PartyData>())
-    });
-    let interface = world.resource_mut::<paragon_core::gui::Interface>();
-    interface
-        .map_unchanged(|interface| &mut interface.selected_char)
-        .set_if_neq(Some(selected));
-    let mode = world.resource::<paragon_core::game_modes::game_mode_controller::GameModeController>();
-    if !matches!(
+    let selected = selected.unwrap_or_else(|| paragon_core::game::party::selection::controlled(&party));
+    let run_update = matches!(
         mode.mode(),
         GameMode::Explore | GameMode::Combat | GameMode::Gui | GameMode::CharGen
-    ) {
-        return;
+    ) && (!party.membership.active().is_empty() || !party.membership.pool().is_empty());
+    if asks.is_empty() {
+        interface
+            .map_unchanged(|interface| &mut interface.selected_char)
+            .set_if_neq(Some(selected));
+        if run_update {
+            commands.queue(|world: &mut World| {
+                rules::with_game(world, paragon_core::gui::quickbar::update_quickbars);
+            });
+        }
+    } else {
+        commands.queue(move |world: &mut World| {
+            rules::with_game(world, |f| {
+                for creature in asks {
+                    paragon_core::gui::quickbar::set_selected_char(f, creature);
+                }
+                if f.game.world.interface().selected_char != Some(selected) {
+                    f.game.world.interface_mut().selected_char = Some(selected);
+                }
+                if run_update {
+                    paragon_core::gui::quickbar::update_quickbars(f);
+                }
+            });
+        });
     }
-    rules::with_game(world, paragon_core::gui::quickbar::update_quickbars);
 }
 
 pub(super) fn refresh(

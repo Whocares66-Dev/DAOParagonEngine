@@ -455,11 +455,77 @@ pub fn world_map_view(
     }
 }
 
+/// State kept by [`travel`] to skip queueing an exclusive world step when no journey or area change is active.
+#[derive(Default)]
+pub struct TravelGate {
+    /// Last area seen while `map_movie` is on, so `TravelPoll::area` stays synced across area changes.
+    last_area: u32,
+    /// True while a non-movie journey leg is in flight (`run_leg_without_movie`), cleared once idle and not loading.
+    no_movie_active: bool,
+}
+
 /// A leg of a journey, each frame (paragon-core's `panels::world_map::travel_with`).
 /// The events it raises to the module (the pre-transition, the close) are delivered at once, with the scripts
 /// (`AIMaster::DeliverNow` 0x0064AD80): the game is paused under the world map, and the frame's drain does not run.
-/// Exclusive: the leg runs the rules whole.
-pub fn travel(world: &mut World, mut poll: Local<TravelPoll>) {
+/// Checks typed Bevy state first and only queues [`run_travel`] when travel is active or the hero changed areas.
+pub fn travel(
+    tree: Option<Res<SharedTree>>,
+    world_map: Option<Res<paragon_core::world::worldmap::WorldMap>>,
+    hero: Option<Res<paragon_core::world::ActiveHero>>,
+    objects: Option<Res<paragon_core::world::state::object_table::Objects>>,
+    places: Query<&paragon_core::world::state::object::place::Place>,
+    controller: Option<Res<paragon_core::game_modes::game_mode_controller::GameModeController>>,
+    (install, cache, active_module): (
+        Option<Res<Install>>,
+        Option<Res<crate::scripting::ScriptCache>>,
+        Option<Res<paragon_core::world::ActiveModule>>,
+    ),
+    mut gate: Local<TravelGate>,
+    mut commands: Commands,
+) {
+    use paragon_core::gui::GameMode;
+    use paragon_core::gui::panels::world_map::Leg;
+    use paragon_core::world::worldmap::journey::TravelState;
+
+    let (Some(tree), Some(world_map), Some(hero), Some(objects), Some(controller)) =
+        (tree, world_map, hero, objects, controller)
+    else {
+        return;
+    };
+    if install.is_none() || cache.is_none() || active_module.is_none() {
+        return;
+    }
+    let (map_movie, map_leg) = {
+        let t = tree.lock();
+        (t.map_movie, t.map_leg)
+    };
+    let should_run = if map_movie {
+        let here = objects
+            .entity(hero.0)
+            .and_then(|entity| places.get(entity).ok())
+            .map_or(0, |place| place.area);
+        let area_changed = std::mem::replace(&mut gate.last_area, here) != here;
+        area_changed || map_leg != Leg::None
+    } else {
+        let travelling = world_map.travel_state() != TravelState::Idle;
+        if travelling {
+            gate.no_movie_active = true;
+            true
+        } else if gate.no_movie_active {
+            if controller.mode() != GameMode::Loading {
+                gate.no_movie_active = false;
+            }
+            true
+        } else {
+            false
+        }
+    };
+    if should_run {
+        commands.run_system_cached(run_travel);
+    }
+}
+
+fn run_travel(world: &mut World, mut poll: Local<TravelPoll>) {
     let Some(tree) = world.get_resource::<SharedTree>().cloned() else {
         return;
     };

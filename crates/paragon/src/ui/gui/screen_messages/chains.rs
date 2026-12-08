@@ -1,6 +1,8 @@
+use super::ScriptsReady;
 use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
+use bevy::ecs::change_detection::Tick;
 use bevy::prelude::*;
 use paragon_core::gui::full_screen::Screen;
 use paragon_data::tables::Tables;
@@ -103,78 +105,80 @@ pub(super) fn abilities_chains(
     );
 }
 
+/// Snapshot of the creature's chain-relevant ECS state, tracked via Bevy change detection so idle frames while
+/// LevelUp/Skills/SpellsTalents are open never queue an exclusive world command.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::ui::gui) struct ChainVersion {
+    creature: u32,
+    kind: Option<i32>,
+    abilities: Option<Tick>,
+    properties: Option<Tick>,
+    replaced: u32,
+}
+
 /// While the level-up screen is up its three lists are kept for the creature (the engine answers `FindAbilityChains` as
 /// the message is sent, before the movie's next statement reads the list, which a message taken a frame later cannot
 /// do): made again when the creature's abilities, level or attributes change. The skills' and the spells' screen
 /// likewise, for the creature selected, in the book's mode (gui_abilities.rs).
 pub(in crate::ui::gui) fn levelup_chains(
     tree: Option<Res<SharedTree>>,
+    objects: Option<Res<paragon_core::world::state::object_table::Objects>>,
+    abilities: Query<Option<Ref<paragon_core::game::abilities::held::Abilities>>>,
+    properties: Query<Option<Ref<paragon_core::world::properties::set::CreatureProperties>>>,
+    replaced: Option<Res<rules::RulesReplaced>>,
+    scripts: ScriptsReady,
     mut was_open: Local<bool>,
+    mut last: Local<Option<ChainVersion>>,
     mut commands: Commands,
 ) {
     let Some(tree) = tree else { return };
-    let tree = tree.lock();
-    let selected = if tree.up(Screen::LevelUp) {
-        Some((tree.levelup, None))
-    } else {
-        paragon_core::gui::panels::abilities::kind_of_selected(&tree).map(|(creature, kind)| (creature, Some(kind)))
+    let selected = {
+        let t = tree.lock();
+        if t.up(Screen::LevelUp) {
+            Some((t.levelup, None))
+        } else {
+            paragon_core::gui::panels::abilities::kind_of_selected(&t).map(|(creature, kind)| (creature, Some(kind)))
+        }
     };
     let reopened = selected.is_some() && !*was_open;
     *was_open = selected.is_some();
-    if let Some((creature, kind)) = selected {
-        commands.run_system_cached_with(update_chains, (creature, kind, reopened));
-    }
-}
-
-fn update_chains(
-    In((creature, kind, reopened)): In<(u32, Option<i32>, bool)>,
-    world: &mut World,
-    mut last: Local<Option<(u32, u64)>>,
-    mut abilities: Local<Vec<i32>>,
-) {
-    use std::hash::{Hash, Hasher};
-
+    let Some((creature, kind)) = selected else {
+        return;
+    };
     if reopened {
         *last = None;
     }
-    if !crate::ui::gui::scripts_ready(world) {
+    if !scripts.is_ready() {
         return;
     }
-    let (mode, kinds) = if kind.is_some() {
-        (paragon_core::gui::panels::abilities::SPELLBOOK, kind.as_slice())
-    } else {
-        (2, &[1, 2, 3][..])
+    let entity = objects.as_deref().and_then(|o| o.entity(creature));
+    let now = ChainVersion {
+        creature,
+        kind,
+        abilities: entity
+            .and_then(|e| abilities.get(e).ok().flatten())
+            .map(|r| r.last_changed()),
+        properties: entity
+            .and_then(|e| properties.get(e).ok().flatten())
+            .map(|r| r.last_changed()),
+        replaced: replaced.as_deref().map_or(0, |r| r.0),
     };
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    let w = rules::rules(world);
-    if let Some(o) = w.abilities(creature) {
-        abilities.clear();
-        abilities.extend(o.iter().copied());
-        abilities.sort_unstable();
-        abilities.hash(&mut h);
-        for p in 1..=6 {
-            w.property(creature, p, paragon_core::world::properties::PropertyValue::Total)
-                .to_bits()
-                .hash(&mut h);
-        }
-        w.property(creature, 15, paragon_core::world::properties::PropertyValue::Total)
-            .to_bits()
-            .hash(&mut h);
-    }
-    mode.hash(&mut h);
-    kinds.hash(&mut h);
-    let now = (creature, h.finish());
     if *last == Some(now) {
         return;
     }
     *last = Some(now);
-    let Some(tree) = world.get_resource::<SharedTree>().cloned() else {
-        return;
-    };
-    rules::with_scripts(world, |world, install, cache, talks| {
-        let Some(talks) = talks else { return };
-        for &kind in kinds {
-            make_chains(&tree, world, install, cache, talks, creature, kind, mode);
-        }
+    let tree = tree.clone();
+    commands.queue(move |world: &mut World| {
+        let (mode, kinds) = if kind.is_some() {
+            (paragon_core::gui::panels::abilities::SPELLBOOK, kind.as_slice())
+        } else {
+            (2, &[1, 2, 3][..])
+        };
+        rules::with_scripts(world, |world, install, cache, talks| {
+            let Some(talks) = talks else { return };
+            for &kind in kinds {
+                make_chains(&tree, world, install, cache, talks, creature, kind, mode);
+            }
+        });
     });
 }

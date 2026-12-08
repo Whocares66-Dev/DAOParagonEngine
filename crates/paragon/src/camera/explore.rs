@@ -85,32 +85,95 @@ pub(super) struct CameraRules {
     hostile: Vec<paragon_core::math::Vec3>,
 }
 
+/// The Bevy resources and components read by [`camera_rules`]: the active party and selection, group hostility, and the
+/// creatures' combat targets, standing, activity and positions.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct CameraRulesWorld<'w, 's> {
+    active_party: Res<'w, paragon_core::world::ActiveParty>,
+    party: Res<'w, paragon_core::game::party::PartyData>,
+    hostility: Res<'w, paragon_core::world::creature::group_hostility::GroupHostility>,
+    objects: Res<'w, paragon_core::world::state::object_table::Objects>,
+    kinds: Query<'w, 's, &'static paragon_core::world::state::object::Object>,
+    creatures: Query<'w, 's, &'static paragon_core::game::combat::CreatureData>,
+    standings: Query<'w, 's, &'static paragon_core::world::state::standing::Standing>,
+    activities: Query<'w, 's, &'static paragon_core::world::state::activity::Activity>,
+    places: Query<'w, 's, &'static paragon_core::world::state::object::place::Place>,
+}
+
+impl CameraRulesWorld<'_, '_> {
+    /// Whether `a` and `b` are hostile (`IsObjectHostile` 0x0064B900, core's `combat::hostile_to`).
+    fn hostile_to(&self, a: u32, b: u32) -> bool {
+        use paragon_core::world::state::object::ObjectType;
+
+        let (Some(ea), Some(eb)) = (self.objects.entity(a), self.objects.entity(b)) else {
+            return false;
+        };
+        let (Ok(oa), Ok(ob)) = (self.kinds.get(ea), self.kinds.get(eb)) else {
+            return false;
+        };
+        if oa.kind != ObjectType::Creature || ob.kind != ObjectType::Creature {
+            return false;
+        }
+        let (Ok(sa), Ok(sb)) = (self.standings.get(ea), self.standings.get(eb)) else {
+            return false;
+        };
+        let (x, y) = (&sa.allegiance, &sb.allegiance);
+        if x.group != y.group && (x.reaction_set == 1 || y.reaction_set == 1) {
+            return x.reaction_value == 1 || y.reaction_value == 1;
+        }
+        self.hostility.hostile(x.group as u32, y.group as u32)
+    }
+}
+
 /// The rules' world read for the camera's frame ([`CameraRules`]), the script's zoom handed on.
-/// Core's hostility test reads its private group matrix, so this pass still needs the read-only world view.
 pub(super) fn camera_rules(
     In(zoom): In<Option<f32>>,
-    world: &World,
+    world: CameraRulesWorld,
     mut targets: Local<HashSet<u32>>,
 ) -> (Option<f32>, CameraRules) {
-    let world = rules::rules(world);
-    let controlled = paragon_core::game::party::selection::controlled(world.party_state());
-    let collected = paragon_core::game::party::membership::collect_active_party_members(world);
-    targets.clear();
-    targets.extend(
-        collected
+    let controlled = paragon_core::game::party::selection::controlled(&world.party);
+    let has_party = world
+        .objects
+        .entity(world.active_party.0)
+        .and_then(|entity| world.kinds.get(entity).ok())
+        .is_some();
+    let collected: Vec<(u32, bool)> = if has_party {
+        let selection = world.party.selection.ids();
+        world
+            .party
+            .membership
+            .active()
             .iter()
-            .filter_map(|&(member, _)| world.creature(member)?.combat.attack_target()),
-    );
+            .map(|&member| (member, selection.contains(&member)))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    targets.clear();
+    targets.extend(collected.iter().filter_map(|&(member, _)| {
+        world
+            .objects
+            .entity(member)
+            .and_then(|entity| world.creatures.get(entity).ok())?
+            .combat
+            .attack_target()
+    }));
     let hostile = if targets.is_empty() {
         Vec::new()
     } else {
         targets
             .iter()
             .copied()
-            .filter(|&t| paragon_core::game::combat::hostile_to(world, controlled, t))
-            .filter(|&t| world.activity(t).is_some_and(|a| a.active))
-            .filter_map(|t| world.place(t))
-            .map(|o| o.position)
+            .filter(|&target| world.hostile_to(controlled, target))
+            .filter_map(|target| {
+                let entity = world.objects.entity(target)?;
+                world
+                    .activities
+                    .get(entity)
+                    .ok()
+                    .is_some_and(|activity| activity.active)
+                    .then(|| world.places.get(entity).ok().map(|place| place.position))?
+            })
             .collect()
     };
     (zoom, CameraRules { collected, hostile })
@@ -639,5 +702,88 @@ mod tests {
             assert_eq!(!has_orbit(&app), cleared, "{case}");
             app.world_mut().resource_mut::<GameCamera>().rig.clear_behaviours();
         }
+    }
+
+    #[test]
+    fn camera_rules_collects_active_party_and_active_hostile_targets() {
+        use bevy::ecs::system::RunSystemOnce;
+        use paragon_core::math::Vec3 as CoreVec3;
+        use paragon_core::world::state::object::ObjectType;
+
+        let mut core_world = paragon_core::world::World::default();
+        let area = core_world.module();
+        let hero = core_world.hero();
+        let ally = core_world.add(ObjectType::Creature, "ally", "", area, CoreVec3::new(1.0, 0.0, 0.0));
+        let hostile_foe = core_world.add(ObjectType::Creature, "foe", "", area, CoreVec3::new(5.0, 6.0, 0.0));
+        let override_foe = core_world.add(
+            ObjectType::Creature,
+            "override_foe",
+            "",
+            area,
+            CoreVec3::new(7.0, 8.0, 0.0),
+        );
+        let inactive_foe = core_world.add(
+            ObjectType::Creature,
+            "inactive_foe",
+            "",
+            area,
+            CoreVec3::new(9.0, 10.0, 0.0),
+        );
+        let neutral = core_world.add(ObjectType::Creature, "neutral", "", area, CoreVec3::new(3.0, 4.0, 0.0));
+
+        core_world.standing_mut(hero).unwrap().allegiance.group = 0;
+        core_world.standing_mut(ally).unwrap().allegiance.group = 0;
+        core_world.standing_mut(hostile_foe).unwrap().allegiance.group = 1;
+        core_world.standing_mut(override_foe).unwrap().allegiance.group = 2;
+        core_world
+            .standing_mut(override_foe)
+            .unwrap()
+            .allegiance
+            .set_reaction_override(1);
+        core_world.standing_mut(inactive_foe).unwrap().allegiance.group = 1;
+        core_world.activity_mut(inactive_foe).unwrap().active = false;
+        core_world.standing_mut(neutral).unwrap().allegiance.group = 2;
+
+        paragon_core::game::party::membership::join_new_game(&mut core_world);
+        paragon_core::game::party::membership::set_follower_state(&mut core_world, ally, 1);
+        paragon_core::game::party::selection::set_selection(&mut core_world, hero, false);
+        core_world
+            .creature_mut(hero)
+            .unwrap()
+            .combat
+            .set_attack_target(Some(hostile_foe));
+        core_world
+            .creature_mut(ally)
+            .unwrap()
+            .combat
+            .set_attack_target(Some(override_foe));
+
+        let mut app = App::new();
+        rules::rules_into(app.world_mut(), core_world);
+        let (zoom, read) = app.world_mut().run_system_once_with(camera_rules, Some(0.5)).unwrap();
+        assert_eq!(zoom, Some(0.5));
+        assert_eq!(read.collected, vec![(hero, true), (ally, false)]);
+        assert_eq!(read.hostile.len(), 2);
+        assert!(read.hostile.contains(&CoreVec3::new(5.0, 6.0, 0.0)));
+        assert!(read.hostile.contains(&CoreVec3::new(7.0, 8.0, 0.0)));
+
+        // Inactive or non-hostile targets are excluded.
+        let objects = app
+            .world()
+            .resource::<paragon_core::world::state::object_table::Objects>();
+        let hero_entity = objects.entity(hero).unwrap();
+        let ally_entity = objects.entity(ally).unwrap();
+        app.world_mut()
+            .get_mut::<paragon_core::game::combat::CreatureData>(hero_entity)
+            .unwrap()
+            .combat
+            .set_attack_target(Some(inactive_foe));
+        app.world_mut()
+            .get_mut::<paragon_core::game::combat::CreatureData>(ally_entity)
+            .unwrap()
+            .combat
+            .set_attack_target(Some(neutral));
+        let (_, read) = app.world_mut().run_system_once_with(camera_rules, None).unwrap();
+        assert!(read.hostile.is_empty());
     }
 }

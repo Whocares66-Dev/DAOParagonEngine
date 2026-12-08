@@ -1,4 +1,3 @@
-use crate::scripting::rules;
 use bevy::prelude::*;
 
 /// The party member a right click on a portrait is for: the portrait's rollover made it the cursor's target
@@ -10,14 +9,15 @@ pub(in crate::ui::gui) struct TalkAsked(pub(in crate::ui::gui) Option<u32>);
 /// The conversation a portrait's right click asks for, read from the rules; [`talk_to`] takes the ask and starts it, in
 /// the same system (piped: the read and the writes run as one, in this frame).
 pub(in crate::ui::gui) fn portrait_talk(
-    world: rules::Rules,
+    party: Res<paragon_core::game::party::PartyData>,
     objects: Res<paragon_core::world::state::object_table::Objects>,
+    object_data: Query<&paragon_core::world::state::object::Object>,
     orders: Query<&paragon_core::game::commands::queue::Orders>,
     asked: Res<TalkAsked>,
     dialogue: Res<crate::conversation::dialogue::open_conversation::Dialogue>,
 ) -> Option<crate::conversation::dialogue::StartConversation> {
     let member = asked.0?;
-    let controlled = paragon_core::game::party::selection::controlled(world.party_state());
+    let controlled = paragon_core::game::party::selection::controlled(&party);
     // Another member than the one controlled, the controlled creature having no order (the engine's rule), and no
     // conversation playing.
     if dialogue.is_playing()
@@ -26,11 +26,11 @@ pub(in crate::ui::gui) fn portrait_talk(
             .entity(controlled)
             .and_then(|e| orders.get(e).ok())
             .is_some_and(|o| o.current.is_none() && o.commands.is_empty())
-        || !world.party_state().membership.active().contains(&member)
+        || !party.membership.active().contains(&member)
     {
         return None;
     }
-    let object = world.get(member)?;
+    let object = objects.entity(member).and_then(|e| object_data.get(e).ok())?;
     if !object.dialog.is_set() {
         return None;
     }
