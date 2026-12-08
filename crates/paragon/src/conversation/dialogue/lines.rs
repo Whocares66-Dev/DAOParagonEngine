@@ -7,10 +7,10 @@ use crate::conversation::dialogue::barks::Barks;
 use crate::conversation::dialogue::open_conversation::{Dialogue, RepliesHeld};
 use crate::conversation::dialogue::rules_host::{talk, talk_parts};
 use crate::conversation::dialogue::talks::Talks;
+use crate::conversation::mode_host::with_dialogue_mode;
 use crate::input::KeyMessage;
 use crate::scripting::ScriptCache;
 use crate::scripting::performer::play_rows::PlayRow;
-use bevy::ecs::message::MessageCursor;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::conversation::dialogue_mode::VoiceNow;
@@ -27,99 +27,102 @@ pub(super) fn voice_began(
     }
 }
 
+#[derive(SystemParam)]
+pub(super) struct Choice<'w> {
+    _module: Res<'w, paragon_core::world::ActiveModule>,
+    _install: Res<'w, crate::world::level::Install>,
+    _cache: Res<'w, ScriptCache>,
+    _talks: Res<'w, Talks>,
+    _barks: Res<'w, Barks>,
+    dialogue: Res<'w, Dialogue>,
+    input: ResMut<'w, DialogueInput>,
+    time: Res<'w, Time>,
+    held: Res<'w, RepliesHeld>,
+    cuts: Option<Res<'w, crate::conversation::cutscene::Cutscenes>>,
+}
+
 /// The keys' messages through the conversation mode's group (input.rs; `Input::RegisterActions` 0x006E30D0's fixed
 /// bindings): 1 to 6 `SelectResponseMessage 0..5`, a reply chosen; Escape `SkipDialogMessage`, the line skipped. Each
 /// is handled as the message is, before the mode's update (`GameModeDialog::Update` 0x0068DDD0), which then runs.
-/// Exclusive: the choice, the skip and the update run the conversation's rules (its scripts and plots) over the whole
-/// world.
-pub(super) fn choose(world: &mut World, mut keys: Local<MessageCursor<KeyMessage>>) {
-    if !talk_parts(world) {
-        return;
-    }
-    world.try_resource_scope(|world, mut dialogue: Mut<Dialogue>| {
-        world.try_resource_scope(|world, mut barks: Mut<Barks>| {
-            choose_with(world, &mut keys, &mut dialogue, &mut barks);
-        });
-    });
-}
-
-/// [`choose`] with the dialogue mode and the bark manager held out of the world.
-fn choose_with(
-    world: &mut World,
-    cursor: &mut MessageCursor<KeyMessage>,
-    dialogue: &mut Mut<Dialogue>,
-    barks: &mut Mut<Barks>,
-) {
-    let (Some(time), Some(keys), Some(held)) = (
-        world.get_resource::<Time>(),
-        world.get_resource::<Messages<KeyMessage>>(),
-        world.get_resource::<RepliesHeld>(),
-    ) else {
+/// A running conversation queues the core update because reply conditions and line actions can run scripts.
+pub(super) fn choose(keys: Option<MessageReader<KeyMessage>>, choice: Option<Choice>, mut commands: Commands) {
+    let (Some(mut keys), Some(mut choice)) = (keys, choice) else {
         return;
     };
-    if !world.contains_resource::<DialogueInput>() {
-        return;
-    }
     // This frame's keys, read whatever happens below: a message left unread would be taken a frame late.
     let (mut skipped, mut response) = (false, None);
-    for m in cursor.read(keys) {
+    for m in keys.read() {
         match *m {
             KeyMessage::SkipDialog => skipped = true,
             KeyMessage::SelectResponse(n) => response = Some(usize::from(n)),
             _ => {}
         }
     }
-    if !dialogue.is_playing() {
+    if !choice.dialogue.is_playing() {
         return;
     }
-    let (dt, now) = (time.delta_secs(), time.elapsed_secs());
-    let (mode, ambient) = (&mut dialogue.mode, &mut barks.0);
-    // A line's cut holding its replies: nothing is chosen until they are offered (its skip is the cut's, cutscene.rs,
-    // and its finish offers them); the lockout and the line's timer run down as the update has them on the cut's path
-    // (#436).
-    if held.0 {
-        talk(world, |talk| {
-            mode.update(talk, ambient, dt, now, VoiceNow::default(), true);
+    let (dt, now) = (choice.time.delta_secs(), choice.time.elapsed_secs());
+    let held = choice.held.0;
+    let given = if held { None } else { choice.input.0.take() };
+    let playing_cut = choice.cuts.as_ref().and_then(|c| c.playing.as_ref());
+    let runs_on = playing_cut.is_some_and(crate::conversation::cutscene::Playing::runs_on_past_voice);
+    let line_cut = playing_cut.is_some_and(crate::conversation::cutscene::Playing::is_line_cut);
+    commands.queue(move |world: &mut World| {
+        let mut ambient = std::mem::take(&mut world.resource_mut::<Barks>().0);
+        with_dialogue_mode(world, |mode, world| {
+            talk(world, |talk| {
+                let voice = if held {
+                    // The cut owns skips and replies. The dialogue still advances its timers.
+                    VoiceNow::default()
+                } else {
+                    let selected = response.or_else(|| given.filter(|g| *g > 0).map(|g| g - 1));
+                    let skipped = !line_cut && (skipped || given == Some(0));
+                    advance_line(talk, mode, selected, runs_on, skipped)
+                };
+                mode.update(talk, &mut ambient, dt, now, voice, held);
+            });
         });
-        return;
-    }
-    let given = world.resource_mut::<DialogueInput>().0.take();
-    let playing_cut = world
-        .get_resource::<crate::conversation::cutscene::Cutscenes>()
-        .and_then(|c| c.playing.as_ref());
-    let (runs_on, line_cut) = (
-        playing_cut.is_some_and(crate::conversation::cutscene::Playing::runs_on_past_voice),
-        playing_cut.is_some_and(crate::conversation::cutscene::Playing::is_line_cut),
-    );
-    let selected = response.or_else(|| given.filter(|g| *g > 0).map(|g| g - 1));
+        world.resource_mut::<Barks>().0 = ambient;
+        if !held {
+            let install = world.resource::<crate::world::level::Install>().0.clone();
+            let mut dialogue = world.resource_mut::<Dialogue>();
+            dialogue.follow_source(&install);
+            if !dialogue.is_playing() {
+                info!("conversation ends");
+            }
+        }
+    });
+}
+
+fn advance_line(
+    talk: &mut paragon_core::conversation::walk::Talk<'_>,
+    mode: &mut paragon_core::conversation::dialogue_mode::DialogueMode,
+    selected: Option<usize>,
+    runs_on: bool,
+    skipped: bool,
+) -> VoiceNow {
     if let Some(index) = selected.filter(|_| mode.offered()) {
         let waits = mode.continue_waits_for_click(runs_on);
-        let call = talk(world, |talk| mode.select(talk.files, waits, index)).flatten();
-        // The interface's reply list hears of the choice; a build without the interface has none to tell.
+        let call = mode.select(talk.files, waits, index);
         #[cfg(feature = "gui")]
-        if let (Some(call), Some(tree)) = (call, world.get_resource::<crate::ui::gui::SharedTree>()) {
-            tree.0.lock().unwrap().invokes.push(call);
+        if let (Some(call), Some(tree)) = (call, talk.world.ecs().get_resource::<crate::ui::gui::SharedTree>()) {
+            tree.lock().invokes.push(call);
         }
         #[cfg(not(feature = "gui"))]
         let _ = call;
     }
-    // While a line's cut plays a Skip is cutscene.rs's, which asks the cut for its next marker.
-    if !line_cut && (skipped || given == Some(0)) {
-        talk(world, |talk| mode.skip(talk, None));
+    if skipped {
+        mode.skip(talk, None);
     }
+    let world = talk.world.ecs();
     let face_playing = mode
         .speaker()
         .and_then(|id| crate::scripting::objects::drawing_in(world, id))
         .and_then(|entity| world.get::<crate::creature::face::FacePlay>(entity))
         .is_some_and(crate::creature::face::FacePlay::plays_conversation_voice);
-    let voice = VoiceNow {
+    VoiceNow {
         face_playing,
         line_cut: mode.plays_cut(),
-    };
-    talk(world, |talk| mode.update(talk, ambient, dt, now, voice, false));
-    dialogue.follow_source(&world.resource::<crate::world::level::Install>().0);
-    if !dialogue.is_playing() {
-        info!("conversation ends");
     }
 }
 
@@ -170,29 +173,46 @@ pub(super) fn voice_line(mut commands: Commands, scene: Option<VoiceScene>, dial
         return;
     }
     // A line's new timer can offer replies immediately, running their conditions before the audio messages.
-    commands.queue(move |world: &mut World| {
-        if let Some(v) = voiced {
-            world.resource_scope(|world, mut dialogue: Mut<Dialogue>| {
+    if let Some(v) = voiced {
+        commands.queue(move |world: &mut World| {
+            if !talk_parts(world) {
+                return;
+            }
+            with_dialogue_mode(world, |mode, world| {
                 talk(world, |talk| {
-                    dialogue
-                        .mode
-                        .line_voiced(talk, Some(v.speaker), v.has_voice, v.length, v.by_cut, v.dt);
+                    mode.line_voiced(talk, Some(v.speaker), v.has_voice, v.length, v.by_cut, v.dt);
                 });
             });
-        }
+        });
+    }
+    commands.run_system_cached_with(write_voice, out);
+}
+
+fn write_voice(
+    In(out): In<VoiceOut>,
+    rows: Option<MessageWriter<PlayRow>>,
+    cancel: Option<MessageWriter<crate::audio::CancelFadeOut>>,
+    speak: Option<MessageWriter<Speak>>,
+    hush: Option<MessageWriter<Hush>>,
+) {
+    if let Some(mut rows) = rows {
         for row in out.revert.into_iter().chain(out.gesture) {
-            world.write_message(row);
+            rows.write(row);
         }
-        if out.cancel {
-            world.write_message(crate::audio::CancelFadeOut(VoiceSlot::Conversation));
-        }
-        if let Some(speak) = out.speak {
-            world.write_message(speak);
-        }
-        if out.hush {
-            world.write_message(Hush(VoiceSlot::Conversation));
-        }
-    });
+    }
+    if out.cancel
+        && let Some(mut cancel) = cancel
+    {
+        cancel.write(crate::audio::CancelFadeOut(VoiceSlot::Conversation));
+    }
+    if let (Some(clip), Some(mut speak)) = (out.speak, speak) {
+        speak.write(clip);
+    }
+    if out.hush
+        && let Some(mut hush) = hush
+    {
+        hush.write(Hush(VoiceSlot::Conversation));
+    }
 }
 
 /// [`voice_line`]'s reading of the line shown: what it plays put in `out`, and the voicing the mode is to be told of,

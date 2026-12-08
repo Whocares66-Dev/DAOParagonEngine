@@ -6,25 +6,21 @@
 
 use crate::conversation::cutscene::Cutscenes;
 use crate::conversation::cutscene::loading::{CutsceneEnd, take_asked};
+use crate::conversation::dialogue::barks::Barks;
 use crate::conversation::dialogue::open_conversation::{Dialogue, OpenAt};
 use crate::conversation::dialogue::rules_host::{InstallFiles, Installed};
 use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::ScriptCache;
 use bevy::ecs::world::CommandQueue;
-use bevy::prelude::*;
-use paragon_core::conversation::ambient::AmbientDialogs;
-use paragon_core::conversation::dialogue_mode::DialogueHost;
+use paragon_core::conversation::dialogue_mode::{DialogueHost, DialogueMode};
 use paragon_core::game_modes::game_mode_controller::FrameHost;
 use paragon_core::gui::ConversationRequest;
 use paragon_core::world::World;
 
 /// The frame's head over the app's world (core's `FrameRun::begin`: the clock advanced to `elapsed`, then the
-/// controller's one switch, `GameModeController::Update` 0x00641F90, the CALL to `SwitchMode` at 0x00641F9A), the app's
-/// mode parts the switch's host; `seconds` the frame's. The parts (the dialogue, the barks, the line the remote control
-/// asked for, the cutscenes) leave the world for core's call, which has the whole world, and come back after; what the
-/// host queues of the app is applied after the call, before anything else of the frame runs. An app without the
-/// conversations' plugins (a test of the scripts alone) has none of the parts, and its switch runs with no host. None
-/// where the app has no install, no scripts read so far or no rules' world.
+/// controller's one switch, `GameModeController::Update` 0x00641F90, the CALL to `SwitchMode` at 0x00641F9A).
+/// Only callbacks the switch takes need mutable access to conversation state. The queued changes to drawings apply
+/// before the rest of the frame. A scripts-only app can run the switch with no conversation host.
 pub(crate) fn begin_frame(
     world: &mut bevy::prelude::World,
     elapsed: f64,
@@ -35,41 +31,27 @@ pub(crate) fn begin_frame(
         .is_some_and(|s| s.0.is_some());
     let mut queue = CommandQueue::default();
     let parts = world.contains_resource::<Dialogue>()
-        && world.contains_resource::<crate::conversation::dialogue::barks::Barks>()
+        && world.contains_resource::<Barks>()
         && world.contains_resource::<OpenAt>()
         && world.contains_resource::<Cutscenes>();
-    let run = if parts {
-        world.resource_scope(|world, mut dialogue: Mut<Dialogue>| {
-            world.resource_scope(|world, mut barks: Mut<crate::conversation::dialogue::barks::Barks>| {
-                world.resource_scope(|world, mut open_at: Mut<OpenAt>| {
-                    world.resource_scope(|world, mut cutscenes: Mut<Cutscenes>| {
-                        crate::scripting::rules::with_scripts(world, |rules, install, cache, talks| {
-                            let no_talks = Talks::default();
-                            let data = crate::scripting::install_data::InstallData::new(install, talks);
-                            let mut host = ModeHost {
-                                queue: &mut queue,
-                                install,
-                                cache,
-                                talks: talks.unwrap_or(&no_talks),
-                                data: &data,
-                                dialogue: &mut dialogue,
-                                barks: &mut barks.0,
-                                open_at: &mut open_at.0,
-                                cutscenes: &mut cutscenes,
-                                area_shown,
-                            };
-                            paragon_core::frame::FrameRun::begin(rules, &mut host, elapsed, seconds)
-                        })
-                    })
-                })
-            })
-        })
-    } else {
-        crate::scripting::rules::with_scripts(world, |rules, _, _, _| {
+    let run = crate::scripting::rules::with_scripts(world, |rules, install, cache, talks| {
+        if parts {
+            let no_talks = Talks::default();
+            let data = crate::scripting::install_data::InstallData::new(install, talks);
+            let mut host = ModeHost {
+                queue: &mut queue,
+                install,
+                cache,
+                talks: talks.unwrap_or(&no_talks),
+                data: &data,
+                area_shown,
+            };
+            paragon_core::frame::FrameRun::begin(rules, &mut host, elapsed, seconds)
+        } else {
             let mut none = paragon_core::game_modes::game_mode_controller::NoHost;
             paragon_core::frame::FrameRun::begin(rules, &mut none, elapsed, seconds)
-        })
-    };
+        }
+    });
     queue.apply(world);
     run
 }
@@ -84,58 +66,76 @@ pub(crate) struct ModeHost<'a> {
     /// The install's tables, which a conversation's and a cut's enter read for the area's placeables
     /// ([`FrameHost::data`]).
     pub data: &'a dyn paragon_core::world::game::Data,
-    pub dialogue: &'a mut Dialogue,
-    pub barks: &'a mut AmbientDialogs,
-    /// The line the remote control asks the next conversation accepted to open at.
-    pub open_at: &'a mut Option<u32>,
-    pub cutscenes: &'a mut Cutscenes,
     pub area_shown: bool,
 }
 
 impl ModeHost<'_> {
-    /// `rule` run on the dialogue mode's host part over the install's scripts and files.
-    fn dialogue<R>(&mut self, rule: impl FnOnce(&mut DialogueHost<'_>) -> R) -> R {
+    fn dialogue<R>(
+        &mut self,
+        world: &mut World,
+        open_at: Option<u32>,
+        rule: impl FnOnce(&mut DialogueHost<'_>, &mut World) -> R,
+    ) -> R {
         let mut scripts = Installed {
             install: self.install,
-            cache: &mut *self.cache,
+            cache: self.cache,
             talks: Some(self.talks),
         };
         let files = InstallFiles {
             install: self.install,
             talks: self.talks,
         };
-        let mut host = DialogueHost {
-            mode: &mut self.dialogue.mode,
-            barks: &mut *self.barks,
-            scripts: &mut scripts,
-            files: &files,
-            open_at: self.open_at.take(),
-        };
-        let answer = rule(&mut host);
-        *self.open_at = host.open_at;
+        let mut barks = std::mem::take(&mut world.ecs_mut().resource_mut::<Barks>().0);
+        let answer = with_dialogue_mode(world.ecs_mut(), |mode, world| {
+            let mut host = DialogueHost {
+                mode,
+                barks: &mut barks,
+                scripts: &mut scripts,
+                files: &files,
+                open_at,
+            };
+            rule(&mut host, World::from_ecs_mut(world))
+        });
+        world.ecs_mut().resource_mut::<Barks>().0 = barks;
         answer
     }
 }
 
+/// Lend only the mode's state to a core operation that can run scripts over the world. The app's dialogue resource
+/// keeps its source file and presentation data throughout the call.
+pub(crate) fn with_dialogue_mode<R>(
+    world: &mut bevy::prelude::World,
+    rule: impl FnOnce(&mut DialogueMode, &mut bevy::prelude::World) -> R,
+) -> R {
+    let mut mode = std::mem::take(&mut world.resource_mut::<Dialogue>().mode);
+    let answer = rule(&mut mode, world);
+    world.resource_mut::<Dialogue>().mode = mode;
+    answer
+}
+
 impl FrameHost for ModeHost<'_> {
     fn accept_conversation(&mut self, world: &mut World, request: ConversationRequest) -> bool {
-        self.dialogue(|host| host.accept_conversation(world, request))
+        let open_at = world.ecs_mut().resource_mut::<OpenAt>().0.take();
+        self.dialogue(world, open_at, |host, world| host.accept_conversation(world, request))
     }
 
     fn enter_dialogue(&mut self, world: &mut World) {
-        self.dialogue(|host| host.enter_dialogue(world));
-        self.dialogue.follow_conversation(world, self.install);
+        self.dialogue(world, None, |host, world| host.enter_dialogue(world));
+        // Read the owner while it is still the one the enter just selected.
+        let mut dialogue = std::mem::take(&mut *world.ecs_mut().resource_mut::<Dialogue>());
+        dialogue.follow_conversation(world, self.install);
+        *world.ecs_mut().resource_mut::<Dialogue>() = dialogue;
     }
 
     fn delete_conversation(&mut self, world: &mut World) {
-        self.dialogue(|host| host.delete_conversation(world));
+        self.dialogue(world, None, |host, world| host.delete_conversation(world));
         take_asked(world, self.install, self.area_shown);
     }
 
     fn end_cutscene(&mut self, world: &mut World) {
         CutsceneEnd {
             queue: &mut *self.queue,
-            playing: self.cutscenes.finished.take(),
+            playing: world.ecs_mut().resource_mut::<Cutscenes>().finished.take(),
             install: self.install,
             cache: &mut *self.cache,
             talks: Some(self.talks),

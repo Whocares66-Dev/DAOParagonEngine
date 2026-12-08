@@ -46,13 +46,13 @@ pub fn answer(tree: &Tree, install: &Index, talks: &Talks, item: u32, creature: 
 /// Part of `CCCreature::MeetsItemPropertyCondition`: `MeetsItemPropertyCondition` (0x006ACF60) asked ahead for each
 /// member, the screens' outsider, and each item a screen shows that has a restriction: the creature's +0xC70 cleared,
 /// the row's `ConditionScript` run on it at once with event 70 (object 0 the item, object 1 the creature, int 0 the
-/// property), and only exactly 1 passes. What was asked is kept until no screen is up. Exclusive: the scripts run on
-/// the rules' world.
-pub(crate) fn ask_item_property_conditions(world: &mut World) {
-    if !world.contains_resource::<Talks>() {
-        return;
-    }
-    let Some(tree) = world.get_resource::<SharedTree>().cloned() else {
+/// property), and only exactly 1 passes. What was asked is kept until no screen is up. Queue scripts only for new questions.
+pub(crate) fn ask_item_property_conditions(
+    tree: Option<Res<SharedTree>>,
+    talks: Option<Res<Talks>>,
+    mut commands: Commands,
+) {
+    let (Some(tree), Some(_)) = (tree, talks) else {
         return;
     };
     let wanted: Vec<(u32, u32, i32)> = {
@@ -86,16 +86,18 @@ pub(crate) fn ask_item_property_conditions(world: &mut World) {
         }
         wanted
     };
-    for (creature, item, property) in wanted {
-        let Some(ok) = rules::with_game(world, |f| {
-            paragon_core::game::items::can_use::meets_item_property_condition(&mut f.game, creature, item, property)
-        }) else {
-            return;
-        };
-        tree.0
-            .lock()
-            .unwrap()
-            .item_conditions
-            .insert((creature, item, property), ok);
+    if wanted.is_empty() {
+        return;
     }
+    let tree = tree.clone();
+    commands.queue(move |world: &mut World| {
+        for (creature, item, property) in wanted {
+            let Some(ok) = rules::with_game(world, |f| {
+                paragon_core::game::items::can_use::meets_item_property_condition(&mut f.game, creature, item, property)
+            }) else {
+                return;
+            };
+            tree.lock().item_conditions.insert((creature, item, property), ok);
+        }
+    });
 }

@@ -4,7 +4,9 @@ use super::Kept;
 use crate::ui::gui::SharedTree;
 use crate::ui::gui::movies::{GUI_MOVIE_CURSOR, Movies, stop_movie};
 use crate::ui::gui::screen_messages::TalkAsked;
+use bevy::ecs::system::InRef;
 use bevy::prelude::*;
+use paragon_core::game::party::PartyData;
 use paragon_gui::player::{ExternalValue, Gui};
 
 pub(super) fn deliver(name: &str, started: bool, gui: &mut Gui, tree: &SharedTree, map_batch: &mut (u64, u64)) {
@@ -110,14 +112,34 @@ pub(super) struct FrameResult {
 }
 
 pub(super) fn publish(world: &mut World, tree: &SharedTree, movies: &mut Movies, keep: &mut Kept, result: FrameResult) {
-    let FrameResult {
-        at,
-        shift,
-        portrait_clicked,
-        talk_asked,
-    } = result;
+    let selection = world
+        .run_system_cached_with(publish_input, (&*movies, &*keep, &result))
+        .expect("movie output resources");
+    if let Some(member) = selection {
+        // Selecting a party member can synchronously run the member's ON_SELECT script.
+        let world = paragon_core::world::World::from_ecs_mut(world);
+        let changed = paragon_core::game::party::selection::select(
+            &mut paragon_core::scripting::delivery::functions(world).game,
+            member,
+            result.shift,
+        );
+        info!(
+            "portrait click: {} {}",
+            world.get(member).map_or("?", |o| o.tag.as_str()),
+            if changed { "selected" } else { "kept" }
+        );
+    }
+    deliver_callbacks(tree, movies, keep, result.at);
+}
+
+fn publish_input(
+    (InRef(movies), InRef(keep), InRef(result)): (InRef<Movies>, InRef<Kept>, InRef<FrameResult>),
+    tree: Res<SharedTree>,
+    mut pointer_over: ResMut<crate::ui::hud::PointerOverGui>,
+    mut talk: ResMut<TalkAsked>,
+    party: Option<Res<PartyData>>,
+) -> Option<u32> {
     // For the cursor's pick (controls.rs `update_cursor`): MouseOverInterface (0x00511420) and GUITargetedPlayer.
-    let mut pointer_over = world.resource_mut::<crate::ui::hud::PointerOverGui>();
     pointer_over.over = keep.pointer.over_interface(true);
     // The default cursor (`ScaleformManager::Update` 0x00516760): the capture movie's, else the topmost one under the
     // pointer's.
@@ -152,29 +174,15 @@ pub(super) fn publish(world: &mut World, tree: &SharedTree, movies: &mut Movies,
         .get("GameModeExplore.GUITargetedPlayer")
         .and_then(|v| v.trim().parse::<i64>().ok())
         .and_then(paragon_core::gui::system::targeted_player);
-    if talk_asked.is_some() {
-        world.resource_mut::<TalkAsked>().0 = talk_asked;
+    if result.talk_asked.is_some() {
+        talk.0 = result.talk_asked;
     }
-    if let Some(member) = portrait_clicked
-        && world
-            .resource::<paragon_core::game::party::PartyData>()
-            .membership
-            .active()
-            .contains(&member)
-    {
-        // Selecting a party member can synchronously run the member's ON_SELECT script.
-        let world = paragon_core::world::World::from_ecs_mut(world);
-        let changed = paragon_core::game::party::selection::select(
-            &mut paragon_core::scripting::delivery::functions(world).game,
-            member,
-            shift,
-        );
-        info!(
-            "portrait click: {} {}",
-            world.get(member).map_or("?", |o| o.tag.as_str()),
-            if changed { "selected" } else { "kept" }
-        );
-    }
+    result
+        .portrait_clicked
+        .filter(|member| party.is_some_and(|party| party.membership.active().contains(member)))
+}
+
+fn deliver_callbacks(tree: &SharedTree, movies: &mut Movies, keep: &mut Kept, at: (i32, i32)) {
     // `HandleMessage_InvokeCallbackMessage` (0x0060ED40) finds the movie by name and calls it now, hidden or not, and
     // comes to nothing with none loaded: what the loop above has left of the callbacks.
     keep.invokes

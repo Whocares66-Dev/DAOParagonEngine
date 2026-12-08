@@ -6,8 +6,11 @@ use crate::ui::gui::{
     remote_hooks::{GuiInput, RemoteEvent},
 };
 use crate::ui::hud::GuiTaken;
-use bevy::input::mouse::MouseScrollUnit;
+use bevy::ecs::system::{InMut, SystemParam};
+use bevy::input::keyboard::KeyboardInput;
+use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
+use bevy::window::{Ime, WindowFocused};
 use paragon_gui::ime::{Message, ResultString};
 use paragon_gui::keys::{self, RawKey};
 use paragon_gui::player::{ExternalValue, Gui};
@@ -21,10 +24,32 @@ pub(super) struct WindowInput {
     pub(super) taken: GuiTaken,
 }
 
+// The movie driver is exclusive while ActionScript can call back into the world.
 pub(super) fn read(world: &mut World, raw: &mut Raw, keep: &mut Kept) -> WindowInput {
+    world
+        .run_system_cached_with(collect_input, (raw, keep))
+        .expect("movie input resources")
+}
+
+#[derive(SystemParam)]
+struct InputStreams<'w> {
+    mouse: Res<'w, ButtonInput<MouseButton>>,
+    keyboard: Res<'w, ButtonInput<KeyCode>>,
+    wheel: Res<'w, Messages<MouseWheel>>,
+    keys: Res<'w, Messages<KeyboardInput>>,
+    focus: Res<'w, Messages<WindowFocused>>,
+    ime: Res<'w, Messages<Ime>>,
+}
+
+fn collect_input(
+    (InMut(raw), InMut(keep)): (InMut<Raw>, InMut<Kept>),
+    streams: InputStreams,
+    mut remote: ResMut<GuiInput>,
+    mut taken: ResMut<GuiTaken>,
+) -> WindowInput {
     let mut notches: f32 = raw
         .wheel
-        .read(world.resource())
+        .read(&streams.wheel)
         .map(|e| {
             if e.unit == MouseScrollUnit::Line {
                 e.y
@@ -37,7 +62,7 @@ pub(super) fn read(world: &mut World, raw: &mut Raw, keep: &mut Kept) -> WindowI
     button_events.clear();
     let typed = &mut keep.typed;
     typed.clear();
-    let mouse = world.resource::<ButtonInput<MouseButton>>();
+    let mouse = &streams.mouse;
     let mouse_buttons = [MouseButton::Left, MouseButton::Right, MouseButton::Middle];
     let pointer_buttons = mouse_buttons.map(|button| mouse.pressed(button));
     for (id, button) in (0u8..).zip(mouse_buttons) {
@@ -51,7 +76,7 @@ pub(super) fn read(world: &mut World, raw: &mut Raw, keep: &mut Kept) -> WindowI
         }
     }
     let remote_down = {
-        let GuiInput { events, down, .. } = world.resource_mut::<GuiInput>().into_inner();
+        let GuiInput { events, down, .. } = &mut *remote;
         for event in events.drain(..) {
             match event {
                 RemoteEvent::Button(id, pressed) => {
@@ -68,7 +93,7 @@ pub(super) fn read(world: &mut World, raw: &mut Raw, keep: &mut Kept) -> WindowI
     };
     // The raw input `SendKeysAndText` 0x00514C90 reads: the typed characters (the keys' text, an input method's
     // commits, a test's typing) and the key records, the modifiers being what is held as each key goes.
-    let keyboard = world.resource::<ButtonInput<KeyCode>>();
+    let keyboard = &streams.keyboard;
     let held = |a: KeyCode, b: KeyCode| keyboard.pressed(a) || keyboard.pressed(b);
     let shift = held(KeyCode::ShiftLeft, KeyCode::ShiftRight);
     let modifiers = keys::modifier_flags(
@@ -78,7 +103,7 @@ pub(super) fn read(world: &mut World, raw: &mut Raw, keep: &mut Kept) -> WindowI
     );
     let records = &mut keep.records;
     records.clear();
-    for k in raw.keys.read(world.resource()) {
+    for k in raw.keys.read(&streams.keys) {
         if let Some(code) = vk_of(k.key_code) {
             records.push(RawKey {
                 code,
@@ -96,7 +121,7 @@ pub(super) fn read(world: &mut World, raw: &mut Raw, keep: &mut Kept) -> WindowI
     // movie.
     let focus_events = &mut keep.focus_events;
     focus_events.clear();
-    focus_events.extend(raw.focus.read(world.resource()).map(|f| f.focused));
+    focus_events.extend(raw.focus.read(&streams.focus).map(|f| f.focused));
     // An input method's events. Under the Korean layout they are the exe's IME messages (type 14, `FUN_009D64C0`: a
     // composition shows in the text field and a result string is inserted); under another the exe leaves them
     // (answers 0) and a result is typed text.
@@ -104,7 +129,7 @@ pub(super) fn read(world: &mut World, raw: &mut Raw, keep: &mut Kept) -> WindowI
     let korean = layout == paragon_gui::ime::KOREAN;
     let ime_messages = &mut keep.ime_messages;
     ime_messages.clear();
-    for event in raw.ime.read(world.resource()) {
+    for event in raw.ime.read(&streams.ime) {
         use paragon_gui::ime;
         let message = |message, wparam, lparam| Message {
             kind: 0,
@@ -146,7 +171,6 @@ pub(super) fn read(world: &mut World, raw: &mut Raw, keep: &mut Kept) -> WindowI
     }
     // A press begins: whether the interface takes it is told below, by the movie it is over.
     let taken = {
-        let mut taken = world.resource_mut::<GuiTaken>();
         for &(id, down) in button_events.iter() {
             if down && let Some(took) = taken.1.get_mut(usize::from(id)) {
                 *took = false;

@@ -3,10 +3,10 @@
 //! end.
 
 use crate::audio::{Hush, Speak, VoiceSlot, Voices};
-use crate::conversation::dialogue::rules_host::{talk, talk_parts};
+use crate::conversation::dialogue::rules_host::talk;
 use crate::conversation::dialogue::talks::{Talks, dialog_tags, voice_of};
 use crate::scripting::rules as seam;
-use bevy::ecs::system::InMut;
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::conversation::ambient::{AmbientDialogs, BARK_RANGE, BarkEvent, BarkSave};
 use paragon_core::game::party::{PartyData, selection};
@@ -46,112 +46,135 @@ impl Bark {
 
 /// What the barks tell the audio and the performers: their voices, their gestures, written once their rules have run.
 #[derive(Default)]
-pub(crate) struct BarkOut {
+struct BarkOut {
     speak: Vec<Speak>,
     hush: Vec<Hush>,
     cancel: Vec<crate::audio::CancelFadeOut>,
     rows: Vec<crate::scripting::performer::play_rows::PlayRow>,
-}
-
-impl BarkOut {
-    fn write(self, world: &mut World) {
-        for m in self.speak {
-            world.write_message(m);
-        }
-        for m in self.hush {
-            world.write_message(m);
-        }
-        for m in self.cancel {
-            world.write_message(m);
-        }
-        for m in self.rows {
-            world.write_message(m);
-        }
-    }
+    started: Vec<u32>,
 }
 
 /// The bark manager's frame (`CAmbientDialogManager::Update` 0x006FF570, from the mode's base update, after the
 /// dialogue's own): the clears the world asked for, then the entries run; and what it told the host, played. Its
 /// seconds are the mode's (`GameMode::Update` 0x00694640 hands its own `dt` on at 0x00694640's call of the manager),
 /// the frame clock's and not the world timer's: a line's 7 seconds do not stretch with the game's time scale.
-/// Exclusive: the entries run the conversation's rules over the whole world.
+/// Entries can advance into script conditions and actions, so run the core tick before drawing its events.
+#[derive(SystemParam)]
+pub(super) struct BarkFrame<'w> {
+    _module: Res<'w, paragon_core::world::ActiveModule>,
+    _install: Res<'w, crate::world::level::Install>,
+    _scripts: Res<'w, crate::scripting::ScriptCache>,
+    _talks: Res<'w, Talks>,
+    _voices: Res<'w, Voices>,
+    barks: Res<'w, Barks>,
+    time: Res<'w, Time<crate::frame::Frame>>,
+    clears: Option<Res<'w, BarkClears>>,
+}
+
 pub(super) fn bark_on(
-    world: &mut World,
-    shown: &mut QueryState<(Entity, &Bark)>,
-    speaking: &mut QueryState<&crate::audio::Speaking>,
-    mut done: Local<Vec<(u32, bool)>>,
+    frame: Option<BarkFrame>,
+    shown: Query<(Entity, &Bark)>,
+    speaking: Query<&crate::audio::Speaking>,
+    mut commands: Commands,
 ) {
-    if !talk_parts(world) || !world.contains_resource::<Voices>() {
-        return;
-    }
-    let Some(dt) = world.get_resource::<Time<crate::frame::Frame>>().map(Time::delta_secs) else {
-        return;
-    };
-    world.try_resource_scope(|world, mut barks: Mut<Barks>| {
-        // Keep the voice state from before any entry runs its line actions this frame.
-        done.clear();
-        done.extend(barks.0.entries().iter().filter_map(|entry| {
-            if !entry.voiced() {
-                return None;
-            }
-            let (entity, _) = shown.iter(world).find(|(_, bark)| bark.owner == entry.owner())?;
-            let speaking = speaking.iter(world).any(|sp| sp.0 == VoiceSlot::Bark(entity));
+    let Some(frame) = frame else { return };
+    // Keep the voice state from before any entry runs its line actions this frame.
+    let done: Vec<_> = frame
+        .barks
+        .0
+        .entries()
+        .iter()
+        .filter(|entry| entry.voiced())
+        .filter_map(|entry| {
+            let (entity, _) = shown.iter().find(|(_, bark)| bark.owner == entry.owner())?;
+            let speaking = speaking.iter().any(|sp| sp.0 == VoiceSlot::Bark(entity));
             Some((entry.owner(), !speaking))
-        }));
-        let clear = world
-            .get_resource::<BarkClears>()
-            .is_some_and(|clears| !clears.0.is_empty());
+        })
+        .collect();
+    let clear = frame.clears.is_some_and(|clears| !clears.0.is_empty());
+    let dt = frame.time.delta_secs();
+    commands.queue(move |world: &mut World| {
+        let mut ambient = std::mem::take(&mut world.resource_mut::<Barks>().0);
         talk(world, |talk| {
             if clear {
-                barks.0.clear_asked(talk);
+                ambient.clear_asked(talk);
             }
-            barks.0.update(talk, dt, &|owner| {
+            ambient.update(talk, dt, &|owner| {
                 done.iter().find(|(o, _)| *o == owner).map(|(_, d)| *d)
             });
         });
-        let mut queue = bevy::ecs::world::CommandQueue::default();
-        if let Ok(out) = world.run_system_cached_with(draw_events, (&mut barks.0, &mut queue)) {
-            out.write(world);
-        }
-        queue.apply(world);
+        world.resource_mut::<Barks>().0 = ambient;
     });
+    commands.run_system_cached(draw_events);
+}
+
+#[derive(SystemParam)]
+struct BarkMessages<'w> {
+    speak: Option<MessageWriter<'w, Speak>>,
+    hush: Option<MessageWriter<'w, Hush>>,
+    cancel: Option<MessageWriter<'w, crate::audio::CancelFadeOut>>,
+    rows: Option<MessageWriter<'w, crate::scripting::performer::play_rows::PlayRow>>,
 }
 
 fn draw_events(
-    (InMut(ambient), InMut(queue)): (InMut<AmbientDialogs>, InMut<bevy::ecs::world::CommandQueue>),
-    commands: Commands,
-    world: &World,
+    mut commands: Commands,
+    mut access: ParamSet<(&World, (ResMut<Barks>, BarkMessages))>,
     talks: Res<Talks>,
     install: Res<crate::world::level::Install>,
     voices: Res<Voices>,
     shown: Query<(Entity, &Bark)>,
     mut tags: Local<Vec<(String, String)>>,
-) -> BarkOut {
+) {
+    let (mut barks, _) = access.p1();
+    let events = barks.0.take_events();
     if tags.is_empty() {
         *tags = dialog_tags(&install.0);
     }
     let mut out = BarkOut::default();
     play_events(
-        &mut commands.rebound_to(queue),
-        seam::rules(world),
+        &mut commands,
+        seam::rules(access.p0()),
         &talks,
-        ambient,
+        events,
         &voices,
         &mut out,
         &shown,
         &tags,
     );
-    out
+    let (mut barks, mut messages) = access.p1();
+    for owner in out.started {
+        barks.0.voice_started(owner);
+    }
+    if !out.speak.is_empty()
+        && let Some(writer) = &mut messages.speak
+    {
+        writer.write_batch(out.speak);
+    }
+    if !out.hush.is_empty()
+        && let Some(writer) = &mut messages.hush
+    {
+        writer.write_batch(out.hush);
+    }
+    if !out.cancel.is_empty()
+        && let Some(writer) = &mut messages.cancel
+    {
+        writer.write_batch(out.cancel);
+    }
+    if !out.rows.is_empty()
+        && let Some(writer) = &mut messages.rows
+    {
+        writer.write_batch(out.rows);
+    }
 }
 
 /// What the manager told the host, in order: a line played (its entity made where the entry has none, its voice asked
 /// for, the manager told whether it started, its gesture played); a line over (its text gone, the speaker's revert); an
 /// entry ended (its voice stopped, its face at rest at once with the end's flag, its entity gone).
-pub(super) fn play_events(
+fn play_events(
     commands: &mut Commands,
     world: &paragon_core::world::World,
     talks: &Talks,
-    ambient: &mut AmbientDialogs,
+    events: Vec<BarkEvent>,
     voices: &Voices,
     out: &mut BarkOut,
     shown: &Query<(Entity, &Bark)>,
@@ -159,7 +182,7 @@ pub(super) fn play_events(
 ) {
     let mut made: Vec<(u32, Entity)> = Vec::new();
     let mut gone: Vec<Entity> = Vec::new();
-    for event in ambient.take_events() {
+    for event in events {
         let entity_of = |owner: u32, made: &[(u32, Entity)]| {
             made.iter()
                 .rev()
@@ -209,7 +232,7 @@ pub(super) fn play_events(
                         reverb: String::new(),
                         keep_previous: Some(true), // the 1 pushed at 0x006FE6F6
                     });
-                    ambient.voice_started(play.owner);
+                    out.started.push(play.owner);
                 }
                 if let Some(row) = play.animation {
                     out.rows.push(crate::scripting::performer::play_rows::PlayRow {

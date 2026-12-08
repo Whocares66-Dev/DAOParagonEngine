@@ -2,8 +2,8 @@
 
 use super::QuickSaveKey;
 use crate::scripting::rules;
-use crate::ui::gui::SharedTree;
 use crate::ui::gui::movies::MovieNode;
+use crate::ui::gui::{SharedTree, dispatch::ScriptResources};
 use bevy::prelude::*;
 use paragon_core::gui::{Interface, full_screen::Screen};
 
@@ -38,23 +38,20 @@ pub(in crate::ui::gui) fn screens(tree: Res<SharedTree>, mut nodes: Query<(&Movi
 /// The engine's ShowScene and its hide, told to the scripts: a scene that has come up raises EVENT_TYPE_GUI_OPENED (and
 /// the inventory's, the level-up's and the tactics' their training events; paragon_core::gui::system::gui_opened), a
 /// scene gone lets go of its shown flag (gui_closed). The rules' `gui_shown` is the one record of what is up as the
-/// scripts know it. Exclusive: the events run the scripts at once.
-pub(in crate::ui::gui) fn scene_events(world: &mut World) {
-    let Some(tree) = world.get_resource::<SharedTree>() else {
+/// scripts know it. Openings queue the immediate script delivery at the scene system's schedule edge.
+pub(in crate::ui::gui) fn scene_events(
+    tree: Option<Res<SharedTree>>,
+    interface: Option<ResMut<Interface>>,
+    ready: Option<ScriptResources>,
+    mut commands: Commands,
+) {
+    let (Some(tree), Some(mut interface), Some(_)) = (tree, interface, ready) else {
         return;
     };
-    if !super::super::scripts_ready(world) {
-        return;
-    }
     let up = scene_snapshot(&tree.lock());
     let shown = |scene: &i32| up.iter().flatten().any(|&(id, _)| id == *scene);
-    if world
-        .resource::<Interface>()
-        .gui_shown
-        .iter()
-        .any(|scene| !shown(scene))
-    {
-        world.resource_mut::<Interface>().gui_shown.retain(|scene| {
+    if interface.gui_shown.iter().any(|scene| !shown(scene)) {
+        interface.gui_shown.retain(|scene| {
             if shown(scene) {
                 true
             } else {
@@ -63,12 +60,21 @@ pub(in crate::ui::gui) fn scene_events(world: &mut World) {
             }
         });
     }
-    for (scene, container) in up.into_iter().flatten() {
-        if world.resource::<Interface>().gui_shown.contains(&scene) {
-            continue;
-        }
-        rules::with_game(world, |f| paragon_core::gui::system::gui_opened(f, scene, container));
-        info!("gui: scene {scene} shown (GUI_OPENED)");
+    if up
+        .iter()
+        .flatten()
+        .any(|(scene, _)| !interface.gui_shown.contains(scene))
+    {
+        commands.queue(move |world: &mut World| {
+            for (scene, container) in up.into_iter().flatten() {
+                // An earlier GUI_OPENED script can change which scenes are marked as shown.
+                if world.resource::<Interface>().gui_shown.contains(&scene) {
+                    continue;
+                }
+                rules::with_game(world, |f| paragon_core::gui::system::gui_opened(f, scene, container));
+                info!("gui: scene {scene} shown (GUI_OPENED)");
+            }
+        });
     }
 }
 

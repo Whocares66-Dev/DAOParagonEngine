@@ -8,6 +8,7 @@ use crate::ui::gui::item_views::flash_if_full;
 use crate::ui::gui::scene_host::book_message;
 use crate::ui::gui::screen_messages::{make_chains, screen_message};
 use crate::ui::gui::{Messages, SharedTree};
+use bevy::ecs::system::InRef;
 use bevy::prelude::*;
 use paragon_core::gui::system::changes_hero;
 
@@ -174,56 +175,65 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
     true
 }
 
-/// `call` given a message's handlers' parts: the rules with a script call's parts, and the save screens' job and
-/// character creation's state, each scoped out of the world for the call. None where the app lacks one of them (the
-/// systems that answer messages run only with all of them).
+/// Runs a synchronous GUI handler with the state its legacy API takes alongside the script world.
 pub(crate) fn with_cx<T>(world: &mut World, tree: &SharedTree, call: impl FnOnce(&mut Cx) -> T) -> Option<T> {
-    world
-        .try_resource_scope(|world, mut job: Mut<crate::ui::saves::SaveJob>| {
-            world
-                .try_resource_scope(|world, mut chargen: Mut<CharGenState>| {
-                    rules::with_scripts(world, |rules, install, cache, talks| {
-                        Some(call(&mut Cx {
-                            tree,
-                            world: rules,
-                            install,
-                            cache,
-                            talks: talks?,
-                            job: &mut job,
-                            chargen: &mut chargen,
-                        }))
-                    })
-                    .flatten()
-                })
-                .flatten()
+    use crate::ui::saves::SaveJob;
+
+    if !super::scripts_ready(world) || !world.contains_resource::<CharGenState>() {
+        return None;
+    }
+    let mut job = std::mem::take(world.get_resource_mut::<SaveJob>()?.bypass_change_detection());
+    let mut chargen = std::mem::take(world.resource_mut::<CharGenState>().bypass_change_detection());
+    let answer = rules::with_scripts(world, |rules, install, cache, talks| {
+        call(&mut Cx {
+            tree,
+            world: rules,
+            install,
+            cache,
+            talks: talks.expect("GUI scripts require talk tables"),
+            job: &mut job,
+            chargen: &mut chargen,
         })
-        .flatten()
+    });
+    *world.resource_mut::<SaveJob>() = job;
+    *world.resource_mut::<CharGenState>() = chargen;
+    answer
 }
 
-/// What the movies asked the engine to do. A click on a quickbar slot is `GameModeController.PerformAbility <ability>
-/// <creature> <item>`: aim.rs `perform_ability`, as the engine's `PerformAbilityMessage` handler (0x00711B50).
-/// Queues dispatch only when there are posted messages. Handlers can run scripts synchronously and post replies
-/// that must be handled in the same pass.
-pub(super) fn actions(messages: Option<Res<Messages>>, mut commands: Commands) {
-    if messages.is_some_and(|messages| !messages.0.lock().unwrap().is_empty()) {
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct ScriptResources<'w> {
+    _module: Res<'w, paragon_core::world::ActiveModule>,
+    _install: Res<'w, crate::world::level::Install>,
+    _cache: Res<'w, crate::scripting::ScriptCache>,
+    _talks: Res<'w, Talks>,
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct HookResources<'w> {
+    _scripts: ScriptResources<'w>,
+    _job: Res<'w, crate::ui::saves::SaveJob>,
+    _chargen: Res<'w, CharGenState>,
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct DispatchReady<'w> {
+    _hooks: HookResources<'w>,
+    _tree: Res<'w, SharedTree>,
+    _dialogue: Res<'w, crate::conversation::dialogue::DialogueInput>,
+    _stage: Res<'w, crate::ui::stage::Stage>,
+    _clock: Res<'w, Time<Real>>,
+    _camera: Res<'w, bevy::prelude::Messages<crate::camera::CameraTarget>>,
+    _inputs: Res<'w, crate::input::Inputs>,
+}
+
+/// Posted messages can run scripts that post more work. Drain them in order at this schedule's deferred edge.
+pub(super) fn actions(messages: Option<Res<Messages>>, ready: Option<DispatchReady>, mut commands: Commands) {
+    if ready.is_some() && messages.is_some_and(|messages| !messages.0.lock().unwrap().is_empty()) {
         commands.run_system_cached(deliver_actions);
     }
 }
 
 fn deliver_actions(world: &mut World, mut logged: Local<std::collections::HashSet<String>>) {
-    if !super::scripts_ready(world)
-        || !world.contains_resource::<Messages>()
-        || !world.contains_resource::<SharedTree>()
-        || !world.contains_resource::<crate::ui::saves::SaveJob>()
-        || !world.contains_resource::<CharGenState>()
-        || !world.contains_resource::<crate::conversation::dialogue::DialogueInput>()
-        || !world.contains_resource::<crate::ui::stage::Stage>()
-        || !world.contains_resource::<Time<Real>>()
-        || !world.contains_resource::<bevy::prelude::Messages<crate::camera::CameraTarget>>()
-        || !world.contains_resource::<crate::input::Inputs>()
-    {
-        return;
-    }
     let messages = world.resource::<Messages>();
     if messages.0.lock().unwrap().is_empty() {
         return;
@@ -233,15 +243,12 @@ fn deliver_actions(world: &mut World, mut logged: Local<std::collections::HashSe
     // `MessageRegistry::DeliverPosted` 0x004D8380: the oldest first, and what is posted while one is delivered is
     // delivered in the same pass.
     while let Some(message) = paragon_gui::pointer::next_posted(&messages.0) {
-        // The paperdoll's turn uses the graphics' frame time, which runs through a pause (0x007B2310).
-        if let Some(time) = world.get_resource::<Time<Real>>() {
-            let dt = time.delta_secs() * paragon_core::ai::ai_slice::MS_PER_SECOND;
-            if world
-                .get_resource_mut::<crate::ui::stage::Stage>()
-                .is_some_and(|mut stage| stage.message(&message, dt))
-            {
-                continue;
-            }
+        if message.starts_with("Paperdoll.")
+            && world
+                .run_system_cached_with(paperdoll_message, message.as_str())
+                .unwrap_or(false)
+        {
+            continue;
         }
         let handled = with_cx(world, &tree, |cx| dispatch(cx, &message)).unwrap_or(false);
         if handled {
@@ -315,16 +322,19 @@ fn deliver_actions(world: &mut World, mut logged: Local<std::collections::HashSe
             .and_then(|a| a.parse::<i64>().ok())
         {
             // `CenterOnObjectMessage` (0x0070C140): the object selected, the camera snapped to the controlled creature.
-            let target = crate::ui::hud::center_on_object(paragon_core::world::World::from_ecs_mut(world), id as u32);
+            let target = rules::with_scripts(world, |world, _, _, _| {
+                crate::ui::hud::center_on_object(world, id as u32)
+            })
+            .expect("GUI dispatch resources");
             world.write_message(target);
         } else if message.trim() == "GameModeController.SkipDialogMessage" {
             // The slideshow's click, Enter or Space (Slideshow.as's listener): `SkipDialogMessage`, the message the
             // Space binding sends (input_actions R140, 0x00892820), whose handler is
             // `GameModeDialog::HandleMessage_SkipDialogMessage` 0x0068DC10 (DAOLib dev/AUDIO.md): the line skipped, as
             // Space skips one.
-            if let Some(mut input) = world.get_resource_mut::<crate::conversation::dialogue::DialogueInput>() {
-                input.0 = Some(0);
-            }
+            world
+                .run_system_cached_with(dialogue_response, 0)
+                .expect("dialogue input resource");
         } else if let Some(n) = message
             .strip_prefix("Conversation.SelectResponse ")
             .and_then(|n| n.trim().parse::<usize>().ok())
@@ -332,9 +342,9 @@ fn deliver_actions(world: &mut World, mut logged: Local<std::collections::HashSe
             // A reply by its index; the movie's continue is the first of a line that has no reply (the vector's -1),
             // which the mode's `SelectResponseMessage` handler ignores unless the line shows "(Continue.)" (dialogue.rs
             // `choose`).
-            if let Some(mut input) = world.get_resource_mut::<crate::conversation::dialogue::DialogueInput>() {
-                input.0 = Some(n + 1);
-            }
+            world
+                .run_system_cached_with(dialogue_response, n + 1)
+                .expect("dialogue input resource");
         } else {
             // As the exe a message it has no class or receiver for comes to nothing; the log says which, once each.
             let name = paragon_core::gui::panels::messages::name_of(&message);
@@ -348,4 +358,17 @@ fn deliver_actions(world: &mut World, mut logged: Local<std::collections::HashSe
             }
         }
     }
+}
+
+// The turn uses the graphics clock, which runs through a pause (0x007B2310).
+fn paperdoll_message(
+    InRef(message): InRef<str>,
+    mut stage: ResMut<crate::ui::stage::Stage>,
+    time: Res<Time<Real>>,
+) -> bool {
+    stage.message(message, time.delta_secs() * paragon_core::ai::ai_slice::MS_PER_SECOND)
+}
+
+fn dialogue_response(In(response): In<usize>, mut input: ResMut<crate::conversation::dialogue::DialogueInput>) {
+    input.0 = Some(response);
 }

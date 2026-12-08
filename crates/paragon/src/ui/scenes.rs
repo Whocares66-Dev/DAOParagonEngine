@@ -47,53 +47,58 @@
 
 use crate::ui::gui::{
     SharedTree,
-    dispatch::{Cx, with_cx},
+    dispatch::{Cx, HookResources, with_cx},
 };
 use bevy::prelude::*;
 use paragon_core::gui::full_screen::{SCREENS, Screen};
 use paragon_core::gui::system::edges;
 
 /// What the engine does as a scene comes up or goes.
-pub(crate) type Hook = fn(&mut Cx);
+enum Hook {
+    Tree(fn(&SharedTree)),
+    Rules(fn(&mut Cx)),
+}
 
 /// A scene's `OnShow`, for the screens that have one of their own.
-pub(crate) fn on_show(screen: Screen) -> Option<Hook> {
+fn on_show(screen: Screen) -> Option<Hook> {
     match screen {
-        Screen::Options => Some(crate::ui::options_menu::show),
-        Screen::PartyPicker => Some(crate::ui::party::scene::on_show),
-        Screen::CharacterRecord => Some(crate::ui::gui::screen_messages::character_record_show),
-        Screen::Inventory => Some(crate::ui::saves::inventory_show),
-        Screen::Store => Some(crate::ui::store::on_show),
-        Screen::Chanters => Some(crate::ui::chanters::on_show),
-        Screen::Crafting => Some(crate::ui::crafting::on_show),
+        Screen::Options => Some(Hook::Rules(crate::ui::options_menu::show)),
+        Screen::PartyPicker => Some(Hook::Rules(crate::ui::party::scene::on_show)),
+        Screen::CharacterRecord => Some(Hook::Rules(crate::ui::gui::screen_messages::character_record_show)),
+        Screen::Inventory => Some(Hook::Tree(crate::ui::saves::inventory_show)),
+        Screen::Store => Some(Hook::Rules(crate::ui::store::on_show)),
+        Screen::Chanters => Some(Hook::Rules(crate::ui::chanters::on_show)),
+        Screen::Crafting => Some(Hook::Rules(crate::ui::crafting::on_show)),
         _ => None,
     }
 }
 
 /// A scene's `Close`, for the screens that have one of their own.
-pub(crate) fn on_close(screen: Screen) -> Option<Hook> {
+fn on_close(screen: Screen) -> Option<Hook> {
     match screen {
-        Screen::Inventory => Some(crate::ui::saves::inventory_close),
-        Screen::SaveLoad => Some(crate::ui::saves::save_load_close),
-        Screen::Journal => Some(crate::ui::journal::close),
-        Screen::Options => Some(crate::ui::options_menu::close),
-        Screen::Store => Some(crate::ui::store::close),
-        Screen::PartyPicker => Some(crate::ui::party::scene::close),
-        Screen::Chanters => Some(crate::ui::chanters::close),
-        Screen::Crafting => Some(crate::ui::crafting::close),
+        Screen::Inventory => Some(Hook::Rules(crate::ui::saves::inventory_close)),
+        Screen::SaveLoad => Some(Hook::Tree(crate::ui::saves::save_load_close)),
+        Screen::Journal => Some(Hook::Rules(crate::ui::journal::close)),
+        Screen::Options => Some(Hook::Rules(crate::ui::options_menu::close)),
+        Screen::Store => Some(Hook::Rules(crate::ui::store::close)),
+        Screen::PartyPicker => Some(Hook::Rules(crate::ui::party::scene::close)),
+        Screen::Chanters => Some(Hook::Rules(crate::ui::chanters::close)),
+        Screen::Crafting => Some(Hook::Rules(crate::ui::crafting::close)),
         _ => None,
     }
 }
 
 /// The scene hooks, run as a screen comes up or goes: the closes first (the engine closes the full-screen screens up
 /// before it shows the next), then the shows. A screen is up as the base or pushed over it
-/// ([`paragon_core::gui::tree::Tree::up`]). Exclusive: a hook runs the rules whole (a scene's show runs its scripts),
-/// with the save job and creation's state scoped out of the world for it.
-pub(crate) fn hooks(world: &mut World, mut was: Local<[bool; SCREENS.len()]>) {
-    if !world.contains_resource::<crate::conversation::dialogue::talks::Talks>() {
-        return;
-    }
-    let Some(tree) = world.get_resource::<SharedTree>() else {
+/// ([`paragon_core::gui::tree::Tree::up`]). Queue the synchronous hooks only on screen edges.
+pub(crate) fn hooks(
+    tree: Option<Res<SharedTree>>,
+    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
+    ready: Option<HookResources>,
+    mut was: Local<[bool; SCREENS.len()]>,
+    mut commands: Commands,
+) {
+    let (Some(tree), Some(_)) = (tree, talks) else {
         return;
     };
     let now = {
@@ -107,18 +112,32 @@ pub(crate) fn hooks(world: &mut World, mut was: Local<[bool; SCREENS.len()]>) {
     for i in &came {
         info!("gui: scene {} shown", SCREENS[*i].name());
     }
-    let mut hooks = gone
+    let hooks = gone
         .into_iter()
         .filter_map(|i| on_close(SCREENS[i]))
         .chain(came.into_iter().filter_map(|i| on_show(SCREENS[i])))
-        .peekable();
-    if hooks.peek().is_some() {
+        .collect::<Vec<_>>();
+    if hooks.is_empty() || ready.is_none() {
+        return;
+    }
+    if hooks.iter().any(|hook| matches!(hook, Hook::Rules(_))) {
         let tree = tree.clone();
-        with_cx(world, &tree, |cx| {
-            for hook in hooks {
-                hook(cx);
-            }
+        commands.queue(move |world: &mut World| {
+            with_cx(world, &tree, |cx| {
+                for hook in hooks {
+                    match hook {
+                        Hook::Tree(hook) => hook(cx.tree),
+                        Hook::Rules(hook) => hook(cx),
+                    }
+                }
+            });
         });
+    } else {
+        for hook in hooks {
+            if let Hook::Tree(hook) = hook {
+                hook(&tree);
+            }
+        }
     }
 }
 
@@ -166,10 +185,13 @@ mod tests {
     fn close_0x0072ec00_reverts_whenever_the_options_screen_goes() {
         let (gone, _) = from_to(Screen::Options, Some(Screen::Journal));
         assert_eq!(gone, vec![row(Screen::Options)]);
-        assert_eq!(
-            on_close(Screen::Options).map(|h| h as usize),
-            Some(crate::ui::options_menu::close as Hook as usize)
-        );
+        let Some(Hook::Rules(close)) = on_close(Screen::Options) else {
+            panic!("options close hook");
+        };
+        assert!(std::ptr::fn_addr_eq(
+            close,
+            crate::ui::options_menu::close as fn(&mut Cx)
+        ));
     }
 
     /// The journal's `Close` (0x00707CB0) runs as its screen goes, after the base close (0x00707CD6) has taken it down.
