@@ -1,0 +1,3793 @@
+use super::aim::{RESET_TO_NEUTRAL_DT, RETURN_DONE_ABOVE, RETURN_DONE_W_MAX, RETURN_DONE_W_MIN};
+use super::parts::{AT_NEUTRAL_W, TABLE_LOOK_AT, yaw_pitch};
+use super::targets::TABLE_GLOBALS;
+use super::*;
+use crate::conversation::cutscene::actor_realign::Realign;
+use crate::game::combat::projectile::Flying;
+use crate::game::effects::projectiles::Projectile;
+use crate::math::angle::{RADIANS_PER_DEGREE, degrees_to_radians};
+use crate::math::{Quat, Vec3};
+use crate::random::Randoms;
+use crate::scripting::value::OBJECT_INVALID;
+use crate::world::World;
+use crate::world::state::object::ObjectType;
+
+/// Fixture: a range of 45 degrees either way.
+const RANGE: f32 = 45.0;
+/// Fixture: the slow angle.
+const SLOW: f32 = 10.0;
+/// Fixture: the fast angle.
+const FAST: f32 = 25.0;
+/// Fixture: the most allowed in yaw.
+const ALLOWED_YAW: f32 = 20.0;
+/// Fixture: the most allowed in pitch.
+const ALLOWED_PITCH: f32 = 10.0;
+
+/// Fixture: a globals table holding only the given rows of its Value column.
+fn global_rows(rows: Vec<(i32, f32)>) -> crate::test_support::TableRows {
+    rows.into_iter()
+        .fold(crate::test_support::TableRows::default(), |t, (row, value)| {
+            t.float(TABLE_GLOBALS, "Value", row, value)
+        })
+}
+
+/// `Animation::InitializeLookAtThresholds` (0x006C9E80): the attack target's slot and slot 1 are limited to 65505.0
+/// squared metres (the float at 0x00B07ECC, stored at 0x006C9E88 and 0x006C9E8E), whatever the globals hold; the
+/// player-select slot's limit is the square of global row 9 (`GetGlobalFloat(9, Value)` at 0x006C9EAC, squared at
+/// 0x006C9EBC) and the nearby-NPC slot's of row 10 (0x006C9ED0, squared at 0x006C9EDD), not swapped; a row the
+/// table lacks reads the default 0.0 (FLDZ at 0x006C9EA0 and 0x006C9EC4), so that slot's limit is 0.
+#[test]
+fn initialize_look_at_thresholds_0x006c9e80() {
+    assert_eq!(SLOT_LIMIT, f32::from_bits(0x477F_E100));
+    for (rows, limits) in [
+        (vec![(9, 3.0), (10, 2.0)], [SLOT_LIMIT, SLOT_LIMIT, 9.0, 4.0]),
+        (Vec::new(), [SLOT_LIMIT, SLOT_LIMIT, 0.0, 0.0]),
+        (vec![(10, 2.0)], [SLOT_LIMIT, SLOT_LIMIT, 0.0, 4.0]),
+        (vec![(9, 3.0)], [SLOT_LIMIT, SLOT_LIMIT, 9.0, 0.0]),
+    ] {
+        assert_eq!(Globals::load(&global_rows(rows)).slot_limits(), limits);
+    }
+}
+
+/// Fixture: a look-at table's one row, `row`, its clip rows and its float columns by name.
+fn look_at_row(row: i32, ints: [(&str, i32); 3], floats: Vec<(&str, f32)>) -> crate::test_support::TableRows {
+    let table = ints
+        .into_iter()
+        .fold(crate::test_support::TableRows::default(), |t, (column, value)| {
+            t.int(TABLE_LOOK_AT, column, row, value)
+        });
+    floats
+        .into_iter()
+        .fold(table, |t, (column, value)| t.float(TABLE_LOOK_AT, column, row, value))
+}
+
+/// Fixture: a row of plain values, the range 45 degrees either way.
+fn plain_row() -> RawRow {
+    RawRow {
+        rows: [0; 3],
+        min_yaw: -RANGE,
+        max_yaw: RANGE,
+        min_pitch: -RANGE,
+        max_pitch: RANGE,
+        min_speed: 30.0,
+        max_speed: 150.0,
+        slow_angle: SLOW,
+        fast_angle: FAST,
+        max_allowed_yaw: ALLOWED_YAW,
+        max_allowed_pitch: ALLOWED_PITCH,
+    }
+}
+
+/// LookAt::PartConfig::Load 0x007F5C40: the centre, up and down clip rows are the part's row's integers (slot +0x28
+/// at 0x007F5C5F, 0x007F5C72, 0x007F5C85, into +0, +4, +8), kept as they are; the floats are read from the same
+/// row.
+#[test]
+fn part_config_load_0x007f5c40_reads_the_clip_rows_as_integers() {
+    let data = look_at_row(
+        Which::Head as i32,
+        [
+            ("LookCenterAnimation", 41),
+            ("LookupAnimation", 42),
+            ("LookDownAnimation", 43),
+        ],
+        vec![
+            ("MinAnimationYaw", -30.0),
+            ("MaxAnimationYaw", 30.0),
+            ("MinAnimationPitch", -20.0),
+            ("MaxAnimationPitch", 20.0),
+            ("MinSpeed", 10.0),
+            ("MaxSpeed", 50.0),
+            ("SlowAngle", 5.0),
+            ("FastAngle", 15.0),
+            ("MaxAllowedYaw", 25.0),
+            ("MaxAllowedPitch", 12.0),
+        ],
+    );
+    let c = PartConfig::load_part_config(&data, Which::Head).expect("the head's row");
+    assert_eq!(c.rows, [41, 42, 43]);
+    assert_eq!(c.min_yaw, degrees_to_radians(-30.0));
+    assert_eq!(c.max_pitch, degrees_to_radians(20.0));
+    assert_eq!(c.max_speed, degrees_to_radians(50.0));
+    assert_eq!(c.allowed_yaw, degrees_to_radians(25.0));
+    assert_eq!(c.allowed_pitch, degrees_to_radians(12.0));
+    // The eyes' row is another row: this table has none.
+    assert!(PartConfig::load_part_config(&data, Which::Eyes).is_none());
+}
+
+/// LookAt::PartConfig::Load 0x007F5C40: the range ends and the speeds are each the degrees times the double at
+/// 0x00AF14C0 (not pi / 180), rounded to a float once (0x007F5D69 to 0x007F5DE5).
+#[test]
+fn part_config_load_0x007f5c40_turns_degrees_to_radians_by_the_exes_constant() {
+    assert_ne!(RADIANS_PER_DEGREE, std::f64::consts::PI / 180.0);
+    let row = RawRow {
+        min_yaw: -33.0,
+        max_yaw: 47.0,
+        min_pitch: -21.0,
+        max_pitch: 38.0,
+        min_speed: 17.0,
+        max_speed: 263.0,
+        ..plain_row()
+    };
+    let c = PartConfig::from_row(row);
+    let rad = |d: f32| (f64::from(d) * RADIANS_PER_DEGREE) as f32;
+    assert_eq!(
+        [c.min_yaw, c.max_yaw, c.min_pitch, c.max_pitch, c.min_speed, c.max_speed],
+        [rad(-33.0), rad(47.0), rad(-21.0), rad(38.0), rad(17.0), rad(263.0)]
+    );
+}
+
+/// LookAt::PartConfig::Load 0x007F5C40: the slow and fast angles are cos(a / 2): radians stored as a float, halved
+/// by the double 0.5 at 0x00AE70F8 and stored as a float, the cosine (_CIcos 0x008E6020) stored as a float
+/// (0x007F5DEB to 0x007F5E41).
+#[test]
+fn part_config_load_0x007f5c40_keeps_the_cosine_of_half_the_slow_and_fast_angles() {
+    let c = PartConfig::from_row(RawRow {
+        slow_angle: 17.0,
+        fast_angle: 61.0,
+        ..plain_row()
+    });
+    let cos_half = |d: f32| {
+        let half = (f64::from(degrees_to_radians(d)) * 0.5) as f32;
+        f64::from(half).cos() as f32
+    };
+    assert_eq!(c.cos_slow, cos_half(17.0));
+    assert_eq!(c.cos_fast, cos_half(61.0));
+    assert!((c.cos_slow - 8.5f32.to_radians().cos()).abs() < 1e-6);
+    assert!(c.cos_slow > c.cos_fast);
+}
+
+/// LookAt::PartConfig::Load 0x007F5C40: the allowed yaw is min(max(allowed, 0), end), then min(max(that, 0),
+/// -start) (0x007F5E43 to 0x007F5EE3): inside the range it is kept, past the end it is the end, below 0 it is 0,
+/// past the start negated it is that, even where that is below 0. A range's end below 0 holds the allowed turn at 0
+/// (0x007F5E92 to 0x007F5E99: the row (20, -45, -10)). The allowed pitch is held to the pitch range by the same
+/// rule (0x007F5EE5 to 0x007F5F9F), and neither range touches the other's.
+#[test]
+fn part_config_load_0x007f5c40_holds_the_allowed_turn_to_its_range() {
+    let rad = degrees_to_radians;
+    let yaw = |max_allowed_yaw: f32, min_yaw: f32, max_yaw: f32| {
+        let c = PartConfig::from_row(RawRow {
+            min_yaw,
+            max_yaw,
+            max_allowed_yaw,
+            ..plain_row()
+        });
+        assert_eq!(
+            c.allowed_pitch,
+            degrees_to_radians(ALLOWED_PITCH),
+            "the pitch untouched"
+        );
+        c.allowed_yaw
+    };
+    let pitch = |max_allowed_pitch: f32, min_pitch: f32, max_pitch: f32| {
+        let c = PartConfig::from_row(RawRow {
+            min_pitch,
+            max_pitch,
+            max_allowed_pitch,
+            ..plain_row()
+        });
+        assert_eq!(c.allowed_yaw, degrees_to_radians(ALLOWED_YAW), "the yaw untouched");
+        c.allowed_pitch
+    };
+    for allowed in [yaw as fn(f32, f32, f32) -> f32, pitch] {
+        assert_eq!(allowed(20.0, -45.0, 45.0), rad(20.0));
+        assert_eq!(allowed(60.0, -45.0, 30.0), rad(30.0));
+        assert_eq!(allowed(-5.0, -45.0, 45.0), 0.0);
+        assert_eq!(allowed(20.0, -45.0, -10.0), 0.0);
+        assert_eq!(allowed(20.0, -8.0, 45.0), rad(8.0));
+        // A range wholly to one side: the start negated is below 0 and is taken.
+        assert_eq!(allowed(20.0, 10.0, 45.0), -rad(10.0));
+    }
+    // Each axis's own inputs, as the yaw and pitch tests gave them.
+    assert_eq!(yaw(60.0, -45.0, 45.0), rad(45.0));
+    assert_eq!(pitch(10.0, -45.0, 45.0), rad(10.0));
+    assert_eq!(pitch(10.0, -4.0, 45.0), rad(4.0));
+    assert_eq!(pitch(10.0, 15.0, 45.0), -rad(15.0));
+}
+
+/// Fixture: a look-at table whose rows 0, 1 and 2 each have their own values: clip rows 10r + 1 to 10r + 3 and a
+/// max speed of 100 + r degrees a second.
+fn look_at_table() -> crate::test_support::TableRows {
+    (0..3).fold(crate::test_support::TableRows::default(), |t, row| {
+        t.int(TABLE_LOOK_AT, "LookCenterAnimation", row, 10 * row + 1)
+            .int(TABLE_LOOK_AT, "LookupAnimation", row, 10 * row + 2)
+            .int(TABLE_LOOK_AT, "LookDownAnimation", row, 10 * row + 3)
+            .float(TABLE_LOOK_AT, "MinAnimationYaw", row, -45.0)
+            .float(TABLE_LOOK_AT, "MinAnimationPitch", row, -45.0)
+            .float(TABLE_LOOK_AT, "MaxAnimationYaw", row, 45.0)
+            .float(TABLE_LOOK_AT, "MaxAnimationPitch", row, 45.0)
+            .float(TABLE_LOOK_AT, "MinSpeed", row, 20.0)
+            .float(TABLE_LOOK_AT, "MaxSpeed", row, 100.0 + row as f32)
+            .float(TABLE_LOOK_AT, "SlowAngle", row, 10.0)
+            .float(TABLE_LOOK_AT, "FastAngle", row, 25.0)
+            .float(TABLE_LOOK_AT, "MaxAllowedYaw", row, 30.0)
+            .float(TABLE_LOOK_AT, "MaxAllowedPitch", row, 15.0)
+    })
+}
+
+/// LookAt::EnsureConfigsLoaded 0x007F62F0: the loop at 0x007F6320 loads row 0, 1 and 2 of table 229 into the eyes',
+/// head's and body's settings, once (the byte at 0x00C39098), every look-at after taking the same.
+/// LookAt::GetPartConfig 0x007F6350 answers part i row i's loaded settings (0x00C390E8 + i * 0x34:
+/// PartConfig::Load's 0x007F5C40 radians and cosines, not the table's degrees), and LookAt::LookAt (0x006CA690)
+/// hands 0, 1 and 2 to the eyes', head's and body's controllers (+0x10, +0x54, +0x98).
+#[test]
+fn ensure_configs_loaded_0x007f62f0_and_get_part_config_0x007f6350() {
+    let config = PartConfig::load_all(&look_at_table()).expect("three rows");
+    let [eyes, head, body] = config;
+    assert_eq!(
+        [eyes.rows, head.rows, body.rows],
+        [[1, 2, 3], [11, 12, 13], [21, 22, 23]]
+    );
+    assert_eq!(
+        [eyes.max_speed, head.max_speed, body.max_speed],
+        [100.0, 101.0, 102.0].map(degrees_to_radians)
+    );
+    for which in [Which::Eyes, Which::Head, Which::Body] {
+        assert_eq!(
+            PartConfig::load_part_config(&look_at_table(), which),
+            Some(config[which as usize])
+        );
+    }
+    assert_eq!(
+        PartConfig::load_all(&look_at_table()),
+        Some(config),
+        "the same settings again"
+    );
+    let parts = Parts::new(config, [Some(6.0); 3]);
+    assert_eq!([parts.eyes.config, parts.head.config, parts.body.config], config);
+    assert_eq!(body.min_yaw, degrees_to_radians(-45.0));
+    assert_eq!(body.allowed_yaw, degrees_to_radians(30.0));
+    let half = (f64::from(degrees_to_radians(10.0)) * 0.5) as f32;
+    assert_eq!(body.cos_slow, f64::from(half).cos() as f32);
+}
+
+const HEAD: usize = Which::Head as usize;
+
+/// Fixture: a look-at in automatic mode, the rest as it starts.
+fn automatic() -> Aim {
+    Aim {
+        mode: Mode::Automatic,
+        ..Aim::default()
+    }
+}
+
+/// Fixture: a returning look-at, the rest as it starts.
+fn returning_aim() -> Aim {
+    Aim {
+        mode: Mode::Returning,
+        ..Aim::default()
+    }
+}
+
+/// `UpdateLookAtOffset` (0x0070B7D0): the yaw is the rig's heading (`ToAngle`, atan2(-x, y)) less the facing's
+/// (0x0070B896-0x0070B8D6), wrapped by `Angle::Wrap` (0x004EDD70) with -180 and 180 (170 less -170 is -20, not
+/// 340); the pitch is the rig's elevation (atan2(z, hypot(x, y))) less the facing's (0x0070B846-0x0070B883).
+#[test]
+fn update_look_at_offset_is_the_views_heading_and_elevation_less_the_facings() {
+    let ahead = Vec3::new(0.0, 1.0, 0.0);
+    // The creature faces +y (0 degrees); the camera looks along -x (90 degrees) and 20 down.
+    let view = Vec3::new(-0.9397, 0.0, -0.342);
+    let (yaw, pitch) = controlled_look_offset(Some(view), ahead, false, false);
+    assert!(
+        (yaw - 90.0).abs() < 0.01 && (pitch + 20.0).abs() < 0.01,
+        "{yaw} {pitch}"
+    );
+    // A facing of 30 and a view of 80 give 50, the facing taken off.
+    let (view_80, facing_30) = (Vec3::new(-0.9848, 0.1736, 0.0), Vec3::new(-0.5, 0.866, 0.0));
+    let (yaw, _) = controlled_look_offset(Some(view_80), facing_30, false, false);
+    assert!((yaw - 50.0).abs() < 0.01, "{yaw}");
+    assert_eq!(yaw, view_80.to_angle() - facing_30.to_angle());
+    // A facing tilted 10 up is taken off: -20 - 10 = -30.
+    let tilted = Vec3::new(0.0, 0.9848, 0.1736);
+    let (_, pitch) = controlled_look_offset(Some(view), tilted, false, false);
+    assert!((pitch + 30.0).abs() < 0.01, "{pitch}");
+    assert_eq!(pitch, view.elevation() - tilted.elevation());
+    for (view, facing, wrapped) in [(170.0, -170.0, -20.0), (-170.0, 170.0, 20.0), (-10.0, 0.0, -10.0)] {
+        let (yaw, _) = controlled_look_offset(Some(Vec3::from_angle(view)), Vec3::from_angle(facing), false, false);
+        assert!((yaw - wrapped).abs() < 0.01, "{yaw}");
+    }
+}
+
+/// `UpdateLookAtOffset` (0x0070B7D0) gives no offset, the pitch too, whatever the camera's height: with
+/// FreeLookMode (input 25) held (0x0070B811); past 120 degrees of yaw (the double at 0x00AFE6B8, 0x0070B8F0; under
+/// it the pitch stays); and with no view, as `GameModeExplore::UpdateCamera` (0x0070B6C0) with no rig (`this+0x58`
+/// null, the JZ at 0x0070B6EE) does not call it.
+#[test]
+fn update_look_at_offset_zeroes_for_free_look_past_120_degrees_or_no_rig() {
+    let ahead = Vec3::new(0.0, 1.0, 0.0);
+    for above in [false, true] {
+        for view in [
+            Vec3::new(-0.9397, 0.0, -0.342),
+            Vec3::from_angle(30.0),
+            Vec3::new(0.0, 0.9, 0.4),
+        ] {
+            assert_eq!(controlled_look_offset(Some(view), ahead, true, above), (0.0, 0.0));
+        }
+        for facing in [ahead, Vec3::new(-1.0, 0.0, 0.0), Vec3::new(0.6, -0.8, 0.0)] {
+            assert_eq!(controlled_look_offset(None, facing, false, above), (0.0, 0.0));
+        }
+    }
+    for heading in [121.0, 130.0, 179.0, -121.0, -150.0] {
+        let view = Vec3 {
+            z: -0.3,
+            ..Vec3::from_angle(heading)
+        };
+        assert_eq!(
+            controlled_look_offset(Some(view), ahead, false, false),
+            (0.0, 0.0),
+            "{heading}"
+        );
+    }
+    let view = Vec3 {
+        z: -0.3,
+        ..Vec3::from_angle(119.0)
+    };
+    let (yaw, pitch) = controlled_look_offset(Some(view), ahead, false, false);
+    assert!((yaw - 119.0).abs() < 0.01 && pitch < -1.0, "{yaw} {pitch}");
+}
+
+/// A yaw of exactly 120 is kept with its pitch: `TEST AH,0x41` (0x0070B8F8) skips the zeroing on equal.
+#[test]
+fn update_look_at_offset_exactly_120_degrees_is_kept() {
+    // Vectors near a heading, x stepped by ulps (`ToAngle` rounds its radians to a float, so not every degree value
+    // is reached: a pair whose headings differ by exactly the target is searched for instead).
+    let near = |heading: f32, z: f32| {
+        let base = Vec3::from_angle(heading);
+        (-3000..3000i32).map(move |d| Vec3::new(f32::from_bits(base.x.to_bits().wrapping_add_signed(d)), base.y, z))
+    };
+    for (target, view_heading, facing_heading) in [(120.0f32, 150.0, 30.0), (-120.0, 30.0, 150.0)] {
+        let facings: std::collections::HashMap<u32, Vec3> =
+            near(facing_heading, 0.0).map(|f| (f.to_angle().to_bits(), f)).collect();
+        let (view, facing) = near(view_heading, -0.3)
+            .find_map(|v| {
+                let f = *facings.get(&(v.to_angle() - target).to_bits())?;
+                (v.to_angle() - f.to_angle() == target).then_some((v, f))
+            })
+            .expect("a pair whose headings differ by exactly the target");
+        assert_eq!(view.to_angle() - facing.to_angle(), target);
+        let (yaw, pitch) = controlled_look_offset(Some(view), facing, false, false);
+        assert_eq!(yaw, target);
+        assert!(pitch < -1.0, "{pitch}");
+    }
+}
+
+/// While the camera is above the area's roof cutoff over its focus, the controlled creature's resting look shall
+/// keep its yaw and take no pitch. [UpdateLookAtOffset 0x0070B7D0: the controller's slot 0x38 at 0x0070B91D,
+/// IsCameraAboveRoofCutoff 0x0076F6E0]
+#[test]
+fn a_camera_above_the_roof_cutoff_drops_only_the_looks_pitch() {
+    let view = Vec3::new(-0.9397, 0.0, -0.342);
+    let facing = Vec3::new(0.0, 1.0, 0.0);
+    let (yaw, pitch) = controlled_look_offset(Some(view), facing, false, true);
+    assert_eq!(pitch, 0.0);
+    assert_eq!(yaw, controlled_look_offset(Some(view), facing, false, false).0);
+    assert!((yaw - 90.0).abs() < 0.01, "{yaw}");
+}
+
+/// `LookAt::SetNeutralOffset` (0x006C9FE0): the neutral is `FromYawPitchRoll(yaw, pitch, 0)` (0x006CA003) of the
+/// arguments in the order given, in degrees, with no roll.
+#[test]
+fn set_neutral_offset_0x006c9fe0_is_the_yaw_then_the_pitch_in_degrees() {
+    let mut aim = automatic();
+    aim.set_neutral_offset(30.0, 20.0);
+    let neutral = aim.recompute_target_rotation();
+    assert_eq!(neutral, Quat::from_yaw_pitch_roll(30.0, 20.0, 0.0));
+    assert_ne!(neutral, Quat::from_yaw_pitch_roll(20.0, 30.0, 0.0), "not swapped");
+    let (yaw, pitch) = yaw_pitch(neutral);
+    assert!((yaw - 30f32.to_radians()).abs() < 1e-4, "{yaw}");
+    assert!((pitch - 20f32.to_radians()).abs() < 1e-4, "{pitch}");
+}
+
+/// `LookAt::SetNeutralOffset` (0x006C9FE0): the aim is marked dirty (+0x144 = 1, 0x006CA02E), so an aim already
+/// rebuilt takes the new neutral at its next rebuild.
+#[test]
+fn set_neutral_offset_0x006c9fe0_marks_the_aim_to_be_rebuilt() {
+    let mut aim = automatic();
+    assert_eq!(aim.recompute_target_rotation(), Quat::IDENTITY);
+    assert!(!aim.is_dirty());
+    aim.set_neutral_offset(-25.0, 0.0);
+    assert!(aim.is_dirty());
+    assert_eq!(
+        aim.recompute_target_rotation(),
+        Quat::from_yaw_pitch_roll(-25.0, 0.0, 0.0)
+    );
+}
+
+/// `LookAt::SetNeutralOffset` (0x006C9FE0): the neutral is aimed at only by an automatic look-at with no target
+/// (`RecomputeTargetRotation` 0x006CA250): one with a target keeps the target's aim, and a returning one the
+/// identity.
+#[test]
+fn set_neutral_offset_0x006c9fe0_does_not_turn_an_aim_at_a_target() {
+    let target = Vec3::new(3.0, 4.0, 1.0);
+    let mut plain = automatic();
+    plain.set_target_position(Some(target));
+    let mut offset = plain;
+    offset.set_neutral_offset(40.0, 10.0);
+    assert_eq!(offset.recompute_target_rotation(), plain.recompute_target_rotation());
+    let mut returning = returning_aim();
+    returning.set_neutral_offset(40.0, 10.0);
+    assert_eq!(returning.recompute_target_rotation(), Quat::IDENTITY);
+}
+
+/// An automatic look-at aimed at `target`, placed with all three parts of `SetEyePlacement` (0x006CA040).
+fn placed_at(target: Vec3, eye: Vec3, orientation: Quat, offset: Quat) -> Aim {
+    let mut aim = automatic();
+    aim.set_target_position(Some(target));
+    aim.set_eye_placement(Some(eye), Some(orientation), Some(offset));
+    aim
+}
+
+/// Fixture: a target off every axis.
+const EYE_TARGET: Vec3 = Vec3::new(3.0, 4.0, 1.0);
+
+/// `SetEyePlacement` (0x006CA040): each part given is stored and each one not given is kept: the eyes (+0xE0,
+/// 0x006CA056), the orientation (+0x100, 0x006CA064 to 0x006CA081) and the eye offset rotation (+0x110, 0x006CA08E
+/// to 0x006CA0AB). The reference (+0xF0) is the orientation times the offset, the orientation the first operand of
+/// `Quaternion::Multiply` (0x004CB640, called at 0x006CA0C4 with +0x100 then +0x110), from the values held after
+/// this call's stores; it is recomputed even with nothing given (0x006CA0B1 to 0x006CA0E9 run unconditionally), and
+/// every call marks the aim to be rebuilt (+0x144 = 1, 0x006CA0EF).
+#[test]
+fn set_eye_placement_0x006ca040_stores_what_is_given_and_keeps_the_rest() {
+    let (eye, orientation, offset) = (
+        Vec3::new(1.0, 1.0, 0.0),
+        Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0),
+        Quat::from_yaw_pitch_roll(0.0, 20.0, 0.0),
+    );
+    let aim_of = |eye, orientation, offset| placed_at(EYE_TARGET, eye, orientation, offset).recompute_target_rotation();
+    let want = aim_of(eye, orientation, offset);
+    let other = Quat::from_yaw_pitch_roll(-40.0, 10.0, 0.0);
+    // From a placement differing in one part: that part given, the others not.
+    for (from, given) in [
+        ((Vec3::ZERO, orientation, offset), (Some(eye), None, None)),
+        ((eye, other, offset), (None, Some(orientation), None)),
+        ((eye, orientation, Quat::IDENTITY), (None, None, Some(offset))),
+    ] {
+        let mut aim = placed_at(EYE_TARGET, from.0, from.1, from.2);
+        assert_ne!(aim.recompute_target_rotation(), want, "the part given is used");
+        aim.set_eye_placement(given.0, given.1, given.2);
+        assert!(aim.is_dirty());
+        assert_eq!(aim.recompute_target_rotation(), want);
+        aim.set_eye_placement(None, None, None);
+        assert!(aim.is_dirty(), "an unchanged placement still marks it");
+        assert_eq!(
+            aim.recompute_target_rotation(),
+            want,
+            "nothing given keeps the placement"
+        );
+    }
+    assert_eq!(aim_of(eye, orientation * offset, Quat::IDENTITY), want);
+    assert_ne!(
+        aim_of(eye, offset * orientation, Quat::IDENTITY),
+        want,
+        "the orientation is the left operand"
+    );
+}
+
+/// `ClearEyeOffsetRotation` (0x006CA130): the offset becomes `UnitW` (0x004CC020, no turn) whatever offset was
+/// held; it passes null eyes and orientation (0x006CA139, 0x006CA13B), so both stay as held; through
+/// `SetEyePlacement` the reference becomes the orientation alone and the aim is marked to be rebuilt (0x006CA0EF).
+#[test]
+fn clear_eye_offset_rotation_0x006ca130_puts_the_offset_to_no_turn() {
+    let eye = Vec3::new(1.0, 1.0, 0.0);
+    let orientation = Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0);
+    let want = placed_at(EYE_TARGET, eye, orientation, Quat::IDENTITY).recompute_target_rotation();
+    for held in [
+        Quat::IDENTITY,
+        Quat::from_yaw_pitch_roll(0.0, 20.0, 0.0),
+        Quat::from_yaw_pitch_roll(-60.0, 5.0, 0.0),
+    ] {
+        let mut aim = placed_at(EYE_TARGET, eye, orientation, held);
+        aim.recompute_target_rotation();
+        aim.clear_eye_offset_rotation();
+        assert!(aim.is_dirty());
+        assert_eq!(aim.recompute_target_rotation(), want, "held {held:?}");
+    }
+    let at_origin = placed_at(EYE_TARGET, Vec3::ZERO, orientation, Quat::IDENTITY).recompute_target_rotation();
+    let unturned = placed_at(EYE_TARGET, eye, Quat::IDENTITY, Quat::IDENTITY).recompute_target_rotation();
+    assert_ne!(want, at_origin, "the eyes are kept");
+    assert_ne!(want, unturned, "the orientation is kept");
+}
+
+/// `LookAt::Update` (0x006CAD80) passes no offset to `SetEyePlacement` when the offset is kept (+0x16D), so the
+/// cleared offset a line's speaker holds stays while the eyes and orientation follow the model.
+#[test]
+fn set_eye_placement_0x006ca040_a_kept_offset_is_not_replaced_by_the_model() {
+    let eye = Vec3::new(1.0, 1.0, 0.0);
+    let orientation = Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0);
+    let model_offset = Quat::from_yaw_pitch_roll(0.0, 20.0, 0.0);
+    let mut aim = placed_at(EYE_TARGET, Vec3::ZERO, Quat::IDENTITY, model_offset);
+    aim.hold_clear_offset();
+    aim.place(eye, orientation, model_offset);
+    let mut want = placed_at(EYE_TARGET, eye, orientation, Quat::IDENTITY);
+    assert_eq!(aim.recompute_target_rotation(), want.recompute_target_rotation());
+    aim.release_offset();
+    aim.place(eye, orientation, model_offset);
+    let mut taken = placed_at(EYE_TARGET, eye, orientation, model_offset);
+    assert_eq!(aim.recompute_target_rotation(), taken.recompute_target_rotation());
+}
+
+/// `SetTargetPosition` (0x006CA100): a target given is held (+0x130 = 1, +0x120) and an automatic look-at aims
+/// toward it from the eyes (`RecomputeTargetRotation` 0x006CA250), a second target replacing the first; with none
+/// (+0x130 = 0) it is no longer aimed and aims at its neutral (+0x134). Every call marks the aim to be rebuilt
+/// (+0x144 = 1, 0x006CA120), with a target or without, even one that changes nothing.
+#[test]
+fn set_target_position_0x006ca100_aims_at_the_place_given_or_the_neutral() {
+    let mut aim = placed_at(Vec3::new(-2.0, 5.0, 0.0), Vec3::ZERO, Quat::IDENTITY, Quat::IDENTITY);
+    assert!(aim.is_aimed());
+    let first = aim.recompute_target_rotation();
+    aim.set_target_position(Some(EYE_TARGET));
+    assert!(aim.is_aimed() && aim.is_dirty());
+    let second = aim.recompute_target_rotation();
+    let want = placed_at(EYE_TARGET, Vec3::ZERO, Quat::IDENTITY, Quat::IDENTITY).recompute_target_rotation();
+    assert_eq!(second, want);
+    assert_ne!(second, first, "the new place replaces the old");
+    assert_ne!(second, Quat::IDENTITY, "aimed at the place, not the neutral");
+    assert!(!aim.is_dirty(), "rebuilt");
+    aim.set_neutral_offset(15.0, -5.0);
+    assert_ne!(
+        aim.recompute_target_rotation(),
+        Quat::from_yaw_pitch_roll(15.0, -5.0, 0.0)
+    );
+    for _ in 0..2 {
+        aim.set_target_position(None);
+        assert!(!aim.is_aimed() && aim.is_dirty());
+        assert_eq!(
+            aim.recompute_target_rotation(),
+            Quat::from_yaw_pitch_roll(15.0, -5.0, 0.0)
+        );
+        assert!(!aim.is_dirty(), "rebuilt");
+    }
+    // With the neutral left at its default, the loss of the target aims at the identity.
+    let mut plain = placed_at(EYE_TARGET, Vec3::ZERO, Quat::IDENTITY, Quat::IDENTITY);
+    plain.recompute_target_rotation();
+    plain.set_target_position(None);
+    assert!(plain.is_dirty());
+    assert_eq!(plain.recompute_target_rotation(), Quat::IDENTITY, "the default neutral");
+    assert!(!plain.is_dirty());
+}
+
+/// The hover: a delay of 250 to 500 ms on a new object, the look given once when it ends, a stealthed object and
+/// the ground clear it, and the cursor leaving with nothing given clears nothing.
+#[test]
+fn the_cursor_looks_after_its_delay_once() {
+    let globals = Globals::shipped();
+    let mut rng = Randoms::default();
+    let mut hover = CursorHover::default();
+    assert_eq!(hover.clear_cursor_look_target(), None);
+    assert_eq!(hover.update(0.016, Some((7, false)), &globals, &mut rng), None);
+    assert!((250..500).contains(&hover.countdown), "{}", hover.countdown);
+    let mut given = Vec::new();
+    for _ in 0..40 {
+        given.extend(hover.update(0.016, Some((7, false)), &globals, &mut rng));
+    }
+    assert_eq!(given, vec![Slot2::Set(7)]);
+    assert_eq!(hover.update(0.016, None, &globals, &mut rng), Some(Slot2::Clear));
+    assert_eq!(hover.update(0.016, None, &globals, &mut rng), None);
+    // A stealthed object is remembered and clears at once.
+    assert_eq!(
+        hover.update(0.016, Some((9, true)), &globals, &mut rng),
+        Some(Slot2::Clear)
+    );
+    assert_eq!(hover.update(0.016, None, &globals, &mut rng), None);
+}
+
+/// A hover remembering object 7, its look already given.
+fn hover_looking_at_7() -> CursorHover {
+    let globals = Globals::shipped();
+    let mut rng = Randoms::default();
+    let mut hover = CursorHover::default();
+    hover.update(0.016, Some((7, false)), &globals, &mut rng);
+    for _ in 0..40 {
+        hover.update(0.016, Some((7, false)), &globals, &mut rng);
+    }
+    hover
+}
+
+/// `ClearCursorLookTarget` (0x0070BF00): with nothing remembered nothing happens (0x0070BF2A): no clear of slot 2
+/// (a `SelectTarget` look stays) and no cursor set. With an object remembered, whether its look was given or its
+/// delay still runs, slot 2 is cleared (`SetLookAtTarget(-1, 2)`, 0x0070BF80) and the cursor set to "standard"
+/// (0x0070BF64, which the caller reads from the clear returned: the app's `ResetCursor`); the object goes to -1
+/// (0x0070BF2C), so a second call finds nothing, and the same object hovered again is a new one with a fresh delay.
+#[test]
+fn clear_cursor_look_target_0x0070bf00_forgets_the_remembered_object() {
+    let globals = Globals::shipped();
+    let mut rng = Randoms::default();
+    let mut hover = CursorHover::default();
+    assert_eq!(hover.clear_cursor_look_target(), None);
+    assert_eq!(hover, CursorHover::default());
+    let mut waiting = CursorHover::default();
+    waiting.update(0.016, Some((9, false)), &globals, &mut rng);
+    let mut given = hover_looking_at_7();
+    for hover in [&mut waiting, &mut given] {
+        assert_eq!(hover.clear_cursor_look_target(), Some(Slot2::Clear));
+        assert_eq!(hover.hovered, None);
+        assert_eq!(hover.clear_cursor_look_target(), None);
+        assert_eq!(hover.clear_cursor_look_target(), None);
+    }
+    assert_eq!(given.update(0.016, Some((7, false)), &globals, &mut rng), None);
+    assert!((250..500).contains(&given.countdown), "{}", given.countdown);
+}
+
+/// `UpdateCursorShape` 0x0070F600 at 0x0070FE4F-0x0070FE74: the same object counts its countdown down by the
+/// frame's seconds times 1000, truncated, held at 0, drawing nothing and giving no look on that frame; at
+/// 0x0070FE7F-0x0070FE9E a countdown of 0 gives `SetLookAtTarget(object, 2)` the frame after and goes to -1, after
+/// which the object does nothing more.
+#[test]
+fn update_cursor_shape_0x0070f600_counts_the_hover_down_then_gives_the_look_once() {
+    let globals = Globals::shipped();
+    let mut rng = Randoms::default();
+    let mut hover = CursorHover {
+        hovered: Some(7),
+        countdown: 100,
+    };
+    assert_eq!(hover.update(0.0509, Some((7, false)), &globals, &mut rng), None);
+    assert_eq!(hover.countdown, 50);
+    assert_eq!(hover.update(1.0, Some((7, false)), &globals, &mut rng), None);
+    assert_eq!(hover.countdown, 0);
+    assert_eq!(rng, Randoms::default(), "the countdown draws nothing");
+    assert_eq!(
+        hover.update(0.016, Some((7, false)), &globals, &mut rng),
+        Some(Slot2::Set(7))
+    );
+    for _ in 0..3 {
+        assert_eq!(hover.update(0.016, Some((7, false)), &globals, &mut rng), None);
+        assert_eq!(hover.countdown, -1);
+    }
+}
+
+/// GameModeExplore::UpdateCursorShape 0x0070F600, the hover countdown (0x0070FE4F to 0x0070FE9E): the frame the
+/// countdown reaches 0 does not give the look; the next does, once.
+#[test]
+fn update_cursor_shape_0x0070f600_gives_the_look_the_frame_after_the_countdown_reaches_zero() {
+    // 250 to 499 ms at 100 ms a frame: three to five frames to 0, the look on the frame after.
+    /// Fixture: the fewest frames the look can take (three to count down, one more to give it).
+    const FEWEST_FRAMES: i32 = 4;
+    /// Fixture: the most frames it can take (five to count down, one more).
+    const MOST_FRAMES_TAKEN: i32 = 6;
+
+    /// Fixture: hovered.
+    const HOVERED: u32 = 7;
+    /// Fixture: first frame.
+    const FIRST_FRAME: f32 = 0.016;
+    /// Fixture: frame.
+    const FRAME: f32 = 0.1;
+    /// Fixture: most frames.
+    const MOST_FRAMES: i32 = 100;
+    let globals = Globals::shipped();
+    let mut rng = Randoms::default();
+    let mut hover = CursorHover::default();
+    assert_eq!(
+        hover.update(FIRST_FRAME, Some((HOVERED, false)), &globals, &mut rng),
+        None
+    );
+    let mut frames = 0;
+    let given = loop {
+        frames += 1;
+        let r = hover.update(FRAME, Some((HOVERED, false)), &globals, &mut rng);
+        if r.is_some() || frames > MOST_FRAMES {
+            break r;
+        }
+    };
+    assert_eq!(given, Some(Slot2::Set(HOVERED)));
+    assert!((FEWEST_FRAMES..=MOST_FRAMES_TAKEN).contains(&frames), "{frames}");
+}
+
+/// 0x0070FEA9-0x0070FF7C: a new object is remembered with a countdown of `RandomBelow(max - min) + min`, the
+/// globals rows 8 and 7 each truncated to an int, drawn from the shared stream.
+#[test]
+fn update_cursor_shape_0x0070f600_draws_a_new_objects_delay_from_the_truncated_globals() {
+    let globals = Globals {
+        hover_delay: (100.7, 300.9),
+        ..Globals::shipped()
+    };
+    let mut rng = Randoms::default();
+    let mut expected = rng;
+    let delay = expected.random_below(200) as i32 + 100;
+    let mut hover = CursorHover {
+        hovered: Some(7),
+        countdown: -1,
+    };
+    assert_eq!(hover.update(0.016, Some((9, false)), &globals, &mut rng), None);
+    assert_eq!(hover.hovered, Some(9));
+    assert_eq!(hover.countdown, delay);
+    assert_eq!(rng, expected);
+}
+
+/// 0x0070FEB8-0x0070FEC7: a new object whose stealth word (+0x7F0) is set calls `ClearCursorLookTarget` and draws
+/// no delay.
+#[test]
+fn update_cursor_shape_0x0070f600_clears_the_look_for_a_stealthed_new_object() {
+    let globals = Globals::shipped();
+    let mut rng = Randoms::default();
+    let mut hover = CursorHover::default();
+    assert_eq!(
+        hover.update(0.016, Some((9, true)), &globals, &mut rng),
+        Some(Slot2::Clear)
+    );
+    assert_eq!(hover.hovered, None);
+    assert_eq!(rng, Randoms::default());
+}
+
+fn parts(has_clips: [bool; 3]) -> Parts {
+    Parts::new(PartConfig::shipped(), has_clips.map(|h| h.then_some(6.0)))
+}
+
+/// `ActionHeadtracking::Update` (0x007D0D00): each look step is one `LookAt::Apply` of its length (CALL
+/// 0x007D0E9A), one after another; with no step there is no `Apply` and nothing turns.
+#[test]
+fn action_headtracking_0x007d0d00_applies_each_step_in_turn_and_none_without_one() {
+    let mut aim = automatic();
+    aim.set_target_position(Some(Vec3::new(3.0, 4.0, 1.0)));
+    let (mut by_hand, mut hand_parts) = (aim, parts([true; 3]));
+    for dt in [0.25, 0.25] {
+        let rotation = by_hand.recompute_target_rotation();
+        let rest = hand_parts.apply(rotation, dt);
+        by_hand.finish_apply(rest);
+    }
+    let mut stepped = parts([true; 3]);
+    aim.apply_steps(&mut stepped, &[0.25, 0.25]);
+    assert_eq!(stepped, hand_parts);
+    assert_ne!(stepped, parts([true; 3]), "the steps turned it");
+    let before = (aim, stepped);
+    aim.apply_steps(&mut stepped, &[]);
+    assert_eq!((aim, stepped), before, "no step, no turn");
+}
+
+/// `LookAt::Apply` does nothing for a look-at that is off (mode 0, the test at 0x006CA996): the steps
+/// `ActionHeadtracking::Update` (0x007D0D00) hands one turn nothing, and a returning look-at that a step ends in
+/// off takes none of the steps after it.
+#[test]
+fn action_headtracking_0x007d0d00_steps_of_a_look_at_that_is_off_turn_nothing() {
+    let mut aim = automatic();
+    aim.set_target_position(Some(Vec3::new(3.0, 4.0, 1.0)));
+    let mut turned = parts([true; 3]);
+    aim.apply_steps(&mut turned, &[0.25]);
+    aim.mode = Mode::Off;
+    let before = (aim, turned);
+    aim.apply_steps(&mut turned, &[0.25, 0.25]);
+    assert_eq!((aim, turned), before);
+    // Returning at neutral: the first step ends it in off (0x006CAA59), the second does nothing.
+    let mut returning = returning_aim();
+    let (mut one, mut one_parts) = (returning, parts([true; 3]));
+    one.apply_steps(&mut one_parts, &[0.25]);
+    assert_eq!(one.mode, Mode::Off);
+    let mut two_parts = parts([true; 3]);
+    returning.apply_steps(&mut two_parts, &[0.25, 0.25]);
+    assert_eq!((returning, two_parts), (one, one_parts));
+}
+
+/// `ActionHeadtracking::Update` (0x007D0D00) on its first update with no target: `SetNeutralOffset(0, 0)` (CALL
+/// 0x007D0D6D) and `SetTargetPosition(0, 0)` (CALL 0x007D0D76) leave a look-at that had an offset and a target
+/// aimed at the neutral itself, with no target.
+#[test]
+fn action_headtracking_0x007d0d00_no_target_clears_the_neutral_offset_and_the_target() {
+    let mut aim = automatic();
+    aim.set_neutral_offset(30.0, 10.0);
+    aim.set_target_position(Some(Vec3::new(3.0, 4.0, 1.0)));
+    aim.set_neutral_offset(0.0, 0.0);
+    aim.set_target_position(None);
+    assert!(!aim.is_aimed());
+    assert_eq!(
+        aim.recompute_target_rotation(),
+        Quat::from_yaw_pitch_roll(0.0, 0.0, 0.0)
+    );
+}
+
+/// `ActionHeadtracking::Update` (0x007D0D00) aims the look-at each update: with a target at the place alone of the
+/// target actor's placement (`GetModelPlacement` CALL 0x007D0E13, `SetTargetPosition(1, pos)` CALL 0x007D0E27),
+/// with none at no target (the two zeroes pushed at 0x007D0E21), so toward the neutral.
+#[test]
+fn action_headtracking_0x007d0d00_aims_at_the_targets_place_or_at_none() {
+    let place = Vec3::new(3.0, 4.0, 1.0);
+    let eyes = get_model_placement(None, None, place, Quat::from_yaw_pitch_roll(50.0, 0.0, 0.0)).position;
+    assert_eq!(eyes, place);
+    let mut aim = automatic();
+    let neutral = aim.recompute_target_rotation();
+    aim.set_target_position(Some(eyes));
+    assert!(aim.is_aimed());
+    assert_ne!(aim.recompute_target_rotation(), neutral, "turned to the target");
+    aim.set_target_position(None);
+    assert!(!aim.is_aimed());
+    assert_eq!(aim.recompute_target_rotation(), neutral);
+}
+
+fn angle_of(q: Quat) -> f32 {
+    2.0 * q.w.abs().clamp(0.0, 1.0).acos()
+}
+
+fn run(p: &mut Parts, (yaw, pitch): (f32, f32), seconds: f32) {
+    for _ in 0..(seconds * 60.0) as usize {
+        p.apply(Quat::from_yaw_pitch(yaw, pitch), 1.0 / 60.0);
+    }
+}
+
+/// The table's rows come out as `PartConfig::Load` leaves them: radians, the slow and fast angles as cosines of
+/// half, and the most allowed held to the clips' range (a row allowing more than the range covers is cut to it, a
+/// negative one to 0).
+#[test]
+fn a_row_is_loaded_in_radians_and_held_to_the_range() {
+    let [eyes, head, body] = PartConfig::shipped();
+    assert!((eyes.allowed_yaw - 20f32.to_radians()).abs() < 1e-5);
+    assert!((eyes.allowed_pitch - 10f32.to_radians()).abs() < 1e-5);
+    assert!((head.allowed_yaw - 45f32.to_radians()).abs() < 1e-5);
+    assert!((body.allowed_pitch - 30f32.to_radians()).abs() < 1e-5);
+    assert!((head.cos_slow - (10f32.to_radians()).cos()).abs() < 1e-5);
+    assert!((head.cos_fast - (27.5f32.to_radians()).cos()).abs() < 1e-5);
+    assert!((head.max_speed - 200f32.to_radians()).abs() < 1e-4);
+    let wide = |yaw, pitch| {
+        PartConfig::from_row(RawRow {
+            rows: [0; 3],
+            min_yaw: -30.0,
+            max_yaw: 45.0,
+            min_pitch: -45.0,
+            max_pitch: 45.0,
+            min_speed: 1.0,
+            max_speed: 1.0,
+            slow_angle: 10.0,
+            fast_angle: 20.0,
+            max_allowed_yaw: yaw,
+            max_allowed_pitch: pitch,
+        })
+    };
+    let c = wide(90.0, -5.0);
+    assert!(
+        (c.allowed_yaw - 30f32.to_radians()).abs() < 1e-5,
+        "the range's start, negated"
+    );
+    assert_eq!(c.allowed_pitch, 0.0);
+}
+
+/// A turn about the vertical takes the yaw limit, one about a horizontal axis the pitch limit, a slanted one the
+/// blend.
+#[test]
+fn the_limit_blends_by_the_axis() {
+    let head = PartConfig::shipped()[HEAD];
+    let (yaw, pitch) = (head.allowed_yaw, head.allowed_pitch);
+    let vertical = angle_of(limit_target(Quat::from_yaw_pitch(1.5, 0.0), &head));
+    assert!((vertical - yaw).abs() < 1e-3, "vertical: {vertical}");
+    let horizontal = angle_of(limit_target(Quat::from_yaw_pitch(0.0, 1.0), &head));
+    assert!((horizontal - pitch).abs() < 1e-3, "horizontal: {horizontal}");
+    let slanted = angle_of(limit_target(Quat::from_yaw_pitch(1.0, 1.0), &head));
+    assert!(slanted > pitch + 1e-3 && slanted < yaw - 1e-3, "slanted: {slanted}");
+    // Inside the limit nothing changes.
+    let inside = Quat::from_yaw_pitch(0.1, 0.05);
+    assert_eq!(limit_target(inside, &head), inside);
+}
+
+/// The head's speed is its slow speed for a small turn and its fast one for a big one, and it never goes under what
+/// it has reached while a turn lasts; the eyes are flat at 360 degrees a second.
+#[test]
+fn a_part_turns_at_a_speed_from_the_angle_left() {
+    let mut head = Controller::new(PartConfig::shipped()[HEAD], Some(6.0));
+    head.update(0.1, Quat::from_yaw_pitch(5f32.to_radians(), 0.0));
+    let (yaw, _) = head.angles();
+    assert!(
+        (yaw - 2f32.to_radians()).abs() < 1e-3,
+        "slow: {} degrees in 0.1 s",
+        yaw.to_degrees()
+    );
+    let mut head = Controller::new(PartConfig::shipped()[HEAD], Some(6.0));
+    head.update(0.05, Quat::from_yaw_pitch(40f32.to_radians(), 0.0));
+    let (yaw, _) = head.angles();
+    assert!(yaw.to_degrees() > 4.0, "fast: {} degrees in 0.05 s", yaw.to_degrees());
+    // The multiplier scales it.
+    let mut slow = Controller::new(PartConfig::shipped()[HEAD], Some(6.0));
+    slow.set_turn_speed_multiplier(0.5);
+    slow.update(0.05, Quat::from_yaw_pitch(40f32.to_radians(), 0.0));
+    assert!(slow.angles().0 < yaw);
+}
+
+/// Fixture: [`raw_row_of`] as a part's settings.
+fn speed_config(min_speed: f32, max_speed: f32) -> PartConfig {
+    PartConfig::from_row(raw_row_of(min_speed, max_speed))
+}
+
+/// The yaw a controller is at, in degrees.
+fn yaw_degrees(c: &Controller) -> f32 {
+    c.angles().0.to_degrees()
+}
+
+/// `LookAt::SetTurnSpeedMultiplier` (0x006C9F10): each of the three controllers takes its own settings' MinSpeed
+/// and MaxSpeed (settings +0x24, +0x28) times the multiplier (0x006C9F1A, 0x006C9F3B, 0x006C9F5E): the eyes, the
+/// head and the body, flat at 10, 20 and 30 degrees a second, turn 10, 20 and 30 degrees in half a second at a
+/// multiplier of 2. A part whose speeds differ has both scaled: its slow speed for a small turn, its fast one for a
+/// big one.
+#[test]
+fn set_turn_speed_multiplier_0x006c9f10_scales_each_parts_own_speeds() {
+    let mut p = Parts::new(
+        [
+            speed_config(10.0, 10.0),
+            speed_config(20.0, 20.0),
+            speed_config(30.0, 30.0),
+        ],
+        [Some(6.0); 3],
+    );
+    p.set_turn_speed_multiplier(2.0);
+    let target = Quat::from_yaw_pitch(60f32.to_radians(), 0.0);
+    for (c, turned) in [(&mut p.eyes, 10.0), (&mut p.head, 20.0), (&mut p.body, 30.0)] {
+        c.update(0.5, target);
+        assert!(
+            (yaw_degrees(c) - turned).abs() < 1e-2,
+            "{} for {turned}",
+            yaw_degrees(c)
+        );
+    }
+    // Slow 10, fast 40: a 2 degree turn (inside the slow angle) goes at the slow speed, a 60 degree one (past the
+    // fast angle) at the fast speed, both doubled.
+    let mut small = Controller::new(speed_config(10.0, 40.0), Some(6.0));
+    small.set_turn_speed_multiplier(2.0);
+    small.update(0.01, Quat::from_yaw_pitch(2f32.to_radians(), 0.0));
+    assert!(
+        (yaw_degrees(&small) - 0.2).abs() < 5e-3,
+        "slow: {}",
+        yaw_degrees(&small)
+    );
+    let mut big = Controller::new(speed_config(10.0, 40.0), Some(6.0));
+    big.set_turn_speed_multiplier(2.0);
+    big.update(0.25, target);
+    assert!((yaw_degrees(&big) - 20.0).abs() < 1e-2, "fast: {}", yaw_degrees(&big));
+}
+
+/// `LookAt::SetTurnSpeedMultiplier` (0x006C9F10): the speeds are the settings' (read from [controller + 4] each
+/// call) times the multiplier, so a second call replaces the first: 2 then 3 turns a 10 degree a second part 30
+/// degrees in a second, not 60.
+#[test]
+fn set_turn_speed_multiplier_0x006c9f10_does_not_compound() {
+    let mut c = Controller::new(speed_config(10.0, 10.0), Some(6.0));
+    c.set_turn_speed_multiplier(2.0);
+    c.set_turn_speed_multiplier(3.0);
+    c.update(1.0, Quat::from_yaw_pitch(60f32.to_radians(), 0.0));
+    assert!((yaw_degrees(&c) - 30.0).abs() < 1e-2, "{}", yaw_degrees(&c));
+}
+
+/// `LookAt::SetTurnSpeedMultiplier` (0x006C9F10): each part's turn speed goes back to -1.0 (0x006C9F30, 0x006C9F4D,
+/// 0x006C9F72), so the next update takes the speed its angle gives even below what the turn had reached: a part
+/// that reached its fast 40 degrees a second goes on at its slow 10 for a small turn after the call, and at 40
+/// without it.
+#[test]
+fn set_turn_speed_multiplier_0x006c9f10_forgets_the_turn_in_hand() {
+    let started = || {
+        let mut c = Controller::new(speed_config(10.0, 40.0), Some(6.0));
+        c.update(0.25, Quat::from_yaw_pitch(60f32.to_radians(), 0.0));
+        assert!((yaw_degrees(&c) - 10.0).abs() < 1e-2, "{}", yaw_degrees(&c));
+        c
+    };
+    let near = Quat::from_yaw_pitch(12f32.to_radians(), 0.0);
+    let mut reset = started();
+    reset.set_turn_speed_multiplier(1.0);
+    reset.update(0.01, near);
+    let mut kept = started();
+    kept.update(0.01, near);
+    let start = yaw_degrees(&started());
+    assert!(
+        (yaw_degrees(&reset) - start - 0.1).abs() < 5e-3,
+        "reset: {}",
+        yaw_degrees(&reset) - start
+    );
+    assert!(
+        (yaw_degrees(&kept) - start - 0.4).abs() < 5e-3,
+        "kept: {}",
+        yaw_degrees(&kept) - start
+    );
+}
+
+/// The body turns first, takes what its limits allow (45 degrees of yaw), and hands the rest to the head, which
+/// hands what it cannot take to the eyes: the three add up to the target.
+#[test]
+fn each_part_is_handed_what_the_one_before_left() {
+    let mut p = parts([true; 3]);
+    p.switches.primary[2] = true;
+    run(&mut p, (80f32.to_radians(), 0.0), 4.0);
+    let (body, head, eyes) = (p.body.angles().0, p.head.angles().0, p.eyes.angles().0);
+    assert!((body - 45f32.to_radians()).abs() < 2e-3, "body {}", body.to_degrees());
+    assert!((head - 35f32.to_radians()).abs() < 2e-3, "head {}", head.to_degrees());
+    assert!(eyes.abs() < 2e-3, "eyes {}", eyes.to_degrees());
+    // With the body off (its usual state) the head takes 45 and the eyes the other 20 they may.
+    let mut p = parts([true; 3]);
+    run(&mut p, (80f32.to_radians(), 0.0), 4.0);
+    assert!(p.body.angles().0.abs() < 1e-4);
+    assert!((p.head.angles().0 - 45f32.to_radians()).abs() < 2e-3);
+    assert!((p.eyes.angles().0 - 20f32.to_radians()).abs() < 2e-3);
+    // No target: all come home.
+    run(&mut p, (0.0, 0.0), 4.0);
+    assert!(p.head.angles().0.abs() < 1e-3 && p.eyes.angles().0.abs() < 1e-3);
+}
+
+/// A part without its clips stays at neutral and hands the whole target on; one switched off (the eyes and head in
+/// combat) goes home, the next part getting what is left.
+#[test]
+fn a_part_without_clips_or_switched_off_hands_the_target_on() {
+    let mut p = parts([true, false, true]);
+    run(&mut p, (30f32.to_radians(), 0.0), 2.0);
+    assert!(p.head.angles().0.abs() < 1e-6);
+    assert!(
+        (p.eyes.angles().0 - 20f32.to_radians()).abs() < 2e-3,
+        "the eyes take what they may of the whole"
+    );
+    let mut p = parts([true; 3]);
+    run(&mut p, (30f32.to_radians(), 0.0), 2.0);
+    assert!(p.head.angles().0 > 0.4);
+    p.switches.set_parts_for_combat(true);
+    run(&mut p, (30f32.to_radians(), 0.0), 3.0);
+    // Home, as near as the exe takes it: a part within |w| 0.9999 (1.6 degrees) of neutral is left (0x006CA1C3).
+    assert!(p.head.angles().0.abs() < 0.03 && p.eyes.angles().0.abs() < 0.03);
+    // A loaded shot uses the alternate set: the body on, the eyes and head off.
+    p.switches.alternate = [false, false, true];
+    p.switches.loaded = true;
+    run(&mut p, (30f32.to_radians(), 0.0), 3.0);
+    assert!((p.body.angles().0 - 30f32.to_radians()).abs() < 2e-3);
+    assert!(p.head.angles().0.abs() < 0.03);
+}
+
+/// Fixture for `ApplyPart` (0x006CA150): a controller of 10 degrees a second with room every way, snapped to `at`
+/// (a step of 100 degrees passes the right angle).
+fn controller_at(at: Quat) -> Controller {
+    let mut c = Controller::new(speed_config(10.0, 10.0), Some(6.0));
+    c.update(10.0, at);
+    c
+}
+
+/// Fixture for `ApplyPart` (0x006CA150): three parts with the eyes and the head off and at neutral (so `Apply`
+/// passes them by and hands the target on whole), and the body, switched `on` or off, at `at`.
+fn body_alone(on: bool, at: Quat) -> Parts {
+    let mut p = Parts::new([speed_config(10.0, 10.0); 3], [Some(6.0); 3]);
+    p.switches.primary = [false, false, on];
+    p.body = controller_at(at);
+    p
+}
+
+/// `ApplyPart` (0x006CA150): a part that is on is updated toward the target it is handed
+/// (`PartLookAtController::Update` 0x007F53E0 at 0x006CA192 with the dt): 1 degree in 0.1 s at 10 degrees a second,
+/// as the controller alone turns.
+#[test]
+fn apply_part_0x006ca150_turns_a_part_that_is_on_toward_its_target() {
+    let target = Quat::from_yaw_pitch(30f32.to_radians(), 0.0);
+    let mut p = body_alone(true, Quat::IDENTITY);
+    p.apply(target, 0.1);
+    let mut alone = controller_at(Quat::IDENTITY);
+    alone.update(0.1, target);
+    assert_eq!(p.body.current(), alone.current());
+    assert!((yaw_degrees(&p.body) - 1.0).abs() < 1e-2, "{}", yaw_degrees(&p.body));
+}
+
+/// `ApplyPart` (0x006CA150): after the update the target is replaced by the target times the conjugate of where the
+/// part now is (`Quaternion::Multiply` 0x004CB640 at 0x006CA220, the target first), not of where it was.
+#[test]
+fn apply_part_0x006ca150_hands_on_the_target_times_the_conjugate_of_the_part() {
+    let target = Quat::from_yaw_pitch(30f32.to_radians(), 10f32.to_radians());
+    let start = Quat::from_yaw_pitch(5f32.to_radians(), 0.0);
+    let mut p = body_alone(true, start);
+    let rest = p.apply(target, 0.1);
+    let now = p.body.current();
+    assert_ne!(now, start);
+    assert_eq!(rest, target * now.conjugate());
+    assert_ne!(rest, target * start.conjugate(), "where the part is after the update");
+    assert_ne!(rest, now.conjugate() * target, "the target on the left");
+}
+
+/// `ApplyPart` (0x006CA150): a part that is off with |w| at least 0.9999 ([`AT_NEUTRAL_W`], 0x006CA1C3) is left as
+/// it is, and the target goes on unchanged.
+#[test]
+fn apply_part_0x006ca150_leaves_a_part_that_is_off_at_neutral() {
+    let near = Quat::from_yaw_pitch(1f32.to_radians(), 0.0);
+    let target = Quat::from_yaw_pitch(30f32.to_radians(), 10f32.to_radians());
+    for at in [Quat::IDENTITY, near] {
+        let mut p = body_alone(false, at);
+        let before = p.body;
+        assert!(f64::from(before.current().w.abs()) >= AT_NEUTRAL_W);
+        let rest = p.apply(target, 0.1);
+        assert_eq!(p.body, before, "not updated");
+        assert_eq!(rest, target, "nothing taken from the target");
+    }
+}
+
+/// `ApplyPart` (0x006CA150): a part that is off and not at neutral is updated toward the identity (`UnitW`, the
+/// update at 0x006CA203), and the target it was handed, not the identity, is then times the conjugate of where the
+/// part is.
+#[test]
+fn apply_part_0x006ca150_sends_a_part_that_is_off_back_and_takes_it_from_the_target() {
+    let start = Quat::from_yaw_pitch(30f32.to_radians(), 0.0);
+    let target = Quat::from_yaw_pitch(-20f32.to_radians(), 10f32.to_radians());
+    let mut p = body_alone(false, start);
+    let rest = p.apply(target, 0.1);
+    let mut alone = controller_at(start);
+    alone.update(0.1, Quat::IDENTITY);
+    assert_eq!(p.body.current(), alone.current());
+    assert!((yaw_degrees(&p.body) - 29.0).abs() < 1e-2, "{}", yaw_degrees(&p.body));
+    assert_eq!(rest, target * p.body.current().conjugate());
+    assert_ne!(
+        rest,
+        p.body.current().conjugate(),
+        "the target handed, not the identity"
+    );
+}
+
+/// `ApplyPart` (0x006CA150): the at-neutral test is the part's float |w| against the double 0.9999
+/// ([`AT_NEUTRAL_W`], FCOMP double at 0x006CA1C3), so a part whose |w| is the f32 nearest 0.9999, just under it, is
+/// not at neutral and is sent back.
+#[test]
+fn apply_part_0x006ca150_tests_neutral_against_the_double() {
+    let nearest = AT_NEUTRAL_W as f32;
+    assert!(f64::from(nearest) < AT_NEUTRAL_W);
+    let half = (AT_NEUTRAL_W.acos() * 2.0) as f32;
+    let at = (-20_000..20_000)
+        .map(|i| controller_at(Quat::from_yaw_pitch(half + i as f32 * 1e-8, 0.0)))
+        .find(|c| c.current().w.abs() == nearest)
+        .expect("a yaw whose quaternion has w the f32 nearest 0.9999");
+    let mut p = body_alone(false, Quat::IDENTITY);
+    p.body = at;
+    p.apply(Quat::IDENTITY, 10.0);
+    assert_ne!(p.body.current(), at.current(), "sent back");
+    assert!(yaw_degrees(&p.body).abs() < 1e-4, "{}", yaw_degrees(&p.body));
+}
+
+/// A sweep 6 s clips give: their length less the placeholder frame (`StartClips` 0x007F5A20).
+fn sweep_of_six() -> f32 {
+    6.0 - FRAME_SECONDS
+}
+
+/// PartLookAtController::NormalizedToClipTime 0x007F53C0: the sweep's start is one frame in (the double at
+/// 0x00B231B8), past the placeholder first frame.
+#[test]
+fn normalized_to_clip_time_0x007f53c0_the_start_is_one_frame_in() {
+    assert_eq!(normalized_to_clip_time(sweep_of_six(), 0.0), FRAME_SECONDS);
+    assert_eq!(normalized_to_clip_time(0.0, 0.7), FRAME_SECONDS);
+}
+
+/// PartLookAtController::NormalizedToClipTime 0x007F53C0: the sweep's end is the clips' whole length, the sweep
+/// plus the frame.
+#[test]
+fn normalized_to_clip_time_0x007f53c0_the_end_is_the_clips_length() {
+    let end = normalized_to_clip_time(sweep_of_six(), 1.0);
+    assert!((end - 6.0).abs() < 1e-6, "{end}");
+    assert_eq!(end, (f64::from(sweep_of_six()) + f64::from(FRAME_SECONDS)) as f32);
+}
+
+/// PartLookAtController::NormalizedToClipTime 0x007F53C0: linear in u (FMUL 0x007F53C3, FADD 0x007F53C7), nothing
+/// clamped: a u outside 0..1 goes past the ends.
+#[test]
+fn normalized_to_clip_time_0x007f53c0_is_linear_and_unclamped() {
+    let s = 3.0;
+    assert_eq!(normalized_to_clip_time(s, 0.5), (1.5 + f64::from(FRAME_SECONDS)) as f32);
+    assert_eq!(normalized_to_clip_time(s, 2.0), (6.0 + f64::from(FRAME_SECONDS)) as f32);
+    assert_eq!(
+        normalized_to_clip_time(s, -1.0),
+        (-3.0 + f64::from(FRAME_SECONDS)) as f32
+    );
+}
+
+/// PartLookAtController::NormalizedToClipTime 0x007F53C0: the product is added to the frame unrounded and the sum
+/// is stored as a float once (0x007F53CD). Some u then differs from rounding the product to a float first.
+#[test]
+fn normalized_to_clip_time_0x007f53c0_rounds_once() {
+    let s = sweep_of_six();
+    let mut differs = false;
+    for i in 0..=10_000 {
+        let u = i as f32 / 10_000.0;
+        let got = normalized_to_clip_time(s, u);
+        assert_eq!(
+            got,
+            (f64::from(s) * f64::from(u) + f64::from(FRAME_SECONDS)) as f32,
+            "{u}"
+        );
+        differs |= got != s * u + FRAME_SECONDS;
+    }
+    assert!(differs, "no u tells one rounding from two");
+}
+
+/// PartLookAtController::Update 0x007F53E0 hands NormalizedToClipTime the clamped yaw's place in the sweep, (yaw -
+/// min) / (max - min). Straight ahead, the middle of a symmetric range, the time is the sweep's half exactly.
+/// Turned past either end, it is the sweep's start or its end.
+#[test]
+fn normalized_to_clip_time_0x007f53c0_update_hands_it_the_yaws_place() {
+    let cfg = PartConfig::shipped()[HEAD];
+    // The sweep the controller holds for 6 s clips (`StartClips` 0x007F5A20).
+    let sweep = start_clips_sweep_length(cfg.rows[0], 6.0);
+    let at = |yaw: f32| {
+        let mut c = Controller::new(cfg, Some(6.0));
+        c.update(10.0, Quat::from_yaw_pitch(yaw.to_radians(), 0.0));
+        c.clip_time()
+    };
+    assert_eq!(at(0.0), normalized_to_clip_time(sweep, 0.5));
+    let (start, end) = (normalized_to_clip_time(sweep, 0.0), normalized_to_clip_time(sweep, 1.0));
+    let (left, right) = (at(-90.0), at(90.0));
+    let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
+    assert!(
+        (near(left, start) && near(right, end)) || (near(left, end) && near(right, start)),
+        "{left} {right}"
+    );
+}
+
+/// The clips' pose: the yaw sets the time in the clips from -45 degrees at their start to +45 at their end, the
+/// pitch the up or the down clip's weight and the centre the rest.
+#[test]
+fn the_pose_is_the_sweep_and_the_weights() {
+    let mut c = Controller::new(PartConfig::shipped()[HEAD], Some(6.0));
+    c.update(10.0, Quat::from_yaw_pitch(0.0, 0.0));
+    let pose = c.pose();
+    assert_eq!(pose.weights, [1.0, 0.0, 0.0]);
+    assert!((c.clip_time() - (0.5 * (6.0 - 1.0 / 30.0) + 1.0 / 30.0)).abs() < 1e-5);
+    c.update(10.0, Quat::from_yaw_pitch(0.0, 5f32.to_radians()));
+    let pose = c.pose();
+    assert!((pose.weights[1] - 5.0 / 45.0).abs() < 1e-3 && pose.weights[2] == 0.0);
+    assert!((pose.weights.iter().sum::<f32>() - 1.0).abs() < 1e-5);
+    c.update(10.0, Quat::from_yaw_pitch(0.0, -5f32.to_radians()));
+    assert!((c.pose().weights[2] - 5.0 / 45.0).abs() < 1e-3);
+}
+
+/// 0x007F58AC to 0x007F593C: the clips are written only when a weight or the time moved by 0.0001 from what they
+/// hold; the constructor's `StartClips` forces the first write (the centre, weight 1).
+#[test]
+fn the_clips_are_written_only_on_a_change() {
+    let mut c = Controller::new(PartConfig::shipped()[HEAD], Some(6.0));
+    assert_eq!(c.pose().weights, [1.0, 0.0, 0.0], "StartClips' forced write");
+    let held = c.pose();
+    // A turn of a hundredth of a degree moves the time by 6 s x (0.01 / 90) = 0.0007 s: under the weights' 0.0001,
+    // over the time's.
+    c.update(10.0, Quat::from_yaw_pitch(0.001f32.to_radians(), 0.0));
+    assert_eq!(c.pose(), held, "a time moved by less than 0.0001 is not written");
+    c.update(10.0, Quat::from_yaw_pitch(1.0f32.to_radians(), 0.0));
+    assert_ne!(c.pose().time, held.time);
+    assert_eq!(
+        Controller::new(PartConfig::shipped()[HEAD], None).pose(),
+        Pose::default()
+    );
+}
+
+/// The aim is rebuilt only when asked for: a target set looks at it (yaw and pitch each held to a quarter turn,
+/// taken against the reference: the creature's orientation times the eye offset), and losing it falls back to the
+/// neutral offset, never to the last target (`RecomputeTargetRotation` 0x006CA250).
+#[test]
+fn an_aim_follows_its_target_and_falls_back_to_the_neutral() {
+    let mut aim = automatic();
+    aim.set_target_position(Some(Vec3::new(0.0, 5.0, 0.0)));
+    assert_eq!(aim.recompute_target_rotation(), Quat::IDENTITY);
+    // Behind the creature: the yaw is held at a quarter turn, not the half turn.
+    aim.set_target_position(Some(Vec3::new(0.0, -5.0, 0.0)));
+    let q = aim.recompute_target_rotation();
+    assert!(angle_of(q) <= std::f32::consts::FRAC_PI_2 + 1e-3);
+    aim.set_neutral_offset(17.0, 0.0);
+    aim.set_target_position(None);
+    assert_eq!(
+        aim.recompute_target_rotation(),
+        Quat::from_yaw_pitch_roll(17.0, 0.0, 0.0)
+    );
+    assert!(!aim.is_dirty());
+    aim.mode = Mode::Off;
+    aim.set_neutral_offset(0.0, 0.0);
+    assert_eq!(aim.recompute_target_rotation(), Quat::IDENTITY);
+}
+
+/// The target is turned by the creature's orientation, so a creature facing its target has no turn to make, and one
+/// turned 0.5 rad from it has that turn; the eye offset turns the reference too, and clearing it (a line's start)
+/// puts it back.
+#[test]
+fn the_aim_is_taken_against_the_orientation_and_the_eye_offset() {
+    let mut aim = automatic();
+    // Facing 0.5 rad to the left of the target straight ahead (+y): the aim turns back 0.5.
+    aim.place(Vec3::ZERO, Quat::from_yaw_pitch(0.5, 0.0), Quat::IDENTITY);
+    aim.set_target_position(Some(Vec3::new(0.0, 5.0, 0.0)));
+    let (yaw, pitch) = yaw_pitch(aim.recompute_target_rotation());
+    assert!((yaw + 0.5).abs() < 1e-4 && pitch.abs() < 1e-4);
+    // An offset of 0.2 the same way adds to the reference.
+    aim.place(
+        Vec3::ZERO,
+        Quat::from_yaw_pitch(0.5, 0.0),
+        Quat::from_yaw_pitch(0.2, 0.0),
+    );
+    let (yaw, _) = yaw_pitch(aim.recompute_target_rotation());
+    assert!((yaw + 0.7).abs() < 1e-4);
+    // A line's start clears it and keeps it: the model's offset is then not taken.
+    aim.hold_clear_offset();
+    aim.place(
+        Vec3::ZERO,
+        Quat::from_yaw_pitch(0.5, 0.0),
+        Quat::from_yaw_pitch(0.2, 0.0),
+    );
+    let (yaw, _) = yaw_pitch(aim.recompute_target_rotation());
+    assert!((yaw + 0.5).abs() < 1e-4);
+    // The conversation's end lets the model's offset in again.
+    aim.release_offset();
+    aim.place(
+        Vec3::ZERO,
+        Quat::from_yaw_pitch(0.5, 0.0),
+        Quat::from_yaw_pitch(0.2, 0.0),
+    );
+    let (yaw, _) = yaw_pitch(aim.recompute_target_rotation());
+    assert!((yaw + 0.7).abs() < 1e-4);
+}
+
+/// `SetLookAtEnabled` (0x0069EA50): turning an updating look-at off calls `ResetToNeutral` (0x006CAB90, the CALL at
+/// 0x0069EA77), which snaps the parts to neutral and enables an automatic look-at again, so its mode goes on as it
+/// was; then the byte is cleared (0x0069EA7C).
+#[test]
+fn set_look_at_enabled_0x0069ea50_off_from_on_returns_to_neutral() {
+    let mut p = parts([true; 3]);
+    let mut aim = automatic();
+    assert!(aim.is_updating(), "a new look-at updates");
+    run(&mut p, (0.6, 0.0), 1.0);
+    assert!(angle_of(p.head.current()) > 0.1);
+    aim.set_look_at_enabled(false, &mut p);
+    assert!(!aim.is_updating());
+    assert!(angle_of(p.head.current()) < 1e-6 && angle_of(p.eyes.current()) < 1e-6);
+    assert_eq!(
+        aim.mode,
+        Mode::Automatic,
+        "ResetToNeutral enables an automatic look-at again"
+    );
+    // A look-at that was off stays off through the reset.
+    let mut off = Aim::default();
+    off.set_look_at_enabled(false, &mut p);
+    assert_eq!(off.mode, Mode::Off);
+    assert!(!off.is_updating());
+}
+
+/// `SetLookAtEnabled` (0x0069EA50): turning it on, from on (JNZ at 0x0069EA63) or from off (0x0069EA87), sets the
+/// byte and nothing else: the parts stay turned and the mode as it was.
+#[test]
+fn set_look_at_enabled_0x0069ea50_on_only_sets_the_byte() {
+    let mut p = parts([true; 3]);
+    let mut aim = automatic();
+    run(&mut p, (0.6, 0.0), 1.0);
+    let held = p.head.current();
+    aim.set_look_at_enabled(true, &mut p);
+    assert!(aim.is_updating());
+    assert_eq!(p.head.current(), held, "on from on: no reset");
+    assert_eq!(aim.mode, Mode::Automatic);
+    aim.set_look_at_enabled(false, &mut p);
+    run(&mut p, (0.6, 0.0), 1.0);
+    let held = p.head.current();
+    aim.set_look_at_enabled(true, &mut p);
+    assert!(aim.is_updating());
+    assert_eq!(p.head.current(), held, "on from off: no reset");
+    assert_eq!(aim.mode, Mode::Automatic);
+}
+
+/// `SetLookAtEnabled` (0x0069EA50): turning it off while it is off (the byte clear, JZ at 0x0069EA5A) does not
+/// reset it: what is turned stays turned.
+#[test]
+fn set_look_at_enabled_0x0069ea50_off_from_off_does_not_reset() {
+    let mut p = parts([true; 3]);
+    let mut aim = automatic();
+    aim.set_look_at_enabled(false, &mut p);
+    run(&mut p, (0.6, 0.0), 1.0);
+    let held = p.head.current();
+    assert!(angle_of(held) > 0.1);
+    aim.set_look_at_enabled(false, &mut p);
+    assert_eq!(p.head.current(), held);
+    assert_eq!(aim.mode, Mode::Automatic);
+    assert!(!aim.is_updating());
+}
+
+/// `CCCreature::CCCreature` (0x006B9ED0) sets the updating byte +0x76C to 1 (0x006BA383): a new creature's look-at
+/// updates, and the first `SetLookAtEnabled(false)` (0x0069EA50) finds it on and resets it to neutral.
+#[test]
+fn cc_creature_0x006b9ed0_starts_the_look_at_updating() {
+    assert!(Aim::default().is_updating());
+    let mut p = parts([true; 3]);
+    let mut aim = automatic();
+    run(&mut p, (0.6, 0.0), 1.0);
+    assert!(angle_of(p.head.current()) > 0.1);
+    aim.set_look_at_enabled(false, &mut p);
+    assert!(angle_of(p.head.current()) < 1e-6, "the first off resets");
+}
+
+/// `Actor::RealignOrientation` (0x007D0850): `SetEyePlacement` (the call at 0x007D09A7) always takes the eye and
+/// the orientation, and the model's offset only when the flags pass it; else the look-at keeps the offset it holds.
+/// The dot is of the model's offset with the one held (`Dot4` 0x004CB3B0 on +0x110, 0x007D0935), not with no turn.
+#[test]
+fn realign_orientation_0x007d0850_places_the_eyes_and_passes_the_offset_as_the_flags_say() {
+    let held = Quat::from_yaw_pitch_roll(40.0, 0.0, 0.0);
+    let near = Quat::from_yaw_pitch_roll(41.0, 0.0, 0.0);
+    let far = Quat::from_yaw_pitch_roll(80.0, 0.0, 0.0);
+    let eye = Vec3::new(1.0, 2.0, 3.0);
+    let orientation = Quat::from_yaw_pitch_roll(15.0, 0.0, 0.0);
+    let holding = || {
+        let mut aim = Aim::default();
+        aim.set_eye_placement(Some(Vec3::ZERO), Some(Quat::IDENTITY), Some(held));
+        aim
+    };
+    let asking = || Realign {
+        offset: true,
+        ..Realign::default()
+    };
+
+    // Near the one held (1 degree), though 41 degrees from no turn: dropped, the held offset kept.
+    let mut aim = holding();
+    let mut r = asking();
+    aim.realign_placement(eye, orientation, near, &mut r);
+    let mut expected = holding();
+    expected.set_eye_placement(Some(eye), Some(orientation), None);
+    assert_eq!(aim, expected);
+    assert!(!r.passed);
+
+    // Beyond the limit of the one held: passed.
+    let mut aim = holding();
+    let mut r = asking();
+    aim.realign_placement(eye, orientation, far, &mut r);
+    let mut expected = holding();
+    expected.set_eye_placement(Some(eye), Some(orientation), Some(far));
+    assert_eq!(aim, expected);
+    assert!(r.passed);
+
+    // No offset asked for: the eye and orientation still placed, the offset kept.
+    let mut aim = holding();
+    let mut r = Realign::default();
+    aim.realign_placement(eye, orientation, far, &mut r);
+    let mut expected = holding();
+    expected.set_eye_placement(Some(eye), Some(orientation), None);
+    assert_eq!(aim, expected);
+}
+
+/// `CCCreature::CCCreature` (0x006B9ED0) leaves the look-at null (+0x768, 0x006BA377), so the first `GetLookAt`
+/// makes it as `LookAt::LookAt` (0x006CA690) and `LookAt::InitState` (0x006C9F80) do: both part sets have the eyes
+/// and head on and the body off (+0x08..+0x0A and +0x0B..+0x0D = 1, 1, 0) and the primary set is in use (+0x0E =
+/// 0), the loaded shot's record starting from the same alternate set; the mode (+0xDC) off; no target (+0x130 = 0),
+/// so an automatic look-at aims at its neutral, the identity; the aim dirty (+0x144 = 1), so the first recompute
+/// rebuilds it; enabled (+0x16C = 1) with the eye offset not kept (+0x16D = 0), so a placement takes the model's
+/// offset; the glance countdown (+0x148) at 0, so the first automatic update decides at once and draws the time to
+/// the next decision; the glance slot (slot 3, +0x158) empty.
+#[test]
+fn init_state_0x006c9f80_makes_the_look_at_in_its_initial_state() {
+    let parts = Parts::new(PartConfig::shipped(), [Some(6.0); 3]);
+    assert_eq!(parts.switches.primary, [true, true, false]);
+    assert_eq!(parts.switches.alternate, [true, true, false]);
+    assert!(!parts.switches.loaded);
+    assert_eq!(parts.switches.in_use(), [true, true, false]);
+    let shots = crate::game::end_shared::LoadedShots::default();
+    assert_eq!(shots.look_parts, [true, true, false]);
+    assert!(!shots.look_loaded);
+    let mut aim = Aim::default();
+    assert_eq!(aim.mode, Mode::Off);
+    assert!(!aim.is_aimed());
+    assert!(aim.enabled);
+    assert!(aim.is_dirty());
+    assert_eq!(aim.recompute_target_rotation(), Quat::IDENTITY);
+    assert!(!aim.is_dirty());
+    let mut automatic = automatic();
+    assert_eq!(automatic.recompute_target_rotation(), Quat::IDENTITY);
+    automatic.set_neutral_offset(30.0, 10.0);
+    assert_eq!(
+        automatic.recompute_target_rotation(),
+        Quat::from_yaw_pitch_roll(30.0, 10.0, 0.0)
+    );
+    let turn = Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0);
+    let forward = Aim::default().place(Vec3::ZERO, Quat::IDENTITY, turn);
+    assert!(
+        (forward - turn.rotate(Vec3::new(0.0, 1.0, 0.0))).length() < 1e-6,
+        "{forward:?}"
+    );
+    let mut g = Glance::default();
+    assert_eq!((g.target, g.next), (None, 0));
+    g.decide(0.0, false, 7, &Globals::shipped(), &mut Randoms::default());
+    assert!((1500..4000).contains(&g.next), "{}", g.next);
+}
+
+/// `CCCreature::GetLookAt` (0x0069E9D0) makes the look-at only while +0x768 is null (the JNZ at 0x0069E9FB) and
+/// returns the one held after (0x0069EA2C): what a caller set on it is still there for the next, not put back to
+/// the starting state.
+#[test]
+fn get_look_at_0x0069e9d0_keeps_the_look_at_it_made() {
+    let mut aim = automatic();
+    aim.set_neutral_offset(30.0, 0.0);
+    aim.set_target_position(Some(Vec3::new(0.0, 5.0, 0.0)));
+    let rotation = aim.recompute_target_rotation();
+    // The next use finds the same look-at: its mode, target and aim kept, nothing to rebuild.
+    assert_ne!(aim, Aim::default());
+    assert_eq!(aim.mode, Mode::Automatic);
+    assert!(aim.is_aimed());
+    assert!(!aim.is_dirty());
+    assert_eq!(aim.recompute_target_rotation(), rotation);
+    // With the target gone, the neutral it was given is still the one aimed at.
+    aim.set_target_position(None);
+    assert_eq!(
+        aim.recompute_target_rotation(),
+        Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0)
+    );
+}
+
+/// `SetLookAtEnabled` (0x0069EA50): the byte ends as given on every path (0x0069EA7C, 0x0069EA8B), whatever it was.
+#[test]
+fn set_look_at_enabled_0x0069ea50_stores_the_value_given() {
+    let mut p = parts([true; 3]);
+    let mut aim = Aim::default();
+    for (on, expected) in [
+        (false, false),
+        (false, false),
+        (true, true),
+        (true, true),
+        (false, false),
+    ] {
+        aim.set_look_at_enabled(on, &mut p);
+        assert_eq!(aim.is_updating(), expected);
+    }
+}
+
+/// `ResetToNeutralNoRestart` (0x006CAB40) ends with the mode 0 whatever it was (0x006CAB74): an automatic look-at
+/// is not enabled again, unlike `ResetToNeutral` (0x006CAB90). A look-at not off (the mode-not-0 test at
+/// 0x006CAB43, a returning one too) has one `Apply` (0x006CA990) with the returning aim (the identity) and
+/// [`RESET_TO_NEUTRAL_DT`], which snaps every turned part to neutral, one switched off but left turned as well
+/// (`ApplyPart` 0x006CA150 updates an off part toward the identity); an off look-at is not applied (`Apply` exits
+/// in mode 0, 0x006CA996), a part left turned staying where it is. `StartPartClips` (0x006C9EF0) then writes the
+/// clips at where the parts are, a part without clips none.
+#[test]
+fn reset_to_neutral_no_restart_0x006cab40_snaps_an_on_look_at_and_leaves_it_off() {
+    for mode in [Mode::Off, Mode::Automatic, Mode::Returning] {
+        for switched_off in [false, true] {
+            let mut p = parts([true; 3]);
+            p.switches.primary = [true; 3];
+            run(&mut p, (0.6, 0.3), 1.0);
+            let before = [p.eyes.current(), p.head.current(), p.body.current()];
+            assert!(before.iter().all(|&q| q != Quat::IDENTITY));
+            if switched_off {
+                p.switches.primary = [false; 3];
+            }
+            let mut aim = Aim { mode, ..Aim::default() };
+            aim.reset_to_neutral_no_restart(&mut p);
+            assert_eq!(aim.mode, Mode::Off, "from {mode:?}");
+            let after = [p.eyes, p.head, p.body];
+            if mode == Mode::Off {
+                assert_eq!(after.map(|c| c.current()), before);
+            } else {
+                assert!(after.iter().all(|c| angle_of(c.current()) < 1e-6), "from {mode:?}");
+            }
+        }
+    }
+    let mut p = parts([true, true, false]);
+    run(&mut p, (0.6, 0.0), 1.0);
+    automatic().reset_to_neutral_no_restart(&mut p);
+    p.start_part_clips();
+    assert_eq!(
+        p.head.pose().weights,
+        [1.0, 0.0, 0.0],
+        "StartClips' forced write puts the clips at the centre"
+    );
+    assert_eq!(p.body.pose(), Pose::default(), "a part with no clips is not written");
+}
+
+/// LookAt::Apply 0x006CA990: in mode 0 it returns at once (0x006CA996), so ResetToNeutralNoRestart's Apply on a
+/// look-at that is off leaves a turned part where it is; on any other mode it snaps it.
+#[test]
+fn look_at_apply_0x006ca990_does_nothing_in_mode_0() {
+    let turned = Quat::from_yaw_pitch_roll(BIG_TURN_DEGREES, 0.0, 0.0);
+    let after = |mode| {
+        let mut parts = Parts::new(PartConfig::shipped(), [Some(CLIP_SECONDS); 3]);
+        parts.apply(turned, LONG_FRAME);
+        let held = parts.head.current();
+        assert_ne!(held, Quat::IDENTITY);
+        let mut aim = Aim { mode, ..Aim::default() };
+        aim.reset_to_neutral_no_restart(&mut parts);
+        (held, parts.head.current(), parts.head.angles())
+    };
+    let (held, now, _) = after(Mode::Off);
+    assert_eq!(now, held);
+    let (_, _, angles) = after(Mode::Automatic);
+    assert_eq!(angles, (0.0, 0.0));
+}
+
+/// `ResetToNeutralNoRestart` (0x006CAB40) sets the three blend timers (+0x24, +0x68, +0xAC) to -1.0 in every mode
+/// (0x006CAB7E to 0x006CAB84): a turn in hand is forgotten even where the look-at was off and no `Apply` ran.
+#[test]
+fn reset_to_neutral_no_restart_forgets_the_turns_in_every_mode() {
+    for mode in [Mode::Off, Mode::Automatic, Mode::Returning] {
+        let mut p = parts([true; 3]);
+        p.switches.primary = [true; 3];
+        // Two frames: every part is mid-turn, its speed not yet back at -1.
+        run(&mut p, (0.6, 0.0), 2.0 / 60.0);
+        let mut aim = Aim { mode, ..Aim::default() };
+        let mut expected = p;
+        if mode != Mode::Off {
+            expected.apply(Quat::IDENTITY, RESET_TO_NEUTRAL_DT);
+        }
+        let unforgotten = expected;
+        expected.forget_turns();
+        if mode == Mode::Off {
+            assert_ne!(unforgotten, expected, "the parts are mid-turn");
+        }
+        aim.reset_to_neutral_no_restart(&mut p);
+        assert_eq!(p, expected, "from {mode:?}");
+    }
+}
+
+/// A point ahead is yaw 0, one to the creature's left (the game's +x negative: facing 0 is along +y) is positive
+/// about the exe's sign; the first of the four slots near enough (strictly under its squared limit) and in front
+/// (the dot of the forward and the unit direction above 0, 0x006CB0A8) is the aim.
+#[test]
+fn the_aim_is_the_first_slot_in_front_and_in_range() {
+    let eye = Vec3::new(0.0, 0.0, 1.6);
+    let ahead = Vec3::new(0.0, 1.0, 0.0);
+    let (yaw, pitch) = angles(eye, 0.0, Vec3::new(0.0, 3.0, 1.6));
+    assert!(yaw.abs() < 1e-6 && pitch.abs() < 1e-6);
+    let (yaw, _) = angles(eye, 0.0, Vec3::new(-3.0, 0.0, 1.6));
+    assert!((yaw - std::f32::consts::FRAC_PI_2).abs() < 1e-5);
+    let limits = Globals::shipped().slot_limits();
+    // Slot 1 behind, slot 3 in front and near: slot 3.
+    let found = pick(
+        eye,
+        ahead,
+        [
+            None,
+            Some(Vec3::new(0.0, -2.0, 1.6)),
+            None,
+            Some(Vec3::new(0.0, 3.0, 1.6)),
+        ],
+        limits,
+    );
+    assert_eq!(found, Some(Vec3::new(0.0, 3.0, 1.6)));
+    // Slot 3 at 6 m is past its 5 m; slot 2 (the player-select's) takes 25 m.
+    assert!(pick(eye, ahead, [None, None, None, Some(Vec3::new(0.0, 6.0, 1.6))], limits).is_none());
+    assert!(pick(eye, ahead, [None, None, Some(Vec3::new(0.0, 6.0, 1.6)), None], limits).is_some());
+    // Straight to the left the dot is 0, not above it: not in front.
+    let first = pick(
+        eye,
+        ahead,
+        [
+            Some(Vec3::new(-3.0, 0.0, 1.6)),
+            None,
+            None,
+            Some(Vec3::new(0.0, 3.0, 1.6)),
+        ],
+        limits,
+    );
+    assert_eq!(first, Some(Vec3::new(0.0, 3.0, 1.6)));
+    let slanted = pick(eye, ahead, [Some(Vec3::new(-3.0, 3.0, 1.6)), None, None, None], limits);
+    assert_eq!(slanted, Some(Vec3::new(-3.0, 3.0, 1.6)));
+    // The forward is the aim's, 3-D: a creature looking up sees what is above it, not what is behind that.
+    let up = Vec3::new(0.0, 0.0, 1.0);
+    assert!(pick(eye, up, [Some(Vec3::new(0.0, 0.5, 3.6)), None, None, None], limits).is_some());
+    assert!(pick(eye, up, [Some(Vec3::new(0.0, 0.5, 0.6)), None, None, None], limits).is_none());
+    // A direction under 1 mm is the normalizer's (1, 0, 0) (0x00451A64): in front of a forward along x, not of one
+    // along y.
+    assert!(pick(eye, Vec3::new(1.0, 0.0, 0.0), [Some(eye), None, None, None], limits).is_some());
+    assert!(pick(eye, ahead, [Some(eye), None, None, None], limits).is_none());
+}
+
+/// The eyes are the model's crust hook 5, else 6, else 1; a model with none has its object's own place (0x006CA4AC
+/// to 0x006CA4E6, 0x006CAC26 to 0x006CAC3F); the hook `aimInfo` names is tried first, and its point beats any model
+/// (0x006CA46C).
+#[test]
+fn the_eyes_are_the_first_eye_hook_the_model_has() {
+    let at = |x| Vec3::new(x, 0.0, 1.7);
+    let pose = |ids: &[i32]| ModelPose {
+        hooks: ids.iter().map(|&i| (i, at(i as f32), Quat::IDENTITY)).collect(),
+        turn: Quat::IDENTITY,
+    };
+    let place = |pose: &ModelPose, aim: Option<&AimInfo>| {
+        object_eye_placement(
+            Some(pose),
+            Vec3::new(9.0, 9.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            None,
+            aim,
+        )
+        .position
+    };
+    assert_eq!(place(&pose(&[1, 6, 5]), None), at(5.0));
+    assert_eq!(place(&pose(&[1, 6]), None), at(6.0));
+    assert_eq!(place(&pose(&[1]), None), at(1.0));
+    assert_eq!(place(&pose(&[2]), None), Vec3::new(9.0, 9.0, 0.0));
+    let named = AimInfo { hook: 6, point: None };
+    assert_eq!(place(&pose(&[1, 6, 5]), Some(&named)), at(6.0));
+    assert_eq!(
+        place(&pose(&[1, 5]), Some(&named)),
+        at(5.0),
+        "a hook the model lacks falls to 5"
+    );
+    let point = AimInfo {
+        hook: 6,
+        point: Some(Vec3::new(3.0, 3.0, 3.0)),
+    };
+    assert_eq!(place(&pose(&[1, 6, 5]), Some(&point)), Vec3::new(3.0, 3.0, 3.0));
+    assert_eq!(
+        object_eye_placement(
+            None,
+            Vec3::new(9.0, 9.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            None,
+            Some(&point)
+        )
+        .position,
+        Vec3::new(3.0, 3.0, 3.0)
+    );
+}
+
+/// `ECDynArray::At` (0x00544CB0) with index 0 from `FindCrustHookNode` (0x00547D20): of a hook id the model has
+/// more than once, the node found is the first in the model's order (0x00544CCB to 0x00544CCD), as the host wrote
+/// `crust_nodes`.
+#[test]
+fn at_0x00544cb0_the_first_node_of_a_hook_id_is_the_one_found() {
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let creature = world.add(ObjectType::Creature, "c", "", area, Vec3::new(9.0, 9.0, 0.0));
+    world.model_state_mut(creature).unwrap().posed.crust_nodes = vec![
+        (1, Vec3::new(1.0, 0.0, 0.0)),
+        (5, Vec3::new(2.0, 0.0, 0.0)),
+        (5, Vec3::new(3.0, 0.0, 0.0)),
+    ];
+    assert_eq!(eyes_of(&world, creature, None), Some(Vec3::new(2.0, 0.0, 0.0)));
+    let named = AimInfo { hook: 1, point: None };
+    assert_eq!(eyes_of(&world, creature, Some(&named)), Some(Vec3::new(1.0, 0.0, 0.0)));
+}
+
+/// `LookAt::GetObjectEyePlacement` (0x006CABF0) asks the object's current model (`CCObject::GetCurrentModel`
+/// 0x006958D0) whatever its class: a placeable posed with hook 1 has its eyes there, not at its origin; one with no
+/// hook has its origin.
+#[test]
+fn at_0x006cabf0_a_placeables_eyes_are_its_models_hook() {
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let chest = world.add(ObjectType::Placeable, "p", "", area, Vec3::new(9.0, 9.0, 0.0));
+    assert_eq!(eyes_of(&world, chest, None), Some(Vec3::new(9.0, 9.0, 0.0)));
+    world.model_state_mut(chest).unwrap().posed.crust_nodes = vec![(1, Vec3::new(9.0, 9.0, 0.6))];
+    assert_eq!(eyes_of(&world, chest, None), Some(Vec3::new(9.0, 9.0, 0.6)));
+}
+
+/// `ECDynArray::At` (0x00544CB0): an id with no node gives no element (JNC 0x00544CC9), so `FindCrustHookNode`
+/// finds nothing and the next eye hook is tried; past the end of the model's hooks nothing is read.
+#[test]
+fn at_0x00544cb0_a_hook_id_the_model_lacks_finds_no_node() {
+    let pose = ModelPose {
+        hooks: vec![
+            (6, Vec3::new(6.0, 0.0, 0.0), Quat::IDENTITY),
+            (1, Vec3::new(1.0, 0.0, 0.0), Quat::IDENTITY),
+        ],
+        turn: Quat::IDENTITY,
+    };
+    let named = AimInfo { hook: 3, point: None };
+    assert_eq!(
+        model_eye_placement(Some(&pose), None, Some(&named)).unwrap().position,
+        Vec3::new(6.0, 0.0, 0.0)
+    );
+    let only_one = ModelPose {
+        hooks: vec![(2, Vec3::new(2.0, 0.0, 0.0), Quat::IDENTITY)],
+        turn: Quat::IDENTITY,
+    };
+    assert_eq!(model_eye_placement(Some(&only_one), None, Some(&named)), None);
+}
+
+/// `ECDynArray::At` (0x00544CB0): an array never allocated (begin null, JZ 0x00544CB9) gives no element, so a
+/// creature with no crust nodes has no hook of any id and its eyes are its own place.
+#[test]
+fn at_0x00544cb0_a_model_with_no_nodes_finds_no_hook() {
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let creature = world.add(ObjectType::Creature, "c", "", area, Vec3::new(9.0, 9.0, 0.0));
+    assert!(world.model_state(creature).unwrap().posed.crust_nodes.is_empty());
+    let empty = ModelPose::of(&world.model_state(creature).unwrap().posed);
+    assert_eq!(
+        model_eye_placement(Some(&empty), None, Some(&AimInfo { hook: 5, point: None })),
+        None
+    );
+    assert_eq!(eyes_of(&world, creature, None), Some(Vec3::new(9.0, 9.0, 0.0)));
+}
+
+/// The model's rotation is the eyes' orientation and, from hook 5 with the body part off or clipless, the offset is
+/// `conj(model) * ((hook * s_modelEyeRotation) * conj(head))` (0x006CA5BB to 0x006CA643); from another hook, or
+/// with the body part running, none. A model with none posed has the object's facing for its orientation, pitch
+/// included (0x006CAC3F).
+#[test]
+fn the_eye_offset_comes_from_hook_five_through_the_models_rotation() {
+    let model = Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0);
+    let hook = Quat::from_yaw_pitch_roll(10.0, 20.0, 5.0);
+    let pose = |id: i32| ModelPose {
+        hooks: vec![(id, Vec3::new(1.0, 2.0, 3.0), hook)],
+        turn: model,
+    };
+    let mut parts = Parts::new(PartConfig::shipped(), [Some(6.0), Some(6.0), None]);
+    parts.head.update(1.0, Quat::from_yaw_pitch_roll(12.0, 0.0, 0.0));
+    let head = parts.head.current();
+    let got = model_eye_placement(Some(&pose(5)), Some(&parts), None).unwrap();
+    assert_eq!(got.position, Vec3::new(1.0, 2.0, 3.0));
+    assert_eq!(got.rotation, Some(model));
+    let want = model.conjugate() * ((hook * model_eye_rotation()) * head.conjugate());
+    assert_eq!(got.up, Some(want));
+    // The head turned off neutral with a pitch as well, so its conjugate is part of the offset (+0x78, 0x006CA5E9).
+    let mut pitched = Parts::new(PartConfig::shipped(), [Some(6.0), Some(6.0), None]);
+    pitched.head.update(1.0, Quat::from_yaw_pitch_roll(20.0, 5.0, 0.0));
+    let pitched_head = pitched.head.current();
+    assert_ne!(pitched_head, Quat::IDENTITY);
+    assert_eq!(
+        model_eye_placement(Some(&pose(5)), Some(&pitched), None).unwrap().up,
+        Some(model.conjugate() * ((hook * model_eye_rotation()) * pitched_head.conjugate()))
+    );
+    assert_eq!(
+        model_eye_placement(Some(&pose(6)), Some(&parts), None).unwrap().up,
+        Some(Quat::IDENTITY)
+    );
+    assert_eq!(
+        model_eye_placement(Some(&pose(5)), None, None).unwrap().up,
+        Some(Quat::IDENTITY)
+    );
+    // The body part on with its clips: no offset.
+    let mut body = Parts::new(PartConfig::shipped(), [Some(6.0); 3]);
+    body.switches.primary[2] = true;
+    assert_eq!(
+        model_eye_placement(Some(&pose(5)), Some(&body), None).unwrap().up,
+        Some(Quat::IDENTITY)
+    );
+    // On, but with no clips: the offset is taken.
+    let mut clipless = Parts::new(PartConfig::shipped(), [Some(6.0), Some(6.0), None]);
+    clipless.switches.primary[2] = true;
+    assert_ne!(
+        model_eye_placement(Some(&pose(5)), Some(&clipless), None).unwrap().up,
+        Some(Quat::IDENTITY)
+    );
+    // The static rotation is yaw -180, roll -90.
+    assert_eq!(model_eye_rotation(), Quat::from_yaw_pitch_roll(-180.0, 0.0, -90.0));
+    // No model: the facing, its elevation too.
+    let tilted = Vec3::new(0.0, 1.0, 1.0).normalized();
+    let fallback = object_eye_placement(None, Vec3::new(4.0, 5.0, 6.0), tilted, None, None);
+    assert_eq!(fallback.position, Vec3::new(4.0, 5.0, 6.0));
+    assert_eq!(
+        fallback.rotation,
+        Some(Quat::from_yaw_pitch_roll(0.0, tilted.elevation(), 0.0))
+    );
+    assert_eq!(fallback.up, Some(Quat::IDENTITY));
+}
+
+/// 0x006CA250: the reference is on the left (conj(reference) * aim), a direction under 1 mm is (1, 0, 0) (yaw -90),
+/// and a NaN angle is held at -90.
+#[test]
+fn the_aim_takes_the_reference_on_the_left_and_the_exes_degenerate_cases() {
+    let reference = Quat::from_yaw_pitch_roll(40.0, 25.0, 10.0);
+    let mut aim = automatic();
+    aim.set_eye_placement(Some(Vec3::ZERO), Some(reference), Some(Quat::IDENTITY));
+    aim.set_target_position(Some(Vec3::new(0.0, 5.0, 2.0)));
+    let d = Vec3::new(0.0, 5.0, 2.0).normalized();
+    let want = (reference.conjugate() * Quat::from_yaw_pitch_roll(d.to_angle(), d.elevation(), 0.0)).normalize();
+    let (yaw, pitch) = yaw_pitch(want);
+    let degrees = |r: f32| (f64::from(r) * crate::math::angle::DEGREES_PER_RADIAN) as f32;
+    let expected = Quat::from_yaw_pitch_roll(clamp_degrees(degrees(yaw)), clamp_degrees(degrees(pitch)), 0.0);
+    assert_eq!(aim.recompute_target_rotation(), expected);
+    let wrong = (Quat::from_yaw_pitch_roll(d.to_angle(), d.elevation(), 0.0) * reference.conjugate()).normalize();
+    assert!(
+        wrong.dot(want).abs() < 0.9999,
+        "the two orders differ for this reference"
+    );
+    // A target on the eyes: the direction is (1, 0, 0), yaw -90 before the reference.
+    let mut at_eyes = automatic();
+    at_eyes.set_target_position(Some(Vec3::ZERO));
+    let (yaw, pitch) = yaw_pitch(at_eyes.recompute_target_rotation());
+    assert!((yaw + std::f32::consts::FRAC_PI_2).abs() < 1e-5 && pitch.abs() < 1e-5);
+    assert_eq!(clamp_degrees(f32::NAN), -90.0);
+    assert_eq!(
+        (
+            clamp_degrees(-90.0),
+            clamp_degrees(95.0),
+            clamp_degrees(90.0),
+            clamp_degrees(12.0)
+        ),
+        (-90.0, 90.0, 90.0, 12.0)
+    );
+}
+
+/// The decision draws a roll of 100 and the time to the next from the shared stream (38, then 7719 from its launch
+/// state): a roll under 70 looks at the player, the next time is 1500 plus the draw below 2500; the controlled
+/// creature has none, and a creature glancing at someone else counts nothing.
+#[test]
+fn a_glance_is_decided_from_the_shared_stream() {
+    let globals = Globals::shipped();
+    let mut rng = Randoms::default();
+    let mut g = Glance::default();
+    g.decide(0.016, false, 7, &globals, &mut rng);
+    assert_eq!(g.target, Some(7), "a roll of 38 is under 70");
+    assert_eq!(g.next, 7719 % 2500 + 1500);
+    let before = g.next;
+    g.decide(0.5, false, 7, &globals, &mut rng);
+    assert_eq!(g.next, before - 500);
+    // Looking, a roll of 35 or more looks away (it takes half of 70).
+    g.next = 0;
+    let mut seen = [false; 2];
+    for _ in 0..200 {
+        g.next = 0;
+        g.target = Some(7);
+        g.decide(0.0, false, 7, &globals, &mut rng);
+        seen[usize::from(g.target.is_some())] = true;
+        assert!((1500..4000).contains(&g.next));
+    }
+    assert!(seen[0] && seen[1]);
+    g.target = Some(9);
+    g.next = 0;
+    g.decide(1.0, false, 7, &globals, &mut rng);
+    assert_eq!((g.target, g.next), (Some(9), 0));
+    g.decide(0.01, true, 7, &globals, &mut rng);
+    assert!(g.target.is_none());
+}
+
+/// The multiplier is drawn as a target is gained (0.75 to 1, the look-at's own stream) or lost (0.4 to 0.6, the
+/// shared one), and only then; the two streams are not each other's.
+#[test]
+fn the_multiplier_is_drawn_as_a_target_is_gained_or_lost() {
+    let globals = Globals::shipped();
+    let mut rng = Randoms::default();
+    let g = Glance::default();
+    let mut aim = Aim::default();
+    let mut parts = Parts::new(PartConfig::shipped(), [None; 3]);
+    let there = Some(Vec3::new(0.0, 3.0, 0.0));
+    let k = g
+        .acquire(&mut aim, &mut parts, there, &globals, &mut rng)
+        .expect("gained");
+    assert!((k - (0.75 + 0.25 * 38.0 / 32767.0)).abs() < 1e-6);
+    assert_eq!(g.acquire(&mut aim, &mut parts, there, &globals, &mut rng), None);
+    let k = g.acquire(&mut aim, &mut parts, None, &globals, &mut rng).expect("lost");
+    assert!(
+        (k - (0.4 + 0.2 * 38.0 / 32767.0)).abs() < 1e-6,
+        "the shared stream's first unit"
+    );
+    let lost = parts;
+    assert_eq!(g.acquire(&mut aim, &mut parts, None, &globals, &mut rng), None);
+    assert_eq!(parts, lost, "no draw: the parts keep the multiplier drawn last");
+}
+
+/// `CCCreature::UpdateLookAt` (0x0069EAF0) tests the updating byte (+0x76C) before anything `LookAt::Update` does
+/// (the JZ at 0x0069EAFA jumps past the call at 0x0069EB16): with it clear the look-at holds whatever its death,
+/// distance, aim or mode. With it set `LookAt::Update` (0x006CAD80) runs, whose head decides: a dead owner holds
+/// (slot 0x1D0, the JNZ at 0x006CADD3); a far one snaps when automatic and aimed (0x006CAE0C) and holds otherwise
+/// (0x006CADE8); a near returning one skips the mode-1 block (0x006CAE34) and goes toward neutral; the rest runs.
+#[test]
+fn update_look_at_0x0069eaf0_runs_the_look_at_update_by_its_head() {
+    for dead in [false, true] {
+        for far in [false, true] {
+            for aimed in [false, true] {
+                for returning in [false, true] {
+                    let step = update_look_at(true, dead, far, aimed, returning);
+                    let want = match (dead, far, aimed, returning) {
+                        (true, ..) => LookStep::Hold,
+                        (false, true, true, _) => LookStep::Snap,
+                        (false, true, ..) => LookStep::Hold,
+                        (false, false, _, true) => LookStep::Neutral,
+                        (false, false, _, false) => LookStep::Run,
+                    };
+                    let case = format!("dead {dead} far {far} aimed {aimed} returning {returning}");
+                    assert_eq!(step, want, "{case}");
+                    assert_eq!(
+                        update_look_at(false, dead, far, aimed, returning),
+                        LookStep::Hold,
+                        "{case}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// LookAt::Update 0x006CAD80: a far owner automatic and aimed is snapped ([`FAR_SNAP_SECONDS`], 0x006CAE0C) with
+/// its target cleared (`SetTargetPosition(0)` at 0x006CAE07). The cleared target is what the next near update's
+/// tail reads: with none found it draws nothing.
+#[test]
+fn look_at_update_0x006cad80_snaps_a_far_aimed_owner_and_clears_its_target() {
+    let globals = Globals::shipped();
+    let mut rng = Randoms::default();
+    let g = Glance::default();
+    let mut aim = automatic();
+    let mut parts = Parts::new(PartConfig::shipped(), [Some(6.0); 3]);
+    g.acquire(&mut aim, &mut parts, Some(Vec3::new(0.0, 3.0, 1.0)), &globals, &mut rng);
+    assert!(aim.is_aimed());
+    // The far frame: the target cleared and one apply of FAR_SNAP_SECONDS.
+    aim.set_target_position(None);
+    parts.apply(aim.recompute_target_rotation(), FAR_SNAP_SECONDS);
+    assert_eq!(parts.head.angles(), (0.0, 0.0));
+    let before = rng;
+    assert_eq!(g.acquire(&mut aim, &mut parts, None, &globals, &mut rng), None);
+    assert_eq!(rng, before, "no target had, none found: no draw");
+}
+
+/// LookAt::Update 0x006CAD80: the controlled creature's slot 3 is cleared (0x006CB083) and its countdown left, with
+/// no draw.
+#[test]
+fn look_at_update_0x006cad80_the_controlled_creature_has_no_glance() {
+    let globals = Globals::shipped();
+    let mut rng = Randoms::default();
+    let before = rng;
+    let mut g = Glance {
+        target: Some(7),
+        next: 500,
+    };
+    g.decide(0.1, true, 7, &globals, &mut rng);
+    assert_eq!((g.target, g.next), (None, 500));
+    g.next = 0;
+    g.decide(0.1, true, 7, &globals, &mut rng);
+    assert_eq!((g.target, g.next), (None, 0));
+    assert_eq!(rng, before);
+}
+
+/// LookAt::Update 0x006CAD80: a slot 3 holding someone other than the controlled creature counts nothing and
+/// decides nothing (0x006CAF34).
+#[test]
+fn look_at_update_0x006cad80_a_glance_at_someone_else_is_left() {
+    let globals = Globals::shipped();
+    let mut rng = Randoms::default();
+    let before = rng;
+    for next in [500, 0] {
+        let mut g = Glance { target: Some(9), next };
+        g.decide(0.1, false, 7, &globals, &mut rng);
+        assert_eq!((g.target, g.next), (Some(9), next));
+    }
+    assert_eq!(rng, before);
+}
+
+/// LookAt::Update 0x006CAD80: above 0 the countdown drops by the float dt times the double 1000, truncated
+/// (0x006CAF44 to 0x006CAF54): 0.029 as a float is 0.0289999991..., so 28 ms (a float product would round to 29).
+/// No decision, no draw.
+#[test]
+fn look_at_update_0x006cad80_counts_the_glance_down_in_double() {
+    let globals = Globals::shipped();
+    let mut rng = Randoms::default();
+    let before = rng;
+    let mut g = Glance {
+        target: Some(7),
+        next: 100,
+    };
+    g.decide(0.029, false, 7, &globals, &mut rng);
+    assert_eq!((g.target, g.next), (Some(7), 72));
+    let mut empty = Glance {
+        next: 1,
+        ..Glance::default()
+    };
+    empty.decide(0.029, false, 7, &globals, &mut rng);
+    assert_eq!((empty.target, empty.next), (None, -27));
+    assert_eq!(rng, before);
+}
+
+/// LookAt::Update 0x006CAD80: at 0 or below a roll below 100 of the shared stream decides, under trunc(global 2) to
+/// look at the controlled creature when not looking and under trunc(global 2) >> 1 to go on when looking, else slot
+/// 3 is cleared; the next countdown is drawn after the roll, below trunc(g1) - trunc(g0), plus trunc(g0)
+/// (0x006CAF5F to 0x006CB077).
+#[test]
+fn look_at_update_0x006cad80_decides_a_glance_from_two_draws() {
+    let globals = Globals {
+        min_time: 1500.7,
+        max_time: 3999.9,
+        percent_player: 71.5,
+        ..Globals::shipped()
+    };
+    let mut rng = Randoms::default();
+    let mut seen = [[false; 2]; 2];
+    for i in 0..400 {
+        let looking = i % 2 == 1;
+        let mut g = Glance {
+            target: looking.then_some(7),
+            next: if i % 3 == 0 { -5 } else { 0 },
+        };
+        let mut expected = rng;
+        let roll = expected.random_below(100) as i32;
+        let next = expected.random_below(3999 - 1500) as i32 + 1500;
+        let keep = if looking { roll < 71 >> 1 } else { roll < 71 };
+        g.decide(0.016, false, 7, &globals, &mut rng);
+        assert_eq!(rng, expected, "two draws of the shared stream");
+        assert_eq!(g.target, keep.then_some(7), "roll {roll} looking {looking}");
+        assert_eq!(g.next, next);
+        seen[usize::from(looking)][usize::from(keep)] = true;
+    }
+    assert_eq!(seen, [[true; 2]; 2]);
+}
+
+/// LookAt::Update 0x006CAD80: the slots are tried in order and a failing one does not stop the search; a candidate
+/// at exactly its squared limit fails (strictly under, 0x006CB12A), one behind fails, and the next in front and
+/// near wins.
+#[test]
+fn look_at_update_0x006cad80_tries_every_slot_in_order() {
+    let eye = Vec3::ZERO;
+    let forward = Vec3::new(0.0, 1.0, 0.0);
+    let limits = [4.0; 4];
+    let slots = [
+        Some(Vec3::new(0.0, 2.0, 0.0)),
+        Some(Vec3::new(0.0, -1.0, 0.0)),
+        Some(Vec3::new(0.0, 1.5, 0.0)),
+        Some(Vec3::new(0.0, 1.0, 0.0)),
+    ];
+    assert_eq!(pick(eye, forward, slots, limits), Some(Vec3::new(0.0, 1.5, 0.0)));
+    assert_eq!(pick(eye, forward, [slots[0], slots[1], None, None], limits), None);
+}
+
+/// LookAt::Update 0x006CAD80, the tail: an aim with no target that finds one draws g3 + (g4 - g3) * r from the
+/// look-at's own stream (0x006CB1C3 to 0x006CB252), the shared stream untouched, sets it on the parts, and the
+/// target is the aim's.
+#[test]
+fn look_at_update_0x006cad80_draws_the_look_multiplier_on_gaining_a_target() {
+    let globals = Globals::shipped();
+    let mut rng = Randoms::default();
+    let mut expected_rng = rng;
+    let r = expected_rng.look_at_unit();
+    let (least, most) = globals.look_speed;
+    let k = (f64::from(least) + (f64::from(most) - f64::from(least)) * f64::from(r)) as f32;
+    let g = Glance::default();
+    let mut aim = Aim::default();
+    let mut parts = Parts::new(PartConfig::shipped(), [Some(6.0); 3]);
+    let mut expected_parts = parts;
+    expected_parts.set_turn_speed_multiplier(k);
+    let there = Some(Vec3::new(0.0, 3.0, 1.0));
+    assert_eq!(g.acquire(&mut aim, &mut parts, there, &globals, &mut rng), Some(k));
+    assert_eq!(rng, expected_rng);
+    assert_eq!(parts, expected_parts);
+    assert!(aim.is_aimed());
+}
+
+/// LookAt::Update 0x006CAD80, the tail: an aim that had a target and finds none (as every update outside mode 1
+/// does) draws g5 + (g6 - g5) * RandomUnitFloat of the shared stream (0x006CB282 to 0x006CB2E7) and sets it on the
+/// parts; no change in having one draws nothing.
+#[test]
+fn look_at_update_0x006cad80_draws_the_away_multiplier_on_losing_a_target() {
+    let globals = Globals::shipped();
+    let mut rng = Randoms::default();
+    let g = Glance::default();
+    let mut aim = returning_aim();
+    let mut parts = Parts::new(PartConfig::shipped(), [Some(6.0); 3]);
+    aim.set_target_position(Some(Vec3::new(0.0, 3.0, 1.0)));
+    let mut expected_rng = rng;
+    let r = expected_rng.random_unit_float();
+    let (least, most) = globals.away_speed;
+    let k = (f64::from(least) + (f64::from(most) - f64::from(least)) * f64::from(r)) as f32;
+    let mut expected_parts = parts;
+    expected_parts.set_turn_speed_multiplier(k);
+    assert_eq!(g.acquire(&mut aim, &mut parts, None, &globals, &mut rng), Some(k));
+    assert_eq!(rng, expected_rng);
+    assert_eq!(parts, expected_parts);
+    assert!(!aim.is_aimed());
+    let before = (rng, parts);
+    assert_eq!(g.acquire(&mut aim, &mut parts, None, &globals, &mut rng), None);
+    assert_eq!((rng, parts), before);
+    aim.set_target_position(Some(Vec3::new(0.0, 3.0, 1.0)));
+    let before = (rng, parts);
+    assert_eq!(
+        g.acquire(&mut aim, &mut parts, Some(Vec3::new(1.0, 3.0, 1.0)), &globals, &mut rng),
+        None
+    );
+    assert_eq!((rng, parts), before);
+}
+
+/// LookAt::Update 0x006CAD80, the tail: both multipliers are the float globals and the float unit carried in double
+/// (the `FSTP double` at 0x006CB229 and 0x006CB2BE) and rounded to a float once (0x006CB247, 0x006CB2DC), draw
+/// after draw, each from its own stream: gaining draws the look-at's alone, losing the shared one alone.
+#[test]
+fn look_at_update_0x006cad80_carries_the_multiplier_in_double() {
+    let globals = Globals {
+        look_speed: (0.7, 1.3),
+        away_speed: (0.3, 0.9),
+        ..Globals::shipped()
+    };
+    let between = |(least, most): (f32, f32), unit: f32| {
+        (f64::from(least) + (f64::from(most) - f64::from(least)) * f64::from(unit)) as f32
+    };
+    let mut rng = Randoms::default();
+    let g = Glance::default();
+    let mut aim = Aim::default();
+    let mut parts = Parts::new(PartConfig::shipped(), [Some(6.0); 3]);
+    let there = Some(Vec3::new(0.0, 3.0, 1.0));
+    for _ in 0..300 {
+        let mut expected = rng;
+        let look = between(globals.look_speed, expected.look_at_unit());
+        assert_eq!(g.acquire(&mut aim, &mut parts, there, &globals, &mut rng), Some(look));
+        assert_eq!(rng, expected, "the look-at's stream alone");
+        let away = between(globals.away_speed, expected.random_unit_float());
+        assert_eq!(g.acquire(&mut aim, &mut parts, None, &globals, &mut rng), Some(away));
+        assert_eq!(rng, expected, "the shared stream alone");
+    }
+}
+
+/// LookAt::Update 0x006CAD80, the tail: `SetTargetPosition(found, place)` (0x006CB2FC) sets the aim's target, which
+/// the automatic aim then turns toward, or clears it, the aim then the neutral.
+#[test]
+fn look_at_update_0x006cad80_hands_the_target_to_the_aim() {
+    let globals = Globals::shipped();
+    let mut rng = Randoms::default();
+    let g = Glance::default();
+    let mut aim = automatic();
+    let mut parts = Parts::new(PartConfig::shipped(), [Some(6.0); 3]);
+    g.acquire(
+        &mut aim,
+        &mut parts,
+        Some(Vec3::new(-3.0, 3.0, 0.0)),
+        &globals,
+        &mut rng,
+    );
+    assert!(aim.is_aimed());
+    assert_ne!(aim.recompute_target_rotation(), Quat::IDENTITY, "aimed off to the side");
+    g.acquire(&mut aim, &mut parts, None, &globals, &mut rng);
+    assert!(!aim.is_aimed());
+    assert_eq!(aim.recompute_target_rotation(), Quat::IDENTITY, "the neutral");
+}
+
+fn pose(ids: &[i32]) -> ModelPose {
+    ModelPose {
+        hooks: ids
+            .iter()
+            .map(|&i| (i, Vec3::new(i as f32, 0.0, 1.7), Quat::IDENTITY))
+            .collect(),
+        turn: Quat::IDENTITY,
+    }
+}
+
+/// Lod::IsModelLevelAtMost2OrNull 0x007C4970: a far-LOD creature (level above 2) skips the look-at; no object and a
+/// model not made run it.
+#[test]
+fn lod_is_model_level_at_most_2_or_null_0x007c4970() {
+    assert!(model_level_at_most_2_or_null(None));
+    assert!(model_level_at_most_2_or_null(Some(-1)));
+    assert!(model_level_at_most_2_or_null(Some(2)));
+    assert!(!model_level_at_most_2_or_null(Some(3)));
+}
+
+/// `RecomputeTargetRotation` (0x006CA250): a look-at not in automatic mode (+0xDC not 1, 0x006CA25C) aims at the
+/// identity (`UnitW`, 0x006CA415), whatever its target and neutral.
+#[test]
+fn look_at_recompute_target_rotation_0x006ca250_is_the_identity_out_of_automatic() {
+    for mode in [Mode::Off, Mode::Returning] {
+        let mut aim = Aim { mode, ..Aim::default() };
+        aim.set_neutral_offset(30.0, 10.0);
+        aim.set_eye_placement(Some(Vec3::ZERO), Some(Quat::from_yaw_pitch_roll(20.0, 0.0, 0.0)), None);
+        aim.set_target_position(Some(EYE_TARGET));
+        assert_eq!(aim.recompute_target_rotation(), Quat::IDENTITY, "{mode:?}");
+    }
+}
+
+/// `RecomputeTargetRotation` (0x006CA250): an automatic look-at with no target (+0x130 = 0) aims at its neutral
+/// (+0x134, 0x006CA3D8), as it is, not turned by the reference.
+#[test]
+fn look_at_recompute_target_rotation_0x006ca250_is_the_neutral_with_no_target() {
+    let mut aim = automatic();
+    aim.set_neutral_offset(30.0, 10.0);
+    aim.set_eye_placement(
+        Some(Vec3::new(1.0, 1.0, 0.0)),
+        Some(Quat::from_yaw_pitch_roll(20.0, 0.0, 0.0)),
+        Some(Quat::from_yaw_pitch_roll(0.0, 5.0, 0.0)),
+    );
+    aim.set_target_position(None);
+    assert_eq!(
+        aim.recompute_target_rotation(),
+        Quat::from_yaw_pitch_roll(30.0, 10.0, 0.0)
+    );
+}
+
+/// `RecomputeTargetRotation` (0x006CA250): with a target, the direction from the eyes to it as
+/// `FromYawPitchRoll(ToAngle, Elevation, 0)`, left-multiplied by the conjugate of the reference (`Multiply`
+/// 0x004CB640 at 0x006CA2E6, the conjugate first) and normalized (0x006CA310), then its yaw and pitch made a turn
+/// again.
+#[test]
+fn look_at_recompute_target_rotation_0x006ca250_takes_the_reference_on_the_left() {
+    let reference = Quat::from_yaw_pitch_roll(40.0, 25.0, 10.0);
+    let (eye, target) = (Vec3::new(1.0, 1.0, 0.0), Vec3::new(1.0, 6.0, 2.0));
+    let mut aim = automatic();
+    aim.set_eye_placement(Some(eye), Some(reference), Some(Quat::IDENTITY));
+    aim.set_target_position(Some(target));
+    let d = (target - eye).normalized();
+    let toward = Quat::from_yaw_pitch_roll(d.to_angle(), d.elevation(), 0.0);
+    let again = |q: Quat| Quat::from_yaw_pitch_roll(q.yaw(), q.pitch(), 0.0);
+    let got = aim.recompute_target_rotation();
+    assert_eq!(got, again((reference.conjugate() * toward).normalize()));
+    assert_ne!(
+        got,
+        again((toward * reference.conjugate()).normalize()),
+        "the conjugate on the left"
+    );
+    assert_ne!(
+        got,
+        again((reference * toward).normalize()),
+        "the conjugate, not the reference"
+    );
+    // From the eyes, not the origin.
+    let o = target.normalized();
+    assert_ne!(
+        got,
+        again((reference.conjugate() * Quat::from_yaw_pitch_roll(o.to_angle(), o.elevation(), 0.0)).normalize())
+    );
+}
+
+/// `RecomputeTargetRotation` (0x006CA250) clears the rebuild byte on every path (+0x144 = 0 at 0x006CA3CB,
+/// 0x006CA408, 0x006CA43E): with a target, with none, and out of automatic.
+#[test]
+fn look_at_recompute_target_rotation_0x006ca250_clears_the_rebuild_flag() {
+    for (mode, target) in [
+        (Mode::Automatic, Some(EYE_TARGET)),
+        (Mode::Automatic, None),
+        (Mode::Off, Some(EYE_TARGET)),
+        (Mode::Returning, None),
+    ] {
+        let mut aim = Aim { mode, ..Aim::default() };
+        aim.set_target_position(target);
+        assert!(aim.is_dirty());
+        aim.recompute_target_rotation();
+        assert!(!aim.is_dirty(), "{mode:?} {target:?}");
+    }
+}
+
+/// `RecomputeTargetRotation` (0x006CA250): a target behind the eyes gives a yaw past 90 degrees, held to 90 (the
+/// floats at 0x00B10B8C and 0x00B00618) on the side it lies, and the aim is that held yaw and the pitch with no
+/// roll.
+#[test]
+fn look_at_recompute_target_rotation_0x006ca250_holds_a_target_behind_to_ninety() {
+    for (x, held) in [(-1.0, AIM_LIMIT_DEGREES), (1.0, -AIM_LIMIT_DEGREES)] {
+        let target = Vec3::new(x, -2.0, 1.0);
+        let mut aim = placed_at(target, Vec3::ZERO, Quat::IDENTITY, Quat::IDENTITY);
+        let d = target.normalized();
+        assert!(d.to_angle().abs() > AIM_LIMIT_DEGREES);
+        let toward = Quat::from_yaw_pitch_roll(d.to_angle(), d.elevation(), 0.0).normalize();
+        let got = aim.recompute_target_rotation();
+        assert_eq!(got, Quat::from_yaw_pitch_roll(held, toward.pitch(), 0.0));
+    }
+    // A pitch past 90 cannot come out of `Pitch`; one at it (straight up) is held to it.
+    let mut up = placed_at(Vec3::new(0.0, 0.0, 5.0), Vec3::ZERO, Quat::IDENTITY, Quat::IDENTITY);
+    let (_, pitch) = yaw_pitch(up.recompute_target_rotation());
+    assert!(
+        (pitch.to_degrees() - AIM_LIMIT_DEGREES).abs() < 1e-3,
+        "{}",
+        pitch.to_degrees()
+    );
+}
+
+/// `RecomputeTargetRotation` (0x006CA250): a NaN yaw or pitch is held to -90 (the unordered compare takes the
+/// at-or-under branch, `TEST AH, 0x41` at 0x006CA340 and 0x006CA368), so a target with a NaN aims at yaw -90 and
+/// pitch -90.
+#[test]
+fn look_at_recompute_target_rotation_0x006ca250_holds_a_nan_to_minus_ninety() {
+    assert_eq!(clamp_degrees(f32::NAN), -AIM_LIMIT_DEGREES);
+    let mut aim = placed_at(
+        Vec3::new(f32::NAN, 1.0, 0.0),
+        Vec3::ZERO,
+        Quat::IDENTITY,
+        Quat::IDENTITY,
+    );
+    assert_eq!(
+        aim.recompute_target_rotation(),
+        Quat::from_yaw_pitch_roll(-AIM_LIMIT_DEGREES, -AIM_LIMIT_DEGREES, 0.0)
+    );
+}
+
+/// LookAt::RecomputeTargetRotation 0x006CA250: the yaw and pitch are held to [-90, 90] degrees, a NaN being -90
+/// (0x006CA343).
+#[test]
+fn look_at_recompute_target_rotation_0x006ca250_holds_the_angles_to_ninety() {
+    assert_eq!(clamp_degrees(f32::NAN), -90.0);
+    assert_eq!(clamp_degrees(-95.0), -90.0);
+    assert_eq!(clamp_degrees(95.0), 90.0);
+    assert_eq!(clamp_degrees(12.0), 12.0);
+}
+
+/// CCModule::CurrentArea 0x005FE470: the switched-to character stage first, else the controlled creature's area.
+#[test]
+fn ccmodule_current_area_0x005fe470_answers_the_stage_while_it_is_switched_to() {
+    use crate::game::party::selection::current_area;
+    let mut world = World::default();
+    let hero = world.hero();
+    let area = world.place(hero).unwrap().area;
+    assert_eq!(current_area(&world), Some(area));
+    let stage = world.add(ObjectType::Area, "char_stage", "char_stage", 0, Vec3::ZERO);
+    world.module_lists_mut().stage_area = Some(stage);
+    assert_eq!(current_area(&world), Some(stage));
+    world.module_lists_mut().stage_area = None;
+    assert_eq!(current_area(&world), Some(area));
+}
+
+/// LookAt::SetTargetSlot 0x006CA950: another object is stored as it is (0x006CA97C); the creature's own id is
+/// stored as -1, none (0x006CA961 to 0x006CA969).
+#[test]
+fn look_at_set_target_slot_0x006ca950() {
+    for (own, object, stored) in [
+        (7, 9, Some(9)),
+        (9, 7, Some(7)),
+        (7, 0, Some(0)),
+        (7, 7, None),
+        (0, 0, None),
+    ] {
+        assert_eq!(set_target_slot(own, object), stored);
+    }
+}
+
+fn eye_pose(id: i32) -> ModelPose {
+    ModelPose {
+        hooks: vec![(id, Vec3::new(1.0, 2.0, 3.0), Quat::from_yaw_pitch_roll(10.0, 20.0, 5.0))],
+        turn: Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0),
+    }
+}
+
+fn eye_offset(p: &ModelPose, parts: &Parts) -> Quat {
+    p.turn.conjugate() * ((p.hooks[0].2 * model_eye_rotation()) * parts.head.current().conjugate())
+}
+
+/// LookAt::GetModelEyePlacementThiscall 0x006CAAD0: the look-at it is called on (ECX, pushed at 0x006CAAE9) is the
+/// config the offset reads: with its body on and with clips, hook 5 gives no turn; with the body off, the turned
+/// offset.
+#[test]
+fn look_at_get_model_eye_placement_thiscall_0x006caad0_the_look_at_is_the_config() {
+    let p = eye_pose(5);
+    let body = Which::Body as usize;
+    let mut on = Parts::new(PartConfig::shipped(), [None, None, Some(CLIP_SECONDS)]);
+    on.switches.primary[body] = true;
+    let mut off = on;
+    off.switches.primary[body] = false;
+    let up = |parts: &Parts| object_eye_placement(Some(&p), Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0), Some(parts), None).up;
+    assert_eq!(up(&on), Some(Quat::IDENTITY));
+    assert_eq!(up(&off), Some(eye_offset(&p, &off)));
+    assert_ne!(up(&off), Some(Quat::IDENTITY));
+}
+
+/// LookAt::GetModelEyePlacementThiscall 0x006CAAD0: its answer is GetModelEyePlacement's for the same arguments
+/// (0x006CAAEA), as GetObjectEyePlacement (0x006CABF0) takes it where the model gives one.
+#[test]
+fn look_at_get_model_eye_placement_thiscall_0x006caad0_answers_what_the_model_gives() {
+    let parts = Parts::new(PartConfig::shipped(), [None, None, None]);
+    let facing = Vec3::new(0.0, 1.0, 0.0);
+    let place = Vec3::new(9.0, 9.0, 9.0);
+    for (p, aim) in [
+        (eye_pose(5), None),
+        (eye_pose(6), None),
+        (eye_pose(1), Some(AimInfo { hook: 1, point: None })),
+        (
+            eye_pose(5),
+            Some(AimInfo {
+                hook: 5,
+                point: Some(Vec3::new(4.0, 5.0, 6.0)),
+            }),
+        ),
+    ] {
+        let model = model_eye_placement(Some(&p), Some(&parts), aim.as_ref()).unwrap();
+        assert_eq!(
+            object_eye_placement(Some(&p), place, facing, Some(&parts), aim.as_ref()),
+            model
+        );
+    }
+    assert_eq!(model_eye_placement(Some(&eye_pose(2)), Some(&parts), None), None);
+}
+
+/// LookAt::GetModelEyePlacement 0x006CA450: an aim point is the whole answer, place only, with or without a model
+/// (0x006CA463); with no aim point and no model, none (0x006CA488).
+#[test]
+fn look_at_get_model_eye_placement_0x006ca450_an_aim_point_is_the_place_alone() {
+    let aim = AimInfo {
+        hook: 5,
+        point: Some(Vec3::new(4.0, 5.0, 6.0)),
+    };
+    let parts = Parts::new(PartConfig::shipped(), [None, None, None]);
+    let only = EyePlacement {
+        position: Vec3::new(4.0, 5.0, 6.0),
+        rotation: None,
+        up: None,
+    };
+    assert_eq!(
+        model_eye_placement(Some(&eye_pose(5)), Some(&parts), Some(&aim)),
+        Some(only)
+    );
+    assert_eq!(model_eye_placement(None, None, Some(&aim)), Some(only));
+    assert_eq!(model_eye_placement(None, None, None), None);
+    assert_eq!(
+        model_eye_placement(None, None, Some(&AimInfo { hook: 5, point: None })),
+        None
+    );
+}
+
+/// LookAt::GetModelEyePlacement 0x006CA450: hook 5 named by `aimInfo` leaves the flag clear (0x006CA493,
+/// 0x006CA4AC), so its offset is no turn; found in the fallback, it is turned.
+#[test]
+fn look_at_get_model_eye_placement_0x006ca450_hook_5_named_gives_no_offset() {
+    let parts = Parts::new(PartConfig::shipped(), [None, None, None]);
+    let named = AimInfo { hook: 5, point: None };
+    let p = eye_pose(5);
+    assert_eq!(
+        model_eye_placement(Some(&p), Some(&parts), Some(&named)).unwrap().up,
+        Some(Quat::IDENTITY)
+    );
+    assert_eq!(
+        model_eye_placement(Some(&p), Some(&parts), None).unwrap().up,
+        Some(eye_offset(&p, &parts))
+    );
+    // A named hook the model lacks falls back to 5 and sets the flag.
+    let missing = AimInfo { hook: 9, point: None };
+    assert_eq!(
+        model_eye_placement(Some(&p), Some(&parts), Some(&missing)).unwrap().up,
+        Some(eye_offset(&p, &parts))
+    );
+}
+
+/// LookAt::GetModelEyePlacement 0x006CA450: with no look-at config, the offset from hook 5 is no turn (0x006CA576).
+#[test]
+fn look_at_get_model_eye_placement_0x006ca450_no_config_gives_no_offset() {
+    let got = model_eye_placement(Some(&eye_pose(5)), None, None).unwrap();
+    assert_eq!(got.up, Some(Quat::IDENTITY));
+    assert_eq!(got.rotation, Some(eye_pose(5).turn));
+    assert_eq!(got.position, Vec3::new(1.0, 2.0, 3.0));
+}
+
+/// An actor's own place and orientation, unlike any model's.
+fn actor_at() -> (Vec3, Quat) {
+    (Vec3::new(-4.0, 7.0, 0.5), Quat::from_yaw_pitch_roll(45.0, 15.0, -10.0))
+}
+
+/// Actor::GetModelPlacement 0x007D07A0: a model with an eye hook gives the whole placement (GetModelEyePlacement
+/// 0x006CA450 true, the JNZ at 0x007D07E3 jumps past the GetPosition and GetOrientation calls to the return at
+/// 0x007D0846).
+#[test]
+fn actor_get_model_placement_0x007d07a0_a_model_with_an_eye_hook_gives_it_all() {
+    let parts = Parts::new(PartConfig::shipped(), [None, None, None]);
+    let (place, turn) = actor_at();
+    for id in [5, 6, 1] {
+        let p = eye_pose(id);
+        let got = get_model_placement(Some(&p), Some(&parts), place, turn);
+        assert_eq!(got.position, Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!(got.rotation, Some(p.turn));
+        assert_eq!(Some(got), model_eye_placement(Some(&p), Some(&parts), None));
+    }
+}
+
+/// Actor::GetModelPlacement 0x007D07A0: the model is asked with no aim (aimInfo 0, the PUSH at 0x007D07C6), so the
+/// hooks are tried 5, then 6, then 1.
+#[test]
+fn actor_get_model_placement_0x007d07a0_asks_the_hooks_with_no_aim() {
+    let (place, turn) = actor_at();
+    let at = |ids: &[i32]| get_model_placement(Some(&pose(ids)), None, place, turn).position;
+    assert_eq!(at(&[1, 6, 5]), Vec3::new(5.0, 0.0, 1.7));
+    assert_eq!(at(&[1, 6]), Vec3::new(6.0, 0.0, 1.7));
+    assert_eq!(at(&[2, 1]), Vec3::new(1.0, 0.0, 1.7));
+}
+
+/// Actor::GetModelPlacement 0x007D07A0: with no model, or a model with none of hooks 5, 6 and 1, the eyes are the
+/// actor's own place (Actor::GetPosition 0x007CDD30, the call at 0x007D07F3), the orientation the actor's whole
+/// quaternion (Actor::GetOrientation 0x007CDEA0 at 0x007D0809, its four floats copied 0x007D080E to 0x007D0821),
+/// its pitch and roll kept, not the facing's yaw that GetObjectEyePlacement (0x006CABF0) gives, and the eye offset
+/// `Vector4f::UnitW` (0x004CC020, at 0x007D082B), the identity, whatever the parts.
+#[test]
+fn actor_get_model_placement_0x007d07a0_no_eye_hook_gives_the_actors_own_placement() {
+    let (place, turn) = actor_at();
+    let parts = Parts::new(PartConfig::shipped(), [Some(6.0), Some(6.0), None]);
+    for (model, parts) in [
+        (None, None),
+        (Some(pose(&[2, 3])), Some(&parts)),
+        (Some(pose(&[])), None),
+    ] {
+        let got = get_model_placement(model.as_ref(), parts, place, turn);
+        assert_eq!(got.position, place);
+        assert_eq!(got.rotation, Some(turn));
+        assert_eq!(got.up, Some(Quat::from_xyzw(0.0, 0.0, 0.0, 1.0)));
+    }
+    let facing = turn.rotate(Vec3::new(0.0, 1.0, 0.0));
+    let flat = Vec3::new(facing.x, facing.y, 0.0);
+    assert_ne!(object_eye_placement(None, place, flat, None, None).rotation, Some(turn));
+}
+
+/// Actor::GetModelPlacement 0x007D07A0: from hook 5, with the body part off, the offset is the model's turned one
+/// (GetModelEyePlacement 0x006CA450's outUp, passed through at 0x007D07CD). From hook 6, it is no turn.
+#[test]
+fn actor_get_model_placement_0x007d07a0_hook_5_gives_the_models_eye_offset() {
+    let (place, turn) = actor_at();
+    let mut parts = Parts::new(PartConfig::shipped(), [Some(6.0), Some(6.0), None]);
+    parts.head.update(1.0, Quat::from_yaw_pitch_roll(20.0, 5.0, 0.0));
+    let five = eye_pose(5);
+    let got = get_model_placement(Some(&five), Some(&parts), place, turn);
+    assert_eq!(got.up, Some(eye_offset(&five, &parts)));
+    assert_ne!(got.up, Some(Quat::IDENTITY));
+    let six = get_model_placement(Some(&eye_pose(6)), Some(&parts), place, turn);
+    assert_eq!(six.up, Some(Quat::IDENTITY));
+}
+
+/// Actor::GetModelPlacement 0x007D07A0: asked the place alone, as ActionHeadtracking::Update asks of the actor
+/// looked at (the call at 0x007D0E13, rotation and third null), it gives the same place: the model's eye hook, else
+/// the actor's own position (0x007D07F3), whatever the look-at's parts and the actor's orientation.
+#[test]
+fn actor_get_model_placement_0x007d07a0_the_place_alone_is_the_same_place() {
+    let (place, turn) = actor_at();
+    let mut parts = Parts::new(PartConfig::shipped(), [Some(6.0), Some(6.0), None]);
+    parts.head.update(1.0, Quat::from_yaw_pitch_roll(20.0, 5.0, 0.0));
+    for p in [Some(eye_pose(5)), Some(eye_pose(6)), Some(pose(&[2])), None] {
+        let whole = get_model_placement(p.as_ref(), Some(&parts), place, turn).position;
+        assert_eq!(get_model_placement(p.as_ref(), None, place, turn).position, whole);
+        assert_eq!(
+            get_model_placement(p.as_ref(), None, place, Quat::IDENTITY).position,
+            whole
+        );
+    }
+    let hooked = get_model_placement(Some(&eye_pose(5)), None, place, turn).position;
+    assert_eq!(hooked, Vec3::new(1.0, 2.0, 3.0));
+    assert_eq!(
+        get_model_placement(Some(&pose(&[2])), None, place, turn).position,
+        place
+    );
+}
+
+/// LookAt::GetModelEyePlacement 0x006CA450: the offset is no turn only where the body part is on in the set in use
+/// (+0xA, or +0xD while +0xE is set) and has its clips (+0xB4) (0x006CA57E to 0x006CA597).
+#[test]
+fn look_at_get_model_eye_placement_0x006ca450_a_body_on_with_clips_gives_no_offset() {
+    let p = eye_pose(5);
+    let up = |parts: &Parts| model_eye_placement(Some(&p), Some(parts), None).unwrap().up.unwrap();
+    let with_clips = Parts::new(PartConfig::shipped(), [None, None, Some(6.0)]);
+    let without = Parts::new(PartConfig::shipped(), [None, None, None]);
+    let body = Which::Body as usize;
+
+    // Body off in the primary set: turned, clips or not.
+    assert_eq!(up(&with_clips), eye_offset(&p, &with_clips));
+    // Body on in the primary set.
+    let mut on = with_clips;
+    on.switches.primary[body] = true;
+    assert_eq!(up(&on), Quat::IDENTITY);
+    let mut on_no_clips = without;
+    on_no_clips.switches.primary[body] = true;
+    assert_eq!(up(&on_no_clips), eye_offset(&p, &on_no_clips));
+
+    // While loaded, the alternate set's byte is read, not the primary's.
+    let mut loaded = on;
+    loaded.switches.loaded = true;
+    loaded.switches.alternate[body] = false;
+    assert_eq!(up(&loaded), eye_offset(&p, &loaded));
+    let mut loaded_on = with_clips;
+    loaded_on.switches.loaded = true;
+    loaded_on.switches.primary[body] = false;
+    loaded_on.switches.alternate[body] = true;
+    assert_eq!(up(&loaded_on), Quat::IDENTITY);
+}
+
+/// Whether two quaternions agree to within float rounding, component by component.
+fn near(a: Quat, b: Quat) -> bool {
+    [(a.x, b.x), (a.y, b.y), (a.z, b.z), (a.w, b.w)]
+        .iter()
+        .all(|(p, q)| (p - q).abs() < 1e-5)
+}
+
+/// LookAt::GetObjectEyePlacement 0x006CABF0: where the model gives a placement (the JNZ at 0x006CAC26), that is the
+/// answer, and none of the object's own place, facing or the identity up is used.
+#[test]
+fn look_at_get_object_eye_placement_0x006cabf0_takes_the_models_placement() {
+    let parts = Parts::new(PartConfig::shipped(), [None, None, None]);
+    let pose = eye_pose(6);
+    let eyes = object_eye_placement(
+        Some(&pose),
+        Vec3::new(40.0, 50.0, 60.0),
+        Vec3::new(-1.0, 0.0, 0.0),
+        Some(&parts),
+        None,
+    );
+    assert_eq!(eyes.position, Vec3::new(1.0, 2.0, 3.0), "the hook's place");
+    assert_eq!(eyes.rotation, Some(pose.turn), "the model's rotation");
+    assert_eq!(eyes.up, Some(Quat::IDENTITY), "hook 6: no turn");
+}
+
+/// LookAt::GetObjectEyePlacement 0x006CABF0: an aim point answers first through the model call
+/// (GetModelEyePlacement 0x006CA450, 0x006CA46C), with or without a model: the position is the point, the rotation
+/// and up not written.
+#[test]
+fn look_at_get_object_eye_placement_0x006cabf0_answers_an_aim_point_first() {
+    let point = Vec3::new(7.0, 8.0, 9.0);
+    let aim = AimInfo {
+        hook: 0,
+        point: Some(point),
+    };
+    for pose in [None, Some(eye_pose(5))] {
+        let eyes = object_eye_placement(
+            pose.as_ref(),
+            Vec3::new(40.0, 50.0, 60.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            None,
+            Some(&aim),
+        );
+        assert_eq!(eyes.position, point);
+        assert_eq!(eyes.rotation, None);
+        assert_eq!(eyes.up, None);
+    }
+}
+
+/// LookAt::GetObjectEyePlacement 0x006CABF0: with no model placement (no model, or one with none of hooks 5, 6 and
+/// 1, the aim's own hook missing too) the position is the object's place (+0x120, 0x006CAC33).
+#[test]
+fn look_at_get_object_eye_placement_0x006cabf0_falls_back_to_the_objects_place() {
+    let place = Vec3::new(40.0, 50.0, 60.0);
+    let aim = AimInfo { hook: 3, point: None };
+    for (pose, aim) in [(None, None), (Some(eye_pose(2)), None), (Some(eye_pose(2)), Some(aim))] {
+        let eyes = object_eye_placement(pose.as_ref(), place, Vec3::new(0.0, 1.0, 0.0), None, aim.as_ref());
+        assert_eq!(eyes.position, place);
+    }
+}
+
+/// LookAt::GetObjectEyePlacement 0x006CABF0: with no model placement the rotation is
+/// `FromYawPitchRoll(ToAngle(facing), Elevation(facing), 0)` (0x006CAC41 to 0x006CAC9F): +y no turn, -x a yaw of 90
+/// degrees, +y raised by 45 degrees a pitch of 45.
+#[test]
+fn look_at_get_object_eye_placement_0x006cabf0_turns_by_the_facing() {
+    let rotation = |facing: Vec3| {
+        object_eye_placement(None, Vec3::ZERO, facing, None, None)
+            .rotation
+            .unwrap()
+    };
+    assert!(near(rotation(Vec3::new(0.0, 1.0, 0.0)), Quat::IDENTITY));
+    assert!(near(
+        rotation(Vec3::new(-1.0, 0.0, 0.0)),
+        Quat::from_yaw_pitch_roll(90.0, 0.0, 0.0)
+    ));
+    assert!(near(
+        rotation(Vec3::new(0.0, 1.0, 1.0).normalized()),
+        Quat::from_yaw_pitch_roll(0.0, 45.0, 0.0)
+    ));
+    assert!(near(
+        rotation(Vec3::new(-1.0, 0.0, 1.0).normalized()),
+        Quat::from_yaw_pitch_roll(90.0, 45.0, 0.0)
+    ));
+}
+
+/// LookAt::GetObjectEyePlacement 0x006CABF0: with no model placement the up is `Vector4f::UnitW` (0x006CACA6), the
+/// identity, even where the head is turned (the model's hook-5 offset is not taken).
+#[test]
+fn look_at_get_object_eye_placement_0x006cabf0_has_no_turn_without_a_model_placement() {
+    let mut parts = Parts::new(PartConfig::shipped(), [Some(6.0); 3]);
+    parts.apply(Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0), 10.0);
+    assert_ne!(parts.head.current(), Quat::IDENTITY);
+    for pose in [None, Some(eye_pose(2))] {
+        let eyes = object_eye_placement(
+            pose.as_ref(),
+            Vec3::ZERO,
+            Vec3::new(1.0, 1.0, 0.0).normalized(),
+            Some(&parts),
+            None,
+        );
+        assert_eq!(eyes.up, Some(Quat::IDENTITY));
+    }
+}
+
+/// A projectile aimed at `target`, its crust hook `hook`, its destination `point`.
+fn aimed_shot(target: u32, hook: u32, point: Vec3) -> Projectile {
+    Projectile {
+        kind: 1,
+        point,
+        target,
+        crust: 0,
+        hook,
+        wide_angle: false,
+        event_target: OBJECT_INVALID,
+        owner: OBJECT_INVALID,
+        base_item: 0,
+        phase: crate::game::effects::projectiles::Phase::Held,
+        impact: None,
+        flight: None,
+        flying: Flying::new(Vec3::ZERO),
+        hits: Vec::new(),
+        last: 0.0,
+        ..Default::default()
+    }
+}
+
+/// A world with an archer whose combat target is a foe: (world, archer, foe).
+fn archer_with_foe() -> (World, u32, u32) {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let archer = world.add(ObjectType::Creature, "archer", "", area, Vec3::ZERO);
+    let foe = world.add(ObjectType::Creature, "foe", "", area, Vec3::new(5.0, 0.0, 0.0));
+    world.creature_data_mut(archer).combat.set_attack_target(Some(foe));
+    (world, archer, foe)
+}
+
+/// Puts `shot` in the world and loads it on the archer's queue; answers its id.
+fn load(world: &mut World, archer: u32, shot: Projectile) -> u32 {
+    let arrow = world.add(ObjectType::Projectile, "", "", OBJECT_INVALID, Vec3::ZERO);
+    world.insert_part(arrow, shot);
+    world
+        .loaded_shots_mut(archer)
+        .unwrap()
+        .on_anim_event_projectile_load(arrow);
+    arrow
+}
+
+/// LookAt::FillAttackTargetSlot 0x006CACD0: with no live front projectile (GetProjectileById null, the JZ at
+/// 0x006CAD03) the slot is the combat target (0x006CACDF), none without one, and the aim info is the caller's, hook
+/// 0 and no point. A queue whose front is no projectile is the same.
+#[test]
+fn look_at_fill_attack_target_slot_0x006cacd0_is_the_combat_target_without_a_shot() {
+    let (mut world, archer, foe) = archer_with_foe();
+    world.creature_data_mut(archer).combat.set_attack_target(None);
+    assert_eq!(attack_slot(&world, archer), AttackSlot::default());
+    world.creature_data_mut(archer).combat.set_attack_target(Some(foe));
+    assert_eq!(
+        attack_slot(&world, archer),
+        AttackSlot {
+            slot: Some(foe),
+            aim: AimInfo::default()
+        }
+    );
+    world
+        .loaded_shots_mut(archer)
+        .unwrap()
+        .on_anim_event_projectile_load(9_999);
+    assert_eq!(
+        attack_slot(&world, archer),
+        AttackSlot {
+            slot: Some(foe),
+            aim: AimInfo::default()
+        }
+    );
+}
+
+/// LookAt::FillAttackTargetSlot 0x006CACD0: a front projectile with a target puts that target in the slot
+/// (0x006CAD20), over the combat target, and its hook (+0x4A8) in the aim info (0x006CAD18), with no point.
+#[test]
+fn look_at_fill_attack_target_slot_0x006cacd0_takes_a_shots_target_and_hook() {
+    let (mut world, archer, _foe) = archer_with_foe();
+    let other = world.add(ObjectType::Creature, "other", "", world.module(), Vec3::ZERO);
+    load(&mut world, archer, aimed_shot(other, 6, Vec3::new(7.0, 7.0, 1.0)));
+    assert_eq!(
+        attack_slot(&world, archer),
+        AttackSlot {
+            slot: Some(other),
+            aim: AimInfo { hook: 6, point: None }
+        }
+    );
+}
+
+/// LookAt::FillAttackTargetSlot 0x006CACD0: only -1 is tested (0x006CAD05), so a target id that is in no world
+/// fills the slot.
+#[test]
+fn look_at_fill_attack_target_slot_0x006cacd0_keeps_a_target_gone_from_the_world() {
+    let (mut world, archer, _foe) = archer_with_foe();
+    load(&mut world, archer, aimed_shot(4_000, 5, Vec3::ZERO));
+    assert!(world.get(4_000).is_none());
+    let filled = attack_slot(&world, archer);
+    assert_eq!(filled.slot, Some(4_000));
+    assert_eq!(filled.aim.hook, 5);
+}
+
+/// LookAt::FillAttackTargetSlot 0x006CACD0: a front projectile with no target puts its destination (+0x4E0) in the
+/// aim info's point and the creature's own id in the slot (0x006CAD63); the hook stays the caller's 0, whatever the
+/// projectile's.
+#[test]
+fn look_at_fill_attack_target_slot_0x006cacd0_aims_a_targetless_shot_at_its_point() {
+    let (mut world, archer, _foe) = archer_with_foe();
+    let point = Vec3::new(7.0, 8.0, 1.0);
+    load(&mut world, archer, aimed_shot(OBJECT_INVALID, 6, point));
+    assert_eq!(
+        attack_slot(&world, archer),
+        AttackSlot {
+            slot: Some(archer),
+            aim: AimInfo {
+                hook: 0,
+                point: Some(point)
+            }
+        }
+    );
+}
+
+/// LookAt::Update 0x006CAD80: every candidate's eyes are asked with the aim info `FillAttackTargetSlot` filled
+/// (0x006CB0A5, the `GetObjectEyePlacement` at 0x006CB116): a shot with no target makes slot 0 the creature itself,
+/// whose eyes are then the shot's point, and every other candidate's too; with no point a candidate's eyes are its
+/// own.
+#[test]
+fn look_at_update_0x006cad80_asks_every_candidates_eyes_with_the_aim_info() {
+    let (mut world, archer, foe) = archer_with_foe();
+    assert_eq!(
+        eyes_of(&world, foe, Some(&attack_slot(&world, archer).aim)),
+        Some(Vec3::new(5.0, 0.0, 0.0))
+    );
+    let point = Vec3::new(7.0, 8.0, 1.0);
+    load(&mut world, archer, aimed_shot(OBJECT_INVALID, 0, point));
+    let filled = attack_slot(&world, archer);
+    assert_eq!(filled.slot, Some(archer));
+    assert_eq!(eyes_of(&world, archer, Some(&filled.aim)), Some(point));
+    assert_eq!(eyes_of(&world, foe, Some(&filled.aim)), Some(point));
+}
+
+/// LookAt::FillAttackTargetSlot 0x006CACD0: only the queue's front decides (`std::list::front`, 0x006CACEC): a
+/// second shot loaded after it is not looked at.
+#[test]
+fn look_at_fill_attack_target_slot_0x006cacd0_reads_the_front_shot_alone() {
+    let (mut world, archer, _foe) = archer_with_foe();
+    let point = Vec3::new(1.0, 2.0, 3.0);
+    load(&mut world, archer, aimed_shot(OBJECT_INVALID, 0, point));
+    let other = world.add(ObjectType::Creature, "other", "", world.module(), Vec3::ZERO);
+    load(&mut world, archer, aimed_shot(other, 6, Vec3::ZERO));
+    assert_eq!(
+        attack_slot(&world, archer),
+        AttackSlot {
+            slot: Some(archer),
+            aim: AimInfo {
+                hook: 0,
+                point: Some(point)
+            }
+        }
+    );
+}
+
+/// LookAt::Update 0x006CAD80: the forward the candidates are tested against is (0, 1, 0) turned by orientation *
+/// eye offset; a kept offset is none there.
+#[test]
+fn look_at_update_0x006cad80_forwards_orientation_times_offset() {
+    let mut aim = Aim::default();
+    let orientation = Quat::from_yaw_pitch_roll(90.0, 0.0, 0.0);
+    let offset = Quat::from_yaw_pitch_roll(0.0, 90.0, 0.0);
+    assert_eq!(
+        aim.place(Vec3::ZERO, orientation, offset),
+        (orientation * offset).rotate(Vec3::new(0.0, 1.0, 0.0))
+    );
+    aim.hold_clear_offset();
+    assert_eq!(
+        aim.place(Vec3::ZERO, orientation, offset),
+        orientation.rotate(Vec3::new(0.0, 1.0, 0.0))
+    );
+}
+
+/// LookAt::Disable 0x006C9E60: an automatic look-at (mode 1) goes to returning (mode 2, 0x006C9E69) with its aim
+/// dirty (+0x144, 0x006C9E73), so the aim it rebuilds is neutral, not the target's. The test at 0x006C9E60 is only
+/// against 0, so a returning look-at stays returning with its aim marked dirty again, and an off one (mode 0) is
+/// left untouched: the JZ at 0x006C9E67 skips both writes.
+#[test]
+fn look_at_disable_0x006c9e60_sends_an_on_look_at_back_to_neutral() {
+    for (from, to) in [
+        (Mode::Automatic, Mode::Returning),
+        (Mode::Returning, Mode::Returning),
+        (Mode::Off, Mode::Off),
+    ] {
+        let mut aim = Aim {
+            mode: from,
+            ..Aim::default()
+        };
+        aim.set_target_position(Some(Vec3::new(5.0, 5.0, 0.0)));
+        let rotation = aim.recompute_target_rotation();
+        assert_eq!(
+            rotation != Quat::IDENTITY,
+            from == Mode::Automatic,
+            "aimed at the target"
+        );
+        let before = aim;
+        aim.disable();
+        assert_eq!(aim.mode, to);
+        assert_eq!(aim.is_dirty(), from != Mode::Off);
+        if from == Mode::Off {
+            assert_eq!(aim, before);
+        }
+        assert_eq!(
+            aim.recompute_target_rotation(),
+            Quat::IDENTITY,
+            "a returning aim is neutral"
+        );
+    }
+}
+
+/// Fixture: a turn the parts do not make in a short frame.
+const BIG_TURN_DEGREES: f32 = 80.0;
+
+/// Fixture: a short frame, in seconds.
+const SHORT_FRAME: f32 = 0.01;
+
+/// Fixture: the clips' length in seconds.
+const CLIP_SECONDS: f32 = 6.0;
+
+/// Fixture: a frame long enough for every part to reach its target, in seconds.
+const LONG_FRAME: f32 = 10.0;
+
+/// LookAt::Apply 0x006CA990, tail 0x006CAA59: a returning look-at whose aim is neutral is off, and stays off.
+#[test]
+fn look_at_apply_0x006ca990_ends_returning_in_off() {
+    let mut aim = automatic();
+    aim.disable();
+    aim.recompute_target_rotation();
+    aim.finish_apply(Quat::IDENTITY);
+    assert_eq!(aim.mode, Mode::Off);
+    let mut automatic = automatic();
+    automatic.finish_apply(Quat::IDENTITY);
+    assert_eq!(automatic.mode, Mode::Automatic);
+    // The tail tests what the parts left (x under 0.0001, w within 0.9999 and 1.0001, 0x006CAA75 and 0x006CAA8D),
+    // not the aim: a returning look-at whose parts are still turned goes on.
+    let mut returning = returning_aim();
+    // A turn of 80 degrees, which the parts do not make in 0.01 s, so a rest is left.
+    let turned = Quat::from_yaw_pitch_roll(BIG_TURN_DEGREES, 0.0, 0.0);
+    let mut parts = Parts::new(PartConfig::shipped(), [Some(CLIP_SECONDS); 3]);
+    let rest = parts.apply(turned, SHORT_FRAME);
+    returning.finish_apply(rest);
+    assert_eq!(returning.mode, Mode::Returning, "the parts have not reached the aim");
+    returning.finish_apply(Quat {
+        x: f32::NAN,
+        ..Quat::IDENTITY
+    });
+    assert_eq!(returning.mode, Mode::Returning, "a NaN fails the compares");
+}
+
+/// LookAt::Enable 0x006CAB00: a look-at already in mode 1 is left as it is (0x006CAB0E), aim and parts alike.
+#[test]
+fn look_at_enable_0x006cab00_leaves_mode_1_as_it_is() {
+    let mut parts = Parts::new(PartConfig::shipped(), [Some(CLIP_SECONDS); 3]);
+    parts.apply(Quat::from_yaw_pitch_roll(BIG_TURN_DEGREES, 0.0, 0.0), SHORT_FRAME);
+    let mut aim = automatic();
+    aim.set_target_position(Some(Vec3::new(5.0, 5.0, 0.0)));
+    let (aim_before, parts_before) = (aim, parts);
+    aim.enable(&mut parts);
+    assert_eq!(aim, aim_before);
+    assert!(aim.is_dirty(), "not even the dirty aim is rebuilt");
+    assert_eq!(parts, parts_before);
+}
+
+/// LookAt::Enable 0x006CAB00: off or returning, the mode becomes 1 and the aim is rebuilt as automatic mode makes
+/// it (0x006CAB18, 0x006CAB1E, then Apply's recompute): with no target, the neutral.
+#[test]
+fn look_at_enable_0x006cab00_turns_off_and_returning_to_automatic() {
+    for mode in [Mode::Off, Mode::Returning] {
+        let mut parts = Parts::new(PartConfig::shipped(), [Some(CLIP_SECONDS); 3]);
+        let mut aim = Aim { mode, ..Aim::default() };
+        aim.set_neutral_offset(10.0, 5.0);
+        aim.enable(&mut parts);
+        assert_eq!(aim.mode, Mode::Automatic);
+        assert!(!aim.is_dirty());
+        assert_eq!(
+            aim.recompute_target_rotation(),
+            Quat::from_yaw_pitch_roll(10.0, 5.0, 0.0)
+        );
+    }
+}
+
+/// LookAt::Enable 0x006CAB00: its Apply has a dt of 0 and no forced write (0x006CAB10 to 0x006CAB24): a part turned
+/// away from the new aim does not move, and its clips are not written again.
+#[test]
+fn look_at_enable_0x006cab00_applies_with_no_time() {
+    let mut parts = Parts::new(PartConfig::shipped(), [Some(CLIP_SECONDS); 3]);
+    parts.apply(Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0), LONG_FRAME);
+    let (head, pose) = (parts.head.current(), parts.head.pose());
+    assert_ne!(head, Quat::IDENTITY);
+    let mut aim = Aim::default();
+    aim.enable(&mut parts);
+    assert_eq!(parts.head.current(), head);
+    assert_eq!(parts.head.pose(), pose);
+}
+
+/// LookAt::Enable 0x006CAB00: the three turn timers go to -1.0 after its Apply (0x006CAB29 to 0x006CAB35): a speed
+/// raised by a far target is forgotten, so a near target is then turned toward at the slow speed. Without the
+/// Enable the raised speed is kept.
+#[test]
+fn look_at_enable_0x006cab00_forgets_the_parts_turn_speeds() {
+    let mut parts = Parts::new(PartConfig::shipped(), [Some(CLIP_SECONDS); 3]);
+    // Far: the head's speed rises toward its most.
+    parts.apply(Quat::from_yaw_pitch_roll(BIG_TURN_DEGREES, 0.0, 0.0), SHORT_FRAME);
+    let mut kept = parts;
+    let mut aim = Aim::default();
+    aim.enable(&mut parts);
+    // Near: back to where the head was, a couple of degrees off.
+    let near = Quat::IDENTITY;
+    let frame = SHORT_FRAME * 5.0;
+    parts.apply(near, frame);
+    kept.apply(near, frame);
+    let (fresh, _) = parts.head.angles();
+    let (fast, _) = kept.head.angles();
+    assert!(fresh.abs() > fast.abs(), "fresh {fresh} kept {fast}");
+}
+
+/// Parts with all three clips and all three parts on in the primary set.
+fn all_on() -> Parts {
+    let mut parts = Parts::new(PartConfig::shipped(), [Some(CLIP_SECONDS); 3]);
+    parts.switches.primary = [true; 3];
+    parts
+}
+
+/// LookAt::Apply 0x006CA990: a dirty aim is rebuilt before the parts are applied (0x006CA9B0 to 0x006CA9B9); a
+/// clean one keeps the rotation it holds.
+#[test]
+fn look_at_apply_0x006ca990_rebuilds_a_dirty_aim_only() {
+    let mut aim = automatic();
+    aim.set_target_position(Some(Vec3::new(5.0, 5.0, 0.0)));
+    assert!(aim.is_dirty());
+    let first = aim.recompute_target_rotation();
+    assert!(!aim.is_dirty());
+    assert_ne!(first, Quat::IDENTITY);
+    assert_eq!(aim.recompute_target_rotation(), first);
+    aim.set_target_position(Some(Vec3::new(-5.0, 5.0, 0.0)));
+    assert!(aim.is_dirty());
+    assert_ne!(aim.recompute_target_rotation(), first);
+}
+
+/// LookAt::Apply 0x006CA990: the body (0x006CAA19), then the head (0x006CAA37), then the eyes (0x006CAA54), each
+/// handed the running quaternion the one before updated: the target times the conjugate of where that part now is.
+#[test]
+fn look_at_apply_0x006ca990_runs_body_head_eyes_each_on_what_the_last_left() {
+    let target = Quat::from_yaw_pitch_roll(BIG_TURN_DEGREES, 20.0, 0.0);
+    let mut parts = all_on();
+    let mut by_hand = parts;
+    let rest = parts.apply(target, SHORT_FRAME * 10.0);
+    let mut left = target;
+    for c in [&mut by_hand.body, &mut by_hand.head, &mut by_hand.eyes] {
+        c.update(SHORT_FRAME * 10.0, left);
+        left = left * c.current().conjugate();
+    }
+    assert_eq!(parts, by_hand);
+    assert_eq!(rest, left);
+    assert_ne!(parts.body.current(), Quat::IDENTITY);
+}
+
+/// LookAt::Apply 0x006CA990: the parts' switches are the set at +0xB while a shot is loaded (+0xE), else the set at
+/// +8; eyes, head, body in that order of bytes (0x006CA9C5 to 0x006CA9CE).
+#[test]
+fn look_at_apply_0x006ca990_reads_the_loaded_set_while_a_shot_is_loaded() {
+    let target = Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0);
+    let mut parts = Parts::new(PartConfig::shipped(), [Some(CLIP_SECONDS); 3]);
+    parts.switches.primary = [false, true, false];
+    parts.switches.alternate = [false, false, true];
+    let mut unloaded = parts;
+    unloaded.apply(target, LONG_FRAME);
+    assert_eq!(unloaded.body.current(), Quat::IDENTITY);
+    assert_ne!(unloaded.head.current(), Quat::IDENTITY);
+    parts.switches.loaded = true;
+    parts.apply(target, LONG_FRAME);
+    assert_ne!(parts.body.current(), Quat::IDENTITY);
+    assert_eq!(parts.head.current(), Quat::IDENTITY);
+    assert_eq!(parts.eyes.current(), Quat::IDENTITY);
+}
+
+/// LookAt::Apply 0x006CA990 through ApplyPart 0x006CA150: a part that is off goes back to neutral; one off and at
+/// neutral hands the target on untouched.
+#[test]
+fn look_at_apply_0x006ca990_sends_a_part_that_is_off_to_neutral() {
+    let target = Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0);
+    // The body off, so the head is the first part on and takes the turn (a body that is on takes it first and
+    // leaves the head none).
+    let mut parts = Parts::new(PartConfig::shipped(), [Some(CLIP_SECONDS); 3]);
+    parts.switches.primary = [true, true, false];
+    parts.apply(target, LONG_FRAME);
+    assert_ne!(parts.head.current(), Quat::IDENTITY);
+    parts.switches.primary[Which::Head as usize] = false;
+    parts.apply(target, LONG_FRAME);
+    assert_eq!(parts.head.angles(), (0.0, 0.0));
+    let mut none = Parts::new(PartConfig::shipped(), [Some(CLIP_SECONDS); 3]);
+    none.switches.primary = [false; 3];
+    assert_eq!(none.apply(target, LONG_FRAME), target);
+}
+
+/// LookAt::Apply 0x006CA990, the tail (0x006CAA59 to 0x006CAAA7): returning ends in off when the leftover's x is
+/// under 0.0001 and its w between 0.9999 and 1.0001, each float compared with the double: an x of 0.0001 as a float
+/// is under the double 0.0001; x is signed, so a large negative x passes; y and z are not tested. An x at or over
+/// the bound, a w outside 0.9999 to 1.0001 (0.9999 and 1.0001 as floats are outside the doubles), or a NaN leaves
+/// it returning (0x006CAA75, 0x006CAA98, 0x006CAAA5).
+#[test]
+fn look_at_apply_0x006ca990_ends_returning_at_a_leftover_near_neutral_in_double() {
+    for (x, yz, w, ends) in [
+        (0.0, 0.0, 1.0, true),
+        (RETURN_DONE_ABOVE as f32, 0.0, 1.0, true),
+        (-0.5, 0.0, 1.0, true),
+        (0.0, 0.0, 0.99995, true),
+        (0.0, 0.0, 1.00005, true),
+        (0.0, 0.5, 1.0, true),
+        (0.00011, 0.0, 1.0, false),
+        (0.0, 0.0, 0.9998, false),
+        (0.0, 0.0, RETURN_DONE_W_MIN as f32, false),
+        (0.0, 0.0, RETURN_DONE_W_MAX as f32, false),
+        (0.0, 0.0, 1.0002, false),
+        (f32::NAN, 0.0, 1.0, false),
+        (0.0, 0.0, f32::NAN, false),
+    ] {
+        let mut aim = returning_aim();
+        aim.finish_apply(Quat { x, y: yz, z: yz, w });
+        let want = if ends { Mode::Off } else { Mode::Returning };
+        assert_eq!(aim.mode, want, "x {x} y z {yz} w {w}");
+    }
+}
+
+/// PartLookAtController::StartClips 0x007F5A20: the part has clips where the creature has its centre clip
+/// (HasAnimationById of the settings' first row alone, 0x007F5A9C, the byte stored at 0x007F5AA5), and the sweep is
+/// from that clip's length (GetNodeLengthById of the same row, 0x007F5AC8).
+#[test]
+fn start_clips_0x007f5a20_the_centre_clip_decides() {
+    let cfg = PartConfig::shipped()[HEAD];
+    let with = Controller::new(cfg, Some(6.0));
+    assert!(with.has_clips());
+    assert!(!Controller::new(cfg, None).has_clips());
+    // The centre clip's 6 s is the sweep the clips' time runs over.
+    assert_eq!(
+        with.clip_time(),
+        normalized_to_clip_time(start_clips_sweep_length(cfg.rows[0], 6.0), 0.5)
+    );
+    assert_eq!(
+        start_clips_sweep_length(cfg.rows[0], 6.0),
+        (6000.0 * crate::ai::ai_slice::SECONDS_PER_MS - f64::from(FRAME_SECONDS)) as f32
+    );
+}
+
+/// PartLookAtController::StartClips 0x007F5A20: the sweep is the centre clip's whole milliseconds (truncated) times
+/// 0.001 (0x00AE7118), less the frame (0x00B231B8), stored as a float once (0x007F5AEE).
+#[test]
+fn start_clips_0x007f5a20_the_sweep_is_whole_milliseconds_less_a_frame() {
+    // 2.0009 s is 2000 ms: the part of a millisecond is dropped.
+    assert_eq!(
+        start_clips_sweep_length(4, 2.0009),
+        (2000.0 * crate::ai::ai_slice::SECONDS_PER_MS - f64::from(FRAME_SECONDS)) as f32
+    );
+    assert_eq!(start_clips_sweep_length(4, 2.0009), start_clips_sweep_length(4, 2.0));
+    for ms in [1000, 1234, 6000, 6667] {
+        let seconds = ms as f32 / 1000.0 + 0.0004;
+        assert_eq!(
+            start_clips_sweep_length(4, seconds),
+            (f64::from(ms) * crate::ai::ai_slice::SECONDS_PER_MS - f64::from(FRAME_SECONDS)) as f32,
+            "{ms}"
+        );
+    }
+    // The new part's clips run over that sweep.
+    let c = Controller::new(PartConfig::shipped()[HEAD], Some(2.0009));
+    assert_eq!(
+        c.clip_time(),
+        normalized_to_clip_time(start_clips_sweep_length(4, 2.0), 0.5)
+    );
+}
+
+/// PartLookAtController::StartClips 0x007F5A20: one Update of dt 0 toward the part's own quaternion, the write
+/// forced (0x007F5B75): a pose held back by the threshold is written where the part is, and the part does not move.
+#[test]
+fn start_clips_0x007f5a20_writes_the_pose_where_the_part_stands() {
+    let mut c = Controller::new(PartConfig::shipped()[HEAD], Some(6.0));
+    let held = c.pose();
+    // A thousandth of a degree: the time moves less than 0.0001 s, so the update writes nothing.
+    c.update(10.0, Quat::from_yaw_pitch(0.001f32.to_radians(), 0.0));
+    assert_eq!(c.pose(), held);
+    let (yaw, pitch) = c.angles();
+    c.start_clips();
+    assert_ne!(c.pose().time, held.time, "the forced write");
+    let (after_yaw, after_pitch) = c.angles();
+    assert!((after_yaw - yaw).abs() < 1e-6 && (after_pitch - pitch).abs() < 1e-6);
+}
+
+/// PartLookAtController::StartClips 0x007F5A20: a part without its centre clip is not updated (the JZ at
+/// 0x007F5AB9): nothing is written and it stays at the identity.
+#[test]
+fn start_clips_0x007f5a20_a_part_without_clips_is_left() {
+    let mut c = Controller::new(PartConfig::shipped()[HEAD], None);
+    c.start_clips();
+    assert_eq!(c.pose(), Pose::default());
+    assert_eq!(c.current(), Quat::IDENTITY);
+}
+
+/// PartLookAtController::StartClips 0x007F5A20 from the constructor (0x007F5BC0): from the identity and an all-zero
+/// pose, a new part with clips is written at the centre, weights 1, 0, 0 and the time mid-sweep.
+/// LookAt::StartPartClips (0x006C9EF0) starts all three parts.
+#[test]
+fn start_clips_0x007f5a20_a_new_part_is_written_at_the_centre() {
+    let cfg = PartConfig::shipped();
+    let c = Controller::new(cfg[HEAD], Some(6.0));
+    assert_eq!(c.pose().weights, [1.0, 0.0, 0.0]);
+    assert_eq!(
+        c.clip_time(),
+        normalized_to_clip_time(start_clips_sweep_length(cfg[HEAD].rows[0], 6.0), 0.5)
+    );
+    // Each part turned a thousandth of a degree, too little to be written; StartPartClips writes all three.
+    let mut parts = Parts::new(cfg, [Some(6.0); 3]);
+    let small = Quat::from_yaw_pitch(0.001f32.to_radians(), 0.0);
+    for part in [&mut parts.eyes, &mut parts.head, &mut parts.body] {
+        part.update(10.0, small);
+    }
+    let held = [parts.eyes.pose(), parts.head.pose(), parts.body.pose()];
+    assert!(held.iter().all(|p| *p == c.pose()));
+    parts.start_part_clips();
+    for part in [&parts.eyes, &parts.head, &parts.body] {
+        assert_ne!(part.pose().time, c.pose().time);
+    }
+}
+
+/// PartLookAtController::PartLookAtController 0x007F5BC0: the speeds are the settings' own (+0x24 and +0x28 copied
+/// at 0x007F5C15 to 0x007F5C1E, the multiplier at +8 1.0): a far target is turned toward at the most speed, a near
+/// one at the least, as a part given a multiplier of 1 turns.
+#[test]
+fn part_look_at_controller_0x007f5bc0_turns_at_the_settings_speeds() {
+    let cfg = speed_config(10.0, 100.0);
+    let far = Quat::from_yaw_pitch(60f32.to_radians(), 0.0);
+    let near = Quat::from_yaw_pitch(5f32.to_radians(), 0.0);
+    let mut c = Controller::new(cfg, Some(6.0));
+    c.update(0.1, far);
+    assert!((yaw_degrees(&c) - 10.0).abs() < 0.02, "{}", yaw_degrees(&c));
+    let mut c = Controller::new(cfg, Some(6.0));
+    c.update(0.1, near);
+    assert!((yaw_degrees(&c) - 1.0).abs() < 0.01, "{}", yaw_degrees(&c));
+    for target in [far, near] {
+        let mut new = Controller::new(cfg, Some(6.0));
+        let mut once = Controller::new(cfg, Some(6.0));
+        once.set_turn_speed_multiplier(1.0);
+        new.update(0.1, target);
+        once.update(0.1, target);
+        assert_eq!(new.current(), once.current());
+    }
+}
+
+/// PartLookAtController::PartLookAtController 0x007F5BC0: the turn speed starts at -1 (0x007F5C21), no turn begun,
+/// so the first update's speed is the one its angle calls for, even the least.
+#[test]
+fn part_look_at_controller_0x007f5bc0_no_turn_is_begun() {
+    let mut c = Controller::new(speed_config(10.0, 100.0), Some(6.0));
+    c.update(0.1, Quat::from_yaw_pitch(2f32.to_radians(), 0.0));
+    assert!((yaw_degrees(&c) - 1.0).abs() < 0.01, "{}", yaw_degrees(&c));
+    // A speed of 0 is taken too: the part does not move.
+    let mut still = Controller::new(speed_config(0.0, 0.0), Some(6.0));
+    still.update(0.1, Quat::from_yaw_pitch(2f32.to_radians(), 0.0));
+    assert_eq!(still.current(), Quat::IDENTITY);
+}
+
+/// PartLookAtController::PartLookAtController 0x007F5BC0: the part stands at the identity (+0x24 to +0x30 = 0, 0,
+/// 0, 1, 0x007F5BF1 to 0x007F5BFC), with clips or without; with no owner (the JZ at 0x007F5C24) or no centre clip
+/// (StartClips' JZ at 0x007F5AB9) nothing is written: the pose stays all 0 (+0x34 to +0x40, 0x007F5C09 to
+/// 0x007F5C12) and the part has no clips.
+#[test]
+fn part_look_at_controller_0x007f5bc0_stands_at_the_identity() {
+    for part in PartConfig::shipped() {
+        for clips in [Some(6.0), None] {
+            let c = Controller::new(part, clips);
+            assert_eq!(c.current(), Quat::IDENTITY);
+            assert_eq!(c.angles(), (0.0, 0.0));
+            assert_eq!(c.has_clips(), clips.is_some());
+            if clips.is_none() {
+                assert_eq!(c.pose(), Pose::default());
+                assert_eq!(c.clip_time(), 0.0);
+            }
+        }
+    }
+    // PartLookAtController::PartLookAtController 0x007F5BC0 with no centre clip (StartClips' JZ at 0x007F5AB9):
+    // nothing is written, the pose stays all 0 (+0x34 to +0x40, 0x007F5C09 to 0x007F5C12) for every part of a
+    // look-at made so.
+    let parts = Parts::new(PartConfig::shipped(), [None; 3]);
+    for part in [&parts.eyes, &parts.head, &parts.body] {
+        assert_eq!(part.pose(), Pose::default());
+    }
+}
+
+/// Fixture: a row with the range and limits of 90 degrees every way, the given speeds (degrees a second), a slow
+/// angle of 10 degrees and a fast one of 25.
+fn raw_row_of(min_speed: f32, max_speed: f32) -> RawRow {
+    RawRow {
+        rows: [1, 2, 3],
+        min_yaw: -90.0,
+        max_yaw: 90.0,
+        min_pitch: -90.0,
+        max_pitch: 90.0,
+        min_speed,
+        max_speed,
+        slow_angle: 10.0,
+        fast_angle: 25.0,
+        max_allowed_yaw: 90.0,
+        max_allowed_pitch: 90.0,
+    }
+}
+
+/// Fixture: a part's settings with a yaw range from `min_yaw` to `max_yaw` degrees and 10 degrees a second at
+/// either speed.
+fn yaw_range_config(min_yaw: f32, max_yaw: f32) -> PartConfig {
+    PartConfig::from_row(RawRow {
+        min_yaw,
+        max_yaw,
+        ..raw_row_of(10.0, 10.0)
+    })
+}
+
+/// PartLookAtController::Update 0x007F53E0: a part without its clips (+0x1C clear, 0x007F53F4) is put at the
+/// identity (UnitW, 0x007F53F6) and nothing else is done: no turn, no pose written.
+#[test]
+fn part_look_at_controller_update_0x007f53e0_a_part_without_clips_stays_at_the_identity() {
+    let mut c = Controller::new(PartConfig::shipped()[HEAD], None);
+    for (dt, yaw) in [(0.1, 30.0_f32), (10.0, -20.0), (0.0, 5.0)] {
+        c.update(dt, Quat::from_yaw_pitch(yaw.to_radians(), 0.0));
+        assert_eq!(c.current(), Quat::IDENTITY);
+        assert_eq!(c.pose(), Pose::default());
+        assert!(!c.has_clips());
+    }
+}
+
+/// PartLookAtController::Update 0x007F53E0: the target's limit is a * MaxAllowedYaw + (1 - a) * MaxAllowedPitch, a
+/// being |z| of the turn's axis (0x007F5456 to 0x007F54E9). A target past it (|w| below cos(limit / 2), 0x007F5528)
+/// is cut to that angle about its own axis with no roll; one inside is kept as it is.
+#[test]
+fn part_look_at_controller_update_0x007f53e0_a_target_past_the_limit_is_cut_to_it() {
+    // 45 degrees allowed about the vertical, 10 about a horizontal axis.
+    let cfg = PartConfig::from_row(RawRow {
+        max_allowed_yaw: 45.0,
+        max_allowed_pitch: 10.0,
+        ..raw_row_of(10.0, 10.0)
+    });
+    let yawed = limit_target(Quat::from_yaw_pitch(80f32.to_radians(), 0.0), &cfg);
+    assert!(
+        (yawed.yaw() - 45.0).abs() < 1e-2 && yawed.pitch().abs() < 1e-2,
+        "{yawed:?}"
+    );
+    let pitched = limit_target(Quat::from_yaw_pitch(0.0, 30f32.to_radians()), &cfg);
+    assert!(
+        (pitched.pitch() - 10.0).abs() < 1e-2 && pitched.yaw().abs() < 1e-2,
+        "{pitched:?}"
+    );
+    // The other way round the limit is the same angle.
+    let back = limit_target(Quat::from_yaw_pitch(-80f32.to_radians(), 0.0), &cfg);
+    assert!((back.yaw() + 45.0).abs() < 1e-2, "{back:?}");
+    for inside in [
+        Quat::from_yaw_pitch(40f32.to_radians(), 0.0),
+        Quat::from_yaw_pitch(0.0, 8f32.to_radians()),
+        Quat::IDENTITY,
+    ] {
+        assert_eq!(limit_target(inside, &cfg), inside);
+    }
+    // The controller turns toward the limited target: however long it has, it stops at the limit.
+    let mut c = Controller::new(cfg, Some(6.0));
+    c.update(100.0, Quat::from_yaw_pitch(80f32.to_radians(), 0.0));
+    assert!((yaw_degrees(&c) - 45.0).abs() < 1e-2, "{}", yaw_degrees(&c));
+}
+
+/// PartLookAtController::Update 0x007F53E0: the speed is min + (max - min) * f, f being 1 - (|dot| - cos_fast) /
+/// (cos_slow - cos_fast) held to 0..1 (0x007F55BA to 0x007F5606): the least speed nearer than the slow angle, the
+/// most beyond the fast one, between them in between.
+#[test]
+fn part_look_at_controller_update_0x007f53e0_the_speed_blends_between_the_slow_and_fast_angles() {
+    let cfg = speed_config(10.0, 100.0);
+    let turned = |target: Quat| {
+        let mut c = Controller::new(cfg, Some(6.0));
+        c.update(0.1, target);
+        yaw_degrees(&c)
+    };
+    // 5 degrees off, inside the slow angle of 10: 10 degrees a second, 1 degree in 0.1 s.
+    let near = turned(Quat::from_yaw_pitch(5f32.to_radians(), 0.0));
+    assert!((near - 1.0).abs() < 0.01, "{near}");
+    // 60 degrees off, past the fast angle of 25: 100 degrees a second.
+    let far = turned(Quat::from_yaw_pitch(60f32.to_radians(), 0.0));
+    assert!((far - 10.0).abs() < 0.02, "{far}");
+    // 17.5 degrees off, between the two: the dot with the identity is the target's w.
+    let target = Quat::from_yaw_pitch(17.5f32.to_radians(), 0.0);
+    let f = 1.0 - (target.w - cfg.cos_fast) / (cfg.cos_slow - cfg.cos_fast);
+    assert!(f > 0.3 && f < 0.5, "{f}");
+    let between = turned(target);
+    assert!((between - (10.0 + 90.0 * f) * 0.1).abs() < 0.01, "{between} {f}");
+}
+
+/// PartLookAtController::Update 0x007F53E0: the speed is kept where the new one is below it (0x007F5611). A turn
+/// begun fast goes on at that speed though little is left, while a part that begins the same small turn goes at its
+/// slow speed.
+#[test]
+fn part_look_at_controller_update_0x007f53e0_the_speed_only_rises_while_a_turn_lasts() {
+    let cfg = speed_config(10.0, 100.0);
+    // Begun far off: 100 degrees a second, 10 degrees in 0.1 s.
+    let mut fast = Controller::new(cfg, Some(6.0));
+    fast.update(0.1, Quat::from_yaw_pitch(60f32.to_radians(), 0.0));
+    let from = yaw_degrees(&fast);
+    assert!((from - 10.0).abs() < 0.05, "{from}");
+    // Then 2 degrees more: still 100 a second, so the step passes it and the part snaps there.
+    fast.update(0.1, Quat::from_yaw_pitch((from + 2.0).to_radians(), 0.0));
+    assert!(
+        (yaw_degrees(&fast) - (from + 2.0)).abs() < 0.01,
+        "{}",
+        yaw_degrees(&fast)
+    );
+    // The same 2 degrees from rest: 10 a second, 1 degree in 0.1 s.
+    let mut rest = Controller::new(cfg, Some(6.0));
+    rest.update(100.0, Quat::from_yaw_pitch(from.to_radians(), 0.0));
+    rest.update(0.1, Quat::from_yaw_pitch((from + 2.0).to_radians(), 0.0));
+    assert!(
+        (yaw_degrees(&rest) - (from + 1.0)).abs() < 0.01,
+        "{}",
+        yaw_degrees(&rest)
+    );
+}
+
+/// PartLookAtController::Update 0x007F53E0: the part snaps to the target where the step is over a right angle
+/// (0x007F5637) or cos(step / 2) <= |dot| (0x007F5667), and the speed goes back to -1 (0x007F5726): the next turn
+/// begins from its own speed.
+#[test]
+fn part_look_at_controller_update_0x007f53e0_a_step_reaching_the_target_snaps_and_forgets_the_speed() {
+    // Two whole turns in one step: cos(step / 2) is 1, above any dot, so the right angle alone snaps it.
+    let mut whole = Controller::new(speed_config(100.0, 100.0), Some(6.0));
+    whole.update(7.2, Quat::from_yaw_pitch(30f32.to_radians(), 0.0));
+    assert!((yaw_degrees(&whole) - 30.0).abs() < 1e-3, "{}", yaw_degrees(&whole));
+    let mut c = Controller::new(speed_config(10.0, 100.0), Some(6.0));
+    // 20 degrees off: about 61 degrees a second, a step of about 25 degrees in 0.4 s, which reaches it.
+    c.update(0.4, Quat::from_yaw_pitch(20f32.to_radians(), 0.0));
+    assert!((yaw_degrees(&c) - 20.0).abs() < 1e-3, "{}", yaw_degrees(&c));
+    // A small turn next begins at the slow speed, 1 degree in 0.1 s; the speed kept would have snapped it there.
+    c.update(0.1, Quat::from_yaw_pitch(23f32.to_radians(), 0.0));
+    assert!((yaw_degrees(&c) - 21.0).abs() < 0.01, "{}", yaw_degrees(&c));
+}
+
+/// PartLookAtController::Update 0x007F53E0 (0x007F5637): the snap compares the float step with the qword at
+/// 0x00AFFE90, 0x3FF921FB60000000, the float pi/2 widened: a step of exactly the float pi/2 is not over it and
+/// turns; the next float snaps.
+#[test]
+fn part_look_at_controller_update_0x007f53e0_the_snap_step_is_the_float_right_angle() {
+    assert_eq!(SNAP_STEP.to_bits(), 0x3FF9_21FB_6000_0000);
+    let right = std::f32::consts::FRAC_PI_2;
+    assert!(f64::from(right) <= SNAP_STEP);
+    assert!(
+        f64::from(right) > std::f64::consts::FRAC_PI_2,
+        "the double right angle would have snapped it"
+    );
+    assert!(f64::from(f32::from_bits(right.to_bits() + 1)) > SNAP_STEP);
+}
+
+/// PartLookAtController::Update 0x007F53E0: a step short of the target turns by speed x dt about the cross of the
+/// two forward axes (0x007F5674 to 0x007F5706): from neutral, a yaw target turns the yaw alone, a pitch target the
+/// pitch alone.
+#[test]
+fn part_look_at_controller_update_0x007f53e0_a_short_step_turns_toward_the_target() {
+    let cfg = speed_config(10.0, 10.0);
+    let mut c = Controller::new(cfg, Some(6.0));
+    c.update(0.1, Quat::from_yaw_pitch(30f32.to_radians(), 0.0));
+    let (yaw, pitch) = c.angles();
+    assert!(
+        (yaw.to_degrees() - 1.0).abs() < 0.01 && pitch.abs() < 1e-4,
+        "{yaw} {pitch}"
+    );
+    // A second step goes on from where the first left it.
+    c.update(0.1, Quat::from_yaw_pitch(30f32.to_radians(), 0.0));
+    assert!((yaw_degrees(&c) - 2.0).abs() < 0.01, "{}", yaw_degrees(&c));
+    let mut c = Controller::new(cfg, Some(6.0));
+    c.update(0.1, Quat::from_yaw_pitch(0.0, 30f32.to_radians()));
+    let (yaw, pitch) = c.angles();
+    assert!(
+        (pitch.to_degrees() - 1.0).abs() < 0.01 && yaw.abs() < 1e-4,
+        "{yaw} {pitch}"
+    );
+}
+
+/// PartLookAtController::Update 0x007F53E0: the yaw and the pitch are held to their ranges, the least first and
+/// then the most (0x007F5755 to 0x007F57EB), so a range upside down puts the part at its upper end, whatever the
+/// target.
+#[test]
+fn part_look_at_controller_update_0x007f53e0_the_upper_end_wins_an_upside_down_range() {
+    let mut inside = Controller::new(yaw_range_config(-20.0, 20.0), Some(6.0));
+    inside.update(100.0, Quat::from_yaw_pitch(10f32.to_radians(), 0.0));
+    assert!((yaw_degrees(&inside) - 10.0).abs() < 1e-3);
+    let mut past = Controller::new(yaw_range_config(-20.0, 20.0), Some(6.0));
+    past.update(100.0, Quat::from_yaw_pitch(60f32.to_radians(), 0.0));
+    assert!((yaw_degrees(&past) - 20.0).abs() < 1e-3, "{}", yaw_degrees(&past));
+    let mut upside = Controller::new(yaw_range_config(30.0, -30.0), Some(6.0));
+    upside.update(100.0, Quat::IDENTITY);
+    assert!((yaw_degrees(&upside) + 30.0).abs() < 1e-3, "{}", yaw_degrees(&upside));
+    // The pitch the same way: a range wholly above the level holds a level part at its least.
+    let raised = PartConfig::from_row(RawRow {
+        min_pitch: 5.0,
+        max_pitch: 40.0,
+        ..raw_row_of(10.0, 10.0)
+    });
+    let mut c = Controller::new(raised, Some(6.0));
+    c.update(100.0, Quat::IDENTITY);
+    let (yaw, pitch) = c.angles();
+    assert!(
+        (pitch.to_degrees() - 5.0).abs() < 1e-3 && yaw.abs() < 1e-5,
+        "{yaw} {pitch}"
+    );
+}
+
+/// PartLookAtController::Update 0x007F53E0: up is pitch / max_pitch above 0, down pitch / min_pitch at or below it,
+/// and the centre 1 less the one set (0x007F5841 to 0x007F5879).
+#[test]
+fn part_look_at_controller_update_0x007f53e0_the_weights_are_the_pitch_over_its_end() {
+    let cfg = speed_config(10.0, 10.0);
+    let mut c = Controller::new(cfg, Some(6.0));
+    c.update(100.0, Quat::from_yaw_pitch(0.0, 30f32.to_radians()));
+    let [centre, up, down] = c.pose().weights;
+    let (_, pitch) = c.angles();
+    assert!(
+        (up - pitch / cfg.max_pitch).abs() < 1e-5 && (up - 1.0 / 3.0).abs() < 1e-3,
+        "{up}"
+    );
+    assert_eq!((centre, down), (1.0 - up, 0.0));
+    let mut c = Controller::new(cfg, Some(6.0));
+    c.update(100.0, Quat::from_yaw_pitch(0.0, -45f32.to_radians()));
+    let [centre, up, down] = c.pose().weights;
+    let (_, pitch) = c.angles();
+    assert!(
+        (down - pitch / cfg.min_pitch).abs() < 1e-5 && (down - 0.5).abs() < 1e-3,
+        "{down}"
+    );
+    assert_eq!((centre, up), (1.0 - down, 0.0));
+}
+
+/// PartLookAtController::Update 0x007F53E0: the clips' time is NormalizedToClipTime (0x007F53C0) of the yaw's place
+/// in its range, (yaw - min) / (max - min) (0x007F587D to 0x007F5897): the middle of the range is the sweep's half,
+/// three quarters of the way up it three quarters of the sweep, the ends its start and its end.
+#[test]
+fn part_look_at_controller_update_0x007f53e0_the_time_is_the_yaws_place_in_its_range() {
+    let cfg = speed_config(10.0, 10.0);
+    let sweep = start_clips_sweep_length(cfg.rows[0], 6.0);
+    let at = |yaw: f32| {
+        let mut c = Controller::new(cfg, Some(6.0));
+        c.update(100.0, Quat::from_yaw_pitch(yaw.to_radians(), 0.0));
+        c.clip_time()
+    };
+    assert_eq!(at(0.0), normalized_to_clip_time(sweep, 0.5));
+    let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
+    assert!(near(at(45.0), normalized_to_clip_time(sweep, 0.75)), "{}", at(45.0));
+    assert!(near(at(-45.0), normalized_to_clip_time(sweep, 0.25)), "{}", at(-45.0));
+    assert!(near(at(-90.0), FRAME_SECONDS), "{}", at(-90.0));
+    assert!(near(at(90.0), normalized_to_clip_time(sweep, 1.0)), "{}", at(90.0));
+}
+
+/// PartLookAtController::Update 0x007F53E0: without the force, the pose is kept where the three weights and the
+/// time have each changed by less than the double 0.0001 at 0x00B10B98 (0x007F58B2 to 0x007F593C); one of them
+/// changing by that or more writes all four.
+#[test]
+fn part_look_at_controller_update_0x007f53e0_the_pose_is_written_when_any_of_it_moved_by_the_threshold() {
+    // The changes are compared with the double, which the float nearest it lies under.
+    assert!(f64::from(0.0001_f32) < WRITE_THRESHOLD);
+    let moved = |a: f32, b: f32| f64::from((a - b).abs()) >= WRITE_THRESHOLD;
+    let mut c = Controller::new(speed_config(10.0, 10.0), Some(6.0));
+    let held = c.pose();
+    assert_eq!(held.weights, [1.0, 0.0, 0.0]);
+    // A thousandth of a degree each way: the time and the weights all move, by less than the threshold.
+    c.update(
+        100.0,
+        Quat::from_yaw_pitch(0.001f32.to_radians(), 0.001f32.to_radians()),
+    );
+    assert_eq!(c.pose(), held);
+    // A degree of yaw: the time moves 6 s / 180; the up weight, still under the threshold itself, is written with
+    // it.
+    c.update(100.0, Quat::from_yaw_pitch(1f32.to_radians(), 0.001f32.to_radians()));
+    let written = c.pose();
+    assert!(moved(written.time, held.time), "{written:?}");
+    assert!(
+        written.weights[1] > 0.0 && !moved(written.weights[1], held.weights[1]),
+        "{written:?}"
+    );
+    assert_eq!(written.weights[0], 1.0 - written.weights[1]);
+    // A weight alone: 5 degrees of pitch at the same yaw moves the up weight by 5 / 90.
+    c.update(100.0, Quat::from_yaw_pitch(1f32.to_radians(), 5f32.to_radians()));
+    let pitched = c.pose();
+    assert!(moved(pitched.weights[1], written.weights[1]), "{pitched:?}");
+    assert!(!moved(pitched.time, written.time), "{pitched:?}");
+}
+
+/// PartLookAtController::Update 0x007F53E0: the force flag ([EBP+0x1C], 0x007F58A0), which StartClips passes as 1
+/// (0x007F5B75), writes the pose whatever the change: one held back by the threshold is written where the part
+/// stands.
+#[test]
+fn part_look_at_controller_update_0x007f53e0_a_forced_update_writes_whatever_the_change() {
+    let mut c = Controller::new(speed_config(10.0, 10.0), Some(6.0));
+    let held = c.pose();
+    c.update(
+        100.0,
+        Quat::from_yaw_pitch(0.001f32.to_radians(), 0.001f32.to_radians()),
+    );
+    assert_eq!(c.pose(), held);
+    c.start_clips();
+    let forced = c.pose();
+    assert!(forced.time > held.time && forced.weights[1] > 0.0, "{forced:?}");
+    assert!(
+        f64::from(forced.time - held.time) < WRITE_THRESHOLD && f64::from(forced.weights[1]) < WRITE_THRESHOLD,
+        "{forced:?}"
+    );
+}
+
+/// PartLookAtController::Update 0x007F53E0: the part's quaternion (+0x24) is stored on every update (0x007F5825 to
+/// 0x007F583B), before the write's test: the part moves though the pose is not written.
+#[test]
+fn part_look_at_controller_update_0x007f53e0_the_part_turns_though_the_pose_is_kept() {
+    let mut c = Controller::new(speed_config(10.0, 10.0), Some(6.0));
+    let held = c.pose();
+    c.update(
+        100.0,
+        Quat::from_yaw_pitch(0.001f32.to_radians(), 0.001f32.to_radians()),
+    );
+    assert_eq!(c.pose(), held);
+    assert_ne!(c.current(), Quat::IDENTITY);
+    let (yaw, pitch) = c.angles();
+    assert!(
+        (yaw.to_degrees() - 0.001).abs() < 1e-5 && (pitch.to_degrees() - 0.001).abs() < 1e-5,
+        "{yaw} {pitch}"
+    );
+}
+
+/// `CCCreature::OnAnimEventProjectileLoad` 0x006B6F60, 0x006B72DD: the look-at's +0x0B..+0x0D become 0, 0, 1 and
+/// +0x0E 1.
+#[test]
+fn on_anim_event_projectile_load_sets_the_loaded_look_at_parts() {
+    let mut shots = crate::game::end_shared::LoadedShots::default();
+    assert_eq!(shots.look_parts, [true, true, false]);
+    shots.on_anim_event_projectile_load(1);
+    assert_eq!(shots.look_parts, crate::game::end_shared::LOADED_LOOK_PARTS);
+    assert!(shots.look_loaded);
+}
+
+/// LookAt::ResetToNeutral 0x006CAB90: an automatic or returning look-at goes to mode 2 with the aim dirty
+/// (0x006CAB9E, 0x006CABA8), and its one Apply (0x006CABBB) of [`RESET_TO_NEUTRAL_DT`] snaps all three parts to
+/// neutral; an off look-at is not applied (Apply's mode-0 exit, 0x006CA996): every part stays where it was and it
+/// stays off. Only mode 1 passes `CMP EDI, 1` (0x006CABC6) to Enable: a returning look-at ends off (0x006CABCC).
+#[test]
+fn reset_to_neutral_0x006cab90_snaps_the_parts_only_when_the_look_at_was_on() {
+    for (from, to) in [
+        (Mode::Off, Mode::Off),
+        (Mode::Returning, Mode::Off),
+        (Mode::Automatic, Mode::Automatic),
+    ] {
+        let mut parts = Parts::new(PartConfig::shipped(), [Some(CLIP_SECONDS); 3]);
+        parts.switches.primary = [true; 3];
+        parts.apply(Quat::from_yaw_pitch_roll(BIG_TURN_DEGREES, 20.0, 0.0), LONG_FRAME);
+        let before = [parts.eyes, parts.head, parts.body].map(|c| c.angles());
+        assert!(before.iter().all(|&a| a != (0.0, 0.0)), "turned before");
+        let mut aim = Aim {
+            mode: from,
+            ..Aim::default()
+        };
+        aim.reset_to_neutral(&mut parts);
+        assert_eq!(aim.mode, to, "from {from:?}");
+        let after = [parts.eyes, parts.head, parts.body].map(|c| c.angles());
+        let want = if from == Mode::Off { before } else { [(0.0, 0.0); 3] };
+        assert_eq!(after, want, "from {from:?}");
+    }
+    // Mid-turn, every part still turning: an off look-at's whole rotations stay as they were and it stays off; a
+    // returning one ends off.
+    for (from, to) in [(Mode::Off, Mode::Off), (Mode::Returning, Mode::Off)] {
+        let mut parts = turning_parts();
+        let before = [parts.eyes.current(), parts.head.current(), parts.body.current()];
+        let mut aim = Aim {
+            mode: from,
+            ..Aim::default()
+        };
+        aim.reset_to_neutral(&mut parts);
+        assert_eq!(aim.mode, to, "mid-turn, from {from:?}");
+        if from == Mode::Off {
+            assert_eq!(
+                [parts.eyes.current(), parts.head.current(), parts.body.current()],
+                before,
+                "mid-turn, off"
+            );
+        }
+    }
+}
+
+/// Parts with all three clips, all three switched on, turned mid-way toward a big turn (a short frame: every part
+/// still turning).
+fn turning_parts() -> Parts {
+    let mut parts = Parts::new(PartConfig::shipped(), [Some(CLIP_SECONDS); 3]);
+    parts.switches.primary = [true; 3];
+    parts.apply(Quat::from_yaw_pitch_roll(BIG_TURN_DEGREES, 20.0, 0.0), SHORT_FRAME);
+    parts
+}
+
+/// LookAt::ResetToNeutral 0x006CAB90: an automatic look-at ends automatic, through the tail jump to Enable
+/// (0x006CABE5) on the mode 0 just written: one Apply of the automatic aim with a dt of 0, the turns forgotten
+/// again.
+#[test]
+fn reset_to_neutral_0x006cab90_enables_an_automatic_look_at_again() {
+    let mut parts = turning_parts();
+    let mut expected = parts;
+    expected.apply(Quat::IDENTITY, RESET_TO_NEUTRAL_DT);
+    expected.forget_turns();
+    expected.apply(Quat::IDENTITY, 0.0);
+    expected.forget_turns();
+    let mut aim = automatic();
+    aim.reset_to_neutral(&mut parts);
+    assert_eq!(aim.mode, Mode::Automatic);
+    assert_eq!(parts, expected);
+}
+
+/// LookAt::ResetToNeutral 0x006CAB90: the three turn timers (+0x24, +0x68, +0xAC) are -1.0 after it in every mode
+/// (0x006CABC9 to 0x006CABDA), an off look-at's too, though nothing was applied.
+#[test]
+fn reset_to_neutral_0x006cab90_forgets_the_turns_in_every_mode() {
+    let parts = turning_parts();
+    let mut unforgotten = parts;
+    let mut expected = parts;
+    expected.forget_turns();
+    assert_ne!(unforgotten, expected, "the parts are mid-turn");
+    let mut off = parts;
+    Aim::default().reset_to_neutral(&mut off);
+    assert_eq!(off, expected, "off");
+    unforgotten.apply(Quat::IDENTITY, RESET_TO_NEUTRAL_DT);
+    let mut expected = unforgotten;
+    expected.forget_turns();
+    let mut returning = parts;
+    returning_aim().reset_to_neutral(&mut returning);
+    assert_eq!(returning, expected, "returning");
+}
+
+/// LookAt::ResetToNeutral 0x006CAB90 then Enable 0x006CAB00: Enable's Apply has a dt of 0 (0x006CAB24), so the
+/// parts the reset left at neutral stay there even where the automatic aim is a turned neutral offset
+/// (`SetNeutralOffset` 0x006C9FE0).
+#[test]
+fn reset_to_neutral_0x006cab90_leaves_the_parts_at_neutral_through_enable() {
+    let mut parts = turning_parts();
+    let mut aim = automatic();
+    aim.set_neutral_offset(30.0, 10.0);
+    aim.reset_to_neutral(&mut parts);
+    assert_eq!(aim.mode, Mode::Automatic);
+    for c in [parts.eyes, parts.head, parts.body] {
+        assert_eq!(c.angles(), (0.0, 0.0));
+    }
+}
