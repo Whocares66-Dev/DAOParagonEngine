@@ -111,3 +111,54 @@ impl Tree {
         }
     }
 }
+
+/// `"1"` or `"0"` for a data-tree boolean attribute.
+pub(super) fn flag(b: bool) -> String {
+    if b { "1" } else { "0" }.to_owned()
+}
+
+/// Parses a path index segment as `usize`.
+pub(super) fn index(s: &str) -> Option<usize> {
+    s.parse().ok()
+}
+
+/// Splits a dot-separated path into segments without heap allocation for paths up to 16 segments.
+pub(super) fn with_parts<R>(path: &str, f: impl FnOnce(&[&str]) -> R) -> R {
+    let mut buf = [""; 16];
+    let mut len = 0;
+    let mut iter = path.split('.');
+    for part in iter.by_ref() {
+        if len == buf.len() {
+            let mut rest = Vec::with_capacity(len + 4);
+            rest.extend_from_slice(&buf);
+            rest.push(part);
+            rest.extend(iter);
+            return f(&rest);
+        }
+        buf[len] = part;
+        len += 1;
+    }
+    f(&buf[..len])
+}
+
+/// Strips `prefix` from `s` ASCII-case-insensitively, returning the remainder.
+pub(super) fn strip_prefix_no_case<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    s.get(..prefix.len())
+        .filter(|head| head.eq_ignore_ascii_case(prefix))
+        .map(|_| &s[prefix.len()..])
+}
+
+/// Joins formatted items with `','` into a single `String` without intermediate per-item allocations.
+pub(super) fn join_comma<T>(
+    items: impl IntoIterator<Item = T>,
+    mut write_one: impl FnMut(&mut String, T) -> std::fmt::Result,
+) -> String {
+    let mut out = String::new();
+    for (i, item) in items.into_iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        let _ = write_one(&mut out, item);
+    }
+    out
+}

@@ -7,16 +7,17 @@ use crate::gui::tree::Tree;
 impl Tree {
     /// A path below `Conversation`: blank while no conversation is up.
     pub(crate) fn conversation_path(&self, rest: &[&str]) -> Option<String> {
+        use super::openers::{flag, index};
         let c = self.conversation.as_ref();
-        let reply = |n: &str| c?.responses.get(n.parse::<usize>().ok()?);
+        let reply = |n: &str| c?.responses.get(index(n)?);
         match rest {
             ["NPCLine"] => Some(c.map_or_else(String::new, |c| c.line.clone())),
             ["Picture"] => Some(c.map_or_else(String::new, |c| c.picture.clone())),
             ["Responses"] => Some(String::new()),
             ["Responses", n, "Text"] => reply(n).map(|r| r.0.clone()),
             ["Responses", n, "Icon"] => reply(n).map(|r| r.1.to_string()),
-            ["ResponsesReady"] => Some(u8::from(c.is_some_and(|c| c.ready)).to_string()),
-            ["HasVO"] => Some(u8::from(c.is_some_and(|c| c.has_voice)).to_string()),
+            ["ResponsesReady"] => Some(flag(c.is_some_and(|c| c.ready))),
+            ["HasVO"] => Some(flag(c.is_some_and(|c| c.has_voice))),
             _ => None,
         }
     }

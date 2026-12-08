@@ -26,6 +26,7 @@ impl Tree {
 
     /// A creature's path below its token; `selected` where it is the creature whose quickbar `Stats.QuickSlots` gives.
     pub(crate) fn member_fields(&self, m: &Member, selected: bool, rest: &[&str]) -> Option<String> {
+        use super::openers::{flag, index};
         match rest {
             [] | ["ID"] => Some(m.id.to_string()),
             ["Name"] => Some(m.name.clone()),
@@ -36,18 +37,18 @@ impl Tree {
             // its observers when the icons change (lists.rs), and the movie then reads `GetNumMembers` and the members.
             ["EffectList"] => Some(String::new()),
             ["EffectList", n, field] => {
-                let icon = m.effects.get(n.parse::<usize>().ok()?)?;
+                let icon = m.effects.get(index(n)?)?;
                 match *field {
                     "AbilityID" => Some(icon.ability.to_string()),
-                    "IsConsideredHostile" => Some(u8::from(icon.hostile).to_string()),
+                    "IsConsideredHostile" => Some(flag(icon.hostile)),
                     "RemainingPercent" => Some(number(icon.remaining_percent)),
                     "RemainingTime" => Some(icon.remaining_ms.to_string()),
                     _ => None,
                 }
             }
             // Both read the stored flag in Eluvian (a point set without SetCanLevelUp shows neither; after it, both 1).
-            ["PortraitLevelUp" | "CanLevelUp"] => Some(u8::from(m.portrait_level_up).to_string()),
-            ["UserSelected"] => Some(u8::from(self.selection.contains(&m.id)).to_string()),
+            ["PortraitLevelUp" | "CanLevelUp"] => Some(flag(m.portrait_level_up)),
+            ["UserSelected"] => Some(flag(self.selection.contains(&m.id))),
             ["CurrentAction"] => Some(m.action.0.clone()),
             ["CurrentActionIcon"] => Some(m.action.1.clone()),
             ["PendingAction"] => Some(m.pending.0.clone()),
@@ -70,26 +71,26 @@ impl Tree {
             // +0x634 (`LoadEquipmentLayout` 0x006A3EB0).
             ["EquipmentLayout"] => Some(m.equipment_layout.to_string()),
             // The script's switch (+0x5F4), 1 unless a script turned it off.
-            ["CanChangeEquipment"] => Some(u8::from(!m.equipment_locked).to_string()),
+            ["CanChangeEquipment"] => Some(flag(!m.equipment_locked)),
             // +0x644: the table row's `EnableWeaponSets != 0`.
-            ["CanSwitchWeaponSets"] => Some(u8::from(m.can_switch_weapon_sets).to_string()),
+            ["CanSwitchWeaponSets"] => Some(flag(m.can_switch_weapon_sets)),
             ["ActiveWeaponSet"] => Some(m.weapon_set.to_string()),
-            ["InCombat"] => Some(u8::from(m.in_combat).to_string()),
+            ["InCombat"] => Some(flag(m.in_combat)),
             ["AbilityUpkeepCost"] => Some(number(m.ability_upkeep_cost)),
-            ["Stats", "AutoLevelUp"] => Some(u8::from(m.auto_level).to_string()),
+            ["Stats", "AutoLevelUp"] => Some(flag(m.auto_level)),
             ["Stats", "Race"] => Some(m.race.to_string()),
             ["Stats", "RaceName"] => Some(m.race_name.clone()),
             ["HeroicStats" | "HeroicPartyStats", _, "Total"] => Some("0".into()),
-            ["Stats", "ClassHasMana"] => Some(u8::from(m.class_has_mana).to_string()),
+            ["Stats", "ClassHasMana"] => Some(flag(m.class_has_mana)),
             ["Stats", "ClassName"] => Some(m.class_name.clone()),
             // The member's own bar lock (its party data's +0, LockQuickslotBar's flag; 0x0071AB10 registers it).
-            ["Stats", "QuickbarLocked"] => Some(u8::from(m.quickbar_locked).to_string()),
+            ["Stats", "QuickbarLocked"] => Some(flag(m.quickbar_locked)),
             ["Stats", "QuickSlots", n] => {
-                let s = self.slots.get(n.parse::<usize>().ok()?).filter(|_| selected);
+                let s = self.slots.get(index(n)?).filter(|_| selected);
                 Some(s.map_or(0, |s| s.ability).to_string())
             }
             ["Stats", "QuickSlots", n, tail @ ..] if selected => {
-                let s = self.slots.get(n.parse::<usize>().ok()?)?;
+                let s = self.slots.get(index(n)?)?;
                 Self::slot(s, tail)
             }
             _ => None,
@@ -98,6 +99,7 @@ impl Tree {
 
     /// What a quickbar slot's ability answers, below `...QuickSlots.<n>`.
     pub(crate) fn slot(s: &Slot, rest: &[&str]) -> Option<String> {
+        use super::openers::flag;
         let column = |name: &str| s.columns.get(name).copied().map(number);
         match rest {
             ["AbilityTemplate", "ID"] => Some(s.ability.to_string()),
@@ -112,10 +114,10 @@ impl Tree {
             ["AbilityTemplate", "Cooldown"] => column("Cooldown"),
             // IsWarning (+0x98) is written by nothing in the exe: the constructor's 0.
             ["IsWarning"] => Some("0".into()),
-            ["PendingActivation"] => Some(u8::from(s.pending).to_string()),
+            ["PendingActivation"] => Some(flag(s.pending)),
             ["Status"] => Some(s.status.to_string()),
             ["Error"] => Some((s.error as u32).to_string()),
-            ["IsError"] => Some(u8::from(s.unusable).to_string()),
+            ["IsError"] => Some(flag(s.unusable)),
             ["CooldownPercentage"] => Some(number(s.cooling)),
             ["ItemIcon"] => Some(s.icon.clone()),
             ["SourceItem"] => Some(s.source.as_ref().map_or(-1, |i| i64::from(i.id)).to_string()),

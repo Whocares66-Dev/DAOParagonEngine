@@ -92,29 +92,28 @@ pub fn empty() -> ArmySlot {
 
 /// A path the bar answers: `Some(answer)`, `None` for one it does not know.
 pub fn get(army: Option<&ArmyView>, path: &str) -> Option<Option<String>> {
+    use super::openers::{flag, index, with_parts};
     let rest = path.strip_prefix("ArmyControl.")?;
     let view = army?;
-    let flag = |b: bool| Some(u8::from(b).to_string());
-    let parts: Vec<&str> = rest.split('.').collect();
-    Some(match parts.as_slice() {
+    Some(with_parts(rest, |parts| match parts {
         ["ActionSet"] => Some(view.action_set.to_string()),
-        ["NewActionSet"] => flag(view.new_action_set),
-        ["Enabled"] => flag(view.enabled),
+        ["NewActionSet"] => Some(flag(view.new_action_set)),
+        ["Enabled"] => Some(flag(view.enabled)),
         ["Armies", n, f] => {
             let blank = empty();
-            let s = view.slots.get(n.parse::<usize>().ok()?).unwrap_or(&blank);
+            let s = view.slots.get(index(n)?).unwrap_or(&blank);
             match *f {
                 "ArmyId" => Some(s.id.to_string()),
                 "State" => Some(s.state.to_string()),
                 "Health" => Some(s.health.to_string()),
-                "Updated" => flag(s.updated),
+                "Updated" => Some(flag(s.updated)),
                 "CooldownTime" => Some(s.cooldown_time.to_string()),
                 "CooldownPercent" => Some(s.cooldown_percent.to_string()),
                 _ => None,
             }
         }
         _ => None,
-    })
+    }))
 }
 
 #[cfg(test)]

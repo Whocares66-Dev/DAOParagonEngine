@@ -52,6 +52,18 @@ const PICKER_PAN_SECONDS: f32 = 1.0;
 /// ([`crate::camera::camera_rig::eased`]: fast first, stopping at the end).
 const PICKER_PAN_EASE: u32 = 3;
 
+fn pan_camera(rig: &mut CameraRig, right_side: bool) -> bool {
+    let right = rig.orientation.x_axis();
+    let (dx, dy, dz) = if right_side {
+        (right.x, right.y, right.z)
+    } else {
+        (-right.x, -right.y, -right.z)
+    };
+    let [x, y, z, w] = rig.place;
+    rig.set_position([x + dx, y + dy, z + dz, w], PICKER_PAN_SECONDS, PICKER_PAN_EASE);
+    true
+}
+
 /// `GameModePartyPicker::HandleMessage_PanCameraLeftMessage` (0x00765990): the rig's final place (+0x70) less its
 /// orientation's x axis (`Quaternion::GetXAxis` 0x004CBCE0 of +0x90, the camera's right, one metre for a unit
 /// quaternion) is where the camera goes, over [`PICKER_PAN_SECONDS`] by ease [`PICKER_PAN_EASE`]
@@ -62,27 +74,13 @@ const PICKER_PAN_EASE: u32 = 3;
 /// it, a stack slot that function never writes (it stores three floats); the place's own fourth lane is kept here.
 /// Nothing reads it: `SetPosition`'s distance and the camera use x, y and z.
 pub fn handle_message_pan_camera_left_message(rig: &mut CameraRig) -> bool {
-    let right = rig.orientation.x_axis();
-    let [x, y, z, w] = rig.place;
-    rig.set_position(
-        [x - right.x, y - right.y, z - right.z, w],
-        PICKER_PAN_SECONDS,
-        PICKER_PAN_EASE,
-    );
-    true
+    pan_camera(rig, false)
 }
 
 /// `GameModePartyPicker::HandleMessage_PanCameraRightMessage` (0x007659E0): the twin of
 /// [`handle_message_pan_camera_left_message`], the x axis added (`ADDPS` at 0x00765A17) instead of taken away.
 pub fn handle_message_pan_camera_right_message(rig: &mut CameraRig) -> bool {
-    let right = rig.orientation.x_axis();
-    let [x, y, z, w] = rig.place;
-    rig.set_position(
-        [x + right.x, y + right.y, z + right.z, w],
-        PICKER_PAN_SECONDS,
-        PICKER_PAN_EASE,
-    );
-    true
+    pan_camera(rig, true)
 }
 
 /// The stage camera's vertical field of view, in degrees: `s_fieldOfView` (0x00C0D710), given `SetFOV` at 0x007672F0.
@@ -382,10 +380,6 @@ const MARK_MED: &str = "char_med";
 const MARK_SHORT: &str = "char_short";
 const MARK_NAMED: &str = "char_";
 
-fn starts_no_case(tag: &str, start: &str) -> bool {
-    tag.get(..start.len()).is_some_and(|s| s.eq_ignore_ascii_case(start))
-}
-
 impl StageMarks {
     /// The filing of `GatherStageMarks` (0x0076CC90): each mark in the stage's order, to the first list its tag's start
     /// names; a mark of none is left out. Then the three stature lists, short, medium and tall, are each put in the
@@ -396,18 +390,18 @@ impl StageMarks {
     pub fn gather(marks: impl IntoIterator<Item = StageMark>) -> Self {
         let mut lists = Self::default();
         for mark in marks {
-            let list = if starts_no_case(&mark.tag, MARK_TALL) {
-                &mut lists.tall
-            } else if starts_no_case(&mark.tag, MARK_MED) {
-                &mut lists.med
-            } else if starts_no_case(&mark.tag, MARK_SHORT) {
-                &mut lists.short
-            } else if starts_no_case(&mark.tag, MARK_NAMED) {
-                &mut lists.named
-            } else {
-                continue;
-            };
-            list.push(mark);
+            let buckets = [
+                (MARK_TALL, &mut lists.tall),
+                (MARK_MED, &mut lists.med),
+                (MARK_SHORT, &mut lists.short),
+                (MARK_NAMED, &mut lists.named),
+            ];
+            if let Some(list) = buckets
+                .into_iter()
+                .find_map(|(prefix, list)| super::openers::strip_prefix_no_case(&mark.tag, prefix).map(|_| list))
+            {
+                list.push(mark);
+            }
         }
         for list in [&mut lists.short, &mut lists.med, &mut lists.tall] {
             // The tags are wide strings in the exe: their order is their UTF-16 units'.
@@ -529,8 +523,11 @@ pub fn sort_and_place_entries(entries: &mut [StageEntry], marks: &StageMarks) ->
         .iter()
         .map(|entry| {
             let named = marks.named.iter().find(|m| {
-                let right: String = m.tag.chars().skip(5).collect();
-                right.eq_ignore_ascii_case(&entry.tag)
+                m.tag
+                    .char_indices()
+                    .nth(5)
+                    .map_or("", |(i, _)| &m.tag[i..])
+                    .eq_ignore_ascii_case(&entry.tag)
             });
             let mark = named.or_else(|| {
                 let (list, next) = match entry.stature {
@@ -550,9 +547,11 @@ pub fn sort_and_place_entries(entries: &mut [StageEntry], marks: &StageMarks) ->
 impl PickerView {
     /// A path below `PartyPicker`.
     pub fn get(&self, rest: &[&str]) -> Option<String> {
+        use super::openers::{index, join_comma};
+        use std::fmt::Write;
         match rest {
             ["SelectedPartyMember", n, tail @ ..] => {
-                let id = *self.chosen.get(n.parse::<usize>().ok()?)?;
+                let id = *self.chosen.get(index(n)?)?;
                 let (name, tag, portrait, tint) = self.names.get(&id)?;
                 match tail {
                     [] | ["ID"] => Some(id.to_string()),
@@ -563,8 +562,8 @@ impl PickerView {
                     _ => None,
                 }
             }
-            ["SelectedPartyMember"] => Some(self.chosen.iter().map(u32::to_string).collect::<Vec<_>>().join(",")),
-            ["LockedPartyMembers", n] => self.locked.get(n.parse::<usize>().ok()?).map(u32::to_string),
+            ["SelectedPartyMember"] => Some(join_comma(&self.chosen, |out, id| write!(out, "{id}"))),
+            ["LockedPartyMembers", n] => self.locked.get(index(n)?).map(u32::to_string),
             ["LockedPartyMembers"] => Some(self.locked.len().to_string()),
             ["MouseOverName"] => Some(self.over.as_ref().map_or_else(String::new, |o| o.1.clone())),
             ["MouseOverDescription"] => Some(self.over.as_ref().map_or_else(String::new, |o| o.2.clone())),

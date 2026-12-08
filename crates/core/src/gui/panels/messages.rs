@@ -160,32 +160,51 @@ pub fn unsigned(v: f64) -> u32 {
     whole as u32
 }
 
-/// The field's text from a movie's value.
-fn field_text(field: Field, value: &Value) -> String {
+fn write_field(field: Field, value: &Value, out: &mut String) {
+    use std::fmt::Write;
     match (field, value) {
-        (Field::Text, Value::String(s)) => s.clone(),
-        (Field::Bool, Value::Bool(b)) => u8::from(*b).to_string(),
+        (Field::Text, Value::String(s)) => out.push_str(s),
+        (Field::Bool, Value::Bool(b)) => out.push(if *b { '1' } else { '0' }),
         // `ReadBool` (0x005270F0) copies the byte at the value's payload (+8) whatever the value is: a number's is the
         // low byte of its 64 bits. A string's payload is a pointer and a number's is read as a pointer by
         // `ReadWString`: addresses, which are not reproducible; they read as 0 and empty.
-        (Field::Bool, Value::Number(n)) => (n.to_bits() as u8).to_string(),
-        (Field::Bool, _) => "0".into(),
-        (Field::Int, Value::Number(n)) => int(*n).to_string(),
-        (Field::Unsigned, Value::Number(n)) => unsigned(*n).to_string(),
-        (Field::Float, Value::Number(n)) => (*n as f32).to_string(),
-        (Field::Text, _) => String::new(),
-        (Field::Int | Field::Unsigned | Field::Float, _) => "0".into(),
+        (Field::Bool, Value::Number(n)) => {
+            let _ = write!(out, "{}", n.to_bits() as u8);
+        }
+        (Field::Bool, _) => out.push('0'),
+        (Field::Int, Value::Number(n)) => {
+            let _ = write!(out, "{}", int(*n));
+        }
+        (Field::Unsigned, Value::Number(n)) => {
+            let _ = write!(out, "{}", unsigned(*n));
+        }
+        (Field::Float, Value::Number(n)) => {
+            let _ = write!(out, "{}", *n as f32);
+        }
+        (Field::Text, _) => {}
+        (Field::Int | Field::Unsigned | Field::Float, _) => out.push('0'),
     }
+}
+
+/// The field's text from a movie's value.
+#[cfg(test)]
+fn field_text(field: Field, value: &Value) -> String {
+    let mut out = String::new();
+    write_field(field, value, &mut out);
+    out
 }
 
 /// A value of a message whose fields Paragon does not list (another system's, read by its own handler as text): as the
 /// fscommand's route would write it.
-fn plain_text(value: &Value) -> String {
+fn write_plain(value: &Value, out: &mut String) {
+    use std::fmt::Write;
     match value {
-        Value::String(s) => s.clone(),
-        Value::Bool(b) => u8::from(*b).to_string(),
-        Value::Number(n) => n.to_string(),
-        _ => String::new(),
+        Value::String(s) => out.push_str(s),
+        Value::Bool(b) => out.push(if *b { '1' } else { '0' }),
+        Value::Number(n) => {
+            let _ = write!(out, "{n}");
+        }
+        _ => {}
     }
 }
 
@@ -201,13 +220,13 @@ pub fn from_values(values: &[Value]) -> Option<String> {
         Some(fields) => {
             for (field, value) in fields.iter().zip(rest) {
                 out.push(' ');
-                out += &field_text(*field, value);
+                write_field(*field, value, &mut out);
             }
         }
         None => {
             for value in rest {
                 out.push(' ');
-                out += &plain_text(value);
+                write_plain(value, &mut out);
             }
         }
     }

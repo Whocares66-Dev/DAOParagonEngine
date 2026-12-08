@@ -36,25 +36,26 @@ pub struct AppearanceView {
 
 /// A path below `GUICharGen`.
 pub fn get(view: &AppearanceView, rest: &[&str]) -> Option<String> {
+    use super::openers::{flag, index};
     match rest {
         ["AppearanceSliderGroups", n, field] => {
-            let at = n.parse::<usize>().ok()?;
+            let at = index(n)?;
             let name = view.groups.get(at)?;
             match *field {
                 "Name" => Some(name.clone()),
-                "Enabled" => Some(u8::from(!(view.beard && BEARD_GROUPS.contains(&at))).to_string()),
+                "Enabled" => Some(flag(!(view.beard && BEARD_GROUPS.contains(&at)))),
                 _ => None,
             }
         }
         ["AppearanceSliders", n, field] => {
-            let s = view.sliders.get(n.parse::<usize>().ok()?)?;
+            let s = view.sliders.get(index(n)?)?;
             match *field {
                 "Name" => Some(s.name.clone()),
                 "Group" => Some(s.group.to_string()),
                 "Value" => Some(s.value.to_string()),
                 "Min" => Some(s.min.to_string()),
                 "Max" => Some(s.max.to_string()),
-                "Integral" => Some(u8::from(s.integral).to_string()),
+                "Integral" => Some(flag(s.integral)),
                 "Enabled" => Some("1".into()),
                 _ => None,
             }
@@ -94,6 +95,19 @@ pub fn race_gender(race: i32, gender: i32) -> u8 {
 /// low dword `LoadHeadPreset` keeps (0x0080ACEA) is 0.
 const FISTP_INDEFINITE: i64 = i64::MIN;
 
+/// Truncate `value` toward zero into 64 bits (`FISTP qword`, falling back to `FISTP_INDEFINITE`) and take the low
+/// 32 bits as a `usize` index.
+fn trunc_index(value: f32) -> usize {
+    let cut = value.trunc();
+    // The f32 range of i64: [-2^63, 2^63); outside it, or NaN, the integer indefinite.
+    let whole = if cut >= i64::MIN as f32 && cut < -(i64::MIN as f32) {
+        cut as i64
+    } else {
+        FISTP_INDEFINITE
+    };
+    whole as u32 as usize
+}
+
 /// `GUI::GUIPaperdoll::LoadHeadPreset` (0x0080AC50): the head preset's name the Preset slider's value (`preset`, kept
 /// at +0x298 at 0x0080ACA8) picks from the hero's race and gender's `heads` (`CharGenMorphConfig`'s list at
 /// `GetHeroRaceGenderIndex` + 1, 0x0080ACD4). The value is cut to a whole number, not rounded (the control word's
@@ -109,15 +123,7 @@ const FISTP_INDEFINITE: i64 = i64::MIN;
 /// (0x0080AC99), and last the paperdoll's object at +0x2D0, where there is one, its slot 1 (0x0080AD6A); neither class
 /// is read.
 fn load_head_preset(preset: f32, heads: &[String]) -> &str {
-    let cut = preset.trunc();
-    // The f32 range of i64: [-2^63, 2^63).
-    let whole = if cut >= i64::MIN as f32 && cut < -(i64::MIN as f32) {
-        cut as i64
-    } else {
-        FISTP_INDEFINITE
-    };
-    let at = whole as u32;
-    heads.get(at as usize).map_or("", String::as_str)
+    heads.get(trunc_index(preset)).map_or("", String::as_str)
 }
 
 /// A head preset file's first four bytes, `GFF ` (the dword compared at 0x0080ABF3).
@@ -421,17 +427,9 @@ pub fn set_tattoo_intensity(tattoo: f32, tattoos: &[TattooEntry]) -> Option<i32>
     if tattoo < TATTOO_WORN_THRESHOLD || tattoos.is_empty() {
         return None;
     }
-    let cut = tattoo.trunc();
-    // The f32 range of i64: [-2^63, 2^63); outside it, or NaN, the integer indefinite.
-    let whole = if cut >= i64::MIN as f32 && cut < -(i64::MIN as f32) {
-        cut as i64
-    } else {
-        FISTP_INDEFINITE
-    };
-    let at = whole as u32;
     Some(
         tattoos
-            .get(at as usize)
+            .get(trunc_index(tattoo))
             .map_or(TATTOO_DEFAULT_COMPONENT, |e| e.component),
     )
 }
@@ -451,16 +449,8 @@ pub const DEFAULT_TATTOO: f32 = 1.0;
 /// 0x00803A4B), its low dword compared with the list's count unsigned (`JNC` 0x00803A66): a negative value or one past
 /// the end gives the default entry (`DAT_00C3955C`, a static zero-filled: no mask, component 0).
 fn tattoo_at(value: f32, tattoos: &[TattooEntry]) -> (&str, i32) {
-    let cut = value.trunc();
-    // The f32 range of i64: [-2^63, 2^63); outside it, or NaN, the integer indefinite.
-    let whole = if cut >= i64::MIN as f32 && cut < -(i64::MIN as f32) {
-        cut as i64
-    } else {
-        FISTP_INDEFINITE
-    };
-    let at = whole as u32;
     tattoos
-        .get(at as usize)
+        .get(trunc_index(value))
         .map_or(("", TATTOO_DEFAULT_COMPONENT), |e| (e.mask.as_str(), e.component))
 }
 
@@ -509,15 +499,7 @@ pub const TATTOO_TINT_SLOTS: [u32; 4] = [6, 7, 8, 9];
 /// (`JNC` 0x00804FC6): a negative value or one past the end, or an empty list (0x00804FAA), gives the empty name
 /// (`ECDynArray<ECString>::s_default`, 0x00804FD9).
 pub fn set_tattoo_color(value: f32, colors: &[String]) -> &str {
-    let cut = value.trunc();
-    // The f32 range of i64: [-2^63, 2^63); outside it, or NaN, the integer indefinite.
-    let whole = if cut >= i64::MIN as f32 && cut < -(i64::MIN as f32) {
-        cut as i64
-    } else {
-        FISTP_INDEFINITE
-    };
-    let at = whole as u32;
-    colors.get(at as usize).map_or("", String::as_str)
+    colors.get(trunc_index(value)).map_or("", String::as_str)
 }
 
 /// One thing the editor's reset and a preset's load put in the recipe that the preset file may not say: a tint by its
@@ -971,9 +953,8 @@ pub fn sliders(
     add(0x35, 374754, 8, -0.036, 0.036, false);
     add(0x36, 374755, 8, -0.02, 0.1, false);
     add(0x38, 374756, 8, 1.0, 20.0, true);
-    add(0x39, 374757, 8, 0.0, 0.133_333, false);
     // `GetPortraitExpressionMax` (0x007FDC90) returns the constant [`EXPRESSION_MAX`], which the slider's top is.
-    out.last_mut().expect("added above").max = EXPRESSION_MAX;
+    add(0x39, 374757, 8, 0.0, EXPRESSION_MAX, false);
     let read = read_back(rg, models);
     let beard = preset.and_then(|m| m.parts.get(3)).is_some_and(|b| !b.is_empty());
     for s in &mut out {
@@ -1034,13 +1015,15 @@ const RECIPE_INTENSITY_DEFAULT: f32 = 1.0;
 ///
 /// Names are matched without case or extension, as the composed preset gives them.
 fn first_value(lists: &Lists, id: u8, preset: Option<&PresetHead>, tattoos: &[TattooEntry]) -> f32 {
-    let bare = |n: &str| n.rsplit_once('.').map_or(n, |(b, _)| b).to_ascii_lowercase();
+    fn bare(n: &str) -> &str {
+        n.rsplit_once('.').map_or(n, |(b, _)| b)
+    }
     // An entry's place in a list.
     let place = |kind: &str, name: &str| -> f32 {
         let name = bare(name);
         lists(kind)
             .iter()
-            .position(|e| bare(e) == name)
+            .position(|e| bare(e).eq_ignore_ascii_case(name))
             .map_or(0.0, |p| p as f32)
     };
     let tint = |slot: usize| preset.and_then(|m| m.tints.get(slot)).map_or("", String::as_str);
@@ -1084,9 +1067,9 @@ fn first_value(lists: &Lists, id: u8, preset: Option<&PresetHead>, tattoos: &[Ta
                 .map_or(0, |c| c + 1);
             let name = bare(part(2));
             let cuts = lists("hair_cuts");
-            let cut_of = |i: usize| cuts.get(i).and_then(|c| c.parse::<usize>().ok()).unwrap_or(0);
+            let cut_of = |i: usize| cuts.get(i).and_then(|c| super::openers::index(c)).unwrap_or(0);
             (0..lists("hairs").len())
-                .find(|&i| bare(&lists("hairs")[i]) == name && cut_of(i) == cut)
+                .find(|&i| bare(&lists("hairs")[i]).eq_ignore_ascii_case(name) && cut_of(i) == cut)
                 .map_or(0.0, |p| p as f32)
         }
         0x2A => place("beards", part(3)),
@@ -1105,12 +1088,17 @@ fn first_value(lists: &Lists, id: u8, preset: Option<&PresetHead>, tattoos: &[Ta
             let c = tattoo_component() as i32;
             tattoos
                 .iter()
-                .rposition(|e| bare(&e.mask) == mask && e.component == c)
+                .rposition(|e| bare(&e.mask).eq_ignore_ascii_case(mask) && e.component == c)
                 .map_or(0.0, |p| p as f32)
         }),
         0x24 => face(TATTOO_PARAMETERS, tattoo_component()).unwrap_or(RECIPE_INTENSITY_DEFAULT),
         _ => 0.0,
     }
+}
+
+/// Tree path of appearance slider `at`'s written value.
+pub(super) fn slider_value_path(at: usize) -> String {
+    format!("GUICharGen.AppearanceSliders.{at}.Value")
 }
 
 /// The sliders the movie has moved, with their values: those whose written value
@@ -1120,10 +1108,7 @@ pub fn moved(sliders: &[Slider], written: &std::collections::HashMap<String, Str
         .iter()
         .enumerate()
         .filter_map(|(at, s)| {
-            let v = written
-                .get(&format!("GUICharGen.AppearanceSliders.{at}.Value"))?
-                .parse::<f32>()
-                .ok()?;
+            let v = written.get(&slider_value_path(at))?.parse::<f32>().ok()?;
             ((v - s.value).abs() > 1e-4).then_some((s.id, v))
         })
         .collect()
@@ -1154,7 +1139,7 @@ pub fn command_create_morph_execute(
             if BEARD_ZEROED.contains(&s.id) {
                 s.stored = weight(rg, s.id, 0.0);
                 s.value = 0.0;
-                written.remove(&format!("GUICharGen.AppearanceSliders.{at}.Value"));
+                written.remove(&slider_value_path(at));
             }
         }
     }
@@ -3756,14 +3741,10 @@ mod tests {
             .collect()
     }
 
-    fn value_path(at: usize) -> String {
-        format!("GUICharGen.AppearanceSliders.{at}.Value")
-    }
-
     /// The movie's values: every slider written as moved to -0.75.
     fn all_written(sliders: &[Slider]) -> std::collections::HashMap<String, String> {
         (0..sliders.len())
-            .map(|at| (value_path(at), "-0.75".to_string()))
+            .map(|at| (slider_value_path(at), "-0.75".to_string()))
             .collect()
     }
 
@@ -3779,10 +3760,10 @@ mod tests {
             if BEARD_ZEROED.contains(&s.id) {
                 assert_eq!(s.value, 0.0, "slider {:#x}", s.id);
                 assert_eq!(s.stored, weight(rg, s.id, 0.0), "slider {:#x}", s.id);
-                assert!(!written.contains_key(&value_path(at)), "slider {:#x}", s.id);
+                assert!(!written.contains_key(&slider_value_path(at)), "slider {:#x}", s.id);
             } else {
                 assert_eq!(*s, built_slider(s.id));
-                assert_eq!(written.get(&value_path(at)).map(String::as_str), Some("-0.75"));
+                assert_eq!(written.get(&slider_value_path(at)).map(String::as_str), Some("-0.75"));
             }
         }
     }
@@ -3823,7 +3804,7 @@ mod tests {
         let mut written = all_written(&sliders);
         let made = command_create_morph_execute(&mut sliders, &mut written, 0, true);
         assert_eq!(made, vec![(4, -0.75), (BEARD_SLIDER, -0.75)]);
-        written.insert(value_path(BEARD_ZEROED.len()), "0.3".to_string());
+        written.insert(slider_value_path(BEARD_ZEROED.len()), "0.3".to_string());
         assert_ne!(moved(&sliders, &written), made);
     }
 
@@ -4043,7 +4024,7 @@ mod tests {
         let mut written = std::collections::HashMap::new();
         let made = moved(&sliders, &written);
         assert!(made.is_empty());
-        written.insert(value_path(1), "-0.2".to_string());
+        written.insert(slider_value_path(1), "-0.2".to_string());
         let now = moved(&sliders, &written);
         assert_ne!(now, made);
         assert_eq!(now, vec![(4, -0.2)]);
@@ -4056,9 +4037,9 @@ mod tests {
     fn queue_morph_update_folds_moves_before_the_build_into_one_head() {
         let sliders = vec![built_slider(0), built_slider(4)];
         let mut written = std::collections::HashMap::new();
-        written.insert(value_path(0), "0.2".to_string());
-        written.insert(value_path(1), "0.3".to_string());
-        written.insert(value_path(0), "-0.4".to_string());
+        written.insert(slider_value_path(0), "0.2".to_string());
+        written.insert(slider_value_path(1), "0.3".to_string());
+        written.insert(slider_value_path(0), "-0.4".to_string());
         assert_eq!(moved(&sliders, &written), vec![(0, -0.4), (4, 0.3)]);
     }
 

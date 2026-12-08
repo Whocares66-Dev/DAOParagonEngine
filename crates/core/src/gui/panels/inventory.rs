@@ -9,8 +9,9 @@
 //! (`TokenManager::RegisterToken`). A view's own text is empty (a list attribute's, lists.rs); its entries change as
 //! the view is built again (`FilteredGroupedItemView::Refresh` 0x007FB570), which tells its observers.
 
+use super::item_list::item_entry;
+use super::openers::{flag, index};
 use crate::gui::tree::Tree;
-use crate::gui::views::ItemView;
 
 /// The switch that shows the container's page (+0x22C), which the movie writes 0 as it closes (Container.as:88).
 pub(crate) const SHOW_CONTAINER: &str = "GUIInventory.ShowContainer";
@@ -20,22 +21,18 @@ impl Tree {
     pub(crate) fn inventory_path(&self, rest: &[&str]) -> Option<String> {
         let container = self.container.as_ref();
         match rest {
-            ["ShowContainer"] => Some(u8::from(container.is_some()).to_string()),
-            ["ContainerHasPlotItems"] => Some(u8::from(container.is_some_and(|c| c.has_plot_items)).to_string()),
-            ["CanAddItemsToContainer"] => Some(u8::from(container.is_some_and(|c| c.can_add)).to_string()),
+            ["ShowContainer"] => Some(flag(container.is_some())),
+            ["ContainerHasPlotItems"] => Some(flag(container.is_some_and(|c| c.has_plot_items))),
+            ["CanAddItemsToContainer"] => Some(flag(container.is_some_and(|c| c.can_add))),
             ["ContainerView"] => container.map(|_| String::new()),
             ["PartyBackpackView" | "PartyPlotItemsView"] => Some(String::new()),
             ["PartyBackpackView", n, tail @ ..] => {
-                let at = n.parse::<usize>().ok()?;
+                let at = index(n)?;
                 let item = self.backpack_items.get(at)?;
                 // Only the backpack's view has the creature (GUIInventory +0x1FC, `SetCreatureId` 0x007FBBF0 from the
                 // scene's `SelectedGUICharacterChangedMessage` 0x007319E0).
                 let instance = self.backpack_instances.get(at).and_then(Option::as_ref);
-                match tail {
-                    ["AbilityInstance"] => Some(instance.map_or(0, |s| s.ability).to_string()),
-                    ["AbilityInstance", field @ ..] => Self::slot(instance?, field),
-                    _ => entry(item, tail),
-                }
+                item_entry(item, instance, tail)
             }
             // The plot items' and the container's views have none: their entries hold a null instance (0x007FBA35).
             [view @ ("PartyPlotItemsView" | "ContainerView"), n, tail @ ..] => {
@@ -44,11 +41,7 @@ impl Tree {
                 } else {
                     &self.plot_items
                 };
-                let item = items.get(n.parse::<usize>().ok()?)?;
-                match tail {
-                    ["AbilityInstance"] => Some("0".into()),
-                    _ => entry(item, tail),
-                }
+                item_entry(items.get(index(n)?)?, None, tail)
             }
             _ => None,
         }
@@ -76,14 +69,5 @@ impl Tree {
             }
             _ => None,
         }
-    }
-}
-
-/// An entry's group size and item (`FilteredGroupedItemView`'s Entry, 0x007F8800: `GroupSize` 1 at least).
-fn entry(item: &ItemView, tail: &[&str]) -> Option<String> {
-    match tail {
-        ["GroupSize"] => Some(item.group_size.max(1).to_string()),
-        ["Item", field @ ..] => item.field(field),
-        _ => None,
     }
 }

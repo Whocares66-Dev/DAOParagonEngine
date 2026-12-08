@@ -5,6 +5,8 @@
 //! The screen's tab, sort and item split messages are the tree's handlers here; the trade's are the store's
 //! (`crate::game::store::trade`).
 
+use super::item_list::item_entry;
+use super::openers::index;
 use crate::gui::tree::Tree;
 use crate::gui::views::{Invoke, ItemView, StoreView};
 use crate::world::World;
@@ -53,13 +55,7 @@ pub fn count(store: Option<&StoreView>, backpack: &[ItemView], path: &str) -> Op
 
 /// One entry of a view, by its index.
 fn entry(items: &[ItemView], n: &str, tail: &[&str]) -> Option<String> {
-    let item = items.get(n.parse::<usize>().ok()?)?;
-    match tail {
-        ["GroupSize"] => Some(item.group_size.max(1).to_string()),
-        ["AbilityInstance"] => Some("0".into()),
-        ["Item", field @ ..] => item.field(field),
-        _ => None,
-    }
+    item_entry(items.get(index(n)?)?, None, tail)
 }
 
 /// The callback `Store::BuyItem` (0x007ECF00 at 0x007ED14C) sends when the backpack refuses: `Store.FlashFullOverlay`

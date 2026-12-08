@@ -70,6 +70,14 @@ pub fn kind_of_selected(tree: &Tree) -> Option<(u32, i32)> {
     }
 }
 
+/// Read `Stats.<list>.<n>.<field>` chain attributes (`SkillChains`, `SpellChains`, `TalentChains`).
+pub(super) fn chain_field(tree: &Tree, parts: &[&str]) -> Option<String> {
+    let [list @ ("SkillChains" | "SpellChains" | "TalentChains"), n, rest @ ..] = parts else {
+        return None;
+    };
+    tree.chain(list, super::openers::index(n)?)?.field(rest)
+}
+
 /// What the screen reads that the rest of the tree does not answer.
 pub fn get(tree: &Tree, path: &str) -> Option<String> {
     if !tree.abilities_up() {
@@ -79,14 +87,7 @@ pub fn get(tree: &Tree, path: &str) -> Option<String> {
         return kind(tree).map(|k| k.to_string());
     }
     let tail = path.strip_prefix("GUI.SelectedChar.Stats.")?;
-    let mut parts = tail.split('.');
-    let list = parts.next()?;
-    if !matches!(list, "SkillChains" | "SpellChains" | "TalentChains") {
-        return None;
-    }
-    let n: usize = parts.next()?.parse().ok()?;
-    let rest: Vec<&str> = parts.collect();
-    tree.chain(list, n)?.field(&rest)
+    super::openers::with_parts(tail, |parts| chain_field(tree, parts))
 }
 
 #[cfg(test)]

@@ -24,23 +24,24 @@ impl Tree {
 
     /// A path below `Party`.
     pub(crate) fn party_path(&self, rest: &[&str]) -> Option<String> {
+        use super::openers::{flag, index};
         let money = || crate::game::items::money::update_denominations(self.money);
         match rest {
             // A list's own text is empty (lists.rs): the bar is told when its members change.
             ["Members"] => Some(String::new()),
-            ["Members", n, tail @ ..] => self.member(n.parse().ok()?, tail),
+            ["Members", n, tail @ ..] => self.member(index(n)?, tail),
             ["Summons" | "PoolMembers"] => Some(String::new()),
             [list @ ("Summons" | "PoolMembers"), n, tail @ ..] => {
-                let m = self.party_list_member(list, n.parse().ok()?)?;
+                let m = self.party_list_member(list, index(n)?)?;
                 self.member_fields(m, self.screens_creature() == Some(m.id), tail)
             }
             ["Hero", "ID"] => Some(self.hero.to_string()),
-            ["CapturedOnDeath"] => Some(u8::from(self.captured).to_string()),
+            ["CapturedOnDeath"] => Some(flag(self.captured)),
             ["BackpackSort"] => Some(self.sort.to_string()),
-            ["InCamp"] => Some(u8::from(self.in_camp).to_string()),
+            ["InCamp"] => Some(flag(self.in_camp)),
             ["MemberSelected", n] => {
-                let m = self.members.get(n.parse::<usize>().ok()?)?;
-                Some(u8::from(self.selection.contains(&m.id)).to_string())
+                let m = self.members.get(index(n)?)?;
+                Some(flag(self.selection.contains(&m.id)))
             }
             ["Money", "Total"] => Some(self.money.to_string()),
             // The coins `Money::UpdateDenominations` (0x007C9F50) keeps of the total.
@@ -51,9 +52,9 @@ impl Tree {
             ["BackpackMaxSize"] => Some(self.backpack.1.to_string()),
             ["SelectableMemberCount"] => Some(self.selectable_members.to_string()),
             ["SelectedCount"] => Some(self.selected_count.to_string()),
-            ["QuickbarLocked"] => Some(u8::from(self.quickbar_locked).to_string()),
+            ["QuickbarLocked"] => Some(flag(self.quickbar_locked)),
             ["QuickbarExpandValue"] => Some(self.quickbar_expand.to_string()),
-            ["HoldPositions"] => Some(u8::from(self.hold).to_string()),
+            ["HoldPositions"] => Some(flag(self.hold)),
             ["PartyPickerGUIStatus"] => Some(self.picker_status.to_string()),
             ["Approval" | "Alerts" | "UberAlerts", ..] => {
                 crate::gui::panels::approval::get(&self.approvals, &self.alerts, rest)

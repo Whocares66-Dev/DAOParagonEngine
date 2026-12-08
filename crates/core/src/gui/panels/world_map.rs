@@ -11,6 +11,7 @@
 //! Without the movie (the screen not played) there is nothing to animate: the poll sends the pre-transition itself and
 //! the close after the load, so a journey runs headless as it does on screen.
 
+use super::openers::{flag, index};
 use crate::gui::GameMode;
 use crate::gui::full_screen::Screen;
 use crate::gui::tree::Tree;
@@ -115,7 +116,7 @@ pub fn message_with(message: &str, t: &mut Tree, f: &mut Functions<'_>, log: &mu
         "GameModeController.AreaTransition" => {
             let mut a = args.split_whitespace();
             let from = a.next().unwrap_or("");
-            match a.next().and_then(|i| i.parse::<usize>().ok()) {
+            match a.next().and_then(index) {
                 Some(index) if f.world_map_travel(from, index) => {
                     let tag = t.worldmap.pins.get(index).map(|p| p.tag.clone());
                     log.push(format!("world map: travel to {tag:?} from {from}"));
@@ -262,6 +263,19 @@ pub(crate) fn take_pin_writes(
     taken
 }
 
+/// The common fields of a pin (`Name`, `State`, `AreaTag`, `Tag`, `X`, `Y`) shared with the Fade map.
+pub(super) fn pin_field(p: &PinView, field: &str) -> Option<String> {
+    match field {
+        "Name" => Some(p.name.clone()),
+        "State" => Some(p.state.to_string()),
+        "AreaTag" => Some(p.area.clone()),
+        "Tag" => Some(p.tag.clone()),
+        "X" => Some(p.x.to_string()),
+        "Y" => Some(p.y.to_string()),
+        _ => None,
+    }
+}
+
 /// The world map as its movie reads it below the root `WorldMap`: its status, the primary map (its kind, picture, pins
 /// and the player's area), the secondary map's toggle, and the travel's route. The pin list's own text is empty; it
 /// tells its observers when a pin's tag or state changes (lists.rs).
@@ -269,7 +283,6 @@ impl crate::gui::tree::Tree {
     /// A path below `WorldMap`.
     pub(crate) fn world_map_path(&self, rest: &[&str]) -> Option<String> {
         let w = &self.worldmap;
-        let index = |n: &str| n.parse::<usize>().ok();
         match rest {
             ["GUIStatus"] => Some(w.gui_status.to_string()),
             ["GUITravelStatus"] => Some(w.travel_status.to_string()),
@@ -306,16 +319,10 @@ impl crate::gui::tree::Tree {
             ["PrimaryMap", "Locations", n, f] => {
                 let p = w.pins.get(index(n)?)?;
                 match *f {
-                    "State" => Some(p.state.to_string()),
                     "Type" => Some(p.kind.to_string()),
-                    "X" => Some(p.x.to_string()),
-                    "Y" => Some(p.y.to_string()),
-                    "Name" => Some(p.name.clone()),
                     "Tooltip" => Some(p.tooltip.clone()),
-                    "Tag" => Some(p.tag.clone()),
-                    "AreaTag" => Some(p.area.clone()),
-                    "RecentlyActivated" => Some(u8::from(p.recently_activated).to_string()),
-                    _ => None,
+                    "RecentlyActivated" => Some(flag(p.recently_activated)),
+                    _ => pin_field(p, f),
                 }
             }
             _ => None,

@@ -1,6 +1,7 @@
 //! The journal screen's rules: `GUIJournal`'s attributes (the constructor 0x007083F0), `GoToQuest`, `OnShow`, `Close`,
 //! the group lookups (`Journal::GetPlotGroup` 0x006EBC70, `GetCodexGroup` 0x006EE300) and the quest groups' priority.
 
+use super::openers::{flag, index, with_parts};
 use crate::gui::tree::Tree;
 use crate::gui::views::CodexGroupView;
 use crate::world::plots::journal::Journal;
@@ -26,7 +27,6 @@ pub struct Scene {
 impl Scene {
     /// A member's text, none for a name the scene does not have (the tree's null).
     pub fn get(&self, rest: &[&str]) -> Option<String> {
-        let flag = |b: bool| u8::from(b).to_string();
         Some(match rest {
             ["NotificationQuest"] => self.notification_quest.clone(),
             ["NotificationQuestGroup"] => self.notification_quest_group.clone(),
@@ -47,11 +47,11 @@ impl Scene {
 
     /// A movie's `SetValue` on a member (the attribute's SetFromText): false for a name the scene does not have.
     pub fn set(&mut self, name: &str, value: &str) -> bool {
-        let flag = || value.trim().parse::<f64>().is_ok_and(|v| v != 0.0);
+        let is_set = || value.trim().parse::<f64>().is_ok_and(|v| v != 0.0);
         match name {
             "NotificationQuest" => self.notification_quest = value.to_owned(),
             "NotificationQuestGroup" => self.notification_quest_group = value.to_owned(),
-            "NotificationQuestIsCompleted" => self.notification_quest_is_completed = flag(),
+            "NotificationQuestIsCompleted" => self.notification_quest_is_completed = is_set(),
             "NotificationCodex" => self.notification_codex = value.to_owned(),
             "NotificationCodexGroup" => self.notification_codex_group = value.to_owned(),
             "LastSelectedQuest" => self.last_selected_quest = value.to_owned(),
@@ -60,40 +60,36 @@ impl Scene {
             "LastSelectedCompletedQuestGroup" => self.last_selected_completed_quest_group = value.to_owned(),
             "LastSelectedCodex" => self.last_selected_codex = value.to_owned(),
             "LastSelectedCodexGroup" => self.last_selected_codex_group = value.trim().parse().unwrap_or(0),
-            "NotificationOpenPRCTab" => self.notification_open_prc_tab = flag(),
+            "NotificationOpenPRCTab" => self.notification_open_prc_tab = is_set(),
             "NotificationContentID" => self.notification_content_id = value.to_owned(),
             _ => return false,
         }
         true
     }
 
+    fn set_notice(&mut self, quest: String, completed: bool, codex: String, prc_tab: bool, content: String) {
+        self.notification_quest = quest;
+        self.notification_quest_is_completed = completed;
+        self.notification_codex = codex;
+        self.notification_open_prc_tab = prc_tab;
+        self.notification_content_id = content;
+    }
+
     /// `GoToQuest` (0x00707DB0): the quest and whether it is completed; the codex, the PRC tab and the content id
     /// cleared.
     pub fn go_to_quest(&mut self, quest: String, completed: bool) {
-        self.notification_quest = quest;
-        self.notification_quest_is_completed = completed;
-        self.notification_codex.clear();
-        self.notification_open_prc_tab = false;
-        self.notification_content_id.clear();
+        self.set_notice(quest, completed, String::new(), false, String::new());
     }
 
     /// `GoToCodex` (0x00707E30): the entry; the quest, its completed flag, the PRC tab and the content id cleared.
     pub fn go_to_codex(&mut self, entry: String) {
-        self.notification_quest.clear();
-        self.notification_quest_is_completed = false;
-        self.notification_codex = entry;
-        self.notification_open_prc_tab = false;
-        self.notification_content_id.clear();
+        self.set_notice(String::new(), false, entry, false, String::new());
     }
 
     /// `GoToJournalPRCTab` (0x00707EA0): the PRC tab and its content id; the quest, its completed flag and the codex
     /// cleared.
     pub fn go_to_journal_prc_tab(&mut self, content: String) {
-        self.notification_quest.clear();
-        self.notification_quest_is_completed = false;
-        self.notification_codex.clear();
-        self.notification_open_prc_tab = true;
-        self.notification_content_id = content;
+        self.set_notice(String::new(), false, String::new(), true, content);
     }
 
     /// `OnShow` (0x00708280): each group from what it is the group of, the codex's written as text into a string
@@ -159,7 +155,6 @@ impl Tree {
             "CompletedPlots" => Some(&j.completed),
             _ => None,
         };
-        let index = |n: &str| n.parse::<usize>().ok();
         match rest {
             ["PlotList" | "CompletedPlots" | "CodexGroups" | "Conversations"] => Some(String::new()),
             [name @ ("PlotList" | "CompletedPlots"), n, tail @ ..] => list(name)?.get(index(n)?)?.field(tail),
@@ -169,26 +164,26 @@ impl Tree {
                     ["ResRef"] => Some(g.resref.clone()),
                     ["Name"] => Some(g.name.clone()),
                     ["Priority"] => Some(g.priority.to_string()),
-                    ["ExpandedInCurrentQuests"] => Some(u8::from(g.expanded_in_current).to_string()),
-                    ["ExpandedInCompletedQuests"] => Some(u8::from(g.expanded_in_completed).to_string()),
+                    ["ExpandedInCurrentQuests"] => Some(flag(g.expanded_in_current)),
+                    ["ExpandedInCompletedQuests"] => Some(flag(g.expanded_in_completed)),
                     _ => None,
                 }
             }
             ["ActivePlot", tail @ ..] => j.plots.iter().find(|q| q.resref == j.active)?.field(tail),
-            ["CodexUpdated"] => Some(u8::from(j.codex.iter().flat_map(|g| &g.entries).any(|e| e.updated)).to_string()),
+            ["CodexUpdated"] => Some(flag(j.codex.iter().flat_map(|g| &g.entries).any(|e| e.updated))),
             ["CodexGroups", n, tail @ ..] => {
                 let g = j.codex.get(index(n)?)?;
                 match tail {
                     ["CodexGroup"] => Some(g.group.to_string()),
                     ["Name"] => Some(g.name.clone()),
-                    ["Updated"] => Some(u8::from(g.entries.iter().any(|e| e.updated)).to_string()),
+                    ["Updated"] => Some(flag(g.entries.iter().any(|e| e.updated))),
                     ["CodexList", m, rest @ ..] => {
                         let e = g.entries.get(index(m)?)?;
                         match rest {
                             ["ResRef"] => Some(e.resref.clone()),
                             ["Name"] => Some(e.name.clone()),
-                            ["Locked"] => Some(u8::from(e.locked).to_string()),
-                            ["Updated"] => Some(u8::from(e.updated).to_string()),
+                            ["Locked"] => Some(flag(e.locked)),
+                            ["Updated"] => Some(flag(e.updated)),
                             ["Index"] => Some(e.index.to_string()),
                             ["Descriptions", k] => e.descriptions.get(index(k)?).cloned(),
                             _ => None,
@@ -207,7 +202,7 @@ impl Tree {
                 match *field {
                     "Speaker" => Some(speaker.to_string()),
                     "Line" => Some(line.to_string()),
-                    "Player" => Some(u8::from(player != 0).to_string()),
+                    "Player" => Some(flag(player != 0)),
                     _ => None,
                 }
             }
@@ -217,25 +212,25 @@ impl Tree {
 
     /// How many members a list below `Journal` holds, none for another path.
     pub(crate) fn journal_count(&self, rest: &str) -> Option<usize> {
-        let parts: Vec<&str> = rest.split('.').collect();
         let j = &self.journal;
-        let index = |n: &str| n.parse::<usize>().ok();
-        Some(match parts.as_slice() {
-            ["PlotList"] => j.plots.len(),
-            ["CompletedPlots"] => j.completed.len(),
-            ["PlotGroups"] => j.groups.len(),
-            ["CodexGroups"] => j.codex.len(),
-            ["CodexGroups", n, "CodexList"] => index(n).and_then(|n| j.codex.get(n)).map_or(0, |g| g.entries.len()),
-            ["CodexGroups", n, "CodexList", m, "Descriptions"] => index(n)
-                .and_then(|n| j.codex.get(n))
-                .zip(index(m))
-                .and_then(|(g, m)| g.entries.get(m))
-                .map_or(0, |e| e.descriptions.len()),
-            ["Conversations"] => j.conversations.len(),
-            ["Conversations", n, "ConversationLines"] => {
-                index(n).and_then(|n| j.conversations.get(n)).map_or(0, Vec::len)
-            }
-            _ => return None,
+        with_parts(rest, |parts| {
+            Some(match parts {
+                ["PlotList"] => j.plots.len(),
+                ["CompletedPlots"] => j.completed.len(),
+                ["PlotGroups"] => j.groups.len(),
+                ["CodexGroups"] => j.codex.len(),
+                ["CodexGroups", n, "CodexList"] => index(n).and_then(|n| j.codex.get(n)).map_or(0, |g| g.entries.len()),
+                ["CodexGroups", n, "CodexList", m, "Descriptions"] => index(n)
+                    .and_then(|n| j.codex.get(n))
+                    .zip(index(m))
+                    .and_then(|(g, m)| g.entries.get(m))
+                    .map_or(0, |e| e.descriptions.len()),
+                ["Conversations"] => j.conversations.len(),
+                ["Conversations", n, "ConversationLines"] => {
+                    index(n).and_then(|n| j.conversations.get(n)).map_or(0, Vec::len)
+                }
+                _ => return None,
+            })
         })
     }
 }

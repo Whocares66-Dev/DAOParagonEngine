@@ -90,19 +90,19 @@ impl InstalledContent {
 
     /// The text of a member the constructor (0x004ACB90, and `PRCContent`'s 0x004A98E0) files by name.
     fn get(&self, member: &str) -> Option<String> {
-        let flag = |b: bool| Some(u8::from(b).to_string());
+        use super::openers::flag;
         match member {
             "UniqueId" => Some(self.unique_id.to_string()),
             "DirtyFlags" => Some(self.dirty_flags.to_string()),
-            "DetailsViewed" => flag(self.details_viewed),
-            "BioWareContent" => flag(self.bioware),
-            "MeetsRequirements" => flag(self.meets_requirements),
+            "DetailsViewed" => Some(flag(self.details_viewed)),
+            "BioWareContent" => Some(flag(self.bioware)),
+            "MeetsRequirements" => Some(flag(self.meets_requirements)),
             "GameVersion" => Some(self.game_version.clone()),
             "Name" | "MicroContentID" => Some(self.name.clone()),
-            "Status" => flag(self.status),
-            "HadAuthenticationFailures" => flag(self.had_authentication_failures),
-            "RequiresAuthorization" => flag(self.requires_authorization),
-            "Authorized" => flag(self.authorized),
+            "Status" => Some(flag(self.status)),
+            "HadAuthenticationFailures" => Some(flag(self.had_authentication_failures)),
+            "RequiresAuthorization" => Some(flag(self.requires_authorization)),
+            "Authorized" => Some(flag(self.authorized)),
             "ReleaseDate" => Some(self.release_date.clone()),
             "Version" => Some(self.version.clone()),
             "Publisher" => Some(self.publisher.clone()),
@@ -110,7 +110,7 @@ impl InstalledContent {
             "RatingDescription" => Some(self.rating_description.clone()),
             "Description" => Some(self.description.clone()),
             "Image" => Some(self.image.clone()),
-            "UpdateAvailable" => flag(self.update_available),
+            "UpdateAvailable" => Some(flag(self.update_available)),
             _ => None,
         }
     }
@@ -213,23 +213,23 @@ impl ContentManager {
     /// attribute (`PRCInstalledContentList.<n>.<name>`). The offers' and downloads' lists hold no member; any other
     /// name answers nothing (`GuiExternal::GetValue` 0x0051EC60: null).
     pub fn get(&self, rest: &[&str]) -> Option<String> {
-        let flag = |b: bool| Some(u8::from(b).to_string());
+        use super::openers::{flag, index};
         match rest {
-            ["PRCInstalledContentList", n, member] => self.installed.get(n.parse::<usize>().ok()?)?.get(member),
+            ["PRCInstalledContentList", n, member] => self.installed.get(index(n)?)?.get(member),
             ["WalletBalance"] => Some(self.wallet_balance.to_string()),
             ["PurchasePrice"] => Some(self.purchase_price.to_string()),
             ["PurchaseOfferId"] => Some(self.purchase_offer_id.clone()),
             ["PurchaseOfferTitle"] => Some(self.purchase_offer_title.clone()),
             ["PurchaseOfferImage"] => Some(self.purchase_offer_image.clone()),
             ["PurchaseOfferDescription"] => Some(self.purchase_offer_description.clone()),
-            ["EntitlementQueryActive"] => flag(self.entitlement_query_active),
-            ["PurchaseAlreadyOwn"] => flag(self.purchase_already_own),
+            ["EntitlementQueryActive"] => Some(flag(self.entitlement_query_active)),
+            ["PurchaseAlreadyOwn"] => Some(flag(self.purchase_already_own)),
             ["DirtyOfferCount"] => Some(self.dirty_offer_count.to_string()),
             ["DirtyProgressCount"] => Some(self.dirty_progress_count.to_string()),
             ["DirtyStatusCount"] => Some(self.dirty_status_count.to_string()),
-            ["JournalOfferListVisible"] => flag(self.journal_offer_list_visible),
-            ["JournalProgressListVisible"] => flag(self.journal_progress_list_visible),
-            ["JournalEnabledListVisible"] => flag(self.journal_enabled_list_visible),
+            ["JournalOfferListVisible"] => Some(flag(self.journal_offer_list_visible)),
+            ["JournalProgressListVisible"] => Some(flag(self.journal_progress_list_visible)),
+            ["JournalEnabledListVisible"] => Some(flag(self.journal_enabled_list_visible)),
             _ => None,
         }
     }

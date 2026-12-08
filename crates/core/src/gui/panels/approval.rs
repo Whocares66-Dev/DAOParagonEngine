@@ -88,16 +88,17 @@ impl AlertView {
 
     /// A member below `Party.Alerts.<n>` or `Party.UberAlerts.<n>`.
     fn field(&self, tail: &[&str]) -> Option<String> {
+        use super::openers::flag;
         Some(match tail {
             ["Type"] => self.kind.to_string(),
-            ["New"] => u8::from(self.new).to_string(),
-            ["WasUber"] => u8::from(self.was_uber).to_string(),
+            ["New"] => flag(self.new),
+            ["WasUber"] => flag(self.was_uber),
             ["IntegerArg"] => self.amount.to_string(),
             ["ObjectID"] => self.object.to_string(),
             ["ObjectID", "Name"] => self.name.clone(),
             ["QuestResRef"] => self.quest_resref.clone(),
             ["QuestName"] => self.quest_name.clone(),
-            ["QuestCompleted"] => u8::from(self.quest_completed).to_string(),
+            ["QuestCompleted"] => flag(self.quest_completed),
             ["CustomText"] => self.custom_text.clone(),
             ["CustomIcon"] => self.custom_icon.clone(),
             ["Portrait"] => self.portrait.clone(),
@@ -129,6 +130,11 @@ impl Alerts {
     /// `UberAlerts` notified (0x006290BD).
     fn notify_uber(&mut self) {
         self.uber_notified = self.uber_notified.wrapping_add(1);
+    }
+
+    fn push_uber(&mut self, alert: AlertView) {
+        self.uber.push_back(alert);
+        self.notify_uber();
     }
 
     /// `Notifications::GetOrCreateByType` (0x00629B90): the first alert of the type in `Alerts` (`FindByType`
@@ -164,13 +170,12 @@ impl Alerts {
     /// 1 with the quest, `QuestCompleted` 0 (0x00629083) and `IntegerArg` the priority (0x0062909B), appended to
     /// `UberAlerts` (0x006290B1) and notified (0x006290BD).
     pub fn uber_quest_alert(&mut self, resref: &str, name: &str, priority: i32) {
-        self.uber.push_back(AlertView {
+        self.push_uber(AlertView {
             quest_resref: resref.to_owned(),
             quest_name: name.to_owned(),
             amount: priority,
             ..AlertView::of(ALERT_QUEST)
         });
-        self.notify_uber();
     }
 
     /// `Notifications::AddCodexAlert` (0x00629D00): nothing in the loading mode (9); else the party's one alert of type
@@ -192,12 +197,11 @@ impl Alerts {
     /// `Notifications::AddUberCodexAlert` (0x006290E0): a new record of type 2, the entry's resref (+0xA0) and its
     /// name's text (+0xC8), not completed (+0xF0 = 0), appended to `UberAlerts` and notified; no mode test.
     pub fn uber_codex_alert(&mut self, resref: &str, name: &str) {
-        self.uber.push_back(AlertView {
+        self.push_uber(AlertView {
             quest_resref: resref.to_owned(),
             quest_name: name.to_owned(),
             ..AlertView::of(ALERT_CODEX)
         });
-        self.notify_uber();
     }
 
     /// `PartyAlerts::HideUberAlert` (0x00629E50; `Party.HideUberAlert` through
@@ -358,7 +362,7 @@ impl Alerts {
         name: &str,
         icon: &str,
     ) {
-        self.uber.push_back(AlertView {
+        self.push_uber(AlertView {
             object: creature,
             amount: ability,
             ability_type,
@@ -367,19 +371,17 @@ impl Alerts {
             custom_icon: icon.to_owned(),
             ..AlertView::of(ALERT_ABILITY)
         });
-        self.notify_uber();
     }
 
     /// A new alert of a type with a custom text and icon at the end of `UberAlerts` (+0x84), the uber list notified:
     /// the unlocked specialization's (type 11, `ForScript_ShowSpecUnlockedNotification` 0x00628E10) and area's (type
     /// 10, `ForScript_ShowAreaUnlockedNotification` 0x00629360), `CustomText` (+0x100) and `CustomIcon` (+0x128) set.
     pub fn uber_notification(&mut self, kind: i32, text: &str, icon: &str) {
-        self.uber.push_back(AlertView {
+        self.push_uber(AlertView {
             custom_text: text.to_owned(),
             custom_icon: icon.to_owned(),
             ..AlertView::of(kind)
         });
-        self.notify_uber();
     }
 
     /// `Notifications::AddItemsReceived` (0x00629620): only when there is no type 3 alert (`FindByType(3)` 0x00628500),
@@ -396,18 +398,14 @@ impl Alerts {
 
 /// What the tree answers below `Party.Approval`, `Party.Alerts` and `Party.UberAlerts`.
 pub fn get(approvals: &[ApprovalView], alerts: &Alerts, rest: &[&str]) -> Option<String> {
+    use super::openers::{index, join_comma};
+    use std::fmt::Write;
     match rest {
         // The lists' notices: their digests (an observer is told when one changes; an alert's `.New` is not in it, so
         // the movie's own write does not rebuild the list).
-        ["Approval"] => Some(
-            approvals
-                .iter()
-                .map(|a| format!("{}:{}", a.id, a.approval))
-                .collect::<Vec<_>>()
-                .join(","),
-        ),
+        ["Approval"] => Some(join_comma(approvals, |out, a| write!(out, "{}:{}", a.id, a.approval))),
         ["Approval", n, field] => {
-            let a = approvals.get(n.parse::<usize>().ok()?)?;
+            let a = approvals.get(index(n)?)?;
             match *field {
                 "ObjectID" => Some(a.id.to_string()),
                 "Approval" => Some(a.approval.to_string()),
@@ -420,16 +418,15 @@ pub fn get(approvals: &[ApprovalView], alerts: &Alerts, rest: &[&str]) -> Option
         ["Alerts"] => Some(format!(
             "{}|{}",
             alerts.notified,
-            alerts
-                .list
-                .iter()
-                .map(|a| format!("{}:{}:{}", a.kind, a.object, a.amount))
-                .collect::<Vec<_>>()
-                .join(",")
+            join_comma(&alerts.list, |out, a| write!(
+                out,
+                "{}:{}:{}",
+                a.kind, a.object, a.amount
+            ))
         )),
         ["UberAlerts"] => Some(format!("{}|{}", alerts.uber_notified, alerts.uber.len())),
-        ["Alerts", n, tail @ ..] => alerts.list.get(n.parse::<usize>().ok()?)?.field(tail),
-        ["UberAlerts", n, tail @ ..] => alerts.uber.get(n.parse::<usize>().ok()?)?.field(tail),
+        ["Alerts", n, tail @ ..] => alerts.list.get(index(n)?)?.field(tail),
+        ["UberAlerts", n, tail @ ..] => alerts.uber.get(index(n)?)?.field(tail),
         _ => None,
     }
 }
@@ -447,7 +444,7 @@ pub fn set(alerts: &mut Alerts, path: &str, value: &str) -> bool {
     let Some((n, "New")) = rest.split_once('.') else {
         return false;
     };
-    let alert = n.parse::<usize>().ok().and_then(|n| {
+    let alert = super::openers::index(n).and_then(|n| {
         if uber {
             alerts.uber.get_mut(n)
         } else {

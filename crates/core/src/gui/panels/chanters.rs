@@ -7,16 +7,17 @@ pub const ENTRIES: &str = "Journal.ChanterBoard.ChanterEntries";
 
 /// A path below `Journal.ChanterBoard`.
 pub fn get(board: &ChanterBoard, rest: &[&str]) -> Option<String> {
+    use super::openers::{flag, index};
     match rest {
         ["Header"] => Some(board.header.clone()),
         ["ChanterEntries"] => Some(board.entries.len().to_string()),
         ["ChanterEntries", n, tail @ ..] => {
-            let e = board.entries.get(n.parse::<usize>().ok()?)?;
+            let e = board.entries.get(index(n)?)?;
             match tail {
                 ["PlotName"] => Some(e.plot_name.clone()),
                 ["JournalText"] => Some(e.journal_text.clone()),
                 ["PlotResRef"] => Some(e.plot_res_ref.clone()),
-                ["Accepted"] => Some(u8::from(e.accepted).to_string()),
+                ["Accepted"] => Some(flag(e.accepted)),
                 _ => None,
             }
         }

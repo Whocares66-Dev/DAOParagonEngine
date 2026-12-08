@@ -4,6 +4,9 @@
 //! 0x007BD030). The ability lists of both (`Stats.SkillChains`, `SpellChains`, `TalentChains`) are the ones
 //! `FindAbilityChains` made last; making them tells every observer of a member (lists.rs).
 
+use super::abilities::chain_field;
+use super::appearance::{self, slider_value_path};
+use super::openers::{flag, with_parts};
 use crate::gui::full_screen::Screen;
 use crate::gui::tree::Tree;
 
@@ -17,24 +20,14 @@ impl Tree {
             return None;
         }
         let tail = path.strip_prefix("CharGenCreature.")?;
-        let parts: Vec<&str> = tail.split('.').collect();
         let Some(at) = self.members.iter().position(|m| m.id == self.levelup) else {
             return Some(None);
         };
-        Some(match parts.as_slice() {
-            [
-                "Stats",
-                list @ ("SkillChains" | "SpellChains" | "TalentChains"),
-                n,
-                rest @ ..,
-            ] => n
-                .parse()
-                .ok()
-                .and_then(|n| self.chain(list, n))
-                .and_then(|c| c.field(rest)),
+        Some(with_parts(tail, |parts| match parts {
+            ["Stats", rest @ ..] => chain_field(self, rest),
             ["ID"] => Some(self.levelup.to_string()),
             rest => self.member(at, rest),
-        })
+        }))
     }
 
     /// A path below the creature being made, under either of its names (`CharGenCreature`, or the screen's
@@ -57,27 +50,17 @@ impl Tree {
             return Some(Some(self.hero.to_string()));
         }
         let m = self.chargen_creature.as_ref()?;
-        let parts: Vec<&str> = tail.split('.').collect();
-        Some(match parts.as_slice() {
+        Some(with_parts(tail, |parts| match parts {
             // The lists FindAbilityChains made for it, as the level-up's.
-            [
-                "Stats",
-                list @ ("SkillChains" | "SpellChains" | "TalentChains"),
-                n,
-                rest @ ..,
-            ] => n
-                .parse()
-                .ok()
-                .and_then(|n| self.chain(list, n))
-                .and_then(|c| c.field(rest)),
+            ["Stats", rest @ ..] => chain_field(self, rest),
             rest => self.member_fields(m, false, rest),
-        })
+        }))
     }
 
     /// A path below `GUICharGen`.
     pub(crate) fn chargen_scene_path(&self, rest: &[&str]) -> Option<String> {
         match rest {
-            ["ImportEnabled"] => Some(u8::from(self.chargen_import).to_string()),
+            ["ImportEnabled"] => Some(flag(self.chargen_import)),
             // GUICharGen's CharCreatorRunning (the bool attribute at +0xD8, registered at 0x0073B67F): made false by
             // the constructor (0x0073B50B) and written by nothing else: GUICharGen's own code reaches +0xD8 only in its
             // constructors and destructor, and no function but that constructor and DebugOptions' (0x006F8A80, its
@@ -85,7 +68,7 @@ impl Tree {
             // answers in a new game. The movie then offers Quick Play and Play, which ask the difficulty and end
             // creation (CharGen.PromptDifficulty), where true gave Done and Exit.
             ["CharCreatorRunning"] => Some("0".into()),
-            _ => crate::gui::panels::appearance::get(&self.appearance, rest),
+            _ => appearance::get(&self.appearance, rest),
         }
     }
 
@@ -104,9 +87,11 @@ impl Tree {
             // wears.
             ["HasTattoo"] => {
                 let at = self.appearance.sliders.iter().position(|s| s.id == TATTOO_SLIDER)?;
-                let path = format!("GUICharGen.AppearanceSliders.{at}.Value");
-                let value = self.written.get(&path).and_then(|v| v.parse::<f32>().ok());
-                Some(u8::from(value.unwrap_or(self.appearance.sliders[at].value) != 0.0).to_string())
+                let value = self
+                    .written
+                    .get(&slider_value_path(at))
+                    .and_then(|v| v.parse::<f32>().ok());
+                Some(flag(value.unwrap_or(self.appearance.sliders[at].value) != 0.0))
             }
             _ => None,
         }

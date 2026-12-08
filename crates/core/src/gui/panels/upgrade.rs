@@ -2,9 +2,9 @@
 //! the scene is up, and the screen's own copy changed as a rune goes in or out. The scene's reading is at the head of
 //! the app's ui/upgrade.rs, which opens it and takes its messages into the world.
 
-use crate::gui::tree::{ItemView, Tree};
-
+use super::openers::{index, join_comma, with_parts};
 use crate::gui::full_screen::Screen;
+use crate::gui::tree::{ItemView, Tree};
 
 /// What the screen reads beyond the members: the party's backpack in its own order (`Party.Backpack`), and the items of
 /// the members' other weapon sets with their owners (`GUIItemUpgrade.InactiveWeaponSet*`).
@@ -41,10 +41,6 @@ pub fn gui_item_upgrade_on_show(world: &crate::world::World) -> Vec<(u32, u32)> 
     lists
 }
 
-fn index(n: &str) -> Option<usize> {
-    n.parse().ok()
-}
-
 /// The item a token names (`Party.Backpack.<n>`, `Party.Members.<i>.Equipment.<slot>`,
 /// `GUI.SelectedChar.Equipment.<slot>`, `GUIItemUpgrade.InactiveWeaponSetItems.<n>`, each perhaps `.RuneSlots.<k>`
 /// below) and the rest of the path after it.
@@ -71,9 +67,9 @@ pub fn item_at<'a>(tree: &'a Tree, path: &[&str]) -> Option<(&'a ItemView, usize
     Some((item, used))
 }
 
-fn item_at_mut<'a>(tree: &'a mut Tree, path: &[&str]) -> Option<&'a mut ItemView> {
+fn item_at_mut<'a>(tree: &'a mut Tree, token: &str) -> Option<&'a mut ItemView> {
     let selected = tree.selected;
-    match path {
+    with_parts(token, |path| match path {
         ["Party", "Backpack", n] => tree.upgrade.as_mut()?.backpack.get_mut(index(n)?),
         ["GUIItemUpgrade", "InactiveWeaponSetItems", n] => {
             Some(&mut tree.upgrade.as_mut()?.inactive.get_mut(index(n)?)?.0)
@@ -89,70 +85,69 @@ fn item_at_mut<'a>(tree: &'a mut Tree, path: &[&str]) -> Option<&'a mut ItemView
             .equipment
             .get_mut(&n.parse::<i32>().ok()?),
         _ => None,
-    }
+    })
 }
 
 /// A path the screen answers while it is up: `Some(answer)`, `None` for one it does not know.
 pub fn get(tree: &Tree, path: &str) -> Option<Option<String>> {
+    use std::fmt::Write;
     if !tree.up(Screen::ItemUpgrade) {
         return None;
     }
-    let parts: Vec<&str> = path.split('.').collect();
     let view = tree.upgrade.as_ref()?;
-    match parts.as_slice() {
-        // The list's notice (RuneList's observer): its string form.
-        ["Party", "Backpack"] => {
-            return Some(Some(
-                view.backpack
-                    .iter()
-                    .map(|i| format!("{}x{}", i.id, i.stack))
-                    .collect::<Vec<_>>()
-                    .join(","),
-            ));
+    with_parts(path, |parts| {
+        match parts {
+            // The list's notice (RuneList's observer): its string form.
+            ["Party", "Backpack"] => {
+                return Some(Some(join_comma(&view.backpack, |out, i| {
+                    write!(out, "{}x{}", i.id, i.stack)
+                })));
+            }
+            ["GUIItemUpgrade", "InactiveWeaponSetOwners", n, "ID"] => {
+                return Some(view.inactive.get(index(n)?).map(|(_, owner)| owner.to_string()));
+            }
+            _ => {}
         }
-        ["GUIItemUpgrade", "InactiveWeaponSetOwners", n, "ID"] => {
-            return Some(view.inactive.get(index(n)?).map(|(_, owner)| owner.to_string()));
-        }
-        _ => {}
-    }
-    let (item, used) = item_at(tree, &parts)?;
-    let rest = &parts[used..];
-    Some(if rest.is_empty() {
-        Some(item.id.to_string())
-    } else {
-        item.field(rest)
+        let (item, used) = item_at(tree, parts)?;
+        let rest = &parts[used..];
+        Some(if rest.is_empty() {
+            Some(item.id.to_string())
+        } else {
+            item.field(rest)
+        })
     })
 }
 
 /// How many members a list of the screen has, none for a path it does not know.
 pub fn count(tree: &Tree, path: &str) -> Option<usize> {
-    let parts: Vec<&str> = path.split('.').collect();
-    // An item's rune slots, on any screen (the inventory's and the record's tooltips count them too).
-    if let [head @ .., "RuneSlots"] = parts.as_slice() {
-        return Some(
-            item_at(tree, head)
-                .filter(|(_, used)| *used == head.len())
-                .map_or(0, |(i, _)| i.runes.len()),
-        );
-    }
-    if !tree.up(Screen::ItemUpgrade) {
-        return None;
-    }
-    let view = tree.upgrade.as_ref()?;
-    match parts.as_slice() {
-        ["Party", "Backpack"] => Some(view.backpack.len()),
-        ["GUIItemUpgrade", "InactiveWeaponSetItems" | "InactiveWeaponSetOwners"] => Some(view.inactive.len()),
-        // The equipment's slots, by slot number (the movie asks each of 0 to the count): the highest one held, and one.
-        // The movie asks each slot of 0 to the count: any length that covers every slot held lists the same items (the
-        // engine's own array is `Equipment`'s slot vector, whose length this is not).
-        ["Party", "Members", i, "Equipment"] => Some(
-            tree.members
-                .get(index(i)?)
-                .and_then(|m| m.equipment.keys().max())
-                .map_or(0, |s| usize::try_from(*s + 1).unwrap_or(0)),
-        ),
-        _ => None,
-    }
+    with_parts(path, |parts| {
+        // An item's rune slots, on any screen (the inventory's and the record's tooltips count them too).
+        if let [head @ .., "RuneSlots"] = parts {
+            return Some(
+                item_at(tree, head)
+                    .filter(|(_, used)| *used == head.len())
+                    .map_or(0, |(i, _)| i.runes.len()),
+            );
+        }
+        if !tree.up(Screen::ItemUpgrade) {
+            return None;
+        }
+        let view = tree.upgrade.as_ref()?;
+        match parts {
+            ["Party", "Backpack"] => Some(view.backpack.len()),
+            ["GUIItemUpgrade", "InactiveWeaponSetItems" | "InactiveWeaponSetOwners"] => Some(view.inactive.len()),
+            // The equipment's slots, by slot number (the movie asks each of 0 to the count): the highest one held, and one.
+            // The movie asks each slot of 0 to the count: any length that covers every slot held lists the same items (the
+            // engine's own array is `Equipment`'s slot vector, whose length this is not).
+            ["Party", "Members", i, "Equipment"] => Some(
+                tree.members
+                    .get(index(i)?)
+                    .and_then(|m| m.equipment.keys().max())
+                    .map_or(0, |s| usize::try_from(*s + 1).unwrap_or(0)),
+            ),
+            _ => None,
+        }
+    })
 }
 
 /// The world's attach or detach done: the screen's copy of the item and the backpack changed with it (the rune moved
@@ -172,21 +167,19 @@ pub fn view_changed(tree: &mut Tree, message: &str) {
         let Some(at) = view.backpack.iter().position(|i| i64::from(i.id) == rune) else {
             return;
         };
-        let parts: Vec<&str> = token.split('.').collect();
-        let empty = item_at_mut(tree, &parts)
+        let empty = item_at_mut(tree, token)
             .and_then(|i| i.runes.get(usize::try_from(slot).ok()?).map(Option::is_none))
             .unwrap_or(false);
         if !empty {
             return;
         }
         let rune = tree.upgrade.as_mut().map(|v| v.backpack.remove(at));
-        if let Some(item) = item_at_mut(tree, &parts) {
+        if let Some(item) = item_at_mut(tree, token) {
             item.runes[slot as usize] = rune;
         }
     } else if let Some(token) = name.strip_suffix(".DetachRuneFromItem") {
         let Some(&slot) = n.first() else { return };
-        let parts: Vec<&str> = token.split('.').collect();
-        let Some(rune) = item_at_mut(tree, &parts).and_then(|i| i.runes.get_mut(usize::try_from(slot).ok()?)?.take())
+        let Some(rune) = item_at_mut(tree, token).and_then(|i| i.runes.get_mut(usize::try_from(slot).ok()?)?.take())
         else {
             return;
         };

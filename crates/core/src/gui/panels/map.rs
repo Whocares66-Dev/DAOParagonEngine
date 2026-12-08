@@ -660,7 +660,7 @@ impl MapObject {
             ["Name"] => Some(self.name.clone()),
             ["WorldPositionX"] => Some(self.x.to_string()),
             ["WorldPositionY"] => Some(self.y.to_string()),
-            ["MapNoteVisible"] => Some(u8::from(self.visible).to_string()),
+            ["MapNoteVisible"] => Some(super::openers::flag(self.visible)),
             _ => None,
         }
     }
@@ -691,8 +691,8 @@ pub struct NoteView {
 impl crate::gui::tree::Tree {
     /// A path below one of the maps' roots, none for another root.
     pub(crate) fn map_path(&self, root: &str, rest: &[&str]) -> Option<Option<String>> {
+        use super::openers::{flag, index};
         let v = &self.mapview;
-        let index = |n: &str| n.parse::<usize>().ok();
         Some(match (root, rest) {
             ("Area", ["Name"]) => Some(self.area.clone()),
             ("Area", ["Minimap"]) => Some(v.map.texture.clone()),
@@ -709,7 +709,7 @@ impl crate::gui::tree::Tree {
             // (0x00B1A72C).
             ("GUIMain", ["MinimapDistance"]) => Some("36".into()),
             ("Player", ["MapZoom"]) => Some(self.map_zoom.to_string()),
-            ("Player", ["LegendVisible"]) => Some(u8::from(self.legend_visible).to_string()),
+            ("Player", ["LegendVisible"]) => Some(flag(self.legend_visible)),
             ("Player", _) => None,
             ("GameModeExplore", ["CameraPivotPositionX"]) => Some(v.pivot.0.to_string()),
             ("GameModeExplore", ["CameraPivotPositionY"]) => Some(v.pivot.1.to_string()),
@@ -730,7 +730,7 @@ impl crate::gui::tree::Tree {
                 match tail {
                     ["Object", rest @ ..] => d.object.field(rest),
                     ["Tooltip"] => Some(d.tooltip.clone()),
-                    ["ActiveQuest"] => Some(u8::from(d.active).to_string()),
+                    ["ActiveQuest"] => Some(flag(d.active)),
                     _ => None,
                 }
             }

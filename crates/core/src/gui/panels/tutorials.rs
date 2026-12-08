@@ -23,8 +23,9 @@ pub struct View {
 /// name (slots 0xC and 0x14 of the node at +0x1C), `TutorialList` (+0x58, 0x00693AD5), `Enabled` (+0x74, 0x00693B36)
 /// and `TrainingStep` (+0x8C, 0x00693B95), and the list's `TutorialList.<i>.<field>`.
 pub fn get(view: &View, rest: &[&str]) -> Option<String> {
+    use super::openers::{flag, index};
     match rest {
-        ["Enabled"] => Some(u8::from(view.enabled).to_string()),
+        ["Enabled"] => Some(flag(view.enabled)),
         ["TrainingStep"] => Some(view.training_step.to_string()),
         // The list's token: its length and head, so a change wakes the movie's observer.
         ["TutorialList"] => Some(format!(
@@ -33,7 +34,7 @@ pub fn get(view: &View, rest: &[&str]) -> Option<String> {
             view.entries.first().map_or("", |e| e.codex.as_str())
         )),
         ["TutorialList", i, field] => {
-            let e = view.entries.get(i.parse::<usize>().ok()?)?;
+            let e = view.entries.get(index(i)?)?;
             match *field {
                 "Title" => Some(e.title.clone()),
                 "Text" => Some(e.text.clone()),

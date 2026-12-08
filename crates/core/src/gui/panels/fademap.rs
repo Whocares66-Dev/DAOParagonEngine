@@ -1,9 +1,11 @@
 //! The Fade map's data (#222): the world map's `FadeMap` (the map of `fade_map.map`) and what `WorldMap.FadeMap.*`
 //! answers in the data tree. The scene's reading is at the head of the app's ui/fademap.rs, which opens it.
 
-use crate::gui::panels::world_map::{pin_view, take_pin_writes};
+use super::openers::{index, join_comma, with_parts};
+use crate::gui::panels::world_map::{pin_field, pin_view, take_pin_writes};
 use crate::gui::tree::{PinView, Tree};
 use crate::world::worldmap::{PinStatus, WorldMap};
+use std::fmt::Write;
 
 /// The Fade map as the movie reads it (`WorldMap.FadeMap.*`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -46,32 +48,21 @@ pub fn take_last_states(tree: &mut Tree, wm: &mut WorldMap) -> bool {
 pub fn get(tree: &Tree, path: &str) -> Option<Option<String>> {
     let rest = path.strip_prefix("WorldMap.FadeMap.")?;
     let view = tree.fademap.as_ref()?;
-    let parts: Vec<&str> = rest.split('.').collect();
-    Some(match parts.as_slice() {
-        ["PlayerLocation", "AreaTag"] => Some(view.player_area.clone()),
-        ["Locations"] => Some(
-            view.pins
-                .iter()
-                .map(|p| format!("{}{}", p.tag, p.state))
-                .collect::<Vec<_>>()
-                .join(","),
-        ),
-        ["Locations", n, f] => {
-            let n = n.parse::<usize>().ok()?;
-            let p = view.pins.get(n)?;
-            match *f {
-                "Name" => Some(p.name.clone()),
-                "State" => Some(p.state.to_string()),
-                // The pin's own attribute, the status before its last change (sync takes the movie's write back).
-                "LastState" => Some(view.last_states.get(n).copied().unwrap_or(0).to_string()),
-                "AreaTag" => Some(p.area.clone()),
-                "Tag" => Some(p.tag.clone()),
-                "X" => Some(p.x.to_string()),
-                "Y" => Some(p.y.to_string()),
-                _ => None,
+    with_parts(rest, |parts| {
+        Some(match parts {
+            ["PlayerLocation", "AreaTag"] => Some(view.player_area.clone()),
+            ["Locations"] => Some(join_comma(&view.pins, |out, p| write!(out, "{}{}", p.tag, p.state))),
+            ["Locations", n, f] => {
+                let n = index(n)?;
+                let p = view.pins.get(n)?;
+                match *f {
+                    // The pin's own attribute, the status before its last change (sync takes the movie's write back).
+                    "LastState" => Some(view.last_states.get(n).copied().unwrap_or(0).to_string()),
+                    _ => pin_field(p, f),
+                }
             }
-        }
-        _ => None,
+            _ => None,
+        })
     })
 }
 

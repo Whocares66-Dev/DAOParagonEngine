@@ -69,11 +69,12 @@ pub const SKILL: &str = "GUICrafting.Skill";
 
 /// A path below `GUICrafting`.
 pub fn get(view: &CraftingView, rest: &[&str]) -> Option<String> {
+    use super::openers::{flag, index};
     match rest {
         ["Skill"] => Some(view.skill.to_string()),
         ["Recipes"] => Some(view.recipes.len().to_string()),
         ["Recipes", n, tail @ ..] => {
-            let r = view.recipes.get(n.parse::<usize>().ok()?)?;
+            let r = view.recipes.get(index(n)?)?;
             match tail {
                 ["ID"] => Some(r.id.to_string()),
                 ["Name"] => Some(r.name.clone()),
@@ -84,10 +85,10 @@ pub fn get(view: &CraftingView, rest: &[&str]) -> Option<String> {
                 ["ProductIcon"] => Some(r.product_icon.clone()),
                 ["ProductDescription"] => Some(r.product_description.clone()),
                 ["ProductAbilityID"] => Some(r.product_ability.to_string()),
-                ["HaveAllIngredients"] => Some(u8::from(r.have_all()).to_string()),
+                ["HaveAllIngredients"] => Some(flag(r.have_all())),
                 ["Ingredients"] => Some(r.ingredients.len().to_string()),
                 ["Ingredients", k, field] => {
-                    let i = r.ingredients.get(k.parse::<usize>().ok()?)?;
+                    let i = r.ingredients.get(index(k)?)?;
                     match *field {
                         "Name" => Some(i.name.clone()),
                         "Icon" => Some(i.icon.clone()),

@@ -105,6 +105,14 @@ fn cleaned_or(name: &str, fallback: &str) -> String {
     if kept.is_empty() { fallback.to_owned() } else { kept }
 }
 
+/// Helper matching `<prefix>..._<n>` stems into a parsed slot and kind.
+fn stem_after_underscore<T: std::str::FromStr>(stem: &str, prefixes: &[(&str, i32)]) -> Option<(T, i32)> {
+    prefixes.iter().find_map(|&(prefix, kind)| {
+        let (_, n) = stem.strip_prefix(prefix)?.rsplit_once('_')?;
+        Some((n.parse().ok()?, kind))
+    })
+}
+
 /// The slot folder of an own save by its file stem (the stems saving.rs and the save screen name them by): `slot_<n>`
 /// is `Slot_<n>`, `autosave_<character>_<n>` is `AutoSave_<n>` and `quicksave_<character>_<n>` is `QuickSave_<n>`,
 /// `postcampaign_<character>_<n>` is `PostCampaign_<n>`, the engine's folders (`SaveGame::SlotFolder` 0x00643DD0:
@@ -113,20 +121,8 @@ pub fn slot_folder_of(file: &str) -> Option<String> {
     if let Some(n) = file.strip_prefix("slot_").and_then(|n| n.parse::<u32>().ok()) {
         return Some(format!("{}{n}", slot_prefix(0)));
     }
-    for (prefix, folder) in [
-        ("autosave_", slot_prefix(1)),
-        ("quicksave_", slot_prefix(2)),
-        ("postcampaign_", slot_prefix(3)),
-    ] {
-        if let Some(n) = file
-            .strip_prefix(prefix)
-            .and_then(|rest| rest.rsplit_once('_'))
-            .and_then(|(_, n)| n.parse::<u32>().ok())
-        {
-            return Some(format!("{folder}{n}"));
-        }
-    }
-    None
+    let (n, kind) = stem_after_underscore::<u32>(file, &[("autosave_", 1), ("quicksave_", 2), ("postcampaign_", 3)])?;
+    Some(format!("{}{n}", slot_prefix(kind)))
 }
 
 /// The end, past the last, of the manual slots `SaveLoadProxy::GatherSaves` (0x006D0A50) looks for a free one in (501,
@@ -263,10 +259,8 @@ pub fn save_game_read(
     if !has_pc_v40_header(data) || !supported() {
         return None;
     }
-    let hero = path
-        .get(..players.len())
-        .filter(|prefix| prefix.eq_ignore_ascii_case(players))
-        .and_then(|_| path[players.len()..].split_once('\\'))
+    let hero = super::openers::strip_prefix_no_case(path, players)
+        .and_then(|rest| rest.split_once('\\'))
         .map(|(hero, _)| hero.to_owned());
     let Some(hero) = hero else {
         return Some(SaveGameRead::default());
@@ -351,16 +345,7 @@ pub fn own_slot(stem: &str) -> (i32, i32) {
     if let Some(n) = stem.strip_prefix("slot_").and_then(|n| n.parse::<i32>().ok()) {
         return (n, 0);
     }
-    for (prefix, kind) in [("autosave_", 1), ("quicksave_", 2)] {
-        if let Some(n) = stem
-            .strip_prefix(prefix)
-            .and_then(|rest| rest.rsplit_once('_'))
-            .and_then(|(_, n)| n.parse::<i32>().ok())
-        {
-            return (n, kind);
-        }
-    }
-    (9000, 0)
+    stem_after_underscore::<i32>(stem, &[("autosave_", 1), ("quicksave_", 2)]).unwrap_or((9000, 0))
 }
 
 /// `SaveGame::SlotPrefix` (0x00642C70): the start of a save kind's slot folder name, as `SaveGame::SlotFolder`
@@ -395,10 +380,7 @@ pub const FOLDER_KINDS: [(&str, i32); 4] = [
 /// the prefix's length (`substr` at 0x006CE0D8).
 pub fn original_folder(name: &str) -> Option<(i32, i32)> {
     FOLDER_KINDS.into_iter().find_map(|(prefix, kind)| {
-        let rest = name
-            .get(..prefix.len())
-            .filter(|head| head.eq_ignore_ascii_case(prefix))
-            .map(|_| &name[prefix.len()..])?;
+        let rest = super::openers::strip_prefix_no_case(name, prefix)?;
         Some((kind, crate::scripting::strings::wcstol(rest)))
     })
 }
@@ -626,6 +608,7 @@ pub fn import_enabled_after_refresh(enabled: bool, heroes_left: usize) -> bool {
 impl crate::gui::tree::Tree {
     /// A path below `SaveLoad`.
     pub(crate) fn save_load_path(&self, rest: &[&str]) -> Option<String> {
+        use super::openers::{flag, index};
         let s = &self.saves;
         match rest {
             ["Mode"] => Some(s.mode.to_string()),
@@ -635,11 +618,11 @@ impl crate::gui::tree::Tree {
             // (HeroInfo +0x98, 0x006D086F), which the list here is keyed by.
             ["CurrentHero"] => Some(s.current_hero().to_owned()),
             ["CurrentHeroDir"] => Some(s.hero.clone()),
-            ["SavingEnabled"] => Some(u8::from(self.saving_enabled).to_string()),
-            ["ImportItemIssues"] => Some(u8::from(s.import_item_issues).to_string()),
+            ["SavingEnabled"] => Some(flag(self.saving_enabled)),
+            ["ImportItemIssues"] => Some(flag(s.import_item_issues)),
             ["SaveFileList" | "HeroList"] => Some(String::new()),
-            ["SaveFileList", n, tail @ ..] => s.files.get(n.parse::<usize>().ok()?)?.field(tail),
-            ["HeroList", n, tail @ ..] => s.heroes.get(n.parse::<usize>().ok()?)?.field(tail),
+            ["SaveFileList", n, tail @ ..] => s.files.get(index(n)?)?.field(tail),
+            ["HeroList", n, tail @ ..] => s.heroes.get(index(n)?)?.field(tail),
             _ => None,
         }
     }

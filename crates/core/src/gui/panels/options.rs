@@ -333,20 +333,27 @@ pub fn full_screen_mode(listed: &[ListedMode], want: (u32, u32), desktop_refresh
     Some(*nearest.map_or(first, |n| n.0))
 }
 
-/// An ini's `Section.Key` values.
-pub fn parse(text: &str) -> Values {
-    let mut out = Values::new();
-    let mut section = String::new();
+/// Shared INI line walker yielding `(section, key, value)` for non-empty sections.
+fn scan_ini(text: &str, trim_section: bool, mut on_entry: impl FnMut(&str, &str, &str)) {
+    let mut section = "";
     for line in text.lines() {
         let line = line.trim();
         if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            section = name.to_owned();
+            section = if trim_section { name.trim() } else { name };
         } else if let Some((k, v)) = line.split_once('=')
             && !section.is_empty()
         {
-            out.insert(format!("{section}.{}", k.trim()), v.trim().to_owned());
+            on_entry(section, k.trim(), v.trim());
         }
     }
+}
+
+/// An ini's `Section.Key` values.
+pub fn parse(text: &str) -> Values {
+    let mut out = Values::new();
+    scan_ini(text, false, |section, k, v| {
+        out.insert(format!("{section}.{k}"), v.to_owned());
+    });
     out
 }
 
@@ -365,15 +372,14 @@ const UNASSIGNED: &str = "(UNASSIGNED)";
 /// value wholly inside one pair of single or double quotes loses them, and at most one unit fewer than the buffer is
 /// kept.
 pub fn profile_value(raw: &str) -> String {
-    let mut chars: Vec<char> = raw.chars().collect();
-    if let [open @ ('"' | '\''), inner @ .., close] = chars.as_slice()
-        && open == close
-    {
-        chars = inner.to_vec();
-    }
+    let stripped = raw
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .or_else(|| raw.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
+        .unwrap_or(raw);
     let mut units = 0;
-    chars
-        .into_iter()
+    stripped
+        .chars()
         .take_while(|c| {
             units += c.len_utf16();
             units < PROFILE_BUFFER
@@ -399,29 +405,23 @@ fn read_ini_string(raw: &str) -> Option<String> {
 /// read fails keeps its start value (the exe writes that value back into the file, 0x005DE50F; Paragon never writes the
 /// game's file, so it is left out here).
 fn load_group_from_ini(text: &str) -> Values {
-    let names = || DEFAULTS.iter().map(|d| d.1).chain(KEPT_EXTRA.iter().copied());
     let mut out = Values::new();
     let mut seen = std::collections::HashSet::new();
-    let mut section = String::new();
-    for line in text.lines() {
-        let line = line.trim();
-        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            section = name.trim().to_owned();
-        } else if let Some((k, v)) = line.split_once('=')
-            && !section.is_empty()
-        {
-            let key = format!("{section}.{}", k.trim());
-            if !seen.insert(key.to_lowercase()) {
-                continue;
-            }
-            if let Some(value) = read_ini_string(v.trim()) {
-                let name = names()
-                    .find(|n| n.eq_ignore_ascii_case(&key))
-                    .map_or(key, str::to_owned);
-                out.insert(name, value);
-            }
+    scan_ini(text, true, |section, k, v| {
+        let key = format!("{section}.{k}");
+        if !seen.insert(key.to_lowercase()) {
+            return;
         }
-    }
+        if let Some(value) = read_ini_string(v) {
+            let name = DEFAULTS
+                .iter()
+                .map(|d| d.1)
+                .chain(KEPT_EXTRA.iter().copied())
+                .find(|n| n.eq_ignore_ascii_case(&key))
+                .map_or(key, str::to_owned);
+            out.insert(name, value);
+        }
+    });
     out
 }
 
@@ -531,15 +531,19 @@ impl Options {
         }
     }
 
+    /// Option text parsed as `u32`, `0` where missing or unparseable.
+    fn parse_u32(&self, option: &str) -> u32 {
+        self.text(option).and_then(|t| t.trim().parse().ok()).unwrap_or(0)
+    }
+
     /// The mode `ApplyChangedOptions` (0x005E1370, 0x005E2232-0x005E2262) and the graphics' start
     /// (`EclipseGame::InitializeGraphics` 0x0040E4F0, 0x0040E588-0x0040E5B0) give the device: ResolutionWidth (+0x420)
     /// and ResolutionHeight (+0x430) as read (`SmartData::Attribute::Get`, a number of the text, 0 where it is none),
     /// windowed where FullScreen (+0x410) is 0.
     pub fn display_mode(&self) -> DisplayMode {
-        let n = |k: &str| self.text(k).and_then(|t| t.trim().parse::<u32>().ok()).unwrap_or(0);
         DisplayMode {
-            width: n("VideoOptions.ResolutionWidth"),
-            height: n("VideoOptions.ResolutionHeight"),
+            width: self.parse_u32("VideoOptions.ResolutionWidth"),
+            height: self.parse_u32("VideoOptions.ResolutionHeight"),
             windowed: self.number("VideoOptions.FullScreen") == 0.0,
         }
     }
@@ -560,6 +564,7 @@ impl Options {
 
     /// The options' file text: the keys that differ from the game's.
     fn ini_text(&self) -> String {
+        use std::fmt::Write;
         let mut text = String::new();
         let mut section = "";
         let mut keys: Vec<(&String, &String)> = self
@@ -575,9 +580,9 @@ impl Options {
             let (s, name) = k.split_once('.').unwrap_or(("", k));
             if s != section {
                 section = s;
-                text.push_str(&format!("[{s}]\n"));
+                let _ = writeln!(text, "[{s}]");
             }
-            text.push_str(&format!("{name}={v}\n"));
+            let _ = writeln!(text, "{name}={v}");
         }
         text
     }
@@ -603,13 +608,7 @@ impl Options {
 
     /// The resolutions listed: the stand-ins and the current one.
     fn resolutions(&self) -> Vec<(u32, u32)> {
-        let mut list = RESOLUTIONS.to_vec();
-        let current = self.size();
-        if !list.contains(&current) {
-            list.push(current);
-            list.sort_unstable();
-        }
-        list
+        with_current(&RESOLUTIONS, self.size())
     }
 
     /// The size the game makes its window's client area at start: `PlatformWin32` slot 3 (0x00416760) creates the
@@ -618,13 +617,10 @@ impl Options {
     /// dev/GUI.md), and the device's windowed reset (0x00865B40) keeps it at least 200 by 200. The interface's movies
     /// are laid out against it (NoScale, 0x005111B0), so the window's size is what sets how large they look.
     pub fn resolution(&self) -> (u32, u32) {
-        let n = |k: &str| {
-            self.text(k)
-                .and_then(|t| t.trim().parse::<u32>().ok())
-                .unwrap_or(0)
-                .max(200)
-        };
-        (n("VideoOptions.ResolutionWidth"), n("VideoOptions.ResolutionHeight"))
+        (
+            self.parse_u32("VideoOptions.ResolutionWidth").max(200),
+            self.parse_u32("VideoOptions.ResolutionHeight").max(200),
+        )
     }
 
     /// Whether the game waits for the display's refresh: `VideoOptions.UseVSync`, kept by `ApplyVideoSelections`
@@ -686,17 +682,12 @@ impl Options {
 
     /// The anti-aliasing levels listed: the stand-ins and the current one.
     fn samples(&self) -> Vec<i32> {
-        let mut list = SAMPLES.to_vec();
-        let current = self.number("VideoOptions.AntialiasingLevel") as i32;
-        if !list.contains(&current) {
-            list.push(current);
-            list.sort_unstable();
-        }
-        list
+        with_current(&SAMPLES, self.number("VideoOptions.AntialiasingLevel") as i32)
     }
 
     /// `ClientOptions.<rest>` as the movie reads it.
     pub fn get(&self, rest: &[&str]) -> Option<String> {
+        use super::openers::index;
         match rest {
             [SCREEN_RES_INDEX] => self.values.get(SCREEN_RES_INDEX).cloned().or_else(|| {
                 self.resolutions()
@@ -705,7 +696,7 @@ impl Options {
                     .map(|i| i.to_string())
             }),
             ["ScreenResList", n] => {
-                let (w, h) = *self.resolutions().get(n.parse::<usize>().ok()?)?;
+                let (w, h) = *self.resolutions().get(index(n)?)?;
                 Some(format!("{w} x {h}"))
             }
             [ANTIALIAS_INDEX] => self.values.get(ANTIALIAS_INDEX).cloned().or_else(|| {
@@ -714,7 +705,7 @@ impl Options {
                     .position(|s| *s == self.number("VideoOptions.AntialiasingLevel") as i32)
                     .map(|i| i.to_string())
             }),
-            ["AntialiasList", n] => self.samples().get(n.parse::<usize>().ok()?).map(i32::to_string),
+            ["AntialiasList", n] => self.samples().get(index(n)?).map(i32::to_string),
             [section, key] => self.text(&format!("{section}.{key}")).map(str::to_owned),
             _ => None,
         }
@@ -897,6 +888,16 @@ impl Options {
     }
 }
 
+/// `base` plus `current` inserted in ascending order if not already present.
+fn with_current<T: Copy + Ord>(base: &[T], current: T) -> Vec<T> {
+    let mut list = base.to_vec();
+    if !list.contains(&current) {
+        list.push(current);
+        list.sort_unstable();
+    }
+    list
+}
+
 /// The options screen as its movie reads it: the client's options below `ClientOptions` (`CClientOptions`, [`Options`])
 /// and the key list of the Controls tab below `InputMappings` (`Eclipse::GroupedInputMappings`: per action its
 /// `Description` +0x78, `PrimaryMappedKey` +0xA0, `SecondaryMappedKey` +0xC8 and the two remapping switches +0x58,
@@ -931,7 +932,7 @@ impl crate::gui::tree::Tree {
                     .into_iter()
                     .find(|a| a.name() == *name)
                     .is_some_and(|a| self.remapping.flag(a, slot));
-                Some(u8::from(waiting).to_string())
+                Some(super::openers::flag(waiting))
             }
             ["RemappingError"] => Some(self.remapping_error.clone()),
             _ => None,

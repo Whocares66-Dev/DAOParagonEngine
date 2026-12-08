@@ -79,6 +79,21 @@ fn is_crafting_item(item: &ItemView) -> bool {
         .is_some_and(|at| item.tag[..at].encode_utf16().count() == CRAFTING_TAG_MARK_AT)
 }
 
+fn item_included(item: &ItemView, filter: ItemFilter, known_recipes: &[i32]) -> bool {
+    filter.accepts(item) && !(item.base_item == BASE_ITEM_RECIPE && known_recipes.contains(&item.recipe))
+}
+
+/// One entry of an inventory or store item view (`GroupSize`, `AbilityInstance`, `Item.*`).
+pub(super) fn item_entry(item: &ItemView, instance: Option<&crate::gui::views::Slot>, tail: &[&str]) -> Option<String> {
+    match tail {
+        ["AbilityInstance"] => Some(instance.map_or(0, |s| s.ability).to_string()),
+        ["AbilityInstance", field @ ..] => crate::gui::tree::Tree::slot(instance?, field),
+        ["GroupSize"] => Some(item.group_size.max(1).to_string()),
+        ["Item", field @ ..] => item.field(field),
+        _ => None,
+    }
+}
+
 /// The entry an item makes is `Entry::Entry(item, count)` (0x007F8800), from the build at 0x007FB8E2; a tab's choice is
 /// `SetFilterByKey` (0x007FBBD0) over `SetFilter` (0x007FBBB0), which rebuilds the list. The entries are read back by
 /// `GetEntry` (0x007F85C0) and `GetEntryCount` (0x007F89C0), as the data tree's paths `GUIStore.StoreView.<n>.Item` and
@@ -106,7 +121,7 @@ pub fn refresh(
     for item in items
         .into_iter()
         .rev()
-        .filter(|i| filter.accepts(i) && !(i.base_item == BASE_ITEM_RECIPE && known_recipes.contains(&i.recipe)))
+        .filter(|i| item_included(i, filter, known_recipes))
     {
         let group = item.stacking_group;
         // Whichever branch, the newest entry's AbilityInstance is then looked up by this item's ability and tag.
@@ -161,7 +176,7 @@ pub fn gui_inventory_on_show(
         items
             .iter()
             .rev()
-            .filter(|i| filter.accepts(i) && !(i.base_item == BASE_ITEM_RECIPE && known_recipes.contains(&i.recipe)))
+            .filter(|i| item_included(i, filter, known_recipes))
             .filter(|i| {
                 let group = i.stacking_group;
                 let new_entry = grouping_off || group == 0 || last != Some(group);

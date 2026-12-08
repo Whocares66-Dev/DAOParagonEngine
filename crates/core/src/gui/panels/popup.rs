@@ -137,13 +137,14 @@ fn set_popup_data(written: &mut HashMap<String, String>, data: &PopupData) {
     };
     set("NumButtons", buttons.to_string());
     set("DialogBoxText", data.message.clone());
-    for (i, label) in data.labels.iter().enumerate() {
-        set(&format!("Label{i}"), label.clone());
+    for (i, (label, callback)) in data.labels.iter().zip(&data.callbacks).enumerate() {
+        set(["Label0", "Label1", "Label2", "Label3"][i], label.clone());
+        set(
+            ["Callback0", "Callback1", "Callback2", "Callback3"][i],
+            callback.clone(),
+        );
     }
-    for (i, callback) in data.callbacks.iter().enumerate() {
-        set(&format!("Callback{i}"), callback.clone());
-    }
-    set("InputBox", u8::from(data.input).to_string());
+    set("InputBox", super::openers::flag(data.input));
     set("InputText", data.input_text.clone());
 }
 

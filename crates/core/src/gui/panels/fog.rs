@@ -329,21 +329,15 @@ impl Grid {
         let clip_unit = MASK as f64 / CLIP_SCALE;
         let side = f64::from(scale) * clip_unit;
         let reach = (side * std::f64::consts::SQRT_2 / 2.0).ceil() as i64 + 1;
-        let sample = |u: f64, v: f64| -> f64 {
+        let sample = |u: f64, v: f64| {
             // Bilinear, clamped at the edge, with the texel centres half a texel in.
-            let (fx, fy) = (u * brush_w as f64 - 0.5, v * brush_h as f64 - 0.5);
-            let (x0, y0) = (fx.floor(), fy.floor());
-            let (tx, ty) = (fx - x0, fy - y0);
-            let at = |x: f64, y: f64| {
-                let (x, y) = (
-                    (x as i64).clamp(0, brush_w as i64 - 1),
-                    (y as i64).clamp(0, brush_h as i64 - 1),
-                );
-                f64::from(brush[y as usize * brush_w + x as usize])
-            };
-            let top = at(x0, y0) * (1.0 - tx) + at(x0 + 1.0, y0) * tx;
-            let bottom = at(x0, y0 + 1.0) * (1.0 - tx) + at(x0 + 1.0, y0 + 1.0) * tx;
-            top * (1.0 - ty) + bottom * ty
+            sample_bilinear(
+                brush_w,
+                brush_h,
+                u * brush_w as f64 - 0.5,
+                v * brush_h as f64 - 0.5,
+                |x, y| f64::from(brush[y * brush_w + x]),
+            )
         };
         // x over the width (+0x18) outer, 0x007C9C9E..0x007C9D06; y over the height (+0x1C) inner,
         // 0x007C9CAC..0x007C9CF3; the stamp at 0x007C9CE1.
@@ -388,6 +382,21 @@ impl Grid {
     }
 }
 
+/// Clamped bilinear sample of a `w` by `h` grid at pixel coordinates `(fx, fy)`.
+fn sample_bilinear(w: usize, h: usize, fx: f64, fy: f64, at: impl Fn(usize, usize) -> f64) -> f64 {
+    let (x0, y0) = (fx.floor(), fy.floor());
+    let (tx, ty) = (fx - x0, fy - y0);
+    let clamped = |x: f64, y: f64| {
+        at(
+            (x as i64).clamp(0, w as i64 - 1) as usize,
+            (y as i64).clamp(0, h as i64 - 1) as usize,
+        )
+    };
+    let top = clamped(x0, y0) * (1.0 - tx) + clamped(x0 + 1.0, y0) * tx;
+    let bottom = clamped(x0, y0 + 1.0) * (1.0 - tx) + clamped(x0 + 1.0, y0 + 1.0) * tx;
+    top * (1.0 - ty) + bottom * ty
+}
+
 /// The map's picture shown through the mask: the `cw` by `ch` top left corner of a `pw` by `ph` RGBA picture (the part
 /// of its texture the map fills), each pixel's alpha times the mask's (256 by 256 RGBA, bilinear) there.
 ///
@@ -400,20 +409,14 @@ pub fn compose(mask: &[u8], picture: &[u8], pw: usize, ph: usize, cw: usize, ch:
     if pw == 0 || ph == 0 || picture.len() < pw * ph * 4 || mask.len() < MASK * MASK * 4 {
         return out;
     }
-    let alpha = |x: f64, y: f64| -> f64 {
-        let (fx, fy) = (x * MASK as f64 / cw as f64 - 0.5, y * MASK as f64 / ch as f64 - 0.5);
-        let (x0, y0) = (fx.floor(), fy.floor());
-        let (tx, ty) = (fx - x0, fy - y0);
-        let at = |x: f64, y: f64| {
-            let (x, y) = (
-                (x as i64).clamp(0, MASK as i64 - 1),
-                (y as i64).clamp(0, MASK as i64 - 1),
-            );
-            f64::from(mask[(y as usize * MASK + x as usize) * 4 + 3])
-        };
-        let top = at(x0, y0) * (1.0 - tx) + at(x0 + 1.0, y0) * tx;
-        let bottom = at(x0, y0 + 1.0) * (1.0 - tx) + at(x0 + 1.0, y0 + 1.0) * tx;
-        top * (1.0 - ty) + bottom * ty
+    let alpha = |x: f64, y: f64| {
+        sample_bilinear(
+            MASK,
+            MASK,
+            x * MASK as f64 / cw as f64 - 0.5,
+            y * MASK as f64 / ch as f64 - 0.5,
+            |mx, my| f64::from(mask[(my * MASK + mx) * 4 + 3]),
+        )
     };
     for y in 0..ch {
         for x in 0..cw {
