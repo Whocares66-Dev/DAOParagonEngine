@@ -261,20 +261,16 @@ pub(in crate::scripting) fn freeze_statues(mut statues: Query<&mut AnimationPlay
 /// `OnDeathblowAttackEvent` 0x006AABB0 and `OnAnimEventDeathblowDieMerge` 0x006BFC80, `Play(row, 1.0, -1.0, 0)`), each
 /// at the blend code -1.0. Of several asks of one creature in a frame the last is played, the kinds in this order.
 ///
-/// Exclusive: the play is core's (`CCObject::Play`, a draw of the C runtime's `rand()` for the pause among it). Each
-/// creature asked in turn: its clips loaded and its step's lengths and events read, the play made over the whole world,
-/// then the clip played on its body.
-pub(in crate::scripting) fn play_rows(world: &mut World, bodies: &mut SystemState<PlayBodies>) {
-    let Some(install) = crate::world::level::Install::of(world) else {
-        return;
-    };
-    if !rules::has_rules(world) {
-        return;
-    }
+/// Each creature is played in query order, preserving the pause speed's random draws. The row play reads and
+/// writes its rules through direct resources and components.
+pub(in crate::scripting) fn play_rows(
+    install: Option<Res<crate::world::level::Install>>,
+    mut b: PlayBodies,
+    mut rules: RowRules,
+) {
+    let Some(install) = install else { return };
+    let install = install.0.as_ref();
     let (asked, creatures) = {
-        let Ok(mut b) = bodies.get_mut(world) else {
-            return;
-        };
         // Each ask with the blend code it plays at: the fifth of the clip, the jump (-1.0), or `SetCombatTrees`' replay
         // rate.
         let fifth = paragon_core::game::performing::BLEND_CODE_FIFTH;
@@ -310,7 +306,7 @@ pub(in crate::scripting) fn play_rows(world: &mut World, bodies: &mut SystemStat
             .collect();
         (asked, creatures)
     };
-    let data = InstallData::new(&install, None);
+    let data = InstallData::new(install, None);
     for (entity, object) in creatures {
         let Some((row, code)) = asked
             .iter()
@@ -324,9 +320,6 @@ pub(in crate::scripting) fn play_rows(world: &mut World, bodies: &mut SystemStat
         // `HasAnimation`), the chain of lengths its step (`AnimationStepLength`) sums where the fade is a code, and the
         // step's clip events of each row of the chain.
         let (own, replacement, lengths, events, trees) = {
-            let Ok(mut b) = bodies.get_mut(world) else {
-                return;
-            };
             let Ok((_, _, mut performer, _, _, graph, rest, tree)) = b.creatures.get_mut(entity) else {
                 continue;
             };
@@ -335,7 +328,7 @@ pub(in crate::scripting) fn play_rows(world: &mut World, bodies: &mut SystemStat
             let pause_length = || {
                 install
                     .anim_clip(tree.appearance, tree.gender, 1)
-                    .and_then(|f| paragon_data::animation_clips::read_clip(&install, &f).ok())
+                    .and_then(|f| paragon_data::animation_clips::read_clip(install, &f).ok())
                     .map_or(0.0, |c| c.length)
             };
             let pause_node = performer.pause;
@@ -344,7 +337,7 @@ pub(in crate::scripting) fn play_rows(world: &mut World, bodies: &mut SystemStat
                     Some((pause_node, pause_length()))
                 } else {
                     load_row(
-                        &install,
+                        install,
                         &mut b.graphs,
                         &mut b.clip_assets,
                         graph,
@@ -373,16 +366,15 @@ pub(in crate::scripting) fn play_rows(world: &mut World, bodies: &mut SystemStat
                 .chain(lengths.keys().copied())
                 .flat_map(|r| STEP_EVENTS.map(|id| (r, id)))
                 .map(|(r, id)| {
-                    let ms = row_file(&install, *tree, &performer, r)
-                        .and_then(|(file, _)| clip_event_ms(&install, &file, id as u32));
+                    let ms = row_file(install, *tree, &performer, r)
+                        .and_then(|(file, _)| clip_event_ms(install, &file, id as u32));
                     ((r, id), ms)
                 })
                 .collect();
             (own, replacement, lengths, events, trees)
         };
         let played = {
-            let w = rules::rules_mut(world);
-            let killer = paragon_core::game::effects::death::killer_rows(w, object);
+            let killer = rules.killer_rows(object);
             let events = |r: i32, id: i32| events.get(&(r, id)).copied().flatten();
             let step_ms = |r: i32| {
                 paragon_core::animation::animation_step_length(
@@ -400,9 +392,10 @@ pub(in crate::scripting) fn play_rows(world: &mut World, bodies: &mut SystemStat
             // The code -2.0 fades over a fifth of the step; -1.0 is the weight jumping at once (`CCCreature::Play`).
             let blend_code = code;
             let has = |r: i32| (r == row && own.is_some()) || replacement.is_some_and(|(alt, _)| r == alt);
-            paragon_core::animation::play::play(
-                w,
+            rules.play(
+                &mut b.commands,
                 &data,
+                trees.as_ref(),
                 object,
                 row,
                 1.0,
@@ -421,9 +414,6 @@ pub(in crate::scripting) fn play_rows(world: &mut World, bodies: &mut SystemStat
             (Some(c), _) if played.row == row => (row, c),
             (_, Some((r, c))) => (r, c),
             _ => continue,
-        };
-        let Ok(mut b) = bodies.get_mut(world) else {
-            return;
         };
         let Ok((_, _, mut performer, mut player, mut transitions, graph, rest, tree)) = b.creatures.get_mut(entity)
         else {
@@ -454,7 +444,7 @@ pub(in crate::scripting) fn play_rows(world: &mut World, bodies: &mut SystemStat
                 |r| body_animation_loops(&data, trees.as_ref(), r),
                 |r| {
                     load_row(
-                        &install,
+                        install,
                         &mut b.graphs,
                         &mut b.clip_assets,
                         graph,
@@ -476,6 +466,100 @@ pub(in crate::scripting) fn play_rows(world: &mut World, bodies: &mut SystemStat
     }
 }
 
+/// The rules touched by a row play, split so playback does not borrow the whole world.
+#[derive(SystemParam)]
+pub(in crate::scripting) struct RowRules<'w, 's> {
+    rules: rules::Rules<'w, 's>,
+    table: Res<'w, paragon_core::world::state::object_table::Objects>,
+    effects: Query<'w, 's, &'static paragon_core::world::state::effects_holder::Effects>,
+    random: ResMut<'w, paragon_core::random::Randoms>,
+    requests: Query<'w, 's, &'static mut paragon_core::animation::play::Requests>,
+    looks: Query<'w, 's, &'static mut paragon_core::animation::looking::LookAtWrites>,
+}
+
+impl RowRules<'_, '_> {
+    fn killer_rows(&self, object: u32) -> Option<(i32, i32)> {
+        let own = self.rules.creature(object)?;
+        let effects = self.effects.get(self.table.entity(object)?).ok()?;
+        // EFFECT_TYPE_DEATH, including invalid entries as core's killer_rows does.
+        let killer = effects
+            .with_invalid()
+            .iter()
+            .find(|e| e.kind == 7)
+            .and_then(|e| self.rules.creature(e.creator));
+        Some((
+            paragon_core::animation::get_deathblow_attack_animation_id(own.combat.weapon_set()),
+            killer.map_or(0, |k| {
+                paragon_core::animation::get_killer_death_animation(k.combat.weapon_set())
+            }),
+        ))
+    }
+
+    /// `animation::play::play` over the row player's direct resources and components.
+    fn play(
+        &mut self,
+        commands: &mut Commands,
+        data: &dyn paragon_core::world::game::Data,
+        trees: Option<&paragon_core::animation::trees::TreeSet>,
+        object: u32,
+        row: i32,
+        speed: f32,
+        blend: f32,
+        animation: &paragon_core::animation::play::Animation,
+    ) -> Option<paragon_core::animation::play::Played> {
+        let blend = if blend <= -2.0 {
+            1000.0 / paragon_core::game::performing::blend_length((animation.step_ms)(row), blend) as f32
+        } else {
+            blend
+        };
+        let entity = self.table.entity(object);
+        if paragon_core::animation::play::is_request_row(data, row) {
+            if let Some(entity) = entity {
+                let loops = body_animation_loops(data, trees, row);
+                if let Ok(mut requests) = self.requests.get_mut(entity) {
+                    requests.queue_play_request(row, loops, speed);
+                } else {
+                    commands
+                        .entity(entity)
+                        .entry::<paragon_core::animation::play::Requests>()
+                        .or_default()
+                        .and_modify(move |mut requests| requests.queue_play_request(row, loops, speed));
+                }
+            }
+            return None;
+        }
+        let creature = self
+            .rules
+            .get(object)
+            .is_some_and(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature);
+        let played = if (animation.has)(row) {
+            animation.base.then(|| {
+                let speed = if row == paragon_core::game::performing::PAUSE_ROW {
+                    speed + (f64::from(self.random.crt_rand() % 90) / 100.0 - 0.45) as f32
+                } else {
+                    speed
+                };
+                paragon_core::animation::play::Played { row, speed, blend }
+            })
+        } else {
+            let row = paragon_core::animation::rows::play_target(data, row, creature, animation.has)?;
+            Some(paragon_core::animation::play::Played { row, speed, blend })
+        };
+        if creature && let Some(entity) = entity {
+            if let Ok(mut look) = self.looks.get_mut(entity) {
+                look.resume();
+            } else {
+                commands
+                    .entity(entity)
+                    .entry::<paragon_core::animation::looking::LookAtWrites>()
+                    .or_default()
+                    .and_modify(|mut look| look.resume());
+            }
+        }
+        played
+    }
+}
+
 /// The clip events `AnimationStepLength` (0x006957A0) asks of a row's clip: 0x1F (the killer's deathblow attack row's
 /// length added) and 0x20 (the killer's death row's), read before the play ([`play_rows`]).
 const STEP_EVENTS: [i32; 2] = [0x1f, 0x20];
@@ -483,6 +567,7 @@ const STEP_EVENTS: [i32; 2] = [0x1f, 0x20];
 /// What [`play_rows`] reads the asks from and plays them with: the messages, the graphs, the clips and the bodies.
 #[derive(SystemParam)]
 pub(in crate::scripting) struct PlayBodies<'w, 's> {
+    commands: Commands<'w, 's>,
     asked: MessageReader<'w, 's, PlayRow>,
     pauses: MessageReader<'w, 's, paragon_core::animation::play::PausePlay>,
     asked_now: MessageReader<'w, 's, PlayRowNow>,
@@ -517,56 +602,36 @@ pub(in crate::scripting) struct PlayBodies<'w, 's> {
 /// active and its playing animation is not 0 (`paragon_core::animation::play::Requests::update_movement`; none with no
 /// [`ClipSet`]).
 ///
-/// Exclusive: the requests are core's. The playing rows are read from the bodies first, the requests updated, then
-/// their clips started and stopped.
-pub(in crate::scripting) fn animation_requests(world: &mut World, bodies: &mut SystemState<RequestBodies>) {
-    let (Some(install), Some(dt)) = (
-        crate::world::level::Install::of(world),
-        world.get_resource::<Time>().map(Time::delta_secs),
-    ) else {
-        return;
-    };
-    if !rules::has_rules(world) || !rules::rules(world).any_animation_requests() {
+/// The playing rows are read from the bodies, then the requests and their clips are updated directly.
+pub(in crate::scripting) fn animation_requests(
+    install: Option<Res<crate::world::level::Install>>,
+    time: Res<Time>,
+    mut b: RequestBodies,
+    mut requests: Query<(
+        &mut paragon_core::animation::play::Requests,
+        Option<&paragon_core::world::state::activity::Activity>,
+    )>,
+) {
+    let Some(install) = install else { return };
+    let install = install.0.as_ref();
+    let dt = time.delta_secs();
+    if requests.is_empty() {
         return;
     }
-    // Each body's playing row: GetPlayingAnimation 0x006956B0, the recorded +0x13C, 0 without a base.
-    let playing: Vec<(Entity, u32, i32)> = {
-        let Ok(b) = bodies.get_mut(world) else {
-            return;
-        };
-        b.creatures
-            .iter()
-            .filter_map(|(entity, draws, .., set)| {
-                let recorded = set.and_then(|_| b.rows.of(entity)).map(PlayingRows::current);
-                Some((
-                    entity,
-                    b.ids.get(draws.0).ok()?.0,
-                    paragon_core::animation::play::get_playing_animation(recorded),
-                ))
-            })
-            .collect()
-    };
-    let w = rules::rules_mut(world);
-    let mut steps = Vec::new();
-    for (entity, object, playing) in playing {
-        let active = w.activity(object).is_some_and(|o| o.active);
-        let Some(requests) = w.animation_requests_mut(object) else {
+    let data = InstallData::new(install, None);
+    for (entity, draws, mut performer, mut player, graph, rest, tree, set) in &mut b.creatures {
+        let Ok((mut requests, activity)) = requests.get_mut(draws.0) else {
             continue;
         };
-        steps.push((entity, requests.update_movement(active, Some(playing), dt)));
-    }
-    let Ok(mut b) = bodies.get_mut(world) else {
-        return;
-    };
-    for (entity, steps) in steps {
-        let Ok((_, _, mut performer, mut player, graph, rest, tree, _)) = b.creatures.get_mut(entity) else {
-            continue;
-        };
+        let recorded = set.and_then(|_| b.rows.of(entity)).map(PlayingRows::current);
+        let playing = paragon_core::animation::play::get_playing_animation(recorded);
+        let active = activity.is_some_and(|o| o.active);
+        let steps = requests.update_movement(active, Some(playing), dt);
         for step in steps {
             match step {
                 paragon_core::animation::play::RequestStep::Start { row, speed } => {
                     let Some((node, _)) = load_row(
-                        &install,
+                        install,
                         &mut b.graphs,
                         &mut b.clip_assets,
                         graph,
@@ -580,7 +645,7 @@ pub(in crate::scripting) fn animation_requests(world: &mut World, bodies: &mut S
                     let playing = player.play(node);
                     playing.set_speed(speed).set_weight(1.0);
                     let trees = b.rows.of(entity).map(PlayingRows::trees);
-                    if body_animation_loops(&InstallData::new(&install, None), trees, row) {
+                    if body_animation_loops(&data, trees, row) {
                         playing.repeat();
                     }
                 }
@@ -613,8 +678,6 @@ pub(in crate::scripting) struct RequestBodies<'w, 's> {
             Option<&'static ClipSet>,
         ),
     >,
-    /// The ids of the objects the bodies draw.
-    ids: Query<'w, 's, &'static ObjectId>,
     rows: crate::creature::clipset::Rows<'w, 's>,
 }
 
@@ -702,6 +765,59 @@ mod tests {
     use paragon_core::math::Vec3;
     use paragon_core::world::creature::setters::set_is_statue;
     use paragon_core::world::state::object::ObjectType;
+
+    struct RowData;
+
+    impl paragon_core::world::game::Data for RowData {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {
+            (table == paragon_core::tables::anim_base::ID && column == "Type" && row == 50).then_some(2)
+        }
+    }
+
+    /// Multiple plays before a deferred flush must keep every request and resume, and draw the pause speed exactly
+    /// as core does, including when the components do not exist at the beginning of the system.
+    #[test]
+    fn direct_row_rules_match_core_plays() {
+        use bevy::ecs::system::RunSystemOnce;
+        let make = || {
+            let mut world = paragon_core::world::World::default();
+            let object = world.add(ObjectType::Creature, "c", "", world.module(), Vec3::ZERO);
+            (world, object)
+        };
+        let (mut expected, object) = make();
+        let (made, actual_object) = make();
+        assert_eq!(object, actual_object);
+        let animation = || paragon_core::animation::play::Animation {
+            base: true,
+            has: &|_| true,
+            step_ms: &|_| 1000,
+        };
+        let rows = [1, 50, 1, 50, 5];
+        let wanted: Vec<_> = rows
+            .into_iter()
+            .map(|row| {
+                paragon_core::animation::play::play(&mut expected, &RowData, object, row, 1.0, -2.0, &animation())
+            })
+            .collect();
+        let mut app = App::new();
+        rules::rules_into(app.world_mut(), made);
+        let actual = app
+            .world_mut()
+            .run_system_once(move |mut rules: RowRules, mut commands: Commands| {
+                rows.into_iter()
+                    .map(|row| rules.play(&mut commands, &RowData, None, object, row, 1.0, -2.0, &animation()))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap();
+        assert_eq!(actual, wanted);
+        let actual = rules::rules(app.world());
+        assert_eq!(actual.animation_requests(object), expected.animation_requests(object));
+        assert_eq!(
+            actual.look_at_written(object).unwrap().resumes(),
+            expected.look_at_written(object).unwrap().resumes()
+        );
+        assert_eq!(actual.random(), expected.random());
+    }
 
     /// When a creature's command ends, its next twitch pass (`UpdateIdleTwitch` 0x006AB6E0, at its turn) shall take the
     /// roll of its countdown that the end owes it (`EndShared` 0x00746900 calls `ResetTwitchCountdown` 0x006A59D0),

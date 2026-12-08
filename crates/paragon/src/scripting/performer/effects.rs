@@ -420,7 +420,7 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
         }
         // The clip shown so far raises the ability impacts it has passed (event 7 -> 0x006AF430), before a step's end
         // hands over to the next clip.
-        if !raise_impacts(world, poses, entity, object, &data, now) {
+        if !raise_impacts(world, entity, object, &data, now) {
             continue 'creatures;
         }
         // The effect command's top effect, as `CSSubActionHandler::ExecuteEffect` (0x007AAC10) fills its cast record
@@ -901,7 +901,7 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
             (None, None) => {}
         }
         // A clip begun this tick raises its impacts at 0 s at once (Werewolf A's Overwhelm has one at 0.00 s).
-        if !raise_impacts(world, poses, entity, object, &data, now) {
+        if !raise_impacts(world, entity, object, &data, now) {
             continue 'creatures;
         }
         // Sub-action 51 answers 1 with no effect left to show and its end clip played (0x007AB5D8-0x007AB7F0: no type
@@ -952,30 +952,15 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
 
 /// The ability impacts the creature's pose has passed raised ([`raise_pose_impacts`]): the pose taken from its
 /// performer for the rule over the whole world, and put back. False where the creature's body is no longer the pass's.
-fn raise_impacts(
-    world: &mut World,
-    poses: &mut SystemState<Poses>,
-    entity: Entity,
-    object: u32,
-    data: &InstallData<'_>,
-    now: f32,
-) -> bool {
-    let mut pose = {
-        let Ok(mut p) = poses.get_mut(world) else {
-            return false;
-        };
-        let Ok((_, _, mut performer, ..)) = p.creatures.get_mut(entity) else {
-            return false;
-        };
-        performer.pose.take()
+fn raise_impacts(world: &mut World, entity: Entity, object: u32, data: &InstallData<'_>, now: f32) -> bool {
+    let Some(mut performer) = world.get_mut::<Performer>(entity) else {
+        return false;
     };
+    let mut pose = performer.pose.take();
     if let Some(pose) = pose.as_mut() {
         raise_pose_impacts(rules::rules_mut(world), data, object, pose, now);
     }
-    let Ok(mut p) = poses.get_mut(world) else {
-        return false;
-    };
-    let Ok((_, _, mut performer, ..)) = p.creatures.get_mut(entity) else {
+    let Some(mut performer) = world.get_mut::<Performer>(entity) else {
         return false;
     };
     performer.pose = pose;
@@ -1024,24 +1009,44 @@ pub(in crate::scripting) struct Poses<'w, 's> {
 
 use paragon_core::game::effects::animation::shows_an_effect;
 
-/// The step's start of a 32 for the creature whose turn it is (`CCObject::StepCommands` 0x0073D320 beginning the next
-/// command), where `carry_out` has not begun it. Exclusive, at the creature's turn in the world pass: the begin is
-/// core's.
-pub(in crate::scripting) fn begin_effect_command(world: &mut World) {
-    let Some(id) = world
-        .get_resource::<crate::scripting::world_pass::PassCreature>()
-        .map(|p| p.id)
-    else {
+/// Begin the queued ExecuteEffect at the creature's turn. Its start adds only sub-action 51 and restarts the
+/// pending death timer; it runs no scripts.
+pub(in crate::scripting) fn begin_effect_command(
+    pass: Res<crate::scripting::world_pass::PassCreature>,
+    clock: Res<paragon_core::world::state::timer::WorldClock>,
+    table: Res<paragon_core::world::state::object_table::Objects>,
+    mut objects: Query<(
+        &paragon_core::world::state::object::Object,
+        &mut paragon_core::game::commands::queue::Orders,
+    )>,
+    mut deaths: ResMut<paragon_core::world::state::death_effect::Deaths>,
+    mut trace: Option<ResMut<ScriptTrace>>,
+    mut commands: Commands,
+) {
+    use paragon_core::game::carry_out::{Entry, SubAction, SubActionList};
+    use paragon_core::game::commands::EXECUTE_EFFECT;
+    let id = pass.id;
+    let Some(entity) = table.entity(id) else { return };
+    let Ok((object, mut orders)) = objects.get_mut(entity) else {
         return;
     };
-    if !rules::has_rules(world) {
+    if orders.current.is_some() || !orders.commands.front().is_some_and(|c| c.kind == EXECUTE_EFFECT) {
         return;
     }
-    if paragon_core::game::effects::animation::begin_execute_effect(rules::rules_mut(world), id) {
-        let now = creature_clock(rules::rules(world));
-        if let Some(mut trace_lines) = world.get_resource_mut::<ScriptTrace>() {
-            trace_lines.push(format!("{now:.2} s: object {id} begins command 32"));
+    orders.current = orders.commands.pop_front();
+    if object.kind == paragon_core::world::state::object::ObjectType::Creature {
+        orders.sub_actions = SubActionList::of(vec![Entry::new(SubAction::ExecuteEffect { kept: None }, false)]);
+        if let Some(dying) = deaths.dying.iter_mut().find(|d| d.creature == id && d.due.is_none()) {
+            // The core start's fallback until the host supplies the death clip's length.
+            dying.due = Some(clock.now + 2.0);
+            commands.trigger(paragon_core::game::effects::death::DeathRestart { entity });
         }
+    } else {
+        orders.sub_actions = SubActionList::default();
+    }
+    if let Some(trace) = trace.as_mut() {
+        let now = clock.now as f32;
+        trace.push(format!("{now:.2} s: object {id} begins command 32"));
     }
 }
 
@@ -1057,5 +1062,84 @@ fn end_execute_effect(
 ) {
     if paragon_core::game::effects::animation::end_execute_effect(world, tables, object) {
         traced.push(format!("{now:.2} s: object {object} finishes command 32"));
+    }
+}
+
+#[cfg(test)]
+mod ecs_tests {
+    use super::*;
+    use paragon_core::game::commands::{CommandData, EXECUTE_EFFECT};
+    use paragon_core::world::state::object::ObjectType;
+
+    /// Starting the native effect command must preserve its sub-action, restart its pending death, and leave a
+    /// command already under way alone on the next turn.
+    #[test]
+    fn effect_start_matches_core_and_runs_once() {
+        let mut expected = paragon_core::world::World::default();
+        let object = expected.add(
+            ObjectType::Creature,
+            "c",
+            "",
+            expected.module(),
+            paragon_core::math::Vec3::ZERO,
+        );
+        expected.add_command(
+            object,
+            CommandData {
+                kind: EXECUTE_EFFECT,
+                ..default()
+            },
+        );
+        expected
+            .deaths_mut()
+            .dying
+            .push(paragon_core::world::state::death_effect::Dying {
+                creature: object,
+                killer: object,
+                due: None,
+            });
+        let mut app = App::new();
+        let mut made = paragon_core::world::World::default();
+        let actual = made.add(
+            ObjectType::Creature,
+            "c",
+            "",
+            made.module(),
+            paragon_core::math::Vec3::ZERO,
+        );
+        assert_eq!(actual, object);
+        made.add_command(
+            object,
+            CommandData {
+                kind: EXECUTE_EFFECT,
+                ..default()
+            },
+        );
+        made.deaths_mut().dying = expected.deaths().dying.clone();
+        rules::rules_into(app.world_mut(), made);
+        app.insert_resource(crate::scripting::world_pass::PassCreature {
+            id: object,
+            ..default()
+        })
+        .add_systems(Update, begin_effect_command);
+        assert!(paragon_core::game::effects::animation::begin_execute_effect(
+            &mut expected,
+            object
+        ));
+        for _ in 0..2 {
+            app.update();
+            let actual = rules::rules(app.world());
+            assert_eq!(actual.deaths().dying, expected.deaths().dying);
+            let actual = actual.orders(object).unwrap();
+            let wanted = expected.orders(object).unwrap();
+            assert_eq!(
+                actual.current.as_ref().map(|c| c.id),
+                wanted.current.as_ref().map(|c| c.id)
+            );
+            assert_eq!(
+                actual.sub_actions.saved(actual.current.as_ref().unwrap()),
+                wanted.sub_actions.saved(wanted.current.as_ref().unwrap())
+            );
+        }
     }
 }

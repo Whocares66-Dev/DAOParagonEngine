@@ -1,11 +1,13 @@
 //! The models' places: each drawing made from its object's place (the rules' position, one way), and what the models'
 //! poses hand the rules (their named nodes, marked as they are named).
 
+use crate::scripting::Draws;
 use crate::scripting::objects::Drawings;
-use crate::scripting::{Draws, rules};
+#[cfg(test)]
+use crate::scripting::rules;
 use crate::vector::ToCore;
 use crate::vector::ToGlam;
-use bevy::ecs::system::{SystemParam, SystemState};
+use bevy::ecs::system::SystemParam;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::world::state::movement_controller::Placed;
@@ -89,33 +91,29 @@ fn draw_at(mut at: Mut<Transform>, place: &Place, kind: ObjectType) {
 /// rules read of a model (the crust nodes, the head, Prop01, the root node) with its turn. The places are not among
 /// them: the rules' own, each drawing made from its object's ([`draw_places`]).
 ///
-/// Exclusive: the poses are written into core's world (the app writing rules data, plan-b2c's class b'). The bodies and
-/// their models' nodes are read first, then the world written.
+/// The models and movement state are written directly on the objects their drawings name.
 ///
 /// The crust nodes, Prop01 and the root node are read as the graphics last updated them (`GetWorldTranslation`
 /// 0x0055DDF0, last frame's propagation); the head as `CCCreature::GetHeight` (0x006A1A30) reads it, brought up to date
 /// first (`heads`, [`crate::transforms::world_transform`]): this runs in `Update`, before the frame's propagation.
 pub(in crate::scripting) fn places_to_world(
-    world: &mut World,
-    places: &mut SystemState<Places>,
-    heads: &mut SystemState<bevy::transform::helper::TransformHelper<'static, 'static>>,
+    places: Places,
+    heads: bevy::transform::helper::TransformHelper,
+    mut objects: Query<(
+        &Object,
+        Option<&mut paragon_core::game::combat::CreatureData>,
+        Option<&mut paragon_core::world::state::object::model_state::ModelState>,
+    )>,
 ) {
-    if !rules::has_rules(world) {
-        return;
-    }
-    let (bodies, mut nodes, to_level) = {
-        let Ok(Places {
-            creatures,
-            ids,
-            parents,
-            hooks,
-            named,
-            roots,
-            ..
-        }) = places.get_mut(world)
-        else {
-            return;
-        };
+    let Places {
+        creatures,
+        parents,
+        hooks,
+        named,
+        roots,
+        ..
+    } = places;
+    let (mut nodes, to_level) = {
         let to_level = roots
             .single()
             .map_or(bevy::math::Affine3A::IDENTITY, |r| r.affine().inverse());
@@ -158,33 +156,25 @@ pub(in crate::scripting) fn places_to_world(
                 }
             }
         }
-        // Each body as it stands: its drawing's place and its movement controller's state.
-        let bodies: Vec<_> = creatures
-            .iter()
-            .filter_map(|(entity, draws, at, walker)| {
-                Some((entity, ids.get(draws.0).ok()?.0, *at, walker.map(|w| w.sound_state())))
-            })
-            .collect();
-        (bodies, nodes, to_level)
+        (nodes, to_level)
     };
     // Each head's place in the level, its transforms brought up to date (`GetHeight` 0x006A1A30 calls
     // `EnsureTransformsUpdated` before `GetWorldTranslation`): a model drawn or a creature moved this frame gives its
     // head where it stands, not at the origin or a frame behind its body.
-    if let Ok(transforms) = heads.get(world) {
-        for places in nodes.values_mut() {
-            places.head = places
-                .head_node
-                .and_then(|node| crate::transforms::world_transform(&transforms, node))
-                .map(|global| to_level.transform_point3(global.translation()));
-        }
+    for places in nodes.values_mut() {
+        places.head = places
+            .head_node
+            .and_then(|node| crate::transforms::world_transform(&heads, node))
+            .map(|global| to_level.transform_point3(global.translation()));
     }
-    let w = rules::rules_mut(world);
-    for (entity, id, at, walker) in bodies {
-        let Some(_) = w.get(id) else { continue };
+    for (entity, draws, at, walker) in &creatures {
+        let Ok((_, creature, model)) = objects.get_mut(draws.0) else {
+            continue;
+        };
         // Its movement controller's state (+0xB20), which the enter and the leave of combat read inside a script's
         // call.
-        if let Some(c) = w.creature_mut(id) {
-            c.movement_state = walker.unwrap_or(0);
+        if let Some(mut c) = creature {
+            c.movement_state = walker.map_or(0, |w| w.sound_state());
         }
         let ModelPlaces {
             mut crust,
@@ -196,17 +186,19 @@ pub(in crate::scripting) fn places_to_world(
         // What the model's pose hands the rules, for every object it poses (a placeable's crust hooks too: a projectile
         // aims at them, `GetTargetHookNode` 0x007E6F00, and a strike lands on hook 1, `CCPlaceable::GetStrikePoint`
         // 0x0074D580).
-        let Some(m) = w.model_state_mut(id) else { continue };
+        let Some(mut m) = model else { continue };
         let c = &mut m.posed;
         c.root_node = root.map(|(at, turn)| (at.core(), turn.core()));
         // Its model's crust nodes, where the animation has them (the melee rings 1 to 9 are centred on them,
         // melee_ring.rs: the node's world place as the graphics last updated it, 0x0055DDF0), by id (each reader finds
         // a hook by its id).
         crust.sort_by_key(|(id, ..)| *id);
-        c.crust_nodes = crust.iter().map(|(id, at, _)| (*id, at.core())).collect();
+        c.crust_nodes.clear();
+        c.crust_nodes.extend(crust.iter().map(|(id, at, _)| (*id, at.core())));
         // Their world rotations and the model's own, which the look-at's eye placement reads (`GetModelEyePlacement`
         // 0x006CA450).
-        c.crust_turns = crust.iter().map(|(_, _, turn)| turn.core()).collect();
+        c.crust_turns.clear();
+        c.crust_turns.extend(crust.iter().map(|(_, _, turn)| turn.core()));
         c.model_turn = Some(at.rotation.core());
         // Its node `head`'s height above the model's own z (the attack's sight ends, 0x0067C750 via slot 0x1B0).
         c.head = head.map(|h| h.z - at.translation.z);
@@ -228,8 +220,6 @@ pub(in crate::scripting) struct Places<'w, 's> {
             Option<&'static crate::world::level::Walker>,
         ),
     >,
-    /// The ids of the objects the bodies draw.
-    ids: Query<'w, 's, &'static paragon_core::world::state::object_table::ObjectId>,
     parents: Query<'w, 's, &'static ChildOf>,
     hooks: Query<
         'w,

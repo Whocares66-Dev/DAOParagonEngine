@@ -52,28 +52,24 @@ use paragon_core::game::performing::CASTS;
 /// the block is reached, whatever the command is doing, and an approach armed in the turn's command step first ticks in
 /// the next turn's. The countdown is the creature's (+0xCEC); here it is kept by the step that armed it: a walk's on
 /// the performer, an attack's or a use's approach with its step on the list.
-pub(super) fn tick_approach(world: &mut bevy::ecs::world::World) {
-    if !rules::has_rules(world) {
-        return;
-    }
-    let (Some(time), Some(pass)) = (
-        world.get_resource::<Time>(),
-        world.get_resource::<super::world_pass::PassCreature>(),
-    ) else {
-        return;
-    };
+pub(super) fn tick_approach(
+    time: Res<Time>,
+    pass: Res<super::world_pass::PassCreature>,
+    slice: Res<paragon_core::ai::ai_slice::SliceState>,
+    drawings: Query<&super::Draws>,
+    ids: Query<&paragon_core::world::state::object_table::ObjectId>,
+    mut orders: Query<&mut paragon_core::game::commands::queue::Orders>,
+    mut performers: Query<&mut Performer>,
+) {
+    let Some(entity) = pass.entity else { return };
+    let Ok(draws) = drawings.get(entity) else { return };
+    let Ok(object) = ids.get(draws.0) else { return };
     let frame_ms = time.delta_secs() * paragon_core::ai::ai_slice::MS_PER_SECOND;
-    let Some(entity) = pass.entity else {
-        return;
-    };
-    let Some(object) = super::objects::drawn_id(world, entity) else {
-        return;
-    };
-    let update_ms = rules::rules(world).update_ms(object, frame_ms);
-    if let Some(o) = rules::rules_mut(world).orders_mut(object) {
-        o.sub_actions.tick_approach(update_ms);
+    let update_ms = slice.update_ms(object.0, frame_ms);
+    if let Ok(mut orders) = orders.get_mut(draws.0) {
+        orders.sub_actions.tick_approach(update_ms);
     }
-    if let Some(mut performer) = world.get_mut::<Performer>(entity) {
+    if let Ok(mut performer) = performers.get_mut(entity) {
         performer.carrying.tick_approach(update_ms);
     }
 }
