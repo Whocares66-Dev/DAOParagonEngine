@@ -1,6 +1,7 @@
 //! `ReplaceDesignerTags`: the tokens of a text.
 
 use crate::gui::tree::Tree;
+use std::borrow::Cow;
 
 impl Tree {
     /// ReplaceDesignerTags (0x0051F110, lib-agent-2's reading): first a plain replace-all of each row of `dialog_tags`
@@ -17,38 +18,74 @@ impl Tree {
         rows: &[(String, String)],
         string: impl Fn(u32) -> Option<String>,
     ) -> String {
-        let mut text = text.to_owned();
+        let mut text = Cow::Borrowed(text);
+        let mut scratch = String::new();
         for (from, to) in rows {
-            if !from.is_empty() {
-                text = text.replace(from.as_str(), to);
+            if from.is_empty() || from == to {
+                continue;
+            }
+            let mut matches = text.match_indices(from.as_str()).peekable();
+            if matches.peek().is_none() {
+                continue;
+            }
+            scratch.clear();
+            scratch.reserve(text.len() - from.len() + to.len());
+            let mut end = 0;
+            for (start, found) in matches {
+                scratch.push_str(&text[end..start]);
+                scratch.push_str(to);
+                end = start + found.len();
+            }
+            scratch.push_str(&text[end..]);
+            match &mut text {
+                Cow::Borrowed(_) => text = Cow::Owned(std::mem::take(&mut scratch)),
+                Cow::Owned(current) => std::mem::swap(current, &mut scratch),
             }
         }
+        // ExpandDesignerTag copies every tag back unchanged while there is no party.
+        if self.partyless {
+            return text.into_owned();
+        }
+        // Reuse the spare markup buffer if the full name is needed.
+        scratch.clear();
         let mut at = 0;
         while let Some(open) = text.get(at..).and_then(|rest| rest.find('<')).map(|i| i + at) {
             let Some(close) = text[open..].find('>').map(|i| i + open) else {
                 break;
             };
-            if let Some(value) = self.designer_token(&text[open..=close], &string) {
-                text.replace_range(open..=close, &value);
+            if let Some(value) = self.designer_token(&text[open..=close], &mut scratch, &string) {
+                match &mut text {
+                    Cow::Borrowed(current) => {
+                        let tail = &current[close + 1..];
+                        let mut replaced = String::with_capacity(open + value.len() + tail.len());
+                        replaced.push_str(&current[..open]);
+                        replaced.push_str(&value);
+                        replaced.push_str(tail);
+                        text = Cow::Owned(replaced);
+                    }
+                    Cow::Owned(current) => current.replace_range(open..=close, &value),
+                }
             }
             at = open + text[open..].chars().next().map_or(1, char::len_utf8);
         }
-        text
+        text.into_owned()
     }
 
     /// What one `<Name/>` stands for, if the engine knows it.
-    fn designer_token(&self, tag: &str, string: &impl Fn(u32) -> Option<String>) -> Option<String> {
-        // `ExpandDesignerTag` (0x0051D620): with no party every tag is copied back unchanged before the switch
-        // (0x0051D667).
-        if self.partyless {
-            return None;
-        }
+    fn designer_token<'a>(
+        &'a self,
+        tag: &str,
+        full_name: &'a mut String,
+        string: &impl Fn(u32) -> Option<String>,
+    ) -> Option<Cow<'a, str>> {
         let name = tag.strip_prefix('<')?.strip_suffix("/>")?;
         // The mouse's words (the same switch, 0x0051D620: each case a pair of talk-table strings, the second where the
         // options swap the buttons, ClientOptions +0x350 as controls.rs reads it; the cases' hashes are the CRC-32 of
         // the tag's UTF-16 text, brackets included, as 0x004CA9A0 makes them).
-        let swapped = self.options.number("ControlOptions.SwapMouseButtons") != 0.0;
-        let mouse = |plain: u32, other: u32| string(if swapped { other } else { plain });
+        let mouse = |plain, other| {
+            let swapped = self.options.number("ControlOptions.SwapMouseButtons") != 0.0;
+            string(if swapped { other } else { plain }).map(Cow::Owned)
+        };
         match name {
             "LeftClickDefault" => return mouse(399_132, 399_131),
             "RightClickDefault" => return mouse(399_131, 399_132),
@@ -64,58 +101,80 @@ impl Tree {
         }
         // GroupedInputMappings::GetKeyText (0x00894710, its 29 callers all in this switch): the primary key's text,
         // else the secondary's, else "No key mapped" (talk string 399143, pushed at 0x00894784).
-        let key = |action: &str| {
-            let mapped = |which: &str| {
-                self.get(&format!("InputMappings.Mappings.{action}.{which}MappedKey"))
-                    .filter(|text| !text.is_empty())
+        macro_rules! binding {
+            ($action:literal) => {
+                (
+                    $action,
+                    [
+                        concat!("InputMappings.Mappings.", $action, ".PrimaryMappedKey"),
+                        concat!("InputMappings.Mappings.", $action, ".SecondaryMappedKey"),
+                    ],
+                )
             };
-            mapped("Primary")
-                .or_else(|| mapped("Secondary"))
-                .or_else(|| string(399_143))
-        };
-        let action = match name {
+        }
+        let (action, paths) = match name {
             // `GetFirstNameString` 0x0062ECA0, `GetLastNameString` 0x0062ECB0, `GetFullNameString` 0x0062ECC0,
             // `GetDogNameString` 0x0062ED50.
-            "FirstName" => return Some(self.names.first.clone()),
-            "LastName" => return Some(self.names.last.clone()),
-            "FullName" => return Some(self.names.full()),
-            "DogName" => return Some(self.names.dog.clone()),
-            "InventoryKey" => "ToggleInventory",
-            "JournalKey" => "ToggleJournal",
-            "PauseKey" => "TogglePause",
-            "TacticsKey" => "ToggleTactics",
-            "AreaMapKey" => "ToggleMap",
-            "MainMenuKey" => "ToggleMainMenu",
-            "CharacterRecordKey" => "ToggleCharacterRecord",
-            "SkillsKey" => "ToggleSkills",
-            "PartySelectKey" => "ToggleFullPartySelect",
-            "HoldPositionsKey" => "ToggleHoldParty",
-            "SwapWeaponsKey" => "SwapWeaponSets",
+            "FirstName" => return Some(Cow::Borrowed(&self.names.first)),
+            "LastName" => return Some(Cow::Borrowed(&self.names.last)),
+            "FullName" => {
+                if full_name.is_empty() {
+                    full_name.reserve(self.names.first.len() + 1 + self.names.last.len());
+                    full_name.push_str(&self.names.first);
+                    full_name.push(' ');
+                    full_name.push_str(&self.names.last);
+                }
+                return Some(Cow::Borrowed(full_name));
+            }
+            "DogName" => return Some(Cow::Borrowed(&self.names.dog)),
+            "InventoryKey" => binding!("ToggleInventory"),
+            "JournalKey" => binding!("ToggleJournal"),
+            "PauseKey" => binding!("TogglePause"),
+            "TacticsKey" => binding!("ToggleTactics"),
+            "AreaMapKey" => binding!("ToggleMap"),
+            "MainMenuKey" => binding!("ToggleMainMenu"),
+            "CharacterRecordKey" => binding!("ToggleCharacterRecord"),
+            "SkillsKey" => binding!("ToggleSkills"),
+            "PartySelectKey" => binding!("ToggleFullPartySelect"),
+            "HoldPositionsKey" => binding!("ToggleHoldParty"),
+            "SwapWeaponsKey" => binding!("SwapWeaponSets"),
             // The rest of the switch's keys (0x0051D620; DAOLib dev/GUI.md, "Stage 2 token table"): ZoomOutMouse's case
             // pushes "ZoomOut" (0x00AF5BBC, at 0x0051E103) before the binding lookup 0x00894710. A tutorial's "Zoom out
             // (<ZoomOutMouse/>)" read "Zoom out ()" without them, the movie's htmlText dropping the tag it did not
             // know.
-            "RunWalkKey" => "ToggleRunWalk",
-            "QuickSaveKey" => "QuickSave",
-            "QuickLoadKey" => "QuickLoad",
-            "ScreenshotKey" => "Screenshot",
-            "HighlightKey" => "HighlightObjects",
-            "MoveForwardKey" => "RunCharacterForward",
-            "MoveBackwardKey" => "RunCharacterBackward",
-            "MoveLeftKey" => "RunCharacterLeft",
-            "MoveRightKey" => "RunCharacterRight",
-            "CameraLeft" => "MoveCameraLeft",
-            "CameraRight" => "MoveCameraRight",
-            "ZoomInMouse" => "ZoomIn",
-            "ZoomOutMouse" => "ZoomOut",
-            "SelectChar1" => "SelectPartyMember1",
-            "SelectChar2" => "SelectPartyMember2",
-            "SelectChar3" => "SelectPartyMember3",
-            "SelectChar4" => "SelectPartyMember4",
-            "SpellsTalentsKey" => "ToggleSpellsTalents",
+            "RunWalkKey" => binding!("ToggleRunWalk"),
+            "QuickSaveKey" => binding!("QuickSave"),
+            "QuickLoadKey" => binding!("QuickLoad"),
+            "ScreenshotKey" => binding!("Screenshot"),
+            "HighlightKey" => binding!("HighlightObjects"),
+            "MoveForwardKey" => binding!("RunCharacterForward"),
+            "MoveBackwardKey" => binding!("RunCharacterBackward"),
+            "MoveLeftKey" => binding!("RunCharacterLeft"),
+            "MoveRightKey" => binding!("RunCharacterRight"),
+            "CameraLeft" => binding!("MoveCameraLeft"),
+            "CameraRight" => binding!("MoveCameraRight"),
+            "ZoomInMouse" => binding!("ZoomIn"),
+            "ZoomOutMouse" => binding!("ZoomOut"),
+            "SelectChar1" => binding!("SelectPartyMember1"),
+            "SelectChar2" => binding!("SelectPartyMember2"),
+            "SelectChar3" => binding!("SelectPartyMember3"),
+            "SelectChar4" => binding!("SelectPartyMember4"),
+            "SpellsTalentsKey" => binding!("ToggleSpellsTalents"),
             _ => return None,
         };
-        key(action)
+        // These actions are all remappable. Tree::get gives a movie's writes precedence, including empty ones.
+        let keys = self.keys.get(action);
+        paths
+            .into_iter()
+            .enumerate()
+            .find_map(|(slot, path)| {
+                self.written
+                    .get(path)
+                    .or_else(|| keys.map(|keys| &keys[slot]))
+                    .filter(|text| !text.is_empty())
+            })
+            .map(|value| Cow::Borrowed(value.as_str()))
+            .or_else(|| string(399_143).map(Cow::Owned))
     }
 }
 
@@ -406,6 +465,19 @@ mod tests {
             }
             assert_eq!(t.replace_designer_tags(tag, &[], no_key_text), answer, "{rule}");
         }
+
+        let mut t = named_tree();
+        t.keys.insert("TogglePause".into(), ["Space".into(), "P".into()]);
+        t.written.insert(
+            "InputMappings.Mappings.TogglePause.PrimaryMappedKey".into(),
+            String::new(),
+        );
+        assert_eq!(t.replace_designer_tags("<PauseKey/>", &[], no_key_text), "P");
+        t.written.insert(
+            "InputMappings.Mappings.TogglePause.SecondaryMappedKey".into(),
+            "é".into(),
+        );
+        assert_eq!(t.replace_designer_tags("<PauseKey/>", &[], no_key_text), "é");
     }
 
     /// ExpandDesignerTag (0x0051D620): each mouse tag is one of a pair of talk strings, the first with the buttons as

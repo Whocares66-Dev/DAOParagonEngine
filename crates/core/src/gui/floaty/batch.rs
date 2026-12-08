@@ -48,8 +48,15 @@ impl Batch {
 
     /// Another frame's lists after these: what was queued while the movie could not take it is kept (0x0063E5DB).
     pub fn append(&mut self, mut other: Self) {
+        fn append_list<T>(to: &mut Vec<T>, from: &mut Vec<T>) {
+            if to.is_empty() && to.capacity() < from.capacity() {
+                std::mem::swap(to, from);
+            } else {
+                to.append(from);
+            }
+        }
         macro_rules! all {
-            ($($f:ident),*) => { $(self.$f.append(&mut other.$f);)* };
+            ($($f:ident),*) => { $(append_list(&mut self.$f, &mut other.$f);)* };
         }
         all!(
             create_ids,
@@ -92,73 +99,55 @@ impl Batch {
         fn strings(v: &[String]) -> BatchArray {
             BatchArray::Strings(v.to_vec())
         }
-        let mut out = Vec::new();
-        macro_rules! group {
-            ($ids:ident, [$($array:expr),+ $(,)?]) => {
-                if !self.$ids.is_empty() {
-                    out.extend([$($array),+]);
-                }
-            };
+        macro_rules! groups {
+            ($($ids:ident => [$(($path:literal, $convert:ident, $field:ident)),+ $(,)?]),+ $(,)?) => {{
+                let lengths = [$(if self.$ids.is_empty() { 0 } else { [$($path),+].len() }),+];
+                let mut out = Vec::with_capacity(lengths.into_iter().sum());
+                $(if !self.$ids.is_empty() {
+                    out.extend([$(($path, $convert(&self.$field))),+]);
+                })+
+                out
+            }};
         }
-        group!(
-            create_ids,
-            [
-                ("FloatyLayer.BatchCreateIDs", ints(&self.create_ids)),
-                ("FloatyLayer.BatchCreateSymbolIDs", ints(&self.create_symbols)),
-            ]
-        );
-        group!(destroy_ids, [("FloatyLayer.BatchDestroyIDs", ints(&self.destroy_ids))]);
-        group!(show_ids, [("FloatyLayer.BatchShowIDs", ints(&self.show_ids))]);
-        group!(hide_ids, [("FloatyLayer.BatchHideIDs", ints(&self.hide_ids))]);
-        group!(
-            update_ids,
-            [
-                ("FloatyLayer.BatchUpdateIDs", ints(&self.update_ids)),
-                (
-                    "FloatyLayer.BatchUpdatePositionsScalesAlphas",
-                    ints(&self.update_values),
-                ),
-                ("FloatyLayer.BatchUpdateOffsets", ints(&self.update_offsets)),
-            ]
-        );
-        group!(
-            message_ids,
-            [
-                ("FloatyLayer.BatchUpdateMessageIDs", ints(&self.message_ids)),
-                ("FloatyLayer.BatchUpdateMessageStrings", strings(&self.message_strings)),
-                ("FloatyLayer.BatchUpdateMessageStyles", ints(&self.message_styles)),
-                ("FloatyLayer.BatchUpdateMessageColours", ints(&self.message_colours)),
-                ("FloatyLayer.BatchUpdateMessageDurations", ints(&self.message_durations)),
-            ]
-        );
-        group!(
-            stats_ids,
-            [
-                ("FloatyLayer.BatchUpdateStatsIDs", ints(&self.stats_ids)),
-                ("FloatyLayer.BatchUpdateStatsFlags", ints(&self.stats_flags)),
-                ("FloatyLayer.BatchUpdateStatsNames", strings(&self.stats_names)),
-                ("FloatyLayer.BatchUpdateStatsCurrentHealths", ints(&self.stats_current)),
-                ("FloatyLayer.BatchUpdateStatsTotalHealths", ints(&self.stats_total)),
-                ("FloatyLayer.BatchUpdateStatsRanks", ints(&self.stats_ranks)),
-            ]
-        );
-        group!(
-            icon_ids,
-            [
-                ("FloatyLayer.BatchUpdateIconIDs", ints(&self.icon_ids)),
-                ("FloatyLayer.BatchUpdateIconNames", strings(&self.icon_names)),
-            ]
-        );
-        group!(
-            offscreen_ids,
-            [
-                ("FloatyLayer.BatchUpdateOffscreenIDs", ints(&self.offscreen_ids)),
-                ("FloatyLayer.BatchUpdateOffscreenTypes", ints(&self.offscreen_types)),
-                ("FloatyLayer.BatchUpdateOffscreenXs", ints(&self.offscreen_xs)),
-                ("FloatyLayer.BatchUpdateOffscreenYs", ints(&self.offscreen_ys)),
-            ]
-        );
-        out
+        groups!(
+            create_ids => [
+                ("FloatyLayer.BatchCreateIDs", ints, create_ids),
+                ("FloatyLayer.BatchCreateSymbolIDs", ints, create_symbols),
+            ],
+            destroy_ids => [("FloatyLayer.BatchDestroyIDs", ints, destroy_ids)],
+            show_ids => [("FloatyLayer.BatchShowIDs", ints, show_ids)],
+            hide_ids => [("FloatyLayer.BatchHideIDs", ints, hide_ids)],
+            update_ids => [
+                ("FloatyLayer.BatchUpdateIDs", ints, update_ids),
+                ("FloatyLayer.BatchUpdatePositionsScalesAlphas", ints, update_values),
+                ("FloatyLayer.BatchUpdateOffsets", ints, update_offsets),
+            ],
+            message_ids => [
+                ("FloatyLayer.BatchUpdateMessageIDs", ints, message_ids),
+                ("FloatyLayer.BatchUpdateMessageStrings", strings, message_strings),
+                ("FloatyLayer.BatchUpdateMessageStyles", ints, message_styles),
+                ("FloatyLayer.BatchUpdateMessageColours", ints, message_colours),
+                ("FloatyLayer.BatchUpdateMessageDurations", ints, message_durations),
+            ],
+            stats_ids => [
+                ("FloatyLayer.BatchUpdateStatsIDs", ints, stats_ids),
+                ("FloatyLayer.BatchUpdateStatsFlags", ints, stats_flags),
+                ("FloatyLayer.BatchUpdateStatsNames", strings, stats_names),
+                ("FloatyLayer.BatchUpdateStatsCurrentHealths", ints, stats_current),
+                ("FloatyLayer.BatchUpdateStatsTotalHealths", ints, stats_total),
+                ("FloatyLayer.BatchUpdateStatsRanks", ints, stats_ranks),
+            ],
+            icon_ids => [
+                ("FloatyLayer.BatchUpdateIconIDs", ints, icon_ids),
+                ("FloatyLayer.BatchUpdateIconNames", strings, icon_names),
+            ],
+            offscreen_ids => [
+                ("FloatyLayer.BatchUpdateOffscreenIDs", ints, offscreen_ids),
+                ("FloatyLayer.BatchUpdateOffscreenTypes", ints, offscreen_types),
+                ("FloatyLayer.BatchUpdateOffscreenXs", ints, offscreen_xs),
+                ("FloatyLayer.BatchUpdateOffscreenYs", ints, offscreen_ys),
+            ],
+        )
     }
 }
 

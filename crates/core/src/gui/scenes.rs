@@ -204,20 +204,74 @@ pub static SCENES: [Scene; 61] = [
     row(0x3F, "NewGame", "newgame", 6, 0, 0x20),
 ];
 
+#[derive(Clone, Copy)]
+enum SceneText {
+    Name,
+    Movie,
+}
+
+impl SceneText {
+    const fn get(self, scene: &Scene) -> &'static str {
+        match self {
+            Self::Name => scene.name,
+            Self::Movie => scene.movie,
+        }
+    }
+
+    /// Build a stable index at compile time, retaining table order for movies shared by two scenes.
+    const fn index(self) -> [usize; SCENES.len()] {
+        let mut order = [0; SCENES.len()];
+        let mut row = 1;
+        while row < order.len() {
+            let text = self.get(&SCENES[row]);
+            let mut at = row;
+            while at > 0 && text_before(text, self.get(&SCENES[order[at - 1]])) {
+                order[at] = order[at - 1];
+                at -= 1;
+            }
+            order[at] = row;
+            row += 1;
+        }
+        order
+    }
+
+    fn lookup(self, order: &[usize], text: &str) -> Option<&'static Scene> {
+        let at = order.partition_point(|&row| self.get(&SCENES[row]) < text);
+        let scene = &SCENES[*order.get(at)?];
+        (self.get(scene) == text).then_some(scene)
+    }
+}
+
+/// Byte ordering matches `str` comparison in the lookup.
+const fn text_before(left: &str, right: &str) -> bool {
+    let (left, right) = (left.as_bytes(), right.as_bytes());
+    let mut at = 0;
+    while at < left.len() && at < right.len() {
+        if left[at] != right[at] {
+            return left[at] < right[at];
+        }
+        at += 1;
+    }
+    left.len() < right.len()
+}
+
+static BY_NAME: [usize; SCENES.len()] = SceneText::Name.index();
+static BY_MOVIE: [usize; SCENES.len()] = SceneText::Movie.index();
+
 /// The scene filed under an id (`GUISystem::Scene` 0x00523FD0); none for an id no scene has.
 pub fn by_id(id: i32) -> Option<&'static Scene> {
-    SCENES.iter().find(|s| s.id == id)
+    SCENES.binary_search_by_key(&id, |s| s.id).ok().map(|row| &SCENES[row])
 }
 
 /// The scene a name is (`SceneIdByName` 0x00523ED0: the scenes' names compared whole).
 pub fn by_name(name: &str) -> Option<&'static Scene> {
-    SCENES.iter().find(|s| s.name == name)
+    SceneText::Name.lookup(&BY_NAME, name)
 }
 
 /// The scene whose movie this is: the first of the two that share `abilities` (the skills' scene comes after the
 /// spells' in the table, so the spells' row is the one answered). None for a movie no scene plays.
 pub fn by_movie(movie: &str) -> Option<&'static Scene> {
-    SCENES.iter().find(|s| s.movie == movie)
+    SceneText::Movie.lookup(&BY_MOVIE, movie)
 }
 
 /// The row of the interface sounds a scene with [`Behaviour::click`] plays as it is shown (the `PUSH 0x2` at
@@ -298,9 +352,14 @@ mod tests {
         for s in &SCENES {
             assert_eq!(by_name(s.name).map(|f| f.id), Some(s.id), "{}", s.name);
             assert_eq!(by_id(s.id).map(|f| f.name), Some(s.name));
+            assert_eq!(by_movie(s.movie), SCENES.iter().find(|scene| scene.movie == s.movie));
+        }
+        for id in [-1, 0x02, 0x0B, 0x0C, 0x40] {
+            assert_eq!(by_id(id), None);
         }
         assert_eq!(by_name("NoSuch"), None);
         assert_eq!(by_name("inventory"), None, "names are matched whole, as written");
+        assert_eq!(by_movie("Abilities"), None);
     }
 
     /// The scenes' behaviour masks, as their constructors give them: the book's screens 8 or 10, the saving screen 6,

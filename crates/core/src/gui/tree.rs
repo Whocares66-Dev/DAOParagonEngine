@@ -36,15 +36,11 @@ pub use super::views::{
 /// (+0x138) from -1 (0x00613B99).
 const NO_BOOK_PAGE: i32 = -1;
 
-/// The exe's build number: `BuildVersion::BuildVersion` (0x004DF4E0) writes 0x33CF into the object
-/// `EngineServices::GetBuildVersion` (0x004BFFA0) hands out.
-const BUILD_VERSION: u32 = 0x33CF;
-
 /// `Client.VersionString`, which the start menu shows as it is (StartMenu.as, `Version_init`):
-/// `CClientExoApp::Initialize` (0x005DB7F0) formats the build number into the attribute at client +0x74 with the wide
+/// `CClientExoApp::Initialize` (0x005DB7F0) formats build 0x33CF into the attribute at client +0x74 with the wide
 /// format "v%d" at 0x00B00968 (0x005DC0E7..0x005DC0FC).
 fn version_string() -> String {
-    format!("v{BUILD_VERSION}")
+    "v13263".to_owned()
 }
 
 /// Walk ordinary token paths on the stack, retaining every segment of deeper paths.
@@ -54,7 +50,7 @@ fn with_parts<R>(path: &str, f: impl FnOnce(&[&str]) -> R) -> R {
     let mut iter = path.split('.');
     for part in iter.by_ref() {
         if len == buf.len() {
-            let mut rest = Vec::with_capacity(len + 4);
+            let mut rest = Vec::with_capacity(len + 1 + iter.clone().count());
             rest.extend_from_slice(&buf);
             rest.push(part);
             rest.extend(iter);

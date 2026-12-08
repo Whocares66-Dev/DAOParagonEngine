@@ -5,6 +5,7 @@ use crate::gui::floaty_stats;
 use crate::world::World;
 use crate::world::state::object::{Object, ObjectType};
 use crate::world::{creature::effect_queries, interact};
+use std::ops::Bound::{Excluded, Unbounded};
 
 /// `CCObject::IsWithinCameraRange` (0x00694DF0, 0x00B03BF8), and a placeable's own camera distance (0x0074CA20,
 /// 0x00C0CBC0).
@@ -41,14 +42,15 @@ impl FloatyLayer {
     pub fn markers(&mut self, f: &impl Frame, highlight_key: bool, options: &Choices) {
         let w = f.world();
         // Gone, or out of the world: its floaties go (`~CCObject`).
-        let gone: Vec<_> = self
+        // Remove an owner's floaties together, in order of the owner's first floaty ID.
+        let mut start = Unbounded;
+        while let Some((id, owner)) = self
             .floaties
-            .values()
-            .map(|x| x.owner)
-            .filter(|&owner| !in_world(f, owner))
-            .collect();
-        for owner in gone {
+            .range((start, Unbounded))
+            .find_map(|(&id, x)| (!in_world(f, x.owner)).then_some((id, x.owner)))
+        {
             self.remove_owner(owner);
+            start = Excluded(id);
         }
         // `UpdateInteractionMarkers` (0x0070D340) walks the objects only for a controlled creature in an area
         // (`GetControlledCreature` 0x0070D343, `CCObject::Area` 0x0070D352): with none, no object has its marker's
@@ -123,9 +125,10 @@ impl FloatyLayer {
             self.update_plot_icon(id, icon, false);
         }
         let joined = f.members();
-        let left: Vec<u32> = self.arrows.keys().copied().filter(|m| !joined.contains(m)).collect();
-        for m in left {
-            self.set_offscreen_indicator_floaty(m, false);
+        for (_, id) in self.arrows.extract_if(|owner, _| !joined.contains(owner)) {
+            if self.floaties.remove(&id).is_some() {
+                self.batch.queue_destroy(id);
+            }
         }
         for &m in joined {
             self.set_offscreen_indicator_floaty(m, true);
@@ -152,7 +155,11 @@ impl FloatyLayer {
     }
 
     fn update_plot_icon(&mut self, id: u32, icon: &'static str, force: bool) {
-        let previous = self.plot.insert(id, icon);
+        let previous = if icon.is_empty() {
+            self.plot.remove(&id)
+        } else {
+            self.plot.insert(id, icon)
+        };
         if force || previous.unwrap_or("") != icon {
             self.show_floaty_icon(id, icon);
         }

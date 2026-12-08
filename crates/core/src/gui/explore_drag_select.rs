@@ -21,13 +21,11 @@ use crate::world::World;
 /// exist.
 fn rebuild_drag_selection_into(
     world: &World,
-    start: [i32; 2],
-    cursor: [i32; 2],
+    (corner, end): ([i32; 2], [i32; 2]),
     project: impl Fn(u32) -> Option<[i32; 2]>,
     inclusive: bool,
     list: &mut Vec<u32>,
 ) {
-    let (corner, end) = drag_select_corners(start, cursor);
     // ContainsPointWithMargin (0x0070A9B0) uses signed ints, so keep whole pixels exact.
     let in_box = |m| project(m).is_some_and(|[x, y]| corner[0] <= x && x < end[0] && corner[1] <= y && y < end[1]);
     let party = world.party_state();
@@ -136,10 +134,13 @@ impl DragSelect {
                 self.start = (cursor != NO_DRAG_START).then_some(cursor);
             }
         } else if held {
-            if let Some(start) = self.start {
-                rebuild_drag_selection_into(world, start, cursor, project, inclusive, &mut self.list);
-            }
+            let corners = self.start.map(|start| {
+                let corners = drag_select_corners(start, cursor);
+                rebuild_drag_selection_into(world, corners, project, inclusive, &mut self.list);
+                corners
+            });
             self.marked = true;
+            return corners;
         } else {
             self.marked = false;
             set_selection_list(world, &self.list, true);
@@ -166,7 +167,7 @@ mod tests {
         inclusive: bool,
     ) -> Vec<u32> {
         let mut list = Vec::new();
-        rebuild_drag_selection_into(world, start, cursor, project, inclusive, &mut list);
+        rebuild_drag_selection_into(world, drag_select_corners(start, cursor), project, inclusive, &mut list);
         list
     }
 

@@ -21,7 +21,8 @@ impl<T: Copy + Default, const N: usize> Snapshot<T, N> {
         }
         match items.next() {
             Some(first) => {
-                let mut overflow = inline.to_vec();
+                let mut overflow = Vec::with_capacity((N * 2).max(N + 1 + items.size_hint().0));
+                overflow.extend_from_slice(&inline);
                 overflow.push(first);
                 overflow.extend(items);
                 Self::Overflow(overflow)
@@ -35,6 +36,34 @@ impl<T: Copy + Default, const N: usize> Snapshot<T, N> {
             Self::Inline(items, len) => &mut items[..*len],
             Self::Overflow(items) => items,
         }
+    }
+}
+
+// CanUseAbility can run item scripts, so the tag must survive changes to the slot in the world.
+struct SlotTag {
+    inline: [u8; 64],
+    overflow: String,
+}
+
+impl SlotTag {
+    fn new() -> Self {
+        Self {
+            inline: [0; 64],
+            overflow: String::new(),
+        }
+    }
+
+    fn copy(&mut self, tag: &str) -> &str {
+        if tag.is_empty() {
+            return "";
+        }
+        if let Some(bytes) = self.inline.get_mut(..tag.len()) {
+            bytes.copy_from_slice(tag.as_bytes());
+            return str::from_utf8(bytes).expect("copied from a string");
+        }
+        self.overflow.clear();
+        self.overflow.push_str(tag);
+        &self.overflow
     }
 }
 
@@ -55,8 +84,9 @@ pub fn quickslot_usable(
     if s.ability == 0 {
         return Err(None);
     }
-    let (ability, tag) = (s.ability, s.tag.clone());
-    crate::game::abilities::gate::can_use_ability(&mut f.game, o, ability, &tag)
+    let mut tag = SlotTag::new();
+    let (ability, tag) = (s.ability, tag.copy(&s.tag));
+    crate::game::abilities::gate::can_use_ability(&mut f.game, o, ability, tag)
         .map(|_| ())
         .map_err(|r| r.reason)
 }
@@ -90,6 +120,7 @@ pub fn rebuild_movie_quick_slots(f: &mut Functions<'_>, o: u32) {
     else {
         return;
     };
+    let mut tag = SlotTag::new();
     for &key in keys.as_mut_slice().iter() {
         let s = &f.game.world.interface().quickbars[&o].slots[&key];
         let ability = s.ability;
@@ -107,8 +138,8 @@ pub fn rebuild_movie_quick_slots(f: &mut Functions<'_>, o: u32) {
             .unwrap_or(0);
         // 0x0062E750: the resref not empty; then `CreateAbilityInstance` (0x0062E763), an item ability's in its list.
         if !s.template.is_empty() && kind == crate::game::combat::ability::ITEM_TYPE {
-            let tag = s.tag.clone();
-            crate::game::party::item_abilities::create_ability_instance(f.game.world, o, ability, &tag);
+            let tag = tag.copy(&s.tag);
+            crate::game::party::item_abilities::create_ability_instance(f.game.world, o, ability, tag);
         }
     }
     if let Some(bar) = f.game.world.interface_mut().quickbars.get_mut(&o) {
@@ -136,7 +167,8 @@ pub fn update_quickbar_usable(f: &mut Functions<'_>, o: u32) {
         return;
     }
     let cursor = f.game.world.interface().quickbar_cursor.get(&o).copied().unwrap_or(0);
-    refresh_quickslot_usable(f, o, Some(cursor));
+    let mut tag = SlotTag::new();
+    refresh_quickslot_usable(f, o, Some(cursor), &mut tag);
     let count = f
         .game
         .world
@@ -147,7 +179,7 @@ pub fn update_quickbar_usable(f: &mut Functions<'_>, o: u32) {
     let next = if cursor < count.wrapping_sub(1) {
         cursor + 1
     } else {
-        publish_quickslot_reasons(f, o);
+        publish_quickslot_reasons(f, o, &mut tag);
         0
     };
     f.game.world.interface_mut().quickbar_cursor.insert(o, next);
@@ -242,33 +274,36 @@ pub fn update_quickbars(f: &mut Functions<'_>) {
 /// one at that position) asked `CanUseAbility` with its ability and tag, a reason of -1 before the ask; the reason kept
 /// (+0x64) and the record marked changed where it differs from the one kept before (+0x68). Whether it may be used is
 /// not kept: the reason is what is shown.
-fn refresh_quickslot_usable(f: &mut Functions<'_>, o: u32, at: Option<u32>) {
+fn refresh_quickslot_usable(f: &mut Functions<'_>, o: u32, at: Option<u32>, tag: &mut SlotTag) {
     let Some(bar) = f.game.world.interface().quickbars.get(&o) else {
         return;
     };
-    let mut tag = String::new();
     if let Some(index) = at {
         let key = bar.current_slots().nth(index as usize);
         if let Some(key) = key {
-            refresh_slot_reason(f, o, key, &mut tag);
+            refresh_slot_reason(f, o, key, tag);
         }
     } else {
         let mut keys = Snapshot::<_, { QUICKSLOTS as usize }>::new(bar.current_slots());
         for &key in keys.as_mut_slice().iter() {
-            refresh_slot_reason(f, o, key, &mut tag);
+            refresh_slot_reason(f, o, key, tag);
         }
     }
 }
 
-fn refresh_slot_reason(f: &mut Functions<'_>, o: u32, key: (i32, i32), tag: &mut String) {
+fn refresh_slot_reason(f: &mut Functions<'_>, o: u32, key: (i32, i32), tag: &mut SlotTag) {
     let Some(slot) = f.game.world.interface().quickbars[&o].slots.get(&key) else {
         return;
     };
     let ability = slot.ability;
-    tag.clone_from(&slot.tag);
-    let reason = crate::game::abilities::gate::can_use_ability(&mut f.game, o, ability, tag)
-        .unwrap_or_else(|refusal| refusal.reason)
-        .unwrap_or(-1);
+    let reason = if ability == 0 {
+        -1
+    } else {
+        let tag = tag.copy(&slot.tag);
+        crate::game::abilities::gate::can_use_ability(&mut f.game, o, ability, tag)
+            .unwrap_or_else(|refusal| refusal.reason)
+            .unwrap_or(-1)
+    };
     if let Some(slot) = f
         .game
         .world
@@ -285,12 +320,12 @@ fn refresh_slot_reason(f: &mut Functions<'_>, o: u32, key: (i32, i32), tag: &mut
 /// `CCCreatureStats::PublishQuickslotReasons` (0x0071D2B0): where any record of the current bar is marked changed, all
 /// are refreshed first (`RefreshQuickslotUsable(1)` at 0x0071D369); then each record's reason is set on its ability
 /// instance (`SetInstanceError` 0x0062AFD0), in the bar's order, so of two records of one instance the later's stands.
-fn publish_quickslot_reasons(f: &mut Functions<'_>, o: u32) {
+fn publish_quickslot_reasons(f: &mut Functions<'_>, o: u32, tag: &mut SlotTag) {
     let Some(bar) = f.game.world.interface().quickbars.get(&o) else {
         return;
     };
     if bar.current_slots().any(|k| bar.slots[&k].changed) {
-        refresh_quickslot_usable(f, o, None);
+        refresh_quickslot_usable(f, o, None, tag);
     }
     let Some(bar) = f.game.world.interface_mut().quickbars.get_mut(&o) else {
         return;
@@ -313,4 +348,19 @@ fn publish_quickslot_reasons(f: &mut Functions<'_>, o: u32) {
         }
     }
     f.game.world.interface_mut().quickbars.get_mut(&o).unwrap().errors = errors;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SlotTag;
+
+    #[test]
+    fn slot_tag_preserves_utf8_across_inline_and_overflow_copies() {
+        let mut tag = SlotTag::new();
+        let boundary = "é".repeat(32);
+        let long = "犬".repeat(30);
+        for value in [boundary.as_str(), &long, "短い", "", &long] {
+            assert_eq!(tag.copy(value), value);
+        }
+    }
 }
