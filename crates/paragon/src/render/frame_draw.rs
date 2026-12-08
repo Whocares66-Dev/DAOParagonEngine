@@ -14,34 +14,33 @@
 //! every detail draws the rows here (noted on #358).
 
 use crate::render::frame::{ColourCurves, FramePlan};
-use crate::render::grade::matrix;
 use bevy::asset::embedded_asset;
 use bevy::core_pipeline::FullscreenShader;
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::core_pipeline::tonemapping::tonemapping;
 use bevy::prelude::*;
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
-use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::binding_types::{
     sampler, texture_2d, texture_depth_2d_multisampled, uniform_buffer,
 };
 use bevy::render::render_resource::{
-    BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, BlendComponent, BlendFactor, BlendOperation,
-    BlendState, CachedRenderPipelineId, ColorTargetState, ColorWrites, DynamicUniformBuffer, Extent3d, FilterMode,
-    FragmentState, LoadOp, Operations, PipelineCache, RenderPassColorAttachment, RenderPassDescriptor,
-    RenderPipelineDescriptor, Sampler, SamplerBindingType, SamplerDescriptor, ShaderStages, ShaderType, StoreOp,
-    TextureAspect, TextureDescriptor, TextureDimension, TextureFormat, TextureSampleType, TextureUsages, TextureView,
+    BindGroupLayoutDescriptor, BindGroupLayoutEntries, BlendComponent, BlendFactor, BlendOperation, BlendState,
+    CachedRenderPipelineId, ColorTargetState, ColorWrites, DynamicUniformBuffer, Extent3d, FilterMode, FragmentState,
+    PipelineCache, RenderPipelineDescriptor, Sampler, SamplerBindingType, SamplerDescriptor, ShaderStages,
+    TextureDescriptor, TextureDimension, TextureFormat, TextureSampleType, TextureUsages, TextureView,
     TextureViewDescriptor,
 };
-use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
-use bevy::render::texture::GpuImage;
-use bevy::render::view::{ViewDepthStencilTexture, ViewTarget};
+use bevy::render::renderer::{RenderDevice, RenderQueue};
+use bevy::render::view::ViewTarget;
 use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::Shader;
-use paragon_core::rendering::frame_effects::effect_file::{Surface, TargetSize, Texture, parse_size};
-use paragon_core::rendering::frame_effects::{PlannedStep, PlannedValue};
 use std::collections::HashMap;
 use std::sync::Arc;
+
+#[path = "frame/semantics.rs"]
+mod semantics;
+pub(crate) use semantics::SEMANTICS;
+use semantics::SLOTS;
 
 /// A semantic's texture: a parameter a filter assigns, or what its material holds itself.
 #[derive(Clone, Copy, Debug)]
@@ -103,211 +102,9 @@ pub(crate) struct Semantic {
     pub vertex: Option<fn(&mut [f32; SLOTS])>,
 }
 
-use Input::{Curve, EffectMask, Parameter, SaturateMask};
-use Param::{F, V};
-
-const fn row(
-    material: &'static str,
-    name: &'static str,
-    entry: &'static str,
-    inputs: [Input; 2],
-    values: &'static [Param],
-) -> Semantic {
-    Semantic {
-        material,
-        name,
-        entry,
-        family: Family::Frame,
-        inputs,
-        values,
-        blend: Blend::None,
-        vertex: None,
-    }
-}
-
-/// The semantics with a shader: dev/FRAME_EFFECTS.md's tables, each checked against its `.mat.xml` and `.sta.xml`.
-pub(crate) const SEMANTICS: &[Semantic] = &[
-    row(
-        "DABloom",
-        "GenerateAppliedLightMask",
-        "bloom_mask",
-        [Parameter("Decal0"), Input::None],
-        &[F("fBrightness"), F("fContrast")],
-    ),
-    row(
-        "GaussianBlur",
-        "HBlurBloom",
-        "bloom_hblur",
-        [Parameter("Decal0"), Input::None],
-        &[F("fBlurWidth"), F("fWindowWidth")],
-    ),
-    row(
-        "GaussianBlur",
-        "VBlurBloom",
-        "bloom_vblur",
-        [Parameter("Decal0"), Input::None],
-        &[F("fBlurWidth"), F("fWindowHeight")],
-    ),
-    Semantic {
-        blend: Blend::Add,
-        ..row(
-            "DABloom",
-            "FinalComp",
-            "bloom_comp",
-            [Parameter("LightMaskDecal"), Input::None],
-            &[F("fGlowIntensity")],
-        )
-    },
-    row(
-        "GaussianBlur",
-        "RadialBlur",
-        "fade_radial",
-        [Parameter("Decal0"), SaturateMask],
-        &[F("fBlurSize"), F("fWindowWidth"), F("fWindowHeight")],
-    ),
-    row(
-        "GaussianBlur",
-        "FadeDistortion",
-        "fade_distort",
-        [Parameter("Decal0"), EffectMask],
-        &[F("ApplicationTime")],
-    ),
-    row(
-        "GaussianBlur",
-        "HBlur",
-        "book_hblur",
-        [Parameter("Decal0"), Input::None],
-        &[F("fBlurWidth"), F("fWindowWidth")],
-    ),
-    row(
-        "GaussianBlur",
-        "VBlur",
-        "book_vblur",
-        [Parameter("Decal0"), Input::None],
-        &[F("fBlurWidth"), F("fWindowHeight")],
-    ),
-    Semantic {
-        vertex: Some(hsl_matrix),
-        ..row(
-            "HSLMatrix",
-            "HSLMatrixFade",
-            "book_comp",
-            [Parameter("Input"), Parameter("Original")],
-            &[
-                F("fHue"),
-                F("fSaturation"),
-                F("fBrightness"),
-                F("fContrast"),
-                F("fDeltaT"),
-                F("fTimeToFade"),
-                F("fFadeDirection"),
-                F("fStartFadeOut"),
-            ],
-        )
-    },
-    Semantic {
-        vertex: Some(hsl_matrix),
-        ..row(
-            "HSLMatrix",
-            "HSLMatrix",
-            "grade",
-            [Parameter("Input"), Curve],
-            &[F("fHue"), F("fSaturation"), F("fBrightness"), F("fContrast")],
-        )
-    },
-    Semantic {
-        blend: Blend::Fade,
-        ..row(
-            "Fade",
-            "LinearFade",
-            "color_fade",
-            [Input::None, Input::None],
-            &[F("fDeltaT"), F("fTimeToFade"), V("vStartColour"), V("vEndColour")],
-        )
-    },
-    Semantic {
-        family: Family::Dof,
-        ..row(
-            "dof",
-            "CreateDownsampledCoC",
-            "dof_downsample",
-            [Parameter("smpCurrentScene"), Input::None],
-            &[
-                F("fNearFade"),
-                F("fFocusDistance"),
-                F("fFocalRadius"),
-                F("fFocalPlane"),
-                F("CameraNear"),
-            ],
-        )
-    },
-    Semantic {
-        family: Family::Dof,
-        ..row(
-            "GaussianBlur",
-            "HBlurCoC",
-            "dof_hblur",
-            [Parameter("DownsampledCoC"), Input::None],
-            &[F("fBlurWidth"), F("fWindowWidth")],
-        )
-    },
-    Semantic {
-        family: Family::Dof,
-        ..row(
-            "GaussianBlur",
-            "VBlurCoC",
-            "dof_vblur",
-            [Parameter("HorizontalBlur"), Parameter("DownsampledCoC")],
-            &[F("fBlurWidth"), F("fWindowHeight")],
-        )
-    },
-    Semantic {
-        family: Family::Dof,
-        ..row(
-            "GaussianBlur",
-            "SmallBlur",
-            "dof_small",
-            [Parameter("Decal0"), Input::None],
-            &[F("fBlurWidth"), F("fWindowWidth"), F("fWindowHeight")],
-        )
-    },
-    Semantic {
-        family: Family::Dof,
-        blend: Blend::Mix,
-        ..row(
-            "dof",
-            "ComposeOnScreenDoF",
-            "dof_compose",
-            [Parameter("BlurredCoC"), Input::None],
-            &[
-                F("fFarFade"),
-                F("fFocusDistance"),
-                F("fFocalRadius"),
-                F("fFocalPlane"),
-                F("fMaxBlur"),
-                F("Debug_RenderBlurRadius"),
-                F("CameraNear"),
-            ],
-        )
-    },
-];
-
-/// A pass's floats, in the row's order.
-const SLOTS: usize = 24;
-
-/// HSLMatrix.vsh's rows from fHue, fSaturation, fBrightness and fContrast: slots 8 to 19.
-fn hsl_matrix(values: &mut [f32; SLOTS]) {
-    let rows = matrix(values[0], values[1], values[2], values[3]);
-    for (i, row) in rows.iter().enumerate() {
-        values[8 + i * 4..12 + i * 4].copy_from_slice(&row.to_array());
-    }
-}
-
-/// A pass's uniform: its floats, as the shaders' `pass.v` holds them.
-#[derive(Clone, Copy, Default, ShaderType)]
-struct PassValues {
-    v: [Vec4; SLOTS / 4],
-}
+#[path = "frame/uniforms.rs"]
+mod uniforms;
+use uniforms::PassValues;
 
 /// da_fade's masks (their alphas): fadesaturatemask.dds, how much of the colour the radial blur keeps, and
 /// fadeeffectmask.dds, where the ripple is not.
@@ -385,6 +182,7 @@ pub(crate) struct FramePipelines {
     values: DynamicUniformBuffer<PassValues>,
     /// Each draw's offset into `values`, by its place in the plan's steps.
     offsets: Vec<u32>,
+    dispatch: std::sync::Mutex<dispatch::DispatchCache>,
 }
 
 fn init_pipelines(
@@ -459,6 +257,7 @@ fn init_pipelines(
         ids: HashMap::new(),
         values: DynamicUniformBuffer::default(),
         offsets: Vec::new(),
+        dispatch: default(),
     });
 }
 
@@ -525,8 +324,10 @@ fn prepare_pipelines(
     }
 }
 
+#[path = "frame/targets.rs"]
+mod targets;
 pub(crate) struct FrameTarget {
-    /// A shared target's (`TargetSize::shared`).
+    /// Whether the target stays registered after its effect stops.
     shared: bool,
     size: (u32, u32),
     format: TextureFormat,
@@ -536,7 +337,12 @@ pub(crate) struct FrameTarget {
 
 /// The named targets, kept from frame to frame: a frame with no copy reads the one before's, as the game's would.
 #[derive(Resource, Default)]
-pub(crate) struct FrameTargets(HashMap<Arc<str>, FrameTarget>);
+pub(crate) struct FrameTargets(
+    HashMap<Arc<str>, FrameTarget>,
+    // Keep planned sizes separate from retained shared textures: an absent target resolves to zero, and the
+    // first declaration supplies uniform dimensions even if a later declaration replaces its texture.
+    HashMap<Arc<str>, (u32, u32)>,
+);
 
 /// The targets this frame's effects name, and each draw's values.
 fn prepare_frame(
@@ -550,206 +356,13 @@ fn prepare_frame(
     let (Some(mut pipelines), Some(view)) = (pipelines, views.iter().next()) else {
         return;
     };
-    let main = view.main_texture().size();
-    let format = view.main_texture_format();
-    // INFERRED (#169): sized by the window now; the game bakes a `.width` at parse, and whether a resize parses again
-    // is unread.
-    let sized = |t: &TargetSize| {
-        (
-            parse_size(&t.width, main.width, main.height).max(1),
-            parse_size(&t.height, main.width, main.height).max(1),
-        )
-    };
-    // An unshared target lives as long as its instance (FBRenderTargetResource::Create 0x00461C00), which the plan
-    // names while it does; a shared one stays registered (RegisterSharedTarget 0x00458E50).
-    targets
-        .0
-        .retain(|name, target| target.shared || plan.targets.iter().any(|t| t.name == *name));
-    for wanted in &plan.targets {
-        let size = sized(wanted);
-        if targets
-            .0
-            .get(&wanted.name)
-            .is_some_and(|t| t.size == size && t.format == format)
-        {
-            continue;
-        }
-        let texture = device.create_texture(&TextureDescriptor {
-            label: Some("dao_frame_target"),
-            size: Extent3d {
-                width: size.0,
-                height: size.1,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: TextureDimension::D2,
-            format,
-            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let target_view = texture.create_view(&TextureViewDescriptor::default());
-        targets.0.insert(
-            wanted.name.clone(),
-            FrameTarget {
-                shared: wanted.shared,
-                size,
-                format,
-                texture,
-                view: target_view,
-            },
-        );
-    }
-    let size_of = |name: &Arc<str>| plan.targets.iter().find(|t| t.name == *name).map_or((0, 0), sized);
-    let pipelines = &mut *pipelines;
-    pipelines.values.clear();
-    pipelines.offsets.clear();
-    for step in &plan.steps {
-        let PlannedStep::Draw(draw) = step else {
-            pipelines.offsets.push(0);
-            continue;
-        };
-        let mut floats = [0.0; SLOTS];
-        for (slot, value) in floats.iter_mut().zip(&draw.values) {
-            *slot = match value {
-                PlannedValue::Literal(v) => *v,
-                PlannedValue::Width => main.width as f32,
-                PlannedValue::Height => main.height as f32,
-                PlannedValue::TargetWidth(name) => size_of(name).0 as f32,
-                PlannedValue::TargetHeight(name) => size_of(name).1 as f32,
-            };
-        }
-        if let Some(vertex) = SEMANTICS[draw.semantic].vertex {
-            vertex(&mut floats);
-        }
-        let v = std::array::from_fn(|i| Vec4::from_slice(&floats[i * 4..i * 4 + 4]));
-        let offset = pipelines.values.push(&PassValues { v });
-        pipelines.offsets.push(offset);
-    }
-    pipelines.values.write_buffer(&device, &queue);
+    targets.prepare(&plan.targets, view, &device);
+    pipelines.prepare_values(&plan, &targets, view.main_texture().size(), &device, &queue);
 }
 
-/// The depth buffer's depth as a view the effect reads, where it was made to be read (main.rs gives the camera
-/// TEXTURE_BINDING) and holds the samples the shader declares (the vanilla camera's four).
-fn depth_view(depth: &ViewDepthStencilTexture) -> Option<TextureView> {
-    let texture = depth.texture();
-    (texture.sample_count() > 1 && texture.usage().contains(TextureUsages::TEXTURE_BINDING)).then(|| {
-        texture.create_view(&TextureViewDescriptor {
-            label: Some("dao_dof_depth"),
-            aspect: TextureAspect::DepthOnly,
-            ..default()
-        })
-    })
-}
-
-/// The plan's steps in order, at the frame's end (`trigger endframe`, before the vignette and the interface).
-pub(crate) fn frame_effects(
-    view: ViewQuery<(&ViewTarget, &ViewDepthStencilTexture), With<crate::render::frame::GameFrameEffects>>,
-    plan: Res<FramePlan>,
-    targets: Res<FrameTargets>,
-    pipelines: Res<FramePipelines>,
-    cache: Res<PipelineCache>,
-    images: Res<RenderAssets<GpuImage>>,
-    masks: Option<Res<FadeMasks>>,
-    mut ctx: RenderContext,
-) {
-    let (target, depth) = view.into_inner();
-    let Some(binding) = pipelines.values.binding() else {
-        return;
-    };
-    let format = target.main_texture_format();
-    let depth = depth_view(depth);
-    let frame_layout = cache.get_bind_group_layout(&pipelines.frame_layout);
-    let dof_layout = cache.get_bind_group_layout(&pipelines.dof_layout);
-    let image = |handle: Option<&Handle<Image>>| handle.and_then(|h| images.get(h)).map(|g| g.texture_view.clone());
-    for (at, step) in plan.steps.iter().enumerate() {
-        match step {
-            PlannedStep::Copy { source, destination } => {
-                let (Surface::BackBuffer, Surface::Target(name)) = (source, destination) else {
-                    continue;
-                };
-                let Some(into) = targets.0.get(name) else { continue };
-                let size = target.main_texture().size();
-                if (size.width, size.height) == into.size {
-                    ctx.command_encoder().copy_texture_to_texture(
-                        target.main_texture().as_image_copy(),
-                        into.texture.as_image_copy(),
-                        size,
-                    );
-                }
-            }
-            PlannedStep::Draw(draw) => {
-                let semantic = &SEMANTICS[draw.semantic];
-                let Some(pipeline) = pipelines
-                    .ids
-                    .get(&(draw.semantic, format))
-                    .and_then(|id| cache.get_render_pipeline(*id))
-                else {
-                    continue;
-                };
-                let view_of = |texture: &Texture| -> Option<TextureView> {
-                    match texture {
-                        Texture::None => Some(pipelines.blank.clone()),
-                        Texture::Target(name) => targets.0.get(name).map(|t| t.view.clone()),
-                        Texture::SaturateMask => image(masks.as_deref().map(|m| &m.saturate)),
-                        Texture::EffectMask => image(masks.as_deref().map(|m| &m.effect)),
-                        Texture::Curve => image(Some(&plan.curve)),
-                    }
-                };
-                let (Some(first), Some(second)) = (view_of(&draw.inputs[0]), view_of(&draw.inputs[1])) else {
-                    continue;
-                };
-                let into = match &draw.into {
-                    Surface::BackBuffer => target.main_texture_view().clone(),
-                    Surface::Target(name) => match targets.0.get(name) {
-                        Some(t) => t.view.clone(),
-                        None => continue,
-                    },
-                };
-                let group = match semantic.family {
-                    Family::Frame => ctx.render_device().create_bind_group(
-                        "dao_frame_group",
-                        &frame_layout,
-                        &BindGroupEntries::sequential((
-                            &first,
-                            &second,
-                            &pipelines.point,
-                            &pipelines.linear,
-                            binding.clone(),
-                        )),
-                    ),
-                    Family::Dof => {
-                        let Some(depth) = depth.as_ref() else { continue };
-                        ctx.render_device().create_bind_group(
-                            "dao_dof_group",
-                            &dof_layout,
-                            &BindGroupEntries::sequential((&first, &second, depth, &pipelines.point, binding.clone())),
-                        )
-                    }
-                };
-                let mut pass = ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
-                    label: Some("dao_frame_pass"),
-                    color_attachments: &[Some(RenderPassColorAttachment {
-                        view: &into,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: Operations {
-                            load: LoadOp::Load,
-                            store: StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: None,
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                });
-                pass.set_pipeline(pipeline);
-                pass.set_bind_group(0, &group, &[pipelines.offsets[at]]);
-                pass.draw(0..3, 0..1);
-            }
-        }
-    }
-}
+#[path = "frame/dispatch.rs"]
+mod dispatch;
+pub(crate) use dispatch::frame_effects;
 
 #[cfg(test)]
 mod tests {
@@ -761,7 +374,7 @@ mod tests {
         let mut values = [0.0; SLOTS];
         values[..4].copy_from_slice(&[0.0, 1.0, 1.0, 1.0]);
         values[4] = 0.5;
-        hsl_matrix(&mut values);
+        semantics::hsl_matrix(&mut values);
         assert_eq!(values[4], 0.5);
         assert!((values[8] - 1.0).abs() < 1e-5);
         assert!((values[13] - 1.0).abs() < 1e-5);

@@ -1,0 +1,65 @@
+//! Persistent named render targets and resize handling.
+
+use super::{FrameTarget, FrameTargets};
+use bevy::render::render_resource::{
+    Extent3d, TextureDescriptor, TextureDimension, TextureUsages, TextureViewDescriptor,
+};
+use bevy::render::renderer::RenderDevice;
+use bevy::render::view::ViewTarget;
+use paragon_core::rendering::frame_effects::effect_file::{TargetSize, parse_size};
+
+/// INFERRED (#169): size follows the current window; dimensions never become zero.
+fn target_size(target: &TargetSize, main: Extent3d) -> (u32, u32) {
+    (
+        parse_size(&target.width, main.width, main.height).max(1),
+        parse_size(&target.height, main.width, main.height).max(1),
+    )
+}
+
+impl FrameTargets {
+    pub(super) fn prepare(&mut self, wanted_targets: &[TargetSize], view: &ViewTarget, device: &RenderDevice) {
+        let main = view.main_texture().size();
+        let format = view.main_texture_format();
+        // An unshared target lives as long as its instance (FBRenderTargetResource::Create 0x00461C00), which the plan
+        // names while it does; a shared one stays registered (RegisterSharedTarget 0x00458E50).
+        self.0
+            .retain(|name, target| target.shared || wanted_targets.iter().any(|t| t.name == *name));
+        self.1.clear();
+        for wanted in wanted_targets {
+            let size = target_size(wanted, main);
+            self.1.entry(wanted.name.clone()).or_insert(size);
+            if self
+                .0
+                .get(&wanted.name)
+                .is_some_and(|t| t.size == size && t.format == format)
+            {
+                continue;
+            }
+            let texture = device.create_texture(&TextureDescriptor {
+                label: Some("dao_frame_target"),
+                size: Extent3d {
+                    width: size.0,
+                    height: size.1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format,
+                usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let target_view = texture.create_view(&TextureViewDescriptor::default());
+            self.0.insert(
+                wanted.name.clone(),
+                FrameTarget {
+                    shared: wanted.shared,
+                    size,
+                    format,
+                    texture,
+                    view: target_view,
+                },
+            );
+        }
+    }
+}
