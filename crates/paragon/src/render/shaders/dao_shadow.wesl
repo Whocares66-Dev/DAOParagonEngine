@@ -112,20 +112,34 @@ fn depth_at(layer: i32, uv: vec2<f32>) -> f32 {
 // it was drawn (BlurPartition 0x004518E0 runs only on partition 0 and only
 // at detail [0x00BF22C8] >= 2). SHADOW_NEAR_BLUR is shadow.rs's, given to every importer.
 @if(SHADOW_NEAR_BLUR)
-fn near_cover(layer: i32, t: vec2<i32>) -> f32 {
-    return blurred(layer, t);
+fn cover_at(layer: i32, uv: vec2<f32>) -> f32 {
+    let c = corner_of(uv);
+    // Each row supplies both horizontal centres, preserving across()'s operation order.
+    var rows: array<vec2<f32>, 6>;
+    for (var y = 0; y < 6; y += 1) {
+        let t = c.texel + vec2<i32>(0, y - 2);
+        let a = cover(layer, t + vec2<i32>(-2, 0));
+        let b = cover(layer, t + vec2<i32>(-1, 0));
+        let d = cover(layer, t);
+        let e = cover(layer, t + vec2<i32>(1, 0));
+        let f = cover(layer, t + vec2<i32>(2, 0));
+        let g = cover(layer, t + vec2<i32>(3, 0));
+        let s = 1.6 * vec2<f32>(d, e) + 2.25 * (vec2<f32>(b, d) + vec2<f32>(e, f))
+            + 0.45 * (vec2<f32>(a, b) + vec2<f32>(f, g));
+        rows[y] = saturate(s * s * 0.142857149);
+    }
+    let lo = 1.6 * rows[2] + 2.25 * (rows[1] + rows[3]) + 0.45 * (rows[0] + rows[4]);
+    let hi = 1.6 * rows[3] + 2.25 * (rows[2] + rows[4]) + 0.45 * (rows[1] + rows[5]);
+    let low = saturate(lo * lo * 0.142857149);
+    let high = saturate(hi * hi * 0.142857149);
+    return mix4(low.x, low.y, high.x, high.y, c.past);
 }
 @else
-fn near_cover(layer: i32, t: vec2<i32>) -> f32 {
-    return cover(layer, t);
-}
-
-// The near map's y read linearly at a uv.
 fn cover_at(layer: i32, uv: vec2<f32>) -> f32 {
     let c = corner_of(uv);
     let t = c.texel;
-    return mix4(near_cover(layer, t), near_cover(layer, t + vec2<i32>(1, 0)), near_cover(layer, t + vec2<i32>(0, 1)),
-        near_cover(layer, t + vec2<i32>(1, 1)), c.past);
+    return mix4(cover(layer, t), cover(layer, t + vec2<i32>(1, 0)), cover(layer, t + vec2<i32>(0, 1)),
+        cover(layer, t + vec2<i32>(1, 1)), c.past);
 }
 
 // Whether a tap's figures leave the place lit (`add, cmp`: the map's depth at least the place's).

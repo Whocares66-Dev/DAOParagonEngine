@@ -90,11 +90,15 @@ use paragon_core::rendering::shadow_partition::{
 const NEAR_REACH: f32 = paragon_core::rendering::shadow_maps::CREATED_REACHES.0;
 const FAR_REACH: f32 = paragon_core::rendering::shadow_maps::CREATED_REACHES.1;
 
+mod compute;
+
 pub struct SunShadowPlugin;
 
 impl Plugin for SunShadowPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "shaders/dao_shadow.wesl");
+        embedded_asset!(app, "shaders/dao_shadow_blur.wgsl");
+        app.add_plugins(compute::ShadowBlurPlugin);
         app.add_systems(Startup, (read_quality, load_library).chain())
             .init_resource::<Reach>()
             .init_resource::<SplitBlend>()
