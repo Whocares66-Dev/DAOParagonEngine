@@ -5333,6 +5333,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "paragon-plugin"
+version = "0.1.0"
+dependencies = [
+ "bevy_app",
+ "bevy_ecs",
+ "bevy_state",
+ "paragon-anim",
+ "paragon-assets",
+ "paragon-audio",
+ "paragon-camera",
+ "paragon-core",
+ "paragon-input",
+ "paragon-math",
+ "paragon-pathfinding",
+ "paragon-physics",
+ "paragon-rendering",
+ "paragon-types",
+ "paragon-video",
+]
+
+[[package]]
 name = "paragon-rendering"
 version = "0.1.0"
 dependencies = [

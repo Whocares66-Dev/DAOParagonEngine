@@ -1,0 +1,260 @@
+use crate::prelude::*;
+use paragon_core::gui::ApprovalNotice;
+use paragon_core::world::state::{object::Object, timer::WorldClock};
+
+#[derive(Resource, Default)]
+struct Registered(Vec<String>);
+
+struct TestMod {
+    id: &'static str,
+    dependencies: Vec<&'static str>,
+}
+
+impl TestMod {
+    fn new(id: &'static str, dependencies: &[&'static str]) -> Self {
+        Self {
+            id,
+            dependencies: dependencies.to_vec(),
+        }
+    }
+}
+
+impl ParagonMod for TestMod {
+    fn metadata(&self) -> ModMetadata {
+        ModMetadata {
+            id: self.id.to_owned(),
+            name: format!("Mod {}", self.id),
+            version: "1.0.0".to_owned(),
+            author: "Mod author".to_owned(),
+            description: "Test mod".to_owned(),
+            dependencies: self.dependencies.iter().map(|id| (*id).to_owned()).collect(),
+        }
+    }
+
+    fn register(&self, app: &mut App) {
+        // Dependencies must already be visible to callbacks, not merely planned for later.
+        for dependency in &self.dependencies {
+            assert!(app.world().resource::<ModRegistry>().get(dependency).is_some());
+        }
+        app.init_resource::<Registered>();
+        app.world_mut().resource_mut::<Registered>().0.push(self.id.to_owned());
+    }
+}
+
+fn ids(app: &App) -> Vec<&str> {
+    app.world()
+        .resource::<ModRegistry>()
+        .mods()
+        .iter()
+        .map(|metadata| metadata.id.as_str())
+        .collect()
+}
+
+#[test]
+fn batches_resolve_dependencies_and_break_ties_by_id() {
+    let a = TestMod::new("a", &["z", "z"]);
+    let b = TestMod::new("b", &["z"]);
+    let c = TestMod::new("c", &["a", "b"]);
+    let z = TestMod::new("z", &[]);
+    for batch in [[&c, &b, &a, &z], [&z, &a, &c, &b]] {
+        let mut app = App::new();
+        app.register_paragon_mods(&batch.map(|mod_| mod_ as &dyn ParagonMod))
+            .unwrap();
+        assert_eq!(ids(&app), ["z", "a", "b", "c"]);
+        assert_eq!(app.world().resource::<Registered>().0, ["z", "a", "b", "c"]);
+        assert_eq!(app.world().resource::<ModRegistry>().get("a"), Some(&a.metadata()));
+        app.register_paragon_mod(&TestMod::new("later", &["c"])).unwrap();
+        assert_eq!(ids(&app), ["z", "a", "b", "c", "later"]);
+    }
+}
+
+struct OrdinaryPlugin;
+impl Plugin for OrdinaryPlugin {
+    fn build(&self, app: &mut App) {
+        app.insert_resource(PluginInstalled);
+    }
+}
+#[derive(Resource)]
+struct PluginInstalled;
+
+#[test]
+fn missing_dependencies_leave_even_an_uninitialized_app_unchanged() {
+    let mut app = App::new();
+    let result = app.register_paragon_mods(&[&TestMod::new("good", &[]), &TestMod::new("bad", &["absent"])]);
+    assert_eq!(
+        result.err(),
+        Some(ModError::MissingDependency {
+            mod_id: "bad".to_owned(),
+            dependency: "absent".to_owned(),
+        })
+    );
+    assert!(!app.world().contains_resource::<Registered>());
+    assert!(!app.world().contains_resource::<ModRegistry>());
+    assert!(!app.is_plugin_added::<ParagonModHostPlugin>());
+}
+
+#[test]
+fn duplicate_ids_in_a_batch_or_existing_registry_are_rejected() {
+    let mut app = App::new();
+    let a = TestMod::new("a", &[]);
+    assert_eq!(
+        app.register_paragon_mods(&[&a, &a]).err(),
+        Some(ModError::DuplicateId { id: "a".to_owned() })
+    );
+    assert!(!app.world().contains_resource::<Registered>());
+    app.register_paragon_mod(&a).unwrap();
+    assert_eq!(
+        app.register_paragon_mods(&[&TestMod::new("new", &[]), &a]).err(),
+        Some(ModError::DuplicateId { id: "a".to_owned() })
+    );
+    assert_eq!(ids(&app), ["a"]);
+    assert_eq!(app.world().resource::<Registered>().0, ["a"]);
+}
+
+#[test]
+fn cycles_and_self_dependencies_are_rejected_before_any_registration() {
+    for batch in [
+        vec![
+            TestMod::new("independent", &[]),
+            TestMod::new("b", &["a"]),
+            TestMod::new("a", &["b"]),
+        ],
+        vec![TestMod::new("a", &["a"])],
+    ] {
+        let mut app = App::new();
+        app.add_plugins(ParagonModHostPlugin);
+        let refs: Vec<&dyn ParagonMod> = batch.iter().map(|mod_| mod_ as &dyn ParagonMod).collect();
+        let error = app.register_paragon_mods(&refs).err().unwrap();
+        let expected = if batch.len() == 1 { vec!["a"] } else { vec!["a", "b"] };
+        assert_eq!(
+            error,
+            ModError::DependencyCycle {
+                ids: expected.into_iter().map(str::to_owned).collect(),
+            }
+        );
+        assert!(ids(&app).is_empty());
+        assert!(!app.world().contains_resource::<Registered>());
+    }
+}
+
+#[derive(Resource, Default)]
+struct Stages(Vec<ModStage>);
+#[derive(Resource, Default)]
+struct SaveRequested(bool);
+
+#[test]
+fn stages_are_chained_and_save_hooks_can_be_gated() {
+    let mut app = App::new();
+    app.add_plugins(ParagonModHostPlugin)
+        .init_resource::<Stages>()
+        .init_resource::<SaveRequested>()
+        .configure_sets(
+            Update,
+            (ModStage::OnSaveCapture, ModStage::OnSaveRestore).run_if(|request: Res<SaveRequested>| request.0),
+        )
+        .add_systems(
+            Update,
+            (
+                (|mut stages: ResMut<Stages>| stages.0.push(ModStage::OnSaveRestore)).in_set(ModStage::OnSaveRestore),
+                (|mut stages: ResMut<Stages>| stages.0.push(ModStage::PostWorldTick)).in_set(ModStage::PostWorldTick),
+                (|mut stages: ResMut<Stages>| stages.0.push(ModStage::WorldTick)).in_set(ModStage::WorldTick),
+                (|mut stages: ResMut<Stages>| stages.0.push(ModStage::OnSaveCapture)).in_set(ModStage::OnSaveCapture),
+                (|mut stages: ResMut<Stages>| stages.0.push(ModStage::PreWorldTick)).in_set(ModStage::PreWorldTick),
+            ),
+        );
+    app.update();
+    assert_eq!(
+        app.world().resource::<Stages>().0,
+        [ModStage::PreWorldTick, ModStage::WorldTick, ModStage::PostWorldTick]
+    );
+    app.world_mut().resource_mut::<SaveRequested>().0 = true;
+    for _ in 0..3 {
+        app.world_mut().resource_mut::<Stages>().0.clear();
+        app.update();
+        assert_eq!(
+            app.world().resource::<Stages>().0,
+            [
+                ModStage::PreWorldTick,
+                ModStage::WorldTick,
+                ModStage::PostWorldTick,
+                ModStage::OnSaveCapture,
+                ModStage::OnSaveRestore
+            ]
+        );
+    }
+}
+
+#[derive(Resource, Default)]
+struct Heard(Vec<ApprovalNotice>);
+
+struct RulesMod;
+impl ParagonMod for RulesMod {
+    fn metadata(&self) -> ModMetadata {
+        ModMetadata {
+            id: "rules".to_owned(),
+            ..Default::default()
+        }
+    }
+    fn register(&self, app: &mut App) {
+        app.add_plugins(OrdinaryPlugin).init_resource::<Heard>().add_systems(
+            Update,
+            (
+                change_rules.in_set(ModStage::PreWorldTick),
+                change_components.in_set(ModStage::WorldTick),
+                hear_rules.in_set(ModStage::PostWorldTick),
+            ),
+        );
+    }
+}
+
+fn change_rules(ecs: &mut World) {
+    let world = ParagonWorld::from_ecs_mut(ecs);
+    let hero = world.hero();
+    assert_eq!(world.clock().now, 0.0);
+    world.clock_mut().now = 42.0;
+    world.tell(ApprovalNotice {
+        follower: hero,
+        amount: 7,
+    });
+}
+
+fn change_components(clock: Res<WorldClock>, mut objects: Query<&mut Object>) {
+    assert_eq!(clock.now, 42.0);
+    let mut hero = objects.iter_mut().find(|object| object.tag == "player").unwrap();
+    hero.resref = "modded_hero".to_owned();
+}
+
+fn hear_rules(mut messages: MessageReader<ApprovalNotice>, mut heard: ResMut<Heard>) {
+    heard.0.extend(messages.read().copied());
+}
+
+#[test]
+fn mods_share_the_hosts_real_core_resources_components_and_messages() {
+    let mut app = App::new();
+    let hero = ParagonWorld::install(app.world_mut()).hero();
+    app.register_paragon_mod(&RulesMod).unwrap();
+    assert!(app.world().contains_resource::<PluginInstalled>());
+    app.update();
+    let world = ParagonWorld::from_ecs(app.world());
+    assert_eq!(world.get(hero).unwrap().resref, "modded_hero");
+    assert_eq!(world.clock().now, 42.0);
+    assert_eq!(
+        app.world().resource::<Heard>().0,
+        [ApprovalNotice {
+            follower: hero,
+            amount: 7
+        }]
+    );
+    let entity = world.entity_of(hero).unwrap();
+    assert_eq!(app.world().get::<Object>(entity).unwrap().resref, "modded_hero");
+}
+
+#[test]
+fn empty_registration_installs_host_and_can_be_followed_by_mods() {
+    let mut app = App::new();
+    app.register_paragon_mods(&[]).unwrap();
+    assert!(ids(&app).is_empty());
+    app.register_paragon_mod(&TestMod::new("first", &[])).unwrap();
+    assert_eq!(ids(&app), ["first"]);
+    assert!(app.is_plugin_added::<ParagonModHostPlugin>());
+}

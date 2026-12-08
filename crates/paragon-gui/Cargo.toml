@@ -18,7 +18,6 @@ ruffle = [
     "dep:async-channel",
     "dep:image",
     "dep:encoding_rs",
-    "dep:tracing-subscriber",
 ]
 
 [dependencies]
@@ -32,11 +31,12 @@ wgpu = { version = "30.0.1", optional = true }
 futures = { version = "0.3", optional = true }
 url = { version = "2", optional = true }
 encoding_rs = { version = "0.8", optional = true }
-tracing-subscriber = { version = "0.3", optional = true }
 async-channel = { version = "2", optional = true }
 image = { version = "0.25", default-features = false, features = ["png"], optional = true }
 
 [dev-dependencies]
+# Logging for the render example.
+tracing-subscriber = "0.3"
 # The render example's talk table.
 paragon-formats.workspace = true
 

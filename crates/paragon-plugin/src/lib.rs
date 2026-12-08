@@ -1,0 +1,244 @@
+//! Bevy-native modding for Paragon: the engine's own types, without a second world or an ABI bridge.
+//!
+//! Implement [`ParagonMod`] and submit all mutually dependent mods together through
+//! [`AppModExt::register_paragon_mods`]. Registration validates the entire batch before any callback,
+//! then runs callbacks in dependency order (lexicographic ID order breaks ties). Dependencies name
+//! exact, case-sensitive IDs, not version requirements. Versions are descriptive metadata.
+//!
+//! Mods register ordinary Bevy plugins, resources, components, messages and systems. The host must
+//! install [`paragon_core::world::World::install`] into its app's ECS world once before running game
+//! rules; the SDK does not create or replace game state. Exclusive systems can use
+//! [`paragon_core::world::World::from_ecs_mut`] to call the rules directly.
+//!
+//! [`ModStage`] orders systems in [`bevy_app::Update`]. The game host must place its tick in
+//! [`ModStage::WorldTick`] to bracket it. Save sets are ordering points, not save requests: gate save
+//! systems with host-owned `run_if` conditions. Systems within one set need explicit ordering when
+//! order matters. Registration order alone does not order Bevy systems.
+//!
+//! Native PhysX/FFmpeg assets are opt-in through the `native` feature. This is an in-process Rust
+//! SDK tied to the engine's dependency versions, not a dynamic-library ABI or a sandbox.
+//!
+//! ```
+//! use paragon_plugin::prelude::*;
+//!
+//! struct MyMod;
+//! impl ParagonMod for MyMod {
+//!     fn metadata(&self) -> ModMetadata {
+//!         ModMetadata { id: "my_mod".into(), version: "1.0.0".into(), ..Default::default() }
+//!     }
+//!     fn register(&self, app: &mut App) {
+//!         app.add_systems(Update, tick.in_set(ModStage::WorldTick));
+//!     }
+//! }
+//! fn tick(mut state: ResMut<paragon_core::world::state::timer::WorldClock>) {
+//!     state.now += 1.0;
+//! }
+//! let mut app = App::new();
+//! ParagonWorld::install(app.world_mut());
+//! app.register_paragon_mod(&MyMod)?;
+//! app.update();
+//! # Ok::<(), ModError>(())
+//! ```
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+use bevy_app::{App, Plugin, Update};
+use bevy_ecs::prelude::{IntoScheduleConfigs, Resource, SystemSet};
+
+pub use {
+    bevy_app, bevy_ecs, bevy_state, paragon_anim, paragon_assets, paragon_audio, paragon_camera, paragon_core,
+    paragon_input, paragon_math, paragon_pathfinding, paragon_physics, paragon_rendering, paragon_types, paragon_video,
+};
+
+/// Common SDK, Bevy and shared Paragon vocabulary. Engine crates retain their original names.
+pub mod prelude {
+    pub use crate::{
+        AppModExt, ModError, ModMetadata, ModRegistry, ModStage, ParagonMod, ParagonModHostPlugin, paragon_anim,
+        paragon_assets, paragon_audio, paragon_camera, paragon_core, paragon_input, paragon_math, paragon_pathfinding,
+        paragon_physics, paragon_rendering, paragon_types, paragon_video,
+    };
+    pub use bevy_app::prelude::*;
+    pub use bevy_ecs::prelude::*;
+    pub use bevy_state::prelude::*;
+    pub use paragon_core::world::{World as ParagonWorld, WorldState};
+    pub use paragon_math::math::vec4::Vec4;
+    pub use paragon_math::math::{Mat4, Quat, Vec2, Vec3};
+    pub use paragon_types::{ExploreOrCombat, GameMode, ModeSlots};
+}
+
+/// A mod's identity and required mod IDs. IDs must remain stable across releases.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ModMetadata {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub author: String,
+    pub description: String,
+    pub dependencies: Vec<String>,
+}
+
+/// Dependency validation failed before the batch changed the app.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ModError {
+    DuplicateId {
+        id: String,
+    },
+    MissingDependency {
+        mod_id: String,
+        dependency: String,
+    },
+    /// All unresolved IDs, sorted; may include mods transitively blocked by a cycle.
+    DependencyCycle {
+        ids: Vec<String>,
+    },
+}
+
+impl fmt::Display for ModError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::DuplicateId { id } => write!(f, "mod ID {id:?} is already registered or repeated"),
+            Self::MissingDependency { mod_id, dependency } => {
+                write!(f, "mod {mod_id:?} requires missing mod {dependency:?}")
+            }
+            Self::DependencyCycle { ids } => write!(f, "mod dependency cycle blocks: {}", ids.join(", ")),
+        }
+    }
+}
+
+impl std::error::Error for ModError {}
+
+/// Successfully registered metadata in actual callback order, dependencies before dependents.
+///
+/// Later batches append to this order; previously registered mods are never registered again.
+/// Mutation is restricted to [`AppModExt`] to keep validation and callback order consistent.
+#[derive(Resource, Debug, Default)]
+pub struct ModRegistry {
+    mods: Vec<ModMetadata>,
+}
+
+impl ModRegistry {
+    pub fn mods(&self) -> &[ModMetadata] {
+        &self.mods
+    }
+
+    pub fn get(&self, id: &str) -> Option<&ModMetadata> {
+        self.mods.iter().find(|metadata| metadata.id == id)
+    }
+
+    fn resolve(&self, batch: &[ModMetadata]) -> Result<Vec<usize>, ModError> {
+        let mut loaded: BTreeSet<&str> = self.mods.iter().map(|metadata| metadata.id.as_str()).collect();
+        let mut pending = BTreeMap::new();
+        for (index, metadata) in batch.iter().enumerate() {
+            if loaded.contains(metadata.id.as_str()) || pending.insert(metadata.id.as_str(), index).is_some() {
+                return Err(ModError::DuplicateId {
+                    id: metadata.id.clone(),
+                });
+            }
+        }
+        for (&id, &index) in &pending {
+            for dependency in &batch[index].dependencies {
+                if !loaded.contains(dependency.as_str()) && !pending.contains_key(dependency.as_str()) {
+                    return Err(ModError::MissingDependency {
+                        mod_id: id.to_owned(),
+                        dependency: dependency.clone(),
+                    });
+                }
+            }
+        }
+        let mut order = Vec::with_capacity(batch.len());
+        while !pending.is_empty() {
+            let next = pending
+                .iter()
+                .find(|&(_, &index)| batch[index].dependencies.iter().all(|id| loaded.contains(id.as_str())));
+            let Some((&id, &index)) = next else {
+                return Err(ModError::DependencyCycle {
+                    ids: pending.keys().map(|id| (*id).to_owned()).collect(),
+                });
+            };
+            pending.remove(id);
+            loaded.insert(id);
+            order.push(index);
+        }
+        Ok(order)
+    }
+}
+
+/// Ordered extension points in `Update`; save systems must use host-provided run conditions.
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ModStage {
+    PreWorldTick,
+    WorldTick,
+    PostWorldTick,
+    OnSaveCapture,
+    OnSaveRestore,
+}
+
+/// Installs the registry and stage ordering without changing the host's game state.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ParagonModHostPlugin;
+
+impl Plugin for ParagonModHostPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<ModRegistry>().configure_sets(
+            Update,
+            (
+                ModStage::PreWorldTick,
+                ModStage::WorldTick,
+                ModStage::PostWorldTick,
+                ModStage::OnSaveCapture,
+                ModStage::OnSaveRestore,
+            )
+                .chain(),
+        );
+    }
+}
+
+/// An in-process mod. `register` may add ordinary Bevy plugins and app configuration.
+///
+/// The callback is infallible; dependency errors are returned before any callback runs. Panics and
+/// arbitrary app changes made by callbacks cannot be rolled back. Keep registry ownership with the
+/// SDK and avoid recursively registering mods from callbacks; submit dependencies in the same batch.
+pub trait ParagonMod {
+    fn metadata(&self) -> ModMetadata;
+    fn register(&self, app: &mut App);
+}
+
+/// Dependency-checked mod registration for a standard Bevy app.
+pub trait AppModExt {
+    /// Registers one mod whose dependencies have already been registered.
+    fn register_paragon_mod(&mut self, mod_: &dyn ParagonMod) -> Result<&mut Self, ModError>;
+
+    /// Registers a heterogeneous batch in dependency order, installing the host plugin if needed.
+    /// On validation failure, the app and its registry are unchanged. Metadata is read once per mod.
+    fn register_paragon_mods(&mut self, mods: &[&dyn ParagonMod]) -> Result<&mut Self, ModError>;
+}
+
+impl AppModExt for App {
+    fn register_paragon_mod(&mut self, mod_: &dyn ParagonMod) -> Result<&mut Self, ModError> {
+        self.register_paragon_mods(&[mod_])
+    }
+
+    fn register_paragon_mods(&mut self, mods: &[&dyn ParagonMod]) -> Result<&mut Self, ModError> {
+        let metadata: Vec<_> = mods.iter().map(|mod_| mod_.metadata()).collect();
+        let order = self
+            .world()
+            .get_resource::<ModRegistry>()
+            .unwrap_or(&ModRegistry::default())
+            .resolve(&metadata)?;
+        if !self.is_plugin_added::<ParagonModHostPlugin>() {
+            self.add_plugins(ParagonModHostPlugin);
+        }
+        for index in order {
+            mods[index].register(self);
+            self.world_mut()
+                .resource_mut::<ModRegistry>()
+                .mods
+                .push(metadata[index].clone());
+        }
+        Ok(self)
+    }
+}
+
+#[cfg(test)]
+mod tests;

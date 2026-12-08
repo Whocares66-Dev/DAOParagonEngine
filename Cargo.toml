@@ -26,6 +26,7 @@ paragon-math = { path = "crates/paragon-math" }
 paragon-native = { path = "crates/paragon-native" }
 paragon-pathfinding = { path = "crates/paragon-pathfinding" }
 paragon-physics = { path = "crates/paragon-physics" }
+paragon-plugin = { path = "crates/paragon-plugin" }
 paragon-rendering = { path = "crates/paragon-rendering" }
 paragon-types = { path = "crates/paragon-types" }
 paragon-video = { path = "crates/paragon-video" }
