@@ -150,19 +150,17 @@ impl World {
         }
         let area = crate::game::party::selection::current_area(self)
             .and_then(|a| self.get(a))
-            .map(|a| {
+            .map_or_else(String::new, |a| {
                 let strref = a.name.strref.filter(|&id| id >= 0);
                 a.name
                     .text
                     .clone()
                     .or_else(|| strref.and_then(|id| data?.string(id)))
                     .unwrap_or_default()
-            })
-            .unwrap_or_default();
+            });
         let abilities = |kind: AbilityType| -> Vec<u32> {
             self.abilities(hero)
-                .map(|a| a.of_type(kind).iter().map(|&id| id as u32).collect())
-                .unwrap_or_default()
+                .map_or_else(Vec::new, |a| a.of_type(kind).iter().map(|&id| id as u32).collect())
         };
         let mut equipment = Vec::new();
         if let Some(held) = self.holdings(hero) {
@@ -303,5 +301,131 @@ mod tests {
             worn,
             [(0, "gen_im_wep_mel_lsw_lsw", 1), (4, "gen_im_arm_cht_lgt_ltr", 1)]
         );
+    }
+
+    /// GOG objdump 0x00646807..0x00646852 scans every recorded level, not just the last;
+    /// 0x00646913..0x0064692F adds 100000 to the truncated level. Records are snapshots.
+    #[test]
+    fn revisiting_an_older_fractional_level_does_not_replace_its_snapshot() {
+        let mut w = World::default();
+        set_level(&mut w, 2.75);
+        w.record_story_so_far_level_up(None);
+        let first = w.interface().story_so_far.level_ups[0].clone();
+        set_level(&mut w, 3.5);
+        w.record_story_so_far_level_up(None);
+        set_level(&mut w, 2.25);
+        w.set_money(w.hero(), 999);
+        w.record_story_so_far_level_up(None);
+        let records = &w.interface().story_so_far.level_ups;
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0], first);
+        assert_eq!((records[0].id, records[0].level, records[1].level), (100_002, 2, 3));
+    }
+
+    /// GOG objdump 0x00646A20..0x00646BDA reads health/stamina current and total and XP total,
+    /// converting via _ftol2; 0x00646BFF, 0x00646C74, 0x00646CE4 select ability types 2, 1, 3.
+    #[test]
+    fn level_up_snapshots_truncated_properties_and_separate_ability_vectors() {
+        let mut w = World::default();
+        let hero = w.hero();
+        set_level(&mut w, 4.75);
+        let props = w.properties_mut(hero).unwrap();
+        props.store(HEALTH, BASE, 123.75);
+        props.store(HEALTH, CURRENT, 45.875);
+        props.store(MANA_STAMINA, BASE, 89.75);
+        props.store(MANA_STAMINA, CURRENT, 23.875);
+        props.store(crate::gui::hero_stats::EXPERIENCE, BASE, 456.75);
+        for id in 1..=6 {
+            props.store(id, BASE, 10.75 + id as f32);
+            props.store(id, MODIFIER, -1.75);
+        }
+        let expected_health = w.property(hero, HEALTH, TOTAL) as i32;
+        let expected_stamina = w.property(hero, MANA_STAMINA, TOTAL) as i32;
+        w.set_money(hero, 12345);
+        let abilities = w.abilities_mut(hero).unwrap();
+        abilities.give(AbilityType::Spell, 90);
+        abilities.give(AbilityType::Spell, 12);
+        abilities.give(AbilityType::Talent, 70);
+        abilities.give(AbilityType::Skill, 30);
+        let before = utc_now();
+        w.record_story_so_far_level_up(None);
+        let r = &w.interface().story_so_far.level_ups[0];
+        assert_eq!((r.current_health, r.total_health), (45, expected_health));
+        assert_eq!((r.current_stamina, r.total_stamina), (23, expected_stamina));
+        assert_eq!((r.current_xp, r.money), (456, 12345));
+        assert_eq!(r.spells, [90, 12]);
+        assert_eq!(r.talents, [70]);
+        assert_eq!(r.skills, [30]);
+        assert_eq!(
+            r.attributes,
+            [(11, -1), (12, -1), (13, -1), (14, -1), (15, -1), (16, -1)]
+        );
+        assert!((before..=utc_now()).contains(&r.logged_at));
+        assert_eq!(r.area, "");
+    }
+
+    /// GOG objdump 0x00643C2F appends without deduplication; 0x00643CA8/BA/DC/EF writes
+    /// id, whole play seconds, UTC and screenshot. Level-up deduplication does not apply to events.
+    #[test]
+    fn story_events_keep_duplicate_ids_screenshots_and_independent_level_records() {
+        let mut w = World::default();
+        w.tick(2.75);
+        let before = utc_now();
+        w.for_script_log_story_event(-1, "first.dds");
+        w.record_story_so_far_level_up(None);
+        w.for_script_log_story_event(-1, "second.dds");
+        let story = &w.interface().story_so_far;
+        assert_eq!(story.events.len(), 2);
+        assert_eq!(story.level_ups.len(), 1);
+        for (event, screenshot) in story.events.iter().zip(["first.dds", "second.dds"]) {
+            assert_eq!(
+                (event.id, event.play_time, event.screenshot.as_str()),
+                (u32::MAX, 2, screenshot)
+            );
+            assert!((before..=utc_now()).contains(&event.logged_at));
+        }
+    }
+
+    /// GOG objdump 0x006470BB calls CollectProperties with subitems; 0x00647168 calls
+    /// SumPropertyPower with subitems, so a shared item/rune property appears once with summed power.
+    #[test]
+    fn equipment_snapshot_includes_rune_powers_and_is_owned() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let sword = item(&mut w, "sword_tag");
+        let rune = item(&mut w, "rune_tag");
+        w.item_mut(sword).unwrap().props.properties = vec![9, 4];
+        w.item_mut(sword).unwrap().props.powers = vec![2, 3];
+        w.item_mut(sword).unwrap().runes.push(rune);
+        w.item_mut(rune).unwrap().props.properties = vec![9, 7];
+        w.item_mut(rune).unwrap().props.powers = vec![5, 6];
+        w.item_mut(sword).unwrap().stack = 3;
+        w.holdings_mut(hero).unwrap().equipped.insert(SLOT_MAIN, sword);
+        w.record_story_so_far_level_up(None);
+        w.item_mut(rune).unwrap().props.powers[0] = 100;
+        w.item_mut(sword).unwrap().stack = 1;
+        let r = &w.interface().story_so_far.level_ups[0].equipment[0];
+        assert_eq!((r.slot, r.resref.as_str(), r.stack), (0, "sword_tag", 3));
+        assert_eq!(r.properties, [(9, 7), (4, 3), (7, 6)]);
+    }
+
+    /// GOG objdump 0x00646994..0x006469CA reads CurrentArea's LocString text and copies it.
+    /// The record owns the resolved name, so a later area/name change cannot rewrite history.
+    #[test]
+    fn level_up_copies_the_current_areas_resolved_name() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let area = w.add(ObjectType::Area, "area", "", w.module(), Vec3::ZERO);
+        w.put_in_area(hero, area);
+        w.get_mut(area).unwrap().name.strref = Some(123);
+        let data = crate::test_support::Fixture::default()
+            .strings(crate::test_support::Strings::default().string(123, "Denerim"));
+        set_level(&mut w, 2.0);
+        w.record_story_so_far_level_up(Some(&data));
+        w.get_mut(area).unwrap().name.text = Some("Camp".into());
+        set_level(&mut w, 3.0);
+        w.record_story_so_far_level_up(Some(&data));
+        assert_eq!(w.interface().story_so_far.level_ups[0].area, "Denerim");
+        assert_eq!(w.interface().story_so_far.level_ups[1].area, "Camp");
     }
 }

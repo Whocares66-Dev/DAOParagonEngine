@@ -692,4 +692,76 @@ mod tests {
         assert_eq!(aim, MOVE_TARGET_POINT);
         assert!(near(direction_to_target(from, aim), Vec3::new(-0.6, -0.8, 0.0)));
     }
+
+    /// GOG objdump 0x006A84B8/DB calls the full Vector3 squared distance for both endpoints.
+    /// Height counts, and unordered distances fail the TEST AH,0x41 at 0x006A84C8/EB.
+    #[test]
+    fn approach_geometry_includes_height_and_rejects_nonfinite_distances() {
+        let data = spaces(None);
+        let (mut w, hero, _) = fight(Vec3::new(1.0, 0.0, 0.0));
+        let target = chest(&mut w, hero, Vec3::new(0.0, 0.0, 1.5));
+        assert_eq!(asked(&mut w, &data, hero, Vec3::new(0.0, 0.0, 0.1), true), Some(target));
+        assert_eq!(asked(&mut w, &data, hero, Vec3::new(0.0, 0.0, -0.1), true), None);
+        assert_eq!(asked(&mut w, &data, hero, Vec3::new(0.0, 0.0, 3.5), false), None);
+        w.place_mut(target).unwrap().position.z = 2.0;
+        assert_eq!(asked(&mut w, &data, hero, Vec3::ZERO, false), None);
+        w.place_mut(target).unwrap().position.z = 1.0;
+        for coordinate in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!(asked(&mut w, &data, hero, Vec3::new(coordinate, 0.0, 0.0), false), None);
+        }
+    }
+
+    /// GOG objdump 0x006A8380..0x006A856C reads current combat, target and geometry on each
+    /// call, with no cooldown read or write. Hysteresis uses the existing target byte at 0x006A8468.
+    #[test]
+    fn approach_rechecks_immediately_without_a_cooldown_or_cached_target() {
+        let (mut w, hero, foe) = fight(Vec3::new(1.0, 0.0, 0.0));
+        let point = Vec3::new(0.1, 0.0, 0.0);
+        for _ in 0..3 {
+            assert_eq!(ask(&mut w, hero, point, true, false), Some(foe));
+        }
+        w.activity_mut(foe).unwrap().active = false;
+        assert_eq!(ask(&mut w, hero, point, true, false), None);
+        w.activity_mut(foe).unwrap().active = true;
+        assert_eq!(ask(&mut w, hero, point, true, false), Some(foe));
+        let replacement = chest(&mut w, hero, Vec3::new(1.0, 0.0, 0.0));
+        assert_eq!(ask(&mut w, hero, point, true, false), Some(replacement));
+        assert_eq!(w.play_time(), 0.0, "all changes apply without advancing the clock");
+    }
+
+    /// GOG objdump 0x00A637D1..E2 normalizes the full 3D aim delta; 0x00A63B55 calls
+    /// DirectionToTarget in place of desired facing. 0x00A63B95 skips idle, and the turn
+    /// uses the frame's milliseconds (0x00A63C1D), clamping yaw to the remaining angle.
+    #[test]
+    fn steering_faces_the_strafe_target_and_clamps_the_turn_without_overshoot() {
+        use crate::ai::movement::Motion;
+        use crate::ai::movement::movement_controller::MovementController;
+        let aim = direction_to_target(Vec3::new(2.0, 3.0, 4.0), Vec3::new(2.0, 6.0, 8.0));
+        assert!(near(aim, Vec3::new(0.0, 0.6, 0.8)));
+        assert_eq!(direction_to_target(Vec3::ZERO, Vec3::ZERO), Vec3::new(1.0, 0.0, 0.0));
+        let mut controller = MovementController::<()> {
+            motion: Motion::Moving,
+            driven: true,
+            orientation: Vec3::new(1.0, 0.0, 0.0),
+            desired_facing: Vec3::new(-1.0, 0.0, 0.0),
+            ..Default::default()
+        };
+        assert!(near(
+            controller.frame_turn(Some(aim), 0).unwrap(),
+            controller.orientation
+        ));
+        let step = controller.frame_turn(Some(aim), 10).unwrap();
+        assert!(step.x > 0.0 && step.y > 0.0, "{step:?}");
+        assert!(near(
+            controller.frame_turn(Some(aim), 1000).unwrap(),
+            Vec3::new(0.0, 1.0, 0.0)
+        ));
+        assert_eq!(
+            controller.orientation,
+            Vec3::new(1.0, 0.0, 0.0),
+            "the frame owns the new facing"
+        );
+        controller.motion = Motion::Idle;
+        assert_eq!(controller.frame_turn(Some(aim), 1000), None);
+    }
 }

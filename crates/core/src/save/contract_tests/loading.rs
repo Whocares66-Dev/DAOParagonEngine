@@ -133,3 +133,137 @@ fn a_loaded_games_clocks_go_on_from_the_save() {
     w.clock_mut().now += 10.0;
     assert!((w.play_time() - 4_010.0).abs() < 1.0, "{}", w.play_time());
 }
+
+/// GOG objdump: `ReadBaseFromSave` loads 0x40F9 into node +0xC at 0x0079BF9D..0x0079BFB0,
+/// independently of the script data. `WriteBaseToSave` 0x0079BE40 writes that same caller.
+/// A second save must preserve it for plain, script and location events, even with a different creator.
+#[test]
+fn a_loaded_events_caller_survives_the_next_save_independently_of_its_creator() {
+    let mut w = world();
+    w.truncate_queue(0);
+    let target = w.hero();
+    let caller = 0x1234;
+    let creator = 0x5678;
+    let records = [6, 10, 24].map(|id| ReadEvent {
+        day: 2,
+        time: 123,
+        caller,
+        target,
+        id,
+        data: (id != 6).then(|| {
+            let mut event = EventData::new(1001);
+            event.creator = creator;
+            ReadScriptEvent { event, script: None }
+        }),
+    });
+    assert_eq!(w.load(records), 3);
+    let written = w.write_event_queue();
+    assert_eq!(written.len(), 3);
+    for (saved, id) in written.iter().zip([6, 10, 24]) {
+        assert_eq!(
+            (saved.id, saved.caller, saved.target, saved.day, saved.time),
+            (id, caller, target, 2, 123)
+        );
+        if let Some(data) = saved.data {
+            assert_eq!(data.event.creator, creator);
+        }
+    }
+}
+
+/// GOG objdump 0x007586DA reads ItemCost, then 0x00758778 calls SetItemMaterialType,
+/// which calls RecalculateCost at 0x007566DC, before saved runes are made at 0x007588E8.
+/// A material field therefore replaces the saved cost; without it, the saved cost survives.
+#[test]
+fn a_loaded_items_material_recounts_its_cost_from_base_and_properties() {
+    use crate::game::items::ItemProps;
+    use crate::game::items::saved::{Holding, SavedItem, restore_item};
+    let data = crate::test_support::TableRows::default()
+        .float(crate::tables::materialrules::ID, "CostMultiplier", 1, 2.0)
+        .int(crate::tables::itemprps::ID, "BaseCost", 9, 7);
+    for (material, expected) in [(Some(0), 221), (None, 999)] {
+        let mut w = world();
+        let owner = w.hero();
+        let saved = SavedItem {
+            resref: "missing_template".into(),
+            stack: 1,
+            material,
+            value: 999,
+            base_cost: Some(100),
+            props: ItemProps {
+                properties: vec![9],
+                powers: vec![3],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&data);
+        let item = restore_item(&mut f.game, owner, &saved, Holding::Pack).unwrap();
+        assert_eq!(
+            f.game.world.item(item).unwrap().value,
+            expected,
+            "material {material:?}"
+        );
+    }
+}
+
+/// GOG objdump UpdateGameLoad appends the saved queue at 0x006C820E, places the party
+/// at 0x006C8264, then restores selection at 0x006C8276. Reading the save must not
+/// select the saved follower early or make its saved events visible before placement.
+#[test]
+fn saved_selection_and_events_wait_until_the_loads_placement_step() {
+    use crate::game::party::selection::controlled;
+    let mut follower = OBJECT_INVALID;
+    let (mut w, area) = loaded(&[(world().module(), 1001)], |w, area| {
+        follower = standing(w, area, 5.0);
+        set_follower_state(w, follower, ACTIVE);
+        follower
+    });
+    let hero = w.hero();
+    assert_eq!(controlled(w.party_state()), hero);
+    assert!(w.pending_events().is_empty());
+    assert!(w.game_load_held());
+    assert_eq!(
+        w.place_party_after_load(area, |w| {
+            assert_eq!(controlled(w.party_state()), hero);
+            assert_eq!(w.pending_events().len(), 1, "step 0x12 has appended the saved event");
+        }),
+        1
+    );
+    assert_eq!(controlled(w.party_state()), follower);
+    assert!(!w.game_load_held());
+}
+
+/// GOG objdump CurrentActionQueue::Read reads the command at 0x0074716B, then each
+/// SubAction::Read at 0x007471F4. A wait resumes its saved timer; a second save keeps
+/// its ordered sub-actions rather than reconstructing the command's start list.
+#[test]
+fn a_current_commands_subactions_survive_loading_and_saving_again() {
+    use crate::game::commands::{CommandData, SUBACTION_WAIT, Subaction, WAIT};
+    let mut w = world();
+    let hero = w.hero();
+    let current = CommandData {
+        kind: WAIT,
+        floats: vec![10.0],
+        ..Default::default()
+    }
+    .to_saved();
+    let subs = vec![Subaction {
+        kind: SUBACTION_WAIT,
+        flag: true,
+        elapsed_ms: 125,
+        last_ms: 125,
+        length_ms: 1000,
+        data: crate::game::data_arrays::Lists {
+            ints: vec![1000],
+            ..Default::default()
+        }
+        .into(),
+        ..Default::default()
+    }];
+    w.load_commands(hero, Some(&current), &[], Some(subs.clone()));
+    let (queue, command, restored) = w.saved_commands(hero, &|_, _| None);
+    assert!(queue.is_empty());
+    assert_eq!(command.unwrap().kind, WAIT as u8);
+    assert_eq!(restored.unwrap(), subs);
+}

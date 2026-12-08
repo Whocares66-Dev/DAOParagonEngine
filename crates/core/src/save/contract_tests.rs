@@ -27,35 +27,44 @@
 //! lists in an area effect in silence (combat's area effects, in `loading.rs`). The saved selection's restore after
 //! the placement (`CCParty::RestoreSelection`) is the party's tree's (party/contract_tests/selection.rs).
 //!
+//! A loaded event keeps its caller independently of its data's creator, including on the next save
+//! (`loading::a_loaded_events_caller_survives_the_next_save_independently_of_its_creator`).
+//!
+//! A loaded item with a material field recounts its cost from base and properties (GOG 0x00758778),
+//! covered by `loading::a_loaded_items_material_recounts_its_cost_from_base_and_properties`.
+//!
+//! The former early-event and early-selection host deviations are closed: `world_from_save` now calls
+//! `hold_for_game_load`. `loading.rs` covers both deferral and the module/hero/saved/area event order
+//! (GOG calls at 0x006C820E, 0x006C8264, 0x006C8276).
+//!
+//! Current-command sub-actions are now captured and restored through `savecommand::restore_commands`;
+//! `loading::a_current_commands_subactions_survive_loading_and_saving_again` covers core's round trip
+//! (`CurrentActionQueue::Read`, GOG 0x0074716B and 0x007471F4); the metadata limitation below remains.
+//!
+//! The former fitted-effect deviation is closed: there is no fitted field now; `saved_effects::effect`
+//! constructs an unstarted effect. The data crate's `p9_a_save_leaves_out_the_invalid_word_the_started_byte_and_the_visual`
+//! covers that conversion (constructor clears +0x50 at GOG 0x00A65309; `ReadFromSave` 0x00A656F0
+//! does not restore it). Visual creation is a later holder step.
+//!
 //! # Open list
 //!
-//! Behaviours that cannot yet be put as an exact requirement, or where Paragon departs from the exe, with the evidence;
-//! none of them is a test until it is settled. Each is from the saves page's part 7.
+//! Host integration or running-game checks that cannot be closed by these core contracts:
 //!
-//! 1. The order of the queue after a load: the app's `world_from_save` restores the saved events before the area build
-//!    queues MODULE_LOAD and the hero's ENTER, so the saved events stand in front of them, where the exe has them
-//!    behind (steps 8 and 0xB before step 0x12, `AIMaster::Load` 0x0064AAD0). The requirement in `loading.rs` states
-//!    the exe's order through core's steps, which keep it; the app's call order is not core's.
-//! 2. A queued event's caller is dropped by core's queue (`World::load`), where the exe saves and reads it back
-//!    (0x40F9, `CAIEvent` 0x0079BF60).
-//! 3. A save's current command's sub-actions are not restored (the app's `savegame.rs`, `capture.rs`), where the exe
-//!    appends them as saved.
-//! 4. An item's cost after a load is the saved one (`game/items/saved.rs`) where the exe recomputes it without the
-//!    runes (0x00758340); a loaded effect is marked fitted where the exe's started byte is clear. Both to be checked in
-//!    the running game.
-//! 5. The selection is restored by the app's `world_from_save` before the area exists, where the exe applies it after
-//!    the placement (step 0x15, 0x00638560); core's `place_party_after_load` has the exe's order.
-//! 6. The add-ins list is not written at a save (ledger: `AddInList::WriteToSave` replaced). The story so far is
+//! 1. The add-ins list is not written at a save (ledger: `AddInList::WriteToSave` replaced). The story so far is
 //!    (`save::story_so_far`, written by the host over the typed writer's bytes); its export beside the save is not
 //!    (`ExportStorySoFar` not-needed).
-//! 7. A creature's combat state across a save: no requirement states what a load makes of it. The creature's writer
+//! 2. A creature's combat state across a save: no requirement states what a load makes of it. The creature's writer
 //!    (`CCCreature::WriteToSave` 0x006B2470, DAOLib dev/SAVE_WRITER.md section B) writes no field of its combat data
 //!    (`CCCombatData` at +0xC60), so a loaded creature would hold the made creature's state 0 (`InitMembers`
 //!    0x006B4070, combat's `a_creature_is_made_out_of_combat_unarmed_and_with_no_times`); Paragon's capture writes none
 //!    either (paragon/src/save/capture/object_records.rs). Combat's open item 5 hands the save's side here. A reading
 //!    to make: the creature's loader (`LoadFromStruct` 0x006BE980) and what of it sets the state again, then a fight
-//!    saved and loaded in the running game. Tests: none; the game's flows leave it unasked (flows/contract_tests.rs,
-//!    its open item 6).
+//!    saved and loaded in the running game. The existing flow `a_fight_loaded_goes_on_with_its_attack_and_delivers_what_its_update_queued`
+//!    checks an attack and heartbeat across a load, but does not assert the restored combat-state word.
+//! 3. Sub-action metadata: GOG `SubAction::Read` keeps interruptable (0x0074503F..46), last elapsed
+//!    (0x00745057..67), and delay (0x0074507B..97). Core's `carry_out/sub_actions.rs` Entry drops
+//!    interruptable and delay and writes last elapsed as elapsed. Sub-actions themselves are restored now,
+//!    but preserving those independent fields requires changes outside this audit's permitted paths.
 
 use crate::gui::GameMode;
 use crate::math::Vec3;

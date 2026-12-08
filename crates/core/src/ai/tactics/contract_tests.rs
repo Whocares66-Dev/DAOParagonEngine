@@ -536,3 +536,137 @@ fn a_save_keeps_the_tactics_and_a_load_brings_them_back() {
     assert_eq!(loaded.row(3).unwrap().condition_follower(), NamedFollower::Follower(b));
     assert!(loaded.edited() && loaded.preset() == PresetKind::Custom && loaded.preset_index() == 1);
 }
+
+/// GOG objdump 0x0066AD1A..0x0066AD5B ANDs command, condition, target and enabled;
+/// there is no condition evaluation or command execution, nor any party-AI switch read.
+#[test]
+fn script_row_evaluation_requires_each_field_and_does_not_execute_actions() {
+    let (mut w, _, a, b) = party();
+    for (field, value) in [("Target", "3"), ("Condition", "10"), ("Command", "2")] {
+        assert!(screen::set_attribute(&mut w, a, &["TacticsList", "0", field], value));
+    }
+    screen::set_attribute(&mut w, a, &["TacticsList", "0", "TargetID"], &b.to_string());
+    PartyTactics::of_mut(&mut w, a).unwrap().set_party_ai(false);
+    let before = w.pending_events().len();
+    for field in ["Enabled", "Target", "Condition", "Command"] {
+        let original = screen::attribute(tactics(&w, a), &["TacticsList", "0", field]).unwrap();
+        assert_eq!(int(&mut w, IS_TACTIC_ENABLED, &[O(a), I(1)]), 1);
+        screen::set_attribute(&mut w, a, &["TacticsList", "0", field], "0");
+        assert_eq!(int(&mut w, IS_TACTIC_ENABLED, &[O(a), I(1)]), 0, "missing {field}");
+        screen::set_attribute(&mut w, a, &["TacticsList", "0", field], &original);
+    }
+    for index in [i32::MIN, -1, 0, 5, i32::MAX] {
+        assert_eq!(row_ints(&mut w, a, index), [0; 5]);
+        assert_eq!(object(&mut w, GET_TACTIC_TARGET_OBJECT, &[O(a), I(index)]), 0);
+        assert_eq!(
+            object(&mut w, GET_TACTIC_CONDITION_OBJECT, &[O(a), I(index)]),
+            OBJECT_INVALID
+        );
+    }
+    assert_eq!(w.pending_events().len(), before);
+    assert!(w.creature_data(a).combat.attack_target().is_none());
+}
+
+/// GOG objdump 0x007AEC42..4E compares ShowOnSelf with exactly 1 only on Self;
+/// 0x007AECA4..AB excludes the hero from generated followers, without excluding the asker.
+#[test]
+fn conditions_filter_self_exactly_and_generate_all_nonhero_pool_members() {
+    let (w, _, a, b) = party();
+    let mut data = tables();
+    data.ints
+        .iter_mut()
+        .find(|(table, column, row, _)| *table == 137 && column == "ShowOnSelf" && *row == 10)
+        .unwrap()
+        .3 = 2;
+    let offers = super::offers::Offers::new(&w, &data);
+    assert!(offers.conditions(1, 1).is_empty());
+    assert_eq!(
+        offers.conditions(1, 3),
+        [
+            (10, NamedFollower::NoFollower),
+            (11, NamedFollower::Follower(a)),
+            (11, NamedFollower::Follower(b)),
+        ]
+    );
+    assert!(offers.conditions(99, 3).is_empty());
+    assert!(
+        !offers.base_conditions(1).contains(&1),
+        "a base with no offered condition is hidden"
+    );
+}
+
+/// GOG objdump 0x007AEEAF..0x007AEEE2 checks UseType, ShowInTactics and FilterAOE;
+/// target bits are tested against 7, not the ability's TargetType. The loop starts with
+/// ability vector 1 at 0x007AEDF9 and advances through 3, preserving vector order.
+#[test]
+fn ability_actions_keep_type_order_and_ignore_the_ability_target_mask() {
+    use crate::game::abilities::held::AbilityType;
+    let (mut w, _, a, _) = party();
+    let abilities = w.abilities_mut(a).unwrap();
+    abilities.give(AbilityType::Skill, 53);
+    abilities.give(AbilityType::Spell, 50);
+    abilities.give(AbilityType::Talent, 54);
+    abilities.give(AbilityType::Talent, 51);
+    let data = tables()
+        .int(1, "UseType", 54, 4)
+        .int(1, "TargetType", 54, 0)
+        .int(1, "AOE_Type", 54, 0)
+        .int(1, "ShowInTactics", 54, 1);
+    let offers = super::offers::Offers::new(&w, &data);
+    assert_eq!(offers.abilities(a, 1), [54, 50, 53]);
+    assert_eq!(offers.abilities(a, 4), [53]);
+    assert_eq!(offers.modal_abilities(a), [51]);
+    assert!(offers.commands(a, 1, 4).contains(&4));
+}
+
+/// GOG objdump ValidateAction 0x007B0170 reads the zero-based message row and
+/// checks it with the condition's base. Failure clears command/parameter/item, retaining
+/// target and condition (calls at 0x007B030B, 0x007B0340 and 0x007B0375); another row is left alone.
+#[test]
+fn action_validation_clears_only_the_refused_rows_action() {
+    let (mut w, _, a, _) = party();
+    set_entry(&mut w, a, 2, [1, 3, 10, 2, 77]);
+    for (field, value) in [
+        ("Target", "1"),
+        ("Condition", "10"),
+        ("Command", "2"),
+        ("CommandParam", "77"),
+        ("CommandItem", "88"),
+    ] {
+        screen::set_attribute(&mut w, a, &["TacticsList", "0", field], value);
+    }
+    assert!(send(&mut w, a, "ValidateAction 0"));
+    assert_eq!(row_ints(&mut w, a, 1), [1, 10, 0, 0, 0]);
+    assert_eq!(tactics(&w, a).row(1).unwrap().item(), None);
+    assert_eq!(row_ints(&mut w, a, 2), [3, 10, 2, 77, 1]);
+    assert!(send(&mut w, a, "ValidateAction 1"));
+    assert_eq!(row_ints(&mut w, a, 2), [3, 10, 2, 77, 1]);
+}
+
+/// GOG objdump WriteToSave narrows Target to a byte at 0x007AD8C2 and Condition to
+/// a word at 0x007AD8D6; command/parameter and follower ids remain full dwords.
+#[test]
+fn saved_rows_narrow_only_target_and_condition_and_drop_the_live_item_id() {
+    let (mut w, _, a, _) = party();
+    for (field, value) in [
+        ("Target", "259"),
+        ("Condition", "65546"),
+        ("Command", "-2"),
+        ("CommandParam", "-3"),
+        ("TargetID", "-1"),
+        ("ConditionID", "2147483648"),
+        ("CommandItem", "99"),
+    ] {
+        screen::set_attribute(&mut w, a, &["TacticsList", "0", field], value);
+    }
+    let saved = tactics(&w, a).record();
+    let row = &saved.rows[0];
+    assert_eq!(
+        (row.target, row.condition, row.command, row.command_param),
+        (3, 10, -2, -3)
+    );
+    assert_eq!((row.target_follower, row.condition_follower), (u32::MAX, 0x8000_0000));
+    PartyTactics::restore(&mut w, a, &saved);
+    assert_eq!(row_ints(&mut w, a, 1), [3, 10, -2, -3, 1]);
+    assert_eq!(tactics(&w, a).row(1).unwrap().item(), None);
+}
