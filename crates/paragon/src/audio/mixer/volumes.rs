@@ -1,7 +1,7 @@
 //! Options volumes and category gains.
 
 use bevy::prelude::*;
-use paragon_core::audio::mixer::voice_category_gain;
+use paragon_core::audio::mixer::VOICE_CATEGORIES;
 use paragon_core::audio::voice;
 
 /// The options' volumes (`AudioOptions`): each category's gain, -60 dB (silence) where its sounds are disabled.
@@ -46,9 +46,14 @@ impl Volumes {
         }
     }
 
-    /// The gain of a voice of a category: the music's its own, a spoken one's the dialogue's, the rest the effects'
-    /// ([`voice_category_gain`]).
+    /// The gain of a voice, given its parent category where it has one.
     pub(super) fn of(&self, music: bool, category: &str) -> f32 {
-        voice_category_gain(music, category, self.music, self.dialog, self.effects)
+        if music {
+            self.music
+        } else if VOICE_CATEGORIES.contains(&category) {
+            self.dialog
+        } else {
+            self.effects
+        }
     }
 }

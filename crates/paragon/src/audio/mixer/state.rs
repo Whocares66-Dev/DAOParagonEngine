@@ -8,6 +8,7 @@ use bevy::prelude::*;
 use bevy::tasks::AsyncComputeTaskPool;
 #[cfg(test)]
 use paragon_core::audio::categories::category_is_paused;
+use paragon_core::audio::categories::parent_category;
 use paragon_core::audio::ducking::CategoryDucking;
 use paragon_core::audio::event_properties::{SoundPlayParams, decibels_to_gain};
 use paragon_core::audio::mixer::{SoundSettings, voice_position_ms};
@@ -222,6 +223,12 @@ impl Mixer {
         self.voices.insert(
             id,
             Entry {
+                parent_category: parent_category(&spec.category),
+                pause_key: spec
+                    .category
+                    .bytes()
+                    .any(|c| c.is_ascii_uppercase())
+                    .then(|| spec.category.to_ascii_lowercase()),
                 spec,
                 occlusion: OcclusionState::default(),
                 pauses: Vec::new(),
@@ -246,14 +253,8 @@ impl Mixer {
 
     /// Fades the voice out over `secs` and ends it.
     pub fn fade_out(&mut self, id: VoiceId, secs: f32) {
-        let Some(e) = self.voices.get_mut(&id) else { return };
-        match &mut e.state {
-            State::Live(l) => {
-                l.target = 0.0;
-                l.rate = if secs > 0.0 { 1.0 / secs } else { f32::INFINITY };
-                l.stopping = true;
-            }
-            State::Loading(_) => e.stop_after = Some(secs),
+        if let Some(e) = self.voices.get_mut(&id) {
+            e.fade_out(secs);
         }
     }
 

@@ -42,7 +42,7 @@ impl Spatial {
     }
 }
 /// The listener in the game's space: where FMOD's is, and which way is right.
-#[derive(Resource, Clone, Copy, Debug)]
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub struct Listener {
     pub at: Vec3,
     pub right: Vec3,
@@ -98,12 +98,15 @@ pub(super) fn place_listener(
     let _phase = paragon_assets::profile::phase("sys mixer::place_listener");
     let playing = cutscenes.as_ref().and_then(|c| c.playing.as_ref());
     if let Some((eye, turn, _)) = playing.and_then(|p| p.camera) {
-        listener.at = eye;
-        listener.right = (turn * Vec3::X)
+        let right = (turn * Vec3::X)
             .truncate()
             .try_normalize()
             .map_or(Vec3::X, |r| r.extend(0.0));
-        listener.placed = true;
+        listener.set_if_neq(Listener {
+            at: eye,
+            right,
+            placed: true,
+        });
         return;
     }
     let cam = cameras.iter().next();
@@ -120,10 +123,15 @@ pub(super) fn place_listener(
         return;
     };
     // The orientation is the camera's where the position is (0x005D6701), not in a load, the start menu or no mode.
-    if let Some(cam) = cam.filter(|_| !matches!(mode, GameMode::Loading | GameMode::Pregame | GameMode::Invalid)) {
-        let right = to_game(cam.right().as_vec3());
-        listener.right = Vec3::new(right.x, right.y, 0.0).try_normalize().unwrap_or(Vec3::X);
-    }
-    listener.at = at.glam();
-    listener.placed = true;
+    let right = cam
+        .filter(|_| !matches!(mode, GameMode::Loading | GameMode::Pregame | GameMode::Invalid))
+        .map_or(listener.right, |cam| {
+            let right = to_game(cam.right().as_vec3());
+            Vec3::new(right.x, right.y, 0.0).try_normalize().unwrap_or(Vec3::X)
+        });
+    listener.set_if_neq(Listener {
+        at: at.glam(),
+        right,
+        placed: true,
+    });
 }

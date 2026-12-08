@@ -62,8 +62,8 @@ pub(super) fn converted(index: &Arc<paragon_assets::Index>, file: &str) -> Conve
 /// answers, made into its player, and its outro byte set.
 pub(super) fn play_outro_now(gui: &mut Gui, name: &str, outro_played: &mut bool) {
     if let Some(call) = paragon_core::gui::views::play_outro(name, Some(outro_played)) {
-        let args: Vec<_> = call.argument.into_iter().map(ExternalValue::String).collect();
-        gui.invoke(&call.object, &call.method, &args);
+        let args = call.argument.map(ExternalValue::String);
+        gui.invoke(&call.object, &call.method, args.as_slice());
     }
 }
 
@@ -341,6 +341,205 @@ pub(super) fn stop_movie(movie: &mut Movie, at: (i32, i32)) {
             }
             // The outro byte cleared and state 1, `finished`, which the manager's moves read as the off-screen point.
             StopCall::Finished => pointer::finish_scene_from_game(&mut movie.outro_played, &mut movie.finished),
+        }
+    }
+}
+
+pub(super) use playback::{Scene, advance_outro, sync_buttons};
+
+mod playback {
+    use super::*;
+    use crate::ui::gui::{Shared, SharedTree};
+    use paragon_core::gui::full_screen::Screen;
+    use paragon_core::gui::screens::{hidden_not_closed, is_hud_movie};
+    use paragon_gui::pointer::{ButtonCall, HideCall};
+
+    pub(in crate::ui::gui) enum Scene {
+        Open,
+        Hidden,
+        Removed,
+    }
+
+    impl Movie {
+        pub(in crate::ui::gui) fn scene(
+            &mut self,
+            closed: &[Screen],
+            tree: &SharedTree,
+            shared: &Shared,
+            i: usize,
+            at: (i32, i32),
+            hud_was_closed: bool,
+            loading_task: bool,
+            delta: f32,
+        ) -> Scene {
+            let movie = self;
+            // A scene closed is told so first, as `GUISystem::CloseScreen` tells it (`StopMovie` 0x00511940 →
+            // 0x00518CD0, `_root.FinishSceneFromGame`): the movie's `SceneManager.EndMovie` runs its scene's
+            // `FinishScene_<label>`, where it pops its input contexts, then its class's `FinishScene` (a level-up sends
+            // its end there, the world map `WorldMapClosed`). A scene shown again since (the skills' movie as the
+            // spells' scene comes up over it, a screen shown alone again) finds its record finished and starts it again
+            // (`GuiMovie::Rewind` 0x00518E00: a record not shown has `StartSceneFromGame` called); one that stays
+            // closed is dropped below.
+            if closed.iter().any(|screen| screen.movie() == movie.name) && movie.started && !movie.finished {
+                stop_movie(movie, at);
+                if tree.lock().screen_open(&movie.name) {
+                    movie.started = false;
+                    movie.finished = false;
+                }
+            }
+            // Which movies are drawn is `IGraphicsInternal::DisplayMovies` (0x00528640): nothing while the screenshot's
+            // hide-the-interface flag (+0x154, set only by `RequestScreenshot` 0x00527F90) or `s_suppressMovies`
+            // (0x00C31646, never written) is set, and a movie only with its view's slot 0x24 true and slot 0xBC(1) true
+            // or the entry's flag set. Covered here: each movie's shown-or-hidden state (`open` and `hid` below, the
+            // engine's HideMovie/CloseScreen) and the HUD hide key (`interface_hidden`). No counterpart: the
+            // screenshot's hide flag (Paragon's screenshot keeps the interface, render/screenshot.rs), and the
+            // reference set and slots 0x24/0xBC, which are Scaleform view state that a Ruffle player has no separate
+            // copy of. A scene the engine hides is frozen, not closed (`GUISystem::HideScreen` 0x00523CB0, `HideMovie`
+            // 0x00511990): the pointer moved off it to (-999, -999) so every rollover lets go (0x00518860, 0x005188FD),
+            // one zero-time frame for the roll-outs to land, then it is neither drawn nor stepped, its contexts staying
+            // pushed, and not started again when shown. A screen the engine closes is gone (`CloseScreen` 0x00523FF0):
+            // its movie told `_root.FinishSceneFromGame` if nothing has told it yet, then its player dropped, and made
+            // again when it is opened.
+            let open = tree.lock().screen_open(&movie.name);
+            // `CloseHud` closed the HUD's seven: their movies are dropped, made again when the HUD is shown.
+            let hud_closed = is_hud_movie(&movie.name) && hud_was_closed;
+            if !open && !hud_closed && hidden_not_closed(&movie.name) && movie.gui.is_some() {
+                if !movie.hid {
+                    movie.held = [false; 3];
+                    for call in pointer::hide_movie(movie.gui.is_some()) {
+                        match (call, movie.gui.as_mut()) {
+                            (HideCall::Move(to), Some(gui)) => gui.mouse_move(f64::from(to.0), f64::from(to.1)),
+                            // The player's step is in milliseconds.
+                            (HideCall::Step(seconds), Some(gui)) => {
+                                gui.tick(std::time::Duration::from_secs_f32(seconds).as_millis() as f64);
+                            }
+                            (HideCall::Inactive, _) => movie.hid = true,
+                            (HideCall::Move(_) | HideCall::Step(_), None) => {}
+                        }
+                    }
+                }
+                // A hidden movie is still given its tokens (`DeliverTokens` 0x00519B00 has no test of the record's
+                // active byte, and the observers' tick is the whole game's): its callbacks run while it is frozen.
+                if pointer::runs_in_load(loading_task, pointer::scene_flags(&movie.name))
+                    && let Some(gui) = movie.gui.as_mut()
+                {
+                    gui.pump_tokens(delta, &mut |path| tree.lock().walk(path));
+                }
+                shared.0.frames.lock().unwrap()[i] = None;
+                return Scene::Hidden;
+            }
+            movie.hid = false;
+            if !open {
+                if movie.gui.is_some() || movie.started {
+                    // `CloseScreen` 0x00523FF0: the movie stopped, then removed. The movie here is a scene's, made by
+                    // the manager, so both are there; every definition is kept, as a cached scene's is (`CONVERTED`).
+                    for call in pointer::close_screen(true, true, || true) {
+                        match call {
+                            // A movie the closing above has told is not told again.
+                            pointer::CloseCall::Stop => {
+                                if movie.started && !movie.finished {
+                                    stop_movie(movie, at);
+                                }
+                            }
+                            pointer::CloseCall::Remove { .. } => {
+                                movie.gui = None;
+                            }
+                        }
+                    }
+                    movie.finished = false;
+                    movie.started = false;
+                    movie.elapsed = 0.0;
+                    // The new movie has been sent no press: a press of the old one, timed on the old clock, is no first
+                    // half of a double click on the new one, and it holds no button.
+                    movie.last_press = [None; 3];
+                    movie.double = [false; 3];
+                    movie.held = [false; 3];
+                    movie.art_hidden = false;
+                    movie.picture_bound = false;
+                    movie.drawn = false;
+                    movie.outro_played = false;
+                    shared.0.frames.lock().unwrap()[i] = None;
+                    return Scene::Removed;
+                }
+                return Scene::Hidden;
+            }
+            Scene::Open
+        }
+
+        pub(in crate::ui::gui) fn draw(&mut self, shared: &Shared, i: usize, resized: bool) {
+            let movie = self;
+            let Some(gui) = movie.gui.as_mut() else { return };
+            // The movie's picture is kept while it is unchanged: Ruffle walks and draws the whole stage at each call,
+            // and nine movies of the HUD did that every frame (5 ms of a 13 ms update). A movie with a picture of the
+            // engine's own (the paperdoll's figure, drawn by the world) changes without the movie knowing.
+            //
+            // Over the frame (the vanilla path's layers, paragon-gui layers.rs) a movie that blends with nothing under
+            // it keeps its picture in a texture of its own, laid over the scene each frame, and is drawn again only
+            // when it changes. One whose blend modes act on the scene (the death screen's) is replayed over it, so
+            // drawn each frame: a command buffer can be submitted once, and a movie not drawn would be missing from
+            // that frame (the conversation's bars and text alternated with the bare scene, #400).
+            let outside = PAPERDOLL_ART.iter().any(|(m, _)| *m == movie.name);
+            let over = shared.0.layers.is_on();
+            if !movie.drawn || outside || movie.drawn_over != over || gui.needs_render() || (over && gui.replays()) {
+                let _span = bevy::log::info_span!("gui render").entered();
+                gui.render();
+                movie.drawn = true;
+                movie.drawn_over = over;
+            }
+            if over {
+                gui.show_kept();
+            }
+            // Drawn over the frame, the movie has no picture of its own.
+            let mut frames = shared.0.frames.lock().unwrap();
+            let frame = &mut frames[i];
+            if shared.0.layers.is_on() {
+                *frame = None;
+            } else if resized || frame.is_none() {
+                *frame = gui.texture().map(|texture| (texture, movie.image.id()));
+            }
+        }
+    }
+
+    /// Loading and Saving wait for the movie's Outro to set `_root.WaitingToBeStopped` before closing.
+    pub(in crate::ui::gui) fn advance_outro(gui: &mut Gui, name: &str, played: &mut bool, tree: &SharedTree) {
+        let outro = match name {
+            "load_town" => tree.lock().loading_outro,
+            "savescreen" => tree.lock().saving_outro,
+            _ => return,
+        };
+        if outro && !*played {
+            play_outro_now(gui, name, played);
+        } else if *played
+            && matches!(gui.get_variable("_root.WaitingToBeStopped"), ExternalValue::String(s) if !s.is_empty())
+        {
+            let mut tree = tree.lock();
+            if name == "load_town" {
+                tree.loading_closed = true;
+            } else {
+                tree.saving_closed = true;
+            }
+        }
+    }
+
+    pub(in crate::ui::gui) fn sync_buttons(
+        gui: &mut Gui,
+        held: &mut [bool; 3],
+        double: &mut [bool; 3],
+        down: [bool; 3],
+        (x, y): (f64, f64),
+    ) {
+        let mask = pointer::held_mask(*held, *double);
+        for call in pointer::sync_buttons(mask, down) {
+            match call {
+                ButtonCall::Down(id) => {
+                    if id == 0 {
+                        gui.mouse_button(x, y, 0, true);
+                    }
+                    gui.mouse_event("onMouseDown", id);
+                    held[usize::from(id)] = true;
+                }
+                ButtonCall::Up(id) => button_up(gui, held, double, id, x, y),
+            }
         }
     }
 }

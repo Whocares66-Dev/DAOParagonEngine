@@ -8,7 +8,7 @@ use crate::audio::reverb::{NO_SEND, ReverbBuses};
 use crate::audio::soundbank::{PcmData, Wave};
 use bevy::prelude::*;
 use bevy::tasks::Task;
-use paragon_core::audio::categories::{category_is_paused, duck_gain};
+use paragon_core::audio::categories::ALL_CATEGORIES;
 use paragon_core::audio::occlusion::OcclusionState;
 use paragon_core::audio::reverb_groups::ReverbGroups;
 use paragon_core::audio::voice;
@@ -90,6 +90,9 @@ pub(super) enum State {
 
 pub(super) struct Entry {
     pub(super) spec: VoiceSpec,
+    pub(super) parent_category: Option<&'static str>,
+    /// The normalized lookup key for pauses when a caller supplied a mixed-case category.
+    pub(super) pause_key: Option<String>,
     pub(super) occlusion: OcclusionState,
     /// The categories the event pauses while it sounds (its `#pause:` orders, the instance's +0x88), given back as it
     /// ends.
@@ -99,7 +102,7 @@ pub(super) struct Entry {
     pub(super) stop_after: Option<f32>,
     /// The name of the event instance the voice plays (`SoundEventInstance::GetEventPath` 0x005B6860), set as the event
     /// starts ([`super::Mixer::on_start`]); none for a voice of no event.
-    pub(super) event: Option<String>,
+    pub(super) event: Option<Arc<str>>,
     /// The event instance the voice is of, by the instance's first voice ([`super::Mixer::on_start`]); its own id for a voice
     /// of no event. The manager counts instances (`SoundManager::Update` 0x005BD880), and an event of several parts is
     /// one.
@@ -128,6 +131,17 @@ impl Live {
 }
 
 impl Entry {
+    pub(super) fn fade_out(&mut self, secs: f32) {
+        match &mut self.state {
+            State::Live(l) => {
+                l.target = 0.0;
+                l.rate = if secs > 0.0 { 1.0 / secs } else { f32::INFINITY };
+                l.stopping = true;
+            }
+            State::Loading(_) => self.stop_after = Some(secs),
+        }
+    }
+
     pub(super) fn is_stopping(&self) -> bool {
         match &self.state {
             State::Loading(_) => self.stop_after.is_some(),
@@ -136,7 +150,12 @@ impl Entry {
     }
 
     pub(super) fn category_gain(&self, volumes: &Volumes, ducks: &HashMap<String, f32>) -> f32 {
-        volumes.of(self.spec.music, &self.spec.category) * duck_gain(&self.spec.category, ducks)
+        let category = &self.spec.category;
+        let gain = |name: &str| ducks.get(name).copied().unwrap_or(1.0);
+        let duck = gain(category)
+            .min(self.parent_category.map_or(1.0, gain))
+            .min(gain(ALL_CATEGORIES));
+        volumes.of(self.spec.music, self.parent_category.unwrap_or(category)) * duck
     }
 
     pub(super) fn finish_loading(
@@ -144,7 +163,7 @@ impl Entry {
         done: Result<Arc<PcmData>, String>,
         buses: &Arc<ReverbBuses>,
         commands: &mut Commands,
-        clips: &mut Assets<Clip>,
+        clips: &mut ResMut<Assets<Clip>>,
     ) -> bool {
         let pcm = match done {
             Ok(pcm) => pcm,
@@ -217,7 +236,8 @@ impl Entry {
         // A paused voice holds its time and its fade; one being stopped is not held (it ends).
         let held = (self.paused
             || (self.limited && live.fade <= 0.0)
-            || category_is_paused(&self.spec.category, |c| paused_categories.contains(c)))
+            || paused_categories.contains(self.pause_key.as_deref().unwrap_or(&self.spec.category))
+            || self.parent_category.is_some_and(|c| paused_categories.contains(c)))
             && !live.stopping;
         live.controls.set_paused(held);
         if !held {

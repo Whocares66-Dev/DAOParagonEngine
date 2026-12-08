@@ -3,7 +3,8 @@
 use crate::conversation::dialogue::talks::Talks;
 use crate::ui::gui::lend::{Lend, Lending};
 use crate::ui::gui::movies::{
-    HUD, MovieView, Movies, PAPERDOLL_ART, blank_image, button_up, create_movie_view, play_outro_now, stop_movie,
+    HUD, MovieView, Movies, PAPERDOLL_ART, Scene, advance_outro, blank_image, button_up, create_movie_view, stop_movie,
+    sync_buttons,
 };
 use crate::ui::gui::remote_hooks::GuiInput;
 use crate::ui::gui::screen_messages::TalkAsked;
@@ -14,14 +15,13 @@ use bevy::ecs::message::{MessageCursor, Messages as BevyMessages};
 use bevy::input::mouse::MouseWheel;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use paragon_core::gui::screens::{hidden_not_closed, is_hud_movie};
 use paragon_core::gui::tree::Invoke;
 use paragon_gui::ime::{Message, ResultString};
 use paragon_gui::keys;
 use paragon_gui::keys::RawKey;
 use paragon_gui::player::{ExternalValue, Gui};
 use paragon_gui::pointer;
-use paragon_gui::pointer::{ButtonCall, Call, HideCall, MovieInfo, Pointer, Viewport, ViewportCache};
+use paragon_gui::pointer::{Call, MovieInfo, Viewport, ViewportCache};
 
 mod input;
 mod movie_view;
@@ -46,7 +46,7 @@ pub(super) struct Raw {
 /// the map batches sent, and the world that stands in the app's place while the app's is lent to the movies' hooks.
 #[derive(Default)]
 pub(super) struct Kept {
-    pointer: Pointer,
+    pointer: mouse::Pointer,
     /// The GUI system's viewport cache, made with the system (`GUISystem::GUISystem` 0x00524240) on the first frame the
     /// window has a size.
     viewport: Option<ViewportCache>,
@@ -58,6 +58,7 @@ pub(super) struct Kept {
     /// Per-movie input metadata, reused each frame.
     infos: Vec<MovieInfo>,
     with_view: Vec<bool>,
+    under: Vec<usize>,
     illegal: String,
     button_events: Vec<(u8, bool)>,
     typed: Vec<char>,
@@ -65,8 +66,9 @@ pub(super) struct Kept {
     focus_events: Vec<bool>,
     ime_messages: Vec<(Message, ResultString)>,
     dragging: Vec<usize>,
-    drag_sync: Vec<Call>,
-    event_targets: Vec<Vec<usize>>,
+    moves: Vec<Call>,
+    event_targets: Vec<std::ops::Range<usize>>,
+    targets: Vec<usize>,
     resized: Vec<(AssetId<Image>, (u32, u32))>,
     invokes: Vec<Invoke>,
     advances: Vec<f32>,
@@ -129,7 +131,10 @@ fn drive_movies(
     // selects it (Party::Select, Shift adds).
     let mut portrait_clicked: Option<u32> = None;
     let mut talk_asked: Option<u32> = None;
-    world.resource_mut::<GuiTaken>().0 = false;
+    let mut taken = world.resource_mut::<GuiTaken>();
+    if taken.0 {
+        taken.0 = false;
+    }
     let windows = windows.query(world);
     let Ok(window) = windows.single() else {
         return;
@@ -188,7 +193,7 @@ fn drive_movies(
     let shared = world.resource::<Shared>().clone();
     let lend = world.non_send::<Lend>().clone();
     let sounds = world.resource::<crate::audio::gamesound::InterfaceSounds>().clone();
-    let device = shared.0.device.lock().unwrap().clone();
+    let ready = shared.0.device.lock().unwrap().is_some();
     // The front screen: the last of the movies up that is not one of the HUD's; the message box's while one is up, and
     // never the popup layer's with none (its scene is up the whole run, core's `client_initialize_scenes`).
     let popup = tree.lock().popup;
@@ -221,7 +226,8 @@ fn drive_movies(
         },
     }));
     // `MoviesUnderPoint` 0x00515560: the movies whose view has a visible shape at the point, in the list's order.
-    let mut under: Vec<usize> = Vec::new();
+    let under = &mut keep.under;
+    under.clear();
     if cursor.is_some() {
         let with_view = &mut keep.with_view;
         with_view.clear();
@@ -235,7 +241,7 @@ fn drive_movies(
             );
         }
         // The view's HitTest (CALL at 0x00515621): the bridge's `daoHit` is the visible-shapes kind.
-        paragon_core::gui::system::movies_under_point(at, with_view, &mut under, |i, (x, y), _kind| {
+        paragon_core::gui::system::movies_under_point(at, with_view, under, |i, (x, y), _kind| {
             movies.0[i].gui.as_mut().is_some_and(|g| g.hit_test(x, y))
         });
     }
@@ -257,30 +263,23 @@ fn drive_movies(
                 .map(|(i, _)| i),
         );
     }
-    let drag_sync = &mut keep.drag_sync;
-    drag_sync.clear();
-    for &movie in dragging.iter() {
-        if !keep.pointer.drag.contains(&movie) {
-            drag_sync.extend(keep.pointer.start_dragging(movie, buttons)); // 0x0060F5A3
-        }
-    }
-    std::mem::swap(&mut keep.pointer.drag, dragging);
-    let moves = keep.pointer.send_mouse_moves(at, under, infos, buttons); // 0x0051679A
+    let moves = &mut keep.moves;
+    keep.pointer.moves(at, under, infos, buttons, dragging, moves);
     for (i, m) in movies.0.iter_mut().enumerate() {
-        m.over = keep.pointer.hits().contains(&i);
+        m.over = keep.pointer.hits.contains(&i);
     }
-    // The movies each press and release of the frame goes to (`DispatchMouseDown` 0x00512340, `DispatchMouseUp`
-    // 0x00512480); a press also makes the front the capture, which the next event then sees.
-    let outside = cursor.is_none();
+    // Snapshot button targets before stepping any movie. Closing a movie later can change the pointer's lists.
     let event_targets = &mut keep.event_targets;
+    let targets = &mut keep.targets;
     event_targets.clear();
-    event_targets.extend(button_events.iter().map(|&(_, down)| {
-        if down {
-            keep.pointer.mouse_down_targets(outside) // 0x00512964
-        } else {
-            keep.pointer.mouse_up_targets(outside) // 0x00512972
-        }
-    }));
+    targets.clear();
+    if cursor.is_some() {
+        event_targets.extend(
+            button_events
+                .iter()
+                .map(|&(_, down)| keep.pointer.targets(down, targets)),
+        );
+    }
     // The full-screen scenes closed since the last frame (`CloseScene` 0x00606650 → `GUISystem::CloseScreen`
     // 0x00523FF0): each movie is told below; a scene whose movie is not played has nothing to tell.
     let closed = tree.lock().full_screens.take_closed();
@@ -308,104 +307,22 @@ fn drive_movies(
     let lending = Lending::new(&lend, world, &mut keep.spare);
     let stepped = 'step: {
         for (i, movie) in movies.0.iter_mut().enumerate() {
-            // A scene closed is told so first, as `GUISystem::CloseScreen` tells it (`StopMovie` 0x00511940 →
-            // 0x00518CD0, `_root.FinishSceneFromGame`): the movie's `SceneManager.EndMovie` runs its scene's
-            // `FinishScene_<label>`, where it pops its input contexts, then its class's `FinishScene` (a level-up sends
-            // its end there, the world map `WorldMapClosed`). A scene shown again since (the skills' movie as the
-            // spells' scene comes up over it, a screen shown alone again) finds its record finished and starts it again
-            // (`GuiMovie::Rewind` 0x00518E00: a record not shown has `StartSceneFromGame` called); one that stays
-            // closed is dropped below.
-            if closed.iter().any(|screen| screen.movie() == movie.name) && movie.started && !movie.finished {
-                stop_movie(movie, at);
-                if tree.lock().screen_open(&movie.name) {
-                    movie.started = false;
-                    movie.finished = false;
+            match movie.scene(&closed, &tree, &shared, i, at, hud_was_closed, loading_task, delta) {
+                Scene::Open => {}
+                Scene::Hidden => continue,
+                Scene::Removed => {
+                    // RemoveUnshownMovies (0x00515320) lets the destroyed movie go.
+                    keep.pointer.forget(i);
+                    continue;
                 }
-            }
-            // Which movies are drawn is `IGraphicsInternal::DisplayMovies` (0x00528640): nothing while the screenshot's
-            // hide-the-interface flag (+0x154, set only by `RequestScreenshot` 0x00527F90) or `s_suppressMovies`
-            // (0x00C31646, never written) is set, and a movie only with its view's slot 0x24 true and slot 0xBC(1) true
-            // or the entry's flag set. Covered here: each movie's shown-or-hidden state (`open` and `hid` below, the
-            // engine's HideMovie/CloseScreen) and the HUD hide key (`interface_hidden`). No counterpart: the
-            // screenshot's hide flag (Paragon's screenshot keeps the interface, render/screenshot.rs), and the
-            // reference set and slots 0x24/0xBC, which are Scaleform view state that a Ruffle player has no separate
-            // copy of. A scene the engine hides is frozen, not closed (`GUISystem::HideScreen` 0x00523CB0, `HideMovie`
-            // 0x00511990): the pointer moved off it to (-999, -999) so every rollover lets go (0x00518860, 0x005188FD),
-            // one zero-time frame for the roll-outs to land, then it is neither drawn nor stepped, its contexts staying
-            // pushed, and not started again when shown. A screen the engine closes is gone (`CloseScreen` 0x00523FF0):
-            // its movie told `_root.FinishSceneFromGame` if nothing has told it yet, then its player dropped, and made
-            // again when it is opened.
-            let open = tree.lock().screen_open(&movie.name);
-            // `CloseHud` closed the HUD's seven: their movies are dropped, made again when the HUD is shown.
-            let hud_closed = is_hud_movie(&movie.name) && hud_was_closed;
-            if !open && !hud_closed && hidden_not_closed(&movie.name) && movie.gui.is_some() {
-                if !movie.hid {
-                    movie.held = [false; 3];
-                    for call in pointer::hide_movie(movie.gui.is_some()) {
-                        match (call, movie.gui.as_mut()) {
-                            (HideCall::Move(to), Some(gui)) => gui.mouse_move(f64::from(to.0), f64::from(to.1)),
-                            // The player's step is in milliseconds.
-                            (HideCall::Step(seconds), Some(gui)) => {
-                                gui.tick(std::time::Duration::from_secs_f32(seconds).as_millis() as f64);
-                            }
-                            (HideCall::Inactive, _) => movie.hid = true,
-                            (HideCall::Move(_) | HideCall::Step(_), None) => {}
-                        }
-                    }
-                }
-                // A hidden movie is still given its tokens (`DeliverTokens` 0x00519B00 has no test of the record's
-                // active byte, and the observers' tick is the whole game's): its callbacks run while it is frozen.
-                if pointer::runs_in_load(loading_task, pointer::scene_flags(&movie.name))
-                    && let Some(gui) = movie.gui.as_mut()
-                {
-                    gui.pump_tokens(delta, &mut |path| tree.lock().walk(path));
-                }
-                shared.0.frames.lock().unwrap()[i] = None;
-                continue;
-            }
-            movie.hid = false;
-            if !open {
-                if movie.gui.is_some() || movie.started {
-                    // `CloseScreen` 0x00523FF0: the movie stopped, then removed. The movie here is a scene's, made by
-                    // the manager, so both are there; every definition is kept, as a cached scene's is (`CONVERTED`).
-                    for call in pointer::close_screen(true, true, || true) {
-                        match call {
-                            // A movie the closing above has told is not told again.
-                            pointer::CloseCall::Stop => {
-                                if movie.started && !movie.finished {
-                                    stop_movie(movie, at);
-                                }
-                            }
-                            pointer::CloseCall::Remove { .. } => {
-                                movie.gui = None;
-                                // The manager's lists let the destroyed movie go (`RemoveUnshownMovies` 0x00515320).
-                                keep.pointer.forget(i);
-                            }
-                        }
-                    }
-                    movie.finished = false;
-                    movie.started = false;
-                    movie.elapsed = 0.0;
-                    // The new movie has been sent no press: a press of the old one, timed on the old clock, is no first
-                    // half of a double click on the new one, and it holds no button.
-                    movie.last_press = [None; 3];
-                    movie.double = [false; 3];
-                    movie.held = [false; 3];
-                    movie.art_hidden = false;
-                    movie.picture_bound = false;
-                    movie.drawn = false;
-                    movie.outro_played = false;
-                    shared.0.frames.lock().unwrap()[i] = None;
-                }
-                continue;
             }
             let failed = movie.gui.is_none() && movie.started;
-            let asked = create_movie_view(movie.gui.is_some(), failed, device.is_some());
+            let asked = create_movie_view(movie.gui.is_some(), failed, ready);
             if asked == MovieView::NoManager {
                 break 'step false;
             }
             if asked == MovieView::Made {
-                let Some(device) = device.clone() else {
+                let Some(device) = shared.0.device.lock().unwrap().clone() else {
                     break 'step false;
                 };
                 let create = movie_view::CreateView {
@@ -424,7 +341,7 @@ fn drive_movies(
             // The manager's moves for this movie (`SendMouseMoves`), before it is stepped as the update does
             // (0x00516760).
             if gui.is_ready() {
-                for call in drag_sync.iter().chain(&moves) {
+                for call in moves.iter() {
                     if let Call::Move { movie: m, to } = call
                         && *m == i
                     {
@@ -456,13 +373,16 @@ fn drive_movies(
             if !movie.picture_bound {
                 movie.picture_bound = true;
                 if PAPERDOLL_ART.iter().any(|(m, _)| *m == movie.name)
-                    && let Some(device) = device.as_ref()
+                    && ready
                     && let Some(texture) = lend
                         .with(|lent| {
                             lent.world
                                 .ecs()
                                 .get_resource::<crate::ui::paperdoll::FigureTarget>()
-                                .map(|target| target.texture(&device.device))
+                                .and_then(|target| {
+                                    let device = shared.0.device.lock().unwrap();
+                                    device.as_ref().map(|device| target.texture(&device.device))
+                                })
                         })
                         .flatten()
                     && !gui.bind_bitmap(crate::ui::paperdoll::PICTURE, texture)
@@ -475,7 +395,8 @@ fn drive_movies(
                 }
             }
             // The window changed: the view is the new size and the movie is laid out again, as the engine does.
-            if movie.size != view || viewport_changed {
+            let view_updated = movie.size != view || viewport_changed;
+            if view_updated {
                 gui.resize(view);
                 movie.size = view;
                 resized.push((movie.image.id(), view));
@@ -502,32 +423,7 @@ fn drive_movies(
                 gui.invoke("_root", "StartSceneFromGame", &[]);
                 gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
             }
-            // The loading screen's end: the engine plays the movie's Outro (`_root.PlayScene("Outro")`, 0x005119F0) and
-            // closes the scene when the movie names it in `_root.WaitingToBeStopped` (0x0051AE72). Loading alone:
-            // LightLoading's `b` has no outro bit, so its close drops it at once (`GUIScene::Close` 0x00A55910, the
-            // load screen's `run`).
-            if movie.name == "load_town" {
-                let outro = tree.lock().loading_outro;
-                if outro && !movie.outro_played {
-                    play_outro_now(gui, &movie.name, &mut movie.outro_played);
-                } else if movie.outro_played
-                    && matches!(gui.get_variable("_root.WaitingToBeStopped"), ExternalValue::String(s) if !s.is_empty())
-                {
-                    tree.lock().loading_closed = true;
-                }
-            }
-            // The Saving scene's end likewise: its hide plays the Outro (its scene flags' bit 4, 0x00A55910), and the
-            // movie's frame 31 names the scene to close (saving.rs).
-            if movie.name == "savescreen" {
-                let outro = tree.lock().saving_outro;
-                if outro && !movie.outro_played {
-                    play_outro_now(gui, &movie.name, &mut movie.outro_played);
-                } else if movie.outro_played
-                    && matches!(gui.get_variable("_root.WaitingToBeStopped"), ExternalValue::String(s) if !s.is_empty())
-                {
-                    tree.lock().saving_closed = true;
-                }
-            }
+            advance_outro(gui, &movie.name, &mut movie.outro_played, &tree);
             if !movie.art_hidden
                 && movie.elapsed > 0.5
                 && let Some((_, clip)) = PAPERDOLL_ART.iter().find(|(m, _)| *m == movie.name)
@@ -571,12 +467,12 @@ fn drive_movies(
             if let Some((x, y)) = live
                 && (!button_events.is_empty() || notches != 0.0)
             {
-                for (&(id, down), targets) in button_events.iter().zip(event_targets.iter()) {
+                for (&(id, down), range) in button_events.iter().zip(event_targets.iter()) {
                     let slot = usize::from(id);
                     // The front, the drag list's other movies (0x0051243C, 0x00512573, 0x0051258A) and the capture
                     // other than the front (0x0051245F, 0x005125AB); a release outside the viewport goes to none
                     // (0x005124E4).
-                    if !targets.contains(&i) {
+                    if !targets[range.clone()].contains(&i) {
                         continue;
                     }
                     gui.mouse_move(x, y);
@@ -634,24 +530,17 @@ fn drive_movies(
                 }
             }
             // `SyncButtons` on the capture, brought to the input's buttons (`SendMouseMoves`' last step).
-            for call in drag_sync.iter().chain(&moves) {
+            for call in moves.iter() {
                 if let Call::Sync { movie: m, down } = call
                     && *m == i
                 {
-                    let mask = pointer::held_mask(movie.held, movie.double);
-                    let (x, y) = cursor.unwrap_or((0.0, 0.0));
-                    for call in pointer::sync_buttons(mask, *down) {
-                        match call {
-                            ButtonCall::Down(id) => {
-                                if id == 0 {
-                                    gui.mouse_button(x, y, 0, true);
-                                }
-                                gui.mouse_event("onMouseDown", id);
-                                movie.held[usize::from(id)] = true;
-                            }
-                            ButtonCall::Up(id) => button_up(gui, &mut movie.held, &mut movie.double, id, x, y),
-                        }
-                    }
+                    sync_buttons(
+                        gui,
+                        &mut movie.held,
+                        &mut movie.double,
+                        *down,
+                        cursor.unwrap_or((0.0, 0.0)),
+                    );
                 }
             }
             for &focused in focus_events.iter() {
@@ -673,39 +562,21 @@ fn drive_movies(
             for line in gui.take_traces() {
                 debug!("gui {} trace: {line}", movie.name);
             }
-            // The movie's picture is kept while it is unchanged: Ruffle walks and draws the whole stage at each call,
-            // and nine movies of the HUD did that every frame (5 ms of a 13 ms update). A movie with a picture of the
-            // engine's own (the paperdoll's figure, drawn by the world) changes without the movie knowing.
-            //
-            // Over the frame (the vanilla path's layers, paragon-gui layers.rs) a movie that blends with nothing under
-            // it keeps its picture in a texture of its own, laid over the scene each frame, and is drawn again only
-            // when it changes. One whose blend modes act on the scene (the death screen's) is replayed over it, so
-            // drawn each frame: a command buffer can be submitted once, and a movie not drawn would be missing from
-            // that frame (the conversation's bars and text alternated with the bare scene, #400).
-            let outside = PAPERDOLL_ART.iter().any(|(m, _)| *m == movie.name);
-            let over = shared.0.layers.is_on();
-            if !movie.drawn || outside || movie.drawn_over != over || gui.needs_render() || (over && gui.replays()) {
-                let _span = bevy::log::info_span!("gui render").entered();
-                gui.render();
-                movie.drawn = true;
-                movie.drawn_over = over;
-            }
-            if over {
-                gui.show_kept();
-            }
-            // Drawn over the frame, the movie has no picture of its own.
-            let own = gui.texture().filter(|_| !shared.0.layers.is_on());
-            shared.0.frames.lock().unwrap()[i] = own.map(|texture| (texture, movie.image.id()));
+            movie.draw(&shared, i, view_updated);
         }
         true
     };
     drop(lending);
     ime_messages.clear();
-    *world.resource_mut::<GuiTaken>() = taken;
+    world.resource_mut::<GuiTaken>().set_if_neq(taken);
     if !resized.is_empty() {
         let mut images = world.resource_mut::<Assets<Image>>();
         for (image, view) in resized.drain(..) {
-            if let Some(mut image) = images.get_mut(image) {
+            if images
+                .get(image)
+                .is_some_and(|current| (current.width(), current.height()) != view)
+                && let Some(mut image) = images.get_mut(image)
+            {
                 *image = blank_image(view);
             }
         }
@@ -723,5 +594,104 @@ fn drive_movies(
                 talk_asked,
             },
         );
+    }
+}
+
+mod mouse {
+    use super::{Call, MovieInfo, pointer};
+    use std::ops::Range;
+
+    /// The movie host's hit, drag and capture lists. Reuse the two hit buffers as the old and new lists swap roles.
+    #[derive(Default)]
+    pub(super) struct Pointer {
+        pub(super) hits: Vec<usize>,
+        pub(super) capture: Option<usize>,
+        drag: Vec<usize>,
+    }
+
+    impl Pointer {
+        pub(super) fn front(&self) -> Option<usize> {
+            self.hits.last().copied()
+        }
+
+        pub(super) fn over_interface(&self, active: bool) -> bool {
+            active && (!self.hits.is_empty() || self.capture.is_some())
+        }
+
+        pub(super) fn forget(&mut self, movie: usize) {
+            self.hits.retain(|&m| m != movie);
+            self.drag.retain(|&m| m != movie);
+            if self.capture == Some(movie) {
+                self.capture = None;
+            }
+        }
+
+        /// DispatchMouseDown / DispatchMouseUp: front first, then the drag list and previous capture without the front.
+        pub(super) fn targets(&mut self, down: bool, out: &mut Vec<usize>) -> Range<usize> {
+            let start = out.len();
+            let front = self.front();
+            out.extend(front);
+            out.extend(self.drag.iter().copied().filter(|&m| Some(m) != front));
+            out.extend(self.capture.filter(|&m| Some(m) != front));
+            if down && front.is_some() {
+                self.capture = front;
+            }
+            start..out.len()
+        }
+
+        /// StartDragging (0x005159A0) followed by SendMouseMoves (0x00515680), writing into the frame's call buffer.
+        pub(super) fn moves(
+            &mut self,
+            at: (i32, i32),
+            under: &mut Vec<usize>,
+            infos: &[MovieInfo],
+            buttons: [bool; 3],
+            dragging: &mut Vec<usize>,
+            out: &mut Vec<Call>,
+        ) {
+            out.clear();
+            if let Some(movie) = self.capture {
+                out.extend(
+                    dragging
+                        .iter()
+                        .filter(|m| !self.drag.contains(m))
+                        .map(|_| Call::Sync { movie, down: buttons }),
+                );
+            }
+            std::mem::swap(&mut self.drag, dragging);
+            let state = |movie| infos.get(movie).map_or(0, |info: &MovieInfo| info.state);
+            let movement = |movie, inside| Call::Move {
+                movie,
+                to: pointer::mouse_move_target(at, inside, state(movie)),
+            };
+            if at == pointer::OUTSIDE {
+                out.extend(self.hits.drain(..).map(|movie| movement(movie, false)));
+                return;
+            }
+            out.extend(
+                self.hits
+                    .iter()
+                    .filter(|m| !under.contains(m))
+                    .map(|&m| movement(m, false)),
+            );
+            std::mem::swap(&mut self.hits, under);
+            let mut blocked = false;
+            for &movie in self.hits.iter().rev() {
+                out.push(movement(movie, !blocked));
+                blocked |= infos
+                    .get(movie)
+                    .is_some_and(|info| info.flags & pointer::FLAG_MODAL != 0);
+            }
+            out.extend(self.drag.iter().map(|&movie| movement(movie, true)));
+            if let Some(movie) = self.capture
+                && state(movie) == pointer::STATE_SHOWN
+            {
+                out.push(movement(movie, true));
+                out.push(Call::Sync { movie, down: buttons });
+                if !buttons.contains(&true) {
+                    self.capture = None;
+                }
+            }
+        }
     }
 }

@@ -39,7 +39,7 @@ fn drop_stale_selection(rules: rules::Rules, mut selected: ResMut<Selected>) {
 /// and, by button (left 0, right 1, middle 2), whether it took that button's last press: the click's release, frames
 /// later, is the interface's too, not the world's (#253: the first alone is set in the frame of the press, and a
 /// release over the world after a press the interface took still picked and acted there).
-#[derive(Resource, Default)]
+#[derive(Resource, Default, PartialEq, Eq)]
 pub struct GuiTaken(pub bool, pub [bool; 3]);
 
 impl GuiTaken {
@@ -84,7 +84,6 @@ impl Default for PointerOverGui {
 
 /// Present when the game's own HUD movies are played: the placeholder below is not drawn.
 #[derive(Resource)]
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub struct RealHud;
 
 #[derive(Component)]
@@ -224,31 +223,34 @@ pub fn quickbar(
     talks: &crate::conversation::dialogue::talks::Talks,
     w: &paragon_core::world::World,
 ) -> Vec<QuickSlot> {
-    let controlled = paragon_core::game::party::selection::controlled(w.party_state());
-    let Some(bar) = w.interface().quickbars.get(&controlled) else {
-        return Vec::new();
-    };
-    let number = |id: i32, column: &str| {
-        install
-            .worksheet_cell(1, id, column)
-            .ok()
-            .and_then(|c| c.number())
-            .map(|n| n as i32)
-    };
-    bar.slots
-        .iter()
-        .filter(|((b, _), s)| *b == bar.current && s.ability != 0)
-        .map(
-            |(&(_, slot), &paragon_core::gui::quickbar::QuickSlot { ability, item, .. })| QuickSlot {
-                slot,
-                ability,
-                name: number(ability, "NameStrRef")
-                    .and_then(|n| talks.string(n as u32))
-                    .unwrap_or_else(|| format!("ability {ability}")),
-                item,
-            },
-        )
+    let strings = talks.strings();
+    quickbar_entries(w)
+        .map(|(slot, ability, item)| QuickSlot {
+            slot,
+            ability,
+            name: quickbar_name(install, ability, strings.as_deref()),
+            item,
+        })
         .collect()
+}
+
+fn quickbar_entries(w: &paragon_core::world::World) -> impl Iterator<Item = (i32, i32, u32)> + '_ {
+    let controlled = paragon_core::game::party::selection::controlled(w.party_state());
+    w.interface().quickbars.get(&controlled).into_iter().flat_map(|bar| {
+        bar.slots
+            .iter()
+            .filter(move |((b, _), s)| *b == bar.current && s.ability != 0)
+            .map(|(&(_, slot), entry)| (slot, entry.ability, entry.item))
+    })
+}
+
+fn quickbar_name(install: &paragon_assets::Index, ability: i32, strings: Option<&paragon_assets::Strings>) -> String {
+    install
+        .worksheet_cell(1, ability, "NameStrRef")
+        .ok()
+        .and_then(|c| c.number())
+        .and_then(|n| strings?.lookup(n as i32 as u32))
+        .unwrap_or_else(|| format!("ability {ability}"))
 }
 
 /// `CenterOnMainPartyMemberMessage` (`GameModeExplore` 0x0070C0E0): the explore camera controller's slot 0x20, which
@@ -335,13 +337,47 @@ fn quickbar_keys(In(asked): In<Option<(i32, bool)>>, world: &mut World) {
 struct HudQuickbar {
     install: Option<Arc<paragon_assets::Index>>,
     strings: Option<Arc<paragon_assets::Strings>>,
-    slots: Arc<Vec<QuickSlot>>,
+    slots: Vec<QuickSlot>,
+    text: Arc<String>,
+}
+
+impl HudQuickbar {
+    fn text(
+        &mut self,
+        w: &paragon_core::world::World,
+        install: &Arc<paragon_assets::Index>,
+        talks: &crate::conversation::dialogue::talks::Talks,
+    ) -> Arc<String> {
+        let strings = talks.strings();
+        let same_strings = match (&strings, &self.strings) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same_strings
+            || !self.install.as_ref().is_some_and(|index| Arc::ptr_eq(index, install))
+            || !quickbar_entries(w).eq(self.slots.iter().map(|s| (s.slot, s.ability, s.item)))
+        {
+            self.slots = quickbar(install, talks, w);
+            let text = Arc::make_mut(&mut self.text);
+            text.clear();
+            for QuickSlot { slot, name, .. } in self.slots.iter().filter(|s| s.slot < 10) {
+                if !text.is_empty() {
+                    text.push_str("    ");
+                }
+                write!(text, "{} {name}", (slot + 1) % 10).unwrap();
+            }
+            self.install = Some(install.clone());
+            self.strings = strings;
+        }
+        self.text.clone()
+    }
 }
 
 /// The values that need core's property evaluator, read before the UI writes.
 struct HudView {
     hero: u32,
-    quickbar: Option<Arc<Vec<QuickSlot>>>,
+    quickbar: Option<Arc<String>>,
     target: Option<(u32, bool)>,
     health: f32,
     mana: f32,
@@ -367,34 +403,7 @@ fn hud_view(
     let install = world.get_resource::<crate::world::level::Install>()?;
     let quickbar = world
         .get_resource::<crate::conversation::dialogue::talks::Talks>()
-        .map(|talks| {
-            let strings = talks.strings();
-            let same_strings = match (&strings, &quickbar_cache.strings) {
-                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-                (None, None) => true,
-                _ => false,
-            };
-            let controlled = paragon_core::game::party::selection::controlled(w.party_state());
-            let slots = w.interface().quickbars.get(&controlled).into_iter().flat_map(|bar| {
-                bar.slots
-                    .iter()
-                    .filter(move |((number, _), slot)| *number == bar.current && slot.ability != 0)
-                    .map(|(&(_, slot), entry)| (slot, entry.ability, entry.item))
-            });
-            let same_slots = slots.eq(quickbar_cache.slots.iter().map(|s| (s.slot, s.ability, s.item)));
-            if !same_strings
-                || !same_slots
-                || !quickbar_cache
-                    .install
-                    .as_ref()
-                    .is_some_and(|index| Arc::ptr_eq(index, &install.0))
-            {
-                quickbar_cache.slots = Arc::new(quickbar(&install.0, talks, w));
-                quickbar_cache.install = Some(install.0.clone());
-                quickbar_cache.strings = strings;
-            }
-            quickbar_cache.slots.clone()
-        });
+        .map(|talks| quickbar_cache.text(w, &install.0, talks));
     Some(HudView {
         hero,
         quickbar,
@@ -411,7 +420,7 @@ fn hud_view(
 fn update(
     In(view): In<Option<HudView>>,
     world: rules::Rules,
-    mut shown: Local<[String; 3]>,
+    mut shown: Local<[String; 2]>,
     mut texts: ParamSet<(
         Query<&mut Text, With<HudText>>,
         Query<&mut Text, With<QuickbarText>>,
@@ -431,32 +440,24 @@ fn update(
             text.0.clone_from(&shown[0]);
         }
     }
-    if let Some(slots) = &view.quickbar
+    if let Some(shown) = &view.quickbar
         && let Ok(mut text) = texts.p1().single_mut()
+        && text.0 != **shown
     {
-        shown[1].clear();
-        for slot in slots.iter().filter(|s| s.slot < 10) {
-            if !shown[1].is_empty() {
-                shown[1].push_str("    ");
-            }
-            write!(shown[1], "{} {}", (slot.slot + 1) % 10, slot.name).unwrap();
-        }
-        if text.0 != shown[1] {
-            text.0.clone_from(&shown[1]);
-        }
+        text.0.clone_from(shown);
     }
     if let Ok(mut text) = texts.p2().single_mut() {
-        shown[2].clear();
+        shown[1].clear();
         if let Some((id, dead)) = view.target
             && let Some(object) = world.get(id)
         {
-            shown[2].push_str(&object.tag);
+            shown[1].push_str(&object.tag);
             if dead {
-                shown[2].push_str(" (dead)");
+                shown[1].push_str(" (dead)");
             }
         }
-        if text.0 != shown[2] {
-            text.0.clone_from(&shown[2]);
+        if text.0 != shown[1] {
+            text.0.clone_from(&shown[1]);
         }
     }
     for (kind, mut node) in &mut bars {

@@ -1,15 +1,17 @@
 //! Bevy scheduling, game-mode hooks, and the mixer frame update.
 
 use super::bus::reverb_buses;
+use super::limits::LimitScratch;
 use super::spatial::place_listener;
 use super::voice::State;
-use super::{Clip, Listener, Mixer, Volumes};
+use super::{Clip, Listener, Mixer, VoiceId, Volumes};
 use crate::audio::audio_device::AddDeviceAudio;
 use crate::audio::reverb::ReverbPresets;
 use bevy::prelude::*;
 use bevy::tasks::{block_on, futures_lite::future};
 use paragon_core::audio::voice;
 use paragon_core::gui::GameMode;
+use std::collections::HashSet;
 
 pub struct MixerPlugin;
 
@@ -63,7 +65,9 @@ pub(super) fn track_mode(
         return;
     };
     let mode = controller.mode();
-    mixer.mode = mode;
+    if mixer.mode != mode {
+        mixer.mode = mode;
+    }
     if let Some((categories, paused)) = ducking.and_then(|mut d| d.0.set_paused(clock.paused(), mode)) {
         for category in categories {
             mixer.set_category_paused(category, paused);
@@ -90,6 +94,13 @@ fn picker_categories(mut switches: MessageReader<StateTransitionEvent<GameMode>>
 /// The system that sets every voice's gain for the frame, which the occlusion's pass runs before.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DriveSet;
+
+#[derive(Default)]
+pub(super) struct DriveScratch {
+    ended: Vec<VoiceId>,
+    ambient_vo: HashSet<VoiceId>,
+    limits: LimitScratch,
+}
 
 /// Polls the loads, starts what has loaded, and sets every voice's gain for the frame.
 ///
@@ -126,11 +137,22 @@ pub(super) fn drive(
     mut mixer: ResMut<Mixer>,
     mut commands: Commands,
     mut clips: ResMut<Assets<Clip>>,
+    mut scratch: Local<DriveScratch>,
 ) {
     let _phase = paragon_assets::profile::phase("sys mixer::drive");
+    if mixer.voices.is_empty() {
+        if !mixer.off && mixer.ambient_vo != 0 {
+            mixer.ambient_vo = 0;
+        }
+        return;
+    }
     let dt = time.delta_secs();
     let groups = reverb.as_deref().map(|r| &r.groups);
-    let mut ended = Vec::new();
+    let DriveScratch {
+        ended,
+        ambient_vo,
+        limits,
+    } = &mut *scratch;
     mixer.restore_scales();
     let Mixer {
         voices,
@@ -154,15 +176,21 @@ pub(super) fn drive(
             ended.push(id);
         }
     }
-    for id in ended {
+    for id in ended.drain(..) {
         mixer.end_voice(id);
     }
-    mixer.update_playback_limits(listener.at);
+    mixer.update_playback_limits(listener.at, limits);
     // The manager's recount of the ambient VO instances (0x005BD8EE..0x005BDBC1), for the next frame's starts. Without
     // a backend (the `JZ` at 0x005BD8CB; here the mixer off) the count is left as it was.
     if mixer.off {
         return;
     }
-    mixer.ambient_vo =
-        voice::update_ambient_vo_count(mixer.voices.values().map(|e| (e.spec.category.as_str(), e.instance)));
+    ambient_vo.clear();
+    ambient_vo.extend(mixer.voices.values().filter_map(|e| {
+        voice::AMBIENT_VO
+            .iter()
+            .any(|category| category.eq_ignore_ascii_case(&e.spec.category))
+            .then_some(e.instance)
+    }));
+    mixer.ambient_vo = ambient_vo.len();
 }

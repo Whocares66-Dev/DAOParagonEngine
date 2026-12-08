@@ -8,6 +8,7 @@ use paragon_core::audio::mixer::pause_names;
 use paragon_core::audio::music_ducks::stop_sound_matches;
 use paragon_core::audio::playback_limits::limited_fade_in_ms;
 use paragon_core::audio::voice;
+use std::sync::Arc;
 
 /// Whether an event has a `#duck:` order among its parameter names (`ParseEventParameters` 0x005B9750 finds the prefix
 /// anywhere in a name, `paragon_core::audio::mixer::order_rest`).
@@ -45,7 +46,7 @@ impl Mixer {
         }
         let e = event.event();
         if let Some(&instance) = voices.first() {
-            let event_path = event.event_path();
+            let event_path: Arc<str> = event.event_path().into();
             // `Resolve` registers the instance for its event's limit, and raises a 3-D event's fade-in to at least 100 ms
             // (0x005BAB36-0x005BAB5F): the event's own fade-in where it is longer, which FMOD plays in the exe.
             let limited = paragon_data::sound_files::event_property(e, USE_MAX_PLAYBACKS_FIX) == Some(1);
@@ -111,11 +112,18 @@ impl Mixer {
         if self.off {
             return;
         }
-        let lower = category.to_ascii_lowercase();
-        if paused {
-            self.paused_categories.insert(lower);
+        if category.bytes().any(|c| c.is_ascii_uppercase()) {
+            if paused {
+                self.paused_categories.insert(category.to_ascii_lowercase());
+            } else {
+                self.paused_categories.retain(|c| !c.eq_ignore_ascii_case(category));
+            }
+        } else if paused {
+            if !self.paused_categories.contains(category) {
+                self.paused_categories.insert(category.to_owned());
+            }
         } else {
-            self.paused_categories.remove(&lower);
+            self.paused_categories.remove(category);
         }
     }
 
@@ -173,14 +181,13 @@ impl Mixer {
     /// whose name is the one asked ([`paragon_core::audio::music_ducks::stop_sound_matches`]) is stopped with its fade
     /// (`Stop(false)`, 0x005BA1D9: [`Mixer::stop_event`]).
     pub fn stop_sound(&mut self, name: &str) {
-        let ids: Vec<VoiceId> = self
-            .voices
-            .iter()
-            .filter(|(_, e)| e.event.as_deref().is_some_and(|ev| stop_sound_matches(ev, name)))
-            .map(|(id, _)| *id)
-            .collect();
-        for id in ids {
-            self.stop_event(id);
+        for entry in self.voices.values_mut() {
+            if entry.event.as_deref().is_some_and(|ev| stop_sound_matches(ev, name)) {
+                if let Some(category) = &entry.counted {
+                    self.category_ducking.stopped(category);
+                }
+                entry.fade_out(entry.spec.fade_out);
+            }
         }
     }
 
