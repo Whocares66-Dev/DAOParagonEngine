@@ -224,28 +224,6 @@ fn set_tint_color(tint: Vec4, colour: Vec3) -> Option<Vec4> {
     Some(Vec4::from_array(applied))
 }
 
-/// The tint `make` gives from each mesh's own (`mml_vTintColor`) to the vanilla Static and Character materials under
-/// `entity`, each mesh's material first made its own (a placeable's are shared by key); a mesh `make` answers none for
-/// is left as it is. The glow's colour and a placeable's room darkness (world/rooms.rs) are written through it.
-pub(crate) fn tint_meshes(
-    commands: &mut Commands,
-    entity: Entity,
-    children: &Query<&Children>,
-    meshes: &mut Query<(&mut PathMaterials, Has<GlowOwn>)>,
-    statics: &mut Assets<DaoStatic>,
-    characters: &mut Assets<DaoCharacter>,
-    make: impl Fn(Vec4) -> Option<Vec4>,
-) {
-    tint_parts(
-        commands,
-        children.iter_descendants(entity),
-        meshes,
-        statics,
-        characters,
-        make,
-    );
-}
-
 fn tint_parts(
     commands: &mut Commands,
     parts: impl Iterator<Item = Entity>,

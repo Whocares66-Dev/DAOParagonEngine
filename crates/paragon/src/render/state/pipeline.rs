@@ -87,10 +87,9 @@ fn fragment(@location(0) colour: vec3<f32>, @location(1) to_eye: vec3<f32>) -> @
         cache.set_shader(id, caller);
         for hdr in [false, true] {
             let wgsl = cache.get(0, id, &[hdr_frame_shader_def(hdr)]).unwrap();
-            assert_eq!(
-                wgsl.contains("srgb_to_linear_extended(mix(linear_to_srgb_extended(colour)"),
-                hdr
-            );
+            assert_eq!(wgsl.contains("mix_hdr_fog(colour, fog_colour.rgb, kept)"), hdr);
+            assert_eq!(wgsl.contains("srgb_to_linear_extended("), hdr);
+            assert_eq!(wgsl.contains("linear_to_srgb_extended(colour)"), hdr);
             assert_eq!(wgsl.contains("kept * (colour - fog_colour.rgb)"), !hdr);
             assert_eq!(wgsl.contains("return max(colour, vec3<f32>(0.0))"), hdr);
             assert_eq!(wgsl.contains("saturate(colour / divisor)"), !hdr);
