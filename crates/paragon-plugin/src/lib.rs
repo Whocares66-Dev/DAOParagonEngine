@@ -68,6 +68,7 @@ pub use {
 pub mod ecs;
 
 /// Common SDK, Bevy and shared Paragon vocabulary. Engine crates retain their original names.
+/// Includes the standalone world resources installed by [`crate::prelude::ParagonWorld::install`].
 pub mod prelude {
     pub use crate::ecs::{self, *};
     pub use crate::{

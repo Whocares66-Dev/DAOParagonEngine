@@ -15,10 +15,7 @@ use paragon_core::rendering::texture_manager::{
 };
 
 fn decode_color_as_srgb() -> bool {
-    !matches!(
-        std::env::var("PARAGON_VANILLA_GAMMA").as_deref(),
-        Ok("1" | "true" | "TRUE")
-    )
+    !crate::render::frame_space::vanilla_gamma_enabled()
 }
 
 /// Material slots whose RGB channels carry authored sRGB color. Other slots keep their stored values.

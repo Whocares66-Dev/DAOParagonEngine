@@ -298,6 +298,55 @@ fn core_installs_the_wave_seven_resources_exported_by_the_sdk() {
 }
 
 #[test]
+fn core_installs_wave_eight_resources_for_parallel_sdk_systems() {
+    use bevy_ecs::{component::Mutable, schedule::MultiThreadedExecutor, system::SystemAccess};
+
+    fn add_resource_system<R: Resource<Mutability = Mutable>>(app: &mut App) -> SystemAccess {
+        fn check_resource<R: Resource<Mutability = Mutable>>(resource: ResMut<R>) {
+            assert!(resource.is_added());
+        }
+
+        assert!(app.world().contains_resource::<R>(), "{}", std::any::type_name::<R>());
+        let access = IntoSystem::into_system(check_resource::<R>).initialize(app.world_mut());
+        app.add_systems(Update, check_resource::<R>);
+        access
+    }
+
+    let mut app = App::new();
+    ParagonWorld::install(app.world_mut());
+    app.edit_schedule(Update, |schedule| {
+        schedule.set_executor(MultiThreadedExecutor::new());
+    });
+    let accesses = [
+        add_resource_system::<AreaListIndex>(&mut app),
+        add_resource_system::<AreaObjects>(&mut app),
+        add_resource_system::<BarkClears>(&mut app),
+        add_resource_system::<CommandSequence>(&mut app),
+        add_resource_system::<CreaturePools>(&mut app),
+        add_resource_system::<DialogDeactivated>(&mut app),
+        add_resource_system::<EventListeners>(&mut app),
+        add_resource_system::<EventQueue>(&mut app),
+        add_resource_system::<InventoryFlags>(&mut app),
+        add_resource_system::<ModulePackages>(&mut app),
+        add_resource_system::<OwedUpdates>(&mut app),
+        add_resource_system::<PartyProperties>(&mut app),
+        add_resource_system::<PendingGameLoad>(&mut app),
+        add_resource_system::<PlotDepth>(&mut app),
+        add_resource_system::<PropertyDefinitions>(&mut app),
+        add_resource_system::<ReleasedWalkers>(&mut app),
+        add_resource_system::<ScriptDelivery>(&mut app),
+        add_resource_system::<VisibleOrder>(&mut app),
+        add_resource_system::<WorldNotes>(&mut app),
+    ];
+    for (index, access) in accesses.iter().enumerate() {
+        assert!(access.is_shared());
+        assert!(accesses[..index].iter().all(|other| access.is_compatible(other)));
+    }
+
+    app.update();
+}
+
+#[test]
 fn empty_registration_installs_host_and_can_be_followed_by_mods() {
     let mut app = App::new();
     app.register_paragon_mods(&[]).unwrap();
