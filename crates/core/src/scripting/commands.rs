@@ -301,8 +301,11 @@ pub(crate) const BEHAVIOUR_UNSET: i32 = -1;
 /// stripping nothing, so "x.ncs" is asked as "x.ncs.ncs" and misses (DAOLib dev/FILES.md, "A name asked of
 /// `Resources::Find`"; #46, #44).
 pub(crate) fn script_stem(name: &str) -> &str {
-    let lower = name.to_ascii_lowercase();
-    if lower.ends_with(".ncs") || lower.ends_with(".nss") {
+    if name
+        .as_bytes()
+        .last_chunk::<4>()
+        .is_some_and(|suffix| suffix.eq_ignore_ascii_case(b".ncs") || suffix.eq_ignore_ascii_case(b".nss"))
+    {
         &name[..name.len() - 4]
     } else {
         name

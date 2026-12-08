@@ -28,9 +28,9 @@ use crate::world::World;
 use crate::world::creature::records::Controller;
 use crate::world::game::Data;
 use crate::world::placement;
-use crate::world::state::object::ObjectType;
 use crate::world::state::object::model_state::ModelState;
 use crate::world::state::object::place::Place;
+use crate::world::state::object::{Object, ObjectType};
 use std::collections::HashMap;
 
 /// The step a capsule climbs: the float 0.5 at 0x00B0F28C, which 0x006B1ED0 stores at its descriptor's +0x2C
@@ -404,11 +404,19 @@ pub fn obstacles(
         .copied()
         .filter(|&id| id != object)
         .filter_map(|id| {
-            let o = world.get(id)?;
-            let place = world.place(id)?;
+            let entity = world.entity_of(id)?;
+            let ecs = world.ecs();
+            let place = ecs.get::<Place>(entity)?;
+            let feet = positions.get(&id).copied().unwrap_or(place.position);
+            let within_reach = (feet.x - toward.x).hypot(feet.y - toward.y) <= OBSTACLE_REACH;
+            if place.area != area || !within_reach {
+                return None;
+            }
+            let o = ecs.get::<Object>(entity)?;
+            let c = ecs.get::<crate::game::combat::CreatureData>(entity)?;
             // The controller's flag as last applied (ApplyControllerInteraction 0x0069EB60), not the creature's state
             // now: an EXCLUDEd controller (a count with a low byte of 0, or hidden when applied) is met by no sweep.
-            if o.kind != ObjectType::Creature || place.area != area || !controller_included(world, id) {
+            if o.kind != ObjectType::Creature || !capsule_included(&c.controller, ecs.get::<ModelState>(entity)) {
                 return None;
             }
             // A creature with no physics controller has no capsule for a sweep to meet, whatever its count
@@ -416,9 +424,7 @@ pub fn obstacles(
             if !placement::controller_stands(world, tables, id) {
                 return None;
             }
-            let feet = positions.get(&id).copied().unwrap_or(place.position);
-            ((feet.x - toward.x).hypot(feet.y - toward.y) <= OBSTACLE_REACH)
-                .then(|| (feet, placement::controller_of(world, tables, id)))
+            Some((feet, placement::controller_of(world, tables, id)))
         })
         .collect()
 }

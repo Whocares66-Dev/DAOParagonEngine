@@ -67,20 +67,31 @@ pub type RoomsSeen<'a> = &'a dyn Fn(&World, u32) -> RoomMask;
 /// `KDCreatureList::PartitionAt` 0x0067B580: a list split at `split` on `axis`, walked in its own order while fewer
 /// than `limit` have gone left: a member above the split goes right, any other left; what is left unwalked goes right
 /// as it stands.
-fn partition_at(list: &[Member], axis: usize, split: f32, limit: usize) -> (Vec<Member>, Vec<Member>) {
-    let (mut left, mut right) = (Vec::new(), Vec::new());
-    let mut at = 0;
-    while at < list.len() && left.len() < limit {
-        // `fVar1 < param_3 == (fVar1 == param_3)`: true only above the split (0x0067B5C8).
-        if list[at].1.to_array()[axis] > split {
-            right.push(list[at]);
+fn partition_at(list: &mut [Member], axis: usize, split: f32, limit: usize, scratch: &mut Vec<Member>) -> usize {
+    scratch.clear();
+    let (mut left, mut at) = (0, 0);
+    while at < list.len() && left < limit {
+        let member = list[at];
+        if member.1.to_array()[axis] > split {
+            scratch.push(member);
         } else {
-            left.push(list[at]);
+            list[left] = member;
+            left += 1;
         }
         at += 1;
     }
-    right.extend_from_slice(&list[at..]);
-    (left, right)
+    list[left..at].copy_from_slice(scratch);
+    left
+}
+
+// Keep the unordered input in area join order for both MSVC sorts. Reuse the two sorted lists,
+// the partition buffer, and the previous tree after the replacement has been published.
+#[derive(Default, bevy_ecs::resource::Resource)]
+struct TreeBuild {
+    ylist: Vec<Member>,
+    xlist: Vec<Member>,
+    partition: Vec<Member>,
+    spare: Option<CreatureTree>,
 }
 
 impl CreatureTree {
@@ -88,59 +99,91 @@ impl CreatureTree {
     /// member order, then split from the root on x. The sorts (0x00680C00, 0x00680CF0) are MSVC 8's `std::sort` with a
     /// strict `<` on the coordinate alone ([`crate::msvc_sort::sort`]): up to 32 members an insertion sort, so ties
     /// keep the order the creatures joined the area in; over 32 the introsort's own order of ties (0x00686D3D). `room`
-    /// is a creature's room's mask as the build finds it ([`RoomsSeen`]), which the branches keep. `axis` is the root's
-    /// split axis, x for the area's rebuild. None for no member.
-    fn build(members: Vec<Member>, axis: usize, room: &dyn Fn(u32) -> RoomMask) -> Option<Self> {
-        let sorted = |axis: usize| {
-            let mut list = members.clone();
-            crate::msvc_sort::sort(&mut list, |a: &Member, b: &Member| {
+    /// is a creature's room's mask as the build finds it ([`RoomsSeen`]), which the branches keep. The root splits on x. None for no member.
+    fn build(build: &mut TreeBuild, room: &dyn Fn(u32) -> RoomMask) -> Option<Self> {
+        if build.xlist.is_empty() {
+            return None;
+        }
+        build.ylist.clear();
+        build.ylist.extend_from_slice(&build.xlist);
+        for (axis, list) in [(Y, &mut build.ylist), (X, &mut build.xlist)] {
+            crate::msvc_sort::sort(list, |a: &Member, b: &Member| {
                 a.1.to_array()[axis] < b.1.to_array()[axis]
             });
-            list
-        };
-        Self::node(sorted(Y), sorted(X), axis, room)
+        }
+        let mut tree = build.spare.take().unwrap_or(Self::empty());
+        tree.build_node(&mut build.ylist, &mut build.xlist, X, &mut build.partition, room)
+            .then_some(tree)
     }
 
-    /// `CCArea::BuildCreatureTreeNode` 0x00685D20 (area, ylist, xlist, axis): one member is a leaf (0x00685D40), none
-    /// no node (0x00685D4B). Otherwise the axis's own list splits at the middle of its extent (`SplitAtMiddle`
-    /// 0x0067B6F0: the first always goes left, then those below `(last - first) * 0.5 + first`), the split is the left
-    /// tail's coordinate, and the other list is partitioned at that split with the left count as its limit
-    /// ([`partition_at`], 0x00685D95), which gives the same two sets except where members tie on the split. The
-    /// branch's mask takes the rooms of both children's ([`CreatureTree::rooms`], ORed in at 0x0067F99D-0x0067F9D2).
-    fn node(ylist: Vec<Member>, xlist: Vec<Member>, axis: usize, room: &dyn Fn(u32) -> RoomMask) -> Option<Self> {
-        let work = if axis == X { &xlist } else { &ylist };
-        match work.len() {
-            0 => None,
-            1 => Some(Self::Leaf {
+    fn empty() -> Self {
+        Self::Leaf {
+            creature: None,
+            live: false,
+        }
+    }
+
+    /// Split the active axis at the middle of its extent (0x0067B6F0), and partition the other
+    /// axis stably at the left tail's coordinate (0x00685D95), keeping the original split ties.
+    fn build_node(
+        &mut self,
+        ylist: &mut [Member],
+        xlist: &mut [Member],
+        axis: usize,
+        scratch: &mut Vec<Member>,
+        room: &dyn Fn(u32) -> RoomMask,
+    ) -> bool {
+        let (work, other) = if axis == X {
+            (&*xlist, &mut *ylist)
+        } else {
+            (&*ylist, &mut *xlist)
+        };
+        if work.is_empty() {
+            return false;
+        }
+        if work.len() == 1 {
+            *self = Self::Leaf {
                 creature: Some(work[0].0),
                 live: work[0].2,
-            }),
-            _ => {
-                let coordinate = |m: &Member| m.1.to_array()[axis];
-                let (first, last) = (coordinate(&work[0]), coordinate(&work[work.len() - 1]));
-                let middle = (last - first) * 0.5 + first;
-                let n = 1 + work[1..].iter().take_while(|m| coordinate(m) < middle).count();
-                let split = coordinate(&work[n - 1]);
-                let (left_work, right_work) = (work[..n].to_vec(), work[n..].to_vec());
-                let other = if axis == X { &ylist } else { &xlist };
-                let (left_other, right_other) = partition_at(other, axis, split, n);
-                let (left, right) = if axis == X {
-                    ((left_other, left_work), (right_other, right_work))
-                } else {
-                    ((left_work, left_other), (right_work, right_other))
-                };
-                let next = 1 - axis;
-                let left = Self::node(left.0, left.1, next, room)?;
-                let right = Self::node(right.0, right.1, next, room)?;
-                Some(Self::Branch {
-                    axis,
-                    split,
-                    rooms: RoomMask(left.rooms(room).0 | right.rooms(room).0),
-                    left: Box::new(left),
-                    right: Box::new(right),
-                })
-            }
+            };
+            return true;
         }
+        let coordinate = |m: &Member| m.1.to_array()[axis];
+        let (first, last) = (coordinate(&work[0]), coordinate(&work[work.len() - 1]));
+        let middle = (last - first) * 0.5 + first;
+        let n = 1 + work[1..].iter().take_while(|m| coordinate(m) < middle).count();
+        let split = coordinate(&work[n - 1]);
+        let other_n = partition_at(other, axis, split, n, scratch);
+
+        if !matches!(self, Self::Branch { .. }) {
+            *self = Self::Branch {
+                axis,
+                split,
+                rooms: RoomMask(0),
+                left: Box::new(Self::empty()),
+                right: Box::new(Self::empty()),
+            };
+        }
+        let Self::Branch {
+            axis: old_axis,
+            split: old_split,
+            rooms,
+            left,
+            right,
+        } = self
+        else {
+            unreachable!();
+        };
+        let (yn, xn) = if axis == X { (other_n, n) } else { (n, other_n) };
+        let (ly, ry) = ylist.split_at_mut(yn);
+        let (lx, rx) = xlist.split_at_mut(xn);
+        if !left.build_node(ly, lx, 1 - axis, scratch, room) || !right.build_node(ry, rx, 1 - axis, scratch, room) {
+            return false;
+        }
+        *old_axis = axis;
+        *old_split = split;
+        *rooms = RoomMask(left.rooms(room).0 | right.rooms(room).0);
+        true
     }
 
     /// `KDCreatureBranch::GetNodeMasks` (0x0067E420) as `Set` asks it of each child at the build: a branch's own mask
@@ -248,7 +291,8 @@ impl SceneCreatures {
 /// alive and active now. `rooms` gives each member's room's mask as it stands now, which the branches keep until the
 /// next rebuild. The scene's creatures ([`SceneCreatures`]) are gathered in the same pass.
 pub fn rebuild_creature_trees(world: &mut World, view: &dyn Fn(&World, u32, u32) -> bool, rooms: RoomsSeen<'_>) {
-    let mut scenes: std::collections::HashMap<u32, Vec<u32>> = std::collections::HashMap::new();
+    let SceneCreatures(mut scenes) = std::mem::take(world.scene_creatures_mut());
+    scenes.values_mut().for_each(Vec::clear);
     let ecs = world.ecs_mut();
     let mut query = ecs.query::<(&ObjectId, &Object, &Place)>();
     for (id, object, place) in query.iter(ecs) {
@@ -256,9 +300,10 @@ pub fn rebuild_creature_trees(world: &mut World, view: &dyn Fn(&World, u32, u32)
             scenes.entry(place.area).or_default().push(id.0);
         }
     }
-    for creatures in scenes.values_mut() {
+    scenes.retain(|_, creatures| {
         creatures.sort_unstable();
-    }
+        !creatures.is_empty()
+    });
     *world.scene_creatures_mut() = SceneCreatures(scenes);
     let Some(area) = world
         .place(crate::game::party::selection::controlled(world.party_state()))
@@ -266,17 +311,22 @@ pub fn rebuild_creature_trees(world: &mut World, view: &dyn Fn(&World, u32, u32)
     else {
         return; // no controlled creature's area: no rebuild (0x00686C31)
     };
-    let members: Vec<Member> = world
-        .mobile_objects(area)
-        .iter()
-        .filter(|&&id| world.get(id).is_some_and(|o| o.kind == ObjectType::Creature) && view(world, id, id))
-        .filter_map(|&id| {
-            let (place, a) = (world.place(id)?, world.activity(id)?);
-            Some((id, place.position, a.active && !world.creature_dead(id)))
-        })
-        .collect();
-    let tree = CreatureTree::build(members, X, &|id| rooms(world, id));
-    world.area_entry(area).tree = tree;
+    let mut build = std::mem::take(world.ecs_mut().get_resource_or_init::<TreeBuild>().into_inner());
+    build.xlist.clear();
+    build.xlist.extend(world.mobile_objects(area).iter().filter_map(|&id| {
+        let entity = world.entity_of(id)?;
+        let ecs = world.ecs();
+        if ecs.get::<Object>(entity)?.kind != ObjectType::Creature || !view(world, id, id) {
+            return None;
+        }
+        let place = ecs.get::<Place>(entity)?;
+        let activity = ecs.get::<crate::world::state::activity::Activity>(entity)?;
+        let live = activity.active && crate::world::properties::health_from_properties(ecs.get(entity)) > 0;
+        Some((id, place.position, live))
+    }));
+    let tree = CreatureTree::build(&mut build, &|id| rooms(world, id));
+    build.spare = std::mem::replace(&mut world.area_entry(area).tree, tree);
+    *world.ecs_mut().resource_mut::<TreeBuild>() = build;
 }
 
 /// The creatures of an area's tree a sphere query about `centre` meets, in the walk's order
@@ -285,16 +335,15 @@ pub fn rebuild_creature_trees(world: &mut World, view: &dyn Fn(&World, u32, u32)
 /// for it).
 pub fn creatures_near(world: &World, area: u32, query: RoomMask, centre: Vec3, radius: f32) -> Vec<u32> {
     let mut met = Vec::new();
-    if let Some(tree) = world.area_lists(area).and_then(|a| a.tree.as_ref()) {
-        tree.walk(
-            &|id| world.place(id).map(|o| o.position),
-            query,
-            centre,
-            radius,
-            &mut met,
-        );
-    }
+    creatures_near_into(world, area, query, centre, radius, &mut met);
     met
+}
+
+/// Appends a sphere query's results in the tree's walk order.
+pub fn creatures_near_into(world: &World, area: u32, query: RoomMask, centre: Vec3, radius: f32, met: &mut Vec<u32>) {
+    if let Some(tree) = world.area_lists(area).and_then(|a| a.tree.as_ref()) {
+        tree.walk(&|id| world.place(id).map(|o| o.position), query, centre, radius, met);
+    }
 }
 
 impl World {

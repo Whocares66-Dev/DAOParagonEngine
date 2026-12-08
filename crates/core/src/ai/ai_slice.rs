@@ -382,11 +382,9 @@ impl SliceState {
     /// so its earlier-time answer (-2) is not reached.
     pub fn object_timer_update(&mut self, id: u32) -> f32 {
         let now = self.clock_ms;
-        let dt = self.last_ms.get(&id).map_or(0.0, |last| {
+        self.last_ms.insert(id, now).map_or(0.0, |last| {
             (now.floor() - last.floor()).rem_euclid(crate::world::state::timer::DAY_MS as f64) as f32
-        });
-        self.last_ms.insert(id, now);
-        dt
+        })
     }
 
     /// A creature's update run out of the pass's order ([`crate::frame::UpdateRun::owed`]) is given `ms`, what its
@@ -416,7 +414,9 @@ impl SliceState {
     /// The host's answer for `UpdateByte0xCFC` this frame: the creatures whose model is flagged
     /// (`crate::game::creature_throttle::flagged`).
     pub fn set_flagged(&mut self, ids: impl IntoIterator<Item = u32>) {
-        self.flagged = Some(ids.into_iter().collect());
+        let flagged = self.flagged.get_or_insert_with(Default::default);
+        flagged.clear();
+        flagged.extend(ids);
     }
 
     /// The creature's byte +0xCFC. The throttle ([`crate::game::creature_throttle`]) and the approach's standing limit
@@ -438,7 +438,9 @@ impl SliceState {
     /// The host's client pass of this frame: each gated creature's slot-0x160 seconds, `None` where throttled or
     /// unlisted.
     pub fn set_client_pass(&mut self, pass: impl IntoIterator<Item = (u32, Option<f32>)>) {
-        self.client = Some(pass.into_iter().collect());
+        let client = self.client.get_or_insert_with(Default::default);
+        client.clear();
+        client.extend(pass);
     }
 
     /// The seconds the creature's slot 0x160 runs with this frame, if it runs: the host's answer, else the frame's for
@@ -507,19 +509,29 @@ pub fn begin_frame(world: &mut crate::world::World, frame_ms: f32, loading: bool
     state.walk = None;
     state.running = None;
     state.report = None;
-    state.due = Some(Default::default());
+    state.due.get_or_insert_with(Default::default).clear();
     if !world.world_runs() {
         *world.slice_mut() = state;
         return false;
     }
     state.clock_ms += f64::from(frame_ms);
     let now = state.clock_ms;
-    state.last_ms.retain(|id, _| world.get(*id).is_some());
-    for (id, last) in &mut state.last_ms {
-        if !world.activity(*id).is_some_and(|o| o.active) {
+    state.last_ms.retain(|&id, last| {
+        let Some(entity) = world.entity_of(id) else {
+            return false;
+        };
+        let ecs = world.ecs();
+        if ecs.get::<crate::world::state::object::Object>(entity).is_none() {
+            return false;
+        }
+        if !ecs
+            .get::<crate::world::state::activity::Activity>(entity)
+            .is_some_and(|o| o.active)
+        {
             *last = now;
         }
-    }
+        true
+    });
     if state.meter.profiling() {
         state.meter.take_parts();
         let mut report = FrameReport::default();
@@ -541,13 +553,17 @@ pub fn begin_frame(world: &mut crate::world::World, frame_ms: f32, loading: bool
 /// creature's first update finds the timer unset and only sets it: it is given 0 ms (0x006FA1D0's first branch writes
 /// +0 and +4, not +8).
 pub fn next_creature(world: &mut crate::world::World) -> Option<u32> {
-    let mut state = std::mem::take(world.slice_mut());
-    let meter = state.meter.clone();
-    let mut clock = || (meter.0.clock)();
-    if let Some((id, level, start)) = state.running.take()
+    use crate::world::state::activity::Activity;
+    use crate::world::state::object::Object;
+
+    let state = world.slice_mut();
+    let running = state.running.take();
+    let mut walk = state.walk.take();
+    let mut slice = std::mem::take(&mut state.slice);
+    if let Some((id, level, start)) = running
         && let Some(r) = state.report.as_mut()
     {
-        let spent = (clock() - start).max(0);
+        let spent = ((state.meter.0.clock)() - start).max(0);
         r.levels[level].reached += 1;
         r.levels[level].charged_us += spent;
         r.creatures.push(CreatureReport {
@@ -558,45 +574,57 @@ pub fn next_creature(world: &mut crate::world::World) -> Option<u32> {
             parts: Vec::new(),
         });
     }
+    let state = world.slice();
+    let mut budgets = [None; LEVELS];
     let mut taken = None;
-    if let Some(mut walk) = state.walk.take() {
-        let report = &mut state.report;
-        let exists = |id: u32| world.get(id).is_some();
-        while let Some(o) = walk.next(
-            &mut state.slice,
+    let ecs = world.ecs();
+    if let Some(walk) = &mut walk {
+        // NextObject tests existence even when it wraps. Keep its entity for the active and frozen checks.
+        let entity = std::cell::Cell::new(None);
+        let exists = |id: u32| {
+            let found = world.entity_of(id).filter(|&e| ecs.get::<Object>(e).is_some());
+            entity.set(found);
+            found.is_some()
+        };
+        while let Some(id) = walk.next(
+            &mut slice,
             &state.lists,
-            &mut clock,
+            &mut || state.now_us(),
             &exists,
-            &mut |level, budget| {
-                if let Some(r) = report.as_mut() {
-                    r.levels[level].budget_us = budget;
-                }
-            },
+            &mut |level, budget| budgets[level] = Some(budget),
         ) {
-            if world.activity(o).is_some_and(|x| x.active) {
-                taken = Some((o, walk.level));
+            if let Some(e) = entity.get()
+                && ecs.get::<Activity>(e).is_some_and(|a| a.active)
+            {
+                let frozen = ecs.get::<crate::conversation::dialog_participant::Frozen>(e).is_some();
+                taken = Some((id, walk.level, frozen));
                 break;
             }
         }
-        if taken.is_some() {
-            state.walk = Some(walk);
+    }
+    let state = world.slice_mut();
+    state.slice = slice;
+    if let Some(r) = state.report.as_mut() {
+        for (level, budget) in budgets.into_iter().enumerate() {
+            if let Some(budget) = budget {
+                r.levels[level].budget_us = budget;
+            }
         }
     }
-    let Some((id, level)) = taken else {
-        finish_report(&mut state);
-        *world.slice_mut() = state;
+    let Some((id, level, frozen)) = taken else {
+        finish_report(state);
         return None;
     };
+    state.walk = walk;
     state.due.get_or_insert_with(Default::default).insert(id);
     state.order.push(id);
-    if !world.is_frozen(id) {
+    if !frozen {
         let dt = state.object_timer_update(id);
         state.dt_ms.insert(id, dt);
     }
     if state.report.is_some() {
-        state.running = Some((id, level, clock()));
+        state.running = Some((id, level, state.now_us()));
     }
-    *world.slice_mut() = state;
     Some(id)
 }
 

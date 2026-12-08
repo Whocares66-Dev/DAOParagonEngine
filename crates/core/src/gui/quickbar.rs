@@ -262,13 +262,15 @@ pub fn set_selected_char(f: &mut Functions<'_>, creature: u32) {
 /// modes where it does not. `seconds` is the frame's, asked of the client pass only for whether the creature's update
 /// runs.
 pub fn update_quickbars_in_client_update(f: &mut Functions<'_>, seconds: f32) {
-    let ids: Vec<u32> = f
-        .game
-        .world
-        .ids()
-        .into_iter()
-        .filter(|&o| has_party_data(f.game.world, o))
+    let world = &*f.game.world;
+    let mut ids: Vec<u32> = world
+        .interface()
+        .quickbars
+        .keys()
+        .copied()
+        .filter(|&id| crate::game::combat::is_creature(world, id))
         .collect();
+    ids.sort_unstable();
     for o in ids {
         if f.game.world.client_secs(o, seconds).is_some()
             && crate::game::creature_update::client_update_combatant_block(f.game.world, o)

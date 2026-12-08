@@ -81,6 +81,42 @@ pub(crate) fn age_area_effects(game: &mut Game<'_>, area: u32) {
 /// Every effect the holder lists, aged at its turn in list order ([`age_one`]); the walk takes each one off the list at
 /// once when its age says so (`EffectsManager::Update` 0x007A1500: `ForEachMatchingEffect` 0x0079F5D0 with no matcher).
 fn age_listed(game: &mut Game<'_>, holder: u32) {
+    let Some(listed) = game.world.effects(holder) else {
+        return;
+    };
+    // If no effect can run a handler, the list stays in place and its timers can be written directly.
+    // Effects that can start, end, or change a marker still use the snapshot walk.
+    if listed
+        .with_invalid()
+        .iter()
+        .all(|e| e.started && !e.invalid && e.duration_type != DURATION_INSTANT && e.kind != TYPE_INTERACTIVE_MARKER)
+    {
+        if !listed
+            .with_invalid()
+            .iter()
+            .any(|e| e.duration_type == DURATION_TEMPORARY)
+        {
+            return;
+        }
+        let Some(step) = game.world.activity(holder).map(|o| o.timer.step_ms()) else {
+            return;
+        };
+        if listed.with_invalid().iter().all(|e| {
+            e.duration_type != DURATION_TEMPORARY
+                || i64::from(e.elapsed_ms) + i64::from(step) < i64::from(e.duration_ms)
+        }) {
+            if let Some(effects) = game.world.effects_mut(holder) {
+                for e in effects
+                    .with_invalid_mut()
+                    .iter_mut()
+                    .filter(|e| e.duration_type == DURATION_TEMPORARY)
+                {
+                    e.add_elapsed(step);
+                }
+            }
+            return;
+        }
+    }
     super::manager::for_each_matching_effect(game, holder, &EffectFilter::default(), Callback::Age, Notify::Told);
 }
 

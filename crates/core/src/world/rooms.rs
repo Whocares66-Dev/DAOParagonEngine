@@ -267,6 +267,34 @@ pub fn pair_blocked(doors: &[Door], a: i32, b: i32) -> bool {
     between.peek().is_some() && between.all(|d| d.blocks)
 }
 
+/// Replaces the output with the area's live doors, reusing its storage. The callback returns
+/// the blocking state for an existing door object, or `None` for a missing object.
+pub fn collect_doors(rooms: Option<&AreaRooms>, out: &mut Vec<Door>, mut blocks: impl FnMut(u32) -> Option<bool>) {
+    out.clear();
+    if let Some(rooms) = rooms {
+        out.extend(
+            rooms
+                .registered_doors()
+                .filter_map(|(pair, id)| blocks(id).map(|blocks| Door { pair, blocks })),
+        );
+    }
+}
+
+/// Runs an area's room-visibility update over its state and the doors' live blocking flags.
+pub fn update_room_visibility(
+    rooms: &mut AreaRooms,
+    vis: &mut RoomVisibility,
+    party: &[i32],
+    doors: &[Door],
+    cut: bool,
+    loading: bool,
+) -> Option<Vec<i32>> {
+    if vis.suspended_for_cut(cut, rooms) {
+        return None;
+    }
+    vis.rooms_seen(rooms, party, doors, loading)
+}
+
 /// The layout chunk's room id: the `CExteriorChunk` `LoadLayoutChunk` (0x005C83C8) makes with id 0xFFFFFFFD (-3), which
 /// `IAreaLayout::RoomAt` answers for a place over no room's static geometry (0x005D1F76).
 pub const LAYOUT_CHUNK: i32 = -3;
@@ -623,6 +651,18 @@ impl AreaRooms {
         self.changed = true;
     }
 
+    /// The registered doors in pair order, with each pair's doors in registration order.
+    pub fn registered_doors(&self) -> impl Iterator<Item = ((i32, i32), u32)> + '_ {
+        self.doors
+            .iter()
+            .flat_map(|(&pair, ids)| ids.iter().map(move |&id| (pair, id)))
+    }
+
+    /// The registered ids for this pair, in registration order.
+    pub fn doors_between(&self, a: i32, b: i32) -> &[u32] {
+        self.doors.get(&(a.min(b), a.max(b))).map_or(&[], Vec::as_slice)
+    }
+
     /// Whether `object` is registered as a door of the area (`CCPlaceable` +0x610 cleared by its registration,
     /// 0x00750C47).
     pub fn is_door(&self, object: u32) -> bool {
@@ -630,10 +670,22 @@ impl AreaRooms {
     }
 }
 
+impl crate::world::resources::AreaObjects {
+    /// The rooms kept for this area.
+    pub fn rooms(&self, area: u32) -> Option<&AreaRooms> {
+        self.0.get(&area).map(|a| &a.rooms)
+    }
+
+    /// The rooms kept for a known area, initialized if its list has no entry yet.
+    pub fn rooms_mut(&mut self, area: u32) -> &mut AreaRooms {
+        &mut self.0.entry(area).or_default().rooms
+    }
+}
+
 impl World {
     /// What `area` keeps of its rooms; none for an id that is no area in memory.
     pub fn area_rooms(&self, area: u32) -> Option<&AreaRooms> {
-        self.area_lists(area).map(|a| &a.rooms)
+        self.area_objects().rooms(area)
     }
 
     /// The rooms the party has ever seen in `area` (+0x460), which its save writes (`CCArea::WriteToSave` 0x00683C80,
@@ -683,19 +735,19 @@ impl World {
     /// asked live, [`crate::world::objects::door::door_blocks`]); an id that names no object now is left out, as
     /// `GetDoorsBetweenRooms` (0x00685100) leaves it.
     pub fn area_doors(&self, area: u32, data: &dyn Data) -> Vec<Door> {
-        let Some(rooms) = self.area_rooms(area) else {
-            return Vec::new();
-        };
-        rooms
-            .doors
-            .iter()
-            .flat_map(|(&pair, ids)| ids.iter().map(move |&id| (pair, id)))
-            .filter(|&(_, id)| self.get(id).is_some())
-            .map(|(pair, id)| Door {
-                pair,
-                blocks: crate::world::objects::door::door_blocks(self, Some(data), id),
-            })
-            .collect()
+        let mut doors = Vec::new();
+        collect_doors(self.area_rooms(area), &mut doors, |id| {
+            let entity = self.entity_of(id)?;
+            let ecs = self.ecs();
+            ecs.get::<crate::world::state::object::Object>(entity)?;
+            Some(crate::world::objects::door::door_blocks_sight(
+                ecs.get(entity),
+                ecs.get(entity),
+                ecs.get(entity),
+                Some(data),
+            ))
+        });
+        doors
     }
 
     /// The rooms' part of the area's update (`CCArea::Update` 0x0068AF30) for the area shown, `vis` its layout's rooms:
@@ -715,11 +767,8 @@ impl World {
             .filter(|a| a.kind == crate::world::state::object::ObjectType::Area)?;
         let doors = self.area_doors(area, data);
         let loading = self.game_mode_controller().mode() == crate::gui::GameMode::Loading;
-        let rooms = &mut self.area_entry(area).rooms;
-        if vis.suspended_for_cut(cut, rooms) {
-            return None;
-        }
-        vis.rooms_seen(rooms, party, &doors, loading)
+        let rooms = self.area_objects_mut().rooms_mut(area);
+        update_room_visibility(rooms, vis, party, &doors, cut, loading)
     }
 }
 

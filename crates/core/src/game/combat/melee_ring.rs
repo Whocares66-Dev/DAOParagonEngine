@@ -647,11 +647,19 @@ pub fn update_melee_ring_centre(world: &mut World, creature: u32) {
     let Some(entity) = world.entity_of(creature) else {
         return;
     };
-    let ecs = world.ecs_mut();
-    let mut query = ecs.query::<(&ObjectPlace, &ModelState, &mut CreatureData)>();
-    let Ok((place, model, mut creature)) = query.get_mut(ecs, entity) else {
+    let Ok(mut entity) = world.ecs_mut().get_entity_mut(entity) else {
         return;
     };
+    let Ok((place, model, mut creature)) =
+        entity.get_components_mut::<(&ObjectPlace, &ModelState, &mut CreatureData)>()
+    else {
+        return;
+    };
+    update_ring_centres(place, model, &mut creature);
+}
+
+/// Repositions a creature's melee rings from its place and current model pose.
+pub fn update_ring_centres(place: &ObjectPlace, model: &ModelState, creature: &mut CreatureData) {
     let (position, orientation) = (place.position, place.orientation);
     let crust_nodes = &model.posed.crust_nodes;
     let melee_rings = &mut creature.melee_rings;
@@ -676,15 +684,22 @@ pub fn update_melee_ring_centre(world: &mut World, creature: u32) {
 /// `ClientAIMaster`'s list and past its throttle) has its rings' centres made again from where it stands now. A shown
 /// creature's rings follow it only here, so a claim on them stands about the creature, not where its model was loaded.
 pub fn update_melee_ring_centres_shown(world: &mut World, seconds: f32) {
-    let ecs = world.ecs_mut();
-    let mut query = ecs.query::<(&ObjectId, &CreatureData)>();
-    let mut creatures: Vec<_> = query.iter(ecs).map(|(id, _)| id.0).collect();
-    creatures.sort_unstable();
-    for id in creatures {
-        if world.client_secs(id, seconds).is_some() {
-            update_melee_ring_centre(world, id);
-        }
+    if world.client_update_held() {
+        return;
     }
+    world.ecs_mut().resource_scope(
+        |ecs, slice: bevy_ecs::change_detection::Mut<crate::ai::ai_slice::SliceState>| {
+            let mut query = ecs.query::<(&ObjectId, &ObjectPlace, &ModelState, &mut CreatureData)>();
+            let mut creatures: Vec<_> = query
+                .iter_mut(ecs)
+                .filter(|(id, _, model, _)| slice.client_secs(id.0, model.scene.listed(), seconds).is_some())
+                .collect();
+            creatures.sort_unstable_by_key(|(id, ..)| id.0);
+            for (_, place, model, mut creature) in creatures {
+                update_ring_centres(place, model, &mut creature);
+            }
+        },
+    );
 }
 
 /// A creature's slot 29 point as asked with `from` (`CCCreature` slot 29, `CCCreature::GetStrikePoint` `0x006A4EA0`,

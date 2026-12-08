@@ -18,7 +18,10 @@ use crate::gui::GameMode;
 use crate::scripting::commands::Functions;
 use crate::world::World;
 use crate::world::game::Data;
-use crate::world::objects::placeable::{base_type, state_row};
+use crate::world::objects::placeable::{Placeable, StateRow, base_type};
+use crate::world::state::activity::Activity;
+use crate::world::state::object::Object;
+use crate::world::state::object::model_state::ModelState;
 
 /// `placeable_types.BaseType` of a door (`CCPlaceable` +0x638).
 pub const DOOR_BASE_TYPE: i32 = 1;
@@ -38,12 +41,27 @@ pub fn is_door(world: &World, data: Option<&dyn Data>, o: u32) -> bool {
 /// `CCPlaceable::DoorBlocks` (0x0074BCC0): active (the byte, +0x2C5), with a state table, and its 16-bit state's
 /// (+0x658) BlockVis set. What the rooms' sight asks live, and what the door's collision and fade follow.
 pub fn door_blocks(world: &World, data: Option<&dyn Data>, o: u32) -> bool {
-    let Some(placeable) = world.placeable(o) else {
+    let Some(entity) = world.entity_of(o) else {
         return false;
     };
-    let state = i32::from(placeable.state() as u16);
-    world.activity(o).is_some_and(|p| p.active)
-        && state_row(world, data, o, Some(state)).is_some_and(|row| row.blocks_sight())
+    let ecs = world.ecs();
+    ecs.get::<Object>(entity).is_some() && door_blocks_sight(ecs.get(entity), ecs.get(entity), ecs.get(entity), data)
+}
+
+/// The live sight test for a registered door, from its placeable, activity and model components.
+pub fn door_blocks_sight(
+    placeable: Option<&Placeable>,
+    activity: Option<&Activity>,
+    model: Option<&ModelState>,
+    data: Option<&dyn Data>,
+) -> bool {
+    let (Some(placeable), Some(model), Some(data)) = (placeable, model, data) else {
+        return false;
+    };
+    activity.is_some_and(|a| a.active)
+        && data
+            .placeable_state(model.appearance, i32::from(placeable.state() as u16))
+            .is_some_and(|cells| StateRow::from_cells(cells).blocks_sight())
 }
 
 fn is_scene_mode(world: &World) -> bool {

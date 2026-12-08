@@ -1,6 +1,13 @@
 //! `ClientAIMaster`: the list of shown objects and what its walk gives each.
 
+use crate::game_modes::game_mode_controller::GameModeController;
 use crate::world::World;
+use crate::world::state::timer::WorldClock;
+
+/// The projectile manager gets the positive frame step when the mode and world clocks run.
+pub fn projectile_update_secs(mode: &GameModeController, clock: &WorldClock, frame_secs: f32) -> Option<f32> {
+    (mode.runs_world() && !clock.world_held() && !clock.paused() && frame_secs > 0.0).then_some(frame_secs)
+}
 
 impl World {
     /// Whether the per-frame client update (vtable +0x160, `CCCreature::RefreshIsInParty` 0x006BD4D0: the movement
@@ -25,7 +32,7 @@ impl World {
     /// implementer's WaitFor and WaitUntil queue to it (`AddEventDeltaTime` 0x0064A230) and Paragon's host fails both
     /// (scripting/machine.rs, `wait_for`).
     pub fn projectile_update_secs(&self, frame_secs: f32) -> Option<f32> {
-        (!self.client_update_held() && frame_secs > 0.0).then_some(frame_secs)
+        projectile_update_secs(self.game_mode_controller(), self.clock(), frame_secs)
     }
 }
 

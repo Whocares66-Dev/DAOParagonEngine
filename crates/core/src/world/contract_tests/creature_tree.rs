@@ -217,6 +217,21 @@ fn a_query_hands_the_creatures_back_in_the_trees_walk_order() {
     }
 }
 
+#[test]
+fn rebuilding_a_tree_reuses_storage_without_changing_split_ties() {
+    let (mut w, _, area) = tree_area();
+    let ids = [3.0, 0.0, 2.0, 1.0].map(|y| alive_in(&mut w, area, Vec3::new(0.0, y, 0.0)));
+    for _ in 0..3 {
+        trees_built_with(&mut w, &|_| RoomMask::ALL, &[]);
+        // The x and y lists can put different tied creatures on the same side. A query
+        // visits exactly the resulting leaves, including repeated ids.
+        assert_eq!(
+            met_by(&w, area, RoomMask::ALL, Vec3::new(-1.0, -1.0, 0.0), 10.0),
+            [ids[1], ids[1], ids[2], ids[0]],
+        );
+    }
+}
+
 /// A row of the rooms a query asks: each of the four creatures' rooms (0 hall, 1 cellar, 2 attic, none), the query's,
 /// every room where it names none, and which it meets.
 struct Rooms {

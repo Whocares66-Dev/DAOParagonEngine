@@ -33,6 +33,7 @@
 //! `OnGroupChanged` 0x006B8250 and `QueuePerceivedOfGroup` 0x006B8470 (the pending list); DAOLib dev/COMBAT.md,
 //! "Perception".
 
+use crate::world::properties::health_from_properties;
 use crate::world::properties::set::CreatureProperties;
 use crate::world::state::activity::Activity;
 use crate::world::state::object::place::Place;
@@ -49,7 +50,7 @@ use crate::math::Vec3;
 use crate::scripting::events;
 use crate::scripting::events::EventData;
 use crate::world::World;
-use crate::world::area::creature_tree::{RoomsSeen, creatures_near, rebuild_creature_trees};
+use crate::world::area::creature_tree::{RoomsSeen, creatures_near_into, rebuild_creature_trees};
 use crate::world::game::Data;
 
 /// script.ldf's `EVENT_TYPE_PERCEPTION_APPEAR` and `_DISAPPEAR`.
@@ -270,6 +271,12 @@ pub struct Senses<'a> {
     pub sight: &'a dyn Fn(&World, u32, u32) -> bool,
 }
 
+#[derive(Default, bevy_ecs::resource::Resource)]
+struct PerceptionScratch {
+    lost: Vec<(u32, Lost)>,
+    met: Vec<u32>,
+}
+
 /// One creature's perception at its turn in the world's update (`CCCreature::UpdatePerception` 0x006B89B0, from
 /// `CCCreature::Update`'s combatant block, 0x006BE786): the steps of the module's head, what it queues queued in the
 /// exe's order for the next frame's drain. `data` gives the global table the stealth countdown is armed from
@@ -291,8 +298,10 @@ pub fn perceive_one(world: &mut World, frame: &PerceptionFrame, perceiver: u32, 
         return;
     };
     announce_hostility_changes(world, perceiver);
-    let lost_to_stealth = let_go_of_lost(world, perceiver, data, senses.view);
-    let met_stealth = find_newcomers(world, perceiver, frame, data, senses, due);
+    let mut scratch = std::mem::take(world.ecs_mut().get_resource_or_init::<PerceptionScratch>().into_inner());
+    let lost_to_stealth = let_go_of_lost(world, perceiver, data, senses.view, &mut scratch.lost);
+    let met_stealth = find_newcomers(world, perceiver, frame, data, senses, due, &mut scratch.met);
+    *world.ecs_mut().resource_mut::<PerceptionScratch>() = scratch;
     if !(lost_to_stealth || met_stealth)
         && let Some(p) = world.creature_mut(perceiver)
     {
@@ -324,21 +333,25 @@ fn announce_hostility_changes(world: &mut World, perceiver: u32) {
 /// (`MeleeRings::ClearBody` 0x007CBC50); and it leaves the set. There is no tracking exception: a creature the party
 /// tracks beyond 60 m is dropped here, and step 4 may hold it again in the party's tracked set. Whether any was lost to
 /// stealth.
-fn let_go_of_lost(world: &mut World, perceiver: u32, data: &dyn Data, view: &dyn Fn(&World, u32, u32) -> bool) -> bool {
+fn let_go_of_lost(
+    world: &mut World,
+    perceiver: u32,
+    data: &dyn Data,
+    view: &dyn Fn(&World, u32, u32) -> bool,
+    lost: &mut Vec<(u32, Lost)>,
+) -> bool {
     let Some(me) = world.creature(perceiver) else {
         return false;
     };
-    let lost: Vec<(u32, Lost)> = me
-        .perception
-        .perceived()
-        .filter_map(|o| {
-            still_perceived(world, perceiver, o, Keep::WithinKeepRange, view, &|_, _, _| true)
-                .err()
-                .map(|why| (o, why))
-        })
-        .collect();
+    let origin = perception_origin(world, perceiver, view);
+    lost.extend(me.perception.perceived().filter_map(|o| {
+        let result = origin.map_or(Err(Lost::Out), |place| {
+            still_perceived(world, perceiver, place, o, KEEP_RANGE, view)
+        });
+        result.err().map(|why| (o, why))
+    }));
     let mut stealth = false;
-    for (o, why) in lost {
+    for (o, why) in lost.drain(..) {
         let exists = world.get(o).is_some();
         let suppressed = exists && non_combatant_outside_party(world, perceiver, o);
         if !suppressed && !events::gated(world, perceiver, DISAPPEAR) {
@@ -388,6 +401,7 @@ fn find_newcomers(
     data: &dyn Data,
     senses: Senses<'_>,
     due: bool,
+    met: &mut Vec<u32>,
 ) -> bool {
     let Some(me) = world.place(perceiver) else { return false };
     let (area, at) = (me.area, me.position);
@@ -398,9 +412,12 @@ fn find_newcomers(
     if leader {
         world.tracking_mut().tracked.clear();
     }
-    let met = creatures_near(world, area, (senses.rooms)(world, perceiver), at, query_range);
+    creatures_near_into(world, area, (senses.rooms)(world, perceiver), at, query_range, met);
+    if let Some(me) = world.creature(perceiver) {
+        met.retain(|&o| o != perceiver && !me.perception.perceives(o));
+    }
     let mut stealth = false;
-    for o in met.into_iter().filter(|o| frame.candidates.binary_search(o).is_ok()) {
+    for o in met.drain(..).filter(|o| frame.candidates.binary_search(o).is_ok()) {
         if o == perceiver || world.creature(perceiver).is_some_and(|p| p.perception.perceives(o)) {
             continue;
         }
@@ -443,15 +460,6 @@ fn find_newcomers(
     stealth
 }
 
-/// How `IsStillPerceived` (0x006A8D60) measures, its second argument.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Keep {
-    /// 1, the perceiver's own update: kept to [`KEEP_RANGE`], no line of sight asked.
-    WithinKeepRange,
-    /// 0, the party's catch-up (`CCParty::CatchUpMembers` 0x006326C0): within the perceiver's own range, and in sight.
-    WithinOwnRangeInSight,
-}
-
 /// Why a perceived creature is no longer perceived.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Lost {
@@ -461,48 +469,47 @@ enum Lost {
     Stealth,
 }
 
-/// `CCCreature::IsStillPerceived` (0x006A8D60): whether `perceiver` still perceives `other`, in the exe's order: the
-/// perceiver in an area and a room (`view` of itself), `other` a creature in its area (+0x254), in a room the
-/// perceiver's room sees (`CRoom::SeesRoom` 0x00A285D0, `view`), the perceiver alive, `other` active and alive, the
-/// ground distance under the measure ([`Keep`]), `other` not a stealthed hostile (`IsStealthedHostileTo` 0x006A44D0),
-/// and, measured by the own range, the segment eye to eye clear (`CCArea::LineOfSight` 0x0067C3F0, z + 1.8: `ray`).
+/// The part of the IsStillPerceived gate shared by every target in this update.
+fn perception_origin<'a>(
+    world: &'a World,
+    perceiver: u32,
+    view: &dyn Fn(&World, u32, u32) -> bool,
+) -> Option<&'a Place> {
+    let place = world.place(perceiver)?;
+    (world.get(place.area).is_some() && view(world, perceiver, perceiver) && !world.creature_dead(perceiver))
+        .then_some(place)
+}
+
+/// `CCCreature::IsStillPerceived` (0x006A8D60): the other creature must be active and alive in a visible
+/// room of the same area, within the ground distance, and cannot be a stealthed hostile.
 fn still_perceived(
     world: &World,
     perceiver: u32,
+    origin: &Place,
     other: u32,
-    keep: Keep,
+    measure: f32,
     view: &dyn Fn(&World, u32, u32) -> bool,
-    ray: &dyn Fn(&World, u32, u32) -> bool,
 ) -> Result<(), Lost> {
-    let (Some(p), Some(x)) = (world.place(perceiver), world.get(other)) else {
-        return Err(Lost::Out);
-    };
-    let Some(x_place) = world.place(other) else {
-        return Err(Lost::Out);
-    };
-    if world.get(p.area).is_none()
-        || !view(world, perceiver, perceiver)
-        || x.kind != ObjectType::Creature
-        || p.area != x_place.area
+    let entity = world.entity_of(other).ok_or(Lost::Out)?;
+    let ecs = world.ecs();
+    let place = ecs.get::<Place>(entity).ok_or(Lost::Out)?;
+    if !ecs
+        .get::<Object>(entity)
+        .is_some_and(|o| o.kind == ObjectType::Creature)
+        || origin.area != place.area
         || !view(world, perceiver, other)
-        || world.creature_dead(perceiver)
-        || !world.activity(other).is_some_and(|a| a.active)
-        || world.creature_dead(other)
+        || !ecs.get::<Activity>(entity).is_some_and(|a| a.active)
+        || health_from_properties(ecs.get::<CreatureProperties>(entity)) <= 0
+        || distance_2d(origin.position, place.position) >= measure
     {
         return Err(Lost::Out);
     }
-    let measure = match keep {
-        Keep::WithinKeepRange => KEEP_RANGE,
-        Keep::WithinOwnRangeInSight => own_range(world, perceiver),
-    };
-    if distance_2d(p.position, x_place.position) >= measure {
-        return Err(Lost::Out);
-    }
-    if stealthed(world, other) && hostile_to(world, perceiver, other) {
+    if ecs
+        .get::<combat::CreatureData>(entity)
+        .is_some_and(|o| o.concealment.stealth_mode != 0)
+        && hostile_to(world, perceiver, other)
+    {
         return Err(Lost::Stealth);
-    }
-    if keep == Keep::WithinOwnRangeInSight && !ray(world, perceiver, other) {
-        return Err(Lost::Out);
     }
     Ok(())
 }
@@ -517,7 +524,10 @@ pub fn still_perceived_in_own_range(
     view: &dyn Fn(&World, u32, u32) -> bool,
     ray: &dyn Fn(&World, u32, u32) -> bool,
 ) -> bool {
-    still_perceived(world, perceiver, other, Keep::WithinOwnRangeInSight, view, ray).is_ok()
+    perception_origin(world, perceiver, view).is_some_and(|origin| {
+        still_perceived(world, perceiver, origin, other, own_range(world, perceiver), view).is_ok()
+            && ray(world, perceiver, other)
+    })
 }
 
 /// A creature's own perception range: the stats' +0x68.

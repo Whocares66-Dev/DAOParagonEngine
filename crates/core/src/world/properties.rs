@@ -187,9 +187,7 @@ impl World {
     pub fn health_of(&self, object: u32) -> i32 {
         let Some(o) = self.get(object) else { return -1 };
         match o.kind {
-            ObjectType::Creature => self
-                .properties(object)
-                .map_or(-1, |p| p.current(crate::game::combat::HEALTH) as i32),
+            ObjectType::Creature => health_from_properties(self.properties(object)),
             ObjectType::Placeable => self.placeable(object).map_or(0, |h| h.durability.health),
             ObjectType::Waypoint => 1,
             _ => -1,
@@ -212,8 +210,19 @@ impl World {
 
     /// A creature that is dead (`is_dead`); false for any other object.
     pub fn creature_dead(&self, object: u32) -> bool {
-        self.get(object).is_some_and(|o| o.kind == ObjectType::Creature) && self.health_of(object) <= 0
+        let Some(entity) = self.entity_of(object) else {
+            return false;
+        };
+        self.ecs()
+            .get::<Object>(entity)
+            .is_some_and(|o| o.kind == ObjectType::Creature)
+            && health_from_properties(self.ecs().get::<CreatureProperties>(entity)) <= 0
     }
+}
+
+/// The creature's health slot, truncated to the integer read by IsDead.
+pub(crate) fn health_from_properties(properties: Option<&CreatureProperties>) -> i32 {
+    properties.map_or(-1, |p| p.current(crate::game::combat::HEALTH) as i32)
 }
 
 /// The attribute, skill and talent points a level-up spends (properties 34, 35, 36).
@@ -455,36 +464,26 @@ pub fn tick_cooldowns(world: &mut World, seconds: f32) {
     if world.client_update_held() {
         return;
     }
-    let ecs = world.ecs_mut();
-    let mut query = ecs.query::<(
-        bevy_ecs::entity::Entity,
-        &ObjectId,
-        &Object,
-        &Abilities,
-        &CreatureData,
-        Option<&ModelState>,
-    )>();
-    let mut ticks: Vec<_> = query
-        .iter(world.ecs())
-        .filter(|(_, _, _, abilities, creature, _)| {
-            !abilities.cooldowns().entries().is_empty() && creature.profile.combatant == 0
-        })
-        .filter_map(|(entity, id, _, _, _, model)| {
-            let listed = model.is_some_and(|m| m.scene.listed());
-            world
-                .slice()
-                .client_secs(id.0, listed, seconds)
-                .map(|dt| (id.0, entity, dt))
-        })
-        .collect();
-    ticks.sort_unstable_by_key(|&(id, _, _)| id);
-    let ecs = world.ecs_mut();
-    let mut abilities = ecs.query::<&mut Abilities>();
-    for (_, entity, dt) in ticks {
-        if let Ok(mut abilities) = abilities.get_mut(ecs, entity) {
-            abilities.cooldowns_mut().tick(dt);
-        }
-    }
+    world.ecs_mut().resource_scope(
+        |ecs, slice: bevy_ecs::change_detection::Mut<crate::ai::ai_slice::SliceState>| {
+            let mut query = ecs.query::<(&ObjectId, &Object, &mut Abilities, &CreatureData, Option<&ModelState>)>();
+            let mut ticks: Vec<_> = query
+                .iter_mut(ecs)
+                .filter_map(|(id, _, abilities, creature, model)| {
+                    if abilities.cooldowns().entries().is_empty() || creature.profile.combatant != 0 {
+                        return None;
+                    }
+                    let listed = model.is_some_and(|m| m.scene.listed());
+                    let dt = slice.client_secs(id.0, listed, seconds)?;
+                    Some((id.0, abilities, dt))
+                })
+                .collect();
+            ticks.sort_unstable_by_key(|(id, ..)| *id);
+            for (_, mut abilities, dt) in ticks {
+                abilities.cooldowns_mut().tick(dt);
+            }
+        },
+    );
 }
 
 #[cfg(test)]

@@ -12,6 +12,8 @@ use crate::game::Game;
 use crate::game::combat::attack::{RESULT_DEATHBLOW, RESULT_MISS};
 use crate::game::effects::projectiles;
 use crate::world::World;
+use crate::world::state::object_table::ObjectId;
+use bevy_ecs::query::With;
 
 /// A creature whose stuck projectiles go (`CProjectileManager::RemoveProjectilesStuckInTarget` 0x00679A00, which
 /// `CCCreature::SetAppearance` calls at 0x006C15AA when the appearance changes), told to the host
@@ -41,13 +43,20 @@ pub fn clear_projectiles(world: &mut World) {
     world.tell(ProjectilesCleared);
 }
 
-/// The projectiles' ids, the world's objects that are projectiles.
-fn projectile_ids(world: &World) -> Vec<u32> {
-    world
-        .ids()
-        .into_iter()
-        .filter(|&id| world.projectile(id).is_some())
-        .collect()
+/// Replaces the output with the projectile ids in ascending order. The input can come
+/// from a host query over `&ObjectId` filtered by the `Projectile` component.
+pub fn collect_projectile_ids<'a>(ids: impl IntoIterator<Item = &'a ObjectId>, out: &mut Vec<u32>) {
+    out.clear();
+    out.extend(ids.into_iter().map(|id| id.0));
+    out.sort_unstable();
+}
+
+fn projectile_ids(world: &mut World) -> Vec<u32> {
+    let ecs = world.ecs_mut();
+    let mut query = ecs.query_filtered::<&ObjectId, With<projectiles::Projectile>>();
+    let mut ids = Vec::new();
+    collect_projectile_ids(query.iter(ecs), &mut ids);
+    ids
 }
 
 /// `CProjectileManager::Update` (0x00679D20): each projectile's update (its slot 0x1C4, `CProjectile::Update`
@@ -55,9 +64,13 @@ fn projectile_ids(world: &World) -> Vec<u32> {
 /// level. The host runs it in each frame [`World::projectile_update_secs`] gives time to, before the world's events are
 /// taken.
 pub fn update_projectiles(game: &mut Game<'_>, host: &mut dyn projectiles::ProjectileHost) {
-    let mut ids = projectile_ids(game.world);
-    ids.sort_unstable();
-    for id in ids {
+    let ids = projectile_ids(game.world);
+    update_projectile_ids(game, host, &ids);
+}
+
+/// Runs the projectile update over a snapshot in ascending id order.
+pub fn update_projectile_ids(game: &mut Game<'_>, host: &mut dyn projectiles::ProjectileHost, ids: &[u32]) {
+    for &id in ids {
         projectiles::update_projectile(game, host, id);
     }
 }

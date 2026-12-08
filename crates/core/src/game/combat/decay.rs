@@ -248,6 +248,9 @@ fn init_body_bag_from_creature(game: &mut Game<'_>, bag: u32, creature: u32) {
     }
 }
 
+#[derive(Default, bevy_ecs::resource::Resource)]
+struct ShownDecayIds(Vec<u32>);
+
 /// The corpses' update (`UpdateCorpseDecay` 0x006BC670), `seconds` after the last: each dead creature that may decay
 /// counts its time; a living one starts again. It has two callers, so two clocks (DAOLib dev/COMBAT.md):
 /// - `CCCreature::Update` (0x006BE77E) for a creature whose visible byte (+0x1AC) is clear, with its update's
@@ -267,17 +270,23 @@ fn init_body_bag_from_creature(game: &mut Game<'_>, bag: u32, creature: u32) {
 pub fn decay_corpses_shown(game: &mut Game<'_>, seconds: f32) {
     // An object destroyed (a corpse's end, an area let go) has left the list with its destructor (`Decays::forget`), so
     // no id of one gone counts toward the limit.
-    let ids: Vec<u32> = game
-        .world
-        .ids()
-        .into_iter()
-        .filter(|&i| crate::game::combat::is_creature(game.world, i))
-        .collect();
-    for id in ids {
+    let ecs = game.world.ecs_mut();
+    let mut ids = std::mem::take(&mut ecs.get_resource_or_init::<ShownDecayIds>().0);
+    ids.extend(
+        ecs.resource::<crate::world::state::object_table::Objects>()
+            .iter()
+            .filter_map(|(id, entity)| {
+                ecs.get::<crate::world::state::object::Object>(entity)
+                    .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
+                    .then_some(id)
+            }),
+    );
+    for id in ids.drain(..) {
         if let Some(seconds) = game.world.client_secs(id, seconds) {
             decay_by(game, id, crate::ai::ai_slice::ms_of(seconds) as i32);
         }
     }
+    game.world.ecs_mut().resource_mut::<ShownDecayIds>().0 = ids;
 }
 
 /// The update's half of the corpses' decay for one creature at its turn (0x006BE771 `CMP byte [ESI+0x1AC], 0; JNZ`,
