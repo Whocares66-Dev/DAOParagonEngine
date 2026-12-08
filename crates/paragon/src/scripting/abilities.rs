@@ -725,36 +725,55 @@ fn animation_seconds_of(
     paragon_core::ai::movement::ms_seconds(ms)
 }
 
+#[derive(Resource, Default)]
+pub(super) struct ProjectileShapes(Option<crate::input::controls::HeldShapes>);
+
+pub(super) fn failed_uses_waiting(
+    failed: Option<Res<Messages<paragon_core::game::cast::use_ability::FailedUse>>>,
+) -> bool {
+    failed.is_some_and(|failed| !failed.is_empty())
+}
+
+/// Failed casts remove conjure effects before the projectile pass reads the scene.
+pub(super) fn clear_failed_uses(world: &mut bevy::ecs::world::World) {
+    rules::with_game(world, |f| {
+        paragon_core::game::cast::use_ability::take_failed_uses(&mut f.game);
+    });
+}
+
+pub(super) fn read_projectile_shapes(
+    time: Option<Res<Time>>,
+    clock: Option<Res<paragon_core::world::state::timer::WorldClock>>,
+    mode: Option<Res<paragon_core::game_modes::game_mode_controller::GameModeController>>,
+    install: Option<Res<crate::world::level::Install>>,
+    shapes: crate::input::controls::CreatureShapes,
+    projectiles: Query<(), With<paragon_core::game::effects::projectiles::Projectile>>,
+    mut frame: ResMut<ProjectileShapes>,
+) {
+    // ClientAIMaster flies projectiles only when its world update runs and game time passes.
+    frame.0 = match (time, clock, mode, install) {
+        (Some(time), Some(clock), Some(mode), Some(_))
+            if time.delta_secs() > 0.0
+                && mode.runs_world()
+                && !clock.world_held()
+                && !clock.paused()
+                && !projectiles.is_empty() =>
+        {
+            Some(shapes.held())
+        }
+        _ => None,
+    };
+}
+
 /// The parts of a use of an ability that are not a creature's update, each frame before the creatures' updates: the
 /// melee rings' sweep (Paragon's catch of the releases its own command ends miss) and the projectile manager's update
 /// (`CProjectileManager::Update` 0x00679D20: every projectile's flight, impact and arrival, core's), heard and drawn
 /// from what it tells ([`ProjectileFrame`]).
-pub(super) fn abilities_frame(
-    world: &mut bevy::ecs::world::World,
-    shapes: &mut bevy::ecs::system::SystemState<crate::input::controls::CreatureShapes>,
-) {
-    if !rules::has_rules(world) {
+pub(super) fn abilities_frame(world: &mut bevy::ecs::world::World) {
+    let Some(shapes) = world.resource_mut::<ProjectileShapes>().0.take() else {
         return;
-    }
+    };
     let Some(install) = crate::world::level::Install::of(world) else {
-        return;
-    };
-    // The conjure effects of the uses that ended other than in success, taken off
-    // (`paragon_core::game::cast::use_ability::take_failed_uses`).
-    rules::with_game(world, |f| {
-        paragon_core::game::cast::use_ability::take_failed_uses(&mut f.game);
-    }); // 0x007421C1
-    // The projectile manager's update is `ClientAIMaster::Update`'s last step and only in a frame with game time
-    // (0x0064A4DB): paused, in a mode that does not run the world, or with no time passed, no projectile flies, lands
-    // or is taken away.
-    let Some(time) = world.get_resource::<Time>() else {
-        return;
-    };
-    if rules::rules(world).projectile_update_secs(time.delta_secs()).is_none() {
-        return;
-    }
-    // The creatures' shapes, read before the rules have the whole world.
-    let Ok(shapes) = shapes.get_mut(world).map(|s| s.held()) else {
         return;
     };
     // Every projectile flies as its own object, swept by the level's ray (0x007E9170) and its objects' shapes.

@@ -191,18 +191,17 @@ pub fn char_gen_end(
     Ok(log)
 }
 
-/// PARAGON_NEW_GAME="race,gender,class,background[,name]": the hero made as character creation
-/// makes one (make_character), a second in, its origin's area then asked for by the scripts.
-/// Exclusive: the character is made by the scripts over the whole world.
-pub(super) fn new_game(world: &mut bevy::ecs::world::World, mut done: Local<bool>) {
-    if *done
-        || world
-            .get_resource::<Time>()
-            .is_none_or(|time| time.elapsed_secs() < 1.0)
-    {
-        return;
+/// Test the one-shot creation request after the first second of the frame clock.
+pub(super) fn new_game_due(time: Option<Res<Time>>, mut checked: Local<bool>) -> bool {
+    if *checked || time.is_none_or(|time| time.elapsed_secs() < 1.0) {
+        return false;
     }
-    *done = true;
+    *checked = true;
+    std::env::var_os("PARAGON_NEW_GAME").is_some()
+}
+
+/// Make the hero from PARAGON_NEW_GAME and run the origin's scripts.
+pub(super) fn new_game(world: &mut bevy::ecs::world::World) {
     let Ok(spec) = std::env::var("PARAGON_NEW_GAME") else {
         return;
     };
@@ -243,6 +242,10 @@ pub(super) fn new_game(world: &mut bevy::ecs::world::World, mut done: Local<bool
     }
 }
 
+pub(super) fn auto_level_requested(interface: Option<Res<paragon_core::gui::Interface>>) -> bool {
+    interface.is_some_and(|interface| !interface.auto_level_requests.is_empty())
+}
+
 /// The party's auto level-up on entering explore (`GameModeExplore::AutoLevelUpParty` 0x0070D760), where the enter
 /// found a member to send it to: the active party is walked in its order, each member tested when its turn comes
 /// (core's `auto_level_up_next`) and sent `AutoLevelUpMessage`, whose handler (core's
@@ -250,12 +253,15 @@ pub(super) fn new_game(world: &mut bevy::ecs::world::World, mut done: Local<bool
 /// once, before the next member is tested. Exclusive: each member's event runs on the whole world before the next is
 /// tested.
 pub fn auto_level_party(world: &mut bevy::ecs::world::World) {
-    if !rules::has_rules(world) || rules::rules(world).interface().auto_level_requests.is_empty() {
+    if world
+        .get_resource::<paragon_core::gui::Interface>()
+        .is_none_or(|interface| interface.auto_level_requests.is_empty())
+    {
         return;
     }
     rules::with_scripts(world, |world, install, cache, talks| {
         world.interface_mut().auto_level_requests.clear();
-        let count = paragon_core::game::party::membership::members(world).len();
+        let count = world.party_state().membership.active().len();
         let mut at = 0;
         while let Some((next, creature)) = paragon_core::gui::explore_targeting::auto_level_up_next(world, at, count) {
             at = next;

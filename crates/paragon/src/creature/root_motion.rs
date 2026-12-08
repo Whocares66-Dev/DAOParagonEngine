@@ -26,21 +26,31 @@
 //! which the drawing follows.
 
 use crate::movement::ground::Ground;
+use crate::movement::walk::walk_system::{CapsuleStep, write_place};
 use crate::scripting::install_data::{InstallData, as_data};
-use crate::scripting::rules;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::hero::Walker;
-use bevy::ecs::system::{SystemParam, SystemState};
+use bevy::ecs::system::{Deferred, SystemBuffer, SystemMeta, SystemParam};
+use bevy::ecs::world::DeferredWorld;
 use bevy::prelude::*;
 use paragon_assets::{Gad, Index};
+use paragon_core::ai::movement::controller::{capsule_included, walk_without_capsule};
+use paragon_core::ai::movement::path_search::{MIN_RADIUS, RADIUS_FACTOR};
 use paragon_core::ai::movement::root_motion::{Clip, GobClip, Pose, Record};
 use paragon_core::ai::movement::{controller_ms, plain_placement};
-use paragon_core::animation::sync_align::SyncRequest;
+use paragon_core::animation::sync_align::{HOOK_ID, NodePlace, SyncAlign, SyncRequest};
 use paragon_core::game::combat::CreatureData;
-use paragon_core::math::Vec3 as CoreVec3;
+use paragon_core::math::{Quat as CoreQuat, Vec3 as CoreVec3};
 use paragon_core::world::WorldState;
+use paragon_core::world::area::creature_tree::SceneCreatures;
 use paragon_core::world::game::Data;
+use paragon_core::world::placement::{self, Controller, SafeProbe};
+use paragon_core::world::state::object::ObjectType;
+use paragon_core::world::state::object::model_state::ModelState;
+use paragon_core::world::state::object::place::Place;
+use paragon_core::world::state::object_table::{ObjectId, Objects};
 use paragon_core::world::state::timer::WorldClock;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// A clip's root motion as the controller needs it before the clip plays.
@@ -253,16 +263,17 @@ pub struct RootMotionPlugin;
 impl Plugin for RootMotionPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SyncRootMotionOut>()
-            .init_resource::<SteppedRecords>();
+            .init_resource::<SteppedRecords>()
+            .init_resource::<CapsuleBodies>();
         // `UpdateMovement`'s (slot 0x110 of the client pass), so in the client pass as the controller is.
         // Then the drawings follow the places the movement and the root motion left (`draw_places`), before the client
         // pass's readers of a drawing after them: the tilt, the look-at and the movement sounds.
         app.add_systems(
             crate::scripting::world_pass::ClientPass,
             (
-                step_records,
-                apply.after(step_records),
-                apply_sync.after(apply),
+                (step_records, read_capsules, apply, apply_sync)
+                    .chain()
+                    .run_if(resource_exists::<WorldState>),
                 crate::scripting::performer::places::draw_places.after(apply_sync),
             )
                 .in_set(RootMotionSet),
@@ -274,7 +285,6 @@ impl Plugin for RootMotionPlugin {
 #[derive(Resource, Default)]
 struct SteppedRecords {
     creatures: Vec<(Creature, Option<(f32, Pose, CoreVec3)>)>,
-    install: Option<Arc<Index>>,
 }
 
 /// Step each record using its creature's gated time. Requests are consumed even on a throttled frame, while a held
@@ -285,17 +295,28 @@ fn step_records(
     state: Option<ResMut<WorldState>>,
     mut records: Query<&mut CreatureData>,
     mut stepped_records: ResMut<SteppedRecords>,
+    mut requests: Local<Vec<SyncRequest>>,
 ) {
     stepped_records.creatures.clear();
-    let Some(mut state) = state else { return };
+    let (Some(mut state), Some(time)) = (state, frame.time) else {
+        return;
+    };
     if clock.as_ref().is_none_or(|clock| clock.world_held()) {
         return;
     }
-    let (creatures, install) = frame.read();
-    stepped_records.install = install;
     // SyncAlign::SetRate requests flags, rebasing or a reset before RootMotion::Update.
-    let requests = std::mem::take(&mut state.sync_requests);
-    for creature in creatures {
+    std::mem::swap(&mut *requests, &mut state.sync_requests);
+    for (entity, drawn, draws, gate) in &frame.creatures {
+        let Ok(place) = frame.places.get(draws.0) else { continue };
+        let Ok(id) = frame.ids.get(draws.0) else { continue };
+        let creature = Creature {
+            entity,
+            held: draws.0,
+            object: id.0,
+            at: located(drawn, place),
+            facing: frame.walkers.get(entity).ok().map(|w| w.orientation),
+            dt: crate::creature::update_gate::UpdateGate::dt(gate, time.delta_secs()),
+        };
         let object = creature.object;
         let transform = creature.at;
         let dt = creature.dt;
@@ -312,7 +333,7 @@ fn step_records(
         // never held): it ends with its flags, at its command's end.
         let stepped = records.get_mut(held).ok().and_then(|mut c| {
             let record = &mut c.root_motion;
-            for request in &requests {
+            for request in &*requests {
                 match request {
                     SyncRequest::ClearRootMotionFlags(id) if *id == object => record.clear_flags(),
                     SyncRequest::RebaseRootMotion(id) if *id == object => record.rebase(transform.translation.core()),
@@ -330,360 +351,545 @@ fn step_records(
         });
         stepped_records.creatures.push((creature, stepped));
     }
+    requests.clear();
 }
 
-/// Each creature whose record runs (a clip held, or the run-without-clip byte) placed and turned by it. A dead creature
-/// without a capsule is placed plainly (`plain_placed`): `MoveTo` calls `UpdateController` (CALL 0x006B6880 at
-/// 0x006BBC93), which moves a creature `CreatePhysicsController` (CALL 0x006B1ED0 at 0x006B5ECD, `SetActive`) gave no
-/// controller by `SetPosition`.
-///
-/// The records have already stepped in [`step_records`]. Placement remains exclusive because the core capsule
-/// controller takes the whole rules world; the walker is held across that call ([`rules::body_scope`]).
-fn apply(world: &mut World) {
-    if !rules::has_rules(world) || rules::rules(world).world_held() {
+/// The capsule metadata that stays fixed while this pass places creatures. Core still supplies the controller
+/// eligibility, extents, and appearance rules; each sweep and snap reads the current positions from `Place`.
+#[derive(Resource, Default)]
+struct CapsuleBodies {
+    by_id: HashMap<u32, CapsuleBody>,
+    in_order: Vec<u32>,
+}
+
+struct CapsuleBody {
+    entity: Entity,
+    capsule: Controller,
+    has_controller: bool,
+    stands: bool,
+    included: bool,
+    area: Option<u32>,
+    clearance: f32,
+    radius: f32,
+    lift: f32,
+    dead: bool,
+    spawn_dead: bool,
+}
+
+#[derive(Default)]
+struct CapsuleBuffer(CapsuleBodies);
+
+impl SystemBuffer for CapsuleBuffer {
+    fn apply(&mut self, _: &SystemMeta, world: &mut World) {
+        std::mem::swap(&mut self.0, &mut world.resource_mut::<CapsuleBodies>());
+    }
+
+    fn queue(&mut self, _: &SystemMeta, mut world: DeferredWorld) {
+        let bodies = std::mem::take(&mut self.0);
+        world.commands().insert_resource(bodies);
+    }
+}
+
+/// Read the controller rules that still require a world view and publish the capsule metadata before placement.
+fn read_capsules(
+    world: &World,
+    stepped: Res<SteppedRecords>,
+    aligns: Query<&SyncAlign>,
+    clock: Res<WorldClock>,
+    install: Option<Res<crate::world::level::Install>>,
+    objects: Res<Objects>,
+    mut buffer: Deferred<CapsuleBuffer>,
+) {
+    let bodies = &mut buffer.0;
+    bodies.by_id.clear();
+    bodies.in_order.clear();
+    if clock.world_held()
+        || (!stepped.creatures.iter().any(|(_, step)| step.is_some()) && !aligns.iter().any(sync_running))
+    {
         return;
     }
-    let install = world.resource::<SteppedRecords>().install.clone();
-    let data = InstallData::of(install.as_deref());
-    let tables: &dyn Data = as_data(data.as_ref()).unwrap_or(&paragon_core::game::NoTables);
-    // Where each creature stands, for the controller's step to meet them.
-    let mut positions: std::collections::HashMap<u32, CoreVec3> = world
-        .resource::<SteppedRecords>()
-        .creatures
-        .iter()
-        .map(|(c, _)| (c.object, c.at.translation.core()))
-        .collect();
-    let stepped = std::mem::take(&mut world.resource_mut::<SteppedRecords>().creatures);
-    for (creature, stepped) in stepped {
-        let Creature {
-            entity,
-            object,
-            at: transform,
-            walker,
-            ..
-        } = creature;
-        let Some((dt, pose, origin)) = stepped else {
-            continue;
-        };
-        // A creature whose sync-align has a rate is moved by it, not by the clip (`ApplyRootMotion` 0x006A3150 takes
-        // the sync pose for the goal when the record's rate is not 0, 0x006A32AE-0x006A32DA; [`apply_sync`]): the
-        // clip's time and lerp above run on, and a reverse steps toward the pose they give.
-        if rules::rules(world).sync_rate_runs(object) {
-            world
-                .resource_mut::<SyncRootMotionOut>()
-                .0
-                .insert(object, (pose.place.map(ToGlam::glam), pose.orientation));
+    let rules = paragon_core::world::World::from_ecs(world);
+    let data = InstallData::of(install.as_ref().map(|i| &*i.0));
+    let tables = as_data(data.as_ref()).unwrap_or(&paragon_core::game::NoTables);
+    for (id, entity) in objects.iter() {
+        let Some(object) = rules.get(id) else { continue };
+        if object.kind != ObjectType::Creature {
             continue;
         }
-        // The creature takes the root motion's orientation vector (`ApplyRootMotion` 0x006A3150, `SetOrientation`); one
-        // it gives none keeps its own, and a pose with no place leaves the creature where it is.
-        let orientation = paragon_core::ai::movement::root_motion::applied_orientation(
-            pose.orientation
-                .or(walker)
-                .unwrap_or_else(|| crate::vector::orientation_of(transform.rotation)),
-        );
-        let Some(place) = pose.place.map(ToGlam::glam) else {
-            turn_walker(world, entity, object, walker, orientation);
-            place_creature(world, object, None, orientation);
-            continue;
-        };
-        let plain = paragon_core::ai::movement::plain_placed(rules::rules(world), tables, object);
-        let has_ground = Ground::walk_of(world).is_some();
-        let place = if plain {
-            // A dead creature without a capsule is placed plainly (`paragon_core::ai::movement::plain_placed`):
-            // `CreatePhysicsController` (0x006B1ED0) builds none for one dead whose decay behaviour is not 2, and
-            // `UpdateController` (0x006B6880) then moves it by `CCObject::SetPosition`; the death's animation event
-            // turns the controller of the others off (`CCCreature::DisableControllerCollision` 0x006A0DF0, +0x420 set;
-            // `controller_off`, scripting/death.rs), after which `ApplyRootMotion` (0x006A3150) places it plainly at
-            // the ground z too (DAOLib dev/ANIMATION.md, "+0x420, the controller turned off"). So the corpse is not
-            // pushed up a table or out of a wall: Niall's body (cir230ar_tower_level_4, placed dead at (-1.6, -3.4))
-            // lay at z 0.8 to 1.3 and a metre off on the table, where the game keeps it at its placement.
-            turn_walker(world, entity, object, walker, orientation);
-            let here = transform.translation;
-            let w = rules::rules(world);
-            // One placed dead (CREATURE_SPAWN_DEAD 1) never had a capsule (`has_controller`: local int 11, 0x006B1F5F),
-            // and the game keeps such a body where the area places it (Niall's, z 0 and all): its die clip's
-            // translation is dropped here. In the exe its step goes through `MoveTo` (0x006BBB70) to `UpdateController`
-            // (0x006B6880), whose last branch tests the appearance (+0x7B0 at 0x006B6B1D, which every creature has) and
-            // then moves the creature only where `CCArea::WalkLine` to the clip's place answers 1; the skip is inferred
-            // (#169) to be that line's refusal for a placed body: it is not yet compared in play.
-            if w.script_state(object).is_some_and(|o| {
+        let area = rules.area(id);
+        let model = rules.model_state(id);
+        let has_controller = placement::has_controller(rules, tables, id);
+        let body = CapsuleBody {
+            entity,
+            capsule: placement::controller_of(rules, tables, id),
+            has_controller,
+            stands: placement::controller_stands(rules, tables, id),
+            included: rules
+                .creature(id)
+                .is_some_and(|c| capsule_included(&c.controller, model)),
+            area: area.filter(|_| model.is_some()),
+            clearance: area.map_or(0.0, |area| rules.grid_clearance(area)),
+            radius: paragon_core::game::combat::attack::reach::per_space_of(tables, model.map_or(0, |m| m.appearance)),
+            lift: paragon_core::world::objects::get_height(rules, tables, id, true),
+            dead: rules.creature_dead(id),
+            spawn_dead: rules.script_state(id).is_some_and(|o| {
                 o.locals
                     .ints
                     .get(paragon_core::game::effects::death::SPAWN_DEAD)
                     .copied()
-                    .unwrap_or(0)
-                    == 1
-            }) {
-                continue;
-            }
-            // With its manual placement set (+0x420) `ApplyRootMotion` places it by `SetPosition` itself (0x006A34CA),
-            // at the ground under it. Any other goes through `MoveTo` (0x006BBB70), which moves nothing where the
-            // clip's place is the creature's own, and then `UpdateController`'s last branch: the walk line and the
-            // ground there (`paragon_core::ai::movement::no_capsule_move`, which sets the rules' place). A body the
-            // line is refused for stays where it is.
-            let manual = w.place(object).is_some_and(|o| o.placement.manual);
-            let g = Ground::walk_of(world).cloned();
-            let stepped = if manual {
-                None
-            } else if place == here {
-                Some(here.core())
-            } else {
-                paragon_core::ai::movement::no_capsule_move(
-                    rules::rules_mut(world),
-                    tables,
-                    &crate::movement::walkgrid::SceneOf(g.as_ref()),
-                    object,
-                    place.core(),
-                )
-            };
-            let placed = stepped.map_or_else(
-                || {
-                    let z = g
-                        .as_ref()
-                        .map_or(here.z, |g| g.walk_height(here.to_array(), [here.x, here.y]));
-                    plain_placement(place.core(), z).glam()
-                },
-                ToGlam::glam,
-            );
-            positions.insert(object, placed.core());
-            placed
-        } else if has_ground && walker.is_some() {
-            // Whatever the clip (0x006A34BD: with +0x420 clear the target, z the ground cache's +0x1C0, goes through
-            // the controller's MoveTo, vtable +0x11C): a start's, a stop's or a turn's too, not only a victim's.
-            //
-            // `CCCreature::MoveTo` (0x006BBB70): a creature walking a path is advanced along it by the growth of the
-            // step's chord from the clip's origin, not carried to the clip's place; one whose place the clip's already
-            // is is not moved at all (`paragon_core::ai::movement::move_to`).
-            let at = transform.translation;
-            let stepped = rules::body_scope::<Walker, _>(world, entity, |world, walker| {
-                let facing = walker.orientation;
-                let Some(target) = walker.move_to(origin, at.core(), place.core(), facing) else {
-                    walker.orientation = orientation;
-                    return None;
-                };
-                // The scene read, not written: its shapes are behind its own lock (a scope over the resource would
-                // put it back as a resource added again, and every reader of it would take it for a new scene, #580).
-                let ground = world.resource::<Ground>().clone();
-                let stepped = crate::movement::walk::walk_system::controller_move(
-                    &ground,
-                    rules::rules_mut(world),
-                    as_data(data.as_ref()),
-                    object,
-                    &positions,
-                    at,
-                    target.glam().truncate(),
-                    walker,
-                    dt,
-                );
-                walker.orientation = orientation;
-                Some(stepped)
-            })
-            .flatten();
-            let Some(stepped) = stepped else {
-                place_creature(world, object, None, orientation);
-                continue;
-            };
-            positions.insert(object, stepped.core());
-            stepped
-        } else {
-            turn_walker(world, entity, object, walker, orientation);
-            place
+                    == Some(1)
+            }),
         };
-        place_creature(world, object, Some(place), orientation);
+        bodies.by_id.insert(id, body);
+        bodies.in_order.push(id);
     }
 }
 
-/// The sync-align's part of `ApplyRootMotion` (0x006A3150, [`paragon_core::world::World::sync_root_pose`]): each
-/// creature whose record has a rate is moved to the pose the pair's alignment gives (a rate above 0: the model's "root"
-/// node onto the bound creature's hook, `AdjustRootMotion` 0x007C1B70; below 0: back toward the creature's own place,
-/// `StepToGoal` 0x007C1880) by the controller (`MoveTo`, vtable +0x11C, 0x006A34BD), or plainly where its manual
-/// placement is set (`SetPosition`, 0x006A34CA: a deathblow's attacker), and turned (`SetOrientation`, 0x006A34F9); a
-/// reverse is then stepped again and ends at the place (0x006A35AB, 0x006A35EF). The model's own place stands for the
-/// creature's (one drawn place; the exe sets the model apart with the slots 0x10 and 0x1C at 0x006A35CC-0x006A35E1).
-///
-/// Exclusive, in the client pass, as [`apply`] is.
-fn apply_sync(world: &mut World, frame: &mut SystemState<Placed>) {
-    if !rules::has_rules(world) {
-        return;
-    }
-    // This frame's updates only: taken whatever runs below.
-    let updated = std::mem::take(&mut world.resource_mut::<SyncRootMotionOut>().0);
-    let w = rules::rules(world);
-    if w.world_held() {
-        return;
-    }
-    // In ascending id order, as the sync-aligns are visited.
-    let running: Vec<u32> = w
-        .sync_aligned()
-        .into_iter()
-        .filter(|&id| w.sync_rate_runs(id))
-        .collect();
-    if running.is_empty() {
-        return;
-    }
-    let Ok(placed) = frame.get(world) else { return };
-    let (creatures, install) = placed.read();
-    let data = InstallData::of(install.as_deref());
-    let tables: &dyn Data = as_data(data.as_ref()).unwrap_or(&paragon_core::game::NoTables);
-    let mut positions: std::collections::HashMap<u32, CoreVec3> =
-        creatures.iter().map(|c| (c.object, c.at.translation.core())).collect();
-    for creature in creatures {
-        let Creature {
-            entity,
-            object,
-            at: transform,
-            walker,
-            dt,
-            ..
-        } = creature;
-        if !running.contains(&object) {
-            continue;
-        }
-        let Some(dt) = dt else {
-            continue;
-        };
-        let start = transform.translation;
-        // The creature's orientation vector (the object's +0x130): the walker's, which its controller turns; a creature
-        // with none, its transform's.
-        let own_orientation = walker.unwrap_or_else(|| crate::vector::orientation_of(transform.rotation));
-        // What the root motion's update left in the copies of +0x120 and +0x130 (0x006A3206-0x006A3273, written by the
-        // call at 0x006A3298): its pose where it gave one, else the creature's own.
-        let (left_place, left_orientation) = updated.get(&object).copied().unwrap_or((None, None));
-        let left = left_place.unwrap_or(start);
-        let orientation = left_orientation.unwrap_or(own_orientation);
-        let model = (start.core(), transform.rotation.core());
-        let Some(step) = rules::rules_mut(world).sync_root_pose(object, dt, model, left.core(), orientation) else {
-            continue;
-        };
-        let goal = step.goal.glam();
-        let plain = paragon_core::ai::movement::plain_placed(rules::rules(world), tables, object);
-        let has_ground = Ground::walk_of(world).is_some();
-        let placed = if plain {
-            let g = Ground::walk_of(world);
-            let z = g.map_or(start.z, |g| g.walk_height(start.to_array(), [goal.x, goal.y]));
-            plain_placement(goal.core(), z).glam()
-        } else if has_ground && walker.is_some() {
-            rules::body_scope::<Walker, _>(world, entity, |world, walker| {
-                // The scene read, not written (see `apply`'s step).
-                let ground = world.resource::<Ground>().clone();
-                crate::movement::walk::walk_system::controller_move(
-                    &ground,
-                    rules::rules_mut(world),
-                    as_data(data.as_ref()),
-                    object,
-                    &positions,
-                    start,
-                    goal.truncate(),
-                    walker,
-                    dt,
-                )
-            })
-            .unwrap_or(goal)
-        } else {
-            goal
-        };
-        // The walker holds the orientation the step leaves, flattened (0x006A34CF-0x006A34F9); Bevy's transform its
-        // bearing.
-        let turned = paragon_core::ai::movement::root_motion::applied_orientation(step.orientation);
-        turn_walker(world, entity, object, walker, turned);
-        positions.insert(object, placed.core());
-        place_creature(world, object, Some(placed), turned);
-        let ground_z = Ground::walk_of(world).map_or(placed.z, |g| g.height(placed.to_array()));
-        rules::rules_mut(world).sync_reverse_step(object, dt, model, left.core(), ground_z, orientation);
-    }
-}
-
-/// What the root motion reads of the creatures before it steps them: those no cut acts, each where the rules have it,
-/// and the install's tables.
 #[derive(SystemParam)]
-struct Placed<'w, 's> {
-    time: Res<'w, Time>,
+struct Placement<'w, 's> {
+    places: Query<'w, 's, &'static mut Place>,
+    ground: Option<Res<'w, Ground>>,
     install: Option<Res<'w, crate::world::level::Install>>,
-    creatures: Query<
+    bodies: Res<'w, CapsuleBodies>,
+    scenes: Res<'w, SceneCreatures>,
+    objects: Res<'w, Objects>,
+    motion: Query<
         'w,
         's,
         (
-            Entity,
-            &'static Transform,
-            Option<&'static Walker>,
-            &'static crate::scripting::Draws,
-            Option<&'static crate::creature::update_gate::UpdateGate>,
+            Has<paragon_core::world::state::movement_controller::Moving>,
+            Option<&'static paragon_core::world::state::movement_controller::MoveDirection>,
         ),
-        Without<crate::conversation::cutscene::Acting>,
     >,
-    ids: Query<'w, 's, &'static paragon_core::world::state::object_table::ObjectId>,
-    places: Query<'w, 's, &'static paragon_core::world::state::object::place::Place>,
 }
 
-/// A creature as the root motion found it this frame.
+impl Placement<'_, '_> {
+    fn write(&mut self, entity: Entity, position: Option<Vec3>, orientation: CoreVec3) {
+        if let Ok(place) = self.places.get_mut(entity) {
+            write_place(place, position, Some(orientation));
+        }
+    }
+
+    fn plain(&self, id: u32, entity: Entity) -> bool {
+        self.places.get(entity).is_ok_and(|p| p.placement.manual)
+            || self.bodies.by_id.get(&id).is_some_and(|b| b.dead && !b.has_controller)
+    }
+}
+
+type Positions = HashMap<u32, CoreVec3>;
+
+#[derive(Default)]
+struct Sweep {
+    positions: Positions,
+    obstacles: Vec<(CoreVec3, Controller)>,
+}
+
+/// The inputs common to the controller moves of root motion and sync alignment.
+struct Move<'a> {
+    ground: &'a Ground,
+    tables: &'a dyn Data,
+    object: u32,
+    at: Vec3,
+    dt: f32,
+}
+
+impl Move<'_> {
+    fn feet(&self, frame: &Placement, sweep: &mut Sweep, walker: &mut Walker, to: Vec2) -> Vec3 {
+        let Some(body) = frame.bodies.by_id.get(&self.object) else {
+            return self.at;
+        };
+        let Ok(place) = frame.places.get(body.entity) else {
+            return self.at;
+        };
+        let target = to.extend(self.at.z).core();
+        if let Some(at) = self.without_capsule(body, place, target) {
+            return at.glam();
+        }
+        sweep.obstacles.clear();
+        for &id in frame.scenes.of(place.area) {
+            if id == self.object {
+                continue;
+            }
+            let Some(other) = frame.bodies.by_id.get(&id).filter(|b| b.stands && b.included) else {
+                continue;
+            };
+            let Ok(at) = frame.places.get(other.entity) else {
+                continue;
+            };
+            let feet = sweep.positions.get(&id).copied().unwrap_or(at.position);
+            // The core controller's sweep only includes capsules within six metres of its target.
+            if at.area == place.area && (feet.x - to.x).hypot(feet.y - to.y) <= 6.0 {
+                sweep.obstacles.push((feet, other.capsule));
+            }
+        }
+        CapsuleStep {
+            ground: self.ground,
+            capsule: body.capsule,
+            others: &sweep.obstacles,
+            walker,
+            dt: self.dt,
+        }
+        .move_to(self.at, to, place.placement.manual, |kept| {
+            self.snap(frame, body, place, kept)
+        })
+    }
+
+    fn without_capsule(&self, body: &CapsuleBody, place: &Place, target: CoreVec3) -> Option<CoreVec3> {
+        if body.stands || body.area.is_none() {
+            return None;
+        }
+        let scene = crate::movement::walkgrid::SceneOf(Some(self.ground));
+        Some(
+            walk_without_capsule(&scene, place, target, body.radius, body.lift, body.clearance)
+                .unwrap_or(place.position),
+        )
+    }
+
+    /// The airborne branch of SnapToGround. Build the probe only if the ground position overlaps a shape.
+    fn snap(&self, frame: &Placement, body: &CapsuleBody, place: &Place, mut feet: CoreVec3) -> CoreVec3 {
+        if !body.has_controller {
+            return feet;
+        }
+        if let Some(z) = self.tables.ground_height(feet) {
+            feet.z = z;
+        }
+        let placed = placement::Placed {
+            feet,
+            controller: body.capsule,
+        };
+        let others = || {
+            frame.bodies.in_order.iter().filter_map(|id| {
+                let other = &frame.bodies.by_id[id];
+                if *id == self.object || !other.has_controller {
+                    return None;
+                }
+                let at = frame.places.get(other.entity).ok()?;
+                (at.area == place.area).then_some(placement::Placed {
+                    controller: other.capsule,
+                    feet: at.position,
+                })
+            })
+        };
+        if !self
+            .tables
+            .capsule_overlaps(feet, body.capsule.radius, body.capsule.height, body.capsule.above)
+            .unwrap_or(false)
+            && !others().any(|other| {
+                self.tables
+                    .controllers_overlap(placed, other)
+                    .unwrap_or_else(|| body.capsule.overlaps(feet, &other.controller, other.feet))
+            })
+        {
+            return feet;
+        }
+        let toward = frame.motion.get(body.entity).ok().and_then(|(moving, direction)| {
+            moving.then(|| {
+                let flat = direction.map_or(paragon_core::math::Vec2::ZERO, |d| d.0);
+                -CoreVec3::new(flat.x, flat.y, 0.0).normalized().xy()
+            })
+        });
+        let reach = if toward.is_some() {
+            placement::NEAREST_FREE_REACH
+        } else {
+            placement::SNAP_REACH
+        };
+        let probe = SafeProbe {
+            half: (body.radius * RADIUS_FACTOR).max(MIN_RADIUS),
+            others: others().collect(),
+            mover: Some(placement::Placed {
+                controller: body.capsule,
+                feet: place.position,
+            }),
+            ..default()
+        };
+        self.tables
+            .snap_location(feet, reach, toward, &probe)
+            .flatten()
+            .unwrap_or(feet)
+    }
+}
+
+fn sync_running(sync: &SyncAlign) -> bool {
+    sync.is_rate_positive() || sync.is_rate_negative()
+}
+
+/// Apply each clip's pose in drawing order so a later capsule meets the positions left by earlier steps.
+fn apply(
+    stepped: Res<SteppedRecords>,
+    mut frame: Placement,
+    mut walkers: Query<&mut Walker>,
+    aligns: Query<&SyncAlign>,
+    mut output: ResMut<SyncRootMotionOut>,
+    mut sweep: Local<Sweep>,
+) {
+    let install = frame.install.as_ref().map(|i| i.0.clone());
+    let data = InstallData::of(install.as_deref());
+    let tables = as_data(data.as_ref()).unwrap_or(&paragon_core::game::NoTables);
+    sweep.positions.clear();
+    sweep.positions.extend(
+        stepped
+            .creatures
+            .iter()
+            .map(|(c, _)| (c.object, c.at.translation.core())),
+    );
+    for (c, step) in &stepped.creatures {
+        let Some((dt, pose, origin)) = *step else { continue };
+        if aligns.get(c.held).is_ok_and(sync_running) {
+            output
+                .0
+                .insert(c.object, (pose.place.map(ToGlam::glam), pose.orientation));
+            continue;
+        }
+        let mut walker = walkers.get_mut(c.entity).ok();
+        let orientation = paragon_core::ai::movement::root_motion::applied_orientation(
+            pose.orientation
+                .or(c.facing)
+                .unwrap_or_else(|| crate::vector::orientation_of(c.at.rotation)),
+        );
+        let Some(goal) = pose.place.map(ToGlam::glam) else {
+            turn_walker(walker.as_deref_mut(), orientation);
+            frame.write(c.held, None, orientation);
+            continue;
+        };
+        let ground = frame.ground.as_deref().and_then(Ground::walk);
+        let at = c.at.translation;
+        let placed = if frame.plain(c.object, c.held) {
+            let body = frame.bodies.by_id.get(&c.object);
+            if body.is_some_and(|b| b.spawn_dead) {
+                if walker.is_some() {
+                    turn_walker(walker.as_deref_mut(), orientation);
+                    frame.write(c.held, None, orientation);
+                }
+                continue;
+            }
+            let stepped = frame
+                .places
+                .get(c.held)
+                .ok()
+                .filter(|p| !p.placement.manual)
+                .and_then(|p| {
+                    if goal == at {
+                        return Some(at.core());
+                    }
+                    let body = body.filter(|body| !body.stands && body.area.is_some())?;
+                    let scene = crate::movement::walkgrid::SceneOf(ground);
+                    let target = goal.core();
+                    Some(
+                        walk_without_capsule(&scene, p, target, body.radius, body.lift, body.clearance)
+                            .unwrap_or(p.position),
+                    )
+                });
+            let placed = stepped.map_or_else(
+                || {
+                    let z = ground.map_or(at.z, |g| g.walk_height(at.to_array(), [at.x, at.y]));
+                    plain_placement(goal.core(), z).glam()
+                },
+                ToGlam::glam,
+            );
+            sweep.positions.insert(c.object, placed.core());
+            Some(placed)
+        } else if let (Some(ground), Some(walker)) = (ground, walker.as_deref_mut()) {
+            let facing = walker.orientation;
+            walker.move_to(origin, at.core(), goal.core(), facing).map(|target| {
+                let step = Move {
+                    ground,
+                    tables,
+                    object: c.object,
+                    at,
+                    dt,
+                };
+                let placed = step.feet(&frame, &mut sweep, walker, target.glam().truncate());
+                sweep.positions.insert(c.object, placed.core());
+                placed
+            })
+        } else {
+            Some(goal)
+        };
+        turn_walker(walker.as_deref_mut(), orientation);
+        frame.write(c.held, placed, orientation);
+    }
+}
+
+/// Move the sync alignments in drawing order, retaining the frame's starting pose of each participant.
+fn apply_sync(
+    time: Option<Res<Time>>,
+    clock: Res<WorldClock>,
+    mut output: ResMut<SyncRootMotionOut>,
+    mut frame: Placement,
+    mut walkers: Query<&mut Walker>,
+    mut aligns: Query<&mut SyncAlign>,
+    drawings: Drawings,
+    models: Query<(&ModelState, &CreatureData)>,
+    ids: Query<&ObjectId>,
+    mut state: ResMut<WorldState>,
+    mut creatures: Local<Vec<Creature>>,
+    mut sweep: Local<Sweep>,
+) {
+    let updated = &mut output.0;
+    let Some(time) = time else {
+        updated.clear();
+        return;
+    };
+    if clock.world_held() || !aligns.iter().any(sync_running) {
+        updated.clear();
+        return;
+    }
+    let install = frame.install.as_ref().map(|i| i.0.clone());
+    let data = InstallData::of(install.as_deref());
+    let tables = as_data(data.as_ref()).unwrap_or(&paragon_core::game::NoTables);
+    creatures.clear();
+    sweep.positions.clear();
+    for (entity, drawn, draws, gate) in &drawings {
+        let Ok(place) = frame.places.get(draws.0) else { continue };
+        let Ok(id) = ids.get(draws.0) else { continue };
+        let at = located(drawn, place);
+        sweep.positions.insert(id.0, at.translation.core());
+        creatures.push(Creature {
+            entity,
+            held: draws.0,
+            object: id.0,
+            at,
+            facing: walkers.get(entity).ok().map(|w| w.orientation),
+            dt: crate::creature::update_gate::UpdateGate::dt(gate, time.delta_secs()),
+        });
+    }
+    for c in &*creatures {
+        let (Some(dt), Ok(mut sync)) = (c.dt, aligns.get_mut(c.held)) else {
+            continue;
+        };
+        let Some(bound) = sync.record().and_then(|r| r.creature) else {
+            continue;
+        };
+        let mut walker = walkers.get_mut(c.entity).ok();
+        let start = c.at.translation;
+        let model = (start.core(), c.at.rotation.core());
+        let (left, facing) = updated.get(&c.object).copied().unwrap_or_default();
+        let left = left.unwrap_or(start).core();
+        let facing = facing
+            .or(c.facing)
+            .unwrap_or_else(|| crate::vector::orientation_of(c.at.rotation));
+        let reverse = sync.is_rate_negative();
+        let turn = CoreQuat::from_yaw_pitch_roll(facing.to_angle(), 0.0, 0.0);
+        let (goal, rotation) = if sync.is_rate_positive() {
+            let Some(partner) = frame.objects.entity(bound) else {
+                continue;
+            };
+            let (Ok((own, _)), Ok((other, _)), Ok(partner_place)) =
+                (models.get(c.held), models.get(partner), frame.places.get(partner))
+            else {
+                continue;
+            };
+            let Some((position, rotation)) = own.posed.root_node else {
+                continue;
+            };
+            let Some(hook) = other.posed.crust_nodes.iter().position(|(id, _)| *id == HOOK_ID) else {
+                continue;
+            };
+            let hook = NodePlace {
+                position: other.posed.crust_nodes[hook].1,
+                rotation: other.posed.crust_turns.get(hook).copied().unwrap_or(CoreQuat::IDENTITY),
+            };
+            sync.adjust_root_motion(
+                dt,
+                model,
+                hook,
+                NodePlace { position, rotation },
+                partner_place.orientation,
+            )
+        } else if reverse {
+            let (goal, rotation, _) = sync.step_to_goal(dt, model, (left, turn), -1.0);
+            (goal, rotation)
+        } else {
+            continue;
+        };
+        let goal = goal.glam();
+        let ground = frame.ground.as_deref().and_then(Ground::walk);
+        let placed = if frame.plain(c.object, c.held) {
+            let z = ground.map_or(start.z, |g| g.walk_height(start.to_array(), [goal.x, goal.y]));
+            plain_placement(goal.core(), z).glam()
+        } else if let (Some(ground), Some(walker)) = (ground, walker.as_deref_mut()) {
+            Move {
+                ground,
+                tables,
+                object: c.object,
+                at: start,
+                dt,
+            }
+            .feet(&frame, &mut sweep, walker, goal.truncate())
+        } else {
+            goal
+        };
+        let turned = paragon_core::ai::movement::root_motion::applied_orientation(CoreVec3::from_angle(rotation.yaw()));
+        turn_walker(walker.as_deref_mut(), turned);
+        sweep.positions.insert(c.object, placed.core());
+        let ground_z = ground.map_or(placed.z, |g| g.height(placed.to_array()));
+        frame.write(c.held, Some(placed), turned);
+        if reverse
+            && sync
+                .step_to_goal(dt, model, (CoreVec3::new(left.x, left.y, ground_z), turn), -1.0)
+                .2
+        {
+            let effects = sync.set_rate(0.0);
+            if effects.clear_root_motion_flags {
+                state.sync_requests.push(SyncRequest::ClearRootMotionFlags(c.object));
+            }
+            if let Some(partner) = effects.unlink.and_then(|id| frame.objects.entity(id))
+                && let Ok(mut partner) = aligns.get_mut(partner)
+            {
+                partner.partner = None;
+            }
+        }
+    }
+    updated.clear();
+}
+
+type Drawings<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static Transform,
+        &'static crate::scripting::Draws,
+        Option<&'static crate::creature::update_gate::UpdateGate>,
+    ),
+    Without<crate::conversation::cutscene::Acting>,
+>;
+
+/// What the root motion reads before stepping records.
+#[derive(SystemParam)]
+struct Placed<'w, 's> {
+    time: Option<Res<'w, Time>>,
+    creatures: Drawings<'w, 's>,
+    ids: Query<'w, 's, &'static ObjectId>,
+    walkers: Query<'w, 's, &'static Walker>,
+    places: Query<'w, 's, &'static Place>,
+}
+
 struct Creature {
     entity: Entity,
     held: Entity,
     object: u32,
-    /// Its place and the bearing of its orientation vector, the rules' (+0x120 and +0x130), as its drawing shows them.
     at: Transform,
-    /// Its walker's orientation vector, where it has a walker.
-    walker: Option<CoreVec3>,
-    /// The time its update steps by this frame, none where it is throttled ([`UpdateGate::dt`]).
-    ///
-    /// [`UpdateGate::dt`]: crate::creature::update_gate::UpdateGate::dt
+    facing: Option<CoreVec3>,
     dt: Option<f32>,
 }
 
-impl Placed<'_, '_> {
-    /// The creatures in the query's order, and the install.
-    fn read(&self) -> (Vec<Creature>, Option<Arc<Index>>) {
-        let frame = self.time.delta_secs();
-        let creatures = self
-            .creatures
-            .iter()
-            .filter_map(|(entity, drawn, walker, draws, gate)| {
-                let place = self.places.get(draws.0).ok()?;
-                let at = drawn
-                    .with_translation(place.position.glam())
-                    .with_rotation(crate::vector::yaw_rotation(place.orientation));
-                Some(Creature {
-                    entity,
-                    held: draws.0,
-                    object: self.ids.get(draws.0).ok()?.0,
-                    at,
-                    walker: walker.map(|w| w.orientation),
-                    dt: crate::creature::update_gate::UpdateGate::dt(gate, frame),
-                })
-            })
-            .collect();
-        (creatures, self.install.as_deref().map(|i| i.0.clone()))
-    }
+fn located(drawn: &Transform, place: &Place) -> Transform {
+    drawn
+        .with_translation(place.position.glam())
+        .with_rotation(crate::vector::yaw_rotation(place.orientation))
 }
 
-/// The walker, where the creature has one, turned to `orientation`, and the creature's orientation vector with it
-/// (`ApplyRootMotion` 0x006A3150's `SetOrientation`: the controller's vector is the creature's).
-fn turn_walker(world: &mut World, entity: Entity, object: u32, walker: Option<CoreVec3>, orientation: CoreVec3) {
-    let turned = walker.is_some()
-        && match world.get_mut::<Walker>(entity) {
-            Some(mut held) => {
-                held.orientation = orientation;
-                true
-            }
-            None => false,
-        };
-    if turned {
-        place_creature(world, object, None, orientation);
+fn turn_walker(walker: Option<&mut Walker>, orientation: CoreVec3) {
+    if let Some(walker) = walker {
+        walker.orientation = orientation;
     }
-}
-
-/// The creature put at `place` (where it is, for none) and turned to `orientation` in the rules (`ApplyRootMotion`
-/// 0x006A3150: `SetPosition`, or the controller's `MoveTo`, then `SetOrientation`;
-/// [`paragon_core::world::World::move_place`]), which its drawing follows (scripting/performer/places.rs
-/// `draw_places`).
-fn place_creature(world: &mut World, object: u32, place: Option<Vec3>, orientation: CoreVec3) {
-    crate::movement::walk::walk_system::leave_object(world, object, place, Some(orientation));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scripting::rules;
 
     use bevy::ecs::system::RunSystemOnce;
 
@@ -734,6 +940,18 @@ mod tests {
         let records = world.resource::<SteppedRecords>();
         let (_, pose, _) = records.creatures[0].1.unwrap();
         assert!((pose.place.unwrap().x - 0.1).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_placement_system_writes_the_pose_to_the_rules_object() {
+        let (mut world, object, _) = moving_creature();
+        world.init_resource::<CapsuleBodies>();
+        world.init_resource::<SyncRootMotionOut>();
+        let mut schedule = Schedule::default();
+        schedule.add_systems((step_records, read_capsules, apply, apply_sync).chain());
+        schedule.run(&mut world);
+        let place = world.get::<Place>(object).unwrap();
+        assert!((place.position.x - 0.1).abs() < 1e-6);
     }
 
     #[test]
