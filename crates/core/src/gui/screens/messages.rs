@@ -1,0 +1,88 @@
+//! Movie writes to tree attributes and external drag messages.
+
+use crate::gui::tree::Tree;
+use crate::gui::{panels, portrait, system};
+
+impl Tree {
+    /// `GuiFSCommand::SetValue` 0x0051BD40: the path up to the first space, the rest the value (with no space both the
+    /// whole argument; [`system::gui_fs_command_set_value`]), set on
+    /// the attribute (nothing for a path the tree lacks); nothing is answered. What a player's or party's attribute
+    /// needs of the world is the message returned.
+    pub fn set_value(&mut self, args: &str) -> Option<String> {
+        let (path, value) = system::gui_fs_command_set_value(args);
+        self.set_attribute(path, value)
+    }
+
+    /// `GuiFSCommand::SetValueUnicode` 0x0051F6E0: the UTF-8 argument, to its first NUL, cut as `SetValue` cuts it and
+    /// the value decoded to 16-bit units
+    /// ([`system::gui_fs_command_set_value_unicode`]), set on
+    /// the attribute as [`Self::set_value`] sets it (slot +0x28, 0x0051F872; nothing for a path the tree lacks);
+    /// nothing is answered.
+    pub fn set_value_unicode(&mut self, args: &str) -> Option<String> {
+        let (path, value) = system::gui_fs_command_set_value_unicode(args);
+        self.set_attribute(path, &value)
+    }
+
+    /// The attribute the path names set from the value (the slot +0x28 that `SetValue` 0x0051BD40 calls at 0x0051BDED
+    /// and `SetValueUnicode` 0x0051F6E0 at 0x0051F872). What a player's or party's attribute needs of the world is the
+    /// message returned.
+    pub fn set_attribute(&mut self, path: &str, value: &str) -> Option<String> {
+        // A number attribute takes NaN (a layout not yet made) as 0.
+        let value = if value == "NaN" { "0" } else { value };
+        match path {
+            // The player's attributes (CCPlayer +0x64 and +0x74, saved as 16295 and 16296), written by Map.as.
+            "Player.MapZoom" => self.map_zoom = value.parse().unwrap_or(self.map_zoom),
+            "Player.LegendVisible" => self.legend_visible = matches!(value, "true" | "1"),
+            // The party's attributes (CCParty +0x94 and +0xB4, saved as 16292 and 16310), and its hold position flag.
+            "Party.QuickbarLocked" => self.quickbar_locked = matches!(value, "true" | "1"),
+            "Party.QuickbarExpandValue" => self.quickbar_expand = value.parse().unwrap_or(0.0),
+            "Party.HoldPositions" => self.hold = matches!(value, "true" | "1"),
+            _ => {
+                if let Some(name) = path.strip_prefix("GUIJournal.") {
+                    // The scene's own attributes; a name it has not is the engine's missing path, which takes nothing.
+                    self.journal_scene.set(name, value);
+                    return None;
+                }
+                if panels::approval::set(&mut self.alerts, path, value) {
+                    return None;
+                }
+                // The Background slider's setter also writes the party hero (0x007FF450), in the world by the message.
+                let message =
+                    portrait::background_set(self, path, value).map(|v| format!("{} {v}", portrait::BACKGROUND_SET));
+                if let Some(written) = self.written.get_mut(path) {
+                    value.clone_into(written);
+                } else {
+                    self.written.insert(path.to_owned(), value.to_owned());
+                }
+                return message;
+            }
+        }
+        Some(format!("{path} {value}"))
+    }
+
+    /// The external drag's messages, as `DragonAgeGUISystem` registers them: `StartDraggingMessage` to its handler
+    /// 0x0060F3D0 (`RegisterHandler_StartDraggingMessage` 0x0060F9A0) and `StopDraggingMessage` to 0x0060F5E0.
+    /// `GUI.Dragging` is set or cleared; the movies' side (Tooltips told, the front movie recorded and told) is the
+    /// host's, where the pointer is. True where the message was one of them.
+    pub fn drag_message(&mut self, message: &str) -> bool {
+        let mut words = message.split_whitespace();
+        match words.next() {
+            Some("GUI.StartDragging" | "StartDragging") => {
+                // The message's two floats, 0.0 where it has none (as `CreateDefault` 0x00607EA0 makes them).
+                let mut float = || words.next().and_then(|w| w.parse::<f32>().ok()).unwrap_or(0.0);
+                let x = float();
+                let y = float();
+                self.drag.start((x, y));
+                true
+            }
+            Some("GUI.StopDragging" | "StopDragging") => {
+                // The message's bool, the byte its field holds (false where it has none, as `CreateDefault` 0x00607F10
+                // makes it).
+                let value = words.next().and_then(|w| w.parse::<u8>().ok()).is_some_and(|b| b != 0);
+                self.drag.stop(value);
+                true
+            }
+            _ => false,
+        }
+    }
+}
