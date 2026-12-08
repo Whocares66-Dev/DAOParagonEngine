@@ -167,24 +167,26 @@ impl WalkGrid {
             // No patch: GetPatchUseSpot answers 0 before it writes the half diagonal (0x0074DFB0), which stays 0.
             None => (PatchUseSpot::Ring, 0.0),
         };
-        let (spots, z, space) = match answer {
+        let ring_spot;
+        let (spots, z, space) = match &answer {
             PatchUseSpot::Stay => return Some(user.xy()),
-            PatchUseSpot::Spots(spots) => (spots.to_vec(), user.z, ring.personal_space),
+            PatchUseSpot::Spots(spots) => (spots.as_slice(), user.z, ring.personal_space),
             PatchUseSpot::Ring => {
                 let user_on = user.xy().extend(at.z);
                 let r = ring.circle;
-                let spot = if f64::from(user_on.distance_squared(at)) <= f64::from(r) * f64::from(r) {
+                ring_spot = if f64::from(user_on.distance_squared(at)) <= f64::from(r) * f64::from(r) {
                     user.xy()
                 } else {
                     (at + (user_on - at).normalized() * r).xy()
                 };
-                (vec![spot], at.z, r)
+                (std::slice::from_ref(&ring_spot), at.z, r)
             }
         };
-        let m = Mover {
+        let radius = Mover {
             size: ring.personal_space,
             ..Mover::default()
-        };
+        }
+        .stamp_radius();
         // GetSafeLocation with reachable 0 and snap 0 about `p`, given at `z`: IsLocationSafe at the point (its z) and
         // the rings' (their grid heights).
         let safe_about = |p: Vec2, z: f32, reach: f32| {
@@ -203,7 +205,7 @@ impl WalkGrid {
             .iter()
             .copied()
             .skip(if ring.retry { 2 } else { 0 })
-            .find(|p| self.is_free(*p, m.stamp_radius()) && (!ring.door || sees(*p)));
+            .find(|p| self.is_free(*p, radius) && (!ring.door || sees(*p)));
         accepted
             .and_then(|p| {
                 // A door's spot was given its grid height for the sight test (0x0074F430); snap 1 puts it on the ground

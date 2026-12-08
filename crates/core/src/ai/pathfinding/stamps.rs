@@ -120,6 +120,8 @@ pub struct Footprint {
 pub struct Creatures {
     placed: HashMap<u32, Footprint>,
     record_size: HashMap<u32, i32>,
+    /// A buffer from a lifted stamp, reused by the next placement.
+    spare_cells: Vec<(u32, Write)>,
 }
 
 impl WalkGrid {
@@ -134,14 +136,13 @@ impl WalkGrid {
     /// strict), given the kind for a hard stamp and a counter step for a soft one; one past it and within r + band is
     /// the ring, for a creature that is not a ghost. Placing and lifting walk the same cells. The box's cells off the
     /// grid are skipped: they hold nothing to write or lift.
-    fn visited_cells(&self, stamp: CreatureStamp) -> Vec<(usize, Write)> {
+    fn visit_stamp_cells(&mut self, stamp: CreatureStamp, mut visit: impl FnMut(&mut Self, usize, Write)) {
         let r = stamp.radius();
         let band = if stamp.soft { SOFT_BAND } else { HARD_BAND };
         let reach = r + band;
         let r2 = r * r;
         let core_past = self.cell * self.cell * CORE_CELL_SQUARED;
         let reach2 = reach * reach;
-        let mut cells = Vec::new();
         let (low_row, low_column) = self.point_cell(stamp.position - Vec2::new(reach, reach));
         let (high_row, high_column) = self.point_cell(stamp.position + Vec2::new(reach, reach));
         let own = self.point_cell(stamp.position);
@@ -154,32 +155,32 @@ impl WalkGrid {
                 if !core && (stamp.ghost || d2 > reach2) {
                     continue;
                 }
-                cells.push((i, if core && !stamp.soft { Write::Kind } else { Write::Ring }));
+                let write = if core && !stamp.soft { Write::Kind } else { Write::Ring };
+                visit(self, i, write);
             }
         }
-        cells
     }
 
-    /// Stamps a footprint (0x00A469C0, remove clear) over its visited cells ([`Self::visited_cells`]). A cell of kind 7
-    /// and up, or already 6, is skipped and not recorded.
+    /// Stamps a footprint (0x00A469C0, remove clear) over its visited cells. A cell of kind 7 and up, or already 6, is
+    /// skipped and not recorded.
     fn stamp_footprint(&mut self, stamp: CreatureStamp) -> Footprint {
-        let mut cells = Vec::new();
-        for (i, write) in self.visited_cells(stamp) {
-            let kind = self.bytes[i] & KIND_MASK;
+        let mut cells = std::mem::take(&mut self.creatures.spare_cells);
+        self.visit_stamp_cells(stamp, |grid, i, write| {
+            let kind = grid.bytes[i] & KIND_MASK;
             if kind >= KIND_UNSTAMPED_FROM || kind == KIND_STANDING {
-                continue;
+                return;
             }
             match write {
                 Write::Kind => {
-                    self.bytes[i] = (self.bytes[i] & !KIND_MASK) | if stamp.ghost { KIND_GHOST } else { KIND_STANDING }
+                    grid.bytes[i] = (grid.bytes[i] & !KIND_MASK) | if stamp.ghost { KIND_GHOST } else { KIND_STANDING };
                 }
                 Write::Ring => {
-                    let counter = (self.bytes[i] >> RING_SHIFT).saturating_add(1).min(RING_MAX);
-                    self.set_ring(i, counter);
+                    let counter = (grid.bytes[i] >> RING_SHIFT).saturating_add(1).min(RING_MAX);
+                    grid.set_ring(i, counter);
                 }
             }
             cells.push((i as u32, write));
-        }
+        });
         Footprint {
             stamp,
             cells,
@@ -192,23 +193,26 @@ impl WalkGrid {
     /// included. A core cell still 5 or 6 goes to kind 1, whatever the level had there; a ring cell's counter steps
     /// down to 0.
     fn unstamp_footprint(&mut self, footprint: &Footprint) {
-        let cells = if footprint.whole {
-            self.visited_cells(footprint.stamp)
+        if footprint.whole {
+            self.visit_stamp_cells(footprint.stamp, Self::unstamp_cell);
         } else {
-            footprint.cells.iter().map(|&(i, w)| (i as usize, w)).collect()
-        };
-        for (i, write) in cells {
-            match write {
-                Write::Kind => {
-                    let kind = self.bytes[i] & KIND_MASK;
-                    if kind == KIND_GHOST || kind == KIND_STANDING {
-                        self.bytes[i] = (self.bytes[i] & !KIND_MASK) | KIND_LIFTED;
-                    }
+            for &(i, write) in &footprint.cells {
+                self.unstamp_cell(i as usize, write);
+            }
+        }
+    }
+
+    fn unstamp_cell(&mut self, i: usize, write: Write) {
+        match write {
+            Write::Kind => {
+                let kind = self.bytes[i] & KIND_MASK;
+                if kind == KIND_GHOST || kind == KIND_STANDING {
+                    self.bytes[i] = (self.bytes[i] & !KIND_MASK) | KIND_LIFTED;
                 }
-                Write::Ring => {
-                    let counter = (self.bytes[i] >> RING_SHIFT).saturating_sub(1);
-                    self.set_ring(i, counter);
-                }
+            }
+            Write::Ring => {
+                let counter = (self.bytes[i] >> RING_SHIFT).saturating_sub(1);
+                self.set_ring(i, counter);
             }
         }
     }
@@ -242,8 +246,12 @@ impl WalkGrid {
 
     /// Lift (0x00A627D0): the creature's stamp taken out, if it has one.
     pub fn lift_creature(&mut self, object: u32) {
-        if let Some(footprint) = self.creatures.placed.remove(&object) {
+        if let Some(mut footprint) = self.creatures.placed.remove(&object) {
             self.unstamp_footprint(&footprint);
+            if footprint.cells.capacity() > self.creatures.spare_cells.capacity() {
+                footprint.cells.clear();
+                self.creatures.spare_cells = footprint.cells;
+            }
         }
     }
 

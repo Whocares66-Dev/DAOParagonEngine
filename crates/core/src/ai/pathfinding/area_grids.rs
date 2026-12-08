@@ -16,9 +16,9 @@
 
 use crate::ai::pathfinding::grid::WalkGrid;
 use crate::math::Vec3;
+use crate::random::Randoms;
 use crate::world::World;
 use crate::world::objects::walk_patch::PlaceableTypes;
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// The clearance `Pathfinding::World::GetClearance` (0x00A46830) answers for an area with no grid, or one of no columns
@@ -38,11 +38,10 @@ pub struct PathfinderMover {
     pub class: u8,
 }
 
-/// The walk grids of the areas whose layouts are read, by area id, and what the install says of the placeable types
-/// that stamp them.
+/// The loaded area's walk grid and what the install says of the placeable types that stamp it.
 #[derive(Default, bevy_ecs::resource::Resource)]
 pub struct AreaGrids {
-    grids: BTreeMap<u32, WalkGrid>,
+    grid: Option<(u32, WalkGrid)>,
     /// The placeable types' patches and removal at death, as the host read them with the grid.
     types: Option<Arc<dyn PlaceableTypes>>,
     /// How many times a stamp the grid's copies follow has been written.
@@ -53,8 +52,9 @@ pub struct AreaGrids {
 
 impl std::fmt::Debug for AreaGrids {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let areas = self.grid.as_ref().map(|(area, _)| std::slice::from_ref(area));
         f.debug_struct("AreaGrids")
-            .field("areas", &self.grids.keys().collect::<Vec<_>>())
+            .field("areas", &areas.unwrap_or_default())
             .field("revision", &self.revision)
             .finish()
     }
@@ -63,26 +63,27 @@ impl std::fmt::Debug for AreaGrids {
 impl AreaGrids {
     /// The grid of `area`, none where the map holds no grid for it (`AreaGridMap::Find` 0x00A486A0).
     pub fn get(&self, area: u32) -> Option<&WalkGrid> {
-        self.grids.get(&area)
+        let (loaded, grid) = self.grid.as_ref()?;
+        (*loaded == area).then_some(grid)
     }
 
     /// The grid of `area` to write.
     pub fn get_mut(&mut self, area: u32) -> Option<&mut WalkGrid> {
-        self.grids.get_mut(&area)
+        let (loaded, grid) = self.grid.as_mut()?;
+        (*loaded == area).then_some(grid)
     }
 
     /// `area`'s grid put in place of every other (`AddAreaGrid` 0x00A48E30; the area left's taken out as
     /// `RemoveAreaGrid` 0x00A48730 does at its unload), with the install's placeable types.
     fn insert(&mut self, area: u32, grid: WalkGrid, types: Arc<dyn PlaceableTypes>) {
-        self.grids.clear();
-        self.grids.insert(area, grid);
+        self.grid = Some((area, grid));
         self.types = Some(types);
         self.changed();
     }
 
     /// The placeable types handed in with the grids.
-    pub(crate) fn types(&self) -> Option<Arc<dyn PlaceableTypes>> {
-        self.types.clone()
+    pub(crate) fn types(&self) -> Option<&Arc<dyn PlaceableTypes>> {
+        self.types.as_ref()
     }
 
     /// A stamp the grid's copies follow was written.
@@ -127,8 +128,9 @@ impl World {
     /// 0x00A46728-0x00A4674E, 0x00A46771-0x00A46799) with the two flags as passed, for the pathfinder's mover as the
     /// last search left it ([`PathfinderMover`]), not the asker's.
     pub fn can_walk_straight(&self, area: u32, from: Vec3, to: Vec3, flag_a: bool, ignore_counter: bool) -> bool {
-        let m = self.area_grids().mover;
-        self.area_grids()
+        let grids = self.area_grids();
+        let m = grids.mover;
+        grids
             .get(area)
             .is_some_and(|g| g.straight_walk(from, to, m.size, m.class, flag_a, ignore_counter))
     }
@@ -157,19 +159,29 @@ impl World {
     }
 
     /// `f` over the walk grid of `object`'s area beside the scripts' random streams, for a search that draws from both
-    /// (the away goal's candidates, a path's end repairs): the streams are held out of the world for the call
-    /// (`resource_scope`), so the grids resource is borrowed beside them.
+    /// (the away goal's candidates, a path's end repairs). Both resources are borrowed in place.
     pub(crate) fn with_walk_grid_and_random<R>(
         &mut self,
         object: u32,
-        f: impl FnOnce(Option<&mut WalkGrid>, &mut crate::random::Randoms) -> R,
+        f: impl FnOnce(Option<&mut WalkGrid>, &mut Randoms) -> R,
     ) -> R {
         let area = self.place(object).map(|o| o.area);
-        self.ecs_mut()
-            .resource_scope(|ecs, random: bevy_ecs::change_detection::Mut<crate::random::Randoms>| {
-                let grids = ecs.resource_mut::<AreaGrids>().into_inner();
-                f(area.and_then(|a| grids.get_mut(a)), random.into_inner())
-            })
+        let ecs = self.ecs_mut();
+        let grids_entity = ecs.resource_entity::<AreaGrids>().expect("AreaGrids resource");
+        let random_entity = ecs.resource_entity::<Randoms>().expect("Randoms resource");
+        let (grids, random) = if grids_entity == random_entity {
+            ecs.entity_mut(grids_entity)
+                .into_components_mut::<(&mut AreaGrids, &mut Randoms)>()
+                .expect("AreaGrids and Randoms resources")
+        } else {
+            let [grids, random] = ecs.entity_mut([grids_entity, random_entity]);
+            (
+                grids.into_mut::<AreaGrids>().expect("AreaGrids resource"),
+                random.into_mut::<Randoms>().expect("Randoms resource"),
+            )
+        };
+        let grids = grids.into_inner();
+        f(area.and_then(|a| grids.get_mut(a)), random.into_inner())
     }
 
     /// `area`'s layout read: its grid in place of the area left's, with the install's placeable `types`

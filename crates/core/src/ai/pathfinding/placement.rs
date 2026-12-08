@@ -148,6 +148,13 @@ pub(super) struct EngineScene<'a> {
     pub scene: Option<&'a dyn Scene>,
     pub probe: Option<&'a SafeProbe>,
 }
+
+impl EngineScene<'_> {
+    pub(super) fn as_scene(&self) -> Option<&dyn paragon_pathfinding::placement::Scene> {
+        (self.scene.is_some() || self.probe.is_some()).then_some(self)
+    }
+}
+
 impl paragon_pathfinding::placement::Scene for EngineScene<'_> {
     fn ground_height(&self, at: Vec3) -> f32 {
         self.scene.unwrap_or(&GridAlone).ground_height(at)
@@ -163,13 +170,15 @@ impl paragon_pathfinding::placement::Scene for EngineScene<'_> {
             .walk_line(from, to, radius, lift, clearance)
     }
     fn location_ray_clear(&self, probe: &paragon_pathfinding::placement::SafeProbe, at: Vec3) -> bool {
+        let scene = self.scene.unwrap_or(&GridAlone);
+        if let Some(probe) = self.probe {
+            return scene.location_ray_clear(probe, at);
+        }
         let own = SafeProbe {
             half: probe.half,
             ..Default::default()
         };
-        self.scene
-            .unwrap_or(&GridAlone)
-            .location_ray_clear(self.probe.unwrap_or(&own), at)
+        scene.location_ray_clear(&own, at)
     }
     fn sphere_clear(&self, at: Vec3, radius: f32, mask: u32) -> bool {
         self.scene.unwrap_or(&GridAlone).sphere_clear(at, radius, mask)
