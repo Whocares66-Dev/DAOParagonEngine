@@ -78,23 +78,24 @@ impl TimeScale {
         self.set_time_scale(1.0, 0.0, None);
     }
 
-    /// `SetTimeScale` (0x005D81C0): `by` is the creature asking, `None` for the engine's own (-1).
+    /// `SetTimeScale` (0x005D81C0): `by` is the creature asking, `None` or the id -1 for the engine's own.
     pub fn set_time_scale(&mut self, scale: f32, ramp: f32, by: Option<u32>) {
-        if by.is_some_and(|c| !self.holders.contains(&c)) {
+        if by.is_some_and(|c| c != u32::MAX && !self.holders.contains(&c)) {
             return;
         }
         self.from = self.current;
         self.to = scale;
         self.duration = ramp;
         self.elapsed = 0.0;
-        if ramp <= 0.0 {
-            self.current = scale;
+        if ramp > 0.0 {
+            return;
         }
+        self.current = scale;
     }
 
     /// The game speed animation event (`OnAnimEventGameSpeed` 0x00696D20): the event's text as a float, above 0 only.
     pub fn animation_event(&mut self, text: &str, creature: u32) {
-        let value = text.trim().parse::<f32>().unwrap_or(0.0);
+        let value = crate::scripting::strings::wcstod_f32(text);
         if value > 0.0 {
             self.set_time_scale(value, EVENT_RAMP, Some(creature));
         }
@@ -103,12 +104,14 @@ impl TimeScale {
     /// The fade a frame on (`SineFade::Advance` 0x005CC4D0): `dt` is the frame's seconds, 0 while the world timer is
     /// stopped.
     pub fn advance(&mut self, dt: f32) {
-        if self.duration <= 0.0 || self.elapsed >= self.duration {
-            return;
+        if self.duration > 0.0 && self.elapsed < self.duration {
+            self.elapsed += dt;
+            if self.elapsed > self.duration {
+                self.elapsed = self.duration;
+            }
+            let t = self.elapsed / self.duration;
+            self.current = crate::math::ease::sine_ease(self.from, self.to, t);
         }
-        self.elapsed = (self.elapsed + dt).min(self.duration);
-        let t = self.elapsed / self.duration;
-        self.current = crate::math::ease::sine_ease(self.from, self.to, t);
     }
 }
 
@@ -177,6 +180,56 @@ pub fn animation_step(real: f32, scale: f32, paused: bool) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// OnAnimEventGameSpeed calls WideToFloat at 0x00696D6E, which calls wcstod at 0x004C09FA and rounds to f32
+    /// at 0x004C09FF. A numeric prefix suffices; the positive test at 0x00696D77..0x00696D82 follows conversion.
+    #[test]
+    fn game_speed_0x00696d20_accepts_numeric_prefixes_and_stops_at_nul() {
+        for (text, want) in [
+            ("  +0.25seconds", 0.25),
+            ("5e-1 trailing", 0.5),
+            ("0.75\0ignored", 0.75),
+            ("0.5e+", 0.5),
+            ("words 0.25", 1.0),
+            ("-0.5seconds", 1.0),
+            ("0seconds", 1.0),
+        ] {
+            let mut scale = TimeScale::default();
+            scale.acquire(7);
+            scale.animation_event(text, 7);
+            scale.advance(EVENT_RAMP);
+            assert!((scale.current() - want).abs() < 1e-6, "{text:?}");
+        }
+    }
+
+    /// SetTimeScale's id -1 branches directly past VectorContains (0x005D81C0..0x005D81C8), even with no holders.
+    #[test]
+    fn set_time_scale_0x005d81c0_accepts_the_invalid_id_as_an_engine_call() {
+        let mut scale = TimeScale::default();
+        scale.set_time_scale(0.25, 0.0, Some(u32::MAX));
+        assert_eq!(scale.current(), 0.25);
+        scale.release(u32::MAX);
+        assert_eq!(scale.current(), 0.25, "release still requires a matching hold");
+    }
+
+    /// SetTimeScale takes the immediate branch for an unordered duration (0x005D8206..0x005D8228). Advance
+    /// requires duration > 0 and elapsed < duration (0x005CC4D5..0x005CC4EC); its upper clamp leaves NaN elapsed
+    /// alone (0x005CC503..0x005CC512), so a bad delta propagates once and later advances leave it alone.
+    #[test]
+    fn the_fade_uses_ordered_comparisons_for_duration_and_elapsed() {
+        let mut scale = TimeScale::default();
+        scale.set_time_scale(0.25, f32::NAN, None);
+        assert_eq!(scale.current(), 0.25);
+        scale.advance(1.0);
+        assert_eq!(scale.current(), 0.25);
+        scale.set_time_scale(0.5, 1.0, None);
+        scale.advance(f32::NAN);
+        assert!(scale.elapsed.is_nan());
+        assert!(scale.current().is_nan());
+        scale.advance(1.0);
+        assert!(scale.elapsed.is_nan());
+        assert!(scale.current().is_nan());
+    }
 
     /// `AnimationManager::Update` 0x0080E280's step, a row each (real, scale, paused, step):
     /// - 0x0080E28F-0x0080E29C: a real step under 0.1 s is kept whole (JZ when 0.1 is above it), then multiplied by the

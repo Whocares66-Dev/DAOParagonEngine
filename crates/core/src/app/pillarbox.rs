@@ -27,15 +27,12 @@ impl Pillarbox {
     /// The modes and the window, this frame.
     pub fn step(&mut self, in_mode: bool, window: (u32, u32)) {
         if in_mode != self.in_mode {
-            self.camera = in_mode.then(|| rectangle(window.0, window.1)).flatten();
+            self.camera = if in_mode { rectangle(window.0, window.1) } else { None };
             self.interface = self.camera;
         } else if window != self.window {
             self.camera = None;
-            // Kept, as slot 17 keeps it; one that no longer fits the window can't be drawn into its frame, where the
-            // game's device clips it.
-            self.interface = self
-                .interface
-                .filter(|r| r.x + r.width <= window.0 && r.height <= window.1);
+            // Resize (0x00527A70..0x00527ABC) never writes ScaleformRenderer's fixed viewport. Even a rectangle
+            // extending past the new window survives: clipping belongs to the renderer, not this stored layout.
         }
         self.in_mode = in_mode;
         self.window = window;
@@ -74,6 +71,23 @@ impl Pillarbox {
 mod tests {
     use super::*;
 
+    /// BeginPillarbox writes the fixed layout at 0x0052746E..0x00527497. Resize writes only the window and camera
+    /// (0x00527A82..0x00527AA8), even while minimized; EndPillarbox alone clears the fixed-layout byte (0x00527500).
+    #[test]
+    fn resize_0x00527a70_keeps_the_fixed_interface_through_shrink_and_restore() {
+        let mut p = Pillarbox::default();
+        p.step(true, (2560, 1080));
+        for window in [(1280, 720), (0, 0), (2560, 1080)] {
+            p.step(true, window);
+            assert_eq!(p.camera, None);
+            assert_eq!(p.interface(window), (320, (1920, 1080)));
+        }
+        p.step(false, (1280, 720));
+        assert_eq!(p.interface((1280, 720)), (0, (1280, 720)));
+        p.step(true, (3440, 1440));
+        assert_eq!(p.interface((3440, 1440)), (440, (2560, 1440)));
+    }
+
     /// The camera's aspect for a viewport, the two whole numbers divided and rounded once (0x00A25A36..0x00A25A42).
     fn ratio(width: u32, height: u32) -> f32 {
         (f64::from(width) / f64::from(height)) as f32
@@ -83,7 +97,7 @@ mod tests {
     /// camera are given after it: entering on a window wider than 16:9 gives both the rectangle, worked out afresh on
     /// each entering, from the window's size that frame; at 16:9 or narrower nothing changes; leaving gives both the
     /// whole window from that frame on. A resize inside the mode gives the camera the whole new window and keeps the
-    /// interface's rectangle while it fits. A viewport with no width or no height keeps the camera's aspect, so a
+    /// interface's rectangle. A viewport with no width or no height keeps the camera's aspect, so a
     /// window gone to no size keeps the last aspect until it has one again. The movies' views take `interface` every
     /// frame (gui.rs), so they lie in the rectangle from the frame it is set, and in the whole window from the frame
     /// it is left.
@@ -149,7 +163,7 @@ mod tests {
             ],
             &[
                 (true, wide, boxed, Some(ratio(1920, 1080))),
-                (true, (2560, 0), (0, (2560, 0)), Some(ratio(1920, 1080))),
+                (true, (2560, 0), boxed, Some(ratio(1920, 1080))),
                 (false, (2560, 0), (0, (2560, 0)), Some(ratio(1920, 1080))),
                 (false, wide, (0, wide), Some(ratio(2560, 1080))),
             ],

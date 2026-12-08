@@ -6,7 +6,8 @@
 //!
 //! The game's flows (level 6), each the description of the one test that checks it, a file a flow under
 //! `contract_tests/`: a click to an arrival (`click`), an attack to the loot on its victim (`attack`), a fight saved
-//! and loaded (`save`), and the frame itself, its steps in order (`frame`). A flow is built only from what its areas'
+//! and loaded (`save`), the frame itself, its steps in order (`frame`), and startup and load requests across frame
+//! boundaries (`startup`). A flow is built only from what its areas'
 //! requirements state: each step is asked through the boundary its area's requirement asks it through, and the test
 //! asserts the steps' order over a trace of the frames ([`crate::test_support::trace`]), not only where the flow ends.
 //! A flow is run through core's frame ([`crate::frame::walk_frame`]) and nothing else, so it cannot be green by its own
@@ -99,6 +100,7 @@ mod attack;
 mod click;
 mod frame;
 mod save;
+mod startup;
 
 // ---- The scene ----
 

@@ -158,6 +158,59 @@ fn steps(w: &mut World, c: u32) -> bool {
     stepped
 }
 
+/// ReturnToStartMenu queues Pregame with its data (0x005DD51F -> SetGameMode 0x006414A0); Update calls SwitchMode
+/// only at 0x00641F9A, before the world pass at 0x00641FD1. A request from an object's step cannot change the mode
+/// or abort the remaining objects this frame.
+#[test]
+fn a_request_from_an_objects_step_waits_until_the_next_frames_head() {
+    let mut w = World::default();
+    w.slice_mut().set_clock(|| 0);
+    let a = creature(&mut w, 4);
+    let b = creature(&mut w, 0);
+    let mut seen = Vec::new();
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    walk_frame(&mut f, &mut NoHost, ELAPSED, SECONDS, &OpenHost, &mut |f, part| {
+        if let HostPart::Step(turn) = part {
+            if turn.id == a {
+                f.game.world.return_to_start_menu(false);
+            }
+            seen.push((turn.id, f.game.world.game_mode_controller().mode()));
+        }
+    });
+    assert!(seen.contains(&(a, GameMode::Explore)));
+    assert!(seen.contains(&(b, GameMode::Explore)));
+    let mut next = Vec::new();
+    walk(&mut w, &mut |w, part| {
+        next.push((part, w.game_mode_controller().mode()));
+    });
+    assert_eq!(next[0], (HostPart::Switched, GameMode::Pregame));
+    assert!(next.iter().all(|(_, mode)| *mode == GameMode::Pregame));
+}
+
+/// World_Update returns before its drain (0x0064B027 versus 0x0064B047) and area-list tail (0x0064B203) while
+/// clocks are stopped. Resuming runs the pending drain before the first object and then advances the area cursor.
+#[test]
+fn a_held_frame_keeps_its_queue_and_area_cursor_until_resume() {
+    let mut w = World::default();
+    w.slice_mut().set_clock(|| 0);
+    let c = creature(&mut w, 0);
+    queue_due(&mut w, c);
+    w.module_lists_mut().area_cursor = 1;
+    w.set_held(true);
+    assert!(!steps(&mut w, c));
+    assert_eq!(w.queue_len(), 1);
+    assert_eq!(w.module_lists().area_cursor, 1);
+    w.set_held(false);
+    let mut at_step = None;
+    walk(&mut w, &mut |w, part| {
+        if matches!(part, HostPart::Step(turn) if turn.id == c) {
+            at_step = Some((w.queue_len(), w.module_lists().area_cursor));
+        }
+    });
+    assert_eq!(at_step, Some((0, 1)));
+    assert_eq!(w.module_lists().area_cursor, 0);
+}
+
 /// When the pause key's message is handled, the game shall update no object in the frame it is handled in: the input's
 /// dispatch comes before the frame, so the frame's objects' update already finds the game paused. [EclipseGame::Update
 /// 0x00412EB0: the dispatch before FrameUpdate 0x005D7560; UserTogglePauseMessage, GameModeController::HandleMessage

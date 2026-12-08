@@ -825,6 +825,12 @@ fn statue_block_with(
 /// it see what its handler did. The host's command step follows.
 fn after_statue_block(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut Dispatched) {
     crate::game::creature_update::heartbeat(f.game.world, id, frame.frame_ms);
+    end_finished_command(f, id, done);
+}
+
+/// The shared head of every object's StepCommands (0x0073D320): finish its previous command and record the
+/// synchronous COMMAND_COMPLETE delivery before the host or the bodyless command step continues.
+fn end_finished_command(f: &mut Functions<'_>, id: u32, done: &mut Dispatched) {
     let tables = f.game.tables();
     crate::scripting::events::end_finished_command(f.game.world, tables, id);
     done.absorb(f.game.world.take_delivered_now()); // what the end's COMMAND_COMPLETE ran, for the pass's record
@@ -870,9 +876,7 @@ pub fn object_update(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut D
         // `StepCommands`).
         _ => {}
     }
-    let tables = f.game.tables();
-    crate::scripting::events::end_finished_command(f.game.world, tables, id);
-    done.absorb(f.game.world.take_delivered_now()); // what the end's COMMAND_COMPLETE ran, for the pass's record
+    end_finished_command(f, id, done);
     let update_ms = f.game.world.update_ms(id, frame.frame_ms);
     crate::game::carry_out::step_object_commands(f.game.world, f.game.tables(), id, update_ms);
 }
