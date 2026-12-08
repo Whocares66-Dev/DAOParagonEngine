@@ -14,6 +14,8 @@ use bevy::ecs::world::CommandQueue;
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::prelude::*;
 use paragon_assets::Index;
+use paragon_core::world::state::object::Object;
+use paragon_core::world::state::object_table::Objects;
 use std::sync::Arc;
 
 /// What the area's load draws with: the commands, the install's materials, the level's light and the asset stores.
@@ -91,8 +93,8 @@ impl Pen {
         pen.turn(params, &install.0, true, |_| ());
     }
 
-    pub(super) fn apply(mut self, world: &mut World) {
-        self.queue.apply(world);
+    pub(super) fn into_commands(self) -> CommandQueue {
+        self.queue
     }
 
     /// One turn of the drawing; at the `last`, what is under way on the pool is put in the assets as the drawing and
@@ -149,18 +151,6 @@ impl Pen {
     }
 }
 
-/// Each saved creature whose id the world already holds (a party member), which the area's load does not make again
-/// (core's `saved_creature_is_made`, `CCArea::ReadCreatureList` 0x00683820).
-pub(super) fn creatures_made_already(world: &paragon_core::world::World, area: &Area) -> Vec<bool> {
-    area.creatures
-        .iter()
-        .map(|placed| {
-            matches!(&placed.saved, Some(SavedObject::Creature(c))
-                if !paragon_core::world::area_index::saved_creature_is_made(world, c.id))
-        })
-        .collect()
-}
-
 /// What the drawing of the area shown made before its objects are: each placeable's entity (none for one not placed)
 /// and each creature's figure (none for one not made), with the meshes drawn.
 pub(super) struct AreaDrawn {
@@ -171,18 +161,21 @@ pub(super) struct AreaDrawn {
 
 /// Draw the figures first, reserving entities in the queue until their rules objects are built.
 pub(super) fn draw(
-    (InMut(pen), InRef(area), InRef(models), InRef(looks), InRef(skipped)): (
+    (InMut(pen), InRef(area), InRef(models), InRef(looks)): (
         InMut<Pen>,
         InRef<Area>,
         InRef<[Option<String>]>,
         InRef<[Option<paragon_assets::Look>]>,
-        InRef<[bool]>,
     ),
     install: Res<super::Install>,
     params: AreaDraw,
+    table: Res<Objects>,
+    objects: Query<&Object>,
 ) -> AreaDrawn {
     pen.turn(params, &install.0, false, |d| {
-        draw_area(d, area, models, looks, skipped)
+        draw_area(d, area, models, looks, |id| {
+            table.entity(id).is_some_and(|entity| objects.get(entity).is_ok())
+        })
     })
 }
 
@@ -202,7 +195,7 @@ fn draw_area(
     area: &Area,
     models: &[Option<String>],
     creature_looks: &[Option<paragon_assets::Look>],
-    skipped: &[bool],
+    object_exists: impl Fn(u32) -> bool,
 ) -> AreaDrawn {
     let mut drawn = 0;
     let mut placeables = Vec::with_capacity(area.placeables.len());
@@ -218,7 +211,9 @@ fn draw_area(
         });
     }
     let mut creatures = Vec::with_capacity(area.creatures.len());
-    for ((placed, look), &skip) in area.creatures.iter().zip(creature_looks).zip(skipped) {
+    for (placed, look) in area.creatures.iter().zip(creature_looks) {
+        // A saved creature already in the world (such as a party member) needs no duplicate drawing.
+        let skip = matches!(&placed.saved, Some(SavedObject::Creature(c)) if object_exists(c.id));
         creatures.push((!skip).then(|| {
             let (entity, built) = d.draw_creature(placed, look.as_ref());
             drawn += built.drawn;

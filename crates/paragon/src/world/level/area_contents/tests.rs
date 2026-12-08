@@ -13,6 +13,13 @@ const DOOR_OPEN: i32 = 2;
 const DOOR_HEALTH: f32 = 100.0;
 
 #[test]
+fn spawning_without_load_resources_is_a_noop() {
+    let mut world = World::new();
+    world.run_system_cached(spawn_area).unwrap();
+    assert!(!world.contains_resource::<ShownArea>());
+}
+
+#[test]
 fn installing_outlines_replaces_the_walked_triggers_immediately() {
     let mut world = World::new();
     world.init_resource::<Objects>();
@@ -22,7 +29,18 @@ fn installing_outlines_replaces_the_walked_triggers_immediately() {
         .id();
     let outline = vec![paragon_core::math::Vec2::new(1.0, 2.0)];
 
-    install_outlines(&mut world, vec![(400, outline.clone()), (401, outline.clone())]);
+    let area = 500;
+    let mut kept = KeptAreas::default();
+    kept.0.insert(
+        area,
+        crate::world::area::KeptArea {
+            area: Area::default(),
+            outlines: vec![(400, outline.clone()), (401, outline.clone())],
+            sounds: Vec::new(),
+        },
+    );
+    world.insert_resource(kept);
+    world.run_system_cached_with(install_outlines, area).unwrap();
 
     assert!(world.get::<TriggerOutline>(old).is_none());
     assert_eq!(world.get::<TriggerOutline>(new).unwrap().0, outline);
