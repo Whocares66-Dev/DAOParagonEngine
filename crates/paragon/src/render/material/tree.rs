@@ -1,5 +1,6 @@
 //! The SpeedTree materials: [`DaoTree`], its uniform block, its parts and vertex attributes.
 
+use crate::render::frame_space::linearize_unclamped_if_hdr;
 use crate::render::shadow::compute::NEAR_COVER_IMAGE;
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
@@ -9,7 +10,7 @@ use bevy::shader::ShaderRef;
 #[derive(ShaderType, Clone, Debug)]
 pub struct DaoTreeParams {
     /// g_vColorMultiplier: the colour added to the sun's (the shaders' c14, c12 and c5), and in w the weight of the
-    /// shadow's blend. The instance's EnvTreeColorTint, as 0x52DFA0 writes it (DAOLib dev/TREES.md, 4).
+    /// shadow's blend. The authored EnvTreeColorTint is decoded when building the uniform.
     pub color_multiplier: Vec4,
     /// g_vLightDir as the way the light travels, in Bevy's space; w > 0 for a sun.
     pub sun_direction: Vec4,
@@ -74,8 +75,8 @@ impl Default for DaoTreeParams {
 /// bound as stored (not sRGB).
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug, Default)]
 #[bind_group_data(DaoTreeKey)]
+#[uniform(0, DaoTreeParams)]
 pub struct DaoTree {
-    #[uniform(0)]
     #[texture(15, visibility(fragment))]
     #[sampler(16, visibility(fragment))]
     pub params: DaoTreeParams,
@@ -90,6 +91,15 @@ pub struct DaoTree {
     /// The area's wind: five winds' matrices and leaf angles over a minute (trees.rs's wind table).
     #[texture(5, dimension = "2d_array", sample_type = "float", filterable = false)]
     pub wind: Handle<Image>,
+}
+
+impl From<&DaoTree> for DaoTreeParams {
+    fn from(tree: &DaoTree) -> Self {
+        let mut params = tree.params.clone();
+        let tint = params.color_multiplier;
+        params.color_multiplier = linearize_unclamped_if_hdr(tint.truncate()).extend(tint.w);
+        params
+    }
 }
 
 // AsBindGroup resolves the shared image without another field on every material instance.
@@ -227,8 +237,35 @@ impl From<&DaoTree> for DaoTreeKey {
 
 #[cfg(test)]
 mod tests {
-    use super::{DaoTree, DaoTreeKey, TreePart};
+    use super::{DaoTree, DaoTreeKey, DaoTreeParams, TreePart};
+    use crate::render::frame_space::{srgb_to_linear_rgb, vanilla_gamma_enabled};
     use bevy::prelude::*;
+
+    #[test]
+    fn tree_uniform_decodes_the_tint_and_preserves_frame_space_lighting() {
+        let tint = Vec4::new(0.5, 0.25, 2.0, -0.0);
+        let rgb = if vanilla_gamma_enabled() {
+            tint.truncate()
+        } else {
+            srgb_to_linear_rgb(tint.truncate())
+        };
+        let tree = DaoTree {
+            params: DaoTreeParams {
+                color_multiplier: tint,
+                sun_color: rgb.extend(1.0),
+                fog_colour: rgb.extend(0.25),
+                ..default()
+            },
+            ..default()
+        };
+        let uniforms = DaoTreeParams::from(&tree);
+        assert_eq!(
+            uniforms.color_multiplier.to_array().map(f32::to_bits),
+            rgb.extend(tint.w).to_array().map(f32::to_bits)
+        );
+        assert_eq!(uniforms.sun_color, tree.params.sun_color);
+        assert_eq!(uniforms.fog_colour, tree.params.fog_colour);
+    }
 
     /// A material of `part` drawn at g_fAlphaMultiplier `alpha_multiplier`.
     fn tree(part: TreePart, alpha_multiplier: f32) -> DaoTree {

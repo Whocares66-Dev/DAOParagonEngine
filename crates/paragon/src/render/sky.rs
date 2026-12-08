@@ -2,7 +2,7 @@
 //! (`shaders/dao_sky.wesl`, material.rs's DaoSky) and kept about the eye as Sky.vsh puts it, at
 //! the camera's place, very large.
 
-use crate::render::lights::uniform_rgb_in_mode;
+use crate::render::frame_space::srgb_to_linear_rgb;
 use crate::render::material::sky::{DaoCloudsParams, DaoSkyParams, clouds_params, sky_params};
 use bevy::prelude::*;
 
@@ -15,10 +15,11 @@ pub(crate) fn atmosphere_uniforms(
 ) -> (DaoSkyParams, Option<DaoCloudsParams>) {
     let values = |name: &str| {
         let mut values = value(name)?;
-        if matches!(name, "AtmoSunColor" | "AtmoFogColor" | "CloudColor")
+        if !vanilla_gamma
+            && matches!(name, "AtmoSunColor" | "AtmoFogColor" | "CloudColor")
             && let Some(rgb) = values.first_chunk_mut::<3>()
         {
-            *rgb = uniform_rgb_in_mode(Vec3::from_array(*rgb), vanilla_gamma).to_array();
+            *rgb = srgb_to_linear_rgb(Vec3::from_array(*rgb)).to_array();
         }
         Some(values)
     };
@@ -59,18 +60,21 @@ mod tests {
 
     #[test]
     fn sky_sun_is_decoded_before_intensity_and_cloud_range_stays_scalar() {
+        let authored = Vec3::new(0.5, 0.25, 2.0);
         let value = |name: &str| match name {
-            "AtmoSunColor" | "AtmoFogColor" | "CloudColor" => Some(vec![0.5, 0.25, 2.0]),
+            "AtmoSunColor" | "AtmoFogColor" | "CloudColor" => Some(authored.to_array().to_vec()),
             "AtmoSunIntensity" | "CloudRangeMultiplier2" => Some(vec![0.5]),
             _ => None,
         };
         let (legacy, legacy_clouds) = atmosphere_uniforms(&value, Vec3::NEG_Z, true, true);
         let (hdr, hdr_clouds) = atmosphere_uniforms(&value, Vec3::NEG_Z, true, false);
         let sun = |sky: DaoSkyParams| Vec3::new(sky.params[1].w, sky.params[2].w, sky.params[3].w);
-        assert_eq!(sun(legacy), Vec3::new(0.25, 0.125, 1.0));
-        assert!(sun(hdr).abs_diff_eq(Vec3::new(0.10702057, 0.025438045, 2.476923), 1e-6));
-        assert_eq!(hdr.fog_colour.w, legacy.fog_colour.w);
-        assert_eq!(legacy_clouds.unwrap().cloud[1], Vec4::new(0.5, 0.25, 2.0, 0.5));
-        assert!(hdr_clouds.unwrap().cloud[1].abs_diff_eq(hdr.fog_colour.truncate().extend(0.5), 1e-6));
+        let linear = srgb_to_linear_rgb(authored);
+        assert_eq!(sun(legacy), authored * 0.5);
+        assert_eq!(sun(hdr), linear * 0.5);
+        assert_eq!(legacy.fog_colour, authored.extend(1.0));
+        assert_eq!(hdr.fog_colour, linear.extend(1.0));
+        assert_eq!(legacy_clouds.unwrap().cloud[1], authored.extend(0.5));
+        assert_eq!(hdr_clouds.unwrap().cloud[1], linear.extend(0.5));
     }
 }

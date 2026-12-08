@@ -1,7 +1,7 @@
 //! The materials of a level's surfaces, a shader family each: static, terrain, vista, distortion, sky, clouds,
 //! water, lava, and the stand-ins.
 
-use crate::render::lights::{uniform_rgb, uniform_rgba};
+use crate::render::frame_space::{linearize_unclamped_if_hdr, vanilla_gamma_enabled};
 use crate::render::material::{
     static_mesh::{DaoStatic, DaoStaticParams, STATIC_INSTANCES, StaticInstance},
     vector,
@@ -211,12 +211,12 @@ impl Loader<'_> {
 
         let variant = object.static_variant().unwrap_or(StaticVariant::Opaque);
         let mut params = DaoStaticParams {
-            ambient: uniform_rgb(ambient).extend(1.0),
+            ambient: linearize_unclamped_if_hdr(ambient).extend(1.0),
             ..default()
         };
         let parameter = |name: &str| object.parameters.get(name).map(String::as_str);
         if let Some(tint) = parameter("mml_vtintcolor").and_then(vector) {
-            params.tint = uniform_rgba(tint);
+            params.tint = linearize_unclamped_if_hdr(tint.truncate()).extend(tint.w);
         }
         if let Some(falloff) = parameter("mml_vfalloffparams").and_then(vector) {
             params.falloff = falloff;
@@ -319,11 +319,14 @@ impl Loader<'_> {
             // ChooseForLevel 0x00464310, which chooses the ambient group only then), and every terrain draw of the
             // unmodified game has it 0 (the Fade's, frame_capture 2026-10-23, #206: the room layouts' (0.24, 0.29,
             // 0.18) on its props alone).
-            ambient: uniform_rgb(tint_add.truncate()).extend(1.0),
+            ambient: linearize_unclamped_if_hdr(tint_add.truncate()).extend(1.0),
             // Terrain2.vsh's v1 is c4 + mml_vTintAddValue, added after the lightmap (c4 is 0, below).
             specular: {
                 let colours = numbers("mml_vspecularcolor");
-                std::array::from_fn(|i| uniform_rgba(four(&colours, i * 4)))
+                std::array::from_fn(|i| {
+                    let colour = four(&colours, i * 4);
+                    linearize_unclamped_if_hdr(colour.truncate()).extend(colour.w)
+                })
             },
             model: Vec4::new(
                 paragon_core::rendering::material_instance::TerrainModel::of(&object.pixel_shader)
@@ -388,11 +391,7 @@ impl Loader<'_> {
         } else if atlas.is_empty() {
             None
         } else {
-            self.image_or_none(
-                &atlas,
-                !crate::render::frame_space::vanilla_gamma_enabled(),
-                object.sampler("mml_tlightmap"),
-            )
+            self.image_or_none(&atlas, !vanilla_gamma_enabled(), object.sampler("mml_tlightmap"))
         }
         .unwrap_or(missing);
         let parameter = |name: &str| object.parameters.get(name).map(String::as_str);
@@ -402,7 +401,7 @@ impl Loader<'_> {
             // object whose owner's flags hold 0x10000 (`ChooseLightsOf` 0x004654E0, the test at 0x00465533), which
             // `CreateMaterialInstance` sets for the prop category alone, and a vista's category sets 0x800 (Vista.mat:
             // RenderClass "Opaque, Vista"); not captured for a vista.
-            ambient: uniform_rgb(tint_add.truncate()).extend(1.0),
+            ambient: linearize_unclamped_if_hdr(tint_add.truncate()).extend(1.0),
             opacity: Vec4::new(
                 parameter("mml_fopacitymultiplier")
                     .and_then(|v| v.trim().parse().ok())
@@ -679,8 +678,9 @@ impl Loader<'_> {
                 .and_then(|v| v.split_whitespace().next()?.parse().ok())
                 .unwrap_or(or)
         };
+        let tint = Self::vectors(object, "mml_vlavatint", 1)[0];
         let params = crate::render::material::water::DaoLavaParams {
-            tint: uniform_rgba(Self::vectors(object, "mml_vlavatint", 1)[0]),
+            tint: linearize_unclamped_if_hdr(tint.truncate()).extend(tint.w),
             lava: Vec4::new(
                 number("mml_flavabrightness", 1.0),
                 number("mml_flavacontrast", 1.0),
@@ -752,7 +752,7 @@ impl Loader<'_> {
                     material.base_color_texture = self.object_image(object, slot, diffuse);
                 }
             }
-            None => material.base_color = Color::srgb(1.0, 0.0, 1.0),
+            None => material.base_color = Color::linear_rgb(1.0, 0.0, 1.0),
         }
         let handle = self.standard.add(material);
         self.cache.standard.insert(key.to_owned(), handle.clone());

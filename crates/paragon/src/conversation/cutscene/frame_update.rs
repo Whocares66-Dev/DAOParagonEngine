@@ -4,9 +4,10 @@ use crate::conversation::cutscene::binding::set_visible;
 use crate::conversation::cutscene::loading::finish;
 use crate::conversation::cutscene::playing::{face_moves_head, line_text};
 use crate::conversation::cutscene::sounds::{hear_clips, stop_clip};
-use crate::conversation::cutscene::{CHANGE_VISIBILITY, CutHidden, CutsceneSound, Cutscenes, Released};
+use crate::conversation::cutscene::{CHANGE_VISIBILITY, CutHidden, CutsceneSound, Cutscenes, Playing, Released};
 use crate::conversation::dialogue::open_conversation::Dialogue;
 use crate::creature::clipset::ClipSet;
+use crate::render::frame_space::linearize_unclamped_if_hdr;
 use crate::scripting::{Draws, ScriptCache, rules as seam};
 use crate::vector::ToGlam;
 use bevy::ecs::system::{SystemParam, SystemState};
@@ -15,6 +16,7 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::conversation::cutscene::cutscene_player::PlayerUpdate;
 use paragon_core::conversation::cutscene::follower_ani_hack::release_rows;
+use paragon_formats::cutscene::Kind;
 
 /// What the skip reads of the app beside the rules: the keys, and the remote control's choice.
 #[derive(SystemParam)]
@@ -167,6 +169,27 @@ enum SubtitleChange {
     Clear(Option<u32>),
 }
 
+fn update_player(playing: &mut Playing, dt: f32, world: &mut paragon_core::world::World) -> PlayerUpdate {
+    let first_step = playing.stepped == f32::NEG_INFINITY;
+    let update = playing.update(dt, world);
+    if first_step && matches!(update, PlayerUpdate::Step { .. }) {
+        // The step reads only the enabled flag. Prepare the playback copy's RGB once, before the picture system
+        // publishes an override. Include henchman actions that may still be waiting for an actor to bind.
+        for action in playing
+            .cut
+            .actors
+            .iter_mut()
+            .flat_map(|actor| &mut actor.actions)
+            .chain(&mut playing.cut.henchman_actions)
+        {
+            if let Kind::SetFog(fog) = &mut action.kind {
+                fog.color = linearize_unclamped_if_hdr(Vec3::from_array(fog.color)).to_array();
+            }
+        }
+    }
+    update
+}
+
 /// [`update`] with the cutscenes and the dialogue held out of the world; a finish's writes to the app go to `later`.
 fn update_with(
     world: &mut World,
@@ -191,7 +214,7 @@ fn update_with(
     // (`MarkFinished` 0x00691F40) and which the dialogue mode ignores (0x0068DF79). A skip to the end makes the next
     // update answer false, with no step.
     let was_ended = playing.player.clock().has_ended();
-    let update = playing.update(dt, seam::rules_mut(world));
+    let update = update_player(playing, dt, seam::rules_mut(world));
     let over = match &update {
         PlayerUpdate::Step { step, over } => {
             if step.jumped {
@@ -696,6 +719,75 @@ mod tests {
     use paragon_core::conversation::cutscene::actions::ActionKind;
     use paragon_core::world::state::object::ObjectType;
     use paragon_formats::cutscene::{Actor, Cutscene};
+
+    #[test]
+    fn cutscene_fog_override_uses_frame_space_once() {
+        use crate::conversation::cutscene::picture::set_fog_override;
+        use crate::render::frame_space::{srgb_to_linear_rgb, vanilla_gamma_enabled};
+        use crate::render::render_path::{FogRecord, SetFogOverride};
+        use paragon_formats::cutscene::Fog;
+
+        let authored = Vec3::new(-0.0, 0.5, 2.0);
+        let action = timed(
+            Kind::SetFog(Fog {
+                enabled: true,
+                color: authored.to_array(),
+                intensity: 0.5,
+                cap: 0.75,
+                zenith: 30.0,
+            }),
+            0.0,
+            10.0,
+        );
+        let mut playing = play(cut_of(10.0, vec![acting(vec![action])]));
+        let mut rules = paragon_core::world::World::default();
+        assert!(matches!(
+            update_player(&mut playing, 0.5, &mut rules),
+            PlayerUpdate::Step { .. }
+        ));
+        let expected = if vanilla_gamma_enabled() {
+            authored
+        } else {
+            srgb_to_linear_rgb(authored)
+        };
+
+        let mut app = App::new();
+        app.add_message::<SetFogOverride>()
+            .init_resource::<Cutscenes>()
+            .add_systems(Update, set_fog_override);
+        app.world_mut().resource_mut::<Cutscenes>().playing = Some(playing);
+        let sent = |app: &mut App| {
+            app.world_mut()
+                .resource_mut::<Messages<SetFogOverride>>()
+                .drain()
+                .collect::<Vec<_>>()
+        };
+        app.update();
+        let [
+            SetFogOverride(Some(FogRecord {
+                colour,
+                intensity,
+                cap,
+                zenith,
+            })),
+        ] = sent(&mut app)[..]
+        else {
+            panic!("expected one cutscene fog override");
+        };
+        assert_eq!(
+            colour.to_array().map(f32::to_bits),
+            expected.to_array().map(f32::to_bits)
+        );
+        assert_eq!((intensity, cap, zenith), (0.5, 0.75, 30.0));
+
+        let mut cuts = app.world_mut().resource_mut::<Cutscenes>();
+        update_player(cuts.playing.as_mut().unwrap(), 0.5, &mut rules);
+        app.update();
+        assert!(sent(&mut app).is_empty());
+        app.world_mut().resource_mut::<Cutscenes>().playing = None;
+        app.update();
+        assert_eq!(sent(&mut app), [SetFogOverride(None)]);
+    }
 
     /// `Actor::UpdateFollowerAniHack` (0x007D6140, from `UpdateBetweenCategories` 0x007D8610 at 0x007D863B): the
     /// transition clip's length is 0 until the actor's first update, so its end is no step time before it and start +

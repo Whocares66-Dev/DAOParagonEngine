@@ -2,7 +2,7 @@
 //! distortion's, a mesh emitter's), an effect model's mesh materials, the pictures they bind, and the fog the area
 //! gives them.
 
-use crate::render::lights::{uniform_rgb, uniform_rgba};
+use crate::render::frame_space::linearize_unclamped_if_hdr;
 use crate::render::material::{
     distortion::DaoDistortion, distortion::DaoDistortionParams, effects::DaoVfx, effects::DaoVfxMesh,
     effects::DaoVfxMeshParams, effects::DaoVfxParams,
@@ -51,6 +51,10 @@ pub(crate) fn set_variation_tint(tint: Option<Vec4>, use_variation_tint: bool, o
         Some(tint) if use_variation_tint => Some(tint),
         _ => own,
     }
+}
+
+fn rgba_in_frame_space(colour: Vec4) -> Vec4 {
+    linearize_unclamped_if_hdr(colour.truncate()).extend(colour.w)
 }
 
 impl EffectLibrary {
@@ -105,7 +109,7 @@ impl EffectLibrary {
         let Some(mut made) = assets.materials.get(base).cloned() else {
             return material.clone();
         };
-        made.params.user_colour = uniform_rgba(value);
+        made.params.user_colour = rgba_in_frame_space(value);
         let made = VfxMaterial::Sprite(assets.materials.add(made));
         self.materials.insert(key, Some(made.clone()));
         made
@@ -204,7 +208,7 @@ impl EffectLibrary {
                 other => return Err(format!("{object}.mao: {}'s {other} is not ported", loaded.semantic)),
             };
             let state = crate::render::material::pass_draw(definitions, &loaded.state);
-            let user_colour = uniform_rgba(loaded.user_colour(tint, use_variation_tint));
+            let user_colour = rgba_in_frame_space(loaded.user_colour(tint, use_variation_tint));
             let read = self.load_mao_decal(install, &mut assets.images, &object, &loaded.mao)?;
             let (blank_2d, blank_3d) = self.blanks(&mut assets.images);
             let (decal, volume_decal) = if volume { (blank_2d, read) } else { (read, blank_3d) };
@@ -400,12 +404,12 @@ impl EffectLibrary {
             // GeneralGui.mat's pass has no depth test (Reticle.sta), as drawn: the game draws its group (3dGUI) after
             // the world and before the characters, which cover the ring (draw_order.rs).
             let decal = self.load_mao_decal(install, &mut assets.images, &object, &loaded.mao)?;
-            let user_colour = uniform_rgba(loaded.user_colour(tint, use_variation_tint));
+            let user_colour = rgba_in_frame_space(loaded.user_colour(tint, use_variation_tint));
             let (fog_colour, fog_cap) = fog_values(look);
             Ok(assets.mesh_materials.add(DaoVfxMesh {
                 params: DaoVfxMeshParams {
                     user_colour,
-                    external_colour: uniform_rgba(external_colour),
+                    external_colour: rgba_in_frame_space(external_colour),
                     fog_colour,
                     misc: Vec4::new(
                         fog_cap,
@@ -606,12 +610,9 @@ pub(crate) fn fog_to_materials(
     if !look.is_changed() && !over.is_changed() {
         return;
     }
-    // The area fog is already decoded. A cutscene override still carries its authored RGB.
+    // The area and the cutscene supply fog in the frame's working space.
     let look = AreaLook {
-        fog: over
-            .0
-            .map(|fog| (uniform_rgb(fog.colour), fog.intensity, fog.cap))
-            .or(look.fog),
+        fog: look.fog_now(&over),
         ..*look
     };
     for material in library.materials.values().flatten() {
@@ -632,6 +633,22 @@ mod tests {
     const TINT: Vec4 = Vec4::new(0.25, 0.5, 0.75, 0.5);
     /// Fixture: a material's own mml_vUserColorMultiplier.
     const OWN: Vec4 = Vec4::new(2.0, 3.0, 4.0, 1.0);
+
+    #[test]
+    fn material_colour_uses_frame_space_and_preserves_alpha() {
+        use crate::render::frame_space::{srgb_to_linear_rgb, vanilla_gamma_enabled};
+
+        let authored = Vec4::new(-0.25, 0.5, 2.0, -0.0);
+        let expected = if vanilla_gamma_enabled() {
+            authored
+        } else {
+            srgb_to_linear_rgb(authored.truncate()).extend(authored.w)
+        };
+        assert_eq!(
+            rgba_in_frame_space(authored).to_array().map(f32::to_bits),
+            expected.to_array().map(f32::to_bits)
+        );
+    }
 
     /// SetVariationTint 0x00546700: a node whose blueprint answers UseVariationTint (0x005467CC) has the parameter set
     /// to the tint, all four components (CALL 0x005467EA), in place of its material's own value.
