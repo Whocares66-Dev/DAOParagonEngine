@@ -493,15 +493,23 @@ fn split_path(path: &str) -> (&str, Option<&str>) {
 
 /// The value of the field of `r` at `path`, as [`set`] names it; none for a path that names no field.
 pub fn get<R: Record>(r: &R, path: &str) -> Option<Value> {
-    get_in(&view(r), path)
+    let (name, rest) = split_path(path);
+    let field = R::FIELDS.iter().find(|f| f.name == name)?;
+    // Materialize only the requested field; the public nested view remains unchanged.
+    get_value(value_of(r, field), rest)
 }
 
 /// [`get`] within a record's view.
-fn get_in(fields: &[(&'static str, Value)], path: &str) -> Option<Value> {
+fn get_in(fields: Vec<(&'static str, Value)>, path: &str) -> Option<Value> {
     let (name, rest) = split_path(path);
-    let (_, value) = fields.iter().find(|(n, _)| *n == name)?;
+    let (_, value) = fields.into_iter().find(|(n, _)| *n == name)?;
+    get_value(value, rest)
+}
+
+/// A materialized field's value, moved out without cloning a nested record again.
+fn get_value(value: Value, rest: Option<&str>) -> Option<Value> {
     match (rest, value) {
-        (None, value) => Some(value.clone()),
+        (None, value) => Some(value),
         (Some(rest), Value::Record(inner)) => get_in(inner, rest),
         (Some(part), Value::Tlk(t)) => t.get(part),
         (Some(_), _) => None,
@@ -774,6 +782,12 @@ mod tests {
         assert_eq!(get(&r, "inner.name_set"), Some(Value::Flag(true)));
         assert_eq!(get(&r, "inner.other"), None);
         assert_eq!(get(&r, "int.x"), None);
+        assert_eq!(get(&r, "missing"), None);
+        assert_eq!(get(&r, ""), None);
+        assert_eq!(get(&r, "inner."), None);
+        assert_eq!(get(&r, "inner.name_set.x"), None);
+        assert_eq!(get(&r, "inner"), Some(Value::Record(view(&r.inner))));
+        assert_eq!(get(&r, "name"), Some(Value::Tlk(r.name.clone())));
     }
 
     /// When a talk-table string's strref is set by its path, the walker shall store it as the string's strref, leaving

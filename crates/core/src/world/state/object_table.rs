@@ -66,8 +66,10 @@ impl ObjectId {
             return;
         };
         let mut objects = world.resource_mut::<Objects>();
-        if objects.by_id.get(&id) == Some(&context.entity) {
-            objects.by_id.remove(&id);
+        if let std::collections::btree_map::Entry::Occupied(entry) = objects.by_id.entry(id)
+            && *entry.get() == context.entity
+        {
+            entry.remove();
         }
     }
 }
@@ -330,18 +332,14 @@ impl World {
         for entity in gone {
             self.0.despawn(entity);
         }
-        for id in made.ids() {
-            let Some(entity) = made.entity_of(id) else {
-                continue;
-            };
-            let parts = KindParts::take(&mut made.0.entity_mut(entity));
-            let movement = MovementParts::take(&mut made.0.entity_mut(entity));
-            let outline = made.0.entity_mut(entity).take::<TriggerOutline>();
-            let animation_scene = AnimationSceneParts::take(&mut made.0.entity_mut(entity));
-            let declared = made
-                .0
-                .entity_mut(entity)
-                .take::<crate::world::state::script_variables::DeclaredVars>();
+        let incoming: Vec<_> = made.0.resource::<Objects>().iter().collect();
+        for (id, entity) in incoming {
+            let mut entity = made.0.entity_mut(entity);
+            let parts = KindParts::take(&mut entity);
+            let movement = MovementParts::take(&mut entity);
+            let outline = entity.take::<TriggerOutline>();
+            let animation_scene = AnimationSceneParts::take(&mut entity);
+            let declared = entity.take::<crate::world::state::script_variables::DeclaredVars>();
             if let Some((
                 kind,
                 object,
@@ -354,7 +352,7 @@ impl World {
                 holdings,
                 standing,
                 held,
-            )) = made.0.entity_mut(entity).take::<(
+            )) = entity.take::<(
                 Kind,
                 Object,
                 Effects,

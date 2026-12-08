@@ -232,12 +232,7 @@ impl World {
     /// their order: a place filed for it that no longer stands (a transition's,
     /// [`crate::world::transition::put_hero`]).
     pub fn unmark_placed(&mut self, id: u32) {
-        let kept: Vec<Placed> = self
-            .take_told::<Placed>()
-            .into_iter()
-            .filter(|p| p.object != id)
-            .collect();
-        for placed in kept {
+        for placed in self.take_told::<Placed>().into_iter().filter(|p| p.object != id) {
             self.tell(placed);
         }
     }
@@ -330,6 +325,24 @@ mod tests {
         w.unload(&[p, d]);
         assert_eq!(w.path_blocker(c), None, "its blocker gone");
         assert_eq!(w.path_target(c), Some(p), "its walk target kept");
+    }
+
+    /// Cancelling a placement removes all its copies and preserves the other messages' write order
+    /// and multiplicity, including messages kept across a buffer update.
+    #[test]
+    fn cancelling_a_placement_preserves_the_other_messages() {
+        let mut w = World::default();
+        let (c, p) = set_all(&mut w);
+        w.forget_told::<Placed>();
+        w.mark_placed(c);
+        w.mark_placed(p);
+        w.0.resource_mut::<bevy_ecs::message::Messages<Placed>>().update();
+        w.mark_placed(c);
+        w.mark_placed(p);
+        w.unmark_placed(c);
+        assert!(!w.is_placed(c));
+        assert_eq!(w.take_told::<Placed>(), [Placed { object: p }, Placed { object: p }]);
+        assert!(!w.is_placed(p));
     }
 
     /// When a world made beside is moved into a Bevy world (a host's start, a test's), each creature shall bring its

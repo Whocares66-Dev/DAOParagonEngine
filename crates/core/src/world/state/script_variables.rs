@@ -184,14 +184,18 @@ impl<T> Vars<T> {
     /// The value stored under `name`, the variable made at the end where there is none (its changed byte clear), and
     /// its changed byte set where `changed`: the value it had, if any.
     fn store(&mut self, name: String, value: T, changed: bool) -> Option<T> {
-        if let Some(&at) = self.index.get(&name) {
-            let entry = &mut self.entries[at];
-            entry.2 |= changed;
-            Some(std::mem::replace(&mut entry.1, value))
-        } else {
-            self.index.insert(name.clone(), self.entries.len());
-            self.entries.push((name, value, changed));
-            None
+        match self.index.entry(name) {
+            std::collections::hash_map::Entry::Occupied(index) => {
+                let entry = &mut self.entries[*index.get()];
+                entry.2 |= changed;
+                Some(std::mem::replace(&mut entry.1, value))
+            }
+            std::collections::hash_map::Entry::Vacant(index) => {
+                let name = index.key().clone();
+                index.insert(self.entries.len());
+                self.entries.push((name, value, changed));
+                None
+            }
         }
     }
     /// A setter's store: the value is kept and the changed byte set.
@@ -342,6 +346,28 @@ mod tests {
     const VALUE: i32 = 5;
     /// Fixture: an event type switched off.
     const OFF: i32 = 7;
+
+    /// Replacing a variable retains its insertion position and never clears a setter's changed flag.
+    #[test]
+    fn replacing_variables_keeps_order_and_changed_flags() {
+        let mut vars = Vars::default();
+        assert_eq!(vars.declare("first".into(), 1), None);
+        vars.declare("second".into(), 2);
+        assert_eq!(vars.insert("first".into(), 3), Some(1));
+        assert_eq!(vars.declare("first".into(), 4), Some(3));
+        assert!(vars.is_changed("first"));
+        assert!(!vars.is_changed("second"));
+        assert_eq!(
+            vars.iter()
+                .map(|(name, value)| (name.as_str(), *value))
+                .collect::<Vec<_>>(),
+            [("first", 4), ("second", 2)]
+        );
+        assert_eq!(vars.remove("first"), Some(4));
+        assert_eq!(vars.set_local("second".into(), 5, false), Some(2));
+        assert!(!vars.is_changed("second"));
+        assert_eq!(vars.get("second"), Some(&5));
+    }
 
     /// A placeable made, given [`SCRIPT`], [`VAR`] at [`VALUE`] and [`OFF`] switched off.
     fn scripted(w: &mut World) -> u32 {

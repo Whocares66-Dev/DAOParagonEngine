@@ -80,10 +80,14 @@ impl World {
         id: u32,
         make: impl FnOnce() -> T,
     ) -> Option<&mut T> {
-        if self.part::<T>(id).is_some() {
-            return self.part_mut(id);
-        }
-        self.insert_part(id, make())
+        let Some(entity) = self.entity_of(id) else {
+            // Keep the maker's evaluation even when the id names no object, as insert_part did.
+            make();
+            return None;
+        };
+        let mut entity = self.0.entity_mut(entity);
+        entity.entry::<T>().or_insert_with(make);
+        entity.into_mut::<T>().map(bevy_ecs::change_detection::Mut::into_inner)
     }
 
     /// The ids of the objects holding the component `T`, in ascending id order ([`Objects`]' order, which every pass
@@ -220,6 +224,24 @@ mod tests {
         World::install(&mut ecs);
         let world = made.move_into(&mut ecs);
         assert_eq!(held(world, c), before);
+    }
+
+    /// Lazy component creation must keep an existing value and evaluate the maker only when absent,
+    /// including the legacy evaluation for a missing object id.
+    #[test]
+    fn making_a_part_preserves_existing_values_and_maker_evaluation() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", OBJECT_INVALID, Vec3::ZERO);
+        let calls = std::cell::Cell::new(0);
+        let make = || {
+            calls.set(calls.get() + 1);
+            ModelLevel(LEVEL)
+        };
+        w.made_part(c, make).unwrap().0 = LEVEL + 1;
+        assert_eq!(w.made_part(c, make).unwrap().0, LEVEL + 1);
+        assert_eq!(calls.get(), 1);
+        assert!(w.made_part(OBJECT_INVALID, make).is_none());
+        assert_eq!(calls.get(), 2);
     }
 
     /// When the objects holding a part are listed, they shall come in ascending id order, whatever order the parts were

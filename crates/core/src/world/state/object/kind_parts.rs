@@ -89,8 +89,9 @@ impl World {
     /// effect or a save gives them). None, with nothing given, for an id naming no object.
     pub fn insert_part<T: Component<Mutability = Mutable>>(&mut self, id: u32, part: T) -> Option<&mut T> {
         let entity = self.entity_of(id)?;
-        self.0.entity_mut(entity).insert(part);
-        self.part_mut(id)
+        let mut entity = self.0.entity_mut(entity);
+        entity.insert(part);
+        entity.into_mut::<T>().map(Mut::into_inner)
     }
 
     /// The part `T` taken off the object of id `id`: the object is then of no kind that part makes it.
