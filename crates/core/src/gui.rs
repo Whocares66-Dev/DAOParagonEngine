@@ -297,8 +297,10 @@ pub const GUI_HIGHLIGHTS: usize = 0x20;
 pub const CHAMPIONSHIP_SLOTS: usize = 31;
 pub const TOURNAMENT_SLOTS: usize = 15;
 
-/// What the interface and the game's meta functions keep, one resource of the rules' world (#532: it left `WorldState`
-/// with the player's area-map settings, which the map's movie reads and sets), reached through
+/// Shared interface state, stored as one Bevy ECS resource rather than an entity or a second world.
+/// Object ids in its public maps refer to entities in the rules' world; the maps remain public for host and save
+/// compatibility. Requests sent through [`World::tell`](crate::world::World::tell) live in their own ECS message
+/// resources. This resource is reached through
 /// [`World::interface`](crate::world::World::interface) and
 /// [`World::interface_mut`](crate::world::World::interface_mut).
 #[derive(Clone, Debug, bevy_ecs::resource::Resource)]
@@ -313,7 +315,8 @@ pub struct Interface {
     pub highlighted_object: Option<u32>,
     /// The movies a script queued (PlayMovie), in order, which the host plays and takes.
     pub movies: Vec<String>,
-    /// `SetTrainingMode`'s mode, 0 for off.
+    /// `SetTrainingMode`'s engine value, 0 for off. Kept as an integer for host compatibility;
+    /// [`Self::training_session`] interprets the sentinel without duplicating state.
     pub training_mode: i32,
     /// The save proxy's saving flag (`SaveLoadProxy` +0x58): what the last mode entered that says so set
     /// (`screens::mode_saving`, `GameMode::Enter` 0x00694AE0). True at first, in the explore mode.
@@ -583,6 +586,12 @@ impl crate::world::World {
 pub const TARGET_REQUIRED_COLOUR: u32 = 0x00ff_1493;
 
 impl Interface {
+    /// The active training session, with the engine's zero sentinel represented as `None`.
+    /// Decode on access so direct writes to [`Self::training_mode`] remain authoritative.
+    pub fn training_session(&self) -> Option<std::num::NonZeroI32> {
+        std::num::NonZeroI32::new(self.training_mode)
+    }
+
     /// The loading routine selected by the public engine value. Zero and values with no Update case (including
     /// the completed-arrival kind 1) have no routine, as `GameModeLoading::Update` (0x006C9680) dispatches only 2..=8.
     /// Decode on access so assignments through the compatible public field cannot leave typed state stale.
@@ -660,7 +669,7 @@ impl Interface {
         let mut names: Vec<String> = self.achievement_names.iter().cloned().collect();
         let mut ids: Vec<i32> = self.achievements.iter().copied().collect();
         let mut counts: Vec<(i32, i32)> = self.achievement_counts.iter().map(|(k, v)| (*k, *v)).collect();
-        names.sort();
+        names.sort_unstable();
         ids.sort_unstable();
         counts.sort_unstable();
         (names, ids, counts)
@@ -670,9 +679,12 @@ impl Interface {
     /// profile gave and the profile does not have is not kept (the profile was written from a world that began with
     /// them).
     pub fn set_achievements(&mut self, names: &[String], ids: &[i32], counts: &[(i32, i32)]) {
-        self.achievement_names = names.iter().cloned().collect();
-        self.achievements = ids.iter().copied().collect();
-        self.achievement_counts = counts.iter().copied().collect();
+        self.achievement_names.clear();
+        self.achievement_names.extend(names.iter().cloned());
+        self.achievements.clear();
+        self.achievements.extend(ids.iter().copied());
+        self.achievement_counts.clear();
+        self.achievement_counts.extend(counts.iter().copied());
     }
 
     /// `OnlineFeatures::HasAchievementByName` (0x0047A610): the unlocked byte (+0x10C, 0x0047A6D4) of the first record,

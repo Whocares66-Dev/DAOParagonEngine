@@ -29,59 +29,72 @@
 //!
 //! The host shows `entries` in its popup, calls `consume`, and puts the game's pause where `paused` says.
 
+use crate::game::Game;
 use crate::gui::GameMode;
 use crate::gui::views::Invoke;
 use crate::scripting::commands::Functions;
 use crate::world::World;
 
 impl Functions<'_> {
-    /// `TutorialControl::SendEvent(kind, event)` (0x00693290) on the module's control. Past its gates
-    /// ([`TutorialControl::send_event`]) it asks for the controlled creature (0x005D5CC0) and sends nothing where there
-    /// is none (0x006932F8). Else the event, made with no creator and no target (`CScriptEvent::CScriptEvent`
-    /// 0x0069BAC0) and the mode as its int 0, is delivered at once on that creature to the script named
-    /// `genev_tutorial` (`CCObject::DeliverEventScript` 0x006985F0, which gives it the creature as its target): the
-    /// script has run, on the creature as its OBJECT_SELF, before the call returns. Whether it was delivered. A caller
-    /// holding only the world (`CCParty::SetSelection` 0x006368F0, at 0x00636B73) reaches it with the installed machine
-    /// ([`World::with_script_host`]).
+    /// See [`send_training_event`].
     pub fn send_training_event(&mut self, kind: i32, event: Option<u64>) -> bool {
-        let mode = self.game.world.interface().training_mode;
-        let Some(mode) = self.game.world.interface().tutorials.send_event(mode, kind, event) else {
-            return false;
-        };
-        let controlled = crate::game::party::selection::controlled(self.game.world.party_state());
-        if self.game.world.get(controlled).is_none() {
-            return false;
-        }
-        let mut posted = crate::scripting::events::EventData::new(kind);
-        posted.data.set_ints(vec![mode]);
-        if let Err(error) = self.deliver(controlled, posted, TUTORIAL_EVENT_SCRIPT) {
-            self.game.print(format!("training event {kind}: {error}"));
-        }
-        true
+        send_training_event(&mut self.game, kind, event)
     }
 
-    /// `CClientExoApp::SetPaused(paused, byPlayer = 1)` (0x005D6740), the one call that passes byPlayer
-    /// (`UserTogglePauseMessage`, 0x006403C7). The exe's one function differs by the flag in one test alone (`ev !=
-    /// 0x42d || byPlayer == paused` at 0x005D6780): in a training mode whose step waits for
-    /// `EVENT_TYPE_TRAINING_UNPAUSE` (1069, 0x42D), the player's unpause is let through after `SendEvent(1069, 0)`
-    /// (0x005D67CF), whatever that sent, its script run before the game goes on. That exception is made here, where a
-    /// script can run; every other case is [`crate::world::World::set_paused`]'s, byPlayer 0, which holds the rest of
-    /// the function once (the change-only drop, the training mode's refusal, the pause set).
+    /// See [`user_set_paused`].
     pub fn user_set_paused(&mut self, paused: bool) -> bool {
-        let world = &*self.game.world;
-        let waits_for_unpause = world.interface().training_mode != 0
-            && world
-                .interface()
-                .tutorials
-                .waiting
-                .is_some_and(|w| w.kind == crate::world::TRAINING_UNPAUSE);
-        if !paused && world.paused() && waits_for_unpause {
-            self.send_training_event(crate::world::TRAINING_UNPAUSE, None);
-            self.game.world.apply_paused(paused);
-            return true;
-        }
-        self.game.world.set_paused(paused)
+        user_set_paused(&mut self.game, paused)
     }
+}
+
+/// `TutorialControl::SendEvent(kind, event)` (0x00693290) on the module's control. Past its gates
+/// ([`TutorialControl::send_event`]) it asks for the controlled creature (0x005D5CC0) and sends nothing where there
+/// is none (0x006932F8). Else the event, made with no creator and no target (`CScriptEvent::CScriptEvent`
+/// 0x0069BAC0) and the mode as its int 0, is delivered at once on that creature to the script named
+/// `genev_tutorial` (`CCObject::DeliverEventScript` 0x006985F0, which gives it the creature as its target): the
+/// script has run, on the creature as its OBJECT_SELF, before the call returns. Whether it was delivered. A caller
+/// holding only the world (`CCParty::SetSelection` 0x006368F0, at 0x00636B73) reaches it with the installed machine
+/// ([`World::with_script_host`]).
+pub fn send_training_event(game: &mut Game<'_>, kind: i32, event: Option<u64>) -> bool {
+    let mode = game.world.interface().training_mode;
+    let Some(mode) = game.world.interface().tutorials.send_event(mode, kind, event) else {
+        return false;
+    };
+    let controlled = crate::game::party::selection::controlled(game.world.party_state());
+    if game.world.get(controlled).is_none() {
+        return false;
+    }
+    let mut posted = crate::scripting::events::EventData::new(kind);
+    posted.data.set_ints(vec![mode]);
+    if let Err(error) =
+        crate::scripting::delivery::through_functions(game, |f| f.deliver(controlled, posted, TUTORIAL_EVENT_SCRIPT))
+    {
+        game.print(format!("training event {kind}: {error}"));
+    }
+    true
+}
+
+/// `CClientExoApp::SetPaused(paused, byPlayer = 1)` (0x005D6740), the one call that passes byPlayer
+/// (`UserTogglePauseMessage`, 0x006403C7). The exe's one function differs by the flag in one test alone (`ev !=
+/// 0x42d || byPlayer == paused` at 0x005D6780): in a training mode whose step waits for
+/// `EVENT_TYPE_TRAINING_UNPAUSE` (1069, 0x42D), the player's unpause is let through after `SendEvent(1069, 0)`
+/// (0x005D67CF), whatever that sent, its script run before the game goes on. That exception is made here, where a
+/// script can run; every other case is [`crate::world::World::set_paused`]'s, byPlayer 0, which holds the rest of
+/// the function once (the change-only drop, the training mode's refusal, the pause set).
+pub fn user_set_paused(game: &mut Game<'_>, paused: bool) -> bool {
+    let world = &*game.world;
+    let waits_for_unpause = world.interface().training_session().is_some()
+        && world
+            .interface()
+            .tutorials
+            .waiting
+            .is_some_and(|w| w.kind == crate::world::TRAINING_UNPAUSE);
+    if !paused && world.paused() && waits_for_unpause {
+        send_training_event(game, crate::world::TRAINING_UNPAUSE, None);
+        game.world.apply_paused(paused);
+        return true;
+    }
+    game.world.set_paused(paused)
 }
 
 /// A tutorial page waiting to be shown.

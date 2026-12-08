@@ -1,6 +1,7 @@
 //! The script functions of the interface, by their numbers in script.ldf.
 
 use super::{GUI_HIGHLIGHTS, GameMode};
+use crate::game::Game;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
     DEBUG_SEND_RAW_INPUT_EVENT, DEBUG_SET_CURSOR_POSITION, DEBUG_SPAWN_SCRIPT_DEBUGGER, OPEN_JOURNAL_PRC_TAB,
@@ -9,6 +10,7 @@ use crate::scripting::commands::names::{
     SHOW_TOURNAMENT_SCOREBOARD_GUI, TAKE_SCREENSHOT, UPDATE_ONLINE_STATISTIC,
 };
 use crate::scripting::machine::Machine;
+use crate::world::World;
 use crate::world::state::object::ObjectType;
 
 /// The achievements table (`achievements.gda`, table 268, 0x10C): `InitializeOfflineAchievements` 0x00486B80 finds it
@@ -215,137 +217,147 @@ pub const SUN_COLOUR_FLOATS: [i32; 3] = [0, 1, 2];
 pub const CLOUD_COLOUR_FLOATS: [i32; 3] = [11, 12, 13];
 
 impl Functions<'_> {
-    /// The objects of a kind and a tag in the controlled creature's area, as the exe walks that area's object list for
-    /// ActivateSoundByTag and SetMusicVolumeStateByTag (sounds.md); the tag compared as the engine compares one:
-    /// ordinal and case-sensitive over the whole string (`0x004C0DE0` over std::wstring::compare 0x00414170, whose loop
-    /// 0x00413800 folds nothing; sounds.md). None with no controlled creature.
+    /// See [`in_players_area`].
     pub(crate) fn in_players_area(&self, kind: ObjectType, tag: &str) -> Vec<u32> {
-        let Some(area) = self
-            .game
-            .world
-            .place(crate::game::party::selection::controlled(self.game.world.party_state()))
-            .map(|o| o.area)
-        else {
-            return Vec::new();
-        };
-        self.game
-            .world
-            .ids()
-            .into_iter()
-            .filter(|&id| {
-                self.game
-                    .world
-                    .get(id)
-                    .zip(self.game.world.place(id))
-                    .is_some_and(|(o, place)| o.kind == kind && place.area == area && o.tag == tag)
-            })
-            .collect()
+        in_players_area(self.game.world, kind, tag)
     }
 
-    /// SetTrainingMode (`ForScript_SetTrainingMode` 0x00692E90 on the module's tutorial control; DAOLib dev/CAMERA.md
-    /// and dev/script_commands/inventory.md, read again here for the details):
-    /// - a session is dropped (0) when `ShowTutorials` is off, above 32, or its bit is set in `CompletedTraining`
-    ///   (0x00692EBF..0x00692EF8);
-    /// - a change from the session under way marks that one completed (its bit, 0x00692F30..0x00692F4F; the options are
-    ///   then saved, the host's) and resets the step and expected event (no reader here yet: BeginTrainingStep keeps
-    ///   none);
-    /// - a session begun pauses in explore or combat (game mode 0 or 1: `SetPaused(1, 0)`, 0x00692F7B..0x00692F9B), is
-    ///   kept, and raises EVENT_TYPE_TRAINING_BEGIN (0x423, 1059) with the session as int 0, delivered at once to the
-    ///   controlled creature (0x00692FD6..0x0069304D: GetControlledCreature then DeliverEventScript; none, nothing),
-    ///   the script engineevents.gda names (genev_tutorial);
-    /// - 0 ends the session: kept 0, the GUI highlights cleared (0x0060EAE0, only here), the tutorial's input mode
-    ///   popped (the host's), then by the game mode: explore or combat unpaused (`SetPaused(0, 0)`, 0x00693140); the
-    ///   full-screen GUI mode (3) forgets the pause it kept as it was entered (+0x94 cleared, 0x006930E6), and so does
-    ///   character creation (0xB, +0x85, 0x00693109), so their leaves unpause; in the party picker's (0xC) its scene
-    ///   does (`GUIPartyPicker` +0xC0, 0x0069312F: scene 0x1B of the GUI system, slot +0x60,
-    ///   [`crate::gui::Interface::picker_was_paused`]), so its `Close` puts no pause back.
-    ///
-    /// The pause is the game's (`CClientExoApp::SetPaused` 0x005D6740, [`crate::world::World::set_paused`]): the begin
-    /// pauses before the session is kept (0x00692F9B, 0x00692FD0) and the ending unpauses after it is cleared
-    /// (0x00693064, 0x00693140), so the training's refusal of an unpause never meets its own ending.
-    ///
-    /// The input mode `TrainingTutorialMode` that the exe pushes with a session begun (0x00692FBE) and pops when it
-    /// ends (0x006930A2) is the host's input groups (`input/contexts.rs`), which reads `Interface::training_mode`.
+    /// See [`set_training_mode`].
     pub(crate) fn set_training_mode(&mut self, requested: i32) {
-        // GetGameMode (CALL 0x005D5E70 at 0x006930BE), read before the interface is borrowed: nothing below changes it.
-        let game_mode = self.game.world.game_mode_controller().mode();
-        let ui = self.game.world.interface_mut();
-        let mut mode = requested;
-        if mode != 0 {
-            let bit = if ui.tutorials.show && mode <= 32 {
-                ((mode - 1) & 31) as u32
-            } else {
-                mode = 0;
-                31
-            };
-            // With the option off the bit tested is 31 (a shift by -1): a set one only drops a session already 0.
-            if ui.completed_training & (1u32 << bit) != 0 {
-                mode = 0;
-            }
-        }
-        if mode == ui.training_mode {
-            return;
-        }
-        // A change resets the step and the event waited for (0x00692F18).
-        ui.tutorials.waiting = None;
-        let old = ui.training_mode;
-        if old != 0 {
-            // SHL by CL = old - 1 (0x00692F3E): the CPU masks the count to five bits.
-            ui.completed_training |= 1u32 << ((old - 1) & 31);
-        }
-        if mode == 0 {
-            // The ending clears every GUI highlight (0x0069307B, 0x0060EAE0), then works by the game mode (0x006930BE).
-            ui.training_mode = 0; // 0x00693064
-            ui.gui_highlights = [None; GUI_HIGHLIGHTS];
-            match game_mode {
-                GameMode::Explore | GameMode::Combat => {
-                    self.game.world.set_paused(false); // `SetPaused(0, 0)`, 0x00693140
-                }
-                GameMode::Gui => ui.gui_was_paused = false, // GameModeGUI +0x94, 0x006930E6
-                GameMode::CharGen => ui.chargen.was_paused = false, // GameModeCharGen +0x85, 0x00693109
-                GameMode::PartyPicker => ui.picker_was_paused = false, // GUIPartyPicker +0xC0, 0x0069312F
-                _ => {}
-            }
-            return;
-        }
-        if self.game.world.game_mode_controller().mode().is_explore_or_combat() {
-            self.game.world.set_paused(true); // `SetPaused(1, 0)`, 0x00692F9B
-        }
-        self.game.world.interface_mut().training_mode = mode; // 0x00692FD0
-        let controlled = crate::game::party::selection::controlled(self.game.world.party_state());
-        if self.game.world.get(controlled).is_some() {
-            let mut event = crate::scripting::events::EventData::new(TRAINING_BEGIN);
-            event.data.set_ints(vec![mode]);
-            // Delivered to genev_tutorial, as `SendEvent` does (0x0069304D).
-            if let Err(error) = self.deliver(controlled, event, crate::gui::tutorials::TUTORIAL_EVENT_SCRIPT) {
-                self.game.print(format!("training begin {mode}: {error}"));
-            }
-        }
+        set_training_mode(&mut self.game, requested);
     }
 
-    /// A sky parameter set on the controlled creature's area (SetAtmosphere, SetAtmosphereRGB): one entry per float of
-    /// the block (a colour that shares SetAtmosphere's floats is set as those ids, [`SUN_COLOUR_FLOATS`]), kept for the
-    /// host to apply over the area's sky; the last value of a parameter wins. The area is
-    /// `ScriptBackend::GetControlledArea` (0x0062FD10, called by the handlers at 0x00664A52, 0x00664DCA and
-    /// 0x00664E8D): the controlled creature's, 0 with an empty party list, no such creature or a creature in no area,
-    /// and the handlers then do nothing.
+    /// See [`set_atmosphere`].
     pub(crate) fn set_atmosphere(&mut self, param: i32, value: [f32; 3]) {
-        let area = crate::game::party::selection::get_controlled_area(self.game.world); // GetControlledArea's call, 0x00664A52
-        if area.is_none() {
-            return;
+        set_atmosphere(self.game.world, param, value);
+    }
+}
+
+/// The objects of a kind and a tag in the controlled creature's area, as the exe walks that area's object list for
+/// ActivateSoundByTag and SetMusicVolumeStateByTag (sounds.md); the tag compared as the engine compares one:
+/// ordinal and case-sensitive over the whole string (`0x004C0DE0` over std::wstring::compare 0x00414170, whose loop
+/// 0x00413800 folds nothing; sounds.md). None with no controlled creature.
+pub(crate) fn in_players_area(world: &World, kind: ObjectType, tag: &str) -> Vec<u32> {
+    let Some(area) = world
+        .place(crate::game::party::selection::controlled(world.party_state()))
+        .map(|place| place.area)
+    else {
+        return Vec::new();
+    };
+    world
+        .objects()
+        .filter(|object| {
+            object.kind == kind && object.tag == tag && world.place(object.id).is_some_and(|place| place.area == area)
+        })
+        .map(|object| object.id)
+        .collect()
+}
+
+/// SetTrainingMode (`ForScript_SetTrainingMode` 0x00692E90 on the module's tutorial control; DAOLib dev/CAMERA.md
+/// and dev/script_commands/inventory.md, read again here for the details):
+/// - a session is dropped (0) when `ShowTutorials` is off, above 32, or its bit is set in `CompletedTraining`
+///   (0x00692EBF..0x00692EF8);
+/// - a change from the session under way marks that one completed (its bit, 0x00692F30..0x00692F4F; the options are
+///   then saved, the host's) and resets the step and expected event (no reader here yet: BeginTrainingStep keeps
+///   none);
+/// - a session begun pauses in explore or combat (game mode 0 or 1: `SetPaused(1, 0)`, 0x00692F7B..0x00692F9B), is
+///   kept, and raises EVENT_TYPE_TRAINING_BEGIN (0x423, 1059) with the session as int 0, delivered at once to the
+///   controlled creature (0x00692FD6..0x0069304D: GetControlledCreature then DeliverEventScript; none, nothing),
+///   the script engineevents.gda names (genev_tutorial);
+/// - 0 ends the session: kept 0, the GUI highlights cleared (0x0060EAE0, only here), the tutorial's input mode
+///   popped (the host's), then by the game mode: explore or combat unpaused (`SetPaused(0, 0)`, 0x00693140); the
+///   full-screen GUI mode (3) forgets the pause it kept as it was entered (+0x94 cleared, 0x006930E6), and so does
+///   character creation (0xB, +0x85, 0x00693109), so their leaves unpause; in the party picker's (0xC) its scene
+///   does (`GUIPartyPicker` +0xC0, 0x0069312F: scene 0x1B of the GUI system, slot +0x60,
+///   [`crate::gui::Interface::picker_was_paused`]), so its `Close` puts no pause back.
+///
+/// The pause is the game's (`CClientExoApp::SetPaused` 0x005D6740, [`crate::world::World::set_paused`]): the begin
+/// pauses before the session is kept (0x00692F9B, 0x00692FD0) and the ending unpauses after it is cleared
+/// (0x00693064, 0x00693140), so the training's refusal of an unpause never meets its own ending.
+///
+/// The input mode `TrainingTutorialMode` that the exe pushes with a session begun (0x00692FBE) and pops when it
+/// ends (0x006930A2) is the host's input groups (`input/contexts.rs`), which reads `Interface::training_mode`.
+pub(crate) fn set_training_mode(game: &mut Game<'_>, requested: i32) {
+    // GetGameMode (CALL 0x005D5E70 at 0x006930BE), read before the interface is borrowed: nothing below changes it.
+    let game_mode = game.world.game_mode_controller().mode();
+    let ui = game.world.interface_mut();
+    let mut mode = requested;
+    if mode != 0 {
+        let bit = if ui.tutorials.show && mode <= 32 {
+            (mode.wrapping_sub(1) & 31) as u32
+        } else {
+            mode = 0;
+            31
+        };
+        // With the option off the bit tested is 31 (a shift by -1): a set one only drops a session already 0.
+        if ui.completed_training & (1u32 << bit) != 0 {
+            mode = 0;
         }
-        // The block written is that area's chunk manager's (`area->chunkManager_658->liveAtmosphere`, 0x00664A5B): a
-        // set on another area than the last begins from that area's own layout.
-        let ui = self.game.world.interface_mut();
-        if ui.atmosphere_area != area {
-            ui.atmosphere.clear();
-            ui.atmosphere_area = area;
+    }
+    if mode == ui.training_mode {
+        return;
+    }
+    // A change resets the step and the event waited for (0x00692F18).
+    ui.tutorials.waiting = None;
+    let old = ui.training_mode;
+    if old != 0 {
+        // SHL by CL = old - 1 (0x00692F3E): the CPU masks the count to five bits.
+        ui.completed_training |= 1u32 << (old.wrapping_sub(1) & 31);
+    }
+    if mode == 0 {
+        // The ending clears every GUI highlight (0x0069307B, 0x0060EAE0), then works by the game mode (0x006930BE).
+        ui.training_mode = 0; // 0x00693064
+        ui.gui_highlights = [None; GUI_HIGHLIGHTS];
+        match game_mode {
+            GameMode::Explore | GameMode::Combat => {
+                game.world.set_paused(false); // `SetPaused(0, 0)`, 0x00693140
+            }
+            GameMode::Gui => ui.gui_was_paused = false, // GameModeGUI +0x94, 0x006930E6
+            GameMode::CharGen => ui.chargen.was_paused = false, // GameModeCharGen +0x85, 0x00693109
+            GameMode::PartyPicker => ui.picker_was_paused = false, // GUIPartyPicker +0xC0, 0x0069312F
+            _ => {}
         }
-        let sky = &mut ui.atmosphere;
-        match sky.iter_mut().find(|(p, _)| *p == param) {
-            Some(entry) => entry.1 = value,
-            None => sky.push((param, value)),
+        return;
+    }
+    if game.world.game_mode_controller().mode().is_explore_or_combat() {
+        game.world.set_paused(true); // `SetPaused(1, 0)`, 0x00692F9B
+    }
+    game.world.interface_mut().training_mode = mode; // 0x00692FD0
+    let controlled = crate::game::party::selection::controlled(game.world.party_state());
+    if game.world.get(controlled).is_some() {
+        let mut event = crate::scripting::events::EventData::new(TRAINING_BEGIN);
+        event.data.set_ints(vec![mode]);
+        // Delivered to genev_tutorial, as `SendEvent` does (0x0069304D).
+        if let Err(error) = crate::scripting::delivery::through_functions(game, |f| {
+            f.deliver(controlled, event, crate::gui::tutorials::TUTORIAL_EVENT_SCRIPT)
+        }) {
+            game.print(format!("training begin {mode}: {error}"));
         }
+    }
+}
+
+/// A sky parameter set on the controlled creature's area (SetAtmosphere, SetAtmosphereRGB): one entry per float of
+/// the block (a colour that shares SetAtmosphere's floats is set as those ids, [`SUN_COLOUR_FLOATS`]), kept for the
+/// host to apply over the area's sky; the last value of a parameter wins. The area is
+/// `ScriptBackend::GetControlledArea` (0x0062FD10, called by the handlers at 0x00664A52, 0x00664DCA and
+/// 0x00664E8D): the controlled creature's, 0 with an empty party list, no such creature or a creature in no area,
+/// and the handlers then do nothing.
+pub(crate) fn set_atmosphere(world: &mut World, param: i32, value: [f32; 3]) {
+    let area = crate::game::party::selection::get_controlled_area(world); // GetControlledArea's call, 0x00664A52
+    if area.is_none() {
+        return;
+    }
+    // The block written is that area's chunk manager's (`area->chunkManager_658->liveAtmosphere`, 0x00664A5B): a
+    // set on another area than the last begins from that area's own layout.
+    let ui = world.interface_mut();
+    if ui.atmosphere_area != area {
+        ui.atmosphere.clear();
+        ui.atmosphere_area = area;
+    }
+    let sky = &mut ui.atmosphere;
+    match sky.iter_mut().find(|(p, _)| *p == param) {
+        Some(entry) => entry.1 = value,
+        None => sky.push((param, value)),
     }
 }
 
@@ -729,6 +741,21 @@ mod tests {
     use crate::scripting::commands::gui::tests_support::tests::{run_one_argument, show_party_picker_gui};
     use crate::scripting::value::Value;
     use crate::scripting::value::Value::Int as I;
+
+    /// The x86 shift masks its count to five bits even for the smallest signed session id
+    /// (LEA at 0x00692EDF and SHL at 0x00692EE7; completion repeats it at 0x00692F36).
+    #[test]
+    fn training_session_bit_wraps_for_the_smallest_signed_id() {
+        let mut world = crate::world::World::default();
+        let mut game = crate::game::Game::new(&mut world, None, None);
+        super::set_training_mode(&mut game, i32::MIN);
+        assert_eq!(game.world.interface().training_mode, i32::MIN);
+        super::set_training_mode(&mut game, 0);
+        assert_eq!(game.world.interface().completed_training, 1 << 31);
+        assert!(!game.world.paused());
+        super::set_training_mode(&mut game, i32::MIN);
+        assert_eq!(game.world.interface().training_mode, 0);
+    }
 
     /// 0x007183A0's `SetGameMode(0xC, 0, 0)` (CALL 0x006414A0 at 0x007183B1) appends to the controller's stack, first
     /// in first out: a request already filed stays ahead of the picker's.

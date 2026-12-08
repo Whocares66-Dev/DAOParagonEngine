@@ -1,150 +1,155 @@
 //! The console's commands (`DEBUG_ConsoleCommand`).
 
+use crate::game::Game;
 use crate::gui::RUNSCRIPT_VAR;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 
 impl Functions<'_> {
-    /// The console's Execute (slot 4, 0x008425C0, the console 0x008445D0; DAOLib dev/script_commands/actionsys.md,
-    /// DEBUG_ConsoleCommand, read 2026-10-29 by lib-agent-2) with the flag 0 (0x0064E990): `console_execute`.
+    /// See [`console_command`].
     pub(crate) fn console_command(&mut self, line: &str) -> Result<String, String> {
-        self.console_execute(line, false)
+        console_command(&mut self.game, line)
     }
+}
 
-    /// `ExpandNestedCommands` (0x00841660, called at 0x0084261F): the line with each `[command]` replaced by its
-    /// answer. A line starting `trace` (0x00840FB0 against 0x00B2B110, case-sensitive) is not expanded. Else each `[`
-    /// (0x008417C1) with a `]` after it (0x008417F8) gives the text before it, a space (0x00AF0CA4), and, when the
-    /// command inside, itself expanded (0x008418DC), is not empty, its answer (the console's Execute with the flag 1,
-    /// 0x0084191B) and a space; the text after the last `]` follows. One trailing carriage return or newline is cut
-    /// (0x00841727, 0x0084174D, 0x00841A62, 0x00841A89; the cut itself 0x00841A98). A `[` with no `]` after it ends the
-    /// scan (0x008417FF). Not done: the exe's scan for `]` is never moved back to the next `[` after a pair (0x008419B6
-    /// keeps EBX), so a line with a `]` before a `[` or with a second pair makes it loop for ever; here the scan goes
-    /// on past each pair.
-    fn expand_nested_commands(&mut self, text: &str) -> Result<String, String> {
-        let mut result = String::new();
-        if text.is_empty() {
-            return Ok(result);
-        }
-        if text.starts_with("trace") {
-            result.push_str(text);
-        } else {
-            let mut start = 0;
-            let mut at = 0;
-            while let Some(open) = text[at..].find('[').map(|k| at + k) {
-                let Some(close) = text[open..].find(']').map(|k| open + k) else {
-                    break;
-                };
-                result.push_str(&text[start..open]);
+/// The console's Execute (slot 4, 0x008425C0, the console 0x008445D0; DAOLib dev/script_commands/actionsys.md,
+/// DEBUG_ConsoleCommand, read 2026-10-29 by lib-agent-2) with the flag 0 (0x0064E990): `console_execute`.
+pub(crate) fn console_command(game: &mut Game<'_>, line: &str) -> Result<String, String> {
+    console_execute(game, line, false)
+}
+
+/// `ExpandNestedCommands` (0x00841660, called at 0x0084261F): the line with each `[command]` replaced by its
+/// answer. A line starting `trace` (0x00840FB0 against 0x00B2B110, case-sensitive) is not expanded. Else each `[`
+/// (0x008417C1) with a `]` after it (0x008417F8) gives the text before it, a space (0x00AF0CA4), and, when the
+/// command inside, itself expanded (0x008418DC), is not empty, its answer (the console's Execute with the flag 1,
+/// 0x0084191B) and a space; the text after the last `]` follows. One trailing carriage return or newline is cut
+/// (0x00841727, 0x0084174D, 0x00841A62, 0x00841A89; the cut itself 0x00841A98). A `[` with no `]` after it ends the
+/// scan (0x008417FF). Not done: the exe's scan for `]` is never moved back to the next `[` after a pair (0x008419B6
+/// keeps EBX), so a line with a `]` before a `[` or with a second pair makes it loop for ever; here the scan goes
+/// on past each pair.
+fn expand_nested_commands(game: &mut Game<'_>, text: &str) -> Result<String, String> {
+    let mut result = String::new();
+    if text.is_empty() {
+        return Ok(result);
+    }
+    if text.starts_with("trace") {
+        result.push_str(text);
+    } else {
+        let mut start = 0;
+        let mut at = 0;
+        while let Some(open) = text[at..].find('[').map(|k| at + k) {
+            let Some(close) = text[open..].find(']').map(|k| open + k) else {
+                break;
+            };
+            result.push_str(&text[start..open]);
+            result.push(' ');
+            let inner = expand_nested_commands(game, &text[open + 1..close])?;
+            if !inner.is_empty() {
+                result.push_str(&console_execute(game, &inner, true)?);
                 result.push(' ');
-                let inner = self.expand_nested_commands(&text[open + 1..close])?;
-                if !inner.is_empty() {
-                    result.push_str(&self.console_execute(&inner, true)?);
-                    result.push(' ');
-                }
-                start = close + 1;
-                at = start;
             }
-            result.push_str(&text[start..]);
+            start = close + 1;
+            at = start;
         }
-        if result.ends_with(['\r', '\n']) {
-            result.pop();
-        }
-        Ok(result)
+        result.push_str(&text[start..]);
     }
+    if result.ends_with(['\r', '\n']) {
+        result.pop();
+    }
+    Ok(result)
+}
 
-    /// The console's Execute (slot 4, 0x008425C0; the flag is the second argument, set for a nested command): an empty
-    /// line answers ""; otherwise the line is expanded (`expand_nested_commands`), the command word runs from the first
-    /// character that is not a space, tab or newline (0x00AF029C; 0x0084264A) to the next one (0x0084265E), and the
-    /// text after the whitespace that follows the word (0x008426AF), to the line's end, is its argument, "" when
-    /// nothing but whitespace follows. A line of only whitespace makes the exe's `substr` throw (0x00842678): `Err`
-    /// here. The word is lower-cased and looked up among the registered ones, which the shipped exe has three of
-    /// (`RegisterConsoleCommand` 0x00844920's call sites): `refreshmoduleresources`, `addrecipe` and `runscript`. Any
-    /// other answers `ERROR: Cannot execute function "<the line as given>"` (0x00B2B128 and 0x00B2B16C, joined at
-    /// 0x008427D4), or "" with the flag set (0x00842762). With the flag 0 the console prints the answer (its slot 12,
-    /// 0x008428B5): there is no console here, so it is logged.
-    fn console_execute(&mut self, line: &str, quiet: bool) -> Result<String, String> {
-        const SPACE: [char; 3] = [' ', '\t', '\n'];
-        if line.is_empty() {
-            return Ok(String::new());
-        }
-        let expanded = self.expand_nested_commands(line)?;
-        let Some(first) = expanded.find(|c| !SPACE.contains(&c)) else {
-            return Err("console: the line is only whitespace (std::out_of_range at 0x00842678)".to_owned());
-        };
-        let end = expanded[first..].find(SPACE).map_or(expanded.len(), |k| first + k);
-        let word = &expanded[first..end];
-        let rest = expanded[end..]
-            .find(|c| !SPACE.contains(&c))
-            .map_or("", |k| &expanded[end + k..]);
-        let answer = match word.to_ascii_lowercase().as_str() {
-            // 0x00616A90: answers its line. The module's resources are not cached here (the host reads the install's on
-            // each load), so there is nothing to refresh [I: the refresh itself was not read].
-            "refreshmoduleresources" => "Module Resources Refreshed".to_owned(),
-            // 0x00616C70: the answer is first the usage; with a non-empty argument (0x004C0E80) and the party's
-            // inventory (party +0x20C) the argument's int (ForScript_StringToInt) is learnt (`Inventory::LearnRecipe`
-            // 0x007408B0: appended unless known) and the answer is "Added recipe %d".
-            "addrecipe" => {
-                if rest.is_empty() || self.game.world.get(self.game.world.party()).is_none() {
-                    "AddRecipe [recipe ID]".to_owned()
-                } else {
-                    let id = crate::scripting::strings::wcstol(rest);
-                    let party = self.game.world.party();
-                    crate::game::crafting::learn_recipe(self.game.world, party, id);
-                    format!("Added recipe {id}")
-                }
-            }
-            // 0x006D8130 (read here, GOG): the script is the argument up to its first whitespace; "<it>.ncs" not found
-            // (Resources::Find 0x004C5E40 at 0x006D8277) answers "Failure: No such script" (0x00B11444); else it is run
-            // at once (`CVirtualMachine::RunScript` 0x00A31E70 at 0x006D8409) on the controlled creature
-            // (`[[app+0xD0]+0x5C]`, valid when not -1), with no event, and the answer is "Success" (0x00ADE42C)
-            // whatever the run did. With no module (0x005D4FC0) it answers "FAILURE" (0x00B03B0C), which a running
-            // script never meets. Before the run, the text after the script's name is written to the module's local
-            // string `RUNSCRIPT_VAR` (`ForScript_SetLocalString` 0x00703E30 at 0x006D83ED, on the module's table
-            // +0x394): the argument from the first character that is not whitespace (0x004C10C0 at 0x006D8356) after
-            // the name's end, to the argument's end (0x006D8371), "" (0x00ADEF14 at 0x006D839A) where there is none;
-            // with no whitespace in the argument the search starts at 0 (0x006D833F), so the text is the whole
-            // argument, the name itself. The write's create flag is 0 (0x006D83D1; `FindOrCreateVariable` 0x00703BF0
-            // adds a record only with it set), so only a module that already has the variable takes it, marked changed
-            // (the flag 1 at 0x006D83CF, the record's +0x10).
-            "runscript" => {
-                let name_end = rest.find(SPACE);
-                let name = &rest[..name_end.unwrap_or(rest.len())];
-                let from = name_end.unwrap_or(0);
-                let text = rest[from..]
-                    .find(|c| !SPACE.contains(&c))
-                    .map_or("", |k| &rest[from + k..]);
-                let caller = crate::game::party::selection::controlled(self.game.world.party_state());
-                let found = self.game.scripts.as_deref_mut().and_then(|scripts| scripts.load(name));
-                match found {
-                    None => "Failure: No such script".to_owned(),
-                    Some(script) => {
-                        let module = self.game.world.module();
-                        if let Some(module) = self
-                            .game
-                            .world
-                            .script_state_mut(module)
-                            .filter(|module| module.locals.strings.contains_key(RUNSCRIPT_VAR))
-                        {
-                            module.locals.strings.insert(RUNSCRIPT_VAR.to_owned(), text.to_owned());
-                        }
-                        let result = crate::scripting::delivery::nested(&mut self.game, None, |inner| {
-                            let mut machine = Machine::default();
-                            machine.caller = caller;
-                            machine.run(&script, inner)
-                        });
-                        result.map_err(|e| format!("in {e}"))?;
-                        "Success".to_owned()
-                    }
-                }
-            }
-            _ if quiet => String::new(),
-            _ => format!("ERROR: Cannot execute function \"{line}\""),
-        };
-        if !quiet {
-            self.game.print(format!("console: {line}: {answer}"));
-        }
-        Ok(answer)
+/// The console's Execute (slot 4, 0x008425C0; the flag is the second argument, set for a nested command): an empty
+/// line answers ""; otherwise the line is expanded (`expand_nested_commands`), the command word runs from the first
+/// character that is not a space, tab or newline (0x00AF029C; 0x0084264A) to the next one (0x0084265E), and the
+/// text after the whitespace that follows the word (0x008426AF), to the line's end, is its argument, "" when
+/// nothing but whitespace follows. A line of only whitespace makes the exe's `substr` throw (0x00842678): `Err`
+/// here. The word is lower-cased and looked up among the registered ones, which the shipped exe has three of
+/// (`RegisterConsoleCommand` 0x00844920's call sites): `refreshmoduleresources`, `addrecipe` and `runscript`. Any
+/// other answers `ERROR: Cannot execute function "<the line as given>"` (0x00B2B128 and 0x00B2B16C, joined at
+/// 0x008427D4), or "" with the flag set (0x00842762). With the flag 0 the console prints the answer (its slot 12,
+/// 0x008428B5): there is no console here, so it is logged.
+fn console_execute(game: &mut Game<'_>, line: &str, quiet: bool) -> Result<String, String> {
+    const SPACE: [char; 3] = [' ', '\t', '\n'];
+    if line.is_empty() {
+        return Ok(String::new());
     }
+    let expanded = expand_nested_commands(game, line)?;
+    let Some(first) = expanded.find(|c| !SPACE.contains(&c)) else {
+        return Err("console: the line is only whitespace (std::out_of_range at 0x00842678)".to_owned());
+    };
+    let end = expanded[first..].find(SPACE).map_or(expanded.len(), |k| first + k);
+    let word = &expanded[first..end];
+    let rest = expanded[end..]
+        .find(|c| !SPACE.contains(&c))
+        .map_or("", |k| &expanded[end + k..]);
+    let answer = match word.to_ascii_lowercase().as_str() {
+        // 0x00616A90: answers its line. The module's resources are not cached here (the host reads the install's on
+        // each load), so there is nothing to refresh [I: the refresh itself was not read].
+        "refreshmoduleresources" => "Module Resources Refreshed".to_owned(),
+        // 0x00616C70: the answer is first the usage; with a non-empty argument (0x004C0E80) and the party's
+        // inventory (party +0x20C) the argument's int (ForScript_StringToInt) is learnt (`Inventory::LearnRecipe`
+        // 0x007408B0: appended unless known) and the answer is "Added recipe %d".
+        "addrecipe" => {
+            if rest.is_empty() || game.world.get(game.world.party()).is_none() {
+                "AddRecipe [recipe ID]".to_owned()
+            } else {
+                let id = crate::scripting::strings::wcstol(rest);
+                let party = game.world.party();
+                crate::game::crafting::learn_recipe(game.world, party, id);
+                format!("Added recipe {id}")
+            }
+        }
+        // 0x006D8130 (read here, GOG): the script is the argument up to its first whitespace; "<it>.ncs" not found
+        // (Resources::Find 0x004C5E40 at 0x006D8277) answers "Failure: No such script" (0x00B11444); else it is run
+        // at once (`CVirtualMachine::RunScript` 0x00A31E70 at 0x006D8409) on the controlled creature
+        // (`[[app+0xD0]+0x5C]`, valid when not -1), with no event, and the answer is "Success" (0x00ADE42C)
+        // whatever the run did. With no module (0x005D4FC0) it answers "FAILURE" (0x00B03B0C), which a running
+        // script never meets. Before the run, the text after the script's name is written to the module's local
+        // string `RUNSCRIPT_VAR` (`ForScript_SetLocalString` 0x00703E30 at 0x006D83ED, on the module's table
+        // +0x394): the argument from the first character that is not whitespace (0x004C10C0 at 0x006D8356) after
+        // the name's end, to the argument's end (0x006D8371), "" (0x00ADEF14 at 0x006D839A) where there is none;
+        // with no whitespace in the argument the search starts at 0 (0x006D833F), so the text is the whole
+        // argument, the name itself. The write's create flag is 0 (0x006D83D1; `FindOrCreateVariable` 0x00703BF0
+        // adds a record only with it set), so only a module that already has the variable takes it, marked changed
+        // (the flag 1 at 0x006D83CF, the record's +0x10).
+        "runscript" => {
+            let name_end = rest.find(SPACE);
+            let name = &rest[..name_end.unwrap_or(rest.len())];
+            let from = name_end.unwrap_or(0);
+            let text = rest[from..]
+                .find(|c| !SPACE.contains(&c))
+                .map_or("", |k| &rest[from + k..]);
+            let caller = crate::game::party::selection::controlled(game.world.party_state());
+            let found = game.scripts.as_deref_mut().and_then(|scripts| scripts.load(name));
+            match found {
+                None => "Failure: No such script".to_owned(),
+                Some(script) => {
+                    let module = game.world.module();
+                    if let Some(module) = game
+                        .world
+                        .script_state_mut(module)
+                        .filter(|module| module.locals.strings.contains_key(RUNSCRIPT_VAR))
+                    {
+                        module.locals.strings.insert(RUNSCRIPT_VAR.to_owned(), text.to_owned());
+                    }
+                    let result = crate::scripting::delivery::nested(game, None, |inner| {
+                        let mut machine = Machine::default();
+                        machine.caller = caller;
+                        machine.run(&script, inner)
+                    });
+                    result.map_err(|e| format!("in {e}"))?;
+                    "Success".to_owned()
+                }
+            }
+        }
+        _ if quiet => String::new(),
+        _ => format!("ERROR: Cannot execute function \"{line}\""),
+    };
+    if !quiet {
+        game.print(format!("console: {line}: {answer}"));
+    }
+    Ok(answer)
 }
 
 #[cfg(test)]
