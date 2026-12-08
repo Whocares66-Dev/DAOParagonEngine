@@ -14,6 +14,8 @@ use bevy::prelude::*;
 use paragon_core::conversation::dialogue_mode::Reply;
 use paragon_core::conversation::dialogue_mode::{DialogueMode, SkipDialog};
 use paragon_core::conversation::participants::{Participants, Released};
+use paragon_core::game_modes::game_mode_controller::GameModeController;
+use paragon_core::gui::ModeData;
 use paragon_formats::conversation::{Conversation, Line};
 
 /// The dialogue mode: core's, and the install's reading of the active conversation's file.
@@ -67,19 +69,19 @@ impl Dialogue {
         }
         let install = world.resource::<crate::world::level::Install>().0.clone();
         let talks = world.get_resource::<Talks>().cloned().unwrap_or_default();
-        world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
-            let mut scripts = Installed {
-                install: &install,
-                cache: &mut cache,
-                talks: Some(&talks),
-            };
-            let files = InstallFiles {
-                install: &install,
-                talks: &talks,
-            };
-            self.mode
-                .stop(crate::scripting::rules::rules_mut(world), &mut scripts, &files);
-        });
+        // ScriptCache clones share the loaded scripts. The stop can release participants and run an end action.
+        let mut cache = world.resource::<crate::scripting::ScriptCache>().clone();
+        let mut scripts = Installed {
+            install: &install,
+            cache: &mut cache,
+            talks: Some(&talks),
+        };
+        let files = InstallFiles {
+            install: &install,
+            talks: &talks,
+        };
+        self.mode
+            .stop(crate::scripting::rules::rules_mut(world), &mut scripts, &files);
         self.source = None;
     }
 
@@ -315,7 +317,20 @@ pub struct OpenAt(pub Option<u32>);
 /// taken in the world loaded, its owner's id another object's there. That the engine's load drops the controller's
 /// waiting requests is inferred (#169): a request's owner is an object of the module the load replaces.
 pub fn let_go_requests(world: &mut World) {
-    paragon_core::world::World::from_ecs_mut(world).drop_conversations();
-    world.resource_mut::<Messages<StartConversation>>().clear();
-    world.resource_mut::<OpenAt>().0 = None;
+    if world
+        .resource::<GameModeController>()
+        .requests()
+        .iter()
+        .any(|request| matches!(request.data, Some(ModeData::Conversation(_))))
+    {
+        crate::scripting::rules::rules_mut(world).drop_conversations();
+    }
+    let mut messages = world.resource_mut::<Messages<StartConversation>>();
+    if !messages.is_empty() {
+        messages.clear();
+    }
+    world
+        .resource_mut::<OpenAt>()
+        .map_unchanged(|open| &mut open.0)
+        .set_if_neq(None);
 }

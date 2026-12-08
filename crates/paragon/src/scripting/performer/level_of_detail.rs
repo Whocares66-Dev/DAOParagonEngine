@@ -1,6 +1,5 @@
 //! The creatures' level of detail bands and the scene's fades.
 
-use crate::conversation::cutscene::Playing;
 use crate::scripting::{Draws, rules};
 use crate::vector::ToCore;
 use crate::vector::ToGlam;
@@ -81,15 +80,20 @@ pub(in crate::scripting) fn lod_bands(
     if update {
         let playing = scene.cut.as_ref().and_then(|c| c.playing.as_ref());
         let dialogue_playing = scene.dialogue.as_ref().is_some_and(|d| d.is_playing());
-        let bound = playing
-            .filter(|_| mode == GameMode::Cutscene || (mode == GameMode::Dialog && !dialogue_playing))
-            .map_or_else(Vec::new, Playing::bound_objects);
+        let bound = playing.filter(|_| mode == GameMode::Cutscene || (mode == GameMode::Dialog && !dialogue_playing));
+        if let Some(cut) = bound {
+            if pass.bound.iter().copied().ne(cut.bound_object_ids()) {
+                pass.bound = cut.bound_objects();
+            }
+        } else {
+            pass.bound.clear();
+        }
         for (entity, id) in &bindings.held {
-            if !bound.contains(&id.0) {
+            if !pass.bound.contains(&id.0) {
                 commands.entity(entity).remove::<SceneBound>();
             }
         }
-        for id in bound {
+        for &id in &pass.bound {
             if let Some(entity) = bindings.objects.entity(id)
                 && !bindings.held.contains(entity)
             {
@@ -128,7 +132,7 @@ pub(in crate::scripting) fn lod_bands(
     }
     if eye.is_none() && !jumped {
         if let Some(copied) = copy {
-            bindings.origin.0 = Some(copied.core());
+            bindings.origin.set_if_neq(LayoutOrigin(Some(copied.core())));
         }
         return;
     }
@@ -165,6 +169,7 @@ type ShownFigure = (Option<(i32, i32)>, Vec3);
 #[derive(Default)]
 pub(in crate::scripting) struct LodPass {
     asked: bool,
+    bound: Vec<u32>,
     chunk_origin: ChunkOrigin,
     cut_seen: Option<String>,
     line_seen: Option<(String, u32)>,
@@ -194,7 +199,6 @@ impl BandClassifier {
             self.manager.ask();
         }
         // Applying a band updates the AI level and can reapply an object's effects. Keep those mutations in core.
-        let world = rules::rules_mut(world);
         let manager = &mut self.manager;
         let shown = &update.shown;
         let sizes = &mut self.sizes;
@@ -252,8 +256,11 @@ impl BandClassifier {
         let mut from_origin =
             |w: &paragon_core::world::World| paragon_core::game::performing::update_origin(w).map(|eye| gather(w, eye));
         if let Some(eye) = update.eye {
-            *world.layout_origin_mut() = Some(eye);
-            crate::scripting::install_data::with_install_data(world, install, |f| {
+            world.resource_mut::<LayoutOrigin>().set_if_neq(LayoutOrigin(Some(eye)));
+        }
+        let rules = rules::rules_mut(world);
+        if update.eye.is_some() {
+            crate::scripting::install_data::with_install_data(rules, install, |f| {
                 manager.update(&mut f.game, cx.game_dt, cx, &mut from_origin, 0, &mut clock);
                 if update.force {
                     manager.update(&mut f.game, 1000.0, cx, &mut from_origin, 0, &mut clock);
@@ -261,10 +268,13 @@ impl BandClassifier {
             });
         }
         if let Some(copied) = update.copied {
-            *world.layout_origin_mut() = Some(copied);
+            rules
+                .ecs_mut()
+                .resource_mut::<LayoutOrigin>()
+                .set_if_neq(LayoutOrigin(Some(copied)));
         }
         if update.jumped {
-            crate::scripting::install_data::with_install_data(world, install, |f| {
+            crate::scripting::install_data::with_install_data(rules, install, |f| {
                 manager.update(
                     &mut f.game,
                     1000.0,

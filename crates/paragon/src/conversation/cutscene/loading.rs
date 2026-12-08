@@ -133,9 +133,10 @@ pub(crate) fn load(
     if !asked.0.is_empty() {
         drain_asked(&mut asked, &mut controller, &install.0, shown.0.is_some());
     }
-    let Some(request) = conversation.cutscene_mode.take_request() else {
+    let Some(request) = conversation.bypass_change_detection().cutscene_mode.take_request() else {
         return;
     };
+    conversation.set_changed();
     // A line's cut still held by a conversation that has just ended is let go first. The controller only
     // takes a new script cut after the one playing has finished.
     let old = cutscenes.playing.take();
@@ -160,7 +161,7 @@ pub(crate) fn load(
                 if let Some(old) = old {
                     release_line(world, &mut later, old, None);
                 }
-                seam::rules_mut(world).mark_cutscene_finished();
+                mark_finished(world);
                 later.apply(world);
             });
         }
@@ -233,7 +234,7 @@ pub(super) fn finish(
     world: &mut World,
     area_shown: bool,
 ) {
-    if seam::rules_mut(world).mark_cutscene_finished() {
+    if mark_finished(world) {
         *finished = Some(playing);
         return;
     }
@@ -248,6 +249,17 @@ pub(super) fn finish(
         }
         .end_cutscene(world);
     });
+}
+
+fn mark_finished(world: &mut World) -> bool {
+    if world.resource::<GameModeController>().mode() != GameMode::Cutscene {
+        return false;
+    }
+    // Core owns the finished flag that the mode controller reads.
+    if !world.resource::<ConversationState>().cutscene_mode.is_finished() {
+        seam::rules_mut(world).mark_cutscene_finished();
+    }
+    true
 }
 
 /// `GameModeCutscene::Leave` (0x00692450) from the player's teardown to its end script, as the controller's switch

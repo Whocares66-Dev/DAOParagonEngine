@@ -25,6 +25,8 @@ use bevy::prelude::*;
 use paragon_core::gui::{Interface, mode_effects::LoadKind};
 use paragon_core::world::area_list::ModuleLists;
 use paragon_core::world::resources::AreaListIndex;
+use paragon_core::world::state::timer::WorldClock;
+use paragon_core::world::transition::Arrival;
 
 pub(crate) use loading::update_loading_mode;
 
@@ -146,11 +148,15 @@ fn load_area(world: &mut World, tag: &str, waypoint: &str) {
         .map(String::as_str);
     let same_list = paragon_core::world::transition::same_list(current_list, next_list);
     info!("area transition: list {current_list:?} to {next_list:?}");
-    world.resource_mut::<crate::ui::loadscreen::LoadScreen>().next = if same_list {
+    let next = if same_list {
         crate::ui::loadscreen::Kind::Light
     } else {
         crate::ui::loadscreen::Kind::Town
     };
+    world
+        .resource_mut::<crate::ui::loadscreen::LoadScreen>()
+        .map_unchanged(|screen| &mut screen.next)
+        .set_if_neq(next);
     // The remote control answers while the load holds the main thread (#207).
     #[cfg(feature = "remote")]
     let gate = crate::remote::status::LoadGate::open(world);
@@ -164,7 +170,7 @@ fn load_area(world: &mut World, tag: &str, waypoint: &str) {
         warn!("area transition: the controlled creature's exit: {e}");
     }
     // The swap's step 1 pauses the game once the party has left (`UpdateAreaListSwap` 0x006C8800, 0x006C8B15).
-    if !same_list {
+    if !same_list && !world.resource::<WorldClock>().paused() {
         rules::rules_mut(world).update_area_list_swap_begin();
     }
     // Within the list in memory nothing is written or let go (the light loading, state 5): the area left keeps its
@@ -244,8 +250,9 @@ fn load_area(world: &mut World, tag: &str, waypoint: &str) {
     }
     // The hero where the transition put it: a teleport a script or a cutscene's end told of it (World::is_placed)
     // belongs to the area left, and is let go.
-    let mut heroes = world.query_filtered::<&Transform, With<Player>>();
-    let hero_pose = heroes.iter(world).next().copied();
+    let hero_pose = world
+        .run_system_cached(arrival_hero_pose)
+        .expect("arrival hero can be read");
     // The party's other members come along, placed by `paragon_core::world::transition::place_party` (the engine's
     // arrival formation, PlaceParty 0x006C73C0); the nearest safe place about each slot is found here, on the walk grid
     // and the ground.
@@ -254,7 +261,7 @@ fn load_area(world: &mut World, tag: &str, waypoint: &str) {
     let tables = as_data(data.as_ref()).unwrap_or(&paragon_core::game::NoTables);
     let ground = crate::movement::ground::Ground::walk_of(world).cloned();
     let (at, turn) = start;
-    let arrival = paragon_core::world::transition::Arrival {
+    let arrival = Arrival {
         at: at.core(),
         right: (turn * Vec3::X).core(),
         ahead: (turn * Vec3::Y).core(),
@@ -290,24 +297,21 @@ fn load_area(world: &mut World, tag: &str, waypoint: &str) {
     });
     // `UpdateLightLoading` sets the loading mode's LOD gate right after `PlaceParty` (0x006C8650); the swap's steps
     // 0xD and 0xE set none and unpause the game (`UpdateAreaListSwap` 0x006C8800).
-    if same_list {
-        world.resource_mut::<Interface>().loading_lod = true;
-    } else {
+    if !same_list {
         // Training can refuse the unpause and send the popup refresh through the rules.
         rules.update_area_list_swap_end();
     }
-    // The pool's members in the party play the pause row (`CCCreature::Play(1, 1.0, 0x00AFF63C, 1)`, PlaceParty
-    // 0x006C7511).
-    for object in played {
-        world.write_message(crate::scripting::performer::play_rows::PlayRow { object, row: 1 });
-    }
     world
-        .run_system_cached_with(aim_arrival_camera, start)
-        .expect("arrival camera system can run");
+        .run_system_cached_with(show_arrival, (start, same_list, played))
+        .expect("arrival presentation can run");
     #[cfg(feature = "remote")]
     if let Some(gate) = gate {
         gate.close(world);
     }
+}
+
+fn arrival_hero_pose(heroes: Query<&Transform, With<Player>>) -> Option<Transform> {
+    heroes.iter().next().copied()
 }
 
 /// Let the level go before querying for hero drawings that survived outside its root.
@@ -326,11 +330,27 @@ pub(crate) fn despawn_entities<F: QueryFilter + 'static>(entities: Query<Entity,
     }
 }
 
-/// Put the free camera behind the arrival. The explore camera covers it from the next frame.
-fn aim_arrival_camera(
-    In((at, turn)): In<(Vec3, Quat)>,
+/// Hand the party's pause row to the drawings and put the free camera behind the arrival.
+/// The explore camera covers it from the next frame.
+fn show_arrival(
+    In(((at, turn), light_load, played)): In<((Vec3, Quat), bool, Vec<u32>)>,
+    mut interface: ResMut<Interface>,
+    mut rows: Option<MessageWriter<crate::scripting::performer::play_rows::PlayRow>>,
     mut cameras: Query<(&mut Transform, Option<&mut FreeCameraState>), With<crate::render::render_path::PathCamera>>,
 ) {
+    if light_load && !interface.loading_lod {
+        interface.loading_lod = true;
+    }
+    // `CCCreature::Play(1, 1.0, 0x00AFF63C, 1)`, PlaceParty 0x006C7511.
+    if !played.is_empty()
+        && let Some(rows) = rows.as_mut()
+    {
+        rows.write_batch(
+            played
+                .into_iter()
+                .map(|object| crate::scripting::performer::play_rows::PlayRow { object, row: 1 }),
+        );
+    }
     let facing = turn * Vec3::Y;
     let target = crate::coords::to_bevy(at + Vec3::Z * 1.2);
     let behind = Vec3::new(-facing.x, 0.0, facing.y).normalize_or(Vec3::Z) * 5.0;

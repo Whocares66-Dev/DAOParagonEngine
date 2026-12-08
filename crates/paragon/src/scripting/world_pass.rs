@@ -26,13 +26,19 @@ use bevy::prelude::*;
 use paragon_core::ai::ai_slice::SliceState;
 use paragon_core::frame::{CreatureHost, FrameRun, HostPart};
 use paragon_core::scripting::events::Dispatched;
+use paragon_core::world::ActiveHero;
+use paragon_core::world::objects::door::door_blocks_sight;
+use paragon_core::world::resources::{AreaObjects, ReleasedWalkers};
+use paragon_core::world::rooms::Door;
 use paragon_core::world::state::death_effect::Deaths;
+use paragon_core::world::state::object::{Object, place::Place};
+use paragon_core::world::state::object_table::Objects;
 use paragon_core::world::state::timer::WorldClock;
 
 /// The creature whose turn it is in the world pass, its entity (none for a creature with no body), and its turn: what
 /// of its update runs, which the systems of its schedules take as decided and do not test again. A step that acts on
 /// another creature (an interaction's partner) finds its entity by id ([`super::ObjectDrawings`]).
-#[derive(Resource, Default, Debug)]
+#[derive(Resource, Default, Debug, PartialEq, Eq)]
 pub(crate) struct PassCreature {
     pub id: u32,
     pub entity: Option<Entity>,
@@ -95,34 +101,69 @@ pub(crate) fn schedule(label: impl ScheduleLabel) -> Schedule {
     schedule
 }
 
-fn client_walkers(world: &mut World, drawings: &mut QueryState<&super::Draws, With<crate::world::level::Walker>>) {
+fn client_walkers(
+    mut commands: Commands,
+    time: Option<Res<Time>>,
+    drawings: Query<&super::Draws, With<crate::world::level::Walker>>,
+    mut access: ParamSet<(&World, (Option<ResMut<ReleasedWalkers>>, Option<ResMut<ClientWalkers>>))>,
+    mut dead: Local<HashSet<u32>>,
+) {
     // A client pass run on its own can place drawings without advancing the game clock.
-    world.init_resource::<Time>();
-    if !rules::has_rules(world) {
-        return;
+    if time.is_none() {
+        commands.init_resource::<Time>();
     }
-    let released = rules::rules_mut(world).take_released_walkers();
-    world.init_resource::<ClientWalkers>();
-    world.resource_scope(|world, mut walkers: Mut<ClientWalkers>| {
-        walkers.released = released;
-        walkers.dead.clear();
+    {
+        let world = access.p0();
+        if !rules::has_rules(world) {
+            return;
+        }
+        dead.clear();
         let rules = rules::rules(world);
-        walkers.dead.extend(
+        dead.extend(
             drawings
-                .iter(world)
+                .iter()
                 .filter_map(|draws| draws.id(world))
                 .filter(|&id| rules.creature_dead(id)),
         );
-    });
+    }
+    let (mut released, walkers) = access.p1();
+    let released = released
+        .as_mut()
+        .filter(|released| !released.0.is_empty())
+        .map_or_else(Vec::new, |released| std::mem::take(&mut released.0));
+    if let Some(mut walkers) = walkers {
+        if !released.is_empty() || !walkers.released.is_empty() {
+            walkers.released = released;
+        }
+        if walkers.dead != *dead {
+            std::mem::swap(&mut walkers.dead, &mut dead);
+        }
+    } else {
+        commands.insert_resource(ClientWalkers {
+            released,
+            dead: std::mem::take(&mut *dead),
+        });
+    }
 }
 
-fn stance_health(world: &mut World) {
-    let drawing = world.get_resource::<PassCreature>().and_then(|pass| pass.entity);
-    let dead = rules::has_rules(world)
-        && drawing
-            .and_then(|e| super::objects::drawn_id(world, e))
-            .is_some_and(|id| rules::rules(world).creature_dead(id));
-    world.insert_resource(StanceDead(dead));
+fn stance_health(
+    mut commands: Commands,
+    pass: Option<Res<PassCreature>>,
+    mut access: ParamSet<(&World, Option<ResMut<StanceDead>>)>,
+) {
+    let dead = {
+        let world = access.p0();
+        rules::has_rules(world)
+            && pass
+                .and_then(|pass| pass.entity)
+                .and_then(|entity| super::objects::drawn_id(world, entity))
+                .is_some_and(|id| rules::rules(world).creature_dead(id))
+    };
+    if let Some(stance) = access.p1() {
+        stance.map_unchanged(|stance| &mut stance.0).set_if_neq(dead);
+    } else {
+        commands.insert_resource(StanceDead(dead));
+    }
 }
 
 /// One of a creature's schedules run, its time kept for the slice's profile (`PARAGON_SLICE_PROFILE`) under the
@@ -160,6 +201,7 @@ fn begin(world: &mut World) -> FrameRun {
 /// Storage reused across the script dispatches within and between frames.
 #[derive(Default)]
 pub(crate) struct FrameTrace {
+    doors: Vec<Door>,
     dying: Vec<u32>,
     finished: Vec<(u32, String)>,
 }
@@ -201,36 +243,53 @@ impl CreatureHost for Host<'_> {
 
 /// The doors registered in the hero's area, each as it stands, which the room walk of perception's sight passes through
 /// (core's `World::area_doors`).
-fn doors(world: &World) -> Vec<paragon_core::world::rooms::Door> {
-    let rules = rules::rules(world);
-    let Some(hero_area) = rules.place(rules.hero()).map(|h| h.area) else {
-        return Vec::new();
-    };
+fn read_doors(world: &World, doors: &mut Vec<Door>) {
     let Some(install) = world.get_resource::<crate::world::level::Install>() else {
-        return Vec::new();
+        doors.clear();
+        return;
     };
+    let objects = world.resource::<Objects>();
+    let hero = objects.entity(world.resource::<ActiveHero>().0);
+    let rooms = hero
+        .and_then(|entity| world.get::<Place>(entity))
+        .and_then(|place| world.resource::<AreaObjects>().rooms(place.area));
     let data = crate::scripting::install_data::InstallData::new(&install.0, None);
-    rules.area_doors(hero_area, &data)
+    paragon_core::world::rooms::collect_doors(rooms, doors, |id| {
+        let entity = objects.entity(id)?;
+        world.get::<Object>(entity)?;
+        Some(door_blocks_sight(
+            world.get(entity),
+            world.get(entity),
+            world.get(entity),
+            Some(&data),
+        ))
+    });
 }
 
 /// Core's steps of the frame up to its next host part ([`FrameRun::next`]), over the game with the install's scripts
 /// and the level's rooms and sight; what they ran logged and traced, and a death they finished traced as the queued
 /// events are.
 fn next(world: &mut World, run: &mut FrameRun, trace: &mut FrameTrace) -> Option<HostPart> {
-    let doors = doors(world);
-    trace.dying.clear();
-    trace
-        .dying
-        .extend(world.resource::<Deaths>().dying.iter().map(|d| d.creature));
+    read_doors(world, &mut trace.doors);
+    let tracing = world.contains_resource::<ScriptTrace>();
+    if tracing {
+        trace.dying.clear();
+        trace
+            .dying
+            .extend(world.resource::<Deaths>().dying.iter().map(|d| d.creature));
+    }
     // The area's scene, shared (`Arc`), held for the call.
     let scene = world.get_resource::<crate::movement::ground::Ground>().cloned();
     let host = Host {
         ground: scene.as_ref().and_then(crate::movement::ground::Ground::walk),
         scene: scene.as_ref(),
-        doors: &doors,
+        doors: &trace.doors,
     };
     let mut done = Dispatched::default();
     let part = rules::with_game(world, |f| run.next(f, &host, &mut done)).flatten();
+    if !tracing {
+        return part;
+    }
     // A death the update finished is DEATH (4) delivered by the host, not through the queue: traced as the queued ones
     // are.
     let rules = rules::rules(world);
@@ -267,7 +326,7 @@ fn host_part(world: &mut World, part: HostPart) {
         HostPart::Twitch(turn) | HostPart::Statue(turn) | HostPart::Step(turn) => turn,
     };
     let entity = super::objects::drawing_in(world, turn.id);
-    world.insert_resource(PassCreature {
+    world.get_resource_or_init::<PassCreature>().set_if_neq(PassCreature {
         id: turn.id,
         entity,
         turn,
@@ -308,6 +367,36 @@ pub(crate) fn world_frame(world: &mut World, mut trace: Local<FrameTrace>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn movement_sees_released_walkers_in_the_same_pass() {
+        let mut made = paragon_core::world::World::default();
+        let creature = made.add(
+            paragon_core::world::state::object::ObjectType::Creature,
+            "walker",
+            "",
+            made.module(),
+            paragon_core::math::Vec3::ZERO,
+        );
+        let dead = made.creature_dead(creature);
+        made.ecs_mut().resource_mut::<ReleasedWalkers>().0.push(creature);
+
+        let mut app = App::new();
+        rules::rules_into(app.world_mut(), made);
+        super::super::objects::spawn_drawing(app.world_mut(), creature, crate::world::level::Walker::default());
+        let read = move |walkers: Res<ClientWalkers>, _time: Res<Time>, mut first: Local<bool>| {
+            assert_eq!(walkers.dead.contains(&creature), dead);
+            if *first {
+                assert!(walkers.released.is_empty());
+            } else {
+                assert_eq!(walkers.released, [creature]);
+                *first = true;
+            }
+        };
+        app.add_systems(Update, (client_walkers, read).chain());
+        app.update();
+        app.update();
+    }
 
     /// A mark a host part's system leaves on the creature whose turn it is.
     #[derive(Component)]
