@@ -191,56 +191,35 @@ impl TreeLevels {
     }
 }
 
-/// A tree's part of an instance, kept at the instance's level of detail by [`tree_levels`]: its
-/// near and far squared (0x0052E260) and its tree's levels.
+/// A tree's part of an instance, locked to maximum detail (`level = 1.0`) by [`tree_levels`].
 #[derive(Component)]
 pub struct TreeLod {
-    pub(super) near2: f32,
-    pub(super) far2: f32,
     /// The instance's wind in the MeshTag's high bits ([`wind_tag`]).
     pub(super) wind: u32,
     pub(super) slot: LodSlot,
     pub(super) levels: Arc<TreeLevels>,
 }
 
-/// Each instance's level of detail as the engine takes it each frame (0x00536010): 1 within near, 0 past far, between
-/// them 1 - (d² - near²)/(far² - near²), d the eye's distance from the tree's foot. near² and far² are multiplied by
-/// the squared factor [`apply_tree_camera`] keeps (0x00BF73F8, 0x0052E8F0). Each part then shows the mesh of its level,
-/// or none, and gives the shader its alpha reference or fade by its MeshTag (dao_tree.wesl). A cut-away tree is not
-/// hidden here: [`tree_cut_fade`] dims it.
-fn tree_levels(
-    cameras: Query<&GlobalTransform, With<PathCamera>>,
-    factor: Res<TreeLodFactor>,
-    mut parts: Query<(&TreeLod, &GlobalTransform, &mut Mesh3d, &mut Visibility, &mut MeshTag)>,
-) {
-    let Some(eye) = cameras.iter().next() else {
-        return;
-    };
-    let eye = eye.translation();
-    let scale = factor.squared;
-    // Camera/LOD reads are shared; each part writes only its own components.
-    parts
-        .par_iter_mut()
-        .for_each(|(lod, at, mut mesh, mut visibility, mut tag)| {
-            let d2 = at.translation().distance_squared(eye);
-            let (near2, far2) = (lod.near2 * scale, lod.far2 * scale);
-            let level = 1.0 - ((d2 - near2) / (far2 - near2)).clamp(0.0, 1.0);
-            match lod.levels.part(lod.slot, level) {
-                Some((handle, value)) => {
-                    if mesh.0 != *handle {
-                        mesh.0 = handle.clone();
-                    }
-                    visibility.set_if_neq(Visibility::Inherited);
-                    let packed = lod_tag(value) | lod.wind;
-                    if tag.value != packed {
-                        tag.value = packed;
-                    }
+/// Locks newly spawned tree parts to maximum detail (`level = 1.0`) with zero distance-based LOD
+/// swapping, leaf fade-out, or billboard transitions.
+pub(super) fn tree_levels(mut parts: Query<(&TreeLod, &mut Mesh3d, &mut Visibility, &mut MeshTag), Added<TreeLod>>) {
+    for (lod, mut mesh, mut visibility, mut tag) in &mut parts {
+        match lod.levels.part(lod.slot, 1.0) {
+            Some((handle, value)) => {
+                if mesh.0 != *handle {
+                    mesh.0 = handle.clone();
                 }
-                None => {
-                    visibility.set_if_neq(Visibility::Hidden);
+                visibility.set_if_neq(Visibility::Inherited);
+                let packed = lod_tag(value) | lod.wind;
+                if tag.value != packed {
+                    tag.value = packed;
                 }
             }
-        });
+            None => {
+                visibility.set_if_neq(Visibility::Hidden);
+            }
+        }
+    }
 }
 
 /// Updates each billboard material's `sun_color.w` from [`billboard_weight`] when the inputs may have changed.

@@ -270,7 +270,6 @@ pub(crate) fn char_gen_screenshot(
                     skins: &skins,
                     meshes: &meshes,
                     materials: &materials,
-                    models: &models,
                 };
                 let pair = Pair {
                     root: copy.source,

@@ -2,22 +2,19 @@
 
 mod appearance;
 mod equipment;
-mod lod;
 
 pub use appearance::{appearance_height, appearance_size, creature_look};
 pub use equipment::{MAIN_HAND_SLOT, Weapons, Wielded};
 
 use self::appearance::{Appearance, load_appearance};
 use self::equipment::draw_weapons;
-use self::lod::draw_lower_lods;
 use crate::world::level::lights::ObjectLighting;
 use crate::world::level::loader::Loader;
-use crate::world::level::model_tree::{Assembly, spawn_draw_model, spawn_model_tree};
+use crate::world::level::model_tree::{Assembly, spawn_model_tree};
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::animation::trees::TreeSet;
-use paragon_core::rendering::model_node::level_bit;
 
 pub(super) struct Creature {
     /// Its figure's entity (`figure::FigureOf`): what holds entities of its parts is a component of it.
@@ -99,7 +96,6 @@ pub(super) fn spawn_creature(
         gender,
         weapons,
         body,
-        lod_undrawn,
         animation_scale,
     } = load_appearance(loader, file, look, &mut assembly);
     let body_node = commands
@@ -113,7 +109,7 @@ pub(super) fn spawn_creature(
         ))
         .id();
     let mut drawn = 0;
-    // Each mesh drawn and the levels of detail it is drawn at (model_lod.rs).
+    // All max-LOD (LOD0) meshes drawn for this figure (model_lod.rs).
     let mut lods = Vec::with_capacity(models.len() + weapons.len());
     for (i, model) in models.iter().enumerate() {
         // Its physics file, for the effects whose particles are born on the creature (vfx.rs).
@@ -138,51 +134,7 @@ pub(super) fn spawn_creature(
             &mut assembly,
             i == 0,
         );
-        let start = lods.len();
-        lods.extend(assembly.meshes.drain(..).map(|mesh| (mesh, 0)));
-        let base = start..lods.len();
-        // The part's files at levels 2 and 3, each spawned as a part over the skeleton's bones, its meshes drawn at
-        // the levels it serves. A head part's lower files take the morph as its level 0 file does, by mesh node name
-        // (`Assembly::parameters`, `places`): in the engine a morph node's material parameters are set on the node at
-        // every level (0x005696E0, from ObjectNodeMesh's slot 20, 0x0055B540), but its vertices only where their count
-        // is the mesh's (0x0057D430: the node's count against the chunk's +0x4C), which a lower head's never is
-        // (Morrigan's FaceM1: 2280 in hf_genfl_morrigan.mor, 594 in hf_uhm_basa_2), so a head further off has its
-        // model's own shape and the morph's textures, tints and bone offsets. The lower file's face bones are the
-        // level 0 head's: the engine loads the lower head anew with its own rest, taken here to be the level 0 head's
-        // (inferred, #169).
-        draw_lower_lods(
-            loader,
-            &lod_undrawn,
-            model,
-            base,
-            &mut lods,
-            |loader, file, drawable, lods| {
-                let model_key = crate::world::level::loader::ascii_lowercase(model);
-                let file_key = crate::world::level::loader::ascii_lowercase(file);
-                if let Some(tint) = assembly.item_tints.get(model_key.as_ref()).copied() {
-                    assembly.set_item_tint(file_key.as_ref(), tint);
-                }
-                if let Some(tint) = assembly.tints.get(model_key.as_ref()).copied() {
-                    assembly.tints.entry_ref(file_key.as_ref()).insert(tint);
-                }
-                assembly.head_part = false;
-                assembly.lower_head = i >= body;
-                drawn += spawn_draw_model(
-                    loader,
-                    commands,
-                    bindposes,
-                    body_node,
-                    file,
-                    lighting,
-                    animated_by,
-                    &mut assembly,
-                    false,
-                    Some(drawable),
-                );
-                assembly.lower_head = false;
-                lods.extend(assembly.meshes.drain(..).map(|mesh| (mesh, 0)));
-            },
-        );
+        lods.append(&mut assembly.meshes);
     }
     // The body's one Object: the skeleton's model with every other part merged into it, the head's among them (the head
     // base node is the Object's own, `Object::RegisterBoneNode` 0x00546D10), lit as one figure (render/lights.rs).
@@ -197,12 +149,6 @@ pub(super) fn spawn_creature(
         loader, commands, bindposes, body_node, file, look, lighting, &assembly, appearance, gender, weapons, &mut lods,
     );
     drawn += weapon_drawn;
-    // Drawn at level 0 until the first choice; the other levels' meshes hidden.
-    for &(mesh, levels) in &lods {
-        if levels & level_bit(0) == 0 {
-            commands.entity(mesh).insert(Visibility::Hidden);
-        }
-    }
     commands
         .entity(body_node)
         .insert(crate::creature::model_lod::ModelLods::new(lods));

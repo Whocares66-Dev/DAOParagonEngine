@@ -563,8 +563,6 @@ fn cut_tree(cutoff: f32, cut_away: bool, slots: &[LodSlot]) -> (World, Vec<Entit
             world
                 .spawn((
                     TreeLod {
-                        near2: 0.0,
-                        far2: 0.0,
                         wind: 0,
                         slot,
                         levels: levels.clone(),
@@ -1397,4 +1395,51 @@ fn cache_hashes_keep_existing_geometry_and_wind_keys() {
         cache_hash(wind.iter().flat_map(|v| v.to_bits().to_le_bytes())),
         0x4043_852a_6081_a6f9
     );
+}
+
+#[test]
+fn tree_levels_locks_new_trees_to_max_lod() {
+    use super::lod::TreeLod;
+    use bevy::mesh::MeshTag;
+
+    let mut app = App::new();
+    app.add_systems(Update, super::lod::tree_levels);
+    let (mut tree, _assets) = levels(LodValues::default());
+    tree.lods = vec![
+        sample(2, 200.0, 1.0), // far: low-detail branch + full billboard
+        sample(0, 84.0, 0.0),  // near / max LOD: LOD0 branch + no billboard
+    ];
+    let expected_branch = tree.branches[0].clone().unwrap();
+    let placeholder = tree.branches[2].clone().unwrap();
+    let shared = std::sync::Arc::new(tree);
+    let branch = app
+        .world_mut()
+        .spawn((
+            Mesh3d(placeholder.clone()),
+            Visibility::Hidden,
+            MeshTag::with_type::<TreeLod>(0),
+            TreeLod {
+                wind: 0x1234_0000,
+                slot: LodSlot::Branch,
+                levels: shared.clone(),
+            },
+        ))
+        .id();
+    let billboard = app
+        .world_mut()
+        .spawn((
+            Mesh3d(placeholder),
+            Visibility::Inherited,
+            MeshTag::with_type::<TreeLod>(0),
+            TreeLod {
+                wind: 0,
+                slot: LodSlot::Billboard,
+                levels: shared,
+            },
+        ))
+        .id();
+    app.update();
+    assert_eq!(app.world().get::<Mesh3d>(branch).unwrap().0, expected_branch);
+    assert_eq!(app.world().get::<Visibility>(branch), Some(&Visibility::Inherited));
+    assert_eq!(app.world().get::<Visibility>(billboard), Some(&Visibility::Hidden));
 }

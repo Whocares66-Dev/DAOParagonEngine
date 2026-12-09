@@ -10,10 +10,10 @@ use crate::render::{
     material::tree::{BILLBOARD_IMAGES, DaoTree, DaoTreeParams, TreePart},
     render_path::{AreaLook, PathMaterials, Vanilla},
 };
-use crate::vector::{ToCore, ToGlam};
+use crate::vector::ToGlam;
 use bevy::{mesh::MeshTag, platform::collections::HashMap, prelude::*};
 use paragon_assets::{Index, LevelLayout, Room};
-use paragon_core::rendering::tree_lod::{build_tree_forests, lod_distances, lod_size, wind_offset, wind_tag};
+use paragon_core::rendering::tree_lod::{build_tree_forests, lod_tag, wind_offset, wind_tag};
 use std::{path::Path, sync::Arc};
 
 /// The alpha reference of a tree's fronds and leaves at full detail, 84 of 255 (the model's +0x4C, set in
@@ -36,10 +36,9 @@ pub struct TreeAssets<'a> {
 
 /// A tree's parts, with what each is drawn from.
 struct Parts {
-    /// Each instance's LOD slots and their initial meshes.
-    slots: Vec<(LodSlot, Handle<Mesh>)>,
+    /// Each instance's max-LOD slots, their meshes, and their alpha tag value.
+    slots: Vec<(LodSlot, Handle<Mesh>, f32)>,
     levels: Arc<TreeLevels>,
-    half_extent: Vec3,
     bark: String,
     bark_normal: String,
     composite: String,
@@ -124,8 +123,8 @@ pub fn spawn(
             cut_away: !tree.collision.is_empty(),
             lods: tree.lods,
         };
-        // Two independently faded slots for both leaf cards and solid leaves; branches and fronds
-        // keep the DLL's alpha references, while the billboard uses its fade.
+        // Only spawn slots drawn at maximum detail (level = 1.0): skips billboards and lower-LOD-only
+        // leaf slots so trees stay at full detail at every distance without LOD swapping.
         let slots = [
             LodSlot::Branch,
             LodSlot::Frond,
@@ -137,8 +136,8 @@ pub fn spawn(
         ]
         .into_iter()
         .filter_map(|slot| {
-            let first = levels.meshes(slot).iter().flatten().next()?;
-            Some((slot, first.clone()))
+            let (mesh, alpha) = levels.part(slot, 1.0)?;
+            Some((slot, mesh.clone(), alpha))
         })
         .collect();
         parts.insert(
@@ -146,7 +145,6 @@ pub fn spawn(
             Parts {
                 slots,
                 levels: Arc::new(levels),
-                half_extent: tree.half_extent,
                 bark: texture_stem(&tree.bark),
                 bark_normal: texture_stem(&tree.bark_normal),
                 composite: texture_stem(&tree.composite),
@@ -203,10 +201,9 @@ pub fn spawn(
         }
         let tint = Vec4::from_array(tree.tint);
         let tint_key = tree.tint.map(f32::to_bits);
-        let (near, far) = lod_distances(lod_size(tree_parts.half_extent.core(), tree.scale), tree.draw_distance);
         let levels = &tree_parts.levels;
         let wind = wind_tag(assets.counter.next(), offset);
-        for &(slot, ref first) in &tree_parts.slots {
+        for &(slot, ref max_mesh, alpha) in &tree_parts.slots {
             let part = slot.part();
             let key = (part, tint_key);
             let materials = tree_parts
@@ -234,17 +231,14 @@ pub fn spawn(
                     )
                 })
                 .clone();
-            // Hidden until tree_levels gives it its level, in this frame's PostUpdate.
             commands.spawn((
                 Name::new(format!("tree {name}")),
                 transform,
-                Mesh3d(first.clone()),
+                Mesh3d(max_mesh.clone()),
                 materials,
-                Visibility::Hidden,
-                MeshTag::with_type::<TreeLod>(0),
+                Visibility::Inherited,
+                MeshTag::with_type::<TreeLod>(lod_tag(alpha) | wind),
                 TreeLod {
-                    near2: near * near,
-                    far2: far * far,
                     wind,
                     slot,
                     levels: levels.clone(),

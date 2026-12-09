@@ -13,7 +13,6 @@ use crate::world::level::loader::{DrawModel, Loader, ascii_lowercase};
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use std::sync::Arc;
 
 /// The bones of a character's skeleton by name in lower case: what its other parts are skinned
 /// to; and the vertices a head's morph places again, by mesh node name in lower case.
@@ -86,12 +85,8 @@ pub(super) struct Assembly<'a> {
     /// The head parts' own nodes by name in lower case (a jaw, the lips and lids the body does not have):
     /// the bones the face's animation moves (face.rs).
     pub(super) face_bones: HashMap<String, Entity>,
-    /// The mesh nodes drawn so far (those shown: not a neck's stump), for the level of detail's choice of which are
-    /// (model_lod.rs).
+    /// The mesh nodes drawn so far (those shown: not a neck's stump), kept on [`ModelLods`].
     pub(super) meshes: Vec<Entity>,
-    /// Whether the model being spawned is a head part's lower level (model_lod.rs), whose face bones are the level 0
-    /// head's (`face_bones`), so that the face's animation moves them alike.
-    pub(super) lower_head: bool,
     /// The node the model's Object tracks: the skeleton's first bone node (kind `node`) named
     /// [`ROOT_BONE`](paragon_core::rendering::scene_object::ROOT_BONE), case aside (`Object::RegisterBoneNode`
     /// 0x00546D10, called for every bone node by `ObjectNodeBoneBlueprint::Instantiate` 0x005B09A0).
@@ -103,18 +98,6 @@ pub(super) struct Assembly<'a> {
 pub(super) struct ItemTint {
     pub(super) colours: [Vec4; 10],
     pub(super) slot: Option<usize>,
-}
-
-impl Assembly<'_> {
-    pub(super) fn set_item_tint(&mut self, model: &str, tint: ItemTint) {
-        self.item_tints
-            .entry_ref(model)
-            .and_modify(|current| {
-                current.colours = tint.colours;
-                current.slot = tint.slot.or(current.slot);
-            })
-            .or_insert(tint);
-    }
 }
 
 /// A model's node tree spawned under `parent`, skinned where its mesh nodes use bones: each such
@@ -217,27 +200,6 @@ pub(super) fn spawn_draw_model(
     );
     assembly.meshes = drawn_meshes;
     drawn
-}
-
-/// Whether a part's file at a level of detail can be drawn as the game draws it: each of its meshes' materials drawn by
-/// a family the vanilla path has (the Ch2 family, Face2.psh, Hair2.psh); a part with one that is not is drawn with its
-/// level 0 file at every distance.
-pub(super) fn drawable_lod(loader: &mut Loader, file: &str) -> Option<Arc<DrawModel>> {
-    let model = loader.draw_model(file)?;
-    model
-        .nodes()
-        .iter()
-        .filter_map(|n| n.mesh.as_ref())
-        .all(|mesh| {
-            let lower = ascii_lowercase(&mesh.material);
-            let key = lower.strip_suffix(".mao").unwrap_or(&lower);
-            loader.object(key).is_none_or(|o| {
-                !matches!(o.vertex_shader.as_str(), "char2.vsh" | "hair2.vsh")
-                    || paragon_core::rendering::material_instance::character_variant(&o.pixel_shader).is_some()
-                    || matches!(o.pixel_shader.as_str(), "face2.psh" | "hair2.psh")
-            })
-        })
-        .then_some(model)
 }
 
 /// Lowercase a node without allocating a temporary for each mixed-case name.

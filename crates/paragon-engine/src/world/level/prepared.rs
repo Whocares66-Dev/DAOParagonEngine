@@ -39,7 +39,7 @@ fn prepare_creature(install: &Index, file: &str, look: Option<&paragon_assets::L
         None => crate::creature::character::has_template(install, file)
             .then(|| crate::creature::character::assemble(install, file)),
     };
-    let mut names: Vec<String> = match &parts {
+    let names: Vec<String> = match &parts {
         Some(Ok(p)) => p
             .skeleton
             .iter()
@@ -50,16 +50,6 @@ fn prepare_creature(install: &Index, file: &str, look: Option<&paragon_assets::L
             .collect(),
         _ => vec![file.to_owned()],
     };
-    let no_undrawn = paragon_core::rendering::model_node::LodUndrawn::default();
-    let undrawn = match &parts {
-        Some(Ok(p)) => &p.lod_undrawn,
-        _ => &no_undrawn,
-    };
-    for at0 in names.clone() {
-        for lod in [2, 3] {
-            names.extend(crate::creature::character::lod_file(install, undrawn, &at0, lod));
-        }
-    }
     let mut made = PreparedCreature {
         parts,
         models: Vec::new(),

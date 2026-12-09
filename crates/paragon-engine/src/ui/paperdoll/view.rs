@@ -56,7 +56,6 @@ pub(super) struct Figures<'w, 's> {
     materials: Query<'w, 's, &'static MeshMaterial3d<DaoCharacter>>,
     standards: Query<'w, 's, (), With<MeshMaterial3d<StandardMaterial>>>,
     skins: Query<'w, 's, &'static SkinnedMesh>,
-    models: crate::creature::figure::Figured<'w, 's, &'static crate::creature::model_lod::ModelLods>,
     locals: Query<'w, 's, &'static mut Transform, Without<Rig>>,
     rigs: Query<'w, 's, &'static mut Transform, With<Rig>>,
     rig: Option<Res<'w, crate::ui::portrait::PortraitRig>>,
@@ -128,7 +127,6 @@ pub(super) fn paperdoll(
         materials,
         standards,
         skins,
-        models,
         locals,
         mut rigs,
         rig,
@@ -205,7 +203,6 @@ pub(super) fn paperdoll(
             skins: &skins,
             meshes: &meshes,
             materials: &materials,
-            models: &models,
         };
         let pair = Pair {
             root,

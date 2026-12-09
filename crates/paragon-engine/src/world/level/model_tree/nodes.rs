@@ -36,13 +36,6 @@ pub(super) fn spawn_nodes(
             ..local
         };
         let rest = node.parent.map_or(Mat4::IDENTITY, |p| spawned[p].1) * posed.to_matrix();
-        if assembly.lower_head
-            && node.bone.is_some()
-            && let Some(&shared) = assembly.face_bones.get(key)
-        {
-            spawned.push((shared, rest));
-            continue;
-        }
         if !skeleton
             && node.bone.is_some()
             && let Some(&shared) = assembly.bones.get(key)
