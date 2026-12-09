@@ -182,6 +182,9 @@ fn frame_effects_run_after_bevy_bloom_and_before_tonemapping() {
     // Register `frame_effects` BEFORE `depth_of_field` to prove the build pass enforces the edge
     // regardless of insertion order.
     schedule.add_systems((
+        crate::render::gtao::gtao_pass
+            .before(bevy::post_process::bloom::bloom)
+            .in_set(Core3dSystems::PostProcess),
         frame_effect_systems(),
         bevy::post_process::bloom::bloom
             .before(tonemapping)
@@ -190,6 +193,12 @@ fn frame_effects_run_after_bevy_bloom_and_before_tonemapping() {
             .after(bevy::post_process::bloom::bloom)
             .before(tonemapping),
         tonemapping.in_set(Core3dSystems::PostProcess),
+        bevy::anti_alias::smaa::smaa
+            .after(tonemapping)
+            .in_set(Core3dSystems::PostProcess),
+        bevy::anti_alias::contrast_adaptive_sharpening::cas
+            .after(bevy::anti_alias::smaa::smaa)
+            .in_set(Core3dSystems::PostProcess),
         bevy::ui_render::ui_pass.after(Core3dSystems::PostProcess),
     ));
     schedule.initialize(&mut World::new()).expect("valid Core3d schedule");
@@ -201,12 +210,19 @@ fn frame_effects_run_after_bevy_bloom_and_before_tonemapping() {
             .position(|(key, _)| systems.contains(&key))
             .unwrap()
     };
+    let gtao = index(crate::render::gtao::gtao_pass.into_system_set().intern());
     let bloom = index(bevy::post_process::bloom::bloom.into_system_set().intern());
     let dof = index(depth_of_field.into_system_set().intern());
     let scene = index(frame_effects.into_system_set().intern());
     let tone = index(tonemapping.into_system_set().intern());
+    let smaa = index(bevy::anti_alias::smaa::smaa.into_system_set().intern());
+    let cas = index(
+        bevy::anti_alias::contrast_adaptive_sharpening::cas
+            .into_system_set()
+            .intern(),
+    );
     let ui = index(bevy::ui_render::ui_pass.into_system_set().intern());
-    assert!(bloom < dof && dof < scene && scene < tone && tone < ui);
+    assert!(gtao < bloom && bloom < dof && dof < scene && scene < tone && tone < smaa && smaa < cas && cas < ui);
 }
 
 #[test]

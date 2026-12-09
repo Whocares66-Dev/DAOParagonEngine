@@ -42,7 +42,7 @@
 // drawn from the figures alone and fitted to them as the game's are (shadow.rs). Not yet: the depth for depth of
 // field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, apply_fog, half_lambert_squared};
+import paragon_engine::render::shaders::dao_common::{game_axes, apply_fog, half_lambert_squared, dao_relief_factor, dao_calmed_exponent};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
 import paragon_engine::render::shaders::dao_shadow::sun_shadow_prefiltered;
@@ -274,13 +274,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         shadow = max(sun_shadow_prefiltered(p, near_cover, near_cover_sampler), back_face);
     }
     let lit_shadow = shadow * lightmap.a;
-    var colour = (lit * lightmap.a * lit_shadow + lightmap.rgb * mix(1.0, shadow, 0.15) + material.ambient.rgb) * albedo.rgb;
+    let relief = dao_relief_factor(n, geometric, material.sun_direction.xyz, material.sun_direction.w > 0.0);
+    var colour = (lit * lightmap.a * lit_shadow + lightmap.rgb * mix(1.0, shadow, 0.15) * relief + material.ambient.rgb) * albedo.rgb;
 
     // The specular: the layers' colours by the raw masks, the power in its w.
     let s = mask_a.x * material.specular[0] + mask_a.y * material.specular[1] + mask_a.z * material.specular[2]
         + mask_a.w * material.specular[3] + mask_a2.x * material.specular[4] + mask_a2.y * material.specular[5]
         + mask_a2.z * material.specular[6] + mask_a2.w * material.specular[7];
-    let power = 255.0 * s.w + 1.0;
+    let power = dao_calmed_exponent(255.0 * s.w + 1.0, n);
     let to_eye_unit = normalize(view.world_position - p);        // v6 normalised
     let half_vector = normalize(to_eye_unit - material.sun_direction.xyz);
     let n_dot_l = dot(n, -material.sun_direction.xyz);

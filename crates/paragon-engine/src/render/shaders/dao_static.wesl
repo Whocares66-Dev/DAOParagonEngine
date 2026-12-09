@@ -45,7 +45,7 @@
 // The sun's shadow maps (smpShadowPartition1 and 2) are read as the game reads them (dao_shadow.wesl),
 // drawn from the figures alone and fitted to them as the game's are (shadow.rs). Not yet: the depth for depth of field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, blinn_phong_light, apply_fog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, half_lambert_squared};
+import paragon_engine::render::shaders::dao_common::{game_axes, blinn_phong_light, apply_fog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, half_lambert_squared, dao_relief_factor, dao_calmed_exponent};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_functions::get_tag;
 import bevy_pbr::render::mesh_view_bindings::view;
@@ -283,7 +283,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let n = normalize(normal.z * geometric + normal.x * t + normal.y * b);
 
     let mask = textureSample(specular_texture, specular_sampler, uv);
-    let exponent = mask.a * 255.0 + 1.0;           // r1.w
+    let exponent = dao_calmed_exponent(mask.a * 255.0 + 1.0, n); // r1.w
 
     // The point lights: cos^2 of a quarter turn over the reach, by N.L, and a Blinn highlight.
     var diffuse = vec3<f32>(0.0);
@@ -337,14 +337,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // The lamps and sun count where the lightmap's alpha says the sun reached; the lightmap itself,
     // and the ambient colour, everywhere.
+    let relief = dao_relief_factor(n, geometric, material.sun_direction.xyz, material.sun_direction.w > 0.0);
     var ambient = material.ambient.rgb + dynamic_diffuse;
     if (prop) {
         // The probe in the game's space: Bevy's (x, y, z) is the game's (x, -z, y). Prop1.vsh works
         // per vertex on the vertex's normal; per pixel on the same normal here.
         let g = vec4<f32>(geometric.x, -geometric.z, geometric.y, 1.0);
-        ambient += instance_irradiance(idx, g);
+        ambient += instance_irradiance(idx, g) * relief;
     }
-    let total_diffuse = diffuse * shadow * lightmap.a + lightmap.rgb * lightmap_kept + ambient;
+    let total_diffuse = diffuse * shadow * lightmap.a + lightmap.rgb * lightmap_kept * relief + ambient;
 
     // The rim falloff the vertex shader works out (v4.w) from mml_vFalloffParams.
     let edge = 1.0 - dot(geometric, v);

@@ -14,6 +14,7 @@ pub(crate) mod frame_draw;
 pub(crate) mod frame_space;
 pub mod glow;
 pub mod grade;
+pub mod gtao;
 pub mod lights;
 pub mod material;
 pub(crate) mod material_fade;

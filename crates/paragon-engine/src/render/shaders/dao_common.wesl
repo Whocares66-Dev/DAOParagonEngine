@@ -116,3 +116,37 @@ fn tint_divide(colour: vec3<f32>, tint: vec4<f32>) -> vec3<f32> {
 fn game_axes(v: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(v.x, -v.z, v.y);
 }
+
+// Baked-lightmap & ambient-probe normal-map relief (from DAOElgaraShaders bake.hlsl).
+// Shapes flat baked lightmaps and per-vertex SH probes by how much the normal map tilts
+// toward overhead / sunward light, keeping flat surfaces at 1.0 to preserve authored brightness.
+@if(ENHANCED_RELIEF)
+fn dao_relief_factor(mapped_bevy: vec3<f32>, flat_bevy: vec3<f32>, sun_dir_bevy: vec3<f32>, has_sun: bool) -> f32 {
+    let mapped = normalize(game_axes(mapped_bevy));
+    let flat = normalize(game_axes(flat_bevy));
+    let to_sun = select(vec3<f32>(0.0), game_axes(-sun_dir_bevy), has_sun);
+    let light = normalize(vec3<f32>(to_sun.xy * 0.6, 1.0));
+    let relief = dot(mapped - flat, light);
+    return clamp(1.0 + 0.85 * relief, 0.45, 1.7);
+}
+@else
+fn dao_relief_factor(mapped_bevy: vec3<f32>, flat_bevy: vec3<f32>, sun_dir_bevy: vec3<f32>, has_sun: bool) -> f32 {
+    return 1.0;
+}
+
+// Geometric specular anti-aliasing (Tokuyoshi & Kaplanyan 2019).
+// Widens Blinn-Phong specular lobes where screen-space normal derivatives indicate sub-pixel
+// curvature, eliminating shimmering fireflies on grazing stone floors and armor bevels.
+@if(ENHANCED_RELIEF)
+fn dao_calmed_exponent(exponent: f32, n: vec3<f32>) -> f32 {
+    let dndx = dpdx(n);
+    let dndy = dpdy(n);
+    let variance = min(0.18, 0.25 * (dot(dndx, dndx) + dot(dndy, dndy)));
+    let alpha2 = 2.0 / (exponent + 2.0);
+    let filtered = clamp(alpha2 + variance, 2.0 / 258.0, 1.0);
+    return max(2.0 / filtered - 2.0, 1.0);
+}
+@else
+fn dao_calmed_exponent(exponent: f32, n: vec3<f32>) -> f32 {
+    return exponent;
+}

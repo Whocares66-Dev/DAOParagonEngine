@@ -1,8 +1,15 @@
-//! Modern Bevy post-processing and shadow enhancements over the vanilla HDR render path.
+//! Modern Bevy post-processing, lighting, filtering, and shadow enhancements over the vanilla HDR render path.
 //!
 //! Provides toggleable upgrades exposed natively on the Video tab of Dragon Age's Options menu
-//! (`ModOptionsTab::Video`) and via environment variables (`PARAGON_BLOOM`, `PARAGON_SHADOWS`,
-//! `PARAGON_DOF`) for live A/B comparison against the vanilla 2009 passes:
+//! (`ModOptionsTab::Video`) and via environment variables (`PARAGON_AO`, `PARAGON_AF`, `PARAGON_RELIEF`,
+//! `PARAGON_BLOOM`, `PARAGON_SHADOWS`, `PARAGON_DOF`, `PARAGON_SMAA`, `PARAGON_SHARPENING`) for live
+//! A/B comparison against the vanilla 2009 passes:
+//! - **Ambient Occlusion (XeGTAO)**: Multi-pass cosine-weighted horizon-based ambient occlusion running
+//!   on the main 3D view's depth buffer (MSAA-compatible) prior to bloom, with emissive protection.
+//! - **Anisotropic Filtering**: Up to 16× anisotropic texture filtering across 2D mipmapped linear
+//!   world/character/terrain textures, applied live on sampler updates.
+//! - **Normal-Map Relief & Specular AA**: Shapes baked lightmaps and per-vertex ambient probes by
+//!   tangent-space normal-map tilt and widens grazing specular lobes (Tokuyoshi–Kaplanyan 2019).
 //! - **HDR Bloom**: Bevy's energy-conserving mipchain bloom (`Bloom`) running on linear HDR prior
 //!   to DAO's color grading, replacing DAO's 7-tap `DABloom`.
 //! - **Sun Shadows**: Higher-resolution 2K/4K shadow maps with extended cascade reaches, 16-tap
@@ -10,29 +17,225 @@
 //! - **Depth of Field**: Bevy's physical hexagonal `Bokeh` or separable `Gaussian` depth of field
 //!   driven by DAO's live conversation/cutscene `da_dof` focus parameters, replacing DAO's
 //!   half-resolution 7-tap `da_dof`.
+//! - **SMAA**: Bevy's post-process Subpixel Morphological Anti-Aliasing (`SmaaPreset::High`) smoothing
+//!   alpha-tested foliage, hair cards, and specular edges after tonemapping.
+//! - **Sharpening (CAS)**: AMD FidelityFX Contrast-Adaptive Sharpening (`ContrastAdaptiveSharpening`)
+//!   bringing out crisp texture detail after anti-aliasing and before Flash UI.
 
 use crate::render::frame_draw::SEMANTICS;
+use crate::render::material::character::DaoCharacter;
+use crate::render::material::static_mesh::DaoStatic;
+use crate::render::material::terrain::{DaoTerrain, DaoVista};
+use crate::render::material::tree::DaoTree;
+use crate::render::material::water::{DaoFlowingWater, DaoLava, DaoWater};
 use crate::render::render_path::PathCamera;
+use bevy::anti_alias::contrast_adaptive_sharpening::ContrastAdaptiveSharpening;
+use bevy::anti_alias::smaa::{Smaa, SmaaPreset};
+use bevy::asset::AssetEventSystems;
+use bevy::ecs::system::SystemParam;
+use bevy::image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
 use bevy::post_process::dof::{DepthOfField, DepthOfFieldMode};
 use bevy::prelude::*;
-use bevy::render::RenderApp;
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
+use bevy::render::render_asset::{ExtractedAssets, RenderAssets, prepare_assets};
+use bevy::render::render_resource::TextureDimension;
+use bevy::render::renderer::RenderDevice;
+use bevy::render::texture::GpuImage;
+use bevy::render::{Render, RenderApp, RenderSystems};
 use paragon_core::rendering::frame_effects::{FrameEffects, PlannedStep, PlannedValue};
 use paragon_plugin::options::{ModOptionEntry, ModOptionSection, ModOptionsRegistry, ModOptionsTab};
+use std::collections::HashMap;
 
 /// Mod ID used to register and persist graphics enhancements on the Video options tab.
 pub const GRAPHICS_MOD_ID: &str = "paragon_graphics";
+/// Option key for normal-map relief on baked lightmaps and specular AA.
+pub const KEY_RELIEF: &str = "EnhancedRelief";
+/// Option key for post-process SMAA anti-aliasing.
+pub const KEY_SMAA: &str = "EnhancedSmaa";
+/// Option key for screen-space ambient occlusion (XeGTAO).
+pub const KEY_AO: &str = "EnhancedAo";
+/// Option key for anisotropic texture filtering.
+pub const KEY_ANISOTROPY: &str = "EnhancedAnisotropy";
 /// Option key for HDR bloom mode.
 pub const KEY_BLOOM: &str = "EnhancedBloom";
 /// Option key for sun shadow quality mode.
 pub const KEY_SHADOWS: &str = "EnhancedShadows";
 /// Option key for depth of field mode.
 pub const KEY_DOF: &str = "EnhancedDof";
+/// Option key for contrast-adaptive sharpening (CAS).
+pub const KEY_SHARPENING: &str = "EnhancedSharpening";
 
+const AO_LABELS: &[&str] = &["Off", "Low", "Medium", "High"];
+const ANISOTROPY_LABELS: &[&str] = &["Off", "2x", "4x", "8x", "16x"];
 const BLOOM_LABELS: &[&str] = &["Vanilla", "Natural", "Highlights"];
 const SHADOW_LABELS: &[&str] = &["Vanilla", "Enhanced (2K)", "Ultra (4K)"];
 const DOF_LABELS: &[&str] = &["Vanilla", "Bokeh", "Gaussian"];
+const SHARPENING_LABELS: &[&str] = &["Off", "Subtle", "Crisp"];
+
+/// Screen-space ambient occlusion (XeGTAO) strength and radius preset.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Reflect)]
+pub enum AoMode {
+    /// Disabled (vanilla lighting without screen-space ambient occlusion).
+    Off,
+    /// Subtle grounding in tight corners and beneath characters.
+    Low,
+    /// Balanced natural contact shadows and architectural depth.
+    #[default]
+    Medium,
+    /// Pronounced crevice occlusion with wider reach.
+    High,
+}
+
+impl AoMode {
+    pub fn from_choice(index: usize) -> Self {
+        match index {
+            0 => Self::Off,
+            1 => Self::Low,
+            3 => Self::High,
+            _ => Self::Medium,
+        }
+    }
+
+    pub fn to_choice(self) -> usize {
+        match self {
+            Self::Off => 0,
+            Self::Low => 1,
+            Self::Medium => 2,
+            Self::High => 3,
+        }
+    }
+
+    pub fn parse_env(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "0" | "off" | "false" | "vanilla" => Some(Self::Off),
+            "1" | "low" => Some(Self::Low),
+            "2" | "on" | "true" | "medium" | "med" => Some(Self::Medium),
+            "3" | "high" => Some(Self::High),
+            _ => None,
+        }
+    }
+
+    /// `(strength_exponent, world_radius_meters)` for the XeGTAO trace pass, or `None` when disabled.
+    pub fn params(self) -> Option<(f32, f32)> {
+        match self {
+            Self::Off => None,
+            Self::Low => Some((0.45, 0.65)),
+            Self::Medium => Some((0.75, 0.85)),
+            Self::High => Some((1.05, 1.10)),
+        }
+    }
+}
+
+/// Anisotropic filtering level applied to 2D mipmapped linear textures.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Reflect)]
+pub enum AnisotropyMode {
+    /// Vanilla trilinear filtering (`anisotropy_clamp = 1`).
+    Off,
+    X2,
+    X4,
+    X8,
+    #[default]
+    X16,
+}
+
+impl AnisotropyMode {
+    pub fn from_choice(index: usize) -> Self {
+        match index {
+            0 => Self::Off,
+            1 => Self::X2,
+            2 => Self::X4,
+            3 => Self::X8,
+            _ => Self::X16,
+        }
+    }
+
+    pub fn to_choice(self) -> usize {
+        match self {
+            Self::Off => 0,
+            Self::X2 => 1,
+            Self::X4 => 2,
+            Self::X8 => 3,
+            Self::X16 => 4,
+        }
+    }
+
+    pub fn parse_env(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "0" | "1" | "off" | "false" | "vanilla" => Some(Self::Off),
+            "2" | "2x" => Some(Self::X2),
+            "4" | "4x" => Some(Self::X4),
+            "8" | "8x" => Some(Self::X8),
+            "16" | "16x" | "on" | "true" | "max" => Some(Self::X16),
+            _ => None,
+        }
+    }
+
+    pub fn clamp_value(self) -> u16 {
+        match self {
+            Self::Off => 1,
+            Self::X2 => 2,
+            Self::X4 => 4,
+            Self::X8 => 8,
+            Self::X16 => 16,
+        }
+    }
+}
+
+/// AMD FidelityFX Contrast-Adaptive Sharpening (CAS) preset.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Reflect)]
+pub enum SharpeningMode {
+    /// Disabled.
+    Off,
+    /// Gentle texture crispness (`0.35`, denoised) without ringing.
+    #[default]
+    Subtle,
+    /// Stronger edge and texture crispness (`0.65`, denoised).
+    Crisp,
+}
+
+impl SharpeningMode {
+    pub fn from_choice(index: usize) -> Self {
+        match index {
+            0 => Self::Off,
+            2 => Self::Crisp,
+            _ => Self::Subtle,
+        }
+    }
+
+    pub fn to_choice(self) -> usize {
+        match self {
+            Self::Off => 0,
+            Self::Subtle => 1,
+            Self::Crisp => 2,
+        }
+    }
+
+    pub fn parse_env(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "0" | "off" | "false" | "vanilla" => Some(Self::Off),
+            "1" | "on" | "true" | "subtle" | "low" => Some(Self::Subtle),
+            "2" | "crisp" | "high" => Some(Self::Crisp),
+            _ => None,
+        }
+    }
+
+    pub fn bevy_cas(self) -> Option<ContrastAdaptiveSharpening> {
+        match self {
+            Self::Off => None,
+            Self::Subtle => Some(ContrastAdaptiveSharpening {
+                enabled: true,
+                sharpening_strength: 0.35,
+                denoise: true,
+            }),
+            Self::Crisp => Some(ContrastAdaptiveSharpening {
+                enabled: true,
+                sharpening_strength: 0.65,
+                denoise: true,
+            }),
+        }
+    }
+}
 
 /// Bloom implementation active on the main 3D camera.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Reflect)]
@@ -218,28 +421,68 @@ pub struct DofOverride {
 }
 
 /// Active graphics enhancement configuration shared between main world and render world.
-#[derive(Resource, ExtractResource, Clone, Copy, Debug, Default, PartialEq, Reflect)]
+#[derive(Resource, ExtractResource, Clone, Copy, Debug, PartialEq, Reflect)]
 #[reflect(Resource)]
 #[extract_app(RenderApp)]
 pub struct GraphicsEnhancements {
+    pub ao: AoMode,
+    pub anisotropy: AnisotropyMode,
+    pub relief: bool,
     pub bloom: BloomMode,
     pub shadows: ShadowMode,
     pub dof: DofMode,
+    pub smaa: bool,
+    pub sharpening: SharpeningMode,
     /// Optional manual DoF override that takes precedence over `da_dof` when [`Self::dof`] is not [`DofMode::Vanilla`].
     pub dof_override: Option<DofOverride>,
+}
+
+impl Default for GraphicsEnhancements {
+    fn default() -> Self {
+        Self {
+            ao: AoMode::default(),
+            anisotropy: AnisotropyMode::default(),
+            relief: true,
+            bloom: BloomMode::default(),
+            shadows: ShadowMode::default(),
+            dof: DofMode::default(),
+            smaa: true,
+            sharpening: SharpeningMode::default(),
+            dof_override: None,
+        }
+    }
+}
+
+fn parse_bool_env(value: &str) -> Option<bool> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "0" | "off" | "false" | "vanilla" => Some(false),
+        "1" | "on" | "true" => Some(true),
+        _ => None,
+    }
 }
 
 /// Explicit environment variable overrides captured at startup.
 #[derive(Resource, Clone, Copy, Debug, Default)]
 struct EnvOverrides {
+    ao: Option<AoMode>,
+    anisotropy: Option<AnisotropyMode>,
+    relief: Option<bool>,
     bloom: Option<BloomMode>,
     shadows: Option<ShadowMode>,
     dof: Option<DofMode>,
+    smaa: Option<bool>,
+    sharpening: Option<SharpeningMode>,
 }
 
 impl EnvOverrides {
     fn from_env() -> Self {
         Self {
+            ao: std::env::var("PARAGON_AO").ok().as_deref().and_then(AoMode::parse_env),
+            anisotropy: std::env::var("PARAGON_AF")
+                .ok()
+                .as_deref()
+                .and_then(AnisotropyMode::parse_env),
+            relief: std::env::var("PARAGON_RELIEF").ok().as_deref().and_then(parse_bool_env),
             bloom: std::env::var("PARAGON_BLOOM")
                 .ok()
                 .as_deref()
@@ -252,10 +495,24 @@ impl EnvOverrides {
                 .ok()
                 .as_deref()
                 .and_then(DofMode::parse_env),
+            smaa: std::env::var("PARAGON_SMAA").ok().as_deref().and_then(parse_bool_env),
+            sharpening: std::env::var("PARAGON_SHARPENING")
+                .ok()
+                .as_deref()
+                .and_then(SharpeningMode::parse_env),
         }
     }
 
     fn apply(self, target: &mut GraphicsEnhancements) {
+        if let Some(ao) = self.ao {
+            target.ao = ao;
+        }
+        if let Some(anisotropy) = self.anisotropy {
+            target.anisotropy = anisotropy;
+        }
+        if let Some(relief) = self.relief {
+            target.relief = relief;
+        }
         if let Some(bloom) = self.bloom {
             target.bloom = bloom;
         }
@@ -265,11 +522,21 @@ impl EnvOverrides {
         if let Some(dof) = self.dof {
             target.dof = dof;
         }
+        if let Some(smaa) = self.smaa {
+            target.smaa = smaa;
+        }
+        if let Some(sharpening) = self.sharpening {
+            target.sharpening = sharpening;
+        }
     }
 }
 
+/// Render-world registry of 2D mipmapped linear image samplers eligible for live anisotropic filtering.
+#[derive(Resource, Default)]
+struct TrackedAnisotropySamplers(HashMap<AssetId<Image>, ImageSamplerDescriptor>);
+
 /// Registers graphics enhancement options on the Video tab and synchronizes Bevy post-processing
-/// components on the main 3D camera.
+/// components and texture samplers.
 pub struct GraphicsEnhancementsPlugin;
 
 impl Plugin for GraphicsEnhancementsPlugin {
@@ -278,10 +545,20 @@ impl Plugin for GraphicsEnhancementsPlugin {
         let mut initial = GraphicsEnhancements::default();
         env_overrides.apply(&mut initial);
         info!(
-            "graphics enhancements: bloom={:?}, shadows={:?}, dof={:?}",
-            initial.bloom, initial.shadows, initial.dof
+            "graphics enhancements: ao={:?}, af={:?}, relief={}, bloom={:?}, shadows={:?}, dof={:?}, smaa={}, cas={:?}",
+            initial.ao,
+            initial.anisotropy,
+            initial.relief,
+            initial.bloom,
+            initial.shadows,
+            initial.dof,
+            initial.smaa,
+            initial.sharpening,
         );
-        app.register_type::<BloomMode>()
+        app.register_type::<AoMode>()
+            .register_type::<AnisotropyMode>()
+            .register_type::<SharpeningMode>()
+            .register_type::<BloomMode>()
             .register_type::<ShadowMode>()
             .register_type::<DofMode>()
             .register_type::<DofOverride>()
@@ -290,8 +567,22 @@ impl Plugin for GraphicsEnhancementsPlugin {
             .insert_resource(initial)
             .add_plugins(ExtractResourcePlugin::<GraphicsEnhancements>::default())
             .add_systems(Startup, register_video_options)
-            .add_systems(Update, (sync_video_options, sync_bevy_bloom).chain())
-            .add_systems(PostUpdate, sync_bevy_dof);
+            .add_systems(
+                Update,
+                (sync_video_options, sync_bevy_bloom, sync_bevy_smaa, sync_bevy_cas).chain(),
+            )
+            .add_systems(
+                PostUpdate,
+                (sync_bevy_dof, sync_anisotropy_materials.before(AssetEventSystems)),
+            );
+        if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+            render_app.init_resource::<TrackedAnisotropySamplers>().add_systems(
+                Render,
+                sync_anisotropy_samplers
+                    .in_set(RenderSystems::PrepareAssets)
+                    .before(prepare_assets::<GpuImage>),
+            );
+        }
     }
 }
 
@@ -305,6 +596,32 @@ fn register_video_options(registry: Option<ResMut<ModOptionsRegistry>>, enhancem
         tab: ModOptionsTab::Video,
         column: None,
         entries: vec![
+            ModOptionEntry::toggle(
+                KEY_RELIEF,
+                "Normal-map relief",
+                "Shapes baked lightmaps and ambient lighting with normal maps and calms specular shimmer.",
+                enhancements.relief,
+            ),
+            ModOptionEntry::toggle(
+                KEY_SMAA,
+                "SMAA anti-aliasing",
+                "Post-process subpixel morphological anti-aliasing for foliage, hair, and fine edges.",
+                enhancements.smaa,
+            ),
+            ModOptionEntry::choice(
+                KEY_AO,
+                "Ambient occlusion",
+                "Ground-truth screen-space ambient occlusion (XeGTAO) for contact shadows and corners.",
+                AO_LABELS.iter().map(|s| (*s).to_owned()).collect(),
+                enhancements.ao.to_choice(),
+            ),
+            ModOptionEntry::choice(
+                KEY_ANISOTROPY,
+                "Anisotropic filtering",
+                "Sharpens ground, stone, and architectural textures viewed at oblique angles.",
+                ANISOTROPY_LABELS.iter().map(|s| (*s).to_owned()).collect(),
+                enhancements.anisotropy.to_choice(),
+            ),
             ModOptionEntry::choice(
                 KEY_BLOOM,
                 "HDR bloom",
@@ -326,6 +643,13 @@ fn register_video_options(registry: Option<ResMut<ModOptionsRegistry>>, enhancem
                 DOF_LABELS.iter().map(|s| (*s).to_owned()).collect(),
                 enhancements.dof.to_choice(),
             ),
+            ModOptionEntry::choice(
+                KEY_SHARPENING,
+                "Sharpening (CAS)",
+                "AMD FidelityFX contrast-adaptive sharpening for crisp texture detail.",
+                SHARPENING_LABELS.iter().map(|s| (*s).to_owned()).collect(),
+                enhancements.sharpening.to_choice(),
+            ),
         ],
     });
 }
@@ -346,6 +670,18 @@ fn sync_video_options(
     *last_version = version;
 
     let mut next = *enhancements;
+    if let Some(enabled) = registry.get_bool(GRAPHICS_MOD_ID, KEY_RELIEF) {
+        next.relief = enabled;
+    }
+    if let Some(enabled) = registry.get_bool(GRAPHICS_MOD_ID, KEY_SMAA) {
+        next.smaa = enabled;
+    }
+    if let Some(choice) = registry.get_choice(GRAPHICS_MOD_ID, KEY_AO) {
+        next.ao = AoMode::from_choice(choice);
+    }
+    if let Some(choice) = registry.get_choice(GRAPHICS_MOD_ID, KEY_ANISOTROPY) {
+        next.anisotropy = AnisotropyMode::from_choice(choice);
+    }
     if let Some(choice) = registry.get_choice(GRAPHICS_MOD_ID, KEY_BLOOM) {
         next.bloom = BloomMode::from_choice(choice);
     }
@@ -355,10 +691,119 @@ fn sync_video_options(
     if let Some(choice) = registry.get_choice(GRAPHICS_MOD_ID, KEY_DOF) {
         next.dof = DofMode::from_choice(choice);
     }
+    if let Some(choice) = registry.get_choice(GRAPHICS_MOD_ID, KEY_SHARPENING) {
+        next.sharpening = SharpeningMode::from_choice(choice);
+    }
     env_overrides.apply(&mut next);
     if next != *enhancements {
         *enhancements = next;
     }
+}
+
+/// Returns the linear base sampler descriptor (with `anisotropy_clamp = 1`) if `image` is a 2D
+/// mipmapped, single-sample, non-depth, non-comparison linear texture eligible for anisotropic filtering.
+pub fn anisotropy_base_descriptor(image: &Image) -> Option<ImageSamplerDescriptor> {
+    let desc = &image.texture_descriptor;
+    if desc.dimension != TextureDimension::D2
+        || desc.size.depth_or_array_layers != 1
+        || desc.mip_level_count <= 1
+        || desc.sample_count != 1
+        || desc.format.is_depth_stencil_format()
+    {
+        return None;
+    }
+    let mut base = match &image.sampler {
+        ImageSampler::Default => ImageSamplerDescriptor::linear(),
+        ImageSampler::Descriptor(descriptor) => descriptor.clone(),
+    };
+    if base.compare.is_some()
+        || base.mag_filter != ImageFilterMode::Linear
+        || base.min_filter != ImageFilterMode::Linear
+        || base.mipmap_filter != ImageFilterMode::Linear
+    {
+        return None;
+    }
+    base.anisotropy_clamp = 1;
+    Some(base)
+}
+
+fn sync_anisotropy_samplers(
+    enhancements: Res<GraphicsEnhancements>,
+    mut extracted: ResMut<ExtractedAssets<GpuImage>>,
+    mut render_images: ResMut<RenderAssets<GpuImage>>,
+    device: Res<RenderDevice>,
+    mut tracked: ResMut<TrackedAnisotropySamplers>,
+    mut applied: Local<Option<AnisotropyMode>>,
+) {
+    let clamp = enhancements.anisotropy.clamp_value();
+
+    for removed in &extracted.removed {
+        tracked.0.remove(removed);
+    }
+
+    for (id, image) in &mut extracted.extracted {
+        if let Some(base) = anisotropy_base_descriptor(image) {
+            let mut active = base.clone();
+            active.anisotropy_clamp = clamp;
+            image.sampler = ImageSampler::Descriptor(active);
+            tracked.0.insert(*id, base);
+        } else {
+            tracked.0.remove(id);
+        }
+    }
+
+    if *applied != Some(enhancements.anisotropy) {
+        *applied = Some(enhancements.anisotropy);
+        for (&id, base) in &tracked.0 {
+            if let Some(gpu_image) = render_images.get_mut(id) {
+                let mut active = base.clone();
+                active.anisotropy_clamp = clamp;
+                gpu_image.sampler = device.create_sampler(&active.as_wgpu());
+            }
+        }
+    }
+}
+
+fn touch_assets<M: Asset>(assets: Option<ResMut<Assets<M>>>) {
+    if let Some(mut assets) = assets {
+        for _ in assets.iter_mut() {}
+    }
+}
+
+#[derive(SystemParam)]
+struct AnisotropyMaterials<'w> {
+    statics: Option<ResMut<'w, Assets<DaoStatic>>>,
+    characters: Option<ResMut<'w, Assets<DaoCharacter>>>,
+    terrains: Option<ResMut<'w, Assets<DaoTerrain>>>,
+    vistas: Option<ResMut<'w, Assets<DaoVista>>>,
+    trees: Option<ResMut<'w, Assets<DaoTree>>>,
+    waters: Option<ResMut<'w, Assets<DaoWater>>>,
+    flowing_waters: Option<ResMut<'w, Assets<DaoFlowingWater>>>,
+    lavas: Option<ResMut<'w, Assets<DaoLava>>>,
+}
+
+fn sync_anisotropy_materials(
+    enhancements: Res<GraphicsEnhancements>,
+    mut last_anisotropy: Local<Option<AnisotropyMode>>,
+    materials: AnisotropyMaterials<'_>,
+) {
+    let mode = enhancements.anisotropy;
+    if last_anisotropy.is_none() {
+        *last_anisotropy = Some(mode);
+        return;
+    }
+    if *last_anisotropy == Some(mode) {
+        return;
+    }
+    *last_anisotropy = Some(mode);
+    touch_assets(materials.statics);
+    touch_assets(materials.characters);
+    touch_assets(materials.terrains);
+    touch_assets(materials.vistas);
+    touch_assets(materials.trees);
+    touch_assets(materials.waters);
+    touch_assets(materials.flowing_waters);
+    touch_assets(materials.lavas);
 }
 
 fn sync_bevy_bloom(
@@ -380,6 +825,54 @@ fn sync_bevy_bloom(
             }
             None if has_bloom => {
                 commands.entity(entity).remove::<Bloom>();
+            }
+            None => {}
+        }
+    }
+}
+
+fn sync_bevy_smaa(
+    mut commands: Commands,
+    enhancements: Res<GraphicsEnhancements>,
+    cameras: Query<(Entity, Has<Smaa>), With<PathCamera>>,
+    added: Query<Entity, Added<PathCamera>>,
+    mut last_enabled: Local<Option<bool>>,
+) {
+    let enabled = enhancements.smaa;
+    if *last_enabled == Some(enabled) && added.is_empty() {
+        return;
+    }
+    *last_enabled = Some(enabled);
+    for (entity, has_smaa) in &cameras {
+        if enabled {
+            commands.entity(entity).insert(Smaa {
+                preset: SmaaPreset::High,
+            });
+        } else if has_smaa {
+            commands.entity(entity).remove::<Smaa>();
+        }
+    }
+}
+
+fn sync_bevy_cas(
+    mut commands: Commands,
+    enhancements: Res<GraphicsEnhancements>,
+    cameras: Query<(Entity, Has<ContrastAdaptiveSharpening>), With<PathCamera>>,
+    added: Query<Entity, Added<PathCamera>>,
+    mut last_mode: Local<Option<SharpeningMode>>,
+) {
+    let mode = enhancements.sharpening;
+    if *last_mode == Some(mode) && added.is_empty() {
+        return;
+    }
+    *last_mode = Some(mode);
+    for (entity, has_cas) in &cameras {
+        match mode.bevy_cas() {
+            Some(cas) => {
+                commands.entity(entity).insert(cas);
+            }
+            None if has_cas => {
+                commands.entity(entity).remove::<ContrastAdaptiveSharpening>();
             }
             None => {}
         }
@@ -558,9 +1051,37 @@ fn sync_bevy_dof(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::asset::RenderAssetUsages;
+    use bevy::render::render_resource::{Extent3d, TextureFormat};
 
     #[test]
     fn env_parsers_accept_all_modes() {
+        assert_eq!(AoMode::parse_env("off"), Some(AoMode::Off));
+        assert_eq!(AoMode::parse_env("low"), Some(AoMode::Low));
+        assert_eq!(AoMode::parse_env("medium"), Some(AoMode::Medium));
+        assert_eq!(AoMode::parse_env("on"), Some(AoMode::Medium));
+        assert_eq!(AoMode::parse_env("high"), Some(AoMode::High));
+        assert_eq!(AoMode::parse_env("nope"), None);
+
+        assert_eq!(AnisotropyMode::parse_env("off"), Some(AnisotropyMode::Off));
+        assert_eq!(AnisotropyMode::parse_env("1"), Some(AnisotropyMode::Off));
+        assert_eq!(AnisotropyMode::parse_env("2x"), Some(AnisotropyMode::X2));
+        assert_eq!(AnisotropyMode::parse_env("4"), Some(AnisotropyMode::X4));
+        assert_eq!(AnisotropyMode::parse_env("8x"), Some(AnisotropyMode::X8));
+        assert_eq!(AnisotropyMode::parse_env("16x"), Some(AnisotropyMode::X16));
+        assert_eq!(AnisotropyMode::parse_env("nope"), None);
+
+        assert_eq!(SharpeningMode::parse_env("off"), Some(SharpeningMode::Off));
+        assert_eq!(SharpeningMode::parse_env("subtle"), Some(SharpeningMode::Subtle));
+        assert_eq!(SharpeningMode::parse_env("crisp"), Some(SharpeningMode::Crisp));
+        assert_eq!(SharpeningMode::parse_env("nope"), None);
+
+        assert_eq!(parse_bool_env("0"), Some(false));
+        assert_eq!(parse_bool_env("vanilla"), Some(false));
+        assert_eq!(parse_bool_env("1"), Some(true));
+        assert_eq!(parse_bool_env("true"), Some(true));
+        assert_eq!(parse_bool_env("nope"), None);
+
         assert_eq!(BloomMode::parse_env("vanilla"), Some(BloomMode::Vanilla));
         assert_eq!(BloomMode::parse_env("0"), Some(BloomMode::Vanilla));
         assert_eq!(BloomMode::parse_env("natural"), Some(BloomMode::Natural));
@@ -577,6 +1098,41 @@ mod tests {
         assert_eq!(DofMode::parse_env("bokeh"), Some(DofMode::Bokeh));
         assert_eq!(DofMode::parse_env("gaussian"), Some(DofMode::Gaussian));
         assert_eq!(DofMode::parse_env("nope"), None);
+    }
+
+    #[test]
+    fn anisotropy_eligibility_filters_non_mipmapped_and_nearest_textures() {
+        let mut image = Image::new_fill(
+            Extent3d {
+                width: 4,
+                height: 4,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            &[0, 0, 0, 255],
+            TextureFormat::Rgba8Unorm,
+            RenderAssetUsages::RENDER_WORLD,
+        );
+        // Single-mip image is excluded.
+        assert!(anisotropy_base_descriptor(&image).is_none());
+
+        // Mipmapped 2D linear image is eligible.
+        image.texture_descriptor.mip_level_count = 3;
+        image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+            anisotropy_clamp: 8,
+            ..ImageSamplerDescriptor::linear()
+        });
+        let base = anisotropy_base_descriptor(&image).expect("mipmapped linear 2D image");
+        assert_eq!(base.anisotropy_clamp, 1);
+
+        // Nearest filter image is excluded (wgpu forbids anisotropy > 1 with nearest).
+        image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor::nearest());
+        assert!(anisotropy_base_descriptor(&image).is_none());
+
+        // Cubemap (6 layers) is excluded.
+        image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor::linear());
+        image.texture_descriptor.size.depth_or_array_layers = 6;
+        assert!(anisotropy_base_descriptor(&image).is_none());
     }
 
     #[test]
@@ -636,35 +1192,66 @@ mod tests {
     }
 
     #[test]
-    fn video_options_sync_updates_enhancements_and_bloom_component() {
+    fn video_options_sync_updates_enhancements_and_camera_components() {
         let mut app = App::new();
         app.init_resource::<ModOptionsRegistry>()
             .insert_resource(EnvOverrides::default())
             .insert_resource(GraphicsEnhancements::default())
             .add_systems(Startup, register_video_options)
-            .add_systems(Update, (sync_video_options, sync_bevy_bloom).chain());
+            .add_systems(
+                Update,
+                (sync_video_options, sync_bevy_bloom, sync_bevy_smaa, sync_bevy_cas).chain(),
+            );
 
         let cam = app.world_mut().spawn((Camera3d::default(), PathCamera)).id();
         app.update();
         assert!(app.world().entity(cam).contains::<Bloom>());
+        assert!(app.world().entity(cam).contains::<Smaa>());
+        let cas = app
+            .world()
+            .entity(cam)
+            .get::<ContrastAdaptiveSharpening>()
+            .expect("default subtle cas");
+        assert!(cas.enabled);
+        assert!((cas.sharpening_strength - 0.35).abs() < 1e-5);
 
-        app.world_mut().resource_mut::<ModOptionsRegistry>().set_choice(
-            GRAPHICS_MOD_ID,
-            KEY_BLOOM,
-            BloomMode::Vanilla.to_choice(),
-        );
+        {
+            let mut reg = app.world_mut().resource_mut::<ModOptionsRegistry>();
+            reg.set_choice(GRAPHICS_MOD_ID, KEY_BLOOM, BloomMode::Vanilla.to_choice());
+            reg.set_choice(GRAPHICS_MOD_ID, KEY_AO, AoMode::High.to_choice());
+            reg.set_choice(GRAPHICS_MOD_ID, KEY_ANISOTROPY, AnisotropyMode::X4.to_choice());
+            reg.set_choice(GRAPHICS_MOD_ID, KEY_SHARPENING, SharpeningMode::Off.to_choice());
+            reg.set_bool(GRAPHICS_MOD_ID, KEY_RELIEF, false);
+            reg.set_bool(GRAPHICS_MOD_ID, KEY_SMAA, false);
+        }
         app.update();
-        assert_eq!(app.world().resource::<GraphicsEnhancements>().bloom, BloomMode::Vanilla);
+        let enh = *app.world().resource::<GraphicsEnhancements>();
+        assert_eq!(enh.bloom, BloomMode::Vanilla);
+        assert_eq!(enh.ao, AoMode::High);
+        assert_eq!(enh.anisotropy, AnisotropyMode::X4);
+        assert_eq!(enh.sharpening, SharpeningMode::Off);
+        assert!(!enh.relief);
+        assert!(!enh.smaa);
         assert!(!app.world().entity(cam).contains::<Bloom>());
+        assert!(!app.world().entity(cam).contains::<Smaa>());
+        assert!(!app.world().entity(cam).contains::<ContrastAdaptiveSharpening>());
 
-        app.world_mut().resource_mut::<ModOptionsRegistry>().set_choice(
-            GRAPHICS_MOD_ID,
-            KEY_BLOOM,
-            BloomMode::Highlights.to_choice(),
-        );
+        {
+            let mut reg = app.world_mut().resource_mut::<ModOptionsRegistry>();
+            reg.set_choice(GRAPHICS_MOD_ID, KEY_BLOOM, BloomMode::Highlights.to_choice());
+            reg.set_choice(GRAPHICS_MOD_ID, KEY_SHARPENING, SharpeningMode::Crisp.to_choice());
+            reg.set_bool(GRAPHICS_MOD_ID, KEY_SMAA, true);
+        }
         app.update();
         let bloom = app.world().entity(cam).get::<Bloom>().expect("highlights bloom");
         assert_eq!(bloom.composite_mode, BloomCompositeMode::Additive);
+        assert!(app.world().entity(cam).contains::<Smaa>());
+        let cas = app
+            .world()
+            .entity(cam)
+            .get::<ContrastAdaptiveSharpening>()
+            .expect("crisp cas");
+        assert!((cas.sharpening_strength - 0.65).abs() < 1e-5);
     }
 
     #[test]

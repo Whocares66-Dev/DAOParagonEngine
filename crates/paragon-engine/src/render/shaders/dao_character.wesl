@@ -69,7 +69,7 @@
 // light in [9]/[11] (g_bShaderControlBooleans[0]),
 // the remote material decal (g_bShaderControlBooleans[4]), the depth for depth of field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, Lit, blinn_phong_light, apply_fog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, srgb_to_linear_extended};
+import paragon_engine::render::shaders::dao_common::{game_axes, Lit, blinn_phong_light, apply_fog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, srgb_to_linear_extended, dao_relief_factor, dao_calmed_exponent};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_functions::get_tag;
@@ -546,7 +546,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let n = select(normalize(normal.z * geometric + normal.x * t + normal.y * b), lower, material.family.x > 0.5 || cloth);
 
     let mask = textureSample(specular_texture, specular_sampler, in.uv);
-    let exponent = mask.a * 255.0 + 1.0;
+    let exponent = dao_calmed_exponent(mask.a * 255.0 + 1.0, n);
 
     var diffuse = vec3<f32>(0.0);
     var specular = vec3<f32>(0.0);
@@ -579,8 +579,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let edge = 1.0 - dot(geometric, v);
     let g = vec4<f32>(geometric.x, -geometric.z, geometric.y, 1.0);
     let probe = probe_irradiance(g);
+    let char_relief_raw = dao_relief_factor(n, geometric, vec3<f32>(0.0), false);
+    let char_relief = select(char_relief_raw, mix(1.0, char_relief_raw, 0.5), face);
     let raise = rim(edge, material.falloff.x) * material.falloff.y * material.misc.w;
-    let ambient = probe * (1.0 + raise) + material.ambient.rgb;
+    let ambient = probe * (1.0 + raise) * char_relief + material.ambient.rgb;
     let falloff = rim(edge, material.falloff.z) * material.falloff.w;
 
     let decal = textureSample(decal_texture, decal_sampler, in.uv);

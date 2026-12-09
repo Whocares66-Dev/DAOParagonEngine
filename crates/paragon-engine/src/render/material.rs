@@ -4,6 +4,7 @@
 //! [`DaoTerrain`] Terrain.mat's "HighLod", Terrain1 (`shaders/dao_terrain.wesl`); [`DaoTree`] the
 //! SpeedTree materials' branches, fronds and leaf cards (`shaders/dao_tree.wesl`).
 
+use crate::render::enhancements::GraphicsEnhancements;
 use crate::render::material::character::{CharacterLights, face_heads, sync_character_lights, write_character_lights};
 use crate::render::material::effects::{DaoVfx, DaoVfxMesh};
 use crate::render::material::sky::{DaoClouds, DaoSky};
@@ -16,6 +17,7 @@ use bevy::asset::{RenderAssetUsages, embedded_asset};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::render::{ExtractSchedule, RenderApp};
+use bevy::shader::{ShaderDefVal, ShaderSettings};
 
 /// Gives a material its pass's render state as the key its pipeline is specialised on (`state::Draw`, from
 /// `MaterialObject.state`): the material holds `state` and has `#[bind_group_data(Draw)]`; its `specialize` and
@@ -71,10 +73,47 @@ pub(crate) use static_mesh::DaoStatic;
 #[derive(Resource, Deref)]
 struct CommonShaderLibrary(Handle<Shader>);
 
-fn load_common_library(mut commands: Commands, assets: Res<AssetServer>) {
+const ENHANCED_RELIEF: &str = "ENHANCED_RELIEF";
+
+fn common_defs(relief: bool) -> Vec<ShaderDefVal> {
+    vec![ShaderDefVal::Bool(ENHANCED_RELIEF.into(), relief)]
+}
+
+fn load_common_library(
+    mut commands: Commands,
+    assets: Res<AssetServer>,
+    enhancements: Option<Res<GraphicsEnhancements>>,
+) {
+    let relief = enhancements.as_ref().is_some_and(|e| e.relief);
     commands.insert_resource(CommonShaderLibrary(
-        assets.load("embedded://paragon_engine/render/shaders/dao_common.wesl"),
+        assets
+            .load_builder()
+            .with_settings(move |settings: &mut ShaderSettings| {
+                settings.shader_defs = common_defs(relief);
+            })
+            .load("embedded://paragon_engine/render/shaders/dao_common.wesl"),
     ));
+}
+
+fn sync_common_shader_defs(
+    enhancements: Option<Res<GraphicsEnhancements>>,
+    library: Option<Res<CommonShaderLibrary>>,
+    mut shaders: ResMut<Assets<Shader>>,
+) {
+    let (Some(enhancements), Some(library)) = (enhancements, library) else {
+        return;
+    };
+    if !enhancements.is_changed() {
+        return;
+    }
+    let expected = common_defs(enhancements.relief);
+    if shaders
+        .get(&library.0)
+        .is_some_and(|shader| shader.shader_defs != expected)
+        && let Some(mut shader) = shaders.get_mut(&library.0)
+    {
+        shader.shader_defs = expected;
+    }
 }
 
 pub struct DaoMaterialPlugin;
@@ -116,6 +155,7 @@ impl Plugin for DaoMaterialPlugin {
             (make_defaults, upload_static_lighting, sync_character_lights),
         )
         .add_systems(Startup, load_common_library)
+        .add_systems(PostUpdate, sync_common_shader_defs)
         .add_systems(
             PostUpdate,
             upload_static_lighting.after(crate::render::lights::flicker_statics),
@@ -389,13 +429,15 @@ mod shader_tests {
         cache.set_shader(library_id, library);
         let caller = Shader::from_wesl(
             r#"
-import paragon_engine::render::shaders::dao_common::{PI, Lit, blinn_phong_light, half_lambert_squared, probe_irradiance, apply_fog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, game_axes};
+import paragon_engine::render::shaders::dao_common::{PI, Lit, blinn_phong_light, half_lambert_squared, probe_irradiance, apply_fog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, game_axes, dao_relief_factor, dao_calmed_exponent};
 
 @fragment
 fn fragment() -> @location(0) vec4<f32> {
     let n = unpack_dx9_normal(vec4<f32>(0.5));
-    let lit: Lit = blinn_phong_light(n, n, n, vec3<f32>(1.0), PI);
-    let probe = probe_irradiance(array<vec4<f32>, 12>(), vec4<f32>(n, 1.0));
+    let relief = dao_relief_factor(n, n, vec3<f32>(0.0, -1.0, 0.0), true);
+    let exp_calmed = dao_calmed_exponent(32.0, n);
+    let lit: Lit = blinn_phong_light(n, n, n, vec3<f32>(1.0), exp_calmed + PI);
+    let probe = probe_irradiance(array<vec4<f32>, 12>(), vec4<f32>(n, 1.0)) * relief;
     let diffuse = lit.diffuse * half_lambert_squared(1.0) * lamp_falloff(n, 2.0);
     let tinted = tint_divide(diffuse + lit.specular + probe, vec4<f32>(0.0));
     let colour = apply_fog(tinted, game_axes(n), vec4<f32>(0.0), vec4<f32>(0.0));
@@ -407,9 +449,17 @@ fn fragment() -> @location(0) vec4<f32> {
         );
         let caller_id = shaders.add(caller.clone()).id();
         cache.set_shader(caller_id, caller);
-        let compiled = cache.get(0, caller_id, &[]).unwrap();
-        assert!(compiled.contains("fn fragment"));
-        wgsl_parse::parse_str(&compiled).unwrap();
+        for relief in [false, true] {
+            let compiled = cache
+                .get(
+                    0,
+                    caller_id,
+                    &[bevy::shader::ShaderDefVal::Bool("ENHANCED_RELIEF".into(), relief)],
+                )
+                .unwrap();
+            assert!(compiled.contains("fn fragment"));
+            wgsl_parse::parse_str(&compiled).unwrap();
+        }
     }
 
     #[test]
@@ -457,52 +507,64 @@ fn fragment() -> @location(0) vec4<f32> {
             let shader = Shader::from_wesl(source, path);
             cache.set_shader(shaders.add(shader.clone()).id(), shader);
         }
-        for (path, source, storage_bindings) in [
-            (
-                "embedded://paragon_engine/render/shaders/dao_static.wesl",
-                include_str!("shaders/dao_static.wesl"),
-                15..=17,
-            ),
-            (
-                "embedded://paragon_engine/render/shaders/dao_character.wesl",
-                include_str!("shaders/dao_character.wesl"),
-                31..=31,
-            ),
-        ] {
-            let shader = Shader::from_wesl(source, path);
-            let id = shaders.add(shader.clone()).id();
-            cache.set_shader(id, shader);
-            let wgsl = cache
-                .get(0, id, &[ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3)])
-                .unwrap();
-            let module =
-                naga::front::wgsl::parse_str(&wgsl).unwrap_or_else(|error| panic!("{}", error.emit_to_string(&wgsl)));
-            let info =
-                naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
-                    .validate(&module)
+        for relief in [false, true] {
+            for (path, source, storage_bindings) in [
+                (
+                    "embedded://paragon_engine/render/shaders/dao_static.wesl",
+                    include_str!("shaders/dao_static.wesl"),
+                    15..=17,
+                ),
+                (
+                    "embedded://paragon_engine/render/shaders/dao_character.wesl",
+                    include_str!("shaders/dao_character.wesl"),
+                    31..=31,
+                ),
+            ] {
+                let shader = Shader::from_wesl(source, path);
+                let id = shaders.add(shader.clone()).id();
+                cache.set_shader(id, shader);
+                let wgsl = cache
+                    .get(
+                        0,
+                        id,
+                        &[
+                            ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3),
+                            ShaderDefVal::Bool("ENHANCED_RELIEF".into(), relief),
+                        ],
+                    )
                     .unwrap();
+                let module = naga::front::wgsl::parse_str(&wgsl)
+                    .unwrap_or_else(|error| panic!("{}", error.emit_to_string(&wgsl)));
+                let info = naga::valid::Validator::new(
+                    naga::valid::ValidationFlags::all(),
+                    naga::valid::Capabilities::empty(),
+                )
+                .validate(&module)
+                .unwrap();
 
-            for binding in storage_bindings {
-                assert!(module.global_variables.iter().any(|(_, var)| {
-                    var.binding == Some(naga::ResourceBinding { group: 3, binding })
-                        && var.space
-                            == naga::AddressSpace::Storage {
-                                access: naga::StorageAccess::LOAD,
-                            }
-                }));
+                for binding in storage_bindings {
+                    assert!(module.global_variables.iter().any(|(_, var)| {
+                        var.binding == Some(naga::ResourceBinding { group: 3, binding })
+                            && var.space
+                                == naga::AddressSpace::Storage {
+                                    access: naga::StorageAccess::LOAD,
+                                }
+                    }));
+                }
+
+                let spirv =
+                    naga::back::spv::write_vec(&module, &info, &naga::back::spv::Options::default(), None).unwrap();
+                assert_eq!(spirv[0], 0x0723_0203);
+                let (_, translation) = naga::back::msl::write_string(
+                    &module,
+                    &info,
+                    &naga::back::msl::Options::default(),
+                    &Default::default(),
+                )
+                .unwrap();
+                assert_eq!(translation.entry_point_names.len(), 1);
+                assert!(translation.entry_point_names[0].is_ok());
             }
-
-            let spirv = naga::back::spv::write_vec(&module, &info, &naga::back::spv::Options::default(), None).unwrap();
-            assert_eq!(spirv[0], 0x0723_0203);
-            let (_, translation) = naga::back::msl::write_string(
-                &module,
-                &info,
-                &naga::back::msl::Options::default(),
-                &Default::default(),
-            )
-            .unwrap();
-            assert_eq!(translation.entry_point_names.len(), 1);
-            assert!(translation.entry_point_names[0].is_ok());
         }
     }
 
