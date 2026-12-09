@@ -1,5 +1,9 @@
 //! Live ECS Photo Cam controller tying `Session`/`FlyCamera` to Paragon's camera, input, pause, HUD, and Scaleform.
 
+use paragon_engine::camera::GameCamera;
+use paragon_engine::input::Inputs;
+use paragon_engine::render::screenshot::ScreenshotRequest;
+use paragon_engine::ui::loadscreen::LoadScreen;
 use paragon_plugin::prelude::*;
 
 use crate::core::{FlyInput, FlyPose, GameCameraSnapshot, LockedResult, Session, ToggledResult};
@@ -37,7 +41,7 @@ impl PhotoCamState {
 #[derive(SystemParam)]
 pub(super) struct PhotoCamInput<'w, 's> {
     actions_fired: MessageReader<'w, 's, ModKeyActionFired>,
-    held_actions: Res<'w, ModHeldActions>,
+    inputs: Option<Res<'w, Inputs>>,
     keys: Res<'w, ButtonInput<KeyCode>>,
     mouse: Res<'w, ButtonInput<MouseButton>>,
     motion: Res<'w, AccumulatedMouseMotion>,
@@ -50,13 +54,15 @@ pub(super) struct PhotoCamInput<'w, 's> {
 pub(super) struct PhotoCamHost<'w> {
     mode: Option<Res<'w, State<GameMode>>>,
     clock: Option<Res<'w, WorldClock>>,
-    camera_state: Res<'w, ModCameraState>,
+    game_camera: Option<Res<'w, GameCamera>>,
+    load_screen: Option<Res<'w, LoadScreen>>,
     camera_director: ResMut<'w, ModCameraDirector>,
     hud_overrides: ResMut<'w, ModHudOverrides>,
     pause_gate: ResMut<'w, ModPauseGate>,
     options: ResMut<'w, ModOptionsRegistry>,
     scaleform: Res<'w, ModScaleform>,
     actions: ResMut<'w, ModActions>,
+    screenshots: MessageWriter<'w, ScreenshotRequest>,
     bridge: Res<'w, PhotoCamPanelBridge>,
 }
 
@@ -108,8 +114,10 @@ pub(super) fn drive_photo_cam(mut state: ResMut<PhotoCamState>, mut input: Photo
         })
         .sum();
 
+    let loading = host.load_screen.as_deref().is_some_and(LoadScreen::world_hidden);
+
     // Auto-exit if the game left explore/combat mode (menu, dialogue, cutscene, load screen) while active.
-    if state.session.active() && (!in_explore_or_combat || host.camera_state.loading) {
+    if state.session.active() && (!in_explore_or_combat || loading) {
         info!("photo_cam: stopped (game left explore/combat mode)");
         stop_session(&mut state, &mut host, false);
         return;
@@ -127,20 +135,24 @@ pub(super) fn drive_photo_cam(mut state: ResMut<PhotoCamState>, mut input: Photo
             stop_session(&mut state, &mut host, true);
             return;
         } else if in_explore_or_combat {
-            let snap = GameCameraSnapshot {
-                present: host.camera_state.present,
-                tactical: host.camera_state.tactical,
-                loading: host.camera_state.loading,
-                view: FlyPose {
-                    eye: host.camera_state.eye,
-                    heading: host.camera_state.heading,
-                    pitch: host.camera_state.pitch,
-                },
-                fov_degrees: if host.camera_state.fov_degrees > 0.0 {
-                    host.camera_state.fov_degrees
-                } else {
-                    50.0
-                },
+            let snap = if let Some(cam) = host.game_camera.as_deref() {
+                GameCameraSnapshot {
+                    present: cam.is_on() && cam.is_placed(),
+                    tactical: cam.is_tactical_view(),
+                    loading,
+                    view: FlyPose {
+                        eye: cam.eye(),
+                        heading: cam.heading(),
+                        pitch: cam.pitch(),
+                    },
+                    fov_degrees: if cam.fov_degrees() > 0.0 {
+                        cam.fov_degrees()
+                    } else {
+                        50.0
+                    },
+                }
+            } else {
+                GameCameraSnapshot::default()
             };
             let result = state.session.toggle(snap);
             info!("photo_cam: {}", result.as_str());
@@ -176,7 +188,7 @@ pub(super) fn drive_photo_cam(mut state: ResMut<PhotoCamState>, mut input: Photo
     }
     if want_capture {
         info!("photo_cam: capturing clean screenshot");
-        host.actions.take_screenshot(true);
+        host.screenshots.write(ScreenshotRequest { hide_mod_ui: true });
     }
 
     // Step flight camera when unlocked.
@@ -192,13 +204,14 @@ pub(super) fn drive_photo_cam(mut state: ResMut<PhotoCamState>, mut input: Photo
             state.looking = false;
         }
         let shift = input.keys.pressed(KeyCode::ShiftLeft) || input.keys.pressed(KeyCode::ShiftRight);
+        let held = |action: &str| input.inputs.as_deref().is_some_and(|i| i.is_custom_down(action));
         let fly_input = FlyInput {
-            forward: input.held_actions.is_held(ACTION_FORWARD),
-            back: input.held_actions.is_held(ACTION_BACK),
-            left: input.held_actions.is_held(ACTION_LEFT),
-            right: input.held_actions.is_held(ACTION_RIGHT),
-            up: input.held_actions.is_held(ACTION_UP),
-            down: input.held_actions.is_held(ACTION_DOWN),
+            forward: held(ACTION_FORWARD),
+            back: held(ACTION_BACK),
+            left: held(ACTION_LEFT),
+            right: held(ACTION_RIGHT),
+            up: held(ACTION_UP),
+            down: held(ACTION_DOWN),
             look: state.looking,
             mouse_x: input.motion.delta.x,
             mouse_y: input.motion.delta.y,

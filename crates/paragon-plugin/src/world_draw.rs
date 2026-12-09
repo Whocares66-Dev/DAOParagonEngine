@@ -1,36 +1,8 @@
-//! Cursor world-pick mirror and declarative 3D ground overlay drawing in game coordinates.
+//! Declarative 3D ground overlay drawing in game coordinates.
 
 use bevy_color::Color;
 use bevy_ecs::resource::Resource;
 use paragon_math::math::Vec3;
-
-/// Read-only mirror of Paragon's 3D world cursor pick (`UnderCursor`) in game coordinates.
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
-pub enum ModCursorTarget {
-    #[default]
-    Nothing,
-    Object(u32),
-    Ground {
-        at: Vec3,
-        walkable: bool,
-    },
-}
-
-impl ModCursorTarget {
-    pub fn object(self) -> Option<u32> {
-        match self {
-            Self::Object(id) => Some(id),
-            _ => None,
-        }
-    }
-
-    pub fn ground(self) -> Option<(Vec3, bool)> {
-        match self {
-            Self::Ground { at, walkable } => Some((at, walkable)),
-            _ => None,
-        }
-    }
-}
 
 /// Kind of ground-projected 3D decal sprite submitted via [`WorldOverlay::GroundDecal`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

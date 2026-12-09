@@ -32,45 +32,6 @@ pub enum CameraFocusTarget {
     Free(FreeCameraPose),
 }
 
-/// Live camera snapshot published every frame by the host for mods (pose, FOV, tactical state, 3D→screen projection).
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
-pub struct ModCameraState {
-    pub present: bool,
-    pub tactical: bool,
-    pub loading: bool,
-    pub eye: Vec3,
-    pub heading: f32,
-    pub pitch: f32,
-    pub fov_degrees: f32,
-    /// Column-major Bevy clip-from-world (`view_proj`) matrix.
-    pub view_proj_cols: [[f32; 4]; 4],
-    pub viewport: [f32; 2],
-}
-
-impl ModCameraState {
-    /// Projects a world point in Dragon Age game coordinates (meters, Z-up) to logical viewport pixels `(x, y)`,
-    /// returning `None` if behind the camera or if no camera is active.
-    pub fn project_to_screen(&self, world: Vec3) -> Option<[f32; 2]> {
-        if !self.present || self.viewport[0] <= 0.0 || self.viewport[1] <= 0.0 {
-            return None;
-        }
-        // Game (X, Y, Z-up) -> Bevy (X, Z, -Y)
-        let [px, py, pz] = [world.x, world.z, -world.y];
-        let c = self.view_proj_cols;
-        let clip_x = c[0][0] * px + c[1][0] * py + c[2][0] * pz + c[3][0];
-        let clip_y = c[0][1] * px + c[1][1] * py + c[2][1] * pz + c[3][1];
-        let clip_w = c[0][3] * px + c[1][3] * py + c[2][3] * pz + c[3][3];
-        if clip_w <= 1e-5 {
-            return None;
-        }
-        let ndc_x = clip_x / clip_w;
-        let ndc_y = clip_y / clip_w;
-        let x = (ndc_x * 0.5 + 0.5) * self.viewport[0];
-        let y = (0.5 - ndc_y * 0.5) * self.viewport[1];
-        Some([x, y])
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct CameraLayer {
     target: CameraFocusTarget,

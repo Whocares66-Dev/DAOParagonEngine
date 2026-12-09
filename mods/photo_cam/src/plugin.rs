@@ -48,7 +48,8 @@ mod tests {
             .init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<AccumulatedMouseMotion>()
             .init_resource::<Time<Real>>()
-            .add_message::<MouseWheel>();
+            .add_message::<MouseWheel>()
+            .add_message::<paragon_engine::render::screenshot::ScreenshotRequest>();
         ParagonWorld::install(app.world_mut());
         app.register_paragon_mod(&PhotoCamMod).expect("PhotoCamMod registers");
         app.update();

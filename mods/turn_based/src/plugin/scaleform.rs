@@ -290,9 +290,12 @@ pub fn sync_scaleform_ui(world: &mut World) {
         .get_resource::<SharedTree>()
         .is_some_and(|tree| tree.lock().any_screen());
 
-    let cursor = *world.resource::<ModCursorTarget>();
-    let hovered_world_creature = match cursor {
-        ModCursorTarget::Object(id) => id,
+    let hovered_world_creature = match world
+        .get_resource::<paragon_engine::input::UnderCursor>()
+        .copied()
+        .unwrap_or(paragon_engine::input::UnderCursor::Nothing)
+    {
+        paragon_engine::input::UnderCursor::Object(id) => id,
         _ => 0,
     };
 

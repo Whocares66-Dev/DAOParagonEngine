@@ -1,5 +1,9 @@
 //! Live 3D ground path & attack-range preview during the active player's turn.
 
+use paragon_engine::input::UnderCursor;
+use paragon_engine::movement::ground::walk_scene;
+use paragon_engine::movement::walk::{PathResult, find_path};
+use paragon_engine::vector::ToCore;
 use paragon_plugin::prelude::*;
 
 use crate::core::rules::{attack_cost_ms, walk_cost_ms};
@@ -16,10 +20,13 @@ pub fn update_hover_preview(world: &mut World) {
     }
 
     let ui_state = *world.resource::<ModUiState>();
-    let cursor = *world.resource::<ModCursorTarget>();
+    let cursor = world
+        .get_resource::<UnderCursor>()
+        .copied()
+        .unwrap_or(UnderCursor::Nothing);
     let state = world.resource::<TurnBasedState>().clone();
     let tables = world.resource::<ModTables>().clone();
-    let pathfinder = world.resource::<ModPathfinder>().clone();
+    let install = world.get_resource::<Install>().map(|i| i.0.clone());
 
     let budget = state.machine.lock().unwrap().budget_view();
     let Some(budget) = budget else {
@@ -54,11 +61,25 @@ pub fn update_hover_preview(world: &mut World) {
             return;
         };
 
+        let search = |from: Vec3, to: Vec3| -> PathResult {
+            if let Some(inst) = install.as_deref() {
+                find_path(rules, inst, from, to)
+            } else {
+                PathResult {
+                    reachable: true,
+                    waypoints: vec![from, to],
+                    length: (to.x - from.x).hypot(to.y - from.y),
+                    blocked_by_door: None,
+                }
+            }
+        };
+
         match cursor {
-            ModCursorTarget::Nothing => HoverPreview::default(),
-            ModCursorTarget::Ground { at, walkable } => {
+            UnderCursor::Nothing => HoverPreview::default(),
+            UnderCursor::Ground { at, walkable } => {
+                let at = at.core();
                 if walkable {
-                    let path = pathfinder.find_path(rules, from, at, None);
+                    let path = search(from, at);
                     let cost = walk_cost_ms(path.length, budget.free_step_left_m, budget.pace_mps);
                     let affordable = path.reachable && cost <= budget.remaining_ms;
                     HoverPreview {
@@ -94,18 +115,23 @@ pub fn update_hover_preview(world: &mut World) {
                     }
                 }
             }
-            ModCursorTarget::Object(target_id) => {
+            UnderCursor::Object(target_id) => {
                 if target_id == budget.active_id {
                     HoverPreview::default()
                 } else if let Some(target_pos) = rules.place(target_id).map(|p| p.position) {
                     let hostile = is_hostile(rules, budget.active_id, target_id);
                     let target_name = creature_name(rules, &tables, target_id);
                     if hostile {
-                        let approach = attack_approach(rules, &tables, &pathfinder, budget.active_id, target_id);
+                        let los = walk_scene().is_none_or(|g| {
+                            let eye_a = from + Vec3::Z * 1.4;
+                            let eye_b = target_pos + Vec3::Z * 1.4;
+                            g.line_of_sight([eye_a.x, eye_a.y, eye_a.z], [eye_b.x, eye_b.y, eye_b.z])
+                        });
+                        let approach = attack_approach(rules, &tables, los, budget.active_id, target_id);
                         let (path_pts, walk_m, reachable) = if approach.in_reach && approach.line_of_sight {
                             (vec![from, target_pos], 0.0, true)
                         } else {
-                            let path = pathfinder.find_path(rules, from, target_pos, Some(target_id));
+                            let path = search(from, target_pos);
                             let trimmed_len = (path.length - approach.strike_distance).max(0.0);
                             (path.waypoints, trimmed_len, path.reachable)
                         };

@@ -75,7 +75,6 @@ pub mod gui;
 pub mod hooks;
 pub mod manifest;
 pub mod options;
-pub mod physics;
 pub mod ui;
 pub mod world_draw;
 
@@ -83,12 +82,12 @@ pub mod world_draw;
 /// Includes the standalone world resources installed by [`crate::prelude::ParagonWorld::install`].
 pub mod prelude {
     pub use crate::actions::{ModAction, ModActions};
-    pub use crate::camera::{CameraFocusTarget, FreeCameraPose, ModCameraDirector, ModCameraState};
+    pub use crate::camera::{CameraFocusTarget, FreeCameraPose, ModCameraDirector};
     pub use crate::combat::{
-        AbilityInfo, AttackApproach, CreatureSheetFacts, CreatureSnapshot, ModPathfinder, ModTables, PathProvider,
-        PathResult, ability_info, ability_info_with_data, attack_approach, controlled_id, creature_name,
-        creature_property, creatures_in_area, distance_between, hero_id, is_hostile, is_mage, party_members,
-        party_pool_members, perceives, perceives_hostiles, read_creature_sheet, snapshot_creature,
+        AbilityInfo, AttackApproach, CreatureSheetFacts, CreatureSnapshot, ModTables, ability_info,
+        ability_info_with_data, attack_approach, controlled_id, creature_name, creature_property, creatures_in_area,
+        distance_between, hero_id, is_hostile, is_mage, party_members, party_pool_members, perceives,
+        perceives_hostiles, read_creature_sheet, snapshot_creature,
     };
     pub use crate::ecs::{self, *};
     pub use crate::gui::{
@@ -99,21 +98,16 @@ pub mod prelude {
     pub use crate::hooks::{
         AreaChanged, CombatStateChanged, CommandDecision, CommandEnded, CommandGate, CommandSource, CooldownStarted,
         CreatureDied, DamageDealt, DialogueLine, EffectApplied, EffectClockControl, EffectRemoved, GameLoaded,
-        ModCoreEvents, ModHeldActions, ModHooks, ModHudOverrides, ModKeyActionFired, ModPauseGate, ModSaveLifecycle,
-        ModSpeedOverride, PauseKeyPressed, ScriptCallDecision, ScriptCommandInterceptor, SpellCast, on_save_capture,
-        on_save_restore,
+        ModCoreEvents, ModHooks, ModHudOverrides, ModKeyActionFired, ModPauseGate, ModSaveLifecycle, ModSpeedOverride,
+        PauseKeyPressed, ScriptCallDecision, ScriptCommandInterceptor, SpellCast, on_save_capture, on_save_restore,
     };
     pub use crate::manifest::{DiscoveredMod, ManifestError, ModManifest, discover_mod_manifests};
     pub use crate::options::{
         KeyChord, ModCoSave, ModOptionEntry, ModOptionSection, ModOptionValue, ModOptionsColumn, ModOptionsRegistry,
         ModOptionsTab,
     };
-    pub use crate::physics::{ModPhysics, PhysicsProvider, SurfaceHit};
-    pub use crate::ui::{
-        BlocksWorldPointer, ModInteractive, ModPortraits, ModScreenState, ModUiArt, ModUiState, SpritePixels,
-        mask_circle_rgba, rgba_image,
-    };
-    pub use crate::world_draw::{GroundDecalKind, ModCursorTarget, ModWorldDraw, WorldOverlay};
+    pub use crate::ui::{BlocksWorldPointer, ModInteractive, ModUiState};
+    pub use crate::world_draw::{GroundDecalKind, ModWorldDraw, WorldOverlay};
     pub use crate::{
         AppModExt, ModError, ModMetadata, ModRegistry, ModStage, ParagonMod, ParagonModHostPlugin, bevy_ecs,
         paragon_anim, paragon_assets, paragon_audio, paragon_camera, paragon_core, paragon_gui, paragon_input,
@@ -271,22 +265,14 @@ impl Plugin for ParagonModHostPlugin {
             .init_resource::<hooks::ModSpeedOverride>()
             .init_resource::<hooks::ModHudOverrides>()
             .init_resource::<hooks::ModSaveLifecycle>()
-            .init_resource::<hooks::ModHeldActions>()
             .init_resource::<actions::ModActions>()
             .init_resource::<gui::ModScaleform>()
             .init_resource::<ui::ModUiState>()
-            .init_resource::<ui::ModScreenState>()
-            .init_resource::<ui::ModUiArt>()
-            .init_resource::<ui::ModPortraits>()
             .init_resource::<camera::ModCameraDirector>()
-            .init_resource::<camera::ModCameraState>()
-            .init_resource::<physics::ModPhysics>()
-            .init_resource::<world_draw::ModCursorTarget>()
             .init_resource::<world_draw::ModWorldDraw>()
             .init_resource::<options::ModOptionsRegistry>()
             .init_resource::<options::ModCoSave>()
             .init_resource::<combat::ModTables>()
-            .init_resource::<combat::ModPathfinder>()
             .add_message::<hooks::CommandEnded>()
             .add_message::<hooks::CooldownStarted>()
             .add_message::<hooks::GameLoaded>()

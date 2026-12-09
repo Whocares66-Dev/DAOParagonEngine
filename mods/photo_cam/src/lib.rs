@@ -2,9 +2,9 @@
 //!
 //! Splits cleanly into:
 //! - [`core`]: deterministic free-fly camera math (`FlyCamera`) and session lifecycle (`Session`) with unit tests.
-//! - [`plugin`]: Bevy ECS integration using `paragon-plugin` (`ModCameraDirector`, `ModCameraState`,
-//!   `ModHudOverrides`, `ModOptionsRegistry` modal keymaps, `ModScaleform` hosting `photocam.swf` and
-//!   `photocam_navbar.swf`, and clean `ModActions::take_screenshot`).
+//! - [`plugin`]: Bevy ECS integration reading Paragon's live engine ECS resources directly
+//!   (`GameCamera`, `LoadScreen`, `Inputs`, `ScreenshotRequest`) alongside multi-mod coordinators
+//!   (`ModCameraDirector`, `ModHudOverrides`, `ModOptionsRegistry`, `ModScaleform`).
 
 pub mod core;
 pub mod plugin;

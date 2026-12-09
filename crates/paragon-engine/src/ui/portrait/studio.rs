@@ -1,0 +1,602 @@
+//! Portrait requests, offscreen rendering, and picture registration.
+
+use super::rig::shoot;
+use super::rows::{override_of, row_of};
+use super::sitter::pose;
+use super::{
+    Compiling, LAYER, PAPERDOLL, PortraitNames, PortraitRig, Registered, Rig, drawn, figure_camera, figure_meshes,
+    gamma_target, light, sitter_look, stand_in_light, unpadded,
+};
+use crate::render::material::character::DaoCharacter;
+use crate::scripting::{Draws, rules};
+use crate::world::level::{Install, figures::Paperdoll};
+use bevy::camera::Hdr;
+use bevy::camera::visibility::RenderLayers;
+use bevy::prelude::*;
+use bevy::render::gpu_readback::{ReadbackComplete, ReadbackOnce};
+use bevy::render::view::Msaa;
+use bevy::transform::helper::TransformHelper;
+use paragon_assets::Clip;
+use paragon_core::game::combat::CreatureData;
+use paragon_core::gui::PortraitRender;
+use paragon_core::gui::portrait::{
+    GENDER_FEMALE, PORTRAIT_CLEAR_COLOR, PORTRAIT_FAR, PORTRAIT_FOV, PORTRAIT_NEAR, PORTRAIT_SCENE_KEEPS_ALPHA,
+    PORTRAIT_SIZE, Pose, paper_moves, refresh_clone, rendering_moves,
+};
+use paragon_core::world::state::{
+    object::{Object, model_state::ModelState},
+    object_table::Objects,
+};
+use paragon_gui::gfx::Image as Picture;
+use std::collections::{HashMap, HashSet};
+
+/// Where the portrait's scene stands: far under the level.
+pub(super) const SCENE_AT: Vec3 = Vec3::new(0.0, -2000.0, 0.0);
+
+#[derive(Resource, Default)]
+pub struct Studio {
+    /// Members to make a portrait of, in turn.
+    queue: Vec<u32>,
+    /// Members asked for already (made, being made, or queued).
+    asked: HashSet<u32>,
+    /// Extra subjects requested directly by mods or callers (e.g. non-party creatures in combat UI).
+    extra_subjects: HashSet<u32>,
+    /// The one under way.
+    current: Option<Current>,
+    /// The count of the renderers set up, as the engine's (`Setup::s_counter` 0x00C3905C).
+    counter: u32,
+    /// The active portrait's pixels once the GPU readback completes.
+    done: Option<Vec<u8>>,
+}
+
+impl Studio {
+    pub(super) fn has_work(&self) -> bool {
+        !self.queue.is_empty() || self.current.is_some()
+    }
+
+    /// Requests that the portrait studio render and register `img://portrait_<name>` for `creature_id`.
+    pub fn request_portrait(&mut self, creature_id: u32) {
+        if creature_id != 0 {
+            self.extra_subjects.insert(creature_id);
+        }
+    }
+}
+
+struct Current {
+    member: u32,
+    /// The target's name, which becomes the member's `Portrait` token (`paragon_core::gui::portrait::setup`).
+    name: String,
+    camera: Entity,
+    /// The portrait's own scene (a root in the game's axes) and the figure in it, drawn from the creature's looks
+    /// (level.rs's `Sitter`): posed as the engine's clone is (the portrait expression clip at the row's Expression), on
+    /// the portrait layer alone, in materials of its own lit by the portrait's rig, so nothing that moves or lights the
+    /// creature in the scene reaches the picture.
+    scene: Entity,
+    sitter: Entity,
+    pose: Pose,
+    light: Entity,
+    /// The figure's bones by name (lower case), once it is drawn.
+    bones: HashMap<String, Entity>,
+    /// The figure's own character materials, which the rig lights.
+    materials: Vec<Handle<DaoCharacter>>,
+    dressed: bool,
+    /// The pose clip.
+    clip: Option<Clip>,
+    image: Handle<Image>,
+    frames: u32,
+    /// The frames in a row no pipeline has been waiting.
+    quiet: u32,
+    read: bool,
+}
+
+/// The party's members that have no portrait yet are asked for, in the party's order.
+pub(super) fn ask(
+    tree: Res<crate::ui::gui::SharedTree>,
+    install: Res<Install>,
+    rules: rules::Rules,
+    mut renders: MessageReader<PortraitRender>,
+    mut studio: ResMut<Studio>,
+    mut names: ResMut<PortraitNames>,
+    objects: Query<(Entity, &Draws)>,
+    paper: Query<(Entity, &Paperdoll)>,
+    models: crate::creature::figure::Figured<&crate::creature::model_lod::ModelLods>,
+    children: Query<&Children>,
+    meshes: Query<(), With<Mesh3d>>,
+    mut figures: Local<HashMap<u32, (Entity, Option<Entity>, usize)>>,
+    mut last_moves: Local<Vec<(u8, f32)>>,
+    mut members: Local<Vec<u32>>,
+    stage: Option<ResMut<crate::ui::stage::Stage>>,
+) {
+    // A model rebuilt (the figure made again, its meshes made again: an appearance or equipment change, a new area's
+    // figure) is photographed again, as the engine's model rebuild (0x006BDC70) ends in Render(1, 1, 1) where the
+    // creature has a renderer (0x006BE2A0-0x006BE2C0; DAOLib dev/GUI.md, "Triggers"). The model is known by its own
+    // meshes (ModelLods, made with it): what else hangs under the creature (an effect's meshes, an arrow stuck in it, a
+    // weapon's trail) comes and goes without a rebuild. Nothing else re-renders a portrait: no timer, and not a
+    // cutscene's or a conversation's end (the picture is of the renderer's own clone, which neither poses).
+    let subjects = objects
+        .iter()
+        .filter_map(|(e, d)| Some((e, rules.drawn(*d)?.id)))
+        .chain(paper.iter().map(|(e, _)| (e, PAPERDOLL)));
+    for (entity, object) in subjects {
+        // A figure with no model of its own yet (or none: the paperdoll's) by the count of its meshes.
+        let model = models
+            .of(entity)
+            .and_then(crate::creature::model_lod::ModelLods::first_mesh);
+        let count = if model.is_some() {
+            0
+        } else {
+            children
+                .iter_descendants(entity)
+                .filter(|d| meshes.get(*d).is_ok())
+                .count()
+        };
+        if model.is_none() && count == 0 {
+            continue;
+        }
+        let now = (entity, model, count);
+        if figures.insert(object, now).is_some_and(|before| before != now) {
+            studio.asked.remove(&object);
+        }
+    }
+    members.clear();
+    let (paper_up, moves) = {
+        let tree = tree.lock();
+        // The bar's members and summons, then the camp's pool and the party picker's followers.
+        let pool = tree.pool_members.iter().filter(|_| tree.in_camp);
+        members.extend(
+            tree.members
+                .iter()
+                .chain(tree.summons.iter().flatten())
+                .chain(pool)
+                .map(|m| m.id),
+        );
+        if let Some(picker) = &tree.picker {
+            members.extend(picker.names.keys().copied());
+        }
+        let paper_up = paper.iter().next().is_some() && tree.front_end == 1;
+        (
+            paper_up,
+            if paper_up {
+                rendering_moves(paper_moves(&tree))
+            } else {
+                Vec::new()
+            },
+        )
+    };
+    if paper_up {
+        members.push(PAPERDOLL);
+    }
+    for &id in &studio.extra_subjects {
+        if !members.contains(&id) {
+            members.push(id);
+        }
+    }
+    // `Paperdoll.UpdatePortrait` (0x007BC6C0): the paper creature's portrait is rendered again, where there is one.
+    if let Some(mut stage) = stage
+        && stage.reportrait
+        && paragon_core::game_modes::chargen::gui_paperdoll::handle_message_update_portrait_message(
+            &mut stage.reportrait,
+            paper_up,
+        )
+    {
+        studio.asked.remove(&PAPERDOLL);
+    }
+    // `CCCreature::UpdatePortrait` (0x006AE2D0) asked of the core (a follower chosen in the party picker away from
+    // camp, `SelectEntry` 0x00766040): each creature's portrait is rendered again.
+    for render in renders.read() {
+        studio.asked.remove(&render.creature);
+    }
+    // A portrait slider moved: the paper creature's portrait is rendered again (each SetPortrait* ends in
+    // CCCreature::RenderPortrait; the Background's does not, 0x007FF450).
+    if *last_moves != moves {
+        *last_moves = moves;
+        studio.asked.remove(&PAPERDOLL);
+    }
+    for &id in &*members {
+        if !studio.asked.insert(id) {
+            continue;
+        }
+        let appearance = paper.iter().find(|_| id == PAPERDOLL).map_or_else(
+            || rules.model_state(id).map_or(0, |o| o.appearance),
+            |(_, p)| p.appearance,
+        );
+        // A static portrait needs no render.
+        if let Some(name) = override_of(&install.0, appearance) {
+            names.0.insert(id, name.to_ascii_lowercase());
+        } else if names.0.contains_key(&id) {
+            studio.queue.push(id);
+        } else {
+            // One with no picture yet (a member just joined) before the pictures made again, which have one to show
+            // meanwhile.
+            let at = studio
+                .queue
+                .iter()
+                .position(|q| names.0.contains_key(q))
+                .unwrap_or(studio.queue.len());
+            studio.queue.insert(at, id);
+        }
+    }
+}
+
+/// What the studio reads of the figures and the camera (a system takes sixteen parameters).
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct Figures<'w, 's> {
+    children: Query<'w, 's, &'static Children>,
+    names: Query<'w, 's, &'static Name>,
+    meshes: Query<'w, 's, (), With<Mesh3d>>,
+    characters: ResMut<'w, Assets<DaoCharacter>>,
+    /// The figures' local transforms (the pose written), the camera's and its light's, and the places made from the
+    /// locals ([`TransformHelper`], which reads every `Transform`): one at a time.
+    transforms: ParamSet<
+        'w,
+        's,
+        (
+            Query<'w, 's, &'static mut Transform, Without<Rig>>,
+            Query<'w, 's, &'static mut Transform, With<Rig>>,
+            TransformHelper<'w, 's>,
+        ),
+    >,
+    rests: Query<'w, 's, &'static crate::world::level::creature_spawn::ClipRest>,
+    materials: Query<'w, 's, &'static MeshMaterial3d<DaoCharacter>>,
+    standards: Query<'w, 's, (), With<MeshMaterial3d<StandardMaterial>>>,
+    loaded: Option<Res<'w, crate::save::savegame::LoadedGame>>,
+    rig: Option<Res<'w, PortraitRig>>,
+    tree: Res<'w, crate::ui::gui::SharedTree>,
+}
+
+/// What [`make`] reads of the rules for the portrait it begins: the subject, what it is called by, its appearance and
+/// its gender, its appearance's original type where one is kept, and its looks.
+pub(super) struct Subject {
+    member: u32,
+    who: (String, i32, i32),
+    original: Option<i32>,
+    looks: (String, Option<paragon_assets::Look>),
+}
+
+/// The rules [`make`] reads for the next portrait in the queue, where the studio comes to begin one this frame: none
+/// under way, or the one under way finished (its picture read back).
+pub(super) fn subject(
+    world: &World,
+    install: Res<Install>,
+    studio: Res<Studio>,
+    paper: Query<(Entity, &Paperdoll)>,
+    table: Res<Objects>,
+    objects: Query<(&Object, Option<&ModelState>, Option<&CreatureData>)>,
+) -> Option<Subject> {
+    let begins = studio.current.is_none() || studio.done.is_some();
+    let member = studio.queue.first().copied().filter(|_| begins)?;
+    let subject = table.entity(member).and_then(|entity| objects.get(entity).ok());
+    let creature = subject.and_then(|(_, _, creature)| creature);
+    let paper = paper.iter().next().map(|(_, paper)| paper);
+    let who = if member == PAPERDOLL {
+        (
+            "paperdoll".into(),
+            paper.map_or(0, |p| p.appearance),
+            paper.map_or(0, |p| p.gender),
+        )
+    } else {
+        (
+            subject.map_or_else(String::new, |(object, _, _)| object.tag.clone()),
+            subject
+                .and_then(|(_, model, _)| model)
+                .map_or(0, |model| model.appearance),
+            paragon_core::world::creature::appearance::gender(creature),
+        )
+    };
+    Some(Subject {
+        member,
+        who,
+        original: creature.and_then(|c| c.original_appearance),
+        looks: sitter_look(&install.0, paragon_core::world::World::from_ecs(world), member, paper),
+    })
+}
+
+/// The studio: one portrait at a time, a camera until the figure is drawn, then the readback. The rules of the portrait
+/// it begins are [`subject`]'s.
+pub(super) fn make(
+    In(subject): In<Option<Subject>>,
+    mut commands: Commands,
+    mut studio: ResMut<Studio>,
+    mut images: ResMut<Assets<Image>>,
+    install: Res<Install>,
+    registered: Res<Registered>,
+    mut names: ResMut<PortraitNames>,
+    objects: crate::scripting::ObjectDrawings,
+    paper: Query<(Entity, &Paperdoll)>,
+    figures: Figures,
+    compiling: Res<Compiling>,
+) {
+    // Whether a subject has a figure in the scene (one not drawn yet, or not in the area, has no portrait yet).
+    let in_scene = |member: u32| -> bool {
+        if member == PAPERDOLL {
+            paper.iter().next().is_some()
+        } else {
+            objects.entity(member).is_some()
+        }
+    };
+    let Figures {
+        children,
+        names: node_names,
+        meshes,
+        mut characters,
+        mut transforms,
+        rests,
+        materials,
+        standards,
+        loaded,
+        rig,
+        tree,
+    } = figures;
+    let Some(rig) = rig.as_deref() else {
+        return;
+    };
+    // A finished picture: registered under the name its target was set up with, which is the token. `Setup`
+    // (0x007F3E20) hands the token over before the render (0x007F3FD5), the target being live; here it is given once
+    // the copy is there to be asked for. The registry finds a picture by its name in lower case (the texture cache's
+    // names have no case).
+    if let Some(padded) = studio.done.take()
+        && let Some(c) = studio.current.take()
+    {
+        let picture = Picture {
+            width: PORTRAIT_SIZE,
+            height: PORTRAIT_SIZE,
+            rgba: unpadded(&padded, PORTRAIT_SIZE, PORTRAIT_SIZE),
+        };
+        let name = c.name;
+        info!("portrait: {name} made");
+        // PARAGON_PORTRAIT_DUMP=<folder>: each picture as a PNG, for a look.
+        if let Some(dir) = std::env::var_os("PARAGON_PORTRAIT_DUMP") {
+            let _ = std::fs::write(std::path::Path::new(&dir).join(format!("{name}.png")), picture.png());
+        }
+        registered.0.lock().unwrap().insert(name.to_ascii_lowercase(), picture);
+        names.0.insert(c.member, name);
+        commands.entity(c.camera).despawn();
+        commands.entity(c.light).despawn();
+        commands.entity(c.scene).despawn();
+    }
+    // The one under way: the figure drawn and dressed, the frames it needs to draw (the pipelines may still be
+    // compiling), then the readback.
+    let studio = &mut *studio;
+    if let Some(current) = studio.current.as_mut() {
+        if !current.dressed && figure_meshes(current.sitter, &children, &meshes, &materials, &standards).1 {
+            current.dressed = true;
+            current.bones = children
+                .iter_descendants(current.sitter)
+                .filter_map(|d| node_names.get(d).ok().map(|n| (n.as_str().to_ascii_lowercase(), d)))
+                .collect();
+            // On the portrait layer alone, and each character material its own, which the rig lights.
+            for d in children.iter_descendants(current.sitter) {
+                if meshes.get(d).is_err() {
+                    continue;
+                }
+                let mut entity = commands.entity(d);
+                entity.insert(RenderLayers::layer(LAYER));
+                if let Ok(MeshMaterial3d(handle)) = materials.get(d)
+                    && let Some(mut material) = characters.get(handle).cloned()
+                {
+                    material.state = material.state.apply_state(PORTRAIT_SCENE_KEEPS_ALPHA);
+                    let own = characters.add(material);
+                    entity.insert(MeshMaterial3d(own.clone()));
+                    current.materials.push(own);
+                }
+            }
+        }
+        if current.dressed {
+            if let Some(clip) = &current.clip {
+                let rest = rests.get(current.sitter).ok();
+                pose(
+                    clip,
+                    current.pose.expression,
+                    rest,
+                    &current.bones,
+                    &mut transforms.p0(),
+                );
+            }
+            let shot = shoot(
+                current.sitter,
+                current.scene,
+                &current.pose,
+                rig,
+                &children,
+                &node_names,
+                &transforms.p2(),
+            );
+            if let Some(shot) = shot {
+                let mut rigs = transforms.p1();
+                if let Ok(mut t) = rigs.get_mut(current.camera) {
+                    *t = shot.camera;
+                }
+                if let Ok(mut t) = rigs.get_mut(current.light) {
+                    *t = shot.camera;
+                }
+                for handle in &current.materials {
+                    if let Some(mut material) = characters.get_mut(handle) {
+                        light(&mut material.params, &shot.lights);
+                    }
+                }
+            }
+            // Counted once the figure is dressed: its pipelines compile from then.
+            current.frames += 1;
+            current.quiet = if compiling.waiting() == 0 { current.quiet + 1 } else { 0 };
+        }
+        let ready = drawn(current.frames, current.quiet);
+        if ready && !current.read {
+            debug!(
+                "portrait: read after {} frames, {} character materials lit",
+                current.frames,
+                current.materials.len()
+            );
+            current.read = true;
+            commands.spawn(ReadbackOnce::texture(current.image.clone())).observe(
+                |mut event: On<ReadbackComplete>, mut studio: ResMut<Studio>| {
+                    studio.done = Some(std::mem::take(&mut event.data));
+                },
+            );
+        }
+        return;
+    }
+    let Some(member) = studio.queue.first().copied() else {
+        return;
+    };
+    // Read for this member by [`subject`], which saw the same queue and the same picture finished.
+    let Some(Subject {
+        who: (tag, appearance, gender),
+        original,
+        looks: (file, mut look),
+        ..
+    }) = subject.filter(|s| s.member == member)
+    else {
+        return;
+    };
+    studio.queue.remove(0);
+    if !in_scene(member) {
+        // Not in the scene (yet): asked again later.
+        studio.asked.remove(&member);
+        return;
+    }
+    // `PortraitRenderer::Setup` (0x007F3E20): the target's name, and the clone's appearance type and gender, by which
+    // its clips are found.
+    let setup = paragon_core::gui::portrait::setup(&mut studio.counter, &tag, appearance, gender);
+    let female = setup.gender == GENDER_FEMALE;
+    let record = loaded.as_ref().and_then(|l| l.save.hero.portrait);
+    // The appearance's original type (+0x5A), which PlaceCamera compares with the type: none kept is the type itself
+    // (`SetAppearanceType` records one when it first changes the type).
+    let original = original.unwrap_or(appearance);
+    let mut pose = row_of(&install.0, &tag, appearance, original, record);
+    if member == PAPERDOLL {
+        pose.apply_moves(&paper_moves(&tree.lock()));
+    }
+    // The appearance's type as a humanoid's or not (`ForScript_IsHumanoid` 0x006A25A0).
+    let humanoid = paragon_data::install_data::is_combat_humanoid(&install.0, appearance);
+    // The figure's looks, without the weapons and the helmet, and the clip it is held in (`refresh_clone`, 0x007F4440).
+    let worn = look.as_mut().map(|look| std::mem::take(&mut look.equipment));
+    let clone = refresh_clone(
+        worn.unwrap_or_default(),
+        |item| item.slot,
+        appearance,
+        original,
+        humanoid,
+        gender,
+    );
+    let posed = clone.clip;
+    if let Some(look) = look.as_mut() {
+        look.equipment = clone.wears;
+    }
+    // The portrait's scene: the game's axes (Z up), far under the level, the figure at its origin turned by the
+    // rotation.
+    let scene = commands
+        .spawn((
+            Name::new(format!("portrait scene {tag}")),
+            Transform::from_translation(SCENE_AT).with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
+            Visibility::default(),
+        ))
+        .id();
+    let sitter = commands
+        .spawn((
+            Name::new(format!("portrait figure {tag}")),
+            // Turned about Z to face as PlaceCamera's SetOrientation has it (its bearing, `Vector3::ToAngle`, in
+            // degrees).
+            Transform::from_rotation(Quat::from_rotation_z(
+                paragon_core::gui::portrait::figure_facing(pose.rotation)
+                    .to_angle()
+                    .to_radians(),
+            )),
+            Visibility::default(),
+            RenderLayers::layer(LAYER),
+            crate::world::level::figures::Sitter {
+                file,
+                look,
+                cube: rig.cube.clone(),
+                drawn: false,
+                posed: false,
+            },
+            ChildOf(scene),
+        ))
+        .id();
+    // The clip it is posed by (`refresh_clone`'s: anim_base 677 male, 678 female, the portrait expression, where the
+    // appearance is its original one and a humanoid's; for the appearance as it stands, the clip behind it by the name
+    // pattern if the table's row has no file).
+    let clip = posed
+        .and_then(|id| {
+            install
+                .0
+                .anim_clip(setup.appearance, setup.gender, id)
+                .or_else(|| Some(format!("default.{}_exp.ani", if female { "hf" } else { "hm" })))
+        })
+        .and_then(|file| install.0.read(&file).ok())
+        .and_then(|b| Clip::parse(&b).ok());
+    if posed.is_some() && clip.is_none() {
+        warn!("portrait: no expression clip for {tag}: the figure keeps its bind pose");
+    }
+    let light = commands.spawn((stand_in_light(LAYER), Transform::default(), Rig)).id();
+    let handle = gamma_target(&mut images, PORTRAIT_SIZE, PORTRAIT_SIZE);
+    let [red, green, blue, alpha] = PORTRAIT_CLEAR_COLOR;
+    let camera = commands
+        .spawn((
+            figure_camera(&handle, PORTRAIT_FOV, PORTRAIT_NEAR, PORTRAIT_FAR),
+            // A render target made by `CreateRenderTarget` (0x00847330) is a plain texture (`CreateTexture2D`
+            // 0x00868FB0, one level, the render-target usage 8, format index 3 = A8R8G8B8): not multisampled.
+            Msaa::Off,
+            Camera {
+                order: -2,
+                clear_color: Color::srgba(red, green, blue, alpha).into(),
+                ..default()
+            },
+            Hdr,
+            Transform::default(),
+            RenderLayers::layer(LAYER),
+            Rig,
+        ))
+        .id();
+    studio.current = Some(Current {
+        member,
+        name: setup.name,
+        camera,
+        scene,
+        sitter,
+        pose,
+        light,
+        bones: HashMap::new(),
+        materials: Vec::new(),
+        dressed: false,
+        clip,
+        image: handle,
+        frames: 0,
+        quiet: 0,
+        read: false,
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// PortraitRenderer::Setup sets the scene's flag (0x007F41A4), so the figure's blended passes keep the larger
+    /// alpha: a hair pass blending SRCALPHA over INVSRCALPHA blends its alpha ONE and ONE by MAX in the portrait.
+    #[test]
+    fn the_portrait_scene_keeps_its_alpha() {
+        use crate::render::state::Draw;
+        use bevy::render::render_resource::{BlendComponent, BlendFactor, BlendOperation, BlendState, CompareFunction};
+        let hair = Draw {
+            depth_test: true,
+            depth_write: false,
+            depth_compare: CompareFunction::GreaterEqual,
+            cull: None,
+            blend: Some(BlendState::ALPHA_BLENDING),
+            color_write_mask: 15,
+            depth_bias: 0,
+            slope_bias: 0,
+            alpha_test: None,
+        };
+        let blend = hair.apply_state(PORTRAIT_SCENE_KEEPS_ALPHA).blend.expect("blended");
+        assert_eq!(
+            blend.alpha,
+            BlendComponent {
+                src_factor: BlendFactor::One,
+                dst_factor: BlendFactor::One,
+                operation: BlendOperation::Max,
+            }
+        );
+        assert_eq!(blend.color, BlendState::ALPHA_BLENDING.color);
+    }
+}

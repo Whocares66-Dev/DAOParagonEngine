@@ -1,0 +1,858 @@
+//! The camera's frame: `update_camera`, the one system that runs the rig. In the explore and combat modes it hands
+//! `paragon_core::camera::update` the frame's input, the followed creature, the party and the scene's answers
+//! (`GameModeExplore::UpdateCamera` 0x0070B6C0: the controller's update, then the rig's); in every other mode it
+//! updates the rig alone (`GameMode::UpdateCamera` 0x006942C0), after that mode's own system has placed it.
+//!
+//! The controls, the game's defaults: the wheel a tenth of the zoom a notch; the right mouse held orbits (and tilts
+//! close in), each through the rig's lag, 0.006 radians a mickey; A and D turn the camera, ramping to 3 radians a
+//! second; the arrows pan the tactical view at 20 m/s. The keys are the player's bindings, read as numbered inputs
+//! through the gate (input.rs).
+
+use super::orbit::hold_cursor;
+use super::tactical::ground_under;
+use super::{CameraTarget, CameraZoomedIn, GameCamera, RoofTest};
+use crate::input::KeyMessage;
+use crate::scripting::install_data::{InstallData, as_data};
+use crate::scripting::rules;
+use crate::vector::ToCore;
+use bevy::camera_controller::free_camera::FreeCameraState;
+use bevy::input::mouse::AccumulatedMouseMotion;
+use bevy::platform::collections::{HashMap, HashSet};
+use bevy::prelude::*;
+use bevy::window::{CursorOptions, PrimaryWindow};
+use paragon_core::camera::{Around, CollisionMode, Frame, Input, Member, Options, Party, Target, Told, wheel_notch};
+use paragon_core::input::bindings::NO_CURSOR_POINT;
+use paragon_core::input::tables::NumberedInput;
+
+/// The input's side of a camera frame: the keys and buttons, the mouse's movement, the wheel's messages, the look latch
+/// (stepped again by the tactical step's read) and the options.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct CameraInput<'w, 's> {
+    keys: Res<'w, ButtonInput<KeyCode>>,
+    mouse: Res<'w, ButtonInput<MouseButton>>,
+    inputs: Res<'w, crate::input::Inputs>,
+    zooms: MessageReader<'w, 's, KeyMessage>,
+    orbit: ResMut<'w, crate::input::controls::Orbit>,
+    buttons: Res<'w, crate::input::controls::MouseButtons>,
+    options: Res<'w, crate::input::controls::MouseOptions>,
+    motion: Res<'w, AccumulatedMouseMotion>,
+    pointer: crate::input::controls::Pointer<'w, 's>,
+    windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
+}
+
+/// The followed creature and what its height is read from.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct Followed<'w, 's> {
+    walkers: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static Transform,
+            Option<&'static crate::scripting::Draws>,
+            Option<&'static crate::world::level::creature_spawn::ClipTree>,
+        ),
+        (
+            With<crate::movement::follow::Controlled>,
+            Without<crate::render::render_path::PathCamera>,
+        ),
+    >,
+    children: Query<'w, 's, &'static Children>,
+    names: Query<'w, 's, &'static Name>,
+    /// The head's place brought up to date, as `GetHeight` reads it ([`crate::transforms::head_transform`]): the camera
+    /// runs before the frame's propagation.
+    transforms: bevy::transform::helper::TransformHelper<'w, 's>,
+    install: Option<Res<'w, crate::world::level::Install>>,
+    heights: Local<'s, HashMap<(i32, i32), f32>>,
+    mod_camera: Option<ResMut<'w, paragon_plugin::camera::ModCameraDirector>>,
+    saved_free_rig: Local<'s, Option<([f32; 4], paragon_core::math::Quat, f32)>>,
+}
+
+/// The script's zoom (`SetZoomLevel`, `ScriptCommand::SETCAMERAZOOM` 0x00666790) taken from the world's state for the
+/// camera's frame ([`update_camera`]); the interface is marked changed only where there was one.
+pub(super) fn take_script_zoom(mut interface: ResMut<paragon_core::gui::Interface>) -> Option<f32> {
+    if interface.camera_zoom.is_some() {
+        interface.camera_zoom.take()
+    } else {
+        None
+    }
+}
+
+/// What the camera's frame reads of the rules' world besides the objects by their ids: the active party in order, each
+/// with whether it is selected (`CollectActivePartyMembers` 0x00770E80), and the places of the active hostile targets
+/// the party's members attack, which the tactical view alone takes (`TacticalStep` 0x00771060 returns before them
+/// otherwise).
+pub(super) struct CameraRules {
+    collected: Vec<(u32, bool)>,
+    hostile: Vec<paragon_core::math::Vec3>,
+}
+
+/// The Bevy resources and components read by [`camera_rules`]: the active party and selection, group hostility, and the
+/// creatures' combat targets, standing, activity and positions.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct CameraRulesWorld<'w, 's> {
+    active_party: Res<'w, paragon_core::world::ActiveParty>,
+    party: Res<'w, paragon_core::game::party::PartyData>,
+    hostility: Res<'w, paragon_core::world::creature::group_hostility::GroupHostility>,
+    objects: Res<'w, paragon_core::world::state::object_table::Objects>,
+    kinds: Query<'w, 's, &'static paragon_core::world::state::object::Object>,
+    creatures: Query<'w, 's, &'static paragon_core::game::combat::CreatureData>,
+    standings: Query<'w, 's, &'static paragon_core::world::state::standing::Standing>,
+    activities: Query<'w, 's, &'static paragon_core::world::state::activity::Activity>,
+    places: Query<'w, 's, &'static paragon_core::world::state::object::place::Place>,
+}
+
+impl CameraRulesWorld<'_, '_> {
+    /// Whether `a` and `b` are hostile (`IsObjectHostile` 0x0064B900, core's `combat::hostile_to`).
+    fn hostile_to(&self, a: u32, b: u32) -> bool {
+        use paragon_core::world::state::object::ObjectType;
+
+        let (Some(ea), Some(eb)) = (self.objects.entity(a), self.objects.entity(b)) else {
+            return false;
+        };
+        let (Ok(oa), Ok(ob)) = (self.kinds.get(ea), self.kinds.get(eb)) else {
+            return false;
+        };
+        if oa.kind != ObjectType::Creature || ob.kind != ObjectType::Creature {
+            return false;
+        }
+        let (Ok(sa), Ok(sb)) = (self.standings.get(ea), self.standings.get(eb)) else {
+            return false;
+        };
+        let (x, y) = (&sa.allegiance, &sb.allegiance);
+        if x.group != y.group && (x.reaction_set == 1 || y.reaction_set == 1) {
+            return x.reaction_value == 1 || y.reaction_value == 1;
+        }
+        self.hostility.hostile(x.group as u32, y.group as u32)
+    }
+}
+
+/// The rules' world read for the camera's frame ([`CameraRules`]), the script's zoom handed on.
+pub(super) fn camera_rules(
+    In(zoom): In<Option<f32>>,
+    world: CameraRulesWorld,
+    mut targets: Local<HashSet<u32>>,
+) -> (Option<f32>, CameraRules) {
+    let controlled = paragon_core::game::party::selection::controlled(&world.party);
+    let has_party = world
+        .objects
+        .entity(world.active_party.0)
+        .and_then(|entity| world.kinds.get(entity).ok())
+        .is_some();
+    let collected: Vec<(u32, bool)> = if has_party {
+        let selection = world.party.selection.ids();
+        world
+            .party
+            .membership
+            .active()
+            .iter()
+            .map(|&member| (member, selection.contains(&member)))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    targets.clear();
+    targets.extend(collected.iter().filter_map(|&(member, _)| {
+        world
+            .objects
+            .entity(member)
+            .and_then(|entity| world.creatures.get(entity).ok())?
+            .combat
+            .attack_target()
+    }));
+    let hostile = if targets.is_empty() {
+        Vec::new()
+    } else {
+        targets
+            .iter()
+            .copied()
+            .filter(|&target| world.hostile_to(controlled, target))
+            .filter_map(|target| {
+                let entity = world.objects.entity(target)?;
+                world
+                    .activities
+                    .get(entity)
+                    .ok()
+                    .is_some_and(|activity| activity.active)
+                    .then(|| world.places.get(entity).ok().map(|place| place.position))?
+            })
+            .collect()
+    };
+    (zoom, CameraRules { collected, hostile })
+}
+
+/// The camera's frame (see the module). The numbered inputs, through the gate (input.rs): `MoveCameraLeft`/`Right` (26,
+/// 27), `ControlCamera<Up|Down|Left|Right>` (19 to 22), `ControlCameraZoomIn`/`Out` held (23, 24),
+/// `ControlCameraIncreasePitch` and `DecreasePitch` (9, 10); the wheel's `CameraZoomInMessage` and
+/// `CameraZoomOutMessage`, which the explore mode's handlers alone take (0x0070BD70, 0x0070BD90): in another mode the
+/// notches are dropped.
+///
+/// The last of three piped steps: the script's zoom taken from the world's state ([`take_script_zoom`]), the party read
+/// from the rules' world ([`camera_rules`]), then this, which reads the objects by their ids ([`rules::Rules`]).
+pub(super) fn update_camera(
+    In((script_zoom, read)): In<(Option<f32>, CameraRules)>,
+    time: Res<Time<crate::frame::Frame>>,
+    mut input: CameraInput,
+    platform: Res<crate::Platform>,
+    mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>,
+    ground: Option<Res<crate::movement::ground::Ground>>,
+    cameras: Query<(&Camera, &GlobalTransform), With<crate::render::render_path::PathCamera>>,
+    world: rules::Rules,
+    (controller, interface): (
+        Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
+        Res<paragon_core::gui::Interface>,
+    ),
+    mut game: ResMut<GameCamera>,
+    mut followed: Followed,
+    (cutoff, clip): (Res<super::cutoff::Cutoff>, Res<super::projection::SceneClip>),
+    mut free: Query<&mut FreeCameraState>,
+    mut targets: MessageReader<CameraTarget>,
+    (mut roofs, mut zoomed): (MessageWriter<RoofTest>, MessageWriter<CameraZoomedIn>),
+    (mut waiting, mut party): (Local<Vec<CameraTarget>>, Local<Party>),
+) {
+    // What happened to the target waits for a creature to be followed; the pull-in's clear is the rig's alone
+    // (`CameraRig::SetCollisionMode(0, true)` 0x006C2890 from a mode's enter, which asks for no target) and the reset's
+    // request the controller's alone (`RequestCameraReset` 0x006949C0), each made as it is read.
+    for &message in targets.read() {
+        match message {
+            CameraTarget::ClearPullIn => game.rig.set_collision_mode(CollisionMode::Off, true),
+            CameraTarget::Reset => game.controller.request_reset(),
+            _ => waiting.push(message),
+        }
+    }
+    // F between the game's camera and the free one is the level viewer's: a debug switch, so a name typed in a field
+    // does not take it.
+    if debug_camera() && input.keys.just_pressed(KeyCode::KeyF) {
+        let on = !game.is_on();
+        game.set_on(on);
+        if on {
+            waiting.push(CameraTarget::Entered);
+        }
+    }
+    for mut state in &mut free {
+        if state.enabled == game.is_on() {
+            state.enabled = !game.is_on();
+        }
+    }
+    // SetZoomLevel's value (`ScriptCommand::SETCAMERAZOOM` 0x00666790) is the controller's, in whatever mode it comes.
+    if let Some(zoom) = script_zoom {
+        game.controller.set_script_zoom(zoom);
+    }
+    let world = &world;
+    let explore = controller.mode().is_explore_or_combat();
+    // Direct free-camera takeover by a mod (e.g., Photo Cam): bypass explore controller, apply pose & FOV directly,
+    // hold/release OS cursor as requested, and restore exact prior rig pose + FOV on release.
+    let free_pose = followed.mod_camera.as_deref().and_then(|d| match d.target() {
+        Some(paragon_plugin::camera::CameraFocusTarget::Free(pose)) => Some(pose),
+        _ => None,
+    });
+    if let Some(pose) = free_pose {
+        if followed.saved_free_rig.is_none() {
+            *followed.saved_free_rig = Some((game.rig.place, game.rig.orientation, game.rig.fov));
+        }
+        if let Some(d) = followed.mod_camera.as_deref_mut() {
+            let _ = d.take_changed();
+        }
+        if game.cursor_held != pose.hold_cursor {
+            hold_cursor(&mut game, pose.hold_cursor, platform.0, &mut cursor);
+        }
+        let fwd = paragon_core::math::Vec3::new(
+            pose.heading.cos() * pose.pitch.cos(),
+            pose.heading.sin() * pose.pitch.cos(),
+            pose.pitch.sin(),
+        );
+        game.show_looking(pose.eye, fwd, pose.fov_degrees);
+        // Drain any explore zoom messages so they don't accumulate while in free-cam.
+        for _ in input.zooms.read() {}
+        return;
+    } else if let Some((place, orientation, fov)) = followed.saved_free_rig.take() {
+        game.rig.place = place;
+        game.rig.orientation = orientation;
+        game.rig.fov = fov;
+        game.written = true;
+    }
+
+    let look = explore && input.mouse.pressed(input.buttons.act);
+    let held = input.orbit.latched && look && game.is_on();
+    if game.cursor_held != held {
+        hold_cursor(&mut game, held, platform.0, &mut cursor);
+    }
+    let zoom_in = input.inputs.is_down(NumberedInput::ControlCameraZoomIn);
+    let wheel: i32 = input
+        .zooms
+        .read()
+        .map(|message| match message {
+            KeyMessage::CameraZoomIn => wheel_notch(1, zoom_in),
+            KeyMessage::CameraZoomOut => wheel_notch(-1, zoom_in),
+            _ => 0,
+        })
+        .sum();
+    if !game.is_on() {
+        waiting.clear();
+        return;
+    }
+    let dt = time.delta_secs();
+    let find = |id: u32| {
+        world.object(id).and(world.place(id)).map(|o| {
+            let paragon_core::math::Vec3 { x, y, z } = o.position;
+            [x, y, z, 0.0]
+        })
+    };
+    let around = Around {
+        scene: ground.as_deref().map(|g| g as &dyn paragon_core::camera::Sweeps),
+        find: &find,
+    };
+    if !explore && waiting.is_empty() {
+        if controller.mode() != paragon_core::gui::GameMode::PartyPicker {
+            // Every other mode's `UpdateCamera` (0x006942C0, from `GameMode::Update` 0x00694640) is the rig's update
+            // alone: the controller stands as it was. The party picker's update (0x0076C720) replaces `GameMode::Update`
+            // and updates the rig itself, in its running phase alone (ui/picker_stage.rs).
+            game.rig.update_around(dt, &around);
+        }
+        return;
+    }
+    let game = &mut *game;
+    let controlled = paragon_core::game::party::selection::controlled(world.party_state());
+    let install = followed.install.as_deref();
+    let data = InstallData::of(install.map(|i| &*i.0));
+    let space_of = |id: u32| {
+        let data = as_data(data.as_ref());
+        paragon_core::game::combat::attack::reach::per_space_of(
+            data.unwrap_or(&paragon_core::game::NoTables),
+            world.model_state(id).map_or(0, |o| o.appearance),
+        )
+    };
+    let mod_pan_input = explore
+        && (input.mouse.pressed(MouseButton::Middle)
+            || input.inputs.is_down(NumberedInput::ControlCameraUp)
+            || input.inputs.is_down(NumberedInput::ControlCameraDown)
+            || input.inputs.is_down(NumberedInput::ControlCameraLeft)
+            || input.inputs.is_down(NumberedInput::ControlCameraRight));
+    let mut mod_camera_changed = false;
+    let mod_focus_target = followed.mod_camera.as_deref_mut().and_then(|director| {
+        if mod_pan_input {
+            director.release();
+        }
+        mod_camera_changed = director.take_changed();
+        let focus = director.target()?;
+        match focus {
+            paragon_plugin::camera::CameraFocusTarget::Creature(id) => {
+                let place = world.place(id)?;
+                let rad = place.facing().to_radians();
+                Some(Target {
+                    place: place.position,
+                    forward: paragon_core::math::Vec3::new(-rad.sin(), rad.cos(), 0.0),
+                    height: 1.7,
+                    space: space_of(id),
+                })
+            }
+            paragon_plugin::camera::CameraFocusTarget::Point(pos) => Some(Target {
+                place: pos,
+                forward: paragon_core::math::Vec3::new(0.0, 1.0, 0.0),
+                height: 1.2,
+                space: 0.5,
+            }),
+            paragon_plugin::camera::CameraFocusTarget::Free(_) => None,
+        }
+    });
+    let target = mod_focus_target.or_else(|| {
+        followed.walkers.single().ok().map(|(walker, at, object, tree)| {
+            // Its height (`UpdateTargetHeight` 0x007EEA70, core's `followed_height`): its apr_base row read from the
+            // install (none before it is read), the row's height kept by row and gender, the `head` bone's height over its
+            // model.
+            let o = object.and_then(|d| world.drawn(*d));
+            let on_list = o.is_some_and(|o| interface.camera_followed.contains(&o.id));
+            let sized = o.and_then(|o| world.creature(o.id)).and_then(|c| c.appearance_height);
+            let row = install
+                .and(object.and_then(|d| world.drawn_model_state(*d)))
+                .map_or(0, |m| m.appearance);
+            let apr_height = || {
+                let install = install.expect("a row above 0 is read with the install");
+                let (appearance, gender) = tree.map_or((row, 0), |t| (t.appearance, t.gender));
+                *followed.heights.entry((appearance, gender)).or_insert_with(|| {
+                    crate::world::level::creature_spawn::appearance_height(&install.0, appearance, gender)
+                })
+            };
+            let head = || {
+                crate::transforms::head_transform(walker, &followed.children, &followed.names, &followed.transforms)
+                    .map(|head| crate::coords::to_game(head).z - at.translation.z)
+            };
+            let facing = at.rotation.to_euler(EulerRot::ZYX).0;
+            Target {
+                place: at.translation.core(),
+                forward: paragon_core::math::Vec3::new(-facing.sin(), facing.cos(), 0.0),
+                height: paragon_core::world::objects::followed_height(on_list, row, sized, apr_height, head),
+                space: space_of(controlled),
+            }
+        })
+    });
+    // The active party in order, each with whether it is selected (`CollectActivePartyMembers` 0x00770E80), and the
+    // hostile targets, which only the tactical step at -1 reads (`KeepInView` 0x00770BB0 from `TacticalStep`
+    // 0x00771060).
+    let CameraRules { collected, hostile } = read;
+    party.members.clear();
+    party.members.extend(collected.iter().filter_map(|&(member, selected)| {
+        Some(Member {
+            place: world.place(member)?.position,
+            selected,
+            space: space_of(member),
+        })
+    }));
+    party.hostile_targets = hostile;
+    let window = input.windows.single().ok();
+    let (x, y) = input.inputs.axis_pair(NumberedInput::CursorPosition);
+    let pointer = &input.pointer;
+    let under = |pixel: [i32; 2], z: f32| {
+        let (camera, eye) = cameras.iter().find(|(c, _)| c.is_active)?;
+        ground_under(camera, eye, pointer.logical(pixel[0], pixel[1]), z).map(ToCore::core)
+    };
+    let frame = Frame {
+        input: Input {
+            look,
+            pan: explore && input.mouse.pressed(MouseButton::Middle),
+            latched: input.orbit.latched,
+            mouse: [input.motion.delta.x.round() as i32, input.motion.delta.y.round() as i32],
+            wheel,
+            zoom_in,
+            zoom_out: input.inputs.is_down(NumberedInput::ControlCameraZoomOut),
+            turn_left: input.inputs.is_down(NumberedInput::MoveCameraLeft),
+            turn_right: input.inputs.is_down(NumberedInput::MoveCameraRight),
+            pitch_up: input.inputs.is_down(NumberedInput::ControlCameraIncreasePitch),
+            pitch_down: input.inputs.is_down(NumberedInput::ControlCameraDecreasePitch),
+            pan_up: input.inputs.is_down(NumberedInput::ControlCameraUp),
+            pan_down: input.inputs.is_down(NumberedInput::ControlCameraDown),
+            pan_left: input.inputs.is_down(NumberedInput::ControlCameraLeft),
+            pan_right: input.inputs.is_down(NumberedInput::ControlCameraRight),
+            cursor: ([x, y] != <[i32; 2]>::from(NO_CURSOR_POINT)).then_some([x, y]),
+            // The cursor against the client rectangle, in the window's physical pixels as the game's.
+            edge: input.pointer.position().zip(window).map(|(at, window)| {
+                (
+                    (at * window.scale_factor()).into(),
+                    window.physical_size().as_vec2().into(),
+                )
+            }),
+        },
+        options: Options {
+            sensitivity: input.options.sensitivity,
+            zoom_sensitivity: input.options.zoom_sensitivity,
+            invert_x: input.options.invert_x,
+            invert_y: input.options.invert_y,
+            edge_panning: input.options.edge_panning,
+        },
+        target,
+        party: &party,
+        // The near plane the scene camera has now (its in-front test, `ProjectToScreen` 0x00465BB0).
+        near: clip.near,
+        client: window.map_or([1920.0, 1080.0], |w| [w.width(), w.height()]),
+        around,
+        ground_under: &under,
+    };
+    if let Some(target) = &frame.target {
+        if mod_camera_changed {
+            game.controller.focus_on(target, 0.5);
+        }
+        for message in waiting.drain(..) {
+            match message {
+                // Control switched (`FocusCameraOnObject` 0x0070B9B0, `SetTarget` 0x007EE840): `OnTargetChanged`.
+                CameraTarget::Switched { from } => game.controller.target_changed(target, Some(from.core())),
+                // `SnapToTarget` (0x0076FCE0), the centring messages'.
+                CameraTarget::Snap => game.controller.snap_to_target(target.place),
+                // Made as they were read, above: they never wait.
+                CameraTarget::ClearPullIn | CameraTarget::Reset => {}
+                // A creature is followed that none was (an area entered, a load): the load-time placing behind it
+                // (`GameModeLoading::Enter` 0x006C5950, `BeginFade` 0x006C60F0, `CCArea::ReadFromSave` 0x006882C0).
+                CameraTarget::Entered => {
+                    let told =
+                        paragon_core::camera::settle(&mut game.controller, &mut game.rig, &frame, cutoff.rooms());
+                    tell_roof(&mut roofs, &told);
+                    game.placed = true;
+                    game.written = true;
+                }
+            }
+        }
+    }
+    if explore {
+        let told = paragon_core::camera::update(&mut game.controller, &mut game.rig, &frame, dt);
+        tell_roof(&mut roofs, &told);
+        if told.read_again {
+            // `TacticalStep`'s own `ReadInput` (0x00771060, 0x007EDC60): the latch stepped a second time with the
+            // frame's mouse, in the tactical view, after the input's side stepped it once (controls.rs `read_look`).
+            let both = input.mouse.pressed(MouseButton::Left) && input.mouse.pressed(MouseButton::Right);
+            let delta = input.motion.delta.into();
+            input.orbit.look.read_input(look, frame.input.pan, both, true, delta);
+        }
+        if told.zoom_in {
+            zoomed.write(CameraZoomedIn);
+        }
+        if frame.target.is_some() {
+            game.placed = true;
+            game.written = true;
+            game.focus = Some(game.controller.focus());
+        }
+    } else if controller.mode() != paragon_core::gui::GameMode::PartyPicker {
+        // Every other mode's `UpdateCamera` (0x006942C0, from `GameMode::Update` 0x00694640) is the rig's update alone:
+        // the controller stands as it was. The party picker's update (0x0076C720) replaces `GameMode::Update` and
+        // updates the rig itself, in its running phase alone (ui/picker_stage.rs).
+        game.rig.update_around(dt, &frame.around);
+    }
+}
+
+/// The roof cutoff's tests a controller's update made (`UpdateRoofFade` 0x0076F5A0), in its order: a reset's
+/// (`ResetBehind` 0x00770FF0), then the frame's, after `ApplyOrbit` (`CameraControllerExplore::Update` 0x007714B0).
+fn tell_roof(roofs: &mut MessageWriter<RoofTest>, told: &Told) {
+    if let Some(rise) = told.reset {
+        roofs.write(RoofTest { rise, reset: true });
+    }
+    roofs.write(RoofTest {
+        rise: told.rise,
+        reset: false,
+    });
+}
+
+/// `GameModeController::SwitchMode` (0x00641D30) on the rig, before the frame's camera work: the rig's behaviours are
+/// cleared ahead of the new mode's enter (`ClearBehaviours` 0x006C4410 at 0x00641E7E), and the enter of explore or
+/// combat retargets the camera (`GameModeExplore::RetargetCamera` 0x0070BDF0): `SetTarget` of the controlled creature
+/// is the follow's messages, and `SyncZoomToScene` (0x0076FD70) puts the rig's zoom, which the clear zeroed, on the
+/// setting. Made for each switch into a mode published since the last frame's camera work (`GameMode::has_enter`,
+/// crate::modes), the game's start among them (`GameModeController::Initialize` 0x00641870 clears the rig), under the
+/// mode published.
+pub(super) fn switch_mode(
+    mut switches: MessageReader<StateTransitionEvent<paragon_core::gui::GameMode>>,
+    mode: Res<State<paragon_core::gui::GameMode>>,
+    mut game: ResMut<GameCamera>,
+    cutoff: Res<super::cutoff::Cutoff>,
+    walkers: Query<
+        &Transform,
+        (
+            With<crate::movement::follow::Controlled>,
+            Without<crate::render::render_path::PathCamera>,
+        ),
+    >,
+) {
+    // Every message read, so none is seen again next frame.
+    let entered = switches
+        .read()
+        .filter(|switch| switch.entered.is_some_and(paragon_core::gui::GameMode::has_enter))
+        .count();
+    if entered == 0 {
+        return;
+    }
+    let game = &mut *game;
+    game.rig.clear_behaviours();
+    if mode.get().is_explore_or_combat() {
+        let target = walkers.single().ok().map(|at| at.translation.core());
+        game.controller
+            .sync_zoom_to_scene(&mut game.rig, cutoff.rooms(), target);
+    }
+}
+
+/// `OnZoomChanged`'s tutorial event (0x007EE680, past its clamp: 0x007EE6F8..0x007EE733):
+/// `TutorialControl::SendEvent(0x429, 0)` on the module's control, which a training step waiting for it (the Fade's
+/// first, `genev_tutorial` session 1) takes as its end. Delivery runs through a command because the tutorial script
+/// can change any part of the world (core's `send_training_event`).
+pub(super) fn on_zoom_changed(mut commands: Commands, mut zoomed: MessageReader<CameraZoomedIn>) {
+    if zoomed.read().count() > 0 {
+        commands.queue(|world: &mut World| {
+            rules::with_game(world, |f| f.send_training_event(ZOOM_TRAINING_EVENT, None));
+        });
+    }
+}
+
+/// `EVENT_TYPE_TRAINING_ZOOM_IN` (script.ldf), the event number `OnZoomChanged` pushes (0x007EE72E).
+const ZOOM_TRAINING_EVENT: i32 = 0x429;
+
+/// F switches the game's camera and the free one only where `PARAGON_DEBUG_CAMERA` is set.
+fn debug_camera() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("PARAGON_DEBUG_CAMERA").is_some())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::input::controls::{MouseButtons, MouseOptions, Orbit};
+    use paragon_core::gui::GameMode;
+    use std::time::{Duration, Instant};
+
+    /// Fixture: the frame's length on the frame's clock.
+    const FRAME: Duration = Duration::from_millis(50);
+
+    /// The camera's frame in the explore mode with nothing pressed and no creature followed, and the world's clock
+    /// paused: what the game's pause leaves (`FrameUpdate` 0x005D7560 jumps over `WorldTimer::Advance` alone,
+    /// 0x005D757E).
+    fn paused_app() -> App {
+        let mut app = App::new();
+        let mut world = paragon_core::world::World::default();
+        world.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
+        let mut game = GameCamera::default();
+        game.set_on(true);
+        rules::rules_into(app.world_mut(), world);
+        app.insert_resource(game)
+            .insert_resource(Time::<crate::frame::Frame>::default())
+            .insert_resource(crate::frame::world_clock())
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<crate::input::Inputs>()
+            .init_resource::<Orbit>()
+            .insert_resource(MouseButtons {
+                act: MouseButton::Right,
+                select: MouseButton::Left,
+            })
+            .insert_resource(MouseOptions {
+                sensitivity: 1.0,
+                invert_x: false,
+                invert_y: false,
+                zoom_sensitivity: 2.0,
+                edge_panning: false,
+            })
+            .init_resource::<crate::Platform>()
+            .init_resource::<AccumulatedMouseMotion>()
+            .init_resource::<super::super::cutoff::Cutoff>()
+            .init_resource::<super::super::projection::SceneClip>()
+            .add_message::<KeyMessage>()
+            .add_message::<CameraTarget>()
+            .add_message::<RoofTest>()
+            .add_message::<CameraZoomedIn>()
+            .add_plugins(crate::modes::ModesPlugin)
+            .add_systems(
+                Update,
+                (switch_mode, take_script_zoom.pipe(camera_rules).pipe(update_camera)).chain(),
+            );
+        app.world_mut().resource_mut::<Time<Virtual>>().pause();
+        app
+    }
+
+    /// The frame clock's update at `at` (`FrameStep` 0x004025C0), the step the frame's update then reads.
+    fn frame_step_at(app: &mut App, at: Instant) {
+        crate::frame::step_frame_clock(&mut app.world_mut().resource_mut::<Time<crate::frame::Frame>>(), at);
+    }
+
+    /// The contract's property 11: the camera's clock is the frame's, not the world's. `CClientExoApp::FrameUpdate`
+    /// (0x005D7560) reads the frame clock's step (`EclipseGame` +0xB4, its slot 2, at 0x005D759B) whether or not the
+    /// game is paused, and hands it to `GameModeController::Update` (0x00641F90), whose mode runs the controller and
+    /// the rig with it (`GameModeExplore::UpdateCamera` 0x0070B6C0; the rig's update ends with the shake's step,
+    /// 0x006C4E90). So in a pause the zoom still eases toward the setting and a shake still runs out, by the frame's
+    /// seconds. Exact: that they move at all under the pause; to a tolerance: by how much.
+    #[test]
+    fn frame_update_0x005d7560_the_zoom_and_the_shake_run_by_the_frames_clock_while_the_game_is_paused() {
+        let start = Instant::now();
+        let mut app = paused_app();
+        // The first update gives the frame's clock its start (a step of nothing) and starts the orbit with the zoom on
+        // the setting.
+        frame_step_at(&mut app, start);
+        app.update();
+        {
+            let mut game = app.world_mut().resource_mut::<GameCamera>();
+            game.controller.set_setting(0.6);
+            assert!(game.rig.shake.start([2.0, 3.0], [0.5, 0.25], 0.2));
+        }
+        let zoom = app.world().resource::<GameCamera>().rig.zoom();
+        for frame in 1..=5u32 {
+            frame_step_at(&mut app, start + FRAME * frame);
+            app.update();
+        }
+        assert_eq!(app.world().resource::<Time<Virtual>>().elapsed_secs(), 0.0);
+        let game = app.world().resource::<GameCamera>();
+        // The rig's ease over the five frames' substeps: the speed grows by 20 x the gap a second, to 2 at most.
+        let (mut eased, mut speed) = (zoom, 0.0f32);
+        for _ in 0..5 {
+            for h in paragon_core::camera::substeps(FRAME.as_secs_f32()) {
+                let gap = eased - 0.8;
+                speed = (speed + h * 20.0 * gap).min(2.0);
+                eased -= (speed * h).min(gap);
+            }
+        }
+        assert!(game.rig.zoom() < zoom, "the zoom stood still under the pause");
+        assert!(
+            (game.rig.zoom() - eased).abs() < 1e-4,
+            "{} against {eased}",
+            game.rig.zoom()
+        );
+        assert!(!game.rig.shake.running(), "the shake stood still under the pause");
+    }
+
+    /// A mode's enter clears the pull-in on the rig alone (`CameraRig::SetCollisionMode(0, true)` 0x006C2890,
+    /// `ClearPullIn` 0x006C2350), asking for no creature: the camera's frame shall turn the collision off and clear the
+    /// pull in the frame the clear is read, with no creature followed. [GameModeDead::Enter 0x0076E0F0;
+    /// GameModeCutscene::Enter 0x00692980]
+    #[test]
+    fn a_modes_pull_in_clear_is_made_with_no_creature_followed() {
+        let mut app = paused_app();
+        app.update();
+        crate::modes::enter_for_test(app.world_mut(), GameMode::Dead);
+        app.world_mut()
+            .resource_mut::<GameCamera>()
+            .rig
+            .set_collision_mode(CollisionMode::Close, false);
+        app.world_mut().write_message(CameraTarget::ClearPullIn);
+        app.update();
+        let rig = &app.world().resource::<GameCamera>().rig;
+        assert_eq!(rig.collision_mode(), CollisionMode::Off);
+        assert_eq!(rig.pull_in(), 0.0);
+    }
+
+    /// Leaving a cutscene or a movie only asks the explore controller for a reset (`RequestCameraReset` 0x006949C0 sets
+    /// the controller's reset byte and calls nothing on the rig): read in character creation's mode with a creature
+    /// followed, the rig shall keep the place and the orientation creation's stage gave it and shall gain neither an
+    /// orbit nor a look-at; the reset shall be made by the controller's first update back in explore (`ResetBehind`
+    /// 0x00770FF0, whose roof test is a reset's). [#585: the cut's leave placed the camera behind the hero instead,
+    /// and the look-at it started turned creation's camera to the hero every frame]
+    #[test]
+    fn request_camera_reset_0x006949c0_leaves_the_rig_alone_until_explore() {
+        let mut app = paused_app();
+        app.update();
+        app.world_mut()
+            .spawn((crate::movement::follow::Controlled, Transform::from_xyz(1.0, 2.0, 0.0)));
+        crate::modes::enter_for_test(app.world_mut(), GameMode::CharGen);
+        app.update();
+        // Creation's preset 0 as vanilla's rig holds it on the first page.
+        let (place, way) = (Vec3::new(-3.0638, -0.1690, 2.2891), Vec3::new(0.0, -0.9848, -0.1736));
+        app.world_mut().resource_mut::<GameCamera>().show_looking(
+            place.core(),
+            way.core(),
+            paragon_core::gui::paperdoll::FOV,
+        );
+        let shown = app.world().resource::<GameCamera>().rig.orientation;
+        app.world_mut().write_message(CameraTarget::Reset);
+        app.update();
+        let rig = &app.world().resource::<GameCamera>().rig;
+        assert!(!rig.has_orbit(), "the reset started an orbit");
+        assert!(!rig.has_look_at(), "the reset started a look-at");
+        assert_eq!(rig.orientation, shown);
+        assert_eq!(rig.place, [place.x, place.y, place.z, 0.0]);
+        app.world_mut().resource_mut::<Messages<RoofTest>>().clear();
+        crate::modes::enter_for_test(app.world_mut(), GameMode::Explore);
+        app.update();
+        assert!(
+            app.world_mut()
+                .resource_mut::<Messages<RoofTest>>()
+                .drain()
+                .any(|test| test.reset),
+            "the explore controller's update made no reset"
+        );
+    }
+
+    /// When a switch into a mode is published, the camera shall clear the rig's behaviours in that frame, a forced
+    /// re-entry of the mode and the game's start included; a frame with no switch, or a switch to no mode, shall never
+    /// clear them. [SwitchMode 0x00641D30: ClearBehaviours 0x006C4410 at 0x00641E7E, past the null test at 0x00641E50;
+    /// GameModeController::Initialize 0x00641870]
+    #[test]
+    fn a_switch_into_a_mode_clears_the_rigs_behaviours_in_its_frame() {
+        use paragon_core::camera::camera_rig::{ORBIT, POSITION_KEY};
+        let mut world = paragon_core::world::World::default();
+        world.game_mode_controller_mut().set_mode_for_test(GameMode::Dialog);
+        let mut app = App::new();
+        rules::rules_into(app.world_mut(), world);
+        app.init_resource::<GameCamera>()
+            .init_resource::<super::super::cutoff::Cutoff>()
+            .add_plugins(crate::modes::ModesPlugin)
+            .add_systems(Update, switch_mode);
+        let orbit = |app: &mut App| {
+            app.world_mut()
+                .resource_mut::<GameCamera>()
+                .rig
+                .add_behaviour(ORBIT, POSITION_KEY);
+        };
+        let has_orbit = |app: &App| app.world().resource::<GameCamera>().rig.has_orbit();
+        orbit(&mut app);
+        app.update();
+        assert!(!has_orbit(&app), "the game's start");
+        orbit(&mut app);
+        app.update();
+        assert!(has_orbit(&app), "no switch");
+        for (case, mode, cleared) in [
+            ("a switch into a mode", GameMode::Cutscene, true),
+            ("a forced re-entry", GameMode::Cutscene, true),
+            ("a switch to no mode", GameMode::Invalid, false),
+        ] {
+            orbit(&mut app);
+            crate::modes::enter_for_test(app.world_mut(), mode);
+            app.update();
+            assert_eq!(!has_orbit(&app), cleared, "{case}");
+            app.world_mut().resource_mut::<GameCamera>().rig.clear_behaviours();
+        }
+    }
+
+    #[test]
+    fn camera_rules_collects_active_party_and_active_hostile_targets() {
+        use bevy::ecs::system::RunSystemOnce;
+        use paragon_core::math::Vec3 as CoreVec3;
+        use paragon_core::world::state::object::ObjectType;
+
+        let mut core_world = paragon_core::world::World::default();
+        let area = core_world.module();
+        let hero = core_world.hero();
+        let ally = core_world.add(ObjectType::Creature, "ally", "", area, CoreVec3::new(1.0, 0.0, 0.0));
+        let hostile_foe = core_world.add(ObjectType::Creature, "foe", "", area, CoreVec3::new(5.0, 6.0, 0.0));
+        let override_foe = core_world.add(
+            ObjectType::Creature,
+            "override_foe",
+            "",
+            area,
+            CoreVec3::new(7.0, 8.0, 0.0),
+        );
+        let inactive_foe = core_world.add(
+            ObjectType::Creature,
+            "inactive_foe",
+            "",
+            area,
+            CoreVec3::new(9.0, 10.0, 0.0),
+        );
+        let neutral = core_world.add(ObjectType::Creature, "neutral", "", area, CoreVec3::new(3.0, 4.0, 0.0));
+
+        core_world.standing_mut(hero).unwrap().allegiance.group = 0;
+        core_world.standing_mut(ally).unwrap().allegiance.group = 0;
+        core_world.standing_mut(hostile_foe).unwrap().allegiance.group = 1;
+        core_world.standing_mut(override_foe).unwrap().allegiance.group = 2;
+        core_world
+            .standing_mut(override_foe)
+            .unwrap()
+            .allegiance
+            .set_reaction_override(1);
+        core_world.standing_mut(inactive_foe).unwrap().allegiance.group = 1;
+        core_world.activity_mut(inactive_foe).unwrap().active = false;
+        core_world.standing_mut(neutral).unwrap().allegiance.group = 2;
+
+        paragon_core::game::party::membership::join_new_game(&mut core_world);
+        paragon_core::game::party::membership::set_follower_state(&mut core_world, ally, 1);
+        paragon_core::game::party::selection::set_selection(&mut core_world, hero, false);
+        core_world
+            .creature_mut(hero)
+            .unwrap()
+            .combat
+            .set_attack_target(Some(hostile_foe));
+        core_world
+            .creature_mut(ally)
+            .unwrap()
+            .combat
+            .set_attack_target(Some(override_foe));
+
+        let mut app = App::new();
+        rules::rules_into(app.world_mut(), core_world);
+        let (zoom, read) = app.world_mut().run_system_once_with(camera_rules, Some(0.5)).unwrap();
+        assert_eq!(zoom, Some(0.5));
+        assert_eq!(read.collected, vec![(hero, true), (ally, false)]);
+        assert_eq!(read.hostile.len(), 2);
+        assert!(read.hostile.contains(&CoreVec3::new(5.0, 6.0, 0.0)));
+        assert!(read.hostile.contains(&CoreVec3::new(7.0, 8.0, 0.0)));
+
+        // Inactive or non-hostile targets are excluded.
+        let objects = app
+            .world()
+            .resource::<paragon_core::world::state::object_table::Objects>();
+        let hero_entity = objects.entity(hero).unwrap();
+        let ally_entity = objects.entity(ally).unwrap();
+        app.world_mut()
+            .get_mut::<paragon_core::game::combat::CreatureData>(hero_entity)
+            .unwrap()
+            .combat
+            .set_attack_target(Some(inactive_foe));
+        app.world_mut()
+            .get_mut::<paragon_core::game::combat::CreatureData>(ally_entity)
+            .unwrap()
+            .combat
+            .set_attack_target(Some(neutral));
+        let (_, read) = app.world_mut().run_system_once_with(camera_rules, None).unwrap();
+        assert!(read.hostile.is_empty());
+    }
+}

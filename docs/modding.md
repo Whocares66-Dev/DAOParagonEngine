@@ -1,8 +1,15 @@
 # Paragon Modding Guide
 
-Paragon mods are native Bevy ECS plugins built on `paragon-plugin`. Mods read live engine components and resources directly (enabling parallel Bevy scheduling), compose cleanly with other mods through keyed/prioritized hooks, integrate with Dragon Age's native Scaleform `.swf`/`.gfx` UI, and persist settings and per-save state automatically.
+Paragon mods are native Bevy ECS plugins that depend directly on `paragon-engine` and `paragon-plugin`. Because the entire engine is a library crate (`paragon-engine`) and `paragon` is only a thin launcher binary, mods have direct native access to every functional engine subsystem—world, camera, movement/physics, pathfinding, input, audio, conversation, creature animation/appearance, rendering, screenshots, save/load, scripting, and Scaleform GUI—without shadow proxy wrappers.
 
-## 1. Registering a Mod
+## 1. Crate Architecture
+
+```
+paragon (thin launcher binary: main.rs)
+  ├── paragon-engine (full engine library: all real ECS resources, components, messages, system sets)
+  ├── mods/turn_based (depends directly on paragon-engine + paragon-plugin)
+  └── mods/photo_cam  (depends directly on paragon-engine + paragon-plugin)
+```
 
 Every mod implements `ParagonMod` and optionally ships a `mod.toml` manifest:
 
@@ -20,6 +27,8 @@ entry_point = "builtin"
 ```
 
 ```rust
+use paragon_engine::camera::GameCamera;
+use paragon_engine::input::{Inputs, UnderCursor};
 use paragon_plugin::prelude::*;
 
 pub struct MyMod;
@@ -42,10 +51,10 @@ impl ParagonMod for MyMod {
 
 ## 2. Frame Lifecycle (`ModStage`)
 
-Systems registered in `Update` can attach to any stage of Paragon's frame loop:
+Systems registered in `Update` can attach to any stage of Paragon's frame loop (or directly before/after any engine `SystemSet`):
 
 1. `ModStage::PreInput` — before window/action input dispatch
-2. `ModStage::InputDispatch` — read `ModKeyActionFired`, `ModHeldActions`, `PauseKeyPressed`
+2. `ModStage::InputDispatch` — read `Inputs`, `ModKeyActionFired`, `PauseKeyPressed`
 3. `ModStage::PreWorldTick` — before `paragon-core` rules step; `ModActions` flushed at end
 4. `ModStage::WorldTick` — core simulation tick
 5. `ModStage::PostWorldTick` — after rules step; read typed gameplay messages (`DamageDealt`, `SpellCast`, `EffectApplied`, `EffectRemoved`, `CreatureDied`, `CommandEnded`, `CooldownStarted`, `AreaChanged`, `CombatStateChanged`, `DialogueLine`, `GameLoaded`); `ModActions` flushed at end
@@ -55,20 +64,29 @@ Systems registered in `Update` can attach to any stage of Paragon's frame loop:
 9. `ModStage::OnSaveCapture` (gated by `.run_if(on_save_capture)`) — write to `ModCoSave`
 10. `ModStage::OnSaveRestore` (gated by `.run_if(on_save_restore)`) — read from `ModCoSave`
 
-## 3. Direct ECS Resources & Hooks
+## 3. Direct Engine ECS Access (`paragon-engine` + `paragon-core`)
 
-- **World & Objects**: `WorldClock`, `ActiveHero`, `ActiveParty`, `PartyData`, `Objects`, `ParagonObjects`, `CreatureData`, `Place`, `Orders`, `EffectList`, `Abilities`, `Stats`.
-- **Command & Script Interception**: `ModHooks::add_command_gate_keyed` (Allow / Block / HoldConjure) and `ModHooks::add_script_interceptor_keyed` (Allow / Block / Handled on NWScript VM calls).
-- **Physics & Pathfinding**: `ModPhysics` (`ground_height`, `trace_ground_surface`, `line_of_sight`, `raycast`) and `ModPathfinder` (`find_path`, `line_of_sight`, `room_shown`).
-- **Camera**: `ModCameraState` (live pose, FOV, tactical/loading flags, `project_to_screen`) and `ModCameraDirector` (`focus_creature_for`, `pan_to_for`, `set_free_view_for` for direct free-fly camera control).
-- **Actions**: `ModActions` (`clear_commands`, `select_controlled`, `queue_attack`, `queue_use_ability`, `spawn_vfx`, `remove_vfx`, `play_creature_animation`, `set_animation_frozen`, `set_paused`, `take_screenshot`, etc.).
-- **Asset Layering (`DAOLib` parity)**: `Install` (`Arc<paragon_assets::Index>`) supports `add_override_folder`, `remove_override_folder`, `reload_override_folders`, and `add_virtual_file`, always resolved behind the user's `override/` folder and ahead of add-ins, packages, and ERF/RIM archives (including additive `.gda` M2DA tables).
+Mods read and mutate real engine ECS types directly with standard Bevy `Res`, `ResMut`, `Query`, and `MessageReader`/`MessageWriter`:
 
-## 4. Native Scaleform GUI & Options
+- **Simulation & Objects (`paragon-core`)**: `WorldClock`, `ActiveHero`, `ActiveParty`, `PartyData`, `Objects`, `ParagonObjects`, `CreatureData`, `Place`, `Orders`, `EffectList`, `Abilities`, `Stats`, `ParagonWorld`.
+- **Camera (`paragon_engine::camera`)**: `GameCamera` (`is_on`, `is_placed`, `is_tactical_view`, `eye`, `heading`, `pitch`, `fov_degrees`, `rig`, `controller`), `CameraTarget`, plus Bevy's own `Camera` & `GlobalTransform`.
+- **Physics & Pathfinding (`paragon_engine::movement`)**: `ground::Ground` (`ground_height`, `first_cast`, `line_of_sight`, `ray_clear`, `sphere_clear`, `cursor_hits`, `camera_sweep`, `box_overlaps`, `room_of`, `rooms_seen`), `walk::{LevelGrid, find_path, room_shown, current, shown_grid_in}`, `follow::Controlled`.
+- **Input (`paragon_engine::input`)**: `ActionKeys`, `Inputs` (`is_down`, `is_custom_down`, `axis_pair`), `UnderCursor`, `KeyMessage`, `MouseButtons`, `MouseOptions`, `Orbit`, `ContextCommands`, `ModeContext`.
+- **Audio, Dialogue & Cutscenes (`paragon_engine::{audio, conversation}`)**: `Music`, `MusicCommand`, `Mixer`, `Voices`, `InterfaceSounds`, `Talks`, `StartConversation`, `Cutscenes`, `CutsceneSound`.
+- **Rendering, Screenshots & Portraits (`paragon_engine::{render, ui}`)**: `render::screenshot::{ScreenshotRequest, Screenshots}`, `render::grade::AreaGradeSetting`, `render::render_path::AreaLight`, `ui::loadscreen::LoadScreen`, `ui::portrait::{Studio, PortraitNames, Registered}`.
+- **Assets & Layering (`paragon_engine::world::level::Install`)**: `Install` (`Arc<paragon_assets::Index>`) supports `add_override_folder`, `remove_override_folder`, `reload_override_folders`, and `add_virtual_file` (`DAOLib` parity—always resolved behind the user's `override/` folder and ahead of add-ins, packages, and archives, including additive `*.gda` M2DA tables).
 
-- **Standalone & Child `.swf` Movies**: Register standalone movies via `ModScaleform::register_movie` (`ModMovieSpec { name, swf, scale_mode, visible, is_hud, hide_in_screenshots }`) or inject child `.swf` clips into vanilla movies via `register_child_swf` + `load_into("navbar", "MyClip_mc", "my_child.swf")`.
-- **Bytecode Patching & Bridges**: Use `add_movie_patch` (powered by `paragon_gui::patch`), `add_external_handler`, `add_fscommand_handler`, `add_image_provider`, and `queue_invoke`.
-- **Options & Modal Keymaps**: Register a `ModOptionSection` in `ModOptionsRegistry`. Toggles and choices patch directly into `optionsmenu.swf` and persist to `<config>/mods/<mod_id>.ini`. Keybinds patch into Controls → Key Bindings and persist to `KeyBindings.ini`. Use `ModOptionEntry::keybind_in_keymap` + `ModOptionsRegistry::set_keymap_active` for modal bindings (like Photo Cam flight keys) that never conflict with vanilla keys when inactive.
+## 4. Multi-Mod Composition Coordinators (`paragon-plugin`)
+
+Where multiple mods could conflict over a shared resource, `paragon-plugin` provides keyed, prioritized coordinators:
+
+- **Command & NWScript Interception**: `ModHooks::add_command_gate_keyed` (`Allow` / `Block` / `HoldConjure`) and `ModHooks::add_script_interceptor_keyed` (`Allow` / `Block` / `Handled` on NWScript VM calls).
+- **Camera Priority Stack**: `ModCameraDirector` (`focus_creature_for`, `pan_to_for`, `set_free_view_for`—lowest priority wins; automatically saves & restores prior rig pose and FOV when a free-fly view ends).
+- **Ref-Counted Host Overrides**: `ModPauseGate`, `ModSpeedOverride`, `ModHudOverrides` (`set_suppress_pause_indicator`, `set_hide_hud`), and `ModWorldDraw` (3D ground decal & path overlays).
+- **Native Scaleform GUI & Options**:
+  - `ModScaleform`: standalone `.swf` movies (`ModMovieSpec { name, swf, scale_mode, visible, is_hud, hide_in_screenshots }` with synchronous transitive `ImportAssets`/`ImportAssets2` inlining for Frame 1 GFx parity), child `.swf` injection (`register_child_swf` + `load_into`), prioritized bytecode patching (`paragon_gui::patch`), `ExternalInterface`/`fscommand` handlers, custom `img://` providers, and `queue_invoke`.
+  - `ModOptionsRegistry`: declarative toggles, choices, and global or modal keybindings (`keybind_in_keymap` + `set_keymap_active`) patched directly into `optionsmenu.swf` and persisted to `<config>/mods/<mod_id>.ini` and `KeyBindings.ini`.
+  - `ModCoSave`: per-save mod state automatically captured and restored alongside save files.
 
 ## 5. Inspection & Live Reload
 

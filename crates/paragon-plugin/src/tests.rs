@@ -466,12 +466,9 @@ fn mod_host_plugin_installs_all_sdk_resources() {
     assert!(world.contains_resource::<ModSaveLifecycle>());
     assert!(world.contains_resource::<ModActions>());
     assert!(world.contains_resource::<ModUiState>());
-    assert!(world.contains_resource::<ModPortraits>());
     assert!(world.contains_resource::<ModCameraDirector>());
-    assert!(world.contains_resource::<ModCursorTarget>());
     assert!(world.contains_resource::<ModWorldDraw>());
     assert!(world.contains_resource::<ModOptionsRegistry>());
     assert!(world.contains_resource::<ModCoSave>());
     assert!(world.contains_resource::<ModTables>());
-    assert!(world.contains_resource::<ModPathfinder>());
 }

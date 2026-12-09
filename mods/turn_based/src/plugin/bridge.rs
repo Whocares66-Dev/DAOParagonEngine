@@ -35,7 +35,6 @@ pub fn pre_tick_turn_machine(
     mut hud: ResMut<ModHudOverrides>,
     mut camera: ResMut<ModCameraDirector>,
     mut effect_clocks: Option<ResMut<EffectClockControl>>,
-    mut portraits: ResMut<ModPortraits>,
     mut hud_state: ResMut<TurnHudState>,
 ) {
     // Late-install command gate if ModHooks was inserted after Startup.
@@ -49,7 +48,6 @@ pub fn pre_tick_turn_machine(
     let mut machine = state.machine.lock().unwrap();
     if game_loaded.read().next().is_some() {
         machine.reset_for_load();
-        portraits.clear();
         hud_state.scroll_offset = 0;
         hud_state.hovered_fighter = None;
     }
@@ -127,12 +125,12 @@ pub fn post_tick_turn_machine(world: &mut World) {
     };
     let _ = (party_snaps, hostile_snaps);
 
-    // Request live portraits for all combatants (party + enemies).
+    // Request live portraits directly from Paragon's portrait studio for all combatants (party + enemies).
     if !fighter_ids.is_empty()
-        && let Some(mut portraits) = world.get_resource_mut::<ModPortraits>()
+        && let Some(mut studio) = world.get_resource_mut::<paragon_engine::ui::portrait::Studio>()
     {
         for id in fighter_ids {
-            portraits.request(id);
+            studio.request_portrait(id);
         }
     }
 

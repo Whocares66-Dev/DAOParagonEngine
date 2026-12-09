@@ -24,7 +24,6 @@ bevy_text = { version = "=0.20.0", default-features = false }
 bevy_time = { version = "=0.20.0", default-features = false, features = ["std"] }
 bevy_ui = { version = "=0.20.0", default-features = false }
 bevy_window = { version = "=0.20.0", default-features = false, features = ["std"] }
-wgpu-types = "30.0.1"
 paragon-core.workspace = true
 paragon-types.workspace = true
 paragon-math.workspace = true

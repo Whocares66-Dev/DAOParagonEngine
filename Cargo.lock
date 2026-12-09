@@ -5184,24 +5184,10 @@ dependencies = [
 name = "paragon"
 version = "0.1.0"
 dependencies = [
- "async-channel",
  "bevy",
- "cc",
- "chrono",
- "naga",
- "paragon-assets",
- "paragon-convert",
- "paragon-core",
- "paragon-data",
- "paragon-formats",
- "paragon-gui",
- "paragon-plugin",
+ "paragon-engine",
  "photo-cam",
- "rodio",
- "serde",
- "serde_json",
  "turn-based",
- "wgsl-parse",
 ]
 
 [[package]]
@@ -5272,6 +5258,28 @@ dependencies = [
  "paragon-core",
  "paragon-formats",
  "serde_json",
+]
+
+[[package]]
+name = "paragon-engine"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "bevy",
+ "cc",
+ "chrono",
+ "naga",
+ "paragon-assets",
+ "paragon-convert",
+ "paragon-core",
+ "paragon-data",
+ "paragon-formats",
+ "paragon-gui",
+ "paragon-plugin",
+ "rodio",
+ "serde",
+ "serde_json",
+ "wgsl-parse",
 ]
 
 [[package]]
@@ -5366,7 +5374,6 @@ dependencies = [
  "paragon-rendering",
  "paragon-types",
  "paragon-video",
- "wgpu-types",
 ]
 
 [[package]]
@@ -5477,6 +5484,7 @@ dependencies = [
 name = "photo-cam"
 version = "0.1.0"
 dependencies = [
+ "paragon-engine",
  "paragon-plugin",
 ]
 
@@ -6937,6 +6945,7 @@ checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 name = "turn-based"
 version = "0.1.0"
 dependencies = [
+ "paragon-engine",
  "paragon-plugin",
 ]
 

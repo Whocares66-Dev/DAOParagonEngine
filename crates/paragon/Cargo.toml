@@ -1,5 +1,6 @@
 [package]
 name = "paragon"
+description = "Paragon launcher binary wiring paragon-engine with built-in mods"
 edition.workspace = true
 license.workspace = true
 version.workspace = true
@@ -8,40 +9,16 @@ rust-version.workspace = true
 [features]
 # The game's own interface is the default; `--no-default-features` builds without Ruffle.
 default = ["gui"]
-# The remote control server (issue #16): built in only with this, listening only with
-# PARAGON_REMOTE set.
-remote = ["bevy/bevy_remote", "dep:async-channel"]
-# The game's own Flash interface on Ruffle (issue #19): its HUD's movies are played unless PARAGON_GUI names
-# others, or is "off" for Paragon's stand-ins. Ruffle is compiled once per target directory, then cached.
-gui = ["dep:paragon-gui", "paragon-gui/ruffle"]
+# The remote control server (issue #16): listening only when PARAGON_REMOTE is set.
+remote = ["paragon-engine/remote"]
+# The game's own Flash interface on Ruffle (issue #19).
+gui = ["paragon-engine/gui"]
 
 [dependencies]
 bevy.workspace = true
-# The audio output kept alive across device changes (audio_device.rs, #221): the version and features Bevy's audio has.
-rodio = { version = "0.22", default-features = false, features = ["playback"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
-paragon-assets.workspace = true
-paragon-core.workspace = true
-paragon-plugin.workspace = true
-turn-based.workspace = true
+paragon-engine.workspace = true
 photo-cam.workspace = true
-paragon-data.workspace = true
-paragon-formats.workspace = true
-paragon-convert.workspace = true
-paragon-gui = { workspace = true, optional = true }
-# The remote control's mailbox (Bevy's own channel), read by a thread while an area load holds the main thread (#207).
-async-channel = { version = "2", optional = true }
-
-[dev-dependencies]
-naga = { version = "30.0.1", features = ["wgsl-in", "spv-out", "msl-out"] }
-# Parses the embedded shaders (render/material.rs's shader_tests): the same parser Bevy's WESL support compiles them with.
-wgsl-parse = "0.6"
-
-[target.'cfg(windows)'.build-dependencies]
-# Finds Visual Studio's x86 compiler for tools/spt_bake (build.rs).
-cc = "1"
+turn-based.workspace = true
 
 [lints]
 workspace = true

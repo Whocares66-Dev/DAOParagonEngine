@@ -77,9 +77,6 @@ pub enum ModAction {
         animation_id: i32,
         interruptible: bool,
     },
-    /// Saves a screenshot into the player's `Screenshots/User/` directory.
-    /// When `hide_mod_ui` is `true`, mod movies with `hide_in_screenshots: true` are hidden for the captured frame.
-    TakeScreenshot { hide_mod_ui: bool },
 }
 
 /// Buffered engine actions flushed by the mod host after [`crate::ModStage::PreWorldTick`] and
@@ -212,10 +209,6 @@ impl ModActions {
             animation_id,
             interruptible,
         });
-    }
-
-    pub fn take_screenshot(&mut self, hide_mod_ui: bool) {
-        self.push(ModAction::TakeScreenshot { hide_mod_ui });
     }
 
     pub fn is_empty(&self) -> bool {

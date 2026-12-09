@@ -1,0 +1,673 @@
+//! Sound (#30): the plumbing Paragon plays the game's sound through, and the first of it, the
+//! voice of conversation lines. dev/AUDIO.md is the plan; DAOLib dev/PARAGON_AUDIO.md what core is
+//! asked to read.
+//!
+//! The game plays everything through FMOD Ex events (`.fev` projects over `.fsb` sample banks). A
+//! line's voice is the event `<bank>/VO/<strref>_m` of its conversation's voice bank, or `_f` when
+//! the party leader is female and that event exists (0x007F2B70); the face is `<strref>_m.fxe` or `_f`, as the event.
+//! Most lines have no event of their own and are played by the template of their project that lists them (`Resolve`
+//! 0x005BA530: VOconversation, VOambient, VOambient_ss, VOnarration). The event is played by the mixer as `PlayVO`
+//! (0x00A5DA60) plays it, 3-D at its speaker with the event's volume, category and rolloff ([`speak`],
+//! `creature_sound::start_voice`; the `#music:` order of the line's event is gamesound.rs's).
+//!
+//! The test tone, which no event plays, is played apart by Bevy's audio (bevy_audio over rodio) as samples made in
+//! code, [`Pcm`]. A line's time comes from its sample's length in the bank, not from the sound playing, so a machine
+//! without an audio device times lines as one with does.
+//!
+//! PARAGON_VOICE chooses where voice comes from: the install's banks unless it says `off` (none:
+//! every line as one without voice) or `tone` (a tone of 1.5 s for every line, for trying the
+//! plumbing without the game's banks).
+
+use crate::vector::{ToCore, ToGlam};
+pub mod ambience;
+pub mod audio_device;
+pub mod creature_sound;
+pub mod ducking;
+pub mod effect_sounds;
+pub mod gamesound;
+pub mod mixer;
+pub mod music;
+pub mod occlusion;
+pub mod reverb;
+pub mod soundbank;
+
+use crate::audio::audio_device::AddDeviceAudio;
+use bevy::audio::{ChannelCount, Decodable, SampleRate, Source};
+use bevy::prelude::*;
+use paragon_core::audio::voice_play::voice_event_path;
+use paragon_data::sound_files::Bank;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// Samples decoded or made, interleaved, from -1 to 1.
+#[derive(Asset, TypePath, Clone, Debug)]
+pub struct Pcm {
+    pub samples: Arc<[f32]>,
+    pub rate: u32,
+    pub channels: u16,
+}
+
+impl Pcm {
+    /// A tone: a sine of `hz` for `seconds`, faded in and out over 20 ms so it does not click.
+    pub fn tone(hz: f32, seconds: f32, rate: u32) -> Self {
+        let n = (seconds * rate as f32) as usize;
+        let fade = (0.02 * rate as f32).max(1.0);
+        let samples = (0..n)
+            .map(|i| {
+                let t = i as f32 / rate as f32;
+                let edge = (i as f32 / fade).min((n - i) as f32 / fade).min(1.0);
+                0.25 * edge * (std::f32::consts::TAU * hz * t).sin()
+            })
+            .collect();
+        Self {
+            samples,
+            rate,
+            channels: 1,
+        }
+    }
+
+    pub fn seconds(&self) -> f32 {
+        self.samples.len() as f32 / (self.rate as f32 * f32::from(self.channels.max(1)))
+    }
+}
+
+/// [`Pcm`] played: its samples in turn.
+pub struct PcmDecoder {
+    pcm: Pcm,
+    at: usize,
+}
+
+impl Iterator for PcmDecoder {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<f32> {
+        let s = self.pcm.samples.get(self.at).copied();
+        self.at += 1;
+        s
+    }
+}
+
+impl Source for PcmDecoder {
+    fn current_span_len(&self) -> Option<usize> {
+        Some(self.pcm.samples.len().saturating_sub(self.at))
+    }
+
+    fn channels(&self) -> ChannelCount {
+        ChannelCount::new(self.pcm.channels.max(1)).unwrap_or(ChannelCount::MIN)
+    }
+
+    fn sample_rate(&self) -> SampleRate {
+        SampleRate::new(self.pcm.rate.max(1)).unwrap_or(SampleRate::MIN)
+    }
+
+    fn total_duration(&self) -> Option<Duration> {
+        Some(Duration::from_secs_f32(self.pcm.seconds()))
+    }
+}
+
+impl Decodable for Pcm {
+    type Decoder = PcmDecoder;
+
+    fn decoder(&self) -> PcmDecoder {
+        PcmDecoder {
+            pcm: self.clone(),
+            at: 0,
+        }
+    }
+}
+
+/// A line's voice, found: its sample's name and its length (the line is played as its event, by the mixer); the test
+/// tone has its samples, played apart.
+#[derive(Clone, Debug)]
+pub struct VoiceClip {
+    pub name: String,
+    pub seconds: f32,
+    /// PARAGON_VOICE=tone's samples, which no event plays; none for a line of the install's banks.
+    pub tone: Option<Pcm>,
+}
+
+/// Where a line's voice comes from: the line's string reference in its conversation's voice bank,
+/// the female variant first when the hero is female.
+pub trait VoiceSource: Send + Sync + 'static {
+    fn voice(&self, bank: &str, strref: u32, female: bool) -> Option<VoiceClip>;
+}
+
+/// No voice at all: every line is one without (PARAGON_VOICE=off).
+pub struct Silent;
+
+impl VoiceSource for Silent {
+    fn voice(&self, _bank: &str, _strref: u32, _female: bool) -> Option<VoiceClip> {
+        None
+    }
+}
+
+/// The same tone for every line of a bank (PARAGON_VOICE=tone): the plumbing tried without the
+/// game's banks.
+pub struct Tone(pub Pcm);
+
+impl VoiceSource for Tone {
+    fn voice(&self, bank: &str, strref: u32, _female: bool) -> Option<VoiceClip> {
+        (!bank.is_empty() && strref != u32::MAX).then(|| VoiceClip {
+            name: format!("{strref}_m (tone)"),
+            seconds: self.0.seconds(),
+            tone: Some(self.0.clone()),
+        })
+    }
+}
+
+/// The folders of the install's voice projects and banks (`<bank>.fev`, `<bank>.fsb`): the campaign's, then the core's,
+/// in the voice's language ([`paragon_assets::voice`], the folders the aliases CAMP_AUDIO_VO 0x00410916 and AUDIO_VO
+/// 0x0041058A name), then the add-ins' own (the GOG install keeps its DLC as plain files: Shale's `shale_new.fsb` is in
+/// `Addins\dao_prc_cp_2\module\audio\vo\en-us\vo`). INFERRED: every installed add-in's folder, enabled or not, in the
+/// directory's order rather than AddIns.xml's (listed on #169); a bank's name is the speaker's, so a clash is rare.
+pub(crate) fn voice_folders(game: &Path) -> Vec<PathBuf> {
+    let voice = paragon_assets::voice();
+    let mut folders: Vec<PathBuf> = [
+        format!("modules/single player/audio/vo/{voice}/vo"),
+        format!("packages/core/audio/vo/{voice}/vo"),
+    ]
+    .iter()
+    .map(|f| game.join(f))
+    .filter(|f| f.is_dir())
+    .collect();
+    let in_addin = [
+        format!("module/audio/vo/{voice}/vo"),
+        format!("core/audio/vo/{voice}/vo"),
+    ];
+    let mut addins: Vec<PathBuf> = std::fs::read_dir(game.join("Addins"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .flat_map(|e| in_addin.iter().map(move |f| e.path().join(f)))
+        .filter(|f| f.is_dir())
+        .collect();
+    addins.sort();
+    folders.extend(addins);
+    folders
+}
+
+/// The install's VO banks (paragon-formats' reader) in [`voice_folders`], each opened once: a line's sample found by
+/// its name, for its length.
+pub struct InstallVoices {
+    folders: Vec<PathBuf>,
+    banks: Mutex<HashMap<String, Option<Arc<Bank>>>>,
+}
+
+impl InstallVoices {
+    pub fn new(game: &Path) -> Self {
+        Self {
+            folders: voice_folders(game),
+            banks: Mutex::default(),
+        }
+    }
+
+    fn bank(&self, folder: &Path, name: &str) -> Option<Arc<Bank>> {
+        let key = format!("{}|{}", folder.display(), name.to_ascii_lowercase());
+        let mut banks = self.banks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        banks
+            .entry(key)
+            .or_insert_with(|| {
+                let path = folder.join(format!("{name}.fsb"));
+                if !path.exists() {
+                    return None;
+                }
+                Bank::open(&path)
+                    .map_err(|e| warn!("{}: {e}", path.display()))
+                    .ok()
+                    .map(Arc::new)
+            })
+            .clone()
+    }
+}
+
+impl VoiceSource for InstallVoices {
+    fn voice(&self, bank: &str, strref: u32, female: bool) -> Option<VoiceClip> {
+        if bank.is_empty() || strref == u32::MAX {
+            return None;
+        }
+        // `BuildVoiceOverName` (core's `build_voice_over_name`): the `_f` line where the leader is female and the bank
+        // has its event, which is its sample here (`<line>.wav`, the event path's last part); else `_m`, not looked
+        // for.
+        let sample_of = |line: &str| format!("{line}.wav");
+        let has = |name: &str| {
+            self.folders
+                .iter()
+                .any(|f| self.bank(f, bank).is_some_and(|b| b.find(name).is_some()))
+        };
+        let chosen = paragon_core::conversation::voice::build_voice_over_name(bank, strref, female, |event| {
+            has(&sample_of(event.rsplit('/').next().unwrap_or(event)))
+        });
+        let name = sample_of(&chosen.line);
+        self.folders.iter().find_map(|folder| {
+            let b = self.bank(folder, bank)?;
+            let sample = &b.bank.samples[b.find(&name)?];
+            Some(VoiceClip {
+                name: format!("{bank}/{name}"),
+                seconds: paragon_data::sound_files::seconds(sample),
+                tone: None,
+            })
+        })
+    }
+}
+
+/// The voice source in use.
+#[derive(Resource, Clone)]
+pub struct Voices(pub Arc<dyn VoiceSource>);
+
+impl Voices {
+    /// As PARAGON_VOICE says: `off`, `tone`, else the install's banks.
+    pub fn from_env(game: &Path) -> Self {
+        match std::env::var("PARAGON_VOICE").as_deref() {
+            Ok("off") => Self(Arc::new(Silent)),
+            Ok("tone") => Self(Arc::new(Tone(Pcm::tone(330.0, 1.5, 24_000)))),
+            _ => Self(Arc::new(InstallVoices::new(game))),
+        }
+    }
+
+    pub fn voice(&self, bank: &str, strref: u32, female: bool) -> Option<VoiceClip> {
+        self.0.voice(bank, strref, female)
+    }
+}
+
+/// Who a voice belongs to: the conversation playing, or a bark (its entity). A slot holds one
+/// voice; a new one replaces it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum VoiceSlot {
+    Conversation,
+    /// A script cutscene's spoken lines (ASLN).
+    Cutscene,
+    Bark(Entity),
+}
+
+/// Plays a voice in its slot, the slot's voice before it stopped.
+#[derive(Message, Clone, Debug)]
+pub struct Speak {
+    pub slot: VoiceSlot,
+    pub clip: VoiceClip,
+    /// The script object that speaks it, whose face moves with it (face.rs), where it has one. A voice with a speaker
+    /// waits for its speaker's face to start it ([`StartVoice`]), as `FacialAnimationPlayer::Update` 0x00850FB0 starts
+    /// the voice it has attached; one with none is heard at once (`PlayVoice` 0x00A5DA60 starts it in its own call,
+    /// 0x00A5DCFB, as does a cut line's first run, 0x007CF9E9, with no face).
+    pub speaker: Option<u32>,
+    /// The reverb preset its event is given (`SoundEventInstance::SetReverbPresetName` 0x005B69A0), empty for none: a
+    /// cut's line sets the one of its actor's place at its start (`ActionSpeakLine::Update`, CALL 0x007CF913).
+    pub reverb: String,
+    /// `AnimBase::PlayVoice`'s keepPrevious (0x00A5DA60) where the voice is one it makes: a conversation's line clear
+    /// (0x0068E8EF), a sound set's and an ambient line's set (0x0069FF40, 0x006FE6F6). None for a cut's line, which
+    /// `ActionSpeakLine::Update` (0x007CF840) starts itself and which stops no other instance of its event.
+    pub keep_previous: Option<bool>,
+}
+
+/// The face player starts the voice parked for a slot (`SoundEventInstance::Start` from `Update` 0x00850FB0, on the
+/// face's first tick that is past local time 0), or, where no face was made for it, `PlayVoice`'s own `Start`
+/// (0x00A5DCFB) at once.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct StartVoice {
+    pub slot: VoiceSlot,
+}
+
+/// A looping face finished and begins again: its voice is stopped (`SoundEventInstance::Stop`, 0x008511D2) and is
+/// started once more by the face's next first tick past time 0.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct RestartVoice(pub VoiceSlot);
+
+/// A voice began to sound in its slot, `seconds` long.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct VoiceBegan {
+    pub slot: VoiceSlot,
+    pub seconds: f32,
+}
+
+/// Stops the voice of a slot.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct Hush(pub VoiceSlot);
+
+/// The face of the speaker whose voice of a slot is stopped is reset at once, not eased to rest over 2 s
+/// (`FacialAnimationPlayer:: CancelFadeOut` 0x0084E790, which `AnimBase::StopVoice` 0x00A5D360 calls after
+/// `StopAnimation` when its cancelFade is set): written with the `Hush` or the `Speak` that stops the voice.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct CancelFadeOut(pub VoiceSlot);
+
+/// A voice playing, its slot's.
+#[derive(Component)]
+pub struct Speaking(pub VoiceSlot);
+
+/// A voice played by the mixer as its event (`<bank>/VO/<strref>_m`), 3-D at its speaker where the event is: its
+/// voices, and the script object whose emitter it follows.
+#[derive(Component, Clone, Debug)]
+pub struct MixerVoice {
+    pub voices: Vec<crate::audio::mixer::VoiceId>,
+    pub speaker: Option<u32>,
+    /// Whether it was put at the listener, its speaker's model's voice-at-listener byte set
+    /// ([`paragon_core::game_modes::chargen::gui_paperdoll::paper_creature_voice_at_listener`]): it then follows no one
+    /// ([`paragon_core::audio::voice_play::voice_follows_model`]).
+    pub at_listener: bool,
+}
+
+pub struct SoundPlugin;
+
+impl Plugin for SoundPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_device_audio::<Pcm>()
+            .add_message::<Speak>()
+            .add_message::<Hush>()
+            .add_message::<CancelFadeOut>()
+            .add_message::<StartVoice>()
+            .add_message::<RestartVoice>()
+            .add_message::<VoiceBegan>()
+            .add_systems(
+                PostUpdate,
+                (
+                    // The speakers' places are read once the frame's transforms are propagated: a speaker drawn, moved
+                    // or put in its place this frame is heard where it stands (crate::transforms), not at the origin or
+                    // a frame behind; the mixer's drive, after it, hears the voices placed.
+                    paper_creature
+                        .pipe(speak)
+                        .in_set(SpeakSet)
+                        .after(TransformSystems::Propagate),
+                    hush_orphans,
+                    follow_speakers
+                        .before(crate::audio::mixer::DriveSet)
+                        .after(TransformSystems::Propagate),
+                    reap_mixer_voices.after(crate::audio::mixer::DriveSet),
+                ),
+            );
+    }
+}
+
+/// The paper creature, the hero (gui.rs's `GUI.TestSoundSet`), while character creation's paperdoll has its figure
+/// made: read from the rules' world for [`speak`].
+fn paper_creature(
+    hero: Option<Res<paragon_core::world::ActiveHero>>,
+    paper: Query<(), With<crate::world::level::figures::Paperdoll>>,
+) -> Option<u32> {
+    hero.filter(|_| !paper.is_empty()).map(|hero| hero.0)
+}
+
+/// [`speak`] with the paper creature it is piped from, which the faces' clips begin before: a piped system is named by
+/// a set, as a system with an input or an output is no set of its own.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct SpeakSet;
+
+/// Persistent and per-frame scratch buffers for [`speak`], avoiding per-frame heap allocations.
+#[derive(Default)]
+pub(crate) struct SpeakScratch {
+    parked: Vec<Speak>,
+    sounding: Vec<Speak>,
+    due: Vec<Speak>,
+    stopped: Vec<VoiceSlot>,
+}
+
+pub(crate) fn speak(
+    In(paper_creature): In<Option<u32>>,
+    mut commands: Commands,
+    mut hushes: MessageReader<Hush>,
+    mut speaks: MessageReader<Speak>,
+    (mut starts, mut restarts, mut began): (
+        MessageReader<StartVoice>,
+        MessageReader<RestartVoice>,
+        MessageWriter<VoiceBegan>,
+    ),
+    mut state: Local<SpeakScratch>,
+    playing: Query<(Entity, &Speaking, Option<&MixerVoice>)>,
+    mut pcm: ResMut<Assets<Pcm>>,
+    volumes: Option<Res<crate::audio::mixer::Volumes>>,
+    mut mixer: Option<ResMut<crate::audio::mixer::Mixer>>,
+    listener: Option<Res<crate::audio::mixer::Listener>>,
+    speakers: Query<&GlobalTransform>,
+    objects: crate::scripting::ObjectDrawings,
+) {
+    let _phase = paragon_assets::profile::phase("sys audio::speak");
+    let state = &mut *state;
+    if hushes.is_empty() && speaks.is_empty() && restarts.is_empty() && starts.is_empty() {
+        if !state.sounding.is_empty() {
+            state.sounding.retain(|p| playing.iter().any(|(_, s, _)| s.0 == p.slot));
+        }
+        return;
+    }
+    let dialog = volumes.map_or(1.0, |v| v.dialog);
+    state.stopped.clear();
+    state.due.clear();
+    // A voice stopped is stopped as its event is (`StopVO` 0x00A5D360 deletes the content, which stops the event by its
+    // own fade-out): the mixer's voices of it fade out, the others end with their entity.
+    let stop = |slot: VoiceSlot,
+                stopped: &mut Vec<VoiceSlot>,
+                commands: &mut Commands,
+                mixer: &mut Option<ResMut<crate::audio::mixer::Mixer>>| {
+        if stopped.contains(&slot) {
+            return;
+        }
+        stopped.push(slot);
+        for (e, s, m) in &playing {
+            if s.0 == slot {
+                // A bark's voice may be gone already, its bark ended this frame (`hush_orphans`).
+                commands.entity(e).try_despawn();
+                if let (Some(mixer), Some(m)) = (mixer.as_mut(), m) {
+                    for &v in &m.voices {
+                        mixer.stop_event(v);
+                    }
+                }
+            }
+        }
+    };
+    for Hush(slot) in hushes.read() {
+        stop(*slot, &mut state.stopped, &mut commands, &mut mixer);
+        state.parked.retain(|p| p.slot != *slot);
+        state.sounding.retain(|p| p.slot != *slot);
+    }
+    // What has stopped sounding is not restarted.
+    if !state.sounding.is_empty() {
+        state
+            .sounding
+            .retain(|p| !state.stopped.contains(&p.slot) && playing.iter().any(|(_, s, _)| s.0 == p.slot));
+    }
+    for s in speaks.read() {
+        stop(s.slot, &mut state.stopped, &mut commands, &mut mixer);
+        state.parked.retain(|p| p.slot != s.slot);
+        state.sounding.retain(|p| p.slot != s.slot);
+        // `PlayVoice` 0x00A5DA60 stops every instance of the line's event playing, whoever started it, in its own call
+        // (`ForScript_StopSound`, 0x00A5DADD or 0x00A5DB64), before the face or the call starts the new one. The slot's
+        // voice no longer plays: it was stopped just above.
+        if let (Some(keep_previous), Some(mixer), Some(path)) =
+            (s.keep_previous, mixer.as_mut(), voice_event_path(&s.clip.name))
+        {
+            // `Resolve` 0x005BA530: the line's own event or its template, unless an ambient voice beyond the limit.
+            let resolves = mixer.bank.event(&path).is_some_and(|e| !mixer.refuses_ambient_vo(&e));
+            if paragon_core::audio::voice_play::play_voice(keep_previous, false, resolves).stop_previous {
+                mixer.stop_sound(&path);
+            }
+        }
+        if s.speaker.is_some() {
+            state.parked.push(s.clone());
+        } else {
+            state.due.push(s.clone());
+        }
+    }
+    for RestartVoice(slot) in restarts.read() {
+        stop(*slot, &mut state.stopped, &mut commands, &mut mixer);
+        if let Some(i) = state.sounding.iter().position(|p| p.slot == *slot) {
+            state.parked.push(state.sounding.remove(i));
+        }
+    }
+    for start in starts.read() {
+        if let Some(i) = state.parked.iter().position(|p| p.slot == start.slot) {
+            state.due.push(state.parked.remove(i));
+        }
+    }
+    for s in state.due.drain(..) {
+        debug!("voice {} ({:.2} s)", s.clip.name, s.clip.seconds);
+        began.write(VoiceBegan {
+            slot: s.slot,
+            seconds: s.clip.seconds,
+        });
+        state.sounding.retain(|p| p.slot != s.slot);
+        // The line's event, its own or its project's template that lists it, played by the mixer: 3-D at its speaker
+        // where the event is, with the event's volume and category. A line whose event does not resolve is not heard
+        // (`PlayVoice` starts nothing, 0x00A5DB1E); the test tone, which no event plays, is played apart.
+        if let (Some(mixer), Some(listener), Some(path)) =
+            (mixer.as_mut(), listener.as_ref(), voice_event_path(&s.clip.name))
+        {
+            // `PlayVoice` 0x00A5DA60 places the emitter at `GetPosition` (0x00A5D9B0) + (0, 0, 1.8); a speaker with no
+            // model gives (0, 0, 0), so its voice is 3-D at (0, 0, 1.8). The paper creature's model has its
+            // `voiceAtListener` byte (+0x1A8) set (`CommandApplyMorph::Execute` 0x007C1390 at 0x007C1492), so its voice
+            // is at the listener.
+            let at_listener = paragon_core::game_modes::chargen::gui_paperdoll::paper_creature_voice_at_listener(
+                s.speaker,
+                paper_creature,
+            );
+            let position = s
+                .speaker
+                .and_then(|o| speakers.get(objects.entity(o)?).ok())
+                .map_or(Vec3::ZERO, |g| crate::coords::to_game(g.translation()));
+            let at =
+                paragon_core::audio::voice_play::play_voice_emitter(position.core(), at_listener, listener.at.core())
+                    .glam();
+            // `PlayVoice`, from a line, a sound set's voice (CALL 0x0069FF54) or an ambient line (CALL 0x006FE71B).
+            let started = crate::audio::creature_sound::start_voice(mixer, listener, &path, at, &s.reverb); // CALL 0x0068E916
+            if let Some(ids) = started {
+                commands.spawn((
+                    Speaking(s.slot),
+                    MixerVoice {
+                        voices: ids,
+                        speaker: s.speaker,
+                        at_listener,
+                    },
+                ));
+                state.sounding.push(s);
+                continue;
+            }
+        }
+        if let Some(tone) = &s.clip.tone {
+            commands.spawn((
+                Speaking(s.slot),
+                PlaybackSettings::DESPAWN.with_volume(bevy::audio::Volume::Linear(dialog)),
+                AudioPlayer::<Pcm>(pcm.add(tone.clone())),
+            ));
+        }
+        state.sounding.push(s);
+    }
+}
+
+/// The emitter follows its speaker: `AnimBase`'s position setters (0x00A5CD50, 0x00A5CDF0) store the object's position
+/// plus 1.8 in z into the emitter whenever it changes.
+fn follow_speakers(
+    voices: Query<&MixerVoice>,
+    speakers: Query<&GlobalTransform>,
+    objects: crate::scripting::ObjectDrawings,
+    mixer: Option<ResMut<crate::audio::mixer::Mixer>>,
+) {
+    let Some(mut mixer) = mixer else { return };
+    for voice in &voices {
+        // But for a voice put at the listener (the +0x1A8 test at 0x00A5CD85).
+        if !paragon_core::audio::voice_play::voice_follows_model(voice.at_listener) {
+            continue;
+        }
+        let Some(object) = voice.speaker else { continue };
+        let Some(g) = objects.entity(object).and_then(|e| speakers.get(e).ok()) else {
+            continue;
+        };
+        // Its position plus (0, 0, 1.8), as `PlayVO` places it (0x00A5DC05).
+        let at = paragon_core::audio::voice_play::emitter_at(crate::coords::to_game(g.translation()).core()).glam();
+        for &v in &voice.voices {
+            mixer.set_at(v, at);
+        }
+    }
+}
+
+/// A voice of the mixer that has ended ends its entity, as the sink's end does a voice of the other kind.
+fn reap_mixer_voices(
+    mut commands: Commands,
+    voices: Query<(Entity, &MixerVoice)>,
+    mixer: Option<Res<crate::audio::mixer::Mixer>>,
+) {
+    let Some(mixer) = mixer else { return };
+    for (e, v) in &voices {
+        if v.voices.iter().all(|id| !mixer.alive(*id)) {
+            commands.entity(e).despawn();
+        }
+    }
+}
+
+/// A bark's voice outlives no bark: stopped once its entity is gone.
+fn hush_orphans(
+    mut commands: Commands,
+    playing: Query<(Entity, &Speaking, Option<&MixerVoice>)>,
+    alive: Query<()>,
+    mut mixer: Option<ResMut<crate::audio::mixer::Mixer>>,
+) {
+    let _phase = paragon_assets::profile::phase("sys audio::hush_orphans");
+    for (e, s, m) in &playing {
+        if let VoiceSlot::Bark(owner) = s.0
+            && alive.get(owner).is_err()
+        {
+            // Its bark's end may have hushed it this frame too (`speak`).
+            commands.entity(e).try_despawn();
+            if let (Some(mixer), Some(m)) = (mixer.as_mut(), m) {
+                for &v in &m.voices {
+                    mixer.stop_event(v);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tone_plays_as_long_as_it_says_and_starts_and_ends_quiet() {
+        let tone = Pcm::tone(440.0, 1.5, 24_000);
+        assert_eq!(tone.samples.len(), 36_000);
+        assert!((tone.seconds() - 1.5).abs() < 1e-6);
+        assert!(tone.samples[0].abs() < 1e-6);
+        assert!(tone.samples.iter().all(|s| s.abs() <= 0.25));
+        let played: Vec<f32> = tone.decoder().collect();
+        assert_eq!(played.len(), tone.samples.len());
+        assert_eq!(tone.decoder().total_duration(), Some(Duration::from_secs_f32(1.5)));
+    }
+
+    #[test]
+    fn the_tone_voices_every_line_and_silence_none() {
+        let tone = Tone(Pcm::tone(330.0, 1.5, 24_000));
+        let clip = tone.voice("bhm100_jowan", 36667, false).unwrap();
+        assert!((clip.seconds - 1.5).abs() < 1e-6);
+        assert!(tone.voice("", 36667, false).is_none());
+        assert!(tone.voice("bhm100_jowan", u32::MAX, false).is_none());
+        assert!(Silent.voice("bhm100_jowan", 36667, false).is_none());
+    }
+
+    /// The game's own banks, where this machine has them (PARAGON_GAME names another install):
+    /// Jowan's first line found by its name, and the wave its event plays (through its project's VOconversation
+    /// template, `Resolve` 0x005BA530) decoded to as many samples as its header says.
+    #[test]
+    fn a_line_of_the_mage_origin_decodes_from_its_bank() {
+        let Some(game) = crate::test_support::game() else {
+            return;
+        };
+        let voices = InstallVoices::new(&game);
+        let clip = voices.voice("bhm100_jowan", 36667, false).expect("Jowan's line 0");
+        assert_eq!(clip.name, "bhm100_jowan/36667_m.wav");
+        assert!(clip.tone.is_none(), "played as its event, not apart");
+        let bank = crate::audio::soundbank::SoundBank::new(&game);
+        let path = paragon_core::audio::voice_play::voice_event_path(&clip.name).expect("a voice event");
+        let event = bank.event(&path).expect("the line's event");
+        let part = &crate::audio::soundbank::parts(&event, &[("(distance)", 0.0)])[0];
+        let pcm = bank
+            .load(&part.entries[part.pick(None).expect("its entry")].0)
+            .expect("decoded");
+        assert_eq!((pcm.rate, pcm.channels), (24_000, 1));
+        let decoded = pcm.seconds();
+        // MPEG frames of 576 samples: the decoded length within a few frames of the header's.
+        assert!(
+            (decoded - clip.seconds).abs() < 0.1,
+            "{decoded} s against {} s",
+            clip.seconds
+        );
+        // A female hero hears the male line where the bank has no female one.
+        assert!(voices.voice("bhm100_jowan", 36667, true).is_some());
+        assert!(voices.voice("bhm100_jowan", 1, false).is_none());
+    }
+}

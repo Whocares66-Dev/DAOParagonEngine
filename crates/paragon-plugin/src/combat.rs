@@ -108,57 +108,6 @@ impl ModTables {
     }
 }
 
-/// Result of a walkmesh path search.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct PathResult {
-    pub reachable: bool,
-    pub waypoints: Vec<Vec3>,
-    pub length: f32,
-    pub blocked_by_door: Option<u32>,
-}
-
-/// Host-supplied walkmesh pathfinding, line-of-sight, and room visibility queries.
-pub trait PathProvider: Send + Sync {
-    fn find_path(&self, world: &ParagonWorld, from: Vec3, to: Vec3, toward_object: Option<u32>) -> PathResult;
-    fn line_of_sight(&self, world: &ParagonWorld, a: u32, b: u32) -> bool;
-    fn room_shown(&self, world: &ParagonWorld, object: u32) -> Option<bool>;
-}
-
-/// Resource exposing walkmesh pathfinding & line-of-sight queries to mods.
-#[derive(Resource, Default, Clone)]
-pub struct ModPathfinder {
-    provider: Option<Arc<dyn PathProvider>>,
-}
-
-impl ModPathfinder {
-    pub fn new(provider: Arc<dyn PathProvider>) -> Self {
-        Self {
-            provider: Some(provider),
-        }
-    }
-
-    pub fn find_path(&self, world: &ParagonWorld, from: Vec3, to: Vec3, toward_object: Option<u32>) -> PathResult {
-        if let Some(p) = &self.provider {
-            return p.find_path(world, from, to, toward_object);
-        }
-        let length = (to.x - from.x).hypot(to.y - from.y);
-        PathResult {
-            reachable: true,
-            waypoints: vec![from, to],
-            length,
-            blocked_by_door: None,
-        }
-    }
-
-    pub fn line_of_sight(&self, world: &ParagonWorld, a: u32, b: u32) -> bool {
-        self.provider.as_deref().is_none_or(|p| p.line_of_sight(world, a, b))
-    }
-
-    pub fn room_shown(&self, world: &ParagonWorld, object: u32) -> Option<bool> {
-        self.provider.as_deref()?.room_shown(world, object)
-    }
-}
-
 /// Running cooldown snapshot on a creature.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RunningCooldownInfo {
@@ -476,14 +425,13 @@ pub struct AttackApproach {
 pub fn attack_approach(
     world: &ParagonWorld,
     tables: &ModTables,
-    pathfinder: &ModPathfinder,
+    line_of_sight: bool,
     attacker: u32,
     target: u32,
 ) -> AttackApproach {
     let data = tables.data().unwrap_or(&paragon_core::game::NoTables);
     let ranged = paragon_core::game::items::equipment::has_ranged_weapon(world, data, attacker);
     let straight_distance = distance_between(world, attacker, target);
-    let los = pathfinder.line_of_sight(world, attacker, target);
     let strike_distance = if ranged {
         let weapon_range = main_hand_base_item_type(world, attacker)
             .and_then(|base| data.m2da_float(TABLE_ITEMS, "Range", base, ""))
@@ -494,7 +442,7 @@ pub fn attack_approach(
         reach::reach(world, data, attacker, target)
     };
     let in_reach = if ranged {
-        straight_distance <= strike_distance && los
+        straight_distance <= strike_distance && line_of_sight
     } else {
         reach::in_striking_reach(world, data, attacker, target)
     };
@@ -506,7 +454,7 @@ pub fn attack_approach(
     AttackApproach {
         ranged,
         in_reach,
-        line_of_sight: los,
+        line_of_sight,
         strike_distance,
         straight_distance,
         walk_needed,

@@ -1,0 +1,196 @@
+#[path = "app/diagnostics.rs"]
+mod diagnostics;
+#[path = "app/plugins.rs"]
+mod plugins;
+#[path = "app/start.rs"]
+mod start;
+#[path = "app/viewer.rs"]
+mod viewer;
+#[path = "app/window.rs"]
+mod window;
+
+use crate::world::level::{Install, LevelBounds, LevelName, MaterialDefinitions};
+use crate::{
+    audio, camera, conversation, creature, default_game_install, frame, input, modes, render, save, scripting, ui,
+    world,
+};
+use bevy::prelude::*;
+use diagnostics::{ProcessStart, add_start_marks, load_report};
+use paragon_core::game_modes::game_mode_controller::{GameModeController, NoHost};
+use paragon_core::world::World as RulesWorld;
+use plugins::{add_engine_plugins, add_game_plugins};
+use start::{Start, area_grade, read_area, read_install, read_materials, script_world, warm_up};
+use std::path::PathBuf;
+use std::sync::Arc;
+use viewer::spawn_camera;
+
+pub use window::{Platform, create_main_window};
+pub(crate) use window::{listed_modes, set_device_window};
+
+/// The game's app: the start's files read (a save asked for, the install, the area, the materials, the talk tables,
+/// the script world), then the engine's plugins and the game's, the level's resources and the start's own, in that
+/// order, followed by the supplied [`paragon_plugin::ParagonMod`]s. An error names what the start failed on.
+pub fn build_app(mods: &[&dyn paragon_plugin::ParagonMod]) -> Result<App, String> {
+    let start = Start::from_env();
+    // PARAGON_LOAD=<character>/<slot>: a saved game of the original, loaded at its area (issue #20).
+    let loaded = match std::env::var("PARAGON_LOAD") {
+        Ok(name) => Some(save::savegame::open(&name).map_err(|e| format!("PARAGON_LOAD: {e}"))?),
+        Err(_) => None,
+    };
+    let level = loaded
+        .as_ref()
+        .map(|l| l.save.campaign.entry_area.clone())
+        .or_else(|| std::env::args().nth(1))
+        .unwrap_or_else(|| if start.front_end { "char_stage" } else { "den000d" }.into());
+    let game = std::env::var("PARAGON_GAME").map_or_else(|_| default_game_install(), PathBuf::from);
+    let began = std::time::Instant::now();
+    let mut options = ui::options::load();
+    let index = read_install(&game, &mut options)?;
+    let warm = warm_up(index.clone());
+    let (level, area) = read_area(&index, level, loaded.as_ref());
+    let materials = read_materials(&game)?;
+    let area_grade = area_grade(&index, area.as_ref());
+    // The talk tables before the world: a load reads the journal's texts (save::savegame::world_from_save).
+    let talks = {
+        let _phase = paragon_assets::profile::phase("Talks::new");
+        conversation::dialogue::talks::Talks::new(index.clone())
+    };
+    let new_game = area.is_some() && !start.start_menu;
+    let script_world = script_world(&game, &index, &talks, loaded.as_ref(), new_game, &options);
+    if paragon_assets::profile::enabled() {
+        eprintln!(
+            "the app begun {:.2} s after the index began",
+            began.elapsed().as_secs_f32()
+        );
+    }
+    let mut app = App::new();
+    app.insert_resource(ProcessStart(began));
+    app.set_error_handler(creature::figure::entity_gone_is_not_fatal);
+    // The world's clock steps at most 0.1 s a frame, as the engine's (EC::WorldTimer::Update 0x00A358F0): below 10 fps
+    // its world runs slow rather than leaping. Bevy's own cap is 0.25 s; TimePlugin keeps a Time<Virtual> already
+    // there.
+    app.insert_resource(frame::world_clock());
+    add_engine_plugins(&mut app);
+    add_game_plugins(&mut app, &game);
+    app.insert_resource(render::grade::AreaGradeSetting(area_grade))
+        .insert_resource(Install(index.clone()))
+        .insert_resource(input::ActionKeys::load(&index))
+        .insert_resource(world::level::WarmUp(std::sync::Mutex::new(Some(warm))))
+        .insert_resource(world::level::GameDir(game.clone()))
+        .insert_resource(MaterialDefinitions(Arc::new(materials)))
+        .insert_resource(LevelName(level))
+        .init_resource::<LevelBounds>()
+        .init_resource::<world::level::pictures::PictureStats>()
+        .insert_resource(render::render_path::AreaLight {
+            ambient: world::level::lights::ambient_override(),
+        })
+        .insert_resource(ClearColor(Color::srgb(0.35, 0.45, 0.6)))
+        .insert_resource(world::level::AreaToShow(area));
+    scripting::rules::rules_into(app.world_mut(), script_world);
+    // The game mode's state, in the mode the script world starts in.
+    app.add_plugins(modes::ModesPlugin)
+        .insert_resource(talks)
+        .insert_resource({
+            let _phase = paragon_assets::profile::phase("Voices::from_env");
+            audio::Voices::from_env(&game)
+        })
+        .add_systems(
+            Startup,
+            (
+                take_the_load,
+                world::level::layout::spawn_level,
+                world::level::area_contents::spawn_area,
+                spawn_camera,
+            )
+                .chain(),
+        );
+    insert_start(&mut app, loaded, start.start_menu);
+    #[cfg(feature = "gui")]
+    if let Some(movies) = start.gui_movies() {
+        app.add_plugins(ui::gui::GuiPlugin(movies));
+    }
+    // Register Paragon mods through the native Bevy ECS modding SDK.
+    if !mods.is_empty() {
+        paragon_plugin::AppModExt::register_paragon_mods(&mut app, mods)
+            .map_err(|e| format!("mod registration failed: {e}"))?;
+    }
+    app.add_systems(Update, load_report);
+    // The scripts' floaty requests, where no floaty layer takes them (ui/floaty.rs).
+    app.add_systems(
+        Last,
+        ui::drop_floaty_requests.run_if(not(resource_exists::<ui::FloatyLayerPlayed>)),
+    );
+    if paragon_assets::profile::enabled() {
+        add_start_marks(&mut app);
+    }
+    viewer::add_screenshot_system(&mut app);
+    Ok(app)
+}
+
+/// PARAGON_LOAD's load, or a new game's module load, taken by the controller before the area is built
+/// (`GameModeController::Update` 0x00641F90, the switch at its head), so the area is built in the loading mode with the
+/// from-a-save mark set, as a load from the game's own screens builds it. With no load asked for, nothing waits and
+/// nothing changes. The switch is published as the frame's head publishes its own ([`modes::publish_switch`]).
+fn take_the_load(controller: Res<GameModeController>, mut commands: Commands) {
+    if !controller.has_loading_request() {
+        return;
+    }
+    // The startup chain applies this command before building the level and its area.
+    commands.queue(|world: &mut World| {
+        if let Some(switch) = RulesWorld::from_ecs_mut(world).update_game_mode(&mut NoHost) {
+            modes::publish_switch(world, switch);
+        }
+    });
+}
+
+/// Where the game starts: a loaded game's hero where the save left it, facing as it did, its module's events and its
+/// save tree; or the start menu, with no module loaded, the game's camera on and the start-up movies before it.
+fn insert_start(app: &mut App, loaded: Option<save::savegame::LoadedGame>, start_menu: bool) {
+    if let Some(l) = loaded {
+        // The hero starts where the save left it, facing as it did.
+        info!("loaded game {}", l.name);
+        let h = &l.save.hero;
+        app.insert_resource(world::level::StartAt(
+            Some(Vec2::new(h.position[0], h.position[1])),
+            Some(save::savegame::saved_objects::hero_turn(h.orientation)),
+        ));
+        app.insert_resource(world::level::module_events::ModuleLoaded {
+            sent: false,
+            held: false,
+        });
+        app.insert_resource(save::savegame::SaveTree::of(l.save.clone()));
+        app.insert_resource(l);
+    } else if start_menu {
+        // No module is loaded under the start menu: New Game's LoadModule sends its events (gui.rs), and the game's
+        // explore camera follows the hero creation makes.
+        app.insert_resource(world::level::module_events::ModuleLoaded {
+            held: true,
+            ..default()
+        });
+        app.world_mut().resource_mut::<camera::GameCamera>().set_on(true);
+        // The start-up movies ([Movies] 0 to 9 of DragonAge.ini unless DisableIntroMovies), before the menu.
+        ui::video::start_up(app.world_mut());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paragon_core::gui::{GameMode, Interface, mode_effects::LoadKind};
+
+    #[test]
+    fn startup_publishes_the_save_load_before_building_the_level() {
+        let mut rules = RulesWorld::default();
+        rules.ask_game_load();
+        let mut app = App::new();
+        scripting::rules::rules_into(app.world_mut(), rules);
+        app.add_plugins(modes::ModesPlugin);
+
+        let before_level = |mode: Res<State<GameMode>>, interface: Res<Interface>| {
+            assert_eq!(*mode.get(), GameMode::Loading);
+            assert_eq!(interface.loading_kind, LoadKind::GameLoad as i32);
+        };
+        app.add_systems(Startup, (take_the_load, before_level).chain());
+        app.world_mut().run_schedule(Startup);
+    }
+}

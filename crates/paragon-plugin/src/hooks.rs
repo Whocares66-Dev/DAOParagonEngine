@@ -198,27 +198,6 @@ pub struct CombatStateChanged {
     pub in_combat: bool,
 }
 
-/// Currently held mod custom keybinding actions (refreshed every frame by `ActionKeys` + `InputModes`).
-#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
-pub struct ModHeldActions {
-    held: BTreeSet<String>,
-}
-
-impl ModHeldActions {
-    pub fn set_held(&mut self, actions: impl IntoIterator<Item = String>) {
-        self.held.clear();
-        self.held.extend(actions);
-    }
-
-    pub fn is_held(&self, action: &str) -> bool {
-        self.held.contains(action)
-    }
-
-    pub fn held(&self) -> &BTreeSet<String> {
-        &self.held
-    }
-}
-
 /// Composable pause-key interceptor registry. Multiple mods can register intercept requests by mod ID without
 /// overwriting each other.
 #[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]

@@ -19,6 +19,7 @@ paragon-camera = { path = "crates/paragon-camera" }
 paragon-core = { path = "crates/paragon-core" }
 paragon-convert = { path = "crates/paragon-convert" }
 paragon-data = { path = "crates/paragon-data" }
+paragon-engine = { path = "crates/paragon-engine" }
 paragon-formats = { path = "crates/paragon-formats" }
 paragon-gui = { path = "crates/paragon-gui" }
 paragon-input = { path = "crates/paragon-input" }
