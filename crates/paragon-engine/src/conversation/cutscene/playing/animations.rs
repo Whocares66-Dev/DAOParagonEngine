@@ -84,6 +84,43 @@ impl Playing {
                 out.push((i, weight, clip_time));
             }
         }
+        // In the exe (`ActionPlayAnimation::Update` 0x007DB400 / `RemoveAnimationsNotCovering` 0x007D6080),
+        // an actor's recorded non-overlay clip remains on its animation tree until replaced by a later
+        // non-overlay clip (or dropped by `UpdateFollowerAniHack` when the actor has a pose). Cutscenes
+        // rely on this via 0-length initial-pose actions (`start == stop == 0.0`, e.g. `cs_bryce.hn_intro__2`
+        // in `bhn100cs_intro`) to hold an actor's stance before its first timed animation starts.
+        if let Some(acted) = self.actors.get(actor) {
+            for &i in &acted.state.recorded {
+                if out.iter().any(|&(n, _, _)| n == i) {
+                    continue;
+                }
+                if acted.clips.get(&i).is_some_and(super::super::actor::Clip::overlay) {
+                    continue;
+                }
+                let Some(x) = self.cut.actors[actor].actions.get(i) else {
+                    continue;
+                };
+                if kind_number(x, Some(acted), i) != ANIMATION {
+                    continue;
+                }
+                let Kind::PlayAnimation(animation) = &x.kind else {
+                    continue;
+                };
+                let t_clamped = t.clamp(x.start, x.stop.max(x.start));
+                let link = (animation.link_to_movement, animation.link_distances.as_slice());
+                if let Some((weight, clip_time)) = rules::player::held_animation_weight(
+                    x.start,
+                    x.stop,
+                    animation.speed,
+                    animation.start_offset,
+                    link,
+                    sample(x, 0, t_clamped),
+                    t,
+                ) {
+                    out.push((i, weight, clip_time));
+                }
+            }
+        }
         out
     }
 }

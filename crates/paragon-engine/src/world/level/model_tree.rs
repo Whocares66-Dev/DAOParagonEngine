@@ -74,6 +74,9 @@ pub(super) struct Assembly<'a> {
     /// Each skeleton bone's rest translation as posed, by name in lower case: the skeleton's,
     /// a head part's over it for the face. What a clip's translations are offsets from.
     pub(super) translations: HashMap<String, Vec3>,
+    /// Each skeleton bone's rest rotation as posed, by name in lower case: seeds the rest-pose
+    /// baseline for additive clips targeting bones not keyed by any active base clip.
+    pub(super) rotations: HashMap<String, Quat>,
     /// The morph's face bone offsets by bone name in lower case: added to the bone's rest
     /// translation (the engine's ObjectNode, lib-agent-2), in its pose and in the bind the skin is
     /// made against alike, so they move the pivots a clip turns the face about and not the

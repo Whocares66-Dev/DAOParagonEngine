@@ -153,6 +153,28 @@ pub fn animation_weight(
     Some(((weight / step::WEIGHT_SCALE).clamp(0.0, 1.0), time))
 }
 
+/// Weight and clip time for a recorded non-overlay clip held on the actor's animation tree after
+/// its action window (e.g. a 0-length initial-pose action `start == stop == 0.0` kept until the
+/// actor's first timed animation calls `RemoveAnimationsNotCovering`).
+pub fn held_animation_weight(
+    start: f32,
+    stop: f32,
+    speed: f32,
+    start_offset: f32,
+    (link, distances): (f32, &[f32]),
+    weight: f32,
+    t: f32,
+) -> Option<(f32, f32)> {
+    let t_clamped = t.clamp(start, stop.max(start));
+    let local = (t_clamped - start)
+        .min((stop - start - CLIP_END_SLACK).max(0.0))
+        .max(0.0);
+    let time =
+        linked_clip_time(t_clamped - start, link, distances, start_offset).unwrap_or(speed * local + start_offset);
+    let w = (weight / step::WEIGHT_SCALE).clamp(0.0, 1.0);
+    (w > 0.0).then_some((w, time))
+}
+
 /// The time between a link's distance keys (the double at 0x00B23438, loaded at 0x007DB5C6 for the `FDIV` at
 /// 0x007DB5CC): its bytes are 0x3FA11105E0000000, the float 0.033333 widened (0.03333299979567528), a little under 1/30
 /// s, so the key index and the time past it drift from a thirtieth's as the action's time grows (at 60 s the key is

@@ -360,7 +360,7 @@ impl Drawing<'_, '_, '_, '_> {
             player,
             (transitions, rows),
             AnimationGraphHandle(self.graphs.add(graph)),
-            ClipRest(built.rest.clone(), built.animation_scale),
+            ClipRest(built.rest.clone(), built.animation_scale, built.rest_rotations.clone()),
             EyeBind(built.bind.clone()),
             ctree,
             performer,

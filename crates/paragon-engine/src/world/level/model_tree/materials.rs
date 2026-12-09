@@ -1,6 +1,5 @@
 use super::{Assembly, MorphNodeParameters, MorphValue};
 use crate::convert;
-use crate::render::frame_space::srgb_to_linear_rgb;
 use crate::render::render_path::{PathMaterials, Vanilla};
 use crate::world::level::figure_materials::tint_mask_uniforms;
 use crate::world::level::lights::ObjectLighting;
@@ -217,14 +216,11 @@ impl<'a> ModelMaterials<'a> {
     }
 }
 
-/// Equipment and skin blocks carry authored colours. The inherited mask is already in draw space.
+/// Equipment and skin tint blocks remain in authored sRGB space so `dao_character.wesl` can
+/// composite `Ch1ArmTnt`/`Ch1`/`Ch1MulTnt` in authored space and decode the final albedo once to linear HDR.
 fn equipment_tint_mask(inherited: [Vec4; 10], authored: Option<[Vec4; 10]>, skin: Option<[[f32; 4]; 4]>) -> [Vec4; 10] {
     let mut tint = authored.map_or(inherited, tint_mask_uniforms);
-    if let Some(mut block) = skin {
-        for value in &mut block[2..] {
-            let colour = Vec4::from_array(*value);
-            *value = srgb_to_linear_rgb(colour.truncate()).extend(colour.w).to_array();
-        }
+    if let Some(block) = skin {
         let mut colours = tint.map(|value| value.to_array());
         copy_tint_block_to_tint_mask_colors(&mut colours, block);
         tint = colours.map(Vec4::from_array);
@@ -250,28 +246,24 @@ mod tint_block_tests {
     use bevy::prelude::*;
 
     #[test]
-    fn equipment_tint_decodes_authored_rgb() {
-        let colour = Vec4::new(0.5, 0.25, 1.5, -0.0);
+    fn equipment_tint_preserves_authored_srgb_colours_including_overbright_tnt_values() {
+        let colour = Vec4::new(1.9462, 1.4728, 1.2624, -0.0);
         let authored = [colour; 10];
-        let hdr = equipment_tint_mask([Vec4::ZERO; 10], Some(authored), None);
-        assert_eq!(hdr[..2], authored[..2]);
-        for value in &hdr[2..] {
-            assert!(
-                value
-                    .truncate()
-                    .abs_diff_eq(Vec3::new(0.21404114, 0.05087609, 2.5371552), 1e-6)
-            );
+        let uniform = equipment_tint_mask([Vec4::ZERO; 10], Some(authored), None);
+        assert_eq!(uniform[..2], authored[..2]);
+        for value in &uniform[2..] {
+            assert_eq!(value.truncate(), colour.truncate());
             assert_eq!(value.w.to_bits(), colour.w.to_bits());
         }
     }
 
     #[test]
-    fn skin_tint_decodes_new_colours_without_decoding_the_inherited_mask_again() {
-        let inherited = [Vec4::new(0.21404114, 0.25, 0.5, 1.0); 10];
+    fn skin_tint_writes_authored_skin_slot_without_mutating_other_channels() {
+        let inherited = [Vec4::new(0.5, 0.25, 0.5, 1.0); 10];
         let skin = [
             [0.0, 0.0, 0.0, -0.0],
             [0.0, 0.0, 0.0, 0.75],
-            [0.5, 0.25, 1.0, 0.4],
+            [0.91, 0.79, 0.75, 0.4],
             [0.25, 0.5, 1.0, 0.8],
         ];
         let tint = equipment_tint_mask(inherited, None, Some(skin));
@@ -279,7 +271,7 @@ mod tint_block_tests {
         assert_eq!(tint[0].truncate(), inherited[0].truncate());
         assert_eq!(tint[0].w.to_bits(), (-0.0_f32).to_bits());
         assert_eq!(tint[1].w, 0.75);
-        assert!(tint[8].abs_diff_eq(Vec4::new(0.21404114, 0.05087609, 1.0, 0.4), 1e-6));
+        assert_eq!(tint[8], Vec4::new(0.91, 0.79, 0.75, 0.4));
         assert_eq!(tint[9].w, 0.8);
     }
 

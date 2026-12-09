@@ -1,7 +1,23 @@
 use bevy::animation::{AnimationTargetId, animated_field};
-use bevy::platform::collections::HashMap;
+use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use paragon_assets::Clip;
+
+/// Tiny weight on `layers.base` for the rest-pose baseline clip: normalized to 1.0 on any bone no
+/// normal clip keys (so additive clips always add onto the skeleton's rest pose instead of
+/// `Vec3::ZERO`/`Quat::IDENTITY`), while negligible (< 0.001%) wherever a normal clip is active.
+pub const REST_BASELINE_WEIGHT: f32 = 1e-5;
+
+/// Looks up a bone's rest translation by node name (case-insensitively, as `rest` is keyed in lower case).
+pub(super) fn rest_for(rest: &HashMap<String, Vec3>, node: &str) -> Vec3 {
+    if let Some(&v) = rest.get(node) {
+        return v;
+    }
+    if node.bytes().any(|b| b.is_ascii_uppercase()) {
+        return rest.get(&node.to_ascii_lowercase()).copied().unwrap_or(Vec3::ZERO);
+    }
+    Vec3::ZERO
+}
 
 /// A clip's node's target, the same for the clip's channel and the model's node of that name.
 pub fn target_of(node: &str) -> AnimationTargetId {
@@ -61,7 +77,14 @@ pub fn bevy_clip_scaled(clip: &Clip, rest: &HashMap<String, Vec3>, scale: Vec3) 
             }
         } else if channel.what == "translation" {
             let target = target_of(&channel.node);
-            let base = rest.get(&channel.node).copied().unwrap_or(Vec3::ZERO);
+            // Additive clips store pure translation deltas added on top of the base/rest pose by
+            // `layers.add`; adding `base` here would double-count rest when a base clip keys the
+            // bone, or collapse toward origin at partial weight when none does.
+            let base = if clip.additive {
+                Vec3::ZERO
+            } else {
+                rest_for(rest, &channel.node)
+            };
             let samples = channel
                 .keys
                 .iter()
@@ -77,4 +100,47 @@ pub fn bevy_clip_scaled(clip: &Clip, rest: &HashMap<String, Vec3>, scale: Vec3) 
         }
     }
     out
+}
+
+/// Builds a constant rest-pose clip for the named skeleton bones (case-insensitive) so `layers.base`
+/// always seeds Bevy's blend register with `(rest_translation, rest_rotation)` when an additive clip
+/// drives bones that no active normal/override clip keys.
+pub fn rest_baseline_clip(
+    nodes: impl IntoIterator<Item = String>,
+    translations: &HashMap<String, Vec3>,
+    rotations: &HashMap<String, Quat>,
+) -> Option<AnimationClip> {
+    let mut seen = HashSet::new();
+    let mut out = AnimationClip::default();
+    let mut added = false;
+    for node in nodes {
+        let lower = if node.bytes().any(|b| b.is_ascii_uppercase()) {
+            node.to_ascii_lowercase()
+        } else {
+            node
+        };
+        if !seen.insert(lower.clone()) {
+            continue;
+        }
+        let target = target_of(&lower);
+        if let Some(&t) = translations.get(&lower)
+            && let Ok(curve) = UnevenSampleAutoCurve::new([(0.0, t), (1.0, t)])
+        {
+            out.add_curve_to_target(
+                target,
+                AnimatableCurve::new(animated_field!(Transform::translation), curve),
+            );
+            added = true;
+        }
+        if let Some(&r) = rotations.get(&lower)
+            && let Ok(curve) = UnevenSampleAutoCurve::new([(0.0, r), (1.0, r)])
+        {
+            out.add_curve_to_target(
+                target,
+                AnimatableCurve::new(animated_field!(Transform::rotation), curve),
+            );
+            added = true;
+        }
+    }
+    added.then_some(out)
 }

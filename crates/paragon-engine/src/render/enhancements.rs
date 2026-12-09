@@ -918,7 +918,7 @@ pub fn dof_from_dao_params(params: DaoDofParams, mode: DepthOfFieldMode, fov_rad
     const SENSOR_HEIGHT: f32 = 0.01866;
     const REF_VIEWPORT_HEIGHT: f32 = 1080.0;
     // Maximum CoC (in 1080p pixels) allowed at the boundary of DAO's `fFocalRadius` sharp zone.
-    const SHARP_ZONE_EDGE_COC_PX: f32 = 1.25;
+    const SHARP_ZONE_EDGE_COC_PX: f32 = 0.75;
 
     if !params.max_blur.is_finite()
         || params.max_blur <= 0.001
@@ -935,27 +935,29 @@ pub fn dof_from_dao_params(params: DaoDofParams, mode: DepthOfFieldMode, fov_rad
     let radius = params.focal_radius.max(0.0);
     let max_blur = params.max_blur.clamp(0.05, 1.0);
 
-    // Center focus inside DAO's sharp interval `[max(0.5, focus - radius), focus + radius]`
-    // so cutscenes with `focus < radius` keep foreground subjects sharp.
-    let near_sharp = (raw_focus - radius).max(0.5);
-    let far_sharp = (raw_focus + radius).max(near_sharp + 0.1);
-    let focus = 0.5 * (near_sharp + far_sharp);
-    let half_sharp = 0.5 * (far_sharp - near_sharp);
+    // Anchor focus directly on DAO's authored `fFocusDistance` (the speaker's face in close-ups)
+    // instead of shifting it backward by `focal_radius`, and stop down against the tighter of the
+    // near and far sharp-zone boundaries (since thin-lens CoC grows hyperbolically in the foreground).
+    let focus = raw_focus;
+    let near_sharp = (raw_focus - radius).max(raw_focus * 0.55).max(0.5);
+    let far_sharp = (raw_focus + radius).max(focus + 0.1);
     let far_distance = (far_sharp + params.far_fade.max(0.5)).max(focus + 0.5);
 
     let lens_factor = (focal_length * focal_length / SENSOR_HEIGHT) * REF_VIEWPORT_HEIGHT;
     let denom_focus = (focus - focal_length).max(0.1);
 
     // Target gentle cinematic blur (~9px at 1080p) at `far_distance`, while stopping down enough
-    // to keep DAO's entire `fFocalRadius` sharp zone crisp even on narrow telephoto cutscene lenses.
+    // to keep DAO's entire `fFocalRadius` sharp zone crisp (both near and far) on narrow telephoto lenses.
     let far_coc_fraction = (far_distance - focus) / (far_distance * denom_focus);
     let target_far_coc_px = 9.0 * max_blur;
     let aperture_for_far = lens_factor * far_coc_fraction / target_far_coc_px;
 
-    let edge_coc_fraction = half_sharp / (far_sharp * denom_focus);
+    let near_coc_fraction = (focus - near_sharp).max(0.0) / (near_sharp * denom_focus);
+    let far_edge_coc_fraction = (far_sharp - focus).max(0.0) / (far_sharp * denom_focus);
+    let edge_coc_fraction = near_coc_fraction.max(far_edge_coc_fraction);
     let aperture_for_sharp_zone = lens_factor * edge_coc_fraction / SHARP_ZONE_EDGE_COC_PX;
 
-    let aperture_f_stops = aperture_for_far.max(aperture_for_sharp_zone).clamp(2.0, 64.0);
+    let aperture_f_stops = aperture_for_far.max(aperture_for_sharp_zone).clamp(2.0, 128.0);
     let max_coc_diameter = (16.0 * max_blur).clamp(4.0, 18.0);
     let max_depth = if params.focal_plane.is_finite() && params.focal_plane > focus + 1.0 {
         params.focal_plane.min(200.0)
@@ -1177,7 +1179,8 @@ mod tests {
         let tele = dof_from_dao_params(dialogue, DepthOfFieldMode::Bokeh, 0.35).expect("telephoto dof");
         assert!(tele.aperture_f_stops > dof.aperture_f_stops * 2.0);
 
-        // Wide sharp-zone cutscene (`focus < radius`) centers focus inside `[0.5, focus + radius]`.
+        // Wide sharp-zone cutscene (`focus < radius`) stays anchored on the authored focus distance
+        // so close-up foreground NPCs are not shifted behind the focal plane.
         let wide_zone = DaoDofParams {
             far_fade: 8.0,
             focus_distance: 1.0,
@@ -1187,7 +1190,7 @@ mod tests {
         };
         let wide_dof =
             dof_from_dao_params(wide_zone, DepthOfFieldMode::Gaussian, std::f32::consts::FRAC_PI_4).expect("wide dof");
-        assert!((wide_dof.focal_distance - 2.75).abs() < 1e-4);
+        assert!((wide_dof.focal_distance - 1.0).abs() < 1e-4);
         assert!(wide_dof.aperture_f_stops > 2.0);
     }
 
@@ -1278,5 +1281,28 @@ mod tests {
         app.world_mut().resource_mut::<GraphicsEnhancements>().dof = DofMode::Vanilla;
         app.update();
         assert!(!app.world().entity(cam).contains::<DepthOfField>());
+    }
+
+    #[test]
+    fn dof_from_dao_params_keeps_closeup_telephoto_subject_in_focus() {
+        let params = DaoDofParams {
+            far_fade: 5.0,
+            focus_distance: 1.2,
+            focal_radius: 3.0,
+            focal_plane: 100.0,
+            max_blur: 0.85,
+        };
+        let fov = 13.0_f32.to_radians();
+        let dof = dof_from_dao_params(params, DepthOfFieldMode::Bokeh, fov).expect("active dof");
+        assert!(
+            (dof.focal_distance - 1.2).abs() < 1e-4,
+            "focus should stay anchored on close-up subject, got {}",
+            dof.focal_distance
+        );
+        assert!(
+            dof.aperture_f_stops > 64.0,
+            "telephoto close-up needs high f-stop (> 64) to keep foreground crisp, got {}",
+            dof.aperture_f_stops
+        );
     }
 }

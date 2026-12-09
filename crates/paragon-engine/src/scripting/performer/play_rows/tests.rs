@@ -166,6 +166,7 @@ fn animation_requests_does_not_dirty_empty_queue() {
         crate::world::level::ClipRest(
             bevy::platform::collections::HashMap::default(),
             bevy::prelude::Vec3::ONE,
+            bevy::platform::collections::HashMap::default(),
         ),
         crate::world::level::ClipTree {
             appearance: 0,

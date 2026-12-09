@@ -62,7 +62,7 @@ impl Plugin for PoseGatePlugin {
 fn gate_poses(
     mut commands: Commands,
     mut figures: Query<(Entity, &FigureOf, Option<&mut PoseGate>)>,
-    players: Query<(), (With<AnimationPlayer>, With<ClipSet>)>,
+    players: Query<Has<crate::conversation::cutscene::Acting>, (With<AnimationPlayer>, With<ClipSet>)>,
     children: Query<&Children>,
     meshes: Query<&ViewVisibility, With<Mesh3d>>,
     targets: Query<&AnimatedBy>,
@@ -71,17 +71,17 @@ fn gate_poses(
     for (figure, of, gate) in &mut figures {
         // The creature's player poses the bones of its figure.
         let player = of.0;
-        if !players.contains(player) {
+        let Ok(acting) = players.get(player) else {
             continue;
-        }
+        };
         let Some(mut gate) = gate else {
             commands.entity(figure).insert(PoseGate::default());
             continue;
         };
         gate.age = gate.age.saturating_add(1);
-        let mut seen = false;
-        let mut stale = gate.meshes.is_empty() || gate.age >= REFRESH;
-        if !stale {
+        let mut seen = acting;
+        let mut stale = !acting && (gate.meshes.is_empty() || gate.age >= REFRESH);
+        if !acting && !stale {
             for &e in &gate.meshes {
                 if let Ok(v) = meshes.get(e) {
                     seen |= v.get();
@@ -409,5 +409,23 @@ mod tests {
             .set_weight(0.5);
         frames(&mut app, 5);
         assert!((weight(&app, creature, nodes[0]) - 0.5).abs() < 1e-6);
+    }
+
+    /// A cutscene actor (`Acting`) is never pose-gated off-screen, and immediately restores `AnimatedBy`
+    /// if it was held before entering a cutscene, so sudden camera cuts never catch it in T-pose.
+    #[test]
+    fn acting_cutscene_figure_is_never_pose_gated_off_screen() {
+        let mut app = app();
+        let c = clip(&mut app, 9.0);
+        let (creature, nodes, bone) = creature(&mut app, &[c], true);
+        play(&mut app, creature, nodes[0], Duration::ZERO);
+        frames(&mut app, 4);
+        assert!(is_held(&app, bone), "unseen non-cutscene creature is held");
+
+        app.world_mut()
+            .entity_mut(creature)
+            .insert(crate::conversation::cutscene::Acting);
+        frames(&mut app, 4);
+        assert!(!is_held(&app, bone), "cutscene actor stays posed even off-screen");
     }
 }

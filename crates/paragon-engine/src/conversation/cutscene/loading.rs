@@ -466,11 +466,20 @@ pub(super) fn prepare(
         };
         let mut made: HashMap<String, Option<Clip>> = HashMap::default();
         let mut layers: Option<Layers> = None;
+        let mut additive_bones: Vec<String> = Vec::new();
         let mut node_of = |file: String, graph: &mut AnimationGraph| {
             *made.entry(file.clone()).or_insert_with(|| {
                 let clip = paragon_data::animation_clips::read_clip(&install.0, &file);
                 match clip {
                     Ok(clip) => {
+                        if clip.additive {
+                            additive_bones.extend(
+                                clip.channels
+                                    .iter()
+                                    .filter(|c| !c.keys.is_empty())
+                                    .map(|c| c.node.clone()),
+                            );
+                        }
                         // Named, so a stop lets go the sounds it kept by its name (`ReleaseClipAttachments`
                         // 0x00A603C0); its marks are the cut's own seeks' (`ClipSounds`), not Bevy's player's. The one
                         // another actor of the same rest and scale made is shared (the area's cache).
@@ -573,6 +582,16 @@ pub(super) fn prepare(
                 acted.transition = clip;
             }
         }
+        drop(node_of);
+        acted.rest_baseline = if !additive_bones.is_empty()
+            && let Some(layers) = layers
+            && let Some(baseline) = crate::creature::anim::rest_baseline_clip(additive_bones, &rest.0, &rest.2)
+        {
+            let handle = clip_assets.assets.add(baseline);
+            Some(graph.add_clip(handle, 1.0, layers.base))
+        } else {
+            None
+        };
         player.stop_all();
         if let Some(mut transitions) = transitions {
             acted.row_before = bodies

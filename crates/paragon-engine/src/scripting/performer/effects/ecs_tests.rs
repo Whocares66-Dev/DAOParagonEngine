@@ -95,7 +95,7 @@ fn pose_impacts_match_core_queue_order_without_an_install() {
             ClipSet::new(),
             crate::world::level::Walker::default(),
             AnimationGraphHandle::default(),
-            crate::world::level::ClipRest(default(), Vec3::ONE),
+            crate::world::level::ClipRest(default(), Vec3::ONE, default()),
             crate::world::level::ClipTree {
                 appearance: 0,
                 gender: 0,

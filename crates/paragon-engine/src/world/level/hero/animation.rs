@@ -59,13 +59,14 @@ fn walker_clips(
     graph: Handle<AnimationGraph>,
     rest: HashMap<String, Vec3>,
     animation_scale: Vec3,
+    rest_rotations: HashMap<String, Quat>,
     appearance: Option<i32>,
     gender: i32,
 ) -> (AnimationPlayer, AnimationGraphHandle, ClipRest, ClipTree) {
     (
         AnimationPlayer::default(),
         AnimationGraphHandle(graph),
-        ClipRest(rest, animation_scale),
+        ClipRest(rest, animation_scale, rest_rotations),
         ClipTree {
             appearance: appearance.unwrap_or(1),
             gender,
@@ -265,6 +266,7 @@ pub(super) fn animate_hero(
                 graphs.add(graph),
                 std::mem::take(&mut built.rest),
                 built.animation_scale,
+                std::mem::take(&mut built.rest_rotations),
                 built.appearance,
                 built.gender,
             ),
@@ -370,12 +372,20 @@ mod walker_clips_tests {
                 Handle::default(),
                 Default::default(),
                 Vec3::ONE,
+                Default::default(),
                 Some(15),
                 2,
             ))
             .id();
         let stand_in = world
-            .spawn(walker_clips(Handle::default(), Default::default(), Vec3::ONE, None, 1))
+            .spawn(walker_clips(
+                Handle::default(),
+                Default::default(),
+                Vec3::ONE,
+                Default::default(),
+                None,
+                1,
+            ))
             .id();
         let mut q = world.query::<(Entity, &AnimationGraphHandle, &ClipRest, &ClipTree)>();
         let trees: Vec<(Entity, i32, i32)> = q.iter(&world).map(|(e, _, _, t)| (e, t.appearance, t.gender)).collect();

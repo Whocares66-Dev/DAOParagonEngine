@@ -69,7 +69,7 @@
 // light in [9]/[11] (g_bShaderControlBooleans[0]),
 // the remote material decal (g_bShaderControlBooleans[4]), the depth for depth of field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, Lit, blinn_phong_light, apply_fog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, srgb_to_linear_extended, dao_relief_factor, dao_calmed_exponent};
+import paragon_engine::render::shaders::dao_common::{game_axes, Lit, blinn_phong_light, apply_fog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, linear_to_srgb_extended, srgb_to_linear_extended, dao_relief_factor, dao_calmed_exponent};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_functions::get_tag;
@@ -345,8 +345,15 @@ fn hair(in: VertexOutput) -> vec4<f32> {
     let tm = material.tint_mask;
     let noise = textureSample(noise_texture, noise_sampler, in.uv * material.hair.w).r;
     let green = packed.g;
-    let diffuse_of = tm[2].rgb * green + tm[4].rgb * noise + tm[6].rgb * (1.0 - green);
-    let highlight_of = tm[3].rgb * green + tm[5].rgb * noise + tm[7].rgb * (1.0 - green);
+    // Tint colours are authored in sRGB (and some .tnt entries exceed 1.0 because mask weights scale them down).
+    let diffuse_of = srgb_to_linear_extended(max(
+        tm[2].rgb * green + tm[4].rgb * noise + tm[6].rgb * (1.0 - green),
+        vec3<f32>(0.0),
+    ));
+    let highlight_of = srgb_to_linear_extended(max(
+        tm[3].rgb * green + tm[5].rgb * noise + tm[7].rgb * (1.0 - green),
+        vec3<f32>(0.0),
+    ));
     // The packed alpha and primary highlight strength are authored as sRGB intensities.
     let specular = srgb_to_linear_extended(vec3<f32>(packed.a, material.hair.x, 0.0));
     var colour = (diffuse + ambient) * diffuse_of + specular.x * (first * specular.y + second * highlight_of);
@@ -416,10 +423,11 @@ fn eye(in: VertexOutput) -> vec4<f32> {
     }
 
     let decal = textureSample(decal_texture, decal_sampler, in.uv);
+    let decal_srgb = linear_to_srgb_extended(decal.rgb);
     let tm = material.tint_mask;
     let w = textureSample(tint_texture, tint_sampler, in.uv).rgb * tm[0].rgb;
     let iris = tm[2].rgb * w.r + tm[4].rgb * w.g + tm[6].rgb * w.b;
-    let colour_of = mix(decal.rgb, iris, w.r + w.g + w.b);
+    let colour_of = srgb_to_linear_extended(max(mix(decal_srgb, iris, w.r + w.g + w.b), vec3<f32>(0.0)));
 
     let e = material.eye;
     let near = min(length(to_eye) * 0.25, 1.0);
@@ -473,7 +481,10 @@ fn hair2(in: VertexOutput) -> vec4<f32> {
     let tm = material.tint_mask;
     let noise = textureSample(noise_texture, noise_sampler, in.uv * material.hair.w).r;
     let green = packed.g;
-    let colour_of = tm[2].rgb * green + tm[4].rgb * noise + tm[6].rgb * (1.0 - green);
+    let colour_of = srgb_to_linear_extended(max(
+        tm[2].rgb * green + tm[4].rgb * noise + tm[6].rgb * (1.0 - green),
+        vec3<f32>(0.0),
+    ));
     // Hair2 has diffuse and ambient lighting only.
     var colour = colour_of * (lit + probe_ambient(n));
     colour = tint_divide(colour, material.tint);
@@ -593,50 +604,71 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var colour_of = decal.rgb;
     var highlight_of = mask.rgb;
     if (material.variant.x < 0.5) {
-        // Ch1ArmTnt: the tint mask's channels choose the tint's colours.
+        // Ch1ArmTnt: composite authored sRGB albedo & tint colours (including .tnt values > 1.0 scaled by w^2),
+        // then decode the resulting albedo and highlight once into linear HDR space for lighting.
         let tm = material.tint_mask;
         let tint = textureSample(tint_texture, tint_sampler, in.uv);
+        let decal_srgb = linear_to_srgb_extended(decal.rgb);
+        let mask_srgb = linear_to_srgb_extended(mask.rgb);
         let w = tint * tm[0];                                   // r6
         let skin = (tm[8].rgb - vec3<f32>(1.0)) * w.a + vec3<f32>(1.0);
-        let skinned = decal.rgb * skin;                         // r9
+        let skinned = decal_srgb * skin;                        // r9
         let tinted = tm[2].rgb * w.r + tm[4].rgb * w.g + tm[6].rgb * w.b;
-        colour_of = skinned + (w.r + w.g + w.b) * (tinted - skinned);
+        colour_of = srgb_to_linear_extended(max(
+            skinned + (w.r + w.g + w.b) * (tinted - skinned),
+            vec3<f32>(0.0),
+        ));
         let s = tint.rgb * tm[1].rgb;                           // r5
         let tinted_highlight = tm[3].rgb * s.r + tm[5].rgb * s.g + tm[7].rgb * s.b;
-        highlight_of = mix(mask.rgb, tinted_highlight, s.r + s.g + s.b);
+        highlight_of = srgb_to_linear_extended(max(
+            mix(mask_srgb, tinted_highlight, s.r + s.g + s.b),
+            vec3<f32>(0.0),
+        ));
     } else if (material.variant.x > 9.5) {
         // Ch1MulTnt.psh (variant 10; ch1multnt.psh from the install, read against ch1notnt.psh and ch1.psh): the skin and
         // the three tinted colours of Ch1ArmTnt, but multiplied on the texture, decal x skin x ((tinted - 1) x (w.r + w.g
         // + w.b) + 1), and Ch1's highlight over all four channels.
         let tm = material.tint_mask;
         let tint = textureSample(tint_texture, tint_sampler, in.uv);
+        let decal_srgb = linear_to_srgb_extended(decal.rgb);
+        let mask_srgb = linear_to_srgb_extended(mask.rgb);
         let w = tint * tm[0];
         let skin = (tm[8].rgb - vec3<f32>(1.0)) * w.a + vec3<f32>(1.0);
         let tinted = tm[2].rgb * w.r + tm[4].rgb * w.g + tm[6].rgb * w.b;
-        colour_of = decal.rgb * skin * ((tinted - vec3<f32>(1.0)) * (w.r + w.g + w.b) + vec3<f32>(1.0));
+        colour_of = srgb_to_linear_extended(max(
+            decal_srgb * skin * ((tinted - vec3<f32>(1.0)) * (w.r + w.g + w.b) + vec3<f32>(1.0)),
+            vec3<f32>(0.0),
+        ));
         let s = tint * tm[1];
         let tinted_highlight = tm[3].rgb * s.r + tm[5].rgb * s.g + tm[7].rgb * s.b + tm[9].rgb * s.a;
-        highlight_of = mix(mask.rgb, tinted_highlight, s.r + s.g + s.b + s.a);
+        highlight_of = srgb_to_linear_extended(max(
+            mix(mask_srgb, tinted_highlight, s.r + s.g + s.b + s.a),
+            vec3<f32>(0.0),
+        ));
     } else if (material.variant.x > 4.5) {
         // Ch1 (LerpedTint, and Cloth1.psh's, the same lines; ch1.psh.asm lines 219-232): the mask's alpha is a fourth tint like the others (C8, C9),
         // its colour put in the texture's place by the four channels' sum rather than multiplying it as
         // Ch1ArmTnt's skin does: the helmets' and weapons' metal (DAOLib dev/CHARACTERS.md, "Skin on a body part").
         let tm = material.tint_mask;
         let tint = textureSample(tint_texture, tint_sampler, in.uv);
+        let decal_srgb = linear_to_srgb_extended(decal.rgb);
+        let mask_srgb = linear_to_srgb_extended(mask.rgb);
         let w = tint * tm[0];                                   // r6
         let tinted = tm[2].rgb * w.r + tm[4].rgb * w.g + tm[6].rgb * w.b + tm[8].rgb * w.a;
-        colour_of = mix(decal.rgb, tinted, w.r + w.g + w.b + w.a);
+        var colour_srgb = mix(decal_srgb, tinted, w.r + w.g + w.b + w.a);
         let s = tint * tm[1];                                   // r5
         let tinted_highlight = tm[3].rgb * s.r + tm[5].rgb * s.g + tm[7].rgb * s.b + tm[9].rgb * s.a;
-        highlight_of = mix(mask.rgb, tinted_highlight, s.r + s.g + s.b + s.a);
+        var highlight_srgb = mix(mask_srgb, tinted_highlight, s.r + s.g + s.b + s.a);
         if (cloth || material.variant.w > 0.5) {
             // Cloth1.psh and Weapon1.psh (variant.w, whose other users, the ch1em shaders, bind Default_Black with alpha
             // 1, which changes nothing): the heraldry map (s6) at the UV times (1, 2) under the colour, its alpha scaling
             // the highlight (weapon1.psh.asm, `mul r1.xy, c31.zxzw, v1`: c31 is 2, -1, 1, 255).
             let heraldry = textureSample(noise_texture, noise_sampler, in.uv * vec2<f32>(1.0, 2.0));
-            colour_of = mix(heraldry.rgb, colour_of, heraldry.a);
-            highlight_of = highlight_of * heraldry.a;
+            colour_srgb = mix(linear_to_srgb_extended(heraldry.rgb), colour_srgb, heraldry.a);
+            highlight_srgb = highlight_srgb * heraldry.a;
         }
+        colour_of = srgb_to_linear_extended(max(colour_srgb, vec3<f32>(0.0)));
+        highlight_of = srgb_to_linear_extended(max(highlight_srgb, vec3<f32>(0.0)));
     }
 
     // The room probe's cube, by the reflection of the eye about the normal in the level's axes (z

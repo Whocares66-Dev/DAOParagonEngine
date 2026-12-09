@@ -31,6 +31,8 @@ pub(super) struct Creature {
     pub(super) drawn: usize,
     /// Its skeleton's rest translations as posed (the face's the head's), for its clips.
     pub(super) rest: bevy::platform::collections::HashMap<String, Vec3>,
+    /// Its skeleton's rest rotations as posed, for additive clips' rest-pose baseline.
+    pub(super) rest_rotations: bevy::platform::collections::HashMap<String, Quat>,
     /// Its animation scale (apr_base's ModelScaleX/Y/Z, core's `animation::character::model_scale`; `Vec3::ONE` where
     /// the row gives none or its head was not built): what its clips' translation keys are multiplied by
     /// (`anim::bevy_clip_scaled`).
@@ -68,11 +70,16 @@ pub struct ClipTree {
 #[derive(Component, Clone, Default)]
 pub struct EyeBind(pub bevy::platform::collections::HashMap<String, Vec3>);
 
-/// A creature's skeleton's rest translations as posed, by node in lower case: what a clip's
-/// translation keys are deltas from, for clips made after it is drawn (a cutscene's); and its animation scale, which
-/// those keys are multiplied by (`Creature::animation_scale`; `anim::bevy_clip_scaled`).
+/// A creature's skeleton's rest translations as posed (`.0`), animation scale (`.1`), and rest
+/// rotations as posed (`.2`), by node in lower case: `.0` and `.1` supply non-additive translation
+/// deltas (`anim::bevy_clip_scaled`); `.0` and `.2` seed the rest-pose baseline for additive clips
+/// targeting bones that no active base clip keys.
 #[derive(Component, Clone)]
-pub struct ClipRest(pub bevy::platform::collections::HashMap<String, Vec3>, pub Vec3);
+pub struct ClipRest(
+    pub bevy::platform::collections::HashMap<String, Vec3>,
+    pub Vec3,
+    pub bevy::platform::collections::HashMap<String, Quat>,
+);
 
 pub(super) fn spawn_creature(
     loader: &mut Loader,
@@ -222,6 +229,7 @@ pub(super) fn spawn_creature(
             .filter_map(|name| Some((name.to_string(), assembly.rest.get(*name)?.w_axis.truncate())))
             .collect(),
         rest: assembly.translations,
+        rest_rotations: assembly.rotations,
         animation_scale,
         record,
         arrangements,

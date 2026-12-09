@@ -559,3 +559,149 @@ fn single_key_channel_holds_its_pose() {
     let out = bind_and_play(vec![one], &HashMap::default(), &[("bone_a", Transform::default())]);
     assert!(near(out[0].rotation, rot), "{:?}", out[0].rotation);
 }
+
+#[test]
+fn additive_translation_and_rotation_preserve_rest_pose_with_baseline_and_base_clip() {
+    let brow_rest = Vec3::new(-0.0153, -0.0694, 0.0500);
+    let lid_rest = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+    let brow_delta = Vec3::new(0.002, -0.004, -0.006);
+    let lid_delta = Quat::from_rotation_z(0.4);
+
+    let rest_t = HashMap::from_iter([
+        ("brow_right".to_owned(), brow_rest),
+        ("eyeblink_left".to_owned(), Vec3::ZERO),
+    ]);
+    let rest_r = HashMap::from_iter([
+        ("brow_right".to_owned(), Quat::IDENTITY),
+        ("eyeblink_left".to_owned(), lid_rest),
+    ]);
+
+    let additive = Clip {
+        length: 1.0,
+        additive: true,
+        is_override: false,
+        ignore_scale: false,
+        channels: vec![
+            ClipChannel {
+                node: "brow_right".into(),
+                what: "translation".into(),
+                is_rotation: false,
+                keys: vec![
+                    (0.0, [brow_delta.x, brow_delta.y, brow_delta.z, 0.0]),
+                    (1.0, [brow_delta.x, brow_delta.y, brow_delta.z, 0.0]),
+                ],
+            },
+            ClipChannel {
+                node: "eyeBlink_Left".into(),
+                what: "rotation".into(),
+                is_rotation: true,
+                keys: vec![(0.0, lid_delta.to_array()), (1.0, lid_delta.to_array())],
+            },
+        ],
+    };
+
+    // Case 1: no base clip keys brow_right/eyeBlink_Left; rest_baseline_clip seeds rest pose.
+    let mut app = animation_app();
+    let add_clip = app
+        .world_mut()
+        .resource_mut::<Assets<AnimationClip>>()
+        .add(bevy_clip_scaled(&additive, &rest_t, Vec3::ONE));
+    let baseline_clip = app.world_mut().resource_mut::<Assets<AnimationClip>>().add(
+        rest_baseline_clip(["brow_right".to_owned(), "eyeBlink_Left".to_owned()], &rest_t, &rest_r)
+            .expect("baseline clip"),
+    );
+    let mut graph = AnimationGraph::new();
+    let layers = Layers::new(&mut graph);
+    let base_node = graph.add_clip(baseline_clip, 1.0, layers.base);
+    let add_node = graph.add_clip(add_clip.clone(), 1.0, layers.add);
+    let graph_handle = app.world_mut().resource_mut::<Assets<AnimationGraph>>().add(graph);
+
+    let mut player = AnimationPlayer::default();
+    player.play(base_node).repeat().set_weight(REST_BASELINE_WEIGHT);
+    player.play(add_node).repeat().set_weight(0.5);
+    let root = app.world_mut().spawn((player, AnimationGraphHandle(graph_handle))).id();
+    let brow = app
+        .world_mut()
+        .spawn((
+            Transform::from_translation(brow_rest),
+            target_of("brow_right"),
+            AnimatedBy(root),
+        ))
+        .id();
+    let lid = app
+        .world_mut()
+        .spawn((
+            Transform::from_rotation(lid_rest),
+            target_of("eyeBlink_Left"),
+            AnimatedBy(root),
+        ))
+        .id();
+    for _ in 0..3 {
+        app.update();
+    }
+
+    let brow_t = app.world().get::<Transform>(brow).unwrap().translation;
+    let expected_brow = brow_rest + 0.5 * brow_delta;
+    assert!(
+        brow_t.abs_diff_eq(expected_brow, 1e-4),
+        "brow collapsed: got {brow_t:?}, expected {expected_brow:?}"
+    );
+    let lid_r = app.world().get::<Transform>(lid).unwrap().rotation;
+    let expected_lid = Quat::IDENTITY.slerp(lid_delta, 0.5) * lid_rest;
+    assert!(
+        near(lid_r, expected_lid),
+        "eyelid lost rest rotation: got {lid_r:?}, expected {expected_lid:?}"
+    );
+
+    // Case 2: a normal base clip DOES key brow_right; additive clip must add delta once (not rest + delta).
+    let base_offset = Vec3::new(0.001, 0.002, 0.003);
+    let normal = Clip {
+        length: 1.0,
+        additive: false,
+        is_override: false,
+        ignore_scale: false,
+        channels: vec![ClipChannel {
+            node: "brow_right".into(),
+            what: "translation".into(),
+            is_rotation: false,
+            keys: vec![
+                (0.0, [base_offset.x, base_offset.y, base_offset.z, 0.0]),
+                (1.0, [base_offset.x, base_offset.y, base_offset.z, 0.0]),
+            ],
+        }],
+    };
+    let normal_clip = app
+        .world_mut()
+        .resource_mut::<Assets<AnimationClip>>()
+        .add(bevy_clip_scaled(&normal, &rest_t, Vec3::ONE));
+    let mut graph2 = AnimationGraph::new();
+    let layers2 = Layers::new(&mut graph2);
+    let normal_node = graph2.add_clip(normal_clip, 1.0, layers2.base);
+    let add_node2 = graph2.add_clip(add_clip, 1.0, layers2.add);
+    let graph2_handle = app.world_mut().resource_mut::<Assets<AnimationGraph>>().add(graph2);
+    let mut player2 = AnimationPlayer::default();
+    player2.play(normal_node).repeat().set_weight(1.0);
+    player2.play(add_node2).repeat().set_weight(1.0);
+    let root2 = app
+        .world_mut()
+        .spawn((player2, AnimationGraphHandle(graph2_handle)))
+        .id();
+    let brow2 = app
+        .world_mut()
+        .spawn((
+            Transform::from_translation(brow_rest),
+            target_of("brow_right"),
+            AnimatedBy(root2),
+        ))
+        .id();
+    for _ in 0..3 {
+        app.update();
+    }
+
+    let brow2_t = app.world().get::<Transform>(brow2).unwrap().translation;
+    let expected_brow2 = brow_rest + base_offset + brow_delta;
+    assert!(
+        brow2_t.abs_diff_eq(expected_brow2, 1e-4),
+        "brow double-counted rest: got {brow2_t:?}, expected {expected_brow2:?}"
+    );
+}

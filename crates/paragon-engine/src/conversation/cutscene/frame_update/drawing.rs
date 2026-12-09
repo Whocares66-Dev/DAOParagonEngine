@@ -161,10 +161,14 @@ pub(super) fn draw_step(
         // `Sampling::layer_weight`).
         playing_now.clear();
         let mut total = 0.0;
+        let mut has_additive = false;
         for &(n, weight, clip_time) in &live {
             if let Some(clip) = acted.clips.get(&n) {
                 if !clip.overlay() {
                     total += weight;
+                }
+                if clip.sampling == paragon_core::animation::clip_set::Sampling::Additive {
+                    has_additive = true;
                 }
                 playing_now.push((clip.node, clip.sampling.layer_weight(weight), clip_time, clip.length));
             }
@@ -212,6 +216,9 @@ pub(super) fn draw_step(
                 record.time = time;
                 dialogue.set_changed();
             }
+        }
+        if has_additive && let Some(baseline) = acted.rest_baseline {
+            playing_now.push((baseline, crate::creature::anim::REST_BASELINE_WEIGHT, 0.0, 1.0));
         }
         stale.extend(
             player

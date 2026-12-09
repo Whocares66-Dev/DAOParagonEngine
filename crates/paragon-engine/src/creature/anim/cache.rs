@@ -4,7 +4,7 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_assets::Clip;
 
-use super::clip::bevy_clip_scaled;
+use super::clip::{bevy_clip_scaled, rest_for};
 
 /// Compact hash/count fingerprint of a skeleton's rest at the nodes a clip translates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -21,6 +21,9 @@ struct FitFingerprint {
 }
 
 fn rest_fingerprint(clip: &Clip, rest: &HashMap<String, Vec3>) -> RestFingerprint {
+    if clip.additive {
+        return RestFingerprint { hash: 0, count: 0 };
+    }
     let mut hasher = std::hash::DefaultHasher::new();
     let mut count = 0;
     for channel in clip
@@ -29,8 +32,9 @@ fn rest_fingerprint(clip: &Clip, rest: &HashMap<String, Vec3>) -> RestFingerprin
         .filter(|c| !c.keys.is_empty() && !c.is_rotation && c.what == "translation")
     {
         channel.node.hash(&mut hasher);
-        rest.get(&channel.node)
-            .map(|v| v.to_array().map(f32::to_bits))
+        rest_for(rest, &channel.node)
+            .to_array()
+            .map(f32::to_bits)
             .hash(&mut hasher);
         count += 1;
     }

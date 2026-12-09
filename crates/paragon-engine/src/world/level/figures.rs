@@ -220,7 +220,7 @@ pub fn draw_sitters(
             .remove::<crate::creature::model_lod::ModelLods>();
         commands
             .entity(entity)
-            .insert(ClipRest(built.rest, built.animation_scale));
+            .insert(ClipRest(built.rest, built.animation_scale, built.rest_rotations));
         if let Some(appearance) = built.appearance.filter(|_| sitter.posed) {
             commands.entity(entity).insert(ClipTree {
                 appearance,

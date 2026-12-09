@@ -51,6 +51,7 @@ pub(super) fn spawn_nodes(
             if assembly.head_part {
                 commands.entity(shared).insert(posed);
                 assembly.translations.entry_ref(key).insert(posed.translation);
+                assembly.rotations.entry_ref(key).insert(posed.rotation);
             }
             spawned.push((shared, rest));
             continue;
@@ -92,6 +93,7 @@ pub(super) fn spawn_nodes(
                 assembly.root = Some(entity.id());
             }
             assembly.translations.entry_ref(key).insert(posed.translation);
+            assembly.rotations.entry_ref(key).insert(posed.rotation);
             assembly.rest.entry_ref(key).insert(rest);
             assembly.bones.entry_ref(key).insert(entity.id());
         }

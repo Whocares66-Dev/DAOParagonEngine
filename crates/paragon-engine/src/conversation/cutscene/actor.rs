@@ -25,6 +25,10 @@ pub(super) struct Acted {
     /// is an overlay (additive, or of an overlay tree: mh_o.eyelids), which the pose's share leaves
     /// out.
     pub(super) clips: HashMap<usize, Clip>,
+    /// Tiny-weight rest-pose clip on `layers.base` covering bones targeted by additive clips in
+    /// this cutscene, so `layers.add` never blends against `Vec3::ZERO`/`Quat::IDENTITY` when no
+    /// normal/override clip keys those bones.
+    pub(super) rest_baseline: Option<AnimationNodeIndex>,
     pub(super) pose: Option<Clip>,
     /// The entering clip (`pose_<previous>`, +0x494) and the transition clip (`transition_<previous>_<pose>`, +0x4B0)
     /// where its bind names them ([`paragon_core::conversation::cutscene::follower_ani_hack::PoseTimer`]) and the cut's
