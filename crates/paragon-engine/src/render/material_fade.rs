@@ -1,6 +1,5 @@
 //! A mesh faded by a camera-side rule: its materials copied at the first fade, the opacity written on the copy, the
-//! original given back at a model's 1 (the roofs' and the near fade's, camera/; the open doors', world/doors.rs). A
-//! roof keeps its copy: the cutoff never ends a fade (core's `apply_cutoff_to_mesh`).
+//! original given back at 1 (the roofs' and the near fade's, camera/; the open doors', world/doors.rs).
 
 use crate::render::material::{character::DaoCharacter, static_mesh::DaoStatic};
 use crate::render::render_path::{PathMaterials, Vanilla};
@@ -98,6 +97,27 @@ impl FadeAssets<'_> {
             self.write(materials, &original, Some(alpha), mode);
             commands.entity(entity).try_insert(CameraFaded { original, own });
         }
+    }
+
+    /// Restore a cut-away mesh to its original opaque material when the roof cutoff returns to 1.0, preventing
+    /// meshes faded to near-zero before hiding from staying transparent when shown again at once (e.g. entering a
+    /// conversation, resetting the camera, or finishing a fade in a single step).
+    pub(crate) fn restore_cutoff(
+        &mut self,
+        commands: &mut Commands,
+        entity: Entity,
+        materials: &mut PathMaterials,
+        faded: Option<&CameraFaded>,
+    ) {
+        let Some(faded) = faded else {
+            return;
+        };
+        if same(materials, &faded.own) {
+            *materials = faded.original.clone();
+        } else {
+            self.write(materials, &faded.original, None, FadeMode::Cutoff);
+        }
+        commands.entity(entity).try_remove::<CameraFaded>();
     }
 
     /// Copies of `original`'s materials, a mesh's own to write.

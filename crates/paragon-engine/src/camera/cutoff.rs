@@ -181,7 +181,9 @@ pub(super) fn fade_roofs(
     if shown_changed {
         fade.shown = shown;
     }
-    // `ApplyCutoffToMesh` (0x00466930) on each: faded between 0 and 1, hidden at 0, left as it is at 1.
+    // `ApplyCutoffToMesh` (0x00466930) on each: faded between 0 and 1, hidden at 0, restored to its original opaque
+    // material at 1 so a direct 0 -> 1 transition (dialogue, camera reset, or a large frame delta) never leaves
+    // cut-away meshes stuck at their last near-zero fade opacity over `MshBlack` cutaway cores.
     let cut = apply_cutoff_to_mesh(shown);
     let wanted = if cut == CutoffToMesh::Hidden {
         Visibility::Hidden
@@ -190,8 +192,14 @@ pub(super) fn fade_roofs(
     };
     if shown_changed {
         for (entity, mut materials, faded, mut visibility) in &mut meshes {
-            if let CutoffToMesh::Faded(alpha) = cut {
-                assets.set(&mut commands, entity, &mut materials, faded, alpha, FadeMode::Cutoff);
+            match cut {
+                CutoffToMesh::Faded(alpha) => {
+                    assets.set(&mut commands, entity, &mut materials, faded, alpha, FadeMode::Cutoff);
+                }
+                CutoffToMesh::Kept => {
+                    assets.restore_cutoff(&mut commands, entity, &mut materials, faded);
+                }
+                CutoffToMesh::Hidden => {}
             }
             if *visibility != wanted {
                 *visibility = wanted;
@@ -200,8 +208,14 @@ pub(super) fn fade_roofs(
     } else {
         for entity in &added {
             if let Ok((entity, mut materials, faded, mut visibility)) = meshes.get_mut(entity) {
-                if let CutoffToMesh::Faded(alpha) = cut {
-                    assets.set(&mut commands, entity, &mut materials, faded, alpha, FadeMode::Cutoff);
+                match cut {
+                    CutoffToMesh::Faded(alpha) => {
+                        assets.set(&mut commands, entity, &mut materials, faded, alpha, FadeMode::Cutoff);
+                    }
+                    CutoffToMesh::Kept => {
+                        assets.restore_cutoff(&mut commands, entity, &mut materials, faded);
+                    }
+                    CutoffToMesh::Hidden => {}
                 }
                 if *visibility != wanted {
                     *visibility = wanted;
@@ -649,20 +663,21 @@ mod tests {
         assert_eq!(drawn(&world, roof), (1.0, Draw::opaque()));
     }
 
-    /// 0x0046696D-0x00466975: at 1 the roof is shown and nothing is done to its material, which keeps its last fade,
-    /// still blended (no End is called).
+    /// Returning the cutoff to 1 restores a previously faded cut-away mesh to its original opaque material and clears
+    /// [`CameraFaded`], so roofs and upper walls never stay blended or transparent.
     #[test]
-    fn a_roof_back_at_one_keeps_its_last_fade() {
+    fn a_roof_back_at_one_restores_its_original_material() {
         let mut world = world();
-        let (roof, _) = roof(&mut world);
+        let (roof, material) = roof(&mut world);
         halfway(&mut world);
         fade(&mut world);
         view(&mut world, 0.0, true);
         fade(&mut world);
         assert_eq!(world.resource::<RoofFade>().shown, 1.0);
         assert_eq!(world.get::<Visibility>(roof), Some(&Visibility::Inherited));
-        assert!(world.get::<CameraFaded>(roof).is_some());
-        assert_eq!(drawn(&world, roof), (0.5, Draw::opaque().faded(FadeMode::Cutoff)));
+        assert!(world.get::<CameraFaded>(roof).is_none());
+        assert_eq!(handle(&world, roof), &material);
+        assert_eq!(drawn(&world, roof), (1.0, Draw::opaque()));
     }
 
     /// A roof never faded keeps its own material at 1: a reset below the cutoff's height shows it as it was.
@@ -678,12 +693,12 @@ mod tests {
         assert_eq!(drawn(&world, roof), (1.0, Draw::opaque()));
     }
 
-    /// The hidden branch writes no opacity, so a roof faded to 0.5, hidden at 0 and shown at 1 at once (two resets) is
-    /// drawn at 0.5 again.
+    /// A roof faded to near-zero before hiding at 0 and then shown at 1 in a single jump (e.g. entering dialogue from
+    /// tactical view or a camera reset) must restore full opacity instead of staying stuck transparent over `MshBlack`.
     #[test]
-    fn a_roof_hidden_then_shown_at_once_keeps_the_opacity_it_had_before() {
+    fn a_roof_hidden_then_shown_at_once_restores_full_opacity() {
         let mut world = world();
-        let (roof, _) = roof(&mut world);
+        let (roof, material) = roof(&mut world);
         halfway(&mut world);
         fade(&mut world);
         view(&mut world, OVER, true);
@@ -692,8 +707,11 @@ mod tests {
         assert_eq!(drawn(&world, roof).0, 0.5);
         view(&mut world, 0.0, true);
         fade(&mut world);
+        assert_eq!(world.resource::<RoofFade>().shown, 1.0);
         assert_eq!(world.get::<Visibility>(roof), Some(&Visibility::Inherited));
-        assert_eq!(drawn(&world, roof), (0.5, Draw::opaque().faded(FadeMode::Cutoff)));
+        assert!(world.get::<CameraFaded>(roof).is_none());
+        assert_eq!(handle(&world, roof), &material);
+        assert_eq!(drawn(&world, roof), (1.0, Draw::opaque()));
     }
 
     /// 0x0055B460 writes nothing: the byte answers the same however often the cutoff asks, set or clear.
