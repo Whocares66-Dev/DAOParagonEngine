@@ -14,7 +14,7 @@
 // Departures, marked: the vertex shader's work is done per pixel. Not here: the second render
 // target (oC1, the depth for depth of field).
 
-import paragon::render::shaders::dao_common::frame_colour;
+import paragon_engine::render::shaders::dao_common::frame_colour;
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::globals;
 

@@ -47,12 +47,12 @@ mod frame_tests {
         let mut shaders = Assets::<Shader>::default();
         let library = Shader::from_wesl(
             include_str!("../shaders/dao_common.wesl"),
-            "embedded://paragon/render/shaders/dao_common.wesl",
+            "embedded://paragon_engine/render/shaders/dao_common.wesl",
         );
         cache.set_shader(shaders.add(library.clone()).id(), library);
         let caller = Shader::from_wesl(
             r#"
-import paragon::render::shaders::dao_common::{apply_fog, tint_divide};
+import paragon_engine::render::shaders::dao_common::{apply_fog, tint_divide};
 @fragment
 fn fragment(@location(0) colour: vec3<f32>, @location(1) to_eye: vec3<f32>) -> @location(0) vec4<f32> {
     let lit = tint_divide(colour, vec4<f32>(0.0));

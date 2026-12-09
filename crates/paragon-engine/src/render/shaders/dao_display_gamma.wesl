@@ -4,7 +4,7 @@
 // Only drawn while the gamma is not 1.
 
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
-import paragon::render::shaders::dao_common::{linear_to_srgb_extended, srgb_to_linear_extended};
+import paragon_engine::render::shaders::dao_common::{linear_to_srgb_extended, srgb_to_linear_extended};
 
 struct Gamma {
     ramp: array<vec4<u32>, 64>,

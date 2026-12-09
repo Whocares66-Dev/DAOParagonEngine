@@ -187,7 +187,7 @@ pub(super) fn init_pipelines(
                 ),
             ),
         ),
-        shader: assets.load("embedded://paragon/render/shaders/dao_distortion.wesl"),
+        shader: assets.load("embedded://paragon_engine/render/shaders/dao_distortion.wesl"),
         distortion_sampler: linear_wrap(MipmapFilterMode::Nearest),
         modifier_sampler: linear_wrap(MipmapFilterMode::Linear),
     });
@@ -204,7 +204,7 @@ pub(super) fn init_pipelines(
             ),
         ),
     ));
-    composite.shader = assets.load("embedded://paragon/render/shaders/dao_distortion_composite.wesl");
+    composite.shader = assets.load("embedded://paragon_engine/render/shaders/dao_distortion_composite.wesl");
     composite.vertex = Some(fullscreen.to_vertex_state());
     // PPQuadNoBlendMirror.sta: point filters, the scene mirrored (stage 0), the mask clamped (stage 1).
     let point = |mode| {

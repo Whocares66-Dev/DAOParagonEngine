@@ -34,7 +34,7 @@
 // Not ported: FadeClouds (the other semantic: a tilt in its vertex shader and a different
 // thickness), and the second target (c19, the far depth).
 
-import paragon::render::shaders::dao_common::{game_axes, frame_colour, mix_hdr_fog};
+import paragon_engine::render::shaders::dao_common::{game_axes, frame_colour, mix_hdr_fog};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
 

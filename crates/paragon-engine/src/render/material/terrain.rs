@@ -73,7 +73,7 @@ draw_state!(DaoTerrain);
 
 impl Material for DaoTerrain {
     fn fragment_shader() -> ShaderRef {
-        "embedded://paragon/render/shaders/dao_terrain.wesl".into()
+        "embedded://paragon_engine/render/shaders/dao_terrain.wesl".into()
     }
 
     state_pipeline!();
@@ -114,7 +114,7 @@ draw_state!(DaoVista);
 
 impl Material for DaoVista {
     fn fragment_shader() -> ShaderRef {
-        "embedded://paragon/render/shaders/dao_vista.wesl".into()
+        "embedded://paragon_engine/render/shaders/dao_vista.wesl".into()
     }
 
     state_pipeline!();

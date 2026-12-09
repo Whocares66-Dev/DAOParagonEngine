@@ -71,11 +71,11 @@ draw_state!(DaoVfx);
 
 impl Material for DaoVfx {
     fn vertex_shader() -> ShaderRef {
-        "embedded://paragon/render/shaders/dao_vfx.wesl".into()
+        "embedded://paragon_engine/render/shaders/dao_vfx.wesl".into()
     }
 
     fn fragment_shader() -> ShaderRef {
-        "embedded://paragon/render/shaders/dao_vfx.wesl".into()
+        "embedded://paragon_engine/render/shaders/dao_vfx.wesl".into()
     }
 
     fn alpha_mode(&self) -> AlphaMode {
@@ -158,11 +158,11 @@ impl DaoVfxMesh {
 
 impl Material for DaoVfxMesh {
     fn vertex_shader() -> ShaderRef {
-        "embedded://paragon/render/shaders/dao_vfx_mesh.wesl".into()
+        "embedded://paragon_engine/render/shaders/dao_vfx_mesh.wesl".into()
     }
 
     fn fragment_shader() -> ShaderRef {
-        "embedded://paragon/render/shaders/dao_vfx_mesh.wesl".into()
+        "embedded://paragon_engine/render/shaders/dao_vfx_mesh.wesl".into()
     }
 
     /// A ring is queued in the opaque phase (its blend is the pipeline's, from the state), where draw_order.rs puts the

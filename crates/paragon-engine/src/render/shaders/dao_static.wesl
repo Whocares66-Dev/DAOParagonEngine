@@ -45,13 +45,13 @@
 // The sun's shadow maps (smpShadowPartition1 and 2) are read as the game reads them (dao_shadow.wesl),
 // drawn from the figures alone and fitted to them as the game's are (shadow.rs). Not yet: the depth for depth of field (oC1).
 
-import paragon::render::shaders::dao_common::{game_axes, blinn_phong_light, apply_fog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, half_lambert_squared};
+import paragon_engine::render::shaders::dao_common::{game_axes, blinn_phong_light, apply_fog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, half_lambert_squared};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_functions::get_tag;
 import bevy_pbr::render::mesh_view_bindings::view;
-import paragon::render::shaders::dao_shadow::sun_shadow_taps;
+import paragon_engine::render::shaders::dao_shadow::sun_shadow_taps;
 @if(SHADOW_NEAR_BLUR)
-import paragon::render::shaders::dao_shadow::sun_shadow_prefiltered;
+import paragon_engine::render::shaders::dao_shadow::sun_shadow_prefiltered;
 
 struct DaoStatic {
     ambient: vec4<f32>,               // g_vLightParams[4]: the area's ambient colour

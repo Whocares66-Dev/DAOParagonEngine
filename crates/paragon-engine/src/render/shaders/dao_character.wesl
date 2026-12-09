@@ -69,7 +69,7 @@
 // light in [9]/[11] (g_bShaderControlBooleans[0]),
 // the remote material decal (g_bShaderControlBooleans[4]), the depth for depth of field (oC1).
 
-import paragon::render::shaders::dao_common::{game_axes, Lit, blinn_phong_light, apply_fog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, srgb_to_linear_extended};
+import paragon_engine::render::shaders::dao_common::{game_axes, Lit, blinn_phong_light, apply_fog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, srgb_to_linear_extended};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_functions::get_tag;

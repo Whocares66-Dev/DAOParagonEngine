@@ -266,11 +266,11 @@ fn linked_frame_shader_validates_for_vulkan_and_metal() {
     );
     let _common = register(
         include_str!("../shaders/dao_common.wesl"),
-        "embedded://paragon/render/shaders/dao_common.wesl",
+        "embedded://paragon_engine/render/shaders/dao_common.wesl",
     );
     let frame = register(
         include_str!("../shaders/dao_frame.wesl"),
-        "embedded://paragon/render/shaders/dao_frame.wesl",
+        "embedded://paragon_engine/render/shaders/dao_frame.wesl",
     );
     let wgsl = cache.get(0, frame.id(), &[]).unwrap();
     let module = naga::front::wgsl::parse_str(&wgsl).unwrap_or_else(|err| panic!("{}", err.emit_to_string(&wgsl)));

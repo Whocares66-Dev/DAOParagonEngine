@@ -144,11 +144,11 @@ pub const ATTRIBUTE_TREE_CENTRE: bevy::mesh::MeshVertexAttribute = bevy::mesh::M
 
 impl Material for DaoTree {
     fn vertex_shader() -> ShaderRef {
-        "embedded://paragon/render/shaders/dao_tree.wesl".into()
+        "embedded://paragon_engine/render/shaders/dao_tree.wesl".into()
     }
 
     fn fragment_shader() -> ShaderRef {
-        "embedded://paragon/render/shaders/dao_tree.wesl".into()
+        "embedded://paragon_engine/render/shaders/dao_tree.wesl".into()
     }
 
     /// Leaf cards and fronds use custom vertex billboarding/sway (`dao_tree.wesl`) and alpha cutout; skip Bevy's

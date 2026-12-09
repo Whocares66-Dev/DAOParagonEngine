@@ -73,7 +73,7 @@ struct CommonShaderLibrary(Handle<Shader>);
 
 fn load_common_library(mut commands: Commands, assets: Res<AssetServer>) {
     commands.insert_resource(CommonShaderLibrary(
-        assets.load("embedded://paragon/render/shaders/dao_common.wesl"),
+        assets.load("embedded://paragon_engine/render/shaders/dao_common.wesl"),
     ));
 }
 
@@ -383,13 +383,13 @@ mod shader_tests {
         let mut shaders = Assets::<Shader>::default();
         let library = Shader::from_wesl(
             include_str!("shaders/dao_common.wesl"),
-            "embedded://paragon/render/shaders/dao_common.wesl",
+            "embedded://paragon_engine/render/shaders/dao_common.wesl",
         );
         let library_id = shaders.add(library.clone()).id();
         cache.set_shader(library_id, library);
         let caller = Shader::from_wesl(
             r#"
-import paragon::render::shaders::dao_common::{PI, Lit, blinn_phong_light, half_lambert_squared, probe_irradiance, apply_fog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, game_axes};
+import paragon_engine::render::shaders::dao_common::{PI, Lit, blinn_phong_light, half_lambert_squared, probe_irradiance, apply_fog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, game_axes};
 
 @fragment
 fn fragment() -> @location(0) vec4<f32> {
@@ -446,11 +446,11 @@ fn fragment() -> @location(0) vec4<f32> {
                    @group(0) @binding(0) var<uniform> view: View;"#,
             ),
             (
-                "embedded://paragon/render/shaders/dao_shadow.wesl",
+                "embedded://paragon_engine/render/shaders/dao_shadow.wesl",
                 "fn sun_shadow_taps(p: vec3<f32>, fast: bool) -> f32 { return 1.0; }",
             ),
             (
-                "embedded://paragon/render/shaders/dao_common.wesl",
+                "embedded://paragon_engine/render/shaders/dao_common.wesl",
                 include_str!("shaders/dao_common.wesl"),
             ),
         ] {
@@ -459,12 +459,12 @@ fn fragment() -> @location(0) vec4<f32> {
         }
         for (path, source, storage_bindings) in [
             (
-                "embedded://paragon/render/shaders/dao_static.wesl",
+                "embedded://paragon_engine/render/shaders/dao_static.wesl",
                 include_str!("shaders/dao_static.wesl"),
                 15..=17,
             ),
             (
-                "embedded://paragon/render/shaders/dao_character.wesl",
+                "embedded://paragon_engine/render/shaders/dao_character.wesl",
                 include_str!("shaders/dao_character.wesl"),
                 31..=31,
             ),
@@ -506,7 +506,7 @@ fn fragment() -> @location(0) vec4<f32> {
         }
     }
 
-    /// A shader's `import paragon::<path>::<module>::<item>` is the embedded file `src/<path>/<module>.wesl`
+    /// A shader's `import paragon_engine::<path>::<module>::<item>` is the embedded file `src/<path>/<module>.wesl`
     /// (`embedded_asset!` keys each by its place under src/): a file moved without its importers fixed leaves the
     /// family that imports it uncompiled and its meshes undrawn (the rooms after #350's move), which nothing else
     /// checks.
@@ -516,7 +516,7 @@ fn fragment() -> @location(0) vec4<f32> {
         let mut missing = Vec::new();
         for (path, text) in shaders() {
             for line in text.lines() {
-                let Some(import) = line.trim().strip_prefix("import paragon::") else {
+                let Some(import) = line.trim().strip_prefix("import paragon_engine::") else {
                     continue;
                 };
                 // The path up to the item: the last segment, or a `{...}` list of items, is not part of the file's.

@@ -99,7 +99,7 @@ pub(super) fn init_pipelines(
     };
     let compute = [(
         TextureFormat::Rgba16Float,
-        "embedded://paragon/render/shaders/dao_frame_compute.wgsl",
+        "embedded://paragon_engine/render/shaders/dao_frame_compute.wgsl",
     )]
     .into_iter()
     .map(|(format, path)| {
@@ -181,8 +181,8 @@ pub(super) fn init_pipelines(
         point,
         linear,
         blank,
-        frame_shader: assets.load("embedded://paragon/render/shaders/dao_frame.wesl"),
-        dof_shader: assets.load("embedded://paragon/render/shaders/dao_dof.wesl"),
+        frame_shader: assets.load("embedded://paragon_engine/render/shaders/dao_frame.wesl"),
+        dof_shader: assets.load("embedded://paragon_engine/render/shaders/dao_dof.wesl"),
         vertex: fullscreen.to_vertex_state(),
         ids: HashMap::new(),
         prepared: HashSet::new(),

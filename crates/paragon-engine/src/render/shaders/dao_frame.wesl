@@ -8,7 +8,7 @@
 // The values come in the order of the pass's row in SEMANTICS (frame_draw.rs).
 
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
-import paragon::render::shaders::dao_common::{linear_to_srgb_extended, srgb_to_linear_extended};
+import paragon_engine::render::shaders::dao_common::{linear_to_srgb_extended, srgb_to_linear_extended};
 
 struct PassValues {
     v: array<vec4<f32>, 6>,

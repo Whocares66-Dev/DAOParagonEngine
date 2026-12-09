@@ -20,7 +20,7 @@
 // past the particle over mml_fDepthAlphaBias, which wants the depth prepass), the alternate decal
 // (vfx0_alt.psh: lerp to a second texture by TEXCOORD0.w), and the mesh particles (Chunky*).
 
-import paragon::render::shaders::dao_common::{frame_colour, mix_hdr_fog, srgb_to_linear_extended};
+import paragon_engine::render::shaders::dao_common::{frame_colour, mix_hdr_fog, srgb_to_linear_extended};
 import bevy_pbr::render::mesh_functions::{get_world_from_local, mesh_position_local_to_clip};
 import bevy_pbr::render::mesh_view_bindings::view;
 

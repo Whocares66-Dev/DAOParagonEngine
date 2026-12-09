@@ -16,7 +16,7 @@
 // disc is drawn only on the side facing the sun (the projection has none of its own; its texture's
 // border colour, 0, is kept by testing the coordinates). The clouds are dao_clouds.wesl.
 
-import paragon::render::shaders::dao_common::{game_axes, frame_colour, mix_hdr_fog};
+import paragon_engine::render::shaders::dao_common::{game_axes, frame_colour, mix_hdr_fog};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 

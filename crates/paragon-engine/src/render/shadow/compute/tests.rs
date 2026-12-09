@@ -205,10 +205,10 @@ struct Lights { directional_lights: array<Sun, 1>, n_directional_lights: u32 }
 "#,
         "embedded://bevy_pbr/render/mesh_view_bindings.wesl",
     );
-    register(RECEIVER, "embedded://paragon/render/shaders/dao_shadow.wesl");
+    register(RECEIVER, "embedded://paragon_engine/render/shaders/dao_shadow.wesl");
     register(
         include_str!("../../shaders/dao_common.wesl"),
-        "embedded://paragon/render/shaders/dao_common.wesl",
+        "embedded://paragon_engine/render/shaders/dao_common.wesl",
     );
     register(
         r#"struct VertexOutput {
@@ -228,11 +228,11 @@ struct Lights { directional_lights: array<Sun, 1>, n_directional_lights: u32 }
     );
     let static_mesh = register(
         include_str!("../../shaders/dao_static.wesl"),
-        "embedded://paragon/render/shaders/dao_static.wesl",
+        "embedded://paragon_engine/render/shaders/dao_static.wesl",
     );
     let caller = register(
         r#"
-import paragon::render::shaders::dao_shadow::{sun_shadow, sun_shadow_taps, sun_shadow_prefiltered};
+import paragon_engine::render::shaders::dao_shadow::{sun_shadow, sun_shadow_taps, sun_shadow_prefiltered};
 @group(3) @binding(15) var cover_tex: texture_2d<f32>;
 @group(3) @binding(16) var cover_sampler: sampler;
 @fragment

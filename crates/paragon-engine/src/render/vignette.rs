@@ -132,7 +132,7 @@ fn init_pipeline(mut commands: Commands, device: Res<RenderDevice>, assets: Res<
         linear,
         vertices,
         indices,
-        shader: assets.load("embedded://paragon/render/shaders/dao_vignette.wesl"),
+        shader: assets.load("embedded://paragon_engine/render/shaders/dao_vignette.wesl"),
         ids: HashMap::new(),
     });
 }

@@ -9,7 +9,7 @@
 //
 // The game works in gamma space: the texture is sampled as stored and the colour written as it is (dao_vfx.wesl).
 
-import paragon::render::shaders::dao_common::{frame_colour, mix_hdr_fog};
+import paragon_engine::render::shaders::dao_common::{frame_colour, mix_hdr_fog};
 import bevy_pbr::render::mesh_functions::{get_world_from_local, mesh_position_local_to_clip, mesh_normal_local_to_world};
 import bevy_pbr::render::mesh_view_bindings::view;
 

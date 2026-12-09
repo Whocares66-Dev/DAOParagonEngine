@@ -135,7 +135,7 @@ fn load_library(mut commands: Commands, assets: Res<AssetServer>, quality: Res<Q
             .with_settings(move |settings: &mut ShaderSettings| {
                 settings.shader_defs = vec![ShaderDefVal::Bool(NEAR_BLUR.into(), blur)];
             })
-            .load("embedded://paragon/render/shaders/dao_shadow.wesl"),
+            .load("embedded://paragon_engine/render/shaders/dao_shadow.wesl"),
     ));
 }
 

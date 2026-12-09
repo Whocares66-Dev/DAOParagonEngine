@@ -493,7 +493,7 @@ draw_state!(DaoStatic);
 
 impl Material for DaoStatic {
     fn fragment_shader() -> ShaderRef {
-        "embedded://paragon/render/shaders/dao_static.wesl".into()
+        "embedded://paragon_engine/render/shaders/dao_static.wesl".into()
     }
 
     state_pipeline!();

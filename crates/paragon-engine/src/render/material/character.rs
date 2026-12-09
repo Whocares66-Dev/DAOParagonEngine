@@ -312,7 +312,7 @@ character_material! {
 }
 impl Material for DaoCharacter {
     fn fragment_shader() -> ShaderRef {
-        "embedded://paragon/render/shaders/dao_character.wesl".into()
+        "embedded://paragon_engine/render/shaders/dao_character.wesl".into()
     }
 
     /// Characters draw hair cards (`HairAlpha.mat` pass 1) and alpha-tested armor with shader `alpha_test_discard`

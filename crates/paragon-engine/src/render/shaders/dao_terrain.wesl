@@ -42,10 +42,10 @@
 // drawn from the figures alone and fitted to them as the game's are (shadow.rs). Not yet: the depth for depth of
 // field (oC1).
 
-import paragon::render::shaders::dao_common::{game_axes, apply_fog, half_lambert_squared};
+import paragon_engine::render::shaders::dao_common::{game_axes, apply_fog, half_lambert_squared};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
-import paragon::render::shaders::dao_shadow::sun_shadow_prefiltered;
+import paragon_engine::render::shaders::dao_shadow::sun_shadow_prefiltered;
 
 struct DaoTerrain {
     lightmap_offset_scale: vec4<f32>, // c27, mml_vLightmapOffsetAndScale

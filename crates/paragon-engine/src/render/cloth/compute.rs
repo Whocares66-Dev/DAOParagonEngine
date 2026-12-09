@@ -374,7 +374,7 @@ pub(super) fn install(app: &mut App, setting: Option<&OsStr>) {
 
 fn init_pipelines(mut commands: Commands, assets: Res<AssetServer>, cache: Res<PipelineCache>) {
     let layout = compute_layout();
-    let shader = assets.load("embedded://paragon/render/shaders/dao_cloth_compute.wgsl");
+    let shader = assets.load("embedded://paragon_engine/render/shaders/dao_cloth_compute.wgsl");
     let ids = ENTRY_POINTS.map(|entry| {
         cache.queue_compute_pipeline(ComputePipelineDescriptor {
             label: Some(entry.into()),

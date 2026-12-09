@@ -20,7 +20,7 @@
 // Not yet: oC1, the constant (0.345, 0.996, 0.996, 1) the pixel shader writes to the second target
 // (depth of field).
 
-import paragon::render::shaders::dao_common::apply_fog;
+import paragon_engine::render::shaders::dao_common::apply_fog;
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 

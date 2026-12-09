@@ -27,7 +27,7 @@ use bevy::shader::ShaderRef;
 use bevy::ui_render::ui_pass;
 use paragon_core::rendering::display_gamma::{RAMP_LEN, apply_brightness_contrast_gamma};
 
-const GAMMA_SHADER_PATH: &str = "embedded://paragon/render/shaders/dao_display_gamma.wesl";
+const GAMMA_SHADER_PATH: &str = "embedded://paragon_engine/render/shaders/dao_display_gamma.wesl";
 
 /// The gamma `GetGamma` gives for the option now; 1 is the identity.
 #[derive(Resource, Clone, Copy, PartialEq)]

@@ -58,7 +58,7 @@ draw_state!(DaoWater);
 
 impl Material for DaoWater {
     fn fragment_shader() -> ShaderRef {
-        "embedded://paragon/render/shaders/dao_water.wesl".into()
+        "embedded://paragon_engine/render/shaders/dao_water.wesl".into()
     }
 
     state_pipeline!();
@@ -124,7 +124,7 @@ draw_state!(DaoFlowingWater);
 
 impl Material for DaoFlowingWater {
     fn fragment_shader() -> ShaderRef {
-        "embedded://paragon/render/shaders/dao_flowing_water.wesl".into()
+        "embedded://paragon_engine/render/shaders/dao_flowing_water.wesl".into()
     }
 
     state_pipeline!();
@@ -173,7 +173,7 @@ draw_state!(DaoLava);
 
 impl Material for DaoLava {
     fn fragment_shader() -> ShaderRef {
-        "embedded://paragon/render/shaders/dao_lava.wesl".into()
+        "embedded://paragon_engine/render/shaders/dao_lava.wesl".into()
     }
 
     state_pipeline!();

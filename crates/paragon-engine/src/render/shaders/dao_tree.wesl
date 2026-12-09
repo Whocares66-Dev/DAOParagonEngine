@@ -34,10 +34,10 @@
 // Not yet: the branches' fade near the eye (oC0.w), the depth for depth of field
 // (oC1), the billboards' own normals per image (g_amBBNormals), leaf meshes (spt_leafmeshes).
 
-import paragon::render::shaders::dao_common::{game_axes, apply_fog, alpha_test_discard, frame_colour};
+import paragon_engine::render::shaders::dao_common::{game_axes, apply_fog, alpha_test_discard, frame_colour};
 import bevy_pbr::render::mesh_functions::{get_world_from_local, get_tag, mesh_normal_local_to_world, mesh_tangent_local_to_world};
 import bevy_pbr::render::mesh_view_bindings::{view, lights, globals};
-import paragon::render::shaders::dao_shadow::sun_shadow_prefiltered;
+import paragon_engine::render::shaders::dao_shadow::sun_shadow_prefiltered;
 
 struct DaoTree {
     color_multiplier: vec4<f32>, // g_vColorMultiplier
