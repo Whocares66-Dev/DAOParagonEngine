@@ -231,7 +231,7 @@ impl Ground {
             .is_ok_and(|c| !c.overlaps_sphere(at, radius, mask))
     }
 
-    fn first_cast(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> Option<Hit> {
+    pub(crate) fn first_cast(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> Option<Hit> {
         self.0.collision.read().ok()?.cast(from, to, mask)
     }
 

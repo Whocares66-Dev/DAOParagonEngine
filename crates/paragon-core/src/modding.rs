@@ -9,8 +9,38 @@ use std::sync::Arc;
 use bevy_ecs::resource::Resource;
 
 use crate::game::commands::CommandData;
+use crate::math::Vec3;
+use crate::scripting::machine::Machine;
+use crate::scripting::value::Value;
 use crate::world::World;
 use crate::world::game::Data;
+
+/// Decision returned by a [`ScriptCommandInterceptor`] before a built-in NWScript engine command runs.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ScriptCallDecision {
+    /// Proceed to the next interceptor and then the built-in command handler.
+    Allow,
+    /// Skip the built-in command handler, pop `pop_args` cells from the VM stack, and optionally push `return_value`.
+    Block {
+        pop_args: usize,
+        return_value: Option<Value>,
+    },
+    /// The interceptor already consumed the arguments from [`Machine`] and pushed any return value.
+    Handled,
+}
+
+/// Prioritized NWScript engine-call interceptor installed on [`ModHooks`].
+pub trait ScriptCommandInterceptor: Send + Sync {
+    fn on_call(&self, world: &World, machine: &mut Machine, command: u16, args: u8) -> ScriptCallDecision;
+}
+
+/// Keyed, prioritized script-command interceptor entry for multi-mod composition.
+#[derive(Clone)]
+struct KeyedScriptInterceptor {
+    id: String,
+    priority: i32,
+    interceptor: Arc<dyn ScriptCommandInterceptor>,
+}
 
 /// Where a queued command originated.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -63,6 +93,7 @@ struct KeyedGate {
 #[derive(Resource)]
 pub struct ModHooks {
     gates: Vec<KeyedGate>,
+    script_interceptors: Vec<KeyedScriptInterceptor>,
     /// Legacy global flag; combined with [`Self::script_pause_suppressors`].
     pub suppress_script_pause: bool,
     script_pause_suppressors: HashSet<String>,
@@ -75,6 +106,7 @@ impl Default for ModHooks {
     fn default() -> Self {
         Self {
             gates: Vec::new(),
+            script_interceptors: Vec::new(),
             suppress_script_pause: false,
             script_pause_suppressors: HashSet::new(),
             damage_scale_multiplier: 1.0,
@@ -117,6 +149,58 @@ impl ModHooks {
     /// borrow on `ModHooks`.
     pub(crate) fn gates_snapshot(&self) -> Vec<Arc<dyn CommandGate>> {
         self.gates.iter().map(|entry| entry.gate.clone()).collect()
+    }
+
+    /// Registers or replaces a keyed NWScript command interceptor with `priority` (lower runs first).
+    pub fn add_script_interceptor_keyed(
+        &mut self,
+        id: impl Into<String>,
+        priority: i32,
+        interceptor: Arc<dyn ScriptCommandInterceptor>,
+    ) {
+        let id = id.into();
+        self.script_interceptors.retain(|entry| entry.id != id);
+        self.script_interceptors.push(KeyedScriptInterceptor {
+            id,
+            priority,
+            interceptor,
+        });
+        self.script_interceptors.sort_by_key(|entry| entry.priority);
+    }
+
+    /// Removes a previously registered keyed NWScript command interceptor.
+    pub fn remove_script_interceptor(&mut self, id: &str) {
+        self.script_interceptors.retain(|entry| entry.id != id);
+    }
+
+    /// Removes all registered NWScript command interceptors.
+    pub fn clear_script_interceptors(&mut self) {
+        self.script_interceptors.clear();
+    }
+
+    /// Whether any NWScript command interceptor is currently installed.
+    pub fn has_script_interceptors(&self) -> bool {
+        !self.script_interceptors.is_empty()
+    }
+
+    /// Returns registered command gate `(id, priority)` entries for inspection/debugging.
+    pub fn gate_descriptors(&self) -> Vec<(String, i32)> {
+        self.gates.iter().map(|e| (e.id.clone(), e.priority)).collect()
+    }
+
+    /// Returns registered NWScript interceptor `(id, priority)` entries for inspection/debugging.
+    pub fn script_interceptor_descriptors(&self) -> Vec<(String, i32)> {
+        self.script_interceptors
+            .iter()
+            .map(|e| (e.id.clone(), e.priority))
+            .collect()
+    }
+
+    pub(crate) fn script_interceptors_snapshot(&self) -> Vec<Arc<dyn ScriptCommandInterceptor>> {
+        self.script_interceptors
+            .iter()
+            .map(|entry| entry.interceptor.clone())
+            .collect()
     }
 
     /// Enables or disables script `ToggleGamePause` suppression for `mod_id`.
@@ -190,11 +274,64 @@ pub struct CooldownSetRecord {
     pub duration: f32,
 }
 
+/// Record emitted when a damage effect is applied to an object.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DamageDealtRecord {
+    pub attacker: u32,
+    pub target: u32,
+    pub amount: f32,
+    pub damage_type: i32,
+    pub ability_id: i32,
+}
+
+/// Record emitted when a creature begins executing an ability/spell (`USE_ABILITY`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpellCastRecord {
+    pub caster: u32,
+    pub ability: i32,
+    pub target: Option<u32>,
+    pub location: Option<Vec3>,
+}
+
+/// Record emitted when an effect is successfully applied to an object.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EffectAppliedRecord {
+    pub holder: u32,
+    pub creator: u32,
+    pub effect_id: i32,
+    pub effect_type: i32,
+    pub duration_type: i32,
+    pub duration: f32,
+    pub ability_id: i32,
+}
+
+/// Record emitted when an active effect is removed or expires on an object.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EffectRemovedRecord {
+    pub holder: u32,
+    pub creator: u32,
+    pub effect_id: i32,
+    pub effect_type: i32,
+    pub ability_id: i32,
+}
+
+/// Record emitted when a creature finishes dying (`EVENT_TYPE_DEATH`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CreatureDiedRecord {
+    pub creature: u32,
+    pub killer: u32,
+}
+
 /// Core event ring drained each frame by the mod host into Bevy `Message`s.
 #[derive(Resource, Default, Debug)]
 pub struct ModCoreEvents {
     command_ended: Vec<CommandEndedRecord>,
     cooldown_set: Vec<CooldownSetRecord>,
+    damage_dealt: Vec<DamageDealtRecord>,
+    spell_cast: Vec<SpellCastRecord>,
+    effect_applied: Vec<EffectAppliedRecord>,
+    effect_removed: Vec<EffectRemovedRecord>,
+    creature_died: Vec<CreatureDiedRecord>,
     game_loaded: bool,
 }
 
@@ -213,6 +350,46 @@ impl ModCoreEvents {
 
     pub fn take_cooldown_set(&mut self) -> Vec<CooldownSetRecord> {
         std::mem::take(&mut self.cooldown_set)
+    }
+
+    pub fn push_damage_dealt(&mut self, record: DamageDealtRecord) {
+        self.damage_dealt.push(record);
+    }
+
+    pub fn take_damage_dealt(&mut self) -> Vec<DamageDealtRecord> {
+        std::mem::take(&mut self.damage_dealt)
+    }
+
+    pub fn push_spell_cast(&mut self, record: SpellCastRecord) {
+        self.spell_cast.push(record);
+    }
+
+    pub fn take_spell_cast(&mut self) -> Vec<SpellCastRecord> {
+        std::mem::take(&mut self.spell_cast)
+    }
+
+    pub fn push_effect_applied(&mut self, record: EffectAppliedRecord) {
+        self.effect_applied.push(record);
+    }
+
+    pub fn take_effect_applied(&mut self) -> Vec<EffectAppliedRecord> {
+        std::mem::take(&mut self.effect_applied)
+    }
+
+    pub fn push_effect_removed(&mut self, record: EffectRemovedRecord) {
+        self.effect_removed.push(record);
+    }
+
+    pub fn take_effect_removed(&mut self) -> Vec<EffectRemovedRecord> {
+        std::mem::take(&mut self.effect_removed)
+    }
+
+    pub fn push_creature_died(&mut self, record: CreatureDiedRecord) {
+        self.creature_died.push(record);
+    }
+
+    pub fn take_creature_died(&mut self) -> Vec<CreatureDiedRecord> {
+        std::mem::take(&mut self.creature_died)
     }
 
     pub fn mark_game_loaded(&mut self) {
@@ -508,5 +685,48 @@ mod tests {
         assert!(!world.add_command(hero, cmd));
         assert_eq!(calls.load(Ordering::Relaxed), 1);
         assert!(world.idle(hero));
+    }
+
+    struct InterceptCmd {
+        target_cmd: u16,
+        calls: Arc<AtomicUsize>,
+    }
+
+    impl ScriptCommandInterceptor for InterceptCmd {
+        fn on_call(&self, _world: &World, _machine: &mut Machine, command: u16, args: u8) -> ScriptCallDecision {
+            if command == self.target_cmd {
+                self.calls.fetch_add(1, Ordering::Relaxed);
+                return ScriptCallDecision::Block {
+                    pop_args: usize::from(args),
+                    return_value: Some(Value::Int(42)),
+                };
+            }
+            ScriptCallDecision::Allow
+        }
+    }
+
+    #[test]
+    fn script_interceptor_blocks_and_returns_value() {
+        use crate::scripting::commands::Functions;
+        use crate::scripting::machine::Host;
+
+        let mut world = World::default();
+        let calls = Arc::new(AtomicUsize::new(0));
+        world.mod_hooks_mut().add_script_interceptor_keyed(
+            "test_intercept",
+            0,
+            Arc::new(InterceptCmd {
+                target_cmd: 7,
+                calls: calls.clone(),
+            }),
+        );
+        let mut machine = Machine::default();
+        machine.push(Value::Int(123));
+        {
+            let mut f = Functions::new(crate::game::Game::new(&mut world, None, None));
+            f.call(&mut machine, 7, 1).expect("intercepted call succeeds");
+        }
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert_eq!(machine.pop_int().unwrap(), 42);
     }
 }

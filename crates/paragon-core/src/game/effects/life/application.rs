@@ -71,6 +71,27 @@ pub(in crate::game::effects) fn apply_effect(
     };
     if applied == Applied::Refused {
         e.invalid = true;
+    } else if applied == Applied::Stands && applying == Applying::HandedOver {
+        use crate::game::data_arrays::{Float, Int};
+        let events = game.world.mod_core_events_mut();
+        events.push_effect_applied(crate::modding::EffectAppliedRecord {
+            holder,
+            creator: e.creator,
+            effect_id: e.id,
+            effect_type: e.kind,
+            duration_type: e.duration_type,
+            duration: e.duration_ms as f32 / 1000.0,
+            ability_id: e.ability,
+        });
+        if e.kind == super::super::TYPE_DAMAGE {
+            events.push_damage_dealt(crate::modding::DamageDealtRecord {
+                attacker: e.creator,
+                target: holder,
+                amount: e.script.get(Float::at(0)),
+                damage_type: e.script.get(Int::at(0)),
+                ability_id: e.ability,
+            });
+        }
     }
     applied
 }

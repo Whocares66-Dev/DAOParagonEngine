@@ -1,0 +1,555 @@
+//! Inlines `ImportAssets` / `ImportAssets2` symbols from referenced Dragon Age `.swf`/`.gfx` libraries directly into
+//! a mod SWF before Ruffle loads it.
+//!
+//! Scaleform GFx resolves `ImportAssets2` synchronously before Frame 1 scripts execute and automatically makes
+//! imported symbols available to `attachMovie(name)`. Ruffle loads `ImportAssets2` asynchronously after Frame 1 and
+//! only registers `ExportAssets` names for `attachMovie`. Inlining the transitive character definitions and emitting
+//! matching `ExportAssets` entries gives mod SWFs 100% synchronous Frame 1 parity with Scaleform GFx.
+
+use std::collections::{HashMap, HashSet};
+
+use ruffle_core::swf::{self, CharacterId, ExportedAsset, FillStyle, PlaceObjectAction, ShapeRecord, ShapeStyles, Tag};
+
+/// Resolves all `ImportAssets` / `ImportAssets2` tags in `swf_bytes` by loading each referenced library via `load`,
+/// copying the exported characters and their transitive dependencies into the movie with conflict-free character IDs,
+/// and emitting matching `ExportAssets` tags so `attachMovie` works synchronously on Frame 1.
+pub fn inline_imported_assets(swf_bytes: &[u8], load: &mut dyn FnMut(&str) -> Option<Vec<u8>>) -> Vec<u8> {
+    inline_depth(swf_bytes, load, 0)
+}
+
+fn inline_depth(swf_bytes: &[u8], load: &mut dyn FnMut(&str) -> Option<Vec<u8>>, depth: u8) -> Vec<u8> {
+    if depth > 2 {
+        return swf_bytes.to_vec();
+    }
+    let Ok(swf_buf) = swf::decompress_swf(swf_bytes) else {
+        return swf_bytes.to_vec();
+    };
+    let Ok(parsed) = swf::parse_swf(&swf_buf) else {
+        return swf_bytes.to_vec();
+    };
+    let has_imports = parsed.tags.iter().any(|t| matches!(t, Tag::ImportAssets { .. }));
+    if !has_imports {
+        return swf_bytes.to_vec();
+    }
+
+    // Load & recursively inline every unique library URL referenced by ImportAssets tags.
+    let mut lib_buffers: HashMap<String, swf::SwfBuf> = HashMap::new();
+    for tag in &parsed.tags {
+        if let Tag::ImportAssets { url, .. } = tag {
+            let url_str = url.to_str_lossy(swf::UTF_8).into_owned();
+            if !lib_buffers.contains_key(&url_str)
+                && let Some(raw) = load(&url_str)
+            {
+                let resolved = inline_depth(&raw, load, depth + 1);
+                if let Ok(buf) = swf::decompress_swf(resolved.as_slice()) {
+                    lib_buffers.insert(url_str, buf);
+                }
+            }
+        }
+    }
+    if lib_buffers.is_empty() {
+        return swf_bytes.to_vec();
+    }
+
+    // Parse all loaded libraries (their tags borrow from `lib_buffers`, which lives across `write_swf`).
+    let mut libs: HashMap<String, Library<'_>> = HashMap::new();
+    for (url, buf) in &lib_buffers {
+        if let Ok(swf_lib) = swf::parse_swf(buf) {
+            libs.insert(url.clone(), Library::from_tags(swf_lib.tags));
+        }
+    }
+
+    // Find highest character ID already used in destination SWF so remapped dependencies never collide.
+    let mut next_id: CharacterId = max_character_id(&parsed.tags).saturating_add(1).max(1);
+    let mut existing_exports: HashSet<String> = HashSet::new();
+    for tag in &parsed.tags {
+        if let Tag::ExportAssets(assets) = tag {
+            for asset in assets {
+                existing_exports.insert(asset.name.to_str_lossy(swf::UTF_8).to_ascii_lowercase());
+            }
+        }
+    }
+
+    let mut new_tags: Vec<Tag<'_>> = Vec::with_capacity(parsed.tags.len() + 64);
+    let mut any_inlined = false;
+
+    for tag in parsed.tags {
+        match tag {
+            Tag::ImportAssets { url, imports } => {
+                let url_str = url.to_str_lossy(swf::UTF_8).into_owned();
+                let Some(lib) = libs.get_mut(&url_str) else {
+                    new_tags.push(Tag::ImportAssets { url, imports });
+                    continue;
+                };
+
+                let mut remaining_imports = Vec::new();
+                let mut exports_to_add = Vec::new();
+
+                // Pre-register every requested root so transitive references between two imported symbols share `asset.id`.
+                for asset in &imports {
+                    let key = asset.name.to_str_lossy(swf::UTF_8).to_ascii_lowercase();
+                    if let Some(&src_root) = lib.exports.get(&key) {
+                        lib.id_map.entry(src_root).or_insert(asset.id);
+                    }
+                }
+
+                for asset in imports {
+                    let key = asset.name.to_str_lossy(swf::UTF_8).to_ascii_lowercase();
+                    let Some(&src_root) = lib.exports.get(&key) else {
+                        remaining_imports.push(asset);
+                        continue;
+                    };
+                    let mut order = Vec::new();
+                    let mut visiting = HashSet::new();
+                    lib.collect_postorder(src_root, &mut visiting, &mut order);
+                    for src_id in order {
+                        if !lib.emitted.insert(src_id) {
+                            continue;
+                        }
+                        let dst_id = *lib.id_map.entry(src_id).or_insert_with(|| {
+                            let allocated = next_id;
+                            next_id = next_id.saturating_add(1);
+                            allocated
+                        });
+                        if let Some(mut owned) = lib.defs.remove(&src_id) {
+                            remap_tag(&mut owned, dst_id, &mut lib.id_map, &mut next_id);
+                            new_tags.push(owned);
+                        }
+                        // Also copy any companion tags (font zones/names, 9-slice grids, DoInitAction) for this character.
+                        if let Some(extras) = lib.companions.remove(&src_id) {
+                            for mut extra in extras {
+                                remap_tag(&mut extra, dst_id, &mut lib.id_map, &mut next_id);
+                                new_tags.push(extra);
+                            }
+                        }
+                    }
+                    if existing_exports.insert(key) {
+                        let mapped_id = lib.id_map.get(&src_root).copied().unwrap_or(asset.id);
+                        exports_to_add.push(ExportedAsset {
+                            id: mapped_id,
+                            name: asset.name,
+                        });
+                    }
+                    any_inlined = true;
+                }
+
+                if !exports_to_add.is_empty() {
+                    new_tags.push(Tag::ExportAssets(exports_to_add));
+                }
+                if !remaining_imports.is_empty() {
+                    new_tags.push(Tag::ImportAssets {
+                        url,
+                        imports: remaining_imports,
+                    });
+                }
+            }
+            other => new_tags.push(other),
+        }
+    }
+
+    if !any_inlined {
+        return swf_bytes.to_vec();
+    }
+
+    let mut header = parsed.header.swf_header().clone();
+    header.compression = swf::Compression::None;
+    let mut out = Vec::with_capacity(swf_bytes.len() * 2);
+    if swf::write_swf(&header, &new_tags, &mut out).is_ok() {
+        out
+    } else {
+        swf_bytes.to_vec()
+    }
+}
+
+struct Library<'a> {
+    defs: HashMap<CharacterId, Tag<'a>>,
+    companions: HashMap<CharacterId, Vec<Tag<'a>>>,
+    exports: HashMap<String, CharacterId>,
+    id_map: HashMap<CharacterId, CharacterId>,
+    emitted: HashSet<CharacterId>,
+}
+
+impl<'a> Library<'a> {
+    fn from_tags(tags: Vec<Tag<'a>>) -> Self {
+        let mut defs = HashMap::new();
+        let mut companions: HashMap<CharacterId, Vec<Tag<'a>>> = HashMap::new();
+        let mut exports = HashMap::new();
+        for tag in tags {
+            match &tag {
+                Tag::ExportAssets(assets) => {
+                    for a in assets {
+                        exports.insert(a.name.to_str_lossy(swf::UTF_8).to_ascii_lowercase(), a.id);
+                    }
+                }
+                Tag::DefineFontAlignZones { id, .. }
+                | Tag::DefineFontName { id, .. }
+                | Tag::DefineScalingGrid { id, .. }
+                | Tag::DoInitAction { id, .. }
+                | Tag::DefineButtonColorTransform(swf::ButtonColorTransform { id, .. }) => {
+                    companions.entry(*id).or_default().push(tag);
+                }
+                Tag::DefineFontInfo(info) => {
+                    companions.entry(info.id).or_default().push(tag);
+                }
+                _ => {
+                    if let Some(id) = defined_character_id(&tag) {
+                        defs.insert(id, tag);
+                    }
+                }
+            }
+        }
+        Self {
+            defs,
+            companions,
+            exports,
+            id_map: HashMap::new(),
+            emitted: HashSet::new(),
+        }
+    }
+
+    fn collect_postorder(&self, id: CharacterId, visited: &mut HashSet<CharacterId>, order: &mut Vec<CharacterId>) {
+        if !visited.insert(id) {
+            return;
+        }
+        if let Some(tag) = self.defs.get(&id) {
+            let mut deps = Vec::new();
+            collect_tag_deps(tag, &mut deps);
+            for dep in deps {
+                self.collect_postorder(dep, visited, order);
+            }
+        }
+        order.push(id);
+    }
+}
+
+fn defined_character_id(tag: &Tag<'_>) -> Option<CharacterId> {
+    Some(match tag {
+        Tag::DefineBits { id, .. }
+        | Tag::DefineBitsJpeg2 { id, .. }
+        | Tag::DefineBitsJpeg3(swf::DefineBitsJpeg3 { id, .. })
+        | Tag::DefineBitsLossless(swf::DefineBitsLossless { id, .. })
+        | Tag::DefineFont(swf::FontV1 { id, .. })
+        | Tag::DefineFont4(swf::Font4 { id, .. })
+        | Tag::DefineSprite(swf::Sprite { id, .. }) => *id,
+        Tag::DefineShape(s) => s.id,
+        Tag::DefineMorphShape(m) => m.id,
+        Tag::DefineFont2(f) => f.id,
+        Tag::DefineEditText(t) => t.id(),
+        Tag::DefineText(t) | Tag::DefineText2(t) => t.id,
+        Tag::DefineButton(b) | Tag::DefineButton2(b) => b.id,
+        _ => return None,
+    })
+}
+
+fn max_character_id(tags: &[Tag<'_>]) -> CharacterId {
+    let mut max_id = 0u16;
+    for tag in tags {
+        if let Some(id) = defined_character_id(tag) {
+            max_id = max_id.max(id);
+        }
+        if let Tag::ImportAssets { imports, .. } = tag {
+            for a in imports {
+                max_id = max_id.max(a.id);
+            }
+        }
+        if let Tag::ExportAssets(assets) = tag {
+            for a in assets {
+                max_id = max_id.max(a.id);
+            }
+        }
+    }
+    max_id
+}
+
+fn collect_styles_deps(styles: &ShapeStyles, out: &mut Vec<CharacterId>) {
+    for fill in &styles.fill_styles {
+        if let FillStyle::Bitmap { id, .. } = fill {
+            out.push(*id);
+        }
+    }
+}
+
+fn collect_tag_deps(tag: &Tag<'_>, out: &mut Vec<CharacterId>) {
+    match tag {
+        Tag::DefineSprite(sprite) => {
+            for sub in &sprite.tags {
+                if let Tag::PlaceObject(place) = sub {
+                    match place.action {
+                        PlaceObjectAction::Place(id) | PlaceObjectAction::Replace(id) => out.push(id),
+                        PlaceObjectAction::Modify => {}
+                    }
+                }
+            }
+        }
+        Tag::DefineShape(shape) => {
+            collect_styles_deps(&shape.styles, out);
+            for rec in &shape.shape {
+                if let ShapeRecord::StyleChange(sc) = rec
+                    && let Some(new_styles) = &sc.new_styles
+                {
+                    collect_styles_deps(new_styles, out);
+                }
+            }
+        }
+        Tag::DefineMorphShape(morph) => {
+            for fill in &morph.start.fill_styles {
+                if let FillStyle::Bitmap { id, .. } = fill {
+                    out.push(*id);
+                }
+            }
+            for fill in &morph.end.fill_styles {
+                if let FillStyle::Bitmap { id, .. } = fill {
+                    out.push(*id);
+                }
+            }
+        }
+        Tag::DefineButton(b) | Tag::DefineButton2(b) => {
+            for rec in &b.records {
+                out.push(rec.id);
+            }
+        }
+        Tag::DefineEditText(t) => {
+            if let Some(font_id) = t.font_id() {
+                out.push(font_id);
+            }
+        }
+        Tag::DefineText(t) | Tag::DefineText2(t) => {
+            for rec in &t.records {
+                if let Some(font_id) = rec.font_id {
+                    out.push(font_id);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn lookup_or_alloc(
+    src: CharacterId,
+    map: &mut HashMap<CharacterId, CharacterId>,
+    next_id: &mut CharacterId,
+) -> CharacterId {
+    *map.entry(src).or_insert_with(|| {
+        let allocated = *next_id;
+        *next_id = next_id.saturating_add(1);
+        allocated
+    })
+}
+
+fn remap_styles(styles: &mut ShapeStyles, map: &mut HashMap<CharacterId, CharacterId>, next_id: &mut CharacterId) {
+    for fill in &mut styles.fill_styles {
+        if let FillStyle::Bitmap { id, .. } = fill {
+            *id = lookup_or_alloc(*id, map, next_id);
+        }
+    }
+}
+
+fn remap_tag(
+    tag: &mut Tag<'_>,
+    dst_id: CharacterId,
+    map: &mut HashMap<CharacterId, CharacterId>,
+    next_id: &mut CharacterId,
+) {
+    match tag {
+        Tag::DefineBits { id, .. }
+        | Tag::DefineBitsJpeg2 { id, .. }
+        | Tag::DefineBitsJpeg3(swf::DefineBitsJpeg3 { id, .. })
+        | Tag::DefineBitsLossless(swf::DefineBitsLossless { id, .. })
+        | Tag::DefineFont(swf::FontV1 { id, .. })
+        | Tag::DefineFont4(swf::Font4 { id, .. })
+        | Tag::DefineFontAlignZones { id, .. }
+        | Tag::DefineFontName { id, .. }
+        | Tag::DefineScalingGrid { id, .. }
+        | Tag::DoInitAction { id, .. }
+        | Tag::DefineButtonColorTransform(swf::ButtonColorTransform { id, .. }) => {
+            *id = dst_id;
+        }
+        Tag::DefineFont2(f) => f.id = dst_id,
+        Tag::DefineFontInfo(info) => info.id = dst_id,
+        Tag::DefineShape(shape) => {
+            shape.id = dst_id;
+            remap_styles(&mut shape.styles, map, next_id);
+            for rec in &mut shape.shape {
+                if let ShapeRecord::StyleChange(sc) = rec
+                    && let Some(new_styles) = &mut sc.new_styles
+                {
+                    remap_styles(new_styles, map, next_id);
+                }
+            }
+        }
+        Tag::DefineMorphShape(morph) => {
+            morph.id = dst_id;
+            for fill in &mut morph.start.fill_styles {
+                if let FillStyle::Bitmap { id, .. } = fill {
+                    *id = lookup_or_alloc(*id, map, next_id);
+                }
+            }
+            for fill in &mut morph.end.fill_styles {
+                if let FillStyle::Bitmap { id, .. } = fill {
+                    *id = lookup_or_alloc(*id, map, next_id);
+                }
+            }
+        }
+        Tag::DefineButton(b) | Tag::DefineButton2(b) => {
+            b.id = dst_id;
+            for rec in &mut b.records {
+                rec.id = lookup_or_alloc(rec.id, map, next_id);
+            }
+        }
+        Tag::DefineEditText(t) => {
+            let mut updated = (**t).clone().with_id(dst_id);
+            if let (Some(fid), Some(height)) = (t.font_id(), t.height()) {
+                let new_fid = lookup_or_alloc(fid, map, next_id);
+                updated = updated.with_font_id(new_fid, height);
+            }
+            **t = updated;
+        }
+        Tag::DefineText(t) | Tag::DefineText2(t) => {
+            t.id = dst_id;
+            for rec in &mut t.records {
+                if let Some(fid) = &mut rec.font_id {
+                    *fid = lookup_or_alloc(*fid, map, next_id);
+                }
+            }
+        }
+        Tag::DefineSprite(sprite) => {
+            sprite.id = dst_id;
+            for sub in &mut sprite.tags {
+                if let Tag::PlaceObject(place) = sub {
+                    match &mut place.action {
+                        PlaceObjectAction::Place(id) | PlaceObjectAction::Replace(id) => {
+                            *id = lookup_or_alloc(*id, map, next_id);
+                        }
+                        PlaceObjectAction::Modify => {}
+                    }
+                }
+            }
+        }
+        Tag::ExportAssets(assets) => {
+            for ExportedAsset { id, .. } in assets {
+                *id = lookup_or_alloc(*id, map, next_id);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ruffle_core::swf::{Compression, Fixed8, Header, Rectangle, Sprite, SwfStr, Twips};
+
+    fn minimal_header() -> Header {
+        Header {
+            compression: Compression::None,
+            version: 8,
+            stage_size: Rectangle {
+                x_min: Twips::ZERO,
+                x_max: Twips::from_pixels(100.0),
+                y_min: Twips::ZERO,
+                y_max: Twips::from_pixels(100.0),
+            },
+            frame_rate: Fixed8::from_f32(30.0),
+            num_frames: 1,
+        }
+    }
+
+    fn build_swf(tags: &[Tag<'_>]) -> Vec<u8> {
+        let mut out = Vec::new();
+        swf::write_swf(&minimal_header(), tags, &mut out).expect("write test swf");
+        out
+    }
+
+    #[test]
+    fn inlines_imported_sprite_and_its_child_and_exports_symbol() {
+        let lib_tags = vec![
+            Tag::DefineSprite(Sprite {
+                id: 10,
+                num_frames: 1,
+                tags: vec![Tag::ShowFrame],
+            }),
+            Tag::DefineSprite(Sprite {
+                id: 20,
+                num_frames: 1,
+                tags: vec![
+                    Tag::PlaceObject(Box::new(swf::PlaceObject {
+                        version: 2,
+                        action: PlaceObjectAction::Place(10),
+                        depth: 1,
+                        matrix: None,
+                        color_transform: None,
+                        ratio: None,
+                        name: None,
+                        clip_depth: None,
+                        class_name: None,
+                        filters: None,
+                        background_color: None,
+                        blend_mode: None,
+                        clip_actions: None,
+                        has_image: false,
+                        is_bitmap_cached: None,
+                        is_visible: None,
+                        amf_data: None,
+                    })),
+                    Tag::ShowFrame,
+                ],
+            }),
+            Tag::DoInitAction {
+                id: 20,
+                action_data: &[0],
+            },
+            Tag::ExportAssets(vec![ExportedAsset {
+                id: 20,
+                name: SwfStr::from_utf8_str("checkbox_mc"),
+            }]),
+            Tag::ShowFrame,
+        ];
+        let lib_bytes = build_swf(&lib_tags);
+
+        let mod_tags = vec![
+            Tag::ImportAssets {
+                url: SwfStr::from_utf8_str("optionsmenu.swf"),
+                imports: vec![ExportedAsset {
+                    id: 3,
+                    name: SwfStr::from_utf8_str("checkbox_mc"),
+                }],
+            },
+            Tag::ShowFrame,
+        ];
+        let mod_bytes = build_swf(&mod_tags);
+
+        let inlined = inline_imported_assets(&mod_bytes, &mut |url| {
+            (url == "optionsmenu.swf").then(|| lib_bytes.clone())
+        });
+        let buf = swf::decompress_swf(inlined.as_slice()).expect("decompress inlined");
+        let parsed = swf::parse_swf(&buf).expect("parse inlined");
+
+        // ImportAssets should be fully resolved and replaced by definitions + ExportAssets.
+        assert!(
+            !parsed.tags.iter().any(|t| matches!(t, Tag::ImportAssets { .. })),
+            "expected ImportAssets to be resolved"
+        );
+        // ExportAssets must export `checkbox_mc` under destination ID 3.
+        let exported = parsed.tags.iter().find_map(|t| match t {
+            Tag::ExportAssets(assets) => Some(assets),
+            _ => None,
+        });
+        let assets = exported.expect("expected ExportAssets");
+        assert_eq!(assets.len(), 1);
+        assert_eq!(assets[0].id, 3);
+        assert_eq!(assets[0].name.to_str_lossy(swf::UTF_8), "checkbox_mc");
+
+        // Both the root sprite (remapped to 3) and its child sprite (allocated >= 4) + DoInitAction(3) must exist.
+        let sprite_ids: Vec<u16> = parsed
+            .tags
+            .iter()
+            .filter_map(|t| match t {
+                Tag::DefineSprite(s) => Some(s.id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sprite_ids.len(), 2);
+        assert!(sprite_ids.contains(&3));
+        assert!(parsed.tags.iter().any(|t| matches!(t, Tag::DoInitAction { id: 3, .. })));
+    }
+}

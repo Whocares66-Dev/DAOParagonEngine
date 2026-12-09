@@ -50,7 +50,7 @@ impl Plugin for ModsHostPlugin {
             )
             .add_systems(
                 Update,
-                events::drain_core_events
+                (events::drain_core_events, events::emit_world_state_events)
                     .in_set(ModStage::PostWorldTick)
                     .before(actions::PostTickActionsBarrier),
             )

@@ -256,6 +256,19 @@ impl InstallIndex {
         self.resources.iter().map(|(name, _)| name.as_str())
     }
 
+    /// Returns whether `name` has an active copy in the user's or game's `override/` folder (`SourceKind::Override`),
+    /// which always takes precedence over plugin/mod folders.
+    pub(crate) fn has_user_override(&self, name: &str) -> bool {
+        let Some(copies) = self.find(name) else {
+            return false;
+        };
+        copies.iter().any(|copy| {
+            matches!(copy.unused, Unused::No | Unused::Level)
+                && self.sources[copy.source as usize].kind == SourceKind::Override
+                && self.readable(copy)
+        })
+    }
+
     /// Returns whether [`Self::read`] finds a readable copy of `name` (case-insensitive).
     pub(crate) fn has(&self, name: &str) -> bool {
         let Some(copies) = self.find(name) else {

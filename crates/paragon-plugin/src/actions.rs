@@ -56,6 +56,30 @@ pub enum ModAction {
     SetPaused { paused: bool, by_player: bool },
     /// Immediately turns `creature` to face `target`.
     FaceTarget { creature: u32, target: u32 },
+    /// Spawns a native Dragon Age `vfx_base` visual effect (`vfx_row`) on `target` (or at `location`).
+    /// Pass `duration_secs = None` for an instant one-shot VFX, `Some(0.0)` for permanent, or `Some(secs)` for timed.
+    SpawnVfx {
+        target: u32,
+        vfx_row: i32,
+        duration_secs: Option<f32>,
+        location: Option<Vec3>,
+        tag: i32,
+    },
+    /// Removes previously spawned `vfx_base` effects matching `vfx_row` (and optional `tag`) from `target`.
+    RemoveVfx {
+        target: u32,
+        vfx_row: i32,
+        tag: Option<i32>,
+    },
+    /// Queues a native `PLAY_ANIMATION` command (`animation_id` from `anim_base.gda`) on `creature`.
+    PlayCreatureAnimation {
+        creature: u32,
+        animation_id: i32,
+        interruptible: bool,
+    },
+    /// Saves a screenshot into the player's `Screenshots/User/` directory.
+    /// When `hide_mod_ui` is `true`, mod movies with `hide_in_screenshots: true` are hidden for the captured frame.
+    TakeScreenshot { hide_mod_ui: bool },
 }
 
 /// Buffered engine actions flushed by the mod host after [`crate::ModStage::PreWorldTick`] and
@@ -159,6 +183,39 @@ impl ModActions {
 
     pub fn face_target(&mut self, creature: u32, target: u32) {
         self.push(ModAction::FaceTarget { creature, target });
+    }
+
+    pub fn spawn_vfx(
+        &mut self,
+        target: u32,
+        vfx_row: i32,
+        duration_secs: Option<f32>,
+        location: Option<Vec3>,
+        tag: i32,
+    ) {
+        self.push(ModAction::SpawnVfx {
+            target,
+            vfx_row,
+            duration_secs,
+            location,
+            tag,
+        });
+    }
+
+    pub fn remove_vfx(&mut self, target: u32, vfx_row: i32, tag: Option<i32>) {
+        self.push(ModAction::RemoveVfx { target, vfx_row, tag });
+    }
+
+    pub fn play_creature_animation(&mut self, creature: u32, animation_id: i32, interruptible: bool) {
+        self.push(ModAction::PlayCreatureAnimation {
+            creature,
+            animation_id,
+            interruptible,
+        });
+    }
+
+    pub fn take_screenshot(&mut self, hide_mod_ui: bool) {
+        self.push(ModAction::TakeScreenshot { hide_mod_ui });
     }
 
     pub fn is_empty(&self) -> bool {

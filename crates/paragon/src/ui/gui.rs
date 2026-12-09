@@ -22,7 +22,7 @@ use crate::ui::gui::frame::{
     copy_frames, extract_layers, finish_layers, interface_over_frame, over_frame, share_device,
 };
 use crate::ui::gui::lend::Lend;
-use crate::ui::gui::movies::{MovieNames, Movies, convert_ahead, spawn_nodes};
+use crate::ui::gui::movies::{MovieNames, Movies, convert_ahead, spawn_nodes, sync_mod_movies};
 use crate::ui::gui::remote_hooks::{GuiInput, release_remote_pointer};
 use crate::ui::gui::scene_host::{
     QuickSaveKey, book_blur, book_scene, explore_select_default, front_end, hud_on_mode_change, quit_asked,
@@ -157,6 +157,7 @@ impl Plugin for GuiPlugin {
                     announce_selection_change,
                     refresh_tree.pipe(refreshed).in_set(TreeRefreshSet),
                     write_back_newly_acquired,
+                    sync_mod_movies,
                     over_frame,
                     // `UpdateGUI` (0x0052A470, F5) is after the world pass and the mode's update (F3).
                     drive

@@ -5,10 +5,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use bevy_ecs::message::Message;
 use bevy_ecs::resource::Resource;
 use bevy_ecs::system::Res;
+use paragon_math::math::Vec3;
 
 pub use paragon_core::modding::{
-    CommandDecision, CommandEndedRecord, CommandGate, CommandSource, CooldownSetRecord, EffectClockControl,
-    ModCoreEvents, ModHooks,
+    CommandDecision, CommandEndedRecord, CommandGate, CommandSource, CooldownSetRecord, CreatureDiedRecord,
+    DamageDealtRecord, EffectAppliedRecord, EffectClockControl, EffectRemovedRecord, ModCoreEvents, ModHooks,
+    ScriptCallDecision, ScriptCommandInterceptor, SpellCastRecord,
 };
 
 /// Bevy message emitted whenever any object's current command completes, fails, or is cleared.
@@ -67,6 +69,154 @@ pub struct PauseKeyPressed;
 #[derive(Message, Clone, Debug, PartialEq, Eq)]
 pub struct ModKeyActionFired {
     pub action: String,
+}
+
+/// Bevy message emitted when a damage effect is applied to an object.
+#[derive(Message, Clone, Copy, Debug, PartialEq)]
+pub struct DamageDealt {
+    pub attacker: u32,
+    pub target: u32,
+    pub amount: f32,
+    pub damage_type: i32,
+    pub ability_id: i32,
+}
+
+impl From<DamageDealtRecord> for DamageDealt {
+    fn from(r: DamageDealtRecord) -> Self {
+        Self {
+            attacker: r.attacker,
+            target: r.target,
+            amount: r.amount,
+            damage_type: r.damage_type,
+            ability_id: r.ability_id,
+        }
+    }
+}
+
+/// Bevy message emitted when a creature begins using an ability or casting a spell.
+#[derive(Message, Clone, Copy, Debug, PartialEq)]
+pub struct SpellCast {
+    pub caster: u32,
+    pub ability: i32,
+    pub target: Option<u32>,
+    pub location: Option<Vec3>,
+}
+
+impl From<SpellCastRecord> for SpellCast {
+    fn from(r: SpellCastRecord) -> Self {
+        Self {
+            caster: r.caster,
+            ability: r.ability,
+            target: r.target,
+            location: r.location,
+        }
+    }
+}
+
+/// Bevy message emitted when an effect is applied to an object.
+#[derive(Message, Clone, Copy, Debug, PartialEq)]
+pub struct EffectApplied {
+    pub holder: u32,
+    pub creator: u32,
+    pub effect_id: i32,
+    pub effect_type: i32,
+    pub duration_type: i32,
+    pub duration: f32,
+    pub ability_id: i32,
+}
+
+impl From<EffectAppliedRecord> for EffectApplied {
+    fn from(r: EffectAppliedRecord) -> Self {
+        Self {
+            holder: r.holder,
+            creator: r.creator,
+            effect_id: r.effect_id,
+            effect_type: r.effect_type,
+            duration_type: r.duration_type,
+            duration: r.duration,
+            ability_id: r.ability_id,
+        }
+    }
+}
+
+/// Bevy message emitted when an active effect is removed or expires on an object.
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EffectRemoved {
+    pub holder: u32,
+    pub creator: u32,
+    pub effect_id: i32,
+    pub effect_type: i32,
+    pub ability_id: i32,
+}
+
+impl From<EffectRemovedRecord> for EffectRemoved {
+    fn from(r: EffectRemovedRecord) -> Self {
+        Self {
+            holder: r.holder,
+            creator: r.creator,
+            effect_id: r.effect_id,
+            effect_type: r.effect_type,
+            ability_id: r.ability_id,
+        }
+    }
+}
+
+/// Bevy message emitted when a creature finishes dying (`EVENT_TYPE_DEATH`).
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CreatureDied {
+    pub creature: u32,
+    pub killer: u32,
+}
+
+impl From<CreatureDiedRecord> for CreatureDied {
+    fn from(r: CreatureDiedRecord) -> Self {
+        Self {
+            creature: r.creature,
+            killer: r.killer,
+        }
+    }
+}
+
+/// Bevy message emitted when the hero enters a different area.
+#[derive(Message, Clone, Debug, PartialEq, Eq)]
+pub struct AreaChanged {
+    pub previous_area: Option<u32>,
+    pub area: u32,
+    pub area_tag: String,
+}
+
+/// Bevy message emitted when a dialogue line begins speaking.
+#[derive(Message, Clone, Debug, PartialEq, Eq)]
+pub struct DialogueLine {
+    pub speaker: u32,
+    pub text: String,
+}
+
+/// Bevy message emitted when the party enters or leaves combat mode.
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CombatStateChanged {
+    pub in_combat: bool,
+}
+
+/// Currently held mod custom keybinding actions (refreshed every frame by `ActionKeys` + `InputModes`).
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+pub struct ModHeldActions {
+    held: BTreeSet<String>,
+}
+
+impl ModHeldActions {
+    pub fn set_held(&mut self, actions: impl IntoIterator<Item = String>) {
+        self.held.clear();
+        self.held.extend(actions);
+    }
+
+    pub fn is_held(&self, action: &str) -> bool {
+        self.held.contains(action)
+    }
+
+    pub fn held(&self) -> &BTreeSet<String> {
+        &self.held
+    }
 }
 
 /// Composable pause-key interceptor registry. Multiple mods can register intercept requests by mod ID without
@@ -142,6 +292,7 @@ pub struct ModHudOverrides {
     /// Legacy global flag; combined with [`Self::pause_indicator_suppressors`].
     pub suppress_pause_indicator: bool,
     pause_indicator_suppressors: BTreeSet<String>,
+    hud_hiders: BTreeSet<String>,
 }
 
 impl ModHudOverrides {
@@ -159,6 +310,21 @@ impl ModHudOverrides {
     /// True if any mod currently suppresses the vanilla pause indicator.
     pub fn is_pause_indicator_suppressed(&self) -> bool {
         self.suppress_pause_indicator || !self.pause_indicator_suppressors.is_empty()
+    }
+
+    /// Hides or restores all vanilla HUD movies and `is_hud: true` mod movies for `mod_id` (e.g., Photo Cam).
+    pub fn set_hide_hud(&mut self, mod_id: impl Into<String>, hide: bool) {
+        let id = mod_id.into();
+        if hide {
+            self.hud_hiders.insert(id);
+        } else {
+            self.hud_hiders.remove(&id);
+        }
+    }
+
+    /// True if any mod currently requests hiding the HUD.
+    pub fn is_hud_hidden(&self) -> bool {
+        !self.hud_hiders.is_empty()
     }
 }
 

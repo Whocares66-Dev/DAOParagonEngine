@@ -143,6 +143,8 @@ pub struct ModMovieSpec {
     pub visible: bool,
     /// Whether this movie behaves as a non-modal HUD layer (does not steal keyboard focus from exploration/combat).
     pub is_hud: bool,
+    /// When `true`, the movie is suppressed during screenshot capture frames (e.g., Photo Cam control panel).
+    pub hide_in_screenshots: bool,
 }
 
 /// Child `.swf` clip automatically loaded into a host movie whenever that host movie starts.
@@ -204,6 +206,7 @@ struct ModScaleformState {
     fscommand_handlers: Vec<KeyedEntry<FsCommandHandlerFn>>,
     image_providers: Vec<KeyedEntry<ImageProviderFn>>,
     patch_generation: u64,
+    screenshot_suppressed: bool,
 }
 
 /// Composable Scaleform movie hosting, SWF bytecode patching, `ExternalInterface`/`fscommand` dispatch, and `img://`
@@ -246,6 +249,48 @@ impl ModScaleform {
     /// Snapshot of all registered standalone mod movie specs.
     pub fn movies_snapshot(&self) -> Vec<ModMovieSpec> {
         self.lock().movies.clone()
+    }
+
+    /// Replaces the SWF bytes of a registered standalone mod movie and bumps the patch generation for live-reload.
+    pub fn reload_movie_swf(&self, name: &str, swf: Vec<u8>) -> bool {
+        let mut s = self.lock();
+        let Some(movie) = s.movies.iter_mut().find(|m| m.name == name) else {
+            return false;
+        };
+        movie.swf = swf;
+        s.patch_generation = s.patch_generation.wrapping_add(1);
+        true
+    }
+
+    /// Suppresses or restores mod movies flagged `hide_in_screenshots: true` during screenshot capture frames.
+    pub fn set_screenshot_suppressed(&self, suppressed: bool) {
+        self.lock().screenshot_suppressed = suppressed;
+    }
+
+    /// True while screenshot capture is suppressing `hide_in_screenshots` mod movies.
+    pub fn is_screenshot_suppressed(&self) -> bool {
+        self.lock().screenshot_suppressed
+    }
+
+    /// Inspection helpers for remote debugging (`paragon/mods`).
+    pub fn patch_descriptors(&self) -> Vec<(String, i32)> {
+        self.lock().patches.iter().map(|e| (e.id.clone(), e.priority)).collect()
+    }
+
+    pub fn external_handler_descriptors(&self) -> Vec<(String, i32)> {
+        self.lock()
+            .external_handlers
+            .iter()
+            .map(|e| (e.id.clone(), e.priority))
+            .collect()
+    }
+
+    pub fn fscommand_handler_descriptors(&self) -> Vec<(String, i32)> {
+        self.lock()
+            .fscommand_handlers
+            .iter()
+            .map(|e| (e.id.clone(), e.priority))
+            .collect()
     }
 
     /// Registers virtual SWF bytes served whenever any movie calls `loadMovie(filename)`.

@@ -55,7 +55,7 @@ pub(super) fn move_end_drops_walk(kind: i32, status: i32) -> bool {
 
 /// A PlayAnimation's flag 7: the sub-action's byte +4 is (flag 7 == 0), so a command with it set gives way to a soft
 /// clear.
-pub(crate) const PLAY_INTERRUPTIBLE_FLAG: usize = 7;
+pub const PLAY_INTERRUPTIBLE_FLAG: usize = 7;
 
 /// A queue index as the exe reads it: its low 16 bits, unsigned (`movzx ... word`, commands.md:
 /// RemoveCommandByIndex, GetCommandByIndex), so -1 is 65535 and 65536 is 0.

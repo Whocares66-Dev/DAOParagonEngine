@@ -205,6 +205,10 @@ fn records<'a>(events: impl IntoIterator<Item = &'a WindowEvent>) -> Vec<Record>
 /// each event's messages through the gate, sent, or while a key is waited for on the Controls tab each event as a raw
 /// input to the remap (core's `Mapper::dispatch`); each numbered input's state through the gate. A mouse button's press
 /// is stamped with the real clock's milliseconds, as DirectInput stamps its records.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "reads window input, action keys, remap, and mod keymap state"
+)]
 pub fn read(
     keys: Res<ButtonInput<KeyCode>>,
     buttons: Res<ButtonInput<MouseButton>>,
@@ -216,11 +220,29 @@ pub fn read(
     mut inputs: ResMut<Inputs>,
     mut messages: MessageWriter<KeyMessage>,
     mod_actions: Option<MessageWriter<paragon_plugin::hooks::ModKeyActionFired>>,
+    mod_options: Option<Res<paragon_plugin::options::ModOptionsRegistry>>,
+    mut mod_held: Option<ResMut<paragon_plugin::hooks::ModHeldActions>>,
     pointer: super::controls::Pointer,
     mouse_buttons: Option<Res<super::controls::MouseButtons>>,
     camera: Option<Res<crate::camera::GameCamera>>,
     (mut action_keys, mut remap): (ResMut<ActionKeys>, ResMut<KeyRemap>),
 ) {
+    // Sync active modal keymaps from `ModOptionsRegistry` into `ActionKeys` before dispatching events.
+    if let Some(opts) = mod_options.as_deref() {
+        let desired = opts.active_keymaps();
+        if action_keys.active_keymaps() != desired {
+            let current: Vec<String> = action_keys.active_keymaps().iter().cloned().collect();
+            for km in current {
+                if !desired.contains(&km) {
+                    action_keys.bypass_change_detection().set_keymap_active(&km, false);
+                }
+            }
+            for km in desired {
+                action_keys.bypass_change_detection().set_keymap_active(km, true);
+            }
+        }
+    }
+
     // `MouseButtons` has the left button act exactly when `SwapMouseButtons` is set (controls.rs).
     let swapped = mouse_buttons.is_some_and(|b| b.act == MouseButton::Left);
     let records = records(window.read());
@@ -269,7 +291,39 @@ pub fn read(
             pointer.physical().map(|p| (p.x, p.y)),
         ),
     };
-    let frame = registered.bindings.read(&devices, |input| modes.allows_input(input));
+    if let Some(held_actions) = mod_held.as_deref_mut() {
+        held_actions.set_held(action_keys.held_custom_actions(|word| {
+            matches!(
+                devices.state(word),
+                Some(paragon_core::input::bindings::Answer::Bool(true))
+            )
+        }));
+    }
+    let modal_active = action_keys.has_active_keymap();
+    let frame = registered.bindings.read(&devices, |input| {
+        if modal_active
+            && matches!(
+                input,
+                NumberedInput::MoveCharacterForward
+                    | NumberedInput::MoveCharacterBackward
+                    | NumberedInput::MoveCharacterLeft
+                    | NumberedInput::MoveCharacterRight
+                    | NumberedInput::MoveCameraLeft
+                    | NumberedInput::MoveCameraRight
+                    | NumberedInput::ControlCameraUp
+                    | NumberedInput::ControlCameraDown
+                    | NumberedInput::ControlCameraLeft
+                    | NumberedInput::ControlCameraRight
+                    | NumberedInput::ControlCameraZoomIn
+                    | NumberedInput::ControlCameraZoomOut
+                    | NumberedInput::ControlCameraIncreasePitch
+                    | NumberedInput::ControlCameraDecreasePitch
+            )
+        {
+            return false;
+        }
+        modes.allows_input(input)
+    });
     inputs.down = frame.down.into_iter().collect();
     inputs.pairs = frame.pairs.into_iter().collect();
 }

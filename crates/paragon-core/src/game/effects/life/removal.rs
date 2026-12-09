@@ -92,7 +92,15 @@ pub(in crate::game::effects) fn end_listed_effect(
     if e.invalid {
         return Walked::Keep;
     }
+    let removed_record = crate::modding::EffectRemovedRecord {
+        holder,
+        creator: e.creator,
+        effect_id: e.id,
+        effect_type: e.kind,
+        ability_id: e.ability,
+    };
     e.invalid = true;
+    game.world.mod_core_events_mut().push_effect_removed(removed_record);
     remove(game, holder, id, at, notify);
     crate::game::creature_update::mark_effects_dirty(game.world, holder); // the holder's slot 0x34, 0x007A0ABE
     if game.world.effect_events().keeping.contains(&holder) {

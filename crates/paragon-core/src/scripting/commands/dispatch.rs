@@ -18,6 +18,24 @@ impl Host for Functions<'_> {
     /// the handler. A number whose slot is empty answers -642 before anything is popped (`JZ` at 0x0064DD76), and so
     /// does a number at or past the table's bound (`CMP EDX,0x35F / JGE` at 0x0064DD64): an `Err` here.
     fn call(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
+        if self.game.world.mod_hooks().has_script_interceptors() {
+            let interceptors = self.game.world.mod_hooks().script_interceptors_snapshot();
+            for interceptor in interceptors {
+                match interceptor.on_call(self.game.world, m, command, args) {
+                    crate::modding::ScriptCallDecision::Allow => {}
+                    crate::modding::ScriptCallDecision::Handled => return Ok(()),
+                    crate::modding::ScriptCallDecision::Block { pop_args, return_value } => {
+                        for _ in 0..pop_args {
+                            let _ = m.pop();
+                        }
+                        if let Some(val) = return_value {
+                            m.push(val);
+                        }
+                        return Ok(());
+                    }
+                }
+            }
+        }
         match table::handler(command) {
             Some(handler) => handler(self, m, command, args),
             None => Err(format!(

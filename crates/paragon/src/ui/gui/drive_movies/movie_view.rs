@@ -59,9 +59,20 @@ impl CreateView<'_> {
         let result = (|| {
             let swf: Arc<Vec<u8>> = if let Some(mod_movie) = &movie.mod_movie {
                 let unpacked = paragon_gui::patch::unpack(&mod_movie.swf).unwrap_or_else(|| mod_movie.swf.clone());
+                let inlined = paragon_gui::inline_imports::inline_imported_assets(&unpacked, &mut |url| {
+                    let lib_file = url.rsplit('/').next().unwrap_or(url);
+                    if let Some(sf) = scaleform
+                        && let Some(child) = sf.child_swf(lib_file)
+                    {
+                        return Some(paragon_gui::patch::unpack(&child).unwrap_or_else(|| child.as_ref().clone()));
+                    }
+                    converted_patched(&index, &lib_file.replace(".swf", ".gfx"), scaleform)
+                        .ok()
+                        .map(|s| s.as_ref().clone())
+                });
                 let patched = match scaleform {
-                    Some(sf) => sf.apply_movie_patches(&movie.name, unpacked),
-                    None => unpacked,
+                    Some(sf) => sf.apply_movie_patches(&movie.name, inlined),
+                    None => inlined,
                 };
                 Arc::new(patched)
             } else {

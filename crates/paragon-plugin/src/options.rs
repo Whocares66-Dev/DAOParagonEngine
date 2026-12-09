@@ -1,6 +1,6 @@
 //! Declarative mod options, keybindings, INI persistence, and per-save co-save storage.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use bevy_ecs::resource::Resource;
 use bevy_input::keyboard::KeyCode;
@@ -327,6 +327,9 @@ pub struct ModOptionEntry {
     pub dropdown: bool,
     /// When `true`, refuses changes to this option while the party is in combat.
     pub out_of_combat_only: bool,
+    /// Optional modal keymap name for keybindings (e.g., `"photo_cam"`). Modal keybinds never steal keys from
+    /// vanilla actions and only fire while their keymap is active on [`ModOptionsRegistry`].
+    pub keymap: Option<String>,
     /// Default value restored by the Options screen's Restore Defaults button.
     pub default_value: ModOptionValue,
 }
@@ -347,6 +350,7 @@ impl ModOptionEntry {
             value,
             dropdown: false,
             out_of_combat_only: false,
+            keymap: None,
         }
     }
 
@@ -366,6 +370,7 @@ impl ModOptionEntry {
             value,
             dropdown: false,
             out_of_combat_only: false,
+            keymap: None,
         }
     }
 
@@ -389,7 +394,26 @@ impl ModOptionEntry {
             value,
             dropdown: false,
             out_of_combat_only: false,
+            keymap: None,
         }
+    }
+
+    /// Declares a modal keybinding scoped to `keymap` (does not conflict with vanilla bindings when inactive).
+    pub fn keybind_in_keymap(
+        key: impl Into<String>,
+        label: impl Into<String>,
+        description: impl Into<String>,
+        default: KeyChord,
+        keymap: impl Into<String>,
+    ) -> Self {
+        let mut entry = Self::keybind(key, label, description, default);
+        entry.keymap = Some(keymap.into());
+        entry
+    }
+
+    pub fn in_keymap(mut self, keymap: impl Into<String>) -> Self {
+        self.keymap = Some(keymap.into());
+        self
     }
 
     pub fn out_of_combat_only(mut self) -> Self {
@@ -422,6 +446,7 @@ pub struct ModOptionSection {
 #[derive(Resource, Default, Debug)]
 pub struct ModOptionsRegistry {
     sections: Vec<ModOptionSection>,
+    active_keymaps: BTreeSet<String>,
     dirty: bool,
     version: u64,
 }
@@ -447,6 +472,25 @@ impl ModOptionsRegistry {
 
     pub fn version(&self) -> u64 {
         self.version
+    }
+
+    /// Activates or deactivates a modal keymap (e.g., `"photo_cam"`). While active, bindings in that keymap fire and
+    /// suppress colliding vanilla actions.
+    pub fn set_keymap_active(&mut self, keymap: impl Into<String>, active: bool) {
+        let name = keymap.into();
+        if active {
+            self.active_keymaps.insert(name);
+        } else {
+            self.active_keymaps.remove(&name);
+        }
+    }
+
+    pub fn is_keymap_active(&self, keymap: &str) -> bool {
+        self.active_keymaps.contains(keymap)
+    }
+
+    pub fn active_keymaps(&self) -> &BTreeSet<String> {
+        &self.active_keymaps
     }
 
     pub fn get(&self, mod_id: &str, key: &str) -> Option<&ModOptionValue> {
@@ -601,6 +645,7 @@ impl ModOptionsRegistry {
                         section: section.title.clone(),
                         defaults: [chord.to_input_word(), InputWord::NONE],
                         allowed_groups: vec![Group::GameModeExplore, Group::GameModeCombat],
+                        keymap: entry.keymap.clone(),
                     });
                 }
             }

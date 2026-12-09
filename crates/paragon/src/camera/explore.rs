@@ -65,6 +65,9 @@ pub(super) struct Followed<'w, 's> {
     install: Option<Res<'w, crate::world::level::Install>>,
     heights: Local<'s, HashMap<(i32, i32), f32>>,
     mod_camera: Option<ResMut<'w, paragon_plugin::camera::ModCameraDirector>>,
+    mod_camera_state: Option<ResMut<'w, paragon_plugin::camera::ModCameraState>>,
+    load_screen: Option<Res<'w, crate::ui::loadscreen::LoadScreen>>,
+    saved_free_rig: Local<'s, Option<([f32; 4], paragon_core::math::Quat, f32)>>,
 }
 
 /// The script's zoom (`SetZoomLevel`, `ScriptCommand::SETCAMERAZOOM` 0x00666790) taken from the world's state for the
@@ -242,6 +245,70 @@ pub(super) fn update_camera(
     // The orbit: the look button held and latched (controls.rs); the window's cursor is hidden and held only for it
     // (`ReadInput` calls PlatformWin32's slot 13 in the look button's branch alone, 0x007EDFFB). The camera's mouse
     // inputs are allowed by the explore and combat modes' groups alone (CameraControlMode 14 and CameraPanMode 16).
+    // Publish the current camera snapshot for mods (pose, FOV, tactical flag, 3D->screen projection).
+    if let Some(state) = followed.mod_camera_state.as_deref_mut() {
+        let rig = &game.rig;
+        let view = rig.view_orientation();
+        let fwd = view.y_axis();
+        let view_proj_cols = cameras
+            .iter()
+            .find(|(c, _)| c.is_active)
+            .map_or([[0.0; 4]; 4], |(cam, gt)| {
+                (cam.clip_from_view() * gt.to_matrix().inverse()).to_cols_array_2d()
+            });
+        let viewport = input
+            .windows
+            .single()
+            .ok()
+            .map_or([0.0, 0.0], |w| [w.width(), w.height()]);
+        *state = paragon_plugin::camera::ModCameraState {
+            present: game.is_on() && game.placed,
+            tactical: game.is_tactical_view(),
+            loading: followed
+                .load_screen
+                .as_deref()
+                .is_some_and(crate::ui::loadscreen::LoadScreen::world_hidden),
+            eye: paragon_core::math::Vec3::new(rig.place[0], rig.place[1], rig.place[2]),
+            heading: fwd.y.atan2(fwd.x),
+            pitch: fwd.z.clamp(-1.0, 1.0).asin(),
+            fov_degrees: rig.fov,
+            view_proj_cols,
+            viewport,
+        };
+    }
+
+    // Direct free-camera takeover by a mod (e.g., Photo Cam): bypass explore controller, apply pose & FOV directly,
+    // hold/release OS cursor as requested, and restore exact prior rig pose + FOV on release.
+    let free_pose = followed.mod_camera.as_deref().and_then(|d| match d.target() {
+        Some(paragon_plugin::camera::CameraFocusTarget::Free(pose)) => Some(pose),
+        _ => None,
+    });
+    if let Some(pose) = free_pose {
+        if followed.saved_free_rig.is_none() {
+            *followed.saved_free_rig = Some((game.rig.place, game.rig.orientation, game.rig.fov));
+        }
+        if let Some(d) = followed.mod_camera.as_deref_mut() {
+            let _ = d.take_changed();
+        }
+        if game.cursor_held != pose.hold_cursor {
+            hold_cursor(&mut game, pose.hold_cursor, platform.0, &mut cursor);
+        }
+        let fwd = paragon_core::math::Vec3::new(
+            pose.heading.cos() * pose.pitch.cos(),
+            pose.heading.sin() * pose.pitch.cos(),
+            pose.pitch.sin(),
+        );
+        game.show_looking(pose.eye, fwd, pose.fov_degrees);
+        // Drain any explore zoom messages so they don't accumulate while in free-cam.
+        for _ in input.zooms.read() {}
+        return;
+    } else if let Some((place, orientation, fov)) = followed.saved_free_rig.take() {
+        game.rig.place = place;
+        game.rig.orientation = orientation;
+        game.rig.fov = fov;
+        game.written = true;
+    }
+
     let look = explore && input.mouse.pressed(input.buttons.act);
     let held = input.orbit.latched && look && game.is_on();
     if game.cursor_held != held {
@@ -322,6 +389,7 @@ pub(super) fn update_camera(
                 height: 1.2,
                 space: 0.5,
             }),
+            paragon_plugin::camera::CameraFocusTarget::Free(_) => None,
         }
     });
     let target = mod_focus_target.or_else(|| {

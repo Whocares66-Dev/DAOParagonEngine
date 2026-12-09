@@ -169,6 +169,9 @@ pub(crate) fn finish_death(game: &mut Game<'_>, creature: u32) {
         .find(|d| d.creature == creature)
         .map_or(OBJECT_INVALID, |d| d.killer);
     dying.retain(|d| d.creature != creature);
+    game.world
+        .mod_core_events_mut()
+        .push_creature_died(crate::modding::CreatureDiedRecord { creature, killer });
     // The death effect remembers that DEATH was raised (its flag 3, 0x007AB42A), so a 32 begun again over it raises
     // none.
     if let Some(e) = game

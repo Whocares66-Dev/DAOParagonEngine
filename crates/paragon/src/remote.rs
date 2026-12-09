@@ -15,7 +15,7 @@ use crate::remote::game_control::{
 };
 #[cfg(feature = "gui")]
 use crate::remote::gui_input::gui;
-use crate::remote::inspection::{creatures, log_lines, object, snapshot, trace};
+use crate::remote::inspection::{creatures, log_lines, mods, object, snapshot, trace};
 use crate::remote::inventory::{equip, gift, give, levelup, loot, quickbar, store, use_item};
 use crate::remote::save_load::{load, save};
 use crate::remote::status::status;
@@ -113,7 +113,8 @@ impl Plugin for ParagonRemotePlugin {
             .with_method_main("paragon/quickbar", quickbar)
             .with_method_main("paragon/levelup", levelup)
             // The player's keys, mouse and wheel, through the window's own input (remote/input.rs).
-            .with_method_main("paragon/input", input::input);
+            .with_method_main("paragon/input", input::input)
+            .with_method_main("paragon/mods", mods);
         // The game's interface movies (the `gui` feature): a pointer, buttons and the wheel, for a test.
         #[cfg(feature = "gui")]
         let remote = remote.with_method_main("paragon/gui", gui);

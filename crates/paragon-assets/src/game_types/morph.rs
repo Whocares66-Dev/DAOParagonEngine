@@ -58,7 +58,7 @@ impl Morph {
             };
             if !node.places.is_empty() {
                 meshes.push((geometry_name(), node.places));
-            } else if node.position.iter().any(|&v| v != 0.0) {
+            } else if node.position.iter().all(|v| v.is_finite()) && node.position.iter().any(|&v| v != 0.0) {
                 bones.push((geometry_name(), node.position));
             }
             if has_parameters {
@@ -162,9 +162,7 @@ fn write_morph(m: &morph::Morph) -> Vec<u8> {
     let node_slots = w.structs(root, 23002, m.nodes.len());
     for (slot, node) in node_slots.into_iter().zip(&m.nodes) {
         w.string(slot, 2, &node.name);
-        if node.position.iter().any(|&v| v != 0.0) {
-            w.floats(slot, 4, &node.position);
-        }
+        w.vector3(slot, 4, node.position);
         w.u32(slot, 8013, node.places.len() as u32);
         if !node.places.is_empty() {
             w.floats(slot, 8024, node.places.as_flattened());
@@ -178,7 +176,7 @@ fn write_morph(m: &morph::Morph) -> Vec<u8> {
         for (vs, v) in vec_slots.into_iter().zip(&node.vectors) {
             w.string(vs, 2, &v.name);
             if !v.values.is_empty() {
-                w.floats(vs, 17, v.values.as_flattened());
+                w.vector4s(vs, 17, &v.values);
             }
         }
         let flt_slots = w.structs(slot, 23006, node.floats.len());
@@ -605,4 +603,62 @@ fn xml_elements(text: &str, reader: &mut MorphConfigReader) -> Result<()> {
         rest = s;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_morph_roundtrips_positions_and_vector4_lists() {
+        let original = morph::Morph {
+            name: "Head_Morph".to_owned(),
+            parts: vec![
+                "EM_UHM_BASa_0".to_owned(),
+                "em_uem_basa_0".to_owned(),
+                "em_har_ha1a_0".to_owned(),
+            ],
+            tints: vec!["t1_skn_002".to_owned(), String::new(), "t3_har_red".to_owned()],
+            nodes: vec![
+                morph::Node {
+                    name: "FaceM1".to_owned(),
+                    position: [0.0, 0.0, 0.0],
+                    places: vec![[0.1, 0.2, 1.65, 1.0], [-0.1, 0.2, 1.66, 1.0]],
+                    textures: vec![morph::TextureParameter {
+                        name: "mml_tDiffuse".to_owned(),
+                        texture: "uh_hed_masa_0d".to_owned(),
+                    }],
+                    vectors: vec![
+                        morph::VectorParameter {
+                            name: "mml_vTintMaskColours".to_owned(),
+                            values: vec![[1.0, 0.5, 0.25, 1.0], [0.8, 0.7, 0.6, 1.0]],
+                        },
+                        morph::VectorParameter {
+                            name: "g_vFacialHairWeights".to_owned(),
+                            values: vec![[0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]],
+                        },
+                    ],
+                    floats: vec![morph::FloatParameter {
+                        name: "mml_fOpacityMultiplier".to_owned(),
+                        value: 1.0,
+                    }],
+                },
+                morph::Node {
+                    name: "HairM1".to_owned(),
+                    position: [0.01, -0.02, 0.03],
+                    places: Vec::new(),
+                    textures: Vec::new(),
+                    vectors: vec![morph::VectorParameter {
+                        name: "mml_vTintMaskColours".to_owned(),
+                        values: vec![[1.0, 0.543, 1.0, 1.0]; 10],
+                    }],
+                    floats: Vec::new(),
+                },
+            ],
+        };
+
+        let bytes = write_morph(&original);
+        let decoded = morph::read(&bytes).expect("written morph should parse cleanly");
+        assert_eq!(decoded, original);
+    }
 }

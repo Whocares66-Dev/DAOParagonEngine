@@ -375,7 +375,22 @@ fn start_next<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
         match kind {
             DEATHBLOW => begin_deathblow(cx, host, &command),
             ATTACK => attack::attack_start(cx, &command),
-            USE_ABILITY => use_ability::use_start(cx, host, &command),
+            USE_ABILITY => {
+                cx.game
+                    .world
+                    .mod_core_events_mut()
+                    .push_spell_cast(crate::modding::SpellCastRecord {
+                        caster: object,
+                        ability: command.get_integer(0),
+                        target: command
+                            .objects
+                            .first()
+                            .copied()
+                            .filter(|&id| id != crate::scripting::value::OBJECT_INVALID),
+                        location: command.location.as_ref().map(|loc| loc.position),
+                    });
+                use_ability::use_start(cx, host, &command);
+            }
             _ => {}
         }
     }

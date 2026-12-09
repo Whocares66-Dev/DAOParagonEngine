@@ -73,7 +73,9 @@ pub mod combat;
 pub mod ecs;
 pub mod gui;
 pub mod hooks;
+pub mod manifest;
 pub mod options;
+pub mod physics;
 pub mod ui;
 pub mod world_draw;
 
@@ -81,7 +83,7 @@ pub mod world_draw;
 /// Includes the standalone world resources installed by [`crate::prelude::ParagonWorld::install`].
 pub mod prelude {
     pub use crate::actions::{ModAction, ModActions};
-    pub use crate::camera::{CameraFocusTarget, ModCameraDirector};
+    pub use crate::camera::{CameraFocusTarget, FreeCameraPose, ModCameraDirector, ModCameraState};
     pub use crate::combat::{
         AbilityInfo, AttackApproach, CreatureSheetFacts, CreatureSnapshot, ModPathfinder, ModTables, PathProvider,
         PathResult, ability_info, ability_info_with_data, attack_approach, controlled_id, creature_name,
@@ -95,14 +97,18 @@ pub mod prelude {
         SharedTree,
     };
     pub use crate::hooks::{
-        CommandDecision, CommandEnded, CommandGate, CommandSource, CooldownStarted, EffectClockControl, GameLoaded,
-        ModCoreEvents, ModHooks, ModHudOverrides, ModKeyActionFired, ModPauseGate, ModSaveLifecycle, ModSpeedOverride,
-        PauseKeyPressed, on_save_capture, on_save_restore,
+        AreaChanged, CombatStateChanged, CommandDecision, CommandEnded, CommandGate, CommandSource, CooldownStarted,
+        CreatureDied, DamageDealt, DialogueLine, EffectApplied, EffectClockControl, EffectRemoved, GameLoaded,
+        ModCoreEvents, ModHeldActions, ModHooks, ModHudOverrides, ModKeyActionFired, ModPauseGate, ModSaveLifecycle,
+        ModSpeedOverride, PauseKeyPressed, ScriptCallDecision, ScriptCommandInterceptor, SpellCast, on_save_capture,
+        on_save_restore,
     };
+    pub use crate::manifest::{DiscoveredMod, ManifestError, ModManifest, discover_mod_manifests};
     pub use crate::options::{
         KeyChord, ModCoSave, ModOptionEntry, ModOptionSection, ModOptionValue, ModOptionsColumn, ModOptionsRegistry,
         ModOptionsTab,
     };
+    pub use crate::physics::{ModPhysics, PhysicsProvider, SurfaceHit};
     pub use crate::ui::{
         BlocksWorldPointer, ModInteractive, ModPortraits, ModScreenState, ModUiArt, ModUiState, SpritePixels,
         mask_circle_rgba, rgba_image,
@@ -124,10 +130,11 @@ pub mod prelude {
     pub use bevy_camera::visibility::Visibility;
     pub use bevy_color::{Color, Srgba};
     pub use bevy_ecs::prelude::*;
+    pub use bevy_ecs::system::SystemParam;
     pub use bevy_image::Image;
     pub use bevy_input::ButtonInput;
     pub use bevy_input::keyboard::KeyCode;
-    pub use bevy_input::mouse::MouseButton;
+    pub use bevy_input::mouse::{AccumulatedMouseMotion, MouseButton, MouseMotion, MouseScrollUnit, MouseWheel};
     pub use bevy_state::prelude::*;
     pub use bevy_text::{Font, TextColor, TextFont, TextLayout};
     pub use bevy_time::{Real, Time};
@@ -264,6 +271,7 @@ impl Plugin for ParagonModHostPlugin {
             .init_resource::<hooks::ModSpeedOverride>()
             .init_resource::<hooks::ModHudOverrides>()
             .init_resource::<hooks::ModSaveLifecycle>()
+            .init_resource::<hooks::ModHeldActions>()
             .init_resource::<actions::ModActions>()
             .init_resource::<gui::ModScaleform>()
             .init_resource::<ui::ModUiState>()
@@ -271,6 +279,8 @@ impl Plugin for ParagonModHostPlugin {
             .init_resource::<ui::ModUiArt>()
             .init_resource::<ui::ModPortraits>()
             .init_resource::<camera::ModCameraDirector>()
+            .init_resource::<camera::ModCameraState>()
+            .init_resource::<physics::ModPhysics>()
             .init_resource::<world_draw::ModCursorTarget>()
             .init_resource::<world_draw::ModWorldDraw>()
             .init_resource::<options::ModOptionsRegistry>()
@@ -282,6 +292,14 @@ impl Plugin for ParagonModHostPlugin {
             .add_message::<hooks::GameLoaded>()
             .add_message::<hooks::PauseKeyPressed>()
             .add_message::<hooks::ModKeyActionFired>()
+            .add_message::<hooks::DamageDealt>()
+            .add_message::<hooks::SpellCast>()
+            .add_message::<hooks::EffectApplied>()
+            .add_message::<hooks::EffectRemoved>()
+            .add_message::<hooks::CreatureDied>()
+            .add_message::<hooks::AreaChanged>()
+            .add_message::<hooks::DialogueLine>()
+            .add_message::<hooks::CombatStateChanged>()
             .configure_sets(
                 Update,
                 (

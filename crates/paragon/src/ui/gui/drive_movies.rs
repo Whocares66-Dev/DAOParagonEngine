@@ -204,6 +204,21 @@ fn drive_movies(
         }
     }
     let ready = shared.0.device.lock().unwrap().is_some();
+    let (suppress_pause_indicator, mod_hide_hud) = world
+        .get_resource::<paragon_plugin::hooks::ModHudOverrides>()
+        .map_or((false, false), |o| {
+            (o.is_pause_indicator_suppressed(), o.is_hud_hidden())
+        });
+    let screenshot_suppressed = scaleform
+        .as_ref()
+        .is_some_and(paragon_plugin::gui::ModScaleform::is_screenshot_suppressed);
+    let mod_movie_open = |m: &crate::ui::gui::movies::Movie| -> Option<bool> {
+        let spec = m.mod_movie.as_ref()?;
+        let vis = scaleform.as_ref().is_some_and(|sf| sf.is_movie_visible(&m.name));
+        let hidden_by_hud = mod_hide_hud && spec.is_hud;
+        let hidden_by_shot = screenshot_suppressed && spec.hide_in_screenshots;
+        Some(vis && !hidden_by_hud && !hidden_by_shot)
+    };
     // The front screen: the last of the movies up that is not one of the HUD's; the message box's while one is up, and
     // never the popup layer's with none (its scene is up the whole run, core's `client_initialize_scenes`).
     let popup = tree.lock().popup;
@@ -213,12 +228,8 @@ fn drive_movies(
     } else {
         let t = tree.lock();
         movies.0.iter().rposition(|m| {
-            let is_hud = HUD.contains(&m.name.as_str()) || m.mod_movie.as_ref().is_some_and(|spec| spec.is_hud);
-            let open = if m.mod_movie.is_some() {
-                scaleform.as_ref().is_some_and(|sf| sf.is_movie_visible(&m.name))
-            } else {
-                t.screen_open(&m.name)
-            };
+            let is_hud = HUD.contains(&m.name.as_str()) || m.mod_movie.is_some();
+            let open = mod_movie_open(m).unwrap_or_else(|| t.screen_open(&m.name));
             !is_hud && m.name != popup_layer && open
         })
     };
@@ -249,10 +260,11 @@ fn drive_movies(
         {
             let t = tree.lock();
             with_view.extend(movies.0.iter().map(|m| {
-                let open = if m.mod_movie.is_some() {
-                    scaleform.as_ref().is_some_and(|sf| sf.is_movie_visible(&m.name))
+                let open = if let Some(mod_open) = mod_movie_open(m) {
+                    mod_open
                 } else {
-                    t.screen_open(&m.name)
+                    let hidden_by_hud = mod_hide_hud && HUD.contains(&m.name.as_str());
+                    !hidden_by_hud && t.screen_open(&m.name)
                 };
                 !m.hid && open && m.gui.as_ref().is_some_and(Gui::is_ready)
             }));
@@ -320,9 +332,6 @@ fn drive_movies(
     };
     let resized = &mut keep.resized;
     resized.clear();
-    let suppress_pause_indicator = world
-        .get_resource::<paragon_plugin::hooks::ModHudOverrides>()
-        .is_some_and(|o| o.suppress_pause_indicator);
     let mut options_tab: Option<i32> = None;
     let mut tactics_open = false;
     let mod_invokes = scaleform
@@ -332,10 +341,7 @@ fn drive_movies(
     let lending = Lending::new(&lend, world, &mut keep.spare);
     let stepped = 'step: {
         for (i, movie) in movies.0.iter_mut().enumerate() {
-            let mod_visible = movie
-                .mod_movie
-                .as_ref()
-                .map(|_| scaleform.as_ref().is_some_and(|sf| sf.is_movie_visible(&movie.name)));
+            let mod_visible = mod_movie_open(movie);
             match movie.scene(
                 &closed,
                 &tree,
@@ -346,6 +352,7 @@ fn drive_movies(
                 loading_task,
                 delta,
                 mod_visible,
+                mod_hide_hud,
             ) {
                 Scene::Open => {}
                 Scene::Hidden => continue,

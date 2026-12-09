@@ -3,7 +3,7 @@ use crate::tables::{
     Action, DEFAULT_KEYS, Group, INI_SECTION, UNASSIGNED, ini_text, ini_value, parse, write_ini_value,
 };
 use crate::word::{InputWord, Modifiers, mouse};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 /// Prefix for mod action text checked against [`crate::modes::InputModes`].
 pub const MOD_ACTION_PREFIX: &str = "ModAction ";
@@ -16,6 +16,9 @@ pub struct CustomActionSpec {
     pub section: String,
     pub defaults: [InputWord; 2],
     pub allowed_groups: Vec<Group>,
+    /// Optional modal keymap name (e.g., `"photo_cam"`). Actions in a named keymap never conflict
+    /// with vanilla or global bindings, and only fire (and suppress vanilla keys) while active.
+    pub keymap: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,6 +43,8 @@ pub struct ActionKeys {
     changed: HashMap<Action, u8>,
     /// Mod-registered custom actions persisted in `KeyBindings.ini` alongside built-in actions.
     custom: Vec<CustomActionState>,
+    /// Currently active modal keymaps (actions with `spec.keymap == Some(km)`).
+    active_keymaps: BTreeSet<String>,
 }
 
 impl ActionKeys {
@@ -77,15 +82,60 @@ impl ActionKeys {
         // Reset mod-registered custom actions back to their defaults.
         for idx in 0..self.custom.len() {
             let defaults = self.custom[idx].spec.defaults;
+            let keymap = self.custom[idx].spec.keymap.clone();
             for slot in 0..2 {
                 let key = defaults[slot];
                 if !key.is_none() {
-                    let _ = self.take_key(key);
+                    if keymap.is_none() {
+                        let _ = self.take_key(key);
+                    } else {
+                        let _ = self.take_key_custom(key, keymap.as_deref(), None);
+                    }
                 }
                 self.custom[idx].keys[slot] = key;
                 self.custom[idx].changed |= 1 << slot;
             }
         }
+    }
+
+    /// Activates or deactivates a modal custom keymap (e.g. `"photo_cam"`).
+    pub fn set_keymap_active(&mut self, keymap: &str, active: bool) {
+        if active {
+            self.active_keymaps.insert(keymap.to_owned());
+        } else {
+            self.active_keymaps.remove(keymap);
+        }
+    }
+
+    /// Returns whether modal keymap `keymap` is currently active.
+    pub fn is_keymap_active(&self, keymap: &str) -> bool {
+        self.active_keymaps.contains(keymap)
+    }
+
+    /// Returns true if any modal keymap is active.
+    pub fn has_active_keymap(&self) -> bool {
+        !self.active_keymaps.is_empty()
+    }
+
+    /// Returns all currently active modal keymap names.
+    pub fn active_keymaps(&self) -> &BTreeSet<String> {
+        &self.active_keymaps
+    }
+
+    /// Returns all custom action names that are currently held down (global actions or active modal keymaps).
+    pub fn held_custom_actions(&self, is_word_down: impl Fn(InputWord) -> bool) -> Vec<String> {
+        let mut held = Vec::new();
+        for c in &self.custom {
+            if let Some(km) = &c.spec.keymap
+                && !self.active_keymaps.contains(km)
+            {
+                continue;
+            }
+            if c.keys.iter().any(|&w| !w.is_none() && is_word_down(w)) {
+                held.push(c.spec.name.clone());
+            }
+        }
+        held
     }
 
     /// Registers a custom mod action (idempotent by action name). Applies its defaults without overriding existing
@@ -121,7 +171,8 @@ impl ActionKeys {
             .map_or(InputWord::NONE, |c| c.keys[slot])
     }
 
-    /// Sets custom action `name`'s `slot` to `key`, clearing conflicts across built-in and custom actions.
+    /// Sets custom action `name`'s `slot` to `key`, clearing conflicts within the same scope (built-in + global
+    /// custom actions for global bindings, or same modal keymap for modal bindings).
     /// Returns `(cleared_builtin, cleared_custom_label)` if another action lost `key`.
     pub fn set_custom_key(
         &mut self,
@@ -133,8 +184,13 @@ impl ActionKeys {
         if slot >= 2 {
             return None;
         }
-        let lost_builtin = self.take_key_builtin(key);
-        let lost_custom = self.take_key_custom(key, Some(name));
+        let keymap = self.custom[idx].spec.keymap.clone();
+        let lost_builtin = if keymap.is_none() {
+            self.take_key_builtin(key)
+        } else {
+            None
+        };
+        let lost_custom = self.take_key_custom(key, keymap.as_deref(), Some(name));
         self.custom[idx].keys[slot] = key;
         self.custom[idx].changed |= 1 << slot;
         Some((lost_builtin, lost_custom))
@@ -169,6 +225,7 @@ impl ActionKeys {
         }
         for idx in 0..self.custom.len() {
             let name = self.custom[idx].spec.name.clone();
+            let keymap = self.custom[idx].spec.keymap.clone();
             let mut missing = 0;
             for slot in 0..2 {
                 let label = format!("{name}_{slot}");
@@ -181,7 +238,11 @@ impl ActionKeys {
                 } else {
                     parse(value)
                 };
-                self.take_key(key);
+                if keymap.is_none() {
+                    self.take_key(key);
+                } else {
+                    let _ = self.take_key_custom(key, keymap.as_deref(), Some(&name));
+                }
                 self.custom[idx].keys[slot] = key;
                 self.custom[idx].changed |= 1 << slot;
             }
@@ -292,7 +353,7 @@ impl ActionKeys {
     /// the keys as they are.
     fn take_key(&mut self, key: InputWord) -> Option<Action> {
         let lost_builtin = self.take_key_builtin(key);
-        let _ = self.take_key_custom(key, None);
+        let _ = self.take_key_custom(key, None, None);
         lost_builtin
     }
 
@@ -312,12 +373,15 @@ impl ActionKeys {
         lost_by
     }
 
-    fn take_key_custom(&mut self, key: InputWord, skip_name: Option<&str>) -> Option<String> {
+    fn take_key_custom(&mut self, key: InputWord, keymap: Option<&str>, skip_name: Option<&str>) -> Option<String> {
         if key.is_none() {
             return None;
         }
         let mut lost_label = None;
         for custom in &mut self.custom {
+            if custom.spec.keymap.as_deref() != keymap {
+                continue;
+            }
             for slot in 0..2 {
                 if custom.keys[slot] == key {
                     custom.keys[slot] = InputWord::NONE;

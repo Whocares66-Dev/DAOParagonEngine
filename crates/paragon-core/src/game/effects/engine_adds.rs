@@ -19,6 +19,49 @@ pub struct VfxPlace {
     pub row: i32,
 }
 
+/// Spawns a native `vfx_base` visual effect on `target` (or on `target`'s area at `location`), returning the effect ID.
+/// Pass `duration_secs = None` for an instant one-shot VFX, `Some(0.0)` for permanent until removed, or `Some(secs)`
+/// for a temporary VFX.
+pub fn spawn_mod_visual_effect(
+    game: &mut Game<'_>,
+    target: u32,
+    vfx_row: i32,
+    duration_secs: Option<f32>,
+    location: Option<crate::math::Vec3>,
+    tag: i32,
+) -> i32 {
+    let mut e = super::record::new_effect(game.world, game.tables, TYPE_VISUAL_EFFECT, target);
+    e.ability = tag;
+    match duration_secs {
+        None => {
+            e.duration_type = DURATION_INSTANT;
+            e.duration_ms = 0;
+        }
+        Some(secs) if secs <= 0.0 => {
+            e.duration_type = super::DURATION_PERMANENT;
+            e.duration_ms = 0;
+        }
+        Some(secs) => {
+            e.duration_type = DURATION_TEMPORARY;
+            e.duration_ms = (secs * 1000.0).round() as i32;
+        }
+    }
+    e.script.set(VFX_ROW, vfx_row);
+    if let Some(pos) = location {
+        e.engine.set(crate::game::data_arrays::Vector::at(0), pos);
+    }
+    let id = e.id;
+    super::life::apply_effect_on_object(game, target, e);
+    id
+}
+
+/// Removes a previously spawned visual effect on `target` by `vfx_row` and optional `tag` (`ability` slot).
+pub fn remove_mod_visual_effect(game: &mut Game<'_>, target: u32, vfx_row: i32, tag: Option<i32>) {
+    super::life::remove_effects_where(game, target, |e| {
+        e.kind == TYPE_VISUAL_EFFECT && e.script.get(VFX_ROW) == vfx_row && tag.is_none_or(|wanted| e.ability == wanted)
+    });
+}
+
 /// A visual effect the engine applies itself to an object, its own creator: a type-4 effect of the duration type and
 /// milliseconds given, its script int 0 the visual's row (`SetObjectActive`'s, 0x006618B0 at 0x00661B7A to 0x00661BCB).
 pub(crate) fn apply_visual_effect(

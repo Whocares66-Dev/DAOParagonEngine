@@ -1,0 +1,13 @@
+[package]
+name = "photo-cam"
+description = "Free-fly photo camera mod for Paragon (native Bevy ECS port of DAOPhotoCam)"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+paragon-plugin.workspace = true
+
+[lints]
+workspace = true

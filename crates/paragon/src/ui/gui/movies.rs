@@ -326,6 +326,86 @@ pub(super) fn spawn_nodes(
     }
 }
 
+/// Spawns any standalone mod movies registered after `Startup` (e.g. in `ModStage::PreInput` or mid-game) and
+/// reloads mod movies whose SWF bytes changed via `ModScaleform::reload_movie_swf`.
+pub(super) fn sync_mod_movies(
+    mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
+    mut movies: NonSendMut<Movies>,
+    shared: Res<crate::ui::gui::Shared>,
+    frame: Res<InterfaceFrame>,
+    scaleform: Option<Res<paragon_plugin::gui::ModScaleform>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+) {
+    let Some(sf) = scaleform else {
+        return;
+    };
+    let specs = sf.movies_snapshot();
+    if specs.is_empty() {
+        return;
+    }
+    let size = windows
+        .single()
+        .map_or((1024, 768), |w| (w.physical_width(), w.physical_height()));
+    let mut frames_resized = false;
+    for spec in specs {
+        if let Some(existing) = movies.0.iter_mut().find(|m| m.name == spec.name) {
+            if existing.mod_movie.as_ref().is_some_and(|prev| prev.swf != spec.swf) {
+                existing.gui = None;
+                existing.started = false;
+                existing.finished = false;
+                existing.drawn = false;
+                existing.mod_movie = Some(spec);
+            }
+            continue;
+        }
+        let idx = movies.0.len();
+        let handle = images.add(blank_image(size));
+        let mut image_node = ImageNode::new(handle.clone());
+        if frame.on {
+            image_node.color = Color::NONE;
+        }
+        commands.spawn((
+            MovieNode(spec.name.clone()),
+            image_node,
+            Node {
+                position_type: PositionType::Absolute,
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                ..default()
+            },
+            GlobalZIndex(1000 + idx as i32),
+        ));
+        movies.0.push(Movie {
+            name: spec.name.clone(),
+            image: handle,
+            gui: None,
+            size,
+            own: size,
+            elapsed: 0.0,
+            time_scale: Arc::new(Mutex::new(paragon_core::gui::system::GUI_MOVIE_TIME_SCALE)),
+            advances: Arc::default(),
+            started: false,
+            last_press: [None; 3],
+            double: [false; 3],
+            held: [false; 3],
+            art_hidden: false,
+            picture_bound: false,
+            drawn: false,
+            drawn_over: false,
+            outro_played: false,
+            finished: false,
+            hid: false,
+            over: false,
+            mod_movie: Some(spec),
+        });
+        frames_resized = true;
+    }
+    if frames_resized {
+        shared.0.frames.lock().unwrap().resize(movies.0.len(), None);
+    }
+}
+
 /// A new movie's cursor: `GuiMovie::GuiMovie` 0x0051A040 makes +0xE4 the string L"standard" (0x00AE01F0, pushed at
 /// 0x0051A15C).
 pub(crate) const GUI_MOVIE_CURSOR: &str = "standard";
@@ -412,6 +492,7 @@ mod playback {
     }
 
     impl Movie {
+        #[expect(clippy::too_many_arguments, reason = "matches drive_movies frame state")]
         pub(in crate::ui::gui) fn scene(
             &mut self,
             closed: &[Screen],
@@ -423,6 +504,7 @@ mod playback {
             loading_task: bool,
             delta: f32,
             mod_visible: Option<bool>,
+            mod_hide_hud: bool,
         ) -> Scene {
             let movie = self;
             // Standalone mod movies control their own visibility via `ModScaleform::set_movie_visible`.
@@ -477,9 +559,10 @@ mod playback {
             // its movie told `_root.FinishSceneFromGame` if nothing has told it yet, then its player dropped, and made
             // again when it is opened.
             let open = tree.lock().screen_open(&movie.name);
+            let forced_hud_hidden = mod_hide_hud && (is_hud_movie(&movie.name) || HUD.contains(&movie.name.as_str()));
             // `CloseHud` closed the HUD's seven: their movies are dropped, made again when the HUD is shown.
             let hud_closed = is_hud_movie(&movie.name) && hud_was_closed;
-            if !open && !hud_closed && hidden_not_closed(&movie.name) && movie.gui.is_some() {
+            if (forced_hud_hidden || (!open && !hud_closed && hidden_not_closed(&movie.name))) && movie.gui.is_some() {
                 if !movie.hid {
                     movie.held = [false; 3];
                     for call in pointer::hide_movie(movie.gui.is_some()) {

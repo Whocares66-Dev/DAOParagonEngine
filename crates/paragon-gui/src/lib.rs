@@ -7,6 +7,8 @@ pub mod bridge;
 mod contract_tests;
 pub mod gfx;
 pub mod ime;
+#[cfg(feature = "ruffle")]
+pub mod inline_imports;
 pub mod input;
 pub mod keys;
 #[cfg(feature = "ruffle")]

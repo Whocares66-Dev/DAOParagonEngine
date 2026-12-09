@@ -15,7 +15,11 @@ use paragon_plugin::combat::{
     ClassMeta, ModPathfinder, ModTableProvider, ModTables, PathProvider, PathResult, PropertyMeta, TABLE_PROPERTIES,
     TABLE_RULES_CLASSES,
 };
-use paragon_plugin::hooks::{CommandEnded, CooldownStarted, GameLoaded};
+use paragon_plugin::hooks::{
+    AreaChanged, CombatStateChanged, CommandEnded, CooldownStarted, CreatureDied, DamageDealt, DialogueLine,
+    EffectApplied, EffectRemoved, GameLoaded, SpellCast,
+};
+use paragon_plugin::physics::{ModPhysics, PhysicsProvider, SurfaceHit};
 use paragon_plugin::world_draw::ModCursorTarget;
 
 use crate::conversation::dialogue::talks::Talks;
@@ -203,14 +207,62 @@ impl PathProvider for HostPathProvider {
     }
 }
 
-/// Ensures [`ModTables`] and [`ModPathfinder`] are installed once `Install` & `Talks` exist.
+struct HostPhysicsProvider;
+
+impl PhysicsProvider for HostPhysicsProvider {
+    fn ground_height(&self, at: CoreVec3) -> Option<f32> {
+        let ground = walk_scene()?;
+        ground.ground_height([at.x, at.y, at.z]).map(|h| h.point[2])
+    }
+
+    fn trace_ground_surface(&self, at: CoreVec3) -> Option<SurfaceHit> {
+        let ground = walk_scene()?;
+        let hit = ground.first_cast(
+            [at.x, at.y, at.z + 2.0],
+            [at.x, at.y, at.z - 20.0],
+            crate::movement::ground::SIGHT_MASK,
+        )?;
+        Some(SurfaceHit {
+            point: CoreVec3::from_array(hit.point),
+            normal: CoreVec3::from_array(hit.normal),
+            distance: hit.distance,
+        })
+    }
+
+    fn line_of_sight(&self, from: CoreVec3, to: CoreVec3) -> bool {
+        let Some(ground) = walk_scene() else {
+            return true;
+        };
+        ground.line_of_sight([from.x, from.y, from.z], [to.x, to.y, to.z])
+    }
+
+    fn raycast(&self, from: CoreVec3, to: CoreVec3) -> Option<SurfaceHit> {
+        let ground = walk_scene()?;
+        let hit = ground.first_cast(
+            [from.x, from.y, from.z],
+            [to.x, to.y, to.z],
+            crate::movement::ground::SIGHT_MASK,
+        )?;
+        Some(SurfaceHit {
+            point: CoreVec3::from_array(hit.point),
+            normal: CoreVec3::from_array(hit.normal),
+            distance: hit.distance,
+        })
+    }
+}
+
+/// Ensures [`ModTables`], [`ModPathfinder`], and [`ModPhysics`] are installed once `Install` & `Talks` exist.
 pub(super) fn sync_providers(
     install: Option<Res<Install>>,
     talks: Option<Res<Talks>>,
     mut mod_tables: ResMut<ModTables>,
     mut mod_pathfinder: ResMut<ModPathfinder>,
+    mut mod_physics: ResMut<ModPhysics>,
     mut installed: Local<bool>,
 ) {
+    if !mod_physics.is_available() {
+        *mod_physics = ModPhysics::new(Arc::new(HostPhysicsProvider));
+    }
     if *installed {
         return;
     }
@@ -244,10 +296,16 @@ pub(super) fn mirror_cursor_target(under: Option<Res<UnderCursor>>, mut target: 
 }
 
 /// Drains [`ModCoreEvents`] from `paragon-core` into typed Bevy messages for mods.
+#[expect(clippy::too_many_arguments, reason = "drains all core event channels in one system")]
 pub(super) fn drain_core_events(
     events: Option<ResMut<ModCoreEvents>>,
     mut cmd_ended: MessageWriter<CommandEnded>,
     mut cd_started: MessageWriter<CooldownStarted>,
+    mut damage_dealt: MessageWriter<DamageDealt>,
+    mut spell_cast: MessageWriter<SpellCast>,
+    mut effect_applied: MessageWriter<EffectApplied>,
+    mut effect_removed: MessageWriter<EffectRemoved>,
+    mut creature_died: MessageWriter<CreatureDied>,
     mut game_loaded: MessageWriter<GameLoaded>,
 ) {
     let Some(mut events) = events else {
@@ -259,7 +317,90 @@ pub(super) fn drain_core_events(
     for rec in events.take_cooldown_set() {
         cd_started.write(CooldownStarted::from(rec));
     }
+    for rec in events.take_damage_dealt() {
+        damage_dealt.write(DamageDealt::from(rec));
+    }
+    for rec in events.take_spell_cast() {
+        spell_cast.write(SpellCast::from(rec));
+    }
+    for rec in events.take_effect_applied() {
+        effect_applied.write(EffectApplied::from(rec));
+    }
+    for rec in events.take_effect_removed() {
+        effect_removed.write(EffectRemoved::from(rec));
+    }
+    for rec in events.take_creature_died() {
+        creature_died.write(CreatureDied::from(rec));
+    }
     if events.take_game_loaded() {
         game_loaded.write(GameLoaded);
+    }
+}
+
+/// Emits high-level state-transition messages ([`AreaChanged`], [`CombatStateChanged`], [`DialogueLine`])
+/// observed from Paragon's live ECS state.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "observes area, combat, and dialogue transitions"
+)]
+pub(super) fn emit_world_state_events(
+    hero: Option<Res<paragon_core::world::ActiveHero>>,
+    objects: Option<Res<paragon_core::world::state::object_table::Objects>>,
+    places: Query<&paragon_core::world::state::object::place::Place>,
+    base_objects: Query<&paragon_core::world::state::object::Object>,
+    mode: Option<Res<State<paragon_core::gui::GameMode>>>,
+    dialogue: Option<Res<crate::conversation::dialogue::Dialogue>>,
+    talks: Option<Res<Talks>>,
+    mut area_changed: MessageWriter<AreaChanged>,
+    mut combat_changed: MessageWriter<CombatStateChanged>,
+    mut dialogue_line: MessageWriter<DialogueLine>,
+    mut last_area: Local<Option<u32>>,
+    mut last_combat: Local<Option<bool>>,
+    mut last_line: Local<Option<(u32, u32)>>,
+) {
+    if let (Some(hero), Some(objects)) = (hero, objects)
+        && let Some(entity) = objects.entity(hero.0)
+        && let Ok(place) = places.get(entity)
+        && place.area != 0
+        && *last_area != Some(place.area)
+    {
+        let area_tag = objects
+            .entity(place.area)
+            .and_then(|ae| base_objects.get(ae).ok())
+            .map_or_default(|o| o.tag.clone());
+        area_changed.write(AreaChanged {
+            previous_area: *last_area,
+            area: place.area,
+            area_tag,
+        });
+        *last_area = Some(place.area);
+    }
+
+    if let Some(mode) = mode {
+        let in_combat = *mode.get() == paragon_core::gui::GameMode::Combat;
+        if *last_combat != Some(in_combat) {
+            if last_combat.is_some() {
+                combat_changed.write(CombatStateChanged { in_combat });
+            }
+            *last_combat = Some(in_combat);
+        }
+    }
+
+    if let Some(dialogue) = dialogue {
+        if let (Some(speaker), Some(line), Some(file)) =
+            (dialogue.speaker(), dialogue.mode.shown_line(), dialogue.mode.file())
+        {
+            let current = (speaker, line);
+            if *last_line != Some(current) {
+                let text = file
+                    .line(line)
+                    .and_then(|npc| talks.as_deref().and_then(|t| t.string(npc.text)))
+                    .unwrap_or_default();
+                dialogue_line.write(DialogueLine { speaker, text });
+                *last_line = Some(current);
+            }
+        } else if last_line.is_some() {
+            *last_line = None;
+        }
     }
 }

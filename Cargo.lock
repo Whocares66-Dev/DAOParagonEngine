@@ -5196,6 +5196,7 @@ dependencies = [
  "paragon-formats",
  "paragon-gui",
  "paragon-plugin",
+ "photo-cam",
  "rodio",
  "serde",
  "serde_json",
@@ -5470,6 +5471,13 @@ dependencies = [
  "indexmap",
  "serde",
  "serde_derive",
+]
+
+[[package]]
+name = "photo-cam"
+version = "0.1.0"
+dependencies = [
+ "paragon-plugin",
 ]
 
 [[package]]

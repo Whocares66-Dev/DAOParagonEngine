@@ -300,6 +300,14 @@ impl Writer {
         self.put_f32(at, value);
     }
 
+    pub fn vector3(&mut self, in_struct: StructAt, label: u32, value: [f32; 3]) {
+        let at = in_struct.at + self.field_of(in_struct, label).offset as usize;
+        for (i, &v) in value.iter().enumerate() {
+            self.put_f32(at + 4 * i, v);
+        }
+        self.put_f32(at + 12, 0.0);
+    }
+
     pub fn vector4(&mut self, in_struct: StructAt, label: u32, value: [f32; 4]) {
         let at = in_struct.at + self.field_of(in_struct, label).offset as usize;
         for (i, &v) in value.iter().enumerate() {
@@ -370,6 +378,23 @@ impl Writer {
         let list = self.scalar_list(in_struct, label, values.len());
         for (i, &v) in values.iter().enumerate() {
             self.put_f32(list + 4 + 4 * i, v);
+        }
+    }
+
+    /// Writes a list of `Vector4` (`[f32; 4]`) values (16-byte stride and 16-byte aligned elements); an empty slice
+    /// writes nothing.
+    pub fn vector4s(&mut self, in_struct: StructAt, label: u32, values: &[[f32; 4]]) {
+        if values.is_empty() {
+            return;
+        }
+        let slot = in_struct.at + self.field_of(in_struct, label).offset as usize;
+        let list = self.alloc(16, 16, true, values.len());
+        self.put_u32(slot, list as u32);
+        for (i, vec) in values.iter().enumerate() {
+            let base = list + 4 + 16 * i;
+            for (c, &v) in vec.iter().enumerate() {
+                self.put_f32(base + 4 * c, v);
+            }
         }
     }
 

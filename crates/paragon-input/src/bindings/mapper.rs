@@ -13,8 +13,8 @@ pub struct Mapper {
     exact: HashMap<Event, Vec<&'static str>>,
     /// By the word without them, for entries keyed whatever is held (+0x38).
     any: HashMap<Event, Vec<&'static str>>,
-    /// Mod-registered custom actions triggered on press, keyed by exact event word + modifiers.
-    custom_exact: HashMap<Event, Vec<String>>,
+    /// Mod-registered custom actions triggered on press, keyed by exact event word + modifiers: `(name, keymap)`.
+    custom_exact: HashMap<Event, Vec<(String, Option<String>)>>,
 }
 
 impl Mapper {
@@ -69,7 +69,7 @@ impl Mapper {
                         trigger: Trigger::Press,
                     })
                     .or_default()
-                    .push(spec.name.clone());
+                    .push((spec.name.clone(), spec.keymap.clone()));
             }
         }
         m
@@ -126,12 +126,28 @@ impl Mapper {
             }
         } else {
             for event in events {
-                dispatched.messages.extend(self.collect_messages(*event, modes));
-                if let Some(names) = self.custom_exact.get(event) {
-                    for name in names {
-                        let gate = format!("{MOD_ACTION_PREFIX}{name}");
-                        if modes.allows_text(&gate) {
+                let mut modal_hit = false;
+                if let Some(entries) = self.custom_exact.get(event) {
+                    for (name, keymap) in entries {
+                        if let Some(km) = keymap
+                            && keys.is_keymap_active(km)
+                        {
                             dispatched.custom_actions.push(name.clone());
+                            modal_hit = true;
+                        }
+                    }
+                }
+                if modal_hit {
+                    continue;
+                }
+                dispatched.messages.extend(self.collect_messages(*event, modes));
+                if let Some(entries) = self.custom_exact.get(event) {
+                    for (name, keymap) in entries {
+                        if keymap.is_none() {
+                            let gate = format!("{MOD_ACTION_PREFIX}{name}");
+                            if modes.allows_text(&gate) {
+                                dispatched.custom_actions.push(name.clone());
+                            }
                         }
                     }
                 }

@@ -15,13 +15,93 @@ use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use paragon_core::app::screenshot::{ImageFormat, LocalTime, Queue, Request, Save, render_frame, user_path};
 use std::path::PathBuf;
 
+/// Request from a mod (`ModActions::take_screenshot`) to save a user screenshot, optionally suppressing
+/// `hide_in_screenshots: true` mod UI movies (such as Photo Cam's control panel) for the captured frame.
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ModScreenshotRequest {
+    pub hide_mod_ui: bool,
+}
+
+#[derive(Resource, Default)]
+struct CleanCaptureState {
+    /// Screenshot paths waiting for one clean (panel-suppressed) frame to render before capturing.
+    armed: Vec<PathBuf>,
+    /// True after the clean capture frame was spawned, so `PreUpdate` restores mod UI visibility next frame.
+    restore_next_frame: bool,
+}
+
 pub struct ScreenshotPlugin;
 
 impl Plugin for ScreenshotPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Screenshots>()
-            .add_systems(PreUpdate, take.after(crate::input::InputSet::Read))
-            .add_systems(Last, save_queued);
+            .init_resource::<CleanCaptureState>()
+            .add_message::<ModScreenshotRequest>()
+            .add_systems(
+                PreUpdate,
+                (restore_mod_ui, take).chain().after(crate::input::InputSet::Read),
+            )
+            .add_systems(Last, (queue_mod_screenshots, save_queued).chain());
+    }
+}
+
+fn restore_mod_ui(mut clean: ResMut<CleanCaptureState>, scaleform: Option<Res<paragon_plugin::gui::ModScaleform>>) {
+    if clean.restore_next_frame {
+        clean.restore_next_frame = false;
+        if let Some(sf) = scaleform {
+            sf.set_screenshot_suppressed(false);
+        }
+    }
+}
+
+fn next_user_screenshot_path() -> Option<PathBuf> {
+    let Some(documents) = documents() else {
+        warn!("screenshot: no documents folder to write in");
+        return None;
+    };
+    let path = user_path(&documents, &now(), 0);
+    if let Some(folder) = path.parent()
+        && let Err(e) = std::fs::create_dir_all(folder)
+    {
+        warn!("screenshot: {}: {e}", folder.display());
+        return None;
+    }
+    Some(path)
+}
+
+fn queue_mod_screenshots(
+    mut requests: MessageReader<ModScreenshotRequest>,
+    mut screenshots: ResMut<Screenshots>,
+    mut clean: ResMut<CleanCaptureState>,
+    scaleform: Option<Res<paragon_plugin::gui::ModScaleform>>,
+) {
+    // First, any clean capture armed on the previous frame has now rendered WITHOUT the suppressed panel:
+    // queue it for immediate capture at the end of THIS frame, and schedule UI restore for next frame's PreUpdate.
+    if !clean.armed.is_empty() {
+        for path in clean.armed.drain(..) {
+            screenshots.0.queue_screenshot(Request {
+                path,
+                format: ImageFormat::Jpg,
+            });
+        }
+        clean.restore_next_frame = true;
+    }
+
+    for req in requests.read() {
+        let Some(path) = next_user_screenshot_path() else {
+            continue;
+        };
+        if req.hide_mod_ui {
+            if let Some(sf) = &scaleform {
+                sf.set_screenshot_suppressed(true);
+            }
+            clean.armed.push(path);
+        } else {
+            screenshots.0.queue_screenshot(Request {
+                path,
+                format: ImageFormat::Jpg,
+            });
+        }
     }
 }
 

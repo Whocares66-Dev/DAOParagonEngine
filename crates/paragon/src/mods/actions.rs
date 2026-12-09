@@ -34,7 +34,22 @@ pub(super) fn flush_mod_actions(world: &mut World) {
         queue.drain()
     };
     if !world.contains_resource::<paragon_core::world::ActiveModule>() {
+        for action in &actions {
+            if let ModAction::TakeScreenshot { hide_mod_ui } = action {
+                world.write_message(crate::render::screenshot::ModScreenshotRequest {
+                    hide_mod_ui: *hide_mod_ui,
+                });
+            }
+        }
         return;
+    }
+
+    for action in &actions {
+        if let ModAction::TakeScreenshot { hide_mod_ui } = action {
+            world.write_message(crate::render::screenshot::ModScreenshotRequest {
+                hide_mod_ui: *hide_mod_ui,
+            });
+        }
     }
 
     let handled = rules::with_scripts(world, |rules, install, cache, talks| {
@@ -166,6 +181,41 @@ fn apply_action_with_scripts(f: &mut paragon_core::scripting::commands::Function
         ModAction::FaceTarget { creature, target } => {
             face_target_creature(f.game.world, *creature, *target);
         }
+        ModAction::SpawnVfx {
+            target,
+            vfx_row,
+            duration_secs,
+            location,
+            tag,
+        } => {
+            paragon_core::game::effects::engine_adds::spawn_mod_visual_effect(
+                &mut f.game,
+                *target,
+                *vfx_row,
+                *duration_secs,
+                *location,
+                *tag,
+            );
+        }
+        ModAction::RemoveVfx { target, vfx_row, tag } => {
+            paragon_core::game::effects::engine_adds::remove_mod_visual_effect(&mut f.game, *target, *vfx_row, *tag);
+        }
+        ModAction::PlayCreatureAnimation {
+            creature,
+            animation_id,
+            interruptible,
+        } => {
+            let mut flags = vec![false; commands::queue::PLAY_INTERRUPTIBLE_FLAG + 1];
+            flags[commands::queue::PLAY_INTERRUPTIBLE_FLAG] = *interruptible;
+            let cmd = CommandData {
+                kind: commands::PLAY_ANIMATION,
+                ints: vec![*animation_id, 0, 0, 1],
+                flags,
+                ..CommandData::default()
+            };
+            commands::queue::queue_new_command(&mut f.game, *creature, cmd, -1, true);
+        }
+        ModAction::TakeScreenshot { .. } => {}
     }
 }
 
@@ -208,7 +258,11 @@ fn apply_action_world_only(world: &mut RulesWorld, action: &ModAction) {
         | ModAction::QueueUseAbility { .. }
         | ModAction::QueueMoveToObject { .. }
         | ModAction::SignalModuleEvent { .. }
-        | ModAction::RemoveEffectType { .. } => {}
+        | ModAction::RemoveEffectType { .. }
+        | ModAction::SpawnVfx { .. }
+        | ModAction::RemoveVfx { .. }
+        | ModAction::PlayCreatureAnimation { .. }
+        | ModAction::TakeScreenshot { .. } => {}
     }
 }
 

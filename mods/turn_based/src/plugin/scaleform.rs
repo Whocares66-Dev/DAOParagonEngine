@@ -66,6 +66,7 @@ pub fn install_scaleform(scaleform: &ModScaleform, bridge: &mut TurnScaleformBri
         scale_mode: ScaleformScaleMode::ShowAll,
         visible: false,
         is_hud: true,
+        hide_in_screenshots: false,
     });
     scaleform.register_child_swf(SWF_TACTICS_CHILD, TACTICS_SWF.to_vec());
     scaleform.load_into(MOVIE_TACTICS, CLIP_TACTICS_HOST, SWF_TACTICS_CHILD);
