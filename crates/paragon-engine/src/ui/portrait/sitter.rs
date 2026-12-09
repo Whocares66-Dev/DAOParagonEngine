@@ -73,9 +73,35 @@ pub(crate) fn copy_of(commands: &mut Commands, root: Entity, locals: &Query<&mut
     clone
 }
 
-/// The bones of the copy as a clip has them at a time (the portrait expression clip held at the row's Expression):
-/// rotations sampled, translations from the creature's rest.
-pub(super) fn pose(
+/// Resets the cloned figure's `"body"` tilt node to identity and every named bone to its skeleton rest translation and
+/// rotation (`ClipRest`), clearing any in-world run/swing/cast/look-at pose captured when the figure was cloned.
+pub(crate) fn reset_to_rest(
+    rest: Option<&crate::world::level::creature_spawn::ClipRest>,
+    bones: &HashMap<String, Entity>,
+    locals: &mut Query<&mut Transform, Without<Rig>>,
+) {
+    if let Some(&body) = bones.get("body")
+        && let Ok(mut local) = locals.get_mut(body)
+    {
+        *local = Transform::IDENTITY;
+    }
+    let Some(rest) = rest else { return };
+    for (name, &bone) in bones {
+        let Ok(mut local) = locals.get_mut(bone) else {
+            continue;
+        };
+        if let Some(&translation) = rest.0.get(name) {
+            local.translation = translation;
+        }
+        if let Some(&rotation) = rest.2.get(name) {
+            local.rotation = rotation;
+        }
+    }
+}
+
+/// The bones of the copy as a clip has them at a time (the portrait expression clip held at the row's Expression, or
+/// the paperdoll's standing pause clip): rotations sampled, translations from the creature's rest.
+pub(crate) fn pose(
     clip: &Clip,
     time: f32,
     rest: Option<&crate::world::level::creature_spawn::ClipRest>,

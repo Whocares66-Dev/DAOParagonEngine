@@ -2,14 +2,19 @@ use super::dress::{Pair, Parts, dress};
 use super::target::{FigureTarget, SIZE};
 use crate::render::material::character::DaoCharacter;
 use crate::ui::gui::SharedTree;
-use crate::ui::portrait::{Rig, aim, copy_of, figure_camera, figure_meshes, gamma_target, light, stand_in_light};
+use crate::ui::portrait::{
+    Rig, aim, copy_of, figure_camera, figure_meshes, gamma_target, light, pose_sitter, reset_to_rest, stand_in_light,
+};
 use bevy::camera::Hdr;
 use bevy::camera::visibility::RenderLayers;
 use bevy::mesh::skinning::SkinnedMesh;
 use bevy::prelude::*;
+use paragon_assets::Clip;
 use paragon_core::gui::full_screen::Screen;
 use paragon_core::gui::portrait::{FAR, FOV, NEAR, Pose, framing};
 use paragon_data::tables::Tables;
+use std::collections::HashMap;
+use std::sync::Arc;
 
 /// The render layer of the copy (the portraits' is 1).
 const LAYER: usize = 2;
@@ -43,6 +48,13 @@ struct Copied {
     dressed: bool,
     aimed: bool,
     materials: Vec<Handle<DaoCharacter>>,
+    /// Lowercased bone/node name → cloned entity, used to reset and animate the standard standing pose.
+    bones: HashMap<String, Entity>,
+    /// Skeleton rest pose copied from the source figure so unkeyed bones never keep an in-world pose.
+    rest: Option<crate::world::level::creature_spawn::ClipRest>,
+    /// Standard standing idle clip (`PAUSE_ROW`, `anim_base` row 1), played on the real clock.
+    idle_clip: Option<Arc<Clip>>,
+    idle_time: f32,
 }
 
 /// What the view reads of the figures (a system takes sixteen parameters).
@@ -56,9 +68,12 @@ pub(super) struct Figures<'w, 's> {
     materials: Query<'w, 's, &'static MeshMaterial3d<DaoCharacter>>,
     standards: Query<'w, 's, (), With<MeshMaterial3d<StandardMaterial>>>,
     skins: Query<'w, 's, &'static SkinnedMesh>,
+    rests: Query<'w, 's, &'static crate::world::level::creature_spawn::ClipRest>,
+    clip_trees: Query<'w, 's, &'static crate::world::level::creature_spawn::ClipTree>,
     locals: Query<'w, 's, &'static mut Transform, Without<Rig>>,
     rigs: Query<'w, 's, &'static mut Transform, With<Rig>>,
     rig: Option<Res<'w, crate::ui::portrait::PortraitRig>>,
+    real_time: Option<Res<'w, Time<Real>>>,
     install: Res<'w, crate::world::level::Install>,
 }
 
@@ -127,9 +142,12 @@ pub(super) fn paperdoll(
         materials,
         standards,
         skins,
-        locals,
+        rests,
+        clip_trees,
+        mut locals,
         mut rigs,
         rig,
+        real_time,
         install,
     } = figures;
     // The camera and its light, made once; the camera's image is copied into the movies' texture (`copy_figure`).
@@ -186,6 +204,10 @@ pub(super) fn paperdoll(
             dressed: false,
             aimed: false,
             materials: Vec::new(),
+            bones: HashMap::new(),
+            rest: None,
+            idle_clip: None,
+            idle_time: 0.0,
         });
         info!("paperdoll: copy of {member}'s figure, {mesh_count} meshes");
         return;
@@ -210,7 +232,37 @@ pub(super) fn paperdoll(
             layer: LAYER,
         };
         (_, copy.materials) = dress(&mut commands, &parts, &mut characters, &pair, |material| material);
+        copy.bones = children
+            .iter_descendants(copy.entity)
+            .filter_map(|d| named.get(d).ok().map(|(n, _)| (n.as_str().to_ascii_lowercase(), d)))
+            .collect();
+        copy.rest = rests.get(root).ok().cloned();
+        let (appearance, gender) = clip_trees.get(root).ok().map_or_else(
+            || {
+                (
+                    rules.model_state(member).map_or(0, |m| m.appearance),
+                    paragon_core::world::creature::appearance::gender(rules.creature(member)),
+                )
+            },
+            |t| (t.appearance, t.gender),
+        );
+        copy.idle_clip = install
+            .0
+            .anim_clip(appearance, gender, crate::creature::clipset::PAUSE_ROW)
+            .and_then(|file| paragon_data::animation_clips::read_clip(&install.0, &file).ok());
+        // Clear any live in-world animation pose (mid-run, mid-swing, tilt) and pose the standard standing idle.
+        reset_to_rest(copy.rest.as_ref(), &copy.bones, &mut locals);
+        if let Some(clip) = &copy.idle_clip {
+            pose_sitter(clip, 0.0, copy.rest.as_ref(), &copy.bones, &mut locals);
+        }
         return;
+    }
+    if let Some(clip) = &copy.idle_clip {
+        let dt = real_time.as_deref().map_or(0.0, Time::delta_secs);
+        if clip.length > 0.0 {
+            copy.idle_time = (copy.idle_time + dt) % clip.length;
+        }
+        pose_sitter(clip, copy.idle_time, copy.rest.as_ref(), &copy.bones, &mut locals);
     }
     // The camera in front of the figure, looking at the middle of its height; the figure's turn (the constructor's 30
     // degrees, 0x007BFE10, then the buttons' and the drag's) is taken as the camera's about it.

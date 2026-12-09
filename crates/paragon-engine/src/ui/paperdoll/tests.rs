@@ -45,3 +45,66 @@ fn bind_to_movie_0x007bc600_with_a_movie_replaces_the_held_texture() {
     target.set_figure(Some(second));
     assert_eq!(target.0.lock().unwrap().figure, Some(second));
 }
+
+/// Cloning a moving character for the inventory paperdoll must reset any in-world body tilt and mid-action bone
+/// transforms back to skeleton rest + standing idle pose rather than freezing mid-run.
+#[test]
+fn reset_to_rest_and_pose_clears_mid_run_bone_transforms() {
+    use crate::ui::portrait::{Rig, pose_sitter, reset_to_rest};
+    use crate::world::level::creature_spawn::ClipRest;
+    use bevy::ecs::system::RunSystemOnce;
+    use std::collections::HashMap;
+
+    let mut world = World::new();
+    let body = world.spawn(Transform::from_rotation(Quat::from_rotation_x(0.45))).id();
+    let leg = world
+        .spawn(Transform {
+            translation: Vec3::new(9.0, 9.0, 9.0),
+            rotation: Quat::from_rotation_y(1.2),
+            scale: Vec3::ONE,
+        })
+        .id();
+    let spine = world.spawn(Transform::from_rotation(Quat::from_rotation_z(0.8))).id();
+
+    let mut rest_t = bevy::platform::collections::HashMap::default();
+    rest_t.insert("leg".to_owned(), Vec3::new(0.0, 0.0, 0.5));
+    rest_t.insert("spine".to_owned(), Vec3::new(0.0, 0.0, 1.0));
+    let mut rest_r = bevy::platform::collections::HashMap::default();
+    rest_r.insert("leg".to_owned(), Quat::IDENTITY);
+    rest_r.insert("spine".to_owned(), Quat::IDENTITY);
+    let rest = ClipRest(rest_t, Vec3::ONE, rest_r);
+
+    let bones = HashMap::from([
+        ("body".to_owned(), body),
+        ("leg".to_owned(), leg),
+        ("spine".to_owned(), spine),
+    ]);
+    let standing_rot = Quat::from_rotation_z(0.1).normalize();
+    let idle = paragon_assets::Clip {
+        length: 1.0,
+        additive: false,
+        is_override: false,
+        ignore_scale: false,
+        channels: vec![paragon_assets::ClipChannel {
+            node: "spine".to_owned(),
+            what: "rotation".to_owned(),
+            is_rotation: true,
+            keys: vec![(0.0, standing_rot.to_array())],
+        }],
+    };
+
+    world
+        .run_system_once(move |mut locals: Query<&mut Transform, Without<Rig>>| {
+            reset_to_rest(Some(&rest), &bones, &mut locals);
+            pose_sitter(&idle, 0.0, Some(&rest), &bones, &mut locals);
+        })
+        .unwrap();
+
+    assert_eq!(*world.get::<Transform>(body).unwrap(), Transform::IDENTITY);
+    assert_eq!(
+        world.get::<Transform>(leg).unwrap().translation,
+        Vec3::new(0.0, 0.0, 0.5)
+    );
+    assert_eq!(world.get::<Transform>(leg).unwrap().rotation, Quat::IDENTITY);
+    assert!((world.get::<Transform>(spine).unwrap().rotation.dot(standing_rot)).abs() > 0.9999);
+}
