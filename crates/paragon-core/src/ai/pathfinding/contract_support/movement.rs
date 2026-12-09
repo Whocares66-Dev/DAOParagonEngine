@@ -251,10 +251,9 @@ impl crate::ai::movement::frame_update::MovementAnimation<u8> for Clips {
         self.carried = false;
     }
     fn resume_loops(&mut self, _: &mut crate::ai::movement::anim_controller::MovementAnimController<u8>, _: bool) {}
-    fn enter_idle(&mut self, _: &u8) {
+    fn enter_idle(&mut self) {
         self.idles += 1;
     }
-    fn idle_after_stop(&mut self, _: &MovementController<u8>, _: Option<&u8>) {}
     fn play_loops(
         &mut self,
         _: &mut MovementController<u8>,

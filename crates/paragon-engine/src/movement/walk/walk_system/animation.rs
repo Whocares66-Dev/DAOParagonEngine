@@ -1,11 +1,11 @@
 //! Movement transitions, locomotion loops and the movement tree's animation weights.
 
-use crate::creature::clipset::ClipSet;
+use crate::creature::clipset::{ClipSet, MOVEMENT_ANIMATION, PAUSE_ROW};
 use crate::creature::root_motion::{RecordView, TransitionPlay};
 use crate::movement::transition::{ClipMotions, stop_clip_travel_left, stop_trigger_guard};
 use crate::movement::walk::start_stop::{
-    MoveClips, clear_transition, enter_start, enter_stop, hands_back_to_pause, move_nodes, next_animation_clip,
-    played_seconds, stop_row_of, transition_clip,
+    MoveClips, clear_transition, enter_start, enter_stop, next_animation_clip, played_seconds, stop_row_of,
+    transition_clip,
 };
 use crate::scripting::performer::MOVE_BLEND;
 use crate::world::level::hero::StrafeClips;
@@ -16,7 +16,7 @@ use paragon_core::ai::movement::frame_step::StopClip;
 use paragon_core::ai::movement::frame_update::MovementAnimation;
 use paragon_core::ai::movement::movement_controller::{MovementController, StandingTurn};
 use paragon_core::ai::movement::transition::{Held, Kind, TurnClip, enter_turn_in_place, turn_row};
-use paragon_core::ai::movement::{MoveFlags, MoveInput, MoveShare, move_rate};
+use paragon_core::ai::movement::{Motion, MoveFlags, MoveInput, MoveShare, move_rate};
 use paragon_core::animation::playing::PlayingRows;
 
 /// The movement controller of a creature with an animation graph.
@@ -54,21 +54,57 @@ pub(super) struct WalkerAnimation<'a, 'r, 'w, 's> {
     pub(super) combat: bool,
 }
 
+/// The creature's desired locomotion loop mode for the current frame, mutually exclusive by construction.
+#[derive(Clone, Copy)]
+enum LocomotionMode {
+    /// Standing still, stopping, or below the speed floor: no loop leaves should play.
+    None,
+    /// Walking, running, or leaning on the active stance's cycle leaves.
+    Cycles { main: AnimationNodeIndex, rate: f32 },
+    /// Strafing in combat toward a move target (`in_combat && move_target.is_some()`).
+    Strafe {
+        set: StrafeClips,
+        rate: f32,
+        weights: [f32; 6],
+    },
+}
+
 impl WalkerAnimation<'_, '_, '_, '_> {
-    fn enter_idle_if(
-        &mut self,
-        pause: Option<AnimationNodeIndex>,
-        should_enter: impl FnOnce(&ClipSet, AnimationNodeIndex) -> bool,
-    ) {
-        if let (Some(pause), Some(player), Some(transitions), Some(rows)) = (
-            pause,
-            self.player.as_deref_mut(),
-            self.transitions.as_deref_mut(),
-            self.rows.as_deref_mut(),
-        ) && should_enter(transitions, pause)
-            && let Some(active) = transitions.enter_idle(rows, player, pause, MOVE_BLEND)
-        {
-            active.repeat();
+    /// Whether `node` belongs to the active stance's cycle or lean leaves.
+    fn is_active_cycle_leaf(clips: &MoveClips, node: AnimationNodeIndex) -> bool {
+        clips.walk == Some(node)
+            || clips.run == Some(node)
+            || clips.run_lean.is_some_and(|(l, r)| l == node || r == node)
+    }
+
+    /// Walk/run cycle nodes of any alternate stance (exploring vs. fighting) that are not in the
+    /// active stance's `clips`: these can still be playing when `stance` swaps cycles mid-move.
+    fn other_stance_nodes(&self) -> [Option<AnimationNodeIndex>; 4] {
+        let mut out = [None; 4];
+        let mut count = 0;
+        if let Some(performer) = self.performer {
+            for stance in [performer.exploring, performer.fighting].into_iter().flatten() {
+                for node in [stance.walk, stance.run].into_iter().flatten().map(|(n, _)| n) {
+                    if Some(node) != self.clips.walk
+                        && Some(node) != self.clips.run
+                        && !out[..count].contains(&Some(node))
+                    {
+                        out[count] = Some(node);
+                        count += 1;
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Fades out an unwanted secondary leaf over `MOVE_BLEND`, or stops it directly when there is no `ClipSet`.
+fn release_or_stop(player: &mut AnimationPlayer, transitions: Option<&mut ClipSet>, node: AnimationNodeIndex) {
+    match transitions {
+        Some(clip_set) => clip_set.let_go(player, node, MOVE_BLEND),
+        None => {
+            player.stop(node);
         }
     }
 }
@@ -270,63 +306,63 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
         }
     }
 
-    fn enter_idle(&mut self, over: &AnimationNodeIndex) {
-        // `EnterIdle` (0x00A6ABF0): the pause over the movement tree (+0x13C 0, 0x00A6AC81), unless something else has
-        // taken the creature's clip meanwhile.
-        self.enter_idle_if(self.performer.map(|p| p.pause), |transitions, _| {
-            transitions.main() == Some(*over)
-        });
-    }
-
-    fn idle_after_stop(&mut self, _: &Controller, ended: Option<&AnimationNodeIndex>) {
-        // The controller's mode 1 (`EndTransition` 0x00A6BF70, `0xA6BCC0`: a stop with no clip is a crossfade to the
-        // idle, the Motion tree to 0 and the base idle back to 1) is the controller's own, whoever moved the creature:
-        // a follower's follow has no command whose arrival would play the pause.
-        let clips = self.clips;
-        let ended = ended.copied();
-        let pause = self.performer.map(|p| p.pause).or(clips.pause);
-        self.enter_idle_if(pause, |set, pause| {
-            // `EnterIdle` (0x00A6ABF0): the pause over the movement tree (+0x13C 0, 0x00A6AC81).
-            hands_back_to_pause(set.main(), pause, &move_nodes(&clips, ended))
-        });
+    fn enter_idle(&mut self) {
+        // `MovementAnimController::EnterIdle` (0x00A6ABF0): where the current animation is the movement tree
+        // (`rows.current() == MOVEMENT_ANIMATION`), play the pause over `MOVE_BLEND`; leave casts, swings,
+        // scripted rows, and an already-playing pause untouched.
+        let pause = self.performer.map(|p| p.pause).or(self.clips.pause);
+        if let (Some(pause), Some(player), Some(transitions), Some(rows)) = (
+            pause,
+            self.player.as_deref_mut(),
+            self.transitions.as_deref_mut(),
+            self.rows.as_deref_mut(),
+        ) && let Some(active) = transitions.enter_idle(rows, player, pause, MOVE_BLEND)
+        {
+            active.repeat();
+        }
     }
 
     fn play_loops(&mut self, controller: &mut Controller, input: MoveInput, flags: MoveFlags, ms: i32) {
+        let other_stance = self.other_stance_nodes();
+        let idle_pause = self.performer.map(|p| p.pause).or(self.clips.pause);
+        let strafe_clips = self.strafe_clips;
+        let clips = self.clips;
+        let (strafe, run, combat) = (self.strafe, self.run, self.combat);
+        let has_performer = self.performer.is_some();
         let Some(player) = self.player.as_deref_mut() else {
             return;
         };
         let mut transitions = self.transitions.as_deref_mut();
-        let mut rows = self.rows.as_deref_mut();
-        let clips = self.clips;
-        let (strafe, run, combat) = (self.strafe, self.run, self.combat);
+        let rows = self.rows.as_deref_mut();
         let cycle = if run { clips.run } else { clips.walk };
-        // The walk and run cycles (animmove, the engine's movement tree): both play at one rate from the speed, and
-        // weigh in by it: the run as speed over Game_RunSpeed once the speed is past the walk speed, the walk as the
-        // rest, so a creature accelerating passes through the two. The pause stops while they play. The speed the anim
-        // controller's readers take is the input's (+0x134, as `PushAnimInput` 0x00A63520 gave it after the
-        // controller's step: the speed and the slope factor as the step left them).
         let anim_speed = input.speed;
-        // The combat movement tree's strafe leaves weigh by the angle between the move direction and the facing while a
-        // move target holds (`ComputeMoveFlags` 0x00A6A0B0, `UpdateStrafeWeights` 0x00A6B9B0, `UpdatePlayRate`
-        // 0x00A6B5D0: the rate is the speed over Anim_CbtStrFSpeed); the run and walk cycles are let go.
-        let strafing = strafe.is_some() && controller.speed > 0.01;
-        let walking = controller.speed > 0.01 && cycle.is_some() && strafe.is_none();
         let rate = move_rate(
             anim_speed,
             (controller.walk_speed, controller.clip_speed),
             (controller.run_speed, controller.run_clip_speed),
         );
-        // The weights follow the speed, not the run flag (`UpdateMotionWeights` 0x00A6B7A0: Run = `ComputeRunBlend` of
-        // the speed, Walk the rest): a run that drops to a walk (state 2 to 1) slows at 8 m/s^2 and its run cycle fades
-        // out over the slowdown, the walk's fading in, not a pop. In combat the tree's one run leaf takes all (blend 1)
-        // whatever the flag, which the old rule kept. `UpdateMotionWeights` (0x00A6B7A0,
-        // `paragon_core::ai::movement::motion::update_motion_weights`): `paramRun` the run blend of the speed and the
-        // flags (0 while backward); for a forward move out of combat `walkf` and `runf` 1 - |lean| and the lean's
-        // sides, each set by name beside `paramRun` (Paragon's shares weigh the lean's by the run's weight).
-        // `ComputeRunLean` (0x00A6A9A0, core's `compute_run_lean`) answers with the lean controller only out of combat,
-        // with both lean clips, at the run speed (`IsRunSpeed` 0x00A69C70 of the animation's speed, the slope's cut
-        // included) and with no strafe bit, else 0; the lean is also reset on entering idle and stop (EnterIdle
-        // 0x00A6ABF0, 0x00A6AD50).
+
+        // Phase 1: determine the single mutually exclusive locomotion mode for this frame.
+        let mode = if controller.speed > 0.01 {
+            if let Some(set) = strafe {
+                let strafe_pair = (set.speed, set.clip_speed);
+                LocomotionMode::Strafe {
+                    set,
+                    rate: move_rate(anim_speed, strafe_pair, strafe_pair),
+                    weights: paragon_core::ai::strafe::weights(flags.strafe()),
+                }
+            } else if let Some(main) = cycle {
+                LocomotionMode::Cycles { main, rate }
+            } else {
+                LocomotionMode::None
+            }
+        } else {
+            LocomotionMode::None
+        };
+        let walking = matches!(mode, LocomotionMode::Cycles { .. });
+        let strafing = matches!(mode, LocomotionMode::Strafe { .. });
+
+        // Update movement tree weight tweens (`UpdateMotionWeights` 0x00A6B7A0 / `ComputeRunLean` 0x00A6A9A0).
         let lean_clips = clips.run_lean.is_some();
         let (walk_speed, run_speed) = (controller.walk_speed, controller.run_speed);
         let heading = controller.orientation.xy();
@@ -352,36 +388,67 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
         if set.reset_lean {
             controller.anim.lean_mut().reset();
         }
-        // In combat the tree's one run leaf takes all (blend 1) whatever the flag; a creature with a walk alone walks.
         let blended = clips.walk.is_some() && clips.run.is_some() && clips.walk != clips.run && (run || !combat);
         let run_target = if flags.backward || blended || run { set.run } else { 1.0 };
-        // The controller's `SetNodeWeight`s at 4 a second (blend 4.0, 0x00ADEF1C; core's `MoveTweens`), each a tween
-        // the tree steps every frame (`step_move_weights`): a lean collapsing or a run dropping to a walk fades over
-        // the quarter second, its clip playing on while it has weight. A weight not set this frame (a move not forward
-        // sets no `runf`; one in combat no lean) goes on to the target it last had. A creature not walking sets none (a
-        // stop, mode 8); idle with the tree faded zeroes them (`DeactivateWhenFaded` 0x00A69DF0), and the next walk
-        // begins at its targets.
         controller
             .anim
             .set_move_weights(walking, run_target, set.run_forward, set.run_lean);
-        // The weights as the tree has them now, before this frame's step: a clip is played while its weight or the one
-        // it was just given is above 0.
         let now = controller.anim.weights().unwrap_or_default();
         let (left_target, right_target) = set.run_lean.unwrap_or((0.0, 0.0));
-        // The cycles' shares (they total 1 while leaning) are the tree's weights after its step, which
-        // `step_move_weights` gives the clip set from what is recorded here. The clip set weighs the others relative to
-        // the main clip's, which the fades leave what they leave (ClipSet::set_shares; the exe's own weights are
-        // absolute; review of #368, finding 2). The strafe's leaves are not the tree's tweens and go in as they are.
+        let run_weight = now.run.max(run_target);
+
         let mut shares = [(AnimationNodeIndex::new(0), 0.0); 6];
         let mut share_count = 0;
         let mut phase: Option<f32> = None;
-        // The loops still playing when the creature no longer walks: the group `StopLeafClips` (0x00A69AA0) stops. A
-        // loop out of weight while the creature walks on is only stopped: the exe plays it on at no weight and calls no
-        // `StopClipGroup`, so its sounds are kept.
-        // The movement tree has two lean leaves, a walk and a run.
-        let mut leaves = [AnimationNodeIndex::new(0); 4];
-        let mut leaf_count = 0;
-        let run_weight = now.run.max(run_target);
+
+        // Phase 2: reconcile `ClipSet::main` against `mode` before cleaning up leaves so any
+        // crossfade between strafe, cycles, stance switches, or idle marks the outgoing main clip
+        // `releasing` over `MOVE_BLEND`.
+        if let (Some(clip_set), Some(rows)) = (transitions.as_deref_mut(), rows) {
+            let locomotion_owns_main = rows.current() == MOVEMENT_ANIMATION || rows.current() == PAUSE_ROW;
+            match mode {
+                LocomotionMode::Strafe { set, .. } if locomotion_owns_main => {
+                    if clip_set.main() != Some(set.nodes[0]) {
+                        clip_set.play_movement(rows, player, set.nodes[0], MOVE_BLEND).repeat();
+                    }
+                }
+                LocomotionMode::Cycles { main, rate } if locomotion_owns_main => {
+                    if !clip_set.main().is_some_and(|m| Self::is_active_cycle_leaf(&clips, m)) {
+                        let seek = (!player.is_playing_animation(main))
+                            .then(|| *phase.get_or_insert_with(|| controller.anim.restart_loops_phase()));
+                        let active = clip_set
+                            .play_movement(rows, player, main, MOVE_BLEND)
+                            .repeat()
+                            .set_speed(rate);
+                        if let Some(at) = seek {
+                            active.set_seek_time(at);
+                        }
+                    }
+                }
+                LocomotionMode::None
+                    if controller.motion == Motion::Idle
+                        && controller.anim.held().is_none()
+                        && let Some(pause) = idle_pause
+                        && let Some(active) = clip_set.enter_idle(rows, player, pause, MOVE_BLEND) =>
+                {
+                    active.repeat();
+                }
+                _ => {}
+            }
+        }
+
+        // Phase 3 & 4: start/update every desired leaf for `mode` and uniformly stop or release
+        // every unwanted locomotion leaf (active stance cycles/leans, alternate stance cycles, and
+        // all 6 strafe leaves).
+        let mut stopped = [AnimationNodeIndex::new(0); 14];
+        let mut stopped_count = 0;
+        let mut queue_stop = |node: AnimationNodeIndex| {
+            if !stopped[..stopped_count].contains(&node) {
+                stopped[stopped_count] = node;
+                stopped_count += 1;
+            }
+        };
+
         let lean_leaves = clips.run_lean.into_iter().flat_map(|(left, right)| {
             [
                 (
@@ -408,76 +475,75 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
             });
         for (node, wanted, share, seek_phase) in lean_leaves.chain(cycle_leaves) {
             if wanted {
-                // The loops restart together, at the phase a clip's event 26 left (`StartLeafClips` 0x00A69AD0).
                 let seek = (seek_phase && !player.is_playing_animation(node))
                     .then(|| *phase.get_or_insert_with(|| controller.anim.restart_loops_phase()));
                 if ensure_looping(player, node, rate, seek) {
                     controller.anim.add_share(node, share);
                 }
             } else if player.is_playing_animation(node) && !is_releasing(transitions.as_deref(), node) {
-                if walking {
-                    player.stop(node);
-                } else if !leaves[..leaf_count].contains(&node) {
-                    leaves[leaf_count] = node;
-                    leaf_count += 1;
-                }
-            }
-        }
-        // The movement over, its loops stop together as `StopLeafClips` (0x00A69AA0) stops the tree's leaves, the
-        // sounds their events kept let go (`StopClipGroup` 0x00A60740).
-        let leaves = &leaves[..leaf_count];
-        if !leaves.is_empty() {
-            match transitions.as_deref_mut() {
-                Some(set) => set.stop_clip_group(player, leaves),
-                None => {
-                    for &node in leaves {
+                match mode {
+                    LocomotionMode::Cycles { .. } => {
                         player.stop(node);
                     }
+                    LocomotionMode::Strafe { .. } => release_or_stop(player, transitions.as_deref_mut(), node),
+                    LocomotionMode::None => queue_stop(node),
                 }
             }
         }
-        if let Some(set) = strafe {
-            // `UpdateStrafeWeights` (0x00A6B9B0) reads the flags' strafe bits and weight (`ComputeMoveFlags`
-            // 0x00A6A0B0: the angle between the move direction, +0xF0, and the facing).
-            let weights = paragon_core::ai::strafe::weights(flags.strafe());
-            // `UpdatePlayRate` (0x00A6B5D0) with the strafe byte set: `ComputePlayRate` (0x00A6AA70) of the input's
-            // speed over Anim_CbtStrFSpeed (+0x28, 0x00A6AA7F), its two speeds the one combat speed (+0x38) and so no
-            // span.
-            let strafe_pair = (set.speed, set.clip_speed);
-            let strafe_rate = move_rate(anim_speed, strafe_pair, strafe_pair);
-            if strafing
-                && let Some(clip_set) = transitions.as_deref_mut()
-                && let Some(rows) = rows.as_deref_mut()
-            {
-                // The first leaf is the main clip: the others weigh against it (`ClipSet`'s shares).
-                if clip_set.main() != Some(set.nodes[0]) {
-                    clip_set.play_movement(rows, player, set.nodes[0], MOVE_BLEND).repeat();
+
+        for node in other_stance.into_iter().flatten() {
+            if player.is_playing_animation(node) && !is_releasing(transitions.as_deref(), node) {
+                match mode {
+                    LocomotionMode::None => queue_stop(node),
+                    LocomotionMode::Cycles { .. } | LocomotionMode::Strafe { .. } => {
+                        release_or_stop(player, transitions.as_deref_mut(), node);
+                    }
                 }
             }
-            for (i, (&node, weight)) in set.nodes.iter().zip(weights).enumerate() {
-                if strafing && (weight > 0.0 || i == 0) {
-                    if ensure_looping(player, node, strafe_rate, None) {
-                        shares[share_count] = (node, weight);
-                        share_count += 1;
-                    }
-                } else if player.is_playing_animation(node) && !is_releasing(transitions.as_deref(), node) {
-                    // Out of the strafe: the controller fades the tree's leaves out at its blend as the movement
-                    // tree's are (0x00A6B6C0; `ClipSet::let_go`, as a stop clip's play lets the stride go), the main
-                    // clip back to the cycle that moves it, the others let go beside it.
-                    if let Some(clip_set) = transitions.as_deref_mut() {
-                        if i == 0
-                            && clip_set.main() == Some(node)
-                            && let Some(cycle) = cycle
-                            && let Some(rows) = rows.as_deref_mut()
-                        {
-                            clip_set
-                                .play_movement(rows, player, cycle, MOVE_BLEND)
-                                .repeat()
-                                .set_speed(rate);
-                        } else {
-                            clip_set.let_go(player, node, MOVE_BLEND);
+        }
+
+        if let Some(set) = strafe_clips {
+            match mode {
+                LocomotionMode::Strafe {
+                    rate: strafe_rate,
+                    weights,
+                    ..
+                } => {
+                    for (i, (&node, weight)) in set.nodes.iter().zip(weights).enumerate() {
+                        if weight > 0.0 || i == 0 {
+                            if ensure_looping(player, node, strafe_rate, None) {
+                                shares[share_count] = (node, weight);
+                                share_count += 1;
+                            }
+                        } else if player.is_playing_animation(node) && !is_releasing(transitions.as_deref(), node) {
+                            release_or_stop(player, transitions.as_deref_mut(), node);
                         }
-                    } else {
+                    }
+                }
+                LocomotionMode::Cycles { .. } => {
+                    for &node in &set.nodes {
+                        if player.is_playing_animation(node) && !is_releasing(transitions.as_deref(), node) {
+                            release_or_stop(player, transitions.as_deref_mut(), node);
+                        }
+                    }
+                }
+                LocomotionMode::None => {
+                    for &node in &set.nodes {
+                        if player.is_playing_animation(node) && !is_releasing(transitions.as_deref(), node) {
+                            queue_stop(node);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Stop non-releasing locomotion leaves together (`StopLeafClips` 0x00A69AA0 / `StopClipGroup` 0x00A60740).
+        let stopped = &stopped[..stopped_count];
+        if !stopped.is_empty() {
+            match transitions.as_deref_mut() {
+                Some(set) => set.stop_clip_group(player, stopped),
+                None => {
+                    for &node in stopped {
                         player.stop(node);
                     }
                 }
@@ -488,7 +554,7 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
         if let Some(pause) = clips.pause {
             if walking || strafing {
                 player.stop(pause);
-            } else if self.performer.is_none() && !player.is_playing_animation(pause) {
+            } else if !has_performer && !player.is_playing_animation(pause) {
                 player.play(pause).repeat();
             }
         }
@@ -666,5 +732,307 @@ mod tree_weight_tests {
             "a zero-dt frame does not dirty a fading walker"
         );
         assert!(world.get::<Walker>(fading).is_some());
+    }
+}
+
+#[cfg(test)]
+mod strafe_and_stance_handoff_tests {
+    use super::*;
+    use crate::scripting::performer::{Performer, Stance};
+    use bevy::ecs::world::CommandQueue;
+    use bevy::platform::collections::HashMap;
+    use paragon_core::ai::movement::anim_controller::Mode;
+
+    const PAUSE_EXP: usize = 1;
+    const WALK_EXP: usize = 2;
+    const RUN_EXP: usize = 3;
+    const PAUSE_CBT: usize = 4;
+    const RUN_CBT: usize = 5;
+    const STRAFE: [usize; 6] = [10, 11, 12, 13, 14, 15];
+    const CAST: usize = 20;
+
+    fn node(i: usize) -> AnimationNodeIndex {
+        AnimationNodeIndex::new(i)
+    }
+
+    fn forward_flags() -> MoveFlags {
+        MoveFlags {
+            forward: true,
+            ..MoveFlags::NONE
+        }
+    }
+
+    fn strafe_clips() -> StrafeClips {
+        StrafeClips {
+            nodes: STRAFE.map(node),
+            speed: 2.5,
+            clip_speed: 2.5,
+        }
+    }
+
+    fn make_performer(in_combat: bool) -> Performer {
+        let exploring = Stance {
+            pause: node(PAUSE_EXP),
+            walk: Some((node(WALK_EXP), 1.0)),
+            speed: 1.54,
+            clip_speed: 1.54,
+            run: Some((node(RUN_EXP), 1.0)),
+            run_speed: 6.0,
+            run_clip_speed: 3.62,
+        };
+        let fighting = Stance {
+            pause: node(PAUSE_CBT),
+            walk: Some((node(RUN_CBT), 1.0)),
+            speed: 4.66,
+            clip_speed: 2.33,
+            run: Some((node(RUN_CBT), 1.0)),
+            run_speed: 4.66,
+            run_clip_speed: 2.33,
+        };
+        let active = if in_combat { fighting } else { exploring };
+        let mut p = Performer::new(active.pause, HashMap::default());
+        p.exploring = Some(exploring);
+        p.fighting = Some(fighting);
+        p.walk = active.walk;
+        p.run = active.run;
+        p
+    }
+
+    fn move_clips(in_combat: bool) -> MoveClips {
+        if in_combat {
+            MoveClips {
+                walk: Some(node(RUN_CBT)),
+                run: Some(node(RUN_CBT)),
+                pause: Some(node(PAUSE_CBT)),
+                run_lean: None,
+            }
+        } else {
+            MoveClips {
+                walk: Some(node(WALK_EXP)),
+                run: Some(node(RUN_EXP)),
+                pause: Some(node(PAUSE_EXP)),
+                run_lean: None,
+            }
+        }
+    }
+
+    struct Rig {
+        controller: Controller,
+        player: AnimationPlayer,
+        transitions: ClipSet,
+        rows: PlayingRows,
+        performer: Performer,
+        motions: ClipMotions,
+        root: RecordView,
+    }
+
+    impl Rig {
+        fn new(in_combat: bool) -> Self {
+            let controller = Controller {
+                walk_speed: 1.54,
+                clip_speed: 1.54,
+                run_speed: 6.0,
+                run_clip_speed: 3.62,
+                ..Default::default()
+            };
+            Self {
+                controller,
+                player: AnimationPlayer::default(),
+                transitions: ClipSet::new(),
+                rows: PlayingRows::default(),
+                performer: make_performer(in_combat),
+                motions: ClipMotions::default(),
+                root: RecordView::default(),
+            }
+        }
+
+        fn step_loops(&mut self, in_combat: bool, has_target: bool, speed: f32, flags: MoveFlags) {
+            self.controller.speed = speed;
+            self.performer = make_performer(in_combat);
+            let strafe_all = Some(strafe_clips());
+            let strafe_active = strafe_all.filter(|_| in_combat && has_target);
+            let input = MoveInput {
+                speed,
+                ..Default::default()
+            };
+            let mut world = World::new();
+            let entity = world.spawn_empty().id();
+            let mut queue = CommandQueue::default();
+            let mut commands = Commands::new(&mut queue, &world);
+            let mut anim = WalkerAnimation {
+                commands: &mut commands,
+                entity,
+                at: Transform::IDENTITY,
+                install: None,
+                tree: None,
+                performer: Some(&self.performer),
+                motions: &mut self.motions,
+                player: Some(&mut self.player),
+                transitions: Some(&mut self.transitions),
+                rows: Some(&mut self.rows),
+                root: &mut self.root,
+                clips: move_clips(in_combat),
+                strafe_clips: strafe_all,
+                strafe: strafe_active,
+                in_combat,
+                run: self.controller.running,
+                combat: in_combat,
+            };
+            anim.play_loops(&mut self.controller, input, flags, 16);
+        }
+
+        fn run_enter_idle(&mut self, in_combat: bool) {
+            self.performer = make_performer(in_combat);
+            let strafe_all = Some(strafe_clips());
+            let mut world = World::new();
+            let entity = world.spawn_empty().id();
+            let mut queue = CommandQueue::default();
+            let mut commands = Commands::new(&mut queue, &world);
+            let mut anim = WalkerAnimation {
+                commands: &mut commands,
+                entity,
+                at: Transform::IDENTITY,
+                install: None,
+                tree: None,
+                performer: Some(&self.performer),
+                motions: &mut self.motions,
+                player: Some(&mut self.player),
+                transitions: Some(&mut self.transitions),
+                rows: Some(&mut self.rows),
+                root: &mut self.root,
+                clips: move_clips(in_combat),
+                strafe_clips: strafe_all,
+                strafe: None,
+                in_combat,
+                run: self.controller.running,
+                combat: in_combat,
+            };
+            anim.enter_idle();
+        }
+    }
+
+    /// When a creature strafing in combat loses its move target (e.g. target dies) and stops,
+    /// `enter_idle` and `play_loops` must hand `ClipSet::main` back to the pause and stop or
+    /// release every strafe leaf instead of looping `strafe.nodes[0]` forever.
+    #[test]
+    fn strafing_creature_stopping_after_losing_target_returns_to_pause() {
+        let mut rig = Rig::new(true);
+        rig.controller.set_state(Motion::Moving);
+        rig.controller.anim.set_mode(Mode::Motion);
+        let flags = MoveFlags {
+            forward: true,
+            strafe_left: true,
+            strafe_weight: 0.5,
+            ..MoveFlags::NONE
+        };
+        rig.step_loops(true, true, 2.0, flags);
+        assert_eq!(rig.transitions.main(), Some(node(STRAFE[0])));
+        assert!(rig.player.is_playing_animation(node(STRAFE[0])));
+        assert!(rig.player.is_playing_animation(node(STRAFE[1])));
+
+        // Target dies and combat ends: move_target clears, speed drops to 0, motion goes idle.
+        rig.controller.set_state(Motion::Idle);
+        rig.run_enter_idle(false);
+        rig.step_loops(false, false, 0.0, MoveFlags::NONE);
+
+        assert_eq!(
+            rig.transitions.main(),
+            Some(node(PAUSE_EXP)),
+            "main clip hands back from strafe leaf to exploring pause"
+        );
+        assert!(
+            rig.transitions.is_releasing(node(STRAFE[0])),
+            "outgoing strafe main leaf fades out over MOVE_BLEND"
+        );
+        assert!(
+            !rig.player.is_playing_animation(node(STRAFE[1])),
+            "secondary strafe leaf stops with the movement group"
+        );
+    }
+
+    /// Leaving strafe while still moving (target dies or combat ends mid-walk) hands `ClipSet::main`
+    /// over to the active walk/run cycle and releases all strafe leaves.
+    #[test]
+    fn leaving_strafe_while_moving_hands_off_to_walk_cycle() {
+        let mut rig = Rig::new(true);
+        rig.controller.set_state(Motion::Moving);
+        rig.controller.running = false;
+        let strafe_flags = MoveFlags {
+            forward: true,
+            strafe_right: true,
+            strafe_weight: 0.5,
+            ..MoveFlags::NONE
+        };
+        rig.step_loops(true, true, 2.0, strafe_flags);
+        assert_eq!(rig.transitions.main(), Some(node(STRAFE[0])));
+        assert!(rig.player.is_playing_animation(node(STRAFE[2])));
+
+        // Combat ends while still walking forward.
+        rig.step_loops(false, false, 1.54, forward_flags());
+
+        assert_eq!(
+            rig.transitions.main(),
+            Some(node(WALK_EXP)),
+            "main clip transitions from strafe leaf to exploring walk cycle"
+        );
+        assert!(rig.player.is_playing_animation(node(WALK_EXP)));
+        assert!(rig.transitions.is_releasing(node(STRAFE[0])));
+        assert!(rig.transitions.is_releasing(node(STRAFE[2])));
+    }
+
+    /// A `hard_stop` (which zeroes speed and puts both controller and anim mode to `Idle` directly)
+    /// must still stop strafe leaves and return `main` to `pause` when no non-movement clip took over,
+    /// without interrupting an active cast or swing.
+    #[test]
+    fn hard_stop_returns_strafe_to_pause_but_leaves_cast_alone() {
+        let mut rig = Rig::new(true);
+        rig.controller.set_state(Motion::Moving);
+        rig.step_loops(true, true, 2.0, forward_flags());
+        assert_eq!(rig.transitions.main(), Some(node(STRAFE[0])));
+
+        // Hard stop while idle with no replacement clip.
+        rig.controller.hard_stop();
+        rig.step_loops(true, false, 0.0, MoveFlags::NONE);
+        assert_eq!(rig.transitions.main(), Some(node(PAUSE_CBT)));
+        assert!(rig.transitions.is_releasing(node(STRAFE[0])));
+
+        // Now start strafing again, then start a cast clip before stopping.
+        rig.controller.set_state(Motion::Moving);
+        rig.step_loops(true, true, 2.0, forward_flags());
+        rig.transitions
+            .play(&mut rig.rows, &mut rig.player, 120, node(CAST), MOVE_BLEND);
+        rig.controller.hard_stop();
+        rig.step_loops(true, false, 0.0, MoveFlags::NONE);
+        assert_eq!(
+            rig.transitions.main(),
+            Some(node(CAST)),
+            "an active cast clip must not be overwritten by pause"
+        );
+    }
+
+    /// Switching stance (combat <-> exploring) mid-run hands `main` to the new stance's cycle and
+    /// stops/releases the old stance's cycle instead of leaving it orphaned.
+    #[test]
+    fn stance_switch_mid_run_releases_previous_stance_cycle() {
+        let mut rig = Rig::new(true);
+        rig.controller.set_state(Motion::Moving);
+        rig.controller.running = true;
+        // Moving in combat without a move target: main is combat run.
+        rig.transitions
+            .play_movement(&mut rig.rows, &mut rig.player, node(RUN_CBT), MOVE_BLEND)
+            .repeat();
+        rig.step_loops(true, false, 4.66, forward_flags());
+        assert_eq!(rig.transitions.main(), Some(node(RUN_CBT)));
+
+        // Combat ends while still running.
+        rig.step_loops(false, false, 6.0, forward_flags());
+        assert_eq!(rig.transitions.main(), Some(node(RUN_EXP)));
+        assert!(rig.transitions.is_releasing(node(RUN_CBT)));
+
+        // Then stops: returns to exploring pause cleanly.
+        rig.controller.set_state(Motion::Idle);
+        rig.run_enter_idle(false);
+        rig.step_loops(false, false, 0.0, MoveFlags::NONE);
+        assert_eq!(rig.transitions.main(), Some(node(PAUSE_EXP)));
     }
 }

@@ -481,8 +481,7 @@ impl MovementAnimation<()> for Stage {
     }
     fn clear_transition(&mut self, _: &Held<()>) {}
     fn resume_loops(&mut self, _: &mut crate::ai::movement::anim_controller::MovementAnimController<()>, _: bool) {}
-    fn enter_idle(&mut self, _: &()) {}
-    fn idle_after_stop(&mut self, _: &MovementController<()>, _: Option<&()>) {}
+    fn enter_idle(&mut self) {}
     fn play_loops(&mut self, _: &mut MovementController<()>, _: MoveInput, _: MoveFlags, _: i32) {}
 }
 

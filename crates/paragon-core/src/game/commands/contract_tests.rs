@@ -430,10 +430,7 @@ impl MovementAnimation<()> for StageClips {
         self.stop = None;
     }
     fn resume_loops(&mut self, _: &mut crate::ai::movement::anim_controller::MovementAnimController<()>, _: bool) {}
-    fn enter_idle(&mut self, _: &()) {
-        self.stop = None;
-    }
-    fn idle_after_stop(&mut self, _: &MovementController<()>, _: Option<&()>) {
+    fn enter_idle(&mut self) {
         self.stop = None;
     }
     /// The cycles name the stop clip while the controller moves on them.

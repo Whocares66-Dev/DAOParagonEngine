@@ -46,25 +46,6 @@ pub(super) struct MoveClips {
 /// A transition clip found for a creature: its node, its `.gad` and its totals.
 type TransitionClip = (AnimationNodeIndex, Arc<paragon_assets::Gad>, GadTotals);
 
-/// The nodes the move plays as the main clip or beside it: the walk and run cycles, the run's lean pair (`clips`) and
-/// the transition clip that ended this frame (a start whose path ended under it, with no stop clip named, leaves it the
-/// main clip, played out and held on its last pose).
-pub(super) fn move_nodes(clips: &MoveClips, ended: Option<AnimationNodeIndex>) -> [Option<AnimationNodeIndex>; 5] {
-    let [left, right] = clips.run_lean.map_or([None; 2], |(l, r)| [Some(l), Some(r)]);
-    [clips.walk, clips.run, ended, left, right]
-}
-
-/// Whether a move that has ended with no clip held leaves the pause to be played: the main clip is one of the move's
-/// own (a cycle that is no longer played, so that the pose would stay where it was), not the pause already nor a clip a
-/// command plays (a cast, a scripted animation), which the creature's commands hand back from.
-pub(super) fn hands_back_to_pause(
-    main: Option<AnimationNodeIndex>,
-    pause: AnimationNodeIndex,
-    moves: &[Option<AnimationNodeIndex>],
-) -> bool {
-    main.is_some_and(|m| m != pause && moves.contains(&main))
-}
-
 /// `MovementAnimController::ClearTransition` (0x00A6A2B0) for the clip `held`, which the controller has let go of (with
 /// none held, +0x5C 0, nothing is done, 0x00A6A2B8: core's update does not call this). The root motion is reset only
 /// when its clip is the held row (0x00A6A2CA; a root motion of another clip, a swing's or a victim's, is left to run),
@@ -315,37 +296,6 @@ pub(super) fn set_offsets(events: TransitionEvents<SetOffset>, mut walkers: Tran
         if let Some((_, mut walker)) = walkers.get_mut(event.entity) {
             walker.anim.on_set_offset(&event.text);
         }
-    }
-}
-
-#[cfg(test)]
-mod physics_tests {
-
-    use super::*;
-
-    /// A move that ends with its cycle the main clip hands to the pause; a pause already, a command's clip or no clip
-    /// do not.
-    #[test]
-    fn a_move_ending_on_its_cycle_hands_back_to_the_pause() {
-        let n = AnimationNodeIndex::new;
-        let (pause, walk, run, lean, cast) = (n(1), n(2), n(3), n(4), n(5));
-        let moves = [Some(walk), Some(run), Some(lean)];
-        assert!(hands_back_to_pause(Some(walk), pause, &moves));
-        assert!(hands_back_to_pause(Some(lean), pause, &moves));
-        assert!(!hands_back_to_pause(Some(pause), pause, &moves));
-        assert!(!hands_back_to_pause(Some(cast), pause, &moves));
-        assert!(!hands_back_to_pause(None, pause, &moves));
-        // A start clip whose path ended under it, no stop clip named: the clip that ended is the main one, held on its
-        // last pose.
-        let start = n(6);
-        let clips = MoveClips::default();
-        assert!(move_nodes(&clips, Some(start)).contains(&Some(start)));
-        assert!(hands_back_to_pause(
-            Some(start),
-            pause,
-            &move_nodes(&clips, Some(start))
-        ));
-        assert!(!hands_back_to_pause(Some(start), pause, &move_nodes(&clips, None)));
     }
 }
 

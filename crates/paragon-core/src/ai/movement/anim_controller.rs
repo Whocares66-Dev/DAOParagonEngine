@@ -176,8 +176,11 @@ impl<N> MovementAnimController<N> {
     /// start goes to the loops, a stop or a turn to the pause, and the clip is answered for the host to fade; in the
     /// pause or the loops, nothing.
     pub fn let_go(&mut self) -> Option<Held<N>> {
-        let Mode::Transition(held) = std::mem::take(&mut self.mode) else {
+        if !matches!(self.mode, Mode::Transition(_)) {
             return None;
+        }
+        let Mode::Transition(held) = std::mem::take(&mut self.mode) else {
+            unreachable!();
         };
         if held.kind == Kind::Start {
             self.mode = Mode::Motion;
