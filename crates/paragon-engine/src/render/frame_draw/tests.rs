@@ -174,13 +174,14 @@ fn frame_effects_run_before_bevy_dithering_and_ui() {
 #[test]
 fn frame_effects_run_after_bevy_bloom_and_before_tonemapping() {
     use bevy::ecs::schedule::IntoSystemSet;
+    use bevy::post_process::dof::DepthOfFieldGlobalBindGroup;
 
-    fn depth_of_field() {}
+    fn depth_of_field(_: Res<DepthOfFieldGlobalBindGroup>) {}
 
-    let mut schedule = Schedule::new(Core3d);
+    let mut schedule = Core3d::base_schedule();
     schedule.add_build_pass(OrderFrameEffectsAfterDof);
     // Register `frame_effects` BEFORE `depth_of_field` to prove the build pass enforces the edge
-    // regardless of insertion order.
+    // regardless of insertion order and without relying on `bevy/debug` system names.
     schedule.add_systems((
         crate::render::gtao::gtao_pass
             .before(bevy::post_process::bloom::bloom)
@@ -201,28 +202,168 @@ fn frame_effects_run_after_bevy_bloom_and_before_tonemapping() {
             .in_set(Core3dSystems::PostProcess),
         bevy::ui_render::ui_pass.after(Core3dSystems::PostProcess),
     ));
-    schedule.initialize(&mut World::new()).expect("valid Core3d schedule");
-    let index = |set| {
-        let systems = schedule.graph().systems_in_set(set).unwrap();
-        schedule
-            .systems()
-            .unwrap()
-            .position(|(key, _)| systems.contains(&key))
-            .unwrap()
-    };
-    let gtao = index(crate::render::gtao::gtao_pass.into_system_set().intern());
-    let bloom = index(bevy::post_process::bloom::bloom.into_system_set().intern());
-    let dof = index(depth_of_field.into_system_set().intern());
-    let scene = index(frame_effects.into_system_set().intern());
-    let tone = index(tonemapping.into_system_set().intern());
-    let smaa = index(bevy::anti_alias::smaa::smaa.into_system_set().intern());
-    let cas = index(
+    let mut world = World::new();
+    let meta = schedule
+        .initialize(&mut world)
+        .expect("valid Core3d schedule")
+        .expect("build metadata");
+    let key_of = |set| *schedule.graph().systems_in_set(set).unwrap().iter().next().unwrap();
+    let dof_key = key_of(depth_of_field.into_system_set().intern());
+    let effects_key = key_of(frame_effects.into_system_set().intern());
+    assert!(
+        meta.edges_added_by_build_passes.contains(&(dof_key, effects_key)),
+        "OrderFrameEffectsAfterDof must add an explicit (depth_of_field -> frame_effects) edge"
+    );
+
+    let index = |key| schedule.systems().unwrap().position(|(k, _)| k == key).unwrap();
+    let gtao = index(key_of(crate::render::gtao::gtao_pass.into_system_set().intern()));
+    let bloom = index(key_of(bevy::post_process::bloom::bloom.into_system_set().intern()));
+    let dof = index(dof_key);
+    let scene = index(effects_key);
+    let tone = index(key_of(tonemapping.into_system_set().intern()));
+    let smaa = index(key_of(bevy::anti_alias::smaa::smaa.into_system_set().intern()));
+    let cas = index(key_of(
         bevy::anti_alias::contrast_adaptive_sharpening::cas
             .into_system_set()
             .intern(),
-    );
-    let ui = index(bevy::ui_render::ui_pass.into_system_set().intern());
+    ));
+    let ui = index(key_of(bevy::ui_render::ui_pass.into_system_set().intern()));
     assert!(gtao < bloom && bloom < dof && dof < scene && scene < tone && tone < smaa && smaa < cas && cas < ui);
+}
+
+#[test]
+fn real_bevy_dof_plugin_is_strictly_ordered_before_frame_effects() {
+    use bevy::app::SubApp;
+    use bevy::core_pipeline::upscaling::upscaling;
+    use bevy::ecs::schedule::IntoSystemSet;
+    use bevy::post_process::bloom::BloomPlugin;
+    use bevy::post_process::dof::DepthOfFieldPlugin;
+
+    // Build a real RenderApp sub-app with Bevy's actual `DepthOfFieldPlugin` (where `depth_of_field`
+    // is `pub(crate)`) alongside `FrameDrawPlugin`'s build pass and verify the explicit DAG edge.
+    let mut app = App::new();
+    app.add_plugins((
+        bevy::app::TaskPoolPlugin::default(),
+        bevy::asset::AssetPlugin::default(),
+    ));
+    let mut render_sub_app = SubApp::new();
+    render_sub_app.add_schedule(Core3d::base_schedule());
+    render_sub_app.add_systems(
+        Core3d,
+        (
+            tonemapping.in_set(Core3dSystems::PostProcess),
+            upscaling.after(Core3dSystems::PostProcess),
+            bevy::ui_render::ui_pass
+                .after(Core3dSystems::PostProcess)
+                .before(upscaling),
+            crate::render::gtao::gtao_pass
+                .before(bevy::post_process::bloom::bloom)
+                .in_set(Core3dSystems::PostProcess),
+            crate::ui::gui::frame::interface_over_frame
+                .after(Core3dSystems::PostProcess)
+                .after(bevy::ui_render::ui_pass)
+                .before(upscaling),
+        ),
+    );
+    app.insert_sub_app(RenderApp, render_sub_app);
+    // Register `FrameDrawPlugin`'s Core3d pass and system BEFORE `DepthOfFieldPlugin` to prove
+    // ordering does not depend on plugin registration order or `bevy/debug` system names.
+    app.sub_app_mut(RenderApp)
+        .edit_schedule(Core3d, |schedule| {
+            schedule.add_build_pass(OrderFrameEffectsAfterDof);
+        })
+        .add_systems(Core3d, frame_effect_systems());
+    app.add_plugins((BloomPlugin, DepthOfFieldPlugin));
+
+    let world = app.sub_app_mut(RenderApp).world_mut();
+    let mut schedule = world
+        .resource_mut::<Schedules>()
+        .remove(Core3d)
+        .expect("Core3d schedule");
+    let meta = schedule
+        .initialize(world)
+        .expect("valid real Core3d schedule")
+        .expect("build metadata");
+    let effects_key = *schedule
+        .graph()
+        .systems_in_set(frame_effects.into_system_set().intern())
+        .expect("frame_effects registered")
+        .iter()
+        .next()
+        .unwrap();
+    let dof_edges: Vec<_> = meta
+        .edges_added_by_build_passes
+        .iter()
+        .copied()
+        .filter(|&(_, to)| to == effects_key)
+        .collect();
+    assert_eq!(
+        dof_edges.len(),
+        1,
+        "OrderFrameEffectsAfterDof must add exactly one explicit (depth_of_field -> frame_effects) edge"
+    );
+    let dof_key = dof_edges[0].0;
+    let index = |key| schedule.systems().unwrap().position(|(k, _)| k == key).unwrap();
+    let gtao = index(
+        *schedule
+            .graph()
+            .systems_in_set(crate::render::gtao::gtao_pass.into_system_set().intern())
+            .unwrap()
+            .iter()
+            .next()
+            .unwrap(),
+    );
+    let bloom = index(
+        *schedule
+            .graph()
+            .systems_in_set(bevy::post_process::bloom::bloom.into_system_set().intern())
+            .unwrap()
+            .iter()
+            .next()
+            .unwrap(),
+    );
+    let dof = index(dof_key);
+    let scene = index(effects_key);
+    let tone = index(
+        *schedule
+            .graph()
+            .systems_in_set(tonemapping.into_system_set().intern())
+            .unwrap()
+            .iter()
+            .next()
+            .unwrap(),
+    );
+    let ui = index(
+        *schedule
+            .graph()
+            .systems_in_set(bevy::ui_render::ui_pass.into_system_set().intern())
+            .unwrap()
+            .iter()
+            .next()
+            .unwrap(),
+    );
+    let gui = index(
+        *schedule
+            .graph()
+            .systems_in_set(crate::ui::gui::frame::interface_over_frame.into_system_set().intern())
+            .unwrap()
+            .iter()
+            .next()
+            .unwrap(),
+    );
+    let up = index(
+        *schedule
+            .graph()
+            .systems_in_set(upscaling.into_system_set().intern())
+            .unwrap()
+            .iter()
+            .next()
+            .unwrap(),
+    );
+    assert!(
+        gtao < bloom && bloom < dof && dof < scene && scene < tone && tone < ui && ui < gui && gui < up,
+        "unexpected Core3d order: gtao={gtao} bloom={bloom} dof={dof} scene={scene} tone={tone} ui={ui} gui={gui} up={up}"
+    );
 }
 
 #[test]

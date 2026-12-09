@@ -402,7 +402,7 @@ fn cache_frame_parameters(
 
 /// The frame effects' clocks moved on by the frame's real seconds (`FrameEffects::begin_frame`). They are
 /// presentation's, read each frame by the frame's plan (frame_draw.rs `extract_plan`).
-fn tick(
+pub(crate) fn tick(
     real: Res<Time<Real>>,
     clock: Res<paragon_core::world::state::timer::WorldClock>,
     mut effects: ResMut<FrameEffects>,

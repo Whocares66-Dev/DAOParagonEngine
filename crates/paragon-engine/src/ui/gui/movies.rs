@@ -639,7 +639,13 @@ mod playback {
             // that frame (the conversation's bars and text alternated with the bare scene, #400).
             let outside = PAPERDOLL_ART.iter().any(|(m, _)| *m == movie.name);
             let over = shared.0.layers.is_on();
-            if !movie.drawn || outside || movie.drawn_over != over || gui.needs_render() || (over && gui.replays()) {
+            if !movie.drawn
+                || resized
+                || outside
+                || movie.drawn_over != over
+                || gui.needs_render()
+                || (over && gui.replays())
+            {
                 let _span = bevy::log::info_span!("gui render").entered();
                 gui.render();
                 movie.drawn = true;

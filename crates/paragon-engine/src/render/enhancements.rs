@@ -573,7 +573,10 @@ impl Plugin for GraphicsEnhancementsPlugin {
             )
             .add_systems(
                 PostUpdate,
-                (sync_bevy_dof, sync_anisotropy_materials.before(AssetEventSystems)),
+                (
+                    sync_bevy_dof.after(crate::render::frame::tick),
+                    sync_anisotropy_materials.before(AssetEventSystems),
+                ),
             );
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app.init_resource::<TrackedAnisotropySamplers>().add_systems(

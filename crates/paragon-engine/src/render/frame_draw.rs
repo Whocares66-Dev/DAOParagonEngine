@@ -169,6 +169,10 @@ impl Plugin for FrameDrawPlugin {
 /// system symbol publicly. Without an explicit DAG edge, `Core3d`'s multithreaded executor can run
 /// `depth_of_field` and `frame_effects` concurrently, racing on `ViewTarget`'s ping-pong buffer
 /// and causing per-frame flickering between graded and un-graded frames.
+///
+/// Systems are matched by ECS set membership (`frame_effects`) and component/resource access
+/// (`DepthOfFieldGlobalBindGroup` / `DepthOfFieldPipelines`) instead of `System::name()`, because
+/// `bevy_utils::DebugName` returns a placeholder string when Bevy's `debug` feature is disabled.
 #[derive(Debug)]
 pub(super) struct OrderFrameEffectsAfterDof;
 
@@ -188,22 +192,48 @@ impl ScheduleBuildPass for OrderFrameEffectsAfterDof {
 
     fn build(
         &mut self,
-        _: &mut World,
+        world: &mut World,
         graph: &mut ScheduleGraph,
         mut dependency_flattened: FlattenedDependencies<'_>,
     ) -> Result<(), ScheduleBuildError> {
-        let mut dof = None;
-        let mut effects = None;
+        use bevy::ecs::system::SystemAccess;
+        use bevy::post_process::dof::{DepthOfFieldGlobalBindGroup, DepthOfFieldPipelines};
+
+        let frame_effects_type = IntoSystem::into_system(frame_effects).system_type();
+        let dof_global = world.components().component_id::<DepthOfFieldGlobalBindGroup>();
+        let dof_pipelines = world.components().component_id::<DepthOfFieldPipelines>();
+
+        let mut effect_keys = Vec::new();
+        let mut dof_keys = Vec::new();
         for (key, system, _) in graph.systems.iter() {
-            let name = system.name();
-            if name.ends_with("::depth_of_field") {
-                dof = Some(key);
-            } else if name.ends_with("::frame_effects") {
-                effects = Some(key);
+            if system.system_type() == frame_effects_type {
+                effect_keys.push(key);
+                continue;
+            }
+            let Some(SystemAccess::Shared(access)) = graph
+                .systems
+                .get(key)
+                .map(bevy::ecs::schedule::SystemWithAccess::access)
+            else {
+                continue;
+            };
+            let combined = access.combined_access();
+            // Exclude `&World` systems (e.g. `main_opaque_pass_3d`, `ui_pass`) whose `read_all`
+            // access reports `has_read(id) == true` for every component and resource.
+            if combined.has_read_all() {
+                continue;
+            }
+            let reads_dof = dof_global.is_some_and(|id| combined.has_read(id))
+                || dof_pipelines.is_some_and(|id| combined.has_read(id));
+            if reads_dof {
+                dof_keys.push(key);
             }
         }
-        if let (Some(dof), Some(effects)) = (dof, effects) {
-            dependency_flattened.add_edge(dof, effects);
+
+        for dof in dof_keys {
+            for &effects in &effect_keys {
+                dependency_flattened.add_edge(dof, effects);
+            }
         }
         Ok(())
     }

@@ -30,7 +30,8 @@ pub struct PillarboxPlugin;
 
 impl Plugin for PillarboxPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Pillarbox>().add_systems(Update, follow_modes);
+        app.init_resource::<Pillarbox>()
+            .add_systems(Update, follow_modes.before(crate::frame::InterfaceUpdateSet));
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
             render.add_systems(
                 Core3d,
