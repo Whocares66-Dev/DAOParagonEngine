@@ -1,7 +1,7 @@
 use super::on_entity;
 use crate::conversation::cutscene::playing::{quat, stage_pose};
 use crate::conversation::cutscene::stage::apply_henchman_actions;
-use crate::conversation::cutscene::{Acting, Figure, Playing};
+use crate::conversation::cutscene::{Acting, Figure, Playing, Released};
 use crate::vector::{ToCore, ToGlam};
 use bevy::ecs::entity::RemoteAllocator;
 use bevy::ecs::world::CommandQueue;
@@ -113,7 +113,9 @@ pub(in super::super) fn bind(
             // The model's scale (its slot 0xAC at 0x007E3B5F), where the actor's is not 1: core's rule.
             let scaled = rules::player::bind_model_scale(actor.scale).map(|scale| at.with_scale(Vec3::splat(scale)));
             on_entity(queue, entity, move |mut e| {
-                e.insert(Acting);
+                // Re-binding a creature in the same frame a previous line cut let it go supersedes `Released` so
+                // `settle` does not overwrite the new cut's clips with `PAUSE_ROW` after the first step.
+                e.remove::<Released>().insert(Acting);
                 if let Some(scaled) = scaled {
                     e.insert(scaled);
                 }

@@ -364,3 +364,69 @@ fn a_release_is_settled_in_the_frame_it_is_made_and_once() {
         "not settled again"
     );
 }
+
+/// An entity currently [`crate::conversation::cutscene::Acting`] in a cutscene is never overwritten by [`settle`],
+/// preserving its cutscene [`AnimationPlayer`] clips even if a stale [`ReleasePlay`] message arrived in the same frame.
+#[test]
+fn settle_does_not_stop_animations_of_an_acting_creature() {
+    use crate::conversation::cutscene::Acting;
+    use crate::creature::clipset::ClipSet;
+    use crate::scripting::performer::Performer;
+    use paragon_core::conversation::scene_objects::{ReleasePlay, ReleaseShown};
+
+    let mut rules = paragon_core::world::World::default();
+    let area = rules.add(
+        ObjectType::Area,
+        "a",
+        "a",
+        rules.module(),
+        paragon_core::math::Vec3::ZERO,
+    );
+    let id = rules.add(ObjectType::Creature, "c", "c", area, paragon_core::math::Vec3::ZERO);
+    let mut app = App::new();
+    seam::rules_into(app.world_mut(), rules);
+    app.insert_resource(crate::world::level::Install(empty_install()))
+        .init_resource::<Assets<AnimationGraph>>()
+        .init_resource::<Assets<AnimationClip>>()
+        .init_resource::<crate::audio::creature_sound::ClipNames>()
+        .init_resource::<crate::creature::anim::ClipCache>()
+        .add_systems(Update, settle);
+
+    let pause_node = AnimationNodeIndex::new(1);
+    let pose_node = AnimationNodeIndex::new(2);
+    let mut player = AnimationPlayer::default();
+    player.play(pose_node);
+    let drawing = crate::scripting::objects::spawn_drawing(
+        app.world_mut(),
+        id,
+        (
+            Transform::IDENTITY,
+            Acting,
+            player,
+            ClipSet::default(),
+            Performer::new(pause_node, Default::default()),
+        ),
+    );
+    app.world_mut()
+        .resource_mut::<Messages<ReleasePlay>>()
+        .write(ReleasePlay {
+            creature: id,
+            shown: ReleaseShown {
+                pause: true,
+                replay: None,
+            },
+            current: None,
+        });
+
+    app.update();
+
+    let player = app.world().get::<AnimationPlayer>(drawing).unwrap();
+    assert!(
+        player.is_playing_animation(pose_node),
+        "cutscene pose clip must remain active on Acting entity"
+    );
+    assert!(
+        !player.is_playing_animation(pause_node),
+        "settle must not play PAUSE_ROW on Acting entity"
+    );
+}

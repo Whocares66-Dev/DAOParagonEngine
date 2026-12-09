@@ -260,3 +260,73 @@ fn get_appearance_record_0x007ce5a0_an_actor_with_neither_answers_no_record() {
         DEFAULT_HEIGHT
     );
 }
+
+/// Transitioning from one line cut to the next in the same frame releases the old line cut (inserting [`Released`])
+/// and immediately binds the next line cut to the same creature; the re-bind clears [`Released`] and keeps [`Acting`]
+/// so `settle` does not overwrite the new cut's pose with `PAUSE_ROW` for one frame.
+#[test]
+fn rebinding_a_released_actor_in_the_same_frame_clears_released() {
+    use bevy::ecs::system::RunSystemOnce;
+
+    let mut ecs = World::new();
+    let mut world = paragon_core::world::World::default();
+    let area = area_of(&mut world, "area");
+    let hero = world.hero();
+    world.put_in_area(hero, area);
+    let guard = world.add(ObjectType::Creature, "guard", "guard", area, Vec3::X.core());
+    let bystander = world.add(ObjectType::Creature, "bystander", "bystander", area, Vec3::Y.core());
+    crate::scripting::rules::rules_into(&mut ecs, world);
+    let guard_entity = crate::scripting::objects::spawn_drawing(&mut ecs, guard, Transform::default());
+    let bystander_entity = crate::scripting::objects::spawn_drawing(&mut ecs, bystander, Transform::default());
+
+    let line_cut = |tags: &[&str], line: u32| {
+        let actors = tags
+            .iter()
+            .enumerate()
+            .map(|(idx, tag)| Actor {
+                id: (idx + 1) as u32,
+                mapping_tag: (*tag).to_owned(),
+                scale: 1.0,
+                ..blank_actor()
+            })
+            .collect();
+        Playing::new(
+            format!("line {line}"),
+            cut_of(1.0, actors),
+            (Vec3::ZERO, Quat::IDENTITY),
+            Some(("conv".to_owned(), line)),
+        )
+    };
+
+    let mut first = line_cut(&["guard", "bystander"], 0);
+    bind_over(&mut ecs, &mut first);
+    assert!(ecs.entity(guard_entity).contains::<Acting>());
+    assert!(ecs.entity(bystander_entity).contains::<Acting>());
+
+    // Release the first line cut and immediately bind the second (which only re-binds `guard`) on one CommandQueue,
+    // matching `follow_dialogue`.
+    let mut second = line_cut(&["guard"], 1);
+    let drawn = ecs.run_system_once(|drawings: Drawings| drawings.places()).unwrap();
+    let ids = ecs.entity_allocator().build_remote_allocator();
+    let mut queue = bevy::ecs::world::CommandQueue::default();
+    {
+        let rules = paragon_core::world::World::from_ecs_mut(&mut ecs);
+        release(&mut queue, first, rules, None, None);
+        bind(&mut queue, &ids, &mut second, rules, &mut NoScripts, &[], &drawn, None);
+    }
+    queue.apply(&mut ecs);
+
+    assert!(ecs.entity(guard_entity).contains::<Acting>(), "re-bound actor acts");
+    assert!(
+        !ecs.entity(guard_entity).contains::<Released>(),
+        "re-bound actor must not carry stale Released into settle"
+    );
+    assert!(
+        !ecs.entity(bystander_entity).contains::<Acting>(),
+        "unrebound actor left the cut"
+    );
+    assert!(
+        ecs.entity(bystander_entity).contains::<Released>(),
+        "unrebound actor still settles"
+    );
+}

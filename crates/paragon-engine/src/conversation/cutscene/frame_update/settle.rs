@@ -1,6 +1,6 @@
 //! Restore the movement and animations of actors released from a cutscene.
 
-use crate::conversation::cutscene::Released;
+use crate::conversation::cutscene::{Acting, Released};
 use crate::creature::clipset::ClipSet;
 use crate::scripting::Draws;
 use bevy::platform::collections::HashMap;
@@ -24,24 +24,27 @@ pub(crate) fn settle(
     mut told: ResMut<Messages<ReleasePlay>>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut clip_assets: crate::audio::creature_sound::NamedClips,
-    mut released: Query<(
-        Entity,
-        &Transform,
-        Option<&mut AnimationPlayer>,
-        Option<&mut ClipSet>,
-        Option<&mut crate::scripting::performer::Performer>,
-        Option<&mut crate::world::level::Walker>,
-        Option<&Draws>,
-        Has<Released>,
-        Option<(
-            &AnimationGraphHandle,
-            &crate::world::level::ClipRest,
-            &crate::world::level::ClipTree,
-        )>,
-    )>,
+    mut released: Query<
+        (
+            Entity,
+            &Transform,
+            Option<&mut AnimationPlayer>,
+            Option<&mut ClipSet>,
+            Option<&mut crate::scripting::performer::Performer>,
+            Option<&mut crate::world::level::Walker>,
+            Option<&Draws>,
+            Has<Released>,
+            Option<(
+                &AnimationGraphHandle,
+                &crate::world::level::ClipRest,
+                &crate::world::level::ClipTree,
+            )>,
+        ),
+        Without<Acting>,
+    >,
     ids: Query<&paragon_core::world::state::object_table::ObjectId>,
     mut bodies: crate::creature::clipset::RowsMut,
-    released_drawings: Query<(), (With<Transform>, With<Released>)>,
+    released_drawings: Query<(), (With<Transform>, With<Released>, Without<Acting>)>,
     mut shown: Local<HashMap<u32, (ReleaseShown, Option<i32>)>>,
 ) {
     // Taken three times a frame, nearly always none.
