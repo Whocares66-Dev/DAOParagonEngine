@@ -56,10 +56,9 @@ impl PictureStats {
     }
 }
 
-/// What a figure's face or hair is baked from: the files of its textures.
+/// What a figure's face is baked from: the files of its textures.
 #[derive(Clone, Debug)]
 pub(super) enum Bake {
-    Hair(String),
     Face {
         diffuse: String,
         mask: String,
@@ -75,7 +74,6 @@ fn baked(install: &Index, kind: Bake, look: &convert::FaceLook) -> Result<Image,
     let _phase = paragon_assets::profile::phase("tinted bake (pool)");
     let read = |file: &str| install.read(file).map_err(|e| e.to_string());
     match kind {
-        Bake::Hair(packed) => convert::tinted_hair(&read(&packed)?, &look.tint),
         Bake::Face {
             diffuse,
             mask,

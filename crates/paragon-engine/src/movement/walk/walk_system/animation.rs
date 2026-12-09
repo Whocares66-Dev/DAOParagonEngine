@@ -343,7 +343,12 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
         );
 
         // Phase 1: determine the single mutually exclusive locomotion mode for this frame.
-        let mode = if controller.speed > 0.01 {
+        // Only run locomotion loops while the movement controller is actively moving and locomotion
+        // owns the main clip (not during casts, attacks, sheathing, or scripted animations).
+        let locomotion_owns_main = rows
+            .as_deref()
+            .is_none_or(|r| r.current() == MOVEMENT_ANIMATION || r.current() == PAUSE_ROW);
+        let mode = if locomotion_owns_main && controller.motion == Motion::Moving && controller.speed > 0.01 {
             if let Some(set) = strafe {
                 let strafe_pair = (set.speed, set.clip_speed);
                 LocomotionMode::Strafe {
@@ -405,14 +410,13 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
         // crossfade between strafe, cycles, stance switches, or idle marks the outgoing main clip
         // `releasing` over `MOVE_BLEND`.
         if let (Some(clip_set), Some(rows)) = (transitions.as_deref_mut(), rows) {
-            let locomotion_owns_main = rows.current() == MOVEMENT_ANIMATION || rows.current() == PAUSE_ROW;
             match mode {
-                LocomotionMode::Strafe { set, .. } if locomotion_owns_main => {
+                LocomotionMode::Strafe { set, .. } => {
                     if clip_set.main() != Some(set.nodes[0]) {
                         clip_set.play_movement(rows, player, set.nodes[0], MOVE_BLEND).repeat();
                     }
                 }
-                LocomotionMode::Cycles { main, rate } if locomotion_owns_main => {
+                LocomotionMode::Cycles { main, rate } => {
                     if !clip_set.main().is_some_and(|m| Self::is_active_cycle_leaf(&clips, m)) {
                         let seek = (!player.is_playing_animation(main))
                             .then(|| *phase.get_or_insert_with(|| controller.anim.restart_loops_phase()));
@@ -1034,5 +1038,44 @@ mod strafe_and_stance_handoff_tests {
         rig.run_enter_idle(false);
         rig.step_loops(false, false, 0.0, MoveFlags::NONE);
         assert_eq!(rig.transitions.main(), Some(node(PAUSE_EXP)));
+    }
+
+    /// When a non-locomotion clip (e.g., spell cast or ranged attack) owns `ClipSet::main`,
+    /// `play_loops` must not start or keep walk/run/strafe leaves playing underneath it even if
+    /// stale speed remains on the controller, and dropping the walk returns cleanly to pause.
+    #[test]
+    fn cast_owning_main_stops_locomotion_leaves_even_with_nonzero_speed() {
+        let mut rig = Rig::new(true);
+        rig.controller.set_state(Motion::Moving);
+        rig.controller.running = true;
+        rig.step_loops(true, false, 4.66, forward_flags());
+        assert!(rig.player.is_playing_animation(node(RUN_CBT)));
+
+        // Cast takes over `ClipSet::main` while controller still has stale speed > 0.
+        rig.transitions
+            .play(&mut rig.rows, &mut rig.player, 120, node(CAST), MOVE_BLEND);
+        // Simulate releasing fade finished on the old movement leaf.
+        rig.player.stop(node(RUN_CBT));
+        rig.step_loops(true, false, 4.66, forward_flags());
+
+        assert_eq!(rig.transitions.main(), Some(node(CAST)));
+        assert!(
+            !rig.player.is_playing_animation(node(RUN_CBT)),
+            "movement leaf must not restart underneath an active cast"
+        );
+        assert!(
+            !rig.player.is_playing_animation(node(WALK_EXP)),
+            "exploring walk leaf must not start underneath an active cast"
+        );
+
+        // Ability hands back (`drop_walk`) and combat ends -> exploring pause, no walk loop.
+        rig.controller.drop_walk();
+        rig.transitions
+            .play(&mut rig.rows, &mut rig.player, PAUSE_ROW, node(PAUSE_EXP), MOVE_BLEND)
+            .repeat();
+        rig.step_loops(false, false, 0.0, MoveFlags::NONE);
+        assert_eq!(rig.transitions.main(), Some(node(PAUSE_EXP)));
+        assert!(!rig.player.is_playing_animation(node(WALK_EXP)));
+        assert!(!rig.player.is_playing_animation(node(RUN_CBT)));
     }
 }

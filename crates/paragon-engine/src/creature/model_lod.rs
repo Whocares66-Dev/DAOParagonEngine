@@ -60,7 +60,11 @@ impl Plugin for ModelLodPlugin {
 #[derive(Component)]
 pub struct ModelLods {
     meshes: Vec<(Entity, u8)>,
+    /// Logical LOD level matching the engine's band rules (reported by `ModelLevel` / `GetModelLodLevel`).
     lod: usize,
+    /// Visual mesh LOD currently shown (kept at LOD0 when modern graphics enhancements are active to
+    /// eliminate 10m normal-map and hair-card pop-in while preserving logical LOD band behavior).
+    drawn_lod: usize,
     /// Whether [`show_lod`] has drawn a level yet: the model's first activation (`OnModelActivated` 0x00A5D660 in mode
     /// 0) is the creature's load, each later change of level a swap
     /// ([`paragon_core::world::creature::model_loaded::MODEL_LEVEL_SWAPPED`]).
@@ -79,13 +83,14 @@ impl ModelLods {
         Self {
             meshes,
             lod: 0,
+            drawn_lod: 0,
             activated: false,
         }
     }
 
     /// Whether a node is drawn at the level now: a mesh by its levels, any other node always.
     pub fn shows(&self, node: Entity) -> bool {
-        self.shows_at(node, self.lod)
+        self.shows_at(node, self.drawn_lod)
     }
 
     /// Whether a node is drawn at a level: a mesh by its levels, any other node always.
@@ -130,8 +135,14 @@ impl ModelLods {
 /// loaded (`RequestLodLikeCurrent` 0x00A68640 where it is 1): every level's files are spawned with the creature.
 ///
 /// Each swap calls core's `OnModelLoaded` after every level has been recorded and drawn.
-fn show_lod(mut commands: Commands, objects: Option<Res<Objects>>, mut frame: LodFrame) {
+fn show_lod(
+    mut commands: Commands,
+    objects: Option<Res<Objects>>,
+    enhancements: Option<Res<crate::render::enhancements::GraphicsEnhancements>>,
+    mut frame: LodFrame,
+) {
     let Some(objects) = objects else { return };
+    let prefer_lod0 = enhancements.as_ref().is_some_and(|e| e.relief);
     let mut swapped = Vec::new();
     for (of, mut lods) in &mut frame.figures {
         let object = frame
@@ -141,23 +152,25 @@ fn show_lod(mut commands: Commands, objects: Option<Res<Objects>>, mut frame: Lo
             .and_then(|draws| frame.ids.get(draws.0).ok())
             .and_then(|&ObjectId(id)| objects.entity(id).map(|entity| (id, entity)));
         // A cut's own figure keeps the level its actor's bind forced (0x007CD160).
-        let lod = frame
-            .cut_figures
-            .get(of.0)
-            .ok()
-            .and_then(|c| c.level)
-            .unwrap_or_else(|| {
-                let (unavailable, band) = object.and_then(|(_, entity)| frame.models.get(entity).ok()).map_or(
-                    (0, None),
-                    |(model, creature)| {
+        let forced = frame.cut_figures.get(of.0).ok().and_then(|c| c.level);
+        let lod = forced.unwrap_or_else(|| {
+            let (unavailable, band) =
+                object
+                    .and_then(|(_, entity)| frame.models.get(entity).ok())
+                    .map_or((0, None), |(model, creature)| {
                         (
                             model.map_or(0, |m| m.unavailable_levels),
                             creature.and_then(|c| c.model_levels.level),
                         )
-                    },
-                );
-                lod_of_band_unavailable(band, unavailable)
-            });
+                    });
+            lod_of_band_unavailable(band, unavailable)
+        });
+        let has_lod0 = lods.meshes.iter().any(|&(_, levels)| levels & level_bit(0) != 0);
+        let drawn_lod = if prefer_lod0 && forced.is_none() && has_lod0 {
+            0
+        } else {
+            lod
+        };
         // Effects read `GetModelLodLevel` (0x00695DE0) from the script object.
         if let Some((_, entity)) = object {
             if let Ok(mut level) = frame.levels.get_mut(entity) {
@@ -171,21 +184,29 @@ fn show_lod(mut commands: Commands, objects: Option<Res<Objects>>, mut frame: Lo
         if first {
             lods.activated = true;
         }
-        if lod == lods.lod {
+        let logical_changed = lod != lods.lod;
+        let visual_changed = drawn_lod != lods.drawn_lod;
+        if !logical_changed && !visual_changed {
             continue;
         }
         lods.lod = lod;
-        if !first && let Some((id, _)) = object {
+        lods.drawn_lod = drawn_lod;
+        if !first
+            && logical_changed
+            && let Some((id, _)) = object
+        {
             swapped.push(id);
         }
-        for &(mesh, levels) in &lods.meshes {
-            if let Ok(mut shown) = frame.visibility.get_mut(mesh) {
-                let next = if levels & level_bit(lod) != 0 {
-                    Visibility::Inherited
-                } else {
-                    Visibility::Hidden
-                };
-                shown.set_if_neq(next);
+        if visual_changed {
+            for &(mesh, levels) in &lods.meshes {
+                if let Ok(mut shown) = frame.visibility.get_mut(mesh) {
+                    let next = if levels & level_bit(drawn_lod) != 0 {
+                        Visibility::Inherited
+                    } else {
+                        Visibility::Hidden
+                    };
+                    shown.set_if_neq(next);
+                }
             }
         }
     }
@@ -360,6 +381,24 @@ mod tests {
         assert_eq!(f.level(), 0);
         f.band(0);
         assert_eq!(f.level(), 0);
+    }
+
+    /// With modern graphics enhancements enabled, logical `ModelLevel` still tracks the engine's
+    /// band rules while visible meshes stay on LOD0 to prevent 10m normal-map and hair pop-in.
+    #[test]
+    fn enhanced_graphics_keeps_visual_meshes_on_lod0_while_preserving_logical_band() {
+        let mut f = fixture();
+        f.app
+            .insert_resource(crate::render::enhancements::GraphicsEnhancements::default());
+        f.band(0);
+        f.band(2);
+        assert_eq!(f.level(), 2);
+        let world = f.app.world();
+        let entity = world.resource::<Objects>().entity(f.object).unwrap();
+        assert_eq!(world.get::<ModelLevel>(entity).unwrap().0, 2);
+        for (i, &(l0, l2)) in f.parts.iter().enumerate() {
+            assert!(f.shown(l0) && !f.shown(l2), "part {i} stays visually LOD0");
+        }
     }
 }
 

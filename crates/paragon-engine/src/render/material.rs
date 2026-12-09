@@ -5,7 +5,9 @@
 //! SpeedTree materials' branches, fronds and leaf cards (`shaders/dao_tree.wesl`).
 
 use crate::render::enhancements::GraphicsEnhancements;
-use crate::render::material::character::{CharacterLights, face_heads, sync_character_lights, write_character_lights};
+use crate::render::material::character::{
+    CharacterLights, assign_character_light_slots, face_heads, sync_character_lights, write_character_lights,
+};
 use crate::render::material::effects::{DaoVfx, DaoVfxMesh};
 use crate::render::material::sky::{DaoClouds, DaoSky};
 use crate::render::material::static_mesh::{
@@ -163,6 +165,10 @@ impl Plugin for DaoMaterialPlugin {
             upload_static_lighting.after(crate::render::lights::flicker_statics),
         )
         .add_systems(PostUpdate, face_heads.after(TransformSystems::Propagate))
+        .add_systems(
+            PostUpdate,
+            assign_character_light_slots.before(bevy::asset::AssetEventSystems),
+        )
         .add_systems(
             PostUpdate,
             sync_character_lights.after(crate::render::lights::flicker_statics),

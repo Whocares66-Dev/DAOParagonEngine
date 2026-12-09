@@ -272,10 +272,17 @@ impl UseHost for Host<'_, '_, ()> {
 
     fn hand_back(&mut self, finished: bool, until: Option<(f32, i32)>) {
         let body = &mut *self.body;
+        let stop_if_undriven = |walker: &mut crate::world::level::Walker| {
+            if walker.driven {
+                walker.path.clear();
+                walker.next = 0;
+            } else {
+                walker.drop_walk();
+            }
+        };
         let end_clip = until.and_then(|(_, row)| body.clip(row)).map(|(node, _)| node);
         if let (Some(clip), Some(performer)) = (end_clip, body.performer.as_deref_mut()) {
-            body.walker.path.clear();
-            body.walker.next = 0;
+            stop_if_undriven(body.walker);
             // The end clip hands back to the pause when it is done (0x00696C50), unless another clip has taken
             // over.
             if let Some(clips) = body.transitions.as_deref_mut()
@@ -298,8 +305,7 @@ impl UseHost for Host<'_, '_, ()> {
                     _ => false,
                 };
             if playing {
-                body.walker.path.clear();
-                body.walker.next = 0;
+                stop_if_undriven(body.walker);
                 let pause = body.performer.as_ref().map_or_else(|| unreachable!(), |p| p.pause);
                 body.then(Next::looping(pause, PAUSE_ROW));
             } else {

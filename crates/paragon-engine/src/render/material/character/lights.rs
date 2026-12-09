@@ -1,8 +1,9 @@
-//! Collect character point lights into the shared storage buffer.
+//! Collect character point lights into shared storage buffers indexed by a stable per-material slot.
 
 use super::{DaoCharacter, DaoCharacterParams};
 use crate::render::material::static_mesh::PointLight;
 use bevy::asset::AssetId;
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::render::Extract;
 use bevy::render::render_asset::RenderAssets;
@@ -44,6 +45,17 @@ impl CharacterLightData {
     }
 }
 
+const SLICE_BYTES: usize = 16;
+const INITIAL_LIGHT_ROWS: usize = 4096;
+const INITIAL_SLICE_SLOTS: usize = 2048;
+
+fn slice_bytes(start: u32, count: u32) -> [u8; SLICE_BYTES] {
+    let mut bytes = [0; SLICE_BYTES];
+    bytes[0..4].copy_from_slice(&start.to_ne_bytes());
+    bytes[4..8].copy_from_slice(&count.to_ne_bytes());
+    bytes
+}
+
 impl DaoCharacterParams {
     /// Gives the figure all of its point lights.
     pub fn set_lights(&mut self, lights: &[PointLight]) {
@@ -79,12 +91,34 @@ impl DaoCharacterParams {
 /// The point light rows for all character materials.
 pub const CHARACTER_LIGHTS: Handle<ShaderBuffer> = bevy::asset::uuid_handle!("ec62122b-39a2-44b8-aab8-6b9d2eec99c2");
 
-#[derive(Resource, Default)]
+/// Per-material `(offset, count, 0, 0)` slice table indexed by `DaoCharacterUniform.light_slice.x`.
+/// Slot `0` is permanently `(0, 0, 0, 0)` for unassigned materials.
+pub const CHARACTER_LIGHT_SLICES: Handle<ShaderBuffer> =
+    bevy::asset::uuid_handle!("6e8b9a43-5c21-4d7e-9c10-2b3f8d71a4e5");
+
+#[derive(Resource)]
 pub struct CharacterLights {
     rows: Vec<[u8; CharacterLightData::BYTES]>,
-    changed_slices: Vec<(AssetId<DaoCharacter>, UVec4)>,
+    slices: Vec<[u8; SLICE_BYTES]>,
+    slots: HashMap<AssetId<DaoCharacter>, u32>,
+    free_slots: Vec<u32>,
+    pending_assignments: Vec<(AssetId<DaoCharacter>, u32)>,
     dirty: bool,
     revision: u64,
+}
+
+impl Default for CharacterLights {
+    fn default() -> Self {
+        Self {
+            rows: Vec::new(),
+            slices: vec![[0; SLICE_BYTES]],
+            slots: HashMap::default(),
+            free_slots: Vec::new(),
+            pending_assignments: Vec::new(),
+            dirty: true,
+            revision: 0,
+        }
+    }
 }
 
 impl CharacterLights {
@@ -92,65 +126,88 @@ impl CharacterLights {
     pub(crate) fn mark_dirty(&mut self) {
         self.dirty = true;
     }
-}
 
-pub(in crate::render::material) fn sync_character_lights(
-    mut materials: ResMut<Assets<DaoCharacter>>,
-    mut lights: ResMut<CharacterLights>,
-    mut buffers: ResMut<Assets<ShaderBuffer>>,
-) {
-    let existing = buffers.get(&CHARACTER_LIGHTS);
-    if !materials.is_changed() && !lights.dirty && existing.is_some() {
-        return;
+    fn alloc_slot(&mut self, id: AssetId<DaoCharacter>) -> u32 {
+        let slot = self.free_slots.pop().unwrap_or_else(|| {
+            let next = u32::try_from(self.slices.len()).expect("character light slot fits u32");
+            self.slices.push([0; SLICE_BYTES]);
+            next
+        });
+        self.slots.insert(id, slot);
+        slot
     }
-    lights.dirty = false;
 
-    let CharacterLights {
-        rows,
-        changed_slices,
-        revision,
-        ..
-    } = &mut *lights;
-    rows.clear();
-    for (id, material) in materials.iter() {
-        let start = rows.len();
-        rows.extend(material.params.lights().map(CharacterLightData::to_bytes));
-        let count = rows.len() - start;
-        let light_slice = if count == 0 {
-            UVec4::ZERO
-        } else {
-            UVec4::new(
-                u32::try_from(start).expect("character light offset fits u32"),
-                u32::try_from(count).expect("character light count fits u32"),
-                0,
-                0,
-            )
-        };
-        if material.params.light_slice != light_slice {
-            changed_slices.push((id, light_slice));
+    fn reclaim_removed(&mut self, materials: &Assets<DaoCharacter>) {
+        self.slots.retain(|id, slot| {
+            if materials.contains(*id) {
+                true
+            } else {
+                let idx = *slot as usize;
+                if let Some(entry) = self.slices.get_mut(idx) {
+                    *entry = [0; SLICE_BYTES];
+                }
+                self.free_slots.push(*slot);
+                self.dirty = true;
+                false
+            }
+        });
+    }
+
+    fn assign_missing_slots(&mut self, materials: &mut Assets<DaoCharacter>) {
+        self.reclaim_removed(materials);
+        self.pending_assignments.clear();
+        for (id, material) in materials.iter() {
+            let slot = if let Some(existing) = self.slots.get(&id).copied() {
+                existing
+            } else {
+                let assigned = self.alloc_slot(id);
+                self.dirty = true;
+                assigned
+            };
+            if material.params.light_slice != UVec4::new(slot, 0, 0, 0) {
+                self.pending_assignments.push((id, slot));
+            }
+        }
+        for (id, slot) in self.pending_assignments.drain(..) {
+            if let Some(mut material) = materials.get_mut(id) {
+                material.params.light_slice = UVec4::new(slot, 0, 0, 0);
+            }
         }
     }
+}
 
-    // A runtime-sized storage binding needs room for at least one row, even in an unlit scene.
-    if rows.is_empty() {
-        rows.push([0; CharacterLightData::BYTES]);
+/// Assigns each new [`DaoCharacter`] material a permanent slot in [`CHARACTER_LIGHT_SLICES`]
+/// before `AssetEventSystems` extracts material uniforms, so subsequent light count changes never
+/// mutate material uniforms or desync from the storage buffer by a frame.
+pub(in crate::render::material) fn assign_character_light_slots(
+    mut materials: ResMut<Assets<DaoCharacter>>,
+    mut lights: ResMut<CharacterLights>,
+) {
+    if !materials.is_changed() {
+        return;
     }
-    let required_bytes = (rows.len() * CharacterLightData::BYTES) as u64;
+    lights.assign_missing_slots(&mut materials);
+}
+
+fn upload_storage_rows<const N: usize>(
+    buffers: &mut Assets<ShaderBuffer>,
+    handle: &Handle<ShaderBuffer>,
+    rows: &[[u8; N]],
+    min_capacity_rows: usize,
+) -> bool {
+    let required_bytes = (rows.len() * N) as u64;
+    let min_bytes = (min_capacity_rows * N) as u64;
+    let existing = buffers.get(handle);
     let existing_state = existing.map(|buffer| {
-        let same = buffer
-            .cast_slice::<[u8; CharacterLightData::BYTES]>()
-            .and_then(|data| data.get(..rows.len()))
-            == Some(rows.as_slice());
+        let same = buffer.cast_slice::<[u8; N]>().and_then(|data| data.get(..rows.len())) == Some(rows);
         (same, buffer.buffer_size())
     });
     match existing_state {
-        Some((true, _)) => {}
+        Some((true, _)) => false,
         Some((false, existing_size)) => {
             if required_bytes <= existing_size
-                && let Some(existing) = buffers.get_mut_untracked(CHARACTER_LIGHTS.id())
+                && let Some(existing) = buffers.get_mut_untracked(handle.id())
             {
-                // Keep the asset's recovery data current in place and send same-size updates straight to the prepared
-                // GPU buffer so flickering lamps do not recreate character material bind groups every frame.
                 let src = rows.as_flattened();
                 if let Some(dst) = existing.cast_slice_mut::<u8>()
                     && dst.len() >= src.len()
@@ -162,32 +219,79 @@ pub(in crate::render::material) fn sync_character_lights(
                     existing.extend_from_slice(rows);
                     existing.resize(capacity);
                 }
-                *revision = revision.wrapping_add(1);
             } else {
-                let capacity = existing_size.max((rows.len().next_power_of_two() * CharacterLightData::BYTES) as u64);
-                let mut buffer = buffers
-                    .get_mut(&CHARACTER_LIGHTS)
-                    .expect("character light buffer exists");
+                let capacity = existing_size
+                    .max(min_bytes)
+                    .max((rows.len().next_power_of_two() * N) as u64);
+                let mut buffer = buffers.get_mut(handle).expect("character light buffer exists");
                 buffer.clear();
                 buffer.extend_from_slice(rows);
                 buffer.resize(capacity);
-                *revision = revision.wrapping_add(1);
             }
+            true
         }
         None => {
-            let mut buffer = ShaderBuffer::with_size(required_bytes, default());
+            let capacity = min_bytes.max((rows.len().next_power_of_two() * N) as u64);
+            let mut buffer = ShaderBuffer::with_size(capacity, default());
             buffer.extend_from_slice(rows);
+            buffer.resize(capacity);
             buffers
-                .insert(CHARACTER_LIGHTS.id(), buffer)
+                .insert(handle.id(), buffer)
                 .expect("character light buffer uses a UUID handle");
-            *revision = revision.wrapping_add(1);
+            true
         }
     }
+}
 
-    for (id, light_slice) in changed_slices.drain(..) {
-        if let Some(mut material) = materials.get_mut(id) {
-            material.params.light_slice = light_slice;
-        }
+pub(in crate::render::material) fn sync_character_lights(
+    mut materials: ResMut<Assets<DaoCharacter>>,
+    mut lights: ResMut<CharacterLights>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
+) {
+    let both_exist = buffers.get(&CHARACTER_LIGHTS).is_some() && buffers.get(&CHARACTER_LIGHT_SLICES).is_some();
+    if !materials.is_changed() && !lights.dirty && both_exist {
+        return;
+    }
+    lights.assign_missing_slots(&mut materials);
+    lights.dirty = false;
+
+    let CharacterLights {
+        rows,
+        slices,
+        slots,
+        revision,
+        ..
+    } = &mut *lights;
+    rows.clear();
+    slices.fill([0; SLICE_BYTES]);
+    for (id, material) in materials.iter() {
+        let Some(&slot) = slots.get(&id) else {
+            continue;
+        };
+        let start = rows.len();
+        rows.extend(material.params.lights().map(CharacterLightData::to_bytes));
+        let count = rows.len() - start;
+        slices[slot as usize] = if count == 0 {
+            [0; SLICE_BYTES]
+        } else {
+            slice_bytes(
+                u32::try_from(start).expect("character light offset fits u32"),
+                u32::try_from(count).expect("character light count fits u32"),
+            )
+        };
+    }
+
+    // Runtime-sized storage bindings need room for at least one row, even in an unlit scene.
+    if rows.is_empty() {
+        rows.push([0; CharacterLightData::BYTES]);
+    }
+    if slices.is_empty() {
+        slices.push([0; SLICE_BYTES]);
+    }
+    let lights_changed = upload_storage_rows(&mut buffers, &CHARACTER_LIGHTS, rows, INITIAL_LIGHT_ROWS);
+    let slices_changed = upload_storage_rows(&mut buffers, &CHARACTER_LIGHT_SLICES, slices, INITIAL_SLICE_SLOTS);
+    if lights_changed || slices_changed {
+        *revision = revision.wrapping_add(1);
     }
 }
 
@@ -195,15 +299,27 @@ pub(in crate::render::material) fn write_character_lights(
     lights: Extract<Res<CharacterLights>>,
     buffers: Res<RenderAssets<GpuShaderBuffer>>,
     queue: Res<RenderQueue>,
-    mut last: Local<Option<(BufferId, u64)>>,
+    mut last: Local<Option<(BufferId, BufferId, u64)>>,
 ) {
-    let Some(gpu) = buffers.get(CHARACTER_LIGHTS.id()) else {
+    let (Some(gpu_lights), Some(gpu_slices)) = (
+        buffers.get(CHARACTER_LIGHTS.id()),
+        buffers.get(CHARACTER_LIGHT_SLICES.id()),
+    ) else {
         return;
     };
-    let current = (gpu.buffer.id(), lights.revision);
-    let src = lights.rows.as_flattened();
-    if *last != Some(current) && !src.is_empty() && (src.len() as u64) <= gpu.buffer.size() {
-        queue.write_buffer(&gpu.buffer, 0, src);
+    let current = (gpu_lights.buffer.id(), gpu_slices.buffer.id(), lights.revision);
+    if *last == Some(current) {
+        return;
+    }
+    let lights_src = lights.rows.as_flattened();
+    let slices_src = lights.slices.as_flattened();
+    if !lights_src.is_empty()
+        && !slices_src.is_empty()
+        && (lights_src.len() as u64) <= gpu_lights.buffer.size()
+        && (slices_src.len() as u64) <= gpu_slices.buffer.size()
+    {
+        queue.write_buffer(&gpu_lights.buffer, 0, lights_src);
+        queue.write_buffer(&gpu_slices.buffer, 0, slices_src);
         *last = Some(current);
     }
 }
@@ -215,17 +331,37 @@ mod light_tests {
     use crate::render::state::Draw;
     use bevy::render::render_resource::ShaderType;
 
+    fn read_slice(buffers: &Assets<ShaderBuffer>, slot: u32) -> [u32; 4] {
+        let entries = buffers
+            .get(&CHARACTER_LIGHT_SLICES)
+            .unwrap()
+            .cast_slice::<[u8; SLICE_BYTES]>()
+            .unwrap();
+        let chunks = entries[slot as usize].as_chunks::<4>().0;
+        std::array::from_fn(|i| u32::from_ne_bytes(chunks[i]))
+    }
+
     #[test]
-    fn packs_unbounded_and_legacy_character_lights() {
+    fn packs_unbounded_and_legacy_character_lights_with_stable_slots() {
         let mut app = App::new();
         app.init_resource::<CharacterLights>()
             .init_resource::<Assets<DaoCharacter>>()
             .init_resource::<Assets<ShaderBuffer>>()
-            .add_systems(PostUpdate, sync_character_lights);
+            .add_systems(
+                PostUpdate,
+                (assign_character_light_slots, sync_character_lights).chain(),
+            );
 
         app.update();
         let buffers = app.world().resource::<Assets<ShaderBuffer>>();
-        assert_eq!(buffers.get(&CHARACTER_LIGHTS).unwrap().buffer_size(), 32);
+        assert!(
+            buffers.get(&CHARACTER_LIGHTS).unwrap().buffer_size()
+                >= (INITIAL_LIGHT_ROWS * CharacterLightData::BYTES) as u64
+        );
+        assert!(
+            buffers.get(&CHARACTER_LIGHT_SLICES).unwrap().buffer_size() >= (INITIAL_SLICE_SLOTS * SLICE_BYTES) as u64
+        );
+        assert_eq!(read_slice(buffers, 0), [0, 0, 0, 0]);
         assert_eq!(size_of::<CharacterLightData>(), 32);
         assert_eq!(std::mem::offset_of!(CharacterLightData, color), 16);
         assert_eq!(DaoCharacterUniform::min_size().get(), 848);
@@ -270,12 +406,18 @@ mod light_tests {
 
         app.update();
         let materials = app.world().resource::<Assets<DaoCharacter>>();
-        let many_slice = materials.get(&many).unwrap().params.light_slice;
-        let few_slice = materials.get(&few).unwrap().params.light_slice;
-        assert_eq!(many_slice.y, 128);
-        assert_eq!(few_slice.y, 4);
-        assert_ne!(many_slice.x, few_slice.x);
+        let many_slot = materials.get(&many).unwrap().params.light_slice.x;
+        let few_slot = materials.get(&few).unwrap().params.light_slice.x;
+        assert_ne!(many_slot, 0);
+        assert_ne!(few_slot, 0);
+        assert_ne!(many_slot, few_slot);
+
         let buffers = app.world().resource::<Assets<ShaderBuffer>>();
+        let many_slice = read_slice(buffers, many_slot);
+        let few_slice = read_slice(buffers, few_slot);
+        assert_eq!(many_slice[1], 128);
+        assert_eq!(few_slice[1], 4);
+        assert_ne!(many_slice[0], few_slice[0]);
         let bytes = buffers
             .get(&CHARACTER_LIGHTS)
             .unwrap()
@@ -286,20 +428,31 @@ mod light_tests {
             std::array::from_fn::<_, 8, _>(|component| f32::from_ne_bytes(chunks[component]))
         };
         let rows = (0..bytes.len()).map(row_at).collect::<Vec<_>>();
-        for (row, light) in rows[many_slice.x as usize..][..128].iter().zip(&inputs) {
+        for (row, light) in rows[many_slice[0] as usize..][..128].iter().zip(&inputs) {
             assert_eq!(row[..4], light.position.extend(light.reach).to_array());
             assert_eq!(row[4..], light.colour.extend(1.0).to_array());
         }
         assert_eq!(
-            rows[few_slice.x as usize..][..4],
+            rows[few_slice[0] as usize..][..4],
             [[5.0, 0.0, 0.0, 10.0, 1.0, 1.0, 1.0, 1.0]; 4]
         );
 
+        // Changing light counts on `many` updates the GPU slice table without mutating `few`'s
+        // material uniform slot, preventing 1-frame uniform/buffer desync flicker.
         let mut materials = app.world_mut().resource_mut::<Assets<DaoCharacter>>();
         materials.get_mut(&many).unwrap().params.set_lights(&[]);
         app.update();
         let materials = app.world().resource::<Assets<DaoCharacter>>();
-        assert_eq!(materials.get(&many).unwrap().params.light_slice, UVec4::ZERO);
-        assert_eq!(materials.get(&few).unwrap().params.light_slice, UVec4::new(0, 4, 0, 0));
+        assert_eq!(
+            materials.get(&many).unwrap().params.light_slice,
+            UVec4::new(many_slot, 0, 0, 0)
+        );
+        assert_eq!(
+            materials.get(&few).unwrap().params.light_slice,
+            UVec4::new(few_slot, 0, 0, 0)
+        );
+        let buffers = app.world().resource::<Assets<ShaderBuffer>>();
+        assert_eq!(read_slice(buffers, many_slot), [0, 0, 0, 0]);
+        assert_eq!(read_slice(buffers, few_slot), [0, 4, 0, 0]);
     }
 }

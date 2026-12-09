@@ -203,8 +203,8 @@ impl Body<'_> {
     /// Stopped where it is, the clip of row `row` played with the blend code -2.0: a fade over a fifth of the clip's
     /// length (CCCreature::Play 0x006AA7E0 through slot 44); the usual blend where the creature has no such clip.
     pub(super) fn stand_blended(&mut self, row: i32) {
-        self.walker.path.clear();
-        self.walker.next = 0;
+        let driven = self.walker.driven;
+        self.walker.stop_movement(!driven);
         let (row, (node, length)) = self
             .performer
             .clips

@@ -109,7 +109,7 @@ struct DaoCharacter {
     age_normal: array<vec4<f32>, 3>,    // mml_fAgeBlendWeight[3] to [5] (variant 4)
     family: vec4<f32>,                  // x 1 for Ch2: the vertex's normal, no normal map
     alpha_test: vec4<f32>,              // the pass state's alpha test: x the function (26 to 33), y the reference, z 1 if tested
-    light_slice: vec4<u32>,            // x first row, y row count
+    light_slice: vec4<u32>,             // x permanent slot index in character_light_slices (0 = unlit sentinel)
 };
 
 struct CharacterLightData {
@@ -145,6 +145,11 @@ struct CharacterLightData {
 @group(constants::MATERIAL_BIND_GROUP) @binding(29) var remote_decal_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(30) var remote_decal_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(31) var<storage, read> character_lights: array<CharacterLightData>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(32) var<storage, read> character_light_slices: array<vec4<u32>>;
+
+fn character_light_slice() -> vec2<u32> {
+    return character_light_slices[material.light_slice.x].xy;
+}
 
 // Read rows directly from the uniform buffer; no 192-byte array argument or uniform pointer.
 // n^T M n, with the rows of the red, green and blue matrices in that order.
@@ -261,8 +266,9 @@ fn face_lit(p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, to_eye: vec3<f32>, strengt
     var total: Lit;
     total.diffuse = vec3<f32>(0.0);
     total.specular = vec3<f32>(0.0);
-    for (var i = 0u; i < material.light_slice.y; i++) {
-        let light = character_lights[material.light_slice.x + i];
+    let light_slice = character_light_slice();
+    for (var i = 0u; i < light_slice.y; i++) {
+        let light = character_lights[light_slice.x + i];
         let to_light = light.pos_reach.xyz - p;
         let d = max(length(to_light), 0.001);
         let f = lamp_falloff(to_light, light.pos_reach.w);
@@ -318,8 +324,9 @@ fn hair(in: VertexOutput) -> vec4<f32> {
     var diffuse = vec3<f32>(0.0);
     var first = vec3<f32>(0.0);
     var second = vec3<f32>(0.0);
-    for (var i = 0u; i < material.light_slice.y; i++) {
-        let light = character_lights[material.light_slice.x + i];
+    let light_slice = character_light_slice();
+    for (var i = 0u; i < light_slice.y; i++) {
+        let light = character_lights[light_slice.x + i];
         let to_light = light.pos_reach.xyz - p;
         let d = max(length(to_light), 0.001);
         let l = to_light / d;
@@ -411,8 +418,9 @@ fn eye(in: VertexOutput) -> vec4<f32> {
     let cornea = normalize(cm.x * t + cm.y * b + sqrt(max(1.0 - dot(cm, cm), 0.0)) * geometric);
 
     var diffuse = vec3<f32>(0.0);
-    for (var i = 0u; i < material.light_slice.y; i++) {
-        let light = character_lights[material.light_slice.x + i];
+    let light_slice = character_light_slice();
+    for (var i = 0u; i < light_slice.y; i++) {
+        let light = character_lights[light_slice.x + i];
         let to_light = light.pos_reach.xyz - p;
         let d = max(length(to_light), 0.001);
         let f = lamp_falloff(to_light, light.pos_reach.w);
@@ -468,8 +476,9 @@ fn hair2(in: VertexOutput) -> vec4<f32> {
     let n = normalize(in.world_normal);
     let packed = textureSample(decal_texture, decal_sampler, in.uv);
     var lit = vec3<f32>(0.0);
-    for (var i = 0u; i < material.light_slice.y; i++) {
-        let light = character_lights[material.light_slice.x + i];
+    let light_slice = character_light_slice();
+    for (var i = 0u; i < light_slice.y; i++) {
+        let light = character_lights[light_slice.x + i];
         let to_light = light.pos_reach.xyz - p;
         let d = max(length(to_light), 0.001);
         let f = lamp_falloff(to_light, light.pos_reach.w);
@@ -561,8 +570,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     var diffuse = vec3<f32>(0.0);
     var specular = vec3<f32>(0.0);
-    for (var i = 0u; i < material.light_slice.y; i++) {
-        let light = character_lights[material.light_slice.x + i];
+    let light_slice = character_light_slice();
+    for (var i = 0u; i < light_slice.y; i++) {
+        let light = character_lights[light_slice.x + i];
         let to_light = light.pos_reach.xyz - p;
         let d = max(length(to_light), 0.001);
         let fall = lamp_falloff(to_light, light.pos_reach.w);

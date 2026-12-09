@@ -240,7 +240,7 @@ impl Atlases {
             .filter(|p| p.eq_ignore_ascii_case("file:"))
             .map(|_| &name[5..])
         {
-            let path = path.split('?').next().unwrap_or(path).replace('/', "\\");
+            let path = normalize_file_picture_path(path);
             return std::fs::read(&path).ok().and_then(|b| decode_dds(&b));
         }
         let exact = name.split('?').next().unwrap_or(name);
@@ -435,9 +435,49 @@ pub fn decode_dds(d: &[u8]) -> Option<Image> {
     })
 }
 
+/// Strips Flash `?Width=...&Height=...` query suffixes from a `FILE:` image path and normalizes
+/// directory separators for the host platform.
+fn normalize_file_picture_path(raw: &str) -> String {
+    let bare = raw.split('?').next().unwrap_or(raw);
+    if cfg!(windows) {
+        bare.replace('/', "\\")
+    } else {
+        bare.replace('\\', "/")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_picture_path_preserves_host_separators_and_strips_query() {
+        let normalized = normalize_file_picture_path("/tmp/saves/slot_1.dds?Width=320&Height=180");
+        if cfg!(windows) {
+            assert_eq!(normalized, "\\tmp\\saves\\slot_1.dds");
+        } else {
+            assert_eq!(normalized, "/tmp/saves/slot_1.dds");
+        }
+    }
+
+    #[test]
+    fn file_picture_loads_uncompressed_dds_from_disk() {
+        let mut dds = vec![0u8; 128 + 4];
+        dds[0..4].copy_from_slice(b"DDS ");
+        dds[12..16].copy_from_slice(&1u32.to_le_bytes()); // height
+        dds[16..20].copy_from_slice(&1u32.to_le_bytes()); // width
+        dds[88..92].copy_from_slice(&32u32.to_le_bytes()); // 32-bit BGRA
+        dds[128..132].copy_from_slice(&[0x10, 0x20, 0x30, 0xff]); // B, G, R, A
+        let file = std::env::temp_dir().join(format!("paragon_gui_atlas_test_{}.dds", std::process::id()));
+        std::fs::write(&file, &dds).expect("write temp dds");
+        let query = format!("FILE:{}?Width=2&Height=2", file.display());
+        let normalized = normalize_file_picture_path(&query[5..]);
+        let decoded = std::fs::read(&normalized).ok().and_then(|b| decode_dds(&b));
+        let _ = std::fs::remove_file(&file);
+        let image = decoded.expect("decoded save screenshot dds");
+        assert_eq!((image.width, image.height), (1, 1));
+        assert_eq!(image.rgba, vec![0x30, 0x20, 0x10, 0xff]);
+    }
 
     /// 0x00515A70: `ats_` first, the shared sheets next with the later listed first, then the rest as listed; a name
     /// holding the prefix anywhere counts, and only `.xml` files.

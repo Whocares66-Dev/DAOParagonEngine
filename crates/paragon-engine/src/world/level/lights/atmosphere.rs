@@ -79,6 +79,7 @@ pub(crate) fn area_look_live(layout: &LevelLayout, sets: &[(i32, [f32; 3])]) -> 
         .unwrap_or(0.0);
     let water_cap = first("AtmoFogWaterCap").or_else(|| first("AtmoFogCap")).unwrap_or(1.0);
     let water_fog = Vec4::new(water_intensity * water_intensity, 1.0 - water_cap, 0.0, 0.0);
+    let fog_tactical_multiplier = first("AtmoFogTacticalMultiplier").filter(|m| m.is_finite() && *m >= 0.0);
     let (water_sky, clouds) = crate::render::sky::atmosphere_uniforms(
         &|name| live(name).map(Cow::into_owned),
         Vec3::from_array(layout.sun_direction),
@@ -89,6 +90,7 @@ pub(crate) fn area_look_live(layout: &LevelLayout, sets: &[(i32, [f32; 3])]) -> 
         sun,
         sun_char,
         fog,
+        fog_tactical_multiplier,
         sky,
         clouds,
         water_sky,
@@ -184,5 +186,25 @@ mod live_atmosphere_tests {
         assert_eq!(Some(colour), plain.fog.map(|f| f.0));
         assert_eq!(plain.fog.map(|f| f.1), Some(LAYOUT_INTENSITY));
         assert_eq!(set.water_fog, plain.water_fog);
+    }
+
+    #[test]
+    fn tactical_multiplier_scales_area_fog_intensity_in_tactical_view() {
+        let layout = LevelLayout {
+            atmosphere: vec![
+                ("AtmoFogColor".to_owned(), vec![0.48, 0.44, 0.22]),
+                ("AtmoFogIntensity".to_owned(), vec![0.02]),
+                ("AtmoFogCap".to_owned(), vec![0.15]),
+                ("AtmoFogTacticalMultiplier".to_owned(), vec![0.78]),
+            ],
+            ..Default::default()
+        };
+        let look = area_look_live(&layout, &[]);
+        let none = crate::render::render_path::FogOverride::default();
+        let (_, close_i, close_cap) = look.fog_for_blend(&none, 0.0).unwrap();
+        let (_, tac_i, tac_cap) = look.fog_for_blend(&none, 1.0).unwrap();
+        assert!((close_i - 0.02).abs() < 1e-6);
+        assert!((tac_i - 0.02 * 0.78).abs() < 1e-6);
+        assert_eq!(close_cap, tac_cap);
     }
 }

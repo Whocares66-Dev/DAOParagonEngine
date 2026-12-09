@@ -65,6 +65,8 @@ pub struct AreaLook {
     pub sun_char: Option<(Vec3, Vec3)>,
     /// Colour, intensity (per metre) and cap.
     pub fog: Option<(Vec3, f32, f32)>,
+    /// `AtmoFogTacticalMultiplier`: scales fog intensity in tactical view (`SplitBlend` 0..1).
+    pub fog_tactical_multiplier: Option<f32>,
     /// The sky's constants, where the level has a sky dome.
     pub sky: Option<DaoSkyParams>,
     /// The clouds' constants, where the level has a sky dome.
@@ -100,6 +102,35 @@ impl AreaLook {
     /// The fog in force: the override's where one stands, else the area's own (colour, intensity, cap).
     pub fn fog_now(&self, over: &FogOverride) -> Option<(Vec3, f32, f32)> {
         over.0.map(|f| (f.colour, f.intensity, f.cap)).or(self.fog)
+    }
+
+    /// The fog in force scaled by `AtmoFogTacticalMultiplier` for the camera's tactical blend (`0` close to `1` tactical).
+    pub fn fog_for_blend(&self, over: &FogOverride, split_blend: f32) -> Option<(Vec3, f32, f32)> {
+        if let Some(f) = over.0 {
+            return Some((f.colour, f.intensity, f.cap));
+        }
+        let (colour, intensity, cap) = self.fog?;
+        let scale = self.tactical_fog_scale(split_blend);
+        Some((colour, intensity * scale, cap))
+    }
+
+    fn tactical_fog_scale(&self, split_blend: f32) -> f32 {
+        let Some(mult) = self.fog_tactical_multiplier else {
+            return 1.0;
+        };
+        if (mult - 1.0).abs() <= f32::EPSILON {
+            return 1.0;
+        }
+        let blend = split_blend.clamp(0.0, 1.0);
+        // Quantize intermediate zoom blends to 20 steps to avoid churning material uniforms on tiny float deltas.
+        let quantized = if blend <= 0.0 {
+            0.0
+        } else if blend >= 1.0 {
+            1.0
+        } else {
+            (blend * 20.0).round() / 20.0
+        };
+        1.0 + (mult - 1.0) * quantized
     }
 }
 
@@ -192,6 +223,8 @@ fn update_sky(
     mut asked: MessageReader<SetFogOverride>,
     mut over: ResMut<FogOverride>,
     look: Res<AreaLook>,
+    split_blend: Option<Res<crate::camera::projection::SplitBlend>>,
+    mut last_tactical_scale: Local<Option<f32>>,
     mut redraw: ResMut<SkyRedraw>,
     mut statics: ResMut<Assets<DaoStatic>>,
     mut terrains: ResMut<Assets<DaoTerrain>>,
@@ -200,13 +233,20 @@ fn update_sky(
     mut characters: ResMut<Assets<DaoCharacter>>,
     mut skies: ResMut<Assets<DaoSky>>,
 ) {
-    // A new area's look matters only while an override stands (the materials are made with the area's own otherwise).
-    let mut changed = look.is_changed() && over.0.is_some();
+    let blend = split_blend.map_or(0.0, |b| b.0);
+    let tactical_scale = look.tactical_fog_scale(blend);
+    // A new area's look matters only while an override stands (the materials are made with the area's own otherwise),
+    // or when the tactical multiplier scales the area's fog away from 1.0.
+    let mut changed = look.is_changed() && (over.0.is_some() || (tactical_scale - 1.0).abs() > f32::EPSILON);
     // A script changed the area's live atmosphere: the fog in force is written whether or not an override stands.
     if redraw.0 {
         redraw.0 = false;
         changed = true;
     }
+    if over.0.is_none() && last_tactical_scale.is_some_and(|prev| prev.to_bits() != tactical_scale.to_bits()) {
+        changed = true;
+    }
+    *last_tactical_scale = Some(tactical_scale);
     for SetFogOverride(record) in asked.read() {
         if over.0 != *record {
             over.0 = *record;
@@ -216,7 +256,7 @@ fn update_sky(
     if !changed {
         return;
     }
-    let fog = look.fog_now(&over);
+    let fog = look.fog_for_blend(&over, blend);
     // The constants the level's shaders take (the spawn's own: level.rs, `self.look.fog`): the colour and the intensity
     // squared, one less the cap, the flag; none: the made-without default.
     let (colour, cap_less, flag) = match fog {

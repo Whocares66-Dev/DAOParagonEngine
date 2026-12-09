@@ -327,8 +327,8 @@ impl Loader<'_> {
                 .any(|value| !matches!(value, MorphValue::Texture(_)))
                 .then(|| object.with_own(own))
         };
-        let kind = match object.definition.as_str() {
-            "hairalpha.mat" => Bake::Hair(wanted("mml_tpackedtexture")?),
+        let stored = match object.definition.as_str() {
+            "hairalpha.mat" => None,
             "eye.mat" if object.pixel_shader == "eye0.psh" => {
                 // The eyeball by Eye0.psh's own port, its textures as stored; nothing is baked.
                 file_of("mml_tdiffuse")?;
@@ -337,28 +337,31 @@ impl Loader<'_> {
                 let object = parameters.as_ref().unwrap_or(&object);
                 return Some(self.eye_material_with(object, own_texture, Some(look.tint), lighting));
             }
-            "face.mat" => Bake::Face {
-                diffuse: wanted("mml_tdiffuse")?,
-                mask: wanted("mml_ttintmask")?,
-                age: wanted("mml_tagediffusemap"),
-                stubble: wanted("mml_tbrowstubble"),
-                emotions: [wanted("mml_temotionsmask0"), wanted("mml_temotionsmask1")],
-                tattoo: wanted("mml_ttattoomask"),
-            },
-            _ => return None,
-        };
-        // Baked once for the figures alike (issue #93), on the pool, as stored for the character shader (the shader
-        // works in the game's gamma space).
-        let key = format!("{kind:?} {look:?}");
-        let stored = if let Some(made) = self.cache.bakes.get(&key) {
-            if paragon_assets::profile::enabled() {
-                self.picture_stats.reused_bakes.push(made.id());
+            "face.mat" => {
+                let kind = Bake::Face {
+                    diffuse: wanted("mml_tdiffuse")?,
+                    mask: wanted("mml_ttintmask")?,
+                    age: wanted("mml_tagediffusemap"),
+                    stubble: wanted("mml_tbrowstubble"),
+                    emotions: [wanted("mml_temotionsmask0"), wanted("mml_temotionsmask1")],
+                    tattoo: wanted("mml_ttattoomask"),
+                };
+                // Baked once for the figures alike (issue #93), on the pool, as stored for the character shader
+                // (the shader works in the game's gamma space).
+                let key = format!("{kind:?} {look:?}");
+                let made = if let Some(made) = self.cache.bakes.get(&key) {
+                    if paragon_assets::profile::enabled() {
+                        self.picture_stats.reused_bakes.push(made.id());
+                    }
+                    made.clone()
+                } else {
+                    let made = self.bake(kind, look);
+                    self.cache.bakes.insert(key, made.clone());
+                    made
+                };
+                Some(made)
             }
-            made.clone()
-        } else {
-            let made = self.bake(kind, look);
-            self.cache.bakes.insert(key, made.clone());
-            made
+            _ => return None,
         };
         let parameters = with_parameters();
         let object = parameters.as_ref().unwrap_or(&object);
@@ -386,7 +389,7 @@ impl Loader<'_> {
             params.face.y = base;
         }
         params.variant.y = 0.0;
-        let mut decal = stored;
+        let mut decal = stored.unwrap_or_else(|| self.defaults.missing.clone());
         let mut noise = self.defaults.black.clone();
         let mut tint_mask = self.defaults.black.clone();
         let mut maps = FaceMaps::none(self.defaults);

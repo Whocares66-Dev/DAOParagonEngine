@@ -17,8 +17,8 @@ mod remote;
 
 pub(super) use face::face_heads;
 pub use face::{FaceHead, FaceMaps};
-pub use lights::{CHARACTER_LIGHTS, CharacterLightData, CharacterLights};
-pub(super) use lights::{sync_character_lights, write_character_lights};
+pub use lights::{CHARACTER_LIGHT_SLICES, CHARACTER_LIGHTS, CharacterLightData, CharacterLights};
+pub(super) use lights::{assign_character_light_slots, sync_character_lights, write_character_lights};
 pub use remote::provide_remote_material_params;
 
 /// The tint and the owner's colour with no remote material, or no owner (0x004F8FC7, 0x004F8FFA): white.
@@ -205,6 +205,8 @@ macro_rules! character_material {
             $($(#[$attribute])+ $field: $ty,)+
             #[storage(31, read_only, visibility(fragment))]
             lights: Handle<ShaderBuffer>,
+            #[storage(32, read_only, visibility(fragment))]
+            light_slices: Handle<ShaderBuffer>,
         }
 
         #[derive(AsBindGroup)]
@@ -214,6 +216,8 @@ macro_rules! character_material {
             $($(#[$attribute])+ $field: CharacterTexture<'a>,)+
             #[storage(31, read_only, visibility(fragment))]
             lights: Handle<ShaderBuffer>,
+            #[storage(32, read_only, visibility(fragment))]
+            light_slices: Handle<ShaderBuffer>,
         }
 
         impl AsBindGroup for DaoCharacter {
@@ -240,6 +244,7 @@ macro_rules! character_material {
                     params: (&self.params).into(),
                     $($field: CharacterTexture(&self.$field),)+
                     lights: CHARACTER_LIGHTS,
+                    light_slices: CHARACTER_LIGHT_SLICES,
                 }
                 .build_bind_group(layout, render_device, param, force_no_bindless, output)
             }
