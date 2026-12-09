@@ -485,6 +485,31 @@ pub fn property_ids(world: &World) -> Vec<i32> {
     world.property_definitions().property_ids()
 }
 
+/// The ids of the heroic properties (1000..1999) defined in `HeroicStats` (none before the tables are read).
+pub fn heroic_property_ids(world: &World) -> Vec<i32> {
+    let defs = world.property_definitions();
+    if !defs.definitions.tables_read() {
+        return Vec::new();
+    }
+    defs.definitions
+        .list(List::Heroic)
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| p.is_some().then_some(List::Heroic.first_id() + i as i32))
+        .collect()
+}
+
+/// The ids of the party-wide heroic properties (2000..) currently held in `PartyProperties`.
+pub fn party_property_ids(world: &World) -> Vec<i32> {
+    world
+        .party_properties()
+        .properties
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| p.is_some().then_some(List::Party.first_id() + i as i32))
+        .collect()
+}
+
 /// What a creature's animation set is asked, for the host that has its figure to do in order: an
 /// `ApplyAnimationTree(kind, name, 0)` (0x006B5B30; kind 0 apply, 2 remove) its abilities asked for, or the trees' move
 /// of an `UpdateWeaponTrees` (0x006A56B0: at a draw `equip`, at a sheathe not).

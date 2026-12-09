@@ -59,15 +59,19 @@ pub(super) fn refresh(
     let ids = &bar.members;
     let data = crate::scripting::install_data::InstallData::new(install, Some(talks));
     let defined_properties = paragon_core::world::properties::property_ids(w);
+    let heroic_properties = paragon_core::world::properties::heroic_property_ids(w);
+    let party_properties = paragon_core::world::properties::party_property_ids(w);
     let mut view = |id: u32, member: &mut Member| -> Option<()> {
         let o = w.get(id)?;
         // A member is a creature: its own fields.
         let c = w.creature(id)?;
-        // Every property the creature has, and the two bars (7 health, 8 mana or stamina).
+        // Every property the creature has (own, heroic, party-wide) and the two bars (7 health, 8 mana or stamina).
         let written_properties = w.properties(id)?.written_ids();
         let properties = defined_properties
             .iter()
             .copied()
+            .chain(heroic_properties.iter().copied())
+            .chain(party_properties.iter().copied())
             .chain([7, 8])
             .chain(written_properties);
         let holdings = if screen_up { Some(w.holdings(id)?) } else { None };

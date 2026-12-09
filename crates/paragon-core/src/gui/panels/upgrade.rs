@@ -119,33 +119,23 @@ pub fn get(tree: &Tree, path: &str) -> Option<Option<String>> {
 
 /// How many members a list of the screen has, none for a path it does not know.
 pub fn count(tree: &Tree, path: &str) -> Option<usize> {
-    with_parts(path, |parts| {
-        // An item's rune slots, on any screen (the inventory's and the record's tooltips count them too).
-        if let [head @ .., "RuneSlots"] = parts {
-            return Some(
-                item_at(tree, head)
-                    .filter(|(_, used)| *used == head.len())
-                    .map_or(0, |(i, _)| i.runes.len()),
-            );
-        }
-        if !tree.up(Screen::ItemUpgrade) {
-            return None;
-        }
-        let view = tree.upgrade.as_ref()?;
-        match parts {
-            ["Party", "Backpack"] => Some(view.backpack.len()),
-            ["GUIItemUpgrade", "InactiveWeaponSetItems" | "InactiveWeaponSetOwners"] => Some(view.inactive.len()),
-            // The equipment's slots, by slot number (the movie asks each of 0 to the count): the highest one held, and one.
-            // The movie asks each slot of 0 to the count: any length that covers every slot held lists the same items (the
-            // engine's own array is `Equipment`'s slot vector, whose length this is not).
-            ["Party", "Members", i, "Equipment"] => Some(
-                tree.members
-                    .get(index(i)?)
-                    .and_then(|m| m.equipment.keys().max())
-                    .map_or(0, |s| usize::try_from(*s + 1).unwrap_or(0)),
-            ),
-            _ => None,
-        }
+    if !tree.up(Screen::ItemUpgrade) {
+        return None;
+    }
+    let view = tree.upgrade.as_ref()?;
+    with_parts(path, |parts| match parts {
+        ["Party", "Backpack"] => Some(view.backpack.len()),
+        ["GUIItemUpgrade", "InactiveWeaponSetItems" | "InactiveWeaponSetOwners"] => Some(view.inactive.len()),
+        // The equipment's slots, by slot number (the movie asks each of 0 to the count): the highest one held, and one.
+        // The movie asks each slot of 0 to the count: any length that covers every slot held lists the same items (the
+        // engine's own array is `Equipment`'s slot vector, whose length this is not).
+        ["Party", "Members", i, "Equipment"] => Some(
+            tree.members
+                .get(index(i)?)
+                .and_then(|m| m.equipment.keys().max())
+                .map_or(0, |s| usize::try_from(*s + 1).unwrap_or(0)),
+        ),
+        _ => None,
     })
 }
 

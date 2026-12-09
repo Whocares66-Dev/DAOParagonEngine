@@ -330,3 +330,105 @@ fn the_quickbars_settings_are_the_partys() {
     assert_eq!(t.get("Party.QuickbarExpandValue").as_deref(), Some("94"));
     assert_eq!(t.get("Party.QuickbarLocked").as_deref(), Some("1"));
 }
+
+/// `CharacterRecord.as` reads `GUI.SelectedChar.HeroicStats.<offset>.Total` (property id `1000 + offset`) and
+/// `GUI.SelectedChar.HeroicPartyStats.<offset>.Total` (property id `2000 + offset`). Unwritten rows default to 0.
+#[test]
+fn heroic_and_heroic_party_stats_read_their_property_mirrors() {
+    let mut t = tree();
+    t.members[0].attributes.insert(1002, (0.0, 47.0));
+    t.members[0].bases.insert(1002, (47.0, 0.0));
+    t.members[0].attributes.insert(2005, (0.0, 128.0));
+    t.members[0].bases.insert(2005, (128.0, 0.0));
+
+    assert_eq!(t.get("GUI.SelectedChar.HeroicStats.2.Total").as_deref(), Some("47"));
+    assert_eq!(t.get("GUI.SelectedChar.HeroicStats.2.Base").as_deref(), Some("47"));
+    assert_eq!(t.get("GUI.SelectedChar.HeroicStats.9.Total").as_deref(), Some("0"));
+    assert_eq!(
+        t.get("GUI.SelectedChar.HeroicPartyStats.5.Total").as_deref(),
+        Some("128")
+    );
+    assert_eq!(
+        t.get("GUI.SelectedChar.HeroicPartyStats.5.Base").as_deref(),
+        Some("128")
+    );
+    assert_eq!(t.get("GUI.SelectedChar.HeroicPartyStats.9.Total").as_deref(), Some("0"));
+    assert_eq!(t.get("GUI.SelectedChar.HeroicStats.-1.Total"), None);
+}
+
+/// Ability tooltips on both the quickbar (`Slot`) and spellbook/level-up (`ChainView`) read `Conditions`,
+/// `ConditionMode`, `Speed`, prerequisites, `RequiresCombatTraining`, and `Warning`.
+#[test]
+fn ability_template_conditions_and_combat_training_resolve_on_slots_and_chains() {
+    let mut t = tree();
+    t.slots[0].columns.insert("Conditions", 3.0);
+    t.slots[0].columns.insert("ConditionMode", 700.0);
+    t.slots[0].columns.insert("Speed", 1.0);
+    t.slots[0].columns.insert("PrereqLevel", 4.0);
+    t.slots[0].columns.insert("PrereqAttributeID", 1.0);
+    t.slots[0].columns.insert("PrereqAttributeValue", 18.0);
+    t.slots[0].columns.insert("RequiresCombatTraining", 1.0);
+
+    for (field, want) in [
+        ("AbilityTemplate.Conditions", "3"),
+        ("AbilityTemplate.ConditionMode", "700"),
+        ("AbilityTemplate.Speed", "1"),
+        ("AbilityTemplate.PrereqLevel", "4"),
+        ("AbilityTemplate.PrereqAttributeID", "1"),
+        ("AbilityTemplate.PrereqAttributeValue", "18"),
+        ("AbilityTemplate.RequiresCombatTraining", "1"),
+        ("Conditions", "3"),
+        ("ConditionMode", "700"),
+        ("Warning", "0"),
+    ] {
+        assert_eq!(
+            t.get(&format!("GUI.SelectedChar.Stats.QuickSlots.0.{field}"))
+                .as_deref(),
+            Some(want),
+            "{field}"
+        );
+    }
+
+    t.full_screens.show_only(Screen::SpellsTalents);
+    let mut chain = ChainView::default();
+    chain.columns.insert("Conditions", 5.0);
+    chain.columns.insert("ConditionMode", 701.0);
+    chain.columns.insert("RequiresCombatTraining", 1.0);
+    t.chains.insert(1, vec![chain]);
+    assert_eq!(
+        t.get("GUI.SelectedChar.Stats.TalentChains.0.AbilityTemplate.RequiresCombatTraining")
+            .as_deref(),
+        Some("1")
+    );
+    assert_eq!(
+        t.get("GUI.SelectedChar.Stats.TalentChains.0.Conditions").as_deref(),
+        Some("5")
+    );
+    assert_eq!(
+        t.get("GUI.SelectedChar.Stats.TalentChains.0.ConditionMode").as_deref(),
+        Some("701")
+    );
+}
+
+#[test]
+fn party_creature_effect_list_counts_resolve_for_members_summons_and_pool() {
+    use crate::gui::views::{EffectIcon, Member};
+    let mut t = tree();
+    t.members[0].effects.push(EffectIcon {
+        ability: 704,
+        ..EffectIcon::default()
+    });
+    let mut wolf = Member {
+        id: 55,
+        ..Default::default()
+    };
+    wolf.effects.push(EffectIcon::default());
+    wolf.effects.push(EffectIcon::default());
+    t.summons[1] = Some(wolf.clone());
+    t.pool_members.push(wolf);
+
+    assert_eq!(t.count("Party.Members.0.EffectList"), 1);
+    assert_eq!(t.count("Party.Summons.1.EffectList"), 2);
+    assert_eq!(t.count("Party.Summons.0.EffectList"), 0);
+    assert_eq!(t.count("Party.PoolMembers.0.EffectList"), 2);
+}

@@ -57,6 +57,13 @@ pub(in crate::ui::gui) fn make_chains(
                     columns.insert(name, v);
                 }
             }
+            let requires_combat_training = columns.get("AbilityType").is_some_and(|&t| t as i32 == 1)
+                && install
+                    .worksheet_cell(111, entry.gui_type, "CombatTraining")
+                    .ok()
+                    .and_then(|c| c.number())
+                    .is_some_and(|n| n as i32 != 0);
+            columns.insert("RequiresCombatTraining", f32::from(u8::from(requires_combat_training)));
             let name = install
                 .worksheet_cell(1, entry.id, "Label")
                 .ok()

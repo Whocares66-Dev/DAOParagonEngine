@@ -50,8 +50,8 @@ impl ChainView {
         match rest {
             ["AbilityTemplate", "Name"] => Some(self.name.clone()),
             ["AbilityTemplate", "Rank"] => Some((self.entry.column + 1).to_string()),
-            ["AbilityTemplate", "RequiresCombatTraining"] => Some("0".into()),
             ["AbilityTemplate", c] => column(c).or_else(|| Some("0".into())),
+            ["Conditions" | "ConditionMode"] => column(rest[0]).or_else(|| Some("0".into())),
             ["DisplayState"] => Some(self.entry.state.to_string()),
             ["IsError" | "IsWarning" | "PendingActivation" | "Error" | "Warning" | "Status"] => Some("0".into()),
             ["CooldownPercentage"] => Some("0".into()),

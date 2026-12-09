@@ -54,17 +54,16 @@ impl Tree {
             ["PendingAction"] => Some(m.pending.0.clone()),
             ["PendingActionIcon"] => Some(m.pending.1.clone()),
             ["Attributes", n, which] => {
-                // An attribute the creature does not have reads 0.
                 let p = n.parse::<i32>().ok()?;
-                let (current, total) = m.attributes.get(&p).copied().unwrap_or((0.0, 0.0));
-                let (base, modifier) = m.bases.get(&p).copied().unwrap_or((total, 0.0));
-                match *which {
-                    "Current" => Some(number(current)),
-                    "Total" => Some(number(total)),
-                    "Base" => Some(number(base)),
-                    "Modifier" => Some(number(modifier)),
-                    _ => None,
-                }
+                Self::member_attribute(m, p, which)
+            }
+            ["HeroicStats", n, which] => {
+                let offset = n.parse::<i32>().ok().filter(|&v| v >= 0)?;
+                Self::member_attribute(m, crate::world::properties::set::HEROIC_FIRST + offset, which)
+            }
+            ["HeroicPartyStats", n, which] => {
+                let offset = n.parse::<i32>().ok().filter(|&v| v >= 0)?;
+                Self::member_attribute(m, crate::world::properties::set::PARTY_FIRST + offset, which)
             }
             ["Equipment", n] => m.equipment.get(&n.parse::<i32>().ok()?).map(|i| i.id.to_string()),
             ["Equipment", n, field @ ..] => m.equipment.get(&n.parse::<i32>().ok()?)?.field(field),
@@ -80,7 +79,6 @@ impl Tree {
             ["Stats", "AutoLevelUp"] => Some(flag(m.auto_level)),
             ["Stats", "Race"] => Some(m.race.to_string()),
             ["Stats", "RaceName"] => Some(m.race_name.clone()),
-            ["HeroicStats" | "HeroicPartyStats", _, "Total"] => Some("0".into()),
             ["Stats", "ClassHasMana"] => Some(flag(m.class_has_mana)),
             ["Stats", "ClassName"] => Some(m.class_name.clone()),
             // The member's own bar lock (its party data's +0, LockQuickslotBar's flag; 0x0071AB10 registers it).
@@ -93,6 +91,20 @@ impl Tree {
                 let s = self.slots.get(index(n)?)?;
                 Self::slot(s, tail)
             }
+            _ => None,
+        }
+    }
+
+    /// A creature attribute mirror read (`Attributes.<id>`, `HeroicStats.<offset>`, `HeroicPartyStats.<offset>`).
+    /// An attribute the creature does not have reads 0.
+    fn member_attribute(m: &Member, p: i32, which: &str) -> Option<String> {
+        let (current, total) = m.attributes.get(&p).copied().unwrap_or((0.0, 0.0));
+        let (base, modifier) = m.bases.get(&p).copied().unwrap_or((total, 0.0));
+        match which {
+            "Current" => Some(number(current)),
+            "Total" => Some(number(total)),
+            "Base" => Some(number(base)),
+            "Modifier" => Some(number(modifier)),
             _ => None,
         }
     }
@@ -112,8 +124,17 @@ impl Tree {
             ["AbilityTemplate", "Cost"] => column("Cost"),
             ["AbilityTemplate", "CostUpkeep"] => column("CostUpkeep"),
             ["AbilityTemplate", "Cooldown"] => column("Cooldown"),
-            // IsWarning (+0x98) is written by nothing in the exe: the constructor's 0.
-            ["IsWarning"] => Some("0".into()),
+            ["AbilityTemplate", "Conditions"] => column("Conditions"),
+            ["AbilityTemplate", "ConditionMode"] => column("ConditionMode"),
+            ["AbilityTemplate", "Speed"] => column("Speed"),
+            ["AbilityTemplate", "PrereqLevel"] => column("PrereqLevel"),
+            ["AbilityTemplate", "PrereqAttributeID"] => column("PrereqAttributeID"),
+            ["AbilityTemplate", "PrereqAttributeValue"] => column("PrereqAttributeValue"),
+            ["AbilityTemplate", "RequiresCombatTraining"] => column("RequiresCombatTraining"),
+            ["Conditions"] => column("Conditions"),
+            ["ConditionMode"] => column("ConditionMode"),
+            // IsWarning (+0x98) and Warning are written by nothing in the exe: the constructor's 0.
+            ["IsWarning" | "Warning"] => Some("0".into()),
             ["PendingActivation"] => Some(flag(s.pending)),
             ["Status"] => Some(s.status.to_string()),
             ["Error"] => Some((s.error as u32).to_string()),

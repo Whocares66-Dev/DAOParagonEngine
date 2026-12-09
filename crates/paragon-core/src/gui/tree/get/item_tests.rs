@@ -269,3 +269,77 @@ fn popup_item_lookup_preserves_deep_paths_and_empty_segments() {
     assert_eq!(tree.get(&path).as_deref(), Some("20"));
     assert_eq!(tree.get(&format!("{path}.")), None);
 }
+
+/// `ItemUtils.as` reads an item's properties, property powers and rune slots by asking `GetNumMembers` on
+/// `<token>.Properties`, `<token>.PropertyPowers` and `<token>.RuneSlots`, then indexing each member.
+/// `Tree::count` must answer those counts under every token path that resolves to an item (equipped, backpack,
+/// container, store, nested runes, camp outsider), and 0 where no item exists.
+#[test]
+fn item_property_and_rune_slot_counts_resolve_across_all_item_paths() {
+    let rune = ItemView {
+        id: 90,
+        properties: vec![4001],
+        powers: vec![3],
+        ..Default::default()
+    };
+    let ring = ItemView {
+        id: 42,
+        properties: vec![1004, 1005],
+        powers: vec![1, 1],
+        runes: vec![None, Some(rune)],
+        ..Default::default()
+    };
+    let mut t = tree();
+    t.members[0].equipment.insert(7, ring.clone());
+    t.backpack_items = vec![ring.clone()];
+    t.plot_items = vec![ring.clone()];
+    t.container = Some(ContainerView {
+        items: vec![ring.clone()],
+        ..Default::default()
+    });
+    t.store = Some(StoreView {
+        items: vec![ring.clone()],
+        ..Default::default()
+    });
+
+    for base in [
+        "GUI.SelectedChar.Equipment.7",
+        "SelectedChar.Equipment.7",
+        "Party.Members.0.Equipment.7",
+        "GUIInventory.PartyBackpackView.0.Item",
+        "GUIInventory.PartyPlotItemsView.0.Item",
+        "GUIInventory.ContainerView.0.Item",
+        "GUIStore.StoreView.0.Item",
+        "GUIStore.PartyBackpackView.0.Item",
+    ] {
+        assert_eq!(t.count(&format!("{base}.Properties")), 2, "{base}.Properties");
+        assert_eq!(t.count(&format!("{base}.PropertyPowers")), 2, "{base}.PropertyPowers");
+        assert_eq!(t.count(&format!("{base}.RuneSlots")), 2, "{base}.RuneSlots");
+        assert_eq!(
+            t.count(&format!("{base}.RuneSlots.1.Properties")),
+            1,
+            "{base}.RuneSlots.1.Properties"
+        );
+        assert_eq!(
+            t.count(&format!("{base}.RuneSlots.0.Properties")),
+            0,
+            "{base}.RuneSlots.0.Properties (empty rune slot)"
+        );
+    }
+
+    assert_eq!(t.count("GUI.SelectedChar.Equipment.8.Properties"), 0);
+    assert_eq!(t.count("GUIInventory.PartyBackpackView.9.Item.Properties"), 0);
+    assert_eq!(t.count("Properties"), 0);
+
+    // Camp follower selected as outsider: both counts and Tree::item(id) find their equipped items.
+    let mut camp = Tree::default();
+    let mut outsider = crate::gui::views::Member {
+        id: 77,
+        ..Default::default()
+    };
+    outsider.equipment.insert(7, ring);
+    camp.outsider = Some(outsider);
+    assert_eq!(camp.count("GUI.SelectedChar.Equipment.7.Properties"), 2);
+    assert_eq!(camp.count("GUI.SelectedChar.Equipment.7.RuneSlots"), 2);
+    assert_eq!(camp.item(42).map(|i| i.id), Some(42));
+}

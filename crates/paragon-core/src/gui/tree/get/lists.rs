@@ -19,12 +19,9 @@ impl Tree {
             })
             .or_else(|| crate::gui::panels::crafting::count(&self.crafting, path))
             .or_else(|| crate::gui::panels::store::count(self.store.as_ref(), &self.backpack_items, path))
+            .or_else(|| self.item_list_count(path))
             .or_else(|| {
-                // Rune-slot counts work on any screen. Other upgrade lists exist only with the upgrade view.
-                if path == "RuneSlots"
-                    || path.ends_with(".RuneSlots")
-                    || (self.upgrade.is_some() && self.up(Screen::ItemUpgrade))
-                {
+                if self.upgrade.is_some() && self.up(Screen::ItemUpgrade) {
                     return crate::gui::panels::upgrade::count(self, path);
                 }
                 None
@@ -45,10 +42,29 @@ impl Tree {
             .or_else(|| self.chains_count(path))
             .or_else(|| self.save_load_count(path))
             .or_else(|| self.conversation_count(path))
-            .or_else(|| {
-                matches!(path, "GUI.SelectedChar.EffectList" | "SelectedChar.EffectList").then(|| self.effect_count())
-            })
+            .or_else(|| self.effect_list_count(path))
             .unwrap_or(0)
+    }
+
+    /// How many effect icons a creature's `EffectList` holds (`GUI.SelectedChar.EffectList`, `SelectedChar.EffectList`,
+    /// `Party.Members.<i>.EffectList`, `Party.Summons.<i>.EffectList`, `Party.PoolMembers.<i>.EffectList`).
+    fn effect_list_count(&self, path: &str) -> Option<usize> {
+        if matches!(path, "GUI.SelectedChar.EffectList" | "SelectedChar.EffectList") {
+            return Some(self.effect_count());
+        }
+        let rest = path.strip_prefix("Party.")?.strip_suffix(".EffectList")?;
+        let (list, n) = rest.split_once('.')?;
+        let idx = n.parse::<usize>().ok()?;
+        Some(self.party_list_member(list, idx).map_or(0, |m| m.effects.len()))
+    }
+
+    /// An item's list members (`Properties`, `PropertyPowers`, `RuneSlots`), under any token path that resolves to an
+    /// item (`GUI.SelectedChar.Equipment.<slot>`, `GUIInventory.PartyBackpackView.<n>.Item`, `GUIStore.StoreView.<n>.Item`,
+    /// `Party.Members.<i>.Equipment.<slot>`, `...RuneSlots.<k>`, etc.).
+    fn item_list_count(&self, path: &str) -> Option<usize> {
+        let (_, tail) = path.rsplit_once('.')?;
+        matches!(tail, "Properties" | "PropertyPowers" | "RuneSlots")
+            .then(|| self.get(path).and_then(|v| v.parse().ok()).unwrap_or(0))
     }
 
     /// How many entries a list of the party picker holds, none for another path.
@@ -69,8 +85,8 @@ impl Tree {
         self.chains.get(&kind)?.get(n)
     }
 
-    /// An item the interface has been given, by its id: the backpack's, a plot item, the container's, or a member's
-    /// worn.
+    /// An item the interface has been given, by its id: the backpack's, a plot item, the container's, the store's,
+    /// the upgrade screen's, or a member's worn.
     pub fn item(&self, id: u32) -> Option<&ItemView> {
         self.backpack_items
             .iter()
@@ -78,6 +94,12 @@ impl Tree {
             .chain(self.container.iter().flat_map(|c| c.items.iter()))
             .chain(self.store.iter().flat_map(|s| s.items.iter()))
             .chain(self.members.iter().flat_map(|m| m.equipment.values()))
+            .chain(self.outsider.iter().flat_map(|m| m.equipment.values()))
+            .chain(
+                self.upgrade
+                    .iter()
+                    .flat_map(|u| u.backpack.iter().chain(u.inactive.iter().map(|(item, _)| item))),
+            )
             .find(|i| i.id == id)
     }
 }

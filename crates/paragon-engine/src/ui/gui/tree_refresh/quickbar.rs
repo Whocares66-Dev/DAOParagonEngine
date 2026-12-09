@@ -192,20 +192,36 @@ fn ability_slot(install: &paragon_assets::Index, talks: &Talks, ability: i32) ->
             .map(|n| n as f32)
     };
     let mut columns = std::collections::HashMap::new();
-    for column in [
-        "UseType",
-        "AbilityType",
-        "NameStrRef",
-        "DescStrRef",
-        "TooltipStrRef",
-        "Cost",
-        "CostUpkeep",
-        "Cooldown",
+    for (name, column) in [
+        ("UseType", "UseType"),
+        ("AbilityType", "AbilityType"),
+        ("Conditions", "Conditions"),
+        ("ConditionMode", "Condition_Mode"),
+        ("Speed", "Speed"),
+        ("PrereqLevel", "PrereqLevel"),
+        ("PrereqAttributeID", "PrereqAttribute"),
+        ("PrereqAttributeValue", "PrereqAttValue"),
+        ("NameStrRef", "NameStrRef"),
+        ("DescStrRef", "DescStrRef"),
+        ("TooltipStrRef", "ToolTipStrRef"),
+        ("Cost", "Cost"),
+        ("CostUpkeep", "CostUpkeep"),
+        ("Cooldown", "Cooldown"),
     ] {
         if let Some(n) = number(column) {
-            columns.insert(column, n);
+            columns.insert(name, n);
         }
     }
+    let requires_combat_training = columns.get("AbilityType").is_some_and(|&t| t as i32 == 1)
+        && number("GUIType")
+            .and_then(|gui_type| {
+                install
+                    .worksheet_cell(111, gui_type as i32, "CombatTraining")
+                    .ok()
+                    .and_then(|c| c.number())
+            })
+            .is_some_and(|n| n as i32 != 0);
+    columns.insert("RequiresCombatTraining", f32::from(u8::from(requires_combat_training)));
     // `AbilityTemplate` is the slot's GUI record (`GuiAbilityRecords::Find` 0x0062C730), whose UseType is held to 1
     // to 4.
     let data = crate::scripting::install_data::InstallData::new(install, None);
