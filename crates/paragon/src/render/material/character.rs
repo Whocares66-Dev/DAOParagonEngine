@@ -18,8 +18,8 @@ mod remote;
 
 pub(super) use face::face_heads;
 pub use face::{FaceHead, FaceMaps};
-pub use lights::{CHARACTER_LIGHTS, CharacterLightData};
-pub(super) use lights::{CharacterLights, sync_character_lights};
+pub use lights::{CHARACTER_LIGHTS, CharacterLightData, CharacterLights};
+pub(super) use lights::{sync_character_lights, write_character_lights};
 pub use remote::provide_remote_material_params;
 
 /// The tint and the owner's colour with no remote material, or no owner (0x004F8FC7, 0x004F8FFA): white.

@@ -2,7 +2,10 @@
 
 use crate::render::vfx::emitter::EmitterSim;
 use crate::vector::ToGlam;
-use bevy::{prelude::*, render::render_resource::ShaderType};
+use bevy::{
+    prelude::*,
+    render::render_resource::{ShaderSize, ShaderType},
+};
 use paragon_core::rendering::emitter::{blueprint::Emitter, particle::Particle, sim::Frame};
 
 #[derive(Clone, Copy, Default, ShaderType)]
@@ -34,10 +37,15 @@ pub(super) struct GpuInput {
     pub(super) color: Vec4,
 }
 
+pub(super) const BATCH_HEADER_BYTES: u64 = 16;
+pub(super) const BATCH_MIN_BYTES: u64 = BATCH_HEADER_BYTES + GpuFrame::SHADER_SIZE.get();
+
 #[derive(Clone, Copy, Default, ShaderType)]
 pub(super) struct GpuFrame {
     // Particle count, drawn quads, mesh quads, previous state available.
     pub(super) counts: UVec4,
+    // Input offset, previous particle offset, current particle offset, vertex quad offset.
+    pub(super) offsets: UVec4,
     // Time step, directional acceleration, gravity multiplier, spin acceleration.
     pub(super) motion: Vec4,
     // World acceleration and flipbook delta.

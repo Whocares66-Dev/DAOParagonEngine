@@ -5,8 +5,8 @@ use crate::scripting::Draws;
 use crate::scripting::objects::Drawings;
 use crate::vector::ToCore;
 use crate::vector::ToGlam;
+use bevy::ecs::entity::EntityHashMap;
 use bevy::ecs::system::SystemParam;
-use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::world::state::movement_controller::Placed;
 use paragon_core::world::state::object::place::Place;
@@ -85,6 +85,12 @@ fn draw_at(mut at: Mut<Transform>, place: &Place, kind: ObjectType) {
     }
 }
 
+#[derive(Default)]
+pub(in crate::scripting) struct PlacesScratch {
+    nodes: EntityHashMap<ModelPlaces>,
+    owners: EntityHashMap<Option<Entity>>,
+}
+
 /// What the models' poses hand the rules each frame: each creature's movement controller's state, and the nodes the
 /// rules read of a model (the crust nodes, the head, Prop01, the root node) with its turn. The places are not among
 /// them: the rules' own, each drawing made from its object's ([`draw_places`]).
@@ -102,60 +108,70 @@ pub(in crate::scripting) fn places_to_world(
         Option<&mut paragon_core::game::combat::CreatureData>,
         Option<&mut paragon_core::world::state::object::model_state::ModelState>,
     )>,
+    mut scratch: Local<PlacesScratch>,
 ) {
     let Places {
         creatures,
+        added_creatures,
         parents,
+        changed_parents,
         hooks,
         named,
         roots,
-        ..
     } = places;
-    let (mut nodes, to_level) = {
-        let to_level = roots
-            .single()
-            .map_or(bevy::math::Affine3A::IDENTITY, |r| r.affine().inverse());
-        // The nodes read below, each given to the object whose model holds it: from the nodes up, not down every node
-        // of every model each frame (#333).
-        let mut nodes: HashMap<Entity, ModelPlaces> = HashMap::default();
-        let owner = |node: Entity| {
-            std::iter::successors(Some(node), |e| parents.get(*e).ok().map(ChildOf::parent))
-                .find(|e| creatures.contains(*e))
-        };
-        for (node, hook, global) in &hooks {
-            if let Some(object) = owner(node) {
-                let at = to_level.transform_point3(global.translation());
-                let (_, turn, _) = (to_level * global.affine()).to_scale_rotation_translation();
-                nodes
-                    .entry(object)
-                    .or_default()
-                    .crust
-                    .push((i32::from(hook.0), at, turn));
-            }
+    let PlacesScratch { nodes, owners } = &mut *scratch;
+    if !changed_parents.is_empty() || !added_creatures.is_empty() {
+        owners.clear();
+    }
+    for entry in nodes.values_mut() {
+        entry.clear();
+    }
+    let to_level = roots
+        .single()
+        .map_or(bevy::math::Affine3A::IDENTITY, |r| r.affine().inverse());
+    let mut owner_of = |node: Entity| -> Option<Entity> {
+        if let Some(&cached) = owners.get(&node)
+            && cached.is_none_or(|e| creatures.contains(e))
+        {
+            return cached;
         }
-        for (node, name, global) in &named {
-            if let Some(object) = owner(node) {
-                let places = nodes.entry(object).or_default();
-                if matches!(name, NamedNode::Root) {
-                    let (_, turn, _) = (to_level * global.affine()).to_scale_rotation_translation();
-                    places
-                        .root
-                        .get_or_insert((to_level.transform_point3(global.translation()), turn));
-                    continue;
-                }
-                let at = to_level.transform_point3(global.translation());
-                match name {
-                    NamedNode::Head => _ = places.head_node.get_or_insert(node),
-                    NamedNode::Prop01 => {
-                        let (_, turn, _) = (to_level * global.affine()).to_scale_rotation_translation();
-                        places.prop01.get_or_insert((at, turn));
-                    }
-                    NamedNode::Root => continue,
-                }
-            }
-        }
-        (nodes, to_level)
+        let found = std::iter::successors(Some(node), |e| parents.get(*e).ok().map(ChildOf::parent))
+            .find(|e| creatures.contains(*e));
+        owners.insert(node, found);
+        found
     };
+    for (node, hook, global) in &hooks {
+        if let Some(object) = owner_of(node) {
+            let at = to_level.transform_point3(global.translation());
+            let (_, turn, _) = (to_level * global.affine()).to_scale_rotation_translation();
+            nodes
+                .entry(object)
+                .or_default()
+                .crust
+                .push((i32::from(hook.0), at, turn));
+        }
+    }
+    for (node, name, global) in &named {
+        if let Some(object) = owner_of(node) {
+            let places = nodes.entry(object).or_default();
+            if matches!(name, NamedNode::Root) {
+                let (_, turn, _) = (to_level * global.affine()).to_scale_rotation_translation();
+                places
+                    .root
+                    .get_or_insert((to_level.transform_point3(global.translation()), turn));
+                continue;
+            }
+            let at = to_level.transform_point3(global.translation());
+            match name {
+                NamedNode::Head => _ = places.head_node.get_or_insert(node),
+                NamedNode::Prop01 => {
+                    let (_, turn, _) = (to_level * global.affine()).to_scale_rotation_translation();
+                    places.prop01.get_or_insert((at, turn));
+                }
+                NamedNode::Root => continue,
+            }
+        }
+    }
     // Each head's place in the level, its transforms brought up to date (`GetHeight` 0x006A1A30 calls
     // `EnsureTransformsUpdated` before `GetWorldTranslation`): a model drawn or a creature moved this frame gives its
     // head where it stands, not at the origin or a frame behind its body.
@@ -174,35 +190,40 @@ pub(in crate::scripting) fn places_to_world(
         if let Some(mut c) = creature {
             c.movement_state = walker.map_or(0, |w| w.sound_state());
         }
-        let ModelPlaces {
-            mut crust,
-            head,
-            prop01,
-            root,
-            ..
-        } = nodes.remove(&entity).unwrap_or_default();
         // What the model's pose hands the rules, for every object it poses (a placeable's crust hooks too: a projectile
         // aims at them, `GetTargetHookNode` 0x007E6F00, and a strike lands on hook 1, `CCPlaceable::GetStrikePoint`
         // 0x0074D580).
         let Some(mut m) = model else { continue };
         let c = &mut m.posed;
-        c.root_node = root.map(|(at, turn)| (at.core(), turn.core()));
-        // Its model's crust nodes, where the animation has them (the melee rings 1 to 9 are centred on them,
-        // melee_ring.rs: the node's world place as the graphics last updated it, 0x0055DDF0), by id (each reader finds
-        // a hook by its id).
-        crust.sort_by_key(|(id, ..)| *id);
-        c.crust_nodes.clear();
-        c.crust_nodes.extend(crust.iter().map(|(id, at, _)| (*id, at.core())));
-        // Their world rotations and the model's own, which the look-at's eye placement reads (`GetModelEyePlacement`
-        // 0x006CA450).
-        c.crust_turns.clear();
-        c.crust_turns.extend(crust.iter().map(|(_, _, turn)| turn.core()));
-        c.model_turn = Some(at.rotation.core());
-        // Its node `head`'s height above the model's own z (the attack's sight ends, 0x0067C750 via slot 0x1B0).
-        c.head = head.map(|h| h.z - at.translation.z);
-        // Its node Prop01, where an attack's arrow is held (core's `caster_hold_node`, caster hook 0).
-        c.prop01 = prop01.map(|(at, turn)| (at.core(), turn.core()));
+        if let Some(places) = nodes.get_mut(&entity) {
+            c.root_node = places.root.map(|(at, turn)| (at.core(), turn.core()));
+            // Its model's crust nodes, where the animation has them (the melee rings 1 to 9 are centred on them,
+            // melee_ring.rs: the node's world place as the graphics last updated it, 0x0055DDF0), by id (each reader
+            // finds a hook by its id).
+            places.crust.sort_unstable_by_key(|(id, ..)| *id);
+            c.crust_nodes.clear();
+            c.crust_nodes
+                .extend(places.crust.iter().map(|(id, at, _)| (*id, at.core())));
+            // Their world rotations and the model's own, which the look-at's eye placement reads
+            // (`GetModelEyePlacement` 0x006CA450).
+            c.crust_turns.clear();
+            c.crust_turns
+                .extend(places.crust.iter().map(|(_, _, turn)| turn.core()));
+            c.model_turn = Some(at.rotation.core());
+            // Its node `head`'s height above the model's own z (the attack's sight ends, 0x0067C750 via slot 0x1B0).
+            c.head = places.head.map(|h| h.z - at.translation.z);
+            // Its node Prop01, where an attack's arrow is held (core's `caster_hold_node`, caster hook 0).
+            c.prop01 = places.prop01.map(|(at, turn)| (at.core(), turn.core()));
+        } else {
+            c.root_node = None;
+            c.crust_nodes.clear();
+            c.crust_turns.clear();
+            c.model_turn = Some(at.rotation.core());
+            c.head = None;
+            c.prop01 = None;
+        }
     }
+    nodes.retain(|entity, _| creatures.contains(*entity));
 }
 
 /// What [`places_to_world`] reads of the app: the bodies, their models' nodes and the level's root.
@@ -218,7 +239,9 @@ pub(in crate::scripting) struct Places<'w, 's> {
             Option<&'static crate::world::level::Walker>,
         ),
     >,
+    added_creatures: Query<'w, 's, (), Added<Draws>>,
     parents: Query<'w, 's, &'static ChildOf>,
+    changed_parents: Query<'w, 's, (), Changed<ChildOf>>,
     hooks: Query<
         'w,
         's,
@@ -244,6 +267,16 @@ struct ModelPlaces {
     prop01: Option<(Vec3, Quat)>,
     /// The node named "root": its world place and rotation, for the sync-align (`UpdateRecord` 0x007C17C0).
     root: Option<(Vec3, Quat)>,
+}
+
+impl ModelPlaces {
+    fn clear(&mut self) {
+        self.crust.clear();
+        self.head_node = None;
+        self.head = None;
+        self.prop01 = None;
+        self.root = None;
+    }
 }
 
 /// A model node `places_to_world` reads by its name, marked as the node is made.

@@ -1,7 +1,7 @@
 //! Per-Object light selection and character material bindings.
 
 use super::{FigureLit, light_colour, uniform_rgb};
-use crate::render::material::character::{CharacterLightData, DaoCharacter};
+use crate::render::material::character::{CharacterLightData, CharacterLights, DaoCharacter};
 use crate::render::material::static_mesh::PointLight;
 use crate::render::render_path::{PathMaterials, Vanilla};
 use crate::vector::{ToCore, ToGlam};
@@ -9,11 +9,14 @@ use crate::world::level::lights::{LevelLights, SceneLights};
 use crate::world::level::{LevelRoot, creature_spawn::DrawnAs, hero::Player};
 use bevy::ecs::entity::EntityHashMap;
 use bevy::prelude::*;
+use paragon_core::game::combat::CreatureData;
 use paragon_core::rendering::lights::choice::{FADE_RATE, FADE_SECONDS};
 use paragon_core::rendering::lights::manager::SHADED_SUN;
 use paragon_core::rendering::lights::node::Body;
 use paragon_core::rendering::lights::subset::light_subset_of;
 use paragon_core::rendering::scene_object::ObjectBounds;
+use paragon_core::world::state::object::{Object, ObjectType, model_state::ModelState, place::Place};
+use paragon_core::world::state::object_table::{ObjectId, Objects};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -107,15 +110,31 @@ pub(super) struct VisibleFigures {
     bodies: Vec<FigureBody>,
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct RoomLookup<'w, 's> {
+    module: Option<Res<'w, paragon_core::world::ActiveModule>>,
+    table: Option<Res<'w, Objects>>,
+    ids: Query<'w, 's, &'static ObjectId>,
+    objects: Query<
+        'w,
+        's,
+        (
+            &'static Object,
+            Option<&'static Place>,
+            Option<&'static ModelState>,
+            Option<&'static CreatureData>,
+        ),
+    >,
+}
+
 /// Gather the visible figure Objects and the bounds, room and subset their light selection uses.
 /// A mesh belongs to its nearest [`FigureObject`] ancestor, or the figure itself. An attached Object
 /// uses its figure's room and subset. Hidden Objects retain their material lighting.
 pub(super) fn light_figures(
-    world: &World,
+    lookup: RoomLookup,
     lights: Option<Res<LevelLights>>,
     shown: Option<Res<crate::world::level::ShownArea>>,
     grids: Option<Res<paragon_core::ai::pathfinding::area_grids::AreaGrids>>,
-    module: Option<Res<paragon_core::world::ActiveModule>>,
     roots: Query<&GlobalTransform, With<LevelRoot>>,
     parents: Query<&ChildOf>,
     figures: Query<
@@ -176,8 +195,8 @@ pub(super) fn light_figures(
         .and_then(|shown| shown.0)
         .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
     let grid = grids.as_deref().and_then(|grids| grids.get(area));
-    // Ground owns the room-cast cache and the height lookup behind this API.
-    let script = module.map(|_| paragon_core::world::World::from_ecs(world));
+    let has_script = lookup.module.is_some();
+    let table = lookup.table.as_deref();
     let to_level = root.affine().inverse();
     let mut end = 0;
     for group in parts.chunk_by(|a, b| a.object == b.object) {
@@ -199,8 +218,20 @@ pub(super) fn light_figures(
                 if let Some(held) = held_room {
                     return Some(held.0);
                 }
-                match (crate::scripting::objects::named(world, object), script) {
-                    (Some(object), Some(script)) => g.room_of(script, object),
+                match (
+                    crate::scripting::objects::named_in(&lookup.ids, object),
+                    has_script.then_some(table).flatten(),
+                ) {
+                    (Some(id), Some(table)) => {
+                        let entity = table.entity(id)?;
+                        let (obj, place, model, creature) = lookup.objects.get(entity).ok()?;
+                        let place = place?;
+                        let area_valid = table
+                            .entity(place.area)
+                            .and_then(|area_e| lookup.objects.get(area_e).ok())
+                            .is_some_and(|(a, ..)| a.kind == ObjectType::Area);
+                        g.room_of_parts(id, obj, place, area_valid, model, creature)
+                    }
                     _ => Some(g.room_at(at.to_array())),
                 }
             });
@@ -237,6 +268,7 @@ pub(super) fn fill_figures(
     In(visible): In<Arc<VisibleFigures>>,
     mut commands: Commands,
     lights: Option<Res<LevelLights>>,
+    mut character_lights: Option<ResMut<CharacterLights>>,
     time: Res<Time>,
     roots: Query<&GlobalTransform, With<LevelRoot>>,
     mut objects: Query<(Option<&mut FigureLit>, Option<&mut FigureObject>)>,
@@ -310,6 +342,7 @@ pub(super) fn fill_figures(
             let mut fill = |handle| {
                 fill_figure(
                     &mut materials,
+                    character_lights.as_deref_mut(),
                     handle,
                     &points,
                     sun_colour,
@@ -337,6 +370,7 @@ pub(super) const AMBIENT_W: f32 = 1.0;
 /// Bind the full point-light slice and the sun and probe uniforms to a figure's material.
 fn fill_figure(
     materials: &mut ResMut<Assets<DaoCharacter>>,
+    character_lights: Option<&mut CharacterLights>,
     handle: &Handle<DaoCharacter>,
     points: &[PointLight],
     sun_colour: Vec4,
@@ -361,25 +395,36 @@ fn fill_figure(
             .copied()
             .map(CharacterLightData::from)
             .eq(params.extra_lights.iter().copied());
-    let changed = points_changed
-        || ambient != params.ambient
+    let uniforms_changed = ambient != params.ambient
         || params.dynamic_light != [Vec4::ZERO; 2]
         || sun_colour != params.sun_color
         || sun_direction != params.sun_direction
         || *irradiance != params.irradiance
         || *cube != material.reflection;
-    if changed && let Some(mut material) = materials.get_mut(handle) {
-        let params = &mut material.params;
-        params.ambient = ambient;
-        if points_changed {
-            params.set_lights(points);
+    if uniforms_changed {
+        if let Some(mut material) = materials.get_mut(handle) {
+            let params = &mut material.params;
+            params.ambient = ambient;
+            if points_changed {
+                params.set_lights(points);
+            }
+            params.dynamic_light = [Vec4::ZERO; 2];
+            params.sun_color = sun_colour;
+            params.sun_direction = sun_direction;
+            params.irradiance = *irradiance;
+            if *cube != material.reflection {
+                material.reflection = cube.clone();
+            }
         }
-        params.dynamic_light = [Vec4::ZERO; 2];
-        params.sun_color = sun_colour;
-        params.sun_direction = sun_direction;
-        params.irradiance = *irradiance;
-        if *cube != material.reflection {
-            material.reflection = cube.clone();
+    } else if points_changed {
+        // Point lights are read from the shared `CHARACTER_LIGHTS` storage buffer rather than the
+        // material uniform block. Keep the material untracked on flicker updates so Bevy does not
+        // rebuild its bind group unless `sync_character_lights` changes `light_slice`.
+        if let Some(material) = materials.get_mut_untracked(handle) {
+            material.params.set_lights(points);
+            if let Some(character_lights) = character_lights {
+                character_lights.mark_dirty();
+            }
         }
     }
 }

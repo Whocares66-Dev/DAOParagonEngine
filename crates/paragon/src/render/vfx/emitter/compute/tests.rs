@@ -1,3 +1,4 @@
+use super::abi::GpuFrame;
 use super::mesh::STRIDE;
 use super::render_world::WORKGROUP_SIZE;
 use super::*;
@@ -81,6 +82,7 @@ fn shader_inputs_match_host_abi() {
     assert_eq!(span("Particle"), GpuParticle::min_size().get());
     assert_eq!(span("ParticleInput"), GpuInput::min_size().get());
     assert_eq!(span("Frame"), GpuFrame::min_size().get());
+    assert_eq!(span("FrameBatch"), abi::BATCH_MIN_BYTES);
     let layout = compute_layout();
     let read_only = AddressSpace::Storage {
         access: StorageAccess::LOAD,
@@ -89,11 +91,11 @@ fn shader_inputs_match_host_abi() {
         access: StorageAccess::LOAD | StorageAccess::STORE,
     };
     let expected = [
-        (AddressSpace::Uniform, span("Frame")),
-        (read_only, span("ParticleInput")),
-        (read_only, span("Particle")),
-        (read_write, span("Particle")),
-        (read_write, size_of::<f32>() as u64),
+        (read_only, span("FrameBatch"), false),
+        (read_only, span("ParticleInput"), true),
+        (read_only, size_of::<UVec2>() as u64, true),
+        (read_write, span("Particle"), true),
+        (read_write, size_of::<f32>() as u64, true),
     ];
     assert_eq!(module.global_variables.len(), expected.len());
     assert_eq!(layout.entries.len(), expected.len());
@@ -101,17 +103,17 @@ fn shader_inputs_match_host_abi() {
         let binding = global.binding.unwrap();
         assert_eq!(binding.group, 0);
         let index = binding.binding as usize;
-        let (address_space, bytes) = expected[index];
+        let (address_space, bytes, is_array) = expected[index];
         assert_eq!(global.space, address_space);
-        let ty = if address_space == AddressSpace::Uniform {
-            BufferBindingType::Uniform
-        } else {
+        if is_array {
             assert!(matches!(module.types[global.ty].inner,
                 TypeInner::Array { size: naga::ArraySize::Dynamic, stride, .. } if u64::from(stride) == bytes
             ));
-            BufferBindingType::Storage {
-                read_only: address_space == read_only,
-            }
+        } else {
+            assert!(matches!(module.types[global.ty].inner, TypeInner::Struct { .. }));
+        }
+        let ty = BufferBindingType::Storage {
+            read_only: address_space == read_only,
         };
         let host = &layout.entries[index];
         assert_eq!(host.binding, binding.binding);

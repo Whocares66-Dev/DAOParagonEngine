@@ -79,23 +79,27 @@ impl Gui {
     }
 
     /// Whether a path resolves in the movie (`FUN_00930D20`, the target `GFxMovieRoot::SetVariable` 0x0095A3B0 needs):
-    /// `daoGet` answers something. A clip crosses the external interface as null (Ruffle's conversion of a display
-    /// object), so a null is a clip when it has a target (`_target`, which only a clip has); otherwise it is a variable
-    /// set to null, no target.
+    /// `daoGet` answers something. Check `hasOwnProperty("")` first so plain ActionScript objects (`TokenManager`,
+    /// `FloatyLayer`, `SharedLibrary.SharedMap`) answer a boolean in O(1) instead of recursively serializing the
+    /// entire object graph through `Value::from_avm1` only to discard it. A clip crosses the external interface as
+    /// null, so a clip is detected by its `_target` string property.
     pub fn resolves(&mut self, path: &str) -> bool {
-        match self.get_variable(path) {
-            Value::Undefined => false,
-            Value::Null => {
-                let mut target_prop = String::with_capacity(path.len() + "._target".len());
-                target_prop.push_str(path);
-                target_prop.push_str("._target");
-                matches!(
-                    self.call_bridge(bridge::GET, [Value::String(target_prop)]),
-                    Value::String(_)
-                )
-            }
-            _ => true,
+        if matches!(
+            self.invoke(path, "hasOwnProperty", &[Value::String(String::new())]),
+            Value::Bool(_)
+        ) {
+            return true;
         }
+        let mut target_prop = String::with_capacity(path.len() + "._target".len());
+        target_prop.push_str(path);
+        target_prop.push_str("._target");
+        if matches!(
+            self.call_bridge(bridge::GET, [Value::String(target_prop)]),
+            Value::String(_)
+        ) {
+            return true;
+        }
+        !matches!(self.get_variable(path), Value::Undefined | Value::Null)
     }
 
     /// The token observers' round, as the engine does it each frame: `RemoveTokenObserverBatchData` first, then

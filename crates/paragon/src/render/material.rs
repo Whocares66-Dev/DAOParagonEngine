@@ -4,7 +4,7 @@
 //! [`DaoTerrain`] Terrain.mat's "HighLod", Terrain1 (`shaders/dao_terrain.wesl`); [`DaoTree`] the
 //! SpeedTree materials' branches, fronds and leaf cards (`shaders/dao_tree.wesl`).
 
-use crate::render::material::character::{CharacterLights, face_heads, sync_character_lights};
+use crate::render::material::character::{CharacterLights, face_heads, sync_character_lights, write_character_lights};
 use crate::render::material::effects::{DaoVfx, DaoVfxMesh};
 use crate::render::material::sky::{DaoClouds, DaoSky};
 use crate::render::material::static_mesh::{SceneLights, StaticInstances, upload_static_lighting, write_scene_lights};
@@ -126,7 +126,7 @@ impl Plugin for DaoMaterialPlugin {
             sync_character_lights.after(crate::render::lights::flicker_statics),
         );
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
-            render.add_systems(ExtractSchedule, write_scene_lights);
+            render.add_systems(ExtractSchedule, (write_scene_lights, write_character_lights));
         }
     }
 }

@@ -4,7 +4,11 @@ use super::{DaoCharacter, DaoCharacterParams};
 use crate::render::material::static_mesh::PointLight;
 use bevy::asset::AssetId;
 use bevy::prelude::*;
-use bevy::render::storage::ShaderBuffer;
+use bevy::render::Extract;
+use bevy::render::render_asset::RenderAssets;
+use bevy::render::render_resource::BufferId;
+use bevy::render::renderer::RenderQueue;
+use bevy::render::storage::{GpuShaderBuffer, ShaderBuffer};
 
 /// A point light in the shared GPU buffer, with the same layout as a static scene light.
 #[repr(C)]
@@ -76,9 +80,18 @@ impl DaoCharacterParams {
 pub const CHARACTER_LIGHTS: Handle<ShaderBuffer> = bevy::asset::uuid_handle!("ec62122b-39a2-44b8-aab8-6b9d2eec99c2");
 
 #[derive(Resource, Default)]
-pub(in crate::render::material) struct CharacterLights {
+pub struct CharacterLights {
     rows: Vec<[u8; CharacterLightData::BYTES]>,
     changed_slices: Vec<(AssetId<DaoCharacter>, UVec4)>,
+    dirty: bool,
+    revision: u64,
+}
+
+impl CharacterLights {
+    /// Marks character point-light data as changed after an untracked material light update.
+    pub(crate) fn mark_dirty(&mut self) {
+        self.dirty = true;
+    }
 }
 
 pub(in crate::render::material) fn sync_character_lights(
@@ -87,11 +100,17 @@ pub(in crate::render::material) fn sync_character_lights(
     mut buffers: ResMut<Assets<ShaderBuffer>>,
 ) {
     let existing = buffers.get(&CHARACTER_LIGHTS);
-    if !materials.is_changed() && existing.is_some() {
+    if !materials.is_changed() && !lights.dirty && existing.is_some() {
         return;
     }
+    lights.dirty = false;
 
-    let CharacterLights { rows, changed_slices } = &mut *lights;
+    let CharacterLights {
+        rows,
+        changed_slices,
+        revision,
+        ..
+    } = &mut *lights;
     rows.clear();
     for (id, material) in materials.iter() {
         let start = rows.len();
@@ -116,34 +135,76 @@ pub(in crate::render::material) fn sync_character_lights(
     if rows.is_empty() {
         rows.push([0; CharacterLightData::BYTES]);
     }
-    if let Some(buffer) = existing {
-        if buffer
+    let required_bytes = (rows.len() * CharacterLightData::BYTES) as u64;
+    let existing_state = existing.map(|buffer| {
+        let same = buffer
             .cast_slice::<[u8; CharacterLightData::BYTES]>()
             .and_then(|data| data.get(..rows.len()))
-            != Some(rows.as_slice())
-        {
-            let capacity = buffer
-                .buffer_size()
-                .max((rows.len().next_power_of_two() * CharacterLightData::BYTES) as u64);
-            let mut buffer = buffers
-                .get_mut(&CHARACTER_LIGHTS)
-                .expect("character light buffer exists");
-            buffer.clear();
-            buffer.extend_from_slice(rows);
-            buffer.resize(capacity);
+            == Some(rows.as_slice());
+        (same, buffer.buffer_size())
+    });
+    match existing_state {
+        Some((true, _)) => {}
+        Some((false, existing_size)) => {
+            if required_bytes <= existing_size
+                && let Some(existing) = buffers.get_mut_untracked(CHARACTER_LIGHTS.id())
+            {
+                // Keep the asset's recovery data current in place and send same-size updates straight to the prepared
+                // GPU buffer so flickering lamps do not recreate character material bind groups every frame.
+                let src = rows.as_flattened();
+                if let Some(dst) = existing.cast_slice_mut::<u8>()
+                    && dst.len() >= src.len()
+                {
+                    dst[..src.len()].copy_from_slice(src);
+                } else {
+                    let capacity = existing.buffer_size();
+                    existing.clear();
+                    existing.extend_from_slice(rows);
+                    existing.resize(capacity);
+                }
+                *revision = revision.wrapping_add(1);
+            } else {
+                let capacity = existing_size.max((rows.len().next_power_of_two() * CharacterLightData::BYTES) as u64);
+                let mut buffer = buffers
+                    .get_mut(&CHARACTER_LIGHTS)
+                    .expect("character light buffer exists");
+                buffer.clear();
+                buffer.extend_from_slice(rows);
+                buffer.resize(capacity);
+                *revision = revision.wrapping_add(1);
+            }
         }
-    } else {
-        let mut buffer = ShaderBuffer::with_size((rows.len() * CharacterLightData::BYTES) as u64, default());
-        buffer.extend_from_slice(rows);
-        buffers
-            .insert(CHARACTER_LIGHTS.id(), buffer)
-            .expect("character light buffer uses a UUID handle");
+        None => {
+            let mut buffer = ShaderBuffer::with_size(required_bytes, default());
+            buffer.extend_from_slice(rows);
+            buffers
+                .insert(CHARACTER_LIGHTS.id(), buffer)
+                .expect("character light buffer uses a UUID handle");
+            *revision = revision.wrapping_add(1);
+        }
     }
 
     for (id, light_slice) in changed_slices.drain(..) {
         if let Some(mut material) = materials.get_mut(id) {
             material.params.light_slice = light_slice;
         }
+    }
+}
+
+pub(in crate::render::material) fn write_character_lights(
+    lights: Extract<Res<CharacterLights>>,
+    buffers: Res<RenderAssets<GpuShaderBuffer>>,
+    queue: Res<RenderQueue>,
+    mut last: Local<Option<(BufferId, u64)>>,
+) {
+    let Some(gpu) = buffers.get(CHARACTER_LIGHTS.id()) else {
+        return;
+    };
+    let current = (gpu.buffer.id(), lights.revision);
+    let src = lights.rows.as_flattened();
+    if *last != Some(current) && !src.is_empty() && (src.len() as u64) <= gpu.buffer.size() {
+        queue.write_buffer(&gpu.buffer, 0, src);
+        *last = Some(current);
     }
 }
 

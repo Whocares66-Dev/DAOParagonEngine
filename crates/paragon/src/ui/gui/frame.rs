@@ -135,6 +135,7 @@ pub(crate) fn interface_over_frame(
     mut ctx: RenderContext,
     mut encode: Local<Option<SrgbBlit>>,
     mut decode: Local<Option<SrgbBlit>>,
+    mut picture_view: Local<Option<(wgpu::Texture, wgpu::TextureView)>>,
 ) {
     let target = view.into_inner();
     let Some(over) = shared.0.layers.take() else { return };
@@ -156,15 +157,21 @@ pub(crate) fn interface_over_frame(
             ctx.add_command_buffer(buffer);
         }
     }
+    let cached_picture_view = match &mut *picture_view {
+        Some((tex, view)) if *tex == over.picture => view,
+        slot => {
+            let view = over.picture.create_view(&Default::default());
+            &slot.insert((over.picture.clone(), view)).1
+        }
+    };
     // The interface's rectangle of the frame: all of it unless pillarboxed (0x005273B0).
     let mut place = frame.as_image_copy();
     place.origin.x = over.origin;
     if over.blank {
-        let view = over.picture.create_view(&Default::default());
         ctx.command_encoder().begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("paragon interface: black under the loading screen"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &view,
+                view: cached_picture_view,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -181,10 +188,15 @@ pub(crate) fn interface_over_frame(
                     .copy_texture_to_texture(place, over.picture.as_image_copy(), size);
             }
             FrameEncoding::LinearHdr => {
-                let picture_view = over.picture.create_view(&Default::default());
                 encode
                     .get_or_insert_with(|| SrgbBlit::encode(ctx.render_device()))
-                    .draw(&mut ctx, target.main_texture_view(), &picture_view, over.origin, size);
+                    .draw(
+                        &mut ctx,
+                        target.main_texture_view(),
+                        cached_picture_view,
+                        over.origin,
+                        size,
+                    );
             }
         }
     }
@@ -200,10 +212,15 @@ pub(crate) fn interface_over_frame(
                 .copy_texture_to_texture(over.picture.as_image_copy(), place, size);
         }
         FrameEncoding::LinearHdr => {
-            let picture_view = over.picture.create_view(&Default::default());
             decode
                 .get_or_insert_with(|| SrgbBlit::new(ctx.render_device(), false))
-                .draw(&mut ctx, &picture_view, target.main_texture_view(), over.origin, size);
+                .draw(
+                    &mut ctx,
+                    cached_picture_view,
+                    target.main_texture_view(),
+                    over.origin,
+                    size,
+                );
         }
     }
 }
@@ -246,6 +263,9 @@ pub(crate) struct SrgbBlit {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     encode: bool,
+    /// Two-slot cache for Bevy's double-buffered `ViewTarget` textures.
+    cached_groups: [Option<(wgpu::TextureView, wgpu::BindGroup)>; 2],
+    next_slot: usize,
 }
 
 impl SrgbBlit {
@@ -308,11 +328,13 @@ impl SrgbBlit {
             pipeline,
             layout,
             encode,
+            cached_groups: [None, None],
+            next_slot: 0,
         }
     }
 
     pub(crate) fn draw(
-        &self,
+        &mut self,
         ctx: &mut RenderContext,
         source: &wgpu::TextureView,
         destination: &wgpu::TextureView,
@@ -320,17 +342,30 @@ impl SrgbBlit {
         size: wgpu::Extent3d,
     ) {
         let label = Some("paragon interface sRGB transfer");
-        let group = ctx
-            .render_device()
-            .wgpu_device()
-            .create_bind_group(&wgpu::BindGroupDescriptor {
-                label,
-                layout: &self.layout,
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(source),
-                }],
-            });
+        let slot = if let Some(index) = self
+            .cached_groups
+            .iter()
+            .position(|entry| entry.as_ref().is_some_and(|(view, _)| view == source))
+        {
+            index
+        } else {
+            let group = ctx
+                .render_device()
+                .wgpu_device()
+                .create_bind_group(&wgpu::BindGroupDescriptor {
+                    label,
+                    layout: &self.layout,
+                    entries: &[wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(source),
+                    }],
+                });
+            let index = self.next_slot;
+            self.cached_groups[index] = Some((source.clone(), group));
+            self.next_slot = 1 - self.next_slot;
+            index
+        };
+        let group = &self.cached_groups[slot].as_ref().expect("bind group cached").1;
         let mut pass = ctx.command_encoder().begin_render_pass(&wgpu::RenderPassDescriptor {
             label,
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -352,7 +387,7 @@ impl SrgbBlit {
             pass.set_scissor_rect(origin, 0, size.width, size.height);
         }
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &group, &[]);
+        pass.set_bind_group(0, group, &[]);
         // Pass the pillarbox offset to the shader as the first instance.
         pass.draw(0..3, origin..origin + 1);
     }
@@ -457,8 +492,8 @@ pub(crate) mod tests {
             let composited_view = composited.create_view(&Default::default());
             let movie_view = movie.create_view(&Default::default());
             let output_view = output.create_view(&Default::default());
-            let encode = SrgbBlit::encode(ctx.render_device());
-            let decode = SrgbBlit::new(ctx.render_device(), false);
+            let mut encode = SrgbBlit::encode(ctx.render_device());
+            let mut decode = SrgbBlit::new(ctx.render_device(), false);
             encode.draw(&mut ctx, &frame_view, &movie_view, 1, movie.size());
             decode.draw(&mut ctx, &movie_view, &composited_view, 1, movie.size());
             encode.draw(&mut ctx, &composited_view, &output_view, 0, output.size());

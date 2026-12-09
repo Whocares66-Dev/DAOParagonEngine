@@ -43,7 +43,7 @@ impl Draws {
 /// the scene, as it treats a drawing whose object it cannot find.
 pub(crate) type Drawing = Or<(With<Draws>, With<crate::world::level::hero::Player>)>;
 
-/// What a drawing's id is read from, its object standing or not ([`named`]): its [`Draws`], its [`Gone`], and whether
+/// What a drawing's id is read from, its object standing or not ([`named_in`]): its [`Draws`], its [`Gone`], and whether
 /// it is the walked entity.
 pub(crate) type Naming = (
     Option<&'static Draws>,
@@ -55,16 +55,11 @@ pub(crate) type Naming = (
 /// object's entity was despawned in, the one it had ([`Gone`]); for the walked entity before the scripts made a hero,
 /// the hero's id then (OBJECT_INVALID). None for an entity that draws nothing. For a reader that tells a drawing whose
 /// object is not there from an entity that is no drawing, as the id the drawing was made with told them.
-pub(crate) fn named(world: &World, naming: (Option<&Draws>, Option<&Gone>, bool)) -> Option<u32> {
-    name(naming, |draws| draws.id(world))
-}
-
-/// [`named`] for a system that reads the objects' ids through a query of its own.
 pub(crate) fn named_in(ids: &Query<&ObjectId>, naming: (Option<&Draws>, Option<&Gone>, bool)) -> Option<u32> {
     name(naming, |draws| draws.id_in(ids))
 }
 
-/// [`named`]'s rule, the object's id read off its entity by `id_of`.
+/// [`named_in`]'s rule, the object's id read off its entity by `id_of`.
 fn name(
     (draws, gone, walked): (Option<&Draws>, Option<&Gone>, bool),
     id_of: impl FnOnce(Draws) -> Option<u32>,

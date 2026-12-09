@@ -7,6 +7,7 @@ struct Particle {
 
 struct ParticleInput {
     seed: Particle,
+    // x = previous particle slot (or SEED_PARTICLE), y = frame index, z = local particle index.
     source: vec4<u32>,
     across: vec4<f32>,
     along: vec4<f32>,
@@ -15,7 +16,10 @@ struct ParticleInput {
 };
 
 struct Frame {
+    // x = particle count, y = drawn quads, z = mesh quads, w = previous state available.
     counts: vec4<u32>,
+    // x = input offset, y = previous particle offset, z = current particle offset, w = vertex quad offset.
+    offsets: vec4<u32>,
     motion: vec4<f32>,
     world_frame: vec4<f32>,
     camera_across: vec4<f32>,
@@ -23,9 +27,15 @@ struct Frame {
     camera_normal: vec4<f32>,
 };
 
-@group(0) @binding(0) var<uniform> frame: Frame;
+struct FrameBatch {
+    // x = total step invocations, y = total expand invocations.
+    counts: vec4<u32>,
+    frames: array<Frame>,
+};
+
+@group(0) @binding(0) var<storage, read> batch: FrameBatch;
 @group(0) @binding(1) var<storage, read> inputs: array<ParticleInput>;
-@group(0) @binding(2) var<storage, read> previous: array<Particle>;
+@group(0) @binding(2) var<storage, read> expand_jobs: array<vec2<u32>>;
 @group(0) @binding(3) var<storage, read_write> particles: array<Particle>;
 @group(0) @binding(4) var<storage, read_write> vertices: array<f32>;
 
@@ -34,16 +44,19 @@ const VERTEX_WORDS: u32 = 21u;
 
 @compute @workgroup_size(64, 1, 1)
 fn vfx_step_particles(@builtin(global_invocation_id) invocation: vec3<u32>) {
-    let i = invocation.x;
-    if (i >= frame.counts.x) { return; }
-    let input = inputs[i];
+    let g = invocation.x;
+    if (g >= batch.counts.x) { return; }
+    let input = inputs[g];
+    let frame = batch.frames[input.source.y];
+    let i = input.source.z;
+    let dst = frame.offsets.z + i;
     if (frame.counts.w == 0u || input.source.x == SEED_PARTICLE) {
-        particles[i] = input.seed;
+        particles[dst] = input.seed;
         return;
     }
 
     // Mirrors Particle::advance and step_spin for the camera-facing, uncarried case.
-    var p = previous[input.source.x];
+    var p = particles[frame.offsets.y + input.source.x];
     let dt = frame.motion.x;
     let age = p.position_age.w + dt;
     let v = p.velocity.xyz;
@@ -59,7 +72,7 @@ fn vfx_step_particles(@builtin(global_invocation_id) invocation: vec3<u32>) {
     p.spin_frame.y += frame.motion.w * dt;
     p.spin_frame.x += p.spin_frame.y * dt * 6.283185307179586;
     p.spin_frame.z += frame.world_frame.w;
-    particles[i] = p;
+    particles[dst] = p;
 }
 
 fn rotate_axis(axis: vec3<f32>, normal: vec3<f32>, c: f32, s: f32) -> vec3<f32> {
@@ -68,9 +81,12 @@ fn rotate_axis(axis: vec3<f32>, normal: vec3<f32>, c: f32, s: f32) -> vec3<f32> 
 
 @compute @workgroup_size(64, 1, 1)
 fn vfx_expand_billboards(@builtin(global_invocation_id) invocation: vec3<u32>) {
-    let i = invocation.x;
-    if (i >= frame.counts.z) { return; }
-    let base = i * 4u * VERTEX_WORDS;
+    let g = invocation.x;
+    if (g >= batch.counts.y) { return; }
+    let job = expand_jobs[g];
+    let frame = batch.frames[job.x];
+    let i = job.y;
+    let base = (frame.offsets.w + i) * 4u * VERTEX_WORDS;
     if (i >= frame.counts.y) {
         // Clear any previously drawn quads in this allocation.
         for (var word = 0u; word < 4u * VERTEX_WORDS; word += 1u) {
@@ -79,8 +95,8 @@ fn vfx_expand_billboards(@builtin(global_invocation_id) invocation: vec3<u32>) {
         return;
     }
 
-    let p = particles[i];
-    let input = inputs[i];
+    let p = particles[frame.offsets.z + i];
+    let input = inputs[frame.offsets.x + i];
     var across = input.across.xyz;
     var along = input.along.xyz;
     var normal = input.normal.xyz;

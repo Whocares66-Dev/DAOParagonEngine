@@ -40,6 +40,49 @@ impl Ground {
         Some(room)
     }
 
+    /// Typed-ECS counterpart to [`Self::room_of`] so systems do not need a whole-`World` barrier.
+    pub fn room_of_parts(
+        &self,
+        id: u32,
+        object: &paragon_core::world::state::object::Object,
+        place: &paragon_core::world::state::object::place::Place,
+        area_valid: bool,
+        model: Option<&paragon_core::world::state::object::model_state::ModelState>,
+        creature: Option<&paragon_core::game::combat::CreatureData>,
+    ) -> Option<i32> {
+        use paragon_core::world::state::object::ObjectType;
+
+        if !area_valid {
+            return None;
+        }
+        let at = place.position;
+        let mut kept = self.0.rooms.lock().ok()?;
+        if let Some(&(was, room)) = kept.get(&id)
+            && was == at
+        {
+            return Some(room);
+        }
+        let height = self.0.install.as_deref().map_or(0.0, |install| {
+            let data = InstallData::new(install, None);
+            let Some(model) = model else { return 0.0 };
+            match object.kind {
+                ObjectType::Creature => creature.and_then(|c| c.appearance_height).unwrap_or_else(|| {
+                    let gender = paragon_core::world::creature::appearance::gender(creature);
+                    paragon_core::world::area::apr_base_height(&data, model.appearance, gender)
+                }),
+                ObjectType::Placeable if crate::world::area::placeable_model(install, &object.resref).is_some() => {
+                    let table = paragon_core::tables::placeable_types::height(&data, model.appearance);
+                    paragon_core::world::objects::placeables::model_top_height(table, None, place.position.z)
+                }
+                _ => 0.0,
+            }
+        });
+        let CoreVec3 { x, y, z } = at;
+        let room = self.room_at([x, y, z + height]);
+        kept.insert(id, (at, room));
+        Some(room)
+    }
+
     /// The room of a point (as [`Ground::room_of`] casts it for a creature), uncached: for a figure with no script
     /// object. `IAreaLayout::RoomAt` (0x005D1E00): the first hit of the ray (a placeable's shape skipped) whose room id
     /// the area's room list holds (`GetRoomById` 0x005CFAF0: the rooms, or a chunked area's chunks, its load made from

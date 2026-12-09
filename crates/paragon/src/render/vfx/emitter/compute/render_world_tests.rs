@@ -5,6 +5,22 @@ use bevy::render::RenderApp;
 use paragon_core::rendering::emitter::particle::Particle;
 
 #[test]
+fn particle_pool_allocates_reuses_and_resets() {
+    let mut pool = ParticlePool::default();
+    let (a_base, a_cap) = pool.allocate(5);
+    assert_eq!((a_base, a_cap), (0, MIN_EMITTER_SLOTS));
+    let (b_base, b_cap) = pool.allocate(20);
+    assert_eq!((b_base, b_cap), (MIN_EMITTER_SLOTS * 2, 32));
+    assert_eq!(pool.used, MIN_EMITTER_SLOTS * 2 + 64);
+
+    pool.release(a_base, a_cap);
+    assert_eq!(pool.allocate(1), (a_base, a_cap));
+    pool.reset();
+    assert_eq!(pool.used, 0);
+    assert_eq!(pool.allocate(1), (0, MIN_EMITTER_SLOTS));
+}
+
+#[test]
 fn extraction_recycles_inputs_without_replaying_a_frame() {
     let mut app = App::new();
     app.init_resource::<MainWorld>()
@@ -92,6 +108,7 @@ fn gpu_steps_particles_and_copies_packed_vertices_into_bevy_mesh() {
             / VERTICES_PER_QUAD;
         let frame = GpuFrame {
             counts: UVec4::new(1, 1, capacity, 0),
+            offsets: UVec4::ZERO,
             motion: Vec4::new(0.25, 0.5, 1.0, 0.25),
             world_frame: Vec4::new(0.5, 0.0, 1.0, 0.125),
             camera_across: across.extend(0.0),

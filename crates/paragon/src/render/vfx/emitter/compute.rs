@@ -14,7 +14,7 @@ mod render_world;
 #[path = "compute/tests.rs"]
 mod tests;
 
-use abi::{GpuFrame, GpuInput, GpuParticle};
+use abi::{GpuInput, GpuParticle};
 use bevy::asset::embedded_asset;
 use bevy::prelude::*;
 use bevy::render::render_resource::{binding_types::*, *};
@@ -98,9 +98,9 @@ fn compute_layout() -> BindGroupLayoutDescriptor {
         &BindGroupLayoutEntries::sequential(
             ShaderStages::COMPUTE,
             (
-                uniform_buffer::<GpuFrame>(false),
+                storage_buffer_read_only_sized(false, BufferSize::new(abi::BATCH_MIN_BYTES)),
                 storage_buffer_read_only::<Vec<GpuInput>>(false),
-                storage_buffer_read_only::<Vec<GpuParticle>>(false),
+                storage_buffer_read_only::<Vec<UVec2>>(false),
                 storage_buffer::<Vec<GpuParticle>>(false),
                 storage_buffer::<Vec<f32>>(false),
             ),
