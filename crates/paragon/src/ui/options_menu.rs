@@ -20,15 +20,26 @@ const CONTROLS_GROUP: i32 = 2;
 /// The options' messages, and the Controls tab's remapping ones (core's `RemapMessage`, queued for [`key_remap`]).
 /// False where the message is none of them.
 pub fn message(message: &str, tree: &SharedTree) -> bool {
-    if let Some(remap) = paragon_core::input::bindings::RemapMessage::parse(message) {
-        tree.lock().remap_messages.push(remap);
-        return true;
+    {
+        let mut t = tree.lock();
+        if let Some(remap) = paragon_core::input::bindings::RemapMessage::parse_with_custom(message, |name| {
+            t.key_descriptions.contains_key(name)
+        }) {
+            t.remap_messages.push(remap);
+            return true;
+        }
     }
     let (name, args) = message.split_once(' ').unwrap_or((message, ""));
     match name {
         "ClientOptions.SetClientOptionMessage" => {
             if let Some((option, value)) = args.split_once(' ') {
-                tree.lock().options.set(option, value);
+                let mut t = tree.lock();
+                if t.mod_options.contains_key(option) {
+                    t.mod_options.insert(option.to_owned(), value.to_owned());
+                    t.mod_option_changes.push((option.to_owned(), value.to_owned()));
+                } else {
+                    t.options.set(option, value);
+                }
             }
             true
         }
@@ -43,6 +54,7 @@ pub fn message(message: &str, tree: &SharedTree) -> bool {
             let group = args.trim().parse().unwrap_or(-1);
             let mut t = tree.lock();
             t.options.restore(group);
+            t.mod_option_restores.push(group);
             // `RestoreTabDefaults` (0x005E5F40): the tab copied from the defaults (`CopyTabFrom`, which reads the key
             // bindings again for the Controls tab), then `ResetKeys` for it.
             if group == CONTROLS_GROUP {
@@ -366,7 +378,7 @@ pub fn key_remap(
     mut keys: ResMut<crate::input::ActionKeys>,
     mut remap: ResMut<crate::input::bindings::KeyRemap>,
     mut records: Local<Option<paragon_core::input::tables::KeyRecords>>,
-    mut shown: Local<Option<(bool, bool)>>,
+    mut shown: Local<Option<(bool, bool, usize)>>,
 ) {
     use paragon_core::gui::tree::KeyFileAsk;
     use paragon_core::input::tables::Action;
@@ -389,10 +401,16 @@ pub fn key_remap(
             .map(|a| (a.name().to_owned(), a.description().map_or_default(string)))
             .collect();
     }
+    for custom in keys.custom_actions() {
+        t.key_descriptions
+            .entry(custom.name.clone())
+            .or_insert_with(|| custom.label.clone());
+    }
     let records = &*records.get_or_insert_with(|| key_records(&install.0));
     // `ToDisplayText` reads the option as it is when it runs (0x00881127).
     let swapped = t.options.number("ControlOptions.SwapMouseButtons") != 0.0;
-    let now = (swapped, talks.is_some());
+    let custom_count = keys.custom_actions().count();
+    let now = (swapped, talks.is_some(), custom_count);
     if keys.is_changed() || t.keys.is_empty() || *shown != Some(now) {
         *shown = Some(now);
         for action in Action::ALL {
@@ -404,16 +422,29 @@ pub fn key_remap(
                 t.keys.insert(action.name().to_owned(), labels);
             }
         }
-        if t.keys.len() > Action::ALL.len() {
-            t.keys
-                .retain(|name, _| Action::ALL.iter().any(|action| action.name() == name));
+        for custom in keys.custom_actions() {
+            let text = |slot| keys.get_custom(&custom.name, slot).display_text(records, swapped, talk);
+            let labels = [text(0), text(1)];
+            if let Some(shown) = t.keys.get_mut(&custom.name) {
+                *shown = labels;
+            } else {
+                t.keys.insert(custom.name.clone(), labels);
+            }
+        }
+        let expected_len = Action::ALL.len() + custom_count;
+        if t.keys.len() > expected_len {
+            t.keys.retain(|name, _| {
+                Action::ALL.iter().any(|action| action.name() == name) || keys.has_custom_action(name)
+            });
         }
     }
     if remap.is_changed() {
         if t.remapping != remap.0 {
             t.remapping.clone_from(&remap.0);
         }
-        if let Some(error) = remap.error {
+        if let Some(cleared) = &remap.custom_cleared {
+            t.remapping_error = format!("{cleared} {}", string(paragon_core::input::bindings::KEY_CLEARED_TEXT));
+        } else if let Some(error) = remap.error {
             t.remapping_error = error.text(string);
         } else {
             t.remapping_error.clear();

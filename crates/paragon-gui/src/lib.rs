@@ -11,6 +11,8 @@ pub mod input;
 pub mod keys;
 #[cfg(feature = "ruffle")]
 pub mod layers;
+pub mod options_movie;
+pub mod patch;
 #[cfg(feature = "ruffle")]
 pub mod player;
 pub mod pointer;

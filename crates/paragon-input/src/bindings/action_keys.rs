@@ -1,7 +1,29 @@
 use super::is_key_valid;
-use crate::tables::{Action, DEFAULT_KEYS, INI_SECTION, UNASSIGNED, ini_text, ini_value, parse, write_ini_value};
+use crate::tables::{
+    Action, DEFAULT_KEYS, Group, INI_SECTION, UNASSIGNED, ini_text, ini_value, parse, write_ini_value,
+};
 use crate::word::{InputWord, Modifiers, mouse};
 use std::collections::HashMap;
+
+/// Prefix for mod action text checked against [`crate::modes::InputModes`].
+pub const MOD_ACTION_PREFIX: &str = "ModAction ";
+
+/// Definition of a mod-registered custom key-bound action.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CustomActionSpec {
+    pub name: String,
+    pub label: String,
+    pub section: String,
+    pub defaults: [InputWord; 2],
+    pub allowed_groups: Vec<Group>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CustomActionState {
+    spec: CustomActionSpec,
+    keys: [InputWord; 2],
+    changed: u8,
+}
 
 /// The action name whose keymap rows the exe passes over (`ResetKeys` 0x006EA9F0, the literal at 0x00B13AA0 compared
 /// with the label less its slot suffix, 0x006EAB70).
@@ -16,6 +38,8 @@ pub struct ActionKeys {
     /// (`GroupedInputs::SetKey` 0x00893A40, `|= 1 << slot`); `LoadFromConfig` (0x00895580) makes them the slots the
     /// file lacks, and `SaveToConfig` (0x00895980) writes the slots whose bit is set and clears them.
     changed: HashMap<Action, u8>,
+    /// Mod-registered custom actions persisted in `KeyBindings.ini` alongside built-in actions.
+    custom: Vec<CustomActionState>,
 }
 
 impl ActionKeys {
@@ -50,6 +74,70 @@ impl ActionKeys {
         }
         // `SetPerformActionKeys` after the keymap's rows (the CALL at 0x006EAC6A).
         self.set_perform_action_keys();
+        // Reset mod-registered custom actions back to their defaults.
+        for idx in 0..self.custom.len() {
+            let defaults = self.custom[idx].spec.defaults;
+            for slot in 0..2 {
+                let key = defaults[slot];
+                if !key.is_none() {
+                    let _ = self.take_key(key);
+                }
+                self.custom[idx].keys[slot] = key;
+                self.custom[idx].changed |= 1 << slot;
+            }
+        }
+    }
+
+    /// Registers a custom mod action (idempotent by action name). Applies its defaults without overriding existing
+    /// bindings if already registered.
+    pub fn register_custom_action(&mut self, spec: CustomActionSpec) {
+        if let Some(existing) = self.custom.iter_mut().find(|c| c.spec.name == spec.name) {
+            existing.spec = spec;
+            return;
+        }
+        let defaults = spec.defaults;
+        self.custom.push(CustomActionState {
+            spec,
+            keys: defaults,
+            changed: 0,
+        });
+    }
+
+    /// Lists all registered custom mod actions in registration order.
+    pub fn custom_actions(&self) -> impl Iterator<Item = &CustomActionSpec> {
+        self.custom.iter().map(|c| &c.spec)
+    }
+
+    /// Returns whether `name` is a registered custom mod action.
+    pub fn has_custom_action(&self, name: &str) -> bool {
+        self.custom.iter().any(|c| c.spec.name == name)
+    }
+
+    /// Returns the currently bound key word for custom action `name` in `slot` (0 primary, 1 secondary).
+    pub fn get_custom(&self, name: &str, slot: usize) -> InputWord {
+        self.custom
+            .iter()
+            .find(|c| c.spec.name == name)
+            .map_or(InputWord::NONE, |c| c.keys[slot])
+    }
+
+    /// Sets custom action `name`'s `slot` to `key`, clearing conflicts across built-in and custom actions.
+    /// Returns `(cleared_builtin, cleared_custom_label)` if another action lost `key`.
+    pub fn set_custom_key(
+        &mut self,
+        name: &str,
+        slot: usize,
+        key: InputWord,
+    ) -> Option<(Option<Action>, Option<String>)> {
+        let idx = self.custom.iter().position(|c| c.spec.name == name)?;
+        if slot >= 2 {
+            return None;
+        }
+        let lost_builtin = self.take_key_builtin(key);
+        let lost_custom = self.take_key_custom(key, Some(name));
+        self.custom[idx].keys[slot] = key;
+        self.custom[idx].changed |= 1 << slot;
+        Some((lost_builtin, lost_custom))
     }
 
     /// `LoadFromConfig` (0x00895580, `LoadKeyBindings` 0x006EA8F0's; the Options screen's every close reads it again,
@@ -79,6 +167,26 @@ impl ActionKeys {
             }
             self.changed.insert(action, missing);
         }
+        for idx in 0..self.custom.len() {
+            let name = self.custom[idx].spec.name.clone();
+            let mut missing = 0;
+            for slot in 0..2 {
+                let label = format!("{name}_{slot}");
+                let Some(value) = ini_value(ini, INI_SECTION, &label).filter(|v| !v.is_empty()) else {
+                    missing |= 1 << slot;
+                    continue;
+                };
+                let key = if value == UNASSIGNED {
+                    InputWord::NONE
+                } else {
+                    parse(value)
+                };
+                self.take_key(key);
+                self.custom[idx].keys[slot] = key;
+                self.custom[idx].changed |= 1 << slot;
+            }
+            self.custom[idx].changed = missing;
+        }
     }
 
     /// `SaveToConfig` (0x00895980, `SaveKeyBindings` 0x006EA970's, from the Options screen's OK: `SaveGroupToIni`
@@ -100,6 +208,18 @@ impl ActionKeys {
                 }
             }
             self.changed.insert(action, 0);
+        }
+        for custom in &mut self.custom {
+            let changed = custom.changed;
+            for slot in 0..2 {
+                if changed & (1 << slot) != 0 {
+                    let label = format!("{}_{slot}", custom.spec.name);
+                    let value = ini_text(custom.keys[slot]);
+                    let value = if value.is_empty() { UNASSIGNED.to_owned() } else { value };
+                    text = write_ini_value(&text, INI_SECTION, &label, &value);
+                }
+            }
+            custom.changed = 0;
         }
         text
     }
@@ -171,6 +291,12 @@ impl ActionKeys {
     /// 0x00893CF2). Left: the observers' notify (vtable +0x24 on the mappings' +0x58, 0x00893D26): the interface reads
     /// the keys as they are.
     fn take_key(&mut self, key: InputWord) -> Option<Action> {
+        let lost_builtin = self.take_key_builtin(key);
+        let _ = self.take_key_custom(key, None);
+        lost_builtin
+    }
+
+    fn take_key_builtin(&mut self, key: InputWord) -> Option<Action> {
         if key.is_none() {
             return None;
         }
@@ -184,6 +310,25 @@ impl ActionKeys {
             }
         }
         lost_by
+    }
+
+    fn take_key_custom(&mut self, key: InputWord, skip_name: Option<&str>) -> Option<String> {
+        if key.is_none() {
+            return None;
+        }
+        let mut lost_label = None;
+        for custom in &mut self.custom {
+            for slot in 0..2 {
+                if custom.keys[slot] == key {
+                    custom.keys[slot] = InputWord::NONE;
+                    custom.changed |= 1 << slot;
+                    if skip_name != Some(custom.spec.name.as_str()) {
+                        lost_label = Some(custom.spec.label.clone());
+                    }
+                }
+            }
+        }
+        lost_label
     }
 }
 

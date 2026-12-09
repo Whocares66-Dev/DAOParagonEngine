@@ -58,6 +58,30 @@ pub(super) fn converted(index: &Arc<paragon_assets::Index>, file: &str) -> Conve
     })
 }
 
+/// Converts `file` via [`converted`] and applies all mod SWF bytecode patchers registered in `scaleform`.
+pub(super) fn converted_patched(
+    index: &Arc<paragon_assets::Index>,
+    file: &str,
+    scaleform: Option<&paragon_plugin::gui::ModScaleform>,
+) -> Converted {
+    if let Some(sf) = scaleform
+        && let Some(child) = sf.child_swf(file)
+    {
+        let swf = paragon_gui::patch::unpack(&child).unwrap_or_else(|| child.as_ref().clone());
+        return Ok(Arc::new(swf));
+    }
+    let base = converted(index, file)?;
+    let Some(sf) = scaleform else {
+        return Ok(base);
+    };
+    let movie_name = file
+        .strip_suffix(".gfx")
+        .or_else(|| file.strip_suffix(".swf"))
+        .unwrap_or(file);
+    let patched = sf.apply_movie_patches(movie_name, base.as_ref().clone());
+    Ok(Arc::new(patched))
+}
+
 /// `ScaleformManager::PlayOutro` 0x005119F0 on a movie that is played: the call `paragon_core::gui::views::play_outro`
 /// answers, made into its player, and its outro byte set.
 pub(super) fn play_outro_now(gui: &mut Gui, name: &str, outro_played: &mut bool) {
@@ -189,6 +213,8 @@ pub(super) struct Movie {
     /// The movie is in the manager's hit list this frame: a visible shape of it is under the pointer
     /// (`MoviesUnderPoint`).
     pub(super) over: bool,
+    /// Standalone mod SWF specification when this movie is registered by a mod via `ModScaleform`.
+    pub(super) mod_movie: Option<paragon_plugin::gui::ModMovieSpec>,
 }
 
 /// Movies that are always up over the game: the wheel and the keys are the game's while only these are shown, the front
@@ -230,13 +256,37 @@ pub(super) fn spawn_nodes(
     mut images: ResMut<Assets<Image>>,
     names: Res<MovieNames>,
     mut movies: NonSendMut<Movies>,
+    shared: Res<crate::ui::gui::Shared>,
+    scaleform: Option<Res<paragon_plugin::gui::ModScaleform>>,
     windows: Query<&Window, With<PrimaryWindow>>,
 ) {
     let size = windows
         .single()
         .map_or((1024, 768), |w| (w.physical_width(), w.physical_height()));
     commands.init_resource::<InterfaceFrame>();
-    for (i, name) in names.0.iter().enumerate() {
+    let mut entries: Vec<(String, Option<paragon_plugin::gui::ModMovieSpec>)> =
+        names.0.iter().cloned().map(|n| (n, None)).collect();
+    if let Some(sf) = scaleform {
+        for spec in sf.movies_snapshot() {
+            if entries.iter().any(|(n, _)| n == &spec.name) {
+                continue;
+            }
+            let insert_at = if spec.is_hud {
+                entries
+                    .iter()
+                    .position(|(n, _)| n == "floatylayer")
+                    .map_or(entries.len(), |pos| pos + 1)
+            } else {
+                entries
+                    .iter()
+                    .position(|(n, _)| n == "popuplayer")
+                    .unwrap_or(entries.len())
+            };
+            entries.insert(insert_at, (spec.name.clone(), Some(spec)));
+        }
+    }
+    shared.0.frames.lock().unwrap().resize(entries.len(), None);
+    for (i, (name, mod_movie)) in entries.into_iter().enumerate() {
         let handle = images.add(blank_image(size));
         commands.spawn((
             MovieNode(name.clone()),
@@ -251,7 +301,7 @@ pub(super) fn spawn_nodes(
             GlobalZIndex(1000 + i as i32),
         ));
         movies.0.push(Movie {
-            name: name.clone(),
+            name,
             image: handle,
             gui: None,
             size,
@@ -271,6 +321,7 @@ pub(super) fn spawn_nodes(
             finished: false,
             hid: false,
             over: false,
+            mod_movie,
         });
     }
 }
@@ -371,8 +422,33 @@ mod playback {
             hud_was_closed: bool,
             loading_task: bool,
             delta: f32,
+            mod_visible: Option<bool>,
         ) -> Scene {
             let movie = self;
+            // Standalone mod movies control their own visibility via `ModScaleform::set_movie_visible`.
+            if let Some(open) = mod_visible {
+                if !open {
+                    if movie.gui.is_some() {
+                        if !movie.hid {
+                            movie.held = [false; 3];
+                            for call in pointer::hide_movie(true) {
+                                match (call, movie.gui.as_mut()) {
+                                    (HideCall::Move(to), Some(gui)) => gui.mouse_move(f64::from(to.0), f64::from(to.1)),
+                                    (HideCall::Step(seconds), Some(gui)) => {
+                                        gui.tick(std::time::Duration::from_secs_f32(seconds).as_millis() as f64);
+                                    }
+                                    (HideCall::Inactive, _) => movie.hid = true,
+                                    (HideCall::Move(_) | HideCall::Step(_), None) => {}
+                                }
+                            }
+                        }
+                        shared.0.frames.lock().unwrap()[i] = None;
+                    }
+                    return Scene::Hidden;
+                }
+                movie.hid = false;
+                return Scene::Open;
+            }
             // A scene closed is told so first, as `GUISystem::CloseScreen` tells it (`StopMovie` 0x00511940 →
             // 0x00518CD0, `_root.FinishSceneFromGame`): the movie's `SceneManager.EndMovie` runs its scene's
             // `FinishScene_<label>`, where it pops its input contexts, then its class's `FinishScene` (a level-up sends

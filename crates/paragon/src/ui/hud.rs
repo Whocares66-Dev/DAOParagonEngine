@@ -48,51 +48,11 @@ fn drop_stale_selection(
 }
 
 /// Whether the game's own interface (gui.rs, the `gui` feature) took this frame's click, so it is not the world's too;
-/// and, by button (left 0, right 1, middle 2), whether it took that button's last press: the click's release, frames
-/// later, is the interface's too, not the world's (#253: the first alone is set in the frame of the press, and a
-/// release over the world after a press the interface took still picked and acted there).
-#[derive(Resource, Default, PartialEq, Eq)]
-pub struct GuiTaken(pub bool, pub [bool; 3]);
+/// and, by button (left 0, right 1, middle 2), whether it took that button's last press.
+pub use paragon_plugin::gui::GuiTaken;
 
-impl GuiTaken {
-    /// Whether the interface took the press of this mouse button that is held, or was released this frame.
-    pub fn took_press(&self, button: MouseButton) -> bool {
-        match button {
-            MouseButton::Left => self.1[0],
-            MouseButton::Right => self.1[1],
-            MouseButton::Middle => self.1[2],
-            _ => false,
-        }
-    }
-}
-
-/// The pointer and the game's interface this frame, for the cursor's pick (controls.rs `update_cursor`): whether it is
-/// over something of a movie that takes the mouse (`ScaleformManager::MouseOverInterface` 0x00511420, which the pick
-/// asks first, 0x0070EAAC), and the creature a portrait's rollover wrote to `GameModeExplore.GUITargetedPlayer`
-/// (0x00C35FF0, Portrait.as:69-82), 0 and -1 being none. Both stay unset without the `gui` feature.
-#[derive(Resource)]
-pub struct PointerOverGui {
-    pub over: bool,
-    pub targeted_player: Option<u32>,
-    /// The interface's default cursor (`GUISystem` +0x104, "standard" from its constructor 0x00524379, set each frame
-    /// by `ScaleformManager::Update` 0x00516760; cursor.rs `interface_default`), which `GUISystem::SetCursor`
-    /// 0x00523960 passes for the empty name as it is.
-    pub cursor: String,
-    /// The cursors the movies asked for with `SetCursorMessage` since the last frame, in order (`GUISystem::SetCursor`
-    /// 0x00523960, reached by the message's handler 0x00523940); an empty name is the interface's own.
-    pub asked: Vec<String>,
-}
-
-impl Default for PointerOverGui {
-    fn default() -> Self {
-        Self {
-            over: false,
-            targeted_player: None,
-            cursor: paragon_core::input::cursor::STANDARD.to_owned(),
-            asked: Vec::new(),
-        }
-    }
-}
+/// The pointer and the game's interface this frame, for the cursor's pick.
+pub use paragon_plugin::gui::PointerOverGui;
 
 /// Present when the game's own HUD movies are played: the placeholder below is not drawn.
 #[derive(Resource)]

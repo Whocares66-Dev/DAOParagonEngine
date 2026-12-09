@@ -211,6 +211,52 @@ fn party_tactics_cosave_roundtrip() {
 }
 
 #[test]
+fn player_walk_settles_into_idle_before_pausing() {
+    let mut m = TurnMachine::new(1);
+    let mut hero = make_snap(10, "Hero", true, true, true);
+    hero.dexterity = 100.0;
+    let mut foe = make_snap(20, "Wisp", false, false, true);
+    foe.dexterity = 8.0;
+
+    m.tick(0.016, &[hero.clone()], &[foe.clone()]);
+    assert_eq!(m.phase(), TurnPhase::AwaitingPlayer);
+    m.take_directives();
+
+    // Player orders a move.
+    assert_eq!(
+        m.evaluate_command(10, 2, CommandSource::Player, None, false, 0),
+        CommandDecision::Allow
+    );
+    assert_eq!(m.phase(), TurnPhase::ExecutingPlayer);
+    let dirs = m.take_directives();
+    assert!(dirs.contains(&MachineDirective::SetPaused { paused: false }));
+
+    // Move completes: enters Settling (stays unpaused so walk-to-idle blend runs!).
+    m.on_command_ended(10, 2);
+    assert_eq!(m.phase(), TurnPhase::Settling);
+    assert!(
+        !m.take_directives()
+            .contains(&MachineDirective::SetPaused { paused: true })
+    );
+
+    // After 0.2s still settling, unpaused.
+    m.tick(0.20, &[hero.clone()], &[foe.clone()]);
+    assert_eq!(m.phase(), TurnPhase::Settling);
+    assert!(
+        !m.take_directives()
+            .contains(&MachineDirective::SetPaused { paused: true })
+    );
+
+    // After 0.3s more (>= 0.45s total), pauses cleanly into AwaitingPlayer!
+    m.tick(0.30, &[hero], &[foe]);
+    assert_eq!(m.phase(), TurnPhase::AwaitingPlayer);
+    assert!(
+        m.take_directives()
+            .contains(&MachineDirective::SetPaused { paused: true })
+    );
+}
+
+#[test]
 fn turn_based_mod_registers_cleanly_in_native_bevy_ecs_app() {
     use paragon_plugin::prelude::*;
 
@@ -224,6 +270,9 @@ fn turn_based_mod_registers_cleanly_in_native_bevy_ecs_app() {
     app.update();
 
     let reg = app.world().resource::<ModOptionsRegistry>();
-    assert_eq!(reg.get_bool("turn_based", "enabled"), Some(true));
+    assert_eq!(
+        reg.get_bool("turn_based", crate::plugin::options::KEY_ENABLED),
+        Some(true)
+    );
     assert!(app.world().resource::<ModHooks>().has_command_gates());
 }

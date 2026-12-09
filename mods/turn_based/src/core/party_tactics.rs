@@ -25,6 +25,19 @@ impl PartyTactics {
         self.overrides.get(&key).copied().unwrap_or(default_control)
     }
 
+    /// Explicitly sets a companion's control mode (`Manual` or `Tactics`).
+    pub fn set_control(&mut self, tag: &str, is_hero: bool, control: PartyControl, default_control: PartyControl) {
+        if is_hero {
+            return;
+        }
+        let key = tag.to_ascii_lowercase();
+        if control == default_control {
+            self.overrides.remove(&key);
+        } else {
+            self.overrides.insert(key, control);
+        }
+    }
+
     /// Toggles a companion between `Manual` and `Tactics`, returning the new effective control.
     pub fn toggle(&mut self, tag: &str, is_hero: bool, default_control: PartyControl) -> PartyControl {
         if is_hero {

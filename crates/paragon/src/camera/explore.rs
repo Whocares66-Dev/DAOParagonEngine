@@ -300,12 +300,11 @@ pub(super) fn update_camera(
             || input.inputs.is_down(NumberedInput::ControlCameraRight));
     let mut mod_camera_changed = false;
     let mod_focus_target = followed.mod_camera.as_deref_mut().and_then(|director| {
-        if mod_pan_input || (look && input.orbit.latched) {
+        if mod_pan_input {
             director.release();
-            return None;
         }
-        let focus = director.target()?;
         mod_camera_changed = director.take_changed();
+        let focus = director.target()?;
         match focus {
             paragon_plugin::camera::CameraFocusTarget::Creature(id) => {
                 let place = world.place(id)?;
@@ -419,7 +418,7 @@ pub(super) fn update_camera(
     };
     if let Some(target) = &frame.target {
         if mod_camera_changed {
-            game.controller.target_changed(target, None);
+            game.controller.focus_on(target, 0.5);
         }
         for message in waiting.drain(..) {
             match message {

@@ -24,17 +24,12 @@ impl Default for TurnBasedState {
     }
 }
 
-/// UI & hover state owned exclusively by the Bevy HUD/preview systems.
+/// UI & hover state owned exclusively by the turn-based HUD/preview systems.
 #[derive(Resource, Default)]
 pub struct TurnHudState {
     pub scroll_offset: usize,
     pub hovered_fighter: Option<u32>,
-    pub hovered_sheet: Option<CreatureSheetFacts>,
     pub preview: HoverPreview,
-    pub bar_root: Option<Entity>,
-    pub sheet_root: Option<Entity>,
-    pub last_bar_fingerprint: u64,
-    pub last_sheet_id: Option<u32>,
 }
 
 /// Synchronous [`CommandGate`] installed in [`ModHooks`] that delegates every command enqueue

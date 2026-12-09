@@ -1,10 +1,16 @@
-use super::{Hook, gui_external_send_message};
+use super::{Hook, external_to_scaleform, gui_external_send_message, scaleform_to_external};
 use bevy::prelude::*;
 use paragon_gui::player::ExternalValue;
 use std::borrow::Cow;
 
 impl Hook {
     pub(super) fn handle_external(&self, name: &str, args: &[ExternalValue]) -> ExternalValue {
+        if let Some(scaleform) = &self.scaleform {
+            let mod_args: Vec<_> = args.iter().map(external_to_scaleform).collect();
+            if let Some(reply) = scaleform.handle_external(&self.movie, name, &mod_args) {
+                return scaleform_to_external(reply);
+            }
+        }
         let string = match args.first() {
             Some(ExternalValue::String(p)) => Some(p.as_str()),
             _ => None,

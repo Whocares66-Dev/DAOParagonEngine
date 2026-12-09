@@ -1,4 +1,4 @@
-//! Declarative Mod Settings registration, keybind dispatch, and per-save co-save persistence.
+//! Declarative native Options & Controls Key Bindings registration, hotkey dispatch, and per-save co-save persistence.
 
 use paragon_plugin::prelude::*;
 
@@ -7,34 +7,41 @@ use crate::core::types::{ModSettings, PartyControl};
 use crate::plugin::state::TurnBasedState;
 
 pub const MOD_ID: &str = "turn_based";
-pub const KEY_ENABLED: &str = "enabled";
-pub const KEY_FIGHT_SPEED: &str = "fight_speed";
-pub const KEY_DAMAGE_SCALE: &str = "damage_scale";
+pub const KEY_ENABLED: &str = "TurnBasedCombat";
+pub const KEY_DAMAGE_SCALE: &str = "TurnBasedDamageScale";
+pub const KEY_FIGHT_SPEED: &str = "TurnBasedSpeed";
 pub const KEY_PARTY_CONTROL: &str = "party_control";
 pub const KEY_CAMERA_FOLLOW: &str = "camera_follow";
-pub const KEY_END_TURN: &str = "end_turn";
-pub const KEY_DELAY_TURN: &str = "delay_turn";
-pub const KEY_TOGGLE_MODE: &str = "toggle_mode";
+pub const KEY_TOGGLE_MODE: &str = "TurnBasedToggle";
+pub const KEY_DELAY_TURN: &str = "TurnBasedDelay";
+pub const KEY_END_TURN: &str = "TurnBasedEndTurn";
 
-/// Registers all Turn-Based Combat options in Paragon's built-in Mod Settings overlay (`F9`).
+/// Registers all Turn-Based Combat options & keybindings natively into Dragon Age's `optionsmenu.swf`.
 pub fn register_options(mut registry: ResMut<ModOptionsRegistry>) {
     registry.register_section(ModOptionSection {
         mod_id: MOD_ID.to_owned(),
         title: "Turn-based".to_owned(),
+        tab: ModOptionsTab::Game,
+        column: None,
         entries: vec![
-            ModOptionEntry::toggle(KEY_ENABLED, "Turn-based combat", "Changes outside a fight only.", true)
-                .out_of_combat_only(),
+            ModOptionEntry::toggle(
+                KEY_ENABLED,
+                "Turn-based combat",
+                "Play fights in turns. Changes outside a fight only.",
+                true,
+            )
+            .out_of_combat_only(),
             ModOptionEntry::choice(
                 KEY_DAMAGE_SCALE,
                 "Damage scaling",
-                "Damage to your party and enemies during turn-based fights.",
+                "Damage to your party and enemies during turn-based fights",
                 DAMAGE_LABELS.iter().map(|s| (*s).to_owned()).collect(),
                 0,
             ),
             ModOptionEntry::choice(
                 KEY_FIGHT_SPEED,
                 "Fight speed",
-                "How fast a turn-based fight runs.",
+                "How fast a turn-based fight runs",
                 SPEED_LABELS.iter().map(|s| (*s).to_owned()).collect(),
                 1,
             ),
@@ -60,12 +67,11 @@ pub fn register_options(mut registry: ResMut<ModOptionsRegistry>) {
     });
 }
 
-/// Synchronizes `ModOptionsRegistry` changes into [`TurnMachine`] and handles hotkeys + Space.
+/// Synchronizes `ModOptionsRegistry` changes into [`TurnMachine`] and handles native `ActionKeys` mod hotkeys + Space.
 pub fn sync_options_and_hotkeys(
     mut registry: ResMut<ModOptionsRegistry>,
-    keys: Res<ButtonInput<KeyCode>>,
-    ui_state: Res<ModUiState>,
     mut pause_events: MessageReader<PauseKeyPressed>,
+    mut key_actions: MessageReader<ModKeyActionFired>,
     state: Res<TurnBasedState>,
     mut last_version: Local<u64>,
 ) {
@@ -84,29 +90,24 @@ pub fn sync_options_and_hotkeys(
         }
     }
 
-    if ui_state.text_input_focused {
-        return;
-    }
-
-    if let Some(chord) = registry.get_keybind(MOD_ID, KEY_END_TURN)
-        && chord.just_pressed(&keys)
-    {
-        state.machine.lock().unwrap().request_end_turn();
-    }
-    if let Some(chord) = registry.get_keybind(MOD_ID, KEY_DELAY_TURN)
-        && chord.just_pressed(&keys)
-    {
-        state.machine.lock().unwrap().request_delay_turn();
-    }
-    if let Some(chord) = registry.get_keybind(MOD_ID, KEY_TOGGLE_MODE)
-        && chord.just_pressed(&keys)
-    {
-        let mut m = state.machine.lock().unwrap();
-        if !m.in_combat() {
-            let next = !m.settings.enabled;
-            registry.set_bool(MOD_ID, KEY_ENABLED, next);
-            let updated = read_settings(&registry);
-            m.apply_settings(updated);
+    for ev in key_actions.read() {
+        match ev.action.as_str() {
+            KEY_END_TURN => {
+                state.machine.lock().unwrap().request_end_turn();
+            }
+            KEY_DELAY_TURN => {
+                state.machine.lock().unwrap().request_delay_turn();
+            }
+            KEY_TOGGLE_MODE => {
+                let mut m = state.machine.lock().unwrap();
+                if !m.in_combat() {
+                    let next = !m.settings.enabled;
+                    registry.set_bool(MOD_ID, KEY_ENABLED, next);
+                    let updated = read_settings(&registry);
+                    m.apply_settings(updated);
+                }
+            }
+            _ => {}
         }
     }
 }

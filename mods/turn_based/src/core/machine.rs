@@ -28,6 +28,10 @@ const CMD_EQUIP: i32 = 29;
 const CMD_UNEQUIP: i32 = 30;
 const CMD_SHEATHE: i32 = 39;
 
+/// Brief unpaused settle window (`DAOTurnBased`'s `settleMs = 400`) after a player action ends
+/// so the character finishes decelerating and blends into combat idle before pausing for the next order.
+const PLAYER_SETTLE_SECS: f32 = 0.45;
+
 /// Complete state of a turn-based encounter, driven by world snapshots and command gate callbacks.
 #[derive(Debug)]
 pub struct TurnMachine {
@@ -118,7 +122,8 @@ impl TurnMachine {
             rollover_cap_ms: rollover_cap_ms(active.tactics_rank),
             free_step_left_m: self.free_step_left_m.max(0.0),
             pace_mps: self.pace_mps,
-            can_delay: self.phase == TurnPhase::AwaitingPlayer && self.order.can_delay_active(),
+            can_delay: matches!(self.phase, TurnPhase::AwaitingPlayer | TurnPhase::Settling)
+                && self.order.can_delay_active(),
             player_paused: self.player_manual_pause,
             pending_owed_ms,
         })
@@ -126,6 +131,10 @@ impl TurnMachine {
 
     pub fn upcoming_slots(&self, max_slots: usize) -> Vec<OrderSlot> {
         self.order.upcoming_slots(max_slots)
+    }
+
+    pub fn pending_action(&self, creature_id: u32) -> Option<PendingAction> {
+        self.pending.get(&creature_id).copied()
     }
 
     pub fn take_directives(&mut self) -> Vec<MachineDirective> {
@@ -194,7 +203,7 @@ impl TurnMachine {
 
         // During player's turn, only allow player orders (block stray tactics/follow scripts unless
         // already in AiTurn).
-        if self.phase == TurnPhase::AwaitingPlayer && source == CommandSource::Script {
+        if matches!(self.phase, TurnPhase::AwaitingPlayer | TurnPhase::Settling) && source == CommandSource::Script {
             return CommandDecision::Block;
         }
 
@@ -209,7 +218,7 @@ impl TurnMachine {
                     return CommandDecision::Block;
                 }
                 self.active_command_kind = cmd_kind;
-                if self.phase == TurnPhase::AwaitingPlayer {
+                if matches!(self.phase, TurnPhase::AwaitingPlayer | TurnPhase::Settling) {
                     self.begin_player_execution();
                 } else if self.phase == TurnPhase::AiTurn {
                     self.ai_acted = true;
@@ -233,7 +242,9 @@ impl TurnMachine {
                 self.commit_timed_action(actor, cmd_kind, ab_id, target, cost, can_hold_conjure)
             }
             _ => {
-                if self.phase == TurnPhase::AwaitingPlayer && source == CommandSource::Player {
+                if matches!(self.phase, TurnPhase::AwaitingPlayer | TurnPhase::Settling)
+                    && source == CommandSource::Player
+                {
                     self.active_command_kind = cmd_kind;
                     self.begin_player_execution();
                 }
@@ -255,7 +266,7 @@ impl TurnMachine {
             return CommandDecision::Allow;
         }
         self.active_command_kind = cmd_kind;
-        if self.phase == TurnPhase::AwaitingPlayer {
+        if matches!(self.phase, TurnPhase::AwaitingPlayer | TurnPhase::Settling) {
             self.begin_player_execution();
         } else if self.phase == TurnPhase::AiTurn {
             self.ai_acted = true;
@@ -309,13 +320,10 @@ impl TurnMachine {
         self.active_command_kind = 0;
         match self.phase {
             TurnPhase::ExecutingPlayer => {
-                if self.remaining_ms > 200 && !self.pending.contains_key(&object) {
-                    self.phase = TurnPhase::AwaitingPlayer;
-                    self.phase_elapsed_secs = 0.0;
-                    self.directives.push(MachineDirective::SetPaused { paused: true });
-                } else {
-                    self.end_active_turn(TurnEndReason::Completed);
-                }
+                // Let the character finish decelerating and blend into combat idle before pausing
+                // (`DAOTurnBased`'s `StepSettling` / `settleMs`).
+                self.phase = TurnPhase::Settling;
+                self.phase_elapsed_secs = 0.0;
             }
             TurnPhase::AiTurn => {
                 if self.remaining_ms <= 250 || self.pending.contains_key(&object) {
@@ -326,7 +334,7 @@ impl TurnMachine {
                     self.directives.push(MachineDirective::PokeAi { creature: object });
                 }
             }
-            TurnPhase::Idle | TurnPhase::AwaitingPlayer => {}
+            TurnPhase::Idle | TurnPhase::AwaitingPlayer | TurnPhase::Settling => {}
         }
     }
 
@@ -335,7 +343,10 @@ impl TurnMachine {
         if !self.in_combat() {
             return;
         }
-        if matches!(self.phase, TurnPhase::AwaitingPlayer | TurnPhase::ExecutingPlayer) {
+        if matches!(
+            self.phase,
+            TurnPhase::AwaitingPlayer | TurnPhase::ExecutingPlayer | TurnPhase::Settling
+        ) {
             if let Some(id) = self.active_id() {
                 self.directives.push(MachineDirective::ClearCommands {
                     creature: id,
@@ -348,7 +359,7 @@ impl TurnMachine {
 
     /// Player pressed Delay (`Delay` button or keybind).
     pub fn request_delay_turn(&mut self) {
-        if self.phase != TurnPhase::AwaitingPlayer || !self.order.can_delay_active() {
+        if !matches!(self.phase, TurnPhase::AwaitingPlayer | TurnPhase::Settling) || !self.order.can_delay_active() {
             return;
         }
         if let Some(id) = self.active_id() {
@@ -380,7 +391,7 @@ impl TurnMachine {
             TurnPhase::AwaitingPlayer => {
                 // Already paused waiting for orders.
             }
-            TurnPhase::ExecutingPlayer | TurnPhase::AiTurn => {
+            TurnPhase::ExecutingPlayer | TurnPhase::Settling | TurnPhase::AiTurn => {
                 self.player_manual_pause = !self.player_manual_pause;
                 self.directives.push(MachineDirective::SetPaused {
                     paused: self.player_manual_pause,
@@ -411,7 +422,7 @@ impl TurnMachine {
         });
         // If toggled on the currently active companion while awaiting player, switch immediately!
         if self.active_id() == Some(creature_id) {
-            if next == PartyControl::Tactics && self.phase == TurnPhase::AwaitingPlayer {
+            if next == PartyControl::Tactics && matches!(self.phase, TurnPhase::AwaitingPlayer | TurnPhase::Settling) {
                 self.phase = TurnPhase::AiTurn;
                 self.phase_elapsed_secs = 0.0;
                 self.ai_idle_secs = 0.0;
@@ -501,8 +512,13 @@ impl TurnMachine {
         let snap = &active.last_snapshot;
         self.pace_mps = effective_pace_mps(snap.combat_speed, &snap.movement_effects);
 
-        if matches!(self.phase, TurnPhase::ExecutingPlayer | TurnPhase::AiTurn) {
-            if let Some(prev_pos) = self.last_active_pos {
+        if matches!(
+            self.phase,
+            TurnPhase::ExecutingPlayer | TurnPhase::Settling | TurnPhase::AiTurn
+        ) {
+            if self.phase != TurnPhase::Settling
+                && let Some(prev_pos) = self.last_active_pos
+            {
                 let dx = snap.position.x - prev_pos.x;
                 let dy = snap.position.y - prev_pos.y;
                 let moved = (dx * dx + dy * dy).sqrt();
@@ -523,7 +539,7 @@ impl TurnMachine {
         match self.phase {
             TurnPhase::Idle | TurnPhase::AwaitingPlayer => {}
             TurnPhase::ExecutingPlayer => {
-                // Stop movement as soon as the bar hits 0.
+                // Stop movement as soon as the bar hits 0, then settle cleanly into combat idle.
                 let is_pure_move = matches!(
                     self.active_command_kind,
                     CMD_MOVE_TO_LOCATION | CMD_MOVE_TO_OBJECT | CMD_MOVE_TO_MULTI
@@ -533,19 +549,15 @@ impl TurnMachine {
                         creature: active.id,
                         hard: true,
                     });
-                    self.end_active_turn(TurnEndReason::Completed);
+                    self.phase = TurnPhase::Settling;
+                    self.phase_elapsed_secs = 0.0;
                     return;
                 }
-                // If command finished and creature is idle, return to player planning or end turn.
+                // If command finished and creature is idle, settle into standing combat idle before pausing.
                 let idle = !snap.moving && (snap.current_command == 0 || snap.current_command == CMD_WAIT);
                 if idle && self.phase_elapsed_secs > 0.15 {
-                    if self.remaining_ms > 200 && !self.pending.contains_key(&active.id) {
-                        self.phase = TurnPhase::AwaitingPlayer;
-                        self.phase_elapsed_secs = 0.0;
-                        self.directives.push(MachineDirective::SetPaused { paused: true });
-                    } else {
-                        self.end_active_turn(TurnEndReason::Completed);
-                    }
+                    self.phase = TurnPhase::Settling;
+                    self.phase_elapsed_secs = 0.0;
                     return;
                 }
                 if self.phase_elapsed_secs >= PLAYER_EXEC_SAFETY_SECS {
@@ -554,6 +566,27 @@ impl TurnMachine {
                         hard: true,
                     });
                     self.end_active_turn(TurnEndReason::TimedOut);
+                }
+            }
+            TurnPhase::Settling => {
+                // If the player started another command mid-settle, resume executing immediately.
+                let busy = snap.moving || (snap.current_command != 0 && snap.current_command != CMD_WAIT);
+                if busy && self.active_command_kind != 0 {
+                    self.phase = TurnPhase::ExecutingPlayer;
+                    self.phase_elapsed_secs = 0.0;
+                    return;
+                }
+                // Wait for the character to finish decelerating and stand in combat idle before pausing.
+                let settled = (!snap.moving && self.phase_elapsed_secs >= PLAYER_SETTLE_SECS)
+                    || self.phase_elapsed_secs >= PLAYER_SETTLE_SECS * 2.5;
+                if settled {
+                    if self.remaining_ms > 200 && !self.pending.contains_key(&active.id) {
+                        self.phase = TurnPhase::AwaitingPlayer;
+                        self.phase_elapsed_secs = 0.0;
+                        self.directives.push(MachineDirective::SetPaused { paused: true });
+                    } else {
+                        self.end_active_turn(TurnEndReason::Completed);
+                    }
                 }
             }
             TurnPhase::AiTurn => {
@@ -705,10 +738,15 @@ impl TurnMachine {
         }
 
         if self.is_active_player_controlled() {
-            self.phase = TurnPhase::AwaitingPlayer;
             self.directives
                 .push(MachineDirective::SelectControlled { creature: active.id });
-            self.directives.push(MachineDirective::SetPaused { paused: true });
+            if snap.moving {
+                self.phase = TurnPhase::Settling;
+                self.directives.push(MachineDirective::SetPaused { paused: false });
+            } else {
+                self.phase = TurnPhase::AwaitingPlayer;
+                self.directives.push(MachineDirective::SetPaused { paused: true });
+            }
         } else {
             self.phase = TurnPhase::AiTurn;
             self.directives.push(MachineDirective::SetPaused { paused: false });

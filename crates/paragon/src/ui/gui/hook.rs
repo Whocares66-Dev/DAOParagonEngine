@@ -8,8 +8,36 @@ use crate::ui::gui::lend::Lend;
 use bevy::prelude::*;
 use paragon_core::gui::tree::Tree;
 use paragon_gui::player::{ExternalValue, Host, Reply};
+use paragon_plugin::gui::{ModScaleform, ScaleformReply, ScaleformValue};
 use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
+
+pub(super) fn external_to_scaleform(v: &ExternalValue) -> ScaleformValue {
+    match v {
+        ExternalValue::Undefined => ScaleformValue::Undefined,
+        ExternalValue::Null => ScaleformValue::Null,
+        ExternalValue::Bool(b) => ScaleformValue::Bool(*b),
+        ExternalValue::Number(n) => ScaleformValue::Number(*n),
+        ExternalValue::String(s) => ScaleformValue::String(s.clone()),
+        ExternalValue::List(items) => ScaleformValue::List(items.iter().map(external_to_scaleform).collect()),
+        ExternalValue::Object(_) => ScaleformValue::Undefined,
+    }
+}
+
+pub(crate) fn scaleform_to_external(v: ScaleformValue) -> ExternalValue {
+    match v {
+        ScaleformValue::Undefined => ExternalValue::Undefined,
+        ScaleformValue::Null => ExternalValue::Null,
+        ScaleformValue::Bool(b) => ExternalValue::Bool(b),
+        ScaleformValue::Number(n) => ExternalValue::Number(n),
+        ScaleformValue::String(s) => ExternalValue::String(s),
+        ScaleformValue::List(items) => ExternalValue::List(items.into_iter().map(scaleform_to_external).collect()),
+    }
+}
+
+pub(super) fn scaleform_to_reply(reply: ScaleformReply) -> Reply {
+    Reply(scaleform_to_external(reply.0), reply.1.map(scaleform_to_external))
+}
 
 mod external;
 mod fscommand;
@@ -73,6 +101,8 @@ pub(super) struct Hook {
     pub(super) advanced: i32,
     /// The steps its `AdvanceFrame`s asked for, shared with its [`Movie`], which takes them after its step.
     pub(super) advances: Arc<Mutex<Vec<f32>>>,
+    /// Composable mod Scaleform `ExternalInterface` / `fscommand` handler registry.
+    pub(super) scaleform: Option<ModScaleform>,
 }
 
 impl Hook {

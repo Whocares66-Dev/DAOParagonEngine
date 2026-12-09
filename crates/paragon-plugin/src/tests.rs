@@ -384,6 +384,7 @@ fn mod_options_registry_roundtrips_ini_and_dirty_flag() {
                 KeyChord::key(KeyCode::Enter),
             ),
         ],
+        ..Default::default()
     });
     assert_eq!(reg.get_bool("turn_based", "enabled"), Some(true));
     assert_eq!(reg.get_choice("turn_based", "speed"), Some(1));
@@ -423,6 +424,7 @@ fn mod_options_registry_roundtrips_ini_and_dirty_flag() {
             ),
             ModOptionEntry::keybind("end_turn", "End turn", "", KeyChord::NONE),
         ],
+        ..Default::default()
     });
     reg2.apply_ini("turn_based", &ini);
     assert_eq!(reg2.get_bool("turn_based", "enabled"), Some(false));

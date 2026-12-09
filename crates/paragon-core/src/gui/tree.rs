@@ -173,6 +173,12 @@ pub struct Tree {
     pub subtitles: i32,
     /// The game's options and Paragon's changes (options.rs).
     pub options: super::panels::options::Options,
+    /// Mod-registered option values exposed under `ClientOptions.<key>` for patched controls in `optionsmenu.swf`.
+    pub mod_options: std::collections::HashMap<String, String>,
+    /// Live mod option changes sent from `optionsmenu.swf` (`ClientOptions.SetClientOptionMessage <key> <value>`).
+    pub mod_option_changes: Vec<(String, String)>,
+    /// `ClientOptions.RestoreDefaults <group>` requests forwarded to mod options.
+    pub mod_option_restores: Vec<i32>,
     /// Each action's keys as bound now, by its name: the primary's and the secondary's text (`PrimaryMappedKey` +0xA0,
     /// `SecondaryMappedKey` +0xC8, each `InputWord::ToDisplayText` 0x00881090 of the slot's word as
     /// `GroupedInputs::SetKey` 0x00893A40 sets it; the host writes them from its keys as they change, as it has the

@@ -96,11 +96,24 @@ impl From<Value> for Reply {
 /// The movie's other files by their URL as the movie gives it: `gfxfontlib.swf` as SWF, or `img://name.dds` as a PNG.
 pub type Files = Box<dyn Fn(&str) -> Option<Vec<u8>>>;
 
+/// How a movie's stage scales to its viewport.
+///
+/// The game's built-in `.gfx` movies run in `NoScale` with the engine's `view_scale` (they lay themselves out against
+/// `Stage.width` and `Stage.height`). Standalone mod SWF movies such as `turnorder.swf` run in `ShowAll` so ActionScript
+/// can set `Stage.scaleMode = "showAll"` and position elements across the viewport.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MovieScaleMode {
+    #[default]
+    NoScale,
+    ShowAll,
+}
+
 /// A movie, playing.
 pub struct Gui {
     player: Arc<Mutex<Player>>,
     executor: NullExecutor,
     shared: Rc<Shared>,
+    scale_mode: MovieScaleMode,
     preloaded: bool,
     /// What the movie root keeps of the engine's input: the focus flag, the keys down, the toggle keys (`input.rs`).
     input: MovieInput,
@@ -184,11 +197,29 @@ impl Gui {
         host: Option<Box<dyn Host>>,
         init: &[(String, Init)],
     ) -> Result<Self, String> {
+        Self::new_with_scale(renderer, swf, name, size, files, host, init, MovieScaleMode::NoScale)
+    }
+
+    /// Plays `swf` into `renderer` using an explicit [`MovieScaleMode`].
+    pub fn new_with_scale(
+        renderer: Box<dyn RenderBackend>,
+        swf: &[u8],
+        name: &str,
+        size: (u32, u32),
+        files: Files,
+        host: Option<Box<dyn Host>>,
+        init: &[(String, Init)],
+        scale_mode: MovieScaleMode,
+    ) -> Result<Self, String> {
         let swf = bridge::inject(swf, init)?;
         let shared = Rc::new(Shared::default());
         *shared.host.borrow_mut() = host;
         let executor = NullExecutor::new();
         let movie = SwfMovieData::from_data(&swf, format!("game:///{name}"), None, None).map_err(|e| e.to_string())?;
+        let (stage_mode, force_mode, scale_factor) = match scale_mode {
+            MovieScaleMode::NoScale => (StageScaleMode::NoScale, true, view_scale(size)),
+            MovieScaleMode::ShowAll => (StageScaleMode::ShowAll, false, 1.0),
+        };
         let player = PlayerBuilder::new()
             .with_boxed_renderer(renderer)
             .with_log(Log(shared.clone()))
@@ -198,11 +229,11 @@ impl Gui {
             })
             .with_fs_commands(Box::new(Fs(shared.clone())))
             .with_external_interface(Box::new(External(shared.clone())))
-            .with_viewport_dimensions(size.0, size.1, view_scale(size))
+            .with_viewport_dimensions(size.0, size.1, scale_factor)
             // The engine's: the view is the window, NoScale, centred (SetViewScaleMode(0), SetViewAlignment(0)), at
             // `view_scale`; the movies lay themselves out against Stage.width and Stage.height.
-            .with_scale_mode(StageScaleMode::NoScale, true)
-            .with_align(StageAlign::empty(), true)
+            .with_scale_mode(stage_mode, force_mode)
+            .with_align(StageAlign::empty(), force_mode)
             .with_movie(movie)
             .with_autoplay(true)
             .with_quality(quality())
@@ -226,6 +257,7 @@ impl Gui {
             player,
             executor,
             shared,
+            scale_mode,
             preloaded: false,
             input: MovieInput::default(),
             sent_down: Vec::new(),
@@ -248,6 +280,31 @@ impl Gui {
         init: &[(String, Init)],
         (layers, place): (Layers, usize),
     ) -> Result<Self, String> {
+        Self::on_device_with_scale(
+            device,
+            swf,
+            name,
+            size,
+            files,
+            host,
+            init,
+            (layers, place),
+            MovieScaleMode::NoScale,
+        )
+    }
+
+    /// Plays `swf` on `device` with an explicit [`MovieScaleMode`].
+    pub fn on_device_with_scale(
+        device: Device,
+        swf: &[u8],
+        name: &str,
+        size: (u32, u32),
+        files: Files,
+        host: Option<Box<dyn Host>>,
+        init: &[(String, Init)],
+        (layers, place): (Layers, usize),
+        scale_mode: MovieScaleMode,
+    ) -> Result<Self, String> {
         let descriptors = descriptors(device);
         let target = MovieTarget::new(&descriptors.device, size, layers, place);
         let backend = {
@@ -255,7 +312,7 @@ impl Gui {
             WgpuRenderBackend::new(descriptors, target).map_err(|e| e.to_string())?
         };
         let _phase = paragon_assets::profile::phase("gui Gui::new");
-        Self::new(Box::new(backend), swf, name, size, files, host, init)
+        Self::new_with_scale(Box::new(backend), swf, name, size, files, host, init, scale_mode)
     }
 
     fn with_backend<R>(&mut self, f: impl FnOnce(&mut WgpuRenderBackend<MovieTarget>) -> R) -> Option<R> {
@@ -371,10 +428,14 @@ impl Gui {
     }
 
     pub fn resize(&mut self, size: (u32, u32)) {
+        let scale_factor = match self.scale_mode {
+            MovieScaleMode::NoScale => view_scale(size),
+            MovieScaleMode::ShowAll => 1.0,
+        };
         self.player.lock().unwrap().set_viewport_dimensions(ViewportDimensions {
             width: size.0,
             height: size.1,
-            scale_factor: view_scale(size),
+            scale_factor,
         });
     }
 

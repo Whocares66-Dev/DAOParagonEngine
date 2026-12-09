@@ -1,12 +1,12 @@
 //! Host runtime for Bevy-native Paragon mods ([`paragon_plugin`]).
 //!
 //! Wires every SDK resource, message, UI pointer guard, portrait bridge, 3D overlay renderer,
-//! built-in Mod Settings overlay (`F9`), and per-save co-save lifecycle into Paragon's ECS app.
+//! native `optionsmenu.swf` option & keybinding patching, and per-save co-save lifecycle into Paragon's ECS app.
 
 pub(crate) mod actions;
 pub(crate) mod cosave;
 pub(crate) mod events;
-pub(crate) mod options_ui;
+pub(crate) mod native_options;
 pub(crate) mod portraits;
 pub(crate) mod ui_art;
 pub(crate) mod ui_guard;
@@ -23,7 +23,7 @@ impl Plugin for ModsHostPlugin {
         if !app.is_plugin_added::<ParagonModHostPlugin>() {
             app.add_plugins(ParagonModHostPlugin);
         }
-        app.init_resource::<options_ui::ModOptionsOverlayState>()
+        app.init_resource::<native_options::NativeOptionsHostState>()
             .add_systems(
                 PreUpdate,
                 ui_guard::update_mod_ui_pointer
@@ -70,12 +70,18 @@ impl Plugin for ModsHostPlugin {
             .add_systems(
                 Update,
                 (
+                    native_options::load_and_persist_mod_options,
+                    native_options::sync_native_options_and_keys,
+                )
+                    .chain()
+                    .in_set(ModStage::FrameStep),
+            )
+            .add_systems(
+                Update,
+                (
                     ui_art::sync_mod_ui_art,
                     portraits::sync_mod_portraits,
                     world_draw::draw_mod_world_overlays,
-                    options_ui::load_and_persist_mod_options,
-                    options_ui::toggle_mod_options_overlay,
-                    options_ui::sync_mod_options_overlay,
                 )
                     .after(crate::frame::ModeUpdateSet),
             );

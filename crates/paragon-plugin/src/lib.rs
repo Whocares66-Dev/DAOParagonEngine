@@ -61,15 +61,17 @@ use bevy_app::{App, Plugin, Update};
 use bevy_ecs::prelude::{IntoScheduleConfigs, Resource, SystemSet};
 
 pub use {
-    bevy_app, bevy_asset, bevy_camera, bevy_color, bevy_ecs, bevy_image, bevy_input, bevy_state, bevy_text, bevy_time,
-    bevy_ui, bevy_window, paragon_anim, paragon_assets, paragon_audio, paragon_camera, paragon_core, paragon_input,
-    paragon_math, paragon_pathfinding, paragon_physics, paragon_rendering, paragon_types, paragon_video,
+    bevy_app, bevy_asset, bevy_camera, bevy_color, bevy_ecs, bevy_image, bevy_input, bevy_log, bevy_state, bevy_text,
+    bevy_time, bevy_ui, bevy_window, paragon_anim, paragon_assets, paragon_audio, paragon_camera, paragon_core,
+    paragon_gui, paragon_input, paragon_math, paragon_pathfinding, paragon_physics, paragon_rendering, paragon_types,
+    paragon_video,
 };
 
 pub mod actions;
 pub mod camera;
 pub mod combat;
 pub mod ecs;
+pub mod gui;
 pub mod hooks;
 pub mod options;
 pub mod ui;
@@ -87,13 +89,19 @@ pub mod prelude {
         party_pool_members, perceives, perceives_hostiles, read_creature_sheet, snapshot_creature,
     };
     pub use crate::ecs::{self, *};
+    pub use crate::gui::{
+        GuiTaken, Install, ModChildMovieLoad, ModMovieInvoke, ModMovieSpec, ModScaleform, ModSoundRequest,
+        PointerOverGui, PortraitNames, RegisteredPortraits, ScaleformReply, ScaleformScaleMode, ScaleformValue,
+        SharedTree,
+    };
     pub use crate::hooks::{
         CommandDecision, CommandEnded, CommandGate, CommandSource, CooldownStarted, EffectClockControl, GameLoaded,
-        ModCoreEvents, ModHooks, ModHudOverrides, ModPauseGate, ModSaveLifecycle, ModSpeedOverride, PauseKeyPressed,
-        on_save_capture, on_save_restore,
+        ModCoreEvents, ModHooks, ModHudOverrides, ModKeyActionFired, ModPauseGate, ModSaveLifecycle, ModSpeedOverride,
+        PauseKeyPressed, on_save_capture, on_save_restore,
     };
     pub use crate::options::{
-        KeyChord, ModCoSave, ModOptionEntry, ModOptionSection, ModOptionValue, ModOptionsRegistry,
+        KeyChord, ModCoSave, ModOptionEntry, ModOptionSection, ModOptionValue, ModOptionsColumn, ModOptionsRegistry,
+        ModOptionsTab,
     };
     pub use crate::ui::{
         BlocksWorldPointer, ModInteractive, ModPortraits, ModScreenState, ModUiArt, ModUiState, SpritePixels,
@@ -102,9 +110,10 @@ pub mod prelude {
     pub use crate::world_draw::{GroundDecalKind, ModCursorTarget, ModWorldDraw, WorldOverlay};
     pub use crate::{
         AppModExt, ModError, ModMetadata, ModRegistry, ModStage, ParagonMod, ParagonModHostPlugin, bevy_ecs,
-        paragon_anim, paragon_assets, paragon_audio, paragon_camera, paragon_core, paragon_input, paragon_math,
-        paragon_pathfinding, paragon_physics, paragon_rendering, paragon_types, paragon_video,
+        paragon_anim, paragon_assets, paragon_audio, paragon_camera, paragon_core, paragon_gui, paragon_input,
+        paragon_math, paragon_pathfinding, paragon_physics, paragon_rendering, paragon_types, paragon_video,
     };
+    pub use bevy_log::{debug, error, info, trace, warn};
     /// Ergonomic shorthand for `Default::default()`, matching `bevy::prelude::default`.
     #[inline]
     pub fn default<T: Default>() -> T {
@@ -228,12 +237,18 @@ impl ModRegistry {
     }
 }
 
-/// Ordered extension points in `Update`; save systems must use host-provided run conditions.
+/// Ordered extension points in `Update` covering every phase of Paragon's frame loop; save systems must use
+/// host-provided run conditions.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ModStage {
+    PreInput,
+    InputDispatch,
     PreWorldTick,
     WorldTick,
     PostWorldTick,
+    ModeUpdate,
+    FrameStep,
+    InterfaceUpdate,
     OnSaveCapture,
     OnSaveRestore,
 }
@@ -250,6 +265,7 @@ impl Plugin for ParagonModHostPlugin {
             .init_resource::<hooks::ModHudOverrides>()
             .init_resource::<hooks::ModSaveLifecycle>()
             .init_resource::<actions::ModActions>()
+            .init_resource::<gui::ModScaleform>()
             .init_resource::<ui::ModUiState>()
             .init_resource::<ui::ModScreenState>()
             .init_resource::<ui::ModUiArt>()
@@ -265,12 +281,18 @@ impl Plugin for ParagonModHostPlugin {
             .add_message::<hooks::CooldownStarted>()
             .add_message::<hooks::GameLoaded>()
             .add_message::<hooks::PauseKeyPressed>()
+            .add_message::<hooks::ModKeyActionFired>()
             .configure_sets(
                 Update,
                 (
+                    ModStage::PreInput,
+                    ModStage::InputDispatch,
                     ModStage::PreWorldTick,
                     ModStage::WorldTick,
                     ModStage::PostWorldTick,
+                    ModStage::ModeUpdate,
+                    ModStage::FrameStep,
+                    ModStage::InterfaceUpdate,
                     ModStage::OnSaveCapture,
                     ModStage::OnSaveRestore,
                 )

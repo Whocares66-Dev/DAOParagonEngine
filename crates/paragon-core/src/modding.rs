@@ -48,15 +48,27 @@ pub trait CommandGate: Send + Sync {
     ) -> CommandDecision;
 }
 
+/// Keyed, prioritized command-gate entry for multi-mod composition.
+#[derive(Clone)]
+struct KeyedGate {
+    id: String,
+    priority: i32,
+    gate: Arc<dyn CommandGate>,
+}
+
 /// Global gameplay hook state installed in [`World`].
+///
+/// Supports multi-mod composition via keyed/prioritized command gates, keyed pause suppression, and multiplicative
+/// per-mod damage scaling factors.
 #[derive(Resource)]
 pub struct ModHooks {
-    gates: Vec<Arc<dyn CommandGate>>,
-    /// When `true`, script `ToggleGamePause` calls are ignored so a mod can own combat pause state.
+    gates: Vec<KeyedGate>,
+    /// Legacy global flag; combined with [`Self::script_pause_suppressors`].
     pub suppress_script_pause: bool,
-    /// Damage vulnerability multiplier applied to `GetCreatureProperty(..., 12, TOTAL)` when active
-    /// (`!= 1.0`). Preserves the game's `max(1.0, base)` rule before multiplying.
+    script_pause_suppressors: HashSet<String>,
+    /// Legacy global multiplier; combined with [`Self::damage_scale_factors`].
     pub damage_scale_multiplier: f32,
+    damage_scale_factors: HashMap<String, f32>,
 }
 
 impl Default for ModHooks {
@@ -64,16 +76,31 @@ impl Default for ModHooks {
         Self {
             gates: Vec::new(),
             suppress_script_pause: false,
+            script_pause_suppressors: HashSet::new(),
             damage_scale_multiplier: 1.0,
+            damage_scale_factors: HashMap::new(),
         }
     }
 }
 
 impl ModHooks {
-    /// Registers a synchronous command gate. Gates run in registration order; the first non-`Allow`
-    /// verdict wins.
+    /// Registers an anonymous synchronous command gate at priority `0`.
     pub fn add_command_gate(&mut self, gate: Arc<dyn CommandGate>) {
-        self.gates.push(gate);
+        let id = format!("__anon_{}", self.gates.len());
+        self.add_command_gate_keyed(id, 0, gate);
+    }
+
+    /// Registers or replaces a keyed command gate with an explicit `priority` (lower runs first).
+    pub fn add_command_gate_keyed(&mut self, id: impl Into<String>, priority: i32, gate: Arc<dyn CommandGate>) {
+        let id = id.into();
+        self.gates.retain(|entry| entry.id != id);
+        self.gates.push(KeyedGate { id, priority, gate });
+        self.gates.sort_by_key(|entry| entry.priority);
+    }
+
+    /// Removes a previously registered keyed command gate.
+    pub fn remove_command_gate(&mut self, id: &str) {
+        self.gates.retain(|entry| entry.id != id);
     }
 
     /// Removes all registered command gates.
@@ -86,18 +113,60 @@ impl ModHooks {
         !self.gates.is_empty()
     }
 
-    /// Clones the active command gate handles so evaluation can read `&World` without holding a
+    /// Clones the active command gate handles in priority order so evaluation can read `&World` without holding a
     /// borrow on `ModHooks`.
     pub(crate) fn gates_snapshot(&self) -> Vec<Arc<dyn CommandGate>> {
-        self.gates.clone()
+        self.gates.iter().map(|entry| entry.gate.clone()).collect()
     }
 
-    /// Applies [`Self::damage_scale_multiplier`] to a `PROPERTY_ATTRIBUTE_DAMAGE_SCALE` read.
+    /// Enables or disables script `ToggleGamePause` suppression for `mod_id`.
+    pub fn set_suppress_script_pause(&mut self, mod_id: impl Into<String>, suppress: bool) {
+        let id = mod_id.into();
+        if suppress {
+            self.script_pause_suppressors.insert(id);
+        } else {
+            self.script_pause_suppressors.remove(&id);
+        }
+        self.suppress_script_pause = !self.script_pause_suppressors.is_empty();
+    }
+
+    /// Returns whether any mod currently suppresses script `ToggleGamePause`.
+    pub fn is_script_pause_suppressed(&self) -> bool {
+        self.suppress_script_pause || !self.script_pause_suppressors.is_empty()
+    }
+
+    /// Sets or clears a multiplicative damage-scale factor for `mod_id` (`1.0` clears it).
+    pub fn set_damage_scale_factor(&mut self, mod_id: impl Into<String>, factor: f32) {
+        let id = mod_id.into();
+        if !factor.is_finite() || (factor - 1.0).abs() < 1e-6 {
+            self.damage_scale_factors.remove(&id);
+        } else {
+            self.damage_scale_factors.insert(id, factor);
+        }
+    }
+
+    /// Effective combined damage multiplier across all active mods.
+    pub fn effective_damage_scale(&self) -> f32 {
+        let mut combined = if self.damage_scale_multiplier.is_finite() {
+            self.damage_scale_multiplier
+        } else {
+            1.0
+        };
+        for &factor in self.damage_scale_factors.values() {
+            if factor.is_finite() {
+                combined *= factor;
+            }
+        }
+        combined
+    }
+
+    /// Applies the combined mod damage scaling to a `PROPERTY_ATTRIBUTE_DAMAGE_SCALE` read.
     pub fn apply_damage_scale(&self, base_scale: f32) -> f32 {
-        if self.damage_scale_multiplier == 1.0 || !self.damage_scale_multiplier.is_finite() {
+        let combined = self.effective_damage_scale();
+        if (combined - 1.0).abs() < 1e-6 || !combined.is_finite() {
             return base_scale;
         }
-        base_scale.max(1.0) * self.damage_scale_multiplier
+        base_scale.max(1.0) * combined
     }
 }
 

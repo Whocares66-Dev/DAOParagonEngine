@@ -10,12 +10,13 @@ use paragon_plugin::ui::rgba_image;
 use paragon_plugin::world_draw::{GroundDecalKind, ModWorldDraw, WorldOverlay};
 
 use crate::coords::to_bevy;
+use crate::movement::ground::Ground;
 use crate::vector::ToGlam;
 use crate::world::level::Install;
 use crate::world::level::pictures::read_image;
 
-/// Vertical lift in game meters above the ground surface to avoid z-fighting with terrain/floors.
-const GROUND_LIFT_M: f32 = 0.06;
+/// Vertical lift in game meters along the terrain normal above the ground surface to avoid clipping/z-fighting.
+const GROUND_LIFT_M: f32 = 0.09;
 
 /// Palette key for pooled ground decal materials (avoids allocating new materials every frame).
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -54,12 +55,14 @@ pub(super) fn draw_mod_world_overlays(
     mut gizmos: Gizmos,
     mut pool: Local<ModWorldDecalPool>,
     install: Option<Res<Install>>,
+    ground: Option<Res<Ground>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut transforms: Query<(&mut Transform, &mut Visibility, &mut MeshMaterial3d<StandardMaterial>)>,
 ) {
     let mut decals: Vec<(Vec3, f32, GroundDecalKind, DecalTone)> = Vec::new();
+    let ground_ref = ground.as_deref();
 
     for overlay in draw.overlays() {
         match overlay {
@@ -67,20 +70,20 @@ pub(super) fn draw_mod_world_overlays(
                 if points.len() < 2 {
                     continue;
                 }
-                let mut prev = game_to_bevy_lifted(points[0].glam());
+                let mut prev = sample_surface(ground_ref, points[0].glam(), 0.0).0;
                 for pt in &points[1..] {
-                    let cur = game_to_bevy_lifted(pt.glam());
+                    let cur = sample_surface(ground_ref, pt.glam(), 0.0).0;
                     gizmos.line(prev, cur, *color);
                     prev = cur;
                 }
             }
             WorldOverlay::Ring { center, radius, color } => {
-                draw_ring(&mut gizmos, center.glam(), *radius, 28, *color);
+                draw_ring(&mut gizmos, ground_ref, center.glam(), *radius, 28, *color);
             }
             WorldOverlay::Marker { center, radius, color } => {
                 let c = center.glam();
-                draw_ring(&mut gizmos, c, *radius, 24, *color);
-                draw_ring(&mut gizmos, c, *radius * 0.45, 16, *color);
+                draw_ring(&mut gizmos, ground_ref, c, *radius, 24, *color);
+                draw_ring(&mut gizmos, ground_ref, c, *radius * 0.45, 16, *color);
             }
             WorldOverlay::GroundDecal {
                 center,
@@ -128,10 +131,10 @@ pub(super) fn draw_mod_world_overlays(
             continue;
         };
         if let Some(&(center_game, radius, kind, tone)) = decals.get(idx) {
-            let pos = game_to_bevy_lifted(center_game);
+            let (pos, rot) = sample_surface(ground_ref, center_game, radius);
             let diameter = radius * 2.0;
             tf.translation = pos;
-            tf.rotation = Quat::IDENTITY;
+            tf.rotation = rot;
             tf.scale = Vec3::new(diameter, 1.0, diameter);
             if let Some(handle) = material_for(&pool, kind, tone) {
                 mat.0 = handle;
@@ -177,7 +180,7 @@ fn init_decal_assets(
             unlit: true,
             alpha_mode: AlphaMode::Blend,
             cull_mode: None,
-            depth_bias: 2.0,
+            depth_bias: 8.0,
             ..default()
         })
     };
@@ -259,29 +262,79 @@ fn build_move_target_fallback() -> Image {
     rgba_image(size as u32, size as u32, rgba)
 }
 
-fn game_to_bevy_lifted(mut game: Vec3) -> Vec3 {
-    game.z += GROUND_LIFT_M;
-    to_bevy(game)
+/// Samples exact ground height and surface normal at `at` (game coords) so trail rings and destination
+/// markers sit flush on top of sloped/bumpy terrain without clipping underneath it.
+fn sample_surface(ground: Option<&Ground>, at: Vec3, radius: f32) -> (Vec3, Quat) {
+    let Some(ground) = ground else {
+        let mut p = at;
+        p.z += GROUND_LIFT_M;
+        return (to_bevy(p), Quat::IDENTITY);
+    };
+
+    let (mut z, normal_game) = match ground.ground_height([at.x, at.y, at.z]) {
+        Some(hit) => (hit.point[2], Vec3::from_array(hit.normal)),
+        None => (at.z, Vec3::Z),
+    };
+
+    // Orient quad to the terrain normal (clamping steep/degenerate edges so decals never flip).
+    let bevy_normal = {
+        let n = to_bevy(normal_game).normalize_or(Vec3::Y);
+        if n.y > 0.35 { n } else { Vec3::Y }
+    };
+
+    // For wider decals (e.g., destination compass star), also check 4 cardinal perimeter points so a convex
+    // hill crest under the decal lifts the quad clear of the peak instead of letting an arm poke underground.
+    if radius > 0.2 {
+        let probe_r = radius * 0.65;
+        let mut extra_lift = 0.0f32;
+        for (dx, dy) in [(probe_r, 0.0), (-probe_r, 0.0), (0.0, probe_r), (0.0, -probe_r)] {
+            if let Some(hit) = ground.ground_height([at.x + dx, at.y + dy, z]) {
+                // Plane height at (dx, dy) with normal `normal_game`:
+                let plane_z = if normal_game.z.abs() > 0.35 {
+                    z - (normal_game.x * dx + normal_game.y * dy) / normal_game.z
+                } else {
+                    z
+                };
+                let bulge = hit.point[2] - plane_z;
+                if bulge > extra_lift && bulge < 0.6 {
+                    extra_lift = bulge;
+                }
+            }
+        }
+        z += extra_lift;
+    }
+
+    let base_bevy = to_bevy(Vec3::new(at.x, at.y, z));
+    let pos = base_bevy + bevy_normal * GROUND_LIFT_M;
+    let rot = Quat::from_rotation_arc(Vec3::Y, bevy_normal);
+    (pos, rot)
 }
 
-fn draw_ring(gizmos: &mut Gizmos, center_game: Vec3, radius: f32, segments: usize, color: Color) {
+fn draw_ring(
+    gizmos: &mut Gizmos,
+    ground: Option<&Ground>,
+    center_game: Vec3,
+    radius: f32,
+    segments: usize,
+    color: Color,
+) {
     if radius <= 0.01 {
         return;
     }
-    let mut prev = ring_point(center_game, radius, 0, segments);
+    let mut prev = ring_point(ground, center_game, radius, 0, segments);
     for i in 1..=segments {
-        let cur = ring_point(center_game, radius, i % segments, segments);
+        let cur = ring_point(ground, center_game, radius, i % segments, segments);
         gizmos.line(prev, cur, color);
         prev = cur;
     }
 }
 
-fn ring_point(center_game: Vec3, radius: f32, index: usize, segments: usize) -> Vec3 {
+fn ring_point(ground: Option<&Ground>, center_game: Vec3, radius: f32, index: usize, segments: usize) -> Vec3 {
     let angle = TAU * (index as f32) / (segments as f32);
     let p = Vec3::new(
         center_game.x + radius * angle.cos(),
         center_game.y + radius * angle.sin(),
-        center_game.z + GROUND_LIFT_M,
+        center_game.z,
     );
-    to_bevy(p)
+    sample_surface(ground, p, 0.0).0
 }

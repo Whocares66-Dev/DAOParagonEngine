@@ -53,9 +53,6 @@ use bevy::prelude::*;
 use bevy::render::{Render, RenderApp, RenderSystems};
 use paragon_core::gui::PortraitRender;
 use paragon_core::gui::views::Invoke;
-use paragon_gui::gfx::Image as Picture;
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
 
 pub(crate) use self::rig::{PortraitRig, Rig, aim, light, read_rig};
 pub(crate) use self::rows::paper_default;
@@ -71,12 +68,10 @@ const LAYER: usize = 1;
 pub const PAPERDOLL: u32 = u32::MAX - 1;
 
 /// The pictures made, by the name the token gives (lower case, no extension): what `img://` finds first.
-#[derive(Resource, Clone, Default)]
-pub struct Registered(pub Arc<Mutex<HashMap<String, Picture>>>);
+pub use paragon_plugin::gui::RegisteredPortraits as Registered;
 
 /// Each party member's `Portrait` token, by object, once there is a picture (or a static one) to ask for.
-#[derive(Resource, Default)]
-pub struct PortraitNames(pub HashMap<u32, String>);
+pub use paragon_plugin::gui::PortraitNames;
 
 /// The camera Render (0x007F46E0) gives PlaceCamera from a creature's record (0x007F499E-0x007F4A14): (pitch +0x58,
 /// turn +0x5C, distance +0x60, up / down +0x68, left / right +0x64 times -1.0, the double at 0x00AF0E48).

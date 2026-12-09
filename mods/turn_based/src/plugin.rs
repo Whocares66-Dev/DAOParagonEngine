@@ -1,27 +1,36 @@
 //! Bevy ECS plugin integrating [`crate::core::machine::TurnMachine`] into Paragon via
-//! [`paragon_plugin`].
+//! [`paragon_plugin`] and native Scaleform movies (`turnorder.swf` + `turnbased_tactics.swf`).
 
-pub mod bar_ui;
 pub mod bridge;
 pub mod options;
 pub mod preview;
-pub mod sheet_ui;
+pub mod scaleform;
 pub mod state;
-pub mod tactics_ui;
 
 use paragon_plugin::prelude::*;
 
-/// Installs turn-based combat systems, command gating, 3D previews, HUD bar, stat sheet, options,
-/// and per-save co-save persistence.
+/// Installs turn-based combat systems, command gating, 3D previews, native Scaleform UI movies,
+/// native Options/KeyBindings, and per-save co-save persistence.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TurnBasedPlugin;
 
 impl Plugin for TurnBasedPlugin {
     fn build(&self, app: &mut App) {
+        let mut sf_bridge = scaleform::TurnScaleformBridge::default();
+        if let Some(scaleform) = app.world().get_resource::<ModScaleform>().cloned() {
+            scaleform::install_scaleform(&scaleform, &mut sf_bridge);
+        }
         app.init_resource::<state::TurnBasedState>()
             .init_resource::<state::TurnHudState>()
-            .init_resource::<tactics_ui::TacticsUiState>()
-            .add_systems(Startup, (options::register_options, bridge::install_command_gate))
+            .insert_resource(sf_bridge)
+            .add_systems(
+                Startup,
+                (
+                    options::register_options,
+                    scaleform::register_scaleform_movies,
+                    bridge::install_command_gate,
+                ),
+            )
             .add_systems(
                 Update,
                 (options::sync_options_and_hotkeys, bridge::pre_tick_turn_machine)
@@ -33,9 +42,7 @@ impl Plugin for TurnBasedPlugin {
                 (
                     bridge::post_tick_turn_machine,
                     preview::update_hover_preview,
-                    bar_ui::sync_turn_order_bar,
-                    sheet_ui::sync_creature_sheet,
-                    tactics_ui::sync_tactics_checkbox,
+                    scaleform::sync_scaleform_ui,
                 )
                     .chain()
                     .in_set(ModStage::PostWorldTick),

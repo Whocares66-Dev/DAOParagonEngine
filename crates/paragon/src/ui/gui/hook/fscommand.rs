@@ -1,10 +1,15 @@
-use super::{Hook, gui_fs_command_quit_game, gui_fs_command_set_cursor};
+use super::{Hook, gui_fs_command_quit_game, gui_fs_command_set_cursor, scaleform_to_reply};
 use bevy::prelude::*;
 use paragon_core::gui::{system::first_prereq_of, tree::Invoke};
 use paragon_gui::player::{ExternalValue, Reply};
 
 impl Hook {
     pub(super) fn handle_fscommand(&mut self, name: &str, args: &str) -> Option<Reply> {
+        if let Some(scaleform) = &self.scaleform
+            && let Some(handled) = scaleform.handle_fscommand(&self.movie, name, args)
+        {
+            return handled.map(scaleform_to_reply);
+        }
         match name {
             // "<id> ...": the talk table's string, empty for an id it lacks (`GuiFSCommand::GetTlkString` 0x0051EAE0,
             // core's `gui_fs_command_get_tlk_string`: the id up to the first space, the rest unread).

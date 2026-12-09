@@ -193,6 +193,16 @@ fn drive_movies(
     let shared = world.resource::<Shared>().clone();
     let lend = world.non_send::<Lend>().clone();
     let sounds = world.resource::<crate::audio::gamesound::InterfaceSounds>().clone();
+    let scaleform = world.get_resource::<paragon_plugin::gui::ModScaleform>().cloned();
+    // Flush mod sound requests into Paragon's real interface sound system.
+    if let Some(sf) = &scaleform {
+        for req in sf.drain_sounds() {
+            match req {
+                paragon_plugin::gui::ModSoundRequest::GuiSound { row, column } => sounds.push(row, &column),
+                paragon_plugin::gui::ModSoundRequest::Event(path) => sounds.event(&path),
+            }
+        }
+    }
     let ready = shared.0.device.lock().unwrap().is_some();
     // The front screen: the last of the movies up that is not one of the HUD's; the message box's while one is up, and
     // never the popup layer's with none (its scene is up the whole run, core's `client_initialize_scenes`).
@@ -202,10 +212,15 @@ fn drive_movies(
         movies.0.iter().position(|m| m.name == popup_layer)
     } else {
         let t = tree.lock();
-        movies
-            .0
-            .iter()
-            .rposition(|m| !HUD.contains(&m.name.as_str()) && m.name != popup_layer && t.screen_open(&m.name))
+        movies.0.iter().rposition(|m| {
+            let is_hud = HUD.contains(&m.name.as_str()) || m.mod_movie.as_ref().is_some_and(|spec| spec.is_hud);
+            let open = if m.mod_movie.is_some() {
+                scaleform.as_ref().is_some_and(|sf| sf.is_movie_visible(&m.name))
+            } else {
+                t.screen_open(&m.name)
+            };
+            !is_hud && m.name != popup_layer && open
+        })
     };
     // Snapshot before movie callbacks can change it, retaining the string's capacity across frames.
     let illegal = &mut keep.illegal;
@@ -233,12 +248,14 @@ fn drive_movies(
         with_view.clear();
         {
             let t = tree.lock();
-            with_view.extend(
-                movies
-                    .0
-                    .iter()
-                    .map(|m| !m.hid && t.screen_open(&m.name) && m.gui.as_ref().is_some_and(Gui::is_ready)),
-            );
+            with_view.extend(movies.0.iter().map(|m| {
+                let open = if m.mod_movie.is_some() {
+                    scaleform.as_ref().is_some_and(|sf| sf.is_movie_visible(&m.name))
+                } else {
+                    t.screen_open(&m.name)
+                };
+                !m.hid && open && m.gui.as_ref().is_some_and(Gui::is_ready)
+            }));
         }
         // The view's HitTest (CALL at 0x00515621): the bridge's `daoHit` is the visible-shapes kind.
         paragon_core::gui::system::movies_under_point(at, with_view, under, |i, (x, y), _kind| {
@@ -308,11 +325,28 @@ fn drive_movies(
         .is_some_and(|o| o.suppress_pause_indicator);
     let mut options_tab: Option<i32> = None;
     let mut tactics_open = false;
+    let mod_invokes = scaleform
+        .as_ref()
+        .map_or_default(paragon_plugin::gui::ModScaleform::drain_invokes);
     // From here to the end of the movies' step the world is theirs to answer with.
     let lending = Lending::new(&lend, world, &mut keep.spare);
     let stepped = 'step: {
         for (i, movie) in movies.0.iter_mut().enumerate() {
-            match movie.scene(&closed, &tree, &shared, i, at, hud_was_closed, loading_task, delta) {
+            let mod_visible = movie
+                .mod_movie
+                .as_ref()
+                .map(|_| scaleform.as_ref().is_some_and(|sf| sf.is_movie_visible(&movie.name)));
+            match movie.scene(
+                &closed,
+                &tree,
+                &shared,
+                i,
+                at,
+                hud_was_closed,
+                loading_task,
+                delta,
+                mod_visible,
+            ) {
                 Scene::Open => {}
                 Scene::Hidden => continue,
                 Scene::Removed => {
@@ -335,6 +369,7 @@ fn drive_movies(
                     tree: &tree,
                     shared: &shared,
                     sounds: &sounds,
+                    scaleform: scaleform.as_ref(),
                     view,
                 };
                 if !create.make(movie, i, device) {
@@ -427,6 +462,34 @@ fn drive_movies(
                 }
                 gui.invoke("_root", "StartSceneFromGame", &[]);
                 gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
+                // Load any mod child SWFs configured via `ModScaleform::load_into` into `_root.<clip_name>`.
+                if let Some(sf) = &scaleform {
+                    for (idx, child) in sf.child_loads_for(&movie.name).into_iter().enumerate() {
+                        gui.invoke(
+                            "_root",
+                            "createEmptyMovieClip",
+                            &[
+                                ExternalValue::String(child.clip_name.clone()),
+                                ExternalValue::Number(9900.0 + idx as f64),
+                            ],
+                        );
+                        gui.invoke(
+                            &format!("_root.{}", child.clip_name),
+                            "loadMovie",
+                            &[ExternalValue::String(child.swf_name)],
+                        );
+                    }
+                }
+            }
+            // Deliver any mod-queued ActionScript invocations targeting this movie.
+            for call in mod_invokes.iter().filter(|c| c.movie == movie.name) {
+                let args: Vec<ExternalValue> = call
+                    .args
+                    .iter()
+                    .cloned()
+                    .map(crate::ui::gui::hook::scaleform_to_external)
+                    .collect();
+                gui.invoke(&call.target, &call.method, &args);
             }
             advance_outro(gui, &movie.name, &mut movie.outro_played, &tree);
             if !movie.art_hidden

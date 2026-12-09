@@ -1,5 +1,7 @@
-//! Programmatic camera focus API for mods (e.g., framing the active combatant on its turn or
-//! clicking a turn-order card), yielding immediately on player camera input.
+//! Composable, prioritized camera focus API for mods (e.g., framing the active combatant on its
+//! turn or clicking a turn-order card), yielding immediately on player camera input.
+
+use std::collections::BTreeMap;
 
 use bevy_ecs::resource::Resource;
 use paragon_math::math::Vec3;
@@ -13,57 +15,86 @@ pub enum CameraFocusTarget {
     Point(Vec3),
 }
 
-/// Host-serviced camera director for mods.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CameraLayer {
+    target: CameraFocusTarget,
+    desired_yaw: Option<f32>,
+}
+
+const DEFAULT_OWNER: &str = "__default";
+
+/// Host-serviced composable camera director for mods (lowest priority wins).
 #[derive(Resource, Clone, Debug, Default, PartialEq)]
 pub struct ModCameraDirector {
-    target: Option<CameraFocusTarget>,
-    desired_yaw: Option<f32>,
+    layers: BTreeMap<(i32, String), CameraLayer>,
     changed: bool,
 }
 
 impl ModCameraDirector {
-    /// Smoothly focuses the explore/combat camera on `creature_id` (party member, ally, or enemy).
+    /// Smoothly focuses the explore/combat camera on `creature_id` for `mod_id` at `priority`.
+    pub fn focus_creature_for(&mut self, mod_id: impl Into<String>, priority: i32, creature_id: u32) {
+        self.set_layer(mod_id.into(), priority, CameraFocusTarget::Creature(creature_id), None);
+    }
+
+    /// Smoothly focuses the explore/combat camera on `creature_id` using the default layer.
     pub fn focus_creature(&mut self, creature_id: u32) {
-        let next = Some(CameraFocusTarget::Creature(creature_id));
-        if self.target != next {
-            self.target = next;
-            self.changed = true;
-        }
+        self.focus_creature_for(DEFAULT_OWNER, 0, creature_id);
     }
 
-    /// Smoothly focuses the camera on a world point in game coordinates.
+    /// Smoothly pans the camera to `position` for `mod_id` at `priority`.
+    pub fn pan_to_for(&mut self, mod_id: impl Into<String>, priority: i32, position: Vec3) {
+        self.set_layer(mod_id.into(), priority, CameraFocusTarget::Point(position), None);
+    }
+
+    /// Smoothly focuses the camera on a world point in game coordinates using the default layer.
     pub fn pan_to(&mut self, position: Vec3) {
-        let next = Some(CameraFocusTarget::Point(position));
-        if self.target != next {
-            self.target = next;
+        self.pan_to_for(DEFAULT_OWNER, 0, position);
+    }
+
+    /// Requests an optional orbit yaw (radians) alongside the active focus for the default layer.
+    pub fn set_yaw(&mut self, yaw: Option<f32>) {
+        if let Some((_, layer)) = self.layers.iter_mut().next() {
+            layer.desired_yaw = yaw;
+        }
+    }
+
+    /// Releases camera focus held by `mod_id`.
+    pub fn release_for(&mut self, mod_id: &str) {
+        let before = self.target();
+        self.layers.retain(|(_, owner), _| owner != mod_id);
+        if self.target() != before {
             self.changed = true;
         }
     }
 
-    /// Requests an optional orbit yaw (radians) alongside the active focus.
-    pub fn set_yaw(&mut self, yaw: Option<f32>) {
-        self.desired_yaw = yaw;
-    }
-
-    /// Releases camera focus back to the engine's normal controlled-creature tracking.
+    /// Releases all camera focus layers back to the engine's normal controlled-creature tracking.
     pub fn release(&mut self) {
-        if self.target.is_some() || self.desired_yaw.is_some() {
-            self.target = None;
-            self.desired_yaw = None;
+        if !self.layers.is_empty() {
+            self.layers.clear();
             self.changed = true;
         }
     }
 
     pub fn target(&self) -> Option<CameraFocusTarget> {
-        self.target
+        self.layers.values().next().map(|l| l.target)
     }
 
     pub fn desired_yaw(&self) -> Option<f32> {
-        self.desired_yaw
+        self.layers.values().next().and_then(|l| l.desired_yaw)
     }
 
     /// Consumes the transition flag so the host triggers a smooth ease once per target change.
     pub fn take_changed(&mut self) -> bool {
         std::mem::replace(&mut self.changed, false)
+    }
+
+    fn set_layer(&mut self, owner: String, priority: i32, target: CameraFocusTarget, desired_yaw: Option<f32>) {
+        let prev = self.target();
+        self.layers.retain(|(_, existing), _| existing != &owner);
+        self.layers
+            .insert((priority, owner), CameraLayer { target, desired_yaw });
+        if self.target() != prev {
+            self.changed = true;
+        }
     }
 }

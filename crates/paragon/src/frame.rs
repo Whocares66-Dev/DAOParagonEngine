@@ -109,9 +109,11 @@ impl Plugin for FrameOrderPlugin {
             .configure_sets(
                 Update,
                 (
-                    ModStage::PreWorldTick.after(InputDispatchSet),
+                    InputDispatchSet.in_set(ModStage::InputDispatch),
                     WorldPassSet.in_set(ModStage::WorldTick),
-                    ModStage::PostWorldTick.before(ModeUpdateSet),
+                    ModeUpdateSet.in_set(ModStage::ModeUpdate),
+                    FrameStepSet.in_set(ModStage::FrameStep),
+                    InterfaceUpdateSet.in_set(ModStage::InterfaceUpdate),
                 ),
             )
             .configure_sets(Update, FrameStepSet.after(ModeUpdateSet).before(InterfaceUpdateSet))

@@ -28,20 +28,31 @@ pub struct Remapping {
     /// frame's events sent as a raw input in place of its messages (`InputMapper::Dispatch` 0x0087D6F4), is set and
     /// cleared with it.
     waiting: Option<Action>,
+    /// Custom mod action waiting for a key.
+    waiting_custom: Option<String>,
     /// Each action's `RemappingPrimary` (+0x58) and `RemappingSecondary` (+0x68), which the screen shows as waiting.
     flags: HashMap<Action, [bool; 2]>,
+    /// Remapping flags for custom mod actions.
+    custom_flags: HashMap<String, [bool; 2]>,
     /// `RemappingError` (+0x94): the last remap's report, none before the first.
     pub error: Option<Report>,
+    /// Custom cleared-action label when a custom mod action lost its key during remap.
+    pub custom_cleared: Option<String>,
 }
 
 /// A message of the Controls tab's (`Messages::RegisterText<EnableKeyRemappingMessage>` 0x0078C420 and
 /// `<DisableKeyRemappingMessage>` 0x0078C5A0): `InputMappings.EnableKeyRemappingMessage <action> <slot>` from a key's
 /// button (DAOLib dev/GUI.md, "The key list"), `InputMappings.DisableKeyRemappingMessage`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RemapMessage {
     /// The action named (the message's +4) and the slot (+0x20).
     Enable {
         action: Action,
+        slot: i32,
+    },
+    /// A custom mod action waiting to be remapped.
+    EnableCustom {
+        name: String,
         slot: i32,
     },
     Disable,
@@ -51,13 +62,26 @@ impl RemapMessage {
     /// The message a movie's text is, none for any other. A name no action of the game's has is none: the exe's
     /// `GetAction` would answer nothing for the handler to use, which the movie's 50 names never ask.
     pub fn parse(message: &str) -> Option<Self> {
+        Self::parse_with_custom(message, |_| false)
+    }
+
+    /// Parses a remapping message, accepting custom mod action names recognized by `is_custom`.
+    pub fn parse_with_custom(message: &str, is_custom: impl Fn(&str) -> bool) -> Option<Self> {
         let mut words = message.split_whitespace();
         match words.next()? {
             "InputMappings.EnableKeyRemappingMessage" => {
                 let name = words.next()?;
-                let action = Action::ALL.into_iter().find(|a| a.name() == name)?;
                 let slot = words.next().and_then(|s| s.parse().ok()).unwrap_or(0);
-                Some(Self::Enable { action, slot })
+                if let Some(action) = Action::ALL.into_iter().find(|a| a.name() == name) {
+                    Some(Self::Enable { action, slot })
+                } else if is_custom(name) {
+                    Some(Self::EnableCustom {
+                        name: name.to_owned(),
+                        slot,
+                    })
+                } else {
+                    None
+                }
             }
             "InputMappings.DisableKeyRemappingMessage" => Some(Self::Disable),
             _ => None,
@@ -68,7 +92,7 @@ impl RemapMessage {
 impl Remapping {
     /// Whether a key is waited for: the mapper's remapping byte (+0x5C).
     pub fn is_on(&self) -> bool {
-        self.waiting.is_some()
+        self.waiting.is_some() || self.waiting_custom.is_some()
     }
 
     /// The action's `RemappingPrimary` (slot 0) or `RemappingSecondary` (slot 1).
@@ -76,10 +100,19 @@ impl Remapping {
         self.flags.get(&action).is_some_and(|f| f[slot])
     }
 
+    /// Remapping flag for any built-in or custom action by name.
+    pub fn flag_by_name(&self, name: &str, slot: usize) -> bool {
+        if let Some(action) = Action::ALL.into_iter().find(|a| a.name() == name) {
+            return self.flag(action, slot);
+        }
+        self.custom_flags.get(name).is_some_and(|f| f[slot])
+    }
+
     /// The message's handler.
     pub fn handle(&mut self, message: RemapMessage) {
         match message {
             RemapMessage::Enable { action, slot } => self.enable(action, slot),
+            RemapMessage::EnableCustom { name, slot } => self.enable_custom(name, slot),
             RemapMessage::Disable => self.disable(),
         }
     }
@@ -88,10 +121,20 @@ impl Remapping {
     /// waiting, and its `RemappingPrimary` set for slot 0 (0x0089483D) or its `RemappingSecondary` for 1 (0x0089486D);
     /// any other slot sets neither. An earlier action's flag is left as it was.
     pub fn enable(&mut self, action: Action, slot: i32) {
+        self.waiting_custom = None;
         self.waiting = Some(action);
         if let Ok(slot @ 0..=1) = usize::try_from(slot) {
             self.flags.entry(action).or_default()[slot] = true;
         }
+    }
+
+    /// Enables remapping for a custom mod action.
+    pub fn enable_custom(&mut self, name: String, slot: i32) {
+        self.waiting = None;
+        if let Ok(slot @ 0..=1) = usize::try_from(slot) {
+            self.custom_flags.entry(name.clone()).or_default()[slot] = true;
+        }
+        self.waiting_custom = Some(name);
     }
 
     /// `HandleMessage_DisableKeyRemappingMessage` (0x00894880): the waiting action's two flags cleared (0x008948AD,
@@ -99,6 +142,9 @@ impl Remapping {
     pub fn disable(&mut self) {
         if let Some(action) = self.waiting.take() {
             self.flags.insert(action, [false, false]);
+        }
+        if let Some(name) = self.waiting_custom.take() {
+            self.custom_flags.insert(name, [false, false]);
         }
     }
 
@@ -108,19 +154,30 @@ impl Remapping {
     /// slot 1 (0x0089501B), through `SetKey` with its report (0x00895030). A key set ends the remapping
     /// (`DisableKeyRemappingMessage`, 0x00895055); a key refused leaves it waiting. True where a key was set.
     pub fn raw_input(&mut self, keys: &mut ActionKeys, word: InputWord) -> bool {
-        let Some(action) = self.waiting else {
-            return false;
-        };
         if REFUSED_RAW_INPUTS.contains(&word.with(Modifiers::NONE)) {
             return false;
         }
-        let slot = if self.flag(action, 0) { 0 } else { 1 };
-        let Some(report) = keys.set_key(action, slot, word) else {
-            return false;
-        };
-        self.error = Some(report);
-        self.disable();
-        true
+        if let Some(action) = self.waiting {
+            let slot = if self.flag(action, 0) { 0 } else { 1 };
+            let Some(report) = keys.set_key(action, slot, word) else {
+                return false;
+            };
+            self.custom_cleared = None;
+            self.error = Some(report);
+            self.disable();
+            return true;
+        }
+        if let Some(name) = self.waiting_custom.clone() {
+            let slot = if self.flag_by_name(&name, 0) { 0 } else { 1 };
+            let Some((lost_builtin, lost_custom)) = keys.set_custom_key(&name, slot, word) else {
+                return false;
+            };
+            self.custom_cleared = lost_custom;
+            self.error = Some(lost_builtin.map_or(Report::Remapped, Report::Cleared));
+            self.disable();
+            return true;
+        }
+        false
     }
 }
 

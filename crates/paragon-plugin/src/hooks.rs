@@ -1,5 +1,7 @@
 //! Gameplay hooks, Bevy event messages, and save lifecycle conditions for Paragon mods.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use bevy_ecs::message::Message;
 use bevy_ecs::resource::Resource;
 use bevy_ecs::system::Res;
@@ -57,50 +59,107 @@ impl From<CooldownSetRecord> for CooldownStarted {
 #[derive(Message, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct GameLoaded;
 
-/// Bevy message emitted when the player presses the game's pause key while [`ModPauseGate::intercept_pause_key`]
-/// is enabled.
+/// Bevy message emitted when the player presses the game's pause key while [`ModPauseGate`] is active.
 #[derive(Message, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PauseKeyPressed;
 
-/// Allows a mod to intercept the player's pause key (`Space` / `TogglePause`) so it can manage
-/// combat pausing cleanly without fighting the engine's default toggle.
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ModPauseGate {
-    pub intercept_pause_key: bool,
+/// Bevy message emitted whenever a mod-registered keybinding action fires through `ActionKeys` + `InputModes`.
+#[derive(Message, Clone, Debug, PartialEq, Eq)]
+pub struct ModKeyActionFired {
+    pub action: String,
 }
 
-/// Allows a mod to scale world & animation playback speed cleanly (e.g., 0.5x–3x turn-based fight
-/// speed) while cooperating with the engine's own `TimeScale` (such as deathblow slow-motion).
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+/// Composable pause-key interceptor registry. Multiple mods can register intercept requests by mod ID without
+/// overwriting each other.
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+pub struct ModPauseGate {
+    pub intercept_pause_key: bool,
+    interceptors: BTreeSet<String>,
+}
+
+impl ModPauseGate {
+    /// Enables or disables pause-key interception for `mod_id`.
+    pub fn set_intercept(&mut self, mod_id: impl Into<String>, intercept: bool) {
+        let id = mod_id.into();
+        if intercept {
+            self.interceptors.insert(id);
+        } else {
+            self.interceptors.remove(&id);
+        }
+        self.intercept_pause_key = !self.interceptors.is_empty();
+    }
+
+    /// True if any mod is currently intercepting the pause key.
+    pub fn is_intercepted(&self) -> bool {
+        self.intercept_pause_key || !self.interceptors.is_empty()
+    }
+}
+
+/// Composable world & animation speed override registry. Multiple mods can register prioritized speed multipliers
+/// (`lower priority wins`, or multiplicative composition via [`Self::multiplier`]).
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
 pub struct ModSpeedOverride {
     multiplier: Option<f32>,
+    layers: BTreeMap<(i32, String), f32>,
 }
 
 impl ModSpeedOverride {
-    /// Sets a speed multiplier clamped to `[0.1, 8.0]`, or `None` to restore normal speed.
+    /// Sets a default-layer speed multiplier clamped to `[0.1, 8.0]`, or `None` to clear it.
     pub fn set(&mut self, speed: Option<f32>) {
         self.multiplier = speed.filter(|v| v.is_finite() && *v > 0.0).map(|v| v.clamp(0.1, 8.0));
     }
 
-    pub fn clear(&mut self) {
-        self.multiplier = None;
+    /// Sets or clears a keyed, prioritized speed override for `mod_id`.
+    pub fn set_for(&mut self, mod_id: impl Into<String>, priority: i32, speed: Option<f32>) {
+        let id = mod_id.into();
+        self.layers.retain(|(_, existing_id), _| existing_id != &id);
+        if let Some(v) = speed.filter(|v| v.is_finite() && *v > 0.0) {
+            self.layers.insert((priority, id), v.clamp(0.1, 8.0));
+        }
     }
 
+    pub fn clear(&mut self) {
+        self.multiplier = None;
+        self.layers.clear();
+    }
+
+    /// Effective speed multiplier (highest-priority keyed layer, else legacy default layer, else `1.0`).
     pub fn multiplier(&self) -> f32 {
+        if let Some((_, &v)) = self.layers.iter().next() {
+            return v;
+        }
         self.multiplier.unwrap_or(1.0)
     }
 
     pub fn is_active(&self) -> bool {
-        self.multiplier.is_some()
+        !self.layers.is_empty() || self.multiplier.is_some()
     }
 }
 
-/// Clean overrides for vanilla HUD elements so mods never need to patch Scaleform SWFs.
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Composable HUD visibility overrides keyed by mod ID.
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
 pub struct ModHudOverrides {
-    /// Suppresses the vanilla `PauseIndicator_mc` / pause border banner while still allowing the
-    /// engine clock to pause.
+    /// Legacy global flag; combined with [`Self::pause_indicator_suppressors`].
     pub suppress_pause_indicator: bool,
+    pause_indicator_suppressors: BTreeSet<String>,
+}
+
+impl ModHudOverrides {
+    /// Suppresses or restores the vanilla `PauseIndicator_mc` banner for `mod_id`.
+    pub fn set_suppress_pause_indicator(&mut self, mod_id: impl Into<String>, suppress: bool) {
+        let id = mod_id.into();
+        if suppress {
+            self.pause_indicator_suppressors.insert(id);
+        } else {
+            self.pause_indicator_suppressors.remove(&id);
+        }
+        self.suppress_pause_indicator = !self.pause_indicator_suppressors.is_empty();
+    }
+
+    /// True if any mod currently suppresses the vanilla pause indicator.
+    pub fn is_pause_indicator_suppressed(&self) -> bool {
+        self.suppress_pause_indicator || !self.pause_indicator_suppressors.is_empty()
+    }
 }
 
 /// Host-driven lifecycle flags for [`crate::ModStage::OnSaveCapture`] and

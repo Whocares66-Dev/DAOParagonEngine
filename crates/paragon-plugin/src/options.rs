@@ -4,6 +4,15 @@ use std::collections::BTreeMap;
 
 use bevy_ecs::resource::Resource;
 use bevy_input::keyboard::KeyCode;
+use paragon_gui::options_movie::{
+    Choice as NativeChoice, Column as OptionsColumn, KeySection as NativeKeySection, Section as NativeSection,
+    Tab as OptionsTab, Toggle as NativeToggle,
+};
+use paragon_input::bindings::CustomActionSpec;
+use paragon_input::tables::Group;
+use paragon_input::word::{InputWord, Modifiers};
+
+pub use paragon_gui::options_movie::{Column as ModOptionsColumn, Tab as ModOptionsTab};
 
 /// A single keybinding chord (key + optional Ctrl/Alt/Shift modifiers).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -101,6 +110,83 @@ impl KeyChord {
         let shift_down = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
         ctrl_down == self.ctrl && alt_down == self.alt && shift_down == self.shift
     }
+
+    /// Converts this chord into Dragon Age's DirectInput `InputWord` for `ActionKeys` / `KeyBindings.ini`.
+    pub fn to_input_word(self) -> InputWord {
+        let Some(code) = self.key.and_then(keycode_to_dik) else {
+            return InputWord::NONE;
+        };
+        let mut mods = Modifiers::NONE;
+        if self.shift {
+            mods |= Modifiers::SHIFT;
+        }
+        if self.ctrl {
+            mods |= Modifiers::CTRL;
+        }
+        if self.alt {
+            mods |= Modifiers::ALT;
+        }
+        InputWord::key(code).with(mods)
+    }
+}
+
+fn keycode_to_dik(key: KeyCode) -> Option<u16> {
+    Some(match key {
+        KeyCode::Escape => 0x01,
+        KeyCode::Digit1 => 0x02,
+        KeyCode::Digit2 => 0x03,
+        KeyCode::Digit3 => 0x04,
+        KeyCode::Digit4 => 0x05,
+        KeyCode::Digit5 => 0x06,
+        KeyCode::Digit6 => 0x07,
+        KeyCode::Digit7 => 0x08,
+        KeyCode::Digit8 => 0x09,
+        KeyCode::Digit9 => 0x0A,
+        KeyCode::Digit0 => 0x0B,
+        KeyCode::Backspace => 0x0E,
+        KeyCode::Tab => 0x0F,
+        KeyCode::KeyQ => 0x10,
+        KeyCode::KeyW => 0x11,
+        KeyCode::KeyE => 0x12,
+        KeyCode::KeyR => 0x13,
+        KeyCode::KeyT => 0x14,
+        KeyCode::KeyY => 0x15,
+        KeyCode::KeyU => 0x16,
+        KeyCode::KeyI => 0x17,
+        KeyCode::KeyO => 0x18,
+        KeyCode::KeyP => 0x19,
+        KeyCode::Enter => 0x1C,
+        KeyCode::KeyA => 0x1E,
+        KeyCode::KeyS => 0x1F,
+        KeyCode::KeyD => 0x20,
+        KeyCode::KeyF => 0x21,
+        KeyCode::KeyG => 0x22,
+        KeyCode::KeyH => 0x23,
+        KeyCode::KeyJ => 0x24,
+        KeyCode::KeyK => 0x25,
+        KeyCode::KeyL => 0x26,
+        KeyCode::KeyZ => 0x2C,
+        KeyCode::KeyX => 0x2D,
+        KeyCode::KeyC => 0x2E,
+        KeyCode::KeyV => 0x2F,
+        KeyCode::KeyB => 0x30,
+        KeyCode::KeyN => 0x31,
+        KeyCode::KeyM => 0x32,
+        KeyCode::Space => 0x39,
+        KeyCode::F1 => 0x3B,
+        KeyCode::F2 => 0x3C,
+        KeyCode::F3 => 0x3D,
+        KeyCode::F4 => 0x3E,
+        KeyCode::F5 => 0x3F,
+        KeyCode::F6 => 0x40,
+        KeyCode::F7 => 0x41,
+        KeyCode::F8 => 0x42,
+        KeyCode::F9 => 0x43,
+        KeyCode::F10 => 0x44,
+        KeyCode::F11 => 0x57,
+        KeyCode::F12 => 0x58,
+        _ => return None,
+    })
 }
 
 fn key_name(key: KeyCode) -> &'static str {
@@ -221,8 +307,8 @@ fn parse_key_name(name: &str) -> Option<KeyCode> {
     }
 }
 
-/// Value kind for a declarative mod option displayed in Paragon's built-in Mod Settings overlay
-/// (`F9`) and persisted automatically to `<config_dir>/mods/<mod_id>.ini`.
+/// Value kind for a declarative mod option injected natively into Dragon Age's `optionsmenu.swf`
+/// and persisted automatically to `<config_dir>/mods/<mod_id>.ini` (or `KeyBindings.ini` for keybindings).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModOptionValue {
     Toggle(bool),
@@ -237,8 +323,12 @@ pub struct ModOptionEntry {
     pub label: String,
     pub description: String,
     pub value: ModOptionValue,
-    /// When `true`, the Mod Settings UI disables changing this option while the party is in combat.
+    /// When `true`, renders a [`ModOptionValue::Choice`] as a native dropdown instead of a stepped slider.
+    pub dropdown: bool,
+    /// When `true`, refuses changes to this option while the party is in combat.
     pub out_of_combat_only: bool,
+    /// Default value restored by the Options screen's Restore Defaults button.
+    pub default_value: ModOptionValue,
 }
 
 impl ModOptionEntry {
@@ -248,11 +338,14 @@ impl ModOptionEntry {
         description: impl Into<String>,
         default: bool,
     ) -> Self {
+        let value = ModOptionValue::Toggle(default);
         Self {
             key: key.into(),
             label: label.into(),
             description: description.into(),
-            value: ModOptionValue::Toggle(default),
+            default_value: value.clone(),
+            value,
+            dropdown: false,
             out_of_combat_only: false,
         }
     }
@@ -264,13 +357,21 @@ impl ModOptionEntry {
         labels: Vec<String>,
         selected: usize,
     ) -> Self {
+        let value = ModOptionValue::Choice { selected, labels };
         Self {
             key: key.into(),
             label: label.into(),
             description: description.into(),
-            value: ModOptionValue::Choice { selected, labels },
+            default_value: value.clone(),
+            value,
+            dropdown: false,
             out_of_combat_only: false,
         }
+    }
+
+    pub fn dropdown(mut self) -> Self {
+        self.dropdown = true;
+        self
     }
 
     pub fn keybind(
@@ -279,11 +380,14 @@ impl ModOptionEntry {
         description: impl Into<String>,
         default: KeyChord,
     ) -> Self {
+        let value = ModOptionValue::Keybind(default);
         Self {
             key: key.into(),
             label: label.into(),
             description: description.into(),
-            value: ModOptionValue::Keybind(default),
+            default_value: value.clone(),
+            value,
+            dropdown: false,
             out_of_combat_only: false,
         }
     }
@@ -292,6 +396,15 @@ impl ModOptionEntry {
         self.out_of_combat_only = true;
         self
     }
+
+    /// Native Scaleform `ClientOptions.<key>` token value string for toggles and choices.
+    pub fn client_option_string(&self) -> Option<String> {
+        match &self.value {
+            ModOptionValue::Toggle(v) => Some(if *v { "1" } else { "0" }.to_owned()),
+            ModOptionValue::Choice { selected, .. } => Some(selected.to_string()),
+            ModOptionValue::Keybind(_) => None,
+        }
+    }
 }
 
 /// All options declared by one mod.
@@ -299,6 +412,8 @@ impl ModOptionEntry {
 pub struct ModOptionSection {
     pub mod_id: String,
     pub title: String,
+    pub tab: OptionsTab,
+    pub column: Option<OptionsColumn>,
     pub entries: Vec<ModOptionEntry>,
 }
 
@@ -410,6 +525,158 @@ impl ModOptionsRegistry {
 
     pub fn take_dirty(&mut self) -> bool {
         std::mem::replace(&mut self.dirty, false)
+    }
+
+    /// Builds native `optionsmenu.swf` tab sections (`Tab::Game`, `Tab::Video`, `Tab::Online`) from all registered mod
+    /// toggles and choices.
+    pub fn native_option_sections(&self) -> Vec<NativeSection> {
+        self.sections
+            .iter()
+            .filter_map(|section| {
+                let mut toggles = Vec::new();
+                let mut choices = Vec::new();
+                for entry in &section.entries {
+                    match &entry.value {
+                        ModOptionValue::Toggle(_) => toggles.push(NativeToggle {
+                            option: entry.key.clone(),
+                            label: entry.label.clone(),
+                            tooltip: entry.description.clone(),
+                        }),
+                        ModOptionValue::Choice { labels, .. } => choices.push(NativeChoice {
+                            option: entry.key.clone(),
+                            label: entry.label.clone(),
+                            tooltip: entry.description.clone(),
+                            values: labels.clone(),
+                            dropdown: entry.dropdown,
+                        }),
+                        ModOptionValue::Keybind(_) => {}
+                    }
+                }
+                if toggles.is_empty() && choices.is_empty() {
+                    return None;
+                }
+                Some(NativeSection {
+                    title: section.title.clone(),
+                    tab: section.tab,
+                    column: section.column,
+                    toggles,
+                    choices,
+                    buttons: Vec::new(),
+                })
+            })
+            .collect()
+    }
+
+    /// Builds native `optionsmenu.swf` Controls → `Key Bindings` sections from all registered mod keybindings.
+    pub fn native_key_sections(&self) -> Vec<NativeKeySection> {
+        self.sections
+            .iter()
+            .filter_map(|section| {
+                let actions: Vec<String> = section
+                    .entries
+                    .iter()
+                    .filter(|e| matches!(e.value, ModOptionValue::Keybind(_)))
+                    .map(|e| e.key.clone())
+                    .collect();
+                if actions.is_empty() {
+                    return None;
+                }
+                Some(NativeKeySection {
+                    title: section.title.clone(),
+                    actions,
+                })
+            })
+            .collect()
+    }
+
+    /// Builds `ActionKeys` custom action specifications for all registered mod keybindings.
+    pub fn custom_action_specs(&self) -> Vec<CustomActionSpec> {
+        let mut out = Vec::new();
+        for section in &self.sections {
+            for entry in &section.entries {
+                if let ModOptionValue::Keybind(chord) = entry.value {
+                    out.push(CustomActionSpec {
+                        name: entry.key.clone(),
+                        label: entry.label.clone(),
+                        section: section.title.clone(),
+                        defaults: [chord.to_input_word(), InputWord::NONE],
+                        allowed_groups: vec![Group::GameModeExplore, Group::GameModeCombat],
+                    });
+                }
+            }
+        }
+        out
+    }
+
+    /// Returns all `(option_key, string_value)` pairs for `Tree::mod_options` (`ClientOptions.<key>`).
+    pub fn client_option_tokens(&self) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for section in &self.sections {
+            for entry in &section.entries {
+                if let Some(val) = entry.client_option_string() {
+                    out.push((entry.key.clone(), val));
+                }
+            }
+        }
+        out
+    }
+
+    /// Handles a `ClientOptions.SetClientOptionMessage <option> <value>` from `optionsmenu.swf`.
+    /// Returns `Some(effective_value_str)` if `option` belongs to a registered mod (even when refused in combat,
+    /// returning the unchanged value so `optionsmenu.swf` snaps the control back).
+    pub fn handle_client_option_message(&mut self, option: &str, raw_value: &str, in_combat: bool) -> Option<String> {
+        for section in &mut self.sections {
+            let Some(entry) = section.entries.iter_mut().find(|e| e.key == option) else {
+                continue;
+            };
+            if entry.out_of_combat_only && in_combat {
+                return entry.client_option_string();
+            }
+            match &mut entry.value {
+                ModOptionValue::Toggle(v) => {
+                    let wanted = raw_value.trim() == "1" || raw_value.trim().eq_ignore_ascii_case("true");
+                    if *v != wanted {
+                        *v = wanted;
+                        self.dirty = true;
+                        self.version = self.version.wrapping_add(1);
+                    }
+                    return entry.client_option_string();
+                }
+                ModOptionValue::Choice { selected, labels } => {
+                    if let Ok(parsed) = raw_value.trim().parse::<f32>() {
+                        let idx = (parsed.round() as isize).clamp(0, labels.len().saturating_sub(1) as isize) as usize;
+                        if idx < labels.len() && *selected != idx {
+                            *selected = idx;
+                            self.dirty = true;
+                            self.version = self.version.wrapping_add(1);
+                        }
+                    }
+                    return entry.client_option_string();
+                }
+                ModOptionValue::Keybind(_) => return None,
+            }
+        }
+        None
+    }
+
+    /// Restores default values for all mod options on `tab` (matching `ClientOptions.RestoreDefaults <group>`).
+    pub fn restore_tab_defaults(&mut self, tab: OptionsTab) {
+        let mut changed = false;
+        for section in &mut self.sections {
+            if section.tab != tab {
+                continue;
+            }
+            for entry in &mut section.entries {
+                if !matches!(entry.value, ModOptionValue::Keybind(_)) && entry.value != entry.default_value {
+                    entry.value = entry.default_value.clone();
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.dirty = true;
+            self.version = self.version.wrapping_add(1);
+        }
     }
 
     /// Serializes one mod's section into a clean human-readable INI string.

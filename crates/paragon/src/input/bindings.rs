@@ -215,6 +215,7 @@ pub fn read(
     mut registered: ResMut<Registered>,
     mut inputs: ResMut<Inputs>,
     mut messages: MessageWriter<KeyMessage>,
+    mod_actions: Option<MessageWriter<paragon_plugin::hooks::ModKeyActionFired>>,
     pointer: super::controls::Pointer,
     mouse_buttons: Option<Res<super::controls::MouseButtons>>,
     camera: Option<Res<crate::camera::GameCamera>>,
@@ -246,6 +247,11 @@ pub fn read(
     }
     for text in dispatched.messages {
         messages.write(KeyMessage::from_text(text));
+    }
+    if let Some(mut mod_actions) = mod_actions {
+        for action in dispatched.custom_actions {
+            mod_actions.write(paragon_plugin::hooks::ModKeyActionFired { action });
+        }
     }
 
     let pressed = Held {

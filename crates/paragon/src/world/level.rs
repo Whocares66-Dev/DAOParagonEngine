@@ -48,15 +48,7 @@ pub(crate) use module_events::ModuleLoaded;
 pub struct GameDir(pub std::path::PathBuf);
 
 /// The game's install, read once: every resource in the game's order.
-#[derive(Resource, Clone)]
-pub struct Install(pub Arc<Index>);
-
-impl Install {
-    /// The install a world holds, shared; none before it is read.
-    pub fn of(world: &World) -> Option<Arc<Index>> {
-        world.get_resource::<Self>().map(|i| i.0.clone())
-    }
-}
+pub use paragon_plugin::gui::Install;
 
 /// The game's material definitions (materials.erf), which a material object names.
 #[derive(Resource, Clone)]

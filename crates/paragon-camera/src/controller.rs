@@ -242,6 +242,31 @@ impl CameraController {
         self.clear_pan();
     }
 
+    /// Smoothly pans and locks the camera onto `new` (both in close and tactical views), clearing any
+    /// tactical pan offset so the camera continues tracking `new.place` as the target moves.
+    pub fn focus_on(&mut self, new: &Target, duration_secs: f32) {
+        let from = if self.focus_ease.active {
+            self.focus_ease.current
+        } else {
+            self.focus
+        };
+        let duration = duration_secs.max(0.05);
+        self.clear_pan();
+        if from.distance(new.place) > 0.05 {
+            self.focus_ease.start(from, new.place, duration);
+            let height = if self.height_ramp.active {
+                self.height_ramp.current
+            } else {
+                self.height
+            };
+            self.height_ramp.begin(height, new.height, duration);
+        } else {
+            self.focus_ease.active = false;
+            self.height_ramp.active = false;
+        }
+        self.target_was = new.place;
+    }
+
     /// `CameraControllerExplore::Update` (0x007714B0), in the exe's order: the view's switch with the pitch and the
     /// field of view; the base update (the pending reset, the height, the input, the zoom); the focus; the orbit and
     /// look-at records; the rig's collision mode; the release of a blocked tactical view. The zoom step, the close

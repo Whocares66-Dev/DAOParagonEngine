@@ -1,7 +1,8 @@
+use super::action_keys::MOD_ACTION_PREFIX;
 use super::event::{mapping_state, state_trigger};
 use super::{ActionKeys, Event, Remapping, merge_event};
 use crate::modes::InputModes;
-use crate::tables::{REGISTRATIONS, Registration};
+use crate::tables::{REGISTRATIONS, Registration, Trigger};
 use crate::word::Modifiers;
 use std::collections::HashMap;
 
@@ -12,6 +13,8 @@ pub struct Mapper {
     exact: HashMap<Event, Vec<&'static str>>,
     /// By the word without them, for entries keyed whatever is held (+0x38).
     any: HashMap<Event, Vec<&'static str>>,
+    /// Mod-registered custom actions triggered on press, keyed by exact event word + modifiers.
+    custom_exact: HashMap<Event, Vec<String>>,
 }
 
 impl Mapper {
@@ -52,6 +55,21 @@ impl Mapper {
                     map.entry(Event { word, trigger }).or_default().push(text);
                 }
                 _ => {}
+            }
+        }
+        for spec in keys.custom_actions() {
+            for slot in 0..2 {
+                let word = keys.get_custom(&spec.name, slot);
+                if word.is_none() {
+                    continue;
+                }
+                m.custom_exact
+                    .entry(Event {
+                        word,
+                        trigger: Trigger::Press,
+                    })
+                    .or_default()
+                    .push(spec.name.clone());
             }
         }
         m
@@ -109,6 +127,14 @@ impl Mapper {
         } else {
             for event in events {
                 dispatched.messages.extend(self.collect_messages(*event, modes));
+                if let Some(names) = self.custom_exact.get(event) {
+                    for name in names {
+                        let gate = format!("{MOD_ACTION_PREFIX}{name}");
+                        if modes.allows_text(&gate) {
+                            dispatched.custom_actions.push(name.clone());
+                        }
+                    }
+                }
             }
         }
         dispatched
@@ -120,6 +146,8 @@ impl Mapper {
 pub struct Dispatched {
     /// The message texts the gate let through, in the events' order, each event's in its lists' order.
     pub messages: Vec<&'static str>,
+    /// Mod-registered custom action names whose keys fired and passed the active `InputModes` gate.
+    pub custom_actions: Vec<String>,
     /// The remap set a key on an action: the actions' keys changed, and the mapper and bindings are to be built again.
     pub remapped: bool,
 }

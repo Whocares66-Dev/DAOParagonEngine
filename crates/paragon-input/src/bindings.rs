@@ -32,7 +32,7 @@ mod numbered;
 mod raw;
 mod remapping;
 
-pub use action_keys::{ActionKeys, KEY_CLEARED_TEXT, KEY_REMAPPED_TEXT, Report};
+pub use action_keys::{ActionKeys, CustomActionSpec, KEY_CLEARED_TEXT, KEY_REMAPPED_TEXT, MOD_ACTION_PREFIX, Report};
 pub use devices::{Answer, Devices, NO_CURSOR_POINT, Pressed, held_cursor_point, swapped_mouse_code};
 pub use event::{Event, is_key_valid, merge_event};
 pub use mapper::{Dispatched, Mapper};

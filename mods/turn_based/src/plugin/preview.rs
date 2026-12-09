@@ -42,7 +42,7 @@ pub fn update_hover_preview(world: &mut World) {
         );
     }
 
-    if budget.phase != TurnPhase::AwaitingPlayer || ui_state.over_any_ui() {
+    if !matches!(budget.phase, TurnPhase::AwaitingPlayer | TurnPhase::Settling) || ui_state.over_any_ui() {
         world.resource_mut::<TurnHudState>().preview = HoverPreview::default();
         return;
     }

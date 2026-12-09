@@ -78,6 +78,9 @@ pub enum TurnPhase {
     AwaitingPlayer,
     /// Active player fighter is executing an ordered move/attack/ability (world unpaused).
     ExecutingPlayer,
+    /// Active player fighter's action just ended; world runs briefly (`450 ms`, matching `DAOTurnBased`'s
+    /// `settleMs`) so the character finishes decelerating and blends into combat idle before pausing.
+    Settling,
     /// Active AI or tactics-controlled fighter is taking its turn (world unpaused).
     AiTurn,
 }

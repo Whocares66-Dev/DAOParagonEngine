@@ -1,0 +1,440 @@
+//! Direct engine ECS resources and first-class Scaleform GUI modding API.
+//!
+//! Exposes Paragon's live engine resources (`Install`, `SharedTree`, `RegisteredPortraits`, `PortraitNames`,
+//! `PointerOverGui`, `GuiTaken`) directly to Bevy mod systems without proxy copies, and provides [`ModScaleform`]
+//! for hosting custom `.swf` movies, loading child `.swf` clips into vanilla movies, patching `.gfx`/`.swf` bytecode
+//! on load, and handling `ExternalInterface` / `fscommand` / `img://` callbacks.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use bevy_ecs::resource::Resource;
+use bevy_ecs::world::World;
+use bevy_input::mouse::MouseButton;
+use paragon_assets::Index;
+use paragon_core::gui::tree::Tree;
+use paragon_gui::gfx::Image as GuiImage;
+
+/// Live asset index over the Dragon Age install, override folders, and ERFs.
+#[derive(Resource, Clone)]
+pub struct Install(pub Arc<Index>);
+
+impl Install {
+    /// The install a world holds, shared; none before it is read.
+    pub fn of(world: &World) -> Option<Arc<Index>> {
+        world.get_resource::<Self>().map(|i| i.0.clone())
+    }
+}
+
+/// Shared Scaleform GUI data tree (`SharedTree`), holding all movie tokens, open screens, options, key lists, and
+/// pending movie invokes.
+#[derive(Resource, Clone, Default)]
+pub struct SharedTree(pub Arc<Mutex<Tree>>);
+
+impl SharedTree {
+    pub fn lock(&self) -> MutexGuard<'_, Tree> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// Live dynamic `img://` picture registry (portraits and mod-registered textures, lowercase key without extension).
+#[derive(Resource, Clone, Default)]
+pub struct RegisteredPortraits(pub Arc<Mutex<HashMap<String, GuiImage>>>);
+
+/// Map from creature object ID to its active `Portrait` token name (rendered or static override).
+#[derive(Resource, Default, Debug)]
+pub struct PortraitNames(pub HashMap<u32, String>);
+
+/// The pointer and the game's interface this frame: whether the pointer rests over any visible Scaleform movie or
+/// interactive mod overlay, plus the creature hovered on the party portrait bar and cursor requests.
+#[derive(Resource)]
+pub struct PointerOverGui {
+    pub over: bool,
+    pub targeted_player: Option<u32>,
+    pub cursor: String,
+    pub asked: Vec<String>,
+}
+
+impl Default for PointerOverGui {
+    fn default() -> Self {
+        Self {
+            over: false,
+            targeted_player: None,
+            cursor: paragon_core::input::cursor::STANDARD.to_owned(),
+            asked: Vec::new(),
+        }
+    }
+}
+
+/// Whether the game's interface consumed this frame's click or holds a mouse button press.
+#[derive(Resource, Default, PartialEq, Eq)]
+pub struct GuiTaken(pub bool, pub [bool; 3]);
+
+impl GuiTaken {
+    /// Whether the interface took the press of this mouse button that is held, or was released this frame.
+    pub fn took_press(&self, button: MouseButton) -> bool {
+        match button {
+            MouseButton::Left => self.1[0],
+            MouseButton::Right => self.1[1],
+            MouseButton::Middle => self.1[2],
+            _ => false,
+        }
+    }
+}
+
+/// ActionScript 2 value passed across `ExternalInterface` and `fscommand` without requiring Ruffle types in mod crates.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ScaleformValue {
+    Undefined,
+    Null,
+    Bool(bool),
+    Number(f64),
+    String(String),
+    List(Vec<Self>),
+}
+
+impl ScaleformValue {
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Self::String(s) => Some(s.as_str()),
+            _ => None,
+        }
+    }
+
+    pub fn as_f64(&self) -> Option<f64> {
+        match self {
+            Self::Number(n) => Some(*n),
+            Self::String(s) => s.trim().parse().ok(),
+            _ => None,
+        }
+    }
+}
+
+/// Optional `_root.fsc_retval` / `_root.fsc_retval2` reply from an `fscommand` handler.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScaleformReply(pub ScaleformValue, pub Option<ScaleformValue>);
+
+impl From<ScaleformValue> for ScaleformReply {
+    fn from(value: ScaleformValue) -> Self {
+        Self(value, None)
+    }
+}
+
+/// Stage scaling mode for a standalone mod SWF movie.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScaleformScaleMode {
+    /// Vanilla DAO layout (`StageScaleMode::NoScale` with `view_scale`).
+    #[default]
+    NoScale,
+    /// Aspect-preserving stage fit (`StageScaleMode::ShowAll`, as used by `DAOTurnBased`'s `turnorder.swf`).
+    ShowAll,
+}
+
+/// Specification for a standalone mod-hosted `.swf` movie.
+#[derive(Clone, Debug)]
+pub struct ModMovieSpec {
+    /// Unique movie name (e.g., `"turnorder"`).
+    pub name: String,
+    /// Uncompressed or compressed SWF 8 bytes (`FWS`/`CWS`/`GFX`/`CFX`).
+    pub swf: Vec<u8>,
+    /// Stage scaling mode.
+    pub scale_mode: ScaleformScaleMode,
+    /// Whether the movie starts visible.
+    pub visible: bool,
+    /// Whether this movie behaves as a non-modal HUD layer (does not steal keyboard focus from exploration/combat).
+    pub is_hud: bool,
+}
+
+/// Child `.swf` clip automatically loaded into a host movie whenever that host movie starts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModChildMovieLoad {
+    /// Host movie name (e.g., `"tactics"`).
+    pub parent_movie: String,
+    /// Clip instance created on `_root` (e.g., `"TurnBasedTactics_mc"`).
+    pub clip_name: String,
+    /// Virtual SWF filename loaded via `loadMovie` (e.g., `"turnbased_tactics.swf"`).
+    pub swf_name: String,
+}
+
+/// Queued ActionScript invocation against any open movie (vanilla or mod-hosted).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModMovieInvoke {
+    pub movie: String,
+    pub target: String,
+    pub method: String,
+    pub args: Vec<ScaleformValue>,
+}
+
+/// Queued interface sound request serviced by the host's `InterfaceSounds`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ModSoundRequest {
+    /// `sound_gui` table row + column (`"Click"`, `"MouseOver"`, etc.).
+    GuiSound { row: i32, column: String },
+    /// Raw FMOD event path (`PlaySound`).
+    Event(String),
+}
+
+/// In-memory SWF bytecode transformer invoked on movie conversion `(movie_name, swf_bytes) -> swf_bytes`.
+pub type MoviePatchFn = Arc<dyn Fn(&str, Vec<u8>) -> Vec<u8> + Send + Sync>;
+
+/// `ExternalInterface.call` handler `(movie_name, call_name, args) -> Some(return_value)` if handled.
+pub type ExternalHandlerFn = Arc<dyn Fn(&str, &str, &[ScaleformValue]) -> Option<ScaleformValue> + Send + Sync>;
+
+/// `fscommand` handler `(movie_name, command, args) -> Some(reply)` if handled (`None` means not handled).
+pub type FsCommandHandlerFn = Arc<dyn Fn(&str, &str, &str) -> Option<Option<ScaleformReply>> + Send + Sync>;
+
+/// Dynamic `img://` picture provider `(name) -> Some(image)` if handled.
+pub type ImageProviderFn = Arc<dyn Fn(&str) -> Option<GuiImage> + Send + Sync>;
+
+struct KeyedEntry<T> {
+    id: String,
+    priority: i32,
+    value: T,
+}
+
+#[derive(Default)]
+struct ModScaleformState {
+    movies: Vec<ModMovieSpec>,
+    child_swfs: HashMap<String, Arc<Vec<u8>>>,
+    child_loads: Vec<ModChildMovieLoad>,
+    invokes: Vec<ModMovieInvoke>,
+    sounds: Vec<ModSoundRequest>,
+    patches: Vec<KeyedEntry<MoviePatchFn>>,
+    external_handlers: Vec<KeyedEntry<ExternalHandlerFn>>,
+    fscommand_handlers: Vec<KeyedEntry<FsCommandHandlerFn>>,
+    image_providers: Vec<KeyedEntry<ImageProviderFn>>,
+    patch_generation: u64,
+}
+
+/// Composable Scaleform movie hosting, SWF bytecode patching, `ExternalInterface`/`fscommand` dispatch, and `img://`
+/// texture provider registry shared between mods and Paragon's Ruffle host.
+#[derive(Resource, Clone, Default)]
+pub struct ModScaleform(Arc<Mutex<ModScaleformState>>);
+
+impl ModScaleform {
+    fn lock(&self) -> MutexGuard<'_, ModScaleformState> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Registers or replaces a standalone `.swf` movie hosted by Paragon's Ruffle layer.
+    pub fn register_movie(&self, spec: ModMovieSpec) {
+        let mut s = self.lock();
+        if let Some(existing) = s.movies.iter_mut().find(|m| m.name == spec.name) {
+            *existing = spec;
+        } else {
+            s.movies.push(spec);
+        }
+    }
+
+    /// Sets visibility of a registered standalone mod movie.
+    pub fn set_movie_visible(&self, name: &str, visible: bool) {
+        let mut s = self.lock();
+        if let Some(movie) = s.movies.iter_mut().find(|m| m.name == name) {
+            movie.visible = visible;
+        }
+    }
+
+    /// Returns whether a registered standalone mod movie is currently marked visible.
+    pub fn is_movie_visible(&self, name: &str) -> bool {
+        self.lock()
+            .movies
+            .iter()
+            .find(|m| m.name == name)
+            .is_some_and(|m| m.visible)
+    }
+
+    /// Snapshot of all registered standalone mod movie specs.
+    pub fn movies_snapshot(&self) -> Vec<ModMovieSpec> {
+        self.lock().movies.clone()
+    }
+
+    /// Registers virtual SWF bytes served whenever any movie calls `loadMovie(filename)`.
+    pub fn register_child_swf(&self, filename: impl Into<String>, swf: Vec<u8>) {
+        let key = filename.into().to_ascii_lowercase();
+        self.lock().child_swfs.insert(key, Arc::new(swf));
+    }
+
+    /// Looks up virtual SWF bytes by filename (case-insensitive).
+    pub fn child_swf(&self, filename: &str) -> Option<Arc<Vec<u8>>> {
+        let key = filename.to_ascii_lowercase();
+        self.lock().child_swfs.get(&key).cloned()
+    }
+
+    /// Declares that whenever `parent_movie` opens, the host should create `_root.<clip_name>` and load `swf_name`
+    /// into it (matching `DAOLib::dao::gui::LoadInto`).
+    pub fn load_into(
+        &self,
+        parent_movie: impl Into<String>,
+        clip_name: impl Into<String>,
+        swf_name: impl Into<String>,
+    ) {
+        let entry = ModChildMovieLoad {
+            parent_movie: parent_movie.into(),
+            clip_name: clip_name.into(),
+            swf_name: swf_name.into(),
+        };
+        let mut s = self.lock();
+        if !s
+            .child_loads
+            .iter()
+            .any(|c| c.parent_movie == entry.parent_movie && c.clip_name == entry.clip_name)
+        {
+            s.child_loads.push(entry);
+        }
+    }
+
+    /// Returns all child-movie loads configured for `parent_movie`.
+    pub fn child_loads_for(&self, parent_movie: &str) -> Vec<ModChildMovieLoad> {
+        self.lock()
+            .child_loads
+            .iter()
+            .filter(|c| c.parent_movie.eq_ignore_ascii_case(parent_movie))
+            .cloned()
+            .collect()
+    }
+
+    /// Queues an ActionScript call `target.method(args...)` on `movie` (vanilla or mod-hosted).
+    pub fn queue_invoke(
+        &self,
+        movie: impl Into<String>,
+        target: impl Into<String>,
+        method: impl Into<String>,
+        args: Vec<ScaleformValue>,
+    ) {
+        self.lock().invokes.push(ModMovieInvoke {
+            movie: movie.into(),
+            target: target.into(),
+            method: method.into(),
+            args,
+        });
+    }
+
+    /// Drains queued movie invokes for the GUI host.
+    pub fn drain_invokes(&self) -> Vec<ModMovieInvoke> {
+        std::mem::take(&mut self.lock().invokes)
+    }
+
+    /// Queues a DAO `sound_gui` interface sound (`row`, `column` such as `"Click"`).
+    pub fn play_gui_sound(&self, row: i32, column: impl Into<String>) {
+        self.lock().sounds.push(ModSoundRequest::GuiSound {
+            row,
+            column: column.into(),
+        });
+    }
+
+    /// Queues a raw FMOD 2D interface sound event.
+    pub fn play_sound_event(&self, path: impl Into<String>) {
+        self.lock().sounds.push(ModSoundRequest::Event(path.into()));
+    }
+
+    /// Drains queued sound requests for the audio host.
+    pub fn drain_sounds(&self) -> Vec<ModSoundRequest> {
+        std::mem::take(&mut self.lock().sounds)
+    }
+
+    /// Registers a composable SWF bytecode patcher run whenever a movie is loaded/converted.
+    pub fn add_movie_patch(&self, id: impl Into<String>, priority: i32, patch: MoviePatchFn) {
+        let id = id.into();
+        let mut s = self.lock();
+        s.patches.retain(|e| e.id != id);
+        s.patches.push(KeyedEntry {
+            id,
+            priority,
+            value: patch,
+        });
+        s.patches.sort_by_key(|e| e.priority);
+        s.patch_generation = s.patch_generation.wrapping_add(1);
+    }
+
+    /// Bumps the patch generation counter so cached movies (e.g. `optionsmenu`) are re-patched on next open.
+    pub fn bump_patch_generation(&self) {
+        let mut s = self.lock();
+        s.patch_generation = s.patch_generation.wrapping_add(1);
+    }
+
+    pub fn patch_generation(&self) -> u64 {
+        self.lock().patch_generation
+    }
+
+    /// Applies all registered SWF bytecode patchers in priority order.
+    pub fn apply_movie_patches(&self, movie_name: &str, mut swf: Vec<u8>) -> Vec<u8> {
+        let patches: Vec<MoviePatchFn> = self.lock().patches.iter().map(|e| e.value.clone()).collect();
+        for patch in patches {
+            swf = patch(movie_name, swf);
+        }
+        swf
+    }
+
+    /// Registers a composable `ExternalInterface.call` handler.
+    pub fn add_external_handler(&self, id: impl Into<String>, priority: i32, handler: ExternalHandlerFn) {
+        let id = id.into();
+        let mut s = self.lock();
+        s.external_handlers.retain(|e| e.id != id);
+        s.external_handlers.push(KeyedEntry {
+            id,
+            priority,
+            value: handler,
+        });
+        s.external_handlers.sort_by_key(|e| e.priority);
+    }
+
+    /// Evaluates registered `ExternalInterface.call` handlers in priority order.
+    pub fn handle_external(&self, movie: &str, name: &str, args: &[ScaleformValue]) -> Option<ScaleformValue> {
+        let handlers: Vec<ExternalHandlerFn> = self.lock().external_handlers.iter().map(|e| e.value.clone()).collect();
+        for handler in handlers {
+            if let Some(value) = handler(movie, name, args) {
+                return Some(value);
+            }
+        }
+        None
+    }
+
+    /// Registers a composable `fscommand` handler.
+    pub fn add_fscommand_handler(&self, id: impl Into<String>, priority: i32, handler: FsCommandHandlerFn) {
+        let id = id.into();
+        let mut s = self.lock();
+        s.fscommand_handlers.retain(|e| e.id != id);
+        s.fscommand_handlers.push(KeyedEntry {
+            id,
+            priority,
+            value: handler,
+        });
+        s.fscommand_handlers.sort_by_key(|e| e.priority);
+    }
+
+    /// Evaluates registered `fscommand` handlers in priority order.
+    pub fn handle_fscommand(&self, movie: &str, name: &str, args: &str) -> Option<Option<ScaleformReply>> {
+        let handlers: Vec<FsCommandHandlerFn> =
+            self.lock().fscommand_handlers.iter().map(|e| e.value.clone()).collect();
+        for handler in handlers {
+            if let Some(reply) = handler(movie, name, args) {
+                return Some(reply);
+            }
+        }
+        None
+    }
+
+    /// Registers a composable `img://` texture provider.
+    pub fn add_image_provider(&self, id: impl Into<String>, priority: i32, provider: ImageProviderFn) {
+        let id = id.into();
+        let mut s = self.lock();
+        s.image_providers.retain(|e| e.id != id);
+        s.image_providers.push(KeyedEntry {
+            id,
+            priority,
+            value: provider,
+        });
+        s.image_providers.sort_by_key(|e| e.priority);
+    }
+
+    /// Resolves an `img://` picture name across registered mod providers.
+    pub fn resolve_image(&self, name: &str) -> Option<GuiImage> {
+        let providers: Vec<ImageProviderFn> = self.lock().image_providers.iter().map(|e| e.value.clone()).collect();
+        for provider in providers {
+            if let Some(image) = provider(name) {
+                return Some(image);
+            }
+        }
+        None
+    }
+}

@@ -4,13 +4,14 @@ use crate::audio::gamesound::InterfaceSounds;
 use crate::conversation::dialogue::talks::Talks;
 use crate::ui::gui::hook::Hook;
 use crate::ui::gui::lend::Lend;
-use crate::ui::gui::movies::{Movie, atlases, converted, gui_movie};
+use crate::ui::gui::movies::{Movie, atlases, converted_patched, gui_movie};
 use crate::ui::gui::{GuiCalls, Messages, Shared, SharedTree};
 use crate::world::level::Install;
 use bevy::prelude::*;
 use paragon_core::gui::system::unescape;
 use paragon_gui::gfx;
-use paragon_gui::player::{Device, Gui};
+use paragon_gui::player::{Device, Gui, MovieScaleMode};
+use paragon_plugin::gui::{ModScaleform, ScaleformScaleMode};
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
@@ -19,6 +20,7 @@ pub(super) struct CreateView<'a> {
     pub(super) tree: &'a SharedTree,
     pub(super) shared: &'a Shared,
     pub(super) sounds: &'a InterfaceSounds,
+    pub(super) scaleform: Option<&'a ModScaleform>,
     pub(super) view: (u32, u32),
 }
 
@@ -29,6 +31,7 @@ impl CreateView<'_> {
             tree,
             shared,
             sounds,
+            scaleform,
             view,
         } = *self;
         let (index, registered, talks, calls, messages, contexts) = lend
@@ -49,11 +52,25 @@ impl CreateView<'_> {
         // A new movie's scale is real speed (`GuiMovie::GuiMovie` 0x0051A040).
         let time_scale = Arc::new(Mutex::new(paragon_core::gui::system::GUI_MOVIE_TIME_SCALE));
         let advances: Arc<Mutex<Vec<f32>>> = Arc::default();
+        let scale_mode = match movie.mod_movie.as_ref().map(|m| m.scale_mode) {
+            Some(ScaleformScaleMode::ShowAll) => MovieScaleMode::ShowAll,
+            _ => MovieScaleMode::NoScale,
+        };
         let result = (|| {
-            let swf = converted(&index, &file)?;
-            // What a movie loads: other movies (the fonts), and pictures by `img://`.
+            let swf: Arc<Vec<u8>> = if let Some(mod_movie) = &movie.mod_movie {
+                let unpacked = paragon_gui::patch::unpack(&mod_movie.swf).unwrap_or_else(|| mod_movie.swf.clone());
+                let patched = match scaleform {
+                    Some(sf) => sf.apply_movie_patches(&movie.name, unpacked),
+                    None => unpacked,
+                };
+                Arc::new(patched)
+            } else {
+                converted_patched(&index, &file, scaleform)?
+            };
+            // What a movie loads: other movies (the fonts, child mod SWFs), and pictures by `img://`.
             let pictures = RefCell::new(atlases(&index).fresh().with_registered(registered));
             let install = index.clone();
+            let files_scaleform = scaleform.cloned();
             let files = Box::new(move |url: &str| {
                 let rest = url.strip_prefix("img://").or_else(|| url.strip_prefix("imgps://"));
                 if let Some(name) = rest {
@@ -67,14 +84,22 @@ impl CreateView<'_> {
                         }
                         None => name,
                     };
-                    return pictures
-                        .borrow_mut()
-                        .picture(name.trim_end_matches('/'))
-                        .map(|p| p.png());
+                    let trimmed = name.trim_end_matches('/');
+                    if let Some(sf) = &files_scaleform
+                        && let Some(img) = sf.resolve_image(trimmed)
+                    {
+                        return Some(img.png());
+                    }
+                    return pictures.borrow_mut().picture(trimmed).map(|p| p.png());
                 }
                 let file = url.rsplit('/').next().unwrap_or("");
+                if let Some(sf) = &files_scaleform
+                    && let Some(child) = sf.child_swf(file)
+                {
+                    return Some(paragon_gui::patch::unpack(&child).unwrap_or_else(|| child.as_ref().clone()));
+                }
                 // A movie loaded into a movie (the fonts'): its pictures resolved too.
-                converted(&install, &file.replace(".swf", ".gfx"))
+                converted_patched(&install, &file.replace(".swf", ".gfx"), files_scaleform.as_ref())
                     .ok()
                     .map(|s| s.as_ref().clone())
             });
@@ -92,6 +117,7 @@ impl CreateView<'_> {
                 movie: movie.name.clone(),
                 tags: crate::conversation::dialogue::talks::dialog_tags(&index),
                 lend: lend.clone(),
+                scaleform: scaleform.cloned(),
             };
             // As the engine makes a view (lib-agent-2): the view is the window's, NoScale, centred; the movie
             // is told its authored size (`_root.OriginalStageWidth`, from its header); the layouts are made
@@ -102,7 +128,7 @@ impl CreateView<'_> {
             // box's callbacks name the movie by) and starts its cursor again.
             let init = gui_movie(&mut tree.lock(), &movie.name, own);
             let _device_phase = paragon_assets::profile::phase("gui Gui::on_device");
-            let mut gui = Gui::on_device(
+            let mut gui = Gui::on_device_with_scale(
                 device,
                 &swf,
                 &file.replace(".gfx", ".swf"),
@@ -111,6 +137,7 @@ impl CreateView<'_> {
                 Some(Box::new(hook)),
                 &init,
                 (shared.0.layers.clone(), i),
+                scale_mode,
             )?;
             // `minimap.gfx`'s `CameraIcon` sprite uses `Overlay` strictly inside the opaque circular minimap disc,
             // blending only with the minimap's own map texture and never with the 3D scene behind it. Keeping its own

@@ -38,7 +38,6 @@ use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::core_pipeline::upscaling::upscaling;
 use bevy::prelude::*;
 use bevy::render::{ExtractSchedule, Render, RenderApp, RenderSystems};
-use paragon_core::gui::tree::Tree;
 use paragon_gui::layers::Layers;
 use paragon_gui::player::Device;
 use paragon_gui::pointer;
@@ -87,16 +86,8 @@ pub struct GuiCalls(pub Arc<Mutex<Vec<String>>>);
 #[derive(Resource, Default, Clone)]
 struct Messages(Arc<Mutex<Vec<String>>>);
 
-/// The data tree, shared with the movies' hooks.
-#[derive(Resource, Clone, Default)]
-pub(crate) struct SharedTree(pub(crate) Arc<Mutex<Tree>>);
-
-impl SharedTree {
-    /// The tree, held until the guard drops.
-    pub(crate) fn lock(&self) -> std::sync::MutexGuard<'_, Tree> {
-        self.0.lock().expect("a holder of the data tree panicked")
-    }
-}
+/// The data tree, shared with the movies' hooks and exposed directly to Bevy mods.
+pub use paragon_plugin::gui::SharedTree;
 
 pub struct GuiPlugin(pub Vec<String>);
 

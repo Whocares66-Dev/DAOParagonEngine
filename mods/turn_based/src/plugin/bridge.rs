@@ -7,6 +7,7 @@ use paragon_plugin::prelude::*;
 
 use crate::core::rules::{COMBAT_RADIUS_M, JOIN_RADIUS_M};
 use crate::core::types::MachineDirective;
+use crate::plugin::options::MOD_ID;
 use crate::plugin::state::{TurnBasedState, TurnCommandGate, TurnHudState};
 
 /// Installs [`TurnCommandGate`] into `ModHooks` once the core world is ready.
@@ -17,7 +18,7 @@ pub fn install_command_gate(mut hooks: Option<ResMut<ModHooks>>, mut state: ResM
     let Some(ref mut hooks) = hooks else {
         return;
     };
-    hooks.add_command_gate(Arc::new(TurnCommandGate::new(state.machine.clone())));
+    hooks.add_command_gate_keyed(MOD_ID, 0, Arc::new(TurnCommandGate::new(state.machine.clone())));
     state.gate_installed = true;
 }
 
@@ -41,7 +42,7 @@ pub fn pre_tick_turn_machine(
     if !state.gate_installed
         && let Some(ref mut h) = hooks
     {
-        h.add_command_gate(Arc::new(TurnCommandGate::new(state.machine.clone())));
+        h.add_command_gate_keyed(MOD_ID, 0, Arc::new(TurnCommandGate::new(state.machine.clone())));
         state.gate_installed = true;
     }
 
@@ -51,7 +52,6 @@ pub fn pre_tick_turn_machine(
         portraits.clear();
         hud_state.scroll_offset = 0;
         hud_state.hovered_fighter = None;
-        hud_state.hovered_sheet = None;
     }
 
     for ev in cmd_ended.read() {
@@ -151,10 +151,12 @@ pub fn post_tick_turn_machine(world: &mut World) {
                 world.resource_mut::<ModActions>().select_controlled(*creature);
             }
             MachineDirective::FocusCamera { creature } => {
-                world.resource_mut::<ModCameraDirector>().focus_creature(*creature);
+                world
+                    .resource_mut::<ModCameraDirector>()
+                    .focus_creature_for(MOD_ID, 0, *creature);
             }
             MachineDirective::ReleaseCamera => {
-                world.resource_mut::<ModCameraDirector>().release();
+                world.resource_mut::<ModCameraDirector>().release_for(MOD_ID);
             }
             MachineDirective::ClearCommands { creature, hard } => {
                 world.resource_mut::<ModActions>().clear_commands(*creature, *hard);
@@ -198,22 +200,24 @@ pub fn post_tick_turn_machine(world: &mut World) {
                     .display_floaty(*target, text.clone(), *color);
             }
             MachineDirective::SetSpeedMultiplier { speed } => {
-                world.resource_mut::<ModSpeedOverride>().set(*speed);
+                world.resource_mut::<ModSpeedOverride>().set_for(MOD_ID, 0, *speed);
             }
             MachineDirective::SetDamageMultiplier { mult } => {
                 if let Some(mut h) = world.get_resource_mut::<ModHooks>() {
-                    h.damage_scale_multiplier = *mult;
+                    h.set_damage_scale_factor(MOD_ID, *mult);
                 }
             }
             MachineDirective::InterceptPauseKey { intercept } => {
-                world.resource_mut::<ModPauseGate>().intercept_pause_key = *intercept;
+                world.resource_mut::<ModPauseGate>().set_intercept(MOD_ID, *intercept);
             }
             MachineDirective::SuppressPauseBanner { suppress } => {
-                world.resource_mut::<ModHudOverrides>().suppress_pause_indicator = *suppress;
+                world
+                    .resource_mut::<ModHudOverrides>()
+                    .set_suppress_pause_indicator(MOD_ID, *suppress);
             }
             MachineDirective::SuppressScriptPause { suppress } => {
                 if let Some(mut h) = world.get_resource_mut::<ModHooks>() {
-                    h.suppress_script_pause = *suppress;
+                    h.set_suppress_script_pause(MOD_ID, *suppress);
                 }
             }
         }
@@ -234,8 +238,8 @@ fn apply_directives(
         match dir {
             MachineDirective::SetPaused { paused } => actions.set_paused(*paused, false),
             MachineDirective::SelectControlled { creature } => actions.select_controlled(*creature),
-            MachineDirective::FocusCamera { creature } => camera.focus_creature(*creature),
-            MachineDirective::ReleaseCamera => camera.release(),
+            MachineDirective::FocusCamera { creature } => camera.focus_creature_for(MOD_ID, 0, *creature),
+            MachineDirective::ReleaseCamera => camera.release_for(MOD_ID),
             MachineDirective::ClearCommands { creature, hard } => actions.clear_commands(*creature, *hard),
             MachineDirective::PokeAi { creature } => actions.poke_ai(*creature),
             MachineDirective::FreezeAnimation { creature, frozen } => actions.set_animation_frozen(*creature, *frozen),
@@ -267,17 +271,19 @@ fn apply_directives(
             MachineDirective::DisplayFloaty { target, text, color } => {
                 actions.display_floaty(*target, text.clone(), *color);
             }
-            MachineDirective::SetSpeedMultiplier { speed: sp } => speed.set(*sp),
+            MachineDirective::SetSpeedMultiplier { speed: sp } => speed.set_for(MOD_ID, 0, *sp),
             MachineDirective::SetDamageMultiplier { mult } => {
                 if let Some(h) = hooks.as_deref_mut() {
-                    h.damage_scale_multiplier = *mult;
+                    h.set_damage_scale_factor(MOD_ID, *mult);
                 }
             }
-            MachineDirective::InterceptPauseKey { intercept } => pause_gate.intercept_pause_key = *intercept,
-            MachineDirective::SuppressPauseBanner { suppress } => hud.suppress_pause_indicator = *suppress,
+            MachineDirective::InterceptPauseKey { intercept } => pause_gate.set_intercept(MOD_ID, *intercept),
+            MachineDirective::SuppressPauseBanner { suppress } => {
+                hud.set_suppress_pause_indicator(MOD_ID, *suppress);
+            }
             MachineDirective::SuppressScriptPause { suppress } => {
                 if let Some(h) = hooks.as_deref_mut() {
-                    h.suppress_script_pause = *suppress;
+                    h.set_suppress_script_pause(MOD_ID, *suppress);
                 }
             }
         }
