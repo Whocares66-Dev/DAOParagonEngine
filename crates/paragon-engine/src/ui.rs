@@ -69,6 +69,8 @@ pub mod tactics;
 #[cfg(feature = "gui")]
 pub mod tutorials;
 #[cfg(feature = "gui")]
+pub mod ui_scale;
+#[cfg(feature = "gui")]
 pub mod upgrade;
 pub mod video;
 

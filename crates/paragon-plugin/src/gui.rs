@@ -70,6 +70,81 @@ impl Default for PointerOverGui {
 #[derive(Resource, Default, PartialEq, Eq)]
 pub struct GuiTaken(pub bool, pub [bool; 3]);
 
+/// Global resolution-independent UI scaling settings shared across Scaleform movies and mod HUDs.
+///
+/// When `auto` is enabled (the default), every `NoScale` Scaleform movie scales automatically with
+/// the viewport so the HUD and menus keep the same visual proportion across 720p, 1080p, 1440p, 4K,
+/// 5K, and ultrawide displays. Setting `auto = false` restores the original 2009 `1:1` pixel sizing.
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+pub struct UiScale {
+    /// Automatic resolution-independent scaling (keeps virtual stage height constant across resolutions).
+    pub auto: bool,
+    /// Additional user scale multiplier applied on top of automatic scaling (`1.0` = default 100%).
+    pub user_scale: f64,
+}
+
+impl Default for UiScale {
+    fn default() -> Self {
+        Self {
+            auto: true,
+            user_scale: 1.0,
+        }
+    }
+}
+
+impl UiScale {
+    /// Reads an optional `PARAGON_UI_SCALE` environment override (`"original"` / `"legacy"` / `"off"`
+    /// disables automatic scaling; a number such as `"1.15"` or percentage such as `"85%"` sets
+    /// `user_scale`), falling back to [`Self::default`].
+    pub fn from_env() -> Self {
+        Self::parse_env(std::env::var("PARAGON_UI_SCALE").ok().as_deref()).unwrap_or_default()
+    }
+
+    /// Parses a `PARAGON_UI_SCALE` value string, returning `None` if absent or invalid.
+    pub fn parse_env(raw: Option<&str>) -> Option<Self> {
+        let trimmed = raw?.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        if trimmed.eq_ignore_ascii_case("legacy")
+            || trimmed.eq_ignore_ascii_case("original")
+            || trimmed.eq_ignore_ascii_case("off")
+            || trimmed.eq_ignore_ascii_case("none")
+        {
+            return Some(Self {
+                auto: false,
+                user_scale: 1.0,
+            });
+        }
+        let scale = if let Some(pct) = trimmed.strip_suffix('%') {
+            pct.trim().parse::<f64>().ok().map(|p| p / 100.0)
+        } else {
+            trimmed.parse::<f64>().ok()
+        }?;
+        if !scale.is_finite() || scale <= 0.0 {
+            return None;
+        }
+        Some(Self {
+            auto: true,
+            user_scale: scale.clamp(0.5, 2.0),
+        })
+    }
+
+    /// Computes Ruffle's `ViewportDimensions::scale_factor` for a physical `viewport`.
+    pub fn factor_for(&self, viewport: (u32, u32)) -> f64 {
+        if self.auto {
+            paragon_gui::scale::auto_ui_scale(viewport, self.user_scale)
+        } else {
+            paragon_gui::scale::legacy_view_scale(viewport)
+        }
+    }
+
+    /// Computes the effective virtual stage size (`Stage.width`, `Stage.height`) for a physical `viewport`.
+    pub fn stage_size_for(&self, viewport: (u32, u32)) -> (u32, u32) {
+        paragon_gui::scale::ui_stage_size(viewport, self.factor_for(viewport))
+    }
+}
+
 impl GuiTaken {
     /// Whether the interface took the press of this mouse button that is held, or was released this frame.
     pub fn took_press(&self, button: MouseButton) -> bool {

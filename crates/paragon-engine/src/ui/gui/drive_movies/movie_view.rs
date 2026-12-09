@@ -22,6 +22,8 @@ pub(super) struct CreateView<'a> {
     pub(super) sounds: &'a InterfaceSounds,
     pub(super) scaleform: Option<&'a ModScaleform>,
     pub(super) view: (u32, u32),
+    pub(super) scale_factor: f64,
+    pub(super) smooth_bitmaps: bool,
 }
 
 impl CreateView<'_> {
@@ -33,6 +35,8 @@ impl CreateView<'_> {
             sounds,
             scaleform,
             view,
+            scale_factor,
+            smooth_bitmaps,
         } = *self;
         let (index, registered, talks, calls, messages, contexts) = lend
             .with(|lent| {
@@ -74,9 +78,18 @@ impl CreateView<'_> {
                     Some(sf) => sf.apply_movie_patches(&movie.name, inlined),
                     None => inlined,
                 };
-                Arc::new(patched)
+                Arc::new(if smooth_bitmaps && scale_mode == MovieScaleMode::NoScale {
+                    paragon_gui::smooth::smooth_bitmap_fills(&patched)
+                } else {
+                    patched
+                })
             } else {
-                converted_patched(&index, &file, scaleform)?
+                let raw = converted_patched(&index, &file, scaleform)?;
+                if smooth_bitmaps {
+                    Arc::new(paragon_gui::smooth::smooth_bitmap_fills(&raw))
+                } else {
+                    raw
+                }
             };
             // What a movie loads: other movies (the fonts, child mod SWFs), and pictures by `img://`.
             let pictures = RefCell::new(atlases(&index).fresh().with_registered(registered));
@@ -139,7 +152,7 @@ impl CreateView<'_> {
             // box's callbacks name the movie by) and starts its cursor again.
             let init = gui_movie(&mut tree.lock(), &movie.name, own);
             let _device_phase = paragon_assets::profile::phase("gui Gui::on_device");
-            let mut gui = Gui::on_device_with_scale(
+            let mut gui = Gui::on_device_with_scale_factor(
                 device,
                 &swf,
                 &file.replace(".gfx", ".swf"),
@@ -149,6 +162,7 @@ impl CreateView<'_> {
                 &init,
                 (shared.0.layers.clone(), i),
                 scale_mode,
+                scale_factor,
             )?;
             // `minimap.gfx`'s `CameraIcon` sprite uses `Overlay` strictly inside the opaque circular minimap disc,
             // blending only with the minimap's own map texture and never with the 3D scene behind it. Keeping its own
@@ -169,6 +183,7 @@ impl CreateView<'_> {
                 movie.time_scale = time_scale;
                 movie.advances = advances;
                 movie.size = view;
+                movie.scale = scale_factor;
                 movie.own = movie_size;
             }
             Err(e) => {

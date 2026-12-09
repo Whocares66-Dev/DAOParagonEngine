@@ -180,6 +180,8 @@ pub(super) struct Movie {
     pub(super) image: Handle<Image>,
     pub(super) gui: Option<Gui>,
     pub(super) size: (u32, u32),
+    /// Last `ViewportDimensions::scale_factor` applied to `gui`, so live UI-scale changes trigger resize + relayout.
+    pub(super) scale: f64,
     /// The movie's own stage size, which its layout code is told (`_root.OriginalStageWidth`).
     pub(super) own: (u32, u32),
     pub(super) elapsed: f32,
@@ -305,6 +307,7 @@ pub(super) fn spawn_nodes(
             image: handle,
             gui: None,
             size,
+            scale: 1.0,
             own: size,
             elapsed: 0.0,
             time_scale: Arc::new(Mutex::new(paragon_core::gui::system::GUI_MOVIE_TIME_SCALE)),
@@ -381,6 +384,7 @@ pub(super) fn sync_mod_movies(
             image: handle,
             gui: None,
             size,
+            scale: 1.0,
             own: size,
             elapsed: 0.0,
             time_scale: Arc::new(Mutex::new(paragon_core::gui::system::GUI_MOVIE_TIME_SCALE)),

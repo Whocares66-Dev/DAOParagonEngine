@@ -158,15 +158,7 @@ impl Drop for Gui {
 /// viewport's AspectRatio, the display's pixel aspect (`[0x184]` of the driver manager), is 1 in a window: inferred for
 /// a full screen.
 pub fn view_scale(size: (u32, u32)) -> f64 {
-    let (w, h) = (f64::from(size.0.max(1)), f64::from(size.1.max(1)));
-    let s = if size.0 >= 1024 && size.1 >= 768 {
-        1.0
-    } else if size.0 as f32 / size.1.max(1) as f32 <= 1.333_333_4_f32 {
-        1024.0 / w
-    } else {
-        768.0 / h
-    };
-    1.0 / s
+    crate::scale::legacy_view_scale(size)
 }
 
 /// The stage quality the movies are drawn at: 16x16 (as many samples as the adapter gives the texture, 8 here),
@@ -200,7 +192,7 @@ impl Gui {
         Self::new_with_scale(renderer, swf, name, size, files, host, init, MovieScaleMode::NoScale)
     }
 
-    /// Plays `swf` into `renderer` using an explicit [`MovieScaleMode`].
+    /// Plays `swf` into `renderer` using an explicit [`MovieScaleMode`] and `view_scale(size)`.
     pub fn new_with_scale(
         renderer: Box<dyn RenderBackend>,
         swf: &[u8],
@@ -211,13 +203,38 @@ impl Gui {
         init: &[(String, Init)],
         scale_mode: MovieScaleMode,
     ) -> Result<Self, String> {
+        Self::new_with_scale_factor(
+            renderer,
+            swf,
+            name,
+            size,
+            files,
+            host,
+            init,
+            scale_mode,
+            view_scale(size),
+        )
+    }
+
+    /// Plays `swf` into `renderer` using an explicit [`MovieScaleMode`] and `NoScale` stage `scale_factor`.
+    pub fn new_with_scale_factor(
+        renderer: Box<dyn RenderBackend>,
+        swf: &[u8],
+        name: &str,
+        size: (u32, u32),
+        files: Files,
+        host: Option<Box<dyn Host>>,
+        init: &[(String, Init)],
+        scale_mode: MovieScaleMode,
+        no_scale_factor: f64,
+    ) -> Result<Self, String> {
         let swf = bridge::inject(swf, init)?;
         let shared = Rc::new(Shared::default());
         *shared.host.borrow_mut() = host;
         let executor = NullExecutor::new();
         let movie = SwfMovieData::from_data(&swf, format!("game:///{name}"), None, None).map_err(|e| e.to_string())?;
         let (stage_mode, force_mode, scale_factor) = match scale_mode {
-            MovieScaleMode::NoScale => (StageScaleMode::NoScale, true, view_scale(size)),
+            MovieScaleMode::NoScale => (StageScaleMode::NoScale, true, no_scale_factor.max(0.1)),
             MovieScaleMode::ShowAll => (StageScaleMode::ShowAll, false, 1.0),
         };
         let player = PlayerBuilder::new()
@@ -293,7 +310,7 @@ impl Gui {
         )
     }
 
-    /// Plays `swf` on `device` with an explicit [`MovieScaleMode`].
+    /// Plays `swf` on `device` with an explicit [`MovieScaleMode`] and `view_scale(size)`.
     pub fn on_device_with_scale(
         device: Device,
         swf: &[u8],
@@ -305,6 +322,33 @@ impl Gui {
         (layers, place): (Layers, usize),
         scale_mode: MovieScaleMode,
     ) -> Result<Self, String> {
+        Self::on_device_with_scale_factor(
+            device,
+            swf,
+            name,
+            size,
+            files,
+            host,
+            init,
+            (layers, place),
+            scale_mode,
+            view_scale(size),
+        )
+    }
+
+    /// Plays `swf` on `device` with an explicit [`MovieScaleMode`] and `NoScale` stage `scale_factor`.
+    pub fn on_device_with_scale_factor(
+        device: Device,
+        swf: &[u8],
+        name: &str,
+        size: (u32, u32),
+        files: Files,
+        host: Option<Box<dyn Host>>,
+        init: &[(String, Init)],
+        (layers, place): (Layers, usize),
+        scale_mode: MovieScaleMode,
+        scale_factor: f64,
+    ) -> Result<Self, String> {
         let descriptors = descriptors(device);
         let target = MovieTarget::new(&descriptors.device, size, layers, place);
         let backend = {
@@ -312,7 +356,17 @@ impl Gui {
             WgpuRenderBackend::new(descriptors, target).map_err(|e| e.to_string())?
         };
         let _phase = paragon_assets::profile::phase("gui Gui::new");
-        Self::new_with_scale(Box::new(backend), swf, name, size, files, host, init, scale_mode)
+        Self::new_with_scale_factor(
+            Box::new(backend),
+            swf,
+            name,
+            size,
+            files,
+            host,
+            init,
+            scale_mode,
+            scale_factor,
+        )
     }
 
     fn with_backend<R>(&mut self, f: impl FnOnce(&mut WgpuRenderBackend<MovieTarget>) -> R) -> Option<R> {
@@ -428,8 +482,12 @@ impl Gui {
     }
 
     pub fn resize(&mut self, size: (u32, u32)) {
+        self.resize_with_scale(size, view_scale(size));
+    }
+
+    pub fn resize_with_scale(&mut self, size: (u32, u32), no_scale_factor: f64) {
         let scale_factor = match self.scale_mode {
-            MovieScaleMode::NoScale => view_scale(size),
+            MovieScaleMode::NoScale => no_scale_factor.max(0.1),
             MovieScaleMode::ShowAll => 1.0,
         };
         self.player.lock().unwrap().set_viewport_dimensions(ViewportDimensions {

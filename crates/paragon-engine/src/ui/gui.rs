@@ -126,6 +126,9 @@ impl Plugin for GuiPlugin {
             convert_ahead(install.0.clone(), names.clone());
         }
         crate::ui::approval::add_notices(app);
+        if !app.world().contains_resource::<paragon_plugin::gui::UiScale>() {
+            app.insert_resource(paragon_plugin::gui::UiScale::from_env());
+        }
         app.init_non_send::<Movies>()
             .init_non_send::<Lend>()
             .insert_resource(shared.clone())
@@ -144,12 +147,20 @@ impl Plugin for GuiPlugin {
             .init_resource::<crate::ui::portrait::Registered>()
             .init_resource::<crate::ui::portrait::PortraitNames>()
             // `OnlineFeatures::Initialize` (0x0048AA40): the content manager made and its installed list filled.
-            .add_systems(Startup, (spawn_nodes, crate::ui::content::start))
+            .add_systems(
+                Startup,
+                (
+                    spawn_nodes,
+                    crate::ui::content::start,
+                    crate::ui::ui_scale::register_options,
+                ),
+            )
             // Before every reader of the pointer: the GUI's frame and the world's (controls.rs `Pointer`).
             .add_systems(PreUpdate, release_remote_pointer)
             .add_systems(
                 Update,
                 (
+                    crate::ui::ui_scale::sync_ui_scale,
                     crate::ui::scenes::hooks,
                     crate::ui::approval::refresh,
                     crate::ui::tutorials::refresh,

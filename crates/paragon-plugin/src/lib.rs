@@ -93,7 +93,7 @@ pub mod prelude {
     pub use crate::gui::{
         GuiTaken, Install, ModChildMovieLoad, ModMovieInvoke, ModMovieSpec, ModScaleform, ModSoundRequest,
         PointerOverGui, PortraitNames, RegisteredPortraits, ScaleformReply, ScaleformScaleMode, ScaleformValue,
-        SharedTree,
+        SharedTree, UiScale,
     };
     pub use crate::hooks::{
         AreaChanged, CombatStateChanged, CommandDecision, CommandEnded, CommandGate, CommandSource, CooldownStarted,
@@ -267,6 +267,7 @@ impl Plugin for ParagonModHostPlugin {
             .init_resource::<hooks::ModSaveLifecycle>()
             .init_resource::<actions::ModActions>()
             .init_resource::<gui::ModScaleform>()
+            .insert_resource(gui::UiScale::from_env())
             .init_resource::<ui::ModUiState>()
             .init_resource::<camera::ModCameraDirector>()
             .init_resource::<world_draw::ModWorldDraw>()

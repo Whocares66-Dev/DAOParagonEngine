@@ -227,15 +227,19 @@ pub fn sync_scaleform_ui(world: &mut World) {
         }
     }
 
-    // 2. Determine physical viewport size for `turnorder.swf`'s `measureView(width, height)` — matching all native
-    // Scaleform HUD movies (`portraits.gfx`, `quickbar.gfx`, `navbar.gfx`, `minimap.gfx`, `tooltips.gfx`), which all
-    // run in physical pixels (`GUI.QuickbarXMax`, 48 px quickbar, 50 px navbar, 200 px minimap).
+    // 2. Determine scaled UI stage size for `turnorder.swf`'s `measureView(width, height)` so the turn bar, navbar
+    // margin, minimap margin, and hover sheet match all native Scaleform HUD movies (`portraits.gfx`, `quickbar.gfx`,
+    // `navbar.gfx`, `minimap.gfx`, `tooltips.gfx`) across every resolution and UI scale setting.
     let (view_w, view_h) = {
+        let ui_scale = world.get_resource::<UiScale>().copied().unwrap_or_default();
         let mut q = world
             .query_filtered::<&paragon_plugin::bevy_window::Window, With<paragon_plugin::bevy_window::PrimaryWindow>>();
-        q.iter(world).next().map_or((1280, 720), |w| {
-            (w.physical_width().max(1) as i32, w.physical_height().max(1) as i32)
-        })
+        let physical = q
+            .iter(world)
+            .next()
+            .map_or((1280, 720), |w| (w.physical_width().max(1), w.physical_height().max(1)));
+        let (sw, sh) = ui_scale.stage_size_for(physical);
+        (sw as i32, sh as i32)
     };
 
     // 3. Read hovered creature sheet if inspecting a card on the turn order bar.

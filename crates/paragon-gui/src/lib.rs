@@ -18,5 +18,8 @@ pub mod patch;
 #[cfg(feature = "ruffle")]
 pub mod player;
 pub mod pointer;
+pub mod scale;
+#[cfg(feature = "ruffle")]
+pub mod smooth;
 pub mod sticky;
 pub mod tokens;

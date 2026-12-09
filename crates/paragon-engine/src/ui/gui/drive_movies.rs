@@ -145,6 +145,12 @@ fn drive_movies(
     }
     // ResizeView uses the interface's rectangle. The data the movies observe stays the window's.
     let (view_x, view) = world.resource::<crate::render::pillarbox::Pillarbox>().interface(size);
+    let ui_scale = world
+        .get_resource::<paragon_plugin::gui::UiScale>()
+        .copied()
+        .unwrap_or_default();
+    let ui_scale_factor = ui_scale.factor_for(view);
+    let smooth_bitmaps = ui_scale.auto || (ui_scale_factor - 1.0).abs() > 1e-4;
     let delta = world.resource::<Time<Real>>().delta_secs();
     // After a long frame the interface's animation runs slower than real time rather than jumping.
     let dt = delta.min(GUI_FRAME_STEP_LIMIT);
@@ -376,6 +382,8 @@ fn drive_movies(
                     sounds: &sounds,
                     scaleform: scaleform.as_ref(),
                     view,
+                    scale_factor: ui_scale_factor,
+                    smooth_bitmaps,
                 };
                 if !create.make(movie, i, device) {
                     continue;
@@ -439,11 +447,13 @@ fn drive_movies(
                     );
                 }
             }
-            // The window changed: the view is the new size and the movie is laid out again, as the engine does.
-            let view_updated = movie.size != view || viewport_changed;
+            // The window or UI scale changed: resize the view and re-run movie layouts immediately.
+            let scale_updated = (movie.scale - ui_scale_factor).abs() > 1e-4;
+            let view_updated = movie.size != view || scale_updated || viewport_changed;
             if view_updated {
-                gui.resize(view);
+                gui.resize_with_scale(view, ui_scale_factor);
                 movie.size = view;
+                movie.scale = ui_scale_factor;
                 resized.push((movie.image.id(), view));
                 gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
             }
