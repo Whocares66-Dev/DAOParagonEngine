@@ -4,8 +4,10 @@
 mod display;
 mod recipes;
 
+use std::collections::HashMap;
+
 pub use display::{BITM_BASE_TABLE, ItemDisplay, TemplateFields, read_display};
-pub use recipes::gui_crafting_on_show;
+pub use recipes::{gui_crafting_on_show, recipe_types};
 
 /// One ingredient of a recipe, as the movie reads it (`GUICrafting.Recipes.<i>.Ingredients.<k>.*`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -39,11 +41,13 @@ impl RecipeView {
     }
 }
 
-/// The scene's `GUICrafting`: its Skill and its Recipes.
+/// The scene's `GUICrafting`: its Skill, its Recipes, and the RecipeTypes group headings.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CraftingView {
     pub skill: i32,
     pub recipes: Vec<RecipeView>,
+    /// `GUICrafting.RecipeTypes.<type>`: group header label from `crafting_recipe_types` (m2da_base 145).
+    pub recipe_types: HashMap<i32, String>,
 }
 
 const RECIPES: &str = "GUICrafting.Recipes";
@@ -56,6 +60,7 @@ pub fn get(view: &CraftingView, rest: &[&str]) -> Option<String> {
     use super::openers::{flag, index};
     match rest {
         ["Skill"] => Some(view.skill.to_string()),
+        ["RecipeTypes", n] => n.parse::<i32>().ok().and_then(|k| view.recipe_types.get(&k).cloned()),
         ["Recipes"] => Some(view.recipes.len().to_string()),
         ["Recipes", n, tail @ ..] => {
             let r = view.recipes.get(index(n)?)?;

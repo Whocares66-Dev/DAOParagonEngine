@@ -24,7 +24,7 @@ use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 use paragon_core::gui::full_screen::Screen;
 use paragon_core::gui::panels::crafting::{
-    BITM_BASE_TABLE, ItemDisplay, RecipeView, TemplateFields, gui_crafting_on_show, read_display,
+    BITM_BASE_TABLE, ItemDisplay, RecipeView, TemplateFields, gui_crafting_on_show, read_display, recipe_types,
 };
 use paragon_data::tables::Tables;
 use paragon_formats::template::Template;
@@ -101,8 +101,10 @@ fn recipes(
 /// The crafting screen's show (`GUICrafting::OnShow` 0x007276E0): its recipes made for the scene's Skill, which
 /// ShowCraftingGUI set (core's panels/openers.rs).
 pub(crate) fn on_show(cx: &mut crate::ui::gui::dispatch::Cx) {
-    let made = crate::scripting::with_world_functions(cx.world, cx.install, cx.cache, Some(cx.talks), |f| {
-        recipes(f, cx.install, cx.talks)
+    let (made, types) = crate::scripting::with_world_functions(cx.world, cx.install, cx.cache, Some(cx.talks), |f| {
+        let made = recipes(f, cx.install, cx.talks);
+        let types = recipe_types(f.game.tables, &made);
+        (made, types)
     });
     let mut t = cx.tree.lock();
     info!(
@@ -111,6 +113,7 @@ pub(crate) fn on_show(cx: &mut crate::ui::gui::dispatch::Cx) {
         made.iter().map(|r| (r.id, r.have_all())).collect::<Vec<_>>()
     );
     t.crafting.recipes = made;
+    t.crafting.recipe_types = types;
 }
 
 /// The crafting screen's close (`GUICrafting::Close` 0x00727BF0): its recipes emptied, its Skill kept.

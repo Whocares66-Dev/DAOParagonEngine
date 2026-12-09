@@ -399,3 +399,87 @@ fn client_paused_and_user_paused_tokens_follow_set_paused() {
     assert_eq!(t.get("Client.Paused").as_deref(), Some("1"));
     assert_eq!(t.get("Client.UserPaused").as_deref(), Some("0"));
 }
+
+#[test]
+fn party_survival_skill_and_map_creature_objects_tokens() {
+    use crate::gui::panels::map::MapCreatureInfo;
+    let mut t = Tree::default();
+    assert_eq!(t.get("Party.SurvivalSkill").as_deref(), Some("0"));
+    t.survival_skill = 3;
+    assert_eq!(t.get("Party.SurvivalSkill").as_deref(), Some("3"));
+
+    t.mapview.creatures.insert(
+        42,
+        MapCreatureInfo {
+            in_party: false,
+            name: "Hurlock Alpha".into(),
+            race_name: "Darkspawn".into(),
+            level: 9,
+            rank: 4,
+        },
+    );
+    assert_eq!(t.get("Objects.42.IsInParty").as_deref(), Some("0"));
+    assert_eq!(t.get("Objects.42.Name").as_deref(), Some("Hurlock Alpha"));
+    assert_eq!(t.get("Objects.42.Stats.RaceName").as_deref(), Some("Darkspawn"));
+    assert_eq!(t.get("Objects.42.Attributes.15.Total").as_deref(), Some("9"));
+    assert_eq!(t.get("Objects.42.Rank").as_deref(), Some("4"));
+}
+
+#[test]
+fn game_mode_explore_pending_target_tokens_match_tooltips_contract() {
+    use crate::gui::panels::map::{PendingTarget, PendingTargetKind};
+    let mut t = Tree::default();
+    assert_eq!(t.get("GameModeExplore.PendingTargetID").as_deref(), Some("4294967295"));
+    assert_eq!(t.get("GameModeExplore.PendingTargetID.IsCreature"), None);
+    assert_eq!(t.get("GameModeExplore.PendingTargetID.IsPlaceable"), None);
+
+    t.mapview.pending_target = Some(PendingTarget {
+        id: 77,
+        kind: PendingTargetKind::Creature,
+    });
+    assert_eq!(t.get("GameModeExplore.PendingTargetID").as_deref(), Some("77"));
+    assert_eq!(
+        t.get("GameModeExplore.PendingTargetID.IsCreature").as_deref(),
+        Some("1")
+    );
+    assert_eq!(t.get("GameModeExplore.PendingTargetID.IsPlaceable"), None);
+
+    t.mapview.pending_target = Some(PendingTarget {
+        id: 88,
+        kind: PendingTargetKind::Placeable {
+            name: "Chest".into(),
+            primary_action: "Open".into(),
+            secondary_action: "Examine".into(),
+        },
+    });
+    assert_eq!(t.get("GameModeExplore.PendingTargetID").as_deref(), Some("88"));
+    assert_eq!(t.get("GameModeExplore.PendingTargetID.IsCreature"), None);
+    assert_eq!(
+        t.get("GameModeExplore.PendingTargetID.IsPlaceable").as_deref(),
+        Some("1")
+    );
+    assert_eq!(
+        t.get("GameModeExplore.PendingTargetID.PlaceableName").as_deref(),
+        Some("Chest")
+    );
+    assert_eq!(
+        t.get("GameModeExplore.PendingTargetID.PrimaryAction").as_deref(),
+        Some("Open")
+    );
+    assert_eq!(
+        t.get("GameModeExplore.PendingTargetID.SecondaryAction").as_deref(),
+        Some("Examine")
+    );
+}
+
+#[test]
+fn online_features_login_tokens_stripped_and_prc_content_manager_opens_over_start_menu() {
+    let mut t = Tree::default();
+    assert_eq!(t.get("OnlineFeatures.LoggedIn"), None);
+    assert_eq!(t.get("OnlineFeatures.AccountName"), None);
+
+    t.front_end = 0; // START_MENU
+    assert!(!t.screen_open("prccontentmanager"));
+    assert!(t.handle_message_push_gui_screen_message("PRCContentManager"));
+    assert!(t.screen_open("prccontentmanager"));
+}

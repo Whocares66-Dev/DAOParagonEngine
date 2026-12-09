@@ -209,6 +209,31 @@ impl ContentManager {
         }
     }
 
+    /// `PRCContentManager.AddInEnable` / `AddInDisable`: toggles an installed add-in's enabled status and bumps
+    /// `DirtyStatusCount` so `prccontentmanager.gfx`'s `StatusList` refreshes.
+    pub fn set_add_in_enabled(&mut self, index: usize, enabled: bool) -> bool {
+        let Some(entry) = self.installed.get_mut(index) else {
+            return false;
+        };
+        if entry.status != enabled {
+            entry.status = enabled;
+            self.dirty_status_count += 1;
+        }
+        true
+    }
+
+    /// `PRCGUIShared.SetAddInSeen`: marks an installed add-in's details as viewed.
+    pub fn set_add_in_seen(&mut self, index: usize) -> bool {
+        let Some(entry) = self.installed.get_mut(index) else {
+            return false;
+        };
+        if !entry.details_viewed {
+            entry.details_viewed = true;
+            self.dirty_status_count += 1;
+        }
+        true
+    }
+
     /// A path below `ContentManager`: the attributes the constructor (0x004AE9B0) files by name, and a list's member's
     /// attribute (`PRCInstalledContentList.<n>.<name>`). The offers' and downloads' lists hold no member; any other
     /// name answers nothing (`GuiExternal::GetValue` 0x0051EC60: null).
@@ -347,5 +372,31 @@ mod tests {
         assert_eq!(cm.dirty_status_count, 2);
         cm.update_installed_content_list(&[a, record("c", "C")]);
         assert_eq!(cm.dirty_status_count, 2);
+    }
+
+    #[test]
+    fn add_in_enable_disable_and_seen_update_status_and_dirty_count() {
+        let mut cm = ContentManager::default();
+        cm.update_installed_content_list(&[record("a", "A")]);
+        assert_eq!(cm.dirty_status_count, 1);
+
+        assert!(cm.set_add_in_enabled(0, false));
+        assert_eq!(
+            cm.get(&["PRCInstalledContentList", "0", "Status"]).as_deref(),
+            Some("0")
+        );
+        assert_eq!(cm.dirty_status_count, 2);
+        // No-op when unchanged.
+        assert!(cm.set_add_in_enabled(0, false));
+        assert_eq!(cm.dirty_status_count, 2);
+
+        assert!(cm.set_add_in_seen(0));
+        assert_eq!(
+            cm.get(&["PRCInstalledContentList", "0", "DetailsViewed"]).as_deref(),
+            Some("1")
+        );
+        assert_eq!(cm.dirty_status_count, 3);
+        assert!(!cm.set_add_in_enabled(9, true));
+        assert!(!cm.set_add_in_seen(9));
     }
 }

@@ -72,6 +72,7 @@ pub(super) fn refresh_tree(
     cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
     time: Res<Time>,
     load_screen: Res<crate::ui::loadscreen::LoadScreen>,
+    under_cursor: Option<Res<crate::input::controls::UnderCursor>>,
     mut cache: Local<RefreshCache>,
 ) -> Refreshed {
     let RefreshCache {
@@ -120,6 +121,8 @@ pub(super) fn refresh_tree(
     tree.game_mode = w.game_mode_controller().mode();
     tree.paused = w.paused();
     tree.user_paused = w.user_paused();
+    tree.survival_skill = w.tracking().survival.rank;
+    tree.mapview.pending_target = pending_target_view(w, under_cursor.as_deref(), &talks);
     tree.saving_enabled = paragon_core::save::ask::saving_enabled(w);
     tree.completion = w.interface().completion;
     tree.loading_up = load_screen.up;
@@ -185,6 +188,51 @@ pub(super) fn refresh_tree(
         world_map,
         loading_closed,
         newly_acquired: inventory::newly_acquired(&tree, w),
+    }
+}
+
+/// `GameModeExplore.PendingTargetID.*`: hovered/selected object for `tooltips.gfx` while in explore or combat mode.
+fn pending_target_view(
+    w: &paragon_core::world::World,
+    under: Option<&crate::input::controls::UnderCursor>,
+    talks: &Talks,
+) -> Option<paragon_core::gui::panels::map::PendingTarget> {
+    use paragon_core::gui::panels::map::{PendingTarget, PendingTargetKind};
+    use paragon_core::world::state::object::ObjectType;
+
+    if !w.game_mode_controller().mode().is_explore_or_combat() {
+        return None;
+    }
+    let id = under
+        .and_then(|u| u.object())
+        .or_else(|| w.input().explore.selected_target)?;
+    let object = w.get(id)?;
+    match object.kind {
+        ObjectType::Creature => Some(PendingTarget {
+            id,
+            kind: PendingTargetKind::Creature,
+        }),
+        ObjectType::Placeable => {
+            if !w.standing(id).is_some_and(paragon_core::world::interact::interactive) {
+                return None;
+            }
+            let placeable = w.placeable(id)?;
+            let primary_action = placeable.labels.primary_action.text.clone().unwrap_or_default();
+            let secondary_action = placeable.labels.secondary_action.text.clone().unwrap_or_default();
+            if primary_action.is_empty() && secondary_action.is_empty() {
+                return None;
+            }
+            let name = object.name.get_text(|s| talks.string(s));
+            Some(PendingTarget {
+                id,
+                kind: PendingTargetKind::Placeable {
+                    name,
+                    primary_action,
+                    secondary_action,
+                },
+            })
+        }
+        _ => None,
     }
 }
 

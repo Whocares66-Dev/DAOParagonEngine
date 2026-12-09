@@ -35,7 +35,7 @@ use paragon_gui::gfx::Image;
 use std::collections::HashMap;
 
 use paragon_core::gui::panels::map::{
-    AreaMap, Built, MAP_ON_SHOW_DT, MMI_LOWER_LEFT, MMI_TEXTURE_COORDS, MMI_UPPER_RIGHT, MiniMapInfo,
+    AreaMap, Built, MAP_ON_SHOW_DT, MMI_LOWER_LEFT, MMI_TEXTURE_COORDS, MMI_UPPER_RIGHT, MapCreatureInfo, MiniMapInfo,
     area_load_minimap, camera_orientation, layout_bounds, pins, shared_map_batch_due, update_shared_map_creatures,
 };
 use paragon_core::gui::panels::world_map::{TravelPoll, WorldMapView};
@@ -123,6 +123,8 @@ pub struct Batch {
     serial: u64,
     /// Whether the full map was up last frame: its batch is built when it is shown (`GUIMap::OnShow` 0x0072F410).
     map_was_up: bool,
+    /// Cached localized race names (`RACES_TABLE`) for `Objects.<id>.Stats.RaceName` map tooltips.
+    races: HashMap<i32, String>,
 }
 
 /// What [`map_view`] read for the rules, which [`world_map_view`] writes: the area whose map a script revealed, the
@@ -347,6 +349,45 @@ pub fn map_view(
             map_batch = Some(built);
         }
     }
+    let mut creatures = None;
+    let source_ids = minimap_batch.as_ref().or(map_batch.as_ref()).map(|b| b.ids.as_slice());
+    if let Some(ids) = source_ids {
+        let party = world.party_state().membership.active();
+        let mut info = HashMap::with_capacity(ids.len());
+        for &raw_id in ids {
+            if raw_id <= 0 {
+                continue;
+            }
+            let id = raw_id as u32;
+            let (Some(o), Some(c)) = (world.get(id), world.creature(id)) else {
+                continue;
+            };
+            let race_name = batch
+                .races
+                .entry(c.identity.race)
+                .or_insert_with_key(|race| {
+                    let name = install
+                        .0
+                        .worksheet_cell(paragon_core::gui::views::RACES_TABLE, *race, "Name")
+                        .ok()
+                        .and_then(|cell| cell.number());
+                    paragon_core::gui::views::race_name(name, |strref| talks.string(strref))
+                })
+                .clone();
+            let level = world.property(id, 15, paragon_core::world::properties::PropertyValue::Total) as i32;
+            info.insert(
+                id,
+                MapCreatureInfo {
+                    in_party: party.contains(&id),
+                    name: o.name.get_text(|s| talks.string(s)),
+                    race_name,
+                    level,
+                    rank: c.profile.rank,
+                },
+            );
+        }
+        creatures = Some(info);
+    }
     let Fog { grid, .. } = &mut *fog;
     // A pin's name its object's `.Name` (`LocString::GetText` 0x004D1EB0 of its +0xD4), as each list's movie reads
     // it; a map note's picture the Icon column of waypointtypes (table 106), a type with none drawing nothing.
@@ -382,6 +423,9 @@ pub fn map_view(
     }
     if let Some(built) = map_batch {
         view.map_batch = built;
+    }
+    if let Some(info) = creatures {
+        view.creatures = info;
     }
     view.givers = givers;
     view.destinations = destinations;

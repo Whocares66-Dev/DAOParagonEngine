@@ -74,13 +74,6 @@ impl Tree {
                 _ => None,
             },
             "DebugOptions" => Some("0".into()),
-            // Online features are the game's own servers': Paragon is offline, so the login widget offers the log in it
-            // shows a profile that has not logged in.
-            "OnlineFeatures" => match tail {
-                Some("LoggedIn") => Some("0".into()),
-                Some("AccountName") => Some(String::new()),
-                _ => None,
-            },
             _ => None,
         }
     }
@@ -132,19 +125,47 @@ impl Tree {
         }
     }
 
-    /// A path below `Objects.<id>`: an object by its id, as the tactics screen names one.
+    /// A path below `Objects.<id>`: an object by its id, as the tactics screen and map/minimap tooltips read one.
     pub(super) fn objects_path(&self, rest: &[&str]) -> Option<String> {
         let [id, tail @ ..] = rest else {
             return None;
         };
         let id: u32 = id.parse().ok()?;
+        let mapped = self.mapview.creatures.get(&id);
         let member = || self.members.iter().find(|m| m.id == id);
         match tail {
-            ["IsInParty"] => Some(u8::from(member().is_some()).to_string()),
-            ["Name"] => Some(member().map_or_else(String::new, |m| m.name.clone())),
-            ["Rank"] => Some("0".into()),
-            ["Stats", "RaceName"] => Some(member().map_or_else(String::new, |m| m.race_name.clone())),
-            ["Attributes", _, _] => Some("0".into()),
+            ["IsInParty"] => Some(u8::from(mapped.map_or_else(|| member().is_some(), |c| c.in_party)).to_string()),
+            ["Name"] => Some(
+                mapped
+                    .map(|c| c.name.clone())
+                    .or_else(|| member().map(|m| m.name.clone()))
+                    .unwrap_or_default(),
+            ),
+            ["Rank"] => Some(mapped.map_or(0, |c| c.rank).to_string()),
+            ["Stats", "RaceName"] => Some(
+                mapped
+                    .map(|c| c.race_name.clone())
+                    .or_else(|| member().map(|m| m.race_name.clone()))
+                    .unwrap_or_default(),
+            ),
+            ["Attributes", prop, field] => {
+                if let Some(m) = member()
+                    && let Ok(p) = prop.parse::<i32>()
+                    && let Some(&(cur, tot)) = m.attributes.get(&p)
+                {
+                    let val = match *field {
+                        "Current" => cur,
+                        _ => tot,
+                    };
+                    return Some((val as i32).to_string());
+                }
+                if *prop == "15"
+                    && let Some(c) = mapped
+                {
+                    return Some(c.level.to_string());
+                }
+                Some("0".into())
+            }
             _ => None,
         }
     }

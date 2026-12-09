@@ -14,7 +14,10 @@ pub use creatures::{
     update_map_icon_position, update_shared_map_creatures,
 };
 pub use pins::{destination_tip, pins, plot_pin_area, rebuild_plot_destinations, update_map_note_list};
-pub use view::{DestinationView, MapObject, MapView, NoteView, message_with, show_all_labels};
+pub use view::{
+    DestinationView, MapCreatureInfo, MapObject, MapView, NoteView, PendingTarget, PendingTargetKind, message_with,
+    show_all_labels,
+};
 
 #[cfg(test)]
 mod framing_tests;

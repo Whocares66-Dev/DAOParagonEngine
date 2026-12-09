@@ -36,3 +36,30 @@ pub(crate) fn start(
     info!("content manager: {} add-ins installed", records.len());
     tree.lock().content.update_installed_content_list(&records);
 }
+
+/// Messages sent by `prccontentmanager.gfx` for installed add-ins (`AddInEnable`, `AddInDisable`, `SetAddInSeen`).
+pub(crate) fn message(message: &str, tree: &SharedTree) -> bool {
+    let (name, args) = message.split_once(' ').unwrap_or((message, ""));
+    let index = || args.split_whitespace().next().and_then(|s| s.parse::<usize>().ok());
+    match name {
+        "PRCContentManager.AddInEnable" => {
+            if let Some(i) = index() {
+                tree.lock().content.set_add_in_enabled(i, true);
+            }
+            true
+        }
+        "PRCContentManager.AddInDisable" => {
+            if let Some(i) = index() {
+                tree.lock().content.set_add_in_enabled(i, false);
+            }
+            true
+        }
+        "PRCGUIShared.SetAddInSeen" => {
+            if let Some(i) = index() {
+                tree.lock().content.set_add_in_seen(i);
+            }
+            true
+        }
+        _ => false,
+    }
+}

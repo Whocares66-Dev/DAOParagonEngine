@@ -89,6 +89,7 @@ pub mod bitm_base;
 pub mod by_script;
 pub mod cla_data;
 pub mod commands;
+pub mod crafting_recipe_types;
 pub mod crafting_recipes;
 pub mod effects;
 pub mod equipmentlayout;
@@ -119,6 +120,7 @@ pub const ALL: &[&[Column]] = &[
     bitm_base::COLUMNS,
     cla_data::COLUMNS,
     commands::COLUMNS,
+    crafting_recipe_types::COLUMNS,
     crafting_recipes::COLUMNS,
     effects::COLUMNS,
     equipmentlayout::COLUMNS,

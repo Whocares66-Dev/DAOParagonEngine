@@ -2,6 +2,35 @@ use super::{AreaMap, Built};
 use crate::gui::panels::{openers, world_map};
 use crate::gui::tree::Tree;
 use crate::scripting::commands::Functions;
+use std::collections::HashMap;
+
+/// Summary of a creature on the minimap or area map, for `Objects.<id>.*` lookups (`minimap.gfx`, `map.gfx`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MapCreatureInfo {
+    pub in_party: bool,
+    pub name: String,
+    pub race_name: String,
+    pub level: i32,
+    pub rank: i32,
+}
+
+/// What `GameModeExplore.PendingTargetID.*` exposes to `tooltips.gfx`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PendingTargetKind {
+    Creature,
+    Placeable {
+        name: String,
+        primary_action: String,
+        secondary_action: String,
+    },
+}
+
+/// The current pending target object for `GameModeExplore.PendingTargetID.*`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingTarget {
+    pub id: u32,
+    pub kind: PendingTargetKind,
+}
 
 /// What the map movies read of the area.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -14,6 +43,10 @@ pub struct MapView {
     /// movie once.
     pub minimap_batch: Built,
     pub map_batch: Built,
+    /// Creature tooltip data for every creature id shown on the minimap or area map (`Objects.<id>.*`).
+    pub creatures: HashMap<u32, MapCreatureInfo>,
+    /// Current hovered/selected target for `GameModeExplore.PendingTargetID.*` (`tooltips.gfx`).
+    pub pending_target: Option<PendingTarget>,
     /// The plot givers, the plot destinations and the map notes of the player's area (`Journal.PlotGivers`,
     /// `Journal.PlotDestinations`, `MapNoteList.MapNotes`), as the engine rebuilds them (exe 0x006F1FE0, 0x006F20E0,
     /// 0x007C4370).
@@ -95,6 +128,44 @@ impl Tree {
             ("Player", _) => None,
             ("GameModeExplore", ["CameraPivotPositionX"]) => Some(v.pivot.0.to_string()),
             ("GameModeExplore", ["CameraPivotPositionY"]) => Some(v.pivot.1.to_string()),
+            ("GameModeExplore", ["PendingTargetID"]) => Some(
+                v.pending_target
+                    .as_ref()
+                    .map_or(crate::scripting::value::OBJECT_INVALID, |t| t.id)
+                    .to_string(),
+            ),
+            ("GameModeExplore", ["PendingTargetID", "IsCreature"]) => v
+                .pending_target
+                .as_ref()
+                .filter(|t| matches!(t.kind, PendingTargetKind::Creature))
+                .map(|_| "1".into()),
+            ("GameModeExplore", ["PendingTargetID", "IsPlaceable"]) => v
+                .pending_target
+                .as_ref()
+                .filter(|t| matches!(t.kind, PendingTargetKind::Placeable { .. }))
+                .map(|_| "1".into()),
+            (
+                "GameModeExplore",
+                [
+                    "PendingTargetID",
+                    field @ ("PlaceableName" | "PrimaryAction" | "SecondaryAction"),
+                ],
+            ) => {
+                let PendingTargetKind::Placeable {
+                    name,
+                    primary_action,
+                    secondary_action,
+                } = &v.pending_target.as_ref()?.kind
+                else {
+                    return Some(None);
+                };
+                Some(match *field {
+                    "PlaceableName" => name.clone(),
+                    "PrimaryAction" => primary_action.clone(),
+                    "SecondaryAction" => secondary_action.clone(),
+                    _ => unreachable!(),
+                })
+            }
             ("GameModeExplore", _) => None,
             ("MapNoteList", ["MapNotes", n, tail @ ..]) => {
                 let note = v.notes.get(index(n)?)?;

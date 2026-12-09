@@ -111,6 +111,23 @@ pub fn gui_crafting_on_show(
     Some(recipes)
 }
 
+/// Group header names (`GUICrafting.RecipeTypes.<type>`) for each distinct `RecipeView::kind`, read from
+/// `crafting_recipe_types` (table 145): its `StrRef` text, or `"?"` + `Label` when `StrRef` is 0.
+pub fn recipe_types(data: Option<&dyn Data>, recipes: &[RecipeView]) -> std::collections::HashMap<i32, String> {
+    let Some(data) = data else {
+        return std::collections::HashMap::new();
+    };
+    let mut out = std::collections::HashMap::new();
+    for recipe in recipes {
+        out.entry(recipe.kind).or_insert_with(|| {
+            let strref = crate::tables::crafting_recipe_types::str_ref(data, recipe.kind);
+            let label = crate::tables::crafting_recipe_types::label(data, recipe.kind);
+            recipe_name(data, strref, label)
+        });
+    }
+    out
+}
+
 /// `GUI::GUICrafting::HandleMessage_CountIngredientsMessage` (0x007262D0): each listed ingredient's Have is the party
 /// backpack's count of its tag ([`backpack_count`](crate::game::crafting::backpack_count), the craft's own count);
 /// HaveAllIngredients follows from the counts ([`RecipeView::have_all`]: the exe sets it 1 per recipe and clears it at

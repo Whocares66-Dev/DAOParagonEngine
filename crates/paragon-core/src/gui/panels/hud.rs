@@ -55,6 +55,7 @@ impl Tree {
             ["QuickbarLocked"] => Some(flag(self.quickbar_locked)),
             ["QuickbarExpandValue"] => Some(self.quickbar_expand.to_string()),
             ["HoldPositions"] => Some(flag(self.hold)),
+            ["SurvivalSkill"] => Some(self.survival_skill.to_string()),
             ["PartyPickerGUIStatus"] => Some(self.picker_status.to_string()),
             ["Approval" | "Alerts" | "UberAlerts", ..] => {
                 crate::gui::panels::approval::get(&self.approvals, &self.alerts, rest)

@@ -44,10 +44,12 @@ pub enum Screen {
     /// The popup layer (scene 0x1E): the GUI mode's screen while a script's box is shown outside it
     /// (`ShowPendingDialogBox` 0x0060BA80), taken off without a close as the box closes (0x0060FB50).
     PopupLayer,
+    /// Downloadable Content (`PRCContentManager`, scene 0x34), pushed over the start menu.
+    PrcContentManager,
 }
 
 /// Every full-screen scene, [`Screen::None`] apart.
-pub const SCREENS: [Screen; 22] = [
+pub const SCREENS: [Screen; 23] = [
     Screen::Inventory,
     Screen::CharacterRecord,
     Screen::LevelUp,
@@ -70,6 +72,7 @@ pub const SCREENS: [Screen; 22] = [
     Screen::FadeMap,
     Screen::FadeToBlackLoading,
     Screen::PopupLayer,
+    Screen::PrcContentManager,
 ];
 
 /// The menus Tab and Shift+Tab step through, in order, wrapping (the ring the constructor fills at +0x1D4: scenes 0, 8,
@@ -108,6 +111,7 @@ impl Screen {
             Self::ItemUpgrade => 0x25,
             Self::Crafting => 0x26,
             Self::LevelUp => 0x2E,
+            Self::PrcContentManager => 0x34,
             Self::ItemExamine => 0x3A,
             Self::Credits => 0x3E,
         }

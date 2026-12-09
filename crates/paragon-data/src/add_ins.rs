@@ -70,10 +70,17 @@ pub fn to_add_in_record(item: &AddInItem, release_date: impl Fn(&str) -> Option<
 pub fn find_add_in_folder(profile_add_ins: Option<&Path>, install_add_ins: &Path, uid: &str) -> AddInFolder {
     let mut found = AddInFolder::Missing;
     for root in profile_add_ins.into_iter().chain([install_add_ins]) {
-        let folder = root.join(uid);
-        if !folder.is_dir() {
-            continue;
-        }
+        let direct = root.join(uid);
+        let folder = if direct.is_dir() {
+            direct
+        } else {
+            let lower = root.join(uid.to_ascii_lowercase());
+            if lower.is_dir() {
+                lower
+            } else {
+                continue;
+            }
+        };
         if std::fs::read_dir(&folder).is_ok_and(|mut entries| entries.next().is_some()) {
             return AddInFolder::HasFiles;
         }
@@ -95,6 +102,16 @@ pub fn load_add_ins(
     has_resource: impl Fn(&str) -> bool,
 ) -> Option<Vec<AddInRecord>> {
     let items = paragon_formats::addins::read(xml, locale)?;
+    Some(load_items(&items, release_date, folder, authorized, has_resource))
+}
+
+fn load_items(
+    items: &[AddInItem],
+    release_date: impl Fn(&str) -> Option<String>,
+    folder: impl Fn(&str) -> AddInFolder,
+    authorized: impl Fn(&str) -> bool,
+    has_resource: impl Fn(&str) -> bool,
+) -> Vec<AddInRecord> {
     let entries: Vec<(AddInRecord, bool, AddInFolder)> = items
         .iter()
         .map(|item| {
@@ -108,37 +125,103 @@ pub fn load_add_ins(
             (to_add_in_record(item, &release_date), complete, found)
         })
         .collect();
-    Some(paragon_core::app::add_ins::load_add_ins(
+    paragon_core::app::add_ins::load_add_ins(
         entries,
         authorized,
         paragon_core::app::add_ins::EXECUTABLE_VERSION,
         has_resource,
-    ))
+    )
+}
+
+/// Find a directory matching `name` case-insensitively inside `parent` (GOG ships `Addins/`, Windows creates `AddIns/`).
+fn find_dir_ci(parent: &Path, name: &str) -> Option<std::path::PathBuf> {
+    let direct = parent.join(name);
+    if direct.is_dir() {
+        return Some(direct);
+    }
+    std::fs::read_dir(parent)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .find(|p| {
+            p.is_dir()
+                && p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.eq_ignore_ascii_case(name))
+        })
+}
+
+/// Scan `<root>/*/manifest.xml` under the given add-in roots, deduplicating by lowercased UID (earlier roots win).
+fn scan_manifests(roots: &[std::path::PathBuf], locale: &str) -> Vec<AddInItem> {
+    let mut seen = std::collections::HashSet::new();
+    let mut items = Vec::new();
+    for root in roots {
+        let Ok(entries) = std::fs::read_dir(root) else {
+            continue;
+        };
+        let mut dirs: Vec<std::path::PathBuf> = entries
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| p.is_dir())
+            .collect();
+        dirs.sort();
+        for dir in dirs {
+            let manifest = dir.join("manifest.xml");
+            let Ok(bytes) = std::fs::read(&manifest) else {
+                continue;
+            };
+            let Some(found) = paragon_formats::addins::read_manifest(&bytes, locale) else {
+                continue;
+            };
+            for item in found {
+                let key = item.uid.trim().to_ascii_lowercase();
+                if !key.is_empty() && seen.insert(key) {
+                    items.push(item);
+                }
+            }
+        }
+    }
+    items
 }
 
 /// The add-in manager's records as `LoadAddIns` (0x005FA760) loads them at the start: the player's settings' AddIns.xml
-/// (the profile's `Settings\`, [`paragon_assets::profile_folder`]) in the game's language, each item's folder looked for
-/// under the profile's `AddIns\` and the install's (`EclipseGame` 0x0040F000's `ADDINS` and `BUILD_ADDINS`), authorized
-/// where the install reads the add-in whole (where the exe asks the offer manager's entitlements, Paragon asks the
-/// content manager), its release date made by `release_date`. None where there is no settings file or it does not
-/// parse, as the exe's load leaves the list empty.
+/// (the profile's `Settings\`, [`paragon_assets::profile_folder`]) in the game's language, falling back to scanning
+/// each installed add-in folder's `manifest.xml` when no `AddIns.xml` exists yet (e.g. a fresh non-Windows profile).
+/// Each item's folder is looked for under the profile's `AddIns\` and the install's (`EclipseGame` 0x0040F000's
+/// `ADDINS` and `BUILD_ADDINS`), authorized where the install reads the add-in whole, its release date made by
+/// `release_date`.
 pub fn records(
     install: &paragon_assets::Index,
     game: &Path,
     release_date: impl Fn(&str) -> Option<String>,
 ) -> Option<Vec<AddInRecord>> {
     let profile = paragon_assets::profile_folder();
-    let xml = std::fs::read(profile.as_ref()?.join(SETTINGS_FOLDER).join(ADD_INS_XML)).ok()?;
-    let profile_add_ins = profile.as_ref().map(|p| p.join(ADD_INS_FOLDER));
-    let install_add_ins = game.join(ADD_INS_FOLDER);
-    load_add_ins(
-        &xml,
-        &paragon_assets::language(),
-        release_date,
-        |uid| find_add_in_folder(profile_add_ins.as_deref(), &install_add_ins, uid),
-        |uid| install.whole(uid),
-        |name| install.has(name),
-    )
+    let profile_add_ins = profile.as_deref().and_then(|p| find_dir_ci(p, ADD_INS_FOLDER));
+    let install_add_ins = find_dir_ci(game, ADD_INS_FOLDER).unwrap_or_else(|| game.join(ADD_INS_FOLDER));
+    let language = paragon_assets::language();
+    let folder = |uid: &str| find_add_in_folder(profile_add_ins.as_deref(), &install_add_ins, uid);
+    let authorized = |uid: &str| install.whole(uid);
+    let has_resource = |name: &str| install.has(name);
+
+    if let Some(xml) = profile
+        .as_ref()
+        .and_then(|p| std::fs::read(p.join(SETTINGS_FOLDER).join(ADD_INS_XML)).ok())
+    {
+        return load_add_ins(&xml, &language, release_date, folder, authorized, has_resource);
+    }
+
+    let mut roots = Vec::new();
+    if let Some(dir) = &profile_add_ins {
+        roots.push(dir.clone());
+    }
+    if install_add_ins.is_dir() {
+        roots.push(install_add_ins.clone());
+    }
+    let items = scan_manifests(&roots, &language);
+    if items.is_empty() {
+        return None;
+    }
+    Some(load_items(&items, release_date, folder, authorized, has_resource))
 }
 
 #[cfg(test)]

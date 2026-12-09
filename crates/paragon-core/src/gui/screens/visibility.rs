@@ -74,8 +74,8 @@ impl Tree {
             "abilities" => game && tree.abilities_up(),
             // Pushed over the start menu by the pregame mode's enter or the menu's Credits.
             "credits" => tree.front_end == START_MENU && tree.up(Screen::Credits),
-            // The start menu pushes the load screen and the options over itself (StartMenu.as's LoadGame and Options).
-            "saveload" | "optionsmenu" => {
+            // The start menu pushes the load screen, options, and downloadable content over itself.
+            "saveload" | "optionsmenu" | "prccontentmanager" => {
                 matches!(tree.front_end, START_MENU | IN_GAME) && tree.up(Screen::of_movie(name))
             }
             // GameModeDead's scene, up while the mode lasts.

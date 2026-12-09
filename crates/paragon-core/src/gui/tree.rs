@@ -264,6 +264,8 @@ pub struct Tree {
     pub selection: Vec<u32>,
     /// The party's HoldPositions (party +0xA4), as the portraits' hold toggle shows it.
     pub hold: bool,
+    /// `Party.SurvivalSkill` (`CCParty` +0x414, `World::tracking().survival.rank`), 0 to 4.
+    pub survival_skill: i32,
     /// The party's `QuickbarLocked` and `QuickbarExpandValue`, the quickbar movie's settings, as the world holds them
     /// (`PartyData::quickbar_locked`, `quickbar_expand`).
     pub quickbar_locked: bool,

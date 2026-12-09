@@ -14,17 +14,21 @@ fn view() -> CraftingView {
             RecipeView {
                 id: 1,
                 name: "?Mabari Crunch".into(),
+                kind: 3,
                 skill: 100061,
                 ingredients: vec![ingredient("elfroot", 1, 2), ingredient("mushroom", 1, 25)],
                 ..Default::default()
             },
             RecipeView {
                 id: 2,
+                name: "?Lyrium Potion".into(),
+                kind: 3,
                 skill: 100061,
                 ingredients: vec![ingredient("elfroot", 1, 2), ingredient("flask", 1, 0)],
                 ..Default::default()
             },
         ],
+        recipe_types: HashMap::from([(3, "Restorative".into())]),
     }
 }
 
@@ -32,6 +36,8 @@ fn view() -> CraftingView {
 fn the_movie_reads_the_recipes() {
     let v = view();
     assert_eq!(get(&v, &["Skill"]).as_deref(), Some("100061"));
+    assert_eq!(get(&v, &["RecipeTypes", "3"]).as_deref(), Some("Restorative"));
+    assert_eq!(get(&v, &["RecipeTypes", "99"]), None);
     assert_eq!(get(&v, &["Recipes", "0", "Name"]).as_deref(), Some("?Mabari Crunch"));
     assert_eq!(get(&v, &["Recipes", "0", "HaveAllIngredients"]).as_deref(), Some("1"));
     assert_eq!(get(&v, &["Recipes", "1", "HaveAllIngredients"]).as_deref(), Some("0"));

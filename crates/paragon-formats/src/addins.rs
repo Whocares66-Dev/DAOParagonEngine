@@ -78,6 +78,18 @@ pub fn read(bytes: &[u8], locale: &str) -> Option<Vec<AddInItem>> {
     Some(root.child_elements("AddInItem").map(|e| item(e, &locale)).collect())
 }
 
+/// The items of an add-in folder's `manifest.xml` (`<Manifest><AddInsList><AddInItem .../>...</AddInsList></Manifest>`),
+/// read in `locale`; none where the document does not parse or lacks `Manifest`/`AddInsList`.
+pub fn read_manifest(bytes: &[u8], locale: &str) -> Option<Vec<AddInItem>> {
+    let root = crate::xml::read(bytes)?;
+    if root.name != "Manifest" {
+        return None;
+    }
+    let list = root.child_elements("AddInsList").next()?;
+    let locale = locale.to_ascii_lowercase();
+    Some(list.child_elements("AddInItem").map(|e| item(e, &locale)).collect())
+}
+
 /// `atoi` of an attribute's value where it has a non-empty one.
 fn number(e: &Element, name: &str) -> Option<i32> {
     e.attribute(name).filter(|v| !v.is_empty()).map(atoi)
