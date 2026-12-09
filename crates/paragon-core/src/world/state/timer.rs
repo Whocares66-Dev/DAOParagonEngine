@@ -329,6 +329,10 @@ pub struct WorldClock {
     /// cut's enter does): no creature is updated, so no command begins ([`World::update_held`]). The host sets it from
     /// its clock ([`World::set_paused`]), and the frame drains no event (`events::frame_drains`).
     paused: bool,
+    /// Whether the last pause change came from the player (`CClientExoApp::SetPaused` +0xE8 `UserPaused`, stored from
+    /// `byPlayer` at 0x005D69FA): read by `floatylayer.gfx` (`Client.UserPaused`) to play the pause border and text
+    /// outro smoothly when the player unpauses versus snapping closed on a system unpause.
+    user_paused: bool,
     /// How far `now` is behind the host's clock: the seconds the world's clocks have been stopped so far
     /// ([`WorldClock::advance`]).
     held_for: f64,
@@ -355,6 +359,7 @@ impl Default for WorldClock {
             frame_clock: None,
             held: false,
             paused: false,
+            user_paused: false,
             held_for: 0.0,
             animation_pause: Default::default(),
             play_zero: 0.0,
@@ -372,6 +377,11 @@ impl WorldClock {
     /// Whether the game is paused.
     pub fn paused(&self) -> bool {
         self.paused
+    }
+
+    /// Whether the last pause transition was initiated by the player (`Client.UserPaused`, +0xE8).
+    pub fn user_paused(&self) -> bool {
+        self.user_paused
     }
 
     /// The app's byte +0x100 ([`Self::set_world_clocks_stopped`]): the world's clocks are stopped, by a pause or a
@@ -514,6 +524,11 @@ impl World {
         self.clock().paused()
     }
 
+    /// Whether the last pause transition was initiated by the player ([`WorldClock::user_paused`]).
+    pub fn user_paused(&self) -> bool {
+        self.clock().user_paused()
+    }
+
     /// The world's clock moved to the host's (`elapsed`, its seconds, [`WorldClock::advance`]).
     ///
     /// The exe advances the clock at the head of `CClientExoApp::FrameUpdate` (0x005D7560, `EC::WorldTimer::Advance`
@@ -601,6 +616,12 @@ impl World {
     /// This flag is the game's one pause: every caller of the exe's `SetPaused` calls this, and the host's world clock
     /// follows it at the head of each frame, never the other way.
     pub fn set_paused(&mut self, paused: bool) -> bool {
+        self.set_paused_by(paused, false)
+    }
+
+    /// `CClientExoApp::SetPaused(paused, byPlayer)` (0x005D6740): sets the pause state and records `byPlayer` in
+    /// `UserPaused` (+0xE8, 0x005D69FA) when the state changes.
+    pub(crate) fn set_paused_by(&mut self, paused: bool, by_player: bool) -> bool {
         if self.paused() == paused {
             return true;
         }
@@ -608,16 +629,17 @@ impl World {
             crate::gui::tutorials::refresh_popup(self);
             return false;
         }
-        self.apply_paused(paused);
+        self.apply_paused(paused, by_player);
         true
     }
 
     /// The pause set (`SetWorldClocksStopped` and the mode's `OnPausedChanged`, 0x005D67D9 on), once `SetPaused` has
     /// let it.
-    pub(crate) fn apply_paused(&mut self, paused: bool) {
+    pub(crate) fn apply_paused(&mut self, paused: bool, by_player: bool) {
         let clock = self.clock_mut();
         clock.set_world_clocks_stopped(paused);
         clock.paused = paused;
+        clock.user_paused = by_player;
         if !paused {
             self.interface_mut().tutorials.paused = false;
         }

@@ -62,10 +62,10 @@ pub fn user_set_paused(game: &mut Game<'_>, paused: bool) -> bool {
             .is_some_and(|w| w.kind == crate::world::TRAINING_UNPAUSE);
     if !paused && world.paused() && waits_for_unpause {
         send_training_event(game, crate::world::TRAINING_UNPAUSE, None);
-        game.world.apply_paused(paused);
+        game.world.apply_paused(paused, true);
         return true;
     }
-    game.world.set_paused(paused)
+    game.world.set_paused_by(paused, true)
 }
 
 /// The script `SendEvent` runs on the controlled creature.

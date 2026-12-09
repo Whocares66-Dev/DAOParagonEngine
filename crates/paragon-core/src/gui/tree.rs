@@ -142,6 +142,10 @@ pub struct Tree {
     pub army: Option<super::panels::army::ArmyView>,
     /// The death screen's hint (`GUIDeath.DeathHint`) and the party's CapturedOnDeath.
     pub death_hint: String,
+    /// `Client.Paused` and `Client.UserPaused` (`CClientExoApp::SetPaused` 0x005D6740, +0xE8 at 0x005D69FA): observed
+    /// by `floatylayer.gfx` (`PauseBorder_mc` and `PauseIndicator_mc`).
+    pub paused: bool,
+    pub user_paused: bool,
     /// The game's completion, 0 to 100 (script command 844), the character record's `GameCompletionPercentage` (a float
     /// attribute at GUICharacterRecord +0xC4).
     pub completion: f32,

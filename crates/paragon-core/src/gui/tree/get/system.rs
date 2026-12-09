@@ -53,7 +53,12 @@ impl Tree {
                 Some("CreditsNewlines") => self.credits_text.as_ref().map(|c| c.1.to_string()),
                 _ => None,
             },
-            "Client" if tail == Some("VersionString") => Some(version_string()),
+            "Client" => match tail {
+                Some("VersionString") => Some(version_string()),
+                Some("Paused") => Some(u8::from(self.paused).to_string()),
+                Some("UserPaused") => Some(u8::from(self.user_paused).to_string()),
+                _ => None,
+            },
             // The content manager's attributes (`ContentManager::ContentManager` 0x004AE9B0, panels/content.rs). It
             // names no `DlcEnabled`, nor does anything else in the exe (no such string in it): `GuiExternal::GetValue`
             // (0x0051EC60) finds nothing and answers null, which the journal's NavIco6_init (Journal.as) tests `!=

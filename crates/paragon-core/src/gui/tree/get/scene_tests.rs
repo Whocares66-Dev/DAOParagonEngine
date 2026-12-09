@@ -370,3 +370,32 @@ fn dragon_age_gui_system_0x00613b40_makes_its_attributes() {
     let past = crate::gui::GUI_HIGHLIGHTS;
     assert_eq!(t.get(&format!("GUI.GuiHighlights.{past}.Highlight")), None);
 }
+
+#[test]
+fn client_paused_and_user_paused_tokens_follow_set_paused() {
+    let mut t = Tree::default();
+    assert_eq!(t.get("Client.Paused").as_deref(), Some("0"));
+    assert_eq!(t.get("Client.UserPaused").as_deref(), Some("0"));
+
+    let mut w = crate::world::World::default();
+    assert!(!w.paused());
+    assert!(!w.user_paused());
+
+    assert!(w.set_paused_by(true, true));
+    t.paused = w.paused();
+    t.user_paused = w.user_paused();
+    assert_eq!(t.get("Client.Paused").as_deref(), Some("1"));
+    assert_eq!(t.get("Client.UserPaused").as_deref(), Some("1"));
+
+    assert!(w.set_paused_by(false, true));
+    t.paused = w.paused();
+    t.user_paused = w.user_paused();
+    assert_eq!(t.get("Client.Paused").as_deref(), Some("0"));
+    assert_eq!(t.get("Client.UserPaused").as_deref(), Some("1"));
+
+    assert!(w.set_paused(true));
+    t.paused = w.paused();
+    t.user_paused = w.user_paused();
+    assert_eq!(t.get("Client.Paused").as_deref(), Some("1"));
+    assert_eq!(t.get("Client.UserPaused").as_deref(), Some("0"));
+}

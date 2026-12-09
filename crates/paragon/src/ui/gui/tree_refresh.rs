@@ -118,6 +118,8 @@ pub(super) fn refresh_tree(
         tree.area.clone_from(&area_names.1);
     }
     tree.game_mode = w.game_mode_controller().mode();
+    tree.paused = w.paused();
+    tree.user_paused = w.user_paused();
     tree.saving_enabled = paragon_core::save::ask::saving_enabled(w);
     tree.completion = w.interface().completion;
     tree.loading_up = load_screen.up;
