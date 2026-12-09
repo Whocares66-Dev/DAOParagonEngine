@@ -26,13 +26,9 @@ const MAIN_WINDOW_TITLE: &str = "Dragon Age";
 /// `window_size`) and its title [`MAIN_WINDOW_TITLE`]. `vsync` is the game's PresentationInterval (`Options::vsync`):
 /// Fifo waits for the refresh, as DEFAULT does; IMMEDIATE is Bevy's AutoNoVsync.
 ///
-/// The window `MakeWindow` (0x00413B10) makes: the style 0x80CA0000 (pushed at 0x00413BA1), WS_POPUP, WS_CAPTION,
-/// WS_SYSMENU and WS_MINIMIZEBOX, with no WS_THICKFRAME and no WS_MAXIMIZEBOX: a title bar with close and minimise,
-/// which cannot be resized or maximised; placed at the centre of the desktop's client rectangle. Bevy's `Centered`
-/// places it first, by its client area and never past the desktop's corner; [`make_window_position`] then gives it the
-/// exe's place, by its whole rectangle, once winit has made it and its frame is known. The window is always made
-/// windowed, as `MakeWindow` makes it; FullScreen takes it to exclusive full screen with the device,
-/// [`start_device_window`].
+/// The window opens at the requested client size centered on the primary monitor, and remains resizable and
+/// maximizable so the player can drag to any size or maximize to fit in addition to choosing resolutions from
+/// Video Options. `FullScreen` takes it to exclusive full screen with the device ([`start_device_window`]).
 ///
 /// Left to Bevy and winit, which make the window: the Win32 class registered once (+0x5C, 0x00416794-0x004167FC), the
 /// handle and the size kept on the platform (+0x48, +0x50, +0x54), and the false returned when the class or the window
@@ -48,9 +44,14 @@ pub fn create_main_window(size: UVec2, vsync: bool) -> Window {
         } else {
             bevy::window::PresentMode::AutoNoVsync
         },
-        resizable: false,
+        resizable: true,
         enabled_buttons: bevy::window::EnabledButtons {
-            maximize: false,
+            maximize: true,
+            ..default()
+        },
+        resize_constraints: bevy::window::WindowResizeConstraints {
+            min_width: 640.0,
+            min_height: 480.0,
             ..default()
         },
         position: bevy::window::WindowPosition::Centered(bevy::window::MonitorSelection::Primary),
@@ -422,14 +423,16 @@ mod tests {
         assert_eq!((w.resolution.width(), w.resolution.height()), (700.0, 1000.0));
     }
 
-    /// MakeWindow (0x00413B10) gives CreateWindowExW the style 0x80CA0000 (0x00413BA1): no WS_THICKFRAME (0x40000) and
-    /// no WS_MAXIMIZEBOX (0x10000), so the window cannot be resized or maximised; close and minimise stay; centred.
+    /// The main window supports free resizing and maximizing (with sensible minimum bounds), while keeping minimize,
+    /// close, and centered initial placement.
     #[test]
-    fn make_window_0x00413b10_cannot_be_resized_or_maximised() {
+    fn main_window_is_resizable_and_maximizable() {
         let w = create_main_window(UVec2::new(1600, 900), true);
-        assert!(!w.resizable);
-        assert!(!w.enabled_buttons.maximize);
+        assert!(w.resizable);
+        assert!(w.enabled_buttons.maximize);
         assert!(w.enabled_buttons.minimize && w.enabled_buttons.close);
+        assert_eq!(w.resize_constraints.min_width, 640.0);
+        assert_eq!(w.resize_constraints.min_height, 480.0);
         assert_eq!(
             w.position,
             bevy::window::WindowPosition::Centered(bevy::window::MonitorSelection::Primary)
