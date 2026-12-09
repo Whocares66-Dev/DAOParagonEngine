@@ -119,6 +119,17 @@ pub fn reapply_animation_trees(world: &World, creature: u32) -> Vec<crate::world
 }
 
 impl Abilities {
+    /// Animation tree apply orders for every non-empty tree held by this creature's abilities.
+    pub fn reapply_tree_orders(&self) -> impl Iterator<Item = crate::world::properties::TreeOrder> + '_ {
+        self.trees
+            .keys()
+            .filter(|name| !name.is_empty())
+            .map(|name| crate::world::properties::TreeOrder::Apply {
+                kind: crate::animation::trees::APPLY,
+                name: name.clone(),
+            })
+    }
+
     /// One type's list, in the order given.
     pub fn of_type(&self, kind: AbilityType) -> &[i32] {
         self.lists

@@ -25,7 +25,7 @@
 use ruffle_render_wgpu::target::{RenderTarget, RenderTargetFrame};
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 fn replay_all() -> bool {
@@ -410,6 +410,10 @@ pub struct MovieTarget {
     over: Option<wgpu::Texture>,
     /// This frame blends with what is under it (told before it is drawn).
     needs_backdrop: bool,
+    /// When set, the movie's non-normal blend modes act only on its own opaque art (e.g., `minimap`'s `CameraIcon`
+    /// `Overlay` inside the opaque minimap disc), so it can keep its own texture instead of replaying over the 3D scene
+    /// every frame.
+    keep_own_blends: AtomicBool,
     /// The movie's own texture as a kept picture, once one is: this frame is drawn into it, and it is laid over the
     /// picture until the movie is drawn again.
     kept: Option<Kept>,
@@ -462,11 +466,18 @@ impl MovieTarget {
             player: PLAYERS.fetch_add(1, Ordering::Relaxed),
             over: None,
             needs_backdrop: true,
+            keep_own_blends: AtomicBool::new(false),
             kept: None,
             keeping: false,
             device: device.clone(),
             blend,
         }
+    }
+
+    /// Keep the movie's own texture even when it uses non-normal blend modes (because those blends only act on the
+    /// movie's own opaque art, never on the 3D scene underneath).
+    pub fn set_keep_own_blends(&self, keep: bool) {
+        self.keep_own_blends.store(keep, Ordering::Relaxed);
     }
 
     /// Whether the last frame was drawn over the frame to be replayed each frame (its blends act on the scene).
@@ -525,7 +536,8 @@ impl RenderTarget for MovieTarget {
         self.over = None;
         self.keeping = false;
         if over.is_some() {
-            if self.needs_backdrop || self.layers.0.lock().unwrap().replay_all {
+            let needs_scene = self.needs_backdrop && !self.keep_own_blends.load(Ordering::Relaxed);
+            if needs_scene || self.layers.0.lock().unwrap().replay_all {
                 self.over = over;
             } else {
                 self.keeping = true;

@@ -18,7 +18,7 @@ use chargen::new_game;
 use commands::{
     active_wanted, carry_out, clear_paths, hard_stops, setup_movement_paths, show_active, stance, test_move,
 };
-use death::{controller_off, corpse_fades, death_hooks, death_noticed, death_restarted, die, fade_corpses};
+use death::{controller_off, corpse_fades, death_hooks, death_noticed, death_restarted, die, die_needed, fade_corpses};
 use paragon_core::app::host_orders::HostOrders;
 use paragon_core::world::World;
 use performer::effects::effect_poses;
@@ -97,7 +97,7 @@ impl Plugin for ScriptPlugin {
                     effect_poses,
                     appear_clips,
                     play_rows,
-                    die,
+                    die.run_if(die_needed),
                     // The drawings put where the world's frame left their objects, those a script placed as a teleport,
                     // before the poses are read from them.
                     teleport_drawings,

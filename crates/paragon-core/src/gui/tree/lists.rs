@@ -205,76 +205,77 @@ impl Tree {
     /// The notices of the lists and the pointer a path passes, in the path's order: what its observer observes on the
     /// way to the value.
     pub fn trail(&self, path: &str) -> Vec<Notices> {
-        let segments: Vec<&str> = path.split('.').collect();
-        let l = &self.lists;
-        let mut trail = Vec::new();
-        let creature_tail = |trail: &mut Vec<Notices>, creature: Option<u32>, rest: &[&str]| match rest {
-            ["EffectList", ..] => {
-                if let Some(id) = creature {
-                    trail.push(l.notices(List::Effects(id)));
-                }
-            }
-            ["Stats", chains, ..] => {
-                if let Some(kind) = chain_kind(chains) {
-                    trail.push(l.notices(List::Chains(kind)));
-                }
-            }
-            _ => {}
-        };
-        match segments.as_slice() {
-            ["GUI", "SelectedChar", rest @ ..] | ["SelectedChar", rest @ ..] => {
-                trail.push(l.selected_char_notices());
-                creature_tail(&mut trail, self.screens_creature(), rest);
-            }
-            ["Party", name @ ("Members" | "Summons" | "PoolMembers"), rest @ ..] => {
-                let list = match *name {
-                    "Members" => List::PartyMembers,
-                    "Summons" => List::PartySummons,
-                    _ => List::PoolMembers,
-                };
-                trail.push(l.notices(list));
-                if let [n, tail @ ..] = rest {
-                    let creature = n
-                        .parse()
-                        .ok()
-                        .and_then(|n| self.party_list_member(name, n))
-                        .map(|m| m.id);
-                    creature_tail(&mut trail, creature, tail);
-                }
-            }
-            ["CharGenCreature", rest @ ..] => creature_tail(&mut trail, None, rest),
-            [root, list, ..] => {
-                let list = match (*root, *list) {
-                    ("Journal", "PlotList") => Some(List::ActiveQuests),
-                    ("Journal", "CompletedPlots") => Some(List::CompletedQuests),
-                    ("Journal", "CodexGroups") => Some(List::CodexGroups),
-                    ("Journal", "Conversations") => Some(List::Conversations),
-                    ("Journal", "PlotGivers") => Some(List::PlotGivers),
-                    ("Journal", "PlotDestinations") => Some(List::PlotDestinations),
-                    ("MapNoteList", "MapNotes") => Some(List::MapNotes),
-                    ("WorldMap", "PrimaryMap") if segments.get(2) == Some(&"Locations") => {
-                        Some(List::WorldMapLocations)
+        super::with_parts(path, |segments| {
+            let l = &self.lists;
+            let mut trail = Vec::new();
+            let creature_tail = |trail: &mut Vec<Notices>, creature: Option<u32>, rest: &[&str]| match rest {
+                ["EffectList", ..] => {
+                    if let Some(id) = creature {
+                        trail.push(l.notices(List::Effects(id)));
                     }
-                    ("SaveLoad", "SaveFileList") => Some(List::SaveFiles),
-                    ("SaveLoad", "HeroList") => Some(List::Heroes),
-                    ("GUIInventory", "ContainerView") => Some(List::ContainerItems),
-                    ("GUIInventory", "PartyBackpackView") => Some(List::InventoryBackpack),
-                    ("GUIInventory", "PartyPlotItemsView") => Some(List::InventoryPlotItems),
-                    ("GUIStore", "StoreView") => Some(List::StoreItems),
-                    ("GUIStore", "PartyBackpackView") => Some(List::StoreBackpack),
-                    ("Conversation", "Responses") => Some(List::Responses),
-                    _ => None,
-                };
-                trail.extend(list.map(|list| l.notices(list)));
+                }
+                ["Stats", chains, ..] => {
+                    if let Some(kind) = chain_kind(chains) {
+                        trail.push(l.notices(List::Chains(kind)));
+                    }
+                }
+                _ => {}
+            };
+            match segments {
+                ["GUI", "SelectedChar", rest @ ..] | ["SelectedChar", rest @ ..] => {
+                    trail.push(l.selected_char_notices());
+                    creature_tail(&mut trail, self.screens_creature(), rest);
+                }
+                ["Party", name @ ("Members" | "Summons" | "PoolMembers"), rest @ ..] => {
+                    let list = match *name {
+                        "Members" => List::PartyMembers,
+                        "Summons" => List::PartySummons,
+                        _ => List::PoolMembers,
+                    };
+                    trail.push(l.notices(list));
+                    if let [n, tail @ ..] = rest {
+                        let creature = n
+                            .parse()
+                            .ok()
+                            .and_then(|n| self.party_list_member(name, n))
+                            .map(|m| m.id);
+                        creature_tail(&mut trail, creature, tail);
+                    }
+                }
+                ["CharGenCreature", rest @ ..] => creature_tail(&mut trail, None, rest),
+                [root, list, ..] => {
+                    let list = match (*root, *list) {
+                        ("Journal", "PlotList") => Some(List::ActiveQuests),
+                        ("Journal", "CompletedPlots") => Some(List::CompletedQuests),
+                        ("Journal", "CodexGroups") => Some(List::CodexGroups),
+                        ("Journal", "Conversations") => Some(List::Conversations),
+                        ("Journal", "PlotGivers") => Some(List::PlotGivers),
+                        ("Journal", "PlotDestinations") => Some(List::PlotDestinations),
+                        ("MapNoteList", "MapNotes") => Some(List::MapNotes),
+                        ("WorldMap", "PrimaryMap") if segments.get(2) == Some(&"Locations") => {
+                            Some(List::WorldMapLocations)
+                        }
+                        ("SaveLoad", "SaveFileList") => Some(List::SaveFiles),
+                        ("SaveLoad", "HeroList") => Some(List::Heroes),
+                        ("GUIInventory", "ContainerView") => Some(List::ContainerItems),
+                        ("GUIInventory", "PartyBackpackView") => Some(List::InventoryBackpack),
+                        ("GUIInventory", "PartyPlotItemsView") => Some(List::InventoryPlotItems),
+                        ("GUIStore", "StoreView") => Some(List::StoreItems),
+                        ("GUIStore", "PartyBackpackView") => Some(List::StoreBackpack),
+                        ("Conversation", "Responses") => Some(List::Responses),
+                        _ => None,
+                    };
+                    trail.extend(list.map(|list| l.notices(list)));
+                }
+                _ => {}
             }
-            _ => {}
-        }
-        match segments.first() {
-            Some(&"Container") => trail.insert(0, l.notices(List::ContainerRoot)),
-            Some(&"Store") => trail.insert(0, l.notices(List::StoreRoot)),
-            _ => {}
-        }
-        trail
+            match segments.first() {
+                Some(&"Container") => trail.insert(0, l.notices(List::ContainerRoot)),
+                Some(&"Store") => trail.insert(0, l.notices(List::StoreRoot)),
+                _ => {}
+            }
+            trail
+        })
     }
 
     /// What an observer of `path` finds: the notices on its way and the value's text.

@@ -149,7 +149,7 @@ impl TagIndex {
     }
 
     /// The `nth` object registered under exactly `tag` (latest first), cut as the index holds it.
-    fn nth(&self, tag: &str, nth: usize) -> Option<u32> {
+    pub fn nth(&self, tag: &str, nth: usize) -> Option<u32> {
         let key = TagKey::from_str(tag);
         let list = self.by_tag.get(key.as_slice())?;
         let index = list.len().checked_sub(1)?.checked_sub(nth)?;

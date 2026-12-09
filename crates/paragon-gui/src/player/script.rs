@@ -120,7 +120,12 @@ impl Gui {
     /// `TokenManager.PerformBatchTokenReplacements`. `GuiMovie::Reset` 0x0051A2F0 drops them all
     /// (`DeleteTokenObserversByID` 0x00519230), as a closed screen's `Gui` does when it is dropped. `HasTokenObserver`
     /// 0x00519340 is the label lookup `legacy` makes.
-    pub fn pump_tokens(&mut self, dt: f32, walk: &mut dyn FnMut(&str) -> Walk) -> usize {
+    pub fn pump_tokens<T>(
+        &mut self,
+        dt: f32,
+        mut lock_tree: impl FnMut() -> T,
+        mut walk: impl FnMut(&T, &str) -> Walk,
+    ) -> usize {
         let removed = value_list(self.get_variable("TokenManager.RemoveTokenObserverBatchData"));
         let mut added = value_list(self.get_variable("TokenManager.AddTokenObserverBatchData"));
         if self
@@ -150,11 +155,16 @@ impl Gui {
         let mut pending = Pending::default();
         {
             let mut observers = self.shared.observers.borrow_mut();
-            // Each observer's look (`TokenStringObserver::UpdateAll` 0x005C6430): told, it queues its value
-            // (`OnTokenChanged` 0x00524BA0); the frame's time counts toward a delay here.
-            for observer in &mut observers.list {
-                if observer.token.update(walk(observer.token.path()), dt) {
-                    pending.queue_token_value(observer.id, token_text(observer.token.told()));
+            if !observers.list.is_empty() {
+                // Hold the tree lock once across the read-only observer scan, then release it before invoking
+                // ActionScript callbacks (which may re-enter the host and lock the tree themselves).
+                let tree = lock_tree();
+                // Each observer's look (`TokenStringObserver::UpdateAll` 0x005C6430): told, it queues its value
+                // (`OnTokenChanged` 0x00524BA0); the frame's time counts toward a delay here.
+                for observer in &mut observers.list {
+                    if observer.token.update(walk(&tree, observer.token.path()), dt) {
+                        pending.queue_token_value(observer.id, token_text(observer.token.told()));
+                    }
                 }
             }
         }
@@ -175,12 +185,15 @@ impl Gui {
                 return;
             };
             self.set_variable("TokenManager.AddTokenObserverBatchData", Value::List(Vec::new()));
-            let mut observers = self.shared.observers.borrow_mut();
-            for id in ids {
-                if let Some(observer) = observers.list.iter_mut().find(|o| o.id == id)
-                    && observer.token.update(walk(observer.token.path()), 0.0)
-                {
-                    pending.queue_token_value(observer.id, token_text(observer.token.told()));
+            if !ids.is_empty() {
+                let mut observers = self.shared.observers.borrow_mut();
+                let tree = lock_tree();
+                for id in ids {
+                    if let Some(observer) = observers.list.iter_mut().find(|o| o.id == id)
+                        && observer.token.update(walk(&tree, observer.token.path()), 0.0)
+                    {
+                        pending.queue_token_value(observer.id, token_text(observer.token.told()));
+                    }
                 }
             }
         })

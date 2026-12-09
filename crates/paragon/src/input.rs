@@ -64,7 +64,9 @@ impl Plugin for InputPlugin {
             .add_systems(
                 Update,
                 (
-                    target_cycle::cycle.pipe(target_cycle::select_cycled),
+                    target_cycle::cycle
+                        .pipe(target_cycle::select_cycled)
+                        .run_if(on_message::<KeyMessage>),
                     target_cycle::perform_actions,
                 )
                     .chain()

@@ -423,7 +423,7 @@ mod playback {
                 if pointer::runs_in_load(loading_task, pointer::scene_flags(&movie.name))
                     && let Some(gui) = movie.gui.as_mut()
                 {
-                    gui.pump_tokens(delta, &mut |path| tree.lock().walk(path));
+                    gui.pump_tokens(delta, || tree.lock(), |t, path| t.walk(path));
                 }
                 shared.0.frames.lock().unwrap()[i] = None;
                 return Scene::Hidden;

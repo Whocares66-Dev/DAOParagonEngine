@@ -17,6 +17,9 @@ use paragon_core::gui::panels::tutorials::{Entry, View};
 
 /// The tree's copy of the world's tutorial control, each frame.
 pub fn refresh(interface: Res<paragon_core::gui::Interface>, tree: Res<SharedTree>, talks: Res<Talks>) {
+    if !interface.is_changed() {
+        return;
+    }
     let control = &interface.tutorials;
     let text = |id: u32| {
         if id == u32::MAX {

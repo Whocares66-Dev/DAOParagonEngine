@@ -47,6 +47,12 @@ pub(super) struct Studio {
     done: Option<Vec<u8>>,
 }
 
+impl Studio {
+    pub(super) fn has_work(&self) -> bool {
+        !self.queue.is_empty() || self.current.is_some()
+    }
+}
+
 struct Current {
     member: u32,
     /// The target's name, which becomes the member's `Portrait` token (`paragon_core::gui::portrait::setup`).

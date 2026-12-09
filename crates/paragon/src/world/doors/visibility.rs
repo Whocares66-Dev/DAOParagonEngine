@@ -80,22 +80,6 @@ pub(crate) fn show_doors_for_scene(
     }
 }
 
-/// Each drawn placeable's alpha read from the rules ([`fade_placeables`] gives it to the meshes): the scene's fade
-/// times the object's one fade scale, which the door's open alpha and the alpha effects both write. The model's alpha,
-/// `UpdateFade` 0x00695A90 times the fade scale `SetFadeScale` (0x00699F60) keeps, which `UpdateDoorCollision`
-/// (0x0074E850) writes through slot 0x5C.
-pub(crate) fn placeable_alphas(
-    world: &paragon_core::world::World,
-    placeables: &Query<(Entity, &Draws), With<PlaceableRest>>,
-    ids: &Query<&ObjectId>,
-    alphas: &mut Vec<(Entity, f32)>,
-) {
-    alphas.extend(placeables.iter().filter_map(|(entity, drawn)| {
-        let id = drawn.id_in(ids)?;
-        Some((entity, paragon_core::world::objects::scene::draw_alpha(world, id)))
-    }));
-}
-
 #[derive(SystemParam)]
 pub(crate) struct FadePlaceables<'w, 's> {
     commands: Commands<'w, 's>,
@@ -105,32 +89,27 @@ pub(crate) struct FadePlaceables<'w, 's> {
     given: Local<'s, HashMap<Entity, f32>>,
 }
 
-/// Each drawn placeable's alpha ([`placeable_alphas`]) given to its meshes where it changed.
+/// Each drawn placeable's alpha given to its meshes where it changed.
 pub(crate) fn fade_placeables(
-    mut access: ParamSet<(&World, super::FadePlaceables)>,
+    fade: super::FadePlaceables,
     table: Option<Res<Objects>>,
     placeables: Query<(Entity, &Draws), With<PlaceableRest>>,
-    ids: Query<&ObjectId>,
-    mut alphas: Local<Vec<(Entity, f32)>>,
+    models: Query<Option<&ModelState>, With<ObjectId>>,
     mut descendants: Local<VecDeque<Entity>>,
 ) {
     if table.is_none() {
         return;
     }
-    super::placeable_alphas(
-        paragon_core::world::World::from_ecs(access.p0()),
-        &placeables,
-        &ids,
-        &mut alphas,
-    );
     let FadePlaceables {
         mut commands,
         children,
         mut meshes,
         mut assets,
         mut given,
-    } = access.p1();
-    for (entity, alpha) in alphas.drain(..) {
+    } = fade;
+    for (entity, drawn) in &placeables {
+        let Ok(model) = models.get(drawn.0) else { continue };
+        let alpha = model.map_or(1.0, |c| c.scene.alpha() * c.fade_scale);
         if given.get(&entity).copied().unwrap_or(1.0) == alpha {
             continue;
         }

@@ -171,13 +171,16 @@ impl Plugin for GuiPlugin {
                     drive
                         .after(crate::frame::ModeUpdateSet)
                         .after(crate::ui::floaty::FloatyUpdate),
-                    crate::ui::party::pointer,
+                    crate::ui::party::pointer.run_if(|tree: Res<SharedTree>, input: Res<GuiInput>| {
+                        input.last_press.is_some() || tree.lock().picker.is_some()
+                    }),
                 )
                     .chain()
                     .in_set(crate::frame::InterfaceUpdateSet),
             )
             .init_resource::<TalkAsked>()
             .init_resource::<CharGenState>()
+            .init_resource::<crate::ui::death::DeathScreenUp>()
             .init_resource::<crate::ui::stage::Stage>()
             .add_plugins(crate::ui::picker_stage::PickerStagePlugin)
             .init_resource::<crate::ui::saves::SaveJob>()
@@ -185,7 +188,10 @@ impl Plugin for GuiPlugin {
                 Update,
                 (
                     crate::ui::journal::journal_view,
-                    crate::ui::requirements::ask_item_property_conditions,
+                    crate::ui::requirements::ask_item_property_conditions.run_if(|tree: Res<SharedTree>| {
+                        let t = tree.lock();
+                        t.any_screen() || t.container.is_some() || !t.item_conditions.is_empty()
+                    }),
                     crate::ui::map::map_view.pipe(crate::ui::map::world_map_view),
                     crate::ui::map::script_open,
                     crate::ui::map::label_keys,
@@ -194,7 +200,10 @@ impl Plugin for GuiPlugin {
                     crate::ui::options_menu::apply,
                     crate::ui::options_menu::key_remap,
                     crate::ui::credits::pregame,
-                    crate::ui::credits::show,
+                    crate::ui::credits::show.run_if(|tree: Res<SharedTree>| {
+                        let t = tree.lock();
+                        t.up(paragon_core::gui::full_screen::Screen::Credits) || t.credits_text.is_some()
+                    }),
                 )
                     .chain()
                     .in_set(crate::frame::InterfaceUpdateSet),
@@ -218,19 +227,43 @@ impl Plugin for GuiPlugin {
                 (
                     screen_keys,
                     levelup_chains,
-                    crate::ui::popup::show,
+                    crate::ui::popup::show
+                        .run_if(|interface: Res<paragon_core::gui::Interface>| interface.popup_pending.is_some()),
                     // The scripts' screens shown before the refresh builds their views: the loot panel's inventory
                     // has its container's view the frame it opens, which the scene's event reads.
                     script_screen_asks.before(TreeRefreshSet),
-                    (crate::ui::fademap::refresh, crate::ui::army::sync).chain(),
                     (
-                        crate::ui::party::open_step.run_if(in_state(paragon_core::gui::GameMode::PartyPicker)),
-                        crate::ui::party::keys,
-                        crate::ui::party::hold,
-                        crate::ui::party::close_step,
+                        crate::ui::fademap::refresh.run_if(|tree: Res<SharedTree>| {
+                            let t = tree.lock();
+                            t.up(paragon_core::gui::full_screen::Screen::FadeMap) || t.fademap.is_some()
+                        }),
+                        crate::ui::army::sync,
                     )
                         .chain(),
-                    (crate::ui::death::tell.pipe(crate::ui::death::leave),),
+                    (
+                        crate::ui::party::open_step.run_if(in_state(paragon_core::gui::GameMode::PartyPicker)),
+                        (
+                            crate::ui::party::keys,
+                            crate::ui::party::hold,
+                            crate::ui::party::close_step,
+                        )
+                            .chain()
+                            .run_if(
+                                |tree: Res<SharedTree>, holds: Option<Res<crate::frame::ClockHolds>>| {
+                                    holds.is_some_and(|h| h.picker) || tree.lock().picker.is_some()
+                                },
+                            ),
+                    )
+                        .chain(),
+                    (
+                        crate::ui::death::sync_captured,
+                        crate::ui::death::tell.pipe(crate::ui::death::leave).run_if(
+                            |mode: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
+                             up: Res<crate::ui::death::DeathScreenUp>| {
+                                mode.mode() == paragon_core::gui::GameMode::Dead || up.0
+                            },
+                        ),
+                    ),
                     actions,
                     appearance_head,
                     portrait_talk.pipe(talk_to),

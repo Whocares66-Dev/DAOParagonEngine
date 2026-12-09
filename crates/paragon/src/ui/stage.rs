@@ -130,18 +130,19 @@ pub struct StagePlugin;
 
 impl Plugin for StagePlugin {
     fn build(&self, app: &mut App) {
+        let active = |stage: Res<Stage>, figures: Query<(), With<Paperdoll>>| stage.was_open || !figures.is_empty();
         app.init_resource::<Stage>()
             .add_systems(
                 Update,
                 (
                     switch_stage.pipe(set_stage_area),
-                    end_intro,
                     open_creation,
-                    keep_figure,
-                    hide_wielded,
-                    turn_figure,
-                    twitch_figure,
-                    tell_tree,
+                    end_intro.run_if(active),
+                    keep_figure.run_if(active),
+                    hide_wielded.run_if(active),
+                    turn_figure.run_if(active),
+                    twitch_figure.run_if(active),
+                    tell_tree.run_if(active),
                 )
                     .chain()
                     .in_set(crate::frame::InterfaceUpdateSet),
@@ -152,6 +153,7 @@ impl Plugin for StagePlugin {
                 Update,
                 (crate::ui::portrait::read_rig, crate::ui::paperdoll::char_gen_screenshot)
                     .chain()
+                    .run_if(active)
                     .after(hide_wielded)
                     .in_set(crate::frame::InterfaceUpdateSet),
             )
@@ -165,18 +167,17 @@ fn open(tree: &SharedTree) -> bool {
 
 /// The module's shared character stage is switched to while creation or the party picker is up (`0x00707040` sets its
 /// byte +0x45C, and leaving clears it), which `CCModule::CurrentArea` (0x005FE470) answers before the controlled
-/// creature's area. The stage area is found over the rules; [`set_stage_area`] keeps it.
+/// creature's area. The stage area is found over the tag index; [`set_stage_area`] keeps it.
 fn switch_stage(
     tree: Res<SharedTree>,
-    world: &World,
     tags: Res<TagIndex>,
     table: Res<Objects>,
     objects: Query<&Object>,
     mut cached: Local<Option<u32>>,
 ) -> Option<u32> {
-    // by_tag preserves registration order for duplicate tags. The resource's change tick lets us reuse the lookup.
+    // TagIndex::nth preserves registration order for duplicate tags. The resource's change tick lets us reuse it.
     if tags.is_changed() {
-        *cached = paragon_core::world::World::from_ecs(world).by_tag("char_stage", 0);
+        *cached = tags.nth("char_stage", 0);
     }
     let tree = tree.lock();
     if tree.front_end != 1 && tree.picker.is_none() {

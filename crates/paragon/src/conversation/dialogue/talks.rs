@@ -5,7 +5,6 @@
 use crate::audio::{VoiceClip, Voices};
 #[cfg(feature = "gui")]
 use crate::conversation::dialogue::text::CONTINUE;
-use crate::scripting::rules as seam;
 use bevy::prelude::*;
 use paragon_core::conversation as rules;
 use paragon_data::tables::Tables;
@@ -130,15 +129,21 @@ pub(super) fn voice_of(
 
 /// The talk tables' order follows the gender last set: the hero's, or the party leader's after `SetPartyLeader`
 /// (`Talks::set_female`).
-pub(super) fn talk_tables_follow_hero(world: &World, talks: Res<Talks>) {
-    if seam::has_rules(world) {
-        let world = seam::rules(world);
-        // The gender `SetPartyLeader` last set (0x006361D5), the hero's until then.
-        talks.set_female(
-            world
-                .party_state()
-                .talk_female
-                .unwrap_or_else(|| rules::voice::hero_female(world)),
-        );
-    }
+pub(super) fn talk_tables_follow_hero(
+    module: Option<Res<paragon_core::world::ActiveModule>>,
+    hero: Option<Res<paragon_core::world::ActiveHero>>,
+    table: Option<Res<paragon_core::world::state::object_table::Objects>>,
+    party: Option<Res<paragon_core::game::party::PartyData>>,
+    creatures: Query<&paragon_core::game::combat::CreatureData>,
+    talks: Res<Talks>,
+) {
+    let (Some(_), Some(hero), Some(table), Some(party)) = (module, hero, table, party) else {
+        return;
+    };
+    // The gender `SetPartyLeader` last set (0x006361D5), the hero's until then.
+    let female = party.talk_female.unwrap_or_else(|| {
+        let creature = table.entity(hero.0).and_then(|e| creatures.get(e).ok());
+        paragon_core::world::creature::appearance::gender(creature) == 2
+    });
+    talks.set_female(female);
 }

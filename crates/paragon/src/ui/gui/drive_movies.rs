@@ -433,9 +433,9 @@ fn drive_movies(
             }
             // The data the movie observes, delivered as the engine delivers it.
             tree.lock().resolution = size;
-            // (The tree is locked per lookup: the callbacks the batch runs ask the hook for more.)
+            // (The tree is locked once per observer scan and released before callbacks ask the hook for more.)
             if runs {
-                gui.pump_tokens(delta, &mut |path| tree.lock().walk(path));
+                gui.pump_tokens(delta, || tree.lock(), |t, path| t.walk(path));
             }
             updates::deliver(&movie.name, movie.started, gui, &tree, &mut keep.map_batch);
             // The engine's calls into this movie (`InvokeCallbackMessage`, the message box's buttons, a screen's show).

@@ -116,30 +116,38 @@ pub fn hero_look(world: &paragon_core::world::World) -> Option<Look> {
     world.get(hero)?;
     let creature = world.creature(hero)?;
     let appearance = world.model_state(hero)?.appearance;
-    (appearance > 0).then(|| Look {
-        appearance,
-        gender: paragon_core::world::creature::appearance::gender(Some(creature)),
-        // The save's morph only in the hero's own appearance (core's `build_appearance_model_takes_player_morph`).
-        head_morph: made_head()
-            .or_else(|| {
-                build_appearance_model_takes_player_morph(appearance, creature.original_appearance)
-                    .then(embedded_morph)
-                    .flatten()
-            })
-            .unwrap_or_else(|| hero_preset(Some(creature.identity.race), Some(creature.identity.gender))),
-        hair_color: 0,
-        skin_tint: 0,
-        eyes_color: 0,
-        body_tint: 0,
-        body_tint_mask: 0,
-        tattoo_tint: 0,
-        tattoo: 0,
-        head_rows: [1, 1, 1, 0xFF, 0xFF, 0xFF],
-        equipment: {
-            let mut equipment = worn_items(world, hero);
-            worn_in_cut(Some(creature), &mut equipment);
-            equipment
-        },
+    hero_look_from_parts(creature, appearance, worn_items(world, hero))
+}
+
+/// Typed-ECS counterpart to [`hero_look`] so systems can build the hero's look without borrowing `&World`.
+pub fn hero_look_from_parts(
+    creature: &paragon_core::game::combat::CreatureData,
+    appearance: i32,
+    mut equipment: Vec<LookItem>,
+) -> Option<Look> {
+    (appearance > 0).then(|| {
+        worn_in_cut(Some(creature), &mut equipment);
+        Look {
+            appearance,
+            gender: paragon_core::world::creature::appearance::gender(Some(creature)),
+            // The save's morph only in the hero's own appearance (core's `build_appearance_model_takes_player_morph`).
+            head_morph: made_head()
+                .or_else(|| {
+                    build_appearance_model_takes_player_morph(appearance, creature.original_appearance)
+                        .then(embedded_morph)
+                        .flatten()
+                })
+                .unwrap_or_else(|| hero_preset(Some(creature.identity.race), Some(creature.identity.gender))),
+            hair_color: 0,
+            skin_tint: 0,
+            eyes_color: 0,
+            body_tint: 0,
+            body_tint_mask: 0,
+            tattoo_tint: 0,
+            tattoo: 0,
+            head_rows: [1, 1, 1, 0xFF, 0xFF, 0xFF],
+            equipment,
+        }
     })
 }
 

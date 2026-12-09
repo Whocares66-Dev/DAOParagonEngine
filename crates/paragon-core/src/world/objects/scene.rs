@@ -103,7 +103,13 @@ impl Scene {
         self.shown
     }
 
-    fn in_scene(&self) -> bool {
+    /// The stored fade alpha (+0x190).
+    pub fn alpha(&self) -> f32 {
+        self.alpha
+    }
+
+    /// Whether its model is in the scene: shown, or hidden and not yet faded out.
+    pub fn in_scene(&self) -> bool {
         self.shown || self.alpha > 0.0
     }
 

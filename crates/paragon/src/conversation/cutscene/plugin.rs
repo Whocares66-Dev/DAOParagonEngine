@@ -13,6 +13,14 @@ pub struct CutscenePlugin;
 
 impl Plugin for CutscenePlugin {
     fn build(&self, app: &mut App) {
+        let cutscene_active = |cutscenes: Res<Cutscenes>| cutscenes.playing.is_some() || cutscenes.is_changed();
+        let cutscene_or_dialogue =
+            |cutscenes: Res<Cutscenes>, dialogue: Res<crate::conversation::dialogue::open_conversation::Dialogue>| {
+                cutscenes.playing.is_some()
+                    || cutscenes.is_changed()
+                    || dialogue.owner().is_some()
+                    || dialogue.is_changed()
+            };
         app.init_resource::<Cutscenes>()
             .add_message::<CutsceneSound>()
             .add_message::<crate::render::vfx::PlaceTeleport>()
@@ -24,17 +32,19 @@ impl Plugin for CutscenePlugin {
                     follow_dialogue,
                     // What a bind does to the bodies, in the frame the creature is bound (`BindLookAt` 0x007F2460).
                     crate::scripting::performer::combat_moves::bound_to_cut,
-                    drive_render_state,
-                    prepare,
-                    skip,
-                    update,
-                    drive_links,
-                    drive_weapons,
-                    drive_gore,
-                    drive_cloth_physics,
-                    hold_replies,
-                    subtitle_text.pipe(show_subtitle),
-                    set_fog_override,
+                    drive_render_state.run_if(cutscene_active),
+                    prepare.run_if(cutscene_active),
+                    skip.run_if(cutscene_active),
+                    update.run_if(cutscene_active),
+                    drive_links.run_if(cutscene_active),
+                    drive_weapons.run_if(cutscene_or_dialogue),
+                    drive_gore.run_if(cutscene_active),
+                    drive_cloth_physics.run_if(cutscene_active),
+                    hold_replies.run_if(cutscene_or_dialogue),
+                    subtitle_text
+                        .pipe(show_subtitle)
+                        .run_if(not(resource_exists::<crate::conversation::dialogue::RealConversation>)),
+                    set_fog_override.run_if(cutscene_active),
                 )
                     .chain()
                     // The cutscene mode's update follows `World_Update` (`GameModeController::Update` 0x00641F90 runs
@@ -62,8 +72,10 @@ impl Plugin for CutscenePlugin {
             .add_systems(
                 PostUpdate,
                 (
-                    drive_camera.in_set(crate::camera::CameraSystems::Write),
-                    drive_frame_effects,
+                    drive_camera
+                        .run_if(cutscene_active)
+                        .in_set(crate::camera::CameraSystems::Write),
+                    drive_frame_effects.run_if(cutscene_active),
                 ),
             );
     }

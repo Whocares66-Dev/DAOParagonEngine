@@ -1,7 +1,6 @@
 //! A creature drawn again where it stands: an appearance changed, a cut's clothes, the hero's looks.
 
 use crate::scripting::objects::Draws;
-use crate::scripting::rules;
 use crate::world::level::Install;
 use crate::world::level::creature_spawn::{ClipTree, DrawnAs};
 use crate::world::level::hero::{Player, Walker, spawn_character};
@@ -247,15 +246,16 @@ pub(super) fn keep_through_redress(
 /// it has equipped.
 pub fn redraw_hero(
     mut commands: Commands,
-    world: &World,
     hero: Option<Res<paragon_core::world::ActiveHero>>,
     table: Option<Res<Objects>>,
+    hero_parts: Query<(&Object, Option<&CreatureData>, Option<&ModelState>, Option<&Holdings>)>,
+    items: Query<(&Object, &ItemData)>,
     walked: Query<(Entity, Option<&Draws>, Option<&HeroDrawnFrom>), With<Player>>,
 ) {
     let Some(hero) = hero else { return };
     // A hero made again or a loaded hero under the same id can have a new object entity.
     let hero = hero.0;
-    let object = table.and_then(|table| table.entity(hero));
+    let object = table.as_deref().and_then(|table| table.entity(hero));
     for (entity, draws, _) in &walked {
         if draws.map(|d| d.0) != object {
             commands
@@ -266,7 +266,34 @@ pub fn redraw_hero(
     let Some((entity, _, drawn)) = walked.iter().next() else {
         return;
     };
-    let look = crate::creature::character::hero_look(rules::rules(world));
+    let look = object
+        .and_then(|e| hero_parts.get(e).ok())
+        .and_then(|(_, creature, model, holdings)| {
+            let creature = creature?;
+            let appearance = model?.appearance;
+            let equipment = match (table.as_deref(), holdings) {
+                (Some(table), Some(held)) => held
+                    .equipped
+                    .iter()
+                    .filter_map(|(&slot, &id)| {
+                        let (object, item) = items.get(table.entity(id)?).ok()?;
+                        if item.no_template {
+                            return None;
+                        }
+                        Some(paragon_assets::LookItem {
+                            slot,
+                            template: object.resref.clone(),
+                            base_item: item.base_item,
+                            variation: item.variation,
+                            material: item.material,
+                            heraldry: item.heraldry,
+                        })
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            };
+            crate::creature::character::hero_look_from_parts(creature, appearance, equipment)
+        });
     if !hero_needs_redraw(drawn.and_then(|d| d.0.as_ref()), look.as_ref()) {
         return;
     }

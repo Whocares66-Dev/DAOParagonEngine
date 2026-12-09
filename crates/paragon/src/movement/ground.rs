@@ -57,6 +57,7 @@ pub use placeables::blocks_sight;
 pub(crate) use placeables::{kinematic_shapes, model_shapes, placeable_shapes, shapes_now};
 pub(crate) use queries::CURSOR_HITS;
 pub use queries::{CURSOR_MASK, SIGHT_MASK, controller_geometry};
+pub(crate) use rooms::RoomLookup;
 pub use scene::{Ground, GroundScene, attach_to_physics_scene, current, walk_scene};
 
 #[cfg(test)]

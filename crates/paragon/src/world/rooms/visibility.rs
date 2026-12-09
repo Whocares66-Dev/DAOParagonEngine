@@ -1,7 +1,7 @@
 //! Resolves the party's rooms, updates visibility, and hides drawings in unseen rooms.
 
 use super::{DoorParts, RoomParty, RoomVisibility};
-use crate::movement::ground::Ground;
+use crate::movement::ground::{Ground, RoomLookup};
 use crate::scripting::Draws;
 use crate::scripting::install_data::InstallData;
 use crate::world::level::{Install, LevelName, ShownArea};
@@ -22,72 +22,67 @@ use std::collections::HashSet;
 /// Takes the level's room graph when the ground changes and resolves the party's rooms using Ground's cached rays.
 pub(super) fn prepare_rooms(
     mut commands: Commands,
-    mut access: ParamSet<(&World, (ResMut<RoomVisibility>, ResMut<RoomParty>))>,
+    mut vis: ResMut<RoomVisibility>,
+    mut input: ResMut<RoomParty>,
+    lookup: Option<RoomLookup>,
     ground: Option<Res<Ground>>,
     area: Option<Res<ShownArea>>,
     install: Option<Res<Install>>,
     name: Option<Res<LevelName>>,
     party: Option<Res<PartyData>>,
-    object_table: Option<Res<Objects>>,
     time: Option<Res<Time<crate::frame::Frame>>>,
     mut rooms: Local<Vec<i32>>,
 ) {
-    let (area, ground, party) = {
-        let (mut vis, input) = access.p1();
-        let prepared = (|| {
-            object_table.as_ref()?;
-            time.as_ref()?;
-            let (Some(area), Some(ground), Some(_)) = (
-                area.as_ref().and_then(|s| s.0),
-                ground.as_ref().filter(|g| g.walk().is_some()),
-                install,
-            ) else {
-                if vis.engaged || !vis.hidden.is_empty() {
-                    *vis = RoomVisibility::default();
-                }
-                return None;
-            };
-            if ground.is_changed() {
-                let name = name.map_or_default(|l| l.0.to_ascii_lowercase());
-                let (sees, connects) = ground.room_lists();
-                let lists = |m: &HashMap<i32, Vec<i32>>| m.iter().map(|(k, v)| (*k, v.clone())).collect();
-                *vis = RoomVisibility(paragon_core::world::rooms::RoomVisibility::for_level(
-                    name,
-                    lists(sees),
-                    lists(connects),
-                ));
-                // This core entry point marks the area's private dirty flag before the visibility pass.
-                commands.queue(MarkRoomsChanged(area));
-            }
-            let party = party.as_ref().filter(|p| !p.membership.active().is_empty());
-            if let Some(party) = party.filter(|_| !ground.chunked() && !vis.sees.is_empty()) {
-                return Some((area, ground, party));
-            }
+    let prepared = (|| {
+        let lookup = lookup?;
+        time.as_ref()?;
+        let (Some(area), Some(ground), Some(_)) = (
+            area.as_ref().and_then(|s| s.0),
+            ground.as_ref().filter(|g| g.walk().is_some()),
+            install,
+        ) else {
             if vis.engaged || !vis.hidden.is_empty() {
-                vis.disengage();
+                *vis = RoomVisibility::default();
             }
-            None
-        })();
-        let Some(prepared) = prepared else {
-            input.map_unchanged(|input| &mut input.area).set_if_neq(None);
-            return;
+            return None;
         };
-        prepared
+        if ground.is_changed() {
+            let name = name.map_or_default(|l| l.0.to_ascii_lowercase());
+            let (sees, connects) = ground.room_lists();
+            let lists = |m: &HashMap<i32, Vec<i32>>| m.iter().map(|(k, v)| (*k, v.clone())).collect();
+            *vis = RoomVisibility(paragon_core::world::rooms::RoomVisibility::for_level(
+                name,
+                lists(sees),
+                lists(connects),
+            ));
+            // This core entry point marks the area's private dirty flag before the visibility pass.
+            commands.queue(MarkRoomsChanged(area));
+        }
+        let party = party.as_ref().filter(|p| !p.membership.active().is_empty());
+        if let Some(party) = party.filter(|_| !ground.chunked() && !vis.sees.is_empty()) {
+            return Some((area, ground, party, lookup));
+        }
+        if vis.engaged || !vis.hidden.is_empty() {
+            vis.disengage();
+        }
+        None
+    })();
+    let Some((area, ground, party, lookup)) = prepared else {
+        input.map_unchanged(|input| &mut input.area).set_if_neq(None);
+        return;
     };
-    let rules = paragon_core::world::World::from_ecs(access.p0());
     rooms.clear();
     // Keep each member's room once, in party order, as in core's gather_member_rooms.
     for room in party
         .membership
         .active()
         .iter()
-        .filter_map(|&id| ground.room_of(rules, id))
+        .filter_map(|&id| lookup.room_of(ground, id))
     {
         if !rooms.contains(&room) {
             rooms.push(room);
         }
     }
-    let (_, mut input) = access.p1();
     if input.area != Some(area) {
         input.area = Some(area);
     }
@@ -172,22 +167,20 @@ pub(crate) fn update_rooms(
 
 /// Hides other drawings in never-seen rooms. Creatures and placeables use their own shown-in-room flags.
 pub(super) fn hide_unseen_objects(
-    mut access: ParamSet<(&World, ResMut<RoomVisibility>)>,
+    mut vis: ResMut<RoomVisibility>,
     party: Res<RoomParty>,
     ground: Option<Res<Ground>>,
+    lookup: Option<RoomLookup>,
     drawings: Query<&Draws>,
     objects: Query<(&Object, Option<&Placeable>)>,
     mut hidden: Local<HashSet<u32>>,
 ) {
-    let (Some(_), Some(ground)) = (party.area, ground) else {
+    let (Some(_), Some(ground), Some(lookup)) = (party.area, ground, lookup) else {
         return;
     };
-    let world = access.p0();
-    let vis = world.resource::<RoomVisibility>();
     if vis.suspended {
         return;
     }
-    let rules = paragon_core::world::World::from_ecs(world);
     hidden.clear();
     hidden.extend(drawings.iter().filter_map(|drawn| {
         let (object, placeable) = objects.get(drawn.0).ok()?;
@@ -197,10 +190,10 @@ pub(super) fn hide_unseen_objects(
         let rooms = placeable
             .map(|p| (p.rooms.room_1, p.rooms.room_2))
             .filter(|&(a, b)| a >= 0 && b >= 0 && a != b);
-        vis.unseen(rooms, || ground.room_of(rules, object.id))
+        vis.unseen(rooms, || lookup.room_of(&ground, object.id))
             .then_some(object.id)
     }));
     if *hidden != vis.hidden {
-        std::mem::swap(&mut *hidden, &mut access.p1().hidden);
+        std::mem::swap(&mut *hidden, &mut vis.hidden);
     }
 }

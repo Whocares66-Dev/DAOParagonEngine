@@ -112,6 +112,12 @@ impl CreateView<'_> {
                 &init,
                 (shared.0.layers.clone(), i),
             )?;
+            // `minimap.gfx`'s `CameraIcon` sprite uses `Overlay` strictly inside the opaque circular minimap disc,
+            // blending only with the minimap's own map texture and never with the 3D scene behind it. Keeping its own
+            // texture avoids re-rendering and re-submitting `minimap` on every frame.
+            if movie.name == "minimap" {
+                gui.set_keep_own_blends(true);
+            }
             // The game's two fonts, as its GFxFontMap names them.
             if let (Ok(text), Ok(title)) = (index.read("nogard_text.ttf"), index.read("nogard.ttf")) {
                 gui.register_font(&["$BodyFont", "Dragon Text"], &text);

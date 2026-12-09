@@ -28,19 +28,32 @@ use bevy::prelude::*;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::gui::{GameMode, Interface};
 
+/// Whether the death screen was active on the previous frame, used to gate [`tell`] so it only borrows `&World` while
+/// dead or on the frame leaving death.
+#[derive(Resource, Default)]
+pub(crate) struct DeathScreenUp(pub(crate) bool);
+
+/// Keeps `tree.captured` in sync with `interface.captured_on_death` without borrowing `&World`.
+pub(crate) fn sync_captured(tree: Res<SharedTree>, interface: Res<Interface>) {
+    if interface.is_changed() {
+        tree.lock().captured = interface.captured_on_death;
+    }
+}
+
 /// What the screen reads, kept in the tree while the mode lasts; the save list made for the load as the mode is
-/// entered. Read over the rules; whether the mode was left this frame is answered for [`leave`], which writes it.
+/// entered. Read over the rules; whether the mode is active and whether it was left this frame are answered for
+/// [`leave`], which writes it.
 pub(crate) fn tell(
     tree: Res<SharedTree>,
     mode: Res<GameModeController>,
     interface: Res<Interface>,
+    up: Res<DeathScreenUp>,
     world: &World,
     install: Res<Install>,
     talks: Res<Talks>,
-    mut was: Local<bool>,
-) -> bool {
+) -> (bool, bool) {
     let dead = mode.mode() == GameMode::Dead && tree.lock().front_end == 2;
-    if dead && !*was {
+    if dead && !up.0 {
         // SetDeathHint's row was resolved when it was called (core): the text of the StrRef kept.
         let hint = interface
             .death_hint
@@ -61,14 +74,21 @@ pub(crate) fn tell(
             t.saves.files.len()
         );
     }
-    let left = *was && !dead;
-    *was = dead;
-    left
+    let left = up.0 && !dead;
+    (dead, left)
 }
 
 /// The mode's leave as [`tell`] saw it (paragon-core's `game_mode_dead_leave`, 0x0076E2D0): the scene closed, its hint
 /// emptied, the full-screen screens popped; then whether the death was captured kept in the tree.
-pub(crate) fn leave(In(left): In<bool>, tree: Res<SharedTree>, mut interface: ResMut<paragon_core::gui::Interface>) {
+pub(crate) fn leave(
+    In((dead, left)): In<(bool, bool)>,
+    tree: Res<SharedTree>,
+    mut up: ResMut<DeathScreenUp>,
+    mut interface: ResMut<paragon_core::gui::Interface>,
+) {
+    if up.0 != dead {
+        up.0 = dead;
+    }
     if left {
         paragon_core::game_modes::screens::game_mode_dead_leave(&mut interface, &mut tree.lock());
     }

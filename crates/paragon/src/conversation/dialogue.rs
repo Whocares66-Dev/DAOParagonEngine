@@ -94,7 +94,15 @@ impl Plugin for DialoguePlugin {
             .add_systems(PreUpdate, talk_tables_follow_hero)
             .add_systems(
                 Update,
-                (talk_key.pipe(ask_talk), test_talk.pipe(ask_talk), restore_barks, start)
+                (
+                    talk_key.pipe(ask_talk),
+                    test_talk.pipe(ask_talk).run_if(|| {
+                        static HAS_TEST_TALK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                        *HAS_TEST_TALK.get_or_init(|| std::env::var_os("PARAGON_TALK").is_some())
+                    }),
+                    restore_barks,
+                    start,
+                )
                     .chain()
                     .in_set(DialogueSystems)
                     .in_set(DialogueEntry)
@@ -110,7 +118,7 @@ impl Plugin for DialoguePlugin {
                     choose,
                     voice_began,
                     voice_line,
-                    shown_text.pipe(show),
+                    shown_text.pipe(show).run_if(not(resource_exists::<RealConversation>)),
                     bark_on,
                     barks_near.pipe(bark_place),
                 )

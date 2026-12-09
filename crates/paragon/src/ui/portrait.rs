@@ -121,10 +121,12 @@ impl Plugin for PortraitPlugin {
                 (
                     read_rig,
                     ask,
-                    subject.pipe(make),
+                    subject.pipe(make).run_if(|studio: Res<Studio>| studio.has_work()),
                     save_info_steps.pipe(char_gen_save_info),
                     update_character_portrait,
-                    hero_stats_xml.pipe(hero_stats_taken),
+                    hero_stats_xml
+                        .pipe(hero_stats_taken)
+                        .run_if(|chargen: Res<crate::ui::gui::chargen_messages::CharGenState>| chargen.hero_stats_due),
                 )
                     .chain()
                     .in_set(crate::frame::InterfaceUpdateSet),

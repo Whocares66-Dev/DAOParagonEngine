@@ -20,7 +20,7 @@ use bevy::prelude::*;
 
 use appearance::placeable_looks;
 pub use interaction::use_spot;
-pub(crate) use visibility::{FadePlaceables, fade_placeables, placeable_alphas, show_doors_for_scene};
+pub(crate) use visibility::{FadePlaceables, fade_placeables, show_doors_for_scene};
 
 pub struct DoorsPlugin;
 

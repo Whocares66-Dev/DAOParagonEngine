@@ -337,6 +337,11 @@ impl Gui {
         self.player.lock().unwrap().needs_render()
     }
 
+    /// Keep the movie's own texture even when it uses non-normal blend modes that only blend over the movie's own art.
+    pub fn set_keep_own_blends(&mut self, keep: bool) {
+        self.with_backend(|b| b.target().set_keep_own_blends(keep));
+    }
+
     /// While the movies are drawn over the frame: the last frame was drawn to be replayed each frame (its blend modes
     /// act on the scene), so it must be drawn again for each.
     pub fn replays(&mut self) -> bool {

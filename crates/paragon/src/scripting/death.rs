@@ -23,7 +23,7 @@ pub(crate) use fade::{Fading, fade_part};
 pub(super) use fade::{corpse_fades, fade_corpses};
 pub(super) use hooks::{death_hooks, death_noticed, death_restarted};
 pub(crate) use playback::Dying;
-pub(super) use playback::die;
+pub(super) use playback::{die, die_needed};
 
 use crate::creature::clipset::ClipSet;
 use crate::scripting::{Draws, performer::Performer};

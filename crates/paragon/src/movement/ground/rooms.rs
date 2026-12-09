@@ -2,10 +2,45 @@
 
 use super::Ground;
 use crate::scripting::install_data::InstallData;
+use bevy::ecs::system::SystemParam;
 use bevy::platform::collections::HashMap;
+use bevy::prelude::*;
 use paragon_assets::Index;
+use paragon_core::game::combat::CreatureData;
 use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::world::rooms::RoomMasks;
+use paragon_core::world::state::object::{Object, ObjectType, model_state::ModelState, place::Place};
+use paragon_core::world::state::object_table::Objects;
+
+/// Typed ECS parameters for [`Ground::room_of_parts`], avoiding a whole-`World` schedule barrier.
+#[derive(SystemParam)]
+pub(crate) struct RoomLookup<'w, 's> {
+    table: Res<'w, Objects>,
+    objects: Query<
+        'w,
+        's,
+        (
+            &'static Object,
+            Option<&'static Place>,
+            Option<&'static ModelState>,
+            Option<&'static CreatureData>,
+        ),
+    >,
+}
+
+impl RoomLookup<'_, '_> {
+    pub(crate) fn room_of(&self, ground: &Ground, id: u32) -> Option<i32> {
+        let entity = self.table.entity(id)?;
+        let (object, place, model, creature) = self.objects.get(entity).ok()?;
+        let place = place?;
+        let area_valid = self
+            .table
+            .entity(place.area)
+            .and_then(|area| self.objects.get(area).ok())
+            .is_some_and(|(area, ..)| area.kind == ObjectType::Area);
+        ground.room_of_parts(id, object, place, area_valid, model, creature)
+    }
+}
 
 impl Ground {
     /// The room a creature stands in (see the module), cast once while it stays where it is; none for an object in no

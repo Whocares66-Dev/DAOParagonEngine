@@ -79,8 +79,33 @@ pub struct GlowPlugin;
 
 impl Plugin for GlowPlugin {
     fn build(&self, app: &mut App) {
+        let hover_active = |input: Option<Res<InputState>>,
+                            controller: Option<Res<GameModeController>>,
+                            under: Option<Res<UnderCursor>>,
+                            over: Option<Res<crate::ui::hud::PointerOverGui>>,
+                            glow: Res<ObjectGlow>| {
+            let Some(input) = input else { return false };
+            glow.hover.is_some()
+                || input.explore.selected_target.is_some()
+                || (controller.is_some_and(|c| c.mode().is_explore_or_combat())
+                    && under.is_some_and(|u| u.object().is_some())
+                    && !over.is_some_and(|o| o.over))
+        };
+        let draw_active = |glow: Res<ObjectGlow>,
+                           drag: Option<Res<crate::input::controls::DragBox>>,
+                           aimed: Option<Res<crate::input::aim::AimArea>>,
+                           glowing: Query<(), With<Glowing>>| {
+            glow.key
+                || glow.hover.is_some()
+                || drag.is_some_and(|d| !d.inside().is_empty())
+                || aimed.is_some_and(|a| !a.inside.is_empty())
+                || !glowing.is_empty()
+        };
         app.init_resource::<ObjectGlow>()
-            .add_systems(Update, (highlight_key, hover, draw).chain())
+            .add_systems(
+                Update,
+                (highlight_key, hover.run_if(hover_active), draw.run_if(draw_active)).chain(),
+            )
             .add_systems(OnEnter(crate::modes::ExploreOrCombat), enter_explore)
             .add_systems(OnExit(crate::modes::ExploreOrCombat), leave_explore);
     }
@@ -157,12 +182,6 @@ fn hover(
     if glow.hover != now {
         glow.hover = now;
     }
-}
-
-/// Whether the object is active (its active byte) and interactive: what a ring is chosen by.
-pub(crate) fn interactive(w: &paragon_core::world::World, o: &paragon_core::world::state::object::Object) -> bool {
-    w.activity(o.id).is_some_and(|a| a.active)
-        && w.standing(o.id).is_some_and(paragon_core::world::interact::interactive)
 }
 
 /// A creature's slot 0x19C (`CCCreature::CanGlow` 0x006AD200, [`paragon_core::world::interact::creature_can_glow`])

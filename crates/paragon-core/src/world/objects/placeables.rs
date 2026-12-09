@@ -30,8 +30,8 @@ pub use model::{
 };
 pub(crate) use update::INITIAL_AI_LEVEL;
 pub use update::{
-    DARKNESS_TOLERANCE, chosen_ai_level, placeable_ai_update, placeable_set_facing_angle, placeable_update_turn,
-    room_darkness, update_ai_level,
+    DARKNESS_TOLERANCE, chosen_ai_level, placeable_ai_update, placeable_ai_update_parts, placeable_set_facing_angle,
+    placeable_update_turn, room_darkness, update_ai_level,
 };
 
 pub(crate) fn object_field_word(world: &World, o: u32, key: &str, default: i32) -> i32 {

@@ -18,10 +18,12 @@ use bevy::prelude::*;
 use paragon_core::game::{abilities::held::Abilities, combat::CreatureData, party::PartyData};
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::world::creature::selection_ring::Located;
+use paragon_core::world::properties::set::CreatureProperties;
 use paragon_core::world::state::{
     activity::Activity,
     object::{Object, ObjectType, model_state::ModelState},
     object_table::Objects,
+    standing::Standing,
     timer::WorldClock,
 };
 use paragon_core::{gui::GameMode, world::creature::selection_ring};
@@ -228,14 +230,23 @@ pub(crate) struct RingInputs<'w, 's> {
     clock: Res<'w, WorldClock>,
     party: Res<'w, PartyData>,
     abilities: Query<'w, 's, &'static Abilities>,
-    creatures: Query<'w, 's, (&'static Object, &'static CreatureData, Option<&'static ModelState>)>,
+    creatures: Query<
+        'w,
+        's,
+        (
+            &'static Object,
+            &'static CreatureData,
+            Option<&'static ModelState>,
+            Option<&'static CreatureProperties>,
+            Option<&'static Standing>,
+        ),
+    >,
     activity: Query<'w, 's, (&'static Object, Option<&'static Activity>)>,
 }
 
 /// [`RingsSeen`] read over the rules: the mode's slot 0x40 (0x0070B540), the paused pass, and the inputs of
 /// `UpdateSelectionRing` (0x006AAC50) for each creature drawn.
 pub(crate) fn ring_creatures(
-    world: &World,
     objects: Query<&Draws>,
     read: RingInputs,
     camera: Option<Res<crate::camera::GameCamera>>,
@@ -262,10 +273,9 @@ pub(crate) fn ring_creatures(
         .is_some_and(|c| c.holds(selection_ring::ABILITY));
     // The pass of a paused or held world (`UpdateObjectsPaused` 0x0064A100, 0x0064A18A) chooses for every creature.
     let paused_pass = read.clock.paused() || read.clock.world_held();
-    let health = paragon_core::world::World::from_ecs(world);
     let mut creatures = RING_CREATURES.take().unwrap_or_default();
     for draws in &objects {
-        let Ok((o, c, model)) = read.creatures.get(draws.0) else {
+        let Ok((o, c, model, properties, standing)) = read.creatures.get(draws.0) else {
             continue;
         };
         let id = o.id;
@@ -274,14 +284,18 @@ pub(crate) fn ring_creatures(
         };
         let state = read.table.entity(id).and_then(|entity| read.activity.get(entity).ok());
         let activity = state.and_then(|(_, activity)| activity);
+        let dead = paragon_core::world::properties::health_from_properties(properties) <= 0;
+        let active = activity.is_some_and(Activity::is_active);
+        let interactive =
+            activity.is_some_and(|a| a.active) && standing.is_some_and(paragon_core::world::interact::interactive);
         let inputs = selection_ring::RingInputs {
             mode_shows: shown,
-            dead: health.is_dead(id),
-            active: activity.is_some_and(Activity::is_active),
+            dead,
+            active,
             party: members.contains(&id),
             selected: selection.contains(&id) && state.is_some_and(|(o, _)| o.kind == ObjectType::Creature),
             seen: c.seen_by_party,
-            interactive: crate::render::glow::interactive(health, o),
+            interactive,
             // The cached IsHostile byte (+0x4E8, 0x006AAD81): the relation (`GetGroupHostility` 0x0064B9A0, as
             // RestoreState 0x006A8AC0 calls it at 0x006A8BC8 and `OnGroupChanged` 0x006B8250) of the party's group
             // (party+0x1E4) to the creature's, read as 1, and 0 with no party (0x006A8BF1); a reaction override

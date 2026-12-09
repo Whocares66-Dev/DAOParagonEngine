@@ -17,6 +17,27 @@ use paragon_core::world::state::timer::WorldClock;
 #[derive(Component)]
 pub(crate) struct Dying;
 
+/// Fast pre-check so [`die`] only acquires its `&World` barrier when a creature is dead, dying, or restarting death.
+pub(in crate::scripting) fn die_needed(
+    restarted: Query<(), With<DeathRestarted>>,
+    dying: Query<(), With<Dying>>,
+    drawings: Query<&crate::scripting::objects::Draws, With<crate::scripting::performer::Performer>>,
+    objects: Query<(
+        &paragon_core::world::state::object::Object,
+        Option<&paragon_core::world::properties::set::CreatureProperties>,
+    )>,
+) -> bool {
+    if !restarted.is_empty() || !dying.is_empty() {
+        return true;
+    }
+    drawings.iter().any(|draws| {
+        objects
+            .get(draws.0)
+            .ok()
+            .is_some_and(|(o, props)| paragon_core::world::properties::is_dead_creature(o, props))
+    })
+}
+
 /// Plays the death step in drawing order. Core's read-only rules observe each preceding play before the next one.
 pub(in crate::scripting) fn die(
     install: Option<Res<crate::world::level::Install>>,

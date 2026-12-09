@@ -112,13 +112,53 @@ pub fn placeable_ai_update(
     world.get(o).filter(|p| p.kind == ObjectType::Placeable)?;
     let p_place = world.place(o)?;
     let in_area = world.get(p_place.area).is_some_and(|a| a.kind == ObjectType::Area);
-    let placeable = world.placeable(o);
+    let has_standing = world.standing(o).is_some();
+    let entity = world.entity_of(o)?;
+    let ecs = world.ecs_mut();
+    let (mut model, mut placeable) = (
+        ecs.get::<crate::world::state::object::model_state::ModelState>(entity)
+            .cloned(),
+        ecs.get::<crate::world::objects::placeable::Placeable>(entity).cloned(),
+    );
+    let tint_alpha = placeable_ai_update_parts(
+        rooms,
+        in_area,
+        door,
+        stands_in,
+        has_standing,
+        model.as_mut(),
+        placeable.as_mut(),
+    );
+    if let Some(model) = model
+        && let Some(mut dst) = ecs.get_mut::<crate::world::state::object::model_state::ModelState>(entity)
+    {
+        *dst = model;
+    }
+    if let Some(placeable) = placeable
+        && let Some(mut dst) = ecs.get_mut::<crate::world::objects::placeable::Placeable>(entity)
+    {
+        *dst = placeable;
+    }
+    tint_alpha
+}
+
+/// Typed-component core of [`placeable_ai_update`], allowing ECS systems to update a placeable's room state and
+/// darkness directly without exclusive `&mut World` access.
+pub fn placeable_ai_update_parts(
+    rooms: &RoomVisibility,
+    in_area: bool,
+    door: bool,
+    stands_in: Option<i32>,
+    has_standing: bool,
+    model: Option<&mut crate::world::state::object::model_state::ModelState>,
+    placeable: Option<&mut crate::world::objects::placeable::Placeable>,
+) -> Option<f32> {
     // The room +0x150 names, as the area is asked for it (0x0074D8F6): a door does not ask.
     let own_room = stands_in.filter(|_| in_area && !door);
     let state = if !in_area {
         RoomSeen::NeverSeen
     } else if door {
-        let door_rooms = placeable.filter(|_| world.standing(o).is_some()).map(|p| &p.rooms);
+        let door_rooms = placeable.as_deref().filter(|_| has_standing).map(|p| &p.rooms);
         door_room_state(rooms, door_rooms)
     } else {
         // The room's +0x100 at 0x0074D95C; in view where the host keeps none for it, INFERRED (see the doc).
@@ -127,16 +167,16 @@ pub fn placeable_ai_update(
         })
     };
     // 0x0074D905-0x0074D95A: the darkness of the room a +0x610 placeable stands in, given to its model on a change.
-    let kept = placeable.map_or(0.0, |p| p.room_darkness);
+    let kept = placeable.as_deref().map_or(0.0, |p| p.room_darkness);
     let tint_alpha = own_room
         .and_then(|room| rooms.darkness_of_room(Some(room)))
         .filter(|d| !crate::world::area::within_tolerance(*d, kept, DARKNESS_TOLERANCE));
     // 0x0074D9D9-0x0074D9E9: +0x41C is the room `stands_in` names (`SetRoom` 0x00695D10 writes both together).
     let shown = state != RoomSeen::NeverSeen && (door || stands_in.is_some());
-    if let Some(model) = world.model_state_mut(o) {
+    if let Some(model) = model {
         room_visibility::set_model_shown_in_room(model, shown);
     }
-    if let Some(h) = world.placeable_mut(o) {
+    if let Some(h) = placeable {
         if let Some(d) = tint_alpha {
             h.room_darkness = d; // 0x0074D944
         }

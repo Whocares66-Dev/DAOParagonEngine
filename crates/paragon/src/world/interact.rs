@@ -38,7 +38,7 @@ impl Plugin for InteractPlugin {
             (
                 // The crossings of the frame's moves (`UpdateTriggerSet` 0x006AE100, from each `OnPositionChanged`).
                 cross_triggers,
-                trigger_report,
+                trigger_report.run_if(|step: Option<Res<PhysicsStep>>| step.is_some_and(|s| s.substeps > 0)),
             )
                 .chain()
                 .after(crate::scripting::world_pass::world_frame)
@@ -211,9 +211,41 @@ struct ReportShapes<'w, 's> {
 fn cross_triggers(
     mut commands: Commands,
     object_table: Option<Res<Objects>>,
-    creatures: Query<&Object, With<paragon_core::world::state::object_table::ObjectId>>,
+    changed_creatures: Query<
+        &Object,
+        (
+            With<paragon_core::world::state::object_table::ObjectId>,
+            Or<(
+                Changed<Place>,
+                Changed<paragon_core::world::state::activity::Activity>,
+                Changed<paragon_core::world::properties::set::CreatureProperties>,
+                Changed<Object>,
+            )>,
+        ),
+    >,
+    changed_regions: Query<
+        (),
+        Or<(
+            Changed<paragon_core::game::combat::aoe::AoeData>,
+            Changed<paragon_core::world::objects::trigger::TriggerOutline>,
+            (With<paragon_core::game::combat::aoe::AoeData>, Changed<Place>),
+            (
+                With<paragon_core::world::objects::trigger::TriggerOutline>,
+                Changed<Place>,
+            ),
+        )>,
+    >,
+    removed_aoes: RemovedComponents<paragon_core::game::combat::aoe::AoeData>,
+    removed_triggers: RemovedComponents<paragon_core::world::objects::trigger::TriggerOutline>,
 ) {
-    if object_table.is_some() && creatures.iter().any(|o| o.kind == ObjectType::Creature) {
+    if object_table.is_none() {
+        return;
+    }
+    let dirty = !changed_regions.is_empty()
+        || !removed_aoes.is_empty()
+        || !removed_triggers.is_empty()
+        || changed_creatures.iter().any(|o| o.kind == ObjectType::Creature);
+    if dirty {
         commands.queue(|world: &mut World| {
             paragon_core::game::combat::aoe::creatures_moved(rules::rules_mut(world));
         });

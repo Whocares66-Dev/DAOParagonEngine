@@ -5,12 +5,14 @@ use crate::movement::ground::Ground;
 use crate::render::material::{character::DaoCharacter, static_mesh::DaoStatic};
 use crate::render::render_path::{PathMaterials, Vanilla};
 use crate::scripting::Draws;
-use bevy::ecs::system::{Command, SystemParam};
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
+use paragon_core::world::objects::placeable::Placeable;
 use paragon_core::world::resources::AreaObjects;
-use paragon_core::world::state::object::{Object, ObjectType, place::Place};
-use paragon_core::world::state::object_table::ObjectId;
+use paragon_core::world::state::object::{Object, ObjectType, model_state::ModelState, place::Place};
+use paragon_core::world::state::object_table::{ObjectId, Objects};
+use paragon_core::world::state::standing::Standing;
 use paragon_core::world::state::timer::WorldClock;
 use std::collections::VecDeque;
 
@@ -28,12 +30,19 @@ pub(super) struct PlaceableTint<'w, 's> {
     characters: ResMut<'w, Assets<DaoCharacter>>,
 }
 
-/// Finds drawn placeables' rooms on the world clock and schedules the core client update before tinting.
+/// Finds drawn placeables' rooms on the world clock and applies the core client update directly before tinting.
 pub(super) fn placeable_ai_updates(
-    mut commands: Commands,
-    world: &World,
+    mut alphas: ResMut<PlaceableAlphas>,
     drawings: Query<(Entity, &Draws)>,
-    objects: Query<(&ObjectId, &Object, Option<&Place>)>,
+    mut objects: Query<(
+        &ObjectId,
+        &Object,
+        Option<&Place>,
+        Has<Standing>,
+        Option<&mut ModelState>,
+        Option<&mut Placeable>,
+    )>,
+    table: Option<Res<Objects>>,
     areas: Option<Res<AreaObjects>>,
     ground: Option<Res<Ground>>,
     clock: Option<Res<WorldClock>>,
@@ -42,8 +51,8 @@ pub(super) fn placeable_ai_updates(
     statics: Option<Res<Assets<DaoStatic>>>,
     characters: Option<Res<Assets<DaoCharacter>>>,
 ) {
-    let (Some(areas), Some(clock), Some(mode), Some(visibility), Some(_), Some(_)) =
-        (areas, clock, mode, visibility, statics, characters)
+    let (Some(table), Some(areas), Some(clock), Some(mode), Some(visibility), Some(_), Some(_)) =
+        (table, areas, clock, mode, visibility, statics, characters)
     else {
         return;
     };
@@ -51,65 +60,40 @@ pub(super) fn placeable_ai_updates(
         return;
     }
     let ground = ground.as_deref().and_then(Ground::walk);
-    let updates = drawings.iter().filter_map(|(entity, drawn)| {
-        let (&ObjectId(id), object, place) = objects.get(drawn.0).ok()?;
-        if object.kind != ObjectType::Placeable {
-            return None;
-        }
-        let door = place
-            .and_then(|place| areas.rooms(place.area))
-            .is_some_and(|rooms| rooms.is_door(id));
-        let room = ground.and_then(|g| g.room_of(paragon_core::world::World::from_ecs(world), id));
-        Some(PlaceableUpdate { entity, id, door, room })
-    });
-    let updates: Vec<_> = updates.collect();
-    if updates.is_empty() {
-        return;
-    }
-    // The core rule owns the placeable's stored darkness. It uses only the live room states and fades.
-    let room_states = if visibility.engaged {
-        paragon_core::world::rooms::RoomVisibility {
-            engaged: true,
-            state: visibility.state.clone(),
-            dark: visibility.dark.clone(),
-            ..default()
-        }
-    } else {
-        default()
-    };
-    commands.queue(PlaceableUpdates {
-        updates,
-        visibility: room_states,
-    });
-}
-
-struct PlaceableUpdate {
-    entity: Entity,
-    id: u32,
-    door: bool,
-    room: Option<i32>,
-}
-
-struct PlaceableUpdates {
-    updates: Vec<PlaceableUpdate>,
-    visibility: paragon_core::world::rooms::RoomVisibility,
-}
-
-impl Command for PlaceableUpdates {
-    type Out = ();
-
-    fn apply(self, world: &mut World) {
-        let rules = paragon_core::world::World::from_ecs_mut(world);
-        for PlaceableUpdate { entity, id, door, room } in self.updates {
-            if let Some(alpha) =
-                paragon_core::world::objects::placeables::placeable_ai_update(rules, &self.visibility, id, door, room)
-            {
-                rules
-                    .ecs_mut()
-                    .resource_mut::<PlaceableAlphas>()
-                    .0
-                    .push((entity, alpha));
+    for (entity, drawn) in &drawings {
+        let (id, area_id, door, in_area, room) = {
+            let Ok((&ObjectId(id), object, place, _, model, _)) = objects.get(drawn.0) else {
+                continue;
+            };
+            if object.kind != ObjectType::Placeable {
+                continue;
             }
+            let Some(place) = place else {
+                continue;
+            };
+            let area_id = place.area;
+            let in_area = table
+                .entity(area_id)
+                .and_then(|e| objects.get(e).ok())
+                .is_some_and(|(_, area_obj, ..)| area_obj.kind == ObjectType::Area);
+            let door = areas.rooms(area_id).is_some_and(|rooms| rooms.is_door(id));
+            let room = ground.and_then(|g| g.room_of_parts(id, object, place, in_area, model, None));
+            (id, area_id, door, in_area, room)
+        };
+        let _ = (id, area_id);
+        let Ok((_, _, _, has_standing, model, placeable)) = objects.get_mut(drawn.0) else {
+            continue;
+        };
+        if let Some(alpha) = paragon_core::world::objects::placeables::placeable_ai_update_parts(
+            &visibility.0,
+            in_area,
+            door,
+            room,
+            has_standing,
+            model.map(Mut::into_inner),
+            placeable.map(Mut::into_inner),
+        ) {
+            alphas.0.push((entity, alpha));
         }
     }
 }

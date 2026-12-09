@@ -61,7 +61,15 @@ impl Plugin for AimPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<AimArea>().add_systems(
             Update,
-            (take_script_request, perform_on_selected, aim_area.pipe(update_aim))
+            (
+                take_script_request,
+                perform_on_selected,
+                aim_area.pipe(update_aim).run_if(
+                    |input: Option<Res<paragon_core::input::InputState>>, area: Res<AimArea>| {
+                        input.is_some_and(|i| i.aim.aim().is_some()) || area.mark.is_some() || !area.inside.is_empty()
+                    },
+                ),
+            )
                 .chain()
                 .in_set(AimSystems)
                 // The aim is the explore mode's update's (`GameModeExplore::Update` 0x00712F90), after the world pass
