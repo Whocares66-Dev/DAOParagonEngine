@@ -553,11 +553,14 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
                 }
             }
         }
-        // The pause stops while walking. A creature that carries out commands (the hero) has its pause back from them,
+        // The pause stops while walking (once any outgoing crossfade from `ClipSet::play_movement`
+        // finishes). A creature that carries out commands (the hero) has its pause back from them,
         // not from here: its cast, its swing, its stance are not to be stood over by the pause.
         if let Some(pause) = clips.pause {
             if walking || strafing {
-                player.stop(pause);
+                if !is_releasing(transitions.as_deref(), pause) {
+                    player.stop(pause);
+                }
             } else if !has_performer && !player.is_playing_animation(pause) {
                 player.play(pause).repeat();
             }
@@ -1077,5 +1080,38 @@ mod strafe_and_stance_handoff_tests {
         assert_eq!(rig.transitions.main(), Some(node(PAUSE_EXP)));
         assert!(!rig.player.is_playing_animation(node(WALK_EXP)));
         assert!(!rig.player.is_playing_animation(node(RUN_CBT)));
+    }
+
+    /// A walking exploring NPC (`running = false`, out of combat) must keep its walk cycle playing
+    /// as `ClipSet::main` rather than having `play_loops` stop it as an alternate-stance node, and
+    /// must smoothly crossfade out of pause (`is_releasing`) instead of abruptly stopping pause.
+    #[test]
+    fn walking_npc_plays_walk_cycle_and_crossfades_out_of_pause() {
+        let mut rig = Rig::new(false);
+        rig.transitions
+            .play(
+                &mut rig.rows,
+                &mut rig.player,
+                PAUSE_ROW,
+                node(PAUSE_EXP),
+                std::time::Duration::ZERO,
+            )
+            .repeat();
+        rig.controller.set_state(Motion::Moving);
+        rig.controller.running = false;
+
+        rig.step_loops(false, false, 1.54, forward_flags());
+        assert_eq!(rig.rows.current(), MOVEMENT_ANIMATION);
+        assert_eq!(rig.transitions.main(), Some(node(WALK_EXP)));
+        assert!(rig.player.is_playing_animation(node(WALK_EXP)));
+        assert!(
+            rig.transitions.is_releasing(node(PAUSE_EXP)) && rig.player.is_playing_animation(node(PAUSE_EXP)),
+            "outgoing pause blends out over MOVE_BLEND rather than snapping off on frame 0"
+        );
+
+        // Stepping again while walking keeps the walk cycle alive.
+        rig.step_loops(false, false, 1.54, forward_flags());
+        assert_eq!(rig.transitions.main(), Some(node(WALK_EXP)));
+        assert!(rig.player.is_playing_animation(node(WALK_EXP)));
     }
 }

@@ -430,7 +430,7 @@ impl<N> MovementController<N> {
         previous_target: f32,
     ) -> bool {
         let mut began = false;
-        if setting_off {
+        if setting_off || (self.anim.mode().kind() == AnimMode::Idle && self.speed > 0.0) {
             let remaining = self.distance_to_end(start);
             began |= self.enter_start(animation, remaining, pace);
         }
@@ -527,6 +527,7 @@ mod drop_walk_idle_tests {
 
     #[derive(Default)]
     struct Spy {
+        enter_start_calls: usize,
         enter_idle_calls: usize,
     }
 
@@ -559,6 +560,7 @@ mod drop_walk_idle_tests {
             0
         }
         fn enter_start(&mut self, _: &mut MovementController<u32>, _: f32, _: f32) -> Option<Held<u32>> {
+            self.enter_start_calls += 1;
             None
         }
         fn enter_stop(&mut self, _: &MovementController<u32>, _: f32) -> Option<Held<u32>> {
@@ -613,5 +615,52 @@ mod drop_walk_idle_tests {
         assert_eq!(anim.mode(), &Mode::Motion);
         assert!(anim.set_combat(true).is_none());
         assert_eq!(anim.mode(), &Mode::Motion);
+    }
+
+    /// A creature that begins walking while undrawn (`update(&mut frame, None)` -> `Motion::Moving`,
+    /// `Mode::Idle`) must invoke `enter_start` and enter `Mode::Motion` on its first drawn frame so
+    /// it takes over `MOVEMENT_ANIMATION` instead of sliding in its previous ambient/idle pose.
+    #[test]
+    fn undrawn_walk_entering_view_enters_motion_mode() {
+        let mut controller = MovementController::<u32> {
+            path: vec![Vec3::ZERO, Vec3::new(0.0, 10.0, 0.0)],
+            next: 1,
+            walk_speed: 1.54,
+            run_speed: 6.0,
+            ..Default::default()
+        };
+        let aim = |_: Vec3| None;
+        let mut undrawn = Frame {
+            ms: 100,
+            position: Vec3::ZERO,
+            orientation: Vec3::Y,
+            ground_normal: Vec3::Z,
+            pace: 1.54,
+            in_combat: false,
+            drawn: false,
+            aim: &aim,
+        };
+        controller.update(&mut undrawn, None);
+        assert_eq!(controller.motion, Motion::Moving);
+        assert_eq!(controller.anim.mode().kind(), AnimMode::Idle);
+
+        let mut drawn = Frame {
+            ms: 16,
+            position: undrawn.position,
+            orientation: controller.orientation,
+            ground_normal: Vec3::Z,
+            pace: 1.54,
+            in_combat: false,
+            drawn: true,
+            aim: &aim,
+        };
+        let mut spy = Spy::default();
+        controller.update(&mut drawn, Some(&mut spy));
+        assert_eq!(spy.enter_start_calls, 1);
+        assert_eq!(controller.anim.mode(), &Mode::Motion);
+
+        // Subsequent drawn frames stay in Mode::Motion without re-entering start.
+        controller.update(&mut drawn, Some(&mut spy));
+        assert_eq!(spy.enter_start_calls, 1);
     }
 }

@@ -129,7 +129,7 @@ pub(in crate::scripting) fn stance(
             performer.walk = to.walk;
             performer.run = to.run;
         }
-        if walker.walk.is_some() {
+        if walker.walk.is_some() || walker.run.is_some() {
             walker.walk = to.walk.map(|(node, _)| node);
             walker.run = to.run.map(|(node, _)| node);
             walker.pause = Some(to.pause);

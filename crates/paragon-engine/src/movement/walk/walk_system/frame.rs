@@ -634,9 +634,9 @@ fn run_controller_update(
         rows,
         root,
         clips: MoveClips {
-            walk: *walk,
-            run: *run,
-            pause: *pause,
+            walk: walk.or_else(|| performer.and_then(|p| p.walk.map(|(n, _)| n))),
+            run: run.or_else(|| performer.and_then(|p| p.run.map(|(n, _)| n))),
+            pause: pause.or_else(|| performer.map(|p| p.pause)),
             run_lean: *run_lean,
         },
         strafe_clips: *strafe_clips,

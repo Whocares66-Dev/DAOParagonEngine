@@ -373,6 +373,8 @@ impl Drawing<'_, '_, '_, '_> {
                     orientation: crate::vector::orientation_of(turn),
                     ..Default::default()
                 },
+                walk: walk_at.map(|i| nodes[i]),
+                pause: Some(pause_node),
                 run: run_at.map(|i| nodes[i]),
                 run_lean: lean_at.map(|(l, r)| (nodes[l], nodes[r])),
                 strafe: strafe_at
@@ -382,7 +384,6 @@ impl Drawing<'_, '_, '_, '_> {
                         speed,
                         clip_speed: moves.anim_strafe_speed,
                     }),
-                ..Walker::default()
             },
         ));
         // Its head and eyes turned toward what it looks at (lookat.rs), where its trees have the clips.
