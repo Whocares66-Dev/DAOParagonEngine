@@ -418,12 +418,14 @@ fn active_dao_dof_in_steps(steps: &[PlannedStep]) -> Option<DaoDofParams> {
     })
 }
 
-/// Converts DAO's authored `da_dof` focus parameters into Bevy's physical [`DepthOfField`] lens model.
-pub fn dof_from_dao_params(params: DaoDofParams, mode: DepthOfFieldMode) -> Option<DepthOfField> {
-    // Full-frame 35mm sensor height (24mm); paired with DAO's ~45-degree FOV yields a ~29mm lens.
-    const SENSOR_HEIGHT: f32 = 0.024;
-    const REF_FOCAL_LENGTH: f32 = 0.029;
-    const REF_VIEWPORT_HEIGHT: f32 = 720.0;
+/// Converts DAO's authored `da_dof` focus parameters into Bevy's physical [`DepthOfField`] lens model,
+/// using the active camera's vertical `fov_radians` so telephoto cutscene lenses match DAO's sharp zone.
+pub fn dof_from_dao_params(params: DaoDofParams, mode: DepthOfFieldMode, fov_radians: f32) -> Option<DepthOfField> {
+    // Super 35 cinema sensor (18.66mm), matching Bevy's `DepthOfField` default.
+    const SENSOR_HEIGHT: f32 = 0.01866;
+    const REF_VIEWPORT_HEIGHT: f32 = 1080.0;
+    // Maximum CoC (in 1080p pixels) allowed at the boundary of DAO's `fFocalRadius` sharp zone.
+    const SHARP_ZONE_EDGE_COC_PX: f32 = 1.25;
 
     if !params.max_blur.is_finite()
         || params.max_blur <= 0.001
@@ -433,17 +435,35 @@ pub fn dof_from_dao_params(params: DaoDofParams, mode: DepthOfFieldMode) -> Opti
         return None;
     }
 
-    let focus = params.focus_distance.max(0.25);
-    let max_blur = params.max_blur.clamp(0.05, 1.0);
-    let far_distance = (focus + params.focal_radius.max(0.0) + params.far_fade.max(0.25)).max(focus + 0.25);
+    let fov = fov_radians.clamp(0.1, 2.5);
+    let focal_length = 0.5 * SENSOR_HEIGHT / (0.5 * fov).tan();
 
-    // Solve Bevy's CoC formula at `far_distance` so full DAO blur maps to ~14px CoC at 720p.
-    let coc_fraction = (far_distance - focus) / (far_distance * (focus - REF_FOCAL_LENGTH).max(0.1));
-    let target_coc_px = 14.0 * max_blur;
-    let aperture_f_stops = ((REF_FOCAL_LENGTH * REF_FOCAL_LENGTH / SENSOR_HEIGHT) * coc_fraction * REF_VIEWPORT_HEIGHT
-        / target_coc_px)
-        .clamp(0.7, 16.0);
-    let max_coc_diameter = (28.0 * max_blur).clamp(6.0, 32.0);
+    let raw_focus = params.focus_distance.max(0.25);
+    let radius = params.focal_radius.max(0.0);
+    let max_blur = params.max_blur.clamp(0.05, 1.0);
+
+    // Center focus inside DAO's sharp interval `[max(0.5, focus - radius), focus + radius]`
+    // so cutscenes with `focus < radius` keep foreground subjects sharp.
+    let near_sharp = (raw_focus - radius).max(0.5);
+    let far_sharp = (raw_focus + radius).max(near_sharp + 0.1);
+    let focus = 0.5 * (near_sharp + far_sharp);
+    let half_sharp = 0.5 * (far_sharp - near_sharp);
+    let far_distance = (far_sharp + params.far_fade.max(0.5)).max(focus + 0.5);
+
+    let lens_factor = (focal_length * focal_length / SENSOR_HEIGHT) * REF_VIEWPORT_HEIGHT;
+    let denom_focus = (focus - focal_length).max(0.1);
+
+    // Target gentle cinematic blur (~9px at 1080p) at `far_distance`, while stopping down enough
+    // to keep DAO's entire `fFocalRadius` sharp zone crisp even on narrow telephoto cutscene lenses.
+    let far_coc_fraction = (far_distance - focus) / (far_distance * denom_focus);
+    let target_far_coc_px = 9.0 * max_blur;
+    let aperture_for_far = lens_factor * far_coc_fraction / target_far_coc_px;
+
+    let edge_coc_fraction = half_sharp / (far_sharp * denom_focus);
+    let aperture_for_sharp_zone = lens_factor * edge_coc_fraction / SHARP_ZONE_EDGE_COC_PX;
+
+    let aperture_f_stops = aperture_for_far.max(aperture_for_sharp_zone).clamp(2.0, 64.0);
+    let max_coc_diameter = (16.0 * max_blur).clamp(4.0, 18.0);
     let max_depth = if params.focal_plane.is_finite() && params.focal_plane > focus + 1.0 {
         params.focal_plane.min(200.0)
     } else {
@@ -487,24 +507,32 @@ fn sync_bevy_dof(
     mut commands: Commands,
     enhancements: Res<GraphicsEnhancements>,
     effects: Option<Res<FrameEffects>>,
-    cameras: Query<(Entity, Has<DepthOfField>), With<PathCamera>>,
+    cameras: Query<(Entity, Has<DepthOfField>, Option<&Projection>), With<PathCamera>>,
     added: Query<Entity, Added<PathCamera>>,
     mut last_applied: Local<Option<AppliedDofKey>>,
 ) {
+    let fov_radians = cameras
+        .iter()
+        .find_map(|(_, _, projection)| match projection {
+            Some(Projection::Perspective(p)) => Some(p.fov),
+            _ => None,
+        })
+        .unwrap_or(std::f32::consts::FRAC_PI_4);
+
     let desired = enhancements.dof.bevy_mode().and_then(|mode| {
         if let Some(ov) = enhancements.dof_override {
             Some(DepthOfField {
                 mode,
                 focal_distance: ov.focal_distance.max(0.1),
-                sensor_height: 0.024,
-                aperture_f_stops: ov.aperture_f_stops.clamp(0.5, 32.0),
+                sensor_height: 0.01866,
+                aperture_f_stops: ov.aperture_f_stops.clamp(0.5, 64.0),
                 max_circle_of_confusion_diameter: ov.max_circle_of_confusion_diameter.clamp(4.0, 64.0),
                 max_depth: ov.max_depth.max(1.0),
             })
         } else {
             let plan = effects.as_ref()?.plan();
             let params = active_dao_dof_in_steps(&plan.steps)?;
-            dof_from_dao_params(params, mode)
+            dof_from_dao_params(params, mode, fov_radians)
         }
     });
 
@@ -514,7 +542,7 @@ fn sync_bevy_dof(
     }
     *last_applied = key;
 
-    for (entity, has_dof) in &cameras {
+    for (entity, has_dof, _) in &cameras {
         match desired {
             Some(dof) => {
                 commands.entity(entity).insert(dof);
@@ -572,7 +600,7 @@ mod tests {
             focal_plane: 100.0,
             max_blur: 0.0,
         };
-        assert!(dof_from_dao_params(inactive, DepthOfFieldMode::Bokeh).is_none());
+        assert!(dof_from_dao_params(inactive, DepthOfFieldMode::Bokeh, std::f32::consts::FRAC_PI_4).is_none());
 
         let dialogue = DaoDofParams {
             far_fade: 4.0,
@@ -581,12 +609,30 @@ mod tests {
             focal_plane: 100.0,
             max_blur: 0.8,
         };
-        let dof = dof_from_dao_params(dialogue, DepthOfFieldMode::Bokeh).expect("active dialogue dof");
+        let dof = dof_from_dao_params(dialogue, DepthOfFieldMode::Bokeh, std::f32::consts::FRAC_PI_4)
+            .expect("active dialogue dof");
         assert_eq!(dof.mode, DepthOfFieldMode::Bokeh);
         assert_eq!(dof.focal_distance, 2.0);
-        assert!((0.7..=16.0).contains(&dof.aperture_f_stops));
-        assert!((6.0..=32.0).contains(&dof.max_circle_of_confusion_diameter));
+        assert!((2.0..=64.0).contains(&dof.aperture_f_stops));
+        assert!((4.0..=18.0).contains(&dof.max_circle_of_confusion_diameter));
         assert_eq!(dof.max_depth, 100.0);
+
+        // Telephoto cutscene lens stops down proportionally so the sharp zone does not collapse.
+        let tele = dof_from_dao_params(dialogue, DepthOfFieldMode::Bokeh, 0.35).expect("telephoto dof");
+        assert!(tele.aperture_f_stops > dof.aperture_f_stops * 2.0);
+
+        // Wide sharp-zone cutscene (`focus < radius`) centers focus inside `[0.5, focus + radius]`.
+        let wide_zone = DaoDofParams {
+            far_fade: 8.0,
+            focus_distance: 1.0,
+            focal_radius: 4.0,
+            focal_plane: 100.0,
+            max_blur: 0.8,
+        };
+        let wide_dof =
+            dof_from_dao_params(wide_zone, DepthOfFieldMode::Gaussian, std::f32::consts::FRAC_PI_4).expect("wide dof");
+        assert!((wide_dof.focal_distance - 2.75).abs() < 1e-4);
+        assert!(wide_dof.aperture_f_stops > 2.0);
     }
 
     #[test]

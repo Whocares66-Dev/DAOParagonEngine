@@ -175,12 +175,20 @@ fn frame_effects_run_before_bevy_dithering_and_ui() {
 fn frame_effects_run_after_bevy_bloom_and_before_tonemapping() {
     use bevy::ecs::schedule::IntoSystemSet;
 
+    fn depth_of_field() {}
+
     let mut schedule = Schedule::new(Core3d);
+    schedule.add_build_pass(OrderFrameEffectsAfterDof);
+    // Register `frame_effects` BEFORE `depth_of_field` to prove the build pass enforces the edge
+    // regardless of insertion order.
     schedule.add_systems((
+        frame_effect_systems(),
         bevy::post_process::bloom::bloom
             .before(tonemapping)
             .in_set(Core3dSystems::PostProcess),
-        frame_effect_systems(),
+        depth_of_field
+            .after(bevy::post_process::bloom::bloom)
+            .before(tonemapping),
         tonemapping.in_set(Core3dSystems::PostProcess),
         bevy::ui_render::ui_pass.after(Core3dSystems::PostProcess),
     ));
@@ -194,10 +202,11 @@ fn frame_effects_run_after_bevy_bloom_and_before_tonemapping() {
             .unwrap()
     };
     let bloom = index(bevy::post_process::bloom::bloom.into_system_set().intern());
+    let dof = index(depth_of_field.into_system_set().intern());
     let scene = index(frame_effects.into_system_set().intern());
     let tone = index(tonemapping.into_system_set().intern());
     let ui = index(bevy::ui_render::ui_pass.into_system_set().intern());
-    assert!(bloom < scene && scene < tone && tone < ui);
+    assert!(bloom < dof && dof < scene && scene < tone && tone < ui);
 }
 
 #[test]

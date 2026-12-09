@@ -17,14 +17,20 @@ use crate::render::frame::FramePlan;
 use bevy::asset::embedded_asset;
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::core_pipeline::tonemapping::tonemapping;
-use bevy::ecs::schedule::ScheduleConfigs;
+use bevy::ecs::schedule::graph::DiGraph;
+use bevy::ecs::schedule::{
+    FlattenedDependencies, NodeId, ScheduleBuildError, ScheduleBuildPass, ScheduleConfigs, ScheduleGraph, SystemKey,
+    SystemSetKey,
+};
 use bevy::ecs::system::BoxedSystem;
+use bevy::platform::hash::FixedHasher;
 use bevy::prelude::*;
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
 use bevy::render::render_resource::{Extent3d, TextureFormat, TextureView};
 use bevy::render::renderer::{RenderDevice, RenderQueue};
 use bevy::render::view::ViewTarget;
 use bevy::render::{ExtractSchedule, Render, RenderApp, RenderStartup, RenderSystems};
+use indexmap::IndexSet;
 use paragon_core::rendering::frame_effects::effect_file::TargetSize;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -150,7 +156,56 @@ impl Plugin for FrameDrawPlugin {
                     prepare_frame.in_set(RenderSystems::PrepareResources),
                 ),
             )
+            .edit_schedule(Core3d, |schedule| {
+                schedule.add_build_pass(OrderFrameEffectsAfterDof);
+            })
             .add_systems(Core3d, frame_effect_systems());
+    }
+}
+
+/// Orders `frame_effects` strictly after Bevy's `pub(crate)` `depth_of_field` system in `Core3d`.
+///
+/// Bevy 0.20 schedules `depth_of_field` `.after(bloom).before(tonemapping)` without exposing the
+/// system symbol publicly. Without an explicit DAG edge, `Core3d`'s multithreaded executor can run
+/// `depth_of_field` and `frame_effects` concurrently, racing on `ViewTarget`'s ping-pong buffer
+/// and causing per-frame flickering between graded and un-graded frames.
+#[derive(Debug)]
+pub(super) struct OrderFrameEffectsAfterDof;
+
+impl ScheduleBuildPass for OrderFrameEffectsAfterDof {
+    type EdgeOptions = ();
+
+    fn add_dependency(&mut self, _: NodeId, _: NodeId, _: Option<&Self::EdgeOptions>) {}
+
+    fn collapse_set(
+        &mut self,
+        _: SystemSetKey,
+        _: &IndexSet<SystemKey, FixedHasher>,
+        _: &DiGraph<NodeId>,
+    ) -> impl Iterator<Item = (NodeId, NodeId)> {
+        std::iter::empty()
+    }
+
+    fn build(
+        &mut self,
+        _: &mut World,
+        graph: &mut ScheduleGraph,
+        mut dependency_flattened: FlattenedDependencies<'_>,
+    ) -> Result<(), ScheduleBuildError> {
+        let mut dof = None;
+        let mut effects = None;
+        for (key, system, _) in graph.systems.iter() {
+            let name = system.name();
+            if name.ends_with("::depth_of_field") {
+                dof = Some(key);
+            } else if name.ends_with("::frame_effects") {
+                effects = Some(key);
+            }
+        }
+        if let (Some(dof), Some(effects)) = (dof, effects) {
+            dependency_flattened.add_edge(dof, effects);
+        }
+        Ok(())
     }
 }
 
