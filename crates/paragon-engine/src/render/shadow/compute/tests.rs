@@ -244,63 +244,67 @@ fn fragment(@location(0) p: vec3<f32>) -> @location(0) vec4<f32> {
         "shaders/shadow_caller.wesl",
     );
     for shader in [caller, static_mesh] {
-        for blur in [false, true] {
-            let wgsl = cache
-                .get(
-                    0,
-                    shader,
-                    &[
-                        ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3),
-                        ShaderDefVal::Bool("SHADOW_NEAR_BLUR".into(), blur),
-                    ],
+        for enhanced in [false, true] {
+            for blur in [false, true] {
+                let wgsl = cache
+                    .get(
+                        0,
+                        shader,
+                        &[
+                            ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3),
+                            ShaderDefVal::Bool("SHADOW_NEAR_BLUR".into(), blur),
+                            ShaderDefVal::Bool("ENHANCED_SHADOWS".into(), enhanced),
+                        ],
+                    )
+                    .unwrap();
+                let module =
+                    naga::front::wgsl::parse_str(&wgsl).unwrap_or_else(|err| panic!("{}", err.emit_to_string(&wgsl)));
+                if shader == static_mesh {
+                    assert_eq!(wgsl.contains("sun_shadow_prefiltered"), blur);
+                    assert_eq!(wgsl.contains("pcf_vogel_16"), enhanced);
+                    let binding_type = |binding| {
+                        module.global_variables.iter().find_map(|(_, var)| {
+                            (var.binding == Some(naga::ResourceBinding { group: 3, binding }))
+                                .then_some(&module.types[var.ty].inner)
+                        })
+                    };
+                    for binding in 15..=17 {
+                        assert!(matches!(
+                            binding_type(binding),
+                            Some(naga::TypeInner::Array {
+                                size: naga::ArraySize::Dynamic,
+                                ..
+                            })
+                        ));
+                    }
+                    if blur {
+                        assert!(matches!(
+                            binding_type(18),
+                            Some(naga::TypeInner::Image {
+                                dim: naga::ImageDimension::D2,
+                                arrayed: false,
+                                class: naga::ImageClass::Sampled {
+                                    kind: naga::ScalarKind::Float,
+                                    multi: false
+                                },
+                            })
+                        ));
+                        assert_eq!(binding_type(19), Some(&naga::TypeInner::Sampler { comparison: false }));
+                    }
+                }
+                let info = Validator::new(ValidationFlags::all(), Capabilities::empty())
+                    .validate(&module)
+                    .unwrap();
+                spv::write_vec(&module, &info, &spv::Options::default(), None).unwrap();
+                let (_, translation) = msl::write_string(
+                    &module,
+                    &info,
+                    &msl::Options::default(),
+                    &msl::PipelineOptions::default(),
                 )
                 .unwrap();
-            let module =
-                naga::front::wgsl::parse_str(&wgsl).unwrap_or_else(|err| panic!("{}", err.emit_to_string(&wgsl)));
-            if shader == static_mesh {
-                assert_eq!(wgsl.contains("sun_shadow_prefiltered"), blur);
-                let binding_type = |binding| {
-                    module.global_variables.iter().find_map(|(_, var)| {
-                        (var.binding == Some(naga::ResourceBinding { group: 3, binding }))
-                            .then_some(&module.types[var.ty].inner)
-                    })
-                };
-                for binding in 15..=17 {
-                    assert!(matches!(
-                        binding_type(binding),
-                        Some(naga::TypeInner::Array {
-                            size: naga::ArraySize::Dynamic,
-                            ..
-                        })
-                    ));
-                }
-                if blur {
-                    assert!(matches!(
-                        binding_type(18),
-                        Some(naga::TypeInner::Image {
-                            dim: naga::ImageDimension::D2,
-                            arrayed: false,
-                            class: naga::ImageClass::Sampled {
-                                kind: naga::ScalarKind::Float,
-                                multi: false
-                            },
-                        })
-                    ));
-                    assert_eq!(binding_type(19), Some(&naga::TypeInner::Sampler { comparison: false }));
-                }
+                assert!(translation.entry_point_names[0].is_ok());
             }
-            let info = Validator::new(ValidationFlags::all(), Capabilities::empty())
-                .validate(&module)
-                .unwrap();
-            spv::write_vec(&module, &info, &spv::Options::default(), None).unwrap();
-            let (_, translation) = msl::write_string(
-                &module,
-                &info,
-                &msl::Options::default(),
-                &msl::PipelineOptions::default(),
-            )
-            .unwrap();
-            assert!(translation.entry_point_names[0].is_ok());
         }
     }
 }

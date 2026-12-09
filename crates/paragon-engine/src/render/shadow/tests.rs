@@ -39,6 +39,67 @@ fn the_suns_maps_reach_further_by_the_cameras_float() {
 }
 
 #[test]
+fn enhanced_shadow_modes_scale_map_size_reaches_and_shader_defs() {
+    let mut app = App::new();
+    let mut shaders = Assets::<Shader>::default();
+    let lib = shaders.add(Shader::from_wesl("", "dao_shadow.wesl"));
+    app.insert_resource(Quality(ShadowMaps::default()))
+        .insert_resource(GraphicsEnhancements {
+            shadows: ShadowMode::Enhanced2048,
+            ..default()
+        })
+        .insert_resource(ShadowLibrary(lib.clone()))
+        .insert_resource(shaders)
+        .insert_resource(DirectionalLightShadowMap { size: SIDE })
+        .init_resource::<Reach>()
+        .init_resource::<SplitBlend>()
+        .add_systems(Update, (apply, far_reach).chain());
+
+    let sun = app
+        .world_mut()
+        .spawn((
+            DirectionalLight {
+                shadow_maps_enabled: true,
+                ..default()
+            },
+            CascadeShadowConfig::default(),
+            VanillaSun { going: Vec3::NEG_Z },
+        ))
+        .id();
+
+    app.update();
+    assert_eq!(app.world().resource::<DirectionalLightShadowMap>().size, 2048);
+    assert_eq!(
+        app.world().get::<CascadeShadowConfig>(sun).unwrap().bounds,
+        [18.0, 60.0]
+    );
+    assert_eq!(
+        app.world().resource::<Assets<Shader>>().get(&lib).unwrap().shader_defs,
+        shadow_defs(false, true)
+    );
+
+    app.world_mut().resource_mut::<GraphicsEnhancements>().shadows = ShadowMode::Ultra4096;
+    app.update();
+    assert_eq!(app.world().resource::<DirectionalLightShadowMap>().size, 4096);
+    assert_eq!(
+        app.world().get::<CascadeShadowConfig>(sun).unwrap().bounds,
+        [20.0, 75.0]
+    );
+
+    app.world_mut().resource_mut::<GraphicsEnhancements>().shadows = ShadowMode::Vanilla;
+    app.update();
+    assert_eq!(app.world().resource::<DirectionalLightShadowMap>().size, 1024);
+    assert_eq!(
+        app.world().get::<CascadeShadowConfig>(sun).unwrap().bounds,
+        [NEAR_REACH, FAR_REACH]
+    );
+    assert_eq!(
+        app.world().resource::<Assets<Shader>>().get(&lib).unwrap().shader_defs,
+        shadow_defs(true, false)
+    );
+}
+
+#[test]
 fn the_cascade_spans_whole_metres_with_the_sun_side_at_one() {
     let axes = [Vec3::X, Vec3::Y, Vec3::Z];
     let casters = caster_bounds(Vec3::new(0.2, -1.4, 2.0), Vec3::new(1.5, 0.1, 4.0), true);

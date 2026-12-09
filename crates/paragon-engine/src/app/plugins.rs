@@ -90,6 +90,7 @@ pub(super) fn add_game_plugins(app: &mut App, game: &std::path::Path) {
     app.add_plugins(render::distortion_mask::DistortionMaskPlugin)
         .add_plugins(render::dynamic_mesh::DynamicMeshPlugin)
         .add_plugins(mods::ModsHostPlugin)
+        .add_plugins(render::enhancements::GraphicsEnhancementsPlugin)
         .add_plugins((
             FreeCameraPlugin,
             audio::audio_device::AudioDevicePlugin,

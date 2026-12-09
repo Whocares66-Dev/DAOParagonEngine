@@ -1,5 +1,6 @@
-use super::plan::linearize_bloom_brightness;
+use super::plan::{linearize_bloom_brightness, strip_replaced_effects};
 use super::*;
+use crate::render::enhancements::{BloomMode, DofMode};
 use paragon_core::rendering::frame_effects::{PlannedStep, PlannedValue};
 
 #[test]
@@ -168,6 +169,83 @@ fn frame_effects_run_before_bevy_dithering_and_ui() {
         .unwrap();
     assert_eq!(postprocess.len(), 2);
     assert!(scene < tone && tone < ui);
+}
+
+#[test]
+fn frame_effects_run_after_bevy_bloom_and_before_tonemapping() {
+    use bevy::ecs::schedule::IntoSystemSet;
+
+    let mut schedule = Schedule::new(Core3d);
+    schedule.add_systems((
+        bevy::post_process::bloom::bloom
+            .before(tonemapping)
+            .in_set(Core3dSystems::PostProcess),
+        frame_effect_systems(),
+        tonemapping.in_set(Core3dSystems::PostProcess),
+        bevy::ui_render::ui_pass.after(Core3dSystems::PostProcess),
+    ));
+    schedule.initialize(&mut World::new()).expect("valid Core3d schedule");
+    let index = |set| {
+        let systems = schedule.graph().systems_in_set(set).unwrap();
+        schedule
+            .systems()
+            .unwrap()
+            .position(|(key, _)| systems.contains(&key))
+            .unwrap()
+    };
+    let bloom = index(bevy::post_process::bloom::bloom.into_system_set().intern());
+    let scene = index(frame_effects.into_system_set().intern());
+    let tone = index(tonemapping.into_system_set().intern());
+    let ui = index(bevy::ui_render::ui_pass.into_system_set().intern());
+    assert!(bloom < scene && scene < tone && tone < ui);
+}
+
+#[test]
+fn strip_replaced_effects_removes_only_replaced_bloom_and_dof_draws() {
+    use paragon_core::rendering::frame_effects::PlannedDraw;
+    use paragon_core::rendering::frame_effects::effect_file::{Surface, Texture};
+
+    let draw_of = |entry: &str| {
+        let semantic = SEMANTICS.iter().position(|s| s.entry == entry).unwrap();
+        PlannedStep::Draw(PlannedDraw {
+            semantic,
+            into: Surface::BackBuffer,
+            inputs: [Texture::None, Texture::None],
+            values: Vec::new(),
+        })
+    };
+    let make_plan = || FramePlan {
+        steps: vec![
+            PlannedStep::Copy {
+                source: Surface::BackBuffer,
+                destination: Surface::BackBuffer,
+            },
+            draw_of("bloom_mask"),
+            draw_of("bloom_comp"),
+            draw_of("grade"),
+            draw_of("dof_downsample"),
+            draw_of("dof_compose"),
+            draw_of("color_fade"),
+        ],
+        ..default()
+    };
+
+    let mut vanilla = make_plan();
+    strip_replaced_effects(&mut vanilla, BloomMode::Vanilla, DofMode::Vanilla);
+    assert_eq!(vanilla.steps.len(), 7);
+
+    let mut enhanced = make_plan();
+    strip_replaced_effects(&mut enhanced, BloomMode::Natural, DofMode::Bokeh);
+    let kept_entries: Vec<&str> = enhanced
+        .steps
+        .iter()
+        .filter_map(|step| match step {
+            PlannedStep::Draw(draw) => Some(SEMANTICS[draw.semantic].entry),
+            PlannedStep::Copy { .. } => None,
+        })
+        .collect();
+    assert_eq!(kept_entries, vec!["grade", "color_fade"]);
+    assert!(matches!(enhanced.steps[0], PlannedStep::Copy { .. }));
 }
 
 #[test]

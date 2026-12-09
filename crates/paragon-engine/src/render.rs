@@ -8,6 +8,7 @@ pub(crate) mod distortion_mask;
 pub mod dof;
 pub(crate) mod draw_order;
 pub(crate) mod dynamic_mesh;
+pub mod enhancements;
 pub mod frame;
 pub(crate) mod frame_draw;
 pub(crate) mod frame_space;

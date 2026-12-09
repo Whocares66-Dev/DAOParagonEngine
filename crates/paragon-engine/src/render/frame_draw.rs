@@ -155,7 +155,10 @@ impl Plugin for FrameDrawPlugin {
 }
 
 fn frame_effect_systems() -> ScheduleConfigs<BoxedSystem> {
-    frame_effects.before(tonemapping).in_set(Core3dSystems::PostProcess)
+    frame_effects
+        .after(bevy::post_process::bloom::bloom)
+        .before(tonemapping)
+        .in_set(Core3dSystems::PostProcess)
 }
 #[path = "frame/targets.rs"]
 mod targets;

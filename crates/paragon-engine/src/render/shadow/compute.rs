@@ -1,6 +1,7 @@
 //! Prefilter the near cascade's cover between Bevy's shadow and main passes.
 
 use super::{Quality, apply};
+use crate::render::enhancements::{GraphicsEnhancements, ShadowMode};
 use crate::render::material::{static_mesh::DaoStatic, terrain::DaoTerrain, tree::DaoTree};
 use bevy::asset::{AssetEventSystems, uuid_handle};
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
@@ -65,11 +66,13 @@ fn update_settings(
     mut settings: ResMut<BlurSettings>,
     map: Res<DirectionalLightShadowMap>,
     quality: Res<Quality>,
+    enhancements: Option<Res<GraphicsEnhancements>>,
     mut terrain: ResMut<Assets<DaoTerrain>>,
     mut trees: ResMut<Assets<DaoTree>>,
     mut statics: ResMut<Assets<DaoStatic>>,
 ) {
-    let size = if quality.0.maps().is_some_and(|maps| maps.near_blurred) {
+    let enhanced = enhancements.as_ref().is_some_and(|e| e.shadows != ShadowMode::Vanilla);
+    let size = if !enhanced && quality.0.maps().is_some_and(|maps| maps.near_blurred) {
         map.size as u32
     } else {
         0

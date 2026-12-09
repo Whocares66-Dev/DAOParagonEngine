@@ -67,6 +67,7 @@
 //! (CULL_CW). PARAGON_NO_SUN_SHADOWS leaves them out.
 
 use crate::camera::projection::SplitBlend;
+use crate::render::enhancements::{GraphicsEnhancements, ShadowMode};
 use crate::vector::ToGlam;
 use bevy::asset::embedded_asset;
 use bevy::light::{
@@ -126,14 +127,30 @@ struct ShadowLibrary(Handle<Shader>);
 /// The shadow module's switch for the near map's blur (BlurPartition 0x004518E0). A module's own
 /// shader defs are given to every shader that imports it, so the level's materials all see it.
 const NEAR_BLUR: &str = "SHADOW_NEAR_BLUR";
+/// Switch for the enhanced 16-tap Vogel-disk bilinear PCF shadow path.
+const ENHANCED_SHADOWS: &str = "ENHANCED_SHADOWS";
 
-fn load_library(mut commands: Commands, assets: Res<AssetServer>, quality: Res<Quality>) {
-    let blur = quality.0.maps().is_some_and(|maps| maps.near_blurred);
+fn shadow_defs(blur: bool, enhanced: bool) -> Vec<ShaderDefVal> {
+    vec![
+        ShaderDefVal::Bool(NEAR_BLUR.into(), blur),
+        ShaderDefVal::Bool(ENHANCED_SHADOWS.into(), enhanced),
+    ]
+}
+
+fn load_library(
+    mut commands: Commands,
+    assets: Res<AssetServer>,
+    quality: Res<Quality>,
+    enhancements: Option<Res<GraphicsEnhancements>>,
+) {
+    let maps = quality.0.maps();
+    let enhanced = maps.is_some() && enhancements.as_ref().is_some_and(|e| e.shadows != ShadowMode::Vanilla);
+    let blur = maps.is_some_and(|maps| maps.near_blurred) && !enhanced;
     commands.insert_resource(ShadowLibrary(
         assets
             .load_builder()
             .with_settings(move |settings: &mut ShaderSettings| {
-                settings.shader_defs = vec![ShaderDefVal::Bool(NEAR_BLUR.into(), blur)];
+                settings.shader_defs = shadow_defs(blur, enhanced);
             })
             .load("embedded://paragon_engine/render/shaders/dao_shadow.wesl"),
     ));
@@ -261,11 +278,13 @@ pub struct Reach(pub ShadowReach);
 /// `update_splits_widened`).
 fn far_reach(
     quality: Res<Quality>,
+    enhancements: Option<Res<GraphicsEnhancements>>,
     blend: Res<SplitBlend>,
     mut reach: ResMut<Reach>,
     mut far_writes_taken: Local<u32>,
     mut suns: Query<(&DirectionalLight, &mut CascadeShadowConfig), With<VanillaSun>>,
 ) {
+    let shadow_mode = enhancements.as_ref().map_or(ShadowMode::Vanilla, |e| e.shadows);
     let reaches = quality.0.reaches();
     if *far_writes_taken != quality.0.far_writes() {
         *far_writes_taken = quality.0.far_writes();
@@ -273,10 +292,15 @@ fn far_reach(
     }
     let (level_near, _) = reaches;
     // `Update` (0x00453900): the maps off run no splits (core's `update_frame`).
-    let Some(far) = reach.0.update_frame(level_near, quality.0.enabled()) else {
+    let Some(vanilla_far) = reach.0.update_frame(level_near, quality.0.enabled()) else {
         return;
     };
-    let (near, far) = paragon_core::rendering::shadow_maps::update_splits_widened(level_near, far, blend.0);
+    let (near, far) = match shadow_mode.base_reaches() {
+        Some((enh_near, enh_far)) if level_near > 0.0 => {
+            paragon_core::rendering::shadow_maps::update_splits_widened(enh_near, enh_far.max(vanilla_far), blend.0)
+        }
+        _ => paragon_core::rendering::shadow_maps::update_splits_widened(level_near, vanilla_far, blend.0),
+    };
     for (sun, mut cascades) in &mut suns {
         if sun.shadow_maps_enabled && level_near > 0.0 && cascades.bounds[..] != [near, far] {
             set_reaches(&mut cascades.bounds, near, far);
@@ -292,36 +316,46 @@ fn set_reaches(bounds: &mut Vec<f32>, near: f32, far: f32) {
 /// The maps are the options' size (or there are none).
 fn apply(
     quality: Res<Quality>,
+    enhancements: Option<Res<GraphicsEnhancements>>,
     library: Res<ShadowLibrary>,
     mut shaders: ResMut<Assets<Shader>>,
     mut map: ResMut<DirectionalLightShadowMap>,
     mut suns: Query<(&mut DirectionalLight, &mut CascadeShadowConfig, Ref<VanillaSun>)>,
 ) {
     let maps = quality.0.maps();
+    let shadow_mode = enhancements.as_ref().map_or(ShadowMode::Vanilla, |e| e.shadows);
+    let settings_changed = quality.is_changed() || enhancements.as_ref().is_some_and(DetectChanges::is_changed);
+    let reaches = if maps.is_some() {
+        shadow_mode.base_reaches().unwrap_or_else(|| quality.0.reaches())
+    } else {
+        quality.0.reaches()
+    };
     for (mut sun, mut cascades, vanilla) in &mut suns {
-        if vanilla.is_added() || quality.is_changed() {
+        if vanilla.is_added() || settings_changed {
             if sun.shadow_maps_enabled != maps.is_some() {
                 sun.shadow_maps_enabled = maps.is_some();
             }
             // A level changed while the game runs gives the reaches by the level (`SetDetailLevel` 0x004556E0, tables
             // near 0/5/7/10, far 0/15/20/30, written at 0x00455728); level 0 has no maps.
-            let (near, far) = quality.0.reaches();
+            let (near, far) = reaches;
             if maps.is_some() && near > 0.0 && cascades.bounds[..] != [near, far] {
                 set_reaches(&mut cascades.bounds, near, far);
             }
         }
     }
-    if quality.is_changed() {
-        let blur = maps.is_some_and(|m| m.near_blurred);
-        if shaders.get(&library.0).is_some_and(|shader| {
-            !matches!(shader.shader_defs.as_slice(), [ShaderDefVal::Bool(name, value)] if name == NEAR_BLUR && *value == blur)
-        }) && let Some(mut shader) = shaders.get_mut(&library.0)
+    if settings_changed {
+        let enhanced = maps.is_some() && shadow_mode != ShadowMode::Vanilla;
+        let blur = maps.is_some_and(|m| m.near_blurred) && !enhanced;
+        let expected_defs = shadow_defs(blur, enhanced);
+        if shaders
+            .get(&library.0)
+            .is_some_and(|shader| shader.shader_defs != expected_defs)
+            && let Some(mut shader) = shaders.get_mut(&library.0)
         {
-            shader.shader_defs.clear();
-            shader.shader_defs.push(ShaderDefVal::Bool(NEAR_BLUR.into(), blur));
+            shader.shader_defs = expected_defs;
         }
         // 512 is the side with no maps (0x00455580), as the level 1 and 2 give.
-        let size = maps.map_or(SIDE, |m| m.size);
+        let size = maps.map_or(SIDE, |m| shadow_mode.map_size().unwrap_or(m.size));
         if map.size != size {
             map.size = size;
         }

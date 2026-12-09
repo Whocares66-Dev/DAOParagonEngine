@@ -185,6 +185,7 @@ fn sun_shadow(p: vec3<f32>) -> f32 {
 }
 
 // The same with `single` the fast shader's one tap of each map (see `near_shadow`).
+@if(!ENHANCED_SHADOWS)
 fn sun_shadow_taps(p: vec3<f32>, single: bool) -> f32 {
     // No sun, or the maps off by the options (DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT).
     if (lights.n_directional_lights == 0u || (lights.directional_lights[0].flags & 1u) == 0u) {
@@ -208,6 +209,11 @@ fn sun_shadow_taps(p: vec3<f32>, single: bool) -> f32 {
     return fade * (far_shadow(base + 1, map_place(1u, world), single) - 1.0) + 1.0;
 }
 
+@if(ENHANCED_SHADOWS)
+fn sun_shadow_taps(p: vec3<f32>, single: bool) -> f32 {
+    return sun_shadow_enhanced(p);
+}
+
 // The filtered texture stores just cover. Test the original depth first, as on the legacy path.
 fn near_shadow_prefiltered(layer: i32, at: MapPlace, cover_tex: texture_2d<f32>, cover_sampler: sampler) -> f32 {
     if (depth_at(layer, at.uv) - at.depth >= 0.0) {
@@ -221,6 +227,7 @@ fn near_shadow_prefiltered(layer: i32, at: MapPlace, cover_tex: texture_2d<f32>,
     return saturate(sum * 0.200000003);
 }
 
+@if(!ENHANCED_SHADOWS)
 fn sun_shadow_prefiltered(p: vec3<f32>, cover_tex: texture_2d<f32>, cover_sampler: sampler) -> f32 {
     if (lights.n_directional_lights == 0u || (lights.directional_lights[0].flags & 1u) == 0u) {
         return 1.0;
@@ -249,4 +256,80 @@ fn sun_shadow_prefiltered(p: vec3<f32>, cover_tex: texture_2d<f32>, cover_sample
     let reach = near_reach - far_reach;
     let fade = saturate((reach - d) / (0.25 * reach));
     return fade * (far_shadow(base + 1, map_place(1u, world), false) - 1.0) + 1.0;
+}
+
+@if(ENHANCED_SHADOWS)
+fn sun_shadow_prefiltered(p: vec3<f32>, cover_tex: texture_2d<f32>, cover_sampler: sampler) -> f32 {
+    return sun_shadow_enhanced(p);
+}
+
+// Enhanced 16-tap Vogel-disk bilinear PCF with smooth cascade cross-fade.
+@if(ENHANCED_SHADOWS)
+const VOGEL_TAPS: i32 = 16;
+@if(ENHANCED_SHADOWS)
+const GOLDEN_ANGLE: f32 = 2.39996323;
+@if(ENHANCED_SHADOWS)
+const ENHANCED_SHADOW_BIAS: f32 = 0.0015;
+@if(ENHANCED_SHADOWS)
+const CASCADE_BLEND_WIDTH: f32 = 1.5;
+
+@if(ENHANCED_SHADOWS)
+fn pcf_bilinear_tap(layer: i32, uv: vec2<f32>, depth: f32) -> f32 {
+    if (uv.x <= 0.0 || uv.x >= 1.0 || uv.y <= 0.0 || uv.y >= 1.0) {
+        return 1.0;
+    }
+    let c = corner_of(uv);
+    let t = c.texel;
+    let ref_depth = depth - ENHANCED_SHADOW_BIAS;
+    let s00 = select(0.0, 1.0, stored(layer, t) >= ref_depth);
+    let s10 = select(0.0, 1.0, stored(layer, t + vec2<i32>(1, 0)) >= ref_depth);
+    let s01 = select(0.0, 1.0, stored(layer, t + vec2<i32>(0, 1)) >= ref_depth);
+    let s11 = select(0.0, 1.0, stored(layer, t + vec2<i32>(1, 1)) >= ref_depth);
+    return mix4(s00, s10, s01, s11, c.past);
+}
+
+@if(ENHANCED_SHADOWS)
+fn pcf_vogel_16(layer: i32, at: MapPlace, radius_scale: f32) -> f32 {
+    if (at.uv.x <= 0.0 || at.uv.x >= 1.0 || at.uv.y <= 0.0 || at.uv.y >= 1.0) {
+        return 1.0;
+    }
+    let dims = vec2<f32>(textureDimensions(directional_shadow_textures));
+    let radius_texels = clamp(dims.x / 1024.0, 1.0, 3.0) * radius_scale;
+    let radius_uv = vec2<f32>(radius_texels) / dims;
+    var sum = 0.0;
+    for (var i = 0; i < VOGEL_TAPS; i += 1) {
+        let r = sqrt((f32(i) + 0.5) / f32(VOGEL_TAPS));
+        let theta = f32(i) * GOLDEN_ANGLE;
+        let offset = vec2<f32>(cos(theta), sin(theta)) * radius_uv * r;
+        sum += pcf_bilinear_tap(layer, at.uv + offset, at.depth);
+    }
+    return sum / f32(VOGEL_TAPS);
+}
+
+@if(ENHANCED_SHADOWS)
+fn sun_shadow_enhanced(p: vec3<f32>) -> f32 {
+    if (lights.n_directional_lights == 0u || (lights.directional_lights[0].flags & 1u) == 0u) {
+        return 1.0;
+    }
+    let world = vec4<f32>(p, 1.0);
+    let view_z = dot(
+        vec4<f32>(view.view_from_world[0].z, view.view_from_world[1].z, view.view_from_world[2].z, view.view_from_world[3].z),
+        world,
+    );
+    let sun = &lights.directional_lights[0];
+    let near_reach = (*sun).cascades[0].far_bound;
+    let far_reach = (*sun).cascades[1].far_bound;
+    let base = i32((*sun).depth_texture_base_index);
+    let d = near_reach + view_z;
+    if (d > CASCADE_BLEND_WIDTH) {
+        return pcf_vogel_16(base, map_place(0u, world), 1.45);
+    }
+    let reach = near_reach - far_reach;
+    let fade = saturate((reach - d) / (0.25 * reach));
+    let far_val = fade * (pcf_vogel_16(base + 1, map_place(1u, world), 1.15) - 1.0) + 1.0;
+    if (d > 0.0) {
+        let near_val = pcf_vogel_16(base, map_place(0u, world), 1.45);
+        return mix(far_val, near_val, smoothstep(0.0, CASCADE_BLEND_WIDTH, d));
+    }
+    return far_val;
 }
