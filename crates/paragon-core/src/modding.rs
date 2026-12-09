@@ -1,0 +1,443 @@
+//! First-class modding hooks installed in [`crate::world::World`].
+//!
+//! All hooks have zero overhead when unused: no command gates registered, `damage_scale_multiplier == 1.0`,
+//! `suppress_script_pause == false`, and `EffectClockControl::held == false`.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use bevy_ecs::resource::Resource;
+
+use crate::game::commands::CommandData;
+use crate::world::World;
+use crate::world::game::Data;
+
+/// Where a queued command originated.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum CommandSource {
+    /// Player click, quickbar activation, or direct movement steering.
+    Player,
+    /// NSS script `AddCommand` call (AI, party tactics, auto-attack continuation, plot scripts).
+    Script,
+    /// Engine-internal command queueing (effect animations, weapon draws, jumps, deactivation).
+    #[default]
+    Engine,
+}
+
+/// Decision returned by a [`CommandGate`] when an object attempts to queue a command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CommandDecision {
+    /// Let the command enter the object's queue normally.
+    Allow,
+    /// Refuse the command before it fires `PLAYER_COMMAND_ADDED` or clears existing commands.
+    Block,
+    /// Let the command enter the queue, and hold its spell conjure sub-action until released via
+    /// [`EffectClockControl::release_conjure`].
+    HoldConjure,
+}
+
+/// Synchronous command-queue interceptor called before a command is added to an object's queue.
+pub trait CommandGate: Send + Sync {
+    fn on_command(
+        &self,
+        world: &World,
+        tables: &dyn Data,
+        object: u32,
+        command: &CommandData,
+        source: CommandSource,
+    ) -> CommandDecision;
+}
+
+/// Global gameplay hook state installed in [`World`].
+#[derive(Resource)]
+pub struct ModHooks {
+    gates: Vec<Arc<dyn CommandGate>>,
+    /// When `true`, script `ToggleGamePause` calls are ignored so a mod can own combat pause state.
+    pub suppress_script_pause: bool,
+    /// Damage vulnerability multiplier applied to `GetCreatureProperty(..., 12, TOTAL)` when active
+    /// (`!= 1.0`). Preserves the game's `max(1.0, base)` rule before multiplying.
+    pub damage_scale_multiplier: f32,
+}
+
+impl Default for ModHooks {
+    fn default() -> Self {
+        Self {
+            gates: Vec::new(),
+            suppress_script_pause: false,
+            damage_scale_multiplier: 1.0,
+        }
+    }
+}
+
+impl ModHooks {
+    /// Registers a synchronous command gate. Gates run in registration order; the first non-`Allow`
+    /// verdict wins.
+    pub fn add_command_gate(&mut self, gate: Arc<dyn CommandGate>) {
+        self.gates.push(gate);
+    }
+
+    /// Removes all registered command gates.
+    pub fn clear_command_gates(&mut self) {
+        self.gates.clear();
+    }
+
+    /// Whether any command gate is currently installed.
+    pub fn has_command_gates(&self) -> bool {
+        !self.gates.is_empty()
+    }
+
+    /// Clones the active command gate handles so evaluation can read `&World` without holding a
+    /// borrow on `ModHooks`.
+    pub(crate) fn gates_snapshot(&self) -> Vec<Arc<dyn CommandGate>> {
+        self.gates.clone()
+    }
+
+    /// Applies [`Self::damage_scale_multiplier`] to a `PROPERTY_ATTRIBUTE_DAMAGE_SCALE` read.
+    pub fn apply_damage_scale(&self, base_scale: f32) -> f32 {
+        if self.damage_scale_multiplier == 1.0 || !self.damage_scale_multiplier.is_finite() {
+            return base_scale;
+        }
+        base_scale.max(1.0) * self.damage_scale_multiplier
+    }
+}
+
+/// Record emitted when any object's current command completes, fails, or is cleared.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CommandEndedRecord {
+    pub object: u32,
+    pub kind: i32,
+    pub status: i32,
+    pub ability: i32,
+    pub target: u32,
+    pub player_issued: bool,
+}
+
+/// Record emitted when the engine/script starts or resets a creature ability cooldown.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CooldownSetRecord {
+    pub creature: u32,
+    pub ability: i32,
+    pub item_tag: String,
+    pub duration: f32,
+}
+
+/// Core event ring drained each frame by the mod host into Bevy `Message`s.
+#[derive(Resource, Default, Debug)]
+pub struct ModCoreEvents {
+    command_ended: Vec<CommandEndedRecord>,
+    cooldown_set: Vec<CooldownSetRecord>,
+    game_loaded: bool,
+}
+
+impl ModCoreEvents {
+    pub fn push_command_ended(&mut self, record: CommandEndedRecord) {
+        self.command_ended.push(record);
+    }
+
+    pub fn take_command_ended(&mut self) -> Vec<CommandEndedRecord> {
+        std::mem::take(&mut self.command_ended)
+    }
+
+    pub fn push_cooldown_set(&mut self, record: CooldownSetRecord) {
+        self.cooldown_set.push(record);
+    }
+
+    pub fn take_cooldown_set(&mut self) -> Vec<CooldownSetRecord> {
+        std::mem::take(&mut self.cooldown_set)
+    }
+
+    pub fn mark_game_loaded(&mut self) {
+        self.game_loaded = true;
+    }
+
+    pub fn take_game_loaded(&mut self) -> bool {
+        std::mem::replace(&mut self.game_loaded, false)
+    }
+}
+
+/// Controls temporary effect aging, creature regeneration, and held spell conjures for mods that
+/// manage combat time (such as turn-based combat).
+#[derive(Resource, Default, Debug)]
+pub struct EffectClockControl {
+    held: bool,
+    own_clocks: HashSet<u32>,
+    shared_total_ms: u64,
+    shared_seen_effects: HashMap<u32, u64>,
+    shared_seen_regen: HashMap<u32, u64>,
+    own_effect_ms: HashMap<u32, u32>,
+    own_regen_ms: HashMap<u32, u32>,
+    active_effect_step: Option<(u32, u32)>,
+    held_conjures: HashSet<u32>,
+    release_conjures: HashSet<u32>,
+}
+
+impl EffectClockControl {
+    /// Holds or releases temporary effect aging and regeneration. Releasing clears all per-creature
+    /// clock assignments and held conjures.
+    pub fn set_held(&mut self, held: bool) {
+        if self.held == held {
+            return;
+        }
+        self.held = held;
+        self.shared_total_ms = 0;
+        self.shared_seen_effects.clear();
+        self.shared_seen_regen.clear();
+        self.own_effect_ms.clear();
+        self.own_regen_ms.clear();
+        self.active_effect_step = None;
+        if !held {
+            self.own_clocks.clear();
+            self.held_conjures.clear();
+            self.release_conjures.clear();
+        }
+    }
+
+    pub fn is_held(&self) -> bool {
+        self.held
+    }
+
+    /// Assigns a creature to its own clock (advanced via [`Self::advance_object_ms`]) or returns it
+    /// to the shared round clock (advanced via [`Self::advance_shared_ms`]).
+    pub fn set_own_clock(&mut self, object: u32, own: bool) {
+        if own {
+            self.own_clocks.insert(object);
+        } else {
+            self.own_clocks.remove(&object);
+            self.own_effect_ms.remove(&object);
+            self.own_regen_ms.remove(&object);
+            self.shared_seen_effects.insert(object, self.shared_total_ms);
+            self.shared_seen_regen.insert(object, self.shared_total_ms);
+        }
+    }
+
+    pub fn has_own_clock(&self, object: u32) -> bool {
+        self.own_clocks.contains(&object)
+    }
+
+    /// Advances the shared clock (areas, bystanders, objects not on an own clock) by `ms`.
+    pub fn advance_shared_ms(&mut self, ms: u32) {
+        if self.held && ms > 0 {
+            self.shared_total_ms = self.shared_total_ms.saturating_add(u64::from(ms));
+        }
+    }
+
+    /// Advances one creature's own clock (its temporary effects and regeneration) by `ms`.
+    pub fn advance_object_ms(&mut self, object: u32, ms: u32) {
+        if self.held && ms > 0 {
+            let eff = self.own_effect_ms.entry(object).or_default();
+            *eff = eff.saturating_add(ms);
+            let reg = self.own_regen_ms.entry(object).or_default();
+            *reg = reg.saturating_add(ms);
+        }
+    }
+
+    /// Begins an effect-aging pass for `holder`, consuming its pending step once and caching it for
+    /// any re-entrant [`crate::game::effects::age`] callbacks on the same holder.
+    pub(crate) fn begin_holder_effect_step(&mut self, holder: u32, natural_ms: u32) -> u32 {
+        let step = self.take_effect_step_ms(holder, natural_ms);
+        self.active_effect_step = Some((holder, step));
+        step
+    }
+
+    /// Reads the cached effect-aging step for `holder` during an active pass, or `natural_ms` when
+    /// not held.
+    pub(crate) fn current_holder_effect_step(&self, holder: u32, natural_ms: u32) -> u32 {
+        if !self.held {
+            return natural_ms;
+        }
+        match self.active_effect_step {
+            Some((active, step)) if active == holder => step,
+            _ => 0,
+        }
+    }
+
+    /// Ends the active effect-aging pass for `holder`.
+    pub(crate) fn end_holder_effect_step(&mut self, holder: u32) {
+        if self.active_effect_step.is_some_and(|(active, _)| active == holder) {
+            self.active_effect_step = None;
+        }
+    }
+
+    /// Computes the effect-aging step in milliseconds for `holder` during an update tick.
+    pub(crate) fn take_effect_step_ms(&mut self, holder: u32, natural_ms: u32) -> u32 {
+        if !self.held {
+            return natural_ms;
+        }
+        if self.own_clocks.contains(&holder) {
+            return self.own_effect_ms.remove(&holder).unwrap_or(0);
+        }
+        let seen = self.shared_seen_effects.entry(holder).or_insert(0);
+        let delta = self.shared_total_ms.saturating_sub(*seen);
+        *seen = self.shared_total_ms;
+        u32::try_from(delta).unwrap_or(u32::MAX)
+    }
+
+    /// Computes the regeneration step in milliseconds for `creature` during an update tick.
+    pub(crate) fn take_regen_step_ms(&mut self, creature: u32, natural_ms: f32) -> f32 {
+        if !self.held {
+            return natural_ms;
+        }
+        if self.own_clocks.contains(&creature) {
+            return self.own_regen_ms.remove(&creature).unwrap_or(0) as f32;
+        }
+        let seen = self.shared_seen_regen.entry(creature).or_insert(0);
+        let delta = self.shared_total_ms.saturating_sub(*seen);
+        *seen = self.shared_total_ms;
+        delta as f32
+    }
+
+    /// Holds or releases a caster's spell conjure animation so it waits across turns until paid.
+    pub fn set_conjure_held(&mut self, caster: u32, held: bool) {
+        if held {
+            self.held_conjures.insert(caster);
+            self.release_conjures.remove(&caster);
+        } else {
+            self.held_conjures.remove(&caster);
+            self.release_conjures.remove(&caster);
+        }
+    }
+
+    /// Marks a held conjure ready to complete on its next update step.
+    pub fn release_conjure(&mut self, caster: u32) -> bool {
+        if self.held_conjures.contains(&caster) {
+            self.release_conjures.insert(caster);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn is_conjure_held(&self, caster: u32) -> bool {
+        self.held_conjures.contains(&caster)
+    }
+
+    pub(crate) fn take_conjure_release(&mut self, caster: u32) -> bool {
+        if self.release_conjures.remove(&caster) {
+            self.held_conjures.remove(&caster);
+            true
+        } else {
+            false
+        }
+    }
+}
+
+impl World {
+    pub fn mod_hooks(&self) -> &ModHooks {
+        self.ecs().resource::<ModHooks>()
+    }
+
+    pub fn mod_hooks_mut(&mut self) -> &mut ModHooks {
+        self.ecs_mut().resource_mut::<ModHooks>().into_inner()
+    }
+
+    pub fn mod_core_events(&self) -> &ModCoreEvents {
+        self.ecs().resource::<ModCoreEvents>()
+    }
+
+    pub fn mod_core_events_mut(&mut self) -> &mut ModCoreEvents {
+        self.ecs_mut().resource_mut::<ModCoreEvents>().into_inner()
+    }
+
+    pub fn effect_clock(&self) -> &EffectClockControl {
+        self.ecs().resource::<EffectClockControl>()
+    }
+
+    pub fn effect_clock_mut(&mut self) -> &mut EffectClockControl {
+        self.ecs_mut().resource_mut::<EffectClockControl>().into_inner()
+    }
+
+    /// Evaluates all registered command gates for an incoming command.
+    pub(crate) fn evaluate_command_gates(
+        &self,
+        tables: &dyn Data,
+        object: u32,
+        command: &CommandData,
+        source: CommandSource,
+    ) -> CommandDecision {
+        if !self.mod_hooks().has_command_gates() {
+            return CommandDecision::Allow;
+        }
+        let gates = self.mod_hooks().gates_snapshot();
+        for gate in gates {
+            match gate.on_command(self, tables, object, command, source) {
+                CommandDecision::Allow => {}
+                decision => return decision,
+            }
+        }
+        CommandDecision::Allow
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct BlockAll(Arc<AtomicUsize>);
+
+    impl CommandGate for BlockAll {
+        fn on_command(
+            &self,
+            _world: &World,
+            _tables: &dyn Data,
+            _object: u32,
+            _command: &CommandData,
+            _source: CommandSource,
+        ) -> CommandDecision {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            CommandDecision::Block
+        }
+    }
+
+    #[test]
+    fn damage_scale_preserves_floor_and_multiplies() {
+        let mut hooks = ModHooks::default();
+        assert_eq!(hooks.apply_damage_scale(0.5), 0.5);
+        assert_eq!(hooks.apply_damage_scale(1.0), 1.0);
+        hooks.damage_scale_multiplier = 2.0;
+        assert_eq!(hooks.apply_damage_scale(0.5), 2.0);
+        assert_eq!(hooks.apply_damage_scale(1.0), 2.0);
+        assert_eq!(hooks.apply_damage_scale(1.5), 3.0);
+    }
+
+    #[test]
+    fn effect_clock_separates_shared_and_own_clocks() {
+        let mut clock = EffectClockControl::default();
+        assert_eq!(clock.take_effect_step_ms(10, 50), 50);
+
+        clock.set_held(true);
+        clock.set_own_clock(10, true);
+        assert_eq!(clock.take_effect_step_ms(10, 50), 0);
+        assert_eq!(clock.take_effect_step_ms(20, 50), 0);
+
+        clock.advance_shared_ms(4000);
+        assert_eq!(clock.take_effect_step_ms(10, 50), 0);
+        assert_eq!(clock.take_effect_step_ms(20, 50), 4000);
+        assert_eq!(clock.take_effect_step_ms(20, 50), 0);
+
+        clock.advance_object_ms(10, 1500);
+        assert_eq!(clock.take_effect_step_ms(10, 50), 1500);
+        assert_eq!(clock.take_effect_step_ms(10, 50), 0);
+
+        clock.set_held(false);
+        assert_eq!(clock.take_effect_step_ms(10, 33), 33);
+    }
+
+    #[test]
+    fn command_gate_blocks_enqueued_commands() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let calls = Arc::new(AtomicUsize::new(0));
+        world
+            .mod_hooks_mut()
+            .add_command_gate(Arc::new(BlockAll(calls.clone())));
+
+        let cmd = CommandData {
+            kind: crate::game::commands::WAIT,
+            ..CommandData::default()
+        };
+        assert!(!world.add_command(hero, cmd));
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert!(world.idle(hero));
+    }
+}

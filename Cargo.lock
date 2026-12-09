@@ -5199,6 +5199,7 @@ dependencies = [
  "rodio",
  "serde",
  "serde_json",
+ "turn-based",
  "wgsl-parse",
 ]
 
@@ -5339,8 +5340,17 @@ name = "paragon-plugin"
 version = "0.1.0"
 dependencies = [
  "bevy_app",
+ "bevy_asset",
+ "bevy_camera",
+ "bevy_color",
  "bevy_ecs",
+ "bevy_image",
+ "bevy_input",
  "bevy_state",
+ "bevy_text",
+ "bevy_time",
+ "bevy_ui",
+ "bevy_window",
  "paragon-anim",
  "paragon-assets",
  "paragon-audio",
@@ -5353,6 +5363,7 @@ dependencies = [
  "paragon-rendering",
  "paragon-types",
  "paragon-video",
+ "wgpu-types",
 ]
 
 [[package]]
@@ -6911,6 +6922,13 @@ name = "ttf-parser"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
+
+[[package]]
+name = "turn-based"
+version = "0.1.0"
+dependencies = [
+ "paragon-plugin",
+]
 
 [[package]]
 name = "twox-hash"

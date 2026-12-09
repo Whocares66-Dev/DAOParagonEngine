@@ -1,7 +1,7 @@
 # Paragon: Dragon Age: Origins on Bevy. dev/FEASIBILITY.md is the plan.
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "mods/*"]
 
 [workspace.package]
 edition = "2024"
@@ -30,6 +30,7 @@ paragon-plugin = { path = "crates/paragon-plugin" }
 paragon-rendering = { path = "crates/paragon-rendering" }
 paragon-types = { path = "crates/paragon-types" }
 paragon-video = { path = "crates/paragon-video" }
+turn-based = { path = "mods/turn_based" }
 
 # Correctness and cost; the checks of taste are left out. tools/check.ps1 fails on any warning.
 [workspace.lints.rust]

@@ -315,6 +315,14 @@ impl Material for DaoCharacter {
         "embedded://paragon/render/shaders/dao_character.wesl".into()
     }
 
+    /// Characters draw hair cards (`HairAlpha.mat` pass 1) and alpha-tested armor with shader `alpha_test_discard`
+    /// under `AlphaMode::Opaque`. Bevy's default depth prepass does not run this fragment shader, so running the
+    /// prepass on characters writes unclipped quad depth for hair/beard cards and early-Z rejects the skin behind
+    /// semi-transparent strands.
+    fn enable_prepass() -> bool {
+        false
+    }
+
     fn alpha_mode(&self) -> AlphaMode {
         if self.after_opaque {
             AlphaMode::Blend

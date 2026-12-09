@@ -158,6 +158,21 @@ impl World {
     /// Gives an object a command at the back of its queue, as `AddCommand` does; false for no
     /// such object.
     pub fn add_command(&mut self, object: u32, mut command: CommandData) -> bool {
+        if self.get(object).is_none() {
+            return false;
+        }
+        let source = if command.player_issued {
+            crate::modding::CommandSource::Player
+        } else {
+            crate::modding::CommandSource::Script
+        };
+        match self.evaluate_command_gates(&crate::game::NoTables, object, &command, source) {
+            crate::modding::CommandDecision::Allow => {}
+            crate::modding::CommandDecision::Block => return false,
+            crate::modding::CommandDecision::HoldConjure => {
+                self.effect_clock_mut().set_conjure_held(object, true);
+            }
+        }
         command.id = self.next_command_id();
         // CCObject::QueueCommand (0x0073CD10, 0x0073CD57..0x0073CDD1) raises EVENT_TYPE_PLAYER_COMMAND_ADDED (94) when
         // the command is the player's (its +0x10, which QueuePlayerCommand 0x0073D060 sets: `player_issued`): to the

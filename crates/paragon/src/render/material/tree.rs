@@ -151,6 +151,12 @@ impl Material for DaoTree {
         "embedded://paragon/render/shaders/dao_tree.wesl".into()
     }
 
+    /// Leaf cards and fronds use custom vertex billboarding/sway (`dao_tree.wesl`) and alpha cutout; skip Bevy's
+    /// default depth prepass so unbillboarded, unclipped quads do not populate depth.
+    fn enable_prepass() -> bool {
+        false
+    }
+
     /// Cut out, not blended: the SpeedTree states test the alpha. Blended while the roofs' fade dims a cut-away
     /// tree's parts (`variant.w` below 1, g_fAlphaMultiplier: trees.rs's tree_cut_fade), under the tree mode's state.
     fn alpha_mode(&self) -> AlphaMode {

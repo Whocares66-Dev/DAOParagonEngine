@@ -64,6 +64,17 @@ impl World {
         }
         let kind = done.kind;
         let first_object = done.objects.first().copied();
+        let ability = if kind == USE_ABILITY { done.int(0) } else { 0 };
+        let player_issued = done.player_issued;
+        self.mod_core_events_mut()
+            .push_command_ended(crate::modding::CommandEndedRecord {
+                object,
+                kind,
+                status,
+                ability,
+                target: first_object.unwrap_or(OBJECT_INVALID),
+                player_issued,
+            });
         // The deactivation pending (+0x421) is carried out by the end of a move (MoveToLocationEnd) or of a
         // PlayAnimation (`PlayAnimationEnd` 0x00746E80, the animated SetObjectActive(FALSE)'s command): each reads the
         // byte before `EndShared` and calls slot 0x140(0) after it.

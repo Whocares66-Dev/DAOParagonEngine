@@ -1,0 +1,13 @@
+[package]
+name = "turn-based"
+description = "Built-in Bevy-native tactical turn-based combat mod for Paragon"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+paragon-plugin = { path = "../../crates/paragon-plugin" }
+
+[lints]
+workspace = true

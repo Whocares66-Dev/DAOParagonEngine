@@ -228,13 +228,7 @@ fn advance_save(
     mut commands: Commands,
 ) {
     if saving.run.is_none() {
-        take(
-            &mut saving,
-            &controller,
-            &marks,
-            #[cfg(feature = "gui")]
-            &mut commands,
-        );
+        take(&mut saving, &controller, &marks, &mut commands);
         return;
     }
     if Saving::show_screen(&mut saving) {
@@ -261,12 +255,7 @@ fn advance_save(
 /// The save asked for, once the controller's update has taken its request (`TakeRequest` 0x00640C60 asking the loading
 /// mode's `AcceptData` 0x006C6D90): taken, the loading mode marks the save and the clock is paused and the picture
 /// asked for; dropped, no request and no mark remain.
-fn take(
-    saving: &mut ResMut<Saving>,
-    controller: &GameModeController,
-    marks: &SaveMarks,
-    #[cfg(feature = "gui")] commands: &mut Commands,
-) {
+fn take(saving: &mut ResMut<Saving>, controller: &GameModeController, marks: &SaveMarks, commands: &mut Commands) {
     if saving.asked.is_none() {
         return;
     }
@@ -281,6 +270,14 @@ fn take(
         return;
     }
     let what = saving.asked.take().expect("save request is pending");
+    commands.queue(|world: &mut World| {
+        if let Some(mut cosave) = world.get_resource_mut::<paragon_plugin::options::ModCoSave>() {
+            cosave.clear();
+        }
+        if let Some(mut life) = world.get_resource_mut::<paragon_plugin::hooks::ModSaveLifecycle>() {
+            life.capturing = true;
+        }
+    });
     #[cfg(feature = "gui")]
     let picture = what.asked.kind.takes_picture().then(|| {
         let picture = Arc::new(Mutex::new(None));
@@ -339,6 +336,7 @@ fn write_das(world: &mut World, run: &Run) {
                 let path = paragon_core::gui::panels::saves::screenshot_path(&made.folder, false, |_| true);
                 crate::ui::saves::write_picture_to(&path, picture);
             }
+            crate::mods::cosave::write_cosave(world, &made.das);
             info!("save: {} ({asked:?}) to {}", run.file, made.das.display());
         }
         Err(e) => error!("save: {}: {e}", run.file),
@@ -356,6 +354,7 @@ fn write_json(world: &mut World, run: &Run) {
                 let picture = run.picture.as_ref().and_then(|picture| picture.lock().unwrap().take());
                 crate::ui::saves::write_picture(&run.file, picture);
             }
+            crate::mods::cosave::write_cosave(world, &path);
             info!("save: {} ({asked:?}) to {}", run.file, path.display());
         }
         Err(e) => error!("save: {}: {e}", run.file),

@@ -99,12 +99,20 @@ impl Functions<'_> {
         &mut self,
         m: &mut Machine,
     ) -> Result<f32, String> {
+        const PROPERTY_ATTRIBUTE_DAMAGE_SCALE: i32 = 12;
         let o = m.pop_object()?;
         let property = m.pop_int()?;
         let kind = m.pop_int()?;
         let known_kind = PropertyValue::from_script(kind).filter(|_| self.is_creature(o));
         Ok(match known_kind {
-            Some(kind) => life::property(self.game.world, self.game.tables(), o, property, kind).unwrap_or(-1.0),
+            Some(kind) => {
+                let value = life::property(self.game.world, self.game.tables(), o, property, kind).unwrap_or(-1.0);
+                if property == PROPERTY_ATTRIBUTE_DAMAGE_SCALE && kind == PropertyValue::Total && value >= 0.0 {
+                    self.game.world.mod_hooks().apply_damage_scale(value)
+                } else {
+                    value
+                }
+            }
             None => -1.0,
         })
     }

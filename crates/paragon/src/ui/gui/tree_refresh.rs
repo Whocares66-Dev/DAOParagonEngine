@@ -120,7 +120,10 @@ pub(super) fn refresh_tree(
     }
     tree.game_mode = w.game_mode_controller().mode();
     tree.paused = w.paused();
-    tree.user_paused = w.user_paused();
+    let suppress_pause = world
+        .get_resource::<paragon_plugin::hooks::ModHudOverrides>()
+        .is_some_and(|o| o.suppress_pause_indicator);
+    tree.user_paused = w.user_paused() && !suppress_pause;
     tree.survival_skill = w.tracking().survival.rank;
     tree.mapview.pending_target = pending_target_view(w, under_cursor.as_deref(), &talks);
     tree.saving_enabled = paragon_core::save::ask::saving_enabled(w);

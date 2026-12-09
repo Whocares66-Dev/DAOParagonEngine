@@ -48,9 +48,8 @@ mod removal;
 pub use application::CameraShakeApplied;
 pub(in crate::game::effects) use application::apply_effect;
 pub(crate) use application::{apply_effect_on_object, hold_effect};
-pub(crate) use removal::{
-    drop_ended_effect, remove_effect, remove_effect_by_id, remove_effects_where, remove_matching_effects,
-};
+pub use removal::remove_effects_where;
+pub(crate) use removal::{drop_ended_effect, remove_effect, remove_effect_by_id, remove_matching_effects};
 pub(super) use removal::{end_effect, end_listed_effect, remove};
 
 use super::death::{TYPE_SIMULATE_DEATH, has_simulate_death, has_top_death_effect};

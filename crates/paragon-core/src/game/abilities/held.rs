@@ -228,7 +228,7 @@ impl Abilities {
     }
 
     /// The cooldowns' timers, for their writers: the scripts' SetCooldown and the creature's update.
-    pub(crate) fn cooldowns_mut(&mut self) -> &mut Cooldowns {
+    pub fn cooldowns_mut(&mut self) -> &mut Cooldowns {
         &mut self.cooldowns
     }
 
@@ -246,7 +246,7 @@ impl World {
     }
 
     /// [`World::abilities`], to change them.
-    pub(crate) fn abilities_mut(&mut self, id: u32) -> Option<&mut Abilities> {
+    pub fn abilities_mut(&mut self, id: u32) -> Option<&mut Abilities> {
         let entity = self.entity_of(id)?;
         self.ecs_mut()
             .get_mut::<Abilities>(entity)

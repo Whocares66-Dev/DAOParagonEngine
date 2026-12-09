@@ -97,6 +97,7 @@ pub(super) fn ask(
     mut last_moves: Local<Vec<(u8, f32)>>,
     mut members: Local<Vec<u32>>,
     stage: Option<ResMut<crate::ui::stage::Stage>>,
+    mod_portraits: Option<Res<paragon_plugin::ui::ModPortraits>>,
 ) {
     // A model rebuilt (the figure made again, its meshes made again: an appearance or equipment change, a new area's
     // figure) is photographed again, as the engine's model rebuild (0x006BDC70) ends in Render(1, 1, 1) where the
@@ -156,6 +157,13 @@ pub(super) fn ask(
     };
     if paper_up {
         members.push(PAPERDOLL);
+    }
+    if let Some(mod_portraits) = mod_portraits {
+        for id in mod_portraits.pending() {
+            if !members.contains(&id) {
+                members.push(id);
+            }
+        }
     }
     // `Paperdoll.UpdatePortrait` (0x007BC6C0): the paper creature's portrait is rendered again, where there is one.
     if let Some(mut stage) = stage

@@ -18,7 +18,7 @@ pub(crate) fn remove_effect(game: &mut Game<'_>, holder: u32, id: i32) {
 
 /// Ends the effects of a holder that a test picks: never one already ended, nor an equipped, innate or death
 /// effect.
-pub(crate) fn remove_effects_where(game: &mut Game<'_>, holder: u32, pick: impl Fn(&EffectData) -> bool) {
+pub fn remove_effects_where(game: &mut Game<'_>, holder: u32, pick: impl Fn(&EffectData) -> bool) {
     let pick = |e: &EffectData| pick(e);
     let filter = EffectFilter::default()
         .require(Test::Invalid(false))

@@ -41,7 +41,7 @@ impl Functions<'_> {
         let behaviour = opt_int(m, args, 5, crate::scripting::commands::BEHAVIOUR_UNSET)?;
         let added = self.game.world.object(object).is_some()
             && c.kind != 0
-            && queue::queue_command(&mut self.game, object, c, behaviour, front);
+            && queue::queue_script_command(&mut self.game, object, c, behaviour, front);
         m.push(Value::Int(added.into()));
         Ok(())
     }

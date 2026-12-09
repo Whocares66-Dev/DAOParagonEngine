@@ -303,6 +303,11 @@ fn drive_movies(
     };
     let resized = &mut keep.resized;
     resized.clear();
+    let suppress_pause_indicator = world
+        .get_resource::<paragon_plugin::hooks::ModHudOverrides>()
+        .is_some_and(|o| o.suppress_pause_indicator);
+    let mut options_tab: Option<i32> = None;
+    let mut tactics_open = false;
     // From here to the end of the movies' step the world is theirs to answer with.
     let lending = Lending::new(&lend, world, &mut keep.spare);
     let stepped = 'step: {
@@ -437,7 +442,16 @@ fn drive_movies(
             if runs {
                 gui.pump_tokens(delta, || tree.lock(), |t, path| t.walk(path));
             }
-            updates::deliver(&movie.name, movie.started, gui, &tree, &mut keep.map_batch);
+            updates::deliver(
+                &movie.name,
+                movie.started,
+                gui,
+                &tree,
+                &mut keep.map_batch,
+                suppress_pause_indicator,
+                &mut options_tab,
+                &mut tactics_open,
+            );
             // The engine's calls into this movie (`InvokeCallbackMessage`, the message box's buttons, a screen's show).
             {
                 let mut t = tree.lock();
@@ -567,6 +581,16 @@ fn drive_movies(
         true
     };
     drop(lending);
+    let tactics_creature = if tactics_open {
+        let t = tree.lock();
+        t.members.get(t.selected).map(|m| m.id)
+    } else {
+        None
+    };
+    if let Some(mut screen_state) = world.get_resource_mut::<paragon_plugin::ui::ModScreenState>() {
+        screen_state.options_tab = options_tab;
+        screen_state.tactics_creature = tactics_creature;
+    }
     ime_messages.clear();
     world.resource_mut::<GuiTaken>().set_if_neq(taken);
     if !resized.is_empty() {

@@ -42,6 +42,7 @@ pub mod game;
 pub mod game_modes;
 pub mod gui;
 pub mod input;
+pub mod modding;
 pub use paragon_math::{math, msvc_sort, random};
 pub use paragon_physics as physics;
 pub mod rendering;

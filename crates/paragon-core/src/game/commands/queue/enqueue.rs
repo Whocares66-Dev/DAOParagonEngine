@@ -129,7 +129,7 @@ pub(crate) fn queue_command_back(world: &mut World, object: u32, command: Comman
 /// where there is no such object.
 pub fn queue_player_command(game: &mut Game<'_>, object: u32, mut command: CommandData, front: bool) -> bool {
     command.player_issued = true;
-    queue_new_command(game, object, command, -1, front)
+    queue_new_command_from(game, object, command, -1, front, crate::modding::CommandSource::Player)
 }
 
 /// A test fixture of commands.gda's (table 94) add behaviour columns, the install's 43 rows as Ghilana reads them
@@ -160,26 +160,32 @@ impl crate::world::game::Data for CommandsGda {
 
 /// `CCObject::QueueNewCommand` (0x0073D000): the command made new, with a new id (`player_issued` its fifth argument),
 /// and handed to [`queue_command`]. False where there is no such object.
-pub fn queue_new_command(
+pub fn queue_new_command(game: &mut Game<'_>, object: u32, command: CommandData, behaviour: i32, front: bool) -> bool {
+    let source = if command.player_issued {
+        crate::modding::CommandSource::Player
+    } else {
+        crate::modding::CommandSource::Engine
+    };
+    queue_new_command_from(game, object, command, behaviour, front, source)
+}
+
+fn queue_new_command_from(
     game: &mut Game<'_>,
     object: u32,
     mut command: CommandData,
     behaviour: i32,
     front: bool,
+    source: crate::modding::CommandSource,
 ) -> bool {
     if game.world.get(object).is_none() {
         return false;
     }
     command.id = game.world.next_command_id();
-    enqueue(game, object, command, behaviour, front)
+    enqueue(game, object, command, behaviour, front, source)
 }
 
-/// `CCObject::QueueCommand` (0x0073CD10): the command filed as it is, its id kept. A player's (`player_issued`, its
-/// +0x10) raises PLAYER_COMMAND_ADDED first (0x0073CD57..0x0073CDD1, at once on the object's script:
-/// [`player_command_added`]); then the add behaviour's clear (`behaviour` -1: commands.gda's row through the game's
-/// tables, [`apply_add_behaviour`]); then the command in front (`0073ce90 CMP [ESP+0x2c],0x1 / JNZ`, the push front
-/// 0x0073CCD0) or at the back. True once queued (`MOV EAX, 0x1` at 0x0073CEF8); false where there is no such object.
-pub(crate) fn queue_command(
+/// `AddCommand` script command entry point: marks non-player commands with [`CommandSource::Script`].
+pub(crate) fn queue_script_command(
     game: &mut Game<'_>,
     object: u32,
     command: CommandData,
@@ -189,10 +195,33 @@ pub(crate) fn queue_command(
     if game.world.get(object).is_none() {
         return false;
     }
-    enqueue(game, object, command, behaviour, front)
+    let source = if command.player_issued {
+        crate::modding::CommandSource::Player
+    } else {
+        crate::modding::CommandSource::Script
+    };
+    enqueue(game, object, command, behaviour, front, source)
 }
 
-fn enqueue(game: &mut Game<'_>, object: u32, command: CommandData, behaviour: i32, front: bool) -> bool {
+fn enqueue(
+    game: &mut Game<'_>,
+    object: u32,
+    command: CommandData,
+    behaviour: i32,
+    front: bool,
+    source: crate::modding::CommandSource,
+) -> bool {
+    let decision = {
+        let tables = game.tables();
+        game.world.evaluate_command_gates(tables, object, &command, source)
+    };
+    match decision {
+        crate::modding::CommandDecision::Allow => {}
+        crate::modding::CommandDecision::Block => return false,
+        crate::modding::CommandDecision::HoldConjure => {
+            game.world.effect_clock_mut().set_conjure_held(object, true);
+        }
+    }
     if command.player_issued {
         player_command_added(game, object, command.kind);
     }

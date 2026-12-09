@@ -27,7 +27,8 @@ pub fn regenerate_one(game: &mut Game<'_>, id: u32, seconds: f32) {
         return;
     }
     let world = &mut *game.world;
-    let own_ms = world.update_ms(id, seconds * 1000.0);
+    let natural_ms = world.update_ms(id, seconds * 1000.0);
+    let own_ms = world.effect_clock_mut().take_regen_step_ms(id, natural_ms);
     let Some(entity) = world.entity_of(id) else { return };
     if world.ecs().get::<Object>(entity).is_none() {
         return;

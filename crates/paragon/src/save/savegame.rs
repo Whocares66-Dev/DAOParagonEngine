@@ -138,6 +138,14 @@ impl LoadedGame {
     }
 }
 
+/// Resolves the on-disk file path for a save name (Paragon JSON or DAO `.das`).
+pub fn save_path(name: &str) -> Option<std::path::PathBuf> {
+    name.strip_prefix("paragon:")
+        .map(crate::save::capture::save_file)
+        .or_else(|| name.ends_with(".json").then(|| name.into()))
+        .or_else(|| paragon_assets::save::find_save(name))
+}
+
 /// The save named by PARAGON_LOAD (`<character>/<slot>`, as `Hero/Slot_4`), opened.
 pub fn open(name: &str) -> Result<LoadedGame, String> {
     let _phase = paragon_assets::profile::phase("savegame::open");

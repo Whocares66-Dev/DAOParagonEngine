@@ -2,7 +2,7 @@ use super::window::{add_window_systems, window_size};
 #[cfg(feature = "remote")]
 use crate::remote;
 use crate::{
-    audio, camera, conversation, create_main_window, creature, frame, input, log_json, movement, render, save,
+    audio, camera, conversation, create_main_window, creature, frame, input, log_json, mods, movement, render, save,
     scripting, ui, world,
 };
 use bevy::camera_controller::free_camera::FreeCameraPlugin;
@@ -89,6 +89,7 @@ pub(super) fn add_engine_plugins(app: &mut App) {
 pub(super) fn add_game_plugins(app: &mut App, game: &std::path::Path) {
     app.add_plugins(render::distortion_mask::DistortionMaskPlugin)
         .add_plugins(render::dynamic_mesh::DynamicMeshPlugin)
+        .add_plugins(mods::ModsHostPlugin)
         .add_plugins((
             FreeCameraPlugin,
             audio::audio_device::AudioDevicePlugin,

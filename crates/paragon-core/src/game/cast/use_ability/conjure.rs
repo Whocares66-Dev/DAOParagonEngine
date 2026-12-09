@@ -76,6 +76,15 @@ impl Casting {
         // The conjure's step stores its progress (`CSSubActionHandler::Execute` 0x007A7300 -> `StoreProgress`): its
         // time over its length going on, full when it answers done.
         let length = ((until - from) * MS_PER_SECOND).round() as i32;
+        if world.effect_clock().is_conjure_held(object) {
+            if world.effect_clock_mut().take_conjure_release(object) {
+                sub_action_end(world, object, SUBACTION_CONJURE, length, length, 1);
+                return Answer::Done;
+            }
+            let spent = (((now - from) * MS_PER_SECOND).round() as i32).clamp(0, (length - 1).max(0));
+            sub_action_end(world, object, SUBACTION_CONJURE, spent, length, 0);
+            return Answer::GoingOn;
+        }
         // The elapsed ms, never past the length: the record's +0xC (`SubAction::Read` 0x00744FC0).
         let spent = (((now - from) * MS_PER_SECOND).round() as i32).min(length);
         let result = i32::from(now >= until);

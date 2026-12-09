@@ -24,12 +24,18 @@ pub(crate) fn creature_clock(world: &World) -> f32 {
 pub(super) fn game_time_scale(
     mut interface: ResMut<paragon_core::gui::Interface>,
     clock: Res<paragon_core::world::state::timer::WorldClock>,
+    mod_speed: Option<Res<paragon_plugin::hooks::ModSpeedOverride>>,
     mut time: ResMut<Time<Virtual>>,
     frame: Res<Time<crate::frame::Frame>>,
 ) {
     // Every frame, the scale's fade nearly always at rest.
     let stopped = clock.world_clocks_stopped();
     crate::frame::advance_time_scale(&mut interface.time_scale, stopped, &mut time, frame.delta_secs());
+    let mult = mod_speed.map_or(1.0, |s| s.multiplier());
+    if (mult - 1.0).abs() > f32::EPSILON {
+        let scaled = (interface.time_scale.current() * mult).clamp(0.0, 8.0);
+        crate::frame::set_world_speed(&mut time, scaled);
+    }
 }
 
 /// `FrameStep`'s update of the animation manager (0x004025C0 calls `AnimationManager::Update` 0x0080E280 once the frame
@@ -38,13 +44,15 @@ pub(super) fn game_time_scale(
 pub(super) fn step_animation(
     interface: Res<paragon_core::gui::Interface>,
     world_clock: Res<paragon_core::world::state::timer::WorldClock>,
+    mod_speed: Option<Res<paragon_plugin::hooks::ModSpeedOverride>>,
     frame: Res<Time<crate::frame::Frame>>,
     mut clock: ResMut<Time<crate::frame::Animation>>,
 ) {
+    let mult = mod_speed.map_or(1.0, |s| s.multiplier());
     crate::frame::step_animation_clock(
         &mut clock,
         frame.delta_secs(),
-        interface.time_scale.current(),
+        (interface.time_scale.current() * mult).clamp(0.0, 8.0),
         world_clock.animation_pause.paused(),
     );
 }

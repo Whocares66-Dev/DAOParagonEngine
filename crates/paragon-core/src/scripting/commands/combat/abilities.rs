@@ -39,10 +39,22 @@ impl Functions<'_> {
         let seconds = m.pop_float()?;
         // The tag for 4 or more arguments alone, else the empty string (`CMP argc,4 / JL` at 0x0066A1E6).
         let tag = opt_string(m, args, 4)?;
-        if combat::is_creature(self.game.world, o)
-            && let Some(c) = self.game.world.abilities_mut(o)
-        {
-            c.cooldowns_mut().set(ability, &tag, seconds);
+        let took = combat::is_creature(self.game.world, o)
+            && self
+                .game
+                .world
+                .abilities_mut(o)
+                .is_some_and(|c| c.cooldowns_mut().set(ability, &tag, seconds));
+        if took {
+            self.game
+                .world
+                .mod_core_events_mut()
+                .push_cooldown_set(crate::modding::CooldownSetRecord {
+                    creature: o,
+                    ability,
+                    item_tag: (*tag).to_owned(),
+                    duration: seconds.max(0.0),
+                });
         }
         Ok(())
     }

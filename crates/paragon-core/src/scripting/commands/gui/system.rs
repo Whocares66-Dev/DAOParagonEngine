@@ -128,7 +128,9 @@ impl Functions<'_> {
             Some(_) => m.pop_int()? != 0,      // StackPopInteger, CALL 0x0066A7AB
             None => !self.game.world.paused(), // CALL 0x00838210 at 0x0066A7C2
         };
-        self.game.world.set_paused(paused); // CALL 0x005D6740
+        if !self.game.world.mod_hooks().suppress_script_pause {
+            self.game.world.set_paused(paused); // CALL 0x005D6740
+        }
         Ok(())
     }
 

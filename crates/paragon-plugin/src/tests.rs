@@ -361,3 +361,115 @@ fn empty_registration_installs_host_and_can_be_followed_by_mods() {
     assert_eq!(ids(&app), ["first"]);
     assert!(app.is_plugin_added::<ParagonModHostPlugin>());
 }
+
+#[test]
+fn mod_options_registry_roundtrips_ini_and_dirty_flag() {
+    let mut reg = ModOptionsRegistry::default();
+    reg.register_section(ModOptionSection {
+        mod_id: "turn_based".into(),
+        title: "Turn-Based Combat".into(),
+        entries: vec![
+            ModOptionEntry::toggle("enabled", "Turn-based combat", "Toggle mode.", true),
+            ModOptionEntry::choice(
+                "speed",
+                "Fight speed",
+                "Combat playback speed.",
+                vec!["0.5x".into(), "1x".into(), "2x".into()],
+                1,
+            ),
+            ModOptionEntry::keybind(
+                "end_turn",
+                "End turn",
+                "Ends active turn.",
+                KeyChord::key(KeyCode::Enter),
+            ),
+        ],
+    });
+    assert_eq!(reg.get_bool("turn_based", "enabled"), Some(true));
+    assert_eq!(reg.get_choice("turn_based", "speed"), Some(1));
+    assert_eq!(
+        reg.get_keybind("turn_based", "end_turn"),
+        Some(KeyChord::key(KeyCode::Enter))
+    );
+
+    assert!(reg.set_bool("turn_based", "enabled", false));
+    assert!(reg.set_choice("turn_based", "speed", 2));
+    assert!(reg.set_keybind(
+        "turn_based",
+        "end_turn",
+        KeyChord {
+            key: Some(KeyCode::KeyE),
+            ctrl: true,
+            alt: false,
+            shift: false,
+        },
+    ));
+    assert!(reg.take_dirty());
+    assert!(!reg.take_dirty());
+
+    let ini = reg.serialize_ini("turn_based").unwrap();
+    let mut reg2 = ModOptionsRegistry::default();
+    reg2.register_section(ModOptionSection {
+        mod_id: "turn_based".into(),
+        title: "Turn-Based Combat".into(),
+        entries: vec![
+            ModOptionEntry::toggle("enabled", "Turn-based combat", "", true),
+            ModOptionEntry::choice(
+                "speed",
+                "Fight speed",
+                "",
+                vec!["0.5x".into(), "1x".into(), "2x".into()],
+                0,
+            ),
+            ModOptionEntry::keybind("end_turn", "End turn", "", KeyChord::NONE),
+        ],
+    });
+    reg2.apply_ini("turn_based", &ini);
+    assert_eq!(reg2.get_bool("turn_based", "enabled"), Some(false));
+    assert_eq!(reg2.get_choice("turn_based", "speed"), Some(2));
+    assert_eq!(
+        reg2.get_keybind("turn_based", "end_turn"),
+        Some(KeyChord {
+            key: Some(KeyCode::KeyE),
+            ctrl: true,
+            alt: false,
+            shift: false,
+        })
+    );
+}
+
+#[test]
+fn mod_cosave_roundtrips_multiple_mods_with_newlines_and_escapes() {
+    let mut cosave = ModCoSave::default();
+    cosave.write_text("turn_based", "alistair=manual\nmorrigan=tactics\\raw".into());
+    cosave.write_text("other_mod", "line1\nline2".into());
+
+    let encoded = cosave.encode();
+    let restored = ModCoSave::decode(&encoded).unwrap();
+    assert_eq!(
+        restored.read_text("turn_based"),
+        Some("alistair=manual\nmorrigan=tactics\\raw")
+    );
+    assert_eq!(restored.read_text("other_mod"), Some("line1\nline2"));
+}
+
+#[test]
+fn mod_host_plugin_installs_all_sdk_resources() {
+    let mut app = App::new();
+    app.add_plugins(ParagonModHostPlugin);
+    let world = app.world();
+    assert!(world.contains_resource::<ModPauseGate>());
+    assert!(world.contains_resource::<ModSpeedOverride>());
+    assert!(world.contains_resource::<ModHudOverrides>());
+    assert!(world.contains_resource::<ModSaveLifecycle>());
+    assert!(world.contains_resource::<ModActions>());
+    assert!(world.contains_resource::<ModUiState>());
+    assert!(world.contains_resource::<ModPortraits>());
+    assert!(world.contains_resource::<ModCameraDirector>());
+    assert!(world.contains_resource::<ModCursorTarget>());
+    assert!(world.contains_resource::<ModWorldDraw>());
+    assert!(world.contains_resource::<ModOptionsRegistry>());
+    assert!(world.contains_resource::<ModCoSave>());
+    assert!(world.contains_resource::<ModTables>());
+    assert!(world.contains_resource::<ModPathfinder>());
+}

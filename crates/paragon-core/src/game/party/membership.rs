@@ -120,7 +120,7 @@ pub fn in_pool(world: &World, o: u32) -> bool {
 /// Whether a creature is in the active party (`CCParty::IsInParty` 0x00631830: the list +0x234 holds the id). A
 /// non-party follower given ACTIVE is in the pool only, its record's state ACTIVE: `Add` refuses it the list
 /// (0x006375AB).
-pub(crate) fn in_party(world: &World, o: u32) -> bool {
+pub fn in_party(world: &World, o: u32) -> bool {
     world.party_state().membership.active.contains(&o)
 }
 

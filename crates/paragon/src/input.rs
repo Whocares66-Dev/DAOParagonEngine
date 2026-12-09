@@ -185,9 +185,22 @@ mod game_mode_explore {
 /// one caller that passes byPlayer (0x006403C7): the world takes the unpause (or refuses it, in a training mode whose
 /// step does not wait for event 1069; the popup is refreshed from the world's list, not here). The training script
 /// can change the whole world, so apply the toggles through a command before the world pass.
-fn user_pause(mut commands: Commands, mut messages: MessageReader<KeyMessage>) {
+fn user_pause(
+    mut commands: Commands,
+    mut messages: MessageReader<KeyMessage>,
+    pause_gate: Option<Res<paragon_plugin::hooks::ModPauseGate>>,
+    mut pause_pressed: Option<MessageWriter<paragon_plugin::hooks::PauseKeyPressed>>,
+) {
     let toggles = messages.read().filter(|m| **m == KeyMessage::UserTogglePause).count();
     if toggles != 0 {
+        if pause_gate.is_some_and(|g| g.intercept_pause_key) {
+            if let Some(ref mut writer) = pause_pressed {
+                for _ in 0..toggles {
+                    writer.write(paragon_plugin::hooks::PauseKeyPressed);
+                }
+            }
+            return;
+        }
         commands.queue(move |world: &mut World| {
             if !world.contains_resource::<paragon_core::world::ActiveModule>() {
                 return;

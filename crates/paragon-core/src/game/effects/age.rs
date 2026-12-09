@@ -82,9 +82,14 @@ pub(crate) fn age_area_effects(game: &mut Game<'_>, area: u32) {
 /// Every effect the holder lists, aged at its turn in list order ([`age_one`]); the walk takes each one off the list at
 /// once when its age says so (`EffectsManager::Update` 0x007A1500: `ForEachMatchingEffect` 0x0079F5D0 with no matcher).
 fn age_listed(game: &mut Game<'_>, holder: u32) {
-    let step = game.world.activity(holder).map(|o| o.timer.step_ms());
+    let step = game
+        .world
+        .activity(holder)
+        .map(|o| o.timer.step_ms())
+        .map(|natural| game.world.effect_clock_mut().begin_holder_effect_step(holder, natural));
     let data = game.tables;
     let Some(mut effects) = holder_effects_mut(game.world, holder) else {
+        game.world.effect_clock_mut().end_holder_effect_step(holder);
         return;
     };
     // Advance the prefix that can stay in place. Once a callback or a drop is needed, finish in list order
@@ -120,6 +125,7 @@ fn age_listed(game: &mut Game<'_>, holder: u32) {
     if let Some(at) = next {
         super::manager::walk_from(game, holder, at, &EffectFilter::default(), Callback::Age, Notify::Told);
     }
+    game.world.effect_clock_mut().end_holder_effect_step(holder);
 }
 
 fn holder_effects_mut(world: &mut World, holder: u32) -> Option<Mut<'_, Effects>> {
@@ -140,7 +146,11 @@ fn holder_effects_mut(world: &mut World, holder: u32) -> Option<Mut<'_, Effects>
 /// 0x007A0BB1, so a temporary marker would have its visual made again as it ends); the markers the engine makes are
 /// innate (`AddInteractiveEffect` 0x0069B900) and never end here.
 pub(super) fn age_one(game: &mut Game<'_>, holder: u32, id: i32, at: usize) -> Walked {
-    let step = game.world.activity(holder).map(|o| o.timer.step_ms());
+    let step = game.world.activity(holder).map(|o| {
+        game.world
+            .effect_clock()
+            .current_holder_effect_step(holder, o.timer.step_ms())
+    });
     let Some(mut effects) = holder_effects_mut(game.world, holder) else {
         return Walked::Keep;
     };

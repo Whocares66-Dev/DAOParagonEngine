@@ -57,13 +57,7 @@ impl World {
     /// `CCObject::ForScript_ClearAllCommands(hard, and_static)` (0x0073C930): every queued command not static (+0xC ==
     /// 0, 0x0073C985) freed with no COMMAND_COMPLETE, a static one kept, then `ClearCurrentCommand(-2, 0, hard,
     /// and_static)` ([`World::clear_current_command`]). Whether anything was freed or cleared.
-    pub(crate) fn clear_all_commands_with(
-        &mut self,
-        tables: &dyn Data,
-        object: u32,
-        hard: bool,
-        and_static: bool,
-    ) -> bool {
+    pub fn clear_all_commands_with(&mut self, tables: &dyn Data, object: u32, hard: bool, and_static: bool) -> bool {
         let Some(entity) = self.entity_of(object) else {
             return false;
         };

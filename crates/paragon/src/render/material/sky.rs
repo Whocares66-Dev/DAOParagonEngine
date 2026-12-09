@@ -111,6 +111,12 @@ impl Material for DaoSky {
     fn fragment_shader() -> ShaderRef {
         "embedded://paragon/render/shaders/dao_sky.wesl".into()
     }
+
+    /// Sky.sta disables depth writes; skip Bevy's default depth prepass so the dome never writes occluder depth.
+    fn enable_prepass() -> bool {
+        false
+    }
+
     // Sky.sta: no culling (the dome is seen from inside), depth tested and not written.
     state_pipeline!();
 }
@@ -180,6 +186,10 @@ draw_state!(DaoClouds);
 impl Material for DaoClouds {
     fn fragment_shader() -> ShaderRef {
         "embedded://paragon/render/shaders/dao_clouds.wesl".into()
+    }
+
+    fn enable_prepass() -> bool {
+        false
     }
 
     /// Clouds.sta: SRCALPHA, INVSRCALPHA.

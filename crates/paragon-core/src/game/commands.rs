@@ -31,7 +31,7 @@ pub const JUMP_TO_LOCATION: i32 = 10;
 pub const WAIT: i32 = 13;
 pub const PLAY_ANIMATION: i32 = 14;
 pub const MOVE_TO_LOCATION: i32 = 20;
-pub(crate) const MOVE_TO_OBJECT: i32 = 21;
+pub const MOVE_TO_OBJECT: i32 = 21;
 /// More of commands.gda's rows, which script.ldf leaves unnamed.
 pub const ATTACK: i32 = 1;
 pub const START_CONVERSATION: i32 = 18;

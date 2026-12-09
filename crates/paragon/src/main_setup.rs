@@ -109,6 +109,9 @@ pub(super) fn build_app() -> Result<App, String> {
     if let Some(movies) = start.gui_movies() {
         app.add_plugins(ui::gui::GuiPlugin(movies));
     }
+    // Register built-in Paragon mods through the native Bevy ECS modding SDK.
+    paragon_plugin::AppModExt::register_paragon_mods(&mut app, &[&turn_based::TurnBasedMod])
+        .map_err(|e| format!("built-in mod registration failed: {e}"))?;
     app.add_systems(Update, load_report);
     // The scripts' floaty requests, where no floaty layer takes them (ui/floaty.rs).
     app.add_systems(

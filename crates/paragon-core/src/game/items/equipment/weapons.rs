@@ -10,7 +10,7 @@ use crate::world::game::Data;
 /// `CombatModelTree` naming "combat_humanoid", 0x006A2ADE) whose main hand of the active set holds an item (0x006A2AF6)
 /// of bitm_base `Type` 6, a bow or crossbow (0x006A2B26), or 5, a staff (0x006A2B37). The type is read into a zero, so
 /// an item with no such cell, or no tables at all (`g_rules` null, 0x006A2B04), is none.
-pub(crate) fn has_ranged_weapon(world: &World, tables: &dyn Data, creature: u32) -> bool {
+pub fn has_ranged_weapon(world: &World, tables: &dyn Data, creature: u32) -> bool {
     if !crate::game::combat::attack::deathblow_start::combat_humanoid(world, tables, creature) {
         return false;
     }

@@ -100,12 +100,14 @@ pub fn load_routine(world: &mut World) {
     #[cfg(feature = "remote")]
     let gate = crate::remote::status::LoadGate::open(world);
     let name = loaded.name.clone();
+    let cosave_path = crate::save::savegame::save_path(&name);
     if let Err(e) = start_from_save(world, loaded) {
         let failure = world
             .run_system_cached_with(fail_load, mode_effects::FAIL_LOAD_AREA)
             .expect("the loading mode is installed");
         error!("load {name}: {e} ({:?})", failure.reason);
     } else {
+        crate::mods::cosave::load_cosave(world, cosave_path.as_deref());
         info!("loaded {name}");
     }
     #[cfg(feature = "remote")]
@@ -181,6 +183,7 @@ fn new_game_routine(world: &mut World) {
     if entered == Some(true) {
         world.write_message(crate::camera::CameraTarget::Entered);
     }
+    crate::mods::cosave::load_cosave(world, None);
     info!("new game: the module loaded");
 }
 

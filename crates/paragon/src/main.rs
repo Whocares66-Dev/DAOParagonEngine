@@ -17,6 +17,7 @@ mod input;
 mod log_json;
 mod main_setup;
 mod modes;
+mod mods;
 mod movement;
 mod render;
 mod save;

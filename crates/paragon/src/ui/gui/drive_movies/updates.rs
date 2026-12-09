@@ -9,13 +9,30 @@ use bevy::prelude::*;
 use paragon_core::game::party::PartyData;
 use paragon_gui::player::{ExternalValue, Gui};
 
-pub(super) fn deliver(name: &str, started: bool, gui: &mut Gui, tree: &SharedTree, map_batch: &mut (u64, u64)) {
+pub(super) fn deliver(
+    name: &str,
+    started: bool,
+    gui: &mut Gui,
+    tree: &SharedTree,
+    map_batch: &mut (u64, u64),
+    suppress_pause_indicator: bool,
+    options_tab: &mut Option<i32>,
+    tactics_open: &mut bool,
+) {
     // Strip the dead online Log In widget from the start menu and DLC manager (no BioWare servers exist).
     if started {
         if name == "startmenu2" {
             gui.set_variable("LoginWidgetContainer_mc._visible", ExternalValue::Bool(false));
         } else if name == "prccontentmanager" {
             gui.set_variable("LoginWidget_mc._visible", ExternalValue::Bool(false));
+        } else if name == "optionsmenu" {
+            let tab = match gui.get_variable("OptionsMenu.ms_nCurrentTab") {
+                ExternalValue::Number(n) if n.is_finite() => n.round() as i32,
+                _ => 0,
+            };
+            *options_tab = Some(tab);
+        } else if name == "tactics" {
+            *tactics_open = true;
         }
     }
     // A travel's leg: the engine's load step 7 asks the world map's movie whether it is still travelling and
@@ -40,6 +57,12 @@ pub(super) fn deliver(name: &str, started: bool, gui: &mut Gui, tree: &SharedTre
     // The floaty layer's lists, given once a frame as the engine's update gives them (0x0063E5B0, floaty.rs),
     // kept while the movie cannot take them.
     if name == "floatylayer" {
+        if started {
+            gui.set_variable(
+                "_root.PauseIndicator_mc._visible",
+                ExternalValue::Bool(!suppress_pause_indicator),
+            );
+        }
         let batch = {
             let mut t = tree.lock();
             t.floaty_ready = true;

@@ -55,6 +55,10 @@ impl CooldownEntry {
         self.left
     }
 
+    pub fn duration(&self) -> f32 {
+        self.duration
+    }
+
     pub fn fraction(&self) -> f32 {
         self.fraction
     }
@@ -135,6 +139,41 @@ impl Cooldowns {
         entry.left = duration;
         entry.fraction = 1.0;
         entry.standing = Standing::Running;
+        true
+    }
+
+    /// Sets an existing cooldown timer to an exact `(left, duration)` pair without disturbing its
+    /// held status, allowing mods to hold cooldowns with accurate quickbar sweep percentages or
+    /// release them immediately (`left <= 0.0`). Returns `false` if no entry exists or it is orphaned.
+    pub fn set_exact(&mut self, ability: i32, tag: &str, left: f32, duration: f32) -> bool {
+        let Some(at) = self.find(ability, tag) else {
+            return false;
+        };
+        let entry = &mut self.entries[at];
+        if entry.standing == Standing::Orphaned {
+            return false;
+        }
+        let left = if left > 0.0 && left.is_finite() { left } else { 0.0 };
+        let duration = if duration > 0.0 && duration.is_finite() {
+            duration.max(left)
+        } else {
+            left
+        };
+        if left == 0.0 {
+            if entry.standing == Standing::Running {
+                self.active = self.active.saturating_sub(1);
+            }
+            entry.left = 0.0;
+            entry.duration = 0.0;
+            entry.fraction = 0.0;
+            entry.standing = Standing::Idle;
+        } else {
+            self.active += usize::from(entry.standing == Standing::Idle);
+            entry.left = left;
+            entry.duration = duration;
+            entry.fraction = if duration > 0.0 { left / duration } else { 0.0 };
+            entry.standing = Standing::Running;
+        }
         true
     }
 

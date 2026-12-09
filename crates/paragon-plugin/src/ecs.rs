@@ -28,6 +28,7 @@ pub use paragon_core::{
     },
     gui::Interface,
     input::InputState,
+    modding::{CommandDecision, CommandGate, CommandSource, EffectClockControl, ModCoreEvents, ModHooks},
     random::Randoms,
     rendering::frame_effects::FrameEffects,
     save::marks::SaveMarks,
@@ -52,6 +53,7 @@ pub use paragon_core::{
 // Common object components, including creature state, attributes, inventory, and effects.
 pub use paragon_core::{
     game::{
+        abilities::{cooldowns::Cooldowns, held::Abilities},
         combat::CreatureData,
         commands::queue::Orders,
         items::{ItemData, list_item_location::Holdings},

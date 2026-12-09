@@ -64,6 +64,7 @@ pub(super) struct Followed<'w, 's> {
     transforms: bevy::transform::helper::TransformHelper<'w, 's>,
     install: Option<Res<'w, crate::world::level::Install>>,
     heights: Local<'s, HashMap<(i32, i32), f32>>,
+    mod_camera: Option<ResMut<'w, paragon_plugin::camera::ModCameraDirector>>,
 }
 
 /// The script's zoom (`SetZoomLevel`, `ScriptCommand::SETCAMERAZOOM` 0x00666790) taken from the world's state for the
@@ -291,34 +292,69 @@ pub(super) fn update_camera(
             world.model_state(id).map_or(0, |o| o.appearance),
         )
     };
-    let target = followed.walkers.single().ok().map(|(walker, at, object, tree)| {
-        // Its height (`UpdateTargetHeight` 0x007EEA70, core's `followed_height`): its apr_base row read from the
-        // install (none before it is read), the row's height kept by row and gender, the `head` bone's height over its
-        // model.
-        let o = object.and_then(|d| world.drawn(*d));
-        let on_list = o.is_some_and(|o| interface.camera_followed.contains(&o.id));
-        let sized = o.and_then(|o| world.creature(o.id)).and_then(|c| c.appearance_height);
-        let row = install
-            .and(object.and_then(|d| world.drawn_model_state(*d)))
-            .map_or(0, |m| m.appearance);
-        let apr_height = || {
-            let install = install.expect("a row above 0 is read with the install");
-            let (appearance, gender) = tree.map_or((row, 0), |t| (t.appearance, t.gender));
-            *followed.heights.entry((appearance, gender)).or_insert_with(|| {
-                crate::world::level::creature_spawn::appearance_height(&install.0, appearance, gender)
-            })
-        };
-        let head = || {
-            crate::transforms::head_transform(walker, &followed.children, &followed.names, &followed.transforms)
-                .map(|head| crate::coords::to_game(head).z - at.translation.z)
-        };
-        let facing = at.rotation.to_euler(EulerRot::ZYX).0;
-        Target {
-            place: at.translation.core(),
-            forward: paragon_core::math::Vec3::new(-facing.sin(), facing.cos(), 0.0),
-            height: paragon_core::world::objects::followed_height(on_list, row, sized, apr_height, head),
-            space: space_of(controlled),
+    let mod_pan_input = explore
+        && (input.mouse.pressed(MouseButton::Middle)
+            || input.inputs.is_down(NumberedInput::ControlCameraUp)
+            || input.inputs.is_down(NumberedInput::ControlCameraDown)
+            || input.inputs.is_down(NumberedInput::ControlCameraLeft)
+            || input.inputs.is_down(NumberedInput::ControlCameraRight));
+    let mut mod_camera_changed = false;
+    let mod_focus_target = followed.mod_camera.as_deref_mut().and_then(|director| {
+        if mod_pan_input || (look && input.orbit.latched) {
+            director.release();
+            return None;
         }
+        let focus = director.target()?;
+        mod_camera_changed = director.take_changed();
+        match focus {
+            paragon_plugin::camera::CameraFocusTarget::Creature(id) => {
+                let place = world.place(id)?;
+                let rad = place.facing().to_radians();
+                Some(Target {
+                    place: place.position,
+                    forward: paragon_core::math::Vec3::new(-rad.sin(), rad.cos(), 0.0),
+                    height: 1.7,
+                    space: space_of(id),
+                })
+            }
+            paragon_plugin::camera::CameraFocusTarget::Point(pos) => Some(Target {
+                place: pos,
+                forward: paragon_core::math::Vec3::new(0.0, 1.0, 0.0),
+                height: 1.2,
+                space: 0.5,
+            }),
+        }
+    });
+    let target = mod_focus_target.or_else(|| {
+        followed.walkers.single().ok().map(|(walker, at, object, tree)| {
+            // Its height (`UpdateTargetHeight` 0x007EEA70, core's `followed_height`): its apr_base row read from the
+            // install (none before it is read), the row's height kept by row and gender, the `head` bone's height over its
+            // model.
+            let o = object.and_then(|d| world.drawn(*d));
+            let on_list = o.is_some_and(|o| interface.camera_followed.contains(&o.id));
+            let sized = o.and_then(|o| world.creature(o.id)).and_then(|c| c.appearance_height);
+            let row = install
+                .and(object.and_then(|d| world.drawn_model_state(*d)))
+                .map_or(0, |m| m.appearance);
+            let apr_height = || {
+                let install = install.expect("a row above 0 is read with the install");
+                let (appearance, gender) = tree.map_or((row, 0), |t| (t.appearance, t.gender));
+                *followed.heights.entry((appearance, gender)).or_insert_with(|| {
+                    crate::world::level::creature_spawn::appearance_height(&install.0, appearance, gender)
+                })
+            };
+            let head = || {
+                crate::transforms::head_transform(walker, &followed.children, &followed.names, &followed.transforms)
+                    .map(|head| crate::coords::to_game(head).z - at.translation.z)
+            };
+            let facing = at.rotation.to_euler(EulerRot::ZYX).0;
+            Target {
+                place: at.translation.core(),
+                forward: paragon_core::math::Vec3::new(-facing.sin(), facing.cos(), 0.0),
+                height: paragon_core::world::objects::followed_height(on_list, row, sized, apr_height, head),
+                space: space_of(controlled),
+            }
+        })
     });
     // The active party in order, each with whether it is selected (`CollectActivePartyMembers` 0x00770E80), and the
     // hostile targets, which only the tactical step at -1 reads (`KeepInView` 0x00770BB0 from `TacticalStep`
@@ -382,6 +418,9 @@ pub(super) fn update_camera(
         ground_under: &under,
     };
     if let Some(target) = &frame.target {
+        if mod_camera_changed {
+            game.controller.target_changed(target, None);
+        }
         for message in waiting.drain(..) {
             match message {
                 // Control switched (`FocusCameraOnObject` 0x0070B9B0, `SetTarget` 0x007EE840): `OnTargetChanged`.
