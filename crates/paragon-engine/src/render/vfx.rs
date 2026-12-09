@@ -111,7 +111,8 @@ impl Plugin for VfxPlugin {
                 (silent_effects.pipe(simulate_emitters), light_effects, effect_sounds)
                     .after(TransformSystems::Propagate)
                     .after(VisibilitySystems::UpdateFrusta)
-                    .after(crate::camera::CameraFadeSystems),
+                    .after(crate::camera::CameraFadeSystems)
+                    .before(bevy::asset::AssetEventSystems),
             )
             .init_resource::<EffectSounds>()
             .init_resource::<QuadBudget>()

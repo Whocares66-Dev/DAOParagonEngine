@@ -1,13 +1,13 @@
 //! Dynamic light bindings and flicker for the level's static materials.
 
-use super::{EffectLit, LevelLit, light_colour};
-use crate::render::material::TakesDynamicLight;
-use crate::render::material::static_mesh::{DaoStatic, SceneLights as GpuSceneLights};
+use super::{LevelLit, light_colour};
+use crate::render::material::static_mesh::{DaoStatic, SceneLights as GpuSceneLights, StaticInstances};
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::LevelRoot;
 use crate::world::level::drawing::StaticLevelLamps;
 use crate::world::level::lights::{LevelLights, SceneLights};
 use bevy::camera::primitives::Aabb;
+use bevy::mesh::MeshTag;
 use bevy::prelude::*;
 use paragon_core::rendering::lights::manager::{LightManager, ListKind};
 use paragon_core::rendering::lights::node::Body;
@@ -30,26 +30,29 @@ pub(super) fn dynamic_register(
 }
 
 /// `ChooseForLevel` (0x00464310) for each level mesh a camera draws, while the level has dynamic lights: its dynamic
-/// group chosen each frame, the first held light bound on its own copy of its material (registers 9 and 11), and the
-/// shared material put back when it holds none. Its static lamps, probe and ambient are its instance row's, chosen as
-/// the level loaded (world/level/lights.rs `level_choice`).
+/// group chosen each frame, and the first held light written straight into its per-instance row in
+/// [`StaticInstances`] (registers 9 and 11). Keeping dynamic lights in the per-mesh instance buffer preserves material
+/// sharing/batching and avoids mutating or swapping `Assets<DaoStatic>` after `AssetEventSystems` has already run in
+/// `PostUpdate`.
 pub(super) fn light_level_meshes(
     mut commands: Commands,
     lights: Option<Res<LevelLights>>,
     time: Res<Time>,
     roots: Query<&GlobalTransform, With<LevelRoot>>,
-    mut meshes: Query<(
-        Entity,
-        &MeshMaterial3d<DaoStatic>,
-        &GlobalTransform,
-        &Aabb,
-        &ViewVisibility,
-        Option<&crate::world::rooms::RoomMember>,
-        Option<&mut LevelLit>,
-        Option<&EffectLit<DaoStatic>>,
-    )>,
+    mut meshes: Query<
+        (
+            Entity,
+            &MeshTag,
+            &GlobalTransform,
+            &Aabb,
+            &ViewVisibility,
+            Option<&crate::world::rooms::RoomMember>,
+            Option<&mut LevelLit>,
+        ),
+        With<MeshMaterial3d<DaoStatic>>,
+    >,
     tracked: Query<(), With<LevelLit>>,
-    mut materials: ResMut<Assets<DaoStatic>>,
+    mut instances: ResMut<StaticInstances>,
 ) {
     let (Some(lights), Ok(root)) = (lights, roots.single()) else {
         return;
@@ -61,20 +64,10 @@ pub(super) fn light_level_meshes(
     }
     let to_level = root.affine().inverse();
     let dt = time.delta_secs();
-    for (entity, material, global, aabb, seen, room, lit, effect_lit) in &mut meshes {
+    for (entity, tag, global, aabb, seen, room, lit) in &mut meshes {
         if !seen.get() || (!any_dynamic && lit.is_none()) {
             continue;
         }
-        // A copy put aside by another change of the mesh's material is let go.
-        let effect_lit = match effect_lit {
-            Some(own) if own.own == material.0 => Some(own),
-            Some(own) => {
-                materials.remove(&own.own);
-                commands.entity(entity).remove::<EffectLit<DaoStatic>>();
-                None
-            }
-            None => None,
-        };
         let centre = to_level.transform_point3(global.transform_point(Vec3::from(aabb.center)));
         let body = Body {
             centre: centre.core(),
@@ -85,54 +78,11 @@ pub(super) fn light_level_meshes(
         let needs_state = lit.is_none();
         let state = lit.map_or(&mut new_state, Mut::into_inner);
         manager.choose_for_level(&mut state.0, &body, None, true, false, dt);
-        let light = dynamic_register(&state.0, manager, root);
+        let light = dynamic_register(&state.0, manager, root).unwrap_or([Vec4::ZERO; 2]);
         if needs_state {
             commands.entity(entity).insert(new_state);
         }
-        bind_dynamic_light(&mut commands, &mut materials, entity, material, effect_lit, light);
-    }
-}
-
-/// A level mesh's dynamic register on its own copy of its material: made when a light is first held, changed as the
-/// light changes, and let go (the shared material put back) when it holds none.
-fn bind_dynamic_light<M: TakesDynamicLight>(
-    commands: &mut Commands,
-    materials: &mut ResMut<Assets<M>>,
-    entity: Entity,
-    material: &MeshMaterial3d<M>,
-    lit: Option<&EffectLit<M>>,
-    light: Option<[Vec4; 2]>,
-) {
-    match (light, lit) {
-        (Some(light), Some(lit)) => {
-            if materials.get(&lit.own).is_some_and(|m| m.dynamic_light() != light)
-                && let Some(mut m) = materials.get_mut(&lit.own)
-            {
-                m.set_dynamic_light(light);
-            }
-        }
-        (Some(light), None) => {
-            let Some(mut own) = materials.get(&material.0).cloned() else {
-                return;
-            };
-            own.set_dynamic_light(light);
-            let own = materials.add(own);
-            commands.entity(entity).insert((
-                MeshMaterial3d(own.clone()),
-                EffectLit {
-                    shared: material.0.clone(),
-                    own,
-                },
-            ));
-        }
-        (None, Some(lit)) => {
-            commands
-                .entity(entity)
-                .insert(MeshMaterial3d(lit.shared.clone()))
-                .remove::<EffectLit<M>>();
-            materials.remove(&lit.own);
-        }
-        (None, None) => {}
+        instances.set_dynamic_light(tag.value, light);
     }
 }
 

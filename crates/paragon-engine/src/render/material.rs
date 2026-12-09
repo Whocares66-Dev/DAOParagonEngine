@@ -8,7 +8,9 @@ use crate::render::enhancements::GraphicsEnhancements;
 use crate::render::material::character::{CharacterLights, face_heads, sync_character_lights, write_character_lights};
 use crate::render::material::effects::{DaoVfx, DaoVfxMesh};
 use crate::render::material::sky::{DaoClouds, DaoSky};
-use crate::render::material::static_mesh::{SceneLights, StaticInstances, upload_static_lighting, write_scene_lights};
+use crate::render::material::static_mesh::{
+    SceneLights, StaticInstances, upload_static_lighting, write_scene_lights, write_static_instances,
+};
 use crate::render::material::terrain::{DaoTerrain, DaoVista};
 use crate::render::material::tree::DaoTree;
 use crate::render::material::water::{DaoFlowingWater, DaoLava, DaoWater};
@@ -166,7 +168,10 @@ impl Plugin for DaoMaterialPlugin {
             sync_character_lights.after(crate::render::lights::flicker_statics),
         );
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
-            render.add_systems(ExtractSchedule, (write_scene_lights, write_character_lights));
+            render.add_systems(
+                ExtractSchedule,
+                (write_static_instances, write_scene_lights, write_character_lights),
+            );
         }
     }
 }
@@ -369,12 +374,6 @@ pub fn pass_draw(definitions: &paragon_assets::Materials, file: &str) -> Draw {
         },
         |state| crate::render::state::draw(&state),
     )
-}
-
-/// A material that takes one dynamic light (vfx.rs gives each mesh its best effect light).
-pub trait TakesDynamicLight: Material + Clone {
-    fn dynamic_light(&self) -> [Vec4; 2];
-    fn set_dynamic_light(&mut self, light: [Vec4; 2]);
 }
 
 #[cfg(test)]

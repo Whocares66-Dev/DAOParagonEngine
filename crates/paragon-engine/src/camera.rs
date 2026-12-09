@@ -323,11 +323,15 @@ impl Plugin for CameraFadePlugin {
             .init_resource::<cutoff::RoofFade>()
             .init_resource::<cutoff::SceneCutoff>()
             .init_resource::<near_fade::NearFade>()
+            .configure_sets(
+                PostUpdate,
+                CameraFadeSystems
+                    .after(TransformSystems::Propagate)
+                    .before(bevy::asset::AssetEventSystems),
+            )
             .add_systems(
                 PostUpdate,
-                (near_fade::fade_near, cutoff::fade_roofs)
-                    .in_set(CameraFadeSystems)
-                    .after(TransformSystems::Propagate),
+                (near_fade::fade_near, cutoff::fade_roofs).in_set(CameraFadeSystems),
             );
     }
 }

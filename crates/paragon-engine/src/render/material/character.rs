@@ -1,7 +1,6 @@
 //! Character.mat's family: [`DaoCharacter`], its uniform block, the remote material's parameters, a face's maps
 //! and head bone.
 
-use crate::render::material::TakesDynamicLight;
 use crate::render::state::Draw;
 use bevy::ecs::system::SystemParamItem;
 use bevy::prelude::*;
@@ -336,14 +335,4 @@ impl Material for DaoCharacter {
     }
 
     state_pipeline!(specialize);
-}
-
-impl TakesDynamicLight for DaoCharacter {
-    fn dynamic_light(&self) -> [Vec4; 2] {
-        self.params.dynamic_light
-    }
-
-    fn set_dynamic_light(&mut self, light: [Vec4; 2]) {
-        self.params.dynamic_light = light;
-    }
 }

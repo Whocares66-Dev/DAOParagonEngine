@@ -374,3 +374,111 @@ fn unchanged_figure_lighting_leaves_the_material_store_clean() {
         changed
     );
 }
+
+#[test]
+fn level_dynamic_light_updates_static_instance_without_cloning_or_swapping_material() {
+    use crate::render::material::static_mesh::{DaoStatic, DaoStaticParams, StaticInstance, StaticInstances};
+    use crate::render::state::Draw;
+    use bevy::camera::primitives::Aabb;
+    use bevy::mesh::MeshTag;
+    use paragon_core::rendering::lights::manager::ListKind;
+
+    let mut app = App::new();
+    let dynamic = LevelLamp {
+        is_static: false,
+        ..lamp(1.0)
+    };
+    app.init_resource::<Time>()
+        .init_resource::<Assets<DaoStatic>>()
+        .init_resource::<StaticInstances>()
+        .insert_resource(LevelLights::of_lamps(vec![dynamic], Vec::new(), 3))
+        .add_systems(Update, (prepare_lights, light_level_meshes).chain());
+    app.world_mut().spawn((LevelRoot, GlobalTransform::default()));
+
+    let shared = app.world_mut().resource_mut::<Assets<DaoStatic>>().add(DaoStatic {
+        params: DaoStaticParams::default(),
+        instances: default(),
+        decal: default(),
+        lightmap: default(),
+        normal_map: default(),
+        specular_mask: default(),
+        emissive_mask: default(),
+        reflection: default(),
+        relief_map: default(),
+        state: Draw::opaque(),
+    });
+    let tag = app
+        .world_mut()
+        .resource_mut::<StaticInstances>()
+        .add_indexed(StaticInstance::default(), []);
+    let mesh = app
+        .world_mut()
+        .spawn((
+            MeshMaterial3d(shared.clone()),
+            MeshTag::with_type::<StaticInstance>(tag),
+            GlobalTransform::default(),
+            Aabb::from_min_max(Vec3::NEG_ONE, Vec3::ONE),
+            ViewVisibility::VISIBLE,
+        ))
+        .id();
+    let materials_tick = app.world().resource_ref::<Assets<DaoStatic>>().last_changed();
+
+    frame(&mut app, 0.0);
+    assert_eq!(app.world().resource::<Assets<DaoStatic>>().len(), 1);
+    assert_eq!(
+        app.world().resource_ref::<Assets<DaoStatic>>().last_changed(),
+        materials_tick,
+        "dynamic lighting must not add or mutate DaoStatic assets",
+    );
+    assert_eq!(
+        app.world().get::<MeshMaterial3d<DaoStatic>>(mesh).unwrap().0,
+        shared,
+        "dynamic lighting must keep the shared DaoStatic handle intact",
+    );
+    let lit = app.world().resource::<StaticInstances>().dynamic_light(tag);
+    assert_eq!(lit[0], Vec4::new(1.0, 0.0, 0.0, 10.0));
+    assert_eq!(lit[1].truncate(), uniform_rgb(Vec3::splat(3.0)));
+
+    let id = app
+        .world()
+        .resource::<LevelLights>()
+        .scene
+        .manager
+        .list(ListKind::LevelDynamic)[0];
+    app.world_mut()
+        .resource_mut::<LevelLights>()
+        .scene
+        .manager
+        .light_mut(id)
+        .unwrap()
+        .shown = false;
+    // One frame begins the fade-out, the next advances past its duration and drops the held light.
+    frame(&mut app, 0.0);
+    frame(&mut app, 1.0);
+    assert_eq!(
+        app.world().resource::<StaticInstances>().dynamic_light(tag),
+        [Vec4::ZERO; 2],
+        "clearing a departed dynamic light zeroes the StaticInstance slot",
+    );
+    assert_eq!(app.world().resource::<Assets<DaoStatic>>().len(), 1);
+}
+
+#[test]
+fn post_update_asset_mutating_sets_schedule_without_cycles() {
+    use bevy::camera::visibility::VisibilityPlugin;
+
+    let mut app = App::new();
+    app.add_plugins((
+        AssetPlugin::default(),
+        VisibilityPlugin,
+        crate::camera::CameraFadePlugin,
+        crate::render::trees::TreesPlugin,
+        crate::render::vfx::VfxPlugin,
+        SceneLightsPlugin,
+    ));
+    app.world_mut().schedule_scope(PostUpdate, |world, schedule| {
+        schedule
+            .initialize(world)
+            .expect("PostUpdate schedule must initialize cleanly without cycles");
+    });
+}

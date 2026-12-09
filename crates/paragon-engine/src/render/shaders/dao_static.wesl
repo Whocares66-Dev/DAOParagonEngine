@@ -68,8 +68,6 @@ struct DaoStatic {
     variant: vec4<f32>,
     fog_colour: vec4<f32>, // mml_vFogParams[0]: rgb, and w the intensity squared
     fog: vec4<f32>,        // mml_vFogParams[1].x: one less the cap; y 1 where the level has fog
-    // g_vLightParams[9] (place, reach) and [11] (colour; w 1 where there is one)
-    dynamic_light: array<vec4<f32>, 2>,
     // The pass state's alpha test (ALPHATESTENABLE, ALPHAFUNC, ALPHAREF): x the function's code (26 never, 27 less,
     // 28 equal, 29 less or equal, 30 greater, 31 not equal, 32 greater or equal, 33 always), y the reference over 255,
     // z 1 where there is a test.
@@ -84,6 +82,8 @@ struct StaticInstance {
     // The probe's irradiance, rows of the red, then green, then blue matrix (g_mLightParams).
     irradiance: array<vec4<f32>, 12>,
     light_slice: vec4<u32>, // x: start in light_indices, y: count
+    // g_vLightParams[9] (place, reach) and [11] (colour; w 1 where there is one)
+    dynamic_light: array<vec4<f32>, 2>,
 };
 
 struct SceneLight {
@@ -309,11 +309,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var dynamic_diffuse = vec3<f32>(0.0);
     var dynamic_specular = vec3<f32>(0.0);
     // A mesh with no dynamic light has both registers zeroed (LightState::Fill, 0x0046B504-0x0046B53E): no reach.
-    if (material.dynamic_light[0].w > 0.0) {
-        let to_light = material.dynamic_light[0].xyz - p;
+    let dynamic_light = instances[idx].dynamic_light;
+    if (dynamic_light[0].w > 0.0) {
+        let to_light = dynamic_light[0].xyz - p;
         let d = max(length(to_light), 0.001);
-        let fall = lamp_falloff(to_light, material.dynamic_light[0].w);
-        let lit = blinn_phong_light(n, v, to_light / d, material.dynamic_light[1].rgb, exponent);
+        let fall = lamp_falloff(to_light, dynamic_light[0].w);
+        let lit = blinn_phong_light(n, v, to_light / d, dynamic_light[1].rgb, exponent);
         dynamic_diffuse = fall * lit.diffuse;
         if (!fast) {
             dynamic_specular = fall * lit.specular;

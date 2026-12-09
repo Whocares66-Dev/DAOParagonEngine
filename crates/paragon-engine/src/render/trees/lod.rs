@@ -28,7 +28,8 @@ impl Plugin for TreesPlugin {
                     .chain()
                     .after(TransformSystems::Propagate)
                     .after(crate::camera::CameraFadeSystems)
-                    .before(VisibilitySystems::VisibilityPropagate),
+                    .before(VisibilitySystems::VisibilityPropagate)
+                    .before(bevy::asset::AssetEventSystems),
             );
     }
 }

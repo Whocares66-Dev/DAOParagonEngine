@@ -8,7 +8,8 @@
 //!    for once, as one body (an Object with a mesh of class `character` has one light state, 0x00568590), from its
 //!    world bounding sphere, its figure's room and light subset; its point lights, sun and probe go into its meshes' materials;
 //! 3. [`light_level_meshes`]: while the level has dynamic lights (an effect's), each level mesh a camera sees has its
-//!    dynamic group chosen, and its dynamic register bound on a copy of its material while a light is held;
+//!    dynamic group chosen, and its dynamic register written into its [`StaticInstances`](crate::render::material::static_mesh::StaticInstances)
+//!    row;
 //! 4. [`flicker_statics`]: each flickering lamp updates its shared entry in the scene light buffer.
 
 use crate::render::frame_space::srgb_to_linear_rgb;
@@ -43,14 +44,6 @@ pub struct FigureLit {
 /// A level mesh's light state, kept while effects' lights may reach it.
 #[derive(Component, Default)]
 pub struct LevelLit(LightState);
-
-/// A mesh drawn with an effect's light: its own copy of its material while lit, and the shared one it had, put back
-/// when no effect's light reaches it.
-#[derive(Component)]
-pub struct EffectLit<M: Material> {
-    shared: Handle<M>,
-    own: Handle<M>,
-}
 
 /// Authored RGB decoded into linear light, preserving signed values for lights and VFX uniforms.
 pub(crate) fn uniform_rgb(rgb: Vec3) -> Vec3 {
