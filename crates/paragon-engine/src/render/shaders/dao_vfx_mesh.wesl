@@ -9,7 +9,7 @@
 //
 // The game works in gamma space: the texture is sampled as stored and the colour written as it is (dao_vfx.wesl).
 
-import paragon_engine::render::shaders::dao_common::{frame_colour, mix_hdr_fog};
+import paragon_engine::render::shaders::dao_common::{frame_colour, mix_hdr_fog, iec_to_working_linear};
 import bevy_pbr::render::mesh_functions::{get_world_from_local, mesh_position_local_to_clip, mesh_normal_local_to_world};
 import bevy_pbr::render::mesh_view_bindings::view;
 
@@ -59,7 +59,8 @@ fn vertex(vertex: Vertex) -> VertexOutput {
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    let tex = textureSample(decal_texture, decal_sampler, in.uv);
+    let tex_raw = textureSample(decal_texture, decal_sampler, in.uv);
+    let tex = vec4<f32>(iec_to_working_linear(tex_raw.rgb), tex_raw.a);
     var out: vec4<f32>;
     if (material.family.y > 1.5) {
         // ReticleTint.psh: external tint followed by the user multiplier.

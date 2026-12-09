@@ -35,15 +35,33 @@ fn probe_irradiance(m: array<vec4<f32>, 12>, n: vec4<f32>) -> vec3<f32> {
     return vec3<f32>(dot(red, n), dot(green, n), dot(blue, n));
 }
 
-// IEC 61966-2-1 transfer, with the same power law above display white.
-fn linear_to_srgb_extended(c: vec3<f32>) -> vec3<f32> {
+// IEC 61966-2-1 transfer for hardware *Srgb textures and the sRGB display/swapchain boundary.
+fn iec_linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
     let encoded = 1.055 * pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4)) - 0.055;
     return select(encoded, 12.92 * c, c <= vec3<f32>(0.0031308));
 }
 
-fn srgb_to_linear_extended(c: vec3<f32>) -> vec3<f32> {
+fn iec_srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
     let decoded = pow(max((c + 0.055) / 1.055, vec3<f32>(0.0)), vec3<f32>(2.4));
     return select(decoded, c / 12.92, c <= vec3<f32>(0.04045));
+}
+
+// Pure power-law γ=2.2 working transfer so `albedo * lightmap` stays scale-invariant into deep
+// shadows (`(a^2.2 * L^2.2)^(1/2.2) == a * L`) without IEC sRGB's 12.92 linear-toe crush.
+const WORKING_GAMMA: f32 = 2.2;
+const INV_WORKING_GAMMA: f32 = 1.0 / 2.2;
+
+fn linear_to_srgb_extended(c: vec3<f32>) -> vec3<f32> {
+    return pow(max(c, vec3<f32>(0.0)), vec3<f32>(INV_WORKING_GAMMA));
+}
+
+fn srgb_to_linear_extended(c: vec3<f32>) -> vec3<f32> {
+    return pow(max(c, vec3<f32>(0.0)), vec3<f32>(WORKING_GAMMA));
+}
+
+// Converts a hardware *Srgb-sampled RGB value (IEC 61966-2-1 linear) into pure γ=2.2 working linear.
+fn iec_to_working_linear(c: vec3<f32>) -> vec3<f32> {
+    return srgb_to_linear_extended(iec_linear_to_srgb(c));
 }
 
 // The game blends fog in sRGB. The transfer keeps values above white through the blend.

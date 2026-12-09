@@ -69,7 +69,7 @@
 // light in [9]/[11] (g_bShaderControlBooleans[0]),
 // the remote material decal (g_bShaderControlBooleans[4]), the depth for depth of field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, Lit, blinn_phong_light, apply_fog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, linear_to_srgb_extended, srgb_to_linear_extended, dao_relief_factor, dao_calmed_exponent};
+import paragon_engine::render::shaders::dao_common::{game_axes, Lit, blinn_phong_light, apply_fog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, dao_relief_factor, dao_calmed_exponent};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_functions::get_tag;
@@ -385,7 +385,7 @@ fn remote(colour: vec3<f32>, n: vec3<f32>, v: vec3<f32>, uv: vec2<f32>) -> vec3<
     let x = saturate(abs(dot(n, v) / falloff) - invert);
     let decal = textureSample(remote_decal_texture, remote_decal_sampler, uv);
     let w = abs((1.0 - invert) - x) * decal.a * material.rmp[1].x * material.rmp[0].w;
-    return mix(colour, decal.rgb * material.rmp[0].rgb, w);
+    return mix(colour, iec_to_working_linear(decal.rgb) * material.rmp[0].rgb, w);
 }
 
 // The probe's irradiance (Eye0.vsh's COLOR, as Char1.vsh's but with no rim raise) on the vertex's normal, in the
@@ -431,7 +431,7 @@ fn eye(in: VertexOutput) -> vec4<f32> {
     }
 
     let decal = textureSample(decal_texture, decal_sampler, in.uv);
-    let decal_srgb = linear_to_srgb_extended(decal.rgb);
+    let decal_srgb = iec_linear_to_srgb(decal.rgb);
     let tm = material.tint_mask;
     let w = textureSample(tint_texture, tint_sampler, in.uv).rgb * tm[0].rgb;
     let iris = tm[2].rgb * w.r + tm[4].rgb * w.g + tm[6].rgb * w.b;
@@ -458,7 +458,7 @@ fn eyelash(in: VertexOutput) -> vec4<f32> {
     }
     let geometric = normalize(in.world_normal);
     let v = normalize(view.world_position - in.world_position.xyz);
-    return vec4<f32>(remote(decal.rgb * probe_ambient(geometric), geometric, v, in.uv), saturate(alpha));
+    return vec4<f32>(remote(iec_to_working_linear(decal.rgb) * probe_ambient(geometric), geometric, v, in.uv), saturate(alpha));
 }
 
 // HairAlpha.mat's LOD2 and LOD3 semantics (variant 8): Hair2.vsh with Hair2.psh (hair2.vsh.asm, hair2.psh.asm, read
@@ -611,15 +611,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (material.variant.y > 0.5 && decal.a < 0.5) {
         discard;
     }
-    var colour_of = decal.rgb;
-    var highlight_of = mask.rgb;
+    var colour_of = iec_to_working_linear(decal.rgb);
+    var highlight_of = iec_to_working_linear(mask.rgb);
     if (material.variant.x < 0.5) {
         // Ch1ArmTnt: composite authored sRGB albedo & tint colours (including .tnt values > 1.0 scaled by w^2),
         // then decode the resulting albedo and highlight once into linear HDR space for lighting.
         let tm = material.tint_mask;
         let tint = textureSample(tint_texture, tint_sampler, in.uv);
-        let decal_srgb = linear_to_srgb_extended(decal.rgb);
-        let mask_srgb = linear_to_srgb_extended(mask.rgb);
+        let decal_srgb = iec_linear_to_srgb(decal.rgb);
+        let mask_srgb = iec_linear_to_srgb(mask.rgb);
         let w = tint * tm[0];                                   // r6
         let skin = (tm[8].rgb - vec3<f32>(1.0)) * w.a + vec3<f32>(1.0);
         let skinned = decal_srgb * skin;                        // r9
@@ -640,8 +640,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // + w.b) + 1), and Ch1's highlight over all four channels.
         let tm = material.tint_mask;
         let tint = textureSample(tint_texture, tint_sampler, in.uv);
-        let decal_srgb = linear_to_srgb_extended(decal.rgb);
-        let mask_srgb = linear_to_srgb_extended(mask.rgb);
+        let decal_srgb = iec_linear_to_srgb(decal.rgb);
+        let mask_srgb = iec_linear_to_srgb(mask.rgb);
         let w = tint * tm[0];
         let skin = (tm[8].rgb - vec3<f32>(1.0)) * w.a + vec3<f32>(1.0);
         let tinted = tm[2].rgb * w.r + tm[4].rgb * w.g + tm[6].rgb * w.b;
@@ -661,8 +661,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // Ch1ArmTnt's skin does: the helmets' and weapons' metal (DAOLib dev/CHARACTERS.md, "Skin on a body part").
         let tm = material.tint_mask;
         let tint = textureSample(tint_texture, tint_sampler, in.uv);
-        let decal_srgb = linear_to_srgb_extended(decal.rgb);
-        let mask_srgb = linear_to_srgb_extended(mask.rgb);
+        let decal_srgb = iec_linear_to_srgb(decal.rgb);
+        let mask_srgb = iec_linear_to_srgb(mask.rgb);
         let w = tint * tm[0];                                   // r6
         let tinted = tm[2].rgb * w.r + tm[4].rgb * w.g + tm[6].rgb * w.b + tm[8].rgb * w.a;
         var colour_srgb = mix(decal_srgb, tinted, w.r + w.g + w.b + w.a);
@@ -674,7 +674,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             // 1, which changes nothing): the heraldry map (s6) at the UV times (1, 2) under the colour, its alpha scaling
             // the highlight (weapon1.psh.asm, `mul r1.xy, c31.zxzw, v1`: c31 is 2, -1, 1, 255).
             let heraldry = textureSample(noise_texture, noise_sampler, in.uv * vec2<f32>(1.0, 2.0));
-            colour_srgb = mix(linear_to_srgb_extended(heraldry.rgb), colour_srgb, heraldry.a);
+            colour_srgb = mix(iec_linear_to_srgb(heraldry.rgb), colour_srgb, heraldry.a);
             highlight_srgb = highlight_srgb * heraldry.a;
         }
         colour_of = srgb_to_linear_extended(max(colour_srgb, vec3<f32>(0.0)));
@@ -688,7 +688,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let v_game = game_axes(v);
     let r_game = 2.0 * dot(n_game, v_game) * n_game - v_game;
     let lod = (1.0 - exponent / 255.0) * 9.0;
-    let reflection = textureSampleLevel(reflection_texture, reflection_sampler, r_game, lod).rgb * material.misc.y;
+    let reflection = iec_to_working_linear(textureSampleLevel(reflection_texture, reflection_sampler, r_game, lod).rgb) * material.misc.y;
     let total_specular = specular * 3.0 + reflection;
     var colour = (ambient + diffuse) * colour_of + total_specular * highlight_of * falloff;
     if (face) {
@@ -707,7 +707,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // The `em` variants and Weapon1 (variant.w 1): smpEmissiveMask's rgb added as light to the diffuse term, before the
     // highlights (ch1emnotnt, weapon1.psh.asm: `mad r3, r3, r7, r5` = D * albedo + emissive).
     if (material.variant.w > 0.5) {
-        colour += textureSample(emissive_texture, emissive_sampler, in.uv).rgb;
+        colour += iec_to_working_linear(textureSample(emissive_texture, emissive_sampler, in.uv).rgb);
     }
 
     // Gore (see the head): the lit colour times the blood's factor, before the remote material.

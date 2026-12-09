@@ -45,7 +45,7 @@
 // The sun's shadow maps (smpShadowPartition1 and 2) are read as the game reads them (dao_shadow.wesl),
 // drawn from the figures alone and fitted to them as the game's are (shadow.rs). Not yet: the depth for depth of field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, blinn_phong_light, apply_fog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, half_lambert_squared, dao_relief_factor, dao_calmed_exponent};
+import paragon_engine::render::shaders::dao_common::{game_axes, blinn_phong_light, apply_fog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, iec_to_working_linear};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_functions::get_tag;
 import bevy_pbr::render::mesh_view_bindings::view;
@@ -214,7 +214,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // The diffuse half a mip sharper than the rest: the game sets smpDecal's MIPMAPLODBIAS to -0.5 (the normal map's 0;
     // elgara-agent's capture of the unmodified game's static draws, capture.frieze.jsonl, 2026-10-20; issue #105).
-    let decal = textureSampleBias(decal_texture, decal_sampler, uv, -0.5);
+    let decal_raw = textureSampleBias(decal_texture, decal_sampler, uv, -0.5);
+    let decal = vec4<f32>(iec_to_working_linear(decal_raw.rgb), decal_raw.a);
     // Static1_Punch's and Prop1_Punch's texkill: gone where the texture's alpha times the opacity
     // is under 0.3.
     let alpha = decal.a * material.misc.x;
@@ -229,7 +230,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // Static3.psh: lightmap, ambient, and the lamps' and sun's diffuse (Static3.vsh's COLOR0) by
         // the lightmap's alpha, times the diffuse texture; the tint is a lerp towards its colour. Static3_Alpha.psh
         // writes the texture's alpha times the opacity, not the opacity.
-        let lm = textureSample(lightmap_texture, lightmap_sampler, in.uv_b * instances[idx].lightmap_offset_scale.zw + instances[idx].lightmap_offset_scale.xy);
+        let lm_raw = textureSample(lightmap_texture, lightmap_sampler, in.uv_b * instances[idx].lightmap_offset_scale.zw + instances[idx].lightmap_offset_scale.xy);
+        let lm = vec4<f32>(iec_to_working_linear(lm_raw.rgb), lm_raw.a);
         let sun_dot = dot(geometric, -material.sun_direction.xyz);
         let sun_diffuse = select(saturate(sun_dot), half_lambert_squared(sun_dot), sm2);
         let sun_on = select(0.0, 1.0, material.sun_direction.w > 0.0);
@@ -245,7 +247,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     if (sm2) {
         // The SM2 listings of Static1, Static1_Alpha, Static1_Punch, Static1_Relief, Prop1, Prop1_Punch and PropAlpha1.
-        let mask = textureSample(specular_texture, specular_sampler, uv);
+        let mask_raw = textureSample(specular_texture, specular_sampler, uv);
+        let mask = vec4<f32>(iec_to_working_linear(mask_raw.rgb), mask_raw.a);
         let power = mask.a * 255.0 + 1.0;
         var lights = geometric_lamps(light_slice, p, geometric, true);
         if (material.sun_direction.w > 0.0) {
@@ -258,9 +261,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             let g = vec4<f32>(geometric.x, -geometric.z, geometric.y, 1.0);
             let probe = instance_irradiance(idx, g);
             lit = lights + material.ambient.rgb + probe;
-            emissive = textureSample(emissive_texture, emissive_sampler, in.uv).rgb;
+            emissive = iec_to_working_linear(textureSample(emissive_texture, emissive_sampler, in.uv).rgb);
         } else {
-            let lightmap = textureSample(lightmap_texture, lightmap_sampler, in.uv_b * instances[idx].lightmap_offset_scale.zw + instances[idx].lightmap_offset_scale.xy);
+            let lm_raw = textureSample(lightmap_texture, lightmap_sampler, in.uv_b * instances[idx].lightmap_offset_scale.zw + instances[idx].lightmap_offset_scale.xy);
+            let lightmap = vec4<f32>(iec_to_working_linear(lm_raw.rgb), lm_raw.a);
             lit = lights * lightmap.a + lightmap.rgb + material.ambient.rgb;
         }
         let rim_edge = 1.0 - dot(geometric, v);
@@ -270,7 +274,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let n_game = game_axes(geometric);
         let v_game = game_axes(v);
         let r_game = 2.0 * dot(n_game, v_game) * n_game - v_game;
-        let cube = textureSampleBias(reflection_texture, reflection_sampler, r_game, 8.49435329 - log2(power)).rgb * material.misc.y;
+        let cube = iec_to_working_linear(textureSampleBias(reflection_texture, reflection_sampler, r_game, 8.49435329 - log2(power)).rgb) * material.misc.y;
         let colour_sm2 = lit * decal.rgb + emissive + mask.rgb * cube * rim_sm2 * 1.5;
         let sm2_alpha = select(alpha, material.misc.x, variant == 0u || variant == 4u || variant == 7u);
         return finish(colour_sm2, to_eye, sm2_alpha);
@@ -282,7 +286,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let normal = unpack_dx9_normal(nm);
     let n = normalize(normal.z * geometric + normal.x * t + normal.y * b);
 
-    let mask = textureSample(specular_texture, specular_sampler, uv);
+    let mask_raw = textureSample(specular_texture, specular_sampler, uv);
+    let mask = vec4<f32>(iec_to_working_linear(mask_raw.rgb), mask_raw.a);
     let exponent = dao_calmed_exponent(mask.a * 255.0 + 1.0, n); // r1.w
 
     // The point lights: cos^2 of a quarter turn over the reach, by N.L, and a Blinn highlight.
@@ -332,7 +337,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let lightmap_uv = in.uv_b * instances[idx].lightmap_offset_scale.zw + instances[idx].lightmap_offset_scale.xy;
     // A prop has no lightmap: its lamps and sun count whole, as under a lightmap of alpha 1 and no
     // colour (Prop1.psh adds them to the ambient straight, and its highlight is not lowered).
-    let lightmap = select(textureSample(lightmap_texture, lightmap_sampler, lightmap_uv), vec4<f32>(0.0, 0.0, 0.0, 1.0), prop);
+    let lm_raw = select(textureSample(lightmap_texture, lightmap_sampler, lightmap_uv), vec4<f32>(0.0, 0.0, 0.0, 1.0), prop);
+    let lightmap = vec4<f32>(iec_to_working_linear(lm_raw.rgb), lm_raw.a);
     let darken = saturate(material.misc.w) * 0.35 + 0.15;
     let lightmap_kept = darken * (shadow - 1.0) + 1.0;
 
@@ -361,12 +367,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let v_game = game_axes(v);
     let r_game = 2.0 * dot(n_game, v_game) * n_game - v_game;
     let lod = (1.0 - exponent / 255.0) * 9.0;
-    let reflection = textureSampleLevel(reflection_texture, reflection_sampler, r_game, lod).rgb * material.misc.y;
+    let reflection = iec_to_working_linear(textureSampleLevel(reflection_texture, reflection_sampler, r_game, lod).rgb) * material.misc.y;
     let total_specular = (specular * shadow * max(lightmap.a, 0.2) + dynamic_specular) * 3.0 + reflection;
 
     var colour = total_specular * mask.rgb * rim + total_diffuse * decal.rgb;
     if (prop) {
-        colour += textureSample(emissive_texture, emissive_sampler, in.uv).rgb;
+        colour += iec_to_working_linear(textureSample(emissive_texture, emissive_sampler, in.uv).rgb);
     }
 
     // The tint: a divide by one less its colour, then its alpha takes away.

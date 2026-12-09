@@ -8,7 +8,7 @@
 // The values come in the order of the pass's row in SEMANTICS (frame_draw.rs).
 
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
-import paragon_engine::render::shaders::dao_common::{linear_to_srgb_extended, srgb_to_linear_extended};
+import paragon_engine::render::shaders::dao_common::{iec_srgb_to_linear, linear_to_srgb_extended, srgb_to_linear_extended};
 
 struct PassValues {
     v: array<vec4<f32>, 6>,
@@ -198,21 +198,14 @@ fn tonemap_linear(linear: vec3<f32>, white_lin: vec3<f32>) -> vec3<f32> {
     return clamp(AGX_OUTSET * rolled, vec3<f32>(0.0), vec3<f32>(1.0)) * scale;
 }
 
-fn lift_shadows(linear: vec3<f32>) -> vec3<f32> {
-    let luma = dot(linear, LUMA);
-    let stops = log2(max(luma, 1.0 / 4096.0));
-    let amount = 1.0 - smoothstep(-4.0, -2.0, stops);
-    return linear * exp2(0.5 * amount);
-}
-
 // HSLMatrix.psh (da_hsvmatrix), from elgara-agent's decompilation (DAOElgaraShaders,
-// build/scratch/hlsl-work/hslmatrix.psh.fxo.hlsl): linear tonemapping runs before the sRGB HSL/curve
-// lookup, and the curve texture is uploaded as Rgba8UnormSrgb so hardware decodes the graded output
-// straight back into linear light.
+// build/scratch/hlsl-work/hslmatrix.psh.fxo.hlsl): linear tonemapping runs in pure γ=2.2 working
+// linear before the HSL/curve lookup, and the curve texture is uploaded as Rgba8UnormSrgb so
+// hardware decodes the graded output straight into IEC sRGB linear for SMAA/CAS/swapchain output.
 @fragment
 fn grade(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let input = textureSample(source, linear_sampler, in.uv);
-    let m = hsl(linear_to_srgb_extended(tonemap_linear(lift_shadows(input.rgb), values.v[5].xyz)));
+    let m = hsl(linear_to_srgb_extended(tonemap_linear(input.rgb, values.v[5].xyz)));
     let curve = vec3<f32>(
         textureSampleLevel(extra, linear_sampler, vec2<f32>(m.r, 0.5), 0.0).r,
         textureSampleLevel(extra, linear_sampler, vec2<f32>(m.g, 0.5), 0.0).g,
@@ -222,7 +215,7 @@ fn grade(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 }
 
 // LinearFade.psh (fDeltaT, fTimeToFade, vStartColour, vEndColour; its fxc listing): the start colour to the end, by the
-// time over the fade, decoded into linear light.
+// time over the fade, decoded into working linear light.
 @fragment
 fn color_fade(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let t = saturate(value(0u) / value(1u));
@@ -232,9 +225,11 @@ fn color_fade(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     return vec4<f32>(srgb_to_linear_extended(colour.rgb), saturate(colour.a));
 }
 
-// The same linear highlight roll-off for a view with no area grade.
+// The same linear highlight roll-off for a view with no area grade, converting pure γ=2.2 working
+// linear to IEC sRGB linear for the display swapchain.
 @fragment
 fn highlight_shoulder(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let colour = textureLoad(source, vec2<i32>(in.position.xy), 0);
-    return vec4<f32>(tonemap_linear(colour.rgb, vec3<f32>(1.0)), colour.a);
+    let display_srgb = linear_to_srgb_extended(tonemap_linear(colour.rgb, vec3<f32>(1.0)));
+    return vec4<f32>(iec_srgb_to_linear(display_srgb), colour.a);
 }

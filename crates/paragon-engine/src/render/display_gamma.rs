@@ -179,7 +179,7 @@ mod tests {
     fn the_linear_frame_uses_display_encoded_ramp_indices_and_decodes_the_result() {
         let shader = include_str!("shaders/dao_display_gamma.wesl");
         let body = crate::render::shader_fn_body(shader, "fragment");
-        assert!(body.contains("round(saturate(linear_to_srgb_extended(colour.rgb)) * 255.0)"));
-        assert!(body.contains("vec4<f32>(srgb_to_linear_extended(ramp_srgb), colour.a)"));
+        assert!(body.contains("round(saturate(iec_linear_to_srgb(colour.rgb)) * 255.0)"));
+        assert!(body.contains("vec4<f32>(iec_srgb_to_linear(ramp_srgb), colour.a)"));
     }
 }

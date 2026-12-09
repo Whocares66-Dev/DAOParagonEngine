@@ -14,7 +14,7 @@
 // Departures, marked: the vertex shader's work is done per pixel. Not here: the second render
 // target (oC1, the depth for depth of field).
 
-import paragon_engine::render::shaders::dao_common::frame_colour;
+import paragon_engine::render::shaders::dao_common::{frame_colour, iec_to_working_linear};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::globals;
 
@@ -56,12 +56,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let tinted = brightness * material.tint.rgb;               // r1.xyz
     let s_a = textureSample(decal_texture, decal_sampler, uv3);
-    let s_b = textureSample(decal_texture, decal_sampler, uv2);
+    let s_b = iec_to_working_linear(textureSample(decal_texture, decal_sampler, uv2).rgb);
     let first = tinted * pow(max(s_b.z, 1.0e-30), contrast) * s_a.w;
     let term1 = 0.5 * brightness * power(first, half_contrast);
 
-    let s_c = textureSample(decal_texture, decal_sampler, uv0);
-    let s_d = textureSample(decal_texture, decal_sampler, uv1);
+    let s_c = iec_to_working_linear(textureSample(decal_texture, decal_sampler, uv0).rgb);
+    let s_d = iec_to_working_linear(textureSample(decal_texture, decal_sampler, uv1).rgb);
     let powers = pow(max(vec2<f32>(s_c.x, s_d.y), vec2<f32>(1.0e-30)), vec2<f32>(contrast));
     let b1 = tinted * powers.x;
     let b2 = tinted * powers.y;

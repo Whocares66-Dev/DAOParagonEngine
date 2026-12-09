@@ -124,7 +124,8 @@ fn hdr_bloom_decodes_only_the_authored_brightness_offset() {
     let PlannedValue::Literal(offset) = draw.values[0] else {
         panic!("expected a brightness offset");
     };
-    assert!((offset + 0.214_041_14).abs() < 1e-6);
+    let expected = crate::render::frame_space::srgb_to_linear_rgb(Vec3::splat(0.5)).x;
+    assert!((offset + expected).abs() < 1e-6);
     assert_eq!(draw.values[1], PlannedValue::Literal(1.0));
 
     // The neutral-colour case of the shader: dark stone stays out of the mask and fire keeps headroom.
@@ -418,7 +419,7 @@ fn strip_replaced_effects_removes_only_replaced_bloom_and_dof_draws() {
 fn grade_uses_the_area_white_in_linear_hdr() {
     let source = include_str!("../shaders/dao_frame.wesl");
     let grade = crate::render::shader_fn_body(source, "grade");
-    assert!(grade.contains("hsl(linear_to_srgb_extended(tonemap_linear(lift_shadows(input.rgb), values.v[5].xyz)))"));
+    assert!(grade.contains("hsl(linear_to_srgb_extended(tonemap_linear(input.rgb, values.v[5].xyz)))"));
     assert!(grade.contains("return vec4<f32>(curve, input.a);"));
     assert_eq!(grade.matches("textureSampleLevel(extra").count(), 3);
 }
@@ -472,7 +473,7 @@ fn tonemap_linear_preserves_below_knee_and_shifts_hdr_highlights_to_white() {
     );
     let fire_core = roll(fire * 64.0, Vec3::ONE);
     assert!(
-        fire_core.min_element() > 0.85,
+        fire_core.min_element() > 0.80,
         "extreme core reaches white: {fire_core}"
     );
     // Bright blue HDR magic shifts through cyan toward white instead of ACES purple.

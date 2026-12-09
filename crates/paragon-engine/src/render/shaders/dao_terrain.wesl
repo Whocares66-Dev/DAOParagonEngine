@@ -42,7 +42,7 @@
 // drawn from the figures alone and fitted to them as the game's are (shadow.rs). Not yet: the depth for depth of
 // field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, apply_fog, half_lambert_squared, dao_relief_factor, dao_calmed_exponent};
+import paragon_engine::render::shaders::dao_common::{game_axes, apply_fog, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, iec_to_working_linear};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
 import paragon_engine::render::shaders::dao_shadow::sun_shadow_prefiltered;
@@ -142,7 +142,8 @@ fn layer_first(v: f32, uv: vec2<f32>, ddx_uv: vec2<f32>, ddy_uv: vec2<f32>) -> L
     let gx = ddx_uv * inside * scale;
     let gy = ddy_uv * inside * scale;
     var out: Layer;
-    out.colour = textureSampleGrad(palette_texture, palette_sampler, clamped(at, textureDimensions(palette_texture)), gx, gy);
+    let c = textureSampleGrad(palette_texture, palette_sampler, clamped(at, textureDimensions(palette_texture)), gx, gy);
+    out.colour = vec4<f32>(iec_to_working_linear(c.rgb), c.a);
     let n = textureSampleGrad(normal_texture, normal_sampler, clamped(at, textureDimensions(normal_texture)), gx, gx);
     out.normal = vec2<f32>(n.a, n.g);
     return out;
@@ -152,7 +153,8 @@ fn layer_first(v: f32, uv: vec2<f32>, ddx_uv: vec2<f32>, ddy_uv: vec2<f32>) -> L
 fn layer_plain(v: f32, uv: vec2<f32>) -> Layer {
     let at = layer_at(v, uv);
     var out: Layer;
-    out.colour = textureSample(palette_texture, palette_sampler, clamped(at, textureDimensions(palette_texture)));
+    let c = textureSample(palette_texture, palette_sampler, clamped(at, textureDimensions(palette_texture)));
+    out.colour = vec4<f32>(iec_to_working_linear(c.rgb), c.a);
     let n = textureSample(normal_texture, normal_sampler, clamped(at, textureDimensions(normal_texture)));
     out.normal = vec2<f32>(n.a, n.g);
     return out;
@@ -163,12 +165,14 @@ fn colour_first(v: f32, uv: vec2<f32>, ddx_uv: vec2<f32>, ddy_uv: vec2<f32>) -> 
     let scale = scale_of(pick(v));
     let inside = material.palette_parameters.zw;
     let at = layer_at(v, uv);
-    return textureSampleGrad(palette_texture, palette_sampler, clamped(at, textureDimensions(palette_texture)),
+    let c = textureSampleGrad(palette_texture, palette_sampler, clamped(at, textureDimensions(palette_texture)),
         ddx_uv * inside * scale, ddy_uv * inside * scale);
+    return vec4<f32>(iec_to_working_linear(c.rgb), c.a);
 }
 
 fn colour_plain(v: f32, uv: vec2<f32>) -> vec4<f32> {
-    return textureSample(palette_texture, palette_sampler, clamped(layer_at(v, uv), textureDimensions(palette_texture)));
+    let c = textureSample(palette_texture, palette_sampler, clamped(layer_at(v, uv), textureDimensions(palette_texture)));
+    return vec4<f32>(iec_to_working_linear(c.rgb), c.a);
 }
 
 // Terrain3.psh (model 1) and SM2_Terrain3.psh (model 2): the three layers, the lightmap, and the sun's diffuse the
@@ -210,7 +214,8 @@ fn terrain3(in: VertexOutput, sm2: bool) -> vec4<f32> {
         }
     }
     let lightmap_uv = uv * material.lightmap_offset_scale.zw + material.lightmap_offset_scale.xy;
-    let lightmap = textureSample(lightmap_texture, lightmap_sampler, clamped(lightmap_uv, textureDimensions(lightmap_texture)));
+    let lightmap_raw = textureSample(lightmap_texture, lightmap_sampler, clamped(lightmap_uv, textureDimensions(lightmap_texture)));
+    let lightmap = vec4<f32>(iec_to_working_linear(lightmap_raw.rgb), lightmap_raw.a);
     var lit: vec3<f32>;
     if (sm2) {
         lit = lightmap.rgb + lightmap.a * sun;
@@ -265,7 +270,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         lit += max(dot(n, -material.sun_direction.xyz), 0.0) * material.sun_color.rgb;
     }
     let lightmap_uv = uv * material.lightmap_offset_scale.zw + material.lightmap_offset_scale.xy;
-    let lightmap = textureSample(lightmap_texture, lightmap_sampler, clamped(lightmap_uv, textureDimensions(lightmap_texture))); // r3
+    let lightmap_raw = textureSample(lightmap_texture, lightmap_sampler, clamped(lightmap_uv, textureDimensions(lightmap_texture)));
+    let lightmap = vec4<f32>(iec_to_working_linear(lightmap_raw.rgb), lightmap_raw.a); // r3
     // Terrain1.psh's Sh: the maps' shadow, none on what faces away from the sun; it lowers the sun's light
     // and the bake by 15 percent of itself (0.15 + 0.35 sat(g_vCameraPosition.w), whose w is 0).
     let back_face = 1.0 - saturate(dot(n, -material.sun_direction.xyz) * 10.0);
@@ -290,7 +296,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // (x, -z, y)), at the lod 9 (1 - power / 255).
     let reflected = 2.0 * dot(n, to_eye_unit) * n - to_eye_unit;
     let cube_lod = 9.0 * (1.0 - power / 255.0);
-    let cube = textureSampleLevel(reflection_texture, reflection_sampler, game_axes(reflected), cube_lod).rgb;
+    let cube = iec_to_working_linear(textureSampleLevel(reflection_texture, reflection_sampler, game_axes(reflected), cube_lod).rgb);
     let fade = 1.0 - saturate((distance(view.world_position, p) - 32.0) * 0.03125); // Terrain2.vsh's o8.w
     let specular = (lobe * 3.0 * material.sun_color.rgb + cube) * (s.rgb * albedo.a)
         * (lit_shadow * 0.75 + 0.25) * fade;

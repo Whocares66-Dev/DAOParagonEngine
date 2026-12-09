@@ -17,7 +17,7 @@
 // Not here: the pass of distortion FlowingWater has beside it (mml_fdistortion_*), and the second
 // render target (oC1, the depth for depth of field).
 
-import paragon_engine::render::shaders::dao_common::{unpack_dx9_normal, game_axes, frame_colour, mix_hdr_fog};
+import paragon_engine::render::shaders::dao_common::{unpack_dx9_normal, game_axes, frame_colour, mix_hdr_fog, iec_to_working_linear};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
 
@@ -99,7 +99,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let fresnel = select(0.0, fresnel_raw * 0.980000019 + 0.0199999996, n_dot_v >= 0.0);
 
     let reflected = normalize(2.0 * n_dot_v * n - v);
-    let cube = textureSample(reflection_texture, reflection_sampler, reflected).rgb;
+    let cube = iec_to_working_linear(textureSample(reflection_texture, reflection_sampler, reflected).rgb);
     let mirrored = (pow(highlight, material.psh[1].z) * material.sun_color.rgb + cube) * material.psh[1].y;
     var colour = frame_colour(fresnel * (mirrored - diffuse) + diffuse);
 
@@ -107,7 +107,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let foam0 = textureSample(decal_texture, decal_sampler, uv_foam0);
     let foam1 = textureSample(decal_texture, decal_sampler, uv_foam1);
     let foam_alpha = foam0.a * foam1.a;
-    colour += (foam0.rgb + foam1.rgb) * foam_alpha;
+    colour += (iec_to_working_linear(foam0.rgb) + iec_to_working_linear(foam1.rgb)) * foam_alpha;
     // The weight: the mean of the depth alpha and the larger of it and the foam's, times the mask's alpha.
     let larger = max(depth_alpha, foam_alpha);
     let mask_alpha = textureSample(mask_texture, mask_sampler, uv_mask).a;

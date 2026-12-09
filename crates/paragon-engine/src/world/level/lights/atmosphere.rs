@@ -117,10 +117,8 @@ mod live_atmosphere_tests {
             ..Default::default()
         };
         let (hdr, hdr_fog) = fog_uniforms(area_look_live(&layout, &[]).fog).unwrap();
-        assert!(
-            hdr.truncate()
-                .abs_diff_eq(Vec3::new(0.100482, 0.050876, 0.063724), 1e-6)
-        );
+        let expected_fog = crate::render::frame_space::srgb_to_linear_rgb(Vec3::new(0.35, 0.25, 0.28));
+        assert!(hdr.truncate().abs_diff_eq(expected_fog, 1e-6));
         assert_eq!(hdr.w, 0.25);
         assert_eq!(hdr_fog, Vec4::new(0.25, 1.0, 0.0, 0.0));
     }
@@ -136,12 +134,11 @@ mod live_atmosphere_tests {
         };
         let hdr = area_look_live(&layout, &[]);
         let (_, colour) = sun_uniforms(hdr.sun).unwrap();
-        assert!(
-            colour.abs_diff_eq(Vec4::new(0.21404114, 0.05087609, 4.953846, 1.0), 1e-5),
-            "{colour:?}"
-        );
+        let expected_sun = crate::render::frame_space::srgb_to_linear_rgb(Vec3::new(0.5, 0.25, 2.0)).extend(1.0);
+        assert!(colour.abs_diff_eq(expected_sun, 1e-5), "{colour:?}");
         let (_, figure) = sun_uniforms(hdr.sun_char).unwrap();
-        assert!(figure.abs_diff_eq(Vec4::new(0.05087609, 0.21404114, 1.0, 1.0), 1e-6));
+        let expected_fig = crate::render::frame_space::srgb_to_linear_rgb(Vec3::new(0.25, 0.5, 1.0)).extend(1.0);
+        assert!(figure.abs_diff_eq(expected_fig, 1e-6));
     }
 
     #[test]
@@ -153,9 +150,11 @@ mod live_atmosphere_tests {
         baked[31] = 0.25;
         let hdr = probe_irradiance(baked);
         let mean = hdr[15] + hdr[0] / 3.0;
-        assert!((mean - 0.21404114).abs() < 1e-6);
+        let half = crate::render::frame_space::srgb_to_linear_rgb(Vec3::splat(0.5)).x;
+        let quarter = crate::render::frame_space::srgb_to_linear_rgb(Vec3::splat(0.25)).x;
+        assert!((mean - half).abs() < 1e-6);
         assert!((hdr[3] / hdr[0] + 0.5).abs() < 1e-6);
-        assert!((hdr[31] - 0.05087609).abs() < 1e-6);
+        assert!((hdr[31] - quarter).abs() < 1e-6);
         assert!(hdr[32..].iter().all(|&coefficient| coefficient == 0.0));
     }
 

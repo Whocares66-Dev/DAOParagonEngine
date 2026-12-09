@@ -205,7 +205,8 @@ mod tests {
     fn particle_vertex_colour_decodes_rgb_and_preserves_alpha() {
         let authored = Vec4::new(0.04045, 0.5, 1.5, 0.35);
         let linear = vertex_colour(authored);
-        assert!(linear.abs_diff_eq(Vec4::new(0.003_130_805, 0.214_041_14, 2.537_155_2, 0.35), 5e-7));
+        let expected = srgb_to_linear_rgb(authored.truncate()).extend(0.35);
+        assert!(linear.abs_diff_eq(expected, 5e-7));
         assert_eq!(linear.w, authored.w);
     }
 

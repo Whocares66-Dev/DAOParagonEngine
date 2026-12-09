@@ -144,7 +144,8 @@ fn frame(app: &mut App, seconds: f32) {
 fn light_uniforms_preserve_signed_headroom() {
     let authored = Vec3::new(-2.0, -0.0, 2.0);
     let linear = uniform_rgb(authored);
-    assert!(linear.abs_diff_eq(Vec3::new(-4.953846, 0.0, 4.953846), 1e-5));
+    let two = 2.0_f32.powf(crate::render::frame_space::WORKING_GAMMA);
+    assert!(linear.abs_diff_eq(Vec3::new(-two, 0.0, two), 1e-5));
     assert_eq!(linear.y.to_bits(), (-0.0_f32).to_bits());
 }
 
@@ -152,7 +153,8 @@ fn light_uniforms_preserve_signed_headroom() {
 fn point_light_scales_the_decoded_colour_and_preserves_alpha() {
     let base = Vec4::new(0.5, 0.25, 2.0, 0.75);
     let hdr = light_colour(base, 0.5);
-    assert!(hdr.abs_diff_eq(Vec4::new(0.10702057, 0.025438045, 2.476923, 0.75), 1e-6));
+    let expected = (crate::render::frame_space::srgb_to_linear_rgb(base.truncate()) * 0.5).extend(0.75);
+    assert!(hdr.abs_diff_eq(expected, 1e-6));
 }
 
 #[test]

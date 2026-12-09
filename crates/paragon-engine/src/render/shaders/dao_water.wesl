@@ -18,7 +18,7 @@
 // taken from the world's; the cube is the level's nearest probe's, as Static1's.
 // Not yet: the second render target (oC1, the depth for depth of field).
 
-import paragon_engine::render::shaders::dao_common::{unpack_dx9_normal, game_axes, frame_colour, mix_hdr_fog};
+import paragon_engine::render::shaders::dao_common::{unpack_dx9_normal, game_axes, frame_colour, mix_hdr_fog, iec_to_working_linear};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
 
@@ -107,7 +107,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // The probe's cube along the eye reflected about the normal (the game's axes both).
     let reflected = normalize(2.0 * n_dot_v * n - v);
-    let cube = textureSample(reflection_texture, reflection_sampler, reflected).rgb;
+    let cube = iec_to_working_linear(textureSample(reflection_texture, reflection_sampler, reflected).rgb);
 
     let n_dot_l = dot(n, sun);
     let diffuse = n_dot_l * v1.rgb;
