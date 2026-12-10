@@ -6,7 +6,6 @@ use crate::scripting::commands::world::creature_tests_support::tests::creature_e
 use crate::scripting::value::Value::{Int as I, Object as O};
 use crate::test_support::{call, creature, world};
 use crate::world::World;
-use crate::world::resources::CombatBody;
 use crate::world::state::object::ObjectType;
 
 /// A creature no level was ever stored on holds the constructor's -1; a placeable, a trigger and an area of effect
@@ -62,7 +61,7 @@ fn set_combat_state_0x006ae0a0_runs_nothing_for_the_value_held() {
     assert_eq!(call(&mut w, hero, GET_COMBAT_STATE, &[O(c)]), [I(0)]);
     assert_eq!(crate::ai::ai_level::ai_level(&w, c), 3);
     assert_eq!(w.creature_data(c).combat.attack_target(), Some(7));
-    assert!(w.ecs().resource::<CombatBody>().0.is_empty());
+    assert!(w.all_pending_combat_body().is_empty());
 }
 
 /// SetCombatState (0x0065DD60) pops the object, then the int, and hands the int to `CCCreature::SetCombatState`

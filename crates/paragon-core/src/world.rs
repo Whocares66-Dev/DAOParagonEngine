@@ -153,6 +153,14 @@ impl std::fmt::Debug for World {
                 )
             })
             .collect();
+        let combat_body: Vec<_> = self
+            .ids()
+            .into_iter()
+            .filter_map(|id| {
+                let changes = self.pending_combat_body(id);
+                (!changes.is_empty()).then_some((id, changes))
+            })
+            .collect();
         f.debug_struct("World")
             .field("objects", &self.objects().collect::<Vec<_>>())
             .field("effects", &effects)
@@ -219,7 +227,7 @@ impl std::fmt::Debug for World {
             .field("cutscenes_asked", &self.cutscenes_asked())
             .field("clip_events", self.ecs().resource::<ClipEvents>())
             .field("sync_requests", &self.ecs().resource::<SyncRequests>().0)
-            .field("combat_body", &self.ecs().resource::<CombatBody>().0)
+            .field("combat_body", &combat_body)
             .finish()
     }
 }
@@ -312,7 +320,6 @@ const CONCERNS: &[Concern] = &[
     Concern::new::<PendingGameLoad>(true),
     Concern::new::<ClipEvents>(true),
     Concern::new::<SyncRequests>(true),
-    Concern::new::<CombatBody>(true),
 ];
 
 impl World {
@@ -380,6 +387,7 @@ impl World {
             ecs.component_id::<state::movement_controller::PathTarget>(),
             ecs.component_id::<state::movement_controller::PathBlocker>(),
             ecs.component_id::<crate::game::end_shared::CommandEnds>(),
+            ecs.component_id::<crate::game::combat::combat_state::PendingCombatBody>(),
             ecs.component_id::<objects::trigger::TriggerOutline>(),
             ecs.component_id::<crate::animation::sync_align::SyncAlign>(),
             ecs.component_id::<crate::animation::idle_twitch::TwitchCountdown>(),
@@ -768,7 +776,6 @@ mod tests {
     fn seed_module_concerns(world: &mut World, marker: u32) {
         use crate::animation::clip_events::{ClipEvent, ClipEventKind};
         use crate::animation::sync_align::SyncRequest;
-        use crate::game::combat::combat_state::BodyChange;
         use crate::scripting::delivery::{NoScripts, ScriptHost};
         use crate::scripting::events::{EventData, Queued};
         use crate::world::game::Data;
@@ -830,9 +837,6 @@ mod tests {
         ecs.resource_mut::<SyncRequests>()
             .0
             .push(SyncRequest::ResetRootMotion(marker));
-        ecs.resource_mut::<CombatBody>()
-            .0
-            .push((marker, BodyChange::Trees(true)));
         world.set_script_host(std::sync::Arc::new(Host));
         world.hold_for_game_load(Vec::new(), marker);
         world.game_mode_controller_mut().set_mode_for_test(GameMode::Loading);
@@ -841,7 +845,6 @@ mod tests {
 
     fn assert_module_concerns(world: &World, marker: Option<u32>) {
         use crate::animation::sync_align::SyncRequest;
-        use crate::game::combat::combat_state::BodyChange;
 
         let ecs = world.ecs();
         let seeded = marker.is_some();
@@ -939,13 +942,6 @@ mod tests {
                 .iter()
                 .copied()
                 .map(SyncRequest::ResetRootMotion)
-                .collect::<Vec<_>>()
-        );
-        assert_eq!(
-            ecs.resource::<CombatBody>().0,
-            marks
-                .iter()
-                .map(|&id| (id, BodyChange::Trees(true)))
                 .collect::<Vec<_>>()
         );
     }

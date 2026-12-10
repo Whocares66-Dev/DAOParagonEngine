@@ -42,10 +42,6 @@ impl ClipEvents {
 #[derive(Debug, Default, Resource)]
 pub struct SyncRequests(pub Vec<crate::animation::sync_align::SyncRequest>);
 
-/// Pending combat animation changes, in the order asked, as (creature, change).
-#[derive(Debug, Default, Resource)]
-pub struct CombatBody(pub Vec<(u32, crate::game::combat::combat_state::BodyChange)>);
-
 /// What each area keeps of the objects in it, by the area's id (`CCArea`'s lists, teams and creature tree:
 /// [`crate::world::area_objects::Area`]).
 #[derive(Debug, Default, Resource)]

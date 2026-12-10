@@ -10,7 +10,6 @@ use crate::game::commands::{CommandData, PLAY_ANIMATION, SHEATHING, WAIT};
 use crate::scripting::commands::names::{
     ADD_COMMAND, CLEAR_ALL_COMMANDS, COMMAND_WAIT, GET_COMBAT_STATE, SET_COMBAT_STATE,
 };
-use crate::world::resources::CombatBody;
 
 /// Fixture: the apr_base row of a humanoid's look, whose `CombatModelTree` names combat_humanoid
 /// (`ForScript_IsHumanoid` 0x006A25A0,
@@ -124,13 +123,7 @@ fn queue_script_wait(w: &mut World, c: u32) {
 
 /// What `c`'s body was asked, in order.
 fn body(w: &World, c: u32) -> Vec<BodyChange> {
-    w.ecs()
-        .resource::<CombatBody>()
-        .0
-        .iter()
-        .filter(|(o, _)| *o == c)
-        .map(|(_, b)| *b)
-        .collect()
+    w.pending_combat_body(c).to_vec()
 }
 
 const DRAW: &[(i32, i32)] = &[(SHEATHING, 1)];

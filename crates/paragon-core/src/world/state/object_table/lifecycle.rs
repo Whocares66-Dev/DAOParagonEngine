@@ -170,6 +170,7 @@ impl World {
             let outline = entity.take::<TriggerOutline>();
             let animation_scene = AnimationSceneParts::take(&mut entity);
             let declared = entity.take::<crate::world::state::script_variables::DeclaredVars>();
+            let combat_body = entity.take::<crate::game::combat::combat_state::PendingCombatBody>();
             if let Some((
                 kind,
                 object,
@@ -217,6 +218,9 @@ impl World {
                 animation_scene.put(&mut spawned);
                 if let Some(declared) = declared {
                     spawned.insert(declared);
+                }
+                if let Some(combat_body) = combat_body {
+                    spawned.insert(combat_body);
                 }
             }
         }

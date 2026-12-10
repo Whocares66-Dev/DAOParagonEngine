@@ -2,7 +2,6 @@
 //! data a creature is made with (`CCCombatData`).
 
 use super::*;
-use crate::world::resources::CombatBody;
 
 fn combat_state(w: &mut World, c: u32) -> i32 {
     int(w, c, GET_COMBAT_STATE, &[O(c)])
@@ -118,7 +117,7 @@ fn a_combat_state_set_on_no_creature_changes_nothing() {
         assert!(w.creature(o).is_none_or(|c| c.combat.state().is_out()), "{o}");
     }
     assert_eq!(crate::ai::ai_level::ai_level(&w, p), 3, "the placeable's AI level kept");
-    assert!(w.ecs().resource::<CombatBody>().0.is_empty(), "the host told nothing");
+    assert!(w.all_pending_combat_body().is_empty(), "the host told nothing");
 }
 
 /// When a creature is made, the creature shall immediately hold combat state 0, no attack target, its template's

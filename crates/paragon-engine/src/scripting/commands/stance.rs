@@ -7,12 +7,14 @@ use crate::scripting::performer::{Performer, combat_moves::play_overlay_for_weap
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::animation::sync_align::{SyncAlign, SyncRequest};
-use paragon_core::game::combat::{CreatureData, combat_state};
+use paragon_core::game::combat::CreatureData;
+use paragon_core::game::combat::combat_state::{self, PendingCombatBody};
 use paragon_core::game::performing::is_animation_active;
 use paragon_core::world::game::Data;
-use paragon_core::world::resources::{CombatBody, SyncRequests};
+use paragon_core::world::properties::{is_dead_creature, set::CreatureProperties};
+use paragon_core::world::resources::SyncRequests;
 use paragon_core::world::state::object::{Object, ObjectType};
-use paragon_core::world::state::object_table::{ObjectId, Objects};
+use paragon_core::world::state::object_table::Objects;
 use paragon_core::world::state::timer::WorldClock;
 
 /// A creature in combat (its combat state set) stands and moves as its combat trees have it: their
@@ -21,7 +23,7 @@ use paragon_core::world::state::timer::WorldClock;
 /// the new idle at once; one under way keeps its clip until its command ends. The hero's walk cycle
 /// and pause are walk.rs's (its Walker's), swapped the same way.
 pub(in crate::scripting) fn stance(
-    body: Option<ResMut<CombatBody>>,
+    mut commands: Commands,
     clock: Option<Res<WorldClock>>,
     pass: Option<Res<crate::scripting::world_pass::PassCreature>>,
     install: Option<Res<crate::world::level::Install>>,
@@ -31,22 +33,28 @@ pub(in crate::scripting) fn stance(
     // Worksheet 1 is the merged abi_base table (core's animation::trees::mode_trees).
     const ABILITIES_WORKSHEET: i32 = 1;
 
-    let (Some(mut body), Some(clock), Some(entity)) = (body, clock, pass.and_then(|p| p.entity)) else {
+    let (Some(clock), Some(entity)) = (clock, pass.and_then(|p| p.entity)) else {
         return;
     };
     let Ok((draws, mut performer, mut player, mut transitions, mut walker, clip_tree)) = frame.bodies.get_mut(entity)
     else {
         return;
     };
-    let (Ok((&ObjectId(object), creature)), Some(mut rows)) = (frame.objects.get(draws.0), frame.rows.of_mut(entity))
+    let (Ok((obj, properties, creature, pending)), Some(mut rows)) =
+        (frame.objects.get_mut(draws.0), frame.rows.of_mut(entity))
     else {
         return;
     };
+    let object = obj.id;
     let now = clock.now as f32;
     // Consume this creature's requests even when it died before its turn.
-    let asked = body.0.extract_if(.., |(id, _)| *id == object);
-    let Some(o) = creature.filter(|_| !frame.dead.as_ref().is_some_and(|dead| dead.0)) else {
-        asked.for_each(drop);
+    let asked = if let Some(mut pending) = pending {
+        commands.entity(draws.0).try_remove::<PendingCombatBody>();
+        std::mem::take(&mut pending.0)
+    } else {
+        Vec::new()
+    };
+    let Some(o) = creature.filter(|_| !is_dead_creature(obj, properties)) else {
         return;
     };
     let install = install.as_ref().map(|i| i.0.as_ref());
@@ -58,7 +66,7 @@ pub(in crate::scripting) fn stance(
             performer.stance_wanted =
                 combat_state::combat_trees_at_load(o.combat.state(), keeps_drawn, o.combat.weapons_drawn());
         }
-        for (_, change) in asked {
+        for change in asked {
             match change {
                 combat_state::BodyChange::Overlay { row, unless } => {
                     // `CCObject::IsAnimationActive` (0x00694E20): the row's clip has weight, as the playing animation
@@ -174,11 +182,19 @@ pub(in crate::scripting) struct StanceFrame<'w, 's> {
             Option<&'static crate::world::level::ClipTree>,
         ),
     >,
-    objects: Query<'w, 's, (&'static ObjectId, Option<&'static CreatureData>)>,
+    objects: Query<
+        'w,
+        's,
+        (
+            &'static Object,
+            Option<&'static CreatureProperties>,
+            Option<&'static CreatureData>,
+            Option<&'static mut PendingCombatBody>,
+        ),
+    >,
     rows: crate::creature::clipset::RowsMut<'w, 's>,
     sync: Option<StanceSync<'w, 's>>,
     modes: Local<'s, Vec<String>>,
-    dead: Option<Res<'w, crate::scripting::world_pass::StanceDead>>,
 }
 
 #[derive(SystemParam)]

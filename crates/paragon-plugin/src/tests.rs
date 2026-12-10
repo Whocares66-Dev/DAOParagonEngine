@@ -325,7 +325,6 @@ fn core_installs_module_resources_for_parallel_sdk_systems() {
         add_resource_system::<AreaObjects>(&mut app),
         add_resource_system::<BarkClears>(&mut app),
         add_resource_system::<ClipEvents>(&mut app),
-        add_resource_system::<CombatBody>(&mut app),
         add_resource_system::<CommandSequence>(&mut app),
         add_resource_system::<CreaturePools>(&mut app),
         add_resource_system::<DialogDeactivated>(&mut app),

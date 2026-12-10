@@ -24,7 +24,7 @@
 //! The commands are queued inside the call, so the script that set the state finds them there on its next line (a
 //! `WR_ClearAllCommands` after it clears them, as the exe's does). What only the body can do, an overlay played over
 //! the legs and the trees swapped, is asked of the host in the order the exe does it ([`BodyChange`],
-//! [`CombatBody`]), which does it at the creature's next turn. Neither queued command sends
+//! [`PendingCombatBody`]), which does it at the creature's next turn. Neither queued command sends
 //! COMMAND_COMPLETE at its end.
 
 use crate::ai::ai_level;
@@ -37,7 +37,6 @@ use crate::game::commands::queue;
 use crate::game::commands::{CommandData, PLAY_ANIMATION, SHEATHING};
 use crate::world::World;
 use crate::world::game::Data;
-use crate::world::resources::CombatBody;
 
 /// anim_combat 100 `enter`, the start of combat of a creature that is no humanoid (`EnterCombat`'s `SetInteger(0,
 /// 100)`).
@@ -70,6 +69,48 @@ pub enum BodyChange {
     Overlay { row: i32, unless: [i32; 2] },
     /// The animation trees of combat (true) or of exploring (`CCCreature::SetCombatTrees` 0x006A7F30).
     Trees(bool),
+}
+
+/// Pending combat animation changes for a creature, in the order asked (each [`BodyChange`]): a component of the
+/// creature's entity while any waits ([`World::pending_combat_body`]), consumed at the creature's next turn and
+/// automatically cleaned up when the entity is despawned.
+#[derive(Clone, Debug, Default, PartialEq, Eq, bevy_ecs::component::Component)]
+pub struct PendingCombatBody(pub Vec<BodyChange>);
+
+impl World {
+    /// The pending combat animation changes of the object of id `id`, in the order asked ([`PendingCombatBody`]);
+    /// none where none waits, and for an id naming no object.
+    pub fn pending_combat_body(&self, id: u32) -> &[BodyChange] {
+        self.part::<PendingCombatBody>(id).map_or_default(|b| b.0.as_slice())
+    }
+
+    /// [`World::pending_combat_body`] taken.
+    pub fn take_pending_combat_body(&mut self, id: u32) -> Vec<BodyChange> {
+        self.remove_part::<PendingCombatBody>(id).map_or_default(|b| b.0)
+    }
+
+    /// A combat animation change kept for the object of id `id` ([`PendingCombatBody`]); nothing for an id naming no
+    /// object.
+    pub(crate) fn push_combat_body(&mut self, id: u32, change: BodyChange) {
+        if let Some(pending) = self.made_part(id, PendingCombatBody::default) {
+            pending.0.push(change);
+        }
+    }
+
+    /// Every object's pending combat animation changes, object by object in ascending id order, each object's in the
+    /// order asked.
+    #[cfg(test)]
+    pub(crate) fn all_pending_combat_body(&self) -> Vec<(u32, BodyChange)> {
+        self.ids_holding::<PendingCombatBody>()
+            .into_iter()
+            .flat_map(|id| {
+                self.pending_combat_body(id)
+                    .iter()
+                    .copied()
+                    .map(move |change| (id, change))
+            })
+            .collect()
+    }
 }
 
 /// `CCCreature::SetCombatState` (0x006AE0A0) on the creature `o`, as the script command 0x0065DD60 calls it for an
@@ -160,7 +201,7 @@ fn leave(game: &mut Game<'_>, o: u32) {
 }
 
 fn ask(world: &mut World, o: u32, change: BodyChange) {
-    world.ecs_mut().resource_mut::<CombatBody>().0.push((o, change));
+    world.push_combat_body(o, change);
 }
 
 fn ask_overlay(world: &mut World, o: u32, row: i32, unless: [i32; 2]) {
@@ -223,4 +264,43 @@ fn weapon_delay(min: i32, max: i32, mut rand: impl FnMut() -> u32) -> i32 {
 /// 0x006C04C0 to 0x006A8580(1, 0), calls `SetCombatTrees(1)`).
 pub fn combat_trees_at_load(combat_state: CombatState, keeps_weapons_drawn: bool, weapons_drawn: bool) -> bool {
     combat_state.is_in_combat() || (keeps_weapons_drawn && weapons_drawn)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::Vec3;
+    use crate::world::state::object::ObjectType;
+
+    #[test]
+    fn pending_combat_body_auto_cleans_on_destroy_and_transfers_across_move_and_unload() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.push_combat_body(c, BodyChange::Trees(true));
+        assert_eq!(w.pending_combat_body(c), [BodyChange::Trees(true)]);
+        assert_eq!(w.take_pending_combat_body(c), [BodyChange::Trees(true)]);
+        assert!(w.pending_combat_body(c).is_empty());
+        assert!(w.ecs().get::<PendingCombatBody>(w.entity_of(c).unwrap()).is_none());
+
+        w.push_combat_body(c, BodyChange::Trees(false));
+        w.destroy(c);
+        assert!(w.all_pending_combat_body().is_empty());
+
+        let mut made = World::default();
+        let m_area = made.add(ObjectType::Area, "a", "a", made.module(), Vec3::ZERO);
+        let m_c = made.add(ObjectType::Creature, "c", "c", m_area, Vec3::ZERO);
+        made.push_combat_body(m_c, BodyChange::Trees(true));
+        let mut ecs = bevy_ecs::world::World::new();
+        World::install(&mut ecs);
+        let world = made.move_into(&mut ecs);
+        assert_eq!(world.pending_combat_body(m_c), [BodyChange::Trees(true)]);
+
+        let mut next = World::default();
+        let n_area = next.add(ObjectType::Area, "a", "a", next.module(), Vec3::ZERO);
+        let n_c = next.add(ObjectType::Creature, "c", "c", n_area, Vec3::ZERO);
+        next.push_combat_body(n_c, BodyChange::Trees(false));
+        world.unload_module(next);
+        assert_eq!(world.all_pending_combat_body(), [(n_c, BodyChange::Trees(false))]);
+    }
 }

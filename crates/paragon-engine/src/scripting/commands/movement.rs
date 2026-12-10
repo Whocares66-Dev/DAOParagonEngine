@@ -8,7 +8,10 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::game::carry_out;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
+use paragon_core::world::properties::{is_dead_creature, set::CreatureProperties};
+use paragon_core::world::resources::ReleasedWalkers;
 use paragon_core::world::state::movement_controller::{HardStopped, MovementPathSetUp, PathCleared};
+use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object_table::ObjectId;
 use paragon_core::world::state::timer::WorldClock;
 
@@ -86,19 +89,17 @@ pub(in crate::scripting) fn setup_movement_paths(
 /// `UpdateMovement` 0x006BB890), which `GameModeController::Update` (0x00641F90) runs before `World_Update`. The tick
 /// is the head of `UpdateMovement` (0x006BB8C6-0x006BB909), so it runs before the walk (movement/walk.rs), the
 /// controller's update after it (0x006BB9CA): a walk the tick drops is not stepped that frame.
-pub(crate) fn carry_out_frame(
-    frame: Option<super::ClientFrame>,
-    mut walkers: Option<ResMut<crate::scripting::world_pass::ClientWalkers>>,
-) {
-    let released = walkers
+pub(crate) fn carry_out_frame(frame: Option<super::ClientFrame>, mut released: Option<ResMut<ReleasedWalkers>>) {
+    let released = released
         .as_mut()
-        .map_or_else(Vec::new, |w| std::mem::take(&mut w.released));
+        .filter(|r| !r.0.is_empty())
+        .map_or_else(Vec::new, |r| std::mem::take(&mut r.0));
     let Some(ClientFrame {
         time,
         clock,
         mode,
         mut creatures,
-        ids,
+        objects,
         mut rows,
         mut trace_lines,
     }) = frame
@@ -108,13 +109,14 @@ pub(crate) fn carry_out_frame(
     let now = clock.now as f32;
     let held = !mode.runs_world() || clock.world_held() || clock.paused();
     for (entity, draws, mut performer, mut player, mut transitions, mut walker, gate) in &mut creatures {
-        let Ok(&ObjectId(object)) = ids.get(draws.0) else {
+        let Ok((obj, properties)) = objects.get(draws.0) else {
             continue;
         };
+        let object = obj.id;
         if released.contains(&object) {
             performer.carrying.blocked.release();
         }
-        if walkers.as_ref().is_some_and(|w| w.dead.contains(&object)) {
+        if is_dead_creature(obj, properties) {
             continue;
         }
         // The creature's movement tick (`CCCreature::UpdateMovement` 0x006BB890, `Carrying::movement_tick`), counted in
@@ -160,7 +162,7 @@ pub(crate) struct ClientFrame<'w, 's> {
             Option<&'static crate::creature::update_gate::UpdateGate>,
         ),
     >,
-    ids: Query<'w, 's, &'static ObjectId>,
+    objects: Query<'w, 's, (&'static Object, Option<&'static CreatureProperties>)>,
     rows: crate::creature::clipset::RowsMut<'w, 's>,
     trace_lines: ResMut<'w, ScriptTrace>,
 }
