@@ -407,6 +407,299 @@ fn an_engine_placement_is_started_in_the_frame_told() {
     assert_eq!(app.world().resource::<Planned>().0, [(Vec::new(), vec![(c, None)])]);
 }
 
+/// Summary of one [`PictureStart`] recorded by the equipped-item plan tests.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RecordedStart {
+    object: u32,
+    id: Option<i32>,
+    drawn: Option<Entity>,
+    wearer: Option<u32>,
+    weapon_model: bool,
+    appearance: i32,
+}
+
+#[derive(Resource, Default)]
+struct DetailedPlan(Vec<(Vec<(Entity, Ending)>, Vec<RecordedStart>)>);
+
+fn make_visual_effect(id: i32, row: i32) -> paragon_core::game::effects::EffectData {
+    use paragon_core::game::effects::{EffectData, TYPE_VISUAL_EFFECT, Visual};
+    let mut effect = EffectData {
+        id,
+        kind: TYPE_VISUAL_EFFECT,
+        ..Default::default()
+    };
+    effect.script.set_ints(vec![row]);
+    effect.engine.set_ints(vec![0, 0, row]);
+    effect.visual = Visual::Made;
+    effect
+}
+
+fn add_owned_item(world: &mut paragon_core::world::World, tag: &str, area: u32, wearer: u32) -> u32 {
+    use paragon_core::game::items::{ItemData, ItemTemplate};
+    use paragon_core::world::state::object::ObjectType;
+    let id = world.add(ObjectType::Item, tag, "", area, paragon_core::math::Vec3::ZERO);
+    let mut data = ItemData::of(&ItemTemplate::default());
+    data.owner = wearer;
+    world.insert_part(id, data);
+    id
+}
+
+fn detailed_plan_app(world: paragon_core::world::World) -> App {
+    let mut app = App::new();
+    rules::rules_into(app.world_mut(), world);
+    app.add_message::<VisualOrder>()
+        .init_resource::<MoveMarkers>()
+        .init_resource::<crate::world::level::ShownArea>()
+        .init_resource::<DetailedPlan>();
+    app.world_mut().spawn(LevelRoot);
+    let record = |In(plan): In<Option<EffectPlan>>, mut recorded: ResMut<DetailedPlan>| {
+        let (mut ends, starts) = match plan {
+            Some(plan) => (
+                plan.ends,
+                plan.starts
+                    .iter()
+                    .map(|s| RecordedStart {
+                        object: s.object,
+                        id: s.id,
+                        drawn: s.drawn,
+                        wearer: s.wearer,
+                        weapon_model: s.weapon_model,
+                        appearance: s.appearance,
+                    })
+                    .collect(),
+            ),
+            None => (Vec::new(), Vec::new()),
+        };
+        ends.sort();
+        recorded.0.push((ends, starts));
+    };
+    app.add_systems(Update, take_effect_orders.pipe(plan_effects).pipe(record));
+    app
+}
+
+/// #39 (`CCObject::CreateVisual` 0x00697830, `CCItem::GetModelObject` 0x00753E70): equipped armour on a drawn wearer
+/// (even one with no `Weapons` component) resolves to the wearer's drawing (`ItemModelObject::Wearer`) while keeping
+/// the item as owner (`effect.key`, `effect.objects.owner`) and the wearer as crust target; unequipping stops only the
+/// item's effect without touching an unrelated effect on the wearer, and re-equipping starts it again on the wearer.
+#[test]
+fn equipped_armour_vfx_uses_wearer_drawing_across_equip_unequip_and_reequip() {
+    use paragon_core::game::effects::visuals::Order;
+    use paragon_core::game::items::SLOT_CHEST;
+    use paragon_core::world::state::object::ObjectType;
+
+    let mut world = paragon_core::world::World::default();
+    let area = world.add(
+        ObjectType::Area,
+        "a",
+        "a",
+        world.module(),
+        paragon_core::math::Vec3::ZERO,
+    );
+    let wearer = world.add(ObjectType::Creature, "hero", "", area, paragon_core::math::Vec3::ZERO);
+    let armour = add_owned_item(&mut world, "plate", area, wearer);
+    *world.effects_mut(armour).unwrap() = vec![make_visual_effect(PICTURE_ID, PICTURE_ROW)].into();
+
+    let mut app = detailed_plan_app(world);
+    // Wearer has a drawing and NO Weapons component.
+    let wearer_drawing = crate::scripting::objects::spawn_drawing(app.world_mut(), wearer, ());
+    app.update();
+    app.world_mut().resource_mut::<DetailedPlan>().0.clear();
+
+    // An unrelated visual effect already playing on the wearer.
+    let mut unrelated = VisualEffect::bare([None, None, None, None], wearer_drawing);
+    unrelated.key = Some((wearer, 2));
+    unrelated.objects = EffectObjects::create(wearer, false, Some(wearer));
+    let unrelated = app.world_mut().spawn(unrelated).id();
+
+    // Equip: armour enters chest slot and core tells Order::Show on the item.
+    rules::rules_mut(app.world_mut())
+        .holdings_mut(wearer)
+        .unwrap()
+        .equipped
+        .insert(SLOT_CHEST, armour);
+    tell(
+        &mut app,
+        [VisualOrder::Visual(Order::Show {
+            holder: armour,
+            id: PICTURE_ID,
+            row: PICTURE_ROW,
+        })],
+    );
+    app.update();
+    let expected_start = RecordedStart {
+        object: armour,
+        id: Some(PICTURE_ID),
+        drawn: Some(wearer_drawing),
+        wearer: Some(wearer),
+        weapon_model: false,
+        appearance: 0,
+    };
+    assert_eq!(
+        app.world().resource::<DetailedPlan>().0.last(),
+        Some(&(Vec::new(), vec![expected_start.clone()])),
+        "equip starts the armour effect on the wearer's drawing"
+    );
+
+    // Spawn the armour picture as apply_effect_plan would.
+    let mut armour_fx = VisualEffect::bare([None, None, None, None], wearer_drawing);
+    armour_fx.key = Some((armour, PICTURE_ID));
+    armour_fx.objects = EffectObjects::create(armour, true, Some(wearer));
+    let armour_fx = app.world_mut().spawn(armour_fx).id();
+
+    // Unequip: armour leaves chest slot and core stops the item's effect; the wearer's unrelated effect survives.
+    rules::rules_mut(app.world_mut())
+        .holdings_mut(wearer)
+        .unwrap()
+        .equipped
+        .remove(&SLOT_CHEST);
+    tell(
+        &mut app,
+        [VisualOrder::Visual(Order::Stop {
+            holder: armour,
+            id: PICTURE_ID,
+            immediate: false,
+        })],
+    );
+    app.update();
+    assert_eq!(
+        app.world().resource::<DetailedPlan>().0.last(),
+        Some(&(vec![(armour_fx, Ending::Stop)], Vec::new())),
+        "unequip stops only the armour's effect and keeps the wearer's unrelated effect ({unrelated:?})"
+    );
+    app.world_mut().despawn(armour_fx);
+
+    // Re-equip: armour returns to chest slot and replays its visual effect on the wearer's drawing.
+    rules::rules_mut(app.world_mut())
+        .holdings_mut(wearer)
+        .unwrap()
+        .equipped
+        .insert(SLOT_CHEST, armour);
+    tell(
+        &mut app,
+        [VisualOrder::Visual(Order::Show {
+            holder: armour,
+            id: PICTURE_ID,
+            row: PICTURE_ROW,
+        })],
+    );
+    app.update();
+    assert_eq!(
+        app.world().resource::<DetailedPlan>().0.last(),
+        Some(&(Vec::new(), vec![expected_start])),
+        "re-equip starts the armour effect again on the wearer's drawing"
+    );
+}
+
+/// Destroying an equipped armour item whose visual effect was drawn on its wearer's drawing shall stop only the item's
+/// effect (via `effect.objects.owner`) and leave unrelated effects on the wearer untouched.
+#[test]
+fn destroying_equipped_armour_stops_only_its_effects_and_keeps_wearers_effects() {
+    use paragon_core::game::items::SLOT_CHEST;
+    use paragon_core::world::state::object::ObjectType;
+
+    let mut world = paragon_core::world::World::default();
+    let area = world.add(
+        ObjectType::Area,
+        "a",
+        "a",
+        world.module(),
+        paragon_core::math::Vec3::ZERO,
+    );
+    let wearer = world.add(ObjectType::Creature, "hero", "", area, paragon_core::math::Vec3::ZERO);
+    let armour = add_owned_item(&mut world, "plate", area, wearer);
+    world.holdings_mut(wearer).unwrap().equipped.insert(SLOT_CHEST, armour);
+
+    let mut app = detailed_plan_app(world);
+    let wearer_drawing = crate::scripting::objects::spawn_drawing(app.world_mut(), wearer, ());
+    app.update();
+    app.world_mut().resource_mut::<DetailedPlan>().0.clear();
+
+    let mut armour_fx = VisualEffect::bare([None, None, None, None], wearer_drawing);
+    armour_fx.key = Some((armour, PICTURE_ID));
+    armour_fx.objects = EffectObjects::create(armour, true, Some(wearer));
+    let armour_fx = app.world_mut().spawn(armour_fx).id();
+
+    let mut wearer_fx = VisualEffect::bare([None, None, None, None], wearer_drawing);
+    wearer_fx.key = Some((wearer, 2));
+    wearer_fx.objects = EffectObjects::create(wearer, false, Some(wearer));
+    let _wearer_fx = app.world_mut().spawn(wearer_fx).id();
+
+    rules::rules_mut(app.world_mut()).destroy(armour);
+    app.update();
+    assert_eq!(
+        app.world().resource::<DetailedPlan>().0.last(),
+        Some(&(vec![(armour_fx, Ending::Stop)], Vec::new())),
+        "destroying the armour stops only the armour's effect, not the wearer's"
+    );
+}
+
+/// Placing a wearer with both a wielded weapon and equipped armour replays both items' stored effects onto their
+/// respective models: the weapon onto its `Weapons` holder (`weapon_model = true`) and the armour onto the wearer's
+/// drawing (`weapon_model = false`).
+#[test]
+fn placing_wearer_replays_equipped_armour_and_weapon_effects_on_their_models() {
+    use crate::creature::figure::FigureOf;
+    use crate::world::level::creature_spawn::{Weapons, Wielded};
+    use paragon_core::game::items::{SLOT_CHEST, SLOT_MAIN};
+    use paragon_core::world::state::object::ObjectType;
+
+    let mut world = paragon_core::world::World::default();
+    let area = world.add(
+        ObjectType::Area,
+        "a",
+        "a",
+        world.module(),
+        paragon_core::math::Vec3::ZERO,
+    );
+    let wearer = world.add(ObjectType::Creature, "hero", "", area, paragon_core::math::Vec3::ZERO);
+    let sword = add_owned_item(&mut world, "sword", area, wearer);
+    let armour = add_owned_item(&mut world, "plate", area, wearer);
+    *world.effects_mut(sword).unwrap() = vec![make_visual_effect(1, PICTURE_ROW)].into();
+    *world.effects_mut(armour).unwrap() = vec![make_visual_effect(2, PICTURE_ROW)].into();
+    let equipped = &mut world.holdings_mut(wearer).unwrap().equipped;
+    equipped.insert(SLOT_MAIN, sword);
+    equipped.insert(SLOT_CHEST, armour);
+
+    let mut app = detailed_plan_app(world);
+    let wearer_drawing = crate::scripting::objects::spawn_drawing(app.world_mut(), wearer, ());
+    let figure = app
+        .world_mut()
+        .spawn((Name::new("body"), FigureOf(wearer_drawing), ChildOf(wearer_drawing)))
+        .id();
+    let hand = app.world_mut().spawn((Name::new("prop01"), ChildOf(figure))).id();
+    let weapon_holder = app.world_mut().spawn((Name::new("sword held"), ChildOf(hand))).id();
+    app.world_mut().entity_mut(figure).insert(Weapons(vec![Wielded {
+        holder: weapon_holder,
+        slot: 3,
+        sheathed: (hand, Transform::IDENTITY),
+        drawn: None,
+    }]));
+
+    app.update();
+    let (_, starts) = app.world().resource::<DetailedPlan>().0.last().unwrap();
+    assert_eq!(
+        starts,
+        &[
+            RecordedStart {
+                object: sword,
+                id: Some(1),
+                drawn: Some(weapon_holder),
+                wearer: Some(wearer),
+                weapon_model: true,
+                appearance: 0,
+            },
+            RecordedStart {
+                object: armour,
+                id: Some(2),
+                drawn: Some(wearer_drawing),
+                wearer: Some(wearer),
+                weapon_model: false,
+                appearance: 0,
+            },
+        ]
+    );
+}
+
 fn item(parent: Option<usize>, hook: Option<u8>) -> EffectItem {
     EffectItem {
         parent,

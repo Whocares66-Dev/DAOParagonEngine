@@ -30,7 +30,7 @@ pub(crate) struct PictureEvents<'w, 's> {
     shown_area: Local<'s, Option<u32>>,
     carried: Local<'s, Vec<((u32, i32), bool)>>,
     rewielded_owners: Local<'s, Vec<Entity>>,
-    wielded: Local<'s, WieldedItems>,
+    equipped: Local<'s, EquippedItems>,
     have: Local<'s, HashSet<(u32, i32)>>,
 }
 
@@ -103,7 +103,8 @@ struct InstantPicture {
 /// A picture to start, as [`plan_effects`] found it: its object (the area, for one at a location), its effect's id on
 /// the object (none for an instant one or the engine's own placement), its row, its place where it is at a location,
 /// what its effect gives its visual, the entity the object is drawn by, the creature's appearance (0 for every other
-/// kind) and the wearer of a wielded item.
+/// kind), the wearer of an equipped item, and whether the item's model is a separate weapon holder rather than the
+/// wearer's body drawing.
 pub(crate) struct PictureStart {
     pub(super) object: u32,
     pub(super) id: Option<i32>,
@@ -113,6 +114,7 @@ pub(crate) struct PictureStart {
     pub(super) drawn: Option<Entity>,
     pub(super) appearance: i32,
     pub(super) wearer: Option<u32>,
+    pub(super) weapon_model: bool,
 }
 
 /// What [`super::start_effects`] does with the effects in a frame, read over the rules by [`plan_effects`]: each effect
@@ -167,42 +169,76 @@ impl EffectHolders<'_, '_> {
     }
 }
 
-/// Equipped weapons, shields and ammunition, with their drawing and wearer.
+/// The drawn model an equipped item's visual effects attach to (`CCItem::GetModelObject` 0x00753E70): a wielded weapon
+/// holder (`weapon_model = true`, `PhysicsPart.item == true`) or the wearer's own drawing (`weapon_model = false`,
+/// `PhysicsPart.item == false`), together with the wearer's object id (the crust target answered by the model).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct EquippedModel {
+    entity: Entity,
+    wearer: u32,
+    weapon_model: bool,
+}
+
+/// Equipped items with a drawn model (weapons, shields, ammunition, and armour/accessories), with their drawing and
+/// wearer.
 #[derive(Default)]
-struct WieldedItems {
-    models: HashMap<u32, (Entity, u32)>,
+struct EquippedItems {
+    models: HashMap<u32, EquippedModel>,
     changed: Vec<u32>,
 }
 
-impl WieldedItems {
-    // A weapon, shield or ammunition its wielder has equipped is an owner of its own for the effects added to the item
-    // (AddItemVisualEffect): the weapon model `get_model_object` gives it (`CCItem::GetModelObject` 0x00753E70), drawn
-    // by its appearance slot. By item: its wearer, whose id the weapon model answers for the item's crust rows
-    // (`EffectObjects::create`).
+impl EquippedItems {
+    // Every equipped item whose wearer is drawn is an owner of its own for effects on the item
+    // (`AddItemVisualEffect`, `replay_item_effects`), attached to the model `CCItem::GetModelObject` (0x00753E70)
+    // answers: a weapon holder for a wielded weapon/shield/ammo (`ItemModelObject::Weapon`), or the wearer's own
+    // drawing (`ItemModelObject::Wearer`) for armour and accessories (or any slot on a non-wielding figure). In both
+    // cases the model answers the wearer's id for the item's crust rows (`EffectObjects::create`).
     fn collect(
         &mut self,
         holders: &Query<(&Object, &Holdings)>,
         objects: &Query<(Entity, &Draws)>,
         physics: &OwnerParts,
         rewielded: &[Entity],
+        placed: &[u32],
+        resumed: &[u32],
     ) {
         for (entity, draws) in objects {
-            let Some(wielded) = physics.weapons.of(entity) else {
-                continue;
-            };
             let Ok((creature, worn)) = holders.get(draws.0) else {
                 continue;
             };
+            if worn.equipped.is_empty() {
+                continue;
+            }
+            let wielded = physics.weapons.of(entity);
+            let wearer_model = if wielded.is_some() {
+                WearerModel::Wields
+            } else {
+                WearerModel::Other
+            };
+            let wearer_restarted = placed.contains(&creature.id) || resumed.contains(&creature.id);
+            let wearer_rewielded = rewielded.contains(&entity);
             for &item in worn.equipped.values() {
-                let ItemModelObject::Weapon(slot) = get_model_object(item, Some(&worn.equipped), WearerModel::Wields)
-                else {
-                    continue;
-                };
-                if let Some(w) = wielded.0.iter().find(|w| w.slot == i32::from(slot)) {
-                    self.models.insert(item, (w.holder, creature.id));
-                    if rewielded.contains(&entity) {
-                        self.changed.push(item);
+                let model = match get_model_object(item, Some(&worn.equipped), wearer_model) {
+                    ItemModelObject::None => continue,
+                    ItemModelObject::Weapon(slot) => {
+                        let Some(w) = wielded.and_then(|list| list.0.iter().find(|w| w.slot == i32::from(slot))) else {
+                            continue;
+                        };
+                        EquippedModel {
+                            entity: w.holder,
+                            wearer: creature.id,
+                            weapon_model: true,
+                        }
                     }
+                    ItemModelObject::Wearer => EquippedModel {
+                        entity,
+                        wearer: creature.id,
+                        weapon_model: false,
+                    },
+                };
+                self.models.insert(item, model);
+                if wearer_restarted || (model.weapon_model && wearer_rewielded) {
+                    self.changed.push(item);
                 }
             }
         }
@@ -275,20 +311,26 @@ pub(crate) fn plan_effects(
             return None;
         }
     }
-    let wielded = &mut *seen.wielded;
-    wielded.models.clear();
-    wielded.changed.clear();
+    let mut placed_ids = Vec::new();
+    let mut resumed_ids = Vec::new();
+    let equipped = &mut *seen.equipped;
+    equipped.models.clear();
+    equipped.changed.clear();
     if needs_drawings || has_markers {
-        wielded.collect(&holders.holdings, &objects, &physics, rewielded);
+        placed_ids.extend(placed());
+        resumed_ids.extend(actives.iter().filter(|a| a.1).map(|a| a.0));
+        equipped.collect(
+            &holders.holdings,
+            &objects,
+            &physics,
+            rewielded,
+            &placed_ids,
+            &resumed_ids,
+        );
     }
-    // The entity an object is drawn by: a wielded item's holder, else the object's own entity.
-    let drawn = |id: u32| {
-        wielded
-            .models
-            .get(&id)
-            .map(|&(holder, _)| holder)
-            .or_else(|| index.entity(id))
-    };
+    // The entity an object is drawn by: an equipped item's model entity (weapon holder or wearer), else the object's
+    // own drawing entity.
+    let drawn = |id: u32| equipped.models.get(&id).map(|m| m.entity).or_else(|| index.entity(id));
     // Stops first: an object destroyed has its effects stopped, their cessation played (`RemoveEffectsOfObject(id,
     // true)` 0x0079EC20, called by `~CCObject` 0x0069A440), a creature's taken off at once (`~CCCreature` 0x006BB37C
     // passes false: `VisualOrder::Removal`); an effect's picture stopped plays its cessation (0x007A0150); an object
@@ -298,9 +340,11 @@ pub(crate) fn plan_effects(
     // as the engine's effect object does. Only a stop told after the effect's show is that picture's: one told before
     // it was the earlier picture's, as when an object made inactive is made active again (`SetActive` 0x00698CD0: the
     // pictures taken off by slot +0x8C, made anew by `ResumeEffects` 0x006978F0), and the picture made again stays.
+    // Match only objects with their own drawing (`index.entity`), never an equipped item borrowing its wearer's
+    // drawing: destroying an item stops its own effects via `effect.objects.owner` without touching the wearer's.
     let removed_owners: Vec<(Entity, bool)> = removals
         .iter()
-        .filter_map(|&(id, gracefully)| drawn(id).map(|owner| (owner, gracefully)))
+        .filter_map(|&(id, gracefully)| index.entity(id).map(|owner| (owner, gracefully)))
         .collect();
     // Each stop by its effect, with whether it is immediate (the holder's keep byte, 0x007A0169: destroyed, no
     // cessation). The stops carried from the last frame may wait again.
@@ -357,7 +401,8 @@ pub(crate) fn plan_effects(
                 .and_then(|_| holders.models.get(entity).ok())
                 .map_or(0, |m| m.appearance)
         }),
-        wearer: wielded.models.get(&object).map(|&(_, wearer)| wearer),
+        wearer: equipped.models.get(&object).map(|m| m.wearer),
+        weapon_model: equipped.models.get(&object).is_some_and(|m| m.weapon_model),
     };
     // An effect already gone from its holder (applied and removed before it was drawn) has no visual parameters.
     let held_look = |object, id| {
@@ -399,11 +444,11 @@ pub(crate) fn plan_effects(
     for &(object, id, row) in &applied {
         want(&mut starts, have, object, id, i64::from(row));
     }
-    let resumed = actives.iter().filter(|a| a.1).map(|a| a.0);
     let entered = area_entered.then_some(area);
-    for object in placed()
-        .chain(resumed)
-        .chain(wielded.changed.iter().copied())
+    for object in placed_ids
+        .into_iter()
+        .chain(resumed_ids)
+        .chain(equipped.changed.iter().copied())
         .chain(entered)
     {
         // ResumeEffects as SetActive calls it.

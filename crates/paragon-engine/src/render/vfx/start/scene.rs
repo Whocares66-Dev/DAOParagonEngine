@@ -111,6 +111,7 @@ fn apply_effect_plan(
         drawn,
         appearance,
         wearer,
+        weapon_model,
     } in plan.starts
     {
         let at_location = object == area && place.is_some();
@@ -157,10 +158,9 @@ fn apply_effect_plan(
         if asset.row.crust {
             collect_owner_hooks(owner_hooks, owner, children, hooks);
         }
-        // A crust row is made only on an owner with crust hooks (0x00579EB0): an item without one keeps its remote
-        // material and no particles.
-        let is_item = wearer.is_some();
-        if asset.row.crust && owner_hooks.is_empty() && !is_item {
+        // A crust row is made only on an owner with crust hooks (0x00579EB0): a weapon model without one keeps its
+        // remote material and no particles.
+        if asset.row.crust && owner_hooks.is_empty() && !weapon_model {
             continue;
         }
         let crust = asset.row.crust;
@@ -186,10 +186,18 @@ fn apply_effect_plan(
                 commands.entity(sim.mesh_entity).despawn();
             }
         } else {
-            bind_emitter_attachments(&mut effect, install, owner_hooks, is_item, children, objects, physics);
+            bind_emitter_attachments(
+                &mut effect,
+                install,
+                owner_hooks,
+                weapon_model,
+                children,
+                objects,
+                physics,
+            );
             if !effect.shapes.is_empty() {
                 debug!(
-                    "vfx {row} on {object}: {} shapes bound (item {is_item})",
+                    "vfx {row} on {object}: {} shapes bound (weapon_model {weapon_model})",
                     effect.shapes.len()
                 );
             }
