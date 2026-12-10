@@ -50,8 +50,6 @@ import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_functions::get_tag;
 import bevy_pbr::render::mesh_view_bindings::view;
 import paragon_engine::render::shaders::dao_shadow::{sun_shadow_taps, sun_shadow_to_light};
-@if(SHADOW_NEAR_BLUR)
-import paragon_engine::render::shaders::dao_shadow::sun_shadow_prefiltered;
 
 struct DaoStatic {
     ambient: vec4<f32>,               // g_vLightParams[4]: the area's ambient colour
@@ -111,16 +109,18 @@ struct DynamicLights {
 @group(constants::MATERIAL_BIND_GROUP) @binding(12) var reflection_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(13) var relief_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(14) var relief_sampler: sampler;
-@group(constants::MATERIAL_BIND_GROUP) @binding(18) var near_cover: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(19) var near_cover_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(20) var<storage, read> dynamic_lights: DynamicLights;
 
-fn static_sun_shadow(p: vec3<f32>, fast: bool) -> f32 {
-    @if(SHADOW_NEAR_BLUR)
-    if (!fast) {
-        return sun_shadow_prefiltered(p, near_cover, near_cover_sampler);
-    }
-    return sun_shadow_taps(p, fast);
+fn shadow_normal_offset(p: vec3<f32>, geometric: vec3<f32>, to_light: vec3<f32>) -> vec3<f32> {
+    let dist = length(view.world_position - p);
+    let approx_texel = clamp(dist * 0.00125, 0.014, 0.18);
+    let ndotl = saturate(dot(geometric, to_light));
+    let slope = sqrt(max(1.0 - ndotl * ndotl, 0.0));
+    return p + geometric * (approx_texel * (0.85 + 1.5 * slope));
+}
+
+fn static_sun_shadow(p: vec3<f32>, geometric: vec3<f32>, to_light: vec3<f32>, fast: bool) -> f32 {
+    return sun_shadow_taps(shadow_normal_offset(p, geometric, to_light), fast);
 }
 
 // The tint, the fog and the alpha test at the end of every listing: a divide by one less the tint's colour, then its
@@ -375,10 +375,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // surface facing away from the shadow light (r2.x = max(shadow, 1 - saturate(N.to_light * 10))).
     // Reading the shadow-casting directional light preserves the live per-room shadow direction
     // (`GetShadowDirection` 0x00462290) even when room sunlight colour is black (`sun_direction.w == 0`).
-    let back_face = 1.0 - saturate(dot(n, sun_shadow_to_light()) * 10.0);
+    let to_shadow_light = sun_shadow_to_light();
+    let back_face = 1.0 - saturate(dot(n, to_shadow_light) * 10.0);
     var shadow = 1.0;
     if (back_face < 1.0) {
-        shadow = max(static_sun_shadow(p, fast), back_face);
+        shadow = max(static_sun_shadow(p, geometric, to_shadow_light, fast), back_face);
     }
     let lightmap_uv = in.uv_b * instances[idx].lightmap_offset_scale.zw + instances[idx].lightmap_offset_scale.xy;
     // A prop has no lightmap: its lamps and sun count whole, as under a lightmap of alpha 1 and no
@@ -386,7 +387,18 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let lm_raw = select(textureSample(lightmap_texture, lightmap_sampler, lightmap_uv), vec4<f32>(0.0, 0.0, 0.0, 1.0), prop);
     let lm_srgb = select(iec_linear_to_srgb(lm_raw.rgb), vec3<f32>(0.0), prop);
     let darken = saturate(material.misc.w) * 0.35 + 0.15;
-    let lightmap_kept = darken * (shadow - 1.0) + 1.0;
+    var diffuse_shadow = shadow * lm_raw.a;
+    var lightmap_kept = darken * (shadow - 1.0) + 1.0;
+    var spec_shadow = shadow * max(lm_raw.a, 0.2);
+    if (material.sun_direction.w > 0.0) {
+        // Avoid double-darkening surfaces already shadowed in the baked lightmap while letting
+        // dynamic tree, architecture, grass, and character shadows cleanly shadow sunlit surfaces.
+        let combined_shadow = min(lm_raw.a, shadow);
+        let extra_darken = max(lm_raw.a - combined_shadow, 0.0);
+        diffuse_shadow = combined_shadow;
+        lightmap_kept = 1.0 - darken * extra_darken;
+        spec_shadow = select(min(shadow, max(lm_raw.a, 0.2)), shadow, prop);
+    }
 
     // The lamps and sun count where the lightmap's alpha says the sun reached; the lightmap itself,
     // and the ambient colour, everywhere.
@@ -398,7 +410,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let g = vec4<f32>(geometric.x, -geometric.z, geometric.y, 1.0);
         ambient += instance_irradiance(idx, g) * relief;
     }
-    let total_diffuse = srgb_to_linear_extended(diffuse * shadow * lm_raw.a + lm_srgb * lightmap_kept * relief + ambient);
+    let total_diffuse = srgb_to_linear_extended(diffuse * diffuse_shadow + lm_srgb * lightmap_kept * relief + ambient);
 
     // The rim falloff the vertex shader works out (v4.w) from mml_vFalloffParams.
     let edge = 1.0 - dot(geometric, v);
@@ -414,7 +426,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let r_game = 2.0 * dot(n_game, v_game) * n_game - v_game;
     let lod = (1.0 - exponent / 255.0) * 9.0;
     let reflection_authored = iec_linear_to_srgb(textureSampleLevel(reflection_texture, reflection_sampler, r_game, lod).rgb) * material.misc.y;
-    let total_specular = srgb_to_linear_extended((specular * shadow * max(lm_raw.a, 0.2) + dynamic_specular) * 3.0 + reflection_authored);
+    let total_specular = srgb_to_linear_extended((specular * spec_shadow + dynamic_specular) * 3.0 + reflection_authored);
 
     var colour = total_specular * mask.rgb * rim + total_diffuse * decal.rgb;
     if (prop) {

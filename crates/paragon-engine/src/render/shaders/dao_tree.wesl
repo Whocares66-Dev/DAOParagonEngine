@@ -43,7 +43,7 @@ import bevy_pbr::prepass::io::FragmentOutput;
 @if(!PREPASS_PIPELINE)
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
 @if(!PREPASS_PIPELINE)
-import paragon_engine::render::shaders::dao_shadow::sun_shadow_prefiltered;
+import paragon_engine::render::shaders::dao_shadow::sun_shadow_taps;
 
 @if(PREPASS_PIPELINE)
 @group(0) @binding(0) var<uniform> view: View;
@@ -85,10 +85,6 @@ const TAU: f32 = 6.28318548;
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var normal_texture: texture_2d<f32>;
 @if(!PREPASS_PIPELINE)
 @group(constants::MATERIAL_BIND_GROUP) @binding(4) var normal_sampler: sampler;
-@if(!PREPASS_PIPELINE)
-@group(constants::MATERIAL_BIND_GROUP) @binding(15) var near_cover: texture_2d<f32>;
-@if(!PREPASS_PIPELINE)
-@group(constants::MATERIAL_BIND_GROUP) @binding(16) var near_cover_sampler: sampler;
 @if(!PREPASS_PIPELINE)
 @group(constants::MATERIAL_BIND_GROUP) @binding(17) var<storage, read> dynamic_lights: DynamicLights;
 
@@ -477,8 +473,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         var shadow = 1.0;
         // Unlike static/terrain, this is a lerp, not max(shadow, back_face).
         // Only a zero shadow coefficient permits an exact lookup early-out.
-        if (material.receives_sun_shadow != 0u && 1.0 + n_dot_l != 0.0) {
-            shadow = sun_shadow_prefiltered(in.world_position, near_cover, near_cover_sampler);
+        if ((material.receives_sun_shadow != 0u || material.sun_direction.w > 0.0) && 1.0 + n_dot_l != 0.0) {
+            let dist = length(view.world_position - in.world_position);
+            let approx_texel = clamp(dist * 0.00125, 0.014, 0.18);
+            let ndotl = saturate(n_dot_l);
+            let slope = sqrt(max(1.0 - ndotl * ndotl, 0.0));
+            let biased = in.world_position + geometric * (approx_texel * (0.85 + 1.5 * slope));
+            shadow = sun_shadow_taps(biased, false);
         }
         let sh = -n_dot_l + (1.0 + n_dot_l) * shadow;
         let d = darkening(in.height, sh);
@@ -488,10 +489,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // spt_fronds.vsh lights per vertex (o2: max(N.L, 0) by g_vLightDiffuse) and
         // spt_leafcards.psh per pixel, both on the geometric normal; the darkening alone.
         lit = ambient + max(dot(geometric, l), 0.0) * sun;
-        // The fronds' shadow is the maps' alone, and takes half its lack from the darkening again.
+        // Fronds, leaf cards, leaf meshes, and grass all receive dynamic tree, architecture,
+        // and character sun shadows with sun-aligned depth bias for two-sided cards.
         var sh = 1.0;
-        if (material.receives_sun_shadow != 0u) {
-            sh = sun_shadow_prefiltered(in.world_position, near_cover, near_cover_sampler);
+        if (material.receives_sun_shadow != 0u || material.sun_direction.w > 0.0) {
+            sh = sun_shadow_taps(in.world_position, false);
         }
         kept = max(darkening(in.height, sh) - 0.5 * (1.0 - sh), 0.25);
     }

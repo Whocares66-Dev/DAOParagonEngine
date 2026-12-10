@@ -1,81 +1,15 @@
-//! The sun's shadows on the vanilla path (#81), as the engine makes them. Read in DAOrigins.exe
-//! (GOG; Renderer::ShadowMaps and the functions about it, 0x00451790 to 0x00455800) and in the
-//! listings DAOElgaraShaders keeps (build/scratch/materials/listings):
-//!
-//! - The frame's order is `ShadowMaps::Update` 0x00453900 (the sun's way, `UpdateSplits`, `ResetMatrices`, the blur
-//!   width reset to 0.35), then per map `StartPartition` 0x00453440 (the eased fit), `Partition::BeginFrame` 0x00453710
-//!   and `ComputeLightSpaceBounds` 0x004534A0 (the slice's box in the sun's frame, which the caster box is clamped to),
-//!   each below.
-//! - Two maps of the sun, `kShadowMaps_SetPartitions` (0x00455580 asks Renderer::ShadowMaps:: SetPartitions,
-//!   0x00455420): a near one for the view from the camera's near plane to 10 m and a far one from 10 m to 30 m (sqrt of
-//!   the 900 at 0x00BF20B4), 512 a side at graphics detail 1 and 2 and 1024 at 3, none at 0 (0x00BF20E0, set from
-//!   VideoOptions.GraphicsDetailLevel by SetGraphicsDetailLevel 0x00458EB0 through SetDetailLevel 0x004556E0). The
-//!   options' detail is given at start-up (0x0040E5F9, in 0x0040E4F0) before the renderer starts (the same function's
-//!   call of IGraphicsInternal slot 1, StartRenderer 0x00529C70, which makes the maps: Create at 0x00529DD1), so
-//!   SetDetailLevel only stores it (0x004557A0) and Create takes its size from it and always the reaches 10 and 30
-//!   (0x004555E6). Only a detail changed while the game runs gives the reaches 5 and 15, 7 and 20, 10 and 30 for 1 to 3
-//!   (0x004556E0); Paragon's `apply` follows them (core's `ShadowMaps::reaches`). UpdateSplits (0x00453740) widens the
-//!   reaches (n' = n + d, f' = f + d, d = a*(20-n)) only when the camera's float +0x138 `a` is above 0.4; that float is
-//!   0 from the camera's constructor (0x00465E71) and its writer, SetFloat138 (0x00465690), is the camera's slot 0x24,
-//!   which `CClientExoApp::FrameUpdate` (0x005D7560) calls each frame through the scene camera's own slot 0x24
-//!   (0x005377D0): 0 in a cutscene or a conversation, 1 less the explore camera's eased zoom while it orbits. So the
-//!   reaches stay 10 and 30 in the close view and go out once the eased zoom (0 tactical to 1 close) is under 0.6, to
-//!   20 and 40 in the tactical view (`far_reach`).
-//! - Who casts is each mesh's own flag (#425): `MarkNodeInPartition` 0x00454D70 takes a node with a sphere, no flag
-//!   0x400 and its casts-shadow slot true (+0x20; for a mesh 0x0055B450, the model's MMHMeshCastRuntimeShadow read by
-//!   `ReadMeshBlueprint` 0x00594F5A, DAOLib #322), drawn by pssmmesh.vsh and pssmskinmesh.vsh. A figure's meshes set it
-//!   (hm_arm_medd's ArmorM1); a placeable's that sets it casts too, a room's or a level model's never
-//!   (`casts_into_sun_maps`); the pssmtree* shaders exist and never draw, and a building's shadow is the lightmaps'
-//!   alpha. The level's shaders read them (static1 and its variants, prop1, terrain1 to 3, spt_branch and spt_fronds:
-//!   dao_shadow.wesl), the figures' own do not.
-//! - The sun's way (0x00452A90): the scene light's direction, normalised, with its z set to
-//!   -cos 0.6 (0x00BF2090) whenever acos z is more than 0.6, which for a sun going down is always,
-//!   and normalised again: the shadows fall at most some 50 degrees from straight down, so a low
-//!   sun's are shorter than its light says. The map's frame: rows a = X x d normalised,
-//!   b = d x a normalised, and -d (stored at 0x00C1E830).
-//! - A map's fit (0x00453240, each frame as the map is drawn): the bounds in the sun's frame of the
-//!   spheres of the objects that the light's own camera reports for the map's slice (no sweep and no
-//!   50 m: `CShadowCasterCuller` is never made). That camera (`SetUpLightCamera` 0x00452F90) is
-//!   orthographic, half-extent the slice's centre to its first far corner (at least 80 m away: the
-//!   camera sits at the centre against the light by max(that, 80), 0x00AE7114), far twice that. Each
-//!   sphere, at its own unscaled radius, goes into the box by `AddSphere` (0x00452570): x and y
-//!   clamped to the slice's own box in the sun's frame and at least 1 m thick, the far side of z
-//!   clamped likewise, the near side allowed past it by 3 times the slice's depth (+0x6B0, set by
-//!   0x00453680 each frame); one sphere an object (`MarkObjectInPartition` 0x00454BD0). The bounds
-//!   are eased toward from the last frame's by 0.35 of the way (0x00BF2088) when the last frame had
-//!   any, then the orthographic projection over floor(min) to ceil(max) in x and y, whole metres,
-//!   and the bounds' own depth (0x004524D0). No object in the slice: the map is the identity's and
-//!   empty. Trees cast nothing, a node flagged 0x400 none (0x00454DCE).
-//! - The map is cleared to (1, 1, 1, 1) (0x00454F60), drawn by state PSSM (less-equal depth,
-//!   culling CW, no bias). The near map's cover is blurred twice (0x00454510: dao_shadow.wesl),
-//!   and only at graphics detail 2 and 3: BlurPartition (0x004518E0) runs for partition 0 alone and
-//!   only when the detail [0x00BF22C8] is at least 2 (0x004518E0 to 0x004518F0). The far map is
-//!   never blurred (its receivers read only its depth, which the blur leaves as it is).
-//!
-//! Stand-ins: the maps are Bevy's cascades of a shadow-only sun, their matrices replaced by the engine's fit; which
-//! objects the light's camera reports is Umbra's (occlusion and cells included, 0x00452E90) and is here every caster
-//! whose sphere meets the camera's box (own design, standing in for Umbra, whose query is closed: the box is the one
-//! `SetUpLightCamera` 0x00452F90 builds, the spheres are those of the objects the exe marks with
-//! `MarkObjectInPartition` 0x00454BD0, one a creature and one a mesh for any other model); a figure's sphere is the
-//! sphere about its meshes' bounds (render/lights.rs takes them; the engine asks the object, vfunction 0x88, which has
-//! no decompile); an invisible caster (flag 0x10000, drawn into the map and not the main pass:
-//! ADNodeInvisibleShadowCasterAffinity::Matches 0x0046E750) is only a node the main camera does not see
-//! (MarkNodeInPartition 0x00454E75 sets it when the camera's visibility bit 0x20 is clear), which Bevy's shadow pass
-//! already draws from outside the main view. What a script or the engine hides has node flags 0x100 or 0x200, which
-//! make the node invisible to Umbra (SyncUmbraProperties 0x0053AD40), so the sun's camera never reports it and it casts
-//! nothing, here as there. Nothing keeps a hidden node a caster. Bevy's shadow pass culls back faces, the game's front
-//! (CULL_CW). PARAGON_NO_SUN_SHADOWS leaves them out.
+//! Dynamic directional sun shadows: 4 texel-stabilized cascades (2048×2048) with 16-tap Vogel-disk
+//! hardware PCF, true outdoor sun direction (lifted 50° vanilla clamp), and dynamic shadow casting
+//! from characters, alpha-tested SpeedTree foliage, near grass, and opaque outdoor architecture.
 
 use crate::camera::projection::SplitBlend;
-use crate::render::enhancements::{GraphicsEnhancements, ShadowMode};
+use crate::render::material::static_mesh::DaoStatic;
+use crate::render::render_path::PathCamera;
 use crate::vector::ToGlam;
 use bevy::asset::embedded_asset;
-use bevy::light::{
-    CascadeShadowConfig, CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster, SimulationLightSystems,
-};
+use bevy::light::{CascadeShadowConfig, DirectionalLightShadowMap, NotShadowCaster, SimulationLightSystems};
 use bevy::prelude::*;
-use bevy::shader::{ShaderDefVal, ShaderSettings};
-use paragon_core::rendering::shadow_maps::{ShadowMaps, ShadowReach};
+use paragon_core::rendering::shadow_maps::{SPLIT_BLEND_FROM, ShadowMaps, ShadowReach};
 use paragon_core::rendering::shadow_partition::SIDE;
 
 mod fitting;
@@ -84,10 +18,19 @@ mod tests;
 
 use fitting::fit;
 
-/// The vanilla path's near and far maps reach, in metres (kShadowMaps_SetPartitions, 0x004555E6),
-/// at every detail the game starts with.
-const NEAR_REACH: f32 = paragon_core::rendering::shadow_maps::CREATED_REACHES.0;
-const FAR_REACH: f32 = paragon_core::rendering::shadow_maps::CREATED_REACHES.1;
+/// Unified shadow map side length in texels per cascade.
+pub const SHADOW_MAP_SIZE: usize = 2048;
+/// Unified 4-cascade reaches in metres (~1.4 cm/texel near up to 150 m outdoor coverage).
+pub const CASCADE_BOUNDS: [f32; 4] = [12.0, 32.0, 75.0, 150.0];
+/// Overlap fraction between adjacent cascades for smooth cross-fade in `dao_shadow.wesl`.
+pub const CASCADE_OVERLAP: f32 = 0.15;
+/// Maximum cascade shift (metres) when zoomed out into tactical camera (`SplitBlend`).
+const TACTICAL_SHIFT_MAX: f32 = 10.0;
+/// Hysteresis distances (metres) for near-grass shadow casting into cascade 0.
+const NEAR_GRASS_ENABLE_DIST_SQ: f32 = 16.0 * 16.0;
+const NEAR_GRASS_DISABLE_DIST_SQ: f32 = 20.0 * 20.0;
+/// Minimum camera movement before re-evaluating near-grass shadow casters.
+const CAMERA_MOVE_THRESHOLD_SQ: f32 = 1.5 * 1.5;
 
 pub(crate) mod compute;
 
@@ -96,19 +39,26 @@ pub struct SunShadowPlugin;
 impl Plugin for SunShadowPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "shaders/dao_shadow.wesl");
-        embedded_asset!(app, "shaders/dao_shadow_blur.wgsl");
         app.add_plugins(compute::ShadowBlurPlugin);
         app.add_systems(Startup, (read_quality, load_library).chain())
             .init_resource::<Reach>()
             .init_resource::<SplitBlend>()
             .add_systems(
                 PostUpdate,
-                (classify, apply, far_reach.after(crate::camera::CameraSystems::Apply)).chain(),
+                (
+                    classify,
+                    classify_enhanced_architecture,
+                    sync_enhanced_casters,
+                    sync_near_grass_casters.after(TransformSystems::Propagate),
+                    apply,
+                    far_reach.after(crate::camera::CameraSystems::Apply),
+                )
+                    .chain(),
             )
             .add_systems(
                 PostUpdate,
                 sync_fadeout_casters
-                    .after(classify)
+                    .after(sync_near_grass_casters)
                     .after(crate::camera::CameraFadeSystems)
                     .before(fit),
             )
@@ -126,50 +76,23 @@ impl Plugin for SunShadowPlugin {
     }
 }
 
-/// The level's shaders' shadow module (dao_shadow.wesl), held so their imports resolve, and given its blur switch again
-/// where the level changes.
+/// The shadow shader library (`dao_shadow.wesl`), held alive so receiver shader imports resolve.
 #[derive(Resource)]
-struct ShadowLibrary(Handle<Shader>);
-
-/// The shadow module's switch for the near map's blur (BlurPartition 0x004518E0). A module's own
-/// shader defs are given to every shader that imports it, so the level's materials all see it.
-const NEAR_BLUR: &str = "SHADOW_NEAR_BLUR";
-/// Switch for the enhanced 16-tap Vogel-disk bilinear PCF shadow path.
-const ENHANCED_SHADOWS: &str = "ENHANCED_SHADOWS";
-
-fn shadow_defs(blur: bool, enhanced: bool) -> Vec<ShaderDefVal> {
-    vec![
-        ShaderDefVal::Bool(NEAR_BLUR.into(), blur),
-        ShaderDefVal::Bool(ENHANCED_SHADOWS.into(), enhanced),
-    ]
+struct ShadowLibrary {
+    _handle: Handle<Shader>,
 }
 
-fn load_library(
-    mut commands: Commands,
-    assets: Res<AssetServer>,
-    quality: Res<Quality>,
-    enhancements: Option<Res<GraphicsEnhancements>>,
-) {
-    let maps = quality.0.maps();
-    let enhanced = maps.is_some() && enhancements.as_ref().is_some_and(|e| e.shadows != ShadowMode::Vanilla);
-    let blur = maps.is_some_and(|maps| maps.near_blurred) && !enhanced;
-    commands.insert_resource(ShadowLibrary(
-        assets
-            .load_builder()
-            .with_settings(move |settings: &mut ShaderSettings| {
-                settings.shader_defs = shadow_defs(blur, enhanced);
-            })
-            .load("embedded://paragon_engine/render/shaders/dao_shadow.wesl"),
-    ));
+fn load_library(mut commands: Commands, assets: Res<AssetServer>) {
+    commands.insert_resource(ShadowLibrary {
+        _handle: assets.load("embedded://paragon_engine/render/shaders/dao_shadow.wesl"),
+    });
 }
 
-/// The sun's maps: the flag and level the options give (`paragon_core::rendering::shadow_maps`: `SetEnabled`
-/// 0x00451800, set at the start and again where the options change, `CClientOptions::ApplyChangedOptions` 0x005E1370 in
-/// ui/options_menu.rs); from them the maps' side and the near map's blur are core's `ShadowMaps::maps`.
+/// Shadow enablement and graphics detail level from `VideoOptions` (`EnableShadows`, `GraphicsDetailLevel`).
 #[derive(Resource, Clone, Copy, PartialEq, Eq)]
 pub struct Quality(pub ShadowMaps);
 
-/// VideoOptions.GraphicsDetailLevel, clamped to 0 to 3 as the start-up's reader does before giving it (0x0040E4F0).
+/// VideoOptions.GraphicsDetailLevel, clamped to 0 to 3.
 pub fn graphics_detail() -> i32 {
     graphics_detail_from(crate::ui::options::env_options_file().as_deref())
 }
@@ -181,36 +104,56 @@ pub(crate) fn graphics_detail_from(options_file: Option<&std::path::Path>) -> i3
 fn read_quality(mut commands: Commands, settings: Option<Res<crate::settings::Settings>>) {
     let options = crate::ui::options::load_from(settings.as_ref().and_then(|s| s.options_file.as_deref()));
     let quality = Quality(ShadowMaps::at_start(&options));
-    info!("sun's shadow maps on the vanilla path: {:?}", quality.0.maps());
+    info!(
+        "sun shadow maps: enabled={} (4 cascades @ {}x{})",
+        quality.0.maps().is_some(),
+        SHADOW_MAP_SIZE,
+        SHADOW_MAP_SIZE,
+    );
     commands.insert_resource(quality);
 }
 
-/// The sun of the vanilla path: a light that gives no light, there for its shadow maps, which the
-/// level's shaders read. `going` is the way its light travels, in the game's axes.
+/// The directional shadow sun: a shadow-only directional light whose `going` vector is the way its
+/// light travels in game axes (Z-up).
 #[derive(Component)]
 pub struct VanillaSun {
     going: Vec3,
 }
 
-/// A mesh whose model node casts into the sun's maps (MMHMeshCastRuntimeShadow, the node's casts-shadow slot
-/// 0x0055B450): on the vanilla path these cast and no other mesh does. Inserted where a model's mesh is spawned.
+/// A mesh whose model node casts runtime shadows (`MMHMeshCastRuntimeShadow`: characters, weapons,
+/// and shadow-casting placeables).
 #[derive(Component)]
 #[component(storage = "SparseSet")]
 pub struct CastsShadow;
 
-/// A mesh already sorted (a dome or not).
+/// A mesh that casts outdoor sun shadows (SpeedTree branches/fronds/leaf cards/leaf meshes and
+/// opaque/alpha-tested level architecture) whenever shadows are enabled on an outdoor sun level.
+#[derive(Component)]
+#[component(storage = "SparseSet")]
+pub struct EnhancedShadowCaster;
+
+/// A SpeedTree grass mesh that casts shadows into cascade 0 when within near-camera range.
+#[derive(Component)]
+#[component(storage = "SparseSet")]
+pub struct NearGrassShadowCaster;
+
+/// A mesh already sorted by [`classify`].
 #[derive(Component)]
 #[component(storage = "SparseSet")]
 pub(crate) struct Sorted;
 
+/// A `DaoStatic` mesh already inspected for [`EnhancedShadowCaster`] eligibility.
+#[derive(Component)]
+#[component(storage = "SparseSet")]
+struct ArchitectureChecked;
+
 /// Marks a mesh currently carrying the `fadeoutobject` submission attribute (`0x10`, `AnimBase::ApplyModelOpacity`
-/// 0x00A61280): `dadefaultsub.sub.xml` excludes `attribute fadeoutobject` from `Shadow0_*` and `Shadow1_*`.
+/// 0x00A61280): excluded from shadow passes while fading out.
 #[derive(Component)]
 #[component(storage = "SparseSet")]
 pub(crate) struct FadeoutObject;
 
-/// Each room's dynamic shadow (EnvRoomDynShadowEnabled, DynamicShadowVectorGame), read from its `.rml`: the focus
-/// room's is what a room level's shadows follow.
+/// Each room's dynamic shadow (`EnvRoomDynShadowEnabled`, `DynamicShadowVectorGame`), read from its `.rml`.
 pub fn dyn_shadow_of(rml: &[u8]) -> Option<paragon_core::rendering::lights::sun::DynShadow> {
     let gff = paragon_assets::Gff4::parse(rml).ok()?;
     let enabled = gff.int(&[], 3055)? != 0;
@@ -219,6 +162,25 @@ pub fn dyn_shadow_of(rml: &[u8]) -> Option<paragon_core::rendering::lights::sun:
         enabled,
         vector: [*v.first()?, *v.get(1)?, *v.get(2)?, v.get(3).copied().unwrap_or(0.0)],
     })
+}
+
+/// Returns `true` when the active level has an outdoor sun (as opposed to an enclosed room level
+/// where ceilings should not occlude the straight-down room dynamic shadow light).
+fn has_outdoor_sun(lights: Option<&crate::world::level::lights::LevelLights>) -> bool {
+    match lights {
+        Some(lights) => {
+            let sun = lights.scene.manager.sun();
+            sun.level_colour[..3].iter().any(|&c| c > 0.0) || sun.figure_colour[..3].iter().any(|&c| c > 0.0)
+        }
+        None => true,
+    }
+}
+
+/// Returns `true` if a `DaoStatic` material represents opaque or alpha-tested solid geometry
+/// eligible to cast outdoor sun shadows (excluding `Black.psh` voids and blended/transparent passes).
+pub(crate) fn is_opaque_architecture(material: &DaoStatic) -> bool {
+    let variant = material.params.variant.x as u8;
+    variant != 3 && material.params.misc.x >= 0.999 && !matches!(material.effective_alpha_mode(), AlphaMode::Blend)
 }
 
 /// Updates `VanillaSun`'s direction and syncs both local `Transform` and world `GlobalTransform`
@@ -241,9 +203,8 @@ fn apply_sun_direction(
     }
 }
 
-/// The vanilla sun's way: the scene's light manager's shadow way (`GetShadowDirection` 0x00462290, prepared this frame
-/// by render/lights.rs `prepare_lights`), in a room level, where it follows the focus room's dynamic shadow; a terrain
-/// level's sun keeps the way it was spawned with, its sun's. The cascades' frame (`fit`) takes it.
+/// Steers the shadow light on room levels to follow the focus room's dynamic shadow direction;
+/// outdoor terrain levels keep their true sun direction.
 fn steer_sun(
     lights: Option<Res<crate::world::level::lights::LevelLights>>,
     mut suns: Query<(&mut VanillaSun, &mut Transform, &mut GlobalTransform, Option<&ChildOf>)>,
@@ -260,7 +221,7 @@ fn steer_sun(
     }
 }
 
-/// The sun that casts the vanilla path's shadows, its light going along `direction` (the game's axes).
+/// Spawns the shadow-casting directional sun along `direction` (game axes, Z-up) with 4 cascades.
 pub fn vanilla_sun(direction: Vec3) -> impl Bundle {
     (
         Name::new("sun (shadows)"),
@@ -272,20 +233,19 @@ pub fn vanilla_sun(direction: Vec3) -> impl Bundle {
             shadow_normal_bias: 0.0,
             ..default()
         },
-        CascadeShadowConfigBuilder {
-            num_cascades: 2,
-            first_cascade_far_bound: NEAR_REACH,
-            maximum_distance: FAR_REACH,
-            overlap_proportion: 0.0,
-            ..default()
-        }
-        .build(),
+        CascadeShadowConfig {
+            bounds: CASCADE_BOUNDS.to_vec(),
+            overlap_proportion: CASCADE_OVERLAP,
+            minimum_distance: 0.1,
+        },
         Transform::default().looking_to(direction.normalize_or(Vec3::NEG_Z), Vec3::Z),
         VanillaSun { going: direction },
     )
 }
 
-/// Sorts each new mesh once, after its hierarchy is built: only flagged meshes outside the sky dome cast.
+/// Sorts each new mesh once, after its hierarchy is built: only flagged casters outside the sky
+/// dome cast by default; outdoor trees, near grass, and architecture are managed by
+/// [`sync_enhanced_casters`] and [`sync_near_grass_casters`].
 fn classify(
     mut commands: Commands,
     meshes: Query<
@@ -308,13 +268,168 @@ fn classify(
     }
 }
 
-/// Syncs `NotShadowCaster` as `FadeoutObject` (`attribute fadeoutobject`, 0x10) is added or removed on shadow casters,
-/// matching `dadefaultsub.sub.xml`'s `exclude attribute fadeoutobject` on `Shadow0_*` and `Shadow1_*`.
+/// Tags newly spawned opaque / alpha-tested `DaoStatic` level architecture (outside `SkyDome`)
+/// with [`EnhancedShadowCaster`] so towers, arches, bridges, and roofs cast real outdoor shadows.
+fn classify_enhanced_architecture(
+    mut commands: Commands,
+    statics: Option<Res<Assets<DaoStatic>>>,
+    meshes: Query<(Entity, &MeshMaterial3d<DaoStatic>, Has<CastsShadow>), (With<Mesh3d>, Without<ArchitectureChecked>)>,
+    parents: Query<&ChildOf>,
+    domes: Query<(), With<crate::render::sky::SkyDome>>,
+) {
+    let Some(statics) = statics else {
+        return;
+    };
+    for (mesh, material_handle, casts_vanilla) in &meshes {
+        let Some(material) = statics.get(&material_handle.0) else {
+            continue;
+        };
+        let mut entity = commands.entity(mesh);
+        entity.insert(ArchitectureChecked);
+        if !casts_vanilla
+            && is_opaque_architecture(material)
+            && !parents.iter_ancestors(mesh).any(|a| domes.contains(a))
+        {
+            entity.insert(EnhancedShadowCaster);
+        }
+    }
+}
+
+/// Keeps `NotShadowCaster` synchronized on [`EnhancedShadowCaster`] meshes (trees, bushes, and
+/// outdoor architecture), running in O(0) when steady and updating immediately on newly spawned
+/// meshes or outdoor-sun/shadow-enablement changes.
+fn sync_enhanced_casters(
+    mut commands: Commands,
+    quality: Option<Res<Quality>>,
+    lights: Option<Res<crate::world::level::lights::LevelLights>>,
+    all: Query<(Entity, Has<NotShadowCaster>, Has<FadeoutObject>), (With<EnhancedShadowCaster>, Without<CastsShadow>)>,
+    added: Query<
+        (Entity, Has<NotShadowCaster>, Has<FadeoutObject>),
+        (Added<EnhancedShadowCaster>, Without<CastsShadow>),
+    >,
+    parents: Query<&ChildOf>,
+    domes: Query<(), With<crate::render::sky::SkyDome>>,
+    mut last_active: Local<Option<bool>>,
+) {
+    let shadows_on = quality.as_ref().is_none_or(|q| q.0.maps().is_some());
+    let active = shadows_on && has_outdoor_sun(lights.as_deref());
+    let changed = *last_active != Some(active);
+    *last_active = Some(active);
+
+    let mut apply_one = |mesh: Entity, has_not_caster: bool, fadeout: bool| {
+        let should_cast = active && !fadeout && !parents.iter_ancestors(mesh).any(|a| domes.contains(a));
+        if should_cast && has_not_caster {
+            commands.entity(mesh).try_remove::<NotShadowCaster>();
+        } else if !should_cast && !has_not_caster {
+            commands.entity(mesh).try_insert(NotShadowCaster);
+        }
+    };
+
+    if changed {
+        for (mesh, has_not_caster, fadeout) in &all {
+            apply_one(mesh, has_not_caster, fadeout);
+        }
+    } else {
+        for (mesh, has_not_caster, fadeout) in &added {
+            apply_one(mesh, has_not_caster, fadeout);
+        }
+    }
+}
+
+/// Enables shadow casting on [`NearGrassShadowCaster`] meshes within cascade 0 range of the active
+/// camera (with hysteresis to prevent thrashing) and disables it on distant grass for high FPS.
+fn sync_near_grass_casters(
+    mut commands: Commands,
+    quality: Option<Res<Quality>>,
+    lights: Option<Res<crate::world::level::lights::LevelLights>>,
+    cameras: Query<&GlobalTransform, With<PathCamera>>,
+    all: Query<
+        (Entity, &GlobalTransform, Has<NotShadowCaster>, Has<FadeoutObject>),
+        (With<NearGrassShadowCaster>, Without<CastsShadow>),
+    >,
+    added: Query<
+        (Entity, &GlobalTransform, Has<NotShadowCaster>, Has<FadeoutObject>),
+        (Added<NearGrassShadowCaster>, Without<CastsShadow>),
+    >,
+    mut last_active: Local<Option<bool>>,
+    mut last_camera: Local<Option<Vec3>>,
+) {
+    let shadows_on = quality.as_ref().is_none_or(|q| q.0.maps().is_some());
+    let active = shadows_on && has_outdoor_sun(lights.as_deref());
+    let camera_pos = cameras.iter().next().map(GlobalTransform::translation);
+    let active_changed = *last_active != Some(active);
+    *last_active = Some(active);
+
+    let camera_moved = match (*last_camera, camera_pos) {
+        (Some(prev), Some(now)) => prev.distance_squared(now) >= CAMERA_MOVE_THRESHOLD_SQ,
+        (None, Some(_)) => true,
+        _ => false,
+    };
+    if camera_moved || active_changed {
+        *last_camera = camera_pos;
+    }
+
+    let mut apply_one = |mesh: Entity, transform: &GlobalTransform, has_not_caster: bool, fadeout: bool| {
+        if !active || fadeout {
+            if !has_not_caster {
+                commands.entity(mesh).try_insert(NotShadowCaster);
+            }
+            return;
+        }
+        let Some(eye) = camera_pos else {
+            if !has_not_caster {
+                commands.entity(mesh).try_insert(NotShadowCaster);
+            }
+            return;
+        };
+        let dist_sq = transform.translation().distance_squared(eye);
+        if has_not_caster && dist_sq <= NEAR_GRASS_ENABLE_DIST_SQ {
+            commands.entity(mesh).try_remove::<NotShadowCaster>();
+        } else if !has_not_caster && dist_sq > NEAR_GRASS_DISABLE_DIST_SQ {
+            commands.entity(mesh).try_insert(NotShadowCaster);
+        }
+    };
+
+    if active_changed || camera_moved {
+        for (mesh, transform, has_not_caster, fadeout) in &all {
+            apply_one(mesh, transform, has_not_caster, fadeout);
+        }
+    } else {
+        for (mesh, transform, has_not_caster, fadeout) in &added {
+            apply_one(mesh, transform, has_not_caster, fadeout);
+        }
+    }
+}
+
+/// Syncs `NotShadowCaster` as `FadeoutObject` (`attribute fadeoutobject`, 0x10) is added or removed
+/// on any shadow caster (`CastsShadow`, `EnhancedShadowCaster`, or `NearGrassShadowCaster`).
 fn sync_fadeout_casters(
     mut commands: Commands,
-    added: Query<(Entity, Has<NotShadowCaster>), (With<CastsShadow>, With<Sorted>, Added<FadeoutObject>)>,
+    quality: Option<Res<Quality>>,
+    lights: Option<Res<crate::world::level::lights::LevelLights>>,
+    cameras: Query<&GlobalTransform, With<PathCamera>>,
+    added: Query<
+        (Entity, Has<NotShadowCaster>),
+        (
+            Or<(
+                With<CastsShadow>,
+                With<EnhancedShadowCaster>,
+                With<NearGrassShadowCaster>,
+            )>,
+            With<Sorted>,
+            Added<FadeoutObject>,
+        ),
+    >,
     mut removed: RemovedComponents<FadeoutObject>,
-    casters: Query<(Has<CastsShadow>, Has<Sorted>, Has<FadeoutObject>, Has<NotShadowCaster>)>,
+    casters: Query<(
+        Has<CastsShadow>,
+        Has<EnhancedShadowCaster>,
+        Has<NearGrassShadowCaster>,
+        Option<&GlobalTransform>,
+        Has<Sorted>,
+        Has<FadeoutObject>,
+        Has<NotShadowCaster>,
+    )>,
     parents: Query<&ChildOf>,
     domes: Query<(), With<crate::render::sky::SkyDome>>,
 ) {
@@ -323,109 +438,103 @@ fn sync_fadeout_casters(
             commands.entity(mesh).try_insert(NotShadowCaster);
         }
     }
+    let shadows_on = quality.as_ref().is_none_or(|q| q.0.maps().is_some());
+    let outdoor_active = shadows_on && has_outdoor_sun(lights.as_deref());
+    let camera_pos = cameras.iter().next().map(GlobalTransform::translation);
     for mesh in removed.read() {
-        if let Ok((true, true, false, true)) = casters.get(mesh)
-            && !parents.iter_ancestors(mesh).any(|a| domes.contains(a))
-        {
+        let Ok((vanilla, enhanced, grass, transform, sorted, fadeout, has_not_caster)) = casters.get(mesh) else {
+            continue;
+        };
+        if !sorted || fadeout || !has_not_caster || parents.iter_ancestors(mesh).any(|a| domes.contains(a)) {
+            continue;
+        }
+        let near_grass = grass
+            && outdoor_active
+            && transform
+                .zip(camera_pos)
+                .is_some_and(|(t, eye)| t.translation().distance_squared(eye) <= NEAR_GRASS_ENABLE_DIST_SQ);
+        if vanilla || (enhanced && outdoor_active) || near_grass {
             commands.entity(mesh).try_remove::<NotShadowCaster>();
         }
     }
 }
 
-/// The far map's reach as the exe's globals hold it: the override a playing cut's shadow range puts there (0x007E21A0)
-/// and the far reach squared `UpdateSplits` reads (0x00453761), core's [`ShadowReach`].
+/// Shadow reach state (tracks cutscene range overrides and detail writes).
 #[derive(Resource, Default)]
 pub struct Reach(pub ShadowReach);
 
-/// One `ShadowMaps::Update` (0x00453900) of the far reach: `UpdateSplits` (0x00453740) gives the far map its far from
-/// the far reach squared, then `ResetMatrices` (0x00452CB0) lets a cut's range override it. With the maps off only the
-/// first frame runs `ResetMatrices` (core's `ShadowReach::update_frame`). A level changed while the game runs stores
-/// its far first (`SetDetailLevel` 0x004556E0). The far is held to the camera's far in `fit`, where the maps are set to
-/// the figures. Both reaches move out by the camera's float +0x138 ([`SplitBlend`], which `CClientExoApp::FrameUpdate`
-/// 0x005D7560 has set for the frame before the scene is drawn) where it is above 0.4 (0x00453778 on: core's
-/// `update_splits_widened`).
+/// Computes the 4 cascade far bounds in metres, expanding smoothly when zoomed out into tactical
+/// view (`blend > SPLIT_BLEND_FROM`) and honoring any larger cutscene range override `override_far`.
+pub(crate) fn cascade_bounds_for(blend: f32, override_far: f32) -> [f32; 4] {
+    let from = SPLIT_BLEND_FROM as f32;
+    let shift = if blend > from {
+        ((blend - from) / (1.0 - from)).clamp(0.0, 1.0) * TACTICAL_SHIFT_MAX
+    } else {
+        0.0
+    };
+    let mut bounds = CASCADE_BOUNDS.map(|b| b + shift);
+    bounds[3] = bounds[3].max(override_far);
+    bounds
+}
+
+/// Updates the 4 cascade bounds each frame for tactical camera zoom (`SplitBlend`) and cutscene
+/// range overrides (`Reach`).
 fn far_reach(
     quality: Res<Quality>,
-    enhancements: Option<Res<GraphicsEnhancements>>,
     blend: Res<SplitBlend>,
     mut reach: ResMut<Reach>,
     mut far_writes_taken: Local<u32>,
     mut suns: Query<(&DirectionalLight, &mut CascadeShadowConfig), With<VanillaSun>>,
 ) {
-    let shadow_mode = enhancements.as_ref().map_or(ShadowMode::Vanilla, |e| e.shadows);
     let reaches = quality.0.reaches();
     if *far_writes_taken != quality.0.far_writes() {
         *far_writes_taken = quality.0.far_writes();
         reach.0.set_detail_far(reaches.1);
     }
     let (level_near, _) = reaches;
-    // `Update` (0x00453900): the maps off run no splits (core's `update_frame`).
-    let Some(vanilla_far) = reach.0.update_frame(level_near, quality.0.enabled()) else {
+    let Some(override_far) = reach.0.update_frame(level_near, quality.0.enabled()) else {
         return;
     };
-    let (near, far) = match shadow_mode.base_reaches() {
-        Some((enh_near, enh_far)) if level_near > 0.0 => {
-            paragon_core::rendering::shadow_maps::update_splits_widened(enh_near, enh_far.max(vanilla_far), blend.0)
-        }
-        _ => paragon_core::rendering::shadow_maps::update_splits_widened(level_near, vanilla_far, blend.0),
-    };
+    let bounds = cascade_bounds_for(blend.0, override_far);
     for (sun, mut cascades) in &mut suns {
-        if sun.shadow_maps_enabled && level_near > 0.0 && cascades.bounds[..] != [near, far] {
-            set_reaches(&mut cascades.bounds, near, far);
+        if sun.shadow_maps_enabled && level_near > 0.0 {
+            if cascades.bounds[..] != bounds[..] {
+                cascades.bounds.clear();
+                cascades.bounds.extend(bounds);
+            }
+            if cascades.overlap_proportion != CASCADE_OVERLAP {
+                cascades.overlap_proportion = CASCADE_OVERLAP;
+            }
         }
     }
 }
 
-fn set_reaches(bounds: &mut Vec<f32>, near: f32, far: f32) {
-    bounds.clear();
-    bounds.extend([near, far]);
-}
-
-/// The maps are the options' size (or there are none).
+/// Applies shadow enablement, 2048×2048 map size, and 4-cascade configuration to the sun.
 fn apply(
     quality: Res<Quality>,
-    enhancements: Option<Res<GraphicsEnhancements>>,
-    library: Res<ShadowLibrary>,
-    mut shaders: ResMut<Assets<Shader>>,
     mut map: ResMut<DirectionalLightShadowMap>,
     mut suns: Query<(&mut DirectionalLight, &mut CascadeShadowConfig, Ref<VanillaSun>)>,
 ) {
-    let maps = quality.0.maps();
-    let shadow_mode = enhancements.as_ref().map_or(ShadowMode::Vanilla, |e| e.shadows);
-    let settings_changed = quality.is_changed() || enhancements.as_ref().is_some_and(DetectChanges::is_changed);
-    let reaches = if maps.is_some() {
-        shadow_mode.base_reaches().unwrap_or_else(|| quality.0.reaches())
-    } else {
-        quality.0.reaches()
-    };
+    let enabled = quality.0.maps().is_some();
+    let settings_changed = quality.is_changed();
     for (mut sun, mut cascades, vanilla) in &mut suns {
         if vanilla.is_added() || settings_changed {
-            if sun.shadow_maps_enabled != maps.is_some() {
-                sun.shadow_maps_enabled = maps.is_some();
+            if sun.shadow_maps_enabled != enabled {
+                sun.shadow_maps_enabled = enabled;
             }
-            // A level changed while the game runs gives the reaches by the level (`SetDetailLevel` 0x004556E0, tables
-            // near 0/5/7/10, far 0/15/20/30, written at 0x00455728); level 0 has no maps.
-            let (near, far) = reaches;
-            if maps.is_some() && near > 0.0 && cascades.bounds[..] != [near, far] {
-                set_reaches(&mut cascades.bounds, near, far);
+            if enabled {
+                if cascades.bounds.len() != CASCADE_BOUNDS.len() {
+                    cascades.bounds.clear();
+                    cascades.bounds.extend(CASCADE_BOUNDS);
+                }
+                if cascades.overlap_proportion != CASCADE_OVERLAP {
+                    cascades.overlap_proportion = CASCADE_OVERLAP;
+                }
             }
         }
     }
-    if settings_changed {
-        let enhanced = maps.is_some() && shadow_mode != ShadowMode::Vanilla;
-        let blur = maps.is_some_and(|m| m.near_blurred) && !enhanced;
-        let expected_defs = shadow_defs(blur, enhanced);
-        if shaders
-            .get(&library.0)
-            .is_some_and(|shader| shader.shader_defs != expected_defs)
-            && let Some(mut shader) = shaders.get_mut(&library.0)
-        {
-            shader.shader_defs = expected_defs;
-        }
-        // 512 is the side with no maps (0x00455580), as the level 1 and 2 give.
-        let size = maps.map_or(SIDE, |m| shadow_mode.map_size().unwrap_or(m.size));
-        if map.size != size {
-            map.size = size;
-        }
+    let size = if enabled { SHADOW_MAP_SIZE } else { SIDE };
+    if map.size != size {
+        map.size = size;
     }
 }

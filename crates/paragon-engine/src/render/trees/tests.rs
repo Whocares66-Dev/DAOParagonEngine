@@ -1445,3 +1445,34 @@ fn tree_levels_locks_new_trees_to_max_lod() {
     assert_eq!(app.world().get::<Visibility>(branch), Some(&Visibility::Inherited));
     assert_eq!(app.world().get::<Visibility>(billboard), Some(&Visibility::Hidden));
 }
+
+#[test]
+fn tree_shadow_kind_classifies_foliage_near_grass_and_skips_billboards() {
+    use super::spawn::{TreeShadowKind, tree_shadow_kind};
+
+    for name in ["tr_pine_01.spt", "f_bsh_fern_01.spt"] {
+        for slot in [
+            LodSlot::Branch,
+            LodSlot::Frond,
+            LodSlot::Leaf(0),
+            LodSlot::Leaf(1),
+            LodSlot::LeafMesh(0),
+            LodSlot::LeafMesh(1),
+        ] {
+            assert_eq!(tree_shadow_kind(name, slot), TreeShadowKind::Foliage, "{name} {slot:?}");
+        }
+        assert_eq!(tree_shadow_kind(name, LodSlot::Billboard), TreeShadowKind::None);
+    }
+
+    for slot in [LodSlot::Frond, LodSlot::Leaf(0), LodSlot::LeafMesh(0)] {
+        assert_eq!(
+            tree_shadow_kind("f_gra_meadow_01.spt", slot),
+            TreeShadowKind::NearGrass,
+            "{slot:?}"
+        );
+    }
+    assert_eq!(
+        tree_shadow_kind("f_gra_meadow_01.spt", LodSlot::Billboard),
+        TreeShadowKind::None
+    );
+}

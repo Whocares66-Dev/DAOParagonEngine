@@ -276,6 +276,15 @@ pub(crate) fn spawn_with_baker(
                 None,
                 false,
             );
+            match tree_shadow_kind(name, slot) {
+                TreeShadowKind::Foliage => {
+                    entity.insert(crate::render::shadow::EnhancedShadowCaster);
+                }
+                TreeShadowKind::NearGrass => {
+                    entity.insert(crate::render::shadow::NearGrassShadowCaster);
+                }
+                TreeShadowKind::None => {}
+            }
             drawn += 1;
         }
     }
@@ -342,6 +351,26 @@ pub(super) fn tree_materials(
     PathMaterials {
         vanilla: Vanilla::Tree(vanilla),
         instance: None,
+    }
+}
+
+/// Classifies which shadow caster marker a SpeedTree part receives: trees and bushes cast from
+/// branches, fronds, leaf cards, and leaf meshes; grass casts in cascade 0 near the camera; and
+/// 360° billboards never cast boxy flat shadows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TreeShadowKind {
+    None,
+    Foliage,
+    NearGrass,
+}
+
+pub(super) fn tree_shadow_kind(name: &str, slot: LodSlot) -> TreeShadowKind {
+    if slot == LodSlot::Billboard {
+        TreeShadowKind::None
+    } else if name.contains("_gra_") {
+        TreeShadowKind::NearGrass
+    } else {
+        TreeShadowKind::Foliage
     }
 }
 

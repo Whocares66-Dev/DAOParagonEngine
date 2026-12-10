@@ -73,6 +73,7 @@ import paragon_engine::render::shaders::dao_common::{game_axes, Lit, blinn_phong
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_functions::get_tag;
+import paragon_engine::render::shaders::dao_shadow::{sun_shadow_taps, sun_shadow_to_light};
 
 struct DaoCharacter {
     ambient: vec4<f32>,       // g_vLightParams[4]
@@ -149,6 +150,17 @@ struct CharacterLightData {
 
 fn character_light_slice() -> vec2<u32> {
     return character_light_slices[material.light_slice.x].xy;
+}
+
+// Characters, armor, faces, eyes, and hair always receive real-time sun shadows on direct sunlight
+// while probe ambient and point/fill lights remain untouched.
+fn character_sun_shadow(p: vec3<f32>, geometric: vec3<f32>, to_light: vec3<f32>) -> f32 {
+    let dist = length(view.world_position - p);
+    let approx_texel = clamp(dist * 0.00125, 0.014, 0.18);
+    let ndotl = saturate(dot(geometric, to_light));
+    let slope = sqrt(max(1.0 - ndotl * ndotl, 0.0));
+    let biased = p + geometric * (approx_texel * (0.85 + 1.5 * slope));
+    return sun_shadow_taps(biased, false);
 }
 
 // Read rows directly from the uniform buffer; no 192-byte array argument or uniform pointer.
@@ -257,7 +269,10 @@ fn face_light(
     return out;
 }
 
-fn face_lit(p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, to_eye: vec3<f32>, strength: f32, m: f32) -> Lit {
+fn face_lit(
+    p: vec3<f32>, n: vec3<f32>, geometric: vec3<f32>, v: vec3<f32>, to_eye: vec3<f32>,
+    strength: f32, m: f32,
+) -> Lit {
     // The rim's view factor: sat(1.5 - distance to the eye) x max(sat(w), 0.01), w from the head
     // axis (the vertical here): pow(sat(1 - V.radial), 1.5).
     var radial_view = 0.0;
@@ -290,9 +305,14 @@ fn face_lit(p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, to_eye: vec3<f32>, strengt
         total.specular += lit.specular;
     }
     if (material.sun_direction.w > 0.0) {
-        let lit = face_light(p, n, v, -material.sun_direction.xyz, linear_to_authored_signed(material.sun_color.rgb), 1.0, strength, rim_view, m);
-        total.diffuse += lit.diffuse;
-        total.specular += lit.specular;
+        let l = -material.sun_direction.xyz;
+        let lit = face_light(p, n, v, l, linear_to_authored_signed(material.sun_color.rgb), 1.0, strength, rim_view, m);
+        var sun_sh = 1.0;
+        if (dot(n, l) > 0.0) {
+            sun_sh = character_sun_shadow(p, geometric, sun_shadow_to_light());
+        }
+        total.diffuse += lit.diffuse * sun_sh;
+        total.specular += lit.specular * sun_sh;
     }
     return total;
 }
@@ -347,9 +367,10 @@ fn hair(in: VertexOutput) -> vec4<f32> {
         let colour = linear_to_authored_signed(material.sun_color.rgb);
         let along = dot(strand, normalize(v + l));
         let s = sqrt(max(1.0 - along * along, 1e-6));
-        diffuse_authored += max(dot(n, l) * 0.75 + 0.25, 0.0) * colour;
-        first_authored += pow(s, 8.0 * material.hair.y) * colour;
-        second_authored += pow(s, material.hair.z) * colour;
+        let sun_sh = character_sun_shadow(p, n, sun_shadow_to_light());
+        diffuse_authored += max(dot(n, l) * 0.75 + 0.25, 0.0) * colour * sun_sh;
+        first_authored += pow(s, 8.0 * material.hair.y) * colour * sun_sh;
+        second_authored += pow(s, material.hair.z) * colour * sun_sh;
     }
     let g = vec4<f32>(n.x, -n.z, n.y, 1.0);
     let irradiance = srgb_to_linear_extended(diffuse_authored + probe_authored(g) + linear_to_authored_signed(material.ambient.rgb));
@@ -437,7 +458,13 @@ fn eye(in: VertexOutput) -> vec4<f32> {
         diffuse_authored += f * max(dot(n, to_light / d), 0.0) * linear_to_authored_signed(light.color.rgb);
     }
     if (material.sun_direction.w > 0.0) {
-        diffuse_authored += max(dot(n, -material.sun_direction.xyz), 0.0) * linear_to_authored_signed(material.sun_color.rgb);
+        let l = -material.sun_direction.xyz;
+        let ndotl = max(dot(n, l), 0.0);
+        var sun_sh = 1.0;
+        if (ndotl > 0.0) {
+            sun_sh = character_sun_shadow(p, geometric, sun_shadow_to_light());
+        }
+        diffuse_authored += ndotl * linear_to_authored_signed(material.sun_color.rgb) * sun_sh;
     }
 
     let decal = textureSample(decal_texture, decal_sampler, in.uv);
@@ -496,7 +523,8 @@ fn hair2(in: VertexOutput) -> vec4<f32> {
         lit_authored += f * max(dot(n, to_light / d) * 0.75 + 0.25, 0.0) * linear_to_authored_signed(light.color.rgb);
     }
     if (material.sun_direction.w > 0.0) {
-        lit_authored += max(dot(n, -material.sun_direction.xyz) * 0.75 + 0.25, 0.0) * linear_to_authored_signed(material.sun_color.rgb);
+        let sun_sh = character_sun_shadow(p, n, sun_shadow_to_light());
+        lit_authored += max(dot(n, -material.sun_direction.xyz) * 0.75 + 0.25, 0.0) * linear_to_authored_signed(material.sun_color.rgb) * sun_sh;
     }
     let tm = material.tint_mask;
     let noise = textureSample(noise_texture, noise_sampler, in.uv * material.hair.w).r;
@@ -602,9 +630,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         specular += fall * lit.specular;
     }
     if (material.sun_direction.w > 0.0) {
-        let lit = blinn_phong_light(n, v, -material.sun_direction.xyz, linear_to_authored_signed(material.sun_color.rgb), exponent);
-        diffuse += lit.diffuse;
-        specular += lit.specular;
+        let l = -material.sun_direction.xyz;
+        let lit = blinn_phong_light(n, v, l, linear_to_authored_signed(material.sun_color.rgb), exponent);
+        var sun_sh = 1.0;
+        if (dot(n, l) > 0.0) {
+            sun_sh = character_sun_shadow(p, geometric, sun_shadow_to_light());
+        }
+        diffuse += lit.diffuse * sun_sh;
+        specular += lit.specular * sun_sh;
     }
 
     // Char1.vsh's ambient, on the vertex's normal (the geometric one, here per pixel), in the
@@ -713,7 +746,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let se = material.specular_exponents;
         let rest = 1.0 - saturate(red + dot(mask0, vec4<f32>(1.0)) + dot(mask1, vec4<f32>(1.0)));
         let roughness = saturate(dot(mask0, se[0]) + dot(mask1, se[1]) + red * se[2].x + rest * se[2].y);
-        let f = face_lit(p, n, v, to_eye, decal.a * material.face.y, roughness);
+        let f = face_lit(p, n, geometric, v, to_eye, decal.a * material.face.y, roughness);
         let face_irradiance = srgb_to_linear_extended(ambient_authored + f.diffuse);
         colour = face_irradiance * colour_of + srgb_to_linear_extended(f.specular);
     }

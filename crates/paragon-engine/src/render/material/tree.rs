@@ -2,7 +2,6 @@
 
 use crate::render::frame_space::srgb_to_linear_rgb;
 use crate::render::material::static_mesh::DYNAMIC_LIGHTS;
-use crate::render::shadow::compute::NEAR_COVER_IMAGE;
 use bevy::ecs::system::SystemParamItem;
 use bevy::prelude::*;
 use bevy::render::render_resource::{
@@ -135,9 +134,6 @@ pub struct DaoTreeBindings {
     normal_map: Handle<Image>,
     #[texture(5, dimension = "2d_array", sample_type = "float", filterable = false)]
     wind: Handle<Image>,
-    #[texture(15, visibility(fragment))]
-    #[sampler(16, visibility(fragment))]
-    near_cover: Handle<Image>,
     #[storage(17, read_only, visibility(fragment))]
     dynamic_lights: Handle<ShaderBuffer>,
 }
@@ -167,7 +163,6 @@ impl AsBindGroup for DaoTree {
             diffuse: self.diffuse.clone(),
             normal_map: self.normal_map.clone(),
             wind: self.wind.clone(),
-            near_cover: NEAR_COVER_IMAGE.clone(),
             dynamic_lights: DYNAMIC_LIGHTS,
         }
         .build_bind_group(layout, render_device, param, force_no_bindless, output)

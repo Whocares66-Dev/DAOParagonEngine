@@ -70,8 +70,21 @@ fn validate_and_lower_with_msl(name: &str, source: &str, msl_options: msl::Optio
         .unwrap_or_else(|e| panic!("{name}: Vulkan SPIR-V lowering failed: {e}"));
     assert_eq!(words.first(), Some(&0x0723_0203), "{name}: missing SPIR-V magic word");
 
+<<<<<<< HEAD
     let (metal, translation) = msl::write_string(&module, &info, &msl_options, &msl::PipelineOptions::default())
         .unwrap_or_else(|e| panic!("{name}: Metal MSL lowering failed: {e}"));
+=======
+    let (metal, translation) = msl::write_string(
+        &module,
+        &info,
+        &msl::Options {
+            lang_version: (2, 1),
+            ..msl::Options::default()
+        },
+        &msl::PipelineOptions::default(),
+    )
+    .unwrap_or_else(|e| panic!("{name}: Metal MSL lowering failed: {e}"));
+>>>>>>> f05e61aa6 (feat(render): replace legacy sun shadows with unified 4-cascade texel-stabilized CSM)
     assert!(!metal.trim().is_empty(), "{name}: empty Metal MSL output");
     assert_eq!(
         translation.entry_point_names.len(),
@@ -513,5 +526,164 @@ fn vfx_universal_soft_particles_validates_enabled_and_disabled() {
                 ..Default::default()
             },
         );
+    }
+}
+
+#[test]
+fn unified_shadow_shaders_link_and_lower_to_vulkan_and_metal() {
+    use bevy::asset::Assets;
+    use bevy::shader::{Shader, ShaderCache, ShaderCacheSource, ShaderDefVal};
+
+    let mut cache = ShaderCache::new((), |_, source, _| match source {
+        ShaderCacheSource::Wgsl(wgsl) => Ok(wgsl),
+        _ => panic!("expected WGSL"),
+    });
+    let mut shaders = Assets::<Shader>::default();
+    let mut register = |source: &'static str, path: &'static str| {
+        let shader = Shader::from_wesl(source, path);
+        let id = shaders.add(shader.clone()).id();
+        cache.set_shader(id, shader);
+        id
+    };
+
+    register(
+        r#"struct View {
+    clip_from_world: mat4x4<f32>,
+    world_from_view: mat4x4<f32>,
+    view_from_world: mat4x4<f32>,
+    world_position: vec3<f32>,
+    viewport: vec4<f32>,
+};"#,
+        "embedded://bevy_render/view.wesl",
+    );
+    register(
+        "struct Globals { time: f32, delta_time: f32, frame_count: u32 };",
+        "embedded://bevy_render/globals.wesl",
+    );
+    register(
+        r#"import bevy_render::{view::View, globals::Globals};
+struct DirectionalCascade {
+    clip_from_world: mat4x4<f32>,
+    texel_size: f32,
+    far_bound: f32,
+};
+struct DirectionalLight {
+    cascades: array<DirectionalCascade, 4>,
+    direction_to_light: vec3<f32>,
+    flags: u32,
+    num_cascades: u32,
+    cascades_overlap_proportion: f32,
+    depth_texture_base_index: u32,
+};
+struct Lights {
+    directional_lights: array<DirectionalLight, 1>,
+    n_directional_lights: u32,
+};
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var<uniform> lights: Lights;
+@group(0) @binding(5) var directional_shadow_textures: texture_depth_2d_array;
+@group(0) @binding(6) var directional_shadow_textures_comparison_sampler: sampler_comparison;
+@group(0) @binding(11) var<uniform> globals: Globals;"#,
+        "embedded://bevy_pbr/render/mesh_view_bindings.wesl",
+    );
+    register(
+        r#"struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) world_position: vec4<f32>,
+    @location(1) world_normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) uv_b: vec2<f32>,
+    @location(4) world_tangent: vec4<f32>,
+    @location(6) @interpolate(flat) instance_index: u32,
+};"#,
+        "embedded://bevy_pbr/render/forward_io.wesl",
+    );
+    register(
+        r#"struct FragmentOutput {
+    @location(0) normal: vec4<f32>,
+    @builtin(frag_depth) frag_depth: f32,
+};"#,
+        "embedded://bevy_pbr/prepass/io.wesl",
+    );
+    register(
+        r#"fn get_tag(instance: u32) -> u32 { return instance; }
+fn get_world_from_local(_instance: u32) -> mat4x4<f32> { return mat4x4<f32>(); }
+fn mesh_normal_local_to_world(n: vec3<f32>, _instance: u32) -> vec3<f32> { return n; }
+fn mesh_tangent_local_to_world(_m: mat4x4<f32>, t: vec4<f32>, _instance: u32) -> vec4<f32> { return t; }"#,
+        "embedded://bevy_pbr/render/mesh_functions.wesl",
+    );
+    register(
+        include_str!("shaders/dao_common.wesl"),
+        "embedded://paragon_engine/render/shaders/dao_common.wesl",
+    );
+    register(
+        include_str!("shaders/dao_shadow.wesl"),
+        "embedded://paragon_engine/render/shaders/dao_shadow.wesl",
+    );
+
+    let shadow_caller = register(
+        r#"import paragon_engine::render::shaders::dao_shadow::{sun_shadow, sun_shadow_taps, sun_shadow_prefiltered, sun_shadow_to_light};
+@group(3) @binding(15) var cover_tex: texture_2d<f32>;
+@group(3) @binding(16) var cover_sampler: sampler;
+@fragment
+fn fragment(@location(0) p: vec3<f32>) -> @location(0) vec4<f32> {
+    let to_light = sun_shadow_to_light();
+    return vec4<f32>(sun_shadow(p), sun_shadow_taps(p, true),
+        sun_shadow_prefiltered(p, cover_tex, cover_sampler), to_light.y);
+}"#,
+        "shaders/unified_shadow_caller.wesl",
+    );
+    let dao_static = register(
+        include_str!("shaders/dao_static.wesl"),
+        "embedded://paragon_engine/render/shaders/dao_static.wesl",
+    );
+    let dao_terrain = register(
+        include_str!("shaders/dao_terrain.wesl"),
+        "embedded://paragon_engine/render/shaders/dao_terrain.wesl",
+    );
+    let dao_tree = register(
+        include_str!("shaders/dao_tree.wesl"),
+        "embedded://paragon_engine/render/shaders/dao_tree.wesl",
+    );
+    let dao_character = register(
+        include_str!("shaders/dao_character.wesl"),
+        "embedded://paragon_engine/render/shaders/dao_character.wesl",
+    );
+
+    let base_defs = vec![ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3)];
+    for (name, id, defs) in [
+        ("dao_shadow_caller", shadow_caller, base_defs.clone()),
+        ("dao_static", dao_static, base_defs.clone()),
+        ("dao_terrain", dao_terrain, base_defs.clone()),
+        ("dao_character", dao_character, base_defs.clone()),
+        ("dao_tree", dao_tree, base_defs),
+        (
+            "dao_tree_leaf_mesh",
+            dao_tree,
+            vec![
+                ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3),
+                ShaderDefVal::Bool("LEAF_MESH".into(), true),
+            ],
+        ),
+        (
+            "dao_tree_shadow_prepass",
+            dao_tree,
+            vec![
+                ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3),
+                ShaderDefVal::Bool("PREPASS_PIPELINE".into(), true),
+            ],
+        ),
+        (
+            "dao_tree_shadow_prepass_leaf_mesh",
+            dao_tree,
+            vec![
+                ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3),
+                ShaderDefVal::Bool("PREPASS_PIPELINE".into(), true),
+                ShaderDefVal::Bool("LEAF_MESH".into(), true),
+            ],
+        ),
+    ] {
+        let wgsl = cache.get(0, id, &defs).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        validate_and_lower(name, &wgsl);
     }
 }

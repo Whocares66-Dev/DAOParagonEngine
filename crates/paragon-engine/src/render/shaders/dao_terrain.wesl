@@ -45,7 +45,7 @@
 import paragon_engine::render::shaders::dao_common::{game_axes, apply_fog, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, authored_relief, lamp_falloff, blinn_phong_light};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
-import paragon_engine::render::shaders::dao_shadow::{sun_shadow_prefiltered, sun_shadow_to_light};
+import paragon_engine::render::shaders::dao_shadow::{sun_shadow_taps, sun_shadow_to_light};
 
 struct SceneLight {
     pos_reach: vec4<f32>,
@@ -73,8 +73,6 @@ struct DaoTerrain {
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoTerrain;
-@group(constants::MATERIAL_BIND_GROUP) @binding(15) var near_cover: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(16) var near_cover_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var palette_texture: texture_2d<f32>;   // s0, smpDecal
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var palette_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var lightmap_texture: texture_2d<f32>;  // s1
@@ -90,6 +88,15 @@ struct DaoTerrain {
 @group(constants::MATERIAL_BIND_GROUP) @binding(13) var reflection_texture: texture_cube<f32>; // s10, smpCubemap0
 @group(constants::MATERIAL_BIND_GROUP) @binding(14) var reflection_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(17) var<storage, read> dynamic_lights: DynamicLights;
+
+fn terrain_sun_shadow(p: vec3<f32>, geometric: vec3<f32>, to_light: vec3<f32>) -> f32 {
+    let dist = length(view.world_position - p);
+    let approx_texel = clamp(dist * 0.00125, 0.014, 0.18);
+    let ndotl = saturate(dot(geometric, to_light));
+    let slope = sqrt(max(1.0 - ndotl * ndotl, 0.0));
+    let biased = p + geometric * (approx_texel * (0.85 + 1.5 * slope));
+    return sun_shadow_taps(biased, false);
+}
 
 // DATerrain.sta's clamp: a coordinate held half a texel in from the edge.
 fn clamped(uv: vec2<f32>, size: vec2<u32>) -> vec2<f32> {
@@ -246,8 +253,10 @@ fn terrain3(in: VertexOutput, sm2: bool) -> vec4<f32> {
     if (sm2) {
         lit_authored = lm_srgb + lightmap_raw.a * sun + dynamic_diffuse;
     } else {
-        let shadow = sun_shadow_prefiltered(p, near_cover, near_cover_sampler);
-        lit_authored = lm_srgb * mix(1.0, shadow, 0.15) + sun * shadow * lightmap_raw.a + dynamic_diffuse;
+        let shadow = terrain_sun_shadow(p, n, sun_shadow_to_light());
+        let combined_shadow = min(lightmap_raw.a, shadow);
+        let extra_darken = max(lightmap_raw.a - combined_shadow, 0.0);
+        lit_authored = lm_srgb * (1.0 - 0.15 * extra_darken) + sun * combined_shadow + dynamic_diffuse;
     }
     var colour = srgb_to_linear_extended(lit_authored) * albedo;
     colour = apply_fog(colour, view.world_position - p, material.fog_colour, material.fog);
@@ -301,10 +310,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let lm_srgb = iec_linear_to_srgb(lightmap_raw.rgb); // r3
     // Terrain1.psh's Sh: the maps' shadow, none on what faces away from the sun; it lowers the sun's light
     // and the bake by 15 percent of itself (0.15 + 0.35 sat(g_vCameraPosition.w), whose w is 0).
-    let back_face = 1.0 - saturate(dot(n, sun_shadow_to_light()) * 10.0);
+    let to_shadow_light = sun_shadow_to_light();
+    let back_face = 1.0 - saturate(dot(n, to_shadow_light) * 10.0);
     var shadow = 1.0;
     if (back_face < 1.0) {
-        shadow = max(sun_shadow_prefiltered(p, near_cover, near_cover_sampler), back_face);
+        shadow = max(terrain_sun_shadow(p, geometric, to_shadow_light), back_face);
     }
     // The specular: the layers' colours by the raw masks, the power in its w.
     let s = mask_a.x * material.specular[0] + mask_a.y * material.specular[1] + mask_a.z * material.specular[2]
@@ -330,11 +340,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         dynamic_specular += fall * dl.specular;
     }
 
-    let lit_shadow = shadow * lightmap_raw.a;
+    // Prevent double-darkening baked lightmap shadows while letting dynamic tree, building,
+    // grass, and character shadows darken sunlit terrain cleanly.
+    let lit_shadow = min(lightmap_raw.a, shadow);
+    let extra_darken = max(lightmap_raw.a - lit_shadow, 0.0);
+    let lm_kept = 1.0 - 0.15 * extra_darken;
     let relief = authored_relief(dao_relief_factor(n, geometric, material.sun_direction.xyz, material.sun_direction.w > 0.0));
     let irradiance = srgb_to_linear_extended(
         lit * lightmap_raw.a * lit_shadow
-            + lm_srgb * mix(1.0, shadow, 0.15) * relief
+            + lm_srgb * lm_kept * relief
             + linear_to_authored_signed(material.ambient.rgb)
             + dynamic_diffuse,
     );
