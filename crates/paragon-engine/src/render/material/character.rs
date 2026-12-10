@@ -316,25 +316,50 @@ character_material! {
     #[sampler(30)]
     remote_decal: Handle<Image>,
 }
+impl DaoCharacter {
+    /// Routes character passes into the matching Bevy render phases:
+    /// - `after_opaque` (`HairAlpha.mat` pass 2), blended passes (`HairAlpha.mat` passes 3 & 4,
+    ///   blended eyelashes, faded models), non-depth-writing passes, and skipped passes use
+    ///   `AlphaMode::Blend` so they skip `DepthPrepass` and draw in `Transparent3d`.
+    /// - `HairAlpha.mat` pass 1 (`color_write_mask == 0 && depth_write`, `ALPHAREF 255`),
+    ///   unblended eyelashes, `variant.y > 0.5` cutouts, and `.sta` alpha-tested passes use
+    ///   `AlphaMode::Mask` so `AlphaMask3dPrepass` runs `dao_character_prepass.wesl` and discards
+    ///   transparent pixels instead of writing solid quad depth.
+    /// - All other passes use `AlphaMode::Opaque` (`Opaque3dPrepass` + `CharacterOpaque3d`).
+    pub(crate) fn effective_alpha_mode(&self) -> AlphaMode {
+        let variant = self.params.variant.x;
+        let is_hair_card = variant > 2.5 && variant < 3.5;
+        let is_eyelash = variant > 6.5 && variant < 7.5;
+        let shader_discards = is_hair_card
+            || is_eyelash
+            || self.params.variant.y > 0.5
+            || (self.params.variant.z > 0.5 && self.state.alpha_test.is_some());
+        if self.after_opaque
+            || self.state.blend.is_some()
+            || !self.state.depth_write
+            || !self.state.depth_test
+            || (self.state.color_write_mask == 0 && !shader_discards)
+        {
+            AlphaMode::Blend
+        } else if shader_discards || self.state.alpha_test.is_some() {
+            AlphaMode::Mask(0.5)
+        } else {
+            AlphaMode::Opaque
+        }
+    }
+}
+
 impl Material for DaoCharacter {
     fn fragment_shader() -> ShaderRef {
         "embedded://paragon_engine/render/shaders/dao_character.wesl".into()
     }
 
-    /// Characters draw hair cards (`HairAlpha.mat` pass 1) and alpha-tested armor with shader `alpha_test_discard`
-    /// under `AlphaMode::Opaque`. Bevy's default depth prepass does not run this fragment shader, so running the
-    /// prepass on characters writes unclipped quad depth for hair/beard cards and early-Z rejects the skin behind
-    /// semi-transparent strands.
-    fn enable_prepass() -> bool {
-        false
+    fn prepass_fragment_shader() -> ShaderRef {
+        "embedded://paragon_engine/render/shaders/dao_character_prepass.wesl".into()
     }
 
     fn alpha_mode(&self) -> AlphaMode {
-        if self.after_opaque {
-            AlphaMode::Blend
-        } else {
-            self.state.alpha_mode()
-        }
+        self.effective_alpha_mode()
     }
 
     fn depth_bias(&self) -> f32 {
@@ -342,4 +367,120 @@ impl Material for DaoCharacter {
     }
 
     state_pipeline!(specialize);
+}
+
+#[cfg(test)]
+mod prepass_tests {
+    use super::*;
+    use crate::render::state::AlphaTest;
+    use bevy::render::render_resource::BlendState;
+
+    fn base_character() -> DaoCharacter {
+        DaoCharacter {
+            params: DaoCharacterParams::default(),
+            decal: Handle::default(),
+            tint_mask: Handle::default(),
+            normal_map: Handle::default(),
+            specular_mask: Handle::default(),
+            noise: Handle::default(),
+            reflection: Handle::default(),
+            emissive: Handle::default(),
+            emotions_mask0: Handle::default(),
+            emotions_mask1: Handle::default(),
+            emotions_normal: Handle::default(),
+            age_normal: Handle::default(),
+            brow_stubble: Handle::default(),
+            brow_stubble_normal: Handle::default(),
+            gore: Handle::default(),
+            remote_decal: Handle::default(),
+            state: Draw::opaque(),
+            order: 0.0,
+            orders: default(),
+            after_opaque: false,
+        }
+    }
+
+    #[test]
+    fn character_prepass_is_enabled_and_routes_hair_cutouts_and_blends() {
+        assert!(DaoCharacter::enable_prepass());
+        assert!(matches!(
+            DaoCharacter::prepass_fragment_shader(),
+            ShaderRef::Path(path) if path.path().ends_with("dao_character_prepass.wesl")
+        ));
+
+        // Opaque skin/armor/eye/Hair2 stay Opaque for fast depth-only skinned prepass.
+        assert_eq!(base_character().alpha_mode(), AlphaMode::Opaque);
+        for variant in [4.0, 6.0, 8.0] {
+            let mut m = base_character();
+            m.params.variant.x = variant;
+            assert_eq!(m.alpha_mode(), AlphaMode::Opaque, "variant {variant}");
+        }
+
+        // HairAlpha.mat pass 1: depth-only write (color_write_mask == 0, depth_write == true) with
+        // ALPHAREF 255 must route to Mask so AlphaMask3dPrepass runs dao_character_prepass.wesl.
+        let mut hair_pass1 = base_character();
+        hair_pass1.params.variant.x = 3.0;
+        hair_pass1.state.color_write_mask = 0;
+        hair_pass1.state.alpha_test = Some(AlphaTest {
+            function: 32,
+            reference: 255,
+        });
+        assert_eq!(hair_pass1.alpha_mode(), AlphaMode::Mask(0.5));
+
+        // HairAlpha.mat pass 2 (after_opaque, depth_write == false) and passes 3-4 (blended) skip prepass.
+        let mut hair_pass2 = hair_pass1.clone();
+        hair_pass2.after_opaque = true;
+        hair_pass2.state.color_write_mask = 0xF;
+        hair_pass2.state.depth_write = false;
+        assert_eq!(hair_pass2.alpha_mode(), AlphaMode::Blend);
+
+        let mut hair_pass3 = base_character();
+        hair_pass3.params.variant.x = 3.0;
+        hair_pass3.state.blend = Some(BlendState::ALPHA_BLENDING);
+        assert_eq!(hair_pass3.alpha_mode(), AlphaMode::Blend);
+
+        // Baked 0.5 alpha cutout (variant.y) and Ch1Alph alpha-tested armor route to Mask.
+        let mut cutout = base_character();
+        cutout.params.variant.y = 1.0;
+        assert_eq!(cutout.alpha_mode(), AlphaMode::Mask(0.5));
+
+        let mut ch1_alph = base_character();
+        ch1_alph.params.variant.z = 1.0;
+        ch1_alph.state.alpha_test = Some(AlphaTest {
+            function: 32,
+            reference: 8,
+        });
+        assert_eq!(ch1_alph.alpha_mode(), AlphaMode::Mask(0.5));
+
+        // Skipped draw state (color_write_mask == 0 && !depth_write) skips prepass.
+        let mut skipped = base_character();
+        skipped.state = skipped.state.skipped();
+        assert_eq!(skipped.alpha_mode(), AlphaMode::Blend);
+    }
+
+    #[test]
+    fn dao_character_uniform_layout_matches_main_and_prepass_shaders() {
+        fn parse_fields(shader: &str) -> (usize, Vec<(String, u32)>) {
+            let (_, body) = shader.split_once("struct DaoCharacter {").unwrap();
+            let (body, _) = body.split_once("};").unwrap();
+            let module = naga::front::wgsl::parse_str(&format!("struct DaoCharacter {{{body}}};")).unwrap();
+            let (_, ty) = module
+                .types
+                .iter()
+                .find(|(_, ty)| ty.name.as_deref() == Some("DaoCharacter"))
+                .unwrap();
+            let naga::TypeInner::Struct { members, span } = &ty.inner else {
+                panic!("DaoCharacter must be a struct");
+            };
+            (
+                *span as usize,
+                members.iter().map(|m| (m.name.clone().unwrap(), m.offset)).collect(),
+            )
+        }
+
+        let main = parse_fields(include_str!("../shaders/dao_character.wesl"));
+        let prepass = parse_fields(include_str!("../shaders/dao_character_prepass.wesl"));
+        assert_eq!(main, prepass);
+        assert_eq!(u64::try_from(prepass.0).unwrap(), DaoCharacterUniform::min_size().get());
+    }
 }

@@ -94,6 +94,7 @@ pub(super) fn add_game_plugins(app: &mut App, game: &std::path::Path) {
         .add_plugins(mods::ModsHostPlugin)
         .add_plugins(render::enhancements::GraphicsEnhancementsPlugin)
         .add_plugins(render::gtao::GtaoPlugin)
+        .add_plugins(render::occlusion::CreatureOcclusionPlugin)
         .add_plugins((
             FreeCameraPlugin,
             audio::audio_device::AudioDevicePlugin,

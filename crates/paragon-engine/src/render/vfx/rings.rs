@@ -39,6 +39,13 @@ pub(crate) struct RingOf {
     creature: Entity,
 }
 
+#[cfg(test)]
+impl RingOf {
+    pub(crate) fn new(creature: Entity) -> Self {
+        Self { creature }
+    }
+}
+
 /// The selection ring a creature stands in: the effect drawing it (a [`RingOf`]).
 #[derive(Component)]
 #[relationship_target(relationship = RingOf)]

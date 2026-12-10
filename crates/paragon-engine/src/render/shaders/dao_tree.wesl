@@ -36,8 +36,19 @@
 
 import paragon_engine::render::shaders::dao_common::{game_axes, apply_fog, alpha_test_discard, frame_colour, iec_to_working_linear, lamp_falloff};
 import bevy_pbr::render::mesh_functions::{get_world_from_local, get_tag, mesh_normal_local_to_world, mesh_tangent_local_to_world};
-import bevy_pbr::render::mesh_view_bindings::{view, lights, globals};
+@if(PREPASS_PIPELINE)
+import bevy_render::{view::View, globals::Globals};
+@if(PREPASS_PIPELINE && PREPASS_FRAGMENT)
+import bevy_pbr::prepass::io::FragmentOutput;
+@if(!PREPASS_PIPELINE)
+import bevy_pbr::render::mesh_view_bindings::{view, globals};
+@if(!PREPASS_PIPELINE)
 import paragon_engine::render::shaders::dao_shadow::sun_shadow_prefiltered;
+
+@if(PREPASS_PIPELINE)
+@group(0) @binding(0) var<uniform> view: View;
+@if(PREPASS_PIPELINE)
+@group(0) @binding(1) var<uniform> globals: Globals;
 
 struct SceneLight {
     pos_reach: vec4<f32>,
@@ -65,14 +76,19 @@ struct DaoTree {
 const TAU: f32 = 6.28318548;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoTree;
-@group(constants::MATERIAL_BIND_GROUP) @binding(15) var near_cover: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(16) var near_cover_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var diffuse_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var diffuse_sampler: sampler;
-@group(constants::MATERIAL_BIND_GROUP) @binding(3) var normal_texture: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(4) var normal_sampler: sampler;
 // The wind table: layer = which of the five winds, x = texel (24 matrix rows, 4 of leaf angles), y = sample at 30 Hz.
 @group(constants::MATERIAL_BIND_GROUP) @binding(5) var wind_table: texture_2d_array<f32>;
+@if(!PREPASS_PIPELINE)
+@group(constants::MATERIAL_BIND_GROUP) @binding(3) var normal_texture: texture_2d<f32>;
+@if(!PREPASS_PIPELINE)
+@group(constants::MATERIAL_BIND_GROUP) @binding(4) var normal_sampler: sampler;
+@if(!PREPASS_PIPELINE)
+@group(constants::MATERIAL_BIND_GROUP) @binding(15) var near_cover: texture_2d<f32>;
+@if(!PREPASS_PIPELINE)
+@group(constants::MATERIAL_BIND_GROUP) @binding(16) var near_cover_sampler: sampler;
+@if(!PREPASS_PIPELINE)
 @group(constants::MATERIAL_BIND_GROUP) @binding(17) var<storage, read> dynamic_lights: DynamicLights;
 
 const WIND_RATE: f32 = 30.0;
@@ -123,6 +139,8 @@ struct VertexOutput {
     // The fronds' and leaves' alpha reference, 0 to 1; a billboard's two images' fade terms (o1.z of
     // each vsh).
     @location(6) @interpolate(flat) alpha: vec2<f32>,
+    @if(UNCLIPPED_DEPTH_ORTHO_EMULATION)
+    @location(7) unclipped_depth: f32,
 };
 
 // The alpha test of the SpeedTree states: the alpha written, as a byte, above the reference.
@@ -332,6 +350,10 @@ fn vertex(in: Vertex) -> VertexOutput {
     }
     out.world_position = world.xyz;
     out.clip_position = view.clip_from_world * world;
+    @if(UNCLIPPED_DEPTH_ORTHO_EMULATION) {
+        out.unclipped_depth = out.clip_position.z;
+        out.clip_position.z = min(out.clip_position.z, 1.0);
+    }
     if (part != 3u) {
         out.world_normal = mesh_normal_local_to_world(in.normal, in.instance_index);
         out.world_tangent = mesh_tangent_local_to_world(world_from_local, in.tangent, in.instance_index);
@@ -339,14 +361,55 @@ fn vertex(in: Vertex) -> VertexOutput {
     return out;
 }
 
+@if(PREPASS_PIPELINE)
+fn tree_prepass_discard(in: VertexOutput) {
+    let part = u32(material.variant.x);
+    if (part == 3u) {
+        let uv0 = billboard_uv(in.images.x, in.uv);
+        let uv1 = billboard_uv(in.images.y, in.uv);
+        let decal0 = textureSample(diffuse_texture, diffuse_sampler, uv0);
+        let decal1 = textureSample(diffuse_texture, diffuse_sampler, uv1);
+        let pass0 = alpha_passes(decal0.a * in.alpha.x, material.variant.z);
+        let pass1 = alpha_passes(decal1.a * in.alpha.y, material.variant.z);
+        if (!pass0 && !pass1) {
+            discard;
+        }
+    } else if (material.variant.y > 0.0) {
+        let decal = textureSample(diffuse_texture, diffuse_sampler, in.uv);
+        if (!alpha_passes(decal.a, in.alpha.x)) {
+            discard;
+        }
+    }
+}
+
+@if(PREPASS_PIPELINE && PREPASS_FRAGMENT)
+@fragment
+fn fragment(in: VertexOutput) -> FragmentOutput {
+    tree_prepass_discard(in);
+    var out: FragmentOutput;
+    @if(UNCLIPPED_DEPTH_ORTHO_EMULATION)
+    out.frag_depth = in.unclipped_depth;
+    @if(NORMAL_PREPASS)
+    out.normal = vec4<f32>(normalize(in.world_normal) * 0.5 + vec3<f32>(0.5), 1.0);
+    return out;
+}
+
+@if(PREPASS_PIPELINE && !PREPASS_FRAGMENT)
+@fragment
+fn fragment(in: VertexOutput) {
+    tree_prepass_discard(in);
+}
+
 // The darkening toward the ground: 1 + 0.6 (w sh - 1), where sh is the sun's shadow factor, raised
 // by a smoothstep over 2 to 10 m (spt_branch.psh c20/c21, spt_fronds.psh c15/c18), saturated.
+@if(!PREPASS_PIPELINE)
 fn darkening(height: f32, sh: f32) -> f32 {
     let w = material.color_multiplier.w;
     let s = saturate((height - 2.0) * 0.125);
     return saturate(s * s * (3.0 - 2.0 * s) + (w * sh - 1.0) * 0.6 + 1.0);
 }
 
+@if(!PREPASS_PIPELINE)
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let part = u32(material.variant.x);

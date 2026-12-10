@@ -196,10 +196,12 @@ impl Material for DaoTree {
         "embedded://paragon_engine/render/shaders/dao_tree.wesl".into()
     }
 
-    /// Leaf cards and fronds use custom vertex billboarding/sway (`dao_tree.wesl`) and alpha cutout; skip Bevy's
-    /// default depth prepass so unbillboarded, unclipped quads do not populate depth.
-    fn enable_prepass() -> bool {
-        false
+    fn prepass_vertex_shader() -> ShaderRef {
+        "embedded://paragon_engine/render/shaders/dao_tree.wesl".into()
+    }
+
+    fn prepass_fragment_shader() -> ShaderRef {
+        "embedded://paragon_engine/render/shaders/dao_tree.wesl".into()
     }
 
     /// Cut out, not blended: the SpeedTree states test the alpha. Blended while the roofs' fade dims a cut-away
@@ -209,6 +211,8 @@ impl Material for DaoTree {
             AlphaMode::Blend
         } else if self.params.variant.y > 0.0 {
             AlphaMode::Mask(self.params.variant.y)
+        } else if self.params.variant.x == TreePart::Billboard as u8 as f32 && self.params.variant.z > 0.0 {
+            AlphaMode::Mask(self.params.variant.z)
         } else {
             AlphaMode::Opaque
         }
@@ -224,6 +228,9 @@ impl Material for DaoTree {
     ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
         let vertex_layout = if key.bind_group_data.leaf_mesh {
             descriptor.vertex.shader_defs.push("LEAF_MESH".into());
+            if let Some(fragment) = descriptor.fragment.as_mut() {
+                fragment.shader_defs.push("LEAF_MESH".into());
+            }
             layout.0.get_layout(&[
                 Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
                 Mesh::ATTRIBUTE_NORMAL.at_shader_location(1),
@@ -353,5 +360,32 @@ mod tests {
     fn create_materials_0x0052d870_the_override_leaves_the_cull() {
         assert!(!DaoTreeKey::from(&tree(TreePart::Branch, 0.5)).two_sided);
         assert!(DaoTreeKey::from(&tree(TreePart::Frond, 0.5)).two_sided);
+    }
+
+    #[test]
+    fn tree_prepass_is_enabled_and_routes_cutout_parts_to_alpha_mask() {
+        use bevy::shader::ShaderRef;
+
+        assert!(DaoTree::enable_prepass());
+        assert!(matches!(
+            DaoTree::prepass_vertex_shader(),
+            ShaderRef::Path(path) if path.path().ends_with("dao_tree.wesl")
+        ));
+        assert!(matches!(
+            DaoTree::prepass_fragment_shader(),
+            ShaderRef::Path(path) if path.path().ends_with("dao_tree.wesl")
+        ));
+
+        assert_eq!(tree(TreePart::Branch, 1.0).alpha_mode(), AlphaMode::Opaque);
+
+        for part in [TreePart::Frond, TreePart::Leaf, TreePart::LeafMesh] {
+            let mut m = tree(part, 1.0);
+            m.params.variant.y = 84.0 / 255.0;
+            assert_eq!(m.alpha_mode(), AlphaMode::Mask(84.0 / 255.0), "{part:?}");
+        }
+
+        let mut billboard = tree(TreePart::Billboard, 1.0);
+        billboard.params.variant.z = 84.0 / 255.0;
+        assert_eq!(billboard.alpha_mode(), AlphaMode::Mask(84.0 / 255.0));
     }
 }

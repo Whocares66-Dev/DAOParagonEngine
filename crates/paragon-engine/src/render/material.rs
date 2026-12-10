@@ -129,6 +129,7 @@ impl Plugin for DaoMaterialPlugin {
         embedded_asset!(app, "shaders/dao_static.wesl");
         embedded_asset!(app, "shaders/dao_static_prepass.wesl");
         embedded_asset!(app, "shaders/dao_character.wesl");
+        embedded_asset!(app, "shaders/dao_character_prepass.wesl");
         embedded_asset!(app, "shaders/dao_terrain.wesl");
         embedded_asset!(app, "shaders/dao_sky.wesl");
         embedded_asset!(app, "shaders/dao_clouds.wesl");
@@ -510,17 +511,35 @@ fn fragment() -> @location(0) vec4<f32> {
                 };
                 struct FragmentOutput {
                     @location(0) normal: vec4<f32>,
+                    @builtin(frag_depth) frag_depth: f32,
                 };"#,
             ),
             (
                 "embedded://bevy_pbr/render/mesh_functions.wesl",
-                "fn get_tag(instance: u32) -> u32 { return instance; }",
+                r#"fn get_tag(instance: u32) -> u32 { return instance; }
+                   fn get_world_from_local(_instance: u32) -> mat4x4<f32> { return mat4x4<f32>(); }
+                   fn mesh_normal_local_to_world(n: vec3<f32>, _instance: u32) -> vec3<f32> { return n; }
+                   fn mesh_tangent_local_to_world(_m: mat4x4<f32>, t: vec4<f32>, _instance: u32) -> vec4<f32> { return t; }"#,
+            ),
+            (
+                "embedded://bevy_render/view.wesl",
+                r#"struct View {
+                    clip_from_world: mat4x4<f32>,
+                    world_from_view: mat4x4<f32>,
+                    view_from_world: mat4x4<f32>,
+                    world_position: vec3<f32>,
+                };"#,
+            ),
+            (
+                "embedded://bevy_render/globals.wesl",
+                "struct Globals { time: f32, delta_time: f32, frame_count: u32 };",
             ),
             (
                 "embedded://bevy_pbr/render/mesh_view_bindings.wesl",
-                r#"struct View { world_position: vec3<f32>, view_from_world: mat4x4<f32> };
+                r#"import bevy_render::{view::View, globals::Globals};
                    @group(0) @binding(0) var<uniform> view: View;
-                   @group(0) @binding(1) var<uniform> lights: vec4<f32>;"#,
+                   @group(0) @binding(1) var<uniform> lights: vec4<f32>;
+                   @group(0) @binding(11) var<uniform> globals: Globals;"#,
             ),
             (
                 "embedded://paragon_engine/render/shaders/dao_shadow.wesl",
@@ -557,6 +576,11 @@ fn fragment() -> @location(0) vec4<f32> {
                     "embedded://paragon_engine/render/shaders/dao_character.wesl",
                     include_str!("shaders/dao_character.wesl"),
                     &[31u32][..],
+                ),
+                (
+                    "embedded://paragon_engine/render/shaders/dao_character_prepass.wesl",
+                    include_str!("shaders/dao_character_prepass.wesl"),
+                    &[][..],
                 ),
             ] {
                 let shader = Shader::from_wesl(source, path);
@@ -604,6 +628,64 @@ fn fragment() -> @location(0) vec4<f32> {
                 assert_eq!(translation.entry_point_names.len(), 1);
                 assert!(translation.entry_point_names[0].is_ok());
             }
+        }
+
+        let tree_shader = Shader::from_wesl(
+            include_str!("shaders/dao_tree.wesl"),
+            "embedded://paragon_engine/render/shaders/dao_tree.wesl",
+        );
+        let tree_id = shaders.add(tree_shader.clone()).id();
+        cache.set_shader(tree_id, tree_shader);
+        for (prepass, prepass_fragment, leaf_mesh) in [
+            (false, false, false),
+            (false, false, true),
+            (true, false, false),
+            (true, false, true),
+            (true, true, false),
+            (true, true, true),
+        ] {
+            let mut defs = vec![ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3)];
+            if prepass {
+                defs.push(ShaderDefVal::Bool("PREPASS_PIPELINE".into(), true));
+            }
+            if prepass_fragment {
+                defs.push(ShaderDefVal::Bool("PREPASS_FRAGMENT".into(), true));
+                defs.push(ShaderDefVal::Bool("NORMAL_PREPASS".into(), true));
+                defs.push(ShaderDefVal::Bool("UNCLIPPED_DEPTH_ORTHO_EMULATION".into(), true));
+            }
+            if leaf_mesh {
+                defs.push(ShaderDefVal::Bool("LEAF_MESH".into(), true));
+            }
+            let wgsl = cache.get(0, tree_id, &defs).unwrap();
+            let module =
+                naga::front::wgsl::parse_str(&wgsl).unwrap_or_else(|error| panic!("{}", error.emit_to_string(&wgsl)));
+            let info =
+                naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
+                    .validate(&module)
+                    .unwrap();
+            if prepass {
+                // Prepass must bind Globals at @group(0) @binding(1), never main-pass @binding(11).
+                assert!(
+                    !module
+                        .global_variables
+                        .iter()
+                        .any(|(_, var)| { var.binding == Some(naga::ResourceBinding { group: 0, binding: 11 }) })
+                );
+            }
+            let spirv = naga::back::spv::write_vec(&module, &info, &naga::back::spv::Options::default(), None).unwrap();
+            assert_eq!(spirv[0], 0x0723_0203);
+            let (_, translation) = naga::back::msl::write_string(
+                &module,
+                &info,
+                &naga::back::msl::Options {
+                    lang_version: (2, 1),
+                    ..Default::default()
+                },
+                &Default::default(),
+            )
+            .unwrap();
+            assert_eq!(translation.entry_point_names.len(), 2);
+            assert!(translation.entry_point_names.iter().all(Result::is_ok));
         }
     }
 

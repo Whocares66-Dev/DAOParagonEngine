@@ -18,6 +18,7 @@ pub mod gtao;
 pub mod lights;
 pub mod material;
 pub(crate) mod material_fade;
+pub mod occlusion;
 pub mod pillarbox;
 pub mod render_path;
 pub mod screenshot;

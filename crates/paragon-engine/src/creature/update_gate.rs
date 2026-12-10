@@ -11,13 +11,14 @@
 //! (`EclipseUmbraScene::ClearObjectsVisibleFlag` 0x00467000, at 0x00467079) and Umbra's visible-instance command
 //! (`EclipseUmbraCommander::command` 0x0045C8E0, case 0x30, at 0x0045CE0F and 0x0045CE79) sets it on each object it
 //! draws. So a creature whose model or ring was drawn updates every frame, and one off screen or occluded by its
-//! model's level of detail's gap. Here Umbra's visible set is the renderer's own, the frustum and the room graph:
-//! `flag_0x20` is [`ViewVisibility`] of any of the figure's meshes, `ring_flag` the same of the ring effect's nodes. A
-//! RENDERER DIFFERENCE (not an inference): Umbra's occlusion is finer than the room graph, so a creature behind a wall
-//! in a visible room is drawn-culled there and updates here. The flag read is the last frame's: `EclipseGame::Update`
+//! model's level of detail's gap. Here `flag_0x20` and `ring_flag` combine Bevy's CPU [`ViewVisibility`] (the frustum
+//! and room graph) with the active game camera's frame-tagged GPU Hi-Z occlusion result
+//! ([`crate::render::occlusion::CreatureOcclusion`]), falling back cleanly to [`ViewVisibility`] when GPU Hi-Z results
+//! are disabled, unready, or stale. The flag read is the last frame's: `EclipseGame::Update`
 //! (its call at 0x00412FAD) runs `CClientExoApp::FrameUpdate` (0x005D7560) (`GameModeController::Update`, so
 //! `ClientAIMaster::Update` and `UpdateByte0xCFC`) before `FrameStep` and the graphics driver's present (`g_graphics`
-//! slots +0x50, +0x54), where the scene is resolved and drawn; `ViewVisibility` is last frame's here too.
+//! slots +0x50, +0x54), where the scene is resolved and drawn; the GPU Hi-Z snapshot and `ViewVisibility` are likewise
+//! from the preceding rendered frame.
 //!
 //! The other setters of the flag, none per frame: `EclipseUmbraScene::AddObject` 0x00467FF0 (an object added outside
 //! Umbra's culling: Paragon has none), `Object::UpdateAnimationNow` 0x00549600, `AnimBase::SetModelFlag20` 0x00A5D4A0
@@ -64,6 +65,7 @@ impl Plugin for UpdateGatePlugin {
         // the rooms' darkness before the area's update of them (the mode's update, `CCModule::Update` into
         // `CCArea::Update` 0x0068AF30, whose `RoomsSeen` world/rooms.rs runs after the frame).
         app.init_resource::<ClientAiMaster>()
+            .init_resource::<crate::render::occlusion::CreatureOcclusion>()
             .add_systems(Startup, start_world_timer)
             .add_systems(crate::scripting::world_pass::ClientPass, gate.in_set(UpdateGateSet));
     }
@@ -196,13 +198,19 @@ pub(crate) fn gate(
         }
         let lods = figure.and_then(|fig| f.figures.get(fig.entity()).ok());
         let drawn_view = |e: Entity| f.views.get(e).is_ok_and(|v| v.get());
-        let flag_0x20 = lods.is_some_and(|l| l.mesh_entities().any(drawn_view));
+        let gpu_vis = f
+            .occlusion
+            .as_deref()
+            .and_then(|occlusion| occlusion.visibility_for(entity));
+        let cpu_model_drawn = lods.is_some_and(|l| l.mesh_entities().any(drawn_view));
+        let flag_0x20 = cpu_model_drawn && gpu_vis.is_none_or(|v| v.model_visible);
         let apr_base = drawn.map_or(0, |d| d.0);
         let ring_flag = lods.is_some()
             && !byte_0xcfc_set(true, flag_0x20, apr_base, false)
             && ring.is_some_and(|r| {
                 let effect = r.effect();
-                drawn_view(effect) || f.children.iter_descendants(effect).any(drawn_view)
+                let cpu_ring_drawn = drawn_view(effect) || f.children.iter_descendants(effect).any(drawn_view);
+                cpu_ring_drawn && gpu_vis.and_then(|v| v.ring_visible).unwrap_or(true)
             });
         let flagged = byte_0xcfc_set(lods.is_some(), flag_0x20, apr_base, ring_flag);
         if flagged {
@@ -303,6 +311,7 @@ pub(crate) struct GateFrame<'w, 's> {
     figures: Query<'w, 's, &'static ModelLods>,
     views: Query<'w, 's, &'static ViewVisibility>,
     children: Query<'w, 's, &'static Children>,
+    occlusion: Option<Res<'w, crate::render::occlusion::CreatureOcclusion>>,
 }
 
 #[cfg(test)]
@@ -390,5 +399,159 @@ mod tests {
             paragon_core::world::state::timer::world_timer(&mut expected, clock_us);
             assert_eq!(actual.world_timer(), expected.world_timer());
         }
+    }
+
+    fn spawn_cpu_visible_creature(
+        app: &mut App,
+        area: u32,
+        tag: &str,
+        apr_base: i32,
+        with_ring: bool,
+    ) -> (u32, Entity, Entity, Option<Entity>) {
+        let id = {
+            let w = RulesWorld::from_ecs_mut(app.world_mut());
+            let c = w.add(ObjectType::Creature, tag, tag, area, paragon_core::math::Vec3::ZERO);
+            w.model_state_mut(c).unwrap().shown_automatic = false;
+            c
+        };
+        let drawing = crate::scripting::objects::spawn_drawing(app.world_mut(), id, DrawnAs(apr_base));
+        let mesh = app.world_mut().spawn(ViewVisibility::VISIBLE).id();
+        app.world_mut().spawn((
+            crate::creature::figure::FigureOf(drawing),
+            ModelLods::new(vec![mesh]),
+            ChildOf(drawing),
+        ));
+        let ring_mesh = with_ring.then(|| {
+            let ring_effect = app
+                .world_mut()
+                .spawn((crate::render::vfx::rings::RingOf::new(drawing), ChildOf(drawing)))
+                .id();
+            app.world_mut()
+                .spawn((ViewVisibility::VISIBLE, ChildOf(ring_effect)))
+                .id()
+        });
+        (id, drawing, mesh, ring_mesh)
+    }
+
+    #[test]
+    fn gpu_occlusion_throttles_cpu_visible_creatures_behind_walls_and_honours_ring_party_and_wisp() {
+        use crate::render::occlusion::{
+            CreatureGpuVisibility, CreatureOcclusion, CreatureOcclusionSnapshot, MAX_OCCLUSION_LAG_FRAMES,
+        };
+        use bevy::ecs::entity::EntityHashMap;
+
+        const WISP_ROW: i32 = 14;
+
+        let mut app = App::new();
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        app.init_resource::<ClientAiMaster>()
+            .init_resource::<CreatureOcclusion>()
+            .add_systems(Update, gate);
+
+        let camera = app.world_mut().spawn_empty().id();
+        let area = {
+            let w = RulesWorld::from_ecs_mut(app.world_mut());
+            w.add(ObjectType::Area, "a", "a", w.module(), paragon_core::math::Vec3::ZERO)
+        };
+        let (occluded_id, occluded_drawing, _, _) = spawn_cpu_visible_creature(&mut app, area, "occluded", 0, false);
+        let (ring_peek_id, ring_peek_drawing, _, _) = spawn_cpu_visible_creature(&mut app, area, "ring_peek", 0, true);
+        let (ring_occ_id, ring_occluded_drawing, _, _) =
+            spawn_cpu_visible_creature(&mut app, area, "ring_occ", 0, true);
+        let (party_id, party_drawing, _, _) = spawn_cpu_visible_creature(&mut app, area, "party", 0, false);
+        let (wisp_id, wisp_drawing, _, _) = spawn_cpu_visible_creature(&mut app, area, "wisp", WISP_ROW, false);
+        let (newcomer_id, newcomer_drawing, _, _) = spawn_cpu_visible_creature(&mut app, area, "newcomer", 0, false);
+
+        paragon_core::game::party::membership::set_follower_state(
+            RulesWorld::from_ecs_mut(app.world_mut()),
+            party_id,
+            1,
+        );
+
+        // Frame 1 inserts UpdateGate; Frame 2 runs initial listing wake (0 dt elapsed).
+        app.update();
+        app.update();
+        for d in [
+            occluded_drawing,
+            ring_peek_drawing,
+            ring_occluded_drawing,
+            party_drawing,
+            wisp_drawing,
+            newcomer_drawing,
+        ] {
+            assert!(app.world().get::<UpdateGate>(d).unwrap().dt.is_some());
+        }
+
+        // Publish a fresh game-camera GPU Hi-Z snapshot from frame 9 while main world is at frame 10.
+        let mut creatures = EntityHashMap::default();
+        creatures.insert(
+            occluded_drawing,
+            CreatureGpuVisibility {
+                model_visible: false,
+                ring_visible: None,
+            },
+        );
+        creatures.insert(
+            ring_peek_drawing,
+            CreatureGpuVisibility {
+                model_visible: false,
+                ring_visible: Some(true),
+            },
+        );
+        creatures.insert(
+            ring_occluded_drawing,
+            CreatureGpuVisibility {
+                model_visible: false,
+                ring_visible: Some(false),
+            },
+        );
+        creatures.insert(
+            party_drawing,
+            CreatureGpuVisibility {
+                model_visible: false,
+                ring_visible: None,
+            },
+        );
+        creatures.insert(
+            wisp_drawing,
+            CreatureGpuVisibility {
+                model_visible: false,
+                ring_visible: None,
+            },
+        );
+        // `newcomer_drawing` is intentionally omitted from the snapshot to verify CPU fallback.
+        *app.world_mut().resource_mut::<CreatureOcclusion>() = CreatureOcclusion {
+            current_frame: 10,
+            active_camera: Some(camera),
+            latest: Some(CreatureOcclusionSnapshot {
+                camera,
+                frame: 9,
+                creatures,
+            }),
+        };
+
+        app.update();
+        let ran = |app: &App, d: Entity| app.world().get::<UpdateGate>(d).unwrap().dt.is_some();
+        // Behind-wall non-party creatures are throttled despite CPU ViewVisibility::VISIBLE!
+        assert!(!ran(&app, occluded_drawing));
+        assert!(!ran(&app, ring_occluded_drawing));
+        // Visible selection ring, party member, Wisp, and unrecorded newcomer all run!
+        assert!(ran(&app, ring_peek_drawing));
+        assert!(ran(&app, party_drawing));
+        assert!(ran(&app, wisp_drawing));
+        assert!(ran(&app, newcomer_drawing));
+
+        let slice = app.world().resource::<SliceState>();
+        assert!(!slice.is_flagged(occluded_id));
+        assert!(!slice.is_flagged(ring_occ_id));
+        assert!(!slice.is_flagged(party_id));
+        assert!(slice.is_flagged(ring_peek_id));
+        assert!(slice.is_flagged(wisp_id));
+        assert!(slice.is_flagged(newcomer_id));
+
+        // Once the GPU snapshot ages past MAX_OCCLUSION_LAG_FRAMES, the gate falls back to CPU ViewVisibility.
+        app.world_mut().resource_mut::<CreatureOcclusion>().current_frame = 10 + MAX_OCCLUSION_LAG_FRAMES;
+        app.update();
+        assert!(ran(&app, occluded_drawing));
+        assert!(ran(&app, ring_occluded_drawing));
     }
 }
