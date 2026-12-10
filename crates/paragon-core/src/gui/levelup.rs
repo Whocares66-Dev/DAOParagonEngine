@@ -20,6 +20,7 @@
 //! chains (it has its own list), so it is asked for `IsAbilityAvailable` and a specialization point alone.
 
 use crate::game::Game;
+use crate::tables::abi_base;
 
 /// The simple properties that hold the points to spend (core's `PROPERTY_SIMPLE_*`; 38 is the specialization points,
 /// which `sys_chargen` uses as a bare number).
@@ -40,7 +41,6 @@ pub const CHARGEN_END: i32 = 59;
 pub const CHARGEN_AUTOLEVEL: i32 = 56;
 
 /// abi_base's number among the m2da tables, and the ability type of a skill.
-const ABI_BASE: i32 = 1;
 const SKILL: i32 = 3;
 /// The level-up mode of `ShowInCharGen` and of `FindAbilityChains`.
 const LEVELUP_MODE: i32 = 2;
@@ -163,9 +163,7 @@ fn plan_checked(f: &mut Game<'_>, creature: u32, spend: &Spending) -> Result<Vec
             return Err(format!("ability {ability} is given twice"));
         }
         chosen.push(ability);
-        let kind = f
-            .tables
-            .m2da_int(ABI_BASE, "AbilityType", ability, "")
+        let kind = abi_base::ability_type(f.tables, ability)
             .ok_or_else(|| format!("ability {ability} has no row in abi_base"))?;
         if !(1..=3).contains(&kind) {
             return Err(format!(
@@ -214,7 +212,7 @@ fn plan_checked(f: &mut Game<'_>, creature: u32, spend: &Spending) -> Result<Vec
             return Err(format!("ability {ability} is given twice"));
         }
         chosen.push(ability);
-        if f.tables.m2da_int(ABI_BASE, "AbilityType", ability, "").is_none() {
+        if abi_base::ability_type(f.tables, ability).is_none() {
             return Err(format!("specialization {ability} has no row in abi_base"));
         }
         if f.world.abilities(creature).is_some_and(|o| o.holds(ability)) {
@@ -250,12 +248,11 @@ fn learn(f: &mut Game<'_>, creature: u32, ability: i32) {
 /// Which prerequisite of an ability a creature lacks (`IsAbilityAvailable`'s tests, combat.rs), in words.
 fn why_not(game: &mut Game<'_>, creature: u32, ability: i32) -> String {
     let d = game.tables;
-    let column = |c: &str| d.m2da_int(ABI_BASE, c, ability, "").unwrap_or(0);
     let (level_needed, needs, attribute, value) = (
-        column("PrereqLevel"),
-        column("PrereqAbility"),
-        column("PrereqAttribute"),
-        column("PrereqAttValue"),
+        abi_base::prereq_level(d, ability),
+        abi_base::prereq_ability(d, ability),
+        abi_base::prereq_attribute(d, ability),
+        abi_base::prereq_att_value(d, ability),
     );
     let level =
         crate::world::creature::life::property(game.world, game.tables, creature, 15, crate::world::properties::TOTAL)
@@ -304,12 +301,12 @@ mod tests {
                 _ => unreachable!("a row of the line"),
             };
             table = table
-                .int(ABI_BASE, "AbilityType", row, kind)
-                .int(ABI_BASE, "UseType", row, 1)
-                .int(ABI_BASE, "GUIType", row, 1)
-                .int(ABI_BASE, "PrereqAbility", row, if row == 501 { 500 } else { 0 })
+                .int(abi_base::ID, "AbilityType", row, kind)
+                .int(abi_base::ID, "UseType", row, 1)
+                .int(abi_base::ID, "GUIType", row, 1)
+                .int(abi_base::ID, "PrereqAbility", row, if row == 501 { 500 } else { 0 })
                 .int(
-                    ABI_BASE,
+                    abi_base::ID,
                     "PrereqLevel",
                     row,
                     match row {
@@ -318,11 +315,11 @@ mod tests {
                         _ => 1,
                     },
                 )
-                .int(ABI_BASE, "PrereqAttribute", row, i32::from(row == 501))
-                .int(ABI_BASE, "PrereqAttValue", row, if row == 501 { 14 } else { 0 })
-                .int(ABI_BASE, "ShowInCharGen", row, if row == 999 { 1 } else { 7 });
+                .int(abi_base::ID, "PrereqAttribute", row, i32::from(row == 501))
+                .int(abi_base::ID, "PrereqAttValue", row, if row == 501 { 14 } else { 0 })
+                .int(abi_base::ID, "ShowInCharGen", row, if row == 999 { 1 } else { 7 });
         }
-        table.ids(ABI_BASE, &ids)
+        table.ids(abi_base::ID, &ids)
     }
 
     /// A level 3 creature with strength 12 and 3 attribute, 2 skill, 2 talent and 1 specialization points.

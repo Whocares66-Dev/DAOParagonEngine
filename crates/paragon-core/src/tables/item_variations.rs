@@ -21,19 +21,36 @@ pub fn default_ammo_variation(tables: &dyn Data, sheet: i32, row: i32) -> i32 {
         .unwrap_or(NO_DEFAULT_VARIATION)
 }
 
+/// The variation's sound material, if it overrides the material of the equipped armour (0x007485D0).
+pub fn sound_mat_type(tables: &dyn Data, sheet: i32, row: i32) -> Option<i32> {
+    tables.m2da_int(sheet, "SoundMatType", row, "")
+}
+
 /// Whether a sheet is there (`GdaStore::FindTable`, which `MakeAmmunition` 0x006A0750 asks at 0x006A088D).
 pub fn present(tables: &dyn Data, sheet: i32) -> bool {
     super::present(tables, sheet)
 }
 
 /// The columns of every sheet a rule reads.
-pub const COLUMNS: &[Column] = &[Column {
-    file: "item_variations",
-    table: None,
-    name: DEFAULT_AMMO_VARIATION,
-    hash: column_hash(DEFAULT_AMMO_VARIATION),
-    kind: Kind::Int,
-    absent: Absent::Int(NO_DEFAULT_VARIATION),
-    shipped: true,
-    read: |tables, sheet, row| Cell::from(default_ammo_variation(tables, sheet, row)),
-}];
+pub const COLUMNS: &[Column] = &[
+    Column {
+        file: "item_variations",
+        table: None,
+        name: DEFAULT_AMMO_VARIATION,
+        hash: column_hash(DEFAULT_AMMO_VARIATION),
+        kind: Kind::Int,
+        absent: Absent::Int(NO_DEFAULT_VARIATION),
+        shipped: true,
+        read: |tables, sheet, row| Cell::from(default_ammo_variation(tables, sheet, row)),
+    },
+    Column {
+        file: "item_variations",
+        table: None,
+        name: "SoundMatType",
+        hash: column_hash("SoundMatType"),
+        kind: Kind::Int,
+        absent: Absent::ByReader,
+        shipped: true,
+        read: |tables, sheet, row| Cell::from(sound_mat_type(tables, sheet, row)),
+    },
+];

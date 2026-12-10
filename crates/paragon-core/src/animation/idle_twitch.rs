@@ -151,7 +151,7 @@ fn run(world: &mut World, object: u32, party: Party, frame: &Frame, countdown: &
     }
     let Some(o) = world.creature(object) else { return };
     let drawn = o.combat.weapons_drawn();
-    let blend_tree = has_blend_tree_ability(&o.modal, |a| data.m2da_string(ABILITIES_TABLE, "BlendTree", a, ""));
+    let blend_tree = has_blend_tree_ability(&o.modal, |a| Some(crate::tables::abi_base::blend_tree(data, a)));
     // 0x006AB7B8 no blend-tree ability; 0x006AB7C9 `0x006A8580(0, 0)`, the weapons brought back to the template's state
     // (the twitch waits for the next countdown); 0x006AB7DC no weapon drawn. Then the queuing, the twitch's pick drawn
     // after the 111 is queued and before the reload (0x006AB83F).

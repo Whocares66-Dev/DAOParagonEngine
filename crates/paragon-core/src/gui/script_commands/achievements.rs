@@ -1,8 +1,9 @@
-use super::{ACHIEVEMENTS, MAX_ACHIEVEMENTS, NO_ACHIEVEMENT_TARGET};
+use super::{MAX_ACHIEVEMENTS, NO_ACHIEVEMENT_TARGET};
+use crate::tables::achievements;
 
 /// The `UnlockedAt` the rows start from, kept where the table has no such cell (the local set at 0x00486E40, which the
 /// getter called at 0x00486F92 writes over).
-pub(crate) const FIRST_ACHIEVEMENT_TARGET: i32 = 1;
+pub(crate) use achievements::FIRST_ACHIEVEMENT_TARGET;
 
 /// `OnlineFeatures::InitializeOfflineAchievements` (0x00486B80): the `ID`s of the rows of achievements.gda the online
 /// layer makes its records of, in the table's order; none with no table (`GdaStore::FindTable`'s null, 0x00486BD7).
@@ -23,22 +24,18 @@ pub(crate) const FIRST_ACHIEVEMENT_TARGET: i32 = 1;
 /// - the record's texts, icon, points and flags and the sorted list (+0x6F00, `std::_Sort` 0x00481B50) are the
 ///   achievements screen's, which Paragon does not have.
 fn offline_achievement_ids(data: &dyn crate::world::game::Data) -> Option<impl Iterator<Item = i32>> {
-    let rows = data.m2da_rows(ACHIEVEMENTS, "")?.min(MAX_ACHIEVEMENTS);
-    Some((0..rows).filter_map(move |i| data.m2da_row_id(ACHIEVEMENTS, i, "")))
+    achievements::ids(data, MAX_ACHIEVEMENTS)
 }
 
 /// An achievement's name, the table's `AchievementID` of its row; none for a row without one (no record, 0x0047DAC0),
 /// or for a row past the 400 the initialiser reads (0x00486B80).
 fn achievement_name(data: &dyn crate::world::game::Data, id: i32) -> Option<String> {
-    let unread = data
-        .m2da_rows(ACHIEVEMENTS, "")
-        .is_some_and(|rows| rows > MAX_ACHIEVEMENTS)
+    let unread = achievements::row_count(data).is_some_and(|rows| rows > MAX_ACHIEVEMENTS)
         && offline_achievement_ids(data).is_some_and(|mut ids| !ids.any(|row_id| row_id == id));
     if unread {
         return None;
     }
-    data.m2da_string(ACHIEVEMENTS, "AchievementID", id, "")
-        .filter(|n| !n.is_empty())
+    achievements::achievement_id(data, id).filter(|n| !n.is_empty())
 }
 
 /// `OnlineFeatures::UnlockAchievementByIndex` (0x0047DAC0): the record of the id is unlocked (+0x10C, with its name)
@@ -59,11 +56,8 @@ pub(crate) fn unlock_achievement_by_index(
 /// The target of an achievement's record, the count that unlocks it: the row's `UnlockedAt` (column 0xE43D219B, read at
 /// 0x00486F92), -1 where that is below 0 (`JL` at 0x00487092, stored at 0x0048749B), 1 where the cell is empty.
 pub(crate) fn achievement_target(data: &dyn crate::world::game::Data, id: i32) -> i32 {
-    match data.m2da_int(ACHIEVEMENTS, "UnlockedAt", id, "") {
-        Some(target) if target < 0 => NO_ACHIEVEMENT_TARGET,
-        Some(target) => target,
-        None => FIRST_ACHIEVEMENT_TARGET,
-    }
+    let target = achievements::unlocked_at(data, id);
+    if target < 0 { NO_ACHIEVEMENT_TARGET } else { target }
 }
 
 /// The record whose name is the string, as `OnlineFeatures::UnlockAchievementByName` (0x0047D7C0) finds it: the records

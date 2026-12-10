@@ -3,9 +3,6 @@ use crate::math::Vec3;
 use crate::random::Randoms;
 use crate::world::game::Data;
 
-/// m2da_base's table 105 (`globals.gda`).
-pub(super) const TABLE_GLOBALS: i32 = 105;
-
 /// The globals table's numbers the glances read (`GetGlobalFloat` of table 105, column Value; 0x00A2CD70): rows 0 and 1
 /// the time between decisions in ms, 2 the percent chance to look at the player, 3 to 6 the turn speed multipliers'
 /// ranges, 9 and 10 the distance limits of the player-select and nearby-NPC slots. A row the install lacks reads 0, as
@@ -26,7 +23,7 @@ pub struct Globals {
 
 impl Globals {
     pub fn load(data: &dyn Data) -> Self {
-        let g = |row: i32| data.m2da_float(TABLE_GLOBALS, "Value", row, "").unwrap_or(0.0);
+        let g = |row: i32| crate::tables::globals::value(data, row).unwrap_or(0.0);
         Self {
             min_time: g(0),
             max_time: g(1),

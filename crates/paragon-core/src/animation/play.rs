@@ -12,6 +12,7 @@ pub use messages::{AdditivePlay, AppearClip, IdlePlay, PausePlay};
 pub(crate) use messages::{additive_plays_told, pause_plays_told};
 pub use requests::{Request, RequestStep, Requests};
 
+use crate::tables::anim_base;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
@@ -28,10 +29,7 @@ const PAUSE_SPEED_OFFSET: f64 = 0.45;
 /// A row whose Type has bit 2 (`GdaTables::AnimTypeHasFlag(row, 2)`, the look rows lookcenter, lookup and the like).
 pub fn is_request_row(data: &dyn Data, row: i32) -> bool {
     // `AnimTypeHasFlag(row, 2)`: the mask is pushed in `CCObject::Play` 0x0069B3D0.
-    data.m2da_int(crate::tables::anim_base::ID, "Type", row, "")
-        .unwrap_or(0)
-        & 2
-        != 0
+    anim_base::type_(data, row) & 2 != 0
 }
 
 /// `CCObject::GetPlayingAnimation` (0x006956B0): the current animation (+0x13C) of the object's animation base,

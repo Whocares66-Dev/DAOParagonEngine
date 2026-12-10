@@ -1,9 +1,6 @@
 use crate::game::combat::gui_ability_record_exists;
+use crate::tables::abi_base;
 use crate::world::game::Data;
-
-/// abi_base, and guitypes, by their numbers among the m2da tables (DAOLib dev/gda_tables.csv).
-pub(super) const ABI_BASE: i32 = 1;
-pub(super) const GUI_TYPES: i32 = 111;
 
 /// `AbilityChains::Build` (0x0062E050): the records it lists for its three trees, as abilities' ids in abi_base's
 /// order: talents (AbilityType 1), spells (2), skills (3). It reads abi_base (table 1) row by row in the table's order
@@ -30,20 +27,17 @@ pub(crate) fn build(d: &dyn Data) -> [Vec<i32>; 3] {
 
 /// IDs, ability types and GUI types in table order, ending at the first incomplete row.
 pub(super) fn listed_abilities(d: &dyn Data) -> impl Iterator<Item = (i32, i32, i32)> + '_ {
-    (0..d.m2da_rows(ABI_BASE, "").unwrap_or(0))
-        .map_while(|index| {
-            let id = d.m2da_row_id(ABI_BASE, index, "")?;
-            let gui_type = d.m2da_int(ABI_BASE, "GUIType", id, "")?;
-            let use_type = d.m2da_int(ABI_BASE, "UseType", id, "")?;
+    abi_base::ordered_ids(d)
+        .map_while(|id| {
+            let gui_type = abi_base::gui_type(d, id)?;
+            let use_type = abi_base::use_type(d, id)?;
             Some((id, gui_type, use_type))
         })
         .filter_map(|(id, gui_type, use_type)| {
             if id <= 0 || use_type == 0 || !gui_ability_record_exists(d, id) {
                 return None;
             }
-            let kind = d
-                .m2da_int(ABI_BASE, "AbilityType", id, "")
-                .filter(|k| (1..=3).contains(k))?;
+            let kind = abi_base::ability_type(d, id).filter(|k| (1..=3).contains(k))?;
             Some((id, kind, gui_type))
         })
 }

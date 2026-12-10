@@ -1,6 +1,7 @@
 //! abi_base (m2da_base 1, Abilities): one row an ability (a talent, spell, skill or item ability), read by its id.
 
 use super::table;
+use crate::world::game::Data;
 
 table! { abi_base = 1 {
     /// The ability's type (1 talent, 2 spell, 3 skill, 4 item ability). Its exe readers differ where it is absent:
@@ -21,8 +22,8 @@ table! { abi_base = 1 {
     /// The mode the ability needs on; 0 where absent, none (0x0071C310: an unanswered read and a 0 both
     /// pass).
     condition_mode: Int "Condition_Mode" 0x07342EA2, absent 0;
-    /// The ability's guitypes row. AddAbility (0x0071EBB0) uses row 0 where absent, while
-    /// GuiAbilityRecords::Find (0x0062C730) requires the cell.
+    /// The ability's guitypes row. `CCCreatureStats::AddAbility` (0x0071EBB0) uses row 0 where absent, while
+    /// `GuiAbilityRecords::Find` (0x0062C730) and `AbilityChains::Build` (0x0062E050) require the cell.
     gui_type: Int "GUIType" 0xDE32796D, absent by reader;
     /// The ability's passive_abilities row; 0 where absent, no passive (`CCCreatureStats::ApplyPassive` 0x0071B600
     /// stores 0 before the read and does nothing for 0).
@@ -49,7 +50,7 @@ table! { abi_base = 1 {
     /// The area of effect's radius where it has no persistent row; 0.0 where absent (0x00671980: `local_120` stored 0
     /// first, the `GetFloat` at 0x006719F9).
     aoe_param1: Float "AOE_Param1" 0x5E269FD0, absent 0.0;
-    /// UseAbilityStart (0x00743F50) ends the use when the target type cannot be read.
+    /// UseAbilityStart (0x00743F50) ends the use when the target type cannot be read; explore targeting uses 0.
     target_type: Int "TargetType" 0x0F642429, absent by reader;
     /// UseAbilityStart (0x00743F50) ends the use when its range row cannot be read.
     range: Int "Range" 0x81F2A384, absent by reader;
@@ -77,6 +78,19 @@ table! { abi_base = 1 {
     prereq_attribute: Int "PrereqAttribute" 0xB15C2B51, absent 0;
     /// The availability check (0x0071BEF0) uses 0 for a missing required value.
     prereq_att_value: Int "PrereqAttValue" 0x7CFE85D1, absent 0;
-    /// GuiAbilityRecords::Find (0x0062C871) creates no record where the read fails.
+    /// GuiAbilityRecords::Find (0x0062C871) and AbilityChains::Build (0x0062E050) require the cell; quickbar/explore use 0.
     use_type: Int "UseType" 0xACEFC4C2, absent by reader;
+    /// The modes in which the chain node is shown. The chain walker uses mask 7 where absent.
+    show_in_char_gen: Int "ShowInCharGen", absent 7;
+    /// The chain node's icon. A missing cell gives an empty icon name.
+    icon: Text "Icon", absent "";
+    /// Whether explore targeting may choose a target automatically. Defaults to false.
+    auto_target: Int "AutoTarget", absent 0;
+    /// The use event to dispatch. A missing cell gives 0, so ordinary ability use continues.
+    process_with_event: Int "ProcessWithEvent", absent 0;
 } }
+
+/// Row ids in order, stopping if a row has no id, as in `AbilityChains::Build` 0x0062E050.
+pub fn ordered_ids(tables: &dyn Data) -> impl Iterator<Item = i32> + '_ {
+    (0..tables.m2da_rows(ID, "").unwrap_or(0)).map_while(|index| tables.m2da_row_id(ID, index, ""))
+}

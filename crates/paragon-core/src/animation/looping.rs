@@ -1,6 +1,7 @@
 //! Loop flags and bounded walks along a row's TransitionTo chain.
 
 use super::{rows, trees};
+use crate::tables::anim_base;
 use crate::world::game::Data;
 
 /// The mask `AnimBase::IsAnimationLooping` (0x00A5E940) asks the Animations table's `Type` with
@@ -25,8 +26,7 @@ pub fn is_animation_looping(data: &dyn Data, row: i32, model: ClipNodeLoops) -> 
         return type_loops();
     };
     // A name survives trimming if it has at least one character outside the trim set.
-    data.m2da_string(crate::tables::anim_base::ID, "AnimName", row, "")
-        .is_some_and(|name| name.contains(|c| !rows::ANIM_NAME_TRIM.contains(&c)))
+    anim_base::anim_name(data, row).is_some_and(|name| name.contains(|c| !rows::ANIM_NAME_TRIM.contains(&c)))
         && node.unwrap_or_else(type_loops)
 }
 

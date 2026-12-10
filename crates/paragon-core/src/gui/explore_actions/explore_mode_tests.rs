@@ -1,4 +1,7 @@
-use super::cursor::{CURSOR_ID_COLUMN, DISABLED_CURSOR_ID_COLUMN, PLACEABLE_INTERACTIONS};
+use crate::tables::{column_hash, placeable_interactions::ID as PLACEABLE_INTERACTIONS};
+
+const CURSOR_ID_COLUMN: u32 = column_hash("CursorID");
+const DISABLED_CURSOR_ID_COLUMN: u32 = column_hash("Disabledcursorid");
 use crate::math::Vec3;
 use crate::test_support::{creature, world};
 

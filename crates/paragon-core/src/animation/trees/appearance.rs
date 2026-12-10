@@ -1,7 +1,7 @@
 use super::weapons::weapon_tree_names;
 use super::{APPLY, LAST, TreeSet, WieldModel, WieldTrees};
-use crate::TABLE_APPEARANCE;
 use crate::game::combat::combat_data::WeaponSet;
+use crate::tables::{abi_base, apr_base};
 use crate::world::World;
 use crate::world::game::Data;
 
@@ -23,18 +23,14 @@ pub struct AppearanceTrees {
 impl AppearanceTrees {
     /// The row's trees (apr_base, table 2); none read where the host has no table.
     pub fn of(data: &dyn Data, appearance: i32) -> Self {
-        let name = |column: &str| {
-            data.m2da_string(TABLE_APPEARANCE, column, appearance, "")
-                .unwrap_or_default()
-        };
         Self {
-            model: name("ModelTree"),
-            ambient: name("AmbientOverride"),
-            movement: name("MovementTree"),
-            combat_model: name("CombatModelTree"),
-            combat_move: name("CombatMoveTree"),
-            overlay: name("OverlayTree"),
-            override_tree: name("OverrideTree"),
+            model: apr_base::model_tree(data, appearance),
+            ambient: apr_base::ambient_override(data, appearance),
+            movement: apr_base::movement_tree(data, appearance).unwrap_or_default(),
+            combat_model: apr_base::combat_model_tree(data, appearance),
+            combat_move: apr_base::combat_move_tree(data, appearance).unwrap_or_default(),
+            overlay: apr_base::overlay_tree(data, appearance),
+            override_tree: apr_base::override_tree(data, appearance).unwrap_or_default(),
         }
     }
 
@@ -139,7 +135,7 @@ pub fn mode_trees(world: &World, data: &dyn Data, creature: u32) -> Vec<String> 
     world.creature(creature).map_or_else(Vec::new, |o| {
         o.modal
             .iter()
-            .filter_map(|&ability| data.m2da_string(crate::TABLE_ABILITIES, "BlendTree", ability, ""))
+            .map(|&ability| abi_base::blend_tree(data, ability))
             .filter(|t| !t.is_empty())
             .collect()
     })

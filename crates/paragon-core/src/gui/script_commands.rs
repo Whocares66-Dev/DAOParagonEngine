@@ -20,7 +20,8 @@ pub(crate) use training::set_training_mode;
 
 /// The achievements table (`achievements.gda`, table 268, 0x10C): `InitializeOfflineAchievements` 0x00486B80 finds it
 /// by the `PUSH 0x10c` at 0x00486BC5.
-pub(crate) const ACHIEVEMENTS: i32 = 268;
+#[cfg(test)]
+pub(crate) use crate::tables::achievements::ID as ACHIEVEMENTS;
 
 /// The most achievements the initialiser takes from the table, the exe's own limit and no cell of the table (`CMP EDI,
 /// 0x190` at 0x00486BE8; a longer table's count is set to it at 0x00486C8C).

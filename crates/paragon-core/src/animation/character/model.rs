@@ -75,7 +75,7 @@ pub const MODEL_KIND_P: u32 = 8;
 /// else the row's `ModelType` (0x5D092182) lowered (`String::ToLowerAscii` 0x004C3970), its first letter's kind, and 0
 /// for another letter, an empty cell or none (0x00749148).
 pub fn get_model_kind(data: &dyn crate::world::game::Data, row: i32) -> u32 {
-    model_kind_of_row(row, || data.m2da_string(crate::TABLE_APPEARANCE, "ModelType", row, ""))
+    model_kind_of_row(row, || crate::tables::apr_base::model_type(data, row))
 }
 
 /// [`get_model_kind`] for a caller that reads apr_base itself: `model_type` gives the row's `ModelType` cell, none

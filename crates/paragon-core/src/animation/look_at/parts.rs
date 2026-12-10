@@ -1,9 +1,7 @@
 use crate::math::angle::{RADIANS_PER_DEGREE, degrees_to_radians};
 use crate::math::{Quat, Vec3};
+use crate::tables::look_at;
 use crate::world::game::Data;
-
-/// m2da_base's table 229 (`look_at.gda`, the parts' settings).
-pub(super) const TABLE_LOOK_AT: i32 = 229;
 
 /// The controllers' order in the look-at (`LookAt::GetPartConfig` 0x007F6350: the settings row is the index).
 /// `LookAt::Apply` (0x006CA990) runs them the other way round, the body first.
@@ -89,24 +87,22 @@ impl PartConfig {
     /// such row.
     pub fn load_part_config(data: &dyn Data, which: Which) -> Option<Self> {
         let row = which as i32;
-        let int = |c: &str| data.m2da_int(TABLE_LOOK_AT, c, row, "");
-        let float = |c: &str| data.m2da_float(TABLE_LOOK_AT, c, row, "");
         Some(Self::from_row(RawRow {
             rows: [
-                int("LookCenterAnimation")?,
-                int("LookupAnimation")?,
-                int("LookDownAnimation")?,
+                look_at::look_center_animation(data, row)?,
+                look_at::lookup_animation(data, row)?,
+                look_at::look_down_animation(data, row)?,
             ],
-            min_yaw: float("MinAnimationYaw")?,
-            max_yaw: float("MaxAnimationYaw")?,
-            min_pitch: float("MinAnimationPitch")?,
-            max_pitch: float("MaxAnimationPitch")?,
-            min_speed: float("MinSpeed")?,
-            max_speed: float("MaxSpeed")?,
-            slow_angle: float("SlowAngle")?,
-            fast_angle: float("FastAngle")?,
-            max_allowed_yaw: float("MaxAllowedYaw")?,
-            max_allowed_pitch: float("MaxAllowedPitch")?,
+            min_yaw: look_at::min_animation_yaw(data, row)?,
+            max_yaw: look_at::max_animation_yaw(data, row)?,
+            min_pitch: look_at::min_animation_pitch(data, row)?,
+            max_pitch: look_at::max_animation_pitch(data, row)?,
+            min_speed: look_at::min_speed(data, row)?,
+            max_speed: look_at::max_speed(data, row)?,
+            slow_angle: look_at::slow_angle(data, row)?,
+            fast_angle: look_at::fast_angle(data, row)?,
+            max_allowed_yaw: look_at::max_allowed_yaw(data, row)?,
+            max_allowed_pitch: look_at::max_allowed_pitch(data, row)?,
         }))
     }
 

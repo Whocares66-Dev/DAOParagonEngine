@@ -1,4 +1,5 @@
 use crate::game::Game;
+use crate::tables::abi_base;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 
@@ -127,8 +128,7 @@ pub fn handle_message_perform_ability_message(
     selected: Option<u32>,
 ) -> PerformAbility {
     let data = f.tables;
-    let row = |column: &str| data.m2da_int(crate::TABLE_ABILITIES, column, ability, "").unwrap_or(0);
-    let target_type = row("TargetType");
+    let target_type = abi_base::target_type(data, ability).unwrap_or(0);
     if target_type == 0 {
         return PerformAbility::NoTargetType;
     }
@@ -140,12 +140,18 @@ pub fn handle_message_perform_ability_message(
         }
     }
     let w = &*f.world;
-    let mode_on =
-        row("UseType") == USE_TYPE_MODE && crate::game::combat::modal::order_sees_mode_on(w, data, caster, ability);
+    let mode_on = abi_base::use_type(data, ability).unwrap_or(0) == USE_TYPE_MODE
+        && crate::game::combat::modal::order_sees_mode_on(w, data, caster, ability);
     let order = if on_caster(target_type, force_self, mode_on) {
         Order::Use(caster)
     } else {
-        order_off_caster(w, caster, selected, row("AutoTarget") != 0, target_type)
+        order_off_caster(
+            w,
+            caster,
+            selected,
+            abi_base::auto_target(data, ability) != 0,
+            target_type,
+        )
     };
     PerformAbility::Allowed { order, target_type }
 }

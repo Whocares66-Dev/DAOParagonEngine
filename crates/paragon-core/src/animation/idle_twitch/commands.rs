@@ -4,7 +4,7 @@ use crate::game::commands::{CommandData, PLAY_ANIMATION};
 use crate::gui::GameMode;
 
 /// abi_base, the abilities' table (`CRules::GetString(1, ...)`, 0x0071A530).
-pub const ABILITIES_TABLE: i32 = 1;
+pub use crate::tables::abi_base::ID as ABILITIES_TABLE;
 
 /// The first twitch row, anim_base 640 (`pausetwitch_v1`); the pick adds `rand() % 5` (`PickPauseTwitchAnimation`,
 /// 0x006A01E0).

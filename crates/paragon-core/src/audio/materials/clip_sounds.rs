@@ -1,5 +1,6 @@
 use super::impacts::material_column;
-use super::{Materials, cell_text};
+use super::{Materials, cell_text, trim_owned};
+use crate::tables::sound_movement_scuffing;
 use crate::world::game::Data;
 use crate::{SPACE_AND_TAB, trim};
 
@@ -25,7 +26,10 @@ pub const SCUFF_MARK: &str = "|Scuff";
 /// +4).
 pub fn footstep(data: &dyn Data, m: &Materials, surface: i32, text: &str) -> Option<String> {
     if text.contains(SCUFF_MARK) {
-        cell_text(data, "sound_movement_scuffing", surface, "ScuffingSound")
+        trim_owned(
+            sound_movement_scuffing::scuffing_sound(data, surface)?,
+            char::is_whitespace,
+        )
     } else {
         cell_text(data, "sound_movement_footsteps", surface, &m.footstep)
     }

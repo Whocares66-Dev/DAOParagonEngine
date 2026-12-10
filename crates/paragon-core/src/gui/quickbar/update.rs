@@ -2,6 +2,7 @@ use super::{ErrorKey, QUICKSLOTS, has_party_data, refresh_queued_abilities};
 use crate::game::Game;
 use crate::game::combat::is_creature;
 use crate::game::party::membership;
+use crate::tables::abi_base;
 use crate::world::World;
 
 // Item restrictions can run scripts that change slots or membership during the pass.
@@ -125,10 +126,7 @@ pub fn rebuild_movie_quick_slots(f: &mut Game<'_>, o: u32) {
         {
             continue;
         }
-        let kind = f
-            .tables
-            .m2da_int(crate::TABLE_ABILITIES, "AbilityType", ability, "")
-            .unwrap_or(0);
+        let kind = abi_base::ability_type(f.tables, ability).unwrap_or(0);
         // 0x0062E750: the resref not empty; then `CreateAbilityInstance` (0x0062E763), an item ability's in its list.
         if !s.template.is_empty() && kind == crate::game::combat::ability::ITEM_TYPE {
             let tag = tag.copy(&s.tag);

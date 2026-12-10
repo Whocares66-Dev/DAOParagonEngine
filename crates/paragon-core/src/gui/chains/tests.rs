@@ -1,6 +1,5 @@
-use super::table::{ABI_BASE, GUI_TYPES};
-use super::walk::APPEARANCE;
 use super::*;
+use crate::tables::{abi_base::ID as ABI_BASE, apr_base::ID as APPEARANCE, guitypes::ID as GUI_TYPES};
 use crate::world::game::Data;
 
 /// Fixture: an abi_base read in the order given, for `AbilityChains::Build` (0x0062E050). A row is (ID,

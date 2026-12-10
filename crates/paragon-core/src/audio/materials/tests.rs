@@ -23,7 +23,7 @@ struct Cells {
 
 impl Cells {
     fn key(table: i32, file: &str, row: i32, column: &str) -> (String, i32, String) {
-        let table = if table == BY_FILE {
+        let table = if table == -1 {
             file.to_owned()
         } else {
             table.to_string()

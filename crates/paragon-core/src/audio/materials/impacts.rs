@@ -1,8 +1,9 @@
 use super::appearance::{CHEST_APPEARANCE_SLOT, armour_material};
-use super::{BY_FILE, Materials, UNKNOWN_LABEL, cell_int, cell_text, trim_label};
+use super::{Materials, UNKNOWN_LABEL, cell_text, trim_label};
 use crate::game::combat::CreatureData;
 use crate::game::combat::attack::RESULT_MISS;
 use crate::game::combat::projectile::RESULT_NO_TARGET;
+use crate::tables::{materialtypes, sound_events, sound_geometry_mat_types, sound_item_materials};
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
@@ -40,12 +41,10 @@ pub fn impact_armour_label(data: &dyn Data, target: &CreatureData) -> Option<Str
 
 fn impact_armour_column(data: &dyn Data, target: &CreatureData) -> Option<Cow<'static, str>> {
     let mut material = target.slot_looks.get_slot_material_type(CHEST_APPEARANCE_SLOT);
-    if let Some(m) = cell_int(data, "materialtypes", material, "Sound_MatType") {
+    if let Some(m) = materialtypes::sound_mat_type(data, material) {
         material = m;
     }
-    let label = data
-        .m2da_string(BY_FILE, "Label", material, "sound_item_materials")
-        .unwrap_or_default();
+    let label = sound_item_materials::label(data, material).unwrap_or_default();
     if label.is_empty() || label == INVALID_LABEL {
         return Some(Cow::Borrowed(UNKNOWN_LABEL));
     }
@@ -63,14 +62,13 @@ fn impact_armour_column(data: &dyn Data, target: &CreatureData) -> Option<Cow<'s
 /// (0x005BC7F0 returns at once on a length of 0).
 pub fn wall_impact(data: &dyn Data, material: Option<i32>, surface: i32) -> Option<String> {
     let material = material.filter(|m| *m >= 0)?;
-    let label = data.m2da_string(BY_FILE, "Label", surface, "sound_geometry_mat_types")?;
+    let label = sound_geometry_mat_types::label(data, surface)?;
     let column = if label.is_empty() || label == INVALID_LABEL {
         UNKNOWN_LABEL
     } else {
         trim(&label, &SPACE_AND_TAB)?
     };
-    data.m2da_string(BY_FILE, column, material, "sound_weapon_hits")
-        .filter(|event| !event.is_empty())
+    sound_events::event(data, "sound_weapon_hits", material, column).filter(|event| !event.is_empty())
 }
 
 /// The impact a thing of `material` (a row of sound_weapon_hits and sound_item_materials) makes on `target`, the event
@@ -97,10 +95,9 @@ pub fn play_impact_sound(data: &dyn Data, world: &World, target: u32, material: 
 /// (0x0074C243). Either read failing skips the play (the `JZ` at 0x0074C1B7 and 0x0074C230), and an empty event plays
 /// nothing (`ForScript_PlaySound` 0x005BC7F0 returns at once on a length of 0, +0x14).
 fn play_impact_sound_placeable(data: &dyn Data, appearance: i32, material: i32) -> Option<String> {
-    let label = data.m2da_string(BY_FILE, "Label", material, "sound_item_materials")?;
+    let label = sound_item_materials::label(data, material)?;
     let column = trim(&label, &SPACE_AND_TAB)?;
-    data.m2da_string(BY_FILE, column, appearance, "placeable_types")
-        .filter(|event| !event.is_empty())
+    sound_events::event(data, "placeable_types", appearance, column).filter(|event| !event.is_empty())
 }
 
 /// The column a material names in the hit tables, as `SoundManager::GetMaterialLabelHash` (0x005B6F60) makes it: the
@@ -109,7 +106,7 @@ fn play_impact_sound_placeable(data: &dyn Data, appearance: i32, material: i32) 
 /// unlike [`impact_armour_label`]'s), then cut of spaces and tabs and lowercased into the column's hash ([`Data`]'s
 /// columns ignore case). A label of nothing but spaces and tabs makes the exe's trim throw: none, and nothing plays.
 pub(super) fn material_column(data: &dyn Data, material: i32) -> Option<Cow<'static, str>> {
-    match data.m2da_string(BY_FILE, "Label", material, "sound_item_materials") {
+    match sound_item_materials::label(data, material) {
         Some(label) if !label.is_empty() => trim_label(label).map(Cow::Owned),
         _ => Some(Cow::Borrowed(UNKNOWN_LABEL)),
     }
@@ -120,8 +117,7 @@ pub(super) fn material_column(data: &dyn Data, material: i32) -> Option<Cow<'sta
 /// the table has no such cell, and an empty event plays nothing.
 fn hit_cell(data: &dyn Data, table: &str, row: i32, material: i32) -> Option<String> {
     let column = material_column(data, material)?;
-    data.m2da_string(BY_FILE, &column, row, table)
-        .filter(|event| !event.is_empty())
+    sound_events::event(data, table, row, &column).filter(|event| !event.is_empty())
 }
 
 /// What a creature is made of for a blow's sound: its body's sound material (+0x930), the armour

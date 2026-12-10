@@ -1,4 +1,7 @@
-use super::lists::{LABEL_COLUMN, TABLE_EXPERIENCE, XP_COLUMN};
+use crate::tables::{column_hash, exptable::ID as TABLE_EXPERIENCE};
+
+const LABEL_COLUMN: i32 = column_hash("Stat") as i32;
+const XP_COLUMN: i32 = column_hash("XP") as i32;
 use super::*;
 use crate::TABLE_ABILITIES;
 use crate::game::items::{ItemData, ItemTemplate};

@@ -1,10 +1,10 @@
 use super::order_received;
-use crate::TABLE_ABILITIES;
 use crate::game::Game;
 use crate::game::combat::is_creature;
 use crate::game::commands::{CommandData, Location, USE_ABILITY};
 use crate::scripting::event_types::process_with_event;
 use crate::scripting::value::OBJECT_INVALID;
+use crate::tables::abi_base;
 use crate::world::state::object::ObjectType;
 
 /// What [`use_ability`] did with the order.
@@ -57,10 +57,7 @@ pub fn use_ability(
     if is_item && !crate::game::items::can_use::can_use_item(f, creature, item) {
         return AbilityOrder::Nothing;
     }
-    let process = f
-        .tables
-        .m2da_int(TABLE_ABILITIES, "ProcessWithEvent", ability, "")
-        .unwrap_or(0);
+    let process = abi_base::process_with_event(f.tables, ability);
     if process != 0 {
         let event = process_with_event::use_ability(process, creature, ability, item);
         crate::scripting::delivery::run_event_script(f, creature, event);

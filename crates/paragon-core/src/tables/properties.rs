@@ -21,3 +21,9 @@ table! { properties = 98 {
 pub fn present(tables: &dyn Data) -> bool {
     super::present(tables, ID)
 }
+
+/// The name of an attribute in the GUI's StatList (0x007B9D05). A missing name is empty.
+pub fn stat_list_label(tables: &dyn Data, row: i32) -> String {
+    const STAT: i32 = super::column_hash("Stat") as i32;
+    tables.m2da_string_hashed(ID, STAT, row).unwrap_or_default()
+}

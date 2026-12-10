@@ -1,6 +1,5 @@
 use super::aim::{RESET_TO_NEUTRAL_DT, RETURN_DONE_ABOVE, RETURN_DONE_W_MAX, RETURN_DONE_W_MIN};
-use super::parts::{AT_NEUTRAL_W, TABLE_LOOK_AT, yaw_pitch};
-use super::targets::TABLE_GLOBALS;
+use super::parts::{AT_NEUTRAL_W, yaw_pitch};
 use super::*;
 use crate::conversation::cutscene::actor_realign::Realign;
 use crate::game::combat::projectile::Flying;
@@ -9,6 +8,7 @@ use crate::math::angle::{RADIANS_PER_DEGREE, degrees_to_radians};
 use crate::math::{Quat, Vec3};
 use crate::random::Randoms;
 use crate::scripting::value::OBJECT_INVALID;
+use crate::tables::{globals::ID as TABLE_GLOBALS, look_at::ID as TABLE_LOOK_AT};
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 

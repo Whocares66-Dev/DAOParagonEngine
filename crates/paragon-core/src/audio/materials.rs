@@ -3,6 +3,7 @@
 //! hit tables are read by, and the table, row and column of each event `CCCreature::PlayAnimationEventSound`
 //! (0x006B6290) plays. The host reads the cells ([`Data`]) and plays what these name.
 
+use crate::tables::sound_events;
 use crate::world::game::Data;
 
 mod appearance;
@@ -16,15 +17,12 @@ pub use clip_sounds::{
 };
 pub use impacts::{EVENT_CAST, EVENT_IMPACT, hit, impact_armour_label, play_impact_sound, wall_impact};
 
-/// The table number [`Data`]'s reads take for a table named by its file (`GetM2DA*`'s -1).
-const BY_FILE: i32 = -1;
-
 /// The label `PlayImpactSound` uses for an empty or "INVALID" one (the string at 0x006A0341).
 const UNKNOWN_LABEL: &str = "Unknown";
 
 /// A table's cell as text, trimmed; none when it is missing, not text, or empty.
 pub fn cell_text(data: &dyn Data, table: &str, row: i32, column: &str) -> Option<String> {
-    trim_owned(data.m2da_string(BY_FILE, column, row, table)?, char::is_whitespace)
+    trim_owned(sound_events::event(data, table, row, column)?, char::is_whitespace)
 }
 
 /// Trim a table's owned string in place so the returned value can reuse its buffer.
@@ -41,10 +39,6 @@ fn trim_owned(mut text: String, matches: impl Fn(char) -> bool + Copy) -> Option
 
 fn trim_label(text: String) -> Option<String> {
     trim_owned(text, |c| crate::SPACE_AND_TAB.contains(&c))
-}
-
-fn cell_int(data: &dyn Data, table: &str, row: i32, column: &str) -> Option<i32> {
-    data.m2da_int(BY_FILE, column, row, table)
 }
 
 #[cfg(test)]

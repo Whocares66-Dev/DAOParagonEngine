@@ -1,11 +1,11 @@
 use super::ChainEntry;
-use super::table::{ABI_BASE, GUI_TYPES, listed_abilities};
+use super::table::listed_abilities;
 use crate::game::Game;
 use crate::game::combat::{ability_available, gui_ability_record_use_type};
+use crate::tables::{abi_base, apr_base, guitypes};
 use crate::world::{World, game::Data};
 
-/// The appearance table and the GUI type of a hidden class ability.
-pub(super) const APPEARANCE: i32 = 2;
+/// The GUI type of a hidden class ability.
 const HIDDEN: i32 = 12;
 
 struct Row {
@@ -26,8 +26,8 @@ pub fn ability_chains(game: &mut Game<'_>, creature: u32, kind: i32, mode: i32) 
         .map(|(id, _, gui_type)| Row {
             id,
             gui_type,
-            prereq: tables.m2da_int(ABI_BASE, "PrereqAbility", id, "").unwrap_or(0),
-            show: tables.m2da_int(ABI_BASE, "ShowInCharGen", id, "").unwrap_or(7),
+            prereq: abi_base::prereq_ability(tables, id),
+            show: abi_base::show_in_char_gen(tables, id),
         })
         .collect();
 
@@ -82,29 +82,26 @@ impl Walk<'_> {
         if r.gui_type == HIDDEN && !has(r.id) {
             return false;
         }
-        let gui = |column| self.tables.m2da_int(GUI_TYPES, column, r.gui_type, "").unwrap_or(0);
-        if gui("Flags") & 1 != 0
+        if guitypes::flags(self.tables, r.gui_type) & 1 != 0
             && !*self.humanoid.get_or_insert_with(|| {
                 let appearance = world.model_state(self.creature).map_or(0, |m| m.appearance);
-                self.tables
-                    .m2da_string(APPEARANCE, "CombatModelTree", appearance, "")
-                    .is_some_and(|tree| tree.contains("combat_humanoid"))
+                apr_base::combat_model_tree(self.tables, appearance).contains("combat_humanoid")
             })
         {
             return false;
         }
-        let needs = gui("Ability");
+        let needs = guitypes::ability(self.tables, r.gui_type);
         if needs != 0 && !has(needs) {
             return false;
         }
-        gui("Orphanage") == 0 || has(r.id)
+        !guitypes::orphanage(self.tables, r.gui_type) || has(r.id)
     }
 
     fn entry(&self, world: &mut World, r: &Row, column: i32) -> ChainEntry {
         ChainEntry {
             id: r.id,
             use_type: gui_ability_record_use_type(self.tables, r.id).unwrap_or(0),
-            icon: self.tables.m2da_string(ABI_BASE, "Icon", r.id, "").unwrap_or_default(),
+            icon: abi_base::icon(self.tables, r.id),
             gui_type: r.gui_type,
             prereq: r.prereq,
             state: if world.abilities(self.creature).is_some_and(|held| held.holds(r.id)) {

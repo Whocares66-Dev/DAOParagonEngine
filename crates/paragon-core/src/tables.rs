@@ -77,8 +77,9 @@
 //! `GetM2DARowIdFromRowIndex` and `GetM2DAColumns` read a column a script names at run time. They go through
 //! [`by_script`], the only module that takes a column from outside a declaration.
 //!
-//! **The trait under it.** The getters use the [`Data`] trait's by-name readers unless the declaration specifies a
-//! hashed lookup. Test fixtures that store columns by hash can also answer by-name reads by hashing the requested name.
+//! **The trait under it.** The getters read through the [`Data`] trait's by-name readers by default, so every fixture
+//! that answers today answers the same. A declaration can use `via file` to read an individual file, `via hash` /
+//! `via HashedInt` for a hashed lookup, or `via Float` for a float-stored boolean.
 
 use crate::world::game::Data;
 
@@ -99,16 +100,22 @@ pub mod cla_data;
 pub mod commands;
 pub mod crafting_recipe_types;
 pub mod crafting_recipes;
+pub mod deathhints;
 pub mod effects;
 pub mod equipmentlayout;
 pub mod exptable;
+pub mod globals;
 pub mod guitypes;
+pub mod heroicpartystats;
+pub mod heroicstats;
 pub mod item_variations;
 pub mod itemprps;
 pub mod itemstatdefines;
 pub mod itemstats;
 pub mod jobboardplots;
 pub mod jobboards;
+pub mod loadhints;
+pub mod look_at;
 pub mod materialrules;
 pub mod materialtypes;
 pub mod meleering1;
@@ -123,11 +130,16 @@ pub mod meleering9;
 pub mod nosynccombatanims;
 pub mod passive_abilities;
 pub mod persistent;
+pub mod placeable_interactions;
 pub mod placeable_types;
 pub mod post_game_save;
 pub mod prj_base;
 pub mod properties;
 pub mod ranges;
+pub mod sound_events;
+pub mod sound_geometry_mat_types;
+pub mod sound_item_materials;
+pub mod sound_movement_scuffing;
 pub mod spellconjuringspeeds;
 pub mod survival;
 pub mod syncabilityanimations;
@@ -167,16 +179,22 @@ pub const ALL: &[&[Column]] = &[
     commands::COLUMNS,
     crafting_recipe_types::COLUMNS,
     crafting_recipes::COLUMNS,
+    deathhints::COLUMNS,
     effects::COLUMNS,
     equipmentlayout::COLUMNS,
     exptable::COLUMNS,
+    globals::COLUMNS,
     guitypes::COLUMNS,
+    heroicpartystats::COLUMNS,
+    heroicstats::COLUMNS,
     item_variations::COLUMNS,
     itemprps::COLUMNS,
     itemstatdefines::COLUMNS,
     itemstats::COLUMNS,
     jobboardplots::COLUMNS,
     jobboards::COLUMNS,
+    loadhints::COLUMNS,
+    look_at::COLUMNS,
     materialrules::COLUMNS,
     materialtypes::COLUMNS,
     meleering1::COLUMNS,
@@ -191,11 +209,15 @@ pub const ALL: &[&[Column]] = &[
     nosynccombatanims::COLUMNS,
     passive_abilities::COLUMNS,
     persistent::COLUMNS,
+    placeable_interactions::COLUMNS,
     placeable_types::COLUMNS,
     post_game_save::COLUMNS,
     prj_base::COLUMNS,
     properties::COLUMNS,
     ranges::COLUMNS,
+    sound_geometry_mat_types::COLUMNS,
+    sound_item_materials::COLUMNS,
+    sound_movement_scuffing::COLUMNS,
     spellconjuringspeeds::COLUMNS,
     survival::COLUMNS,
     syncabilityanimations::COLUMNS,
@@ -374,6 +396,14 @@ fn row_ids(tables: &dyn Data, table: i32) -> Option<Vec<i32>> {
     Some((0..count).filter_map(|i| tables.m2da_row_id(table, i, "")).collect())
 }
 
+/// The heroic lists walk from row index 1 (0x007B9EA9 and 0x007BA0C3) and reuse the last id on a failed read.
+fn heroic_stat_ids(tables: &dyn Data, table: i32) -> impl Iterator<Item = i32> + '_ {
+    (1..tables.m2da_rows(table, "").unwrap_or(0)).scan(0, move |id, index| {
+        *id = tables.m2da_row_id(table, index, "").unwrap_or(*id);
+        Some(*id)
+    })
+}
+
 /// Whether a table is there, as `GdaStore::FindTable` 0x004DF580 finds one by its id.
 fn present(tables: &dyn Data, table: i32) -> bool {
     tables.m2da_rows(table, "").is_some()
@@ -391,11 +421,11 @@ macro_rules! table {
         pub const COLUMNS: &[$crate::tables::Column] = &[$($done)*];
     };
     (@columns $file:ident [$($done:tt)*]
-        $(#[$doc:meta])* $getter:ident : $kind:ident $(via $reader:ident)? $name:literal $($hash:literal)?, absent by reader
+        $(#[$doc:meta])* $getter:ident : $kind:ident $(via $reader:ident)? $name:literal $($hash:literal)? $(via $source:ident)?, absent by reader
         $(, not $shipped:ident)?; $($rest:tt)*) => {
         $(#[$doc])*
         pub fn $getter(tables: &dyn $crate::world::game::Data, row: i32) -> Option<$crate::tables::table!(@type $kind)> {
-            $crate::tables::table!(@read $kind $(via $reader)? tables, $name, row)
+            $crate::tables::table!(@read $kind tables, $name, row, $file $(, $reader)? $(, $source)?)
         }
         $(const _: () = assert!($crate::tables::column_hash($name) == $hash);)?
         $crate::tables::table!(@columns $file [$($done)* $crate::tables::Column {
@@ -410,11 +440,11 @@ macro_rules! table {
         },] $($rest)*);
     };
     (@columns $file:ident [$($done:tt)*]
-        $(#[$doc:meta])* $getter:ident : $kind:ident $(via $reader:ident)? $name:literal $($hash:literal)?, absent $absent:expr
+        $(#[$doc:meta])* $getter:ident : $kind:ident $(via $reader:ident)? $name:literal $($hash:literal)? $(via $source:ident)?, absent $absent:expr
         $(, not $shipped:ident)?; $($rest:tt)*) => {
         $(#[$doc])*
         pub fn $getter(tables: &dyn $crate::world::game::Data, row: i32) -> $crate::tables::table!(@type $kind) {
-            $crate::tables::table!(@or $kind $crate::tables::table!(@read $kind $(via $reader)? tables, $name, row), $absent)
+            $crate::tables::table!(@or $kind $crate::tables::table!(@read $kind tables, $name, row, $file $(, $reader)? $(, $source)?), $absent)
         }
         $(const _: () = assert!($crate::tables::column_hash($name) == $hash);)?
         $crate::tables::table!(@columns $file [$($done)* $crate::tables::Column {
@@ -432,16 +462,31 @@ macro_rules! table {
     (@type Float) => { f32 };
     (@type Bool) => { bool };
     (@type Text) => { String };
-    (@read Int via HashedInt $tables:ident, $name:literal, $row:ident) => {
+    (@read Int $tables:ident, $name:literal, $row:ident, $file:ident) => { $tables.m2da_int(ID, $name, $row, "") };
+    (@read Float $tables:ident, $name:literal, $row:ident, $file:ident) => { $tables.m2da_float(ID, $name, $row, "") };
+    (@read Bool $tables:ident, $name:literal, $row:ident, $file:ident) => { $tables.m2da_int(ID, $name, $row, "").map(|v| v != 0) };
+    (@read Text $tables:ident, $name:literal, $row:ident, $file:ident) => { $tables.m2da_string(ID, $name, $row, "") };
+    (@read Int $tables:ident, $name:literal, $row:ident, $file:ident, HashedInt) => {
         $tables.m2da_int_hashed(ID, $crate::tables::column_hash($name) as i32, $row)
     };
-    (@read Bool via Float $tables:ident, $name:literal, $row:ident) => {
+    (@read Bool $tables:ident, $name:literal, $row:ident, $file:ident, Float) => {
         $tables.m2da_float(ID, $name, $row, "").map(|v| v != 0.0)
     };
-    (@read Int $tables:ident, $name:literal, $row:ident) => { $tables.m2da_int(ID, $name, $row, "") };
-    (@read Float $tables:ident, $name:literal, $row:ident) => { $tables.m2da_float(ID, $name, $row, "") };
-    (@read Bool $tables:ident, $name:literal, $row:ident) => { $tables.m2da_int(ID, $name, $row, "").map(|v| v != 0) };
-    (@read Text $tables:ident, $name:literal, $row:ident) => { $tables.m2da_string(ID, $name, $row, "") };
+    (@read Int $tables:ident, $name:literal, $row:ident, $file:ident, file) => {
+        $tables.m2da_int(-1, $name, $row, stringify!($file))
+    };
+    (@read Text $tables:ident, $name:literal, $row:ident, $file:ident, file) => {
+        $tables.m2da_string(-1, $name, $row, stringify!($file))
+    };
+    (@read Bool $tables:ident, $name:literal, $row:ident, $file:ident, file) => {
+        $tables.m2da_int(-1, $name, $row, stringify!($file)).map(|v| v != 0)
+    };
+    (@read Int $tables:ident, $name:literal, $row:ident, $file:ident, hash) => {
+        $tables.m2da_int_hashed(ID, $crate::tables::column_hash($name) as i32, $row)
+    };
+    (@read Text $tables:ident, $name:literal, $row:ident, $file:ident, hash) => {
+        $tables.m2da_string_hashed(ID, $crate::tables::column_hash($name) as i32, $row)
+    };
     (@or Text $read:expr, $absent:expr) => { $read.unwrap_or_else(|| String::from($absent)) };
     (@or $kind:ident $read:expr, $absent:expr) => { $read.unwrap_or($absent) };
     (@shipped) => { true };

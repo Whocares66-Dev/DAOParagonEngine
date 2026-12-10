@@ -1,8 +1,9 @@
-use super::{BY_FILE, cell_int, trim_label};
+use super::trim_label;
 use crate::animation::character::{NO_BASE_ITEM, slot_of_inventory_slot};
 use crate::audio::movement_sounds::clamp_armour;
 use crate::game::combat::CreatureData;
 use crate::game::items::{SLOT_MAIN, SLOT_OFFHAND};
+use crate::tables::{apr_base, bitm_base, item_variations, materialtypes};
 use crate::world::game::Data;
 use crate::world::state::object::model_state::ModelState;
 
@@ -16,6 +17,7 @@ pub(super) const MISSING_SOUND_LABEL: &str = "Unknown";
 
 /// A hand's sound material when none is read (`SetSoundMaterials` 0x006A0910 sets +0x938 and +0x93C to -1 at
 /// 0x006A0ABE).
+#[cfg(test)]
 pub(super) const NO_HAND_MATERIAL: i32 = -1;
 
 /// The chest's appearance slot, whose material and variation the armour's sound is read from (`GetSlotMaterialType`
@@ -44,9 +46,9 @@ fn get_slot_sound_mat_type(data: &dyn Data, base_item: u16, variation: u8) -> Op
     let sheet = if variation as i8 == -1 || base_item == NO_BASE_ITEM {
         DEFAULT_VARIATION_SHEET
     } else {
-        cell_int(data, "bitm_base", i32::from(base_item), "Variation_Worksheet")?
+        bitm_base::variation_worksheet_by_file(data, i32::from(base_item))?
     };
-    data.m2da_int(sheet, "SoundMatType", i32::from(variation), "")
+    item_variations::sound_mat_type(data, sheet, i32::from(variation))
 }
 
 /// `CCCreature::SetSoundMaterials` (0x006A0910): apr_base's footstep type and size, the hands' materials and the
@@ -74,27 +76,21 @@ fn get_slot_sound_mat_type(data: &dyn Data, base_item: u16, variation: u8) -> Op
 /// The function is `CCCreature`'s: none for an object of another class.
 pub fn set_sound_materials(data: &dyn Data, creature: &CreatureData, model: &ModelState) -> Option<Materials> {
     let a = model.appearance;
-    let apr = "apr_base";
-    let flag = |c: &str| cell_int(data, apr, a, c).unwrap_or(0) != 0;
-    let unarmed = cell_int(data, apr, a, "Sound_Unarmed");
+    let unarmed = apr_base::sound_unarmed(data, a);
     let looks = &creature.slot_looks;
     let armour = armour_material(data, creature, a);
-    let silent_weapons = flag("Disabled_Weapon_Sounds");
+    let silent_weapons = apr_base::disabled_weapon_sounds(data, a);
     let hand = |slot: u8| {
         let base_item = looks.get_slot_base_item(slot);
         if silent_weapons || base_item == NO_BASE_ITEM {
-            return unarmed.unwrap_or(NO_HAND_MATERIAL);
+            return unarmed;
         }
-        cell_int(data, "bitm_base", i32::from(base_item), "InvSoundType").unwrap_or(NO_HAND_MATERIAL)
+        bitm_base::inv_sound_type(data, i32::from(base_item))
     };
-    let label = |column: &str| {
-        data.m2da_string(BY_FILE, column, a, apr)
-            .and_then(trim_label)
-            .unwrap_or_else(|| MISSING_SOUND_LABEL.to_owned())
-    };
+    let label = |text| trim_label(text).unwrap_or_else(|| MISSING_SOUND_LABEL.to_owned());
     Some(Materials {
-        footstep: label("Sound_Footstep_Type"),
-        size: label("Sound_Monster_Size"),
+        footstep: label(apr_base::sound_footstep_type(data, a)),
+        size: label(apr_base::sound_monster_size(data, a)),
         armour,
         // The appearance slots of the hands (`SlotOfInventorySlot` 0x007480D0), whose base items the rule reads.
         right: hand(slot_of_inventory_slot(SLOT_MAIN)),
@@ -105,11 +101,11 @@ pub fn set_sound_materials(data: &dyn Data, creature: &CreatureData, model: &Mod
 /// The equipped armour's sound material, with the appearance's default as a fallback.
 pub(super) fn armour_material(data: &dyn Data, creature: &CreatureData, appearance: i32) -> i32 {
     let looks = &creature.slot_looks;
-    let mut armour = cell_int(data, "apr_base", appearance, "Sound_Default_Armor").unwrap_or(0);
+    let mut armour = apr_base::sound_default_armor(data, appearance);
     let material = looks.get_slot_material_type(CHEST_APPEARANCE_SLOT);
-    let disabled = cell_int(data, "apr_base", appearance, "Disabled_Armor_Sounds").unwrap_or(0) != 0;
+    let disabled = apr_base::disabled_armor_sounds(data, appearance);
     if !disabled && material > 0 {
-        if let Some(m) = cell_int(data, "materialtypes", material, "Sound_MatType") {
+        if let Some(m) = materialtypes::sound_mat_type(data, material) {
             armour = m;
         }
         if let Some(m) = get_slot_sound_mat_type(

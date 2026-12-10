@@ -1,9 +1,9 @@
 use super::{QUICKSLOTS, QuickSlot, Quickbar, rebuild_movie_quick_slots, update_quickbar_usable};
-use crate::TABLE_ABILITIES;
 use crate::game::Game;
 use crate::game::combat::is_creature;
 use crate::gui::tutorials::send_training_event;
 use crate::scripting::value::OBJECT_INVALID;
+use crate::tables::abi_base;
 use crate::world::World;
 
 /// script.ldf's `EVENT_TYPE_TRAINING_QUICKSLOT` (0x428): the training step that waits for a quickslot set (0x0071F3A6).
@@ -85,8 +85,10 @@ pub fn set_quickslot(f: &mut Game<'_>, o: u32, slot: i32, ability: i32, tag: &st
     };
     // abi_base's UseType 3 (passive) is refused; AbilityType 3 (a skill) is put from slot 9.
     let data = f.tables;
-    let int = |c: &str| data.m2da_int(TABLE_ABILITIES, c, ability, "").unwrap_or(0);
-    let (passive, skill) = (int("UseType") == 3, int("AbilityType") == 3);
+    let (passive, skill) = (
+        abi_base::use_type(data, ability).unwrap_or(0) == 3,
+        abi_base::ability_type(data, ability).unwrap_or(0) == 3,
+    );
     if passive {
         return;
     }
@@ -204,8 +206,7 @@ pub fn handle_message_switch_weapon_set_message(f: &mut Game<'_>, o: u32) {
 /// instance for the tag is let go of ([`crate::game::abilities::giving`]).
 fn drop_item_ability(f: &mut Game<'_>, o: u32, ability: i32, tag: &str) {
     let data = f.tables;
-    if data.m2da_int(TABLE_ABILITIES, "AbilityType", ability, "").unwrap_or(0)
-        != crate::game::combat::ability::ITEM_TYPE
+    if abi_base::ability_type(data, ability).unwrap_or(0) != crate::game::combat::ability::ITEM_TYPE
         || crate::game::party::item_abilities::has_ability_source(f.world, o, ability, tag, None)
     {
         return;

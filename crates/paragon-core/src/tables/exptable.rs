@@ -15,3 +15,12 @@ table! { exptable = 164 {
 pub fn ids(tables: &dyn Data) -> Option<Vec<i32>> {
     super::row_ids(tables, ID)
 }
+
+/// Experience thresholds by row index, retaining gaps so the GUI can reuse the preceding threshold (0x007B92BE).
+pub fn thresholds(tables: &dyn Data) -> impl Iterator<Item = Option<i32>> + '_ {
+    const XP: i32 = super::column_hash("XP") as i32;
+    (0..tables.m2da_rows(ID, "").unwrap_or(0)).map(|index| {
+        let row = tables.m2da_row_id(ID, index, "")?;
+        tables.m2da_int_hashed(ID, XP, row)
+    })
+}

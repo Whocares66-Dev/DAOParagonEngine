@@ -1,6 +1,6 @@
 use super::{APPLY, AppearanceTrees, REMOVE, TreeSet};
 use crate::game::combat::combat_data::WeaponSet;
-use crate::tables::TABLE_ITEMS;
+use crate::tables::bitm_base;
 use crate::world::World;
 use crate::world::game::Data;
 
@@ -32,13 +32,10 @@ pub struct WieldModel {
 
 impl WieldModel {
     pub fn of(data: &dyn Data, base_item: i32) -> Self {
-        let text = |column: &str| data.m2da_string(TABLE_ITEMS, column, base_item, "").unwrap_or_default();
         Self {
-            tree: text("WieldModel"),
-            overlay: text("WieldModelOverlay"),
-            equippable_slots: data
-                .m2da_int(TABLE_ITEMS, "EquippableSlots", base_item, "")
-                .unwrap_or(0),
+            tree: bitm_base::wield_model(data, base_item),
+            overlay: bitm_base::wield_model_overlay(data, base_item),
+            equippable_slots: bitm_base::equippable_slots(data, base_item),
         }
     }
 }

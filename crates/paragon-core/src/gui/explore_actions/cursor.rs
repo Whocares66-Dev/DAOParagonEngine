@@ -2,6 +2,7 @@ use super::{
     ActionHost, KIND_ATTACK, KIND_INVALID, KIND_TALK, KIND_USE, get_primary_action_kind, get_secondary_action_kind,
 };
 use crate::scripting::value::OBJECT_INVALID;
+use crate::tables::placeable_interactions;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::interact::interactive;
@@ -21,12 +22,6 @@ pub const CURSOR_CHEST: &str = "chest";
 /// Kind -1 on a creature whose in-party byte (+0x4F8) is clear.
 pub const CURSOR_INVALID: &str = "invalid";
 
-/// (`PUSH 0x64` at 0x0070CF40 and 0x0070CF96).
-pub(super) const PLACEABLE_INTERACTIONS: i32 = 100;
-/// Its column `CursorID`, by the hash the exe gives the table's string getter (0x0070CF69 and 0x0070CFA6).
-pub(super) const CURSOR_ID_COLUMN: u32 = 0x4F6F_860F;
-/// Its column `Disabledcursorid`, read where the controlled creature cannot do the action (0x0070CF73).
-pub(super) const DISABLED_CURSOR_ID_COLUMN: u32 = 0xD930_276D;
 /// What is put on a name while the act button is down (the string at 0x00B16670, 0x0070CFDD).
 const CURSOR_PRESSED_SUFFIX: &str = "_pressed";
 
@@ -73,19 +68,17 @@ pub fn get_object_cursor_name(
             use crate::world::objects::placeable::placeable_action;
             use crate::world::objects::placeables::can_perform_placeable_action;
             let data = host.data();
-            let (action, column) = if secondary {
-                (placeable_action(world, data, object, 1), CURSOR_ID_COLUMN)
-            } else {
-                let action = placeable_action(world, data, object, 0);
+            let action = placeable_action(world, data, object, usize::from(secondary));
+            let enabled = secondary || {
                 let controlled = crate::game::party::selection::controlled(world.party_state());
-                if can_perform_placeable_action(world, data, controlled, object, action) {
-                    (action, CURSOR_ID_COLUMN)
-                } else {
-                    (action, DISABLED_CURSOR_ID_COLUMN)
-                }
+                can_perform_placeable_action(world, data, controlled, object, action)
             };
-            data.m2da_string_hashed(PLACEABLE_INTERACTIONS, column as i32, action)
-                .map_or(Cow::Borrowed(CURSOR_STANDARD), Cow::Owned)
+            let name = if enabled {
+                placeable_interactions::cursor_id(data, action)
+            } else {
+                placeable_interactions::disabled_cursor_id(data, action)
+            };
+            name.map_or(Cow::Borrowed(CURSOR_STANDARD), Cow::Owned)
         }
         _ => Cow::Borrowed(CURSOR_STANDARD),
     };
