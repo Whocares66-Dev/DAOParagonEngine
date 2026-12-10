@@ -114,6 +114,10 @@ pub trait CommandHost<N> {
     fn posed(&self, world: &World) -> bool;
     /// Whether it has the combat movement tree's strafe leaves: only such a one takes a move target.
     fn strafes(&self) -> bool;
+    /// Whether the movement controller's combat-speed flag is set (`MovementController::SetCombatSpeed` 0x00A631D0,
+    /// +0xF9, set with the combat trees by `CCCreature::SetCombatTrees` 0x006A7F30): `GetSpeed` (0x00A63120) and
+    /// `SlopeFactor` (0x00A63450) read this flag rather than `CCCreature::IsInCombat`.
+    fn combat_speed(&self, world: &World) -> bool;
     /// `HasAnimation` (0x00694E70): a node of the creature's trees for the row.
     fn has_clip(&self, world: &World, row: i32) -> bool;
     /// A flight clip's events as `CSSubActionHandler::Fly` (0x007A2B60) reads them; none where the creature has no clip

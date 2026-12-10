@@ -470,8 +470,8 @@ fn move_drawn(f: &mut Functions<'_>, bodies: &mut HashMap<u32, Bare>, clips: &mu
             continue;
         };
         let drawn = crate::world::objects::scene::controller_drawn(f.game.world, o);
-        let in_combat = crate::game::approach::is_in_combat(f.game.world, o);
-        let column = body.controller.speed_column(in_combat);
+        let combat_speed = body.combat_speed;
+        let column = body.controller.speed_column(combat_speed);
         let pace = crate::ai::movement::get_speed(f.game.world, f.game.tables(), o, column);
         let (updated, to) = {
             let functions = &*f;
@@ -490,7 +490,7 @@ fn move_drawn(f: &mut Functions<'_>, bodies: &mut HashMap<u32, Bare>, clips: &mu
                 orientation: body.controller.orientation,
                 ground_normal: Vec3::Z,
                 pace,
-                in_combat,
+                in_combat: combat_speed,
                 drawn,
                 aim: &aim,
             };

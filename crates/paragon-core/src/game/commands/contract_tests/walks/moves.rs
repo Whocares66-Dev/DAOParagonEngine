@@ -947,3 +947,100 @@ fn only_a_new_walks_search_asks_the_bodys_stop() {
         assert_eq!(kind.asks_stop(), asks, "{case}");
     }
 }
+
+/// An undrawn creature's move step reads `MovementController::GetSpeed` (0x00A63120) using the controller's
+/// `SetCombatSpeed` flag (+0xF9, `CommandHost::combat_speed`) rather than `CCCreature::IsInCombat`: when the flag is
+/// set (e.g. a template keeping weapons drawn out of combat), both walking and running take `Game_CbtSpeed` or
+/// `Game_CbtStrFSpeed` with a move target; when the flag is clear even in combat state 1, walking takes
+/// `Game_WalkSpeed` and running takes `Game_RunSpeed` (#552).
+#[test]
+fn undrawn_move_uses_combat_speed_flag_independent_of_combat_state() {
+    const WALK: f32 = 1.6;
+    const RUN: f32 = 5.2;
+    const COMBAT: f32 = 3.8;
+    const STRAFE: f32 = 2.4;
+    const SPEEDS: Tables = Tables {
+        floats: &[
+            (
+                crate::tables::apr_base::ID,
+                "Game_WalkSpeed",
+                crate::test_support::ANY,
+                WALK,
+            ),
+            (
+                crate::tables::apr_base::ID,
+                "Game_RunSpeed",
+                crate::test_support::ANY,
+                RUN,
+            ),
+            (
+                crate::tables::apr_base::ID,
+                "Game_CbtSpeed",
+                crate::test_support::ANY,
+                COMBAT,
+            ),
+            (
+                crate::tables::apr_base::ID,
+                "Game_CbtStrFSpeed",
+                crate::test_support::ANY,
+                STRAFE,
+            ),
+        ],
+        ..Tables::NONE
+    };
+    // (case, SetCombatSpeed flag, CombatState::InCombat, running, goal x, has_move_target, expected target_speed)
+    // A long path in combat forces running (`runs` 0x00A62E00), whereas a short path (1.0 m) stays walking.
+    #[rustfmt::skip]
+    let cases = [
+        ("combat flag set, out of combat, walking, no target",   true,  false, false, 6.0, false, COMBAT),
+        ("combat flag set, out of combat, running, no target",   true,  false, true,  6.0, false, COMBAT),
+        ("combat flag set, out of combat, walking, with target", true,  false, false, 6.0, true,  STRAFE),
+        ("combat flag set, out of combat, running, with target", true,  false, true,  6.0, true,  STRAFE),
+        ("combat flag clear, in combat, walking, no target",     false, true,  false, 1.0, false, WALK),
+        ("combat flag clear, in combat, running, no target",     false, true,  true,  6.0, false, RUN),
+        ("combat flag clear, in combat, walking, with target",   false, true,  false, 1.0, true,  WALK),
+        ("combat flag clear, in combat, running, with target",   false, true,  true,  6.0, true,  RUN),
+    ];
+    for (case, combat_speed, in_combat, running, dist, has_target, expected) in cases {
+        let goal = Vec3::new(dist, 0.0, 0.0);
+        let mut command = move_order(goal, &[]);
+        command.set_flag(FLAG_RUN, running);
+        let (mut w, c) = mover(command);
+        let area = w.place(c).unwrap().area;
+        crate::world::objects::scene::set_visible(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            c,
+            false,
+            0.0,
+            0.0,
+        );
+        crate::world::objects::scene::set_visibility_immediate(&mut w, c, false);
+        assert!(
+            !crate::world::objects::scene::controller_drawn(&w, c),
+            "{case}: creature must be undrawn"
+        );
+        if in_combat {
+            into_combat(&mut w, c);
+        }
+        let mut host = Bare {
+            combat_speed,
+            ..Bare::default()
+        };
+        if has_target {
+            let foe = w.add(ObjectType::Creature, "foe", "", area, Vec3::new(dist, 1.0, 0.0));
+            host.controller.take_move_target(Some(foe));
+        }
+        let mut grid = open_ground();
+        for i in 0..3 {
+            step_with(&mut w, &mut host, c, i as f32 * 0.05, Some(&mut grid), Some(&SPEEDS));
+        }
+        assert_eq!(host.controller.motion, Motion::Moving, "{case}: controller moving");
+        assert_eq!(host.controller.running, running, "{case}: controller gait");
+        assert_eq!(host.controller.move_target.is_some(), has_target, "{case}: move target");
+        assert!(
+            (host.controller.target_speed - expected).abs() < 1e-5,
+            "{case}: target_speed {}, expected {expected}",
+            host.controller.target_speed
+        );
+    }
+}

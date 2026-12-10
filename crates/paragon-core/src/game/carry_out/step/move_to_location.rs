@@ -416,8 +416,8 @@ fn step_undrawn<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, updat
     let Some(was) = cx.game.world.place(object).map(|o| o.position) else {
         return;
     };
-    let in_combat = approach::is_in_combat(cx.game.world, object);
-    let column = host.parts().1.speed_column(in_combat);
+    let combat_speed = host.combat_speed(cx.game.world);
+    let column = host.parts().1.speed_column(combat_speed);
     let pace = movement::get_speed(cx.game.world, cx.game.tables(), object, column);
     let (moved, moving, facing) = {
         let world = &*cx.game.world;
@@ -428,7 +428,7 @@ fn step_undrawn<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, updat
             ms: update_ms as i32,
             position: was,
             pace,
-            in_combat,
+            in_combat: combat_speed,
             aim: &aim,
         };
         let updated = w.update_undrawn(&mut frame);

@@ -48,7 +48,8 @@ pub struct UndrawnFrame<'a> {
     /// The speed the creature is to go at now (`GetSpeed` 0x00A63120): its table speed for its gait, the follow's
     /// catch-up added, times its movement-rate effects.
     pub pace: f32,
-    /// Whether the creature is in combat: a run is slowed uphill only out of it (`SlopeFactor` 0x00A63450).
+    /// Whether the movement controller's combat-speed flag (+0xF9, `SetCombatSpeed` 0x00A631D0) is set: a run is
+    /// slowed uphill only with it clear (`SlopeFactor` 0x00A63450).
     pub in_combat: bool,
     /// `DirectionToTarget` (0x00A63770) from a place, where the controller has a move target: the way to the
     /// target's strike point.

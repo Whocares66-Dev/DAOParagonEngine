@@ -118,6 +118,11 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
         self.walker.strafe.is_some()
     }
 
+    fn combat_speed(&self, world: &RulesWorld) -> bool {
+        self.performer(world)
+            .is_some_and(crate::scripting::performer::Performer::in_combat)
+    }
+
     fn has_clip(&self, world: &RulesWorld, row: i32) -> bool {
         self.performer(world)
             .is_some_and(|performer| performer.clips.contains_key(&row))
