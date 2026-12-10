@@ -66,7 +66,7 @@ pub(crate) fn show(
     let mut t = tree.lock();
     let mode = controller.mode();
     // With none waiting, the interface is not borrowed to write.
-    if interface.popup_pending.is_none() || t.front_end != 2 || !shows_pending(mode) {
+    if interface.popup_pending.is_none() || !shows_pending(mode) {
         return;
     }
     let Some(PendingShown {

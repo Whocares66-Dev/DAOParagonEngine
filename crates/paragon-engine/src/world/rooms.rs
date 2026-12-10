@@ -91,7 +91,7 @@ impl Plugin for RoomsPlugin {
                     apply_rooms,
                 )
                     .chain()
-                    .run_if(not(resource_exists::<crate::world::transition::ActiveLoad>))
+                    .in_set(crate::frame::WorldLiveSet)
                     .after(crate::scripting::world_pass::world_frame)
                     .before(crate::scripting::ShowActiveSet),
             );

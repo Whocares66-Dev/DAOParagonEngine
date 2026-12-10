@@ -26,15 +26,26 @@ pub(super) fn campaign_of(
         Some(e) => (e.area, e.area_list),
         None => (
             world.get(hero.area).map_or_default(|a| a.tag.clone()),
-            base.map_or_default(|b| b.campaign.entry_area_list.clone()),
+            world.current_list().map_or_else(
+                || base.map_or_default(|b| b.campaign.entry_area_list.clone()),
+                str::to_owned,
+            ),
         ),
+    };
+    let resource = {
+        let module_name = &world.module_lists().module_name;
+        if module_name.is_empty() {
+            base.map_or_default(|b| b.campaign.resource.clone())
+        } else {
+            module_name.clone()
+        }
     };
     // The journal's three lists (`Journal::WriteToSave` 0x006ED770).
     let [journal_active, journal_completed, journal_bare] =
         journal.write_to_save().map(|list| list.iter().map(quest_of).collect());
     let mut campaign = SavedCampaign {
         id: world.module(),
-        resource: base.map_or_default(|b| b.campaign.resource.clone()),
+        resource,
         creature_time_before_decay: decay_total(world, base),
         vars: module
             // Only the changed ones, as for every object (`script_variable_table_write_to_save`).

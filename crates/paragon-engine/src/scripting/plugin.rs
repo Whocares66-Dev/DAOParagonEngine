@@ -90,7 +90,9 @@ impl Plugin for ScriptPlugin {
                 Update,
                 (
                     client_options,
-                    hero_at_camera,
+                    hero_at_camera
+                        .in_set(crate::frame::WorldLiveSet)
+                        .run_if(super::ambient::not_loading),
                     // The world's frame: core's walk, the app's parts at their places (world_pass.rs).
                     world_pass::world_frame,
                     log_notes,

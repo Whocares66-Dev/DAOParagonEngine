@@ -82,7 +82,7 @@ impl Plugin for TransitionPlugin {
                 )
                     .chain()
                     .run_if(resource_exists::<Install>)
-                    .run_if(not(resource_exists::<ActiveLoad>))
+                    .in_set(crate::frame::WorldLiveSet)
                     // What the world pass made or changed is drawn in its frame, before cutscenes bind.
                     .after(crate::frame::WorldPassSet)
                     .before(crate::conversation::cutscene::CutsceneBindSet)
@@ -97,7 +97,7 @@ impl Plugin for TransitionPlugin {
                 )
                     .chain()
                     .run_if(resource_exists::<Install>)
-                    .run_if(not(resource_exists::<ActiveLoad>))
+                    .in_set(crate::frame::WorldLiveSet)
                     // Cutscene binds set `cut_worn` and spawn cutscene `Figure`s; dress and draw them before
                     // `CutsceneStepSet` prepares clips and steps the timeline at `t = 0`.
                     .in_set(crate::conversation::cutscene::CutsceneDressSet)

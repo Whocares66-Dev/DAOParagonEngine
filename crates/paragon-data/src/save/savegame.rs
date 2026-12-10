@@ -101,23 +101,30 @@ pub fn save_path(name: &str) -> Option<std::path::PathBuf> {
     paragon_assets::save::find_save(name)
 }
 
-/// The save named by PARAGON_LOAD (`<character>/<slot>` or `own:<character>/<slot>`), opened.
-pub fn open(name: &str, remember_played: impl FnOnce(&str)) -> Result<SaveFile, String> {
-    let _phase = paragon_assets::profile::phase("savegame::open");
-    let path = paragon_assets::save::find_save(name).ok_or_else(|| format!("no save {name} in the profile"))?;
+fn parse_and_validate(
+    name: &str,
+    path: &std::path::Path,
+    bytes: &[u8],
+    players: &str,
+) -> Result<
+    (
+        Save,
+        paragon_core::save::story_so_far::StorySoFar,
+        Option<(String, String)>,
+    ),
+    String,
+> {
     // `SaveGame::Read` (0x00645650, `paragon_core::gui::panels::saves::save_game_read`): the file read whole, then
     // taken only where it is a PC GFF V4.0 (0x00645728) of a supported version and build (0x0064573B); either refusal
     // is a file that cannot be opened (`LoadGameFromSlot` 0x005DA500 shows strref 374423, "Unable to open file. Your
     // file may have been corrupted."). The `PLAYERS` folder is Paragon's own characters folder, the only one it writes:
     // a save of the player's original profile is out of it, and its profile is left as it is.
-    let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let players = format!("{}\\", paragon_assets::save::own_characters_dir().display());
     let mut parsed = None;
     let read = paragon_core::gui::panels::saves::save_game_read(
-        &bytes,
-        || matches!(parsed.insert(crate::savegame::parse_with_story(&bytes)), Ok((save, _)) if save.supported()),
+        bytes,
+        || matches!(parsed.insert(crate::savegame::parse_with_story(bytes)), Ok((save, _)) if save.supported()),
         &path.to_string_lossy(),
-        &players,
+        players,
     );
     let (save, story) = match parsed {
         None => return Err(format!("save {name}: not a PC GFF V4.0 file")),
@@ -130,16 +137,26 @@ pub fn open(name: &str, remember_played: impl FnOnce(&str)) -> Result<SaveFile, 
             save.build, save.save_version
         ));
     };
-    // A save taken is the last played (`SetLastPlayedGame` at 0x00645799), and the hero's picture in its folder is
-    // copied to the character's, the copy's failure not looked at (0x006459A4).
-    remember_played(name);
-    if let Some((from, to)) = read.picture {
-        let _ = std::fs::copy(from, to);
-    }
     // `LoadGameFromSlot` (0x005DA500 at 0x005DA5D6) takes a save for unreadable where its campaign resource's name is
     // empty (`SaveGame::GetCampaignResource`): what a read that failed leaves, and what a save naming none has.
     if save.campaign.resource.is_empty() {
         return Err(format!("save {name}: it names no campaign"));
+    }
+    Ok((save, story, read.picture))
+}
+
+/// The save named by PARAGON_LOAD (`<character>/<slot>` or `own:<character>/<slot>`), opened.
+pub fn open(name: &str, remember_played: impl FnOnce(&str)) -> Result<SaveFile, String> {
+    let _phase = paragon_assets::profile::phase("savegame::open");
+    let path = paragon_assets::save::find_save(name).ok_or_else(|| format!("no save {name} in the profile"))?;
+    let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let players = format!("{}\\", paragon_assets::save::own_characters_dir().display());
+    let (save, story, picture) = parse_and_validate(name, &path, &bytes, &players)?;
+    // A save taken is the last played (`SetLastPlayedGame` at 0x00645799), and the hero's picture in its folder is
+    // copied to the character's, the copy's failure not looked at (0x006459A4).
+    remember_played(name);
+    if let Some((from, to)) = picture {
+        let _ = std::fs::copy(from, to);
     }
     Ok(SaveFile {
         name: name.to_owned(),
@@ -194,5 +211,41 @@ mod tests {
             0,
         );
         assert!(save.area("unused").is_none() && save.area("used").is_some());
+    }
+
+    /// A `.das` written from a fresh New Game (`base = None`) passes `savegame::open`'s full validation
+    /// (`save_game_read` + non-empty `campaign.resource`), while one with an empty campaign resource is rejected.
+    #[test]
+    fn new_game_das_passes_savegame_open_validation() {
+        let mut world = paragon_core::world::World::default();
+        let area = crate::save::test_support::add_area(&mut world);
+        paragon_core::game::party::membership::adopt_party(&mut world, area);
+        world.enter(area);
+        world.module_lists_mut().module_name = crate::save::campaign::SINGLE_PLAYER_MODULE.into();
+        world.module_lists_mut().current_list = Some("bhm01al_tower".into());
+
+        let captured = crate::save::capture::game_record::capture(
+            &world,
+            None,
+            &SaveTree::default(),
+            &Default::default(),
+            &|_, _| None,
+        )
+        .expect("capture");
+        let blank = paragon_assets::save::blank().expect("blank");
+        let written = captured.write_original(&blank).expect("write das");
+        let path = std::path::Path::new("Characters/Hero/Saves/Slot_1/savegame.das");
+        let (opened, _, _) =
+            parse_and_validate("own:Hero/Slot_1", path, &written.bytes, "Characters\\").expect("open valid das");
+        assert_eq!(opened.campaign.resource, crate::save::campaign::SINGLE_PLAYER_MODULE);
+        assert_eq!(opened.campaign.entry_area_list, "bhm01al_tower");
+
+        let mut no_campaign = captured;
+        no_campaign.campaign.resource.clear();
+        let broken = no_campaign.write_original(&blank).expect("write broken das");
+        let err = parse_and_validate("own:Hero/Slot_1", path, &broken.bytes, "Characters\\")
+            .err()
+            .expect("empty campaign must be rejected");
+        assert!(err.contains("it names no campaign"), "unexpected error: {err}");
     }
 }

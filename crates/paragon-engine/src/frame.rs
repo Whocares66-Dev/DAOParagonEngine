@@ -89,8 +89,13 @@ pub struct InterfaceUpdateSet;
 /// `FrameStep` (0x004025C0), called by `EclipseGame::Update` (0x00412EB0) after `FrameUpdate` and before `UpdateGUI`:
 /// the frame clock's update ([`frame_step`]), then the animation manager's from it (the script world's
 /// `step_animation`). After the mode's update and the time scale's fade, before the interface's update.
-#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FrameStepSet;
+
+/// Systems that read or mutate live area/world ECS state and are paused at the schedule level while a
+/// multi-frame world load ([`crate::world::transition::ActiveLoad`]) is in progress.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct WorldLiveSet;
 
 pub struct FrameOrderPlugin;
 
@@ -99,9 +104,14 @@ impl Plugin for FrameOrderPlugin {
         if !app.is_plugin_added::<ParagonModHostPlugin>() {
             app.add_plugins(ParagonModHostPlugin);
         }
-        app.init_resource::<Time<Frame>>()
+        app.init_resource::<Time>()
+            .init_resource::<Time<Frame>>()
             .init_resource::<Time<Animation>>()
             .init_resource::<Time<Virtual>>()
+            .configure_sets(
+                Update,
+                WorldLiveSet.run_if(not(resource_exists::<crate::world::transition::ActiveLoad>)),
+            )
             .configure_sets(
                 Update,
                 (InputDispatchSet, WorldPassSet, ModeUpdateSet, InterfaceUpdateSet).chain(),

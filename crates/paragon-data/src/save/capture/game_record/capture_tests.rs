@@ -234,3 +234,33 @@ fn loaded_hero_portrait_camera_survives_capture_and_das_resave() {
     let loaded_second = crate::savegame::parse(&second.bytes).expect("parse second");
     assert_eq!(loaded_second.hero.portrait, Some(portrait));
 }
+
+/// A fresh New Game save (no prior `base` save) must write `campaign.resource` from `ModuleLists::module_name`
+/// and `campaign.entry_area_list` from `ModuleLists::current_list` so `.das` saves can be resumed and loaded
+/// without failing `savegame::open`'s non-empty campaign check.
+#[test]
+fn new_game_capture_without_base_writes_campaign_resource_and_area_list() {
+    let mut world = World::default();
+    let area = add_area(&mut world);
+    membership::adopt_party(&mut world, area);
+    world.enter(area);
+    world.module_lists_mut().module_name = crate::save::campaign::SINGLE_PLAYER_MODULE.into();
+    world.module_lists_mut().current_list = Some("bhm01al_tower".into());
+
+    let captured = capture(
+        &world,
+        None,
+        &savegame::SaveTree::default(),
+        &Default::default(),
+        &|_, _| None,
+    )
+    .expect("new game capture");
+    assert_eq!(captured.campaign.resource, crate::save::campaign::SINGLE_PLAYER_MODULE);
+    assert_eq!(captured.campaign.entry_area_list, "bhm01al_tower");
+
+    let blank = paragon_assets::save::blank().expect("blank");
+    let written = captured.write_original(&blank).expect("das write");
+    let parsed = crate::savegame::parse(&written.bytes).expect("das parse");
+    assert_eq!(parsed.campaign.resource, crate::save::campaign::SINGLE_PLAYER_MODULE);
+    assert_eq!(parsed.campaign.entry_area_list, "bhm01al_tower");
+}
