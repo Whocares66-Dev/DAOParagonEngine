@@ -1,6 +1,9 @@
-//! The game's logic with no dependencies (#392): every rule that needs no Bevy type, device or file, ported from the
-//! exe's functions and tested alone. One folder a subsystem, named as the exe's ledger names them
-//! (dev/exe_ledger.csv); an item is named by its path, and nothing is re-exported here.
+//! Headless game-rules crate (#392): every rule ported from the exe's functions that needs no renderer, window, audio
+//! device, or file I/O. Depends only on `bevy_ecs`, `bevy_state`, and the pure/headless workspace crates
+//! (`paragon-math`, `paragon-types`, `paragon-anim`, `paragon-audio`, `paragon-camera`, `paragon-input`,
+//! `paragon-pathfinding`, `paragon-physics`, `paragon-rendering`, `paragon-video`), re-exporting extracted subsystem
+//! modules under their subsystem paths for compatibility. One folder per subsystem, named as the exe's ledger names
+//! them (`dev/exe_ledger.csv`).
 //!
 //! - [`scripting`]: the script virtual machine (compiled `.ncs` scripts run as the engine runs them) and the
 //!   engine's side of the script commands.
