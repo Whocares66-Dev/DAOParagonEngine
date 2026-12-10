@@ -94,7 +94,9 @@ const MADE: [Made; 4] = [
 
 /// An item that no one holds, of `ability`.
 fn with_ability(g: &mut Bench, ability: i32) -> u32 {
-    crate::test_support::install_item_ability_types(&mut g.w);
+    g.data
+        .ints
+        .insert((crate::tables::abi_base::ID, "abilitytype".into(), ability), 4);
     let item = g.loose("sword");
     g.data(item).ability = ability;
     item

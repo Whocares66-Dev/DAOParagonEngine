@@ -132,41 +132,22 @@ pub(crate) fn on_item_added(world: &mut World, item: u32) {
 }
 
 /// `CCCreature::AddAbility(ability, item)` (0x006A8A70): the item's ability given to a creature with the item
-/// ([`crate::game::abilities::giving`]), using `game`'s tables when they carry `abi_base` for `ability` (including
-/// during hostless save restore) and falling back to the world's installed script host otherwise.
+/// ([`crate::game::abilities::giving`]).
 fn add_ability_in(game: &mut Game<'_>, creature: u32, ability: i32, item: u32) {
-    if crate::game::abilities::held::AbilityType::of_ability(game.tables(), ability).is_some() {
-        crate::game::abilities::giving::add_ability(
-            game,
-            creature,
-            ability,
-            Some(item),
-            crate::game::abilities::giving::Acquisition::Live,
-        );
-    } else {
-        game.world.with_script_host(|f| {
-            crate::game::abilities::giving::add_ability(
-                &mut f.game,
-                creature,
-                ability,
-                Some(item),
-                crate::game::abilities::giving::Acquisition::Live,
-            );
-        });
-    }
+    crate::game::abilities::giving::add_ability(
+        game,
+        creature,
+        ability,
+        Some(item),
+        crate::game::abilities::giving::Acquisition::Live,
+    );
 }
 
 /// `CCCreature::RemoveAbility(ability, tag, flag)` (0x006A8A40): the item ability taken in the mode `how`
 /// ([`crate::game::abilities::giving`]).
 fn remove_ability_in(game: &mut Game<'_>, creature: u32, ability: i32, tag: &str, how: Removal) {
     let kind = crate::game::abilities::held::AbilityType::Item;
-    if crate::game::abilities::held::AbilityType::of_ability(game.tables(), ability).is_some() {
-        crate::game::abilities::giving::remove_ability(game, creature, ability, kind, tag, how);
-    } else {
-        game.world.with_script_host(|f| {
-            crate::game::abilities::giving::remove_ability(&mut f.game, creature, ability, kind, tag, how);
-        });
-    }
+    crate::game::abilities::giving::remove_ability(game, creature, ability, kind, tag, how);
 }
 
 /// The interface's instance of an item ability made or given its item (`CreatureAbilities::AddOrUpdateInstance`

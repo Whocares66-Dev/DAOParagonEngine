@@ -180,9 +180,9 @@ pub(crate) fn call_counted(w: &mut World, caller: u32, command: u16, cells: &[Va
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     machine.caller = caller;
-    machine
-        .run(&script, &mut crate::scripting::delivery::functions(w))
-        .unwrap();
+    w.with_installed_tables(|f| {
+        machine.run(&script, f).unwrap();
+    });
     machine.stack().to_vec()
 }
 
