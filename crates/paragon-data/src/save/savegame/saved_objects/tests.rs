@@ -352,7 +352,7 @@ fn update_saved_death(world: &mut World, id: u32, now: f64) -> Vec<paragon_core:
     }
     let frame_ms = ((now - world.clock().now) * 1000.0) as f32;
     world.clock_mut().now = now;
-    update_creatures(&mut functions(world), frame_ms, false, &OpenHost, &mut |_, _| {});
+    update_creatures(&mut functions(world).game, frame_ms, false, &OpenHost, &mut |_, _| {});
     world.mod_core_events_mut().take_creature_died()
 }
 
@@ -561,7 +561,7 @@ fn load_from_struct_0x0074a890_sizes_before_the_gender() {
         ..Default::default()
     };
     let mut f = functions(&mut world);
-    f.game.tables = Some(&Heights);
+    f.game.tables = &Heights;
     apply_creature(&mut f, id, &saved);
     assert_eq!(world.creature(id).unwrap().identity.gender, 2);
     assert_eq!(
@@ -740,8 +740,8 @@ fn the_quick_bars_come_back_by_bar_and_number() {
     // Greyed on the current bar (1): the has-item test, first of CanUseAbility's, whatever the tables.
     let usable = {
         let mut f = functions(&mut world);
-        f.game.tables = Some(&ItemAbility);
-        paragon_core::gui::quickbar::quickslot_usable(&mut f, hero, 7)
+        f.game.tables = &ItemAbility;
+        paragon_core::gui::quickbar::quickslot_usable(&mut f.game, hero, 7)
     };
     assert_eq!(usable, Err(Some(paragon_core::game::abilities::gate::REASON_NO_ITEM)));
     // Written back with its copies (the writer 0x0062B1E0), the slot number always.

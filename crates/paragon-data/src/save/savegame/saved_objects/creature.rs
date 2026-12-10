@@ -251,7 +251,7 @@ fn restore_fields(game: &mut Game<'_>, id: u32, c: &SavedCreature) {
         m.appearance = kind;
         // Sized before the saved gender is set (`SizeFromAprBase` 0x00748A40 at 0x0074A8F7, `SetGender` at 0x0074A99A
         // below): the height is the gender's the creature had before the load, its template's.
-        let data = game.tables();
+        let data = game.tables;
         paragon_core::world::creature::appearance::size_from_apr_base(game.world, data, id);
     }
     game.world.set_gore(id, c.appearance.gore); // CALL 0x0074A9D1
@@ -299,7 +299,7 @@ fn restore_fields(game: &mut Game<'_>, id: u32, c: &SavedCreature) {
                 // the race goes through it (the template's Race, the save's 0x404C above, SetCreatureRace), and the save's
                 // race is set before the appearance is loaded (CCCreature.cpp:13432-13436 before :13485).
                 let from_race = data
-                    .and_then(|d| d.m2da_int(RACES_TABLE, "Appearance", cd.identity.race, ""))
+                    .m2da_int(RACES_TABLE, "Appearance", cd.identity.race, "")
                     .filter(|&t| t != 0);
                 cd.original_appearance = Some(from_race.unwrap_or(kind));
             }

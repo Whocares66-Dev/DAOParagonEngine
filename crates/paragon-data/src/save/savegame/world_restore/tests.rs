@@ -52,7 +52,7 @@ fn the_original_appearance_is_derived_from_the_race_when_the_save_has_none() {
             ..Default::default()
         };
         let mut f = paragon_core::scripting::delivery::functions(&mut world);
-        f.game.tables = Some(&Races);
+        f.game.tables = &Races;
         apply_creature(&mut f, id, &saved);
         world.creature(id).unwrap().original_appearance
     };

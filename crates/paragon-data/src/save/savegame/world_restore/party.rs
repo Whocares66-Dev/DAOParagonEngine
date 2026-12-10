@@ -128,13 +128,13 @@ pub(super) fn read_party(f: &mut Functions<'_>, install: &paragon_assets::Index,
     super::restore_party_settings(f.game.world, &save.party);
     // The party's names (`CCParty::SetHero` 0x00630240): refreshed here after the hero's saved stats are restored
     // so the hero's first name and surname (`LastName` in `background_defaults.gda`) resolve properly (DAOLib #328).
-    paragon_core::game::party::names::set_hero(f.game.world, f.game.tables(), hero);
+    paragon_core::game::party::names::set_hero(f.game.world, f.game.tables, hero);
     // The party's tracking is not saved (party +0x414/+0x428/+0x42C): a load recomputes it through the restore's
     // own path. Each creature's restore (0x006BE980) calls SetFollowerState at 0x006BEAA1, and states 1 and 7 reach
     // 0x00637560, whose call at 0x006377AD recomputes; each ability is then re-added by AddAbility (0x0071EAC0),
     // whose call at 0x0071EB7F recomputes (DAOLib dev/COMBAT.md, "When 0x00631F30 runs", COMBAT.md:114 on,
     // f437faf). Paragon restores members and abilities directly, so the one refresh comes here, after both.
-    paragon_core::game::combat::perception::refresh_survival(f.game.world, f.game.tables());
+    paragon_core::game::combat::perception::refresh_survival(f.game.world, f.game.tables);
     // Before the window's log is up (a load at start): said on the console.
     for line in f.game.take_printed() {
         eprintln!("load: {line}");

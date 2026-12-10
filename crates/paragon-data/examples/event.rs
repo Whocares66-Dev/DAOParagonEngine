@@ -168,7 +168,7 @@ fn main() {
     let tables = Tables(&index);
     for step in 0..20 {
         world.clock_mut().now = f64::from(step) * 0.5;
-        let done = dispatch(&mut world, &mut scripts, Some(&tables));
+        let done = dispatch(&mut world, &mut scripts, &tables);
         for line in &done.log {
             println!("log: {line}");
         }

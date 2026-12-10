@@ -180,7 +180,7 @@ fn every_placeable_struct_is_written_as_it_was_read() {
             let mut lists = Lists::default();
             {
                 let mut f = paragon_core::scripting::delivery::functions(&mut world);
-                f.game.tables = Some(&data);
+                f.game.tables = &data;
                 data.with_template_fields(&format!("{template}.utp"), &mut |s| read_fields(&mut f.game, p, s));
                 load_from_struct(&mut f.game, p, &source, &mut lists);
             }

@@ -314,7 +314,7 @@ fn an_area_of_effect_round_trips() {
 
     let (mut again, area2) = party_area();
     let mut f = functions(&mut again);
-    f.game.tables = Some(&Persistent);
+    f.game.tables = &Persistent;
     let id = savegame::area_overlay::restore_aoe(&mut f, area2, &saved);
     assert_eq!(id, aoe);
     let o = again.get(id).unwrap();

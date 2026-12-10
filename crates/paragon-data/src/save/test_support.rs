@@ -237,7 +237,7 @@ pub(super) fn with_install_data<T>(
 ) -> T {
     let data = crate::install_data::InstallData::new(install, None);
     let mut f = paragon_core::scripting::delivery::functions(world);
-    f.game.tables = Some(&data);
+    f.game.tables = &data;
     call(&mut f)
 }
 
@@ -269,7 +269,7 @@ pub(super) fn world_from_save(
         super::campaign::world_of_campaign(game, install, &super::profile::profile_file(), &data, |world| {
             let files = crate::plot_files::read_plot_files(install).map_or_else(|_| Vec::new(), |read| read.files);
             let mut f = paragon_core::scripting::delivery::functions(world);
-            f.game.tables = Some(&data);
+            f.game.tables = &data;
             paragon_core::world::plots::saves::load_plot_resources(&mut f.game, files);
         });
     let data = crate::install_data::InstallData::new(install, Some(talks));
@@ -287,7 +287,7 @@ pub(super) fn world_from_save(
         |world, call| {
             let mut f = paragon_core::scripting::delivery::functions(world);
             f.game.scripts = Some(&mut scripts);
-            f.game.tables = Some(&data);
+            f.game.tables = &data;
             call(&mut f);
         },
     );

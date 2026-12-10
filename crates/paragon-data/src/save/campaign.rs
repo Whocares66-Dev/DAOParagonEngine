@@ -53,7 +53,7 @@ pub fn hero_template_script(
     // loaded: its melee rings built (#589: a hero with none could never be struck in melee). A save's or an import's
     // record laid over the hero after this ends its load again (world_restore.rs, `restore_hero`).
     let mut f = paragon_core::scripting::delivery::functions(world);
-    f.game.tables = Some(data);
+    f.game.tables = data;
     paragon_core::world::creature::model_loaded::on_created(&mut f.game, hero);
     for line in f.game.take_printed() {
         info!("script: {line}");

@@ -213,7 +213,7 @@ pub fn ask_ignoring_gate(world: &mut World, what: SaveAsk) -> bool {
 fn raise_module_presave(world: &mut World) {
     rules::with_scripts(world, |w, install, cache, _| {
         crate::scripting::with_world_functions(w, install, cache, None, |f| {
-            paragon_core::save::ask::raise_module_presave(f)
+            paragon_core::save::ask::raise_module_presave(&mut f.game)
         });
     });
 }

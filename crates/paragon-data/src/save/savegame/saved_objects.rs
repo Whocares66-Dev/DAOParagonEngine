@@ -75,7 +75,7 @@ pub fn apply_saved(f: &mut Functions<'_>, id: u32, saved: &SavedObject) {
             crate::save::map_notes::set_map_note(f.game.world.waypoint_mut(id), w.map_note);
         }
         SavedObject::Store(s) => {
-            let template = f.game.tables.and_then(|d| d.store_template(&s.template));
+            let template = f.game.tables.store_template(&s.template);
             apply_store(f, id, template.as_ref(), s);
         }
     }

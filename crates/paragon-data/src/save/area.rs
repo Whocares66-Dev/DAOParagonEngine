@@ -531,7 +531,7 @@ mod tests {
         );
         let pick_lock = |world: &paragon_core::world::World| world.placeable(p).unwrap().lock.pick_lock;
         crate::save::test_support::with_install_data(&mut world, &install, |f| {
-            let d = f.game.tables();
+            let d = f.game.tables;
             assert!(d.with_template_fields("genip_door_tev_lrg_r.utp", &mut |s| {
                 paragon_core::world::objects::placeable::saved::read_fields(&mut f.game, p, s);
             }));
