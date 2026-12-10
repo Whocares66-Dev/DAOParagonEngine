@@ -493,10 +493,11 @@ fn a_melee_approach_barred_by_its_own_target_asks_its_spot_again_each_time() {
         }
         g
     };
-    let run = |spot_on_retry: Option<Vec2>| {
+    let run = |retry_spots: &[Option<Vec2>]| {
         let (mut w, c, p) = use_fixture(ObjectType::Creature, Vec3::new(1.25, 0.25, 0.0), |t| use_of(t, 0.0));
         let mut host = Bare {
             spot: Some(Vec2::new(2.0, 0.25)),
+            retry_spot: Some(retry_spots[0]),
             ..Bare::default()
         };
         let mut grid = barred();
@@ -515,19 +516,138 @@ fn a_melee_approach_barred_by_its_own_target_asks_its_spot_again_each_time() {
             if let Some(renew_ms) = respot {
                 assert_eq!(renew_ms, crate::game::approach::USE_SPOT_RENEW_MS);
                 retries += 1;
-                host.spot = spot_on_retry;
+                let next = retry_spots[retries % retry_spots.len()];
+                host.retry_spot = Some(next);
             }
             if w.finished(c) {
                 break;
             }
         }
-        (w, c, p, retries)
+        (w, c, p, host, retries)
     };
-    let (mut w, c, p, retries) = run(Some(Vec2::new(2.0, 0.25)));
+    let (mut w, c, p, host, retries) = run(&[Some(Vec2::new(2.0, 0.75)), Some(Vec2::new(2.0, 0.25))]);
     assert_eq!(w.path_blocker(c), Some(p), "the target bars the path");
     assert!(retries >= 2, "asked again on each -9: {retries}");
     assert!(ended(&mut w, c).is_empty(), "the walk goes on");
-    let (mut w, c, _, retries) = run(None);
+    // Distinct barred retry spots preserve vanilla `skip_primary = true` without triggering the near-side fallback.
+    let retries_asked = host.spot_retries.borrow();
+    assert!(!retries_asked[0], "initial ask uses skip_primary = false");
+    assert!(
+        retries_asked[1..].iter().all(|&r| r),
+        "distinct retry spots never fall back: {retries_asked:?}"
+    );
+    let (mut w, c, _, _, retries) = run(&[Some(Vec2::new(2.0, 0.75)), None]);
     assert_eq!(retries, 1);
     assert_eq!(ended(&mut w, c), [(USE_OBJECT, crate::game::swing::NO_SPACE)]);
+}
+
+/// Sloth-door facing-plane crossing livelock (#603): when `ApproachMelee`'s barred retry (`skip_primary = true`)
+/// returns the exact same barred spot (`!use_spot_moved`), fall back to `skip_primary = false` (near side) so the
+/// hero recovers the reachable spot and opens the door.
+#[test]
+fn a_barred_retry_repeating_the_same_spot_falls_back_to_near_side_and_opens_the_door() {
+    let mut grid = open_ground();
+    for row in 0..20 {
+        grid.set_kind(row, 12, if (9..=11).contains(&row) { 7 } else { 8 });
+    }
+    let (mut w, c, door) = use_fixture(ObjectType::Creature, Vec3::new(1.25, 0.25, 0.0), |t| use_of(t, 0.0));
+    w.placeable_mut(door).unwrap().base_type = Some(crate::world::objects::door::DOOR_BASE_TYPE);
+    // Undrawn creature so `step_undrawn` advances it along the recovered SW path into `UseObject`.
+    crate::world::objects::scene::set_visible(
+        &mut crate::scripting::delivery::functions(&mut w).game,
+        c,
+        false,
+        0.0,
+        0.0,
+    );
+    crate::world::objects::scene::set_visibility_immediate(&mut w, c, false);
+
+    let barred_ne = Vec2::new(2.0, 0.25);
+    let reachable_sw = Vec2::new(0.5, 0.25);
+    let mut host = Bare {
+        spot: Some(barred_ne),
+        retry_spot: Some(Some(barred_ne)),
+        ..Bare::default()
+    };
+
+    // Tick 0: first_run asks `skip_primary = false` -> picks NE (barred immediately on a flat grid), and its first
+    // retry repeats NE on both sides. Then simulate crossing the door's facing plane so `skip_primary = false` now
+    // returns reachable SW while `skip_primary = true` still repeats barred NE.
+    step_with(&mut w, &mut host, c, 0.0, Some(&mut grid), Some(&COVERING));
+    host.spot_retries.borrow_mut().clear();
+    host.spot = Some(reachable_sw);
+
+    let mut saw_fallback = false;
+    for i in 1..120 {
+        step_with(&mut w, &mut host, c, i as f32 * 0.05, Some(&mut grid), Some(&COVERING));
+        if let Some(SubAction::ApproachMelee(step)) = steps(&w, c).first()
+            && step.spot.xy() == reachable_sw
+            && !saw_fallback
+        {
+            assert_eq!(step.renew_ms, crate::game::approach::USE_SPOT_RENEW_MS);
+            saw_fallback = true;
+        }
+        if w.finished(c) {
+            break;
+        }
+    }
+    assert!(saw_fallback, "barred retry fell back to reachable SW spot");
+    assert_eq!(
+        *host.spot_retries.borrow(),
+        vec![true, false],
+        "barred retry asks skip_primary = true (repeats NE) then falls back to skip_primary = false (SW)"
+    );
+    assert_eq!(ended(&mut w, c), [(USE_OBJECT, SUCCESSFUL)], "door opened");
+}
+
+/// When a barred walk under way retries and both `skip_primary = true` and `skip_primary = false` repeat the exact
+/// same barred spot, `FinishDirectPath` (0x00A62C30) truncates the controller's path to `[held, held]` (`next = 1`) on
+/// the barred tick and `renew_ms` is left unreset so the 1500 ms timer still expires (#603).
+#[test]
+fn a_barred_retry_repeating_same_spot_on_both_sides_keeps_renew_timer_and_finishes_direct_path() {
+    let mut grid = open_ground();
+    for row in 0..20 {
+        grid.set_kind(row, 12, if (9..=11).contains(&row) { 7 } else { 8 });
+    }
+    let (mut w, c, door) = use_fixture(ObjectType::Creature, Vec3::new(1.25, 0.25, 0.0), |t| use_of(t, 0.0));
+    let barred_ne = Vec2::new(2.0, 0.25);
+    let mut host = Bare {
+        spot: Some(barred_ne),
+        retry_spot: Some(Some(barred_ne)),
+        ..Bare::default()
+    };
+
+    // Start the approach (tick 0 queues a Search::Respot with calls = 0). Advance `calls` to 1 and place an active
+    // multi-waypoint path on the controller (as after an earlier `Answer::Searching` / partial leg), so tick 1 runs
+    // the non-first search call that returns `Answer::Barred` and triggers `HoldAtWaypoint` + `StopMovement(false)` +
+    // `FinishDirectPath` (0x007A9130 / 0x007AA560).
+    step_with(&mut w, &mut host, c, 0.0, Some(&mut grid), Some(&COVERING));
+    if let Some(SubAction::ApproachMelee(step)) = w
+        .orders_mut(c)
+        .and_then(|o| o.sub_actions.entries_mut().first_mut())
+        .map(|e| &mut e.action)
+        && let Some(search) = step.walk.searching.as_mut()
+    {
+        search.calls = 1;
+    }
+    let held = Vec3::new(0.4, 0.0, 0.0);
+    host.controller.path = vec![Vec3::ZERO, held, Vec3::new(0.8, 0.0, 0.0)];
+    host.controller.next = 1;
+
+    step_with(&mut w, &mut host, c, 0.05, Some(&mut grid), Some(&COVERING));
+    assert_eq!(w.path_blocker(c), Some(door), "search hit the barred door");
+    let Some(SubAction::ApproachMelee(step)) = steps(&w, c).first() else {
+        panic!("ApproachMelee must remain active");
+    };
+    assert!(
+        step.renew_ms < crate::game::approach::USE_SPOT_RENEW_MS,
+        "same-spot retry must not reset renew_ms (got {})",
+        step.renew_ms
+    );
+    assert_eq!(
+        host.controller.path,
+        vec![held, held],
+        "FinishDirectPath on barred tick"
+    );
+    assert_eq!(host.controller.next, 1, "FinishDirectPath sets next = 1");
 }

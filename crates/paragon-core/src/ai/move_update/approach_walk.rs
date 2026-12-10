@@ -183,9 +183,7 @@ pub fn walk<N>(approach: &mut Approach, cx: MoveCx<'_, '_, N>, goal: Vec2, flag:
                 // 0x007A9450): the walker goes on to it, and no farther, until the new path comes; a later call leaves
                 // the walker alone.
                 if let Some(held) = held {
-                    cx.walker.path.clear();
-                    cx.walker.path.extend_from_slice(&[held, held]);
-                    cx.walker.next = 1;
+                    cx.walker.finish_direct_path(held);
                 }
                 return Walk::Going(None);
             }

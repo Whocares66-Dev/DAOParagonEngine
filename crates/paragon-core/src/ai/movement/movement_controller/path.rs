@@ -53,4 +53,12 @@ impl<N> MovementController<N> {
     pub fn hold_at_waypoint(&self) -> Option<Vec3> {
         self.path.get(self.next.min(self.path.len().saturating_sub(1))).copied()
     }
+
+    /// `MovementPath::FinishDirectPath` (0x00A62C30): replaces the path with the held waypoint twice and sets `next` to
+    /// 1 so the creature finishes walking only to that waypoint while a replacement search runs.
+    pub fn finish_direct_path(&mut self, held: Vec3) {
+        self.path.clear();
+        self.path.extend([held, held]);
+        self.next = 1;
+    }
 }

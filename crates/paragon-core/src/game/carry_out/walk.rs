@@ -146,12 +146,24 @@ pub enum Walking {
 
 /// What a walk's run came to, for its step to answer: going on, at its goal (the step done), failed with a status, or
 /// with no path (a 6 or a 5 the step answers itself: a use's spot asked again, any other a failure).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Walked {
     GoingOn,
     Arrived,
     Failed(i32),
+    /// `MoveUpdate` (0x007A9130, `result == 6`): barred by a placeable; `HoldAtWaypoint` and `StopMovement(false)`
+    /// have already run, carrying the held waypoint for `ApproachMelee`'s `FinishDirectPath` (0x00A62C30).
+    Barred(Option<Vec3>),
     NoPath,
+}
+
+/// `MoveUpdate` (0x007A9130, `result == 6`): holds the current waypoint (`HoldAtWaypoint` 0x00A62BC0) and clears the
+/// path without stopping movement (`StopMovement(false)`).
+fn barred_path<N>(host: &mut dyn CommandHost<N>) -> Walked {
+    let w = host.controller_mut();
+    let held = w.hold_at_waypoint();
+    w.stop_movement(false);
+    Walked::Barred(held)
 }
 
 impl Walk {
@@ -300,10 +312,7 @@ pub(super) fn step_search<N>(
         // only once the search's legs are under way, which is the call its path comes on). A walked path holds its last
         // waypoint; a walker with no path holds nothing and stands.
         if let Some(held) = held {
-            let w = host.controller_mut();
-            w.path.clear();
-            w.path.extend([held, held]);
-            w.next = 1;
+            host.controller_mut().finish_direct_path(held);
         }
         // Vector 2, the standing count's last place, is the creature's place (0x007A9460).
         walk.stall.placed(here.xy());
@@ -323,7 +332,8 @@ pub(super) fn step_search<N>(
         // The 4 is above. A 1 at the head is not met here: a fresh search's first call cleared the walker's search (its
         // stop, `MovementPath::Clear`).
         Answer::Searching | Answer::Found => return Walked::GoingOn,
-        Answer::Barred(_) | Answer::NoPath => return Walked::NoPath,
+        Answer::Barred(_) => return barred_path(host),
+        Answer::NoPath => return Walked::NoPath,
     };
     let (goal, (most, least)) = (search.goal, search.range);
     match search.kind {
@@ -402,7 +412,8 @@ pub(super) fn grow_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
             Some(Walked::GoingOn)
         }
         Answer::Found => None,
-        Answer::Barred(_) | Answer::NoPath => Some(Walked::NoPath),
+        Answer::Barred(_) => Some(barred_path(host)),
+        Answer::NoPath => Some(Walked::NoPath),
     }
 }
 

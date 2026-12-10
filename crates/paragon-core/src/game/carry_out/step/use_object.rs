@@ -205,7 +205,11 @@ fn answer<N>(
         Walked::GoingOn => Answer::GoingOn,
         Walked::Arrived => Answer::Done,
         Walked::Failed(status) => Answer::Failed(status),
-        Walked::NoPath => respot_barred(cx, host, step),
+        Walked::Barred(held) => respot_barred(cx, host, step, held),
+        Walked::NoPath => {
+            step.walk.let_go(cx.game.world, host);
+            Answer::Failed(cx.game.world.no_path_status(cx.object))
+        }
     }
 }
 
@@ -374,7 +378,12 @@ fn later_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
 /// succeeds, 0x007A6D82) starts on the next update. Asked on every such -9 (a spot behind barred again asks again), int
 /// 3 set to 1500 (0x007AA846); no spot is -5 (0x007AA822 `JZ 0x007aa654`). Any other fails the command with -9 and the
 /// blocker or -4, a walk under way stopping where it is.
-fn respot_barred<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut ApproachMelee) -> Answer {
+fn respot_barred<N>(
+    cx: &mut StepCx<'_, '_>,
+    host: &mut dyn CommandHost<N>,
+    step: &mut ApproachMelee,
+    held: Option<Vec3>,
+) -> Answer {
     let object = cx.object;
     let target = step.target;
     let here = host.here();
@@ -391,12 +400,30 @@ fn respot_barred<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step
         // The blocker is a placeable (`CCCreature::PathBlocker` 0x006A7E10 answers no other object), so the spot asked
         // again is the placeable's own: the base slot (`CCObject::MeleeRingSpot` 0x0069A0E0) is never asked here.
         let eye = user_eye(cx.game.world, object);
-        let Some(spot) = host.use_spot(g, cx.game.world, target, here, step.personal_space, eye, true, &probe) else {
+        // Preserves 100% of vanilla `ApproachMelee` (0x007AA560) whenever `skip_primary` (retry=true) finds a
+        // different spot. If the actor crossed the door's facing plane mid-search, `skip_primary` repeats the exact
+        // barred spot (`!use_spot_moved`), trapping the 1500 ms timer in a livelock (#603): fall back to
+        // `skip_primary = false` (near side), and if even that repeats the barred spot leave `renew_ms` unreset so
+        // the normal 1500 ms re-ask still fires.
+        let Some(mut spot) = host.use_spot(g, cx.game.world, target, here, step.personal_space, eye, true, &probe)
+        else {
             step.walk.let_go(cx.game.world, host);
             return Answer::Failed(crate::game::swing::NO_SPACE);
         };
+        let mut moved = approach::use_spot_moved(step.spot.xy(), spot);
+        if !moved
+            && let Some(near) = host.use_spot(g, cx.game.world, target, here, step.personal_space, eye, false, &probe)
+        {
+            spot = near;
+            moved = approach::use_spot_moved(step.spot.xy(), spot);
+        }
         step.spot = spot.extend(use_spot_floor(cx, target, spot));
-        step.renew_ms = approach::USE_SPOT_RENEW_MS;
+        if moved {
+            step.renew_ms = approach::USE_SPOT_RENEW_MS;
+        }
+        if let Some(held) = held {
+            host.controller_mut().finish_direct_path(held);
+        }
         step.walk.searching = Some(Searching::new(Search::Respot, spot.extend(0.0), (0.0, 0.0)));
         return Answer::GoingOn;
     }

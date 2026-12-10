@@ -161,7 +161,7 @@ pub(super) fn answer<N>(
         Walked::GoingOn => Answer::GoingOn,
         Walked::Arrived => Answer::Done,
         Walked::Failed(status) => Answer::Failed(status),
-        Walked::NoPath => {
+        Walked::NoPath | Walked::Barred(_) => {
             walk.let_go(cx.game.world, host);
             Answer::Failed(cx.game.world.no_path_status(cx.object))
         }

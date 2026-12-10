@@ -23,6 +23,10 @@ pub(crate) struct Bare {
     pub(crate) drew: Vec<(CommandData, Option<i32>)>,
     /// The use spot it finds for any placeable: none by default.
     pub(crate) spot: Option<Vec2>,
+    /// Optional override returned by `use_spot` when `retry` is true (`skip_primary = true`), plus a log of the
+    /// `retry` flags asked.
+    pub(crate) retry_spot: Option<Option<Vec2>>,
+    pub(crate) spot_retries: std::cell::RefCell<Vec<bool>>,
     /// The radius the last use spot was asked with.
     pub(crate) asked_radius: std::cell::Cell<Option<f32>>,
     /// Whether it has the combat movement tree's strafe leaves.
@@ -132,11 +136,16 @@ impl CommandHost<()> for Bare {
         _: Vec3,
         radius: f32,
         _: f32,
-        _: bool,
+        retry: bool,
         _: &crate::world::placement::SafeProbe,
     ) -> Option<Vec2> {
         self.asked_radius.set(Some(radius));
-        self.spot
+        self.spot_retries.borrow_mut().push(retry);
+        if retry && let Some(over) = self.retry_spot {
+            over
+        } else {
+            self.spot
+        }
     }
     fn jump_spot(
         &self,
