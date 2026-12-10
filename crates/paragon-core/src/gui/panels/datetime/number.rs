@@ -9,16 +9,20 @@ pub fn format_float(args: &str) -> String {
     format_number(crate::scripting::strings::wcstoul(decimals) as i32, number)
 }
 
+/// The default separators for the movies' `FormatFloat`.
+pub(super) fn format_number(decimals: i32, text: &str) -> String {
+    format_localized_number(decimals, text, [',', '.'])
+}
+
 /// The movies' `FormatFloat` ("<decimals> <number>", `GuiFSCommand::FormatFloat` 0x0051D4B0 →
 /// `DateTimeLocalization::FormatNumber` 0x00620680): the number's text through Win32 `GetNumberFormatW` with
 /// `NumDigits` the decimals, the thousands grouped by 3 with the locale's separator, a leading zero and a leading
-/// minus. The system rounds the decimal text half away from zero, so 44.5 at no decimals is "45" (a binary float
-/// formatted, as Rust does, ties to even: "44"). The separators are the datetimelocalization table's (162) row for the
-/// options' language; Paragon has only "en-us" (`,` and `.`), the engine's own fall-back row. Text `GetNumberFormatW`
-/// refuses (not digits with one point and an optional minus) gives an empty answer (the output left as it was). The
+/// minus. The system rounds the decimal text half away from zero, so 44.5 at no decimals is "45".
+/// The separators are the first characters of the locale's ThousandSeparator and DecimalSeparator cells.
+/// Text `GetNumberFormatW` refuses gives an empty answer (the output left as it was). The
 /// rounding and the minus are the system's own, KERNEL32's `GetNumberFormatW` (called at 0x0062080F, with no options,
 /// so nothing drops a minus; inferred: that the minus of a result rounded to zero stays).
-pub(super) fn format_number(decimals: i32, text: &str) -> String {
+pub fn format_localized_number(decimals: i32, text: &str, [thousands, decimal]: [char; 2]) -> String {
     let (negative, digits) = text.strip_prefix('-').map_or((false, text), |t| (true, t));
     let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
     let all_digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
@@ -54,10 +58,10 @@ pub(super) fn format_number(decimals: i32, text: &str) -> String {
     }
     let zeros = std::iter::repeat_n(b'0', decimals - fraction.len());
     for (i, digit) in leading.into_iter().chain(rounded).chain(zeros).enumerate() {
-        if i == whole_len {
-            out.push('.');
-        } else if i > 0 && i < whole_len && (whole_len - i).is_multiple_of(3) {
-            out.push(',');
+        if i == whole_len && decimal != '\0' {
+            out.push(decimal);
+        } else if thousands != '\0' && i > 0 && i < whole_len && (whole_len - i).is_multiple_of(3) {
+            out.push(thousands);
         }
         out.push(char::from(digit));
     }

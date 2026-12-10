@@ -14,8 +14,7 @@ use crate::ui::gui::SharedTree;
 use crate::world::level::{GameDir, Install};
 use bevy::prelude::*;
 
-/// Startup: the content manager's installed list from the add-in manager's records. No settings file, or one that fails
-/// to parse, leaves the list empty, as the exe's load does.
+/// Refresh the journal’s installed and available content from the profile at startup.
 pub(crate) fn start(
     tree: Res<SharedTree>,
     install: Option<Res<Install>>,
@@ -25,16 +24,15 @@ pub(crate) fn start(
     let (Some(install), Some(game), Some(talks)) = (install, game, talks) else {
         return;
     };
-    let dates = crate::ui::datetime::dates(&install.0, &talks);
-    let date_pattern = crate::ui::datetime::date_pattern(&install.0);
-    let records = paragon_data::add_ins::records(&install.0, &game.0, |date| {
-        paragon_core::gui::panels::datetime::parse_release_date(date, &dates, &date_pattern)
+    let locale = paragon_assets::language().to_ascii_lowercase();
+    let (dates, date_pattern, separators) = crate::ui::datetime::content_formats(&install.0, &talks, &locale);
+    let release_date =
+        |date: &str| paragon_core::gui::panels::datetime::parse_release_date(date, &dates, &date_pattern);
+    let records = paragon_data::add_ins::records(&install.0, &game.0, release_date).unwrap_or_default();
+    let offers = paragon_assets::profile_folder().map_or_else(Vec::new, |profile| {
+        paragon_data::add_ins::load_offers(&profile, &locale, release_date, separators, |name| install.0.has(name))
     });
-    let Some(records) = records else {
-        return;
-    };
-    info!("content manager: {} add-ins installed", records.len());
-    tree.lock().content.update_installed_content_list(&records);
+    tree.lock().content.refresh_offline(&records, &offers);
 }
 
 /// Messages sent by `prccontentmanager.gfx` for installed add-ins (`AddInEnable`, `AddInDisable`, `SetAddInSeen`).

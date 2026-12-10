@@ -3,6 +3,10 @@
 //! (`Online::ParseReleaseDate` 0x004AA890, called by `ParseAddInItem` 0x005F65C0), its folder looked for
 //! (`FindAddInFolder` 0x005F0A90), and the load's rules applied (core's `app::add_ins::load_add_ins`).
 
+mod offers;
+
+pub use offers::load_offers;
+
 use std::path::Path;
 
 use paragon_core::app::add_ins::{AddInFolder, AddInRecord, DEFAULT_IMAGE};

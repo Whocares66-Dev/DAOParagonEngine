@@ -10,10 +10,8 @@
 //! download is under way, so that list stays empty; no entitlement comes back (`ParseEntitlementListResponse`
 //! 0x0049E6D0).
 //!
-//! Left: the offers' list (`UpdateOfferList` 0x004AFAE0), which the offer manager makes from the settings' offers.xml
-//! (`OfferManager::LoadOffers` 0x004A3D40, in its constructor 0x004A48C0): offers.xml is not ported yet (#572), so the
-//! list is empty and `DirtyOfferCount` stays 0. The array members of an entry (`PreRequisites`,
-//! `PreRequisiteMicroContentIDs`, `PreRequisiteTitles`), whose text no movie reads, answer nothing.
+//! Local offers come from the profile's offers.xml (`OfferManager::LoadOffers` 0x004A3D40).
+//! The prerequisite and product arrays use SmartData's NoMemberLookup.
 
 use crate::app::add_ins::AddInRecord;
 
@@ -116,11 +114,62 @@ impl InstalledContent {
     }
 }
 
+/// An offline `PRCOffer` (0x004AD8E0) and the add-ins it provides.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Offer {
+    pub id: String,
+    pub title: String,
+    pub release_date: String,
+    pub version: String,
+    pub publisher: String,
+    pub rating: String,
+    pub rating_description: String,
+    pub description: String,
+    pub image: String,
+    pub price: i32,
+    pub presentation_flags: i32,
+    pub bioware: bool,
+    pub meets_requirements: bool,
+    pub game_version: String,
+    pub file_size: String,
+    pub add_in_uids: Vec<String>,
+}
+
+impl Offer {
+    fn get(&self, unique_id: i32, member: &str) -> Option<String> {
+        use super::openers::flag;
+        let text = match member {
+            "UniqueId" => return Some(unique_id.to_string()),
+            "DirtyFlags" => return Some(NEW_CONTENT_DIRTY_FLAGS.to_string()),
+            "DetailsViewed" | "Languages" => "0",
+            "BioWareContent" => return Some(flag(self.bioware)),
+            "MeetsRequirements" => return Some(flag(self.meets_requirements)),
+            "GameVersion" => &self.game_version,
+            "ID" => &self.id,
+            "Title" => &self.title,
+            "ReleaseDate" => &self.release_date,
+            "Version" => &self.version,
+            "Publisher" => &self.publisher,
+            "Rating" => &self.rating,
+            "RatingDescription" => &self.rating_description,
+            "Description" => &self.description,
+            "Image" => &self.image,
+            "Price" => return Some(self.price.to_string()),
+            "PresentationFlags" => return Some(self.presentation_flags.to_string()),
+            "Comments" => "",
+            "FileSize" => &self.file_size,
+            _ => return None,
+        };
+        Some(text.to_owned())
+    }
+}
+
 /// The content manager's attributes (`ContentManager`, 0x004AE9B0).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ContentManager {
     /// `PRCInstalledContentList` (+0x88).
     pub installed: Vec<InstalledContent>,
+    offers: Vec<(i32, Offer)>,
     /// `PRCContent::s_nextId`: the next content's `UniqueId`, a static the exe starts at 0.
     next_id: i32,
     /// `WalletBalance` (+0x18C) and `PurchasePrice` (+0x19C).
@@ -155,6 +204,7 @@ impl Default for ContentManager {
     fn default() -> Self {
         Self {
             installed: Vec::new(),
+            offers: Vec::new(),
             next_id: 0,
             wallet_balance: WALLET_BALANCE_DEFAULT,
             purchase_price: 0,
@@ -175,6 +225,12 @@ impl Default for ContentManager {
 }
 
 impl ContentManager {
+    /// The offline startup refresh (0x004B0660) assigns installed row IDs before offer row IDs.
+    pub fn refresh_offline(&mut self, records: &[AddInRecord], offers: &[Offer]) {
+        self.update_installed_content_list(records);
+        self.update_offer_list(offers, records);
+    }
+
     /// `ContentManager::UpdateInstalledContentList` (0x004B0120): each of the add-in manager's `records`, in its order,
     /// updates the entry of its UID (matched exactly: its status, authentication failures, authorization needed and
     /// authorization) or, where none has it, is added as a new entry at the list's end; then, from the list's end, an
@@ -189,8 +245,8 @@ impl ContentManager {
                 c.requires_authorization = record.requires_authorization;
                 c.authorized = record.authorized;
             } else {
-                self.installed.push(InstalledContent::new(record, self.next_id));
-                self.next_id += 1;
+                let id = self.allocate_id();
+                self.installed.push(InstalledContent::new(record, id));
                 changed = true;
             }
         }
@@ -207,6 +263,47 @@ impl ContentManager {
         if changed {
             self.dirty_status_count += 1;
         }
+    }
+
+    /// `UpdateOfferList` (0x004AFAE0) with no downloads in progress. Each offer lists the add-in UIDs it
+    /// provides. A missing add-in or one awaiting required authorization makes the offer eligible.
+    fn update_offer_list(&mut self, items: &[Offer], records: &[AddInRecord]) {
+        let mut changed = false;
+        for offer in items {
+            if offer.add_in_uids.is_empty() {
+                continue;
+            }
+            let eligible = offer.add_in_uids.iter().any(|uid| {
+                let mut installed = records.iter().filter(|record| &record.uid == uid).peekable();
+                installed.peek().is_none()
+                    || installed.any(|record| record.requires_authorization && !record.authorized)
+            });
+            let existing = self.offers.iter().position(|(_, row)| row.id == offer.id);
+            match (eligible, existing) {
+                (true, None) => {
+                    let id = self.allocate_id();
+                    self.offers.push((id, offer.clone()));
+                    changed = true;
+                }
+                (false, Some(index)) => {
+                    self.offers.remove(index);
+                    changed = true;
+                }
+                _ => {}
+            }
+        }
+        let listed = self.offers.len();
+        self.offers
+            .retain(|(_, row)| items.iter().any(|offer| row.id == offer.id));
+        if changed || self.offers.len() != listed {
+            self.dirty_offer_count += 1;
+        }
+    }
+
+    fn allocate_id(&mut self) -> i32 {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
     }
 
     /// `PRCContentManager.AddInEnable` / `AddInDisable`: toggles an installed add-in's enabled status and bumps
@@ -235,12 +332,15 @@ impl ContentManager {
     }
 
     /// A path below `ContentManager`: the attributes the constructor (0x004AE9B0) files by name, and a list's member's
-    /// attribute (`PRCInstalledContentList.<n>.<name>`). The offers' and downloads' lists hold no member; any other
-    /// name answers nothing (`GuiExternal::GetValue` 0x0051EC60: null).
+    /// attribute. Unknown names answer nothing (`GuiExternal::GetValue` 0x0051EC60: null).
     pub fn get(&self, rest: &[&str]) -> Option<String> {
         use super::openers::{flag, index};
         match rest {
             ["PRCInstalledContentList", n, member] => self.installed.get(index(n)?)?.get(member),
+            ["PRCOffersList", n, member] => {
+                let (id, offer) = self.offers.get(index(n)?)?;
+                offer.get(*id, member)
+            }
             ["WalletBalance"] => Some(self.wallet_balance.to_string()),
             ["PurchasePrice"] => Some(self.purchase_price.to_string()),
             ["PurchaseOfferId"] => Some(self.purchase_offer_id.clone()),
@@ -259,12 +359,12 @@ impl ContentManager {
         }
     }
 
-    /// How many members a list below `ContentManager` has (`GetNumMembers`): the installed list's entries; the offers'
-    /// and downloads' lists none.
+    /// How many members a list below `ContentManager` has (`GetNumMembers`).
     pub fn count(&self, path: &str) -> Option<usize> {
         match path.strip_prefix("ContentManager.")? {
             "PRCInstalledContentList" => Some(self.installed.len()),
-            "PRCOffersList" | "PRCDownloadingContentList" => Some(0),
+            "PRCOffersList" => Some(self.offers.len()),
+            "PRCDownloadingContentList" => Some(0),
             _ => None,
         }
     }

@@ -8,7 +8,7 @@ mod number;
 mod release_date;
 
 pub use locale::read_column;
-pub use number::format_float;
+pub use number::{format_float, format_localized_number};
 pub use release_date::{DATE_FORMAT_COLUMN, parse_release_date};
 
 /// The locale's patterns and the words they use.

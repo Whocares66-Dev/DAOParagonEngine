@@ -147,7 +147,7 @@ impl Plugin for GuiPlugin {
             // portrait plugin, added only with the portraits movie, fills them (PARAGON_GUI=mainmenu alone panicked).
             .init_resource::<crate::ui::portrait::Registered>()
             .init_resource::<crate::ui::portrait::PortraitNames>()
-            // `OnlineFeatures::Initialize` (0x0048AA40): the content manager made and its installed list filled.
+            // `OnlineFeatures::Initialize` (0x0048AA40): refresh installed add-ins and local offers.
             .add_systems(
                 Startup,
                 (

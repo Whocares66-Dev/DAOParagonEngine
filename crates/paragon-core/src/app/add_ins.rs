@@ -113,18 +113,24 @@ pub fn load_add_ins(
     crate::msvc_sort::sort(&mut order, |a, b| kept[*a].priority < kept[*b].priority);
     let mut records: Vec<AddInRecord> = order.into_iter().map(|i| kept[i].clone()).collect();
     for record in records.iter_mut().rev() {
-        if !IMAGE_EXTENSIONS
-            .iter()
-            .any(|ext| has_resource(&format!("{}{ext}", record.image)))
-        {
-            record.image = DEFAULT_IMAGE.to_owned();
-        }
+        resolve_content_image(&mut record.image, &has_resource);
         record.meets_requirements = check_game_version(&record.game_version, executable_version);
         if !record.meets_requirements {
             record.enabled = false;
         }
     }
     records
+}
+
+/// The image lookup shared by installed add-ins and offers (0x005F1350 and 0x0049A7C0).
+pub fn resolve_content_image(image: &mut String, has_resource: impl Fn(&str) -> bool) {
+    if image.is_empty()
+        || !IMAGE_EXTENSIONS
+            .iter()
+            .any(|ext| has_resource(&format!("{image}{ext}")))
+    {
+        DEFAULT_IMAGE.clone_into(image);
+    }
 }
 
 /// `AddInRecord::CheckGameVersion` (0x005EDDE0): the version the add-in needs (`WideToFloat`, a float) is at most the
