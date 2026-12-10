@@ -7,10 +7,6 @@ use super::{ScriptCache, with_world_functions};
 use crate::conversation::dialogue::talks::Talks;
 use bevy::prelude::*;
 use paragon_core::world::ActiveModule;
-use paragon_core::world::state::object::Object;
-use paragon_core::world::state::object::model_state::ModelState;
-use paragon_core::world::state::object::place::Place;
-use paragon_core::world::state::object_table::Objects;
 
 /// Whether the app holds a rules' world (a test's app may have none).
 pub(crate) fn has_rules(world: &World) -> bool {
