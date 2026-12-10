@@ -91,11 +91,23 @@ impl Ground {
         Self::read_with_collision(install, level, !std::env::var_os("PARAGON_NO_GROUND").is_some())
     }
 
-    pub(crate) fn read_with_collision(install: &Arc<Index>, level: &str, collision_enabled: bool) -> Self {
-        let ground = Self::scene_with_collision(install, level, collision_enabled);
+    /// Pure CPU/IO build of a level's static physics and room visibility graph without publishing it as [`current`].
+    /// Safe to run off the main thread during `BackgroundPrep`; call [`Self::activate`] on the main thread when the
+    /// scene takes over.
+    pub(crate) fn prepare_with_collision(install: &Arc<Index>, level: &str, collision_enabled: bool) -> Self {
+        Self::scene_with_collision(install, level, collision_enabled)
+    }
+
+    /// Publishes this scene as [`current`].
+    pub(crate) fn activate(&self) {
         if let Ok(mut current) = CURRENT.write() {
-            *current = Some(ground.clone());
+            *current = Some(self.clone());
         }
+    }
+
+    pub(crate) fn read_with_collision(install: &Arc<Index>, level: &str, collision_enabled: bool) -> Self {
+        let ground = Self::prepare_with_collision(install, level, collision_enabled);
+        ground.activate();
         ground
     }
 

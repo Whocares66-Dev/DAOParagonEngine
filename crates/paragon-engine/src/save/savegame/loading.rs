@@ -220,6 +220,7 @@ pub(crate) fn spawn_save_background_prep(
     let install = world.resource::<crate::world::level::Install>().0.clone();
     let save = loaded.save.clone();
     let detail = world.resource::<Interface>().graphics_detail_level;
+    let collision_enabled = !crate::settings::Settings::in_world(world).no_ground;
     bevy::tasks::ComputeTaskPool::get_or_init(Default::default).spawn(async move {
         let mut area = Area::read(&install, &save.campaign.entry_area)?;
         // The creatures the graphics detail chooses (CCArea::ReadCreatureList 0x00683820, ClientOptions +0x4F0; #438).
@@ -235,13 +236,14 @@ pub(crate) fn spawn_save_background_prep(
         let walk_grid = Some(crate::movement::walk::grid_overlay::prepare_grid(
             &install,
             &level_lower,
+            collision_enabled,
         ));
         Ok(crate::world::transition::PreparedAreaLoad { area, grade, walk_grid })
     })
 }
 
-/// Phase 3 (`TeardownAndLevel`) for a saved game load: tear down conversations/cutscenes/level, unload the old
-/// script world and install the save's script world, populate area resources, and spawn the level.
+/// Teardown and level spawn step of a saved game load's atomic swap: tear down conversations/cutscenes/level,
+/// unload the old script world and install the save's script world, populate area resources, and spawn the level.
 pub(crate) fn teardown_and_level_from_save(
     world: &mut World,
     loaded: LoadedGame,
@@ -302,7 +304,7 @@ pub(crate) fn teardown_and_level_from_save(
         .map_err(|e| format!("load: level: {e}"))
 }
 
-/// Phase 6 (`SpawnHeroAndFinish`) for a saved game load: spawn the hero character and load any mod cosave.
+/// Final step of a saved game load's atomic swap: spawn the hero character and load any mod cosave.
 pub(crate) fn finish_save_load(
     world: &mut World,
     name: &str,

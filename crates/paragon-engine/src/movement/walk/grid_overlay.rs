@@ -26,18 +26,30 @@ fn bevy_space(p: Vec3) -> Vec3 {
     crate::coords::to_bevy(p)
 }
 
-/// A walk grid and its debug overlay mesh parsed off the main thread during background load preparation.
+/// A walk grid, its debug overlay mesh, and static collision scene parsed off the main thread during background load
+/// preparation.
 pub(crate) struct PreparedWalkGrid {
     pub(crate) level: String,
+    pub(crate) ground: Option<crate::movement::ground::Ground>,
     pub(crate) grid: Result<(WalkGrid, Mesh), String>,
 }
 
-/// Holds a background-parsed walk grid until the `WalkGrid` load phase installs it into ECS.
+/// Holds a background-parsed walk grid until the load swap installs it into ECS.
 #[derive(Resource, Default)]
 pub(crate) struct PreparsedWalkGrid(pub(crate) Option<PreparedWalkGrid>);
 
-/// Pure I/O and CPU parse of `<level>.arl` and its walkable-cell overlay mesh, safe to run on the task pool.
-pub(crate) fn prepare_grid(install: &paragon_assets::Index, level: &str) -> PreparedWalkGrid {
+/// Pure I/O and CPU parse of `<level>.arl` (walk grid, overlay mesh, and static collision / room graph), safe to run
+/// on the task pool.
+pub(crate) fn prepare_grid(
+    install: &std::sync::Arc<paragon_assets::Index>,
+    level: &str,
+    collision_enabled: bool,
+) -> PreparedWalkGrid {
+    let ground = Some(crate::movement::ground::Ground::prepare_with_collision(
+        install,
+        level,
+        collision_enabled,
+    ));
     let grid = install
         .read(&format!("{level}.arl"))
         .and_then(|b| crate::movement::walkgrid::read(&b))
@@ -48,6 +60,7 @@ pub(crate) fn prepare_grid(install: &paragon_assets::Index, level: &str) -> Prep
         .map_err(|e| e.to_string());
     PreparedWalkGrid {
         level: level.to_owned(),
+        ground,
         grid,
     }
 }
@@ -71,25 +84,42 @@ pub fn read_grid(
     for entity in &overlays {
         commands.entity(entity).try_despawn();
     }
+    let collision_enabled = settings.as_ref().is_none_or(|s| !s.no_ground);
+    let mut prepared = preparsed.as_mut().and_then(|slot| {
+        slot.0
+            .as_ref()
+            .is_some_and(|p| p.level.eq_ignore_ascii_case(&level.0))
+            .then(|| slot.0.take())
+            .flatten()
+    });
     // The level's collision, for the ground under a creature (issue #72). The trees' actors, which vanilla makes as
     // each tree is placed (render/trees.rs), go in the area's scene unless its static physics is loaded
     // (`attach_to_physics_scene`, 0x00531E90): so not in a level's own scene.
     // The area's one scene, its static physics in it or not.
-    let ground = Ground::read_with_collision(&install.0, &level.0, settings.as_ref().is_none_or(|s| !s.no_ground));
+    let ground = match prepared.as_mut().and_then(|p| p.ground.take()) {
+        Some(ground) => {
+            ground.activate();
+            ground
+        }
+        None => Ground::read_with_collision(&install.0, &level.0, collision_enabled),
+    };
     if let Some(trees) = &trees {
         attach_to_physics_scene(Some(&ground), &trees.0);
     }
     commands.insert_resource(ground);
-    let prepared = preparsed
-        .as_mut()
-        .and_then(|slot| {
-            slot.0
-                .as_ref()
-                .is_some_and(|p| p.level.eq_ignore_ascii_case(&level.0))
-                .then(|| slot.0.take())
-                .flatten()
-        })
-        .unwrap_or_else(|| prepare_grid(&install.0, &level.0));
+    let prepared = prepared.unwrap_or_else(|| PreparedWalkGrid {
+        level: level.0.clone(),
+        ground: None,
+        grid: install
+            .0
+            .read(&format!("{}.arl", level.0))
+            .and_then(|b| crate::movement::walkgrid::read(&b))
+            .map(|grid| {
+                let mesh = overlay_mesh(&grid);
+                (grid, mesh)
+            })
+            .map_err(|e| e.to_string()),
+    });
     let (grid, overlay) = match prepared.grid {
         Ok(parsed) => parsed,
         Err(e) => {

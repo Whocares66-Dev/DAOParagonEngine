@@ -34,9 +34,6 @@ pub(crate) struct PreparedAreaLoad {
 pub(crate) enum LoadStage {
     WaitForScreen,
     BackgroundPrep,
-    WalkGrid,
-    SpawnArea,
-    SpawnHeroAndFinish,
     NewGameModuleAndPlayer,
     NewGameAreaListAndFinish,
 }
@@ -48,11 +45,6 @@ pub(super) enum AreaStep {
     BackgroundPrep {
         task: Task<Result<PreparedAreaLoad, String>>,
     },
-    WalkGrid {
-        walk_grid: Option<Box<PreparedWalkGrid>>,
-    },
-    SpawnArea,
-    SpawnHeroAndFinish,
 }
 
 pub(super) struct AreaTransitionState {
@@ -72,11 +64,6 @@ pub(super) enum SaveStep {
         loaded: Option<LoadedGame>,
         task: Task<Result<PreparedAreaLoad, String>>,
     },
-    WalkGrid {
-        walk_grid: Option<Box<PreparedWalkGrid>>,
-    },
-    SpawnArea,
-    SpawnHeroAndFinish,
 }
 
 pub(super) struct GameLoadState {
@@ -118,16 +105,10 @@ impl ActiveLoad {
             ActiveLoadPhase::AreaTransition(state) => match &state.step {
                 AreaStep::WaitForScreen { .. } => LoadStage::WaitForScreen,
                 AreaStep::BackgroundPrep { .. } => LoadStage::BackgroundPrep,
-                AreaStep::WalkGrid { .. } => LoadStage::WalkGrid,
-                AreaStep::SpawnArea => LoadStage::SpawnArea,
-                AreaStep::SpawnHeroAndFinish => LoadStage::SpawnHeroAndFinish,
             },
             ActiveLoadPhase::GameLoad(state) => match &state.step {
                 SaveStep::WaitForScreen { .. } => LoadStage::WaitForScreen,
                 SaveStep::BackgroundPrep { .. } => LoadStage::BackgroundPrep,
-                SaveStep::WalkGrid { .. } => LoadStage::WalkGrid,
-                SaveStep::SpawnArea => LoadStage::SpawnArea,
-                SaveStep::SpawnHeroAndFinish => LoadStage::SpawnHeroAndFinish,
             },
             ActiveLoadPhase::NewGame(step) => match step {
                 NewGameStep::WaitForScreen { .. } => LoadStage::WaitForScreen,

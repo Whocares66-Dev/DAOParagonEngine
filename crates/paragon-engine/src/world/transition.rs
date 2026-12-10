@@ -120,7 +120,7 @@ pub(crate) fn insert_test_active_load(world: &mut World) {
             waypoint: String::new(),
             same_list: true,
             started: Instant::now(),
-            step: AreaStep::SpawnHeroAndFinish,
+            step: AreaStep::WaitForScreen { rendered_frames: 0 },
         }),
     );
 }
@@ -324,6 +324,7 @@ fn wait_for_screen(world: &World, rendered_frames: &mut u8, sync: bool) -> bool 
 fn spawn_area_background_prep(world: &World, tag: &str) -> Task<Result<PreparedAreaLoad, String>> {
     let install = world.resource::<Install>().0.clone();
     let tag = tag.to_owned();
+    let collision_enabled = !crate::settings::Settings::in_world(world).no_ground;
     ComputeTaskPool::get_or_init(Default::default).spawn(async move {
         let area = crate::world::area::Area::read(&install, &tag)?;
         let grade = area
@@ -333,6 +334,7 @@ fn spawn_area_background_prep(world: &World, tag: &str) -> Task<Result<PreparedA
         let walk_grid = Some(crate::movement::walk::grid_overlay::prepare_grid(
             &install,
             &level_lower,
+            collision_enabled,
         ));
         Ok(PreparedAreaLoad { area, grade, walk_grid })
     })
@@ -364,27 +366,15 @@ fn step_area_transition(world: &mut World, state: &mut AreaTransitionState, sync
                     return StepOutcome::Finished;
                 }
             };
+            // Run the ECS teardown and rebuild atomically in one tick once off-thread prep finishes so no `Update`
+            // frame ever observes a half-built world (e.g. despawned `Player` with stale camera/rooms/ground).
             let Some(walk_grid) = area_teardown_and_level(world, state, prepared) else {
                 return StepOutcome::Finished;
             };
-            state.step = AreaStep::WalkGrid {
-                walk_grid: walk_grid.map(Box::new),
-            };
-            StepOutcome::Continue
-        }
-        AreaStep::WalkGrid { walk_grid } => {
-            install_walk_grid_phase(world, walk_grid.take().map(|g| *g), "area transition");
-            state.step = AreaStep::SpawnArea;
-            StepOutcome::Continue
-        }
-        AreaStep::SpawnArea => {
+            install_walk_grid_phase(world, walk_grid, "area transition");
             if let Err(e) = world.run_system_cached(crate::world::level::area_contents::spawn_area) {
                 warn!("area transition: area: {e}");
             }
-            state.step = AreaStep::SpawnHeroAndFinish;
-            StepOutcome::Continue
-        }
-        AreaStep::SpawnHeroAndFinish => {
             area_spawn_hero_and_finish(world, state);
             StepOutcome::Finished
         }
@@ -429,38 +419,25 @@ fn step_game_load(world: &mut World, state: &mut GameLoadState, sync: bool) -> S
                 error!("load {}: missing save state ({:?})", state.name, failure.reason);
                 return StepOutcome::Finished;
             };
+            // Run the ECS teardown and save rebuild atomically in one tick once off-thread prep finishes.
             if let Err(e) = teardown_and_level_from_save(world, loaded, prepared.area, prepared.grade) {
                 let failure = fail_game_load(world, FAIL_LOAD_AREA);
                 error!("load {}: {e} ({:?})", state.name, failure.reason);
                 return StepOutcome::Finished;
             }
-            state.step = SaveStep::WalkGrid {
-                walk_grid: prepared.walk_grid.map(Box::new),
-            };
-            StepOutcome::Continue
-        }
-        SaveStep::WalkGrid { walk_grid } => {
-            world.insert_resource(PreparsedWalkGrid(walk_grid.take().map(|g| *g)));
-            let result = world.run_system_cached(crate::movement::walk::grid_overlay::read_grid);
+            world.insert_resource(PreparsedWalkGrid(prepared.walk_grid));
+            let grid_result = world.run_system_cached(crate::movement::walk::grid_overlay::read_grid);
             world.remove_resource::<PreparsedWalkGrid>();
-            if let Err(e) = result {
+            if let Err(e) = grid_result {
                 let failure = fail_game_load(world, FAIL_LOAD_AREA);
                 error!("load {}: walk grid: {e} ({:?})", state.name, failure.reason);
                 return StepOutcome::Finished;
             }
-            state.step = SaveStep::SpawnArea;
-            StepOutcome::Continue
-        }
-        SaveStep::SpawnArea => {
             if let Err(e) = world.run_system_cached(crate::world::level::spawn_area) {
                 let failure = fail_game_load(world, FAIL_LOAD_AREA);
                 error!("load {}: area: {e} ({:?})", state.name, failure.reason);
                 return StepOutcome::Finished;
             }
-            state.step = SaveStep::SpawnHeroAndFinish;
-            StepOutcome::Continue
-        }
-        SaveStep::SpawnHeroAndFinish => {
             if let Err(e) = finish_save_load(world, &state.name, state.cosave_path.as_deref()) {
                 let failure = fail_game_load(world, FAIL_LOAD_AREA);
                 error!("load {}: {e} ({:?})", state.name, failure.reason);
@@ -509,7 +486,7 @@ fn install_walk_grid_phase(world: &mut World, walk_grid: Option<PreparedWalkGrid
     world.remove_resource::<PreparsedWalkGrid>();
 }
 
-/// Phase 3 (`TeardownAndLevel`) of an area transition. Returns `None` if arrival acceptance failed.
+/// Teardown and level spawn step of an area transition's atomic swap. Returns `None` if arrival acceptance failed.
 fn area_teardown_and_level(
     world: &mut World,
     state: &AreaTransitionState,
@@ -581,7 +558,7 @@ fn area_teardown_and_level(
     Some(prepared.walk_grid)
 }
 
-/// Phase 6 (`SpawnHeroAndFinish`) of an area transition: locate waypoint, spawn hero, place party, and show arrival.
+/// Final step of an area transition's atomic swap: locate waypoint, spawn hero, place party, and show arrival.
 fn area_spawn_hero_and_finish(world: &mut World, state: &AreaTransitionState) {
     let tag = state.tag.as_str();
     let waypoint = state.waypoint.as_str();
@@ -701,6 +678,15 @@ pub(crate) fn despawn_level(world: &mut World) {
     if let Some(mut look) = world.get_resource_mut::<crate::world::rooms::RoomLook>() {
         look.clear();
     }
+    if let Some(mut vis) = world.get_resource_mut::<crate::world::rooms::RoomVisibility>() {
+        *vis = crate::world::rooms::RoomVisibility::default();
+    }
+    if let Some(mut party) = world.get_resource_mut::<crate::world::rooms::RoomParty>() {
+        *party = crate::world::rooms::RoomParty::default();
+    }
+    if let Some(mut orders) = world.get_resource_mut::<paragon_core::app::host_orders::HostOrders>() {
+        orders.clear_hero_placement();
+    }
     if let Some(mut library) = world.get_resource_mut::<crate::render::vfx::EffectLibrary>() {
         library.clear_area_assets();
     }
@@ -793,6 +779,41 @@ mod tests {
         assert!(world.get_entity(orphaned_vfx).is_err());
         assert!(world.get_entity(live_vfx).is_ok());
         assert!(world.get_entity(retained).is_ok());
+    }
+
+    #[test]
+    fn despawn_level_resets_room_visibility_and_clears_pending_hero_placement() {
+        let mut world = World::new();
+        world.insert_resource(crate::world::rooms::RoomVisibility(
+            paragon_core::world::rooms::RoomVisibility {
+                engaged: true,
+                level: "lak307d".into(),
+                ..Default::default()
+            },
+        ));
+        world.init_resource::<crate::world::rooms::RoomParty>();
+        let mut orders = paragon_core::app::host_orders::HostOrders::default();
+        orders.place_hero(paragon_core::math::Vec3::new(255.0, 282.0, 42.0));
+        world.insert_resource(orders);
+
+        despawn_level(&mut world);
+
+        let vis = world.resource::<crate::world::rooms::RoomVisibility>();
+        assert!(!vis.engaged);
+        assert!(vis.level.is_empty());
+
+        let mut rules = paragon_core::world::World::default();
+        let hero = rules.hero();
+        let arrived = paragon_core::math::Vec3::new(129.0, 165.0, 26.0);
+        rules.place_mut(hero).unwrap().position = arrived;
+        world
+            .resource_mut::<paragon_core::app::host_orders::HostOrders>()
+            .apply(&mut rules);
+        assert_eq!(
+            rules.place(hero).unwrap().position,
+            arrived,
+            "despawn_level must clear any stale HostOrders::place_hero"
+        );
     }
 
     fn minimal_loading_app(with_load_screen: bool) -> App {
@@ -904,7 +925,7 @@ mod tests {
         );
     }
 
-    /// While `ActiveLoad` is in progress (even after Phase 5 sets `LoadKind::AreaLoadSteps` and with an
+    /// While `ActiveLoad` is in progress (even if `loading_kind` is already `AreaLoadSteps` with an
     /// empty event queue), `update_loading_mode` must NOT exit `GameMode::Loading` early.
     #[test]
     fn active_load_blocks_update_loading_mode_from_ending_early() {
@@ -926,7 +947,7 @@ mod tests {
                 waypoint: "wp".into(),
                 same_list: true,
                 started: Instant::now(),
-                step: AreaStep::SpawnHeroAndFinish,
+                step: AreaStep::WaitForScreen { rendered_frames: 0 },
             }),
         );
 

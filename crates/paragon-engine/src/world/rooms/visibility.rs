@@ -1,7 +1,7 @@
 //! Resolves the party's rooms, updates visibility, and hides drawings in unseen rooms.
 
 use super::{DoorParts, RoomParty, RoomVisibility};
-use crate::movement::ground::{Ground, RoomLookup};
+use crate::movement::ground::{Ground, GroundScene, RoomLookup};
 use crate::scripting::Draws;
 use crate::scripting::install_data::InstallData;
 use crate::world::level::{Install, LevelName, ShownArea};
@@ -18,6 +18,7 @@ use paragon_core::world::rooms::{Door, FADE_SECONDS, collect_doors, update_room_
 use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::Objects;
 use std::collections::HashSet;
+use std::sync::Weak;
 
 /// Takes the level's room graph when the ground changes and resolves the party's rooms using Ground's cached rays.
 pub(super) fn prepare_rooms(
@@ -31,6 +32,7 @@ pub(super) fn prepare_rooms(
     name: Option<Res<LevelName>>,
     party: Option<Res<PartyData>>,
     time: Option<Res<Time<crate::frame::Frame>>>,
+    mut seen_ground: Local<Weak<GroundScene>>,
     mut rooms: Local<Vec<i32>>,
 ) {
     let prepared = (|| {
@@ -46,7 +48,7 @@ pub(super) fn prepare_rooms(
             }
             return None;
         };
-        if ground.is_changed() {
+        if ground.replaces(&mut seen_ground) || ground.is_changed() {
             let name = name.map_or_default(|l| l.0.to_ascii_lowercase());
             let (sees, connects) = ground.room_lists();
             let lists = |m: &HashMap<i32, Vec<i32>>| m.iter().map(|(k, v)| (*k, v.clone())).collect();

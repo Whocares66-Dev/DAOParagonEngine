@@ -69,6 +69,11 @@ impl HostOrders {
         self.hero_at = Some(at);
     }
 
+    /// Drops any pending level-viewer camera hero placement (e.g. on level teardown / area transition).
+    pub fn clear_hero_placement(&mut self) {
+        self.hero_at = None;
+    }
+
     /// PARAGON_MOVE: the first object tagged `tag` given CommandMoveToLocation to (x, y), its queue cleared first.
     pub fn test_move(&mut self, tag: &str, x: f32, y: f32) {
         self.moves.push(TestMove {
