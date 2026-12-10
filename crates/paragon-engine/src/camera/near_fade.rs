@@ -23,10 +23,8 @@ use bevy::math::Affine3A;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::camera::MANAGER_STEP;
-use paragon_core::camera::near_fade::{
-    NEAR_FADE_ALPHA, NEAR_FADE_MASK, NEAR_FADE_RADIUS, NEAR_FADE_RATE, get_object_fade, set_object_fade,
-};
-use paragon_core::world::World as RulesWorld;
+use paragon_core::camera::near_fade::{NEAR_FADE_ALPHA, NEAR_FADE_MASK, NEAR_FADE_RADIUS, NEAR_FADE_RATE};
+use paragon_core::world::resources::VisibleOrder;
 use paragon_core::world::state::object::{Object, model_state::ModelState};
 use paragon_core::world::state::object_table::Objects;
 use std::sync::Arc;
@@ -117,14 +115,14 @@ pub(super) fn fade_near(
     object_table: Option<Res<Objects>>,
     controller: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
     near: Option<ResMut<NearFade>>,
-    object_fades: Query<(&Object, Option<&ModelState>)>,
+    mut object_fades: Query<(&Object, &mut ModelState)>,
+    visible: Option<ResMut<VisibleOrder>>,
     mut read: Local<HashMap<String, Arc<Vec<paragon_assets::PhysicsShape>>>>,
     mut fades: Local<Vec<(Entity, Option<u32>, f32)>>,
 ) {
-    let (Some(table), Some(install)) = (object_table, &shapes.install) else {
-        return;
-    };
-    let Some(mut state) = near else {
+    let (Some(table), Some(install), Some(mut state), Some(mut visible)) =
+        (object_table, &shapes.install, near, visible)
+    else {
         return;
     };
     // A figure with no parts is given none, so it is not looked at again.
@@ -175,13 +173,14 @@ pub(super) fn fade_near(
     }
 
     let step = time.delta_secs().min(MANAGER_STEP) * NEAR_FADE_RATE;
+    // Read all starting alphas before writing, since multiple figures can draw the same object.
     fades.extend(state.targets.iter().map(|(&entity, &target)| {
         let id = pass.drawings.get(entity).ok().and_then(|draws| draws.id_in(&pass.ids));
         let was = id
             .and_then(|id| table.entity(id))
             .and_then(|e| object_fades.get(e).ok())
             .filter(|(object, _)| object.kind.is_object())
-            .map_or(1.0, |(_, model)| model.map_or(1.0, |c| c.scene.alpha()));
+            .map_or(1.0, |(_, model)| model.scene.alpha());
         let alpha = if was > target {
             let down = was - step;
             if down > target { down } else { target }
@@ -195,13 +194,15 @@ pub(super) fn fade_near(
         if alpha == 1.0 {
             state.targets.remove(&entity);
         }
-        if let Some(id) = id {
-            shapes.commands.queue(move |world: &mut World| {
-                let script = RulesWorld::from_ecs_mut(world);
-                if get_object_fade(script, id) != alpha {
-                    set_object_fade(script, id, alpha);
-                }
-            });
+        if let Some(id) = id
+            && let Some(entity) = table.entity(id)
+            && let Ok((object, mut model)) = object_fades.get_mut(entity)
+            && object.kind.is_object()
+            && model.scene.in_scene()
+            && model.scene.alpha() != alpha
+            && let Some(listed) = model.scene.set_alpha(alpha)
+        {
+            visible.set_listed(id, listed);
         }
     }
 }

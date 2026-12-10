@@ -29,6 +29,13 @@ pub struct ModeStates {
     pub(crate) gui: GuiModeState,
 }
 
+impl ModeStates {
+    /// Marks the active GUI mode finished after its last full-screen panel closes.
+    pub fn finish_gui(&mut self) {
+        self.gui.finished = true;
+    }
+}
+
 /// `GameModeDialog`'s bytes the controller, the leave and the abort read.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct DialogModeState {

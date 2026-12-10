@@ -153,15 +153,17 @@ pub(crate) fn load(
         }
         Err(e) => {
             warn!("cutscene {stem}: {e}");
-            // Core owns the private finished flag. Complete its transition after releasing the old line.
-            commands.queue(move |world: &mut World| {
-                let mut later = CommandQueue::default();
-                if let Some(old) = old {
+            if let Some(old) = old {
+                // Complete the transition after releasing the old line.
+                commands.queue(move |world: &mut World| {
+                    let mut later = CommandQueue::default();
                     release_line(world, &mut later, old, None);
-                }
-                mark_finished(world);
-                later.apply(world);
-            });
+                    mark_finished(world);
+                    later.apply(world);
+                });
+            } else if controller.mode() == GameMode::Cutscene && !conversation.cutscene_mode.is_finished() {
+                conversation.cutscene_mode.mark_finished();
+            }
         }
     }
 }
@@ -249,7 +251,7 @@ fn mark_finished(world: &mut World) -> bool {
     }
     // Core owns the finished flag that the mode controller reads.
     if !world.resource::<ConversationState>().cutscene_mode.is_finished() {
-        seam::rules_mut(world).mark_cutscene_finished();
+        world.resource_mut::<ConversationState>().cutscene_mode.mark_finished();
     }
     true
 }

@@ -196,7 +196,9 @@ impl Plugin for GuiPlugin {
                         let t = tree.lock();
                         t.any_screen() || t.container.is_some() || !t.item_conditions.is_empty()
                     }),
-                    crate::ui::map::map_view.pipe(crate::ui::map::world_map_view),
+                    crate::ui::map::map_view
+                        .pipe(crate::ui::map::world_map_view)
+                        .after(super::loadscreen::LoadScreenUpdate),
                     crate::ui::map::script_open,
                     crate::ui::map::label_keys,
                     crate::ui::map::travel,
@@ -235,7 +237,9 @@ impl Plugin for GuiPlugin {
                         .run_if(|interface: Res<paragon_core::gui::Interface>| interface.popup_pending.is_some()),
                     // The scripts' screens shown before the refresh builds their views: the loot panel's inventory
                     // has its container's view the frame it opens, which the scene's event reads.
-                    script_screen_asks.before(TreeRefreshSet),
+                    script_screen_asks
+                        .after(super::loadscreen::LoadScreenUpdate)
+                        .before(TreeRefreshSet),
                     (
                         crate::ui::fademap::refresh.run_if(|tree: Res<SharedTree>| {
                             let t = tree.lock();

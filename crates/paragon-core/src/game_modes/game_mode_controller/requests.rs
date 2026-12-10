@@ -224,7 +224,7 @@ impl World {
         if self.game_mode_controller().current != GameMode::Gui {
             return false;
         }
-        self.mode_states_mut().gui.finished = true;
+        self.mode_states_mut().finish_gui();
         true
     }
 

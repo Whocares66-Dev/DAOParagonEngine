@@ -339,7 +339,8 @@ impl Plugin for CameraFadePlugin {
             .add_systems(
                 PostUpdate,
                 (
-                    near_fade::fade_near,
+                    // Apply object alpha after the doors and placeables have read the model state.
+                    near_fade::fade_near.after(crate::world::doors::fade_placeables),
                     (cutoff::fade_roofs, crate::render::material_fade::update_chunk_tiles).chain(),
                 )
                     .in_set(CameraFadeSystems),

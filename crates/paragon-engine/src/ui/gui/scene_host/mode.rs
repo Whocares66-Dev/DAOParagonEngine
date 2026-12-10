@@ -4,6 +4,7 @@ use super::GuiModeFollow;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 use paragon_core::game::party::{PartyData, selection};
+use paragon_core::game_modes::enter_leave::ModeStates;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::gui::full_screen::Screen;
 use paragon_core::gui::{GameMode, Interface};
@@ -69,7 +70,7 @@ pub(in crate::ui::gui) fn screen_pause(
     objects: Option<Res<Objects>>,
     effects: Query<&Effects>,
     mut follow: Local<GuiModeFollow>,
-    mut commands: Commands,
+    mut states: Option<ResMut<ModeStates>>,
 ) {
     let (Some(tree), Some(mode), Some(interface), Some(map), Some(party), Some(objects)) =
         (tree, mode.as_mut(), interface.as_mut(), map, party, objects)
@@ -94,9 +95,7 @@ pub(in crate::ui::gui) fn screen_pause(
         if asks && current != GameMode::Gui {
             mode.set_game_mode(GameMode::Gui, false, None);
         } else if !asks && current == GameMode::Gui {
-            commands.queue(|world: &mut World| {
-                paragon_core::world::World::from_ecs_mut(world).finish_gui_mode();
-            });
+            states.as_deref_mut().expect("GUI mode has mode state").finish_gui();
         }
         return;
     }

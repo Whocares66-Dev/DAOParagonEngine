@@ -81,6 +81,15 @@ pub struct DialogDeactivated(pub Vec<u32>);
 pub struct VisibleOrder(pub Vec<u32>);
 
 impl VisibleOrder {
+    /// Applies a change in scene-list membership, appending a newly listed object.
+    pub fn set_listed(&mut self, id: u32, listed: bool) {
+        if listed {
+            self.0.push(id);
+        } else {
+            self.0.retain(|&v| v != id);
+        }
+    }
+
     /// Replaces `old` with `new` in place, keeping `ClientAIMaster`'s update order (#595).
     pub(crate) fn rekey(&mut self, old: u32, new: u32) {
         for id in &mut self.0 {

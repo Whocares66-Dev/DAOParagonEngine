@@ -3,6 +3,7 @@
 use super::inventory_let_go;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
+use paragon_core::game_modes::enter_leave::ModeStates;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::gui::{GameMode, Interface, full_screen::Screen};
 use paragon_core::world::ActiveModule;
@@ -54,7 +55,7 @@ fn clear_screens(
     module: Option<Res<ActiveModule>>,
     modes: Option<Res<GameModeController>>,
     interface: Option<ResMut<Interface>>,
-    mut commands: Commands,
+    mut states: Option<ResMut<ModeStates>>,
 ) {
     let Some(tree) = tree else { return };
     let mut tree = tree.lock();
@@ -64,9 +65,7 @@ fn clear_screens(
         tree.full_screens.close(Screen::FadeToBlackLoading);
         tree.full_screens.remove(Screen::PopupLayer);
         if modes.mode() == GameMode::Gui {
-            commands.queue(|world: &mut World| {
-                paragon_core::world::World::from_ecs_mut(world).finish_gui_mode();
-            });
+            states.as_deref_mut().expect("GUI mode has mode state").finish_gui();
         }
         interface.popup_up = false;
         tree.popup = false;

@@ -110,6 +110,10 @@ struct Backdrop;
 
 pub struct LoadScreenPlugin;
 
+/// The load screen's frame, before GUI systems read and update the map.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct LoadScreenUpdate;
+
 impl Plugin for LoadScreenPlugin {
     fn build(&self, app: &mut App) {
         let compiling = Compiling::default();
@@ -118,7 +122,9 @@ impl Plugin for LoadScreenPlugin {
             .add_systems(Startup, spawn_backdrop)
             .add_systems(
                 Update,
-                (run, show_backdrop).chain().in_set(crate::frame::InterfaceUpdateSet),
+                (run.in_set(LoadScreenUpdate), show_backdrop)
+                    .chain()
+                    .in_set(crate::frame::InterfaceUpdateSet),
             );
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
             render
@@ -203,11 +209,10 @@ fn run(
     controller: Option<Res<GameModeController>>,
     interface: Option<ResMut<Interface>>,
     marks: Option<Res<SaveMarks>>,
-    world_map: Option<Res<WorldMap>>,
+    world_map: Option<ResMut<WorldMap>>,
     (generation, mut last_hold): (Option<Res<rules::RulesReplaced>>, Local<Option<(u32, bool)>>),
-    mut commands: Commands,
 ) {
-    let (Some(talks), Some(module), Some(_), Some(controller), Some(mut interface), Some(marks), Some(world_map)) =
+    let (Some(talks), Some(module), Some(_), Some(controller), Some(mut interface), Some(marks), Some(mut world_map)) =
         (talks, module, object_table, controller, interface, marks, world_map)
     else {
         return;
@@ -256,7 +261,6 @@ fn run(
         }
         info!("load screen: {:?} up (hint {:?})", screen.kind, screen.text);
     }
-    // The world map exposes the load hold through its world API. The chain applies this before the backdrop runs.
     if screen.up {
         advance_outro(
             &mut screen,
@@ -269,9 +273,7 @@ fn run(
     let hold = (generation.as_deref().map_or(0, |generation| generation.0), held);
     if *last_hold != Some(hold) || world_map.is_added() {
         *last_hold = Some(hold);
-        commands.queue(move |world: &mut World| {
-            paragon_core::world::World::from_ecs_mut(world).set_world_map_load_screen(held);
-        });
+        world_map.set_load_screen(held);
     }
 }
 

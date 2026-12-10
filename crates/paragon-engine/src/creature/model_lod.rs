@@ -50,7 +50,9 @@ impl Plugin for ModelLodPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             PostUpdate,
-            show_lod.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
+            show_lod
+                .before(crate::camera::CameraFadeSystems)
+                .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
         );
     }
 }

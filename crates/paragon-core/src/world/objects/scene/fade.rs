@@ -211,10 +211,9 @@ pub fn scene_alpha(world: &World, o: u32) -> f32 {
 /// (`CameraRig::SetObjectFade` 0x006C2520, [`crate::camera::near_fade::set_object_fade`]). The flag stored with it
 /// (+0x1A4) is not modelled. The fade's state and target are not touched (the function writes those two fields alone).
 pub fn set_fade(world: &mut World, o: u32, alpha: f32) {
-    if let Some(m) = world.model_state_mut(o) {
-        m.scene.alpha = alpha;
+    if let Some(listed) = world.model_state_mut(o).and_then(|m| m.scene.set_alpha(alpha)) {
+        world.visible_objects_mut().set_listed(o, listed);
     }
-    world.track_visible(o);
 }
 
 /// What an object's model is drawn at: its fade alpha times the alpha scale its alpha effects make

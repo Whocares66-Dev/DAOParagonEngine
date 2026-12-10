@@ -108,6 +108,12 @@ impl Scene {
         self.alpha
     }
 
+    /// Stores the fade alpha and reports any change to the object's visibility-list membership.
+    pub fn set_alpha(&mut self, alpha: f32) -> Option<bool> {
+        self.alpha = alpha;
+        self.relist()
+    }
+
     /// Whether its model is in the scene: shown, or hidden and not yet faded out.
     pub fn in_scene(&self) -> bool {
         self.shown || self.alpha > 0.0

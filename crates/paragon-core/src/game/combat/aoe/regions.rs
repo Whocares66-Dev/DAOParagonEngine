@@ -353,19 +353,20 @@ fn take_region_scratch(world: &mut World) -> RegionScratch {
 /// for itself, so the diff of every creature each frame finds what those calls find. The triggers are those the host
 /// gave the world (`World::trigger_outline`), with their outlines.
 pub fn creatures_moved(world: &mut World) {
-    let mut scratch = take_region_scratch(world);
-    let ecs = world.ecs();
-    if let Some(mut query) = ecs.try_query::<(&ObjectId, &Object)>() {
-        scratch.creatures.extend(
-            query
-                .iter(ecs)
-                .filter(|(_, object)| object.kind == ObjectType::Creature)
-                .map(|(id, _)| id.0),
-        );
-    }
-    refresh_regions(world, &mut scratch);
-    scratch.creatures.clear();
-    world.ecs_mut().insert_resource(scratch);
+    let ecs = world.ecs_mut();
+    ecs.init_resource::<RegionScratch>();
+    ecs.resource_scope(|ecs, mut scratch: bevy_ecs::change_detection::Mut<RegionScratch>| {
+        if let Some(mut query) = ecs.try_query::<(&ObjectId, &Object)>() {
+            scratch.creatures.extend(
+                query
+                    .iter(ecs)
+                    .filter(|(_, object)| object.kind == ObjectType::Creature)
+                    .map(|(id, _)| id.0),
+            );
+        }
+        refresh_regions(World::from_ecs_mut(ecs), &mut scratch);
+        scratch.creatures.clear();
+    });
 }
 
 /// [`creatures_moved`] for `creatures` alone, in id order: each one's regions diffed against those it stands in. A

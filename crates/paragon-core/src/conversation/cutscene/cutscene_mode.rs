@@ -109,7 +109,7 @@ impl CutsceneMode {
     }
 
     /// `MarkFinished` (0x00691F40): the finished byte the controller's take reads.
-    pub(crate) fn mark_finished(&mut self) {
+    pub fn mark_finished(&mut self) {
         self.finished = true;
     }
 

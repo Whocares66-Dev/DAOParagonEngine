@@ -53,12 +53,17 @@ impl WorldMap {
     pub fn movie_travelling(&self) -> bool {
         self.load_hold.movie_travelling
     }
+
+    /// The host's load screen says whether the world map is the load's screen and is up.
+    pub fn set_load_screen(&mut self, up: bool) {
+        self.load_hold.load_screen = up;
+    }
 }
 
 impl World {
     /// The host's load screen says whether the world map is the load's screen and is up.
     pub fn set_world_map_load_screen(&mut self, up: bool) {
-        self.world_map_mut().load_hold.load_screen = up;
+        self.world_map_mut().set_load_screen(up);
     }
 
     /// The movie's answer to `GetTravelling`, asked each frame by the host while a leg is under way.

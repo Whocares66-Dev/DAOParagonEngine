@@ -43,11 +43,7 @@ impl World {
     pub(crate) fn track_visible(&mut self, id: u32) {
         let Some(c) = self.model_state_mut(id) else { return };
         let Some(on) = c.scene.relist() else { return };
-        if on {
-            self.visible_objects_mut().0.push(id);
-        } else {
-            self.visible_objects_mut().0.retain(|&v| v != id);
-        }
+        self.visible_objects_mut().set_listed(id, on);
     }
 
     /// The objects on `ClientAIMaster`'s id list, in the order they were put on it.
