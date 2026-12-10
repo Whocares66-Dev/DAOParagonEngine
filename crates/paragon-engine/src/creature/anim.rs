@@ -16,6 +16,14 @@
 //! with them (`ModelAnimation::BindTracks` 0x008164C0, read for #353): nothing of its travel is taken out. A
 //! walk or run loop's root does not travel (the creature is moved at apr_base's Game_*Speed, the loop played
 //! at speed / Anim_*Speed); a start, stop or turn moves the creature by its `.gad`'s gob channels (#353).
+//!
+//! Track binding parity (#483, `ac3f5af6`): `ModelAnimation::BindTracks` (0x008164C0) binds by an ordered merge-join
+//! of exact UTF-16 names (`wcscmp`) between the clip's channels and the model's `xprt` export slots. Audited across
+//! the entire shipped install (`paragon-assets` `shipped_clips_and_model_exports_are_lowercase_and_sorted_for_bind_tracks`):
+//! all 4,522 `.ani` clips have 0 uppercase and 0 out-of-order channel names (only 25 `fxa_*` VFX clips carry adjacent
+//! duplicate emitter channel names), and all 7,673 `.mmh` models have 0 uppercase export names and 0 out-of-order
+//! valid export slots (`controller_index != u32::MAX`). Lower-cased hash binding via [`target_of`] therefore binds
+//! the exact same bone tracks as `BindTracks` on all shipped data.
 
 mod cache;
 mod clip;

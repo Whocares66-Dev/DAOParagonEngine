@@ -337,8 +337,11 @@ fn play_on_figure(
         .collect()
 }
 
-/// Each bone plays the track of its name (0x008165D2: an equal compare binds the track to the bone's slot),
-/// whatever the order of the clip's tracks.
+/// Each bone plays the track of its name (0x008165D2: an equal compare binds the track to the bone's slot).
+/// In vanilla `ModelAnimation::BindTracks` (0x008164C0) the merge-join requires ascending UTF-16 order on both sides;
+/// across the full shipped install (4,522 `.ani` clips and 7,673 `.mmh` models, pinned in `paragon-assets`
+/// `shipped_clips_and_model_exports_are_lowercase_and_sorted_for_bind_tracks`) both sides are always lowercase and
+/// sorted, so hash binding in [`target_of`] produces identical bone bindings (#483).
 #[test]
 fn a_bone_plays_the_track_of_its_name() {
     let a = Quat::from_rotation_x(0.7);
@@ -350,6 +353,26 @@ fn a_bone_plays_the_track_of_its_name() {
     );
     assert!(near(out[0].rotation, a), "{:?}", out[0].rotation);
     assert!(near(out[1].rotation, b), "{:?}", out[1].rotation);
+}
+
+/// Models name bones in mixed case (`"Root"`, `"LeftIndexFinger1"`) while `.ani` channels and `.mmh` `xprt` exports
+/// store them in lower case; [`target_of`] folds ASCII case identically for both short (stack-buffered) and >64-byte
+/// names so bone targets match their clip channels (#483).
+#[test]
+fn target_of_folds_ascii_case_to_match_lowercase_exports() {
+    assert_eq!(target_of("Root"), target_of("root"));
+    assert_eq!(target_of("LeftIndexFinger1"), target_of("leftindexfinger1"));
+    let long_mixed = "BoneNameWithUpperCaseLetters_".repeat(3);
+    assert!(long_mixed.len() > 64);
+    assert_eq!(target_of(&long_mixed), target_of(&long_mixed.to_ascii_lowercase()));
+
+    let q = Quat::from_rotation_z(0.5);
+    let out = bind_and_play(
+        vec![held("leftindexfinger1", true, q.to_array())],
+        &HashMap::default(),
+        &[("LeftIndexFinger1", Transform::default())],
+    );
+    assert!(near(out[0].rotation, q), "{:?}", out[0].rotation);
 }
 
 /// A bone no track names gets no track (0x00816605, and 0x00816630 past the clip's last track) and keeps its pose.

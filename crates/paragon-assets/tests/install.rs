@@ -1747,3 +1747,83 @@ fn set_groups_mask_leaves_other_placeables_shapes_alone() {
     assert!(s.shelf_meets(s.own), "the shelf keeps its own");
     assert!(!s.shelf_meets(s.bit));
 }
+
+/// `ModelAnimation::BindTracks` (0x008164C0) performs an ordered merge-join of exact UTF-16 names (`wcscmp`) between
+/// a clip's `.ani` channels and a model's `.mmh` `xprt` export slots (`BuildExportValues` 0x005665B0 skips slots with
+/// `controller_index == u32::MAX`). Across the entire shipped install, every `.ani` clip and every `.mmh` model stores
+/// lowercase names in non-decreasing UTF-16 order (and valid `.mmh` export slots are strictly ascending with no
+/// duplicates), so Paragon's lowercased hash binding (`creature/anim.rs` `target_of`) produces identical bone bindings
+/// on all shipped assets (#483).
+#[test]
+fn shipped_clips_and_model_exports_are_lowercase_and_sorted_for_bind_tracks() {
+    let Some(index) = index() else { return };
+
+    let anis = index.listed_files("ani").expect("list ani");
+    assert!(!anis.is_empty(), "shipped install has animation clips");
+    for file in &anis {
+        let Ok(bytes) = index.read(file) else { continue };
+        let Ok(clip) = paragon_formats::clip::read(&bytes) else {
+            continue;
+        };
+        for (i, ch) in clip.channels.iter().enumerate() {
+            assert!(
+                !ch.name.chars().any(char::is_uppercase),
+                "{file}: uppercase channel name {:?}",
+                ch.name
+            );
+            if i > 0 {
+                let prev = &clip.channels[i - 1];
+                let ord = prev.name.encode_utf16().cmp(ch.name.encode_utf16());
+                assert_ne!(
+                    ord,
+                    std::cmp::Ordering::Greater,
+                    "{file}: channel[{i}] {:?} out of UTF-16 order after {:?}",
+                    ch.name,
+                    prev.name
+                );
+                if ord == std::cmp::Ordering::Equal {
+                    assert!(
+                        file.to_ascii_lowercase().starts_with("fx"),
+                        "{file}: non-VFX duplicate channel {:?}",
+                        ch.name
+                    );
+                }
+            }
+        }
+    }
+
+    let mmhs = index.listed_files("mmh").expect("list mmh");
+    assert!(!mmhs.is_empty(), "shipped install has model hierarchies");
+    for file in &mmhs {
+        let Ok(bytes) = index.read(file) else { continue };
+        let Ok(h) = paragon_formats::model::read(&bytes) else {
+            continue;
+        };
+        let mut valid_slots: Vec<(u32, &str)> = Vec::new();
+        for node in &h.nodes {
+            for export in &node.exports {
+                assert!(
+                    !export.name.chars().any(char::is_uppercase),
+                    "{file}: uppercase export name {:?}",
+                    export.name
+                );
+                if export.controller_index != u32::MAX {
+                    valid_slots.push((export.controller_index, export.name.as_str()));
+                }
+            }
+        }
+        valid_slots.sort_by_key(|&(slot, _)| slot);
+        for pair in valid_slots.windows(2) {
+            assert_ne!(pair[0].0, pair[1].0, "{file}: duplicate export slot {}", pair[0].0);
+            assert_ne!(
+                pair[0].1.encode_utf16().cmp(pair[1].1.encode_utf16()),
+                std::cmp::Ordering::Greater,
+                "{file}: export slot {} ({:?}) out of UTF-16 order before slot {} ({:?})",
+                pair[0].0,
+                pair[0].1,
+                pair[1].0,
+                pair[1].1
+            );
+        }
+    }
+}
