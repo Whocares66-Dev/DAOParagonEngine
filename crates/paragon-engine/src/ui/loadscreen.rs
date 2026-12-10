@@ -47,7 +47,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// its own threads): the most time the screen stays, in seconds (a load that never settles is shown anyway), and the
 /// frames in a row with nothing compiling before the area counts as ready to draw.
 const SHOWN_MOST: f32 = 40.0;
-const CALM_FRAMES: u32 = 10;
+const CALM_FRAMES: u32 = 3;
 
 /// Which scene: Loading 0x0E (the `load_town` movie, with the hint), LightLoading 0x21 (`load_light`, the word alone),
 /// or the world map 0x10, which a load shows in their place when the map is usable (0x006C6060, read in the GOG exe:

@@ -153,22 +153,68 @@ impl Equivalent<(String, String, bool)> for PreparedChunkKey<'_> {
 /// A model, mesh file or chunk's mesh as read on the main thread or made ready on the pool, its error as text.
 pub(super) type Made<T> = Result<T, String>;
 
-/// A model file (`<key>.mmh`) read and parsed.
+/// Bounded cross-load cache of parsed `.mmh` models attached to an [`Index`].
+struct ModelCache(std::sync::Mutex<paragon_assets::cache::LruCache<String, Made<Arc<Model>>>>);
+
+/// Bounded cross-load cache of parsed `.msh` meshes attached to an [`Index`].
+struct MeshCache(std::sync::Mutex<paragon_assets::cache::LruCache<String, Made<Arc<paragon_assets::Mesh>>>>);
+
+const MAX_CACHED_MODELS: usize = 384;
+const MAX_CACHED_MODEL_BYTES: usize = 16 * 1024 * 1024;
+const MAX_CACHED_MESHES: usize = 256;
+const MAX_CACHED_MESH_BYTES: usize = 24 * 1024 * 1024;
+
+/// A model file (`<key>.mmh`) read and parsed, backed by a bounded per-install LRU cache.
 pub(super) fn read_model(install: &Index, key: &str) -> Made<Arc<Model>> {
-    install
-        .read(&format!("{key}.mmh"))
-        .and_then(|bytes| Model::parse(&bytes))
-        .map(Arc::new)
-        .map_err(|e| e.to_string())
+    let cache = install.kept(|| {
+        ModelCache(std::sync::Mutex::new(paragon_assets::cache::LruCache::with_budget(
+            MAX_CACHED_MODELS,
+            MAX_CACHED_MODEL_BYTES,
+        )))
+    });
+    if let Some(hit) = cache.0.lock().ok().and_then(|mut c| c.get(key).cloned()) {
+        return hit;
+    }
+    let (made, bytes) = match install.read(&format!("{key}.mmh")) {
+        Ok(raw) => {
+            let len = raw.len();
+            (Model::parse(&raw).map(Arc::new).map_err(|e| e.to_string()), len)
+        }
+        Err(e) => (Err(e.to_string()), 64),
+    };
+    if let Ok(mut c) = cache.0.lock() {
+        c.insert(key.to_owned(), made.clone(), bytes);
+    }
+    made
 }
 
-/// A mesh file (its key ends in `.msh`) read and parsed.
+/// A mesh file (its key ends in `.msh`) read and parsed, backed by a bounded per-install LRU cache.
 pub(super) fn read_mesh(install: &Index, key: &str) -> Made<Arc<paragon_assets::Mesh>> {
-    install
-        .read(key)
-        .and_then(|bytes| paragon_assets::Mesh::parse(&bytes))
-        .map(Arc::new)
-        .map_err(|e| e.to_string())
+    let cache = install.kept(|| {
+        MeshCache(std::sync::Mutex::new(paragon_assets::cache::LruCache::with_budget(
+            MAX_CACHED_MESHES,
+            MAX_CACHED_MESH_BYTES,
+        )))
+    });
+    if let Some(hit) = cache.0.lock().ok().and_then(|mut c| c.get(key).cloned()) {
+        return hit;
+    }
+    let (made, bytes) = match install.read(key) {
+        Ok(raw) => {
+            let len = raw.len();
+            (
+                paragon_assets::Mesh::parse(&raw)
+                    .map(Arc::new)
+                    .map_err(|e| e.to_string()),
+                len,
+            )
+        }
+        Err(e) => (Err(e.to_string()), 64),
+    };
+    if let Ok(mut c) = cache.0.lock() {
+        c.insert(key.to_owned(), made.clone(), bytes);
+    }
+    made
 }
 
 /// A mesh file's chunk by its name, as a Bevy mesh with its box.
