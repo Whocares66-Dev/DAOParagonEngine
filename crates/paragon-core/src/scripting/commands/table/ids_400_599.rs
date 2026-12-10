@@ -28,7 +28,7 @@ pub(super) const fn register(t: &mut [Option<Handler>; COMMANDS]) {
     t[n::CLEAR_PERCEPTION_LIST as usize] = Some(|f, m, _, _| f.clear_perception_list_command(m));
     t[n::OPEN_STORE as usize] = Some(|f, m, _, _| f.open_store(m));
     t[n::GET_STORE_MONEY as usize] = Some(|f, m, command, _| f.get_store_int(m, command));
-    t[n::SET_STORE_MONEY as usize] = Some(|f, m, command, _| f.get_store_int(m, command));
+    t[n::SET_STORE_MONEY as usize] = Some(|f, m, command, _| f.set_store_int(m, command));
     t[n::GET_STORE_MAX_BUY_PRICE as usize] = Some(|f, m, command, _| f.get_store_int(m, command));
     t[n::SET_STORE_MAX_BUY_PRICE as usize] = Some(|f, m, command, _| f.set_store_int(m, command));
     t[n::GET_STORE_MARK_UP as usize] = Some(|f, m, command, _| f.get_store_int(m, command));

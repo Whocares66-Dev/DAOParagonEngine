@@ -186,6 +186,11 @@ impl Store {
         self.money.raw()
     }
 
+    /// `SetStoreMoney`: the copper as given, unclamped, -1 for unlimited funds.
+    pub fn set_money(&mut self, copper: i32) {
+        self.money = Copper::from_raw(copper);
+    }
+
     /// The most it pays in one sale, -1 for no limit.
     pub fn max_buy_price(&self) -> i32 {
         self.max_buy_price.raw()

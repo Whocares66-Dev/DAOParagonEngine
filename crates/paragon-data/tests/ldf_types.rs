@@ -148,10 +148,6 @@ const EXE_QUIRKS: &[(i32, &str)] = &[
         191,
         "SetItemAbilityId 0x0065E330 pops the item and nAbilityId; nPower stays on the stack (items.md)",
     ),
-    (
-        449,
-        "SetStoreMoney is registered with GetStoreMoney's handler 0x0065A980: pops the store, pushes the money, nMoney stays (stores.md)",
-    ),
 ];
 
 fn kind_of(v: &Value) -> &'static str {

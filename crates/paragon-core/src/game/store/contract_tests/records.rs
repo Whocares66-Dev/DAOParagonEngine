@@ -58,9 +58,9 @@ fn a_scripts_terms_are_held_unclamped_and_used_at_once() {
     );
 }
 
-/// When a script asks a store's numbers, the store shall immediately answer GetStoreMoney and SetStoreMoney with its
-/// money, and GetStoreMaxBuyPrice, GetStoreMarkUp and GetStoreMarkDown with MaxBuyPrice. [GetStoreMoney 448,
-/// SetStoreMoney 449, GetStoreMaxBuyPrice 450, GetStoreMarkUp 452, GetStoreMarkDown 313: 0x0065A8B0..0x0065ABC0]
+/// When a script asks a store's numbers, the store shall immediately answer GetStoreMoney with its money, and
+/// GetStoreMaxBuyPrice, GetStoreMarkUp and GetStoreMarkDown with MaxBuyPrice. [GetStoreMoney 448,
+/// GetStoreMaxBuyPrice 450, GetStoreMarkUp 452, GetStoreMarkDown 313: 0x0065A8B0..0x0065ABC0]
 #[test]
 fn a_scripts_store_getters_answer_the_money_or_the_most_for_a_sale() {
     let mut s = scene(stock_of(&[], |d| {
@@ -71,12 +71,6 @@ fn a_scripts_store_getters_answer_the_money_or_the_most_for_a_sale() {
     let cases = [
         call_case("the money", GET_STORE_MONEY, vec![O(store)], vec![I(500)]),
         call_case("the most", GET_STORE_MAX_BUY_PRICE, vec![O(store)], vec![I(90)]),
-        call_case(
-            "SetStoreMoney: the money",
-            SET_STORE_MONEY,
-            vec![O(store), I(7)],
-            vec![I(7), I(500)],
-        ),
         call_case(
             "GetStoreMarkUp: the most",
             GET_STORE_MARK_UP,
@@ -99,7 +93,17 @@ fn a_scripts_store_getters_answer_the_money_or_the_most_for_a_sale() {
     {
         assert_eq!(s.b.call(hero, command, &args), left, "{case}");
     }
-    assert_eq!(s.gold(), 500, "SetStoreMoney set nothing");
+}
+
+#[test]
+fn a_scripts_store_money_changes_what_the_store_can_afford() {
+    let mut s = scene(stock_of(&[], |d| d.money = Some(500)));
+    let (store, hero) = (s.store, s.hero);
+    for (money, can_afford) in [(7, false), (-1, true), (0, false)] {
+        assert!(s.b.call(hero, SET_STORE_MONEY, &[O(store), I(money)]).is_empty());
+        assert_eq!(s.b.call(hero, GET_STORE_MONEY, &[O(store)]), [I(money)]);
+        assert_eq!(s.b.w.store(store).unwrap().will_buy(2, 8), can_afford);
+    }
 }
 
 /// If a script's store command names an object that is no store, then the item script commands shall immediately answer

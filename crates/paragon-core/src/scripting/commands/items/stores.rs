@@ -18,16 +18,11 @@ const NO_STORE_COPPER: i32 = -1;
 const NO_STORE_PERCENT: i32 = 100;
 
 impl Functions<'_> {
-    /// The handler of `GET_STORE_MONEY | SET_STORE_MONEY | GET_STORE_MAX_BUY_PRICE | GET_STORE_MARK_UP |
-    /// GET_STORE_MARK_DOWN`.
-    ///
-    /// Note: `SET_STORE_MONEY` shares `ScriptCommand::STOREGETMONEY_STORESETMONEY` (0x0065A980) with `GET_STORE_MONEY`
-    /// and pops only the object; `GET_STORE_MARK_UP` and `GET_STORE_MARK_DOWN` share `0x0065AB50` and read
-    /// `max_buy_price` with default 100.
+    /// `GET_STORE_MARK_UP` and `GET_STORE_MARK_DOWN` share `0x0065AB50` and read `max_buy_price` with default 100.
     pub(crate) fn get_store_int(&self, m: &mut Machine, command: u16) -> Result<(), String> {
         let store = m.pop_object()?;
         let (default, read): (i32, fn(&Store) -> i32) = match command {
-            GET_STORE_MONEY | SET_STORE_MONEY => (NO_STORE_COPPER, Store::money),
+            GET_STORE_MONEY => (NO_STORE_COPPER, Store::money),
             GET_STORE_MAX_BUY_PRICE => (NO_STORE_COPPER, Store::max_buy_price),
             _ => (NO_STORE_PERCENT, Store::max_buy_price),
         };
@@ -35,12 +30,14 @@ impl Functions<'_> {
         Ok(())
     }
 
-    /// The handler of `SET_STORE_MAX_BUY_PRICE | SET_STORE_MARK_UP | SET_STORE_MARK_DOWN`.
+    /// Vanilla binds `SET_STORE_MONEY` to the getter at 0x0065A980, leaving `nMoney` on the stack and pushing the old
+    /// balance. Paragon routes it through the setters to consume both arguments, write the balance and return void.
     pub(crate) fn set_store_int(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let store = m.pop_object()?;
         let value = m.pop_int()?;
         if let Some(s) = self.game.world.store_mut(store) {
             match command {
+                SET_STORE_MONEY => s.set_money(value),
                 SET_STORE_MAX_BUY_PRICE => s.set_max_buy_price(value),
                 SET_STORE_MARK_UP => s.set_markup(value),
                 SET_STORE_MARK_DOWN => s.set_markdown(value),
@@ -144,18 +141,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn set_store_money_pushes_the_money_leaves_n_money_and_sets_nothing() {
-        let mut s = scene(stock_of(&[], |d| d.money = Some(500)));
-        let store = s.store;
-        let (result, stack) = run(&mut s.b, SET_STORE_MONEY, 2, &[I(42), O(store)]);
-        assert!(result.is_ok());
-        assert_eq!(stack, [I(42), I(500)]);
-        assert_eq!(s.gold(), 500);
-    }
-
     /// The setters, each with the place in [`values`] of the value it writes.
-    const SETTERS: [(u16, usize); 3] = [
+    const SETTERS: [(u16, usize); 4] = [
+        (SET_STORE_MONEY, 0),
         (SET_STORE_MAX_BUY_PRICE, 1),
         (SET_STORE_MARK_UP, 2),
         (SET_STORE_MARK_DOWN, 3),
