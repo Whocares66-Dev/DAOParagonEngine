@@ -3,7 +3,34 @@
 use crate::render::state::Draw;
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
-use bevy::shader::ShaderRef;
+use bevy::shader::{ShaderDefVal, ShaderRef};
+use std::sync::OnceLock;
+
+/// Parses `PARAGON_SOFT_PARTICLES` (default enabled; `0`/`off`/`false`/`vanilla` disables).
+pub(crate) fn parse_soft_particles_env(value: Option<&str>) -> bool {
+    !matches!(
+        value.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
+        Some("0" | "off" | "false" | "vanilla")
+    )
+}
+
+fn soft_particles_env_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| parse_soft_particles_env(std::env::var("PARAGON_SOFT_PARTICLES").ok().as_deref()))
+}
+
+/// Whether universal soft-particle depth fading should apply to a [`DaoVfx`] pipeline with `draw`.
+///
+/// Requires depth testing without depth writes, alpha/additive blending, and no polygon depth bias
+/// (which ground-hugging decal/splat states use to sit flush on floors).
+pub(crate) fn universal_soft_particles_enabled_for_draw(draw: &Draw, env_enabled: bool) -> bool {
+    env_enabled
+        && draw.depth_test
+        && !draw.depth_write
+        && draw.blend.is_some()
+        && draw.depth_bias == 0
+        && draw.slope_bias == 0
+}
 
 /// A particle vertex's frame attributes: the particle's frame (a share of its contact sheet's frames)
 /// and the alternate decal's weight (vfx.rs, `shaders/dao_vfx.wesl`).
@@ -113,6 +140,13 @@ impl Material for DaoVfx {
         ])?;
         descriptor.vertex.buffers = vec![vertex_layout];
         crate::render::state::apply(descriptor, &key.bind_group_data);
+        if !universal_soft_particles_enabled_for_draw(&key.bind_group_data, soft_particles_env_enabled())
+            && let Some(fragment) = descriptor.fragment.as_mut()
+        {
+            fragment
+                .shader_defs
+                .push(ShaderDefVal::Bool("DISABLE_UNIVERSAL_SOFT_PARTICLES".into(), true));
+        }
         Ok(())
     }
 }
@@ -216,3 +250,86 @@ impl Material for DaoVfxMesh {
 )]
 #[path = "../vfx/emitter/compute.rs"]
 pub mod compute;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::render::render_resource::BlendState;
+
+    /// Reference implementation of `dao_vfx.wesl::universal_soft_particle_fade` for unit testing.
+    fn universal_soft_particle_fade(depth_delta: f32, bias: f32) -> f32 {
+        let t = (depth_delta / bias.max(1e-4)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
+
+    #[test]
+    fn parse_soft_particles_env_defaults_on_and_respects_disable_values() {
+        assert!(parse_soft_particles_env(None));
+        assert!(parse_soft_particles_env(Some("1")));
+        assert!(parse_soft_particles_env(Some("on")));
+        assert!(parse_soft_particles_env(Some("true")));
+        assert!(!parse_soft_particles_env(Some("0")));
+        assert!(!parse_soft_particles_env(Some("off")));
+        assert!(!parse_soft_particles_env(Some("FALSE")));
+        assert!(!parse_soft_particles_env(Some("vanilla")));
+    }
+
+    #[test]
+    fn universal_soft_particles_guards_non_particle_draw_states() {
+        let sprite = Draw {
+            depth_test: true,
+            depth_write: false,
+            blend: Some(BlendState::ALPHA_BLENDING),
+            depth_bias: 0,
+            slope_bias: 0,
+            ..Draw::opaque()
+        };
+        assert!(universal_soft_particles_enabled_for_draw(&sprite, true));
+        assert!(!universal_soft_particles_enabled_for_draw(&sprite, false));
+
+        // Opaque or depth-writing states are skipped.
+        assert!(!universal_soft_particles_enabled_for_draw(&Draw::opaque(), true));
+        assert!(!universal_soft_particles_enabled_for_draw(
+            &Draw {
+                depth_write: true,
+                ..sprite
+            },
+            true
+        ));
+        // No-depth-test overlays and depth-biased floor decals are skipped.
+        assert!(!universal_soft_particles_enabled_for_draw(
+            &Draw {
+                depth_test: false,
+                ..sprite
+            },
+            true
+        ));
+        assert!(!universal_soft_particles_enabled_for_draw(
+            &Draw {
+                depth_bias: (-0.0001_f32).to_bits(),
+                ..sprite
+            },
+            true
+        ));
+        assert!(!universal_soft_particles_enabled_for_draw(
+            &Draw {
+                slope_bias: (-1.0_f32).to_bits(),
+                ..sprite
+            },
+            true
+        ));
+    }
+
+    #[test]
+    fn universal_soft_particle_fade_ramps_smoothly_from_seam_to_full_alpha() {
+        const BIAS: f32 = 0.35;
+        assert_eq!(universal_soft_particle_fade(-0.1, BIAS), 0.0);
+        assert_eq!(universal_soft_particle_fade(0.0, BIAS), 0.0);
+        let mid = universal_soft_particle_fade(BIAS * 0.5, BIAS);
+        assert!((mid - 0.5).abs() < 1e-6);
+        let quarter = universal_soft_particle_fade(BIAS * 0.25, BIAS);
+        assert!(quarter > 0.0 && quarter < 0.25);
+        assert_eq!(universal_soft_particle_fade(BIAS, BIAS), 1.0);
+        assert_eq!(universal_soft_particle_fade(BIAS * 4.0, BIAS), 1.0);
+    }
+}

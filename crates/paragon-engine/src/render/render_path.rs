@@ -52,6 +52,12 @@ impl Plugin for RenderPathPlugin {
             // Attach `MeshMaterial3d` after all `Update` figure spawns/redraws (such as `CutsceneDressSet`
             // redrawing the hero when a conversation begins) so newly spawned meshes render on the same frame.
             .add_systems(PostUpdate, apply_materials.before(TransformSystems::Propagate));
+        if !app.is_plugin_added::<crate::render::light_halos::LightHalosPlugin>() {
+            app.add_plugins(crate::render::light_halos::LightHalosPlugin);
+        }
+        if !app.is_plugin_added::<crate::render::ssr::WaterSsrPlugin>() {
+            app.add_plugins(crate::render::ssr::WaterSsrPlugin);
+        }
     }
 }
 

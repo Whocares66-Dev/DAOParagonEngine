@@ -19,6 +19,7 @@
 // Not yet: the second render target (oC1, the depth for depth of field).
 
 import paragon_engine::render::shaders::dao_common::{unpack_dx9_normal, game_axes, frame_colour, mix_hdr_fog, iec_to_working_linear};
+import paragon_engine::render::shaders::dao_ssr::{bevy_axes, water_ssr_reflection};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
 
@@ -40,6 +41,8 @@ struct DaoWater {
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var normal_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var reflection_texture: texture_cube<f32>; // s10, smpCubemap0
 @group(constants::MATERIAL_BIND_GROUP) @binding(4) var reflection_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(5) var ssr_scene_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(6) var ssr_scene_sampler: sampler;
 
 // One copy of the normal map as the shader unpacks it: x in alpha, y in green, z made up, less (0, 0, 1).
 fn unpack(uv: vec2<f32>) -> vec3<f32> {
@@ -105,17 +108,20 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let fresnel = select(0.0, fresnel_raw * 0.980000019 + 0.0199999996, n_dot_v >= 0.0);
     let alpha = fresnel * (1.0 - floor_alpha) + floor_alpha;
 
-    // The probe's cube along the eye reflected about the normal (the game's axes both).
+    // The probe's cube along the eye reflected about the normal (the game's axes both), blended
+    // with real-time screen-space reflections where the depth march hits opaque geometry.
     let reflected = normalize(2.0 * n_dot_v * n - v);
     let cube = iec_to_working_linear(textureSample(reflection_texture, reflection_sampler, reflected).rgb);
+    let ssr = water_ssr_reflection(wp, bevy_axes(reflected), in.position, ssr_scene_texture, ssr_scene_sampler);
+    let env_reflection = mix(cube, ssr.rgb, ssr.a);
 
     let n_dot_l = dot(n, sun);
     let diffuse = n_dot_l * v1.rgb;
-    var mirrored = cube * material.psh[1].y;
+    var mirrored = env_reflection * material.psh[1].y;
     if (material.variant.x > 0.5) {
         let h = normalize(v + sun);
         let highlight = select(0.0, max(dot(n, h), 0.0), n_dot_l >= 0.0);
-        mirrored = (pow(highlight, material.psh[1].z) * material.sun_color.rgb + cube) * material.psh[1].y;
+        mirrored = (pow(highlight, material.psh[1].z) * material.sun_color.rgb + env_reflection) * material.psh[1].y;
     }
     // Mixed by the Fresnel term, not the alpha (mad_sat r0.xyz, r0.x: r0.x is the cmp's): the
     // alpha's floor, the vertex alpha to a power, runs far past 1 in deep water.

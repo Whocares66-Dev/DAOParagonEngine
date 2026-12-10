@@ -1,8 +1,13 @@
 //! Water.mat's and Lava.mat's families: water planes, flowing water and lava.
 
+use crate::render::ssr::WATER_SSR_SCENE_IMAGE;
 use crate::render::state::Draw;
+use bevy::ecs::system::SystemParamItem;
 use bevy::prelude::*;
-use bevy::render::render_resource::{AsBindGroup, ShaderType};
+use bevy::render::render_resource::{
+    AsBindGroup, AsBindGroupError, BindGroupBuilder, BindGroupLayout, BindGroupLayoutEntry, ShaderType,
+};
+use bevy::render::renderer::RenderDevice;
 use bevy::shader::ShaderRef;
 
 /// Water keeps the light direction in DAO's axes and takes the area's decoded sun colour.
@@ -36,22 +41,65 @@ pub struct DaoWaterParams {
 /// Water.mat's "Default" and "NoSpec" semantics: Water0.vsh with Water0.psh or Water0NoSpec.psh
 /// (`shaders/dao_water.wesl`), blended over what is behind. Drawn under Water.sta: not culled, depth written, a slope
 /// bias.
-#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
-#[bind_group_data(Draw)]
+#[derive(Asset, TypePath, Clone, Debug)]
 pub struct DaoWater {
-    #[uniform(0)]
     pub params: DaoWaterParams,
-    #[texture(1)]
-    #[sampler(2)]
     pub normal_map: Handle<Image>,
     /// The nearest probe's reflection cube (smpCubemap0).
-    #[texture(3, dimension = "cube")]
-    #[sampler(4)]
     pub reflection: Handle<Image>,
     /// Its draw group's bias ([`order_bias`]).
     pub order: f32,
     /// Its pass's render state (`render::state::draw`).
     pub state: crate::render::state::Draw,
+}
+
+#[derive(AsBindGroup)]
+pub struct DaoWaterBindings {
+    #[uniform(0)]
+    params: DaoWaterParams,
+    #[texture(1)]
+    #[sampler(2)]
+    normal_map: Handle<Image>,
+    #[texture(3, dimension = "cube")]
+    #[sampler(4)]
+    reflection: Handle<Image>,
+    #[texture(5, visibility(fragment))]
+    #[sampler(6, visibility(fragment))]
+    ssr_scene: Handle<Image>,
+}
+
+impl AsBindGroup for DaoWater {
+    type Data = Draw;
+    type Param = <DaoWaterBindings as AsBindGroup>::Param;
+
+    fn label() -> &'static str {
+        "DaoWater"
+    }
+
+    fn bind_group_data(&self) -> Draw {
+        self.state
+    }
+
+    fn build_bind_group(
+        &self,
+        layout: &BindGroupLayout,
+        render_device: &RenderDevice,
+        param: &mut SystemParamItem<'_, '_, Self::Param>,
+        force_no_bindless: bool,
+        output: &mut BindGroupBuilder,
+    ) -> Result<(), AsBindGroupError> {
+        DaoWaterBindings {
+            params: self.params,
+            normal_map: self.normal_map.clone(),
+            reflection: self.reflection.clone(),
+            ssr_scene: WATER_SSR_SCENE_IMAGE.clone(),
+        }
+        .build_bind_group(layout, render_device, param, force_no_bindless, output)
+    }
+
+    fn bind_group_layout_entries(render_device: &RenderDevice, force_no_bindless: bool) -> Vec<BindGroupLayoutEntry> {
+        DaoWaterBindings::bind_group_layout_entries(render_device, force_no_bindless)
+    }
 }
 
 draw_state!(DaoWater);
@@ -94,30 +142,77 @@ pub struct DaoFlowingWaterParams {
 
 /// Water.mat's "FlowingWater" semantic: WaterFlowing0.vsh with WaterFlowing0.psh
 /// (`shaders/dao_flowing_water.wesl`), blended over what is behind. Its distortion pass is not here.
-#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
-#[bind_group_data(Draw)]
+#[derive(Asset, TypePath, Clone, Debug)]
 pub struct DaoFlowingWater {
-    #[uniform(0)]
     pub params: DaoFlowingWaterParams,
-    #[texture(1)]
-    #[sampler(2)]
     pub normal_map: Handle<Image>,
     /// The nearest probe's reflection cube (smpCubemap0).
-    #[texture(3, dimension = "cube")]
-    #[sampler(4)]
     pub reflection: Handle<Image>,
     /// smpDecal: the foam (mml_tDecal).
-    #[texture(5)]
-    #[sampler(6)]
     pub decal: Handle<Image>,
     /// smpWaterMask (mml_tWaterMask).
-    #[texture(7)]
-    #[sampler(8)]
     pub water_mask: Handle<Image>,
     /// Its draw group's bias ([`order_bias`]).
     pub order: f32,
     /// Its pass's render state (`render::state::draw`).
     pub state: Draw,
+}
+
+#[derive(AsBindGroup)]
+pub struct DaoFlowingWaterBindings {
+    #[uniform(0)]
+    params: DaoFlowingWaterParams,
+    #[texture(1)]
+    #[sampler(2)]
+    normal_map: Handle<Image>,
+    #[texture(3, dimension = "cube")]
+    #[sampler(4)]
+    reflection: Handle<Image>,
+    #[texture(5)]
+    #[sampler(6)]
+    decal: Handle<Image>,
+    #[texture(7)]
+    #[sampler(8)]
+    water_mask: Handle<Image>,
+    #[texture(9, visibility(fragment))]
+    #[sampler(10, visibility(fragment))]
+    ssr_scene: Handle<Image>,
+}
+
+impl AsBindGroup for DaoFlowingWater {
+    type Data = Draw;
+    type Param = <DaoFlowingWaterBindings as AsBindGroup>::Param;
+
+    fn label() -> &'static str {
+        "DaoFlowingWater"
+    }
+
+    fn bind_group_data(&self) -> Draw {
+        self.state
+    }
+
+    fn build_bind_group(
+        &self,
+        layout: &BindGroupLayout,
+        render_device: &RenderDevice,
+        param: &mut SystemParamItem<'_, '_, Self::Param>,
+        force_no_bindless: bool,
+        output: &mut BindGroupBuilder,
+    ) -> Result<(), AsBindGroupError> {
+        DaoFlowingWaterBindings {
+            params: self.params,
+            normal_map: self.normal_map.clone(),
+            reflection: self.reflection.clone(),
+            decal: self.decal.clone(),
+            water_mask: self.water_mask.clone(),
+            ssr_scene: WATER_SSR_SCENE_IMAGE.clone(),
+        }
+        .build_bind_group(layout, render_device, param, force_no_bindless, output)
+    }
+
+    fn bind_group_layout_entries(render_device: &RenderDevice, force_no_bindless: bool) -> Vec<BindGroupLayoutEntry> {
+        DaoFlowingWaterBindings::bind_group_layout_entries(render_device, force_no_bindless)
+    }
 }
 
 draw_state!(DaoFlowingWater);

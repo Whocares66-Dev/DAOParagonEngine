@@ -59,6 +59,7 @@ struct VertexOutput {
     @location(0) uv: vec4<f32>,
     @location(1) fog: f32,
     @location(2) colour: vec4<f32>,
+    @location(3) world_pos: vec3<f32>,
 };
 
 @vertex
@@ -86,8 +87,13 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     let to_eye = world - view.world_position;
     out.fog = min(exp(-dot(to_eye, to_eye) * material.fog_colour.w), 1.0);
     out.colour = vertex.colour;
+    out.world_pos = world;
     return out;
 }
+
+// Fade distance (metres) for universal soft particles on non-_DBA, non-alpha-tested translucent
+// and additive sprites (fire, smoke, mist, spell glow).
+const UNIVERSAL_SOFT_PARTICLE_BIAS: f32 = 0.35;
 
 // vfx0_dba.psh / sm2_vfx0_dba.psh: saturate((scene_depth - particle_depth) / mml_fDepthAlphaBias).
 // When bias <= 0 (authored as 0.00 in shipped fx_depthbias.mao / smoketemp.mao), D3D9's rcp(0) collapses
@@ -99,9 +105,49 @@ fn soft_particle_depth_fade(depth_delta: f32, bias: f32) -> f32 {
     return saturate(depth_delta / bias);
 }
 
+// Smooth Hermite ramp over [0, bias] for universal soft-particle fading so billboard intersections
+// with floors and walls dissolve without a linear knee.
+fn universal_soft_particle_fade(depth_delta: f32, bias: f32) -> f32 {
+    let t = saturate(depth_delta / max(bias, 1e-4));
+    return t * t * (3.0 - 2.0 * t);
+}
+
+// Protects world-locked horizontal ground decals/splats sitting flat on floors from being faded
+// away by the universal soft-particle ramp while keeping camera-facing billboards soft.
+fn ground_decal_guard(dwdx: vec3<f32>, dwdy: vec3<f32>, world_pos: vec3<f32>) -> f32 {
+    let quad_cross = cross(dwdx, dwdy);
+    let len_sq = dot(quad_cross, quad_cross);
+    if (len_sq <= 1e-10) {
+        return 0.0;
+    }
+    let quad_n = quad_cross * inverseSqrt(len_sq);
+    let to_eye = view.world_position - world_pos;
+    let eye_len_sq = dot(to_eye, to_eye);
+    if (eye_len_sq <= 1e-10) {
+        return 0.0;
+    }
+    let view_dir = to_eye * inverseSqrt(eye_len_sq);
+    let horizontal = smoothstep(0.92, 0.96, abs(quad_n.y));
+    let non_billboard = 1.0 - smoothstep(0.86, 0.94, abs(dot(quad_n, view_dir)));
+    return horizontal * non_billboard;
+}
+
 @if(DEPTH_PREPASS)
-fn dba_depth_factor(clip_position: vec4<f32>, depth_alpha: vec4<f32>) -> f32 {
-    if (depth_alpha.y <= 0.5) {
+fn dba_depth_factor(
+    clip_position: vec4<f32>,
+    depth_alpha: vec4<f32>,
+    alpha_tested: bool,
+    dwdx: vec3<f32>,
+    dwdy: vec3<f32>,
+    world_pos: vec3<f32>,
+) -> f32 {
+    let is_dba = depth_alpha.y > 0.5;
+    @if(DISABLE_UNIVERSAL_SOFT_PARTICLES)
+    let use_universal = false;
+    @else
+    let use_universal = !is_dba && !alpha_tested;
+
+    if (!is_dba && !use_universal) {
         return 1.0;
     }
     let raw_scene_depth = prepass_utils::prepass_depth(clip_position, 0u);
@@ -111,16 +157,31 @@ fn dba_depth_factor(clip_position: vec4<f32>, depth_alpha: vec4<f32>) -> f32 {
     }
     // View space looks down -Z, so particle_view_z - scene_view_z == scene_depth - particle_depth (metres).
     let depth_delta = depth_ndc_to_view_z(clip_position.z) - depth_ndc_to_view_z(raw_scene_depth);
-    return soft_particle_depth_fade(depth_delta, depth_alpha.x);
+    if (is_dba) {
+        return soft_particle_depth_fade(depth_delta, depth_alpha.x);
+    }
+    let fade = universal_soft_particle_fade(depth_delta, UNIVERSAL_SOFT_PARTICLE_BIAS);
+    let decal_guard = ground_decal_guard(dwdx, dwdy, world_pos);
+    return mix(fade, 1.0, decal_guard);
 }
 
 @else
-fn dba_depth_factor(clip_position: vec4<f32>, depth_alpha: vec4<f32>) -> f32 {
+fn dba_depth_factor(
+    clip_position: vec4<f32>,
+    depth_alpha: vec4<f32>,
+    alpha_tested: bool,
+    dwdx: vec3<f32>,
+    dwdy: vec3<f32>,
+    world_pos: vec3<f32>,
+) -> f32 {
     return 1.0;
 }
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+    // Compute world-position derivatives in uniform control flow before any branches.
+    let dwdx = dpdx(in.world_pos);
+    let dwdy = dpdy(in.world_pos);
     var tex = textureSample(decal_texture, decal_sampler, in.uv.xy);
     if (material.misc.z > 0.5) {
         tex = textureSample(volume_texture, volume_sampler, in.uv.xyz);
@@ -149,8 +210,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let rgb = mix_hdr_fog(tinted.rgb, fog, kept);
         out = vec4<f32>(rgb, tinted.a);
     }
-    out.a *= dba_depth_factor(in.clip_position, material.depth_alpha);
-    if (material.misc.w > 0.5 && out.a <= 0.0) {
+    let alpha_tested = material.misc.w > 0.5;
+    out.a *= dba_depth_factor(in.clip_position, material.depth_alpha, alpha_tested, dwdx, dwdy, in.world_pos);
+    if (alpha_tested && out.a <= 0.0) {
         discard;
     }
     return vec4<f32>(frame_colour(out.rgb), saturate(out.a));

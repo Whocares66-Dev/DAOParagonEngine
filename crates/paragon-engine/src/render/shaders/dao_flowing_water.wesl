@@ -18,6 +18,7 @@
 // render target (oC1, the depth for depth of field).
 
 import paragon_engine::render::shaders::dao_common::{unpack_dx9_normal, game_axes, frame_colour, mix_hdr_fog, iec_to_working_linear};
+import paragon_engine::render::shaders::dao_ssr::{bevy_axes, water_ssr_reflection};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
 
@@ -43,6 +44,8 @@ struct DaoFlowingWater {
 @group(constants::MATERIAL_BIND_GROUP) @binding(6) var decal_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(7) var mask_texture: texture_2d<f32>; // s6, smpWaterMask
 @group(constants::MATERIAL_BIND_GROUP) @binding(8) var mask_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(9) var ssr_scene_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(10) var ssr_scene_sampler: sampler;
 
 // One copy of the normal map as the shader unpacks it: x in alpha, y in green, z made up, less (0, 0, 1).
 fn unpack(uv: vec2<f32>) -> vec3<f32> {
@@ -100,7 +103,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let reflected = normalize(2.0 * n_dot_v * n - v);
     let cube = iec_to_working_linear(textureSample(reflection_texture, reflection_sampler, reflected).rgb);
-    let mirrored = (pow(highlight, material.psh[1].z) * material.sun_color.rgb + cube) * material.psh[1].y;
+    let ssr = water_ssr_reflection(
+        in.world_position.xyz,
+        bevy_axes(reflected),
+        in.position,
+        ssr_scene_texture,
+        ssr_scene_sampler,
+    );
+    let env_reflection = mix(cube, ssr.rgb, ssr.a);
+    let mirrored = (pow(highlight, material.psh[1].z) * material.sun_color.rgb + env_reflection) * material.psh[1].y;
     var colour = frame_colour(fresnel * (mirrored - diffuse) + diffuse);
 
     // The foam: two scrolling copies of smpDecal added by the product of their alphas.
