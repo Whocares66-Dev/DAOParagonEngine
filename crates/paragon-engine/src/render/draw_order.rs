@@ -17,6 +17,7 @@
 //! preserves their sorted order.
 
 use crate::render::material::{character::DaoCharacter, effects::DaoVfxMesh};
+use bevy::camera::primitives::Aabb;
 use bevy::core_pipeline::core_3d::{Opaque3d, Transparent3d};
 use bevy::ecs::schedule::ScheduleCleanupPolicy;
 use bevy::pbr::{DrawMaterial, MeshPipeline, queue_material_meshes};
@@ -24,7 +25,7 @@ use bevy::prelude::*;
 use bevy::render::batching::{NoAutomaticBatching, sort_binned_render_phase};
 use bevy::render::extract_component::ExtractComponent;
 use bevy::render::render_phase::{AddRenderCommand, BinnedRenderPhasePlugin, DrawFunctions, sort_phase_system};
-use bevy::render::sync_world::{MainEntity, MainEntityHashSet};
+use bevy::render::sync_world::{MainEntity, MainEntityHashMap, MainEntityHashSet};
 use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderSystems};
 
 mod opaque;
@@ -45,8 +46,8 @@ pub enum DrawStage {
 }
 
 /// Marks a world-baked mesh placed at `Transform::IDENTITY` under the level root (particle emitters, splats, weapon
-/// trails) whose transparent sort origin is its world-space `Aabb` centre (`mesh_center`) rather than its node
-/// translation (`Vec3::ZERO`).
+/// trails) whose transparent sort origin is its world-space ECS [`Aabb`] centre rather than its node translation
+/// (`Vec3::ZERO`) or Bevy's static `RenderMesh.aabb_center` (which stays at `Vec3::ZERO` for GPU-computed VFX).
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SortByBounds;
 
@@ -109,13 +110,21 @@ impl Plugin for DrawOrderPlugin {
 struct StageEntities {
     rings: MainEntityHashSet,
     characters: MainEntityHashSet,
-    bounds_sorted: MainEntityHashSet,
+    bounds_origins: MainEntityHashMap<Vec3>,
 }
 
 fn extract_stages(
     changed: Extract<Query<(Entity, &DrawStage), Changed<DrawStage>>>,
     mut removed: Extract<RemovedComponents<DrawStage>>,
-    added_bounds: Extract<Query<Entity, Added<SortByBounds>>>,
+    changed_bounds: Extract<
+        Query<
+            (Entity, &Aabb, &GlobalTransform),
+            (
+                With<SortByBounds>,
+                Or<(Added<SortByBounds>, Changed<Aabb>, Changed<GlobalTransform>)>,
+            ),
+        >,
+    >,
     mut removed_bounds: Extract<RemovedComponents<SortByBounds>>,
     mut stages: ResMut<StageEntities>,
 ) {
@@ -138,10 +147,13 @@ fn extract_stages(
         }
     }
     for entity in removed_bounds.read() {
-        stages.bounds_sorted.remove(&MainEntity::from(entity));
+        stages.bounds_origins.remove(&MainEntity::from(entity));
     }
-    for entity in &added_bounds {
-        stages.bounds_sorted.insert(MainEntity::from(entity));
+    for (entity, aabb, global) in &changed_bounds {
+        stages.bounds_origins.insert(
+            MainEntity::from(entity),
+            global.transform_point(Vec3::from(aabb.center)),
+        );
     }
 }
 

@@ -92,3 +92,171 @@ fn a_small_view_scales_its_point() {
     assert_eq!(g.viewport_to_stage(400.0, 300.0), (512.0, 384.0));
     assert_eq!(g.viewport_to_stage(0.0, 0.0), (0.0, 0.0));
 }
+
+/// Builds a 1024x768 SWF with a timeline `clip_depth` mask covering `(0, 0)..(100, 100)` over a child MovieClip
+/// (`map_mc`) whose filled square spans `(0, 0)..(800, 600)` — matching `minimap.gfx`'s circular mask over
+/// `MapImage_mc`.
+fn timeline_masked_swf() -> Vec<u8> {
+    use ruffle_core::swf::{
+        self, Color, Compression, FillStyle, Fixed8, Header, PlaceObject, PlaceObjectAction, Point, PointDelta,
+        Rectangle, Shape, ShapeRecord, ShapeStyles, Sprite, StyleChangeData, Tag, Twips,
+    };
+
+    let rect_shape = |id: u16, w: i32, h: i32| -> Tag<'static> {
+        let tw = Twips::from_pixels_i32(w);
+        let th = Twips::from_pixels_i32(h);
+        Tag::DefineShape(Box::new(Shape {
+            version: 1,
+            id,
+            shape_bounds: Rectangle {
+                x_min: Twips::ZERO,
+                x_max: tw,
+                y_min: Twips::ZERO,
+                y_max: th,
+            },
+            edge_bounds: Rectangle::default(),
+            flags: swf::ShapeFlag::empty(),
+            styles: ShapeStyles {
+                fill_styles: vec![FillStyle::Color(Color::WHITE)],
+                line_styles: vec![],
+            },
+            shape: vec![
+                ShapeRecord::StyleChange(Box::new(StyleChangeData {
+                    move_to: Some(Point::new(Twips::ZERO, Twips::ZERO)),
+                    fill_style_0: None,
+                    fill_style_1: Some(1),
+                    line_style: None,
+                    new_styles: None,
+                })),
+                ShapeRecord::StraightEdge {
+                    delta: PointDelta::new(tw, Twips::ZERO),
+                },
+                ShapeRecord::StraightEdge {
+                    delta: PointDelta::new(Twips::ZERO, th),
+                },
+                ShapeRecord::StraightEdge {
+                    delta: PointDelta::new(-tw, Twips::ZERO),
+                },
+                ShapeRecord::StraightEdge {
+                    delta: PointDelta::new(Twips::ZERO, -th),
+                },
+            ],
+        }))
+    };
+
+    let map_sprite = Tag::DefineSprite(Sprite {
+        id: 3,
+        num_frames: 1,
+        tags: vec![
+            Tag::PlaceObject(Box::new(PlaceObject {
+                version: 2,
+                action: PlaceObjectAction::Place(2),
+                depth: 1,
+                matrix: None,
+                color_transform: None,
+                ratio: None,
+                name: None,
+                clip_depth: None,
+                class_name: None,
+                filters: None,
+                background_color: None,
+                blend_mode: None,
+                clip_actions: None,
+                has_image: false,
+                is_bitmap_cached: None,
+                is_visible: None,
+                amf_data: None,
+            })),
+            Tag::ShowFrame,
+        ],
+    });
+
+    let header = Header {
+        compression: Compression::None,
+        version: 8,
+        stage_size: Rectangle {
+            x_min: Twips::ZERO,
+            x_max: Twips::from_pixels_i32(1024),
+            y_min: Twips::ZERO,
+            y_max: Twips::from_pixels_i32(768),
+        },
+        frame_rate: Fixed8::from_f32(30.0),
+        num_frames: 1,
+    };
+    let tags = [
+        rect_shape(1, 100, 100),
+        rect_shape(2, 800, 600),
+        map_sprite,
+        Tag::PlaceObject(Box::new(PlaceObject {
+            version: 2,
+            action: PlaceObjectAction::Place(1),
+            depth: 1,
+            matrix: None,
+            color_transform: None,
+            ratio: None,
+            name: None,
+            clip_depth: Some(3),
+            class_name: None,
+            filters: None,
+            background_color: None,
+            blend_mode: None,
+            clip_actions: None,
+            has_image: false,
+            is_bitmap_cached: None,
+            is_visible: None,
+            amf_data: None,
+        })),
+        Tag::PlaceObject(Box::new(PlaceObject {
+            version: 2,
+            action: PlaceObjectAction::Place(3),
+            depth: 2,
+            matrix: None,
+            color_transform: None,
+            ratio: None,
+            name: Some(swf::SwfStr::from_utf8_str("map_mc")),
+            clip_depth: None,
+            class_name: None,
+            filters: None,
+            background_color: None,
+            blend_mode: None,
+            clip_actions: None,
+            has_image: false,
+            is_bitmap_cached: None,
+            is_visible: None,
+            amf_data: None,
+        })),
+        Tag::ShowFrame,
+    ];
+    let mut out = Vec::new();
+    swf::write_swf(&header, &tags, &mut out).unwrap();
+    out
+}
+
+/// A child MovieClip clipped by a timeline `clip_depth` mask (like `minimap.gfx`'s `MapImage_mc` behind the
+/// circular minimap mask) must only hit-test inside the mask, never in the invisible masked-out area over the 3D
+/// viewport.
+#[test]
+fn hit_test_respects_timeline_clip_depth_masks() {
+    let view = (1024, 768);
+    let renderer = ruffle_render::backend::null::NullRenderer::new(ViewportDimensions {
+        width: view.0,
+        height: view.1,
+        scale_factor: view_scale(view),
+    });
+    let mut g = Gui::new(
+        Box::new(renderer),
+        &timeline_masked_swf(),
+        "minimap_mask_test",
+        view,
+        Box::new(|_| None),
+        None,
+        &[],
+    )
+    .unwrap();
+    g.tick(0.0);
+    assert!(g.hit_test(50, 50), "inside the mask should hit");
+    assert!(
+        !g.hit_test(400, 300),
+        "outside the mask must not hit even though map_mc extends to (800, 600)"
+    );
+}

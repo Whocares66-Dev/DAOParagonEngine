@@ -313,32 +313,57 @@ fn the_key_orders_as_the_squared_distance() {
     }
 }
 
-/// World-baked transparent meshes (`SortByBounds`, placed at `Transform::IDENTITY` under the level root with
-/// world-space vertices such as Spell Wisp particles) must sort by their world `Aabb` centre (`mesh_center`) instead
-/// of `Vec3::ZERO`, so they draw in front of transparent terrain/foliage behind them.
+/// World-baked transparent meshes (`SortByBounds`, placed at `Transform::IDENTITY` under the level root, including
+/// GPU-computed VFX emitters such as Spell Wisp whose static `RenderMesh.aabb_center` stays at `Vec3::ZERO`) must
+/// sort by their extracted world-space ECS `Aabb` centre instead of `Vec3::ZERO`, so they draw in front of both the
+/// `SkyDome` clouds (`DaoClouds`, biased behind geometry) and distant transparent foliage.
 #[test]
-fn sort_by_bounds_uses_mesh_center_instead_of_identity_origin() {
+fn sort_by_bounds_uses_extracted_aabb_center_for_gpu_vfx() {
+    use bevy::camera::primitives::Aabb;
     use bevy::render::render_phase::{DrawFunctionId, PhaseItemExtraIndex};
     use bevy::render::render_resource::CachedRenderPipelineId;
+    use paragon_core::rendering::material_instance::GROUP_STEP;
 
-    let mut world = World::new();
-    let wisp = MainEntity::from(world.spawn(SortByBounds).id());
-    let foliage = MainEntity::from(world.spawn_empty().id());
-    let mut stages = StageEntities::default();
-    stages.bounds_sorted.insert(wisp);
-
-    // Camera stands far from world origin (like Korcari Wilds ~1300m away), looking along -Z.
+    // Camera stands far from world origin (like Korcari Wilds ~1338m away), looking along -Z.
     let eye = Vec3::new(1100.0, 10.0, -750.0);
     let wisp_center = Vec3::new(1100.0, 10.0, -754.0); // 4m in front of camera
     let foliage_origin = Vec3::new(1100.0, 10.0, -762.0); // 12m in front of camera (behind wisp)
+
+    let mut main_world = bevy::render::MainWorld::default();
+    let wisp_entity = main_world
+        .spawn((
+            SortByBounds,
+            Aabb::from_min_max(wisp_center - Vec3::splat(0.5), wisp_center + Vec3::splat(0.5)),
+            GlobalTransform::IDENTITY,
+        ))
+        .id();
+    let clouds_entity = main_world.spawn_empty().id();
+    let foliage_entity = main_world.spawn_empty().id();
+    let wisp = MainEntity::from(wisp_entity);
+    let clouds = MainEntity::from(clouds_entity);
+    let foliage = MainEntity::from(foliage_entity);
+
+    let mut render_world = World::new();
+    render_world.init_resource::<StageEntities>();
+    render_world.insert_resource(main_world);
+    render_world.run_system_once(extract_stages).unwrap();
+    let stages = render_world.resource::<StageEntities>();
+    assert_eq!(stages.bounds_origins.get(&wisp), Some(&wisp_center));
+
     let rangefinder = bevy::render::render_phase::ViewRangefinder3d::from_world_from_view(
         &bevy::math::Affine3A::from_translation(eye),
     );
     let mut phase = SortedRenderPhase::<Transparent3d>::default();
-    for (entity, center) in [(wisp, wisp_center), (foliage, foliage_origin)] {
+    // GPU-computed VFX keeps Bevy's static `mesh_center` at `Vec3::ZERO`, while `DaoClouds` sits at `eye` with a
+    // `SkyDome` depth bias (less than the 1338m distance to `Vec3::ZERO`).
+    for (entity, mesh_center, depth_bias) in [
+        (wisp, Vec3::ZERO, 0.0),
+        (clouds, eye, -GROUP_STEP),
+        (foliage, foliage_origin, 0.0),
+    ] {
         let sorting_info = TransparentSortingInfo3d::Sorted {
-            mesh_center: center,
-            depth_bias: 0.0,
+            mesh_center,
+            depth_bias,
         };
         phase.add_retained(Transparent3d {
             sorting_info,
@@ -353,18 +378,34 @@ fn sort_by_bounds_uses_mesh_center_instead_of_identity_origin() {
     }
 
     order_by_eye_distance(&mut phase, eye, &rangefinder, &mut Vec::new(), |entity| {
-        if stages.bounds_sorted.contains(&entity) {
-            None
-        } else if entity == wisp {
-            Some(Vec3::ZERO)
-        } else {
+        if let Some(&origin) = stages.bounds_origins.get(&entity) {
+            return Some(origin);
+        }
+        if entity == clouds {
+            Some(eye)
+        } else if entity == foliage {
             Some(foliage_origin)
+        } else {
+            Some(Vec3::ZERO)
         }
     });
     let drawn: Vec<MainEntity> = phase.items.values().map(PhaseItem::main_entity).collect();
     assert_eq!(
         drawn,
-        [foliage, wisp],
-        "foliage behind the wisp must draw first so the nearer wisp draws on top"
+        [clouds, foliage, wisp],
+        "clouds and distant foliage must draw before the nearer GPU-computed Spell Wisp"
+    );
+
+    // Removing SortByBounds removes the cached bounds origin on the next extract.
+    render_world
+        .resource_mut::<bevy::render::MainWorld>()
+        .entity_mut(wisp_entity)
+        .remove::<SortByBounds>();
+    render_world.run_system_once(extract_stages).unwrap();
+    assert!(
+        !render_world
+            .resource::<StageEntities>()
+            .bounds_origins
+            .contains_key(&wisp)
     );
 }

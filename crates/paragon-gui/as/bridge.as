@@ -116,10 +116,12 @@ _global.daoHandles = function(mc)
 // set, which Flash and Ruffle do not know), nor in one that is. The answer is {top, hit}: `top` the topmost clip, its children
 // first, the highest depth first, then `mc`, with `all` false only a clip that takes the mouse; `hit` whether a visible shape of
 // `mc` or of its visible children is under the point, so a clip with no handler of its own still makes its parent hit (a
-// button's graphic). A clip that does not cover the point is not entered (a clip's bounds hold all it contains).
+// button's graphic). Shape-testing the parent before descending (`mc.hitTest(x, y, true)`) skips clips whose shapes miss the
+// point or are clipped out by an ancestor's timeline (`clip_depth`) or `setMask` mask (such as `minimap.gfx`'s giant
+// `MapImage_mc` behind its circular mask).
 _global.daoPick = function(mc, all, x, y)
 {
-   if(!mc._visible || mc.hitTestDisable == true || !mc.hitTest(x, y, false))
+   if(!mc._visible || mc.hitTestDisable == true || !mc.hitTest(x, y, true))
    {
       return {top: null, hit: false};
    }

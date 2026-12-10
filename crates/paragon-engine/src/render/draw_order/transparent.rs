@@ -47,8 +47,8 @@ pub(super) fn order_transparent(
             &view.rangefinder3d(),
             &mut order,
             |entity| {
-                if stages.bounds_sorted.contains(&entity) {
-                    return None;
+                if let Some(&origin) = stages.bounds_origins.get(&entity) {
+                    return Some(origin);
                 }
                 match instances.as_ref() {
                     RenderMeshInstances::CpuBuilding(meshes) => {
