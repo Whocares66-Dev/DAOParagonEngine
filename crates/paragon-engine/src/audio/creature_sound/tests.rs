@@ -20,7 +20,21 @@ use crate::world::level::Install;
 fn for_script_play_sound_plays_nothing_for_an_empty_path() {
     let mut m = test_mixer();
     let listener = Listener::default();
-    assert!(start_event(&mut m, &listener, "", Vec3::ZERO, true, false, false, &[], "test").is_empty());
+    assert!(
+        start_event(
+            &mut m,
+            &listener,
+            "",
+            Vec3::ZERO,
+            true,
+            false,
+            crate::audio::mixer::EventOwner::Manager,
+            false,
+            &[],
+            "test"
+        )
+        .is_empty()
+    );
     assert!(m.take_music_orders().is_empty());
 }
 
@@ -39,13 +53,28 @@ fn for_script_play_sound_plays_nothing_for_an_event_that_does_not_resolve() {
             Vec3::new(1.0, 2.0, 3.0),
             true,
             false,
+            crate::audio::mixer::EventOwner::Manager,
             false,
             &[],
             "test"
         )
         .is_empty()
     );
-    assert!(start_event(&mut m, &listener, path, listener.at, false, false, false, &[], "test").is_empty());
+    assert!(
+        start_event(
+            &mut m,
+            &listener,
+            path,
+            listener.at,
+            false,
+            false,
+            crate::audio::mixer::EventOwner::Manager,
+            false,
+            &[],
+            "test"
+        )
+        .is_empty()
+    );
     assert!(m.take_music_orders().is_empty());
 }
 
@@ -64,6 +93,7 @@ fn action_sound_0x007da670_plays_nothing_for_an_event_that_does_not_resolve() {
         Vec3::new(1.0, 2.0, 3.0),
         true,
         true,
+        crate::audio::mixer::EventOwner::Manager,
         true,
         &[],
         "cutscene",

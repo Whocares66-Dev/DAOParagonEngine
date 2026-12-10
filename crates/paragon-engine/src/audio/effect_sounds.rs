@@ -95,6 +95,11 @@ pub(crate) fn effect_sounds(
             at,
             true,
             sound.follows_the_effect(),
+            if sound.follows_the_effect() {
+                crate::audio::mixer::EventOwner::Caller
+            } else {
+                crate::audio::mixer::EventOwner::Manager
+            },
             false,
             &[],
             what,

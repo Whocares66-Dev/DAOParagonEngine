@@ -67,14 +67,7 @@ pub(super) fn play_media(
     for path in playing.engine_sounds.drain(..) {
         f.sounds.write(CutsceneSound::Engine { path });
     }
-    for (path, actor) in playing.sound_requests.drain(..) {
-        info!(
-            "cutscene {}: sound {path} at {:.2} s",
-            playing.name,
-            playing.player.time()
-        );
-        f.sounds.write(CutsceneSound::Play { path, actor });
-    }
+    f.sounds.write_batch(playing.sound_requests.drain(..));
     for start in playing.line_starts.drain(..) {
         let mut voiced = false;
         if let Some((bank, text, speaker)) = start.voice {

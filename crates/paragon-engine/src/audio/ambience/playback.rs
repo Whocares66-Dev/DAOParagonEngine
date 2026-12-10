@@ -1,8 +1,8 @@
 use super::Ambience;
-use super::object::{Object, Region, Run, fields};
+use super::object::{Object, Region, fields};
 use super::reverb::area_reverb_preset_at;
+use crate::audio::mixer::EventOwner;
 use crate::audio::mixer::{Listener, Mixer, Spatial, VoiceSpec};
-use crate::audio::soundbank::{parts, rand};
 use crate::vector::ToCore;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -39,12 +39,8 @@ pub(super) fn area_sounds(mut f: AreaSounds, mut sounds: SoundObjects) {
             if order != InWorldOrder::StopAndDelete {
                 continue;
             }
-            for r in o.runs {
-                if let Some(v) = r.voice {
-                    // The area's teardown stops an object and deletes its instance at once, which cuts the fade
-                    // (INFERRED, #169).
-                    mixer.stop(v);
-                }
+            for v in o.take_voices() {
+                mixer.stop(v);
             }
         }
         ambience.playing = 0;
@@ -65,7 +61,7 @@ pub(super) fn area_sounds(mut f: AreaSounds, mut sounds: SoundObjects) {
                 pannable: Pannable::default(),
                 heard: Vec3::from_array(sound.at),
                 reverb,
-                runs: Vec::new(),
+                voices: Vec::new(),
                 started: false,
                 object: None,
                 // The area shown puts its objects in the world; an object of the own list follows its object once
@@ -264,8 +260,6 @@ fn play(
     if !listener.placed {
         return;
     }
-    ambience.clock += seconds;
-    let now = ambience.clock;
     let mut playing = ambience.playing();
     let listener_at = listener.at.core();
     let listener_xy = listener.at.truncate().core();
@@ -310,68 +304,40 @@ fn play(
             }
             continue;
         }
-        if !o.playing() {
-            // AIUpdate (0x007C2150) starts an active object whose playing flag is clear, and waits out a load; the
-            // range gate above stands for FMOD's own distance. One whose flag is set has an event already (a script's
-            // play, or the tick's earlier start) that FMOD sounds again on the listener's return.
-            // The exe's sound-object tick has no count of its own (AIUpdate 0x007C2150 starts any active object whose
-            // flag is clear); the bound is FMOD's: `internal_soundsettings` row 1, "Virtual Channels", the event
-            // system's maxchannels (Settings::Load 0x005B5F20 into +0x44, `EventSystem::init`), which every sounding
-            // object takes at least one of. None where the table lacks the row.
-            if mixer
-                .settings
-                .virtual_channels
-                .is_some_and(|channels| playing >= channels)
-            {
-                continue;
+        if o.playing() {
+            for &v in &o.voices {
+                mixer.set_at(v, at);
             }
-            if !o.started {
-                if !o.state().ai_update_plays(mode) {
-                    continue;
-                }
-                let mut state = o.state();
-                state.play_sound_object();
-                o.started = state.playing;
-            }
-            let ps = parts(event, &[]);
-            if ps.is_empty() {
-                continue;
-            }
-            playing += 1;
-            o.runs.extend(ps.into_iter().map(|part| Run {
-                part,
-                voice: None,
-                next_at: None,
-                last_entry: None,
-                done: false,
-            }));
+            continue;
         }
-        for r in &mut o.runs {
-            if let Some(v) = r.voice {
-                if mixer.alive(v) {
-                    mixer.set_at(v, at);
-                    continue;
-                }
-                r.voice = None;
-                if let Repeat::Spawn { min_ms, max_ms } = r.part.repeat {
-                    r.next_at = Some(now + Repeat::spawn_wait(min_ms, max_ms, rand()));
-                } else if r.part.repeat == Repeat::Once {
-                    r.done = true;
-                }
-            }
-            if r.done || r.next_at.is_some_and(|t| now < t) {
+        // AIUpdate (0x007C2150) starts an active object whose playing flag is clear, and waits out a load; the
+        // range gate above stands for FMOD's own distance. One whose flag is set has an event already (a script's
+        // play, or the tick's earlier start) that FMOD sounds again on the listener's return.
+        // The exe's sound-object tick has no count of its own (AIUpdate 0x007C2150 starts any active object whose
+        // flag is clear); the bound is FMOD's: `internal_soundsettings` row 1, "Virtual Channels", the event
+        // system's maxchannels (Settings::Load 0x005B5F20 into +0x44, `EventSystem::init`), which every sounding
+        // object takes at least one of. None where the table lacks the row.
+        if mixer
+            .settings
+            .virtual_channels
+            .is_some_and(|channels| playing >= channels)
+        {
+            continue;
+        }
+        if !o.started {
+            if !o.state().ai_update_plays(mode) {
                 continue;
             }
-            let Some(i) = r.part.pick(r.last_entry) else {
-                r.done = true;
-                continue;
-            };
-            r.last_entry = Some(i);
-            let (wave, _, file) = &r.part.entries[i];
+            let mut state = o.state();
+            state.play_sound_object();
+            o.started = state.playing;
+        }
+        o.voices = mixer.play_fev(event, &[("(distance)", d)], EventOwner::Caller, true, |part, i| {
+            let (wave, _, file) = &part.entries[i];
             // CreateEventInstance (0x007C23D0) step 5 over the event's properties, core's `EventProperties`.
             let mut props = EventProperties {
                 volume: 1.0,
-                pitch: r.part.pitch,
+                pitch: part.pitch,
                 fade_in_ms: event.event().fade_in_ms as i32,
                 fade_out_ms: event.event().fade_out_ms as i32,
                 min_distance: event.event().min_distance,
@@ -382,33 +348,32 @@ fn play(
                 custom_rolloff: false,
             };
             props.apply_object_fields_to_event(&fields(&o.sound), o.region.is_some());
-            let gain = r.part.gain * props.volume;
+            let gain = part.gain * props.volume;
             let pitch = props.pitch;
             let fade_in = props.fade_in_ms as f32 / 1000.0;
             let mut spec = VoiceSpec::new(format!("ambient {} [{file}]", event.path()), wave.clone(), gain);
             spec.pitch = pitch;
             spec.reverb_path = event.path().to_owned();
             spec.reverb_preset = o.reverb.clone();
-            spec.reverb_envelope = r.part.reverb_level_envelope().cloned();
             spec.category = event.event().category.to_ascii_lowercase();
             spec.fade_out = paragon_core::audio::event::fade_out_seconds(props.fade_out_ms.max(0) as u32);
-            spec.looping = r.part.repeat == Repeat::Loop;
+            spec.looping = part.repeat == Repeat::Loop;
             spec.fade_in = fade_in;
             spec.spatial = Some(Spatial {
                 at,
                 // SetEventProperties (0x005BEC30) writes the block's minimum only where it is 0 or more.
                 min: props.min_distance_property(event.event().min_distance),
                 max: range,
-                envelope: r.part.distance_envelope().cloned(),
+                envelope: part.distance_envelope().cloned(),
                 occludable: o.sound.occludable,
                 scale: 1.0,
                 custom_rolloff: event.event().mode & MODE_CUSTOM_ROLLOFF != 0,
                 relative: event.event().mode & MODE_HEAD_RELATIVE != 0,
             });
-            let voice = mixer.play(spec);
-            mixer.on_start(&[voice], event);
-            r.voice = Some(voice);
-            r.next_at = None;
+            spec
+        });
+        if o.playing() {
+            playing += 1;
         }
     }
     ambience.playing = playing;

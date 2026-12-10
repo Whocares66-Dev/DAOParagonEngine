@@ -267,7 +267,22 @@ pub(super) fn clip_sounds(
             // Every clip sound is 3-D at its emitter, whoever the creature is; for the controlled creature a
             // movement slot's instance (`PlayMovementSoundInstance` 0x006AA940, +0xBD) and a table's sound (the
             // block's flag 8) only have their occlusion test refused.
-            let voices = start_event(&mut mixer, &listener, p, at, true, false, cutscene_scale, values, what);
+            let voices = start_event(
+                &mut mixer,
+                &listener,
+                p,
+                at,
+                true,
+                false,
+                if movement {
+                    crate::audio::mixer::EventOwner::Caller
+                } else {
+                    crate::audio::mixer::EventOwner::Manager
+                },
+                cutscene_scale,
+                values,
+                what,
+            );
             let refused = if movement {
                 Some(party_controlled)
             } else {

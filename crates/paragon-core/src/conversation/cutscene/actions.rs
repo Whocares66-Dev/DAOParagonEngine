@@ -13,8 +13,8 @@ pub use camera::{
 };
 pub use media::{
     FaceStop, MOVIE_EXTENSION, MovieStep, SpeakLineStop, action_animate_face_destructor, action_play_movie,
-    action_play_movie_stop, action_sound_destructor, action_sound_stop, action_speak_line_destructor,
-    action_speak_line_update, action_speak_line_voice, movie_step,
+    action_play_movie_stop, action_sound_stop, action_speak_line_destructor, action_speak_line_update,
+    action_speak_line_voice, movie_step,
 };
 
 #[cfg(test)]

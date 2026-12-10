@@ -3,7 +3,7 @@ use crate::conversation::cutscene::{NEAR, step};
 use std::collections::HashSet;
 
 /// What a step's times start of a cut's actions ([`starts`]), each by its actor and its action.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Started {
     /// A face animation is asked for (`ActionAnimateFace::Update` 0x007CE9A0); the host marks it begun once the face
     /// plays.
@@ -14,6 +14,7 @@ pub enum Started {
     MovieStopped(usize, usize),
     /// A sound starts, from its event's beginning (`ActionSound::Update` 0x007D3100).
     Sound(usize, usize),
+    SoundCurves(usize, usize, f32),
     /// A spoken line starts (`ActionSpeakLine::Update`).
     Line(usize, usize),
 }
@@ -49,8 +50,6 @@ pub enum Started {
 /// window at the next.
 ///
 /// Not ported, of `ActionSound::Update`:
-/// - the curves on the event's parameters (0x007D3169..0x007D31E8: `EvalCurve`, `(value + 100) / 100` clamped to the
-///   parameter's range, `SetParameterByIndex`): the host's mixer sets an event's parameters only as it starts;
 /// - the started byte's reset at a run in the action's first millisecond by a step that reached it
 ///   (0x007D31F5..0x007D3229), which acts only on a sound begun and ended: the clock never goes back, and a seek clears
 ///   the byte by `Stop`;
@@ -108,9 +107,15 @@ pub fn starts(
                     }
                 }
                 // Not playing and not begun (0x007D3230..0x007D324D), at any run while live: started (0x007D32CB).
-                SOUND if !started.contains(&(a, n)) && live_steps(x.start, x.stop).next().is_some() => {
-                    started.insert((a, n));
-                    out.push(Started::Sound(a, n));
+                SOUND => {
+                    for (time, _) in live_steps(x.start, x.stop) {
+                        if started.insert((a, n)) {
+                            out.push(Started::Sound(a, n));
+                        }
+                        if x.curves.iter().any(|c| !c.is_empty()) {
+                            out.push(Started::SoundCurves(a, n, time));
+                        }
+                    }
                 }
                 SPEAK_LINE if !started.contains(&(a, n)) && first_run(x) => {
                     started.insert((a, n));

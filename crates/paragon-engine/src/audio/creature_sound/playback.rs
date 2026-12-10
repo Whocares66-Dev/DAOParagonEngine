@@ -2,8 +2,8 @@ use bevy::prelude::*;
 use paragon_core::audio::event::{self as sound_event, MODE_3D, MODE_CUSTOM_ROLLOFF, MODE_HEAD_RELATIVE};
 use paragon_core::audio::voice;
 
+use crate::audio::mixer::EventOwner;
 use crate::audio::mixer::{Listener, Mixer, Spatial, VoiceId, VoiceSpec};
-use crate::audio::soundbank::parts;
 
 /// Plays an event once at a place, picking one wave of each of its parts. `at` is the game's
 /// space; none plays it unattenuated (the controlled creature's own sounds). Nothing plays for an
@@ -17,7 +17,18 @@ pub fn play_event(
     values: &[(&str, f32)],
     what: &str,
 ) {
-    start_event(mixer, listener, path, at, attenuated, false, false, values, what);
+    start_event(
+        mixer,
+        listener,
+        path,
+        at,
+        attenuated,
+        false,
+        EventOwner::Manager,
+        false,
+        values,
+        what,
+    );
 }
 
 fn listener_distance(listener: &Listener, at: Vec3) -> f32 {
@@ -47,6 +58,7 @@ pub fn start_event(
     at: Vec3,
     attenuated: bool,
     keep: bool,
+    owner: EventOwner,
     cutscene_scale: bool,
     values: &[(&str, f32)],
     what: &str,
@@ -100,23 +112,12 @@ pub fn start_event(
     let heard = attenuated.then_some((at, scale));
     let cutscene_param = block.is_some_and(|b| b.cutscene_parameter);
     // Its preset is the one its emitter gives it later (`update_sound_emitters`), none at its start.
-    let mut stack = [("", 0.0); 4];
-    let mut overflow;
-    let len = values.len() + 1 + usize::from(cutscene_param);
-    let params = if len <= stack.len() {
-        &mut stack[..len]
-    } else {
-        overflow = vec![("", 0.0); len];
-        &mut overflow
-    };
-    params[..values.len()].copy_from_slice(values);
-    params[values.len()] = ("(distance)", distance);
+    let mut params = values.to_vec();
+    params.push(("(distance)", distance));
     if cutscene_param {
-        params[values.len() + 1] = ("cutscene", 1.0);
+        params.push(("cutscene", 1.0));
     }
-    let started = play_parts(mixer, &event, params, (what, path), heard, keep, "");
-    mixer.on_start(&started, &event);
-    started
+    play_parts(mixer, &event, &params, (what, path), heard, keep, owner, "")
 }
 
 /// One voice of each of `event`'s parts as `values` pick them, with the event's category, fade-out and rolloff; heard
@@ -128,6 +129,7 @@ fn play_parts(
     label: (&str, &str),
     heard: Option<(Vec3, f32)>,
     keep: bool,
+    owner: EventOwner,
     reverb: &str,
 ) -> Vec<VoiceId> {
     let e = event.event();
@@ -140,9 +142,12 @@ fn play_parts(
     let max = sound_event::max_distance(e.mode, e.max_distance);
     let custom_rolloff = e.mode & MODE_CUSTOM_ROLLOFF != 0;
     let relative = e.mode & MODE_HEAD_RELATIVE != 0;
-    let mut started = Vec::new();
-    for part in parts(event, values) {
-        let Some(i) = part.pick(None) else { continue };
+    let keep = keep
+        || (owner == EventOwner::Manager
+            && e.parameters
+                .iter()
+                .any(|p| paragon_core::audio::event_parameters::is_time_parameter(&p.name)));
+    mixer.play_fev(event, values, owner, keep, |part, i| {
         let (wave, _, file) = &part.entries[i];
         let mut spec = VoiceSpec::new(format!("{what} {path} [{file}]"), wave.clone(), part.gain);
         spec.pitch = part.pitch;
@@ -151,7 +156,6 @@ fn play_parts(
         // 0x005C1B40: `audio_cat` and the parent group).
         spec.reverb_path = event.loaded().to_owned();
         spec.reverb_preset = reverb.to_owned();
-        spec.reverb_envelope = part.reverb_level_envelope().cloned();
         spec.fade_out = fade_out;
         spec.looping = keep && part.repeat == paragon_core::audio::event::Repeat::Loop;
         spec.spatial = heard.map(|(at, scale)| Spatial {
@@ -164,9 +168,8 @@ fn play_parts(
             custom_rolloff,
             relative,
         });
-        started.push(mixer.play(spec));
-    }
-    started
+        spec
+    })
 }
 
 /// A line's voice as `PlayVO` plays it (0x00A5DA60): the voice event `path` (`<bank>/VO/<strref>_m`) as `Resolve`
@@ -194,9 +197,9 @@ pub fn start_voice(mixer: &mut Mixer, listener: &Listener, path: &str, at: Vec3,
         ("voice", path),
         heard,
         false,
+        EventOwner::Caller,
         reverb,
     );
     // The line's own `#duck:` orders (`bhm100_jowan/VO/36451_m`'s `#duck:music,500,0,2000,-6`) duck while it sounds.
-    mixer.on_start(&started, &event);
     (!started.is_empty()).then_some(started)
 }

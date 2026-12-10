@@ -5,14 +5,13 @@ use super::limits::PlaybackLimit;
 use super::spatial_gains;
 use super::{Clip, Controls, Listener, Spatial, Volumes};
 use crate::audio::reverb::{NO_SEND, ReverbBuses};
-use crate::audio::soundbank::{PcmData, Wave, envelope_value};
+use crate::audio::soundbank::{PcmData, Wave};
 use bevy::prelude::*;
 use bevy::tasks::Task;
 use paragon_core::audio::categories::ALL_CATEGORIES;
 use paragon_core::audio::occlusion::OcclusionState;
 use paragon_core::audio::reverb_groups::ReverbGroups;
 use paragon_core::audio::voice;
-use paragon_formats::fev;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -43,9 +42,6 @@ pub struct VoiceSpec {
     /// [`paragon_core::audio::reverb_groups::reverb_send`]'s.
     pub reverb_path: String,
     pub reverb_preset: String,
-    /// The layer's FMOD Reverb Level envelope (`flags & 0x0200`, `0x204`): linear wet-send scale over distance
-    /// (or constant for 2-D events); 1.0 where the layer has none.
-    pub reverb_envelope: Option<fev::Envelope>,
 }
 
 impl VoiceSpec {
@@ -65,7 +61,6 @@ impl VoiceSpec {
             fade_out: paragon_core::audio::event::fade_out_seconds(0),
             reverb_path: String::new(),
             reverb_preset: String::new(),
-            reverb_envelope: None,
         }
     }
 }
@@ -89,11 +84,21 @@ pub(super) struct Live {
 }
 
 pub(super) enum State {
+    Dormant,
     Loading(Task<Result<Arc<PcmData>, String>>),
     Live(Live),
 }
 
+impl State {
+    pub(super) fn load(bank: &Arc<crate::audio::soundbank::SoundBank>, wave: &Wave) -> Self {
+        let bank = bank.clone();
+        let wave = wave.clone();
+        Self::Loading(bevy::tasks::AsyncComputeTaskPool::get().spawn(async move { bank.load(&wave) }))
+    }
+}
+
 pub(super) struct Entry {
+    pub(super) modulation: super::timeline::Modulation,
     pub(super) spec: VoiceSpec,
     pub(super) parent_category: Option<&'static str>,
     /// The normalized lookup key for pauses when a caller supplied a mixed-case category.
@@ -136,20 +141,28 @@ impl Live {
 }
 
 impl Entry {
+    fn playback_modulation(&self) -> super::timeline::Modulation {
+        super::timeline::Modulation {
+            speed: 2f32.powf(self.spec.pitch) * self.modulation.speed,
+            ..self.modulation
+        }
+    }
+
     pub(super) fn fade_out(&mut self, secs: f32) {
+        self.stop_after = Some(secs);
         match &mut self.state {
             State::Live(l) => {
                 l.target = 0.0;
                 l.rate = if secs > 0.0 { 1.0 / secs } else { f32::INFINITY };
                 l.stopping = true;
             }
-            State::Loading(_) => self.stop_after = Some(secs),
+            State::Dormant | State::Loading(_) => {}
         }
     }
 
     pub(super) fn is_stopping(&self) -> bool {
         match &self.state {
-            State::Loading(_) => self.stop_after.is_some(),
+            State::Dormant | State::Loading(_) => self.stop_after.is_some(),
             State::Live(l) => l.stopping,
         }
     }
@@ -187,7 +200,7 @@ impl Entry {
         let controls = Arc::new(Controls::default());
         let rate = pcm.rate.max(1) as f32;
         let (start, lead) = (spec.start, spec.lead);
-        let speed = 2f32.powf(spec.pitch);
+        controls.set_modulation(self.playback_modulation());
         let length_secs = pcm.seconds();
         let clip = Clip {
             pcm: pcm.clone(),
@@ -195,14 +208,14 @@ impl Entry {
             start: (start * rate) as usize,
             lead: (lead * rate) as usize,
             looping: spec.looping,
-            tap: Some((buses.clone(), speed)),
+            tap: Some(buses.clone()),
             bus: None,
         };
         let entity = commands
             .spawn((
                 Name::new(format!("sound {}", spec.label)),
                 AudioPlayer::<Clip>(clips.add(clip)),
-                PlaybackSettings::ONCE.with_speed(speed),
+                PlaybackSettings::ONCE,
             ))
             .id();
         info!(
@@ -220,7 +233,7 @@ impl Entry {
             start,
             lead,
             controls,
-            seconds: length_secs / speed,
+            seconds: length_secs,
             age: 0.0,
             fade: if spec.fade_in > 0.0 { 0.0 } else { 1.0 },
             target: if stopping { 0.0 } else { 1.0 },
@@ -242,6 +255,7 @@ impl Entry {
     ) -> Option<Entity> {
         // The duck's gain per category as the backend's SetCategory holds it (0x005B6224).
         let category = self.category_gain(volumes, ducks, category_volumes) * self.volume;
+        let modulation = self.playback_modulation();
         let State::Live(live) = &mut self.state else {
             return None;
         };
@@ -253,35 +267,31 @@ impl Entry {
             && !live.stopping;
         live.controls.set_paused(held);
         if !held {
-            live.age += dt;
+            let lead = dt.min((live.lead - live.age).max(0.0));
+            live.age += lead + (dt - lead) * modulation.speed;
             live.fade = voice::fade_step(live.fade, live.target, live.rate, dt);
         }
         let spec = &self.spec;
-        let gain = spec.gain * live.fade * category;
+        live.controls.set_modulation(modulation);
+        let gain = spec.gain * self.modulation.gain * live.fade * category;
         let (mut left, mut right) = (gain, gain);
-        let (mut wet_left, mut wet_right) = (gain, gain);
+        let wet = gain * modulation.wet;
+        let (mut wet_left, mut wet_right) = (wet, wet);
         if let Some(s) = &spec.spatial {
-            let (l, r, d) = spatial_gains(listener, s);
+            let (l, r, _) = spatial_gains(listener, s);
             // FMOD's dry gain under a direct occlusion (INFERRED, occlusion.rs); the reverb occlusion is always 0.
             let open = 1.0 - self.occlusion.applied();
-            let reverb = spec.reverb_envelope.as_ref().map_or(1.0, |env| {
-                envelope_value(env, d / s.reach().max(f32::EPSILON)).clamp(0.0, 1.0)
-            });
             left *= l * open;
             right *= r * open;
-            wet_left *= l * reverb;
-            wet_right *= r * reverb;
-        } else if let Some(env) = &spec.reverb_envelope {
-            let reverb = envelope_value(env, 0.0).clamp(0.0, 1.0);
-            wet_left *= reverb;
-            wet_right *= reverb;
+            wet_left *= l;
+            wet_right *= r;
         }
         live.controls.set(left, right);
         let send = groups.map_or(NO_SEND, |g| {
             send_of(&spec.reverb_path, &spec.reverb_preset, spec.music, g)
         });
         live.controls.set_wet(wet_left, wet_right, send);
-        let length = voice::voice_seconds(live.seconds, live.start, 2f32.powf(spec.pitch), live.lead);
+        let length = live.lead + (live.seconds - live.start).max(0.0);
         let done = !spec.looping && live.age >= length;
         (done || (live.stopping && live.fade <= 0.0)).then_some(live.entity)
     }

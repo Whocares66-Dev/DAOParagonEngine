@@ -9,7 +9,7 @@
 //!   are the host's rules for the project files' fields, as [`crate::event`]'s are, taken from the files (a
 //!   census of the install's 2,049 projects of one language, 18,287 events) and from what the game's own rule implies.
 //!
-//! The census, for whoever wires this: 2,408 events have a parameter with a velocity; in 1,382 of them a layer lies
+//! The census found 2,408 events have a parameter with a velocity; in 1,382 of them a layer lies
 //! along that parameter with an instance that starts after the range's start (448 events) or an envelope that varies
 //! over it (1,373), so they sound different once the parameter moves. 1,987 events have a parameter named `time` or
 //! `Time`; in 974 of them it controls no layer, and is there for the manager's rule alone.
@@ -127,12 +127,10 @@ impl ParameterState {
         let range = design.range();
         if design.moves_by_itself() {
             let moved = self.value + design.velocity * range * seconds;
-            self.value = if moved < design.max {
-                moved
-            } else if design.loops && range > 0.0 {
-                design.min + (moved - design.min) % range
+            self.value = if design.loops && range > 0.0 {
+                design.min + (moved - design.min).rem_euclid(range)
             } else {
-                design.max
+                moved.max(design.min).min(design.max)
             };
             self.target = self.value;
         } else if design.seek_speed != 0.0 && self.value != self.target {
@@ -144,6 +142,43 @@ impl ParameterState {
                 self.value + step.copysign(gap)
             };
         }
+    }
+    /// Did continuous motion cross the entrance of this interval, including during
+    /// a long frame or across a wrap? Instantaneous setters use endpoint membership.
+    pub fn crossed_interval(
+        &self,
+        design: &ParameterDesign,
+        previous: f32,
+        seconds: f32,
+        start: f32,
+        length: f32,
+    ) -> bool {
+        use crate::event::parameter_fraction;
+        let from = parameter_fraction(design.min, design.max, previous);
+        let to = parameter_fraction(design.min, design.max, self.value);
+        let travel = if design.loops && design.moves_by_itself() {
+            design.velocity * seconds
+        } else {
+            to - from
+        };
+        let edge = if travel < 0.0 { start + length } else { start };
+        let mut gap = if travel < 0.0 { from - edge } else { edge - from };
+        if gap <= 0.0 && design.loops {
+            gap += 1.0;
+        }
+        gap > 0.0 && travel.abs() >= gap
+    }
+
+    /// Whether this parameter can still enter the interval without another setter.
+    pub fn approaches_interval(&self, design: &ParameterDesign, start: f32, length: f32) -> bool {
+        let low = design.min + start * design.range();
+        let high = low + length * design.range();
+        if design.moves_by_itself() {
+            return design.loops
+                || (design.velocity > 0.0 && self.value < low)
+                || (design.velocity < 0.0 && self.value > high);
+        }
+        (self.value < low && self.target >= low) || (self.value > high && self.target <= high)
     }
 }
 
@@ -196,22 +231,7 @@ pub fn instance_enters(min: f32, max: f32, start: f32, length: f32, was: f32, no
 /// points ([`SHAPE_LINEAR`]), the first point's value before it and the last's after. None for an envelope of no
 /// points. `points` are (x, y) in the file's order, which rises in x.
 pub fn envelope_at(points: &[(f32, f32)], x: f32) -> Option<f32> {
-    let first = points.first()?;
-    if x <= first.0 {
-        return Some(first.1);
-    }
-    for pair in points.windows(2) {
-        let (from, to) = (pair[0], pair[1]);
-        if x <= to.0 {
-            let span = to.0 - from.0;
-            return Some(if span > 0.0 {
-                from.1 + (to.1 - from.1) * (x - from.0) / span
-            } else {
-                to.1
-            });
-        }
-    }
-    points.last().map(|p| p.1)
+    (!points.is_empty()).then(|| crate::event::envelope_at(points.iter().copied(), x))
 }
 
 #[cfg(test)]
@@ -333,5 +353,18 @@ mod tests {
         assert_eq!(envelope_at(&points, 2.0), Some(0.25));
         assert_eq!(envelope_at(&[(0.0, 0.5)], 0.9), Some(0.5), "one point is a constant");
         assert_eq!(envelope_at(&[], 0.5), None);
+    }
+    #[test]
+    fn a_reverse_loop_crosses_the_far_edge_of_a_short_interval() {
+        let design = ParameterDesign {
+            velocity: -0.2,
+            loops: true,
+            ..TIME
+        };
+        let mut state = ParameterState::started(&design);
+        state.advance(&design, 2.0);
+        assert_eq!(state.value(), 3.0);
+        assert!(state.crossed_interval(&design, 0.0, 2.0, 0.8, 0.1));
+        assert!(!state.crossed_interval(&design, 0.0, 2.0, 0.2, 0.1));
     }
 }

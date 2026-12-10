@@ -12,6 +12,8 @@ use std::time::Duration;
 #[derive(Debug)]
 pub struct Controls {
     gain: [AtomicU32; 2],
+    speed: AtomicU32,
+    cutoff: [AtomicU32; 2],
     /// The gains of the wet send (the voice's volume and 3-D gain without the occlusion, which lowers the dry alone),
     /// and the reverb instance it goes to ([`NO_SEND`] for none).
     wet: [AtomicU32; 2],
@@ -26,6 +28,8 @@ impl Default for Controls {
     fn default() -> Self {
         Self {
             gain: Default::default(),
+            speed: AtomicU32::new(1.0f32.to_bits()),
+            cutoff: Default::default(),
             wet: Default::default(),
             send: AtomicU32::new(NO_SEND),
             paused: AtomicBool::new(false),
@@ -35,6 +39,11 @@ impl Default for Controls {
 }
 
 impl Controls {
+    pub(super) fn set_modulation(&self, modulation: super::timeline::Modulation) {
+        self.speed.store(modulation.speed.to_bits(), Ordering::Relaxed);
+        store_pair(&self.cutoff, modulation.lowpass, modulation.highpass);
+    }
+
     pub(super) fn set_paused(&self, paused: bool) {
         self.paused.store(paused, Ordering::Relaxed);
     }
@@ -92,8 +101,8 @@ pub struct Clip {
     pub(super) start: usize,
     pub(super) lead: usize,
     pub(super) looping: bool,
-    /// The reverb buses its wet send goes to, and the speed it plays at (reverb.rs); none without.
-    pub(super) tap: Option<(Arc<ReverbBuses>, f32)>,
+    /// The reverb buses its wet send goes to, (reverb.rs).
+    pub(super) tap: Option<Arc<ReverbBuses>>,
     /// Not a wave: this reverb instance's output (reverb.rs), which never ends.
     pub(super) bus: Option<Arc<ReverbInstance>>,
 }
@@ -102,6 +111,12 @@ pub struct Clip {
 pub struct ClipDecoder {
     clip: Clip,
     pub(super) frame: usize,
+    fraction: f32,
+    speed: f32,
+    cutoff: [f32; 2],
+    coefficient: [f32; 2],
+    low: [f32; 2],
+    high_dc: [f32; 2],
     lead: usize,
     phase: u8,
     pair: [f32; 2],
@@ -124,6 +139,12 @@ impl ClipDecoder {
         Self {
             clip: clip.clone(),
             frame: clip.start,
+            fraction: 0.0,
+            speed: 1.0,
+            cutoff: [0.0; 2],
+            coefficient: [0.0; 2],
+            low: [0.0; 2],
+            high_dc: [0.0; 2],
             lead: clip.lead,
             phase: 0,
             pair: [0.0; 2],
@@ -134,7 +155,7 @@ impl ClipDecoder {
             tap: clip
                 .tap
                 .as_ref()
-                .map(|(b, speed)| SendTap::new(b.clone(), clip.pcm.rate as f32, *speed)),
+                .map(|b| SendTap::new(b.clone(), clip.pcm.rate as f32, 1.0)),
             wet: [0.0; 2],
             wet_target: [0.0; 2],
             send: NO_SEND,
@@ -156,16 +177,37 @@ impl ClipDecoder {
             if !self.clip.looping {
                 return None;
             }
-            self.frame = 0;
+            self.frame %= frames;
         }
         let ch = usize::from(self.clip.pcm.channels.max(1));
         let at = self.frame * ch;
         let s = &self.clip.pcm.samples;
         let scale = 1.0 / f32::from(i16::MAX);
-        let left = f32::from(s[at]) * scale;
-        let right = if ch > 1 { f32::from(s[at + 1]) * scale } else { left };
-        self.frame += 1;
-        Some([left, right])
+        let next = if self.frame + 1 < frames {
+            at + ch
+        } else if self.clip.looping {
+            0
+        } else {
+            at
+        };
+        let mut pair = [0.0; 2];
+        for (side, sample) in pair.iter_mut().enumerate() {
+            let c = side.min(ch - 1);
+            let from = f32::from(s[at + c]);
+            *sample = (from + (f32::from(s[next + c]) - from) * self.fraction) * scale;
+            if self.cutoff[0] > 0.0 {
+                self.low[side] += self.coefficient[0] * (*sample - self.low[side]);
+                *sample = self.low[side];
+            }
+            if self.cutoff[1] > 0.0 {
+                self.high_dc[side] += self.coefficient[1] * (*sample - self.high_dc[side]);
+                *sample -= self.high_dc[side];
+            }
+        }
+        self.fraction += self.speed;
+        self.frame += self.fraction as usize;
+        self.fraction = self.fraction.fract();
+        Some(pair)
     }
 }
 
@@ -178,11 +220,20 @@ impl Iterator for ClipDecoder {
         }
         if self.phase == 0 {
             if self.since == 0 {
+                self.speed = f32::from_bits(self.clip.controls.speed.load(Ordering::Relaxed));
+                let cutoff = load_pair(&self.clip.controls.cutoff);
+                if cutoff != self.cutoff {
+                    self.cutoff = cutoff;
+                    self.coefficient =
+                        cutoff.map(|hz| 1.0 - (-std::f32::consts::TAU * hz / self.clip.pcm.rate.max(1) as f32).exp());
+                }
                 self.target = self.clip.controls.get();
                 (self.wet_target, self.send) = self.clip.controls.wet();
                 self.paused = self.clip.controls.is_paused();
                 if let Some(frame) = self.clip.controls.take_seek() {
-                    (self.frame, self.lead) = (frame, 0);
+                    (self.frame, self.lead, self.fraction) = (frame, 0, 0.0);
+                    self.low = [0.0; 2];
+                    self.high_dc = [0.0; 2];
                 }
             }
             // A paused voice holds its place and sounds nothing.

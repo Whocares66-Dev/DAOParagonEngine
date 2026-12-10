@@ -33,7 +33,15 @@ fn action_sound_update_0x007d3100_starts_a_late_sound_at_its_beginning() {
     for start in [SOUND_START + LATE, SOUND_START] {
         let mut playing = play(sound_cut("fx/door", 0));
         playing.start_actions(true, start, start);
-        assert_eq!(playing.sound_requests, [("fx/door".to_string(), 0)], "{start}");
+        assert_eq!(
+            playing.sound_requests,
+            [crate::conversation::cutscene::CutsceneSound::Play {
+                path: "fx/door".into(),
+                actor: 0,
+                action: 0
+            }],
+            "{start}"
+        );
     }
 }
 
@@ -52,7 +60,14 @@ fn action_sound_0x007da670_with_an_empty_path_plays_nothing() {
 fn action_sound_0x007da670_attaches_to_its_own_actors_emitter() {
     let mut playing = play(sound_cut("fx/bell", 1));
     playing.start_actions(true, SOUND_START, SOUND_START);
-    assert_eq!(playing.sound_requests, [("fx/bell".to_string(), 1)]);
+    assert_eq!(
+        playing.sound_requests,
+        [crate::conversation::cutscene::CutsceneSound::Play {
+            path: "fx/bell".into(),
+            actor: 1,
+            action: 0
+        }]
+    );
     // Until the actor is placed its emitter is at the origin (`SoundEmitter::SoundEmitter` 0x005B8AA0).
     assert_eq!(playing.emitter_position(1), Vec3::ZERO);
 }
@@ -87,4 +102,47 @@ fn a_cut_movie_starts_with_its_ducking_and_stops_at_its_length() {
     playing.start_actions(true, MIDDLE, AFTER);
     assert_eq!(playing.movie_stops.len(), 1, "stopped at its length");
     assert_eq!(playing.movie_requests.len(), 1, "not started again");
+}
+
+#[test]
+fn a_sound_curve_keeps_its_parameter_index_after_an_empty_curve() {
+    use paragon_formats::cutscene::{Curve, Vertex};
+    let mut cut = sound_cut("fx/door", 0);
+    cut.actors[0].actions[0].curves = vec![
+        Curve::default(),
+        Curve {
+            vertices: vec![
+                Vertex {
+                    time: 1.0,
+                    value: -100.0,
+                },
+                Vertex {
+                    time: 2.0,
+                    value: -25.0,
+                },
+            ],
+            ..Default::default()
+        },
+    ];
+    let mut playing = play(cut);
+    playing.start_actions(true, 1.0, 1.0);
+    let curves = |value| CutsceneSound::Curves {
+        actor: 0,
+        action: 0,
+        values: vec![(1, value)],
+    };
+    assert_eq!(
+        playing.sound_requests,
+        [
+            CutsceneSound::Play {
+                path: "fx/door".into(),
+                actor: 0,
+                action: 0
+            },
+            curves(-100.0)
+        ]
+    );
+    playing.sound_requests.clear();
+    playing.start_actions(true, 1.5, 2.0);
+    assert_eq!(playing.sound_requests, [curves(-25.0)]);
 }

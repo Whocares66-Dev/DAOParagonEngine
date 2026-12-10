@@ -5,7 +5,6 @@ use super::{Spatial, VoiceId, VoiceSpec, Volumes};
 use crate::audio::reverb::ReverbBuses;
 use crate::audio::soundbank::{EventRef, SoundBank};
 use bevy::prelude::*;
-use bevy::tasks::AsyncComputeTaskPool;
 #[cfg(test)]
 use paragon_core::audio::categories::category_is_paused;
 use paragon_core::audio::categories::parent_category;
@@ -25,6 +24,7 @@ use std::time::Duration;
 pub struct Mixer {
     pub bank: Arc<SoundBank>,
     next: VoiceId,
+    pub(super) timelines: BTreeMap<VoiceId, super::timeline::Timeline>,
     pub(super) voices: BTreeMap<VoiceId, Entry>,
     /// PARAGON_SOUND=off: nothing is played.
     pub off: bool,
@@ -85,6 +85,7 @@ impl Mixer {
         Self {
             bank,
             next: 1,
+            timelines: BTreeMap::new(),
             voices: BTreeMap::new(),
             off,
             ducks: Default::default(),
@@ -132,7 +133,7 @@ impl Mixer {
         let Some(e) = self.voices.get_mut(&id) else { return };
         let secs = Duration::from_millis(u64::from(ms)).as_secs_f32();
         match &mut e.state {
-            State::Loading(_) => (e.spec.start, e.spec.lead) = (secs, 0.0),
+            State::Dormant | State::Loading(_) => (e.spec.start, e.spec.lead) = (secs, 0.0),
             State::Live(l) => {
                 let at = secs % l.pcm.seconds().max(0.001);
                 l.controls.seek_to((at * l.pcm.rate.max(1) as f32) as usize);
@@ -196,8 +197,13 @@ impl Mixer {
     /// which here is [`Spatial::reach`] reading the scale.
     pub(super) fn restore_scales(&mut self) {
         let mode = self.mode;
-        for s in self.voices.values_mut().filter_map(|e| e.spec.spatial.as_mut()) {
-            if let Some(scale) = scale_after_cutscene(mode, s.scale) {
+        for (id, e) in &mut self.voices {
+            if let Some(s) = &mut e.spec.spatial
+                && let Some(scale) = scale_after_cutscene(mode, s.scale)
+            {
+                if let Some(t) = self.timelines.get_mut(id) {
+                    t.set_named("cutscene", 0.0);
+                }
                 s.scale = scale;
             }
         }
@@ -209,21 +215,32 @@ impl Mixer {
         for e in self.voices.values_mut() {
             if let (State::Live(l), Some(s)) = (&e.state, &e.spec.spatial) {
                 let category = e.category_gain(volumes, &self.ducks, &self.category_volumes); // the gain SetCategory stores, 0x005B6224
-                f(s, &mut e.occlusion, e.spec.gain * l.fade * category);
+                f(s, &mut e.occlusion, e.spec.gain * e.modulation.gain * l.fade * category);
             }
         }
     }
 
     /// Starts a voice: its wave loads in the background and it sounds once loaded.
     pub fn play(&mut self, spec: VoiceSpec) -> VoiceId {
+        self.reserve(spec, true)
+    }
+
+    pub(super) fn allocate_id(&mut self) -> VoiceId {
         let id = self.next;
         self.next += 1;
+        id
+    }
+
+    pub(super) fn reserve(&mut self, spec: VoiceSpec, start: bool) -> VoiceId {
+        let id = self.allocate_id();
         if self.off {
             return id;
         }
-        let bank = self.bank.clone();
-        let wave = spec.wave.clone();
-        let task = AsyncComputeTaskPool::get().spawn(async move { bank.load(&wave) });
+        let state = if start {
+            State::load(&self.bank, &spec.wave)
+        } else {
+            State::Dormant
+        };
         self.voices.insert(
             id,
             Entry {
@@ -236,7 +253,8 @@ impl Mixer {
                 spec,
                 occlusion: OcclusionState::default(),
                 pauses: Vec::new(),
-                state: State::Loading(task),
+                state,
+                modulation: Default::default(),
                 stop_after: None,
                 event: None,
                 instance: id,
@@ -252,13 +270,15 @@ impl Mixer {
 
     /// Whether the voice has not ended (loading or sounding).
     pub fn alive(&self, id: VoiceId) -> bool {
-        self.voices.contains_key(&id)
+        self.voices.contains_key(&id) || self.timelines.contains_key(&id)
     }
 
     /// Fades the voice out over `secs` and ends it.
     pub fn fade_out(&mut self, id: VoiceId, secs: f32) {
         if let Some(e) = self.voices.get_mut(&id) {
             e.fade_out(secs);
+        } else {
+            self.timelines.remove(&id);
         }
     }
 

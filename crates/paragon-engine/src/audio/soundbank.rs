@@ -143,21 +143,29 @@ impl Part {
         self.event().layers[self.layer]
             .envelopes
             .iter()
-            .find(|e| e.flags & 0xF == 0xC)
+            .find(|env| env.flags == 0xc && self.is_distance_curve(env))
     }
 
-    /// The reverb wet-send envelope (`fmod_event.dll` flag `0x0200` Reverb Level, `0x0204` with active bit):
-    /// x the distance over the event's farthest (or 0 for a constant curve), y the linear reverb send level.
-    pub fn reverb_level_envelope(&self) -> Option<&fev::Envelope> {
-        self.event().layers[self.layer]
-            .envelopes
-            .iter()
-            .find(|e| e.flags & 0x0200 != 0)
+    pub fn is_distance_curve(&self, env: &fev::Envelope) -> bool {
+        self.event()
+            .parameters
+            .get(curve_parameter(env))
+            .is_some_and(|p| distance_parameter(&p.name))
     }
 
     fn event(&self) -> &fev::Event {
         self.event.event()
     }
+}
+
+/// The first word after the points selects the input parameter. On tent_mv_quick
+/// the volume and pitch reference time (2) even on the walk/run (1) layer.
+pub(super) fn curve_parameter(env: &fev::Envelope) -> usize {
+    env.parameter_index().unwrap_or(env.unknown3[0] as usize)
+}
+
+pub(super) fn distance_parameter(name: &str) -> bool {
+    name.eq_ignore_ascii_case("(distance)") || name.eq_ignore_ascii_case("distance")
 }
 
 /// An envelope's curve at `x` ([`envelope_at`] over its points).
@@ -168,20 +176,27 @@ pub fn envelope_value(envelope: &fev::Envelope, x: f32) -> f32 {
 /// The parts an event plays with its parameters at the values given (a parameter not given is at
 /// its minimum). A layer with no parameter plays all its instances.
 pub fn parts(event: &EventRef, values: &[(&str, f32)]) -> Vec<Part> {
+    collect_parts(event, |layer, inst| {
+        let Some(p) = layer.parameter_index().and_then(|i| event.event().parameters.get(i)) else {
+            return true;
+        };
+        let value = values
+            .iter()
+            .find(|(name, _)| p.name.eq_ignore_ascii_case(name))
+            .map_or(p.min, |v| v.1);
+        instance_plays(p.min, p.max, inst.start, inst.length, value)
+    })
+}
+
+pub(super) fn collect_parts(
+    event: &EventRef,
+    mut include: impl FnMut(&fev::Layer, &fev::Instance) -> bool,
+) -> Vec<Part> {
     let e = event.event();
     let mut out = Vec::new();
     for (li, layer) in e.layers.iter().enumerate() {
-        let param = layer.parameter_index().and_then(|p| e.parameters.get(p));
-        let value = param.map(|p| {
-            values
-                .iter()
-                .find(|(n, _)| p.name.eq_ignore_ascii_case(n))
-                .map_or(p.min, |v| v.1)
-        });
         for (ii, inst) in layer.instances.iter().enumerate() {
-            if let (Some(p), Some(v)) = (param, value)
-                && !instance_plays(p.min, p.max, inst.start, inst.length, v)
-            {
+            if !include(layer, inst) {
                 continue;
             }
             let Some(def) = event.fev.project.definitions.get(usize::from(inst.definition)) else {
@@ -209,7 +224,7 @@ pub fn parts(event: &EventRef, values: &[(&str, f32)]) -> Vec<Part> {
                 })
                 .collect();
             // Flag 0x0204 is FMOD's Reverb Level (wet send, `fmod_event.dll` 0x10017BAD / 0x10014687),
-            // exposed via `Part::reverb_level_envelope`, not a dry volume multiplier.
+            // applied to the wet send by the mixer.
             out.push(Part {
                 event: event.clone(),
                 layer: li,
@@ -556,7 +571,10 @@ mod tests {
                 );
                 assert!(p.gain > 0.0, "{path} must not be muted by 0x204 reverb level");
                 assert!(
-                    p.reverb_level_envelope().is_some(),
+                    ev.event().layers[p.layer]
+                        .envelopes
+                        .iter()
+                        .any(|env| env.flags == 0x204),
                     "{path} carries a 0x204 Reverb Level envelope"
                 );
             }

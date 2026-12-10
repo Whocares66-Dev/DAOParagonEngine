@@ -174,6 +174,8 @@ impl Mixer {
         let fade = self.voices.get(&id).map(|e| e.spec.fade_out);
         if let Some(fade) = fade {
             self.fade_out(id, fade);
+        } else {
+            self.timelines.remove(&id);
         }
     }
 
@@ -181,6 +183,7 @@ impl Mixer {
     /// whose name is the one asked ([`paragon_core::audio::music_ducks::stop_sound_matches`]) is stopped with its fade
     /// (`Stop(false)`, 0x005BA1D9: [`Mixer::stop_event`]).
     pub fn stop_sound(&mut self, name: &str) {
+        self.timelines.retain(|_, t| !t.stops_silent_path(name));
         for entry in self.voices.values_mut() {
             if entry.event.as_deref().is_some_and(|ev| stop_sound_matches(ev, name)) {
                 if let Some(category) = &entry.counted {

@@ -330,7 +330,7 @@ impl<'a> ThemePlayer<'a> {
         }
         spec.fade_out = paragon_core::audio::event::fade_out_seconds(e.event.event().fade_out_ms);
         spec.pitch = piece.pitch;
-        let voice = mixer.play(spec);
+        let voice = mixer.play_music_piece(piece.clone(), i, e.music_state, spec);
         mixer.set_paused(voice, e.paused);
         mixer.set_volume(voice, e.volume);
         e.voice = Some(voice);
@@ -489,6 +489,9 @@ impl MusicHost for ThemePlayer<'_> {
     fn set_music_state(&mut self, event: MusicEvent, value: f32) {
         if let Some(e) = self.event_mut(event) {
             e.music_state = value;
+            if let Some(id) = e.voice {
+                self.mixer.set_parameter(id, "music_state", value);
+            }
         }
     }
 

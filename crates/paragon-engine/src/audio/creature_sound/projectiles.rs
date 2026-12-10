@@ -78,7 +78,18 @@ pub(super) fn projectile_sounds(
             ProjectilePhase::Launched { from, to, seconds } => {
                 let cell = install.worksheet_cell(PROJECTILES, ev.row, "SoundFlying").ok();
                 let path = cell.as_ref().and_then(|c| c.text()).map_or("", str::trim);
-                let voices = start_event(&mut mixer, &listener, path, from, true, true, false, &[], "projectile");
+                let voices = start_event(
+                    &mut mixer,
+                    &listener,
+                    path,
+                    from,
+                    true,
+                    true,
+                    crate::audio::mixer::EventOwner::Caller,
+                    false,
+                    &[],
+                    "projectile",
+                );
                 flights.0.push(InFlight {
                     shooter: ev.shooter,
                     target: ev.target,

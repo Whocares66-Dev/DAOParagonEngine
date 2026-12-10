@@ -176,30 +176,3 @@ pub fn action_speak_line_destructor(played_through: bool, stop_on_release: bool)
         stop_voice: stop_on_release,
     }
 }
-
-/// `EC::Cutscene::Actor::ActionSound::~ActionSound` (0x007D91A0), for every sound action of a cut let go: `kept` (the
-/// cut's sounds) is emptied and the instances to stop are answered. Each action holding an instance (+0x28, the JZ at
-/// 0x007D91DE) takes it off its actor's list (`VectorRemoveValue` at 0x007D91F4) and lets go of it (0x007D922E) on both
-/// branches, so the cut holds none after and a later cut's seek, release or emitter never reaches a sound of this one.
-/// Where the player's +0x1B4 byte is set (`stop`, the "(Continue.)" flag,
-/// [`player::shows_continue`](crate::conversation::cutscene::player::shows_continue); the JNZ at 0x007D9209) the
-/// instance is destroyed (`~SoundEventInstance` 0x005BA350, which stops it with the event's fade): every sound is
-/// answered. Where it is clear the instance is pinned (`PinProject(true)` 0x005BAF30: its +0xBE byte, by which
-/// `SoundManager::Update` 0x005BD880 destroys it once it has stopped) and plays out with no owner: none is answered but
-/// the host's loops.
-///
-/// `loops` is the host's, not the exe's: a pinned instance still playing is stopped by the manager only 3 s past the
-/// maximum of its +0x20 parameter (0x005BD880), a parameter moving as the event plays, which the host's mixer has none
-/// of; so a looping sound, which would not end, is stopped with its cut.
-///
-/// Left: the second null test of +0x28 (0x007D921A), the field tested at 0x007D91D4 and not written between; the
-/// project `PinProject` loads (`SoundManager::LoadProject` at 0x005BAFF3), the host playing a cut's events from the
-/// whole bank ([`crate::audio::sound_set`]'s `load_project`); the path's string (0x007D923D) and the base's destructor
-/// (0x007D9040), which ownership does.
-pub fn action_sound_destructor<T>(kept: &mut Vec<T>, stop: bool, loops: impl Fn(&T) -> bool) -> Vec<T> {
-    let mut stopped = std::mem::take(kept); // CALL 0x007D91F4, MOV dword ptr [ESI + 0x28], 0x0 at 0x007D922E
-    if !stop {
-        stopped.retain(loops); // JNZ 0x007D9209 not taken: pinned (CALL 0x007D9210), left playing
-    }
-    stopped
-}

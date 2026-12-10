@@ -965,7 +965,7 @@ fn sounding_voice(m: &mut Mixer, own: f32) -> VoiceId {
 fn live(m: &Mixer, id: VoiceId) -> &Live {
     match &m.voices[&id].state {
         State::Live(l) => l,
-        State::Loading(_) => panic!("loading"),
+        _ => panic!("voice has no channel"),
     }
 }
 
@@ -1063,4 +1063,109 @@ fn unregister_instance_0x005b7ac0_takes_the_ended_instance_off_the_managers_list
     assert!(m.place_and_preset(b).is_none());
     m.stop(b);
     assert!(!m.is_stopping(b) && !m.is_stopping(a) && !m.is_stopping(c));
+}
+
+#[test]
+fn a_shipped_time_layer_starts_after_silence_even_when_a_frame_crosses_its_whole_interval() {
+    let Some(game) = crate::test_support::game() else {
+        return;
+    };
+    let mut m = test_mixer();
+    m.bank = Arc::new(SoundBank::new(&game));
+    let event = m.bank.event("glo_fly_plc/placeables/ballista/ballista_use").unwrap();
+    let ids = m.play_fev(&event, &[], EventOwner::Manager, false, |_, _| test_spec());
+    let [early, late] = ids[..] else {
+        panic!("two ballista layers")
+    };
+    assert!(m.is_loading(early));
+    assert!(!m.is_loading(late));
+    m.voices.get_mut(&early).unwrap().state = State::Dormant;
+    let mut ended = Vec::new();
+    m.step_events(1.0, &Listener::default(), &mut ended);
+    assert!(ended.is_empty() && !m.is_loading(late));
+    m.step_events(0.5, &Listener::default(), &mut ended);
+    assert!(m.is_loading(late));
+    m.voices.get_mut(&late).unwrap().state = State::Dormant;
+    m.step_events(0.49, &Listener::default(), &mut ended);
+    assert!(ended.is_empty() && !m.is_loading(late));
+    m.step_events(0.01, &Listener::default(), &mut ended);
+    assert_eq!(ended, ids);
+}
+
+#[test]
+fn pinning_a_cutscene_transfers_the_existing_clock_to_the_manager() {
+    let Some(game) = crate::test_support::game() else {
+        return;
+    };
+    let mut m = test_mixer();
+    m.bank = Arc::new(SoundBank::new(&game));
+    let event = m.bank.event("glo_fly_mv/broodmother_tent/tent_mv_quick").unwrap();
+    let ids = m.play_fev(&event, &[], EventOwner::Cutscene, true, |_, _| test_spec());
+    let mut ended = Vec::new();
+    m.step_events(0.0, &Listener::default(), &mut ended);
+    let initial = m.voices[&ids[0]].modulation;
+    m.step_events(3.0, &Listener::default(), &mut ended);
+    let final_value = m.voices[&ids[0]].modulation;
+    assert!(initial.gain > final_value.gain && initial.speed > final_value.speed);
+    m.step_events(3.0, &Listener::default(), &mut ended);
+    assert!(!m.is_stopping(ids[0]));
+    m.pin_event(ids[0]);
+    m.step_events(0.0, &Listener::default(), &mut ended);
+    assert!(ids.iter().all(|&id| m.is_stopping(id)));
+}
+
+#[test]
+fn decoder_updates_filter_and_pitch_on_an_already_sounding_wave() {
+    let c = clip([i16::MAX, -i16::MAX].repeat(512), 1, 0, 0, false);
+    let mut decoder = c.decoder();
+    assert!(decoder.by_ref().take(512).all(|v| v.abs() >= 0.5));
+    c.controls.set_modulation(super::timeline::Modulation {
+        speed: 0.5,
+        lowpass: 1.0,
+        ..Default::default()
+    });
+    let filtered: Vec<_> = decoder.by_ref().take(512).collect();
+    assert!(filtered.iter().all(|v| v.abs() < 0.1));
+    assert_eq!(decoder.frame, 384);
+}
+
+#[test]
+fn action_curve_by_index_changes_a_shipped_lowpass_on_the_same_voice() {
+    let Some(game) = crate::test_support::game() else {
+        return;
+    };
+    let mut m = test_mixer();
+    m.bank = Arc::new(SoundBank::new(&game));
+    let event = m.bank.event("glo_fly_plc/placeable_vfx/dark_mirror").unwrap();
+    let ids = m.play_fev(&event, &[], EventOwner::Cutscene, true, |_, _| test_spec());
+    let mut ended = Vec::new();
+    m.step_events(0.0, &Listener::default(), &mut ended);
+    let id = *ids.iter().find(|id| m.voices[id].modulation.lowpass > 0.0).unwrap();
+    let before = m.voices[&id].modulation.lowpass;
+    // Set past the maximum. The conversion clamps to the range's end.
+    m.set_cut_curves(ids[0], &[(0, 100000.0)]);
+    m.step_events(0.0, &Listener::default(), &mut ended);
+    assert!(m.voices[&id].modulation.lowpass < before);
+    for id in ids.iter().copied() {
+        m.stop_event(id);
+        m.voices.get_mut(&id).unwrap().state = State::Dormant;
+    }
+    m.step_events(0.0, &Listener::default(), &mut ended);
+    assert_eq!(ended, ids, "an explicit stop also cancels pending layers");
+}
+
+#[test]
+fn a_time_only_instance_can_be_stopped_during_its_silent_hold() {
+    let mut mixer = test_mixer();
+    let event = event_named("fx/silent", &["Time"]);
+    let start = |m: &mut Mixer| m.play_fev(&event, &[], EventOwner::Manager, false, |_, _| unreachable!())[0];
+    let first = start(&mut mixer);
+    let mut ended = Vec::new();
+    mixer.step_events(0.5, &Listener::default(), &mut ended);
+    assert!(mixer.alive(first) && !mixer.is_sounding(first));
+    mixer.stop_sound("fx/silent");
+    assert!(!mixer.alive(first));
+    let second = start(&mut mixer);
+    mixer.step_events(1.0, &Listener::default(), &mut ended);
+    assert!(!mixer.alive(second));
 }

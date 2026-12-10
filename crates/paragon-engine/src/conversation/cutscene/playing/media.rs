@@ -1,4 +1,5 @@
 use super::adapter::{plain_actors, step_times};
+use crate::conversation::cutscene::CutsceneSound;
 use crate::conversation::cutscene::{LineStart, ON_MOVIE_DUCKING, PLAY_MOVIE, Playing, SOUND};
 use crate::vector::ToGlam;
 use bevy::prelude::Vec3;
@@ -75,9 +76,7 @@ impl Playing {
     /// A sound lives with its action, to the cut's end, where the destructor (0x007D91A0) lets it play out (0x005BAF30,
     /// the project pinned until it ends) unless the player's +0x1B4 byte is set (0x007D9209), the "(Continue.)" flag
     /// [`Playing::shows_continue`] reads, which stops it ([`crate::conversation::cutscene::CutsceneSound::Release`]). A script cutscene's skip to its
-    /// end sets that byte (0x00691E32), so its sounds stop as it is let go. Its curves on the event's parameters
-    /// ((value + 100) / 100, clamped to the range, 0x007D31E8) are not ported: the mixer sets an event's parameters
-    /// only as it starts. `play_all` is the step's (`Step`'s `playAll`): clear, a seek's step or the cut's first, no
+    /// end sets that byte (0x00691E32), so its sounds stop as it is let go. `play_all` is the step's (`Step`'s `playAll`): clear, a seek's step or the cut's first, no
     /// sound starts (core's `player::starts`).
     pub(in super::super) fn start_actions(&mut self, play_all: bool, before: f32, t: f32) {
         let times = step_times(&self.cut, &self.actors, before, t);
@@ -110,8 +109,23 @@ impl Playing {
                     if let Kind::Sound { event } = &self.cut.actors[a].actions[n].kind
                         && !event.is_empty()
                     {
-                        self.sound_requests.push((event.clone(), a));
+                        self.sound_requests.push(CutsceneSound::Play {
+                            path: event.clone(),
+                            actor: a,
+                            action: n,
+                        });
                     }
+                }
+                Started::SoundCurves(actor, action, time) => {
+                    let values = self.cut.actors[actor].actions[action]
+                        .curves
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, curve)| !curve.vertices.is_empty())
+                        .map(|(i, curve)| (i, super::sampling::value_at(curve, time)))
+                        .collect();
+                    self.sound_requests
+                        .push(CutsceneSound::Curves { actor, action, values });
                 }
                 Started::Line(a, n) => {
                     let (text, bank, no_vo) = spoken(&self.cut.actors[a].actions[n]).unwrap_or((NULL, "", false));

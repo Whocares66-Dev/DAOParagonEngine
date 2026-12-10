@@ -26,6 +26,8 @@ mod limits;
 mod spatial;
 mod state;
 mod systems;
+mod timeline;
+pub use timeline::EventOwner;
 mod voice;
 mod volumes;
 

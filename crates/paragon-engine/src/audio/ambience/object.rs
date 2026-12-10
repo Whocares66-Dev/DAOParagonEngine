@@ -1,5 +1,5 @@
 use crate::audio::mixer::VoiceId;
-use crate::audio::soundbank::{EventRef, Part};
+use crate::audio::soundbank::EventRef;
 use crate::vector::ToGlam;
 use bevy::prelude::*;
 use paragon_assets::AreaSound;
@@ -9,14 +9,6 @@ use paragon_core::audio::sound_object_pannable::{Pannable, PannableOrder, Pannab
 use paragon_core::gui::GameMode;
 use paragon_core::math::Vec2 as CoreVec2;
 use std::sync::Arc;
-
-pub(super) struct Run {
-    pub(super) part: Part,
-    pub(super) voice: Option<VoiceId>,
-    pub(super) next_at: Option<f32>,
-    pub(super) last_entry: Option<usize>,
-    pub(super) done: bool,
-}
 
 /// The sounds region a pannable object belongs to (`CCTriggerAudioVolume`, the object's +0x4B8).
 pub(super) struct Region {
@@ -41,7 +33,7 @@ pub(super) struct Object {
     pub(super) heard: Vec3,
     /// The reverb preset of its place.
     pub(super) reverb: String,
-    pub(super) runs: Vec<Run>,
+    pub(super) voices: Vec<VoiceId>,
     /// The sounds region (its index among the area's triggers) that holds it, none for an object of the area's own
     /// list.
     pub(super) trigger: Option<usize>,
@@ -65,12 +57,12 @@ pub(super) struct Object {
 
 impl Object {
     pub(super) fn playing(&self) -> bool {
-        !self.runs.is_empty()
+        !self.voices.is_empty()
     }
 
     /// Ends its runs, giving the voices they had sounding.
     pub(super) fn take_voices(&mut self) -> impl Iterator<Item = VoiceId> + '_ {
-        self.runs.drain(..).filter_map(|r| r.voice)
+        self.voices.drain(..)
     }
 
     /// The flags core's rules read (an instance is there while the object is in the world: the host makes the event

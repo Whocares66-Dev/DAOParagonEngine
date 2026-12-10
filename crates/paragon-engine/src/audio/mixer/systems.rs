@@ -117,18 +117,6 @@ pub(super) struct DriveScratch {
 /// A voice still loading is counted as playing: the exe's start is FMOD's own and answers `IsPlaying` at once
 /// (`Start` 0x005BAEB9 asks it), the load's delay is this mixer's.
 ///
-/// Left:
-/// - The `cutscene` parameter set back to 0.0 with the reach (`SetParameter`, 0x005BD993..0x005BD9BB), and the stop of
-///   an instance the manager owns (+0xBE, set by `PinProject` 0x005BAF30) once it has played 3 s past the end of its
-///   `time` parameter's range (+0x20, `Resolve` 0x005BAA4A; the range's end is the info's +0xC, `getRange` at
-///   0x005BF7E4; 0x005BDB2F..0x005BDB6A). Both act on a parameter FMOD moves while the event plays; this mixer picks an
-///   event's parts from its parameters once, at its start, runs no `time`, and a voice ends with its wave.
-/// - The owned instance's deletion (0x005BDA13..0x005BDB23): one that no longer plays is deleted once it has played and
-///   been started (+0xC and +0x8 at 0 or more), or 2 s after a start that never played (0x00AE1998), unless its `time`
-///   has not run out, a duck of its is not done (state 4) or it still holds a paused category. A voice here is its
-///   instance and is let go as it ends, for every owner; what the exe keeps the object for is not heard (the ducks hold
-///   and release after it, ducking.rs), and the 2 s are FMOD's load, which this mixer's own stands for.
-/// - The backend's own update (the manager's +0x90, slot +0xC, 0x005BDCB3): FMOD's.
 pub(super) fn drive(
     time: Res<Time<crate::frame::Frame>>,
     listener: Res<Listener>,
@@ -140,7 +128,7 @@ pub(super) fn drive(
     mut scratch: Local<DriveScratch>,
 ) {
     let _phase = paragon_assets::profile::phase("sys mixer::drive");
-    if mixer.voices.is_empty() {
+    if mixer.voices.is_empty() && mixer.timelines.is_empty() {
         if !mixer.off && mixer.ambient_vo != 0 {
             mixer.ambient_vo = 0;
         }
@@ -154,6 +142,10 @@ pub(super) fn drive(
         limits,
     } = &mut *scratch;
     mixer.restore_scales();
+    mixer.step_events(dt, &listener, ended);
+    for id in ended.drain(..) {
+        mixer.end_voice(id);
+    }
     let Mixer {
         voices,
         ducks,
@@ -186,7 +178,12 @@ pub(super) fn drive(
         }
     }
     for id in ended.drain(..) {
-        mixer.end_voice(id);
+        let instance = mixer.voices[&id].instance;
+        if mixer.timelines.contains_key(&instance) {
+            mixer.voices.get_mut(&id).unwrap().state = State::Dormant;
+        } else {
+            mixer.end_voice(id);
+        }
     }
     mixer.update_playback_limits(listener.at, limits);
     // The manager's recount of the ambient VO instances (0x005BD8EE..0x005BDBC1), for the next frame's starts. Without
@@ -196,10 +193,11 @@ pub(super) fn drive(
     }
     ambient_vo.clear();
     ambient_vo.extend(mixer.voices.values().filter_map(|e| {
-        voice::AMBIENT_VO
-            .iter()
-            .any(|category| category.eq_ignore_ascii_case(&e.spec.category))
-            .then_some(e.instance)
+        (!matches!(e.state, State::Dormant)
+            && voice::AMBIENT_VO
+                .iter()
+                .any(|category| category.eq_ignore_ascii_case(&e.spec.category)))
+        .then_some(e.instance)
     }));
     mixer.ambient_vo = ambient_vo.len();
 }

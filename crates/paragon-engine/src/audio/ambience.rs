@@ -39,7 +39,6 @@ use paragon_core::audio::sound_object::SoundObjectState;
 #[derive(Resource, Default)]
 pub struct Ambience {
     objects: Vec<Object>,
-    clock: f32,
     /// Objects with active runs, including those waiting to respawn a voice.
     playing: usize,
     /// The area the objects are of.

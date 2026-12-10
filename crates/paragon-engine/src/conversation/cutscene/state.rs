@@ -6,13 +6,18 @@ use paragon_formats::cutscene::Cutscene;
 
 /// A cutscene's sound action (ACSP) started, the cut's sounds stopped by a seek's reset, or the cut let go
 /// (gamesound.rs plays them).
-#[derive(Message, Clone, Debug)]
+#[derive(Message, Clone, Debug, PartialEq)]
 pub enum CutsceneSound {
     /// The event's path and the index of its actor, whose emitter (`Playing::emitter_position`) the instance is
     /// attached to (`ActionSound::ActionSound` 0x007DA670 calls `AttachInstance` at 0x007DA7C1); it starts at the
     /// event's beginning (`ActionSound::Update` 0x007D3100 sets a position only in the player's state 5, never
     /// entered).
-    Play { path: String, actor: usize },
+    Play { path: String, actor: usize, action: usize },
+    Curves {
+        actor: usize,
+        action: usize,
+        values: Vec<(usize, f32)>,
+    },
     /// A seek's `ResetActions` (each `ActionSound::Stop` 0x007CD2D0): every sound of the cut cut short.
     StopAll,
     /// The cut let go: each sound action's destructor (0x007D91A0) stops its instance where the player's +0x1B4 byte is
@@ -147,7 +152,7 @@ pub struct Playing {
     pub(super) voice_heard: bool,
     /// The sound actions (ACSP) started since the host took them: the event's path and its actor's index, whose sound
     /// emitter the instance is attached to.
-    pub(super) sound_requests: Vec<(String, usize)>,
+    pub(super) sound_requests: Vec<CutsceneSound>,
     /// The face actions (actor, action) whose first run fell in this frame's runs and that have not yet begun
     /// (`ActionAnimateFace::Update` 0x007CE9A0's first-run window); the drive begins the latest of each actor.
     pub(super) face_requests: Vec<(usize, usize)>,

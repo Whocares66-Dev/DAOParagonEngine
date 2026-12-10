@@ -52,7 +52,7 @@ fn object(tag: &str, trigger: Option<usize>) -> Object {
         pannable: Pannable::default(),
         heard: Vec3::ZERO,
         reverb: String::new(),
-        runs: Vec::new(),
+        voices: Vec::new(),
         trigger,
         started: false,
         object: None,
@@ -89,7 +89,6 @@ fn the_areas_own_sound_objects_follow_their_objects_in_the_script_world() {
     );
     let mut ambience = Ambience {
         objects: vec![object("amb", None), object("amb", Some(3))],
-        clock: 0.0,
         playing: 0,
         area: "tst100ar_audio".into(),
         linked: None,

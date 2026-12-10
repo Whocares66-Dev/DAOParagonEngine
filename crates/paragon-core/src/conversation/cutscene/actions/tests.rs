@@ -134,57 +134,6 @@ fn action_animate_face_destructor_twice_stops_the_face_once() {
     assert_eq!(pose.fade_since(), fade);
 }
 
-/// `~ActionSound` 0x007D91A0: a cut with no sound instance (+0x28 null, JZ at 0x007D91DE) stops nothing, whatever
-/// the player's +0x1B4 byte.
-#[test]
-fn action_sound_destructor_with_no_instance_stops_nothing() {
-    for stop in [false, true] {
-        let mut kept: Vec<(u32, bool)> = Vec::new();
-        assert!(action_sound_destructor(&mut kept, stop, |s| s.1).is_empty());
-        assert!(kept.is_empty());
-    }
-}
-
-/// 0x007D9209 taken (+0x1B4 set): each instance is destroyed (`~SoundEventInstance` 0x005BA350, its stop): every
-/// sound is answered to be stopped, a loop or not, in the cut's order.
-#[test]
-fn action_sound_destructor_with_the_byte_set_stops_every_sound() {
-    let mut kept = vec![(1u32, false), (2, true), (3, false)];
-    assert_eq!(
-        action_sound_destructor(&mut kept, true, |s| s.1),
-        vec![(1, false), (2, true), (3, false)]
-    );
-}
-
-/// 0x007D9209 not taken (+0x1B4 clear): `PinProject(true)` (CALL 0x007D9210) and no stop: no sound that ends by
-/// itself is answered, each plays out. Only the host's loops, which would not end, are stopped with the cut.
-#[test]
-fn action_sound_destructor_with_the_byte_clear_pins_and_stops_none() {
-    let mut kept = vec![(1u32, false), (2, false)];
-    assert!(action_sound_destructor(&mut kept, false, |s| s.1).is_empty());
-    let mut kept = vec![(1u32, false), (2, true), (3, false)];
-    assert_eq!(action_sound_destructor(&mut kept, false, |s| s.1), vec![(2, true)]);
-}
-
-/// The instance leaves the cut on both branches (`VectorRemoveValue` 0x007D91F4 before the +0x1B4 test, +0x28
-/// zeroed at 0x007D922E after either), each action's destructor reading the same player's +0x1B4 (0x007D91FC), so a
-/// cut's sounds are all stopped or all left playing: the cut holds none after, the pinned ones too, so a second
-/// release stops nothing and a later cut's release, with the byte set, does not reach a sound an earlier cut left
-/// playing.
-#[test]
-fn action_sound_destructor_takes_every_sound_off_the_cuts_list() {
-    let mut kept = vec![(7u32, false), (8, false)];
-    assert_eq!(action_sound_destructor(&mut kept, true, |s| s.1).len(), 2);
-    assert!(kept.is_empty());
-    assert!(action_sound_destructor(&mut kept, true, |s| s.1).is_empty());
-
-    let mut kept = vec![(7u32, false), (8, false)];
-    assert!(action_sound_destructor(&mut kept, false, |s| s.1).is_empty());
-    assert!(kept.is_empty(), "pinned: playing, but the cut's no more");
-    kept.push((9, false)); // the next cut's sound
-    assert_eq!(action_sound_destructor(&mut kept, true, |s| s.1), vec![(9, false)]);
-}
-
 /// `ActionMakeActiveCamera::Update` (0x007D11E0): an id of -1 (0x007D11E8) keeps the active camera, whatever it is.
 #[test]
 fn make_active_camera_keeps_the_camera_for_minus_one() {
