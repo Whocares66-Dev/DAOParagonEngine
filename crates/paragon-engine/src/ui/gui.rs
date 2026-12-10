@@ -38,9 +38,9 @@ use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::core_pipeline::upscaling::upscaling;
 use bevy::prelude::*;
 use bevy::render::{ExtractSchedule, Render, RenderApp, RenderSystems};
+use paragon_core::gui::pointer;
 use paragon_gui::layers::Layers;
 use paragon_gui::player::Device;
-use paragon_gui::pointer;
 use std::sync::{Arc, Mutex};
 
 pub(crate) mod chargen_messages;

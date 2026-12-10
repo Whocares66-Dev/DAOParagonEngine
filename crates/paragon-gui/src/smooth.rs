@@ -157,17 +157,17 @@ pub fn smooth_bitmap_fills(swf: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Wraps a hi-res RGBA [`crate::gfx::Image`] in a 1-frame Flash 8 SWF whose logical stage dimensions are
+/// Wraps a hi-res RGBA [`paragon_assets::atlas::Image`] in a 1-frame Flash 8 SWF whose logical stage dimensions are
 /// `stage_width × stage_height` pixels while keeping the full bitmap resolution inside a bilinear-smoothed fill.
 ///
 /// This lets `MovieClip.loadMovie("img://...")` preserve native display resolution on HiDPI / 1440p / 4K screens
 /// without changing the clip's ActionScript `_width`/`_height` or breaking masks and layouts.
-pub fn image_as_swf(img: &crate::gfx::Image, stage_width: u32, stage_height: u32) -> Vec<u8> {
+pub fn image_as_swf(img: &paragon_assets::atlas::Image, stage_width: u32, stage_height: u32) -> Vec<u8> {
     let (Ok(w), Ok(h)) = (u16::try_from(img.width), u16::try_from(img.height)) else {
-        return img.scaled(stage_width, stage_height).png();
+        return crate::gfx::encode_png(&img.scaled(stage_width, stage_height));
     };
     if w == 0 || h == 0 || stage_width == 0 || stage_height == 0 {
-        return img.png();
+        return crate::gfx::encode_png(img);
     }
     let mut argb = Vec::with_capacity(img.rgba.len());
     for p in img.rgba.as_chunks::<4>().0 {
@@ -364,7 +364,7 @@ mod tests {
 
     #[test]
     fn image_as_swf_keeps_full_bitmap_resolution_at_requested_stage_size() {
-        let img = crate::gfx::Image {
+        let img = paragon_assets::atlas::Image {
             width: 320,
             height: 320,
             rgba: vec![0x80; 320 * 320 * 4],

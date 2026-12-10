@@ -16,6 +16,7 @@ use bevy::prelude::*;
 use bevy::render::gpu_readback::{ReadbackComplete, ReadbackOnce};
 use bevy::transform::helper::TransformHelper;
 use paragon_assets::Clip;
+use paragon_assets::atlas::Image as Picture;
 use paragon_core::game::combat::CreatureData;
 use paragon_core::game::items::{ItemData, list_item_location::Holdings};
 use paragon_core::gui::PortraitRender;
@@ -28,7 +29,6 @@ use paragon_core::world::state::{
     object::{Object, model_state::ModelState},
     object_table::Objects,
 };
-use paragon_gui::gfx::Image as Picture;
 use std::collections::{HashMap, HashSet};
 
 /// Where the portrait's scene stands: far under the level.
@@ -409,7 +409,10 @@ pub(super) fn make(
         info!("portrait: {name} made ({}x{})", c.size, c.size);
         // PARAGON_PORTRAIT_DUMP=<folder>: each picture as a PNG, for a look.
         if let Some(dir) = settings.as_ref().and_then(|s| s.gui.portrait_dump.as_deref()) {
-            let _ = std::fs::write(std::path::Path::new(&dir).join(format!("{name}.png")), picture.png());
+            let _ = std::fs::write(
+                std::path::Path::new(&dir).join(format!("{name}.png")),
+                paragon_gui::gfx::encode_png(&picture),
+            );
         }
         let key = name.to_ascii_lowercase();
         let previous = names.0.insert(c.member, name);

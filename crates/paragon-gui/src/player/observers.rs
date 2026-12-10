@@ -1,6 +1,6 @@
 //! A movie's token observers (`GUI::ScaleformTokenObserver` 0x00524A80 and `GuiMovie`'s batch/legacy observer tables).
 
-use crate::tokens;
+use paragon_core::gui::tokens;
 use paragon_core::gui::tree::observer::TokenObserver;
 use ruffle_core::external::Value;
 

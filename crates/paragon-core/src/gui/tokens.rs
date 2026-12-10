@@ -52,7 +52,7 @@ const LAST_ROUND: usize = 10;
 /// The most rounds one delivery runs.
 pub const ROUNDS: usize = LAST_ROUND + 1;
 
-/// `DeliverTokens` 0x00519B00 past its loading gate ([`crate::pointer::runs_in_load`]): the rounds, each given the ids
+/// `DeliverTokens` 0x00519B00 past its loading gate ([`crate::gui::pointer::runs_in_load`]): the rounds, each given the ids
 /// and values of its slice and a handle on the pending queue for what the callbacks queue; the queue is empty at the
 /// end. Returns how many values were delivered.
 pub fn deliver_tokens(pending: &mut Pending, mut round: impl FnMut(&[i64], &[String], &mut Pending)) -> usize {

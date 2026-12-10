@@ -10,26 +10,24 @@ pub const STATE_FINISHED: u8 = 1;
 /// `GuiMovie+0x38` when the movie is shown (`IsShown` 0x005184D0).
 pub const STATE_SHOWN: u8 = 2;
 /// The record flags and the behaviour bits, as core's scene table defines them.
-pub use paragon_core::gui::scenes::{
-    FLAG_LOADING, FLAG_MODAL, SCENE_B_BOOK, SCENE_B_CLICK, SCENE_B_OUTRO, SCENE_B_WORLD_OFF,
-};
+pub use crate::gui::scenes::{FLAG_LOADING, FLAG_MODAL, SCENE_B_BOOK, SCENE_B_CLICK, SCENE_B_OUTRO, SCENE_B_WORLD_OFF};
 
 /// The flags a movie's record is opened with (the scene's +0xA4, the record's +0x24), by the scene's movie, from the
-/// constructor's table ([`paragon_core::gui::scenes::SCENES`]); 0 for a movie that is no scene's.
+/// constructor's table ([`crate::gui::scenes::SCENES`]); 0 for a movie that is no scene's.
 pub fn scene_flags(movie: &str) -> u8 {
-    paragon_core::gui::scenes::by_movie(movie).map_or(0, |s| s.flags.bits())
+    crate::gui::scenes::by_movie(movie).map_or(0, |s| s.flags.bits())
 }
 
 /// A scene's behaviour mask (`GUIScene` +0xA0, which its show and close read), by the scene's movie; 0 for a movie that
 /// is no scene's.
 pub fn scene_b(movie: &str) -> u8 {
-    paragon_core::gui::scenes::by_movie(movie).map_or(0, |s| s.behaviour.bits())
+    crate::gui::scenes::by_movie(movie).map_or(0, |s| s.behaviour.bits())
 }
 
 /// A scene's layer (the scene's +0x9C, the movie record's +0x2C), by the scene's movie; 0 (the floaty layer's) for a
 /// movie that is no scene's.
 pub fn scene_layer(movie: &str) -> u8 {
-    paragon_core::gui::scenes::by_movie(movie).map_or(0, |s| s.layer)
+    crate::gui::scenes::by_movie(movie).map_or(0, |s| s.layer)
 }
 
 /// The movies in the manager's set's order (`GuiMovieSet`, sorted by `LayerLess` 0x00510900: the layer compared with

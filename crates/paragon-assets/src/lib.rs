@@ -6,6 +6,7 @@ pub use paragon_native::{
     Collision, ControllerMove, ControllerMoved, Decoded, Geometry, Hit, SweepHit, TreeActor, TreeObject, Video,
     VideoInfo,
 };
+pub mod atlas;
 pub mod cache;
 pub mod player_profile;
 pub mod profile;

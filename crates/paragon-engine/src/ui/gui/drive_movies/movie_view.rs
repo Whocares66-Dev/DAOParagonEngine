@@ -115,7 +115,7 @@ impl CreateView<'_> {
                     if let Some(sf) = &files_scaleform
                         && let Some(img) = sf.resolve_image(trimmed)
                     {
-                        return Some(img.png());
+                        return Some(gfx::encode_png(&img));
                     }
                     let portrait_stage = (
                         paragon_core::gui::portrait::PORTRAIT_SIZE,
@@ -126,7 +126,7 @@ impl CreateView<'_> {
                         .picture_for_stage(trimmed, Some(portrait_stage))
                         .map(|(p, stage)| match stage {
                             Some((w, h)) => paragon_gui::smooth::image_as_swf(&p, w, h),
-                            None => p.png(),
+                            None => gfx::encode_png(&p),
                         });
                 }
                 let file = url.rsplit('/').next().unwrap_or("");

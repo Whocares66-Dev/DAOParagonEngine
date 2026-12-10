@@ -4,11 +4,11 @@
 use crate::ui::gui::InterfaceFrame;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
+use paragon_assets::atlas::Atlases;
+use paragon_core::gui::pointer::{self, StopCall};
 use paragon_core::gui::tree::Tree;
-use paragon_gui::atlas::Atlases;
+use paragon_gui::gfx;
 use paragon_gui::player::{ExternalValue, Gui, InitValue};
-use paragon_gui::pointer::StopCall;
-use paragon_gui::{gfx, pointer};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -498,8 +498,8 @@ mod playback {
     use super::*;
     use crate::ui::gui::{Shared, SharedTree};
     use paragon_core::gui::full_screen::Screen;
+    use paragon_core::gui::pointer::{ButtonCall, HideCall};
     use paragon_core::gui::screens::{hidden_not_closed, is_hud_movie};
-    use paragon_gui::pointer::{ButtonCall, HideCall};
 
     pub(in crate::ui::gui) enum Scene {
         Open,

@@ -3,7 +3,7 @@
 use super::Gui;
 use crate::bridge;
 use crate::sticky::{self, SetType};
-use crate::tokens::{self, Pending};
+use paragon_core::gui::tokens::{self, Pending};
 use paragon_core::gui::tree::observer::Walk;
 use ruffle_core::external::Value;
 

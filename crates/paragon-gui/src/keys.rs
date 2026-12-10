@@ -1,7 +1,7 @@
 //! The keys and text the interface's front movie is given: `ScaleformManager::SendKeysAndText` 0x00514C90 and
 //! `MapKeyCode` 0x00510930, with no player behind them so each can be tested alone.
 //!
-//! What the exe does, in its order: with no movie in front (the hit list's back, [`crate::pointer::Pointer::front`]) it
+//! What the exe does, in its order: with no movie in front (the hit list's back, `paragon_core::gui::pointer::Pointer::front`) it
 //! does nothing. Otherwise it takes the raw input's typed characters (the wide characters of the window's character
 //! messages) and sends each that is not zero and not in the movie's illegal-character string as a character event (type
 //! 0xD, no modifiers); then it takes the raw input's key records (key code, state, flags) and sends each whose mapped

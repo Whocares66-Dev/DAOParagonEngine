@@ -19,7 +19,7 @@
 #[cfg(test)]
 mod tests {
     use paragon_core::gui::full_screen::Screen;
-    use paragon_gui::pointer::{
+    use paragon_core::gui::pointer::{
         FLAG_LOADING, FLAG_MODAL, SCENE_B_BOOK, SCENE_B_CLICK, SCENE_B_OUTRO, SCENE_B_WORLD_OFF, scene_b, scene_flags,
     };
 

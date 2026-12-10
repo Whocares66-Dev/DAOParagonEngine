@@ -20,6 +20,7 @@ pub mod load_slot;
 pub mod mode_effects;
 pub mod panels;
 pub mod paperdoll;
+pub mod pointer;
 pub mod portrait;
 pub mod quickbar;
 pub mod scenes;
@@ -28,6 +29,7 @@ pub mod script_commands;
 pub mod sound;
 pub mod system;
 pub mod target_cycle;
+pub mod tokens;
 pub mod tree;
 pub mod views;
 

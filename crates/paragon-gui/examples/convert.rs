@@ -1,5 +1,6 @@
 //! Converts a movie of the install to a plain SWF: `convert <name.gfx> <out.swf>`.
-use paragon_gui::{atlas::Atlases, gfx};
+use paragon_assets::atlas::Atlases;
+use paragon_gui::gfx;
 use std::path::PathBuf;
 
 fn main() {

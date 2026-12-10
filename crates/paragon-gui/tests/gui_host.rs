@@ -1,12 +1,12 @@
 //! The contracts of how the interface's movies get the mouse, the keys and their tokens, through paragon-gui's public API. Each
 //! test is named for the exe function whose behaviour it pins and cites the branches it covers by address.
 
-use paragon_gui::keys::{self, KeyEvent, RawKey};
-use paragon_gui::pointer::{
+use paragon_core::gui::pointer::{
     self, ButtonCall, Call, MovieInfo, OFF_SCREEN, OUTSIDE, Pointer, STATE_FINISHED, STATE_SHOWN, Viewport,
     ViewportCache,
 };
-use paragon_gui::tokens::{self, Pending};
+use paragon_core::gui::tokens::{self, Pending};
+use paragon_gui::keys::{self, KeyEvent, RawKey};
 use std::sync::Mutex;
 
 const VIEW: Viewport = Viewport {

@@ -27,11 +27,10 @@ use crate::ui::gui::SharedTree;
 use crate::world::level::{Install, LevelName};
 use bevy::prelude::*;
 use paragon_assets::Gff4;
+use paragon_assets::atlas::{Image, decode_dds};
 use paragon_core::gui::full_screen::Screen;
 use paragon_core::gui::panels::fog::{Grid, compose};
 use paragon_data::tables::Tables;
-use paragon_gui::atlas::decode_dds;
-use paragon_gui::gfx::Image;
 use std::collections::HashMap;
 
 use paragon_core::gui::panels::map::{
@@ -294,7 +293,7 @@ pub fn map_view(
                     fog.grid.as_ref().map_or(0, Grid::count)
                 );
                 if let Some(path) = &settings.gui.mask_dump {
-                    let _ = std::fs::write(path, image.png());
+                    let _ = std::fs::write(path, paragon_gui::gfx::encode_png(&image));
                 }
                 registered.0.lock().unwrap().insert("mapmask".into(), image);
             }

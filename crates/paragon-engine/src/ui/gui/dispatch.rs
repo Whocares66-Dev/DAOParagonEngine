@@ -244,7 +244,7 @@ fn deliver_actions(world: &mut World, mut logged: Local<std::collections::HashSe
     let tree = world.resource::<SharedTree>().clone();
     // `MessageRegistry::DeliverPosted` 0x004D8380: the oldest first, and what is posted while one is delivered is
     // delivered in the same pass.
-    while let Some(message) = paragon_gui::pointer::next_posted(&messages.0) {
+    while let Some(message) = paragon_core::gui::pointer::next_posted(&messages.0) {
         if message.starts_with("Paperdoll.")
             && world
                 .run_system_cached_with(paperdoll_message, message.as_str())

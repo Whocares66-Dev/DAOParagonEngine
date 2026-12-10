@@ -1,8 +1,9 @@
 //! Plays a movie of the install on Ruffle's own offscreen device and saves a frame:
 //! `render <name.gfx> <out.png> [frames] [width height]`. Bevy is not in it: this is the movie alone.
 //! With `HIT=x,y[;x,y...]` set, it prints what the engine's hit test (any shape, and a clip with a handler) finds at those points (#278).
-use paragon_gui::player::{ExternalValue, Host};
-use paragon_gui::{atlas::Atlases, gfx, player::Gui};
+use paragon_assets::atlas::Atlases;
+use paragon_gui::gfx;
+use paragon_gui::player::{ExternalValue, Gui, Host};
 use ruffle_render_wgpu::backend::WgpuRenderBackend;
 use ruffle_render_wgpu::target::TextureTarget;
 use std::any::Any;

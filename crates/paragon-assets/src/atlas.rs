@@ -1,10 +1,42 @@
 //! The game's interface pictures: texture atlases (`atl_<screen>_dxt5_00.dds`, with `_dat.xml` naming each picture's
 //! rectangle), cut into the pictures the movies name (`MainMenu_I1C.dds`).
 
-use crate::gfx::Image;
-use paragon_assets::Index;
+use crate::Index;
 use std::collections::HashMap;
 use std::sync::Arc;
+
+/// A picture in 8-bit RGBA, not premultiplied.
+#[derive(Clone, Debug)]
+pub struct Image {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+impl Image {
+    /// The picture scaled to `width` by `height` (bilinear).
+    pub fn scaled(&self, width: u32, height: u32) -> Self {
+        let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+        let (sw, sh) = (self.width.max(1) as f32, self.height.max(1) as f32);
+        let at = |x: u32, y: u32, c: usize| {
+            f32::from(self.rgba[((y.min(self.height - 1) * self.width + x.min(self.width - 1)) * 4) as usize + c])
+        };
+        for y in 0..height {
+            let fy = ((y as f32 + 0.5) * sh / height as f32 - 0.5).max(0.0);
+            let (y0, ty) = (fy as u32, fy.fract());
+            for x in 0..width {
+                let fx = ((x as f32 + 0.5) * sw / width as f32 - 0.5).max(0.0);
+                let (x0, tx) = (fx as u32, fx.fract());
+                for c in 0..4 {
+                    let top = at(x0, y0, c) * (1.0 - tx) + at(x0 + 1, y0, c) * tx;
+                    let bottom = at(x0, y0 + 1, c) * (1.0 - tx) + at(x0 + 1, y0 + 1, c) * tx;
+                    rgba.push((top * (1.0 - ty) + bottom * ty).round() as u8);
+                }
+            }
+        }
+        Self { width, height, rgba }
+    }
+}
 
 /// Where a picture is: which atlas, and its rectangle in it as fractions (left, top, width, height; `OffsetAndScale`,
 /// which the reader 0x00526E80 keeps with the sheet's index; it never reads `OriginalImageSize`).
@@ -494,9 +526,9 @@ mod tests {
 
     #[test]
     fn picture_for_stage_preserves_hires_registered_portraits() {
-        let dir = std::env::temp_dir().join(format!("paragon_gui_atlas_reg_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("paragon_assets_atlas_reg_{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
-        let index = paragon_assets::Index::build(&dir, None, None).expect("empty index");
+        let index = crate::Index::build(&dir, None, None).expect("empty index");
         let _ = std::fs::remove_dir_all(&dir);
         let mut reg = HashMap::new();
         reg.insert(

@@ -8,7 +8,6 @@ use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::world::ActiveHero;
 use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::Objects;
-use paragon_gui::gfx::Image as Picture;
 
 /// `GUICharGen::HandleMessage_CharGenSaveInfoMessage` (0x007371C0, core's
 /// [`paragon_core::game_modes::chargen::gui_char_gen::handle_message_char_gen_save_info_message`]) where the review
@@ -143,7 +142,7 @@ pub(super) fn update_character_portrait(
             .lock()
             .unwrap()
             .get(&name.to_ascii_lowercase())
-            .map(Picture::png)
+            .map(paragon_gui::gfx::encode_png)
     });
     let hero_name = name_of(table.entity(hero.0).and_then(|e| objects.get(e).ok()));
     let written = paragon_core::gui::paperdoll::update_character_portrait(

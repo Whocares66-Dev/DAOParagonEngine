@@ -15,13 +15,12 @@ use bevy::ecs::message::{MessageCursor, Messages as BevyMessages};
 use bevy::input::mouse::MouseWheel;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
+use paragon_core::gui::pointer::{self, Call, MovieInfo, Viewport, ViewportCache};
 use paragon_core::gui::tree::Invoke;
 use paragon_gui::ime::{Message, ResultString};
 use paragon_gui::keys;
 use paragon_gui::keys::RawKey;
 use paragon_gui::player::{ExternalValue, Gui};
-use paragon_gui::pointer;
-use paragon_gui::pointer::{Call, MovieInfo, Viewport, ViewportCache};
 
 mod input;
 mod movie_view;

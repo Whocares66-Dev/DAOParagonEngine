@@ -12,8 +12,8 @@ use bevy_ecs::resource::Resource;
 use bevy_ecs::world::World;
 use bevy_input::mouse::MouseButton;
 use paragon_assets::Index;
+use paragon_assets::atlas::Image as GuiImage;
 use paragon_core::gui::tree::Tree;
-use paragon_gui::gfx::Image as GuiImage;
 
 /// Live asset index over the Dragon Age install, override folders, and ERFs.
 #[derive(Resource, Clone)]

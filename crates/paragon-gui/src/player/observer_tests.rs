@@ -1,6 +1,6 @@
 use super::backend::{Fs, Shared};
 use super::observers::{Observer, Observers};
-use crate::tokens;
+use paragon_core::gui::tokens;
 use paragon_core::gui::tree::observer::Walk;
 use ruffle_core::external::{FsCommandProvider, Value};
 use std::rc::Rc;
