@@ -190,6 +190,8 @@ pub(crate) mod recorded {
         pub playing: Option<(i32, f32, f32)>,
         pub placed: Vec<(i32, f32, crate::game::sync::Placement)>,
         pub launched: Vec<(Vec3, Vec3)>,
+        /// The last ray handed to [`CarrierHost::point_sight`].
+        pub last_point_ray: std::cell::Cell<Option<crate::game::combat::attack::line_of_sight::SightRay>>,
     }
 
     impl CarrierHost for Recorded {
@@ -255,7 +257,8 @@ pub(crate) mod recorded {
         fn shot_sight(&self, _ray: Option<crate::game::combat::attack::line_of_sight::SightRay>, _target: u32) -> bool {
             !self.blind
         }
-        fn point_sight(&self, _ray: crate::game::combat::attack::line_of_sight::SightRay) -> bool {
+        fn point_sight(&self, ray: crate::game::combat::attack::line_of_sight::SightRay) -> bool {
+            self.last_point_ray.set(Some(ray));
             !self.blind
         }
         fn ranged_goal(

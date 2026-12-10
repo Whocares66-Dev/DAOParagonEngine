@@ -162,44 +162,48 @@ impl Approach {
         std::mem::take(&mut self.regoaled) || goal_moved(sent, here, goal, stop_left)
     }
 
-    /// A ranged approach's run before its walk (sub-action 15, 0x007AA200, then the band of the move update
-    /// 0x007A9130): says whether it is over, arrived or given up for want of a sight (the flags' bit 4 turns the -6
-    /// into 1, 0x007A973E..0x007A976E; DAOLib dev/ABILITIES.md). `most` and `least` are floats 0 and 1, `spaces` both
-    /// personal spaces (the cut's floor). The first run tests the target's own band, distance `least` to `most` with a
-    /// sight, and answers 1 at once (0x007AA47B); else it chooses the goal (`regoal`, once) and float 2 = most - least.
-    /// A later run chooses the goal again where the target has moved from where it was chosen (ApproachGoalMoved
-    /// 0x007A50F0), keeping float 2. The band test is about the goal, not the target.
-    pub(crate) fn ranged_over(&mut self, run: Ranged, regoal: impl FnOnce() -> Vec2) -> bool {
-        let Ranged {
-            here,
-            target,
-            most,
-            least,
-            sight,
-            spaces,
-            stop_left,
-        } = run;
-        let mut band = if let Some(mut band) = self.band {
-            if goal_moved(Some(self.seen), here, target, stop_left) {
+    /// Pre-walk phase of `ApproachRanged` (0x007AA200) and `MoveToLocation` (0x007A99B0), before `MoveUpdate`:
+    /// - On the first run, answers `true` at once with no goal chosen when `here` is already within the clamped band
+    ///   `[least, most]` of `target` with `sight` (0x007AA47B, 0x007A9B53..0x007A9B66).
+    /// - Otherwise chooses the goal (`regoal`, `SetApproachGoal` 0x007A6CA0) and sets `float2 = most - least`.
+    /// - On a later run, chooses the goal again when `target` moved from `self.seen` (`ApproachGoalMoved` 0x007A50F0),
+    ///   keeping `float2`.
+    pub(crate) fn ranged_prepare(&mut self, run: &Ranged, regoal: impl FnOnce() -> Vec2) -> bool {
+        if let Some(band) = &mut self.band {
+            if goal_moved(Some(self.seen), run.here, run.target, run.stop_left) {
                 band.goal = regoal();
-                self.seen = target;
+                self.seen = run.target;
                 self.regoaled = true;
             }
-            band
+            false
         } else {
-            let (most, least) = clamp_range(most, least);
-            if sight && crate::game::combat::melee_ring::within_band(here, target, most, least) {
+            let (most, least) = clamp_range(run.most, run.least);
+            if run.sight && crate::game::combat::melee_ring::within_band(run.here, run.target, most, least) {
                 return true;
             }
-            self.seen = target;
+            self.seen = run.target;
             self.regoaled = true;
-            Band::from_clamped_range(regoal(), most, least)
+            self.band = Some(Band::from_clamped_range(regoal(), most, least));
+            false
+        }
+    }
+
+    /// Post-walk band and sight check of `MoveUpdate` (0x007A9130, 0x007A973E..0x007A976E): runs after `RequestPath`
+    /// succeeds. Answers `true` when arrived in the band with `sight`, or when a sight cut would reach `spaces` (the
+    /// `-6` turned into `1` by `flags & 4`).
+    pub(crate) fn ranged_check(&mut self, here: Vec2, sight: bool, spaces: f32) -> bool {
+        let Some(band) = &mut self.band else {
+            return true;
         };
         let (arrived, float2, gave_up) =
             crate::game::combat::attack::reach::ranged_run(band.holds(here), sight, band.float2, spaces);
         band.float2 = float2;
-        self.band = Some(band);
         arrived || gave_up
+    }
+
+    /// A ranged approach's run combining [`Self::ranged_prepare`] and [`Self::ranged_check`].
+    pub(crate) fn ranged_over(&mut self, run: Ranged, regoal: impl FnOnce() -> Vec2) -> bool {
+        self.ranged_prepare(&run, regoal) || self.ranged_check(run.here, run.sight, run.spaces)
     }
 
     /// A melee approach's vector 1 as this run of `ApproachMelee` (0x007AA560) leaves it, toward a creature: the ring
