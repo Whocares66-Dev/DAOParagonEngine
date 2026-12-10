@@ -19,7 +19,7 @@ use std::time::Instant;
 
 /// Rendered frames to yield once [`LoadScreen::up`] is true so Bevy + Ruffle draw and start animating
 /// the loading screen before any heavy teardown or asset loading begins.
-pub(crate) const SCREEN_WAIT_FRAMES: u8 = 2;
+pub(super) const SCREEN_WAIT_FRAMES: u8 = 2;
 
 /// Pure CPU/IO results computed on the task pool during `BackgroundPrep`.
 pub(crate) struct PreparedAreaLoad {
@@ -41,63 +41,47 @@ pub(crate) enum LoadStage {
     NewGameAreaListAndFinish,
 }
 
-pub(super) enum AreaStep {
+/// Job metadata owned by [`ActiveLoad`] for the duration of a multi-frame world load.
+pub(super) enum LoadJob {
+    AreaTransition {
+        tag: String,
+        waypoint: String,
+        same_list: bool,
+        started: Instant,
+    },
+    GameLoad {
+        request_id: Option<u64>,
+        name: String,
+        cosave_path: Option<PathBuf>,
+        loaded: Option<LoadedGame>,
+    },
+    NewGame,
+}
+
+/// Unified phase state machine shared across area transitions, save loads, and new game loads.
+pub(super) enum LoadStep {
     WaitForScreen {
         rendered_frames: u8,
     },
     BackgroundPrep {
         task: Task<Result<PreparedAreaLoad, String>>,
     },
-}
-
-pub(super) struct AreaTransitionState {
-    pub(super) tag: String,
-    pub(super) waypoint: String,
-    pub(super) same_list: bool,
-    pub(super) started: Instant,
-    pub(super) step: AreaStep,
-}
-
-pub(super) enum SaveStep {
-    WaitForScreen {
-        rendered_frames: u8,
-        loaded: Option<LoadedGame>,
-    },
-    BackgroundPrep {
-        loaded: Option<LoadedGame>,
-        task: Task<Result<PreparedAreaLoad, String>>,
-    },
-}
-
-pub(super) struct GameLoadState {
-    pub(super) request_id: Option<u64>,
-    pub(super) name: String,
-    pub(super) cosave_path: Option<PathBuf>,
-    pub(super) step: SaveStep,
-}
-
-pub(super) enum NewGameStep {
-    WaitForScreen { rendered_frames: u8 },
-    ModuleAndPlayer,
-    AreaListAndFinish,
-}
-
-pub(super) enum ActiveLoadPhase {
-    AreaTransition(AreaTransitionState),
-    GameLoad(GameLoadState),
-    NewGame(NewGameStep),
+    NewGameModuleAndPlayer,
+    NewGameAreaListAndFinish,
 }
 
 /// Multi-frame phased world load state machine.
 ///
 /// While this resource exists in the ECS world:
 /// - `update_loading_mode` will not leave `GameMode::Loading` early;
+/// - `WorldLiveSet` systems are paused at the schedule level;
 /// - `world_frame` skips world updates and script event draining (while still taking stacked requests when
 ///   `Interface::loading.interruptible` is set during `LoadPhase::NewSave`);
 /// - remote `LoadGate` remains open until final completion, error, or interruption.
 #[derive(Resource)]
 pub(crate) struct ActiveLoad {
-    pub(super) phase: ActiveLoadPhase,
+    pub(super) job: LoadJob,
+    pub(super) step: LoadStep,
     #[cfg(feature = "remote")]
     pub(super) gate: Option<crate::remote::status::LoadGate>,
 }
@@ -105,20 +89,11 @@ pub(crate) struct ActiveLoad {
 impl ActiveLoad {
     #[cfg(test)]
     pub(crate) fn stage(&self) -> LoadStage {
-        match &self.phase {
-            ActiveLoadPhase::AreaTransition(state) => match &state.step {
-                AreaStep::WaitForScreen { .. } => LoadStage::WaitForScreen,
-                AreaStep::BackgroundPrep { .. } => LoadStage::BackgroundPrep,
-            },
-            ActiveLoadPhase::GameLoad(state) => match &state.step {
-                SaveStep::WaitForScreen { .. } => LoadStage::WaitForScreen,
-                SaveStep::BackgroundPrep { .. } => LoadStage::BackgroundPrep,
-            },
-            ActiveLoadPhase::NewGame(step) => match step {
-                NewGameStep::WaitForScreen { .. } => LoadStage::WaitForScreen,
-                NewGameStep::ModuleAndPlayer => LoadStage::NewGameModuleAndPlayer,
-                NewGameStep::AreaListAndFinish => LoadStage::NewGameAreaListAndFinish,
-            },
+        match &self.step {
+            LoadStep::WaitForScreen { .. } => LoadStage::WaitForScreen,
+            LoadStep::BackgroundPrep { .. } => LoadStage::BackgroundPrep,
+            LoadStep::NewGameModuleAndPlayer => LoadStage::NewGameModuleAndPlayer,
+            LoadStep::NewGameAreaListAndFinish => LoadStage::NewGameAreaListAndFinish,
         }
     }
 
@@ -138,6 +113,25 @@ pub(super) fn finish_active_load(active: ActiveLoad, world: &mut World) {
 
 #[cfg(not(feature = "remote"))]
 pub(super) fn finish_active_load(_active: ActiveLoad, _world: &mut World) {}
+
+/// Classifies an area transition as same-list (`Light` load screen) vs list-swap (`Town` load screen).
+pub(super) fn classify_area_transition(
+    module_lists: Option<&ModuleLists>,
+    area_list_index: Option<&AreaListIndex>,
+    tag: &str,
+) -> (bool, LoadScreenKind) {
+    let current_list = module_lists.and_then(|lists| lists.current_list.as_deref());
+    let next_list = area_list_index
+        .and_then(|index| index.0.get(&tag.to_ascii_lowercase()))
+        .map(String::as_str);
+    let same_list = paragon_core::world::transition::same_list(current_list, next_list);
+    let kind = if same_list {
+        LoadScreenKind::Light
+    } else {
+        LoadScreenKind::Town
+    };
+    (same_list, kind)
+}
 
 /// Read-only state consulted when choosing [`LoadScreen::next`] ahead of [`crate::ui::loadscreen::LoadScreenUpdate`].
 #[derive(SystemParam)]
@@ -179,20 +173,7 @@ pub(super) fn prepare_load_screen(prep: ScreenPrep, screen: Option<ResMut<LoadSc
             if paragon_core::world::transition::is_current_area(current, tag) {
                 return;
             }
-            let current_list = prep
-                .module_lists
-                .as_deref()
-                .and_then(|lists| lists.current_list.as_deref());
-            let next_list = prep
-                .area_list_index
-                .as_deref()
-                .and_then(|index| index.0.get(&tag.to_ascii_lowercase()))
-                .map(String::as_str);
-            if paragon_core::world::transition::same_list(current_list, next_list) {
-                LoadScreenKind::Light
-            } else {
-                LoadScreenKind::Town
-            }
+            classify_area_transition(prep.module_lists.as_deref(), prep.area_list_index.as_deref(), tag).1
         }
         Some(LoadKind::GameLoad | LoadKind::NewGame) => LoadScreenKind::Town,
         _ => return,

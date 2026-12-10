@@ -145,6 +145,22 @@ pub(crate) struct RoomParty {
     rooms: Vec<i32>,
 }
 
+/// Resets all per-area room visibility, look, party, and placeable tint state on level teardown.
+pub(crate) fn reset_area_rooms(world: &mut World) {
+    if let Some(mut look) = world.get_resource_mut::<RoomLook>() {
+        look.clear();
+    }
+    if let Some(mut vis) = world.get_resource_mut::<RoomVisibility>() {
+        *vis = RoomVisibility::default();
+    }
+    if let Some(mut party) = world.get_resource_mut::<RoomParty>() {
+        *party = RoomParty::default();
+    }
+    if let Some(mut alphas) = world.get_resource_mut::<PlaceableAlphas>() {
+        *alphas = PlaceableAlphas::default();
+    }
+}
+
 /// The rule inputs for a registered door. An existing object without the parts of a door does not block sight.
 #[derive(bevy::ecs::query::QueryData)]
 pub(crate) struct DoorParts {

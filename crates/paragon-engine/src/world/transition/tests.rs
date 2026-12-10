@@ -1,0 +1,452 @@
+use super::*;
+
+#[test]
+fn level_teardown_removes_hero_drawings_paperdolls_and_orphaned_vfx_before_next_scene() {
+    let mut world = World::new();
+    let root = world.spawn(LevelRoot).id();
+    let attached_hero = world.spawn((Player, ChildOf(root))).id();
+    let detached_hero = world.spawn(Player).id();
+    let paperdoll = world
+        .spawn(crate::world::level::Paperdoll {
+            look: None,
+            appearance: 0,
+            gender: 1,
+            at: Vec3::ZERO,
+            turn: Quat::IDENTITY,
+            drawn: true,
+        })
+        .id();
+    let overlay = world.spawn(crate::movement::walk::grid_overlay::Overlay).id();
+    let vfx_root = world.spawn(ChildOf(root)).id();
+    let orphaned_vfx = world
+        .spawn(crate::render::vfx::playing::VisualEffect::bare(
+            [None, None, None, None],
+            vfx_root,
+        ))
+        .id();
+    let retained = world.spawn_empty().id();
+    let live_vfx = world
+        .spawn(crate::render::vfx::playing::VisualEffect::bare(
+            [None, None, None, None],
+            retained,
+        ))
+        .id();
+
+    despawn_level(&mut world);
+
+    assert!(world.get_entity(root).is_err());
+    assert!(world.get_entity(attached_hero).is_err());
+    assert!(world.get_entity(detached_hero).is_err());
+    assert!(world.get_entity(paperdoll).is_err());
+    assert!(world.get_entity(overlay).is_err());
+    assert!(world.get_entity(orphaned_vfx).is_err());
+    assert!(world.get_entity(live_vfx).is_ok());
+    assert!(world.get_entity(retained).is_ok());
+}
+
+#[test]
+fn despawn_level_resets_room_visibility_and_clears_pending_hero_placement() {
+    let mut world = World::new();
+    world.insert_resource(crate::world::rooms::RoomVisibility(
+        paragon_core::world::rooms::RoomVisibility {
+            engaged: true,
+            level: "lak307d".into(),
+            ..Default::default()
+        },
+    ));
+    world.init_resource::<crate::world::rooms::RoomParty>();
+    let mut orders = paragon_core::app::host_orders::HostOrders::default();
+    orders.place_hero(paragon_core::math::Vec3::new(255.0, 282.0, 42.0));
+    world.insert_resource(orders);
+
+    despawn_level(&mut world);
+
+    let vis = world.resource::<crate::world::rooms::RoomVisibility>();
+    assert!(!vis.engaged);
+    assert!(vis.level.is_empty());
+
+    let mut rules = paragon_core::world::World::default();
+    let hero = rules.hero();
+    let arrived = paragon_core::math::Vec3::new(129.0, 165.0, 26.0);
+    rules.place_mut(hero).unwrap().position = arrived;
+    world
+        .resource_mut::<paragon_core::app::host_orders::HostOrders>()
+        .apply(&mut rules);
+    assert_eq!(
+        rules.place(hero).unwrap().position,
+        arrived,
+        "despawn_level must clear any stale HostOrders::place_hero"
+    );
+}
+
+fn minimal_loading_app(with_load_screen: bool) -> App {
+    let mut app = App::new();
+    app.insert_resource(Time::<()>::default())
+        .add_plugins((
+            bevy::state::app::StatesPlugin,
+            crate::frame::FrameOrderPlugin,
+            TransitionPlugin,
+        ))
+        .init_state::<GameMode>();
+    if with_load_screen {
+        app.add_plugins(crate::ui::loadscreen::LoadScreenPlugin);
+    }
+    let mut rules_world = paragon_core::world::World::default();
+    rules_world
+        .game_mode_controller_mut()
+        .set_mode_for_test(GameMode::Explore);
+    rules::rules_into(app.world_mut(), rules_world);
+    app.insert_resource(AreaToShow(None));
+    app
+}
+
+fn enter_loading(app: &mut App) {
+    let rules_world = rules::rules_mut(app.world_mut());
+    let switch = rules_world
+        .update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost)
+        .expect("mode switches into Loading");
+    assert_eq!(switch.entered, GameMode::Loading);
+    paragon_core::game_modes::game_mode_controller::publish_switch(app.world_mut(), switch);
+}
+
+/// Before any heavy load phase begins, `LoadScreen.next` is chosen (`Kind::Light` for same-list,
+/// `Kind::Town` for list swap), `LoadScreen.up` becomes true on frame 0, and `ActiveLoad` yields
+/// `SCREEN_WAIT_FRAMES` rendered frames before starting `BackgroundPrep` / heavy phases.
+#[test]
+fn load_screen_kind_is_chosen_and_rendered_before_heavy_phases_start() {
+    for (same_list, expected_kind) in [(true, LoadScreenKind::Light), (false, LoadScreenKind::Town)] {
+        let mut app = minimal_loading_app(true);
+        app.world_mut().resource_mut::<ModuleLists>().current_list = Some("list_a".into());
+        app.world_mut()
+            .resource_mut::<AreaListIndex>()
+            .0
+            .insert("target_area".into(), if same_list { "list_a" } else { "list_b" }.into());
+        rules::rules_mut(app.world_mut()).ask_area_transition("target_area", "wp_start", 0);
+        enter_loading(&mut app);
+
+        // Frame 0: `prepare_load_screen` sets `screen.next`, `LoadScreenPlugin` puts the screen up with
+        // the right kind, and `run_world_load` yields in `WaitForScreen` (rendered_frames = 1).
+        app.update();
+        let screen = app.world().resource::<LoadScreen>();
+        assert!(screen.up, "screen must be up on the first loading frame");
+        assert_eq!(screen.kind, expected_kind, "same_list={same_list}");
+        let active = app.world().resource::<ActiveLoad>();
+        assert_eq!(
+            active.stage(),
+            LoadStage::WaitForScreen,
+            "frame 0 must yield for screen rendering"
+        );
+
+        // Frame 1: second rendered frame of the loading screen, still waiting before heavy work.
+        app.update();
+        assert_eq!(
+            app.world().resource::<ActiveLoad>().stage(),
+            LoadStage::WaitForScreen,
+            "frame 1 must yield the second screen frame"
+        );
+        assert!(
+            app.world().resource::<Interface>().loading.active,
+            "loading mode stays active while waiting for screen"
+        );
+    }
+}
+
+/// Headless apps without `LoadScreenPlugin` must not stall in `WaitForScreen`.
+#[test]
+fn headless_without_load_screen_skips_screen_wait() {
+    let mut app = minimal_loading_app(false);
+    let area = rules::rules_mut(app.world_mut()).add(
+        paragon_core::world::state::object::ObjectType::Area,
+        "char_stage",
+        "char_stage",
+        0,
+        paragon_core::math::Vec3::ZERO,
+    );
+    app.world_mut().resource_mut::<crate::world::level::ShownArea>().0 = Some(area);
+    rules::rules_mut(app.world_mut()).ask_new_game();
+    enter_loading(&mut app);
+
+    // Without `LoadScreen`, frame 0 skips `WaitForScreen` and advances straight through `NewSave`
+    // to `AreaListAndFinish` without stalling.
+    app.update();
+    assert_eq!(
+        app.world().resource::<ActiveLoad>().stage(),
+        LoadStage::NewGameAreaListAndFinish
+    );
+    assert!(
+        app.world().resource::<Interface>().loading.is_interruptible(),
+        "NewSave sets interruptible for a plain new game (#463)"
+    );
+
+    // Frame 1 runs `AreaListAndFinish`, clearing interruptible and finishing `ActiveLoad`.
+    app.update();
+    assert!(!app.world().contains_resource::<ActiveLoad>());
+    assert!(!app.world().resource::<Interface>().loading.is_interruptible());
+    assert_eq!(
+        app.world().resource::<Interface>().loading_kind,
+        LoadKind::AreaLoadSteps as i32
+    );
+}
+
+/// While `ActiveLoad` is in progress (even if `loading_kind` is already `AreaLoadSteps` with an
+/// empty event queue), `update_loading_mode` must NOT exit `GameMode::Loading` early.
+#[test]
+fn active_load_blocks_update_loading_mode_from_ending_early() {
+    let mut world = World::new();
+    let mut rules_world = paragon_core::world::World::default();
+    rules_world.ask_new_game();
+    rules_world.update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
+    rules_world.begin_area_load_steps();
+    rules_world.move_into(&mut world);
+    world
+        .resource_mut::<paragon_core::world::resources::EventQueue>()
+        .0
+        .clear();
+
+    insert_active_load(
+        &mut world,
+        LoadJob::AreaTransition {
+            tag: "next_area".into(),
+            waypoint: "wp".into(),
+            same_list: true,
+            started: Instant::now(),
+        },
+        LoadStep::WaitForScreen { rendered_frames: 0 },
+    );
+
+    world.run_system_cached(update_loading_mode).unwrap();
+    let ui = world.resource::<Interface>();
+    assert!(ui.loading.active, "ActiveLoad keeps loading active");
+    assert_eq!(ui.loading_kind, LoadKind::AreaLoadSteps as i32);
+
+    // Once ActiveLoad finishes and is removed, update_loading_mode ends the load normally.
+    let active = world.remove_resource::<ActiveLoad>().unwrap();
+    loading::finish_active_load(active, &mut world);
+    world.run_system_cached(update_loading_mode).unwrap();
+    let ui = world.resource::<Interface>();
+    assert!(ui.loading.is_finished());
+    assert_eq!(ui.loading_kind, paragon_core::gui::mode_effects::LOAD_KIND_NO_ARRIVAL);
+}
+
+/// `BackgroundPrep` polling does not block the main thread while incomplete, and cleanly fails to
+/// `Pregame` while releasing `ActiveLoad` when background prep returns an error.
+#[test]
+fn background_prep_polls_non_blockingly_and_cleans_up_on_error() {
+    let mut world = World::new();
+    let mut rules_world = paragon_core::world::World::default();
+    rules_world.ask_area_transition("missing_area", "wp", 0);
+    rules_world.update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
+    rules_world.move_into(&mut world);
+    let level = world.spawn(LevelRoot).id();
+
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let task = ComputeTaskPool::get_or_init(Default::default).spawn(async move {
+        let _ = rx.recv();
+        Err::<PreparedAreaLoad, String>("missing .are fixture".into())
+    });
+    insert_active_load(
+        &mut world,
+        LoadJob::AreaTransition {
+            tag: "missing_area".into(),
+            waypoint: "wp".into(),
+            same_list: false,
+            started: Instant::now(),
+        },
+        LoadStep::BackgroundPrep { task },
+    );
+
+    // While the task is blocked on `rx`, stepping must return immediately without blocking.
+    let t0 = Instant::now();
+    step_active_load(&mut world, false);
+    assert!(
+        t0.elapsed() < std::time::Duration::from_millis(200),
+        "BackgroundPrep polling must not block the main thread"
+    );
+    assert_eq!(
+        world.resource::<ActiveLoad>().stage(),
+        LoadStage::BackgroundPrep,
+        "still polling while incomplete"
+    );
+    assert!(world.resource::<Interface>().loading.active);
+
+    // Release the background task and wait briefly for worker completion.
+    tx.send(()).unwrap();
+    let deadline = Instant::now() + std::time::Duration::from_secs(2);
+    while world.contains_resource::<ActiveLoad>() && Instant::now() < deadline {
+        step_active_load(&mut world, false);
+        if world.contains_resource::<ActiveLoad>() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    assert!(
+        !world.contains_resource::<ActiveLoad>(),
+        "ActiveLoad must be removed on BackgroundPrep failure"
+    );
+    assert!(
+        world.get_entity(level).is_ok(),
+        "old level stays standing on prep failure"
+    );
+    let ui = world.resource::<Interface>();
+    assert!(ui.loading.is_finished());
+    assert_eq!(ui.loading_kind, 0);
+    assert_eq!(ui.loading_error, FAIL_LOAD_AREA);
+    assert_eq!(
+        world.resource::<GameModeController>().requests().back().map(|r| r.mode),
+        Some(GameMode::Pregame),
+        "failure queues Pregame"
+    );
+}
+
+/// `PARAGON_LOAD_SYNC` (`Settings::load_sync = true`) runs a load synchronously in one tick even
+/// when `LoadScreen` is present and not yet up.
+#[test]
+fn load_sync_runs_new_game_to_completion_in_one_tick() {
+    let mut app = minimal_loading_app(false);
+    app.world_mut().init_resource::<LoadScreen>();
+    app.world_mut().insert_resource(crate::settings::Settings {
+        load_sync: true,
+        ..Default::default()
+    });
+    let area = rules::rules_mut(app.world_mut()).add(
+        paragon_core::world::state::object::ObjectType::Area,
+        "char_stage",
+        "char_stage",
+        0,
+        paragon_core::math::Vec3::ZERO,
+    );
+    app.world_mut().resource_mut::<crate::world::level::ShownArea>().0 = Some(area);
+    rules::rules_mut(app.world_mut()).ask_new_game();
+    enter_loading(&mut app);
+
+    app.update();
+    assert!(!app.world().contains_resource::<ActiveLoad>());
+    assert!(!app.world().resource::<Interface>().loading.is_interruptible());
+    assert_eq!(
+        app.world().resource::<Interface>().loading_kind,
+        LoadKind::AreaLoadSteps as i32
+    );
+}
+
+/// During a plain new game's `LoadPhase::NewSave` yielded frame, if a stacked mode request interrupts
+/// `GameMode::Loading`, `step_active_load` cleanly aborts `ActiveLoad` and clears `interruptible`.
+#[test]
+fn new_game_interrupted_during_new_save_cleans_up_active_load() {
+    let mut app = minimal_loading_app(false);
+    let area = rules::rules_mut(app.world_mut()).add(
+        paragon_core::world::state::object::ObjectType::Area,
+        "char_stage",
+        "char_stage",
+        0,
+        paragon_core::math::Vec3::ZERO,
+    );
+    app.world_mut().resource_mut::<crate::world::level::ShownArea>().0 = Some(area);
+    rules::rules_mut(app.world_mut()).ask_new_game();
+    enter_loading(&mut app);
+
+    // Frame 0: enters `NewSave` (`interruptible = true`) and yields before `AreaList`.
+    app.update();
+    assert!(app.world().resource::<Interface>().loading.is_interruptible());
+    assert_eq!(
+        app.world().resource::<ActiveLoad>().stage(),
+        LoadStage::NewGameAreaListAndFinish
+    );
+
+    // A stacked Movie request filed during `NewSave` interrupts `GameMode::Loading`.
+    {
+        let rules_world = rules::rules_mut(app.world_mut());
+        rules_world.set_game_mode(GameMode::Movie, false);
+        let switch = rules_world
+            .update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost)
+            .expect("interruptible NewSave yields to stacked Movie");
+        assert_eq!(switch.entered, GameMode::Movie);
+        paragon_core::game_modes::game_mode_controller::publish_switch(app.world_mut(), switch);
+    }
+
+    // Next tick sees mode != Loading, cleans up ActiveLoad and clears interruptible.
+    app.update();
+    assert!(!app.world().contains_resource::<ActiveLoad>());
+    assert!(!app.world().resource::<Interface>().loading.is_interruptible());
+}
+
+/// Under `--features remote`, `LoadGate` stays open for the entire lifetime of `ActiveLoad` (answering
+/// `paragon/status` with `loading: true` and holding other requests) and closes cleanly on completion
+/// or failure, returning held requests to the mailbox.
+#[cfg(feature = "remote")]
+#[test]
+fn load_gate_stays_open_across_phases_and_closes_on_finish_or_error() {
+    let mut app = App::new();
+    app.add_plugins(bevy::remote::RemotePlugin::default());
+    app.world_mut().run_schedule(PreStartup);
+    let world = app.world_mut();
+    let mut rules_world = paragon_core::world::World::default();
+    rules_world.ask_area_transition("missing_area", "wp", 0);
+    rules_world.update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
+    rules_world.move_into(world);
+    world.init_resource::<Time<Virtual>>();
+    world.insert_resource(AreaToShow(None));
+    world.init_resource::<crate::conversation::dialogue::open_conversation::Dialogue>();
+    world.init_resource::<crate::conversation::cutscene::Cutscenes>();
+
+    let sender = (**world.resource::<bevy::remote::BrpSender>()).clone();
+    let receiver = (**world.resource::<bevy::remote::BrpReceiver>()).clone();
+
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let task = ComputeTaskPool::get_or_init(Default::default).spawn(async move {
+        let _ = rx.recv();
+        Err::<PreparedAreaLoad, String>("boom".into())
+    });
+    insert_active_load(
+        world,
+        LoadJob::AreaTransition {
+            tag: "missing_area".into(),
+            waypoint: "wp".into(),
+            same_list: false,
+            started: Instant::now(),
+        },
+        LoadStep::BackgroundPrep { task },
+    );
+    assert!(
+        world.resource::<ActiveLoad>().has_gate(),
+        "LoadGate opens when remote mailbox is present"
+    );
+
+    // Send a status request and a non-status request while `ActiveLoad` is polling.
+    let (status_tx, status_rx) = async_channel::bounded(1);
+    sender
+        .try_send(bevy::remote::BrpMessage {
+            method: "paragon/status".into(),
+            params: None,
+            sender: status_tx,
+        })
+        .unwrap();
+    let (other_tx, _other_rx) = async_channel::bounded(1);
+    sender
+        .try_send(bevy::remote::BrpMessage {
+            method: "paragon/custom".into(),
+            params: None,
+            sender: other_tx,
+        })
+        .unwrap();
+
+    // Status is answered immediately by the open LoadGate thread with `loading: true`.
+    let status = block_on(status_rx.recv()).unwrap().unwrap();
+    assert_eq!(status["loading"], serde_json::json!(true));
+
+    // Step once while still incomplete: LoadGate stays open.
+    step_active_load(world, false);
+    assert!(world.resource::<ActiveLoad>().has_gate());
+
+    // Finish with error: ActiveLoad closes LoadGate and returns the held request to the mailbox.
+    tx.send(()).unwrap();
+    let deadline = Instant::now() + std::time::Duration::from_secs(2);
+    while world.contains_resource::<ActiveLoad>() && Instant::now() < deadline {
+        step_active_load(world, false);
+        if world.contains_resource::<ActiveLoad>() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+    assert!(!world.contains_resource::<ActiveLoad>());
+    let returned = receiver.try_recv().expect("held request returned when LoadGate closes");
+    assert_eq!(returned.method, "paragon/custom");
+}

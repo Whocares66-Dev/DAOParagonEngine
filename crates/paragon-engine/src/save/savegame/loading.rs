@@ -448,7 +448,7 @@ pub(crate) fn finish_save_load(
 #[cfg(feature = "gui")]
 pub fn start_over(world: &mut World) -> Result<(), String> {
     use crate::conversation::dialogue::open_conversation::Dialogue;
-    use crate::world::level::{AreaToShow, GameDir, Install, LevelBounds, LevelName, ModuleLoaded, Paperdoll, StartAt};
+    use crate::world::level::{AreaToShow, GameDir, Install, LevelBounds, LevelName, ModuleLoaded, StartAt};
     let install = world.resource::<Install>().0.clone();
     let area = Area::read(&install, "char_stage")?;
     if world.resource::<Dialogue>().mode.holds_conversation() {
@@ -463,9 +463,6 @@ pub fn start_over(world: &mut World) -> Result<(), String> {
     }
     world.resource_mut::<crate::conversation::cutscene::Cutscenes>().playing = None;
     crate::world::transition::despawn_level(world);
-    world
-        .run_system_cached(crate::world::transition::despawn_entities::<With<Paperdoll>>)
-        .expect("start menu paperdolls can be despawned");
     let game = &world.resource::<GameDir>().0;
     let profile = crate::save::profile::profile_file_in(world);
     let fresh = crate::scripting::world_of_campaign_with_profile(game, &install, &profile);
