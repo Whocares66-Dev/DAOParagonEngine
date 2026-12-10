@@ -4,6 +4,7 @@
 use crate::animation::idle_twitch::{Frame, Party, TWITCH_FIRST, base_ms, countdown_ms, run as update};
 use crate::math::Vec3;
 use crate::random::Randoms;
+use crate::tables::GLOBAL_VALUE_COLUMN;
 use crate::test_support::{creature, world};
 use crate::{game::commands::PLAY_ANIMATION, gui::GameMode};
 
@@ -11,10 +12,10 @@ use crate::{game::commands::PLAY_ANIMATION, gui::GameMode};
 /// 10000, 5000.
 fn no_tables() -> crate::test_support::TableRows {
     crate::test_support::TableRows::default()
-        .float_hashed(crate::TABLE_GLOBAL, 0x3FC1_3DE1, 12, 12_000.0)
-        .float_hashed(crate::TABLE_GLOBAL, 0x3FC1_3DE1, 13, 6_000.0)
-        .float_hashed(crate::TABLE_GLOBAL, 0x3FC1_3DE1, 14, 10_000.0)
-        .float_hashed(crate::TABLE_GLOBAL, 0x3FC1_3DE1, 15, 5_000.0)
+        .float_hashed(crate::TABLE_GLOBAL, GLOBAL_VALUE_COLUMN, 12, 12_000.0)
+        .float_hashed(crate::TABLE_GLOBAL, GLOBAL_VALUE_COLUMN, 13, 6_000.0)
+        .float_hashed(crate::TABLE_GLOBAL, GLOBAL_VALUE_COLUMN, 14, 10_000.0)
+        .float_hashed(crate::TABLE_GLOBAL, GLOBAL_VALUE_COLUMN, 15, 5_000.0)
 }
 
 /// What one expired countdown did: the rows it queued, the countdown after, the stream as it was before, and the

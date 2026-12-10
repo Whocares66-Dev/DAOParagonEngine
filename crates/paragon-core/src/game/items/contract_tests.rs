@@ -183,7 +183,7 @@
 //!     property's visual off (the effect is protected, duration type 4), so no script, player or save reaches that
 //!     half; it is the effects area's (`SEffectsHolder::RemoveEffect`) and is not stated here.
 
-use crate::tables::{apr_base, areadata, itemstatdefines, itemstats, materialrules, ts_material};
+use crate::tables::{GLOBAL_VALUE_COLUMN, apr_base, areadata, itemstatdefines, itemstats, materialrules, ts_material};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -416,7 +416,7 @@ impl Data for Tables {
     /// globals.gda: row 18 (`ITEM_PROPERTY_IGNORE_ITEM_REQUIREMENTS`) of the `Value` column (hash 0x3FC13DE1) holds
     /// 10000, which `CCItem::IgnoresRequirements` (0x00755E50) reads; no other cell.
     fn m2da_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<f32> {
-        use crate::game::items::can_use::{GLOBAL_VALUE_COLUMN, IGNORE_REQUIREMENTS_ROW};
+        use crate::game::items::can_use::IGNORE_REQUIREMENTS_ROW;
         ((table, column_hash, row) == (crate::TABLE_GLOBAL, GLOBAL_VALUE_COLUMN, IGNORE_REQUIREMENTS_ROW))
             .then_some(10_000.0)
     }

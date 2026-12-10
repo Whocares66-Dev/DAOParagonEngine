@@ -62,6 +62,7 @@ use crate::scripting::commands::names::{
 };
 use crate::scripting::value::OBJECT_INVALID;
 use crate::scripting::value::Value::{self, Float as F, Int as I, Object as O};
+use crate::tables::GLOBAL_VALUE_COLUMN;
 use crate::test_support::{call, events};
 use crate::world::World;
 /// The set-ups the creature's tests share with the world's, word for word.
@@ -523,9 +524,8 @@ pub(super) fn switch_off(w: &mut World, c: u32, event: i32) {
 /// ships them (Range 60, 72, 85, 100; DetectLevel -2, 0, 2, 10000; Stealth only row 4's), ranges.gda (134) row 16's
 /// PrimaryRange 71, and abi_base's row of Survival 2 for AddAbility.
 pub(super) fn tables(stealth_interval_ms: Option<f32>) -> crate::test_support::TableRows {
-    /// globals.gda's row of STEALTH_CHECK_INTERVAL_MS and the hash of its column `Value`.
+    /// globals.gda's row of STEALTH_CHECK_INTERVAL_MS.
     const STEALTH_INTERVAL_ROW: i32 = 11;
-    const VALUE_COLUMN: i32 = 0x3FC1_3DE1;
     let mut t = crate::test_support::TableRows::default()
         .int(1, "AbilityType", 100_052, 1)
         .float(134, "PrimaryRange", 16, 71.0);
@@ -536,7 +536,7 @@ pub(super) fn tables(stealth_interval_ms: Option<f32>) -> crate::test_support::T
             .int(112, "Stealth", row, stealth);
     }
     match stealth_interval_ms {
-        Some(ms) => t.float_hashed(crate::TABLE_GLOBAL, VALUE_COLUMN, STEALTH_INTERVAL_ROW, ms),
+        Some(ms) => t.float_hashed(crate::TABLE_GLOBAL, GLOBAL_VALUE_COLUMN, STEALTH_INTERVAL_ROW, ms),
         None => t,
     }
 }

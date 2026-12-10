@@ -80,6 +80,10 @@
 
 use crate::world::game::Data;
 
+/// `globals.gda`'s `Value` column, passed to `CRules::GetGlobalFloat` (e.g. at 0x00755E5B).
+pub const GLOBAL_VALUE_COLUMN: i32 = 0x3FC1_3DE1;
+const _: () = assert!(column_hash("Value") == GLOBAL_VALUE_COLUMN as u32);
+
 pub mod abi_base;
 pub mod achievements;
 pub mod anim_base;

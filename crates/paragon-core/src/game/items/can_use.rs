@@ -14,7 +14,7 @@ use crate::game::combat::read_unsigned;
 use crate::game::party::membership;
 use crate::scripting::delivery::through_functions;
 use crate::scripting::value::OBJECT_INVALID;
-use crate::tables::{bitm_base, equipmentlayout, itemprps, materialrules, properties};
+use crate::tables::{GLOBAL_VALUE_COLUMN, bitm_base, equipmentlayout, itemprps, materialrules, properties};
 use crate::world::World;
 use crate::world::creature::life;
 use crate::world::game::Data;
@@ -26,8 +26,6 @@ use std::fmt::Write as _;
 pub const RESTRICTION: i32 = 3;
 /// `ITEM_PROPERTY_IGNORE_ITEM_REQUIREMENTS`'s row of `globals` (`PUSH 0x12` at 0x00755E60; 10000 in the shipped table).
 pub(crate) const IGNORE_REQUIREMENTS_ROW: i32 = 18;
-/// globals.gda's `Value` column, by the hash `CRules::GetGlobalFloat` is given (`PUSH 0x3FC13DE1` at 0x00755E5B).
-pub(crate) const GLOBAL_VALUE_COLUMN: i32 = 0x3FC1_3DE1;
 
 /// `CCItem::IgnoresRequirements` (0x00755E50): whether the item's properties (+0x680) hold the global
 /// `ITEM_PROPERTY_IGNORE_ITEM_REQUIREMENTS` (`CRules::GetGlobalFloat(0x12, Value, 0.0)` truncated by `_ftol2_sse`,

@@ -36,6 +36,7 @@ use paragon_core::animation::body_overlay::weights;
 use paragon_core::animation::body_overlay::{ChestItem, OverlayAsks, Step};
 use paragon_core::game::combat::CreatureData;
 use paragon_core::game::items::{ItemData, list_item_location::Holdings};
+use paragon_core::tables::GLOBAL_VALUE_COLUMN;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object_table::{ObjectId, Objects};
@@ -46,8 +47,7 @@ pub const ROW: i32 = 99;
 /// bitm_base, table 6; its `WieldModelOverlay` column.
 const BITM_BASE: i32 = 6;
 const WIELD_MODEL_OVERLAY: u32 = 0x543C_C507;
-/// The global table's column and rows (`GetGlobalFloat(row, 0x3FC13DE1, default)`).
-const GLOBAL_COLUMN: i32 = 0x3FC1_3DE1;
+/// The `globals.gda` rows that give the two overlay slots' weights.
 const GLOBAL_SLOT0: i32 = 0x13;
 const GLOBAL_SLOT1: i32 = 0x14;
 const CHEST: i32 = 4;
@@ -112,8 +112,8 @@ pub(super) fn overlay(
     let install = &install.0;
     let data = InstallData::new(install, None);
     let (global_13, global_14) = (
-        paragon_core::global_float(Some(&data), GLOBAL_SLOT0, GLOBAL_COLUMN, 0.1),
-        paragon_core::global_float(Some(&data), GLOBAL_SLOT1, GLOBAL_COLUMN, 0.2),
+        paragon_core::global_float(Some(&data), GLOBAL_SLOT0, GLOBAL_VALUE_COLUMN, 0.1),
+        paragon_core::global_float(Some(&data), GLOBAL_SLOT1, GLOBAL_VALUE_COLUMN, 0.2),
     );
     for (draws, mut overlay, mut performer, mut player, graph, rest, tree) in &mut bodies.creatures {
         let Some(entity) = bodies.ids.get(draws.0).ok().and_then(|id| table.entity(id.0)) else {

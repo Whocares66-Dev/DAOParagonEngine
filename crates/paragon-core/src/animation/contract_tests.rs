@@ -12,6 +12,7 @@ use crate::animation::play::{Animation, Played, play};
 use crate::animation::playing::{MOVEMENT_TREE, PAUSE, PlayingRows};
 use crate::animation::trees::{APPLY, AppearanceTrees, Playing, REMOVE, TreeSet};
 use crate::math::Vec3;
+use crate::tables::GLOBAL_VALUE_COLUMN;
 use crate::test_support::{Tables, creature, world};
 
 /// Rows of the Animations table the tests play: a loop, a one-shot that hands to it, a look row (its `Type` bit 1),
@@ -225,7 +226,7 @@ fn an_idle_creature_twitches_when_its_countdown_runs_out() {
     let waits = [(12, 12_000.0), (13, 6_000.0), (14, 10_000.0), (15, 5_000.0)]
         .into_iter()
         .fold(crate::test_support::TableRows::default(), |t, (row, ms)| {
-            t.float_hashed(crate::TABLE_GLOBAL, 0x3FC1_3DE1, row, ms)
+            t.float_hashed(crate::TABLE_GLOBAL, GLOBAL_VALUE_COLUMN, row, ms)
         });
     let (mut w, area) = world();
     let c = creature(&mut w, area, 0, Vec3::ZERO);
@@ -923,10 +924,10 @@ mod gog {
     #[test]
     fn twitch_base_priority_and_load_offsets() {
         let rows = crate::test_support::TableRows::default()
-            .float_hashed(crate::TABLE_GLOBAL, 0x3FC1_3DE1, 12, 100.9)
-            .float_hashed(crate::TABLE_GLOBAL, 0x3FC1_3DE1, 13, 200.9)
-            .float_hashed(crate::TABLE_GLOBAL, 0x3FC1_3DE1, 14, 300.9)
-            .float_hashed(crate::TABLE_GLOBAL, 0x3FC1_3DE1, 15, 400.9);
+            .float_hashed(crate::TABLE_GLOBAL, GLOBAL_VALUE_COLUMN, 12, 100.9)
+            .float_hashed(crate::TABLE_GLOBAL, GLOBAL_VALUE_COLUMN, 13, 200.9)
+            .float_hashed(crate::TABLE_GLOBAL, GLOBAL_VALUE_COLUMN, 14, 300.9)
+            .float_hashed(crate::TABLE_GLOBAL, GLOBAL_VALUE_COLUMN, 15, 400.9);
         for party in [false, true] {
             for hostile in [false, true] {
                 assert_eq!(idle_twitch::base_ms(&rows, GameMode::Gui, party, hostile), 400);

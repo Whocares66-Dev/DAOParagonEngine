@@ -2,6 +2,7 @@
 
 use crate::gui::GameMode;
 use crate::random::Randoms;
+use crate::tables::GLOBAL_VALUE_COLUMN;
 use crate::world::World;
 use crate::world::game::Data;
 
@@ -50,9 +51,8 @@ impl World {
     }
 }
 
-/// The `Value` column of `globals.gda` (the hash `CRules::GetGlobalFloat` is given at 0x006A5A42) and the rows of
+/// The `globals.gda` rows of
 /// `IDLE_TIME_PARTY_MEMBERS_MS`, `IDLE_TIME_HOSTILES_MS`, `IDLE_TIME_FRIENDLIES_MS` and `IDLE_TIME_GUI_MS`.
-const VALUE_COLUMN: i32 = 0x3FC1_3DE1;
 const PARTY_ROW: i32 = 12;
 const HOSTILE_ROW: i32 = 13;
 const FRIENDLY_ROW: i32 = 14;
@@ -60,7 +60,7 @@ const GUI_ROW: i32 = 15;
 
 /// A row's value as the exe reads it: `GetGlobalFloat(row, Value, 0.0)` truncated to an int.
 fn row_ms(data: &dyn Data, row: i32) -> i32 {
-    crate::global_float(Some(data), row, VALUE_COLUMN, 0.0) as i32
+    crate::global_float(Some(data), row, GLOBAL_VALUE_COLUMN, 0.0) as i32
 }
 
 /// The row's value the countdown starts from: mode 3 (GUI) first, then party membership, then hostility to the
@@ -127,10 +127,10 @@ mod tests {
     /// A globals.gda holding the shipped rows 12 to 15 (12000, 6000, 10000, 5000 ms) in its Value column.
     fn globals() -> crate::test_support::TableRows {
         crate::test_support::TableRows::default()
-            .float_hashed(crate::TABLE_GLOBAL, VALUE_COLUMN, 12, 12_000.0)
-            .float_hashed(crate::TABLE_GLOBAL, VALUE_COLUMN, 13, 6_000.0)
-            .float_hashed(crate::TABLE_GLOBAL, VALUE_COLUMN, 14, 10_000.0)
-            .float_hashed(crate::TABLE_GLOBAL, VALUE_COLUMN, 15, 5_000.0)
+            .float_hashed(crate::TABLE_GLOBAL, GLOBAL_VALUE_COLUMN, 12, 12_000.0)
+            .float_hashed(crate::TABLE_GLOBAL, GLOBAL_VALUE_COLUMN, 13, 6_000.0)
+            .float_hashed(crate::TABLE_GLOBAL, GLOBAL_VALUE_COLUMN, 14, 10_000.0)
+            .float_hashed(crate::TABLE_GLOBAL, GLOBAL_VALUE_COLUMN, 15, 5_000.0)
     }
 
     /// The wait is never shorter than its row and never longer than half again (0x006A59D0), for every kind of

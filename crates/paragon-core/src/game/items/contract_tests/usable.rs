@@ -184,7 +184,7 @@ impl Data for Sheets {
 fn set_ignore_global(sheets: &mut Sheets, value: f32) {
     let key = (
         crate::TABLE_GLOBAL,
-        crate::game::items::can_use::GLOBAL_VALUE_COLUMN as u32,
+        crate::tables::GLOBAL_VALUE_COLUMN as u32,
         crate::game::items::can_use::IGNORE_REQUIREMENTS_ROW,
     );
     sheets.hashed_floats.insert(key, value);

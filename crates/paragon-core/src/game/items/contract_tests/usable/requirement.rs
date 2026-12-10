@@ -175,6 +175,23 @@ fn an_item_holding_the_ignoring_property_is_not_asked_its_requirements() {
     }
 }
 
+/// CanUseItem follows the installed globals row 18 when an add-in changes the ignoring property.
+#[test]
+fn can_use_item_follows_the_installed_ignoring_property() {
+    const CUSTOM_PROPERTY: i32 = 21_345;
+    let mut g = usable_game();
+    let hero = g.w.hero();
+    let item = g.loose("sword");
+    set_total(&mut g, hero, STRENGTH, 11.0);
+    let mut sheets = sheets();
+    set_ignore_global(&mut sheets, CUSTOM_PROPERTY as f32 + 0.75);
+
+    g.data(item).props.properties = vec![IGNORES];
+    assert_eq!(can_use(&mut g, &sheets, hero, item), REFUSED);
+    g.data(item).props.properties = vec![CUSTOM_PROPERTY];
+    assert_eq!(can_use(&mut g, &sheets, hero, item), USABLE);
+}
+
 const GLOBALS: [(&str, Option<f32>, i32, bool); 9] = [
     ("the shipped id", Some(10_000.0), 10_000, true),
     ("another id", Some(7.0), 7, true),

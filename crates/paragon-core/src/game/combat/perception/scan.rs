@@ -6,6 +6,7 @@ use super::visibility::{Lost, own_range, perception_origin, stealthed, still_per
 use super::{PerceptionFrame, Senses};
 use crate::game::combat::{hostile_to, melee_ring};
 use crate::game::party::{membership, selection};
+use crate::tables::GLOBAL_VALUE_COLUMN;
 use crate::world::World;
 use crate::world::area::creature_tree::creatures_near_into;
 use crate::world::game::Data;
@@ -184,8 +185,6 @@ fn find_newcomers(
 /// globals.gda's row `STEALTH_CHECK_INTERVAL_MS` (`PUSH 0xB` at 0x006A36E3), which `0x006A3690` arms the countdown
 /// with.
 const STEALTH_CHECK_INTERVAL_ROW: i32 = 11;
-/// globals.gda's `Value` column, by the hash `CRules::GetGlobalFloat` is given (`PUSH 0x3FC13DE1` at 0x006A36DE).
-const GLOBAL_VALUE_COLUMN: i32 = 0x3FC1_3DE1;
 
 /// `CCCreature::ResetStealthCheckCountdown` (0x006A3690): the perceiver's countdown armed, unless not `force`d and it
 /// runs (0x006A369A), when `other` is on the other side of the party from the perceiver (its in-party byte +0x4F8
