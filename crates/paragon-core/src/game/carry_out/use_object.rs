@@ -55,7 +55,7 @@ pub(crate) fn use_check(world: &World, target: u32, user: u32, sees: bool) -> Re
 /// user's place less the placeable's (`SUBPS` of +0x120 at 0x007A7B21) normalised by `Vector3::Normalized` (0x00451A30,
 /// (1, 0, 0) for no direction), so a NaN or a dot below 0 is 0. The answer: 1, or -1.
 pub fn use_object(world: &mut World, tables: &dyn Data, target: u32, user: u32, action: i32) -> i32 {
-    let offered = |n| crate::world::objects::placeable::placeable_action(world, Some(tables), target, n) as i16;
+    let offered = |n| crate::world::objects::placeable::placeable_action(world, tables, target, n) as i16;
     let asked = action as i16;
     if asked != offered(0) && asked != offered(1) {
         return crate::game::combat::attack::FAILED;

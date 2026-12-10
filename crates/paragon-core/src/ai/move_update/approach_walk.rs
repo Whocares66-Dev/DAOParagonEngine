@@ -167,7 +167,7 @@ pub fn walk<N>(approach: &mut Approach, cx: MoveCx<'_, '_, N>, goal: Vec2, flag:
             from: cx.here,
             to: goal,
         };
-        let tables = cx.game.tables();
+        let tables = cx.game.tables;
         let answer = request_path(cx.game.world, tables, &cx.ctx, &mut cx.walker.search, call);
         approach.search = None;
         approach.growing = false;
@@ -253,7 +253,7 @@ pub fn walk<N>(approach: &mut Approach, cx: MoveCx<'_, '_, N>, goal: Vec2, flag:
         let end = cx.walker.path.last().copied().unwrap_or_else(|| goal.extend(0.0));
         let target = strafe::within_approach_range(
             cx.game.world,
-            cx.game.tables(),
+            cx.game.tables,
             cx.object,
             end,
             false,

@@ -53,7 +53,7 @@ impl Functions<'_> {
         let target = m.pop_object()?;
         let ignore_injuries = m.pop_int()? != 0;
         let death = m.pop_int()? != 0;
-        let tables = self.game.tables();
+        let tables = self.game.tables;
         let ignores_death = |kind: i32| effects::ignore_death(tables, kind) != 0;
         life::remove_effects_where(&mut self.game, target, |e| {
             !(ignore_injuries && INJURIES.contains(&e.ability)) && !(death && ignores_death(e.kind))

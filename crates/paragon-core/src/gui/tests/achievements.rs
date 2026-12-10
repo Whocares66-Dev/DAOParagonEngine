@@ -13,7 +13,7 @@ fn an_achievement_counter_unlocks_at_its_threshold_once() {
     };
     let mut world = World::default();
     let mut functions = crate::scripting::delivery::functions(&mut world);
-    functions.game.tables = Some(&TABLE);
+    functions.game.tables = &TABLE;
     // (id, by) per call, the answer of each collected.
     let mut answers = Vec::new();
     for (id, by) in [(7, 3), (7, 3), (7, 3), (8, 1), (9, 1)] {
@@ -62,7 +62,7 @@ fn an_achievement_unlocked_by_id_is_had_by_name_and_the_other_way() {
     }
     let mut world = World::default();
     let mut functions = crate::scripting::delivery::functions(&mut world);
-    functions.game.tables = Some(&Table);
+    functions.game.tables = &Table;
     let mut ask = |ops: Vec<Op>| {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
@@ -336,7 +336,7 @@ fn unlock_notifications_reach_the_hosts_alerts() {
     let mut world = World::default();
     let mut machine = Machine::default();
     let mut functions = crate::scripting::delivery::functions(&mut world);
-    functions.game.tables = Some(&classes);
+    functions.game.tables = &classes;
     let script = Arc::new(Script::assemble(
         "test",
         vec![
@@ -775,7 +775,7 @@ fn increment_over_cells(
     cells: &[Value],
 ) -> (bool, Vec<Value>) {
     let mut functions = crate::scripting::delivery::functions(world);
-    functions.game.tables = Some(table);
+    functions.game.tables = table;
     let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
     ops.push(action(INCREMENT_ACHIEVEMENT_COUNT_BY_ID, 2));
     ops.push(Op::Retn);

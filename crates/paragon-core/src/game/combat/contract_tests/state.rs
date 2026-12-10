@@ -49,7 +49,7 @@ fn set_combat_state(w: &mut World, caller: u32, c: u32, to: i32) {
     let mut machine = Machine::default();
     machine.caller = caller;
     let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = Some(&LOOKS);
+    f.game.tables = &LOOKS;
     machine.run(&script, &mut f).unwrap();
 }
 

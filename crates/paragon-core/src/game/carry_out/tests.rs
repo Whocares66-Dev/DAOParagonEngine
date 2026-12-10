@@ -261,7 +261,7 @@ pub(crate) fn step_with_tables(
     data: Option<&dyn crate::world::game::Data>,
 ) {
     let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = data;
+    f.game.tables = data.unwrap_or(&crate::game::NO_TABLES);
     // The owner's timer step: the time since its last step here, a frame's for its first.
     let update_ms = host
         .stepped_at

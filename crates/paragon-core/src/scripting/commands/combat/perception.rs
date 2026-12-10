@@ -81,7 +81,7 @@ impl Functions<'_> {
                     && self.game.world.area(a).is_some()
                     && x_place.area == y_place.area
                     && self
-                        .game.tables()
+                        .game.tables
                         .room_views(self.game.world, a, b)
                         .unwrap_or(true)
                     && !self.game.world.creature_dead(a)

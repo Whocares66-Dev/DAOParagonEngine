@@ -2,7 +2,6 @@
 
 use super::{EQUIP_EVENT_FLAG, SLOT_MAIN, SLOT_OFFHAND, active_set, destroy_item, equipment, in_slot, inventory};
 use crate::game::Game;
-use crate::scripting::delivery::through_functions;
 use crate::tables::bitm_base;
 use crate::world::World;
 use crate::world::game::Data;
@@ -105,7 +104,7 @@ pub fn equip_item_gui(game: &mut Game<'_>, creature: u32, item: u32, slot: i32) 
     if game.world.get(item).is_none() {
         return GuiItemMove::default();
     }
-    let (kind, variation) = sound_cells(game.world, game.tables(), item);
+    let (kind, variation) = sound_cells(game.world, game.tables, item);
     let done = inventory::with_flags(game, EQUIP_EVENT_FLAG, |game| {
         equipment::equip(game, creature, item, slot, -1)
     });
@@ -123,7 +122,7 @@ pub fn unequip_item_gui(game: &mut Game<'_>, creature: u32, item: u32) -> GuiIte
     if game.world.get(item).is_none_or(|o| o.kind != ObjectType::Item) {
         return GuiItemMove::default();
     }
-    let (kind, variation) = sound_cells(game.world, game.tables(), item);
+    let (kind, variation) = sound_cells(game.world, game.tables, item);
     let done = equipment::unequip(game, creature, item);
     GuiItemMove {
         done,
@@ -170,7 +169,7 @@ pub fn move_lone_off_hands(game: &mut Game<'_>) {
             && game
                 .world
                 .item(item)
-                .is_none_or(|i| bitm_base::type_(game.tables(), i.base_item) != equipment::TYPE_SHIELD)
+                .is_none_or(|i| bitm_base::type_(game.tables, i.base_item) != equipment::TYPE_SHIELD)
         {
             equipment::unequip(game, member, item);
             equipment::equip(game, member, item, SLOT_MAIN, -1);
@@ -189,7 +188,7 @@ pub fn drop_item_gui(game: &mut Game<'_>, creature: u32, item: u32) -> GuiItemMo
         return GuiItemMove::default();
     }
     destroy_item(game, item);
-    through_functions(game, |f| crate::gui::quickbar::update_quickbar_usable(f, creature));
+    crate::gui::quickbar::update_quickbar_usable(game, creature);
     GuiItemMove {
         done: true,
         ..Default::default()

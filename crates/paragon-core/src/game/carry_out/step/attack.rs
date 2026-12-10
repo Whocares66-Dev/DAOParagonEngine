@@ -13,7 +13,6 @@ use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
 use crate::game::combat::attack::reach;
 use crate::game::commands::CommandData;
 use crate::game::swing::carry_out::{approach_run, attack_steps, prepare_run, strike_run, turn_run};
-use crate::scripting::delivery;
 
 /// The weapon-state mode `Commands::AttackStart` (0x00742FD0) gives its melee approach (`SetInteger(2, 1)` on
 /// sub-action 4's data): the weapons drawn over the legs on the walk's first run (`SetWeaponState` 0x007A4F90, any mode
@@ -31,8 +30,7 @@ pub(super) fn attack_start(cx: &mut StepCx<'_, '_>, command: &CommandData) {
         .first()
         .copied()
         .unwrap_or(crate::scripting::value::OBJECT_INVALID);
-    let Some(order) = delivery::through_functions(cx.game, |f| crate::game::swing::attack_start(f, object, target))
-    else {
+    let Some(order) = crate::game::swing::attack_start(cx.game.world, cx.game.tables, object, target) else {
         return;
     };
     let timeout = approach::approach_timeout(command);
@@ -56,13 +54,13 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
     let mut answer = Answer::GoingOn;
     let Entry { action, length_ms, .. } = entry;
     host.attacking(cx.game, now, ms, &mut |game, attacker| {
-        answer = delivery::through_functions(game, |f| match action {
-            SubAction::AttackApproach(step) => approach_run(f, attacker, object, step),
-            SubAction::AttackPrepare(order) => prepare_run(f, attacker, object, *order),
-            SubAction::AttackTurn { order, turning } => turn_run(f, attacker, object, *order, turning),
-            SubAction::Strike(strike) => strike_run(f, attacker, object, strike, length_ms),
+        answer = match action {
+            SubAction::AttackApproach(step) => approach_run(game, attacker, object, step),
+            SubAction::AttackPrepare(order) => prepare_run(game, attacker, object, *order),
+            SubAction::AttackTurn { order, turning } => turn_run(game, attacker, object, *order, turning),
+            SubAction::Strike(strike) => strike_run(game, attacker, object, strike, length_ms),
             _ => Answer::GoingOn,
-        });
+        };
     });
     answer
 }

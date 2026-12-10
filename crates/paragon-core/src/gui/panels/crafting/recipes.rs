@@ -1,6 +1,5 @@
 use super::{IngredientView, ItemDisplay, RecipeView};
 use crate::game::crafting::{RecipeRow, recipe_row};
-use crate::scripting::commands::Functions;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::pool::{RESREF_LEN, pool_key};
@@ -70,44 +69,42 @@ fn product_resref(mut item_created: String) -> String {
 /// `IngredientView::ingredient`: its Name and Icon `display`'s of its tag's template). Then the counts
 /// (`CountIngredientsMessage` 0x007262D0): each ingredient's Have the backpack's count of its tag.
 pub fn gui_crafting_on_show(
-    f: &Functions<'_>,
+    world: &World,
+    data: &dyn Data,
     mut display: impl FnMut(&str) -> ItemDisplay,
 ) -> Option<Vec<RecipeView>> {
-    f.game.world.get(f.game.world.party())?;
-    let mut recipes: Vec<RecipeView> = match f.game.tables {
-        Some(data) => listed(data, f.game.world)
-            .into_iter()
-            .map(|row| {
-                let resref = product_resref(row.product);
-                let ItemDisplay {
-                    name: product_name,
-                    icon: product_icon,
-                    description: product_description,
-                    ability: product_ability,
-                } = display(&template_key(&resref));
-                let name = recipe_name(data, row.strref, row.label);
-                let ingredients = row
-                    .ingredients
-                    .into_iter()
-                    .map(|(tag, need)| IngredientView::ingredient(tag, need, &mut display))
-                    .collect();
-                RecipeView {
-                    id: row.id,
-                    name,
-                    kind: row.kind,
-                    skill: row.skill,
-                    product_resref: resref,
-                    product_name,
-                    product_icon,
-                    product_description,
-                    product_ability,
-                    ingredients,
-                }
-            })
-            .collect(),
-        None => Vec::new(),
-    };
-    handle_message_count_ingredients_message(f, &mut recipes);
+    world.get(world.party())?;
+    let mut recipes: Vec<RecipeView> = listed(data, world)
+        .into_iter()
+        .map(|row| {
+            let resref = product_resref(row.product);
+            let ItemDisplay {
+                name: product_name,
+                icon: product_icon,
+                description: product_description,
+                ability: product_ability,
+            } = display(&template_key(&resref));
+            let name = recipe_name(data, row.strref, row.label);
+            let ingredients = row
+                .ingredients
+                .into_iter()
+                .map(|(tag, need)| IngredientView::ingredient(tag, need, &mut display))
+                .collect();
+            RecipeView {
+                id: row.id,
+                name,
+                kind: row.kind,
+                skill: row.skill,
+                product_resref: resref,
+                product_name,
+                product_icon,
+                product_description,
+                product_ability,
+                ingredients,
+            }
+        })
+        .collect();
+    handle_message_count_ingredients_message(world, data, &mut recipes);
     Some(recipes)
 }
 
@@ -137,9 +134,9 @@ pub fn recipe_types(data: Option<&dyn Data>, recipes: &[RecipeView]) -> std::col
 /// already returned without the `Inventory` (0x00727738 in OnShow, 0x0072646A in CraftItemMessage), and an `Inventory`
 /// always holds its backpack: the craft reads it unchecked (0x0073FF6C). The return value is read by neither caller
 /// (0x00727B9E, 0x0072651D).
-fn handle_message_count_ingredients_message(f: &Functions<'_>, recipes: &mut [RecipeView]) {
+fn handle_message_count_ingredients_message(world: &World, data: &dyn Data, recipes: &mut [RecipeView]) {
     for i in recipes.iter_mut().flat_map(|r| r.ingredients.iter_mut()) {
-        i.have = crate::game::crafting::backpack_count(f.game.world, f.game.tables(), &i.tag);
+        i.have = crate::game::crafting::backpack_count(world, data, &i.tag);
     }
 }
 

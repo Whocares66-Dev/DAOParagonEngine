@@ -247,9 +247,13 @@ pub fn perform_actions(frame: Option<ActionFrame>, object_table: Option<Res<Obje
                         let host = crate::input::controls::ClickHost::new(install, talkers);
                         crate::scripting::with_world_functions(rules, install, cache, talks, |f| {
                             if secondary {
-                                paragon_core::gui::explore_actions::perform_secondary_action(f, &host, target);
+                                paragon_core::gui::explore_actions::perform_secondary_action(
+                                    &mut f.game,
+                                    &host,
+                                    target,
+                                );
                             } else {
-                                paragon_core::gui::explore_actions::perform_primary_action(f, &host, target);
+                                paragon_core::gui::explore_actions::perform_primary_action(&mut f.game, &host, target);
                             }
                         });
                         info!(

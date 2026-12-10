@@ -132,7 +132,7 @@ pub(super) fn set_position(In(params): In<Option<Value>>, world: &mut World) -> 
     let landed = game(world, |f| {
         paragon_core::world::placement::put_with_snap(
             f.game.world,
-            f.game.tables(),
+            f.game.tables,
             object,
             paragon_core::math::Vec3::from_array(to),
         )

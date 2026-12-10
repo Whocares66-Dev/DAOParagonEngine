@@ -564,7 +564,7 @@ fn is_available(w: &mut World, o: u32, ability: i32) -> Vec<Value> {
 /// The interface's HasAbilityPreRequisites of `args`, with [`learning_rows`] (with a row 0 or not).
 fn pre_requisites(w: &mut World, row_zero: bool, args: &str) -> Option<bool> {
     rule_with(w, &learning_rows(row_zero), |f| {
-        crate::game::combat::has_ability_pre_requisites(f.game.world, f.game.tables(), args)
+        crate::game::combat::has_ability_pre_requisites(f.game.world, f.game.tables, args)
     })
 }
 

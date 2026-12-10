@@ -2,7 +2,6 @@ use super::bag::step;
 use super::{FADE_MS, STEP_LEFT_MS, decayable, get_corpse_limit, pooled, set_decay_delay};
 use crate::animation::sync_align;
 use crate::game::Game;
-use crate::scripting::delivery::through_functions;
 use crate::world::objects::script_commands;
 use crate::world::state::object::{Object, ObjectType};
 use crate::world::state::object_table::Objects;
@@ -79,7 +78,7 @@ pub(super) fn decay_by(game: &mut Game<'_>, id: u32, ms: i32) {
     // `SyncAlign::SetRate(+0x744, 0.0)` comes next (the gate 0x006BC69F, the call 0x006BC6A3): it stops a sync-align
     // record's rate where the corpse has one.
     sync_align::set_rate(game.world, id, 0.0);
-    if !decayable(game.world, game.tables(), id) {
+    if !decayable(game.world, game.tables, id) {
         return;
     }
     // With more corpses waiting than `GetCorpseLimit` allows (CALL 0x006BC6D0, `JBE` 0x006BC6D7), this one is cut to
@@ -101,7 +100,7 @@ pub(super) fn decay_by(game: &mut Game<'_>, id: u32, ms: i32) {
         // `CreateObject` ([`set_active`](crate::world::objects::script_commands::set_active)), dead as it is until it
         // is taken.
         if pooled(game.world, id) {
-            through_functions(game, |f| script_commands::set_active(&mut f.game, id, false));
+            script_commands::set_active(game, id, false);
         }
         game.world.deaths_mut().decay.forget(id);
         return;

@@ -27,7 +27,7 @@ pub const KIND_INVALID: i32 = -1;
 
 /// A creature's body bag with something to take (`CCCreature::HasLootableBodyBag` 0x006AB100), for the primary kind.
 fn lootable_bag(world: &World, host: &dyn ActionHost, creature: u32) -> Option<u32> {
-    crate::game::items::loot::lootable_body_bag(world, host.data().unwrap_or(&crate::game::NoTables), creature)
+    crate::game::items::loot::lootable_body_bag(world, host.data(), creature)
 }
 
 /// Which of the two kinds is asked for: they differ for a party member, a corpse and a placeable.

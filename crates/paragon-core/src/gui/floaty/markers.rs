@@ -106,7 +106,7 @@ impl FloatyLayer {
                         lit && f.can_glow(id) // slot 0x19C, 0x0074CA9B
                             && interactive
                             // BaseType (+0x638) is not 1, a door (0x0074CAB6).
-                            && !crate::world::objects::door::is_door(w, None, id)
+                            && !crate::world::objects::door::is_door(w, &crate::game::NO_TABLES, id)
                             && w.activity(id).is_some_and(crate::world::state::activity::Activity::is_active)
                             && in_world
                             && to_camera <= CAMERA_RANGE

@@ -98,12 +98,7 @@ const PORTRAIT_TINT_START: f32 = 1.0;
 /// - `operator new` answering null for an element (0x007B910C and its like): the exe's own allocation failure;
 /// - the abilities' labels (`CRules::GetString` 0x00A2CC40 at 0x007B98EC) and each item's name (0x007BA36C), read and
 ///   used for nothing.
-pub fn write_hero_stats_xml(
-    world: &World,
-    data: Option<&dyn Data>,
-    players: &Path,
-    folder: &str,
-) -> Option<HeroStatsXml> {
+pub fn write_hero_stats_xml(world: &World, data: &dyn Data, players: &Path, folder: &str) -> Option<HeroStatsXml> {
     let hero = world.hero();
     let h = world.get(hero)?;
     let abilities = world.abilities(hero)?;
@@ -111,7 +106,7 @@ pub fn write_hero_stats_xml(
     // `LocString::GetText` (0x004D1EB0): the talk table's text of a name's string reference.
     let text = |o: &Object| {
         let strref = o.name.strref.filter(|&id| id >= 0);
-        strref.and_then(|id| data?.string(id))
+        strref.and_then(|id| data.string(id))
     };
     let value = |id: i32, kind: crate::world::properties::PropertyValue| world.property(hero, id, kind) as i32;
 

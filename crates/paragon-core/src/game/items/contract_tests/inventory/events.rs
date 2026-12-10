@@ -167,10 +167,10 @@ fn a_queued_inventory_event_waits_while_the_world_is_held() {
     g.with(|f| crate::game::items::inventory::add_item(&mut f.game, sword, chest));
     assert!(g.printed().is_empty(), "no script runs in the call");
     g.w.set_held(true);
-    let held_log = crate::scripting::events::dispatch(&mut g.w, &mut g.scripts, None).log;
+    let held_log = crate::scripting::events::dispatch(&mut g.w, &mut g.scripts, &crate::game::NO_TABLES).log;
     assert!(held_log.is_empty());
     g.w.set_held(false);
-    let log = crate::scripting::events::dispatch(&mut g.w, &mut g.scripts, None).log;
+    let log = crate::scripting::events::dispatch(&mut g.w, &mut g.scripts, &crate::game::NO_TABLES).log;
     let told: Vec<(i32, i32, u32)> = heard(&log).into_iter().map(|h| (h.event, h.int0, h.object)).collect();
     assert_eq!(told, [(ADDED, 0, sword)]);
 }

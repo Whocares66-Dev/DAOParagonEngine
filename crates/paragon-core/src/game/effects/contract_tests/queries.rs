@@ -277,7 +277,7 @@ fn the_common_effect_flags_are_the_and_of_the_selections() {
         let b_effects: Vec<EffectData> = b_flags.map_or_else(Vec::new, |f| vec![stun(f, b, 2)]);
         *w.effects_mut(b).unwrap() = b_effects.into();
         w.party_state_mut().selection.put(&selected);
-        assert_eq!(common_effect_flags(&w, None), answer, "{case}");
+        assert_eq!(common_effect_flags(&w, &crate::game::NO_TABLES), answer, "{case}");
     }
 }
 

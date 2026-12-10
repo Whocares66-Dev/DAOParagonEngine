@@ -128,8 +128,8 @@ fn shown(known: Vec<i32>) -> Option<Vec<RecipeView>> {
     let mut world = World::default();
     *world.party_recipes_mut() = known;
     let mut f = crate::scripting::delivery::functions(&mut world);
-    f.game.tables = Some(&data);
-    gui_crafting_on_show(&f, named)
+    f.game.tables = &data;
+    gui_crafting_on_show(f.game.world, f.game.tables, named)
 }
 
 /// A non-stacking item of `tag` in the party's backpack.
@@ -164,8 +164,8 @@ fn on_show_lists_the_known_recipes_that_have_a_type_in_the_order_known() {
     world.destroy(party);
     let data = rows();
     let mut f = crate::scripting::delivery::functions(&mut world);
-    f.game.tables = Some(&data);
-    assert_eq!(gui_crafting_on_show(&f, named), None);
+    f.game.tables = &data;
+    assert_eq!(gui_crafting_on_show(f.game.world, f.game.tables, named), None);
 
     assert_eq!(shown(Vec::new()), Some(Vec::new()));
     let ids = |known| -> Vec<i32> { shown(known).unwrap().iter().map(|r| r.id).collect() };
@@ -229,8 +229,8 @@ fn on_show_adds_an_ingredient_per_count_above_zero_and_counts_each_in_the_backpa
     carry(&mut world, "Flask");
     let data = rows();
     let mut f = crate::scripting::delivery::functions(&mut world);
-    f.game.tables = Some(&data);
-    let r = &gui_crafting_on_show(&f, named).unwrap()[0];
+    f.game.tables = &data;
+    let r = &gui_crafting_on_show(f.game.world, f.game.tables, named).unwrap()[0];
     let have: Vec<i32> = r.ingredients.iter().map(|i| i.have).collect();
     assert_eq!(have, [2, 1]);
     assert!(!r.have_all(), "1 Flask of 2");
@@ -265,9 +265,8 @@ fn count_ingredients_message_counts_every_ingredient_and_clears_have_all_only_be
     carry(&mut world, "elfroot");
     carry(&mut world, "elfroot");
     carry(&mut world, "flask");
-    let f = crate::scripting::delivery::functions(&mut world);
     let mut r = recipes(&[&[("elfroot", 1), ("flask", 1)], &[("trigger", 1), ("elfroot", 5)]]);
-    handle_message_count_ingredients_message(&f, &mut r);
+    handle_message_count_ingredients_message(&world, &crate::game::NO_TABLES, &mut r);
     assert_eq!(haves(&r), vec![vec![2, 1], vec![0, 2]]);
 
     let mut r = recipes(&[
@@ -276,7 +275,7 @@ fn count_ingredients_message_counts_every_ingredient_and_clears_have_all_only_be
         &[("elfroot", 1), ("flask", 2)],
         &[],
     ]);
-    handle_message_count_ingredients_message(&f, &mut r);
+    handle_message_count_ingredients_message(&world, &crate::game::NO_TABLES, &mut r);
     let all: Vec<bool> = r.iter().map(RecipeView::have_all).collect();
     assert_eq!(all, [true, false, false, true]);
 }
@@ -289,16 +288,16 @@ fn count_ingredients_message_counts_afresh_on_each_call_and_changes_only_have() 
     let mut world = World::default();
     carry(&mut world, "elfroot");
     let mut r = recipes(&[&[("elfroot", 1)]]);
-    handle_message_count_ingredients_message(&crate::scripting::delivery::functions(&mut world), &mut r);
+    handle_message_count_ingredients_message(&world, &crate::game::NO_TABLES, &mut r);
     assert!(r[0].have_all());
     let party = world.party();
     world.holdings_mut(party).unwrap().inventory.clear();
-    handle_message_count_ingredients_message(&crate::scripting::delivery::functions(&mut world), &mut r);
+    handle_message_count_ingredients_message(&world, &crate::game::NO_TABLES, &mut r);
     assert_eq!(haves(&r), vec![vec![0]]);
     assert!(!r[0].have_all());
     carry(&mut world, "elfroot");
     carry(&mut world, "elfroot");
-    handle_message_count_ingredients_message(&crate::scripting::delivery::functions(&mut world), &mut r);
+    handle_message_count_ingredients_message(&world, &crate::game::NO_TABLES, &mut r);
     assert_eq!(haves(&r), vec![vec![2]]);
     assert!(r[0].have_all());
 
@@ -306,7 +305,7 @@ fn count_ingredients_message_counts_afresh_on_each_call_and_changes_only_have() 
     r[0].id = 7;
     r[2].name = "Salve".to_owned();
     let before = r.clone();
-    handle_message_count_ingredients_message(&crate::scripting::delivery::functions(&mut world), &mut r);
+    handle_message_count_ingredients_message(&world, &crate::game::NO_TABLES, &mut r);
     assert_eq!(haves(&r), vec![vec![2, 0], vec![], vec![0]]);
     for i in r.iter_mut().flat_map(|r| r.ingredients.iter_mut()) {
         i.have = 0;

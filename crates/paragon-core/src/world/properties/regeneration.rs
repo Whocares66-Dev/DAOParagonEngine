@@ -22,7 +22,7 @@ const PERIOD_IN_COMBAT_MS: f32 = 2000.0;
 /// One creature's regeneration at its turn in the world pass, `seconds` the frame's. In a held world (a cutscene)
 /// nothing runs.
 pub fn regenerate_one(game: &mut Game<'_>, id: u32, seconds: f32) {
-    properties::read_property_tables(game.world, game.tables());
+    properties::read_property_tables(game.world, game.tables);
     if game.world.world_held() {
         return;
     }

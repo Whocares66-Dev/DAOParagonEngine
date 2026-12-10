@@ -1846,12 +1846,12 @@ mod paired_animation {
     fn a_paired_deathblow_places_its_attacker_walks_its_root_and_ends_in_a_reverse() {
         let (mut w, attacker, victim) = deathblow_pair();
         let mut f = crate::scripting::delivery::functions(&mut w);
-        f.game.tables = Some(&NO_TABLES);
+        f.game.tables = &NO_TABLES;
         let stand_off =
-            ranged_spaces(f.game.world, f.game.tables(), attacker, victim) + crate::game::sync::DEATHBLOW_STAND_OFF;
+            ranged_spaces(f.game.world, f.game.tables, attacker, victim) + crate::game::sync::DEATHBLOW_STAND_OFF;
         let placed = crate::game::combat::deathblow::deathblow_bind(
             f.game.world,
-            f.game.tables(),
+            f.game.tables,
             attacker,
             victim,
             0,

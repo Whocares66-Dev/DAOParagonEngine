@@ -157,18 +157,18 @@ impl StoredFlags {
 
 /// Whether plots of this entry type are codex articles (`Plots::IsCodexType` 0x0075BCB0: plottypes' IsCodex cell
 /// non-zero).
-pub fn is_codex_type(data: Option<&dyn Data>, entry_type: i32) -> bool {
+pub fn is_codex_type(data: &dyn Data, entry_type: i32) -> bool {
     plot_type_cell_set(data, "IsCodex", entry_type)
 }
 
 /// Whether plots of this entry type are tutorial pages (`Plots::IsTutorialType` 0x0075BCF0: plottypes' IsTutorial cell
 /// non-zero).
-pub fn is_tutorial_type(data: Option<&dyn Data>, entry_type: i32) -> bool {
+pub fn is_tutorial_type(data: &dyn Data, entry_type: i32) -> bool {
     plot_type_cell_set(data, "IsTutorial", entry_type)
 }
 
 /// Whether the entry type's plottypes cell of `column` is non-zero; false where the host has no such cell.
-fn plot_type_cell_set(data: Option<&dyn Data>, column: &str, entry_type: i32) -> bool {
-    data.and_then(|d| d.m2da_int(PLOT_TYPES, column, entry_type, ""))
+fn plot_type_cell_set(data: &dyn Data, column: &str, entry_type: i32) -> bool {
+    data.m2da_int(PLOT_TYPES, column, entry_type, "")
         .is_some_and(|n| n != 0)
 }

@@ -43,7 +43,7 @@ pub(in super::super) fn release(
                 playing.actors[i].object,
             );
             world.with_installed_tables(|f| {
-                set_visible(&mut f.game, &playing.cut.actors, i, &mut playing.actors[i], active);
+                set_visible(f, &playing.cut.actors, i, &mut playing.actors[i], active);
             });
         }
     }
@@ -151,7 +151,7 @@ pub(in super::super) fn release(
         // Its place and facing set by core's rule (`CutscenePlayer::place_at_end`: SetPosition 0x00695540 with its own
         // snap, only a creature sent to its stage end place moved far enough to snap), the drawing put where the world
         // has it.
-        let place = world.with_installed_tables(|f| playing.player.place_at_end(f.game.world, f.game.tables(), record));
+        let place = world.with_installed_tables(|f| playing.player.place_at_end(f.world, f.tables, record));
         let landed = world.place(record.object).map(|o| (o.position.glam(), o.facing()));
         let back = match (place, landed, acted.bound_at) {
             (Some(EndPlace::Bound), Some((p, _)), Some(b)) => Some(b.with_translation(p)),

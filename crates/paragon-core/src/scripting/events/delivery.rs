@@ -56,13 +56,13 @@ pub(crate) fn gated(world: &World, object: u32, kind: i32) -> bool {
 /// heap allocation on the hot dispatch path.
 fn resolve_event_script<'a>(
     world: &'a World,
-    data: Option<&dyn Data>,
+    data: &dyn Data,
     object: u32,
     kind: i32,
     own: Option<&'a str>,
 ) -> Cow<'a, str> {
     if let Some(script) = data
-        .and_then(|d| d.m2da_string(ENGINE_EVENTS, "Script", kind, ""))
+        .m2da_string(ENGINE_EVENTS, "Script", kind, "")
         .filter(|s| !s.is_empty())
     {
         return Cow::Owned(script);
@@ -80,13 +80,13 @@ fn resolve_event_script<'a>(
 /// `Dispatched::ran` without cloning when the event names its own script.
 fn resolve_queued_event_script<'a>(
     world: &'a World,
-    data: Option<&dyn Data>,
+    data: &dyn Data,
     object: u32,
     kind: i32,
     own: Option<String>,
 ) -> Cow<'a, str> {
     if let Some(script) = data
-        .and_then(|d| d.m2da_string(ENGINE_EVENTS, "Script", kind, ""))
+        .m2da_string(ENGINE_EVENTS, "Script", kind, "")
         .filter(|s| !s.is_empty())
     {
         return Cow::Owned(script);
@@ -100,13 +100,7 @@ fn resolve_queued_event_script<'a>(
     }
 }
 
-pub(crate) fn event_script(
-    world: &World,
-    data: Option<&dyn Data>,
-    object: u32,
-    kind: i32,
-    own: Option<&str>,
-) -> String {
+pub(crate) fn event_script(world: &World, data: &dyn Data, object: u32, kind: i32, own: Option<&str>) -> String {
     resolve_event_script(world, data, object, kind, own).into_owned()
 }
 
@@ -116,7 +110,7 @@ pub(crate) fn event_script(
 pub(crate) fn run_event_now(
     world: &mut World,
     scripts: &mut dyn Scripts,
-    data: Option<&dyn Data>,
+    data: &dyn Data,
     done: &mut Dispatched,
     target: u32,
     event: EventData,
@@ -141,7 +135,7 @@ pub(crate) fn run_event_now(
 pub(crate) fn deliver(
     world: &mut World,
     scripts: &mut dyn Scripts,
-    data: Option<&dyn Data>,
+    data: &dyn Data,
     done: &mut Dispatched,
     target: u32,
     queued: Queued,
@@ -217,7 +211,7 @@ pub(crate) fn deliver(
 pub(super) fn run_named_script(
     world: &mut World,
     scripts: &mut dyn Scripts,
-    data: Option<&dyn Data>,
+    data: &dyn Data,
     done: &mut Dispatched,
     object: u32,
     event: EventData,
@@ -242,7 +236,7 @@ pub(super) fn run_named_script(
 fn tell_listeners(
     world: &mut World,
     scripts: &mut dyn Scripts,
-    data: Option<&dyn Data>,
+    data: &dyn Data,
     done: &mut Dispatched,
     target: u32,
     kind: i32,
@@ -313,7 +307,7 @@ fn load_for_log(
 fn run_loaded(
     world: &mut World,
     scripts: &mut dyn Scripts,
-    data: Option<&dyn Data>,
+    data: &dyn Data,
     done: &mut Dispatched,
     name: String,
     script: &Arc<Script>,

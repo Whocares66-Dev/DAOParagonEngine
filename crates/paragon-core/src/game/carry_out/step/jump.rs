@@ -19,7 +19,6 @@ use crate::game::commands::script_commands;
 use crate::game::effects::sync_pair;
 use crate::game::party::follow;
 use crate::math::Vec3;
-use crate::scripting::delivery;
 use crate::world::placement;
 
 /// The `Copy` fields a jump reads off its command, extracted without cloning `CommandData`.
@@ -151,7 +150,7 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, args: JumpArg
     // stands apart, not stacked. Read 2026-11-01 (paragon-agent-2, two readings): the segment test 0x0073D780 returns
     // blocked where CreatureContactTest 0x0073D570 answers false for a disc it crosses, and with its modes 0 (the
     // trailing arguments here) it always does: any disc blocks.
-    let probe = placement::safe_probe(cx.game.world, cx.game.tables(), object, true);
+    let probe = placement::safe_probe(cx.game.world, cx.game.tables, object, true);
     // The grid asked is the creature's area's: a location in another area has none here to ask.
     let same_area = jump_area.is_none_or(|a| cx.game.world.place(object).is_some_and(|o| o.area == a));
     let target = match cx.game.world.walk_grid_of(object).filter(|_| same_area) {
@@ -200,9 +199,7 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, args: JumpArg
     }
     // The jump ends in SetPosition, whose snap (0x006B1790, placement.rs) moves the creature off a shape or another
     // creature's controller its capsule would overlap there.
-    let target = delivery::through_functions(cx.game, |f| {
-        placement::snap_placement(f.game.world, f.game.tables(), object, target)
-    });
+    let target = placement::snap_placement(cx.game.world, cx.game.tables, object, target);
     // SetPositionBase stores the place at once: the next creature's jump this frame (a party sent to one waypoint)
     // reads it among the creatures' discs. A jump to a location then stores the location's orientation vector as it is
     // (`CCObject::SetOrientation` at 0x007A4359 in `CSSubActionHandler::JumpToLocation` 0x007A4100), (0, 0, 0) for one

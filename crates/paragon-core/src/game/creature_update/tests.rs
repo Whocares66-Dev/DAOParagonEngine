@@ -42,7 +42,7 @@ fn refresh_is_in_party_0x006bd4d0_member_block_tests_combatant_alone() {
     assert!(client_update_combatant_block(&w, far));
     w.creature_data_mut(far).timers.effects_dirty = true;
     w.creature_data_mut(far).timers.stealth_dirty = true;
-    client_update(&mut w, None, far, None);
+    client_update(&mut w, &crate::game::NO_TABLES, far, None);
     let t = &w.creature_data(far).timers;
     assert!(!t.effects_dirty, "RefreshPoolMemberState ran (0x006BBCE6)");
     assert!(!t.stealth_dirty, "RefreshHandItemStealth ran");
@@ -57,7 +57,7 @@ fn refresh_is_in_party_0x006bd4d0_a_combatant_skips_the_member_block() {
     w.creature_data_mut(c).timers.effects_dirty = true;
     w.creature_data_mut(c).timers.stealth_dirty = true;
     assert!(!client_update_combatant_block(&w, c));
-    client_update(&mut w, None, c, None);
+    client_update(&mut w, &crate::game::NO_TABLES, c, None);
     let t = &w.creature_data(c).timers;
     assert!(t.effects_dirty && t.stealth_dirty);
 }
@@ -109,12 +109,12 @@ fn link(id: i32, objects: Vec<u32>) -> EffectData {
 #[test]
 fn refresh_pool_member_state_0x006bbcb0_does_nothing_while_clean() {
     let (mut w, hero, other) = pool_world();
-    refresh_pool_member_state(&mut w, None, hero);
+    refresh_pool_member_state(&mut w, &crate::game::NO_TABLES, hero);
     take_input_group_refreshes(&mut w);
     w.creature_data_mut(hero).gear.can_change_equipment = false;
     w.interface_mut().quickbars.get_mut(&hero).unwrap().locked = true;
     w.effects_mut(hero).unwrap().push(link(1, vec![other, hero]));
-    refresh_pool_member_state(&mut w, None, hero);
+    refresh_pool_member_state(&mut w, &crate::game::NO_TABLES, hero);
     assert_eq!(attribute(&w, hero, "creature.gear.can_change_equipment"), Some(0));
     assert!(w.interface().quickbars[&hero].locked);
     assert_eq!(attribute(&w, hero, "creature.summon_link.is_summoned"), Some(0));
@@ -127,7 +127,7 @@ fn refresh_pool_member_state_0x006bbcb0_does_nothing_while_clean() {
 fn refresh_pool_member_state_0x006bbcb0_clears_the_dirty_byte_outside_the_pool_too() {
     let (mut w, _, other) = pool_world();
     mark_effects_dirty(&mut w, other);
-    refresh_pool_member_state(&mut w, None, other);
+    refresh_pool_member_state(&mut w, &crate::game::NO_TABLES, other);
     assert!(!w.creature_data(other).timers.effects_dirty);
     assert_eq!(attribute(&w, other, "creature.gear.can_change_equipment"), Some(1));
     assert_eq!(attribute(&w, other, "creature.summon_link.is_summoned"), Some(0));
@@ -140,7 +140,7 @@ fn refresh_pool_member_state_0x006bbcb0_needs_a_party_and_the_pool() {
     let (mut w, hero, _) = pool_world();
     let party = w.party();
     w.destroy(party);
-    refresh_pool_member_state(&mut w, None, hero);
+    refresh_pool_member_state(&mut w, &crate::game::NO_TABLES, hero);
     assert!(!w.creature_data(hero).timers.effects_dirty);
     assert_eq!(attribute(&w, hero, "creature.gear.can_change_equipment"), Some(1));
     assert_eq!(attribute(&w, hero, "creature.summon_link.is_summoned"), Some(0));
@@ -155,11 +155,11 @@ fn refresh_pool_member_state_0x006bbcb0_locks_the_quickbar_by_flag_8() {
     w.effects_mut(hero)
         .unwrap()
         .push(effect_of(1, crate::game::effects::TYPE_VISUAL_EFFECT, lock, vec![]));
-    refresh_pool_member_state(&mut w, None, hero);
+    refresh_pool_member_state(&mut w, &crate::game::NO_TABLES, hero);
     assert!(w.interface().quickbars[&hero].locked);
     w.effects_mut(hero).unwrap().clear();
     mark_effects_dirty(&mut w, hero);
-    refresh_pool_member_state(&mut w, None, hero);
+    refresh_pool_member_state(&mut w, &crate::game::NO_TABLES, hero);
     assert!(!w.interface().quickbars[&hero].locked);
 }
 
@@ -172,13 +172,13 @@ fn refresh_pool_member_state_0x006bbcb0_can_change_equipment_is_not_flag_9() {
     w.effects_mut(hero)
         .unwrap()
         .push(effect_of(1, kind, 1 << FLAG_QUICKBAR_LOCK_SHIFT, vec![]));
-    refresh_pool_member_state(&mut w, None, hero);
+    refresh_pool_member_state(&mut w, &crate::game::NO_TABLES, hero);
     assert_eq!(attribute(&w, hero, "creature.gear.can_change_equipment"), Some(1));
     w.effects_mut(hero)
         .unwrap()
         .push(effect_of(2, kind, 1 << FLAG_EQUIPMENT_LOCK_SHIFT, vec![]));
     mark_effects_dirty(&mut w, hero);
-    refresh_pool_member_state(&mut w, None, hero);
+    refresh_pool_member_state(&mut w, &crate::game::NO_TABLES, hero);
     assert_eq!(attribute(&w, hero, "creature.gear.can_change_equipment"), Some(0));
 }
 
@@ -191,14 +191,14 @@ fn refresh_pool_member_state_0x006bbcb0_refreshes_input_groups_for_the_controlle
     assert!(crate::game::party::membership::in_pool(&w, other));
     take_input_group_refreshes(&mut w);
     mark_effects_dirty(&mut w, other);
-    refresh_pool_member_state(&mut w, None, other);
+    refresh_pool_member_state(&mut w, &crate::game::NO_TABLES, other);
     assert_eq!(
         attribute(&w, other, "creature.gear.can_change_equipment"),
         Some(1),
         "a pool member"
     );
     assert!(take_input_group_refreshes(&mut w).is_empty());
-    refresh_pool_member_state(&mut w, None, hero);
+    refresh_pool_member_state(&mut w, &crate::game::NO_TABLES, hero);
     assert_eq!(take_input_group_refreshes(&mut w), [hero]);
 }
 
@@ -207,7 +207,7 @@ fn refresh_pool_member_state_0x006bbcb0_refreshes_input_groups_for_the_controlle
 fn refresh_pool_member_state_0x006bbcb0_a_lone_link_to_another_is_summoned() {
     let (mut w, hero, other) = pool_world();
     w.effects_mut(hero).unwrap().push(link(1, vec![other, hero]));
-    refresh_pool_member_state(&mut w, None, hero);
+    refresh_pool_member_state(&mut w, &crate::game::NO_TABLES, hero);
     assert_eq!(attribute(&w, hero, "creature.summon_link.is_summoned"), Some(1));
     assert_eq!(attribute(&w, hero, "creature.summon_link.summoned_creature"), Some(-1));
 }
@@ -218,7 +218,7 @@ fn refresh_pool_member_state_0x006bbcb0_a_lone_link_to_another_is_summoned() {
 fn refresh_pool_member_state_0x006bbcb0_a_lone_link_to_itself_names_its_summon() {
     let (mut w, hero, other) = pool_world();
     w.effects_mut(hero).unwrap().push(link(1, vec![hero, other]));
-    refresh_pool_member_state(&mut w, None, hero);
+    refresh_pool_member_state(&mut w, &crate::game::NO_TABLES, hero);
     assert_eq!(attribute(&w, hero, "creature.summon_link.is_summoned"), Some(0));
     assert_eq!(
         attribute(&w, hero, "creature.summon_link.summoned_creature"),
@@ -230,13 +230,13 @@ fn refresh_pool_member_state_0x006bbcb0_a_lone_link_to_itself_names_its_summon()
 #[test]
 fn refresh_pool_member_state_0x006bbcb0_no_link_or_several_is_neither() {
     let (mut w, hero, other) = pool_world();
-    refresh_pool_member_state(&mut w, None, hero);
+    refresh_pool_member_state(&mut w, &crate::game::NO_TABLES, hero);
     assert_eq!(attribute(&w, hero, "creature.summon_link.is_summoned"), Some(0));
     assert_eq!(attribute(&w, hero, "creature.summon_link.summoned_creature"), Some(-1));
     w.effects_mut(hero).unwrap().push(link(1, vec![hero, other]));
     w.effects_mut(hero).unwrap().push(link(2, vec![hero, other]));
     mark_effects_dirty(&mut w, hero);
-    refresh_pool_member_state(&mut w, None, hero);
+    refresh_pool_member_state(&mut w, &crate::game::NO_TABLES, hero);
     assert_eq!(attribute(&w, hero, "creature.summon_link.is_summoned"), Some(0));
     assert_eq!(attribute(&w, hero, "creature.summon_link.summoned_creature"), Some(-1));
 }
@@ -253,7 +253,7 @@ fn refresh_pool_member_state_0x006bbcb0_counts_only_summon_links() {
     w.effects_mut(hero)
         .unwrap()
         .push(effect_of(3, kind, 0, vec![hero, hero]));
-    refresh_pool_member_state(&mut w, None, hero);
+    refresh_pool_member_state(&mut w, &crate::game::NO_TABLES, hero);
     assert_eq!(attribute(&w, hero, "creature.summon_link.is_summoned"), Some(0));
     assert_eq!(
         attribute(&w, hero, "creature.summon_link.summoned_creature"),
@@ -268,7 +268,7 @@ fn refresh_pool_member_state_0x006bbcb0_counts_only_summon_links() {
 fn mark_effects_dirty_0x0069eb30_sets_the_dirty_byte_alone() {
     let mut w = World::default();
     let hero = w.hero();
-    refresh_pool_member_state(&mut w, None, hero);
+    refresh_pool_member_state(&mut w, &crate::game::NO_TABLES, hero);
     let timers = |w: &World| w.creature_data(hero).timers;
     let clean = timers(&w);
     assert!(!clean.effects_dirty, "the refresh cleared the byte");
@@ -284,7 +284,7 @@ fn mark_effects_dirty_0x0069eb30_sets_the_dirty_byte_alone() {
     assert_eq!(w.object_records(hero).unwrap(), state, "the mark writes no attribute");
     mark_effects_dirty(&mut w, hero);
     assert!(timers(&w).effects_dirty);
-    refresh_pool_member_state(&mut w, None, hero);
+    refresh_pool_member_state(&mut w, &crate::game::NO_TABLES, hero);
     assert!(!timers(&w).effects_dirty, "the refresh took it");
 }
 
@@ -304,7 +304,7 @@ fn refresh_pool_member_state_0x006bbcb0_takes_the_appearances_base_flags() {
     };
     let (mut w, _) = setup();
     let hero = w.hero();
-    refresh_pool_member_state(&mut w, Some(&LOCKED), hero);
+    refresh_pool_member_state(&mut w, &LOCKED, hero);
     assert!(!w.creature_data(hero).gear.can_change_equipment);
 }
 
@@ -716,7 +716,7 @@ fn with_flags(w: &mut World, id: u32, flags: i32) {
 
 /// The two effect groups after `RefreshInputEffectGroups` on the creature: (input, movement).
 fn groups(w: &World, data: Option<&dyn crate::world::game::Data>, id: u32, modes: &mut InputModes) -> (bool, bool) {
-    refresh_input_effect_groups(w, data, id, modes);
+    refresh_input_effect_groups(w, data.unwrap_or(&crate::game::NO_TABLES), id, modes);
     (
         modes.is_pushed(Group::EffectDisableInput),
         modes.is_pushed(Group::EffectDisableMovement),
@@ -797,19 +797,19 @@ fn refresh_input_effect_groups_0x0069f200_is_asked_on_a_selection_and_a_controll
     // Nobody controlled (-1): the pool member's refresh does not ask.
     w.party_state_mut().selection.put(&[]);
     mark_effects_dirty(&mut w, hero);
-    refresh_pool_member_state(&mut w, None, hero);
+    refresh_pool_member_state(&mut w, &crate::game::NO_TABLES, hero);
     assert!(take_input_group_refreshes(&mut w).is_empty());
     // The selection of the hero asks for it, once; the same selection again does not.
     assert!(crate::game::party::selection::set_selection(&mut w, hero, false));
     assert!(!crate::game::party::selection::set_selection(&mut w, hero, false));
     assert_eq!(take_input_group_refreshes(&mut w), [hero]);
     // The controlled creature's refresh asks (dirty only); another creature's does not.
-    refresh_pool_member_state(&mut w, None, hero);
+    refresh_pool_member_state(&mut w, &crate::game::NO_TABLES, hero);
     assert!(take_input_group_refreshes(&mut w).is_empty(), "not dirty: nothing");
     mark_effects_dirty(&mut w, hero);
     mark_effects_dirty(&mut w, other);
-    refresh_pool_member_state(&mut w, None, other);
-    refresh_pool_member_state(&mut w, None, hero);
+    refresh_pool_member_state(&mut w, &crate::game::NO_TABLES, other);
+    refresh_pool_member_state(&mut w, &crate::game::NO_TABLES, hero);
     assert_eq!(take_input_group_refreshes(&mut w), [hero]);
     // A selection of no creature (-1) asks nothing: the groups stay as they were.
     crate::game::party::selection::set_selection(&mut w, OBJECT_INVALID, false);
@@ -1115,7 +1115,7 @@ fn the_ambient_clock_counts_only_while_enabled_and_its_event_runs_at_once() {
         let mut asked = Asked::default();
         let mut done = crate::scripting::events::Dispatched::default();
         if ambient_branch(w, c) {
-            ambient(w, &mut asked, None, c, TICK_MS, &mut done);
+            ambient(w, &mut asked, &crate::game::NO_TABLES, c, TICK_MS, &mut done);
         }
         asked.0
     };

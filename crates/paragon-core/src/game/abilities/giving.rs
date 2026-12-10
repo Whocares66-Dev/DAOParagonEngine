@@ -89,7 +89,7 @@ pub fn add_ability(game: &mut Game<'_>, creature: u32, ability: i32, item: Optio
     if !crate::game::combat::is_creature(game.world, creature) {
         return false;
     }
-    let Some(kind) = AbilityType::of_ability(game.tables(), ability) else {
+    let Some(kind) = AbilityType::of_ability(game.tables, ability) else {
         return false; // JZ at 0x0071EB07
     };
     let held = game
@@ -104,9 +104,9 @@ pub fn add_ability(game: &mut Game<'_>, creature: u32, ability: i32, item: Optio
             o.push(kind, ability); // CALL 0x0076B540
         }
         if membership::in_party(game.world, creature) {
-            perception::refresh_survival(game.world, game.tables()); // CALL 0x00631F30 at 0x0071EB7F
+            perception::refresh_survival(game.world, game.tables); // CALL 0x00631F30 at 0x0071EB7F
         }
-        let tables = game.tables();
+        let tables = game.tables;
         count_tree_in(game.world, creature, tables, ability);
     }
     // The item's tag, empty where the item is not one (0x0071EC16..0x0071EC2C).
@@ -204,9 +204,9 @@ pub(crate) fn remove_ability(
             o.erase(kind, ability); // 0x0071EFD5
         }
         if membership::in_party(game.world, creature) {
-            perception::refresh_survival(game.world, game.tables()); // 0x0071F002
+            perception::refresh_survival(game.world, game.tables); // 0x0071F002
         }
-        let tables = game.tables();
+        let tables = game.tables;
         count_tree_out(game.world, creature, tables, ability);
     }
     // The interface: a talent's, spell's or skill's quickslots emptied (`RemoveQuickslotsFor` for mode 1,

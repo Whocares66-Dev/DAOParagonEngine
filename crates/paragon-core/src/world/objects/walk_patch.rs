@@ -86,7 +86,9 @@ impl World {
         let Some(p) = self.placeable(placeable) else { return };
         // The door test of the byte +0x638 (`crate::world::objects::door::is_door`), as the host read it at the
         // template's load.
-        if !crate::world::objects::door::is_door(self, None, placeable) && !mask_lets_stamp(p.collision_mask()) {
+        if !crate::world::objects::door::is_door(self, &crate::game::NO_TABLES, placeable)
+            && !mask_lets_stamp(p.collision_mask())
+        {
             return;
         }
         if dead(p) && types.removed_when_dead(model.appearance) {
@@ -207,7 +209,7 @@ pub(crate) fn add_to_scene_walk_patch(game: &mut Game<'_>, o: u32) {
     let Some(appearance) = placeable_appearance(game.world, o) else {
         return;
     };
-    let Some(mask) = game.tables.and_then(|d| d.placeable_groups_mask(appearance)) else {
+    let Some(mask) = game.tables.placeable_groups_mask(appearance) else {
         return;
     };
     let first = game.world.placeable_mut(o).is_some_and(|p| p.take_collision_mask(mask));

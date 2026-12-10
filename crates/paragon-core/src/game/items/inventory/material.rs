@@ -48,7 +48,7 @@ pub(crate) fn set_material(game: &mut Game<'_>, item: u32, material: i32) {
     // The holder's slot 0x28 with the item (0x007566D8).
     notify_holder(game, item);
     // Then the Cost counted again (0x007566DC).
-    worth::recalculate_cost(game.world, game.tables(), item);
+    worth::recalculate_cost(game.world, game.tables, item);
 }
 
 /// The tail of `ForScript_SetItemMaterialType`, `ForScript_SetItemIrremovable` (0x00752BF0),

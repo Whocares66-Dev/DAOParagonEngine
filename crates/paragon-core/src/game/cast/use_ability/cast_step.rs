@@ -104,7 +104,7 @@ impl Casting {
                     until,
                 };
                 if now >= until {
-                    let tables = game.tables();
+                    let tables = game.tables;
                     self.finish(game.world, tables, host, object, None);
                     return (Answer::Done, launched);
                 }
@@ -142,7 +142,7 @@ impl Casting {
                         Some((at, row, length, true)) => host.clip(row).map(|_| (at + length, row)),
                         _ => None,
                     };
-                    let tables = game.tables();
+                    let tables = game.tables;
                     self.finish(game.world, tables, host, object, keep);
                     return (Answer::Done, launched);
                 }
@@ -219,7 +219,7 @@ impl Casting {
                 "{now:.2} s: object {object} has no cast clip (row {cast_anim}) for ability {ability}: no impact"
             ));
             // Sub-action 8 has returned 1: the use ends at the next step (`CastPhase::Done`).
-            let tables = game.tables();
+            let tables = game.tables;
             self.finish(game.world, tables, host, object, None);
             return (Answer::Done, None);
         }

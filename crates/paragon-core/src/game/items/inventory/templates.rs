@@ -56,7 +56,7 @@ pub(crate) fn make_item(game: &mut Game<'_>, resref: &str) -> Option<u32> {
         std::borrow::Cow::Borrowed(resref)
     };
     let resref = resref.strip_suffix(".uti").unwrap_or(&resref);
-    let t = game.tables().item_template(resref)?;
+    let t = game.tables.item_template(resref)?;
     // `CCItem::LoadTemplate` (0x00755820) is called with no tag by both its callers (`CreateFromTemplate` 0x00757F0F,
     // `MakeAmmunition` 0x006A0855), so the tag is the template's Tag alone: `CCObject::ReadFields` (0x0069AAD0) assigns
     // only a Tag read non-empty, over the empty string the object was made with (`CCObject::CCObject` 0x00699670), so a
@@ -65,7 +65,7 @@ pub(crate) fn make_item(game: &mut Game<'_>, resref: &str) -> Option<u32> {
         .world
         .add(ObjectType::Item, &t.tag, resref, OBJECT_INVALID, Vec3::ZERO);
     game.world.insert_part(id, ItemData::of(&t))?;
-    let d = game.tables();
+    let d = game.tables;
     d.with_template_fields(&format!("{resref}.uti"), &mut |s| read_fields(game.world, id, s));
     let s = game.world.script_state_mut(id)?;
     s.script = t.script;
@@ -74,7 +74,7 @@ pub(crate) fn make_item(game: &mut Game<'_>, resref: &str) -> Option<u32> {
     // which sizes the rune slots.
     runes::fit_runes(game, id);
     // The template load's last step counts the Cost (0x0075795C).
-    worth::recalculate_cost(game.world, game.tables(), id);
+    worth::recalculate_cost(game.world, game.tables, id);
     Some(id)
 }
 
@@ -135,8 +135,8 @@ pub(crate) fn items_from_template(game: &mut Game<'_>, resref: &str, count: i32)
     if count <= 1 {
         return items;
     }
-    if stacking::stacks(game.world, game.tables(), first) {
-        let most = stacking::max_stack(game.world, game.tables(), first);
+    if stacking::stacks(game.world, game.tables, first) {
+        let most = stacking::max_stack(game.world, game.tables, first);
         let mut left = count;
         let mut item = first;
         loop {

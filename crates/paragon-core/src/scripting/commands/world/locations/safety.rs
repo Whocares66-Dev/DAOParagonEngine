@@ -14,7 +14,7 @@ impl Functions<'_> {
     /// (radius 0.5, id -1), every creature's controller with none excepted; none where the location's id is no area.
     fn location_probe(&self, area: u32) -> Option<SafeProbe> {
         self.is_area(area)
-            .then(|| placement::safe_probe_at(self.game.world, self.game.tables(), area, LOCATION_SAFE_RADIUS, None))
+            .then(|| placement::safe_probe_at(self.game.world, self.game.tables, area, LOCATION_SAFE_RADIUS, None))
     }
 
     pub(crate) fn is_location_safe(&self, m: &mut Machine) -> Result<(), String> {
@@ -24,7 +24,7 @@ impl Functions<'_> {
         let l = pop_location(m)?;
         let safe = self.location_probe(l.area).is_some_and(|probe| {
             self.game
-                .tables()
+                .tables
                 .location_safe(l.position, &probe)
                 .unwrap_or_else(|| probe.controllers_clear_of_ray(l.position))
         });
@@ -42,9 +42,7 @@ impl Functions<'_> {
         // with its z snapped; nothing found (answer 0, out the handler's zeroed vector) comes back (0, 0, 0). No area
         // leaves the location as it came. Where the host has no walk grid to search, nothing is searched either.
         update_location(m, |_, mut location| {
-            let Some(tables) = self.game.tables else {
-                return Ok(None);
-            };
+            let tables = self.game.tables;
             let Some(probe) = self.location_probe(location.area) else {
                 return Ok(None);
             };

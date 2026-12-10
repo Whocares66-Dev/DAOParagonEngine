@@ -1,6 +1,6 @@
 //! `GameModeGUI`'s GiftItemMessage: the gift screen's give and its event.
 
-use crate::scripting::commands::Functions;
+use crate::game::Game;
 
 /// EVENT_TYPE_GIFT_ITEM (script.ldf).
 #[cfg(test)]
@@ -14,10 +14,10 @@ const GIFT_ITEM: i32 = crate::scripting::event_types::gift_item::KIND;
 /// (`AIMaster::Update(0)`, the CALL at 0x007182B8: the unbudgeted drain,
 /// [`crate::vm::events::dispatch`](crate::scripting::events::dispatch)), which the frame's own drain would otherwise do
 /// later.
-pub fn gift_item(f: &mut Functions<'_>, follower: u32, item: u32) {
-    let event = crate::scripting::event_types::gift_item::gift(f.game.world.hero(), follower, item);
-    f.run_event_script(follower, event);
-    crate::scripting::delivery::drain_due(&mut f.game);
+pub fn gift_item(game: &mut Game<'_>, follower: u32, item: u32) {
+    let event = crate::scripting::event_types::gift_item::gift(game.world.hero(), follower, item);
+    crate::scripting::delivery::run_event_script(game, follower, event);
+    crate::scripting::delivery::drain_due(game);
 }
 
 #[cfg(test)]
@@ -34,7 +34,7 @@ mod tests {
         let mut w = World::default();
         let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
         let item = w.add(ObjectType::Item, "i", "", w.module(), Vec3::ZERO);
-        gift_item(&mut crate::scripting::delivery::functions(&mut w), f, item);
+        gift_item(&mut crate::scripting::delivery::functions(&mut w).game, f, item);
         let events = w.take_due_events_for_test();
         assert_eq!(events.len(), 1);
         assert_eq!(
@@ -71,7 +71,7 @@ mod tests {
         let mut scripts = Loads(Vec::new());
         let mut functions = crate::scripting::delivery::functions(&mut w);
         functions.game.scripts = Some(&mut scripts);
-        gift_item(&mut functions, f, item);
+        gift_item(&mut functions.game, f, item);
         assert_eq!(
             scripts.0,
             ["gifted"],
@@ -91,7 +91,7 @@ mod tests {
         let mut scripts = Loads(Vec::new());
         let mut functions = crate::scripting::delivery::functions(&mut w);
         functions.game.scripts = Some(&mut scripts);
-        gift_item(&mut functions, f, item);
+        gift_item(&mut functions.game, f, item);
         assert_eq!(scripts.0, ["gifted", "waiting"], "the gift first, then the drain");
         assert!(w.take_due_events_for_test().is_empty());
     }

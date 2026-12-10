@@ -19,7 +19,7 @@
 //! gate and the level-up mode's `ShowInCharGen`) and a point of its kind. A specialization is not in the screen's
 //! chains (it has its own list), so it is asked for `IsAbilityAvailable` and a specialization point alone.
 
-use crate::scripting::commands::Functions;
+use crate::game::Game;
 
 /// The simple properties that hold the points to spend (core's `PROPERTY_SIMPLE_*`; 38 is the specialization points,
 /// which `sys_chargen` uses as a bare number).
@@ -64,16 +64,10 @@ pub struct Points {
 }
 
 /// The points a creature has to spend (the totals of properties 34, 35, 36 and 38).
-pub fn points(f: &mut Functions<'_>, creature: u32) -> Points {
+pub fn points(game: &mut Game<'_>, creature: u32) -> Points {
     let mut get = |p| {
-        crate::world::creature::life::property(
-            f.game.world,
-            f.game.tables(),
-            creature,
-            p,
-            crate::world::properties::TOTAL,
-        )
-        .unwrap_or(0.0)
+        crate::world::creature::life::property(game.world, game.tables, creature, p, crate::world::properties::TOTAL)
+            .unwrap_or(0.0)
     };
     Points {
         attribute: get(ATTRIBUTE_POINTS),
@@ -89,8 +83,8 @@ pub type Step = (i32, Vec<i32>);
 /// The events of a spending, in the order the screen raises them, or the reason it is refused: nothing is applied here
 /// and the creature is as it was when this returns (the checks work on a copy of its abilities and properties that is
 /// put back). The events are those between `CHARGEN_START` and `CHARGEN_END`, which the caller raises around them.
-pub fn plan(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Result<Vec<Step>, String> {
-    if f.game
+pub fn plan(game: &mut Game<'_>, creature: u32, spend: &Spending) -> Result<Vec<Step>, String> {
+    if game
         .world
         .get(creature)
         .is_none_or(|o| o.kind != crate::world::state::object::ObjectType::Creature)
@@ -98,23 +92,23 @@ pub fn plan(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Result<Ve
         return Err(format!("object {creature} is not a creature"));
     }
     let saved = (
-        f.game.world.abilities(creature).cloned(),
-        f.game.world.properties(creature).cloned(),
+        game.world.abilities(creature).cloned(),
+        game.world.properties(creature).cloned(),
     );
-    let result = plan_checked(f, creature, spend);
-    if let (Some(abilities), Some(o)) = (saved.0, f.game.world.abilities_mut(creature)) {
+    let result = plan_checked(game, creature, spend);
+    if let (Some(abilities), Some(o)) = (saved.0, game.world.abilities_mut(creature)) {
         *o = abilities;
     }
-    if let (Some(properties), Some(o)) = (saved.1, f.game.world.properties_mut(creature)) {
+    if let (Some(properties), Some(o)) = (saved.1, game.world.properties_mut(creature)) {
         *o = properties;
     }
     result
 }
 
-fn plan_checked(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Result<Vec<Step>, String> {
+fn plan_checked(f: &mut Game<'_>, creature: u32, spend: &Spending) -> Result<Vec<Step>, String> {
     use crate::world::properties::BASE;
     let mut left = points(f, creature);
-    crate::world::properties::read_property_tables(f.game.world, f.game.tables());
+    crate::world::properties::read_property_tables(f.world, f.tables);
     let mut steps: Vec<Step> = Vec::new();
     // The attributes first: a prerequisite attribute of an ability may be one of these.
     let mut seen = Vec::new();
@@ -144,20 +138,18 @@ fn plan_checked(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Resul
         }
         // The attribute's maximum: its row's Max (an attribute with no row is not held back).
         let max = f
-            .game
             .world
             .properties(creature)
             .and_then(|o| o.property(attribute))
             .map_or(f32::MAX, crate::world::properties::property::Property::maximum);
-        let base = crate::world::creature::life::property(f.game.world, f.game.tables(), creature, attribute, BASE)
-            .unwrap_or(0.0);
+        let base = crate::world::creature::life::property(f.world, f.tables, creature, attribute, BASE).unwrap_or(0.0);
         if base + n as f32 > max {
             return Err(format!(
                 "attribute {attribute}: {base} and {n} more is above its maximum {max}"
             ));
         }
         left.attribute -= n as f32;
-        if let Some(o) = f.game.world.properties_mut(creature) {
+        if let Some(o) = f.world.properties_mut(creature) {
             o.set(attribute, BASE, base + n as f32);
         }
         steps.push((CHARGEN_ASSIGN_ATTRIBUTES, vec![attribute, n]));
@@ -172,16 +164,15 @@ fn plan_checked(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Resul
         }
         chosen.push(ability);
         let kind = f
-            .game
             .tables
-            .and_then(|d| d.m2da_int(ABI_BASE, "AbilityType", ability, ""))
+            .m2da_int(ABI_BASE, "AbilityType", ability, "")
             .ok_or_else(|| format!("ability {ability} has no row in abi_base"))?;
         if !(1..=3).contains(&kind) {
             return Err(format!(
                 "ability {ability} is not a skill, talent or spell (type {kind})"
             ));
         }
-        if f.game.world.abilities(creature).is_some_and(|o| o.holds(ability)) {
+        if f.world.abilities(creature).is_some_and(|o| o.holds(ability)) {
             return Err(format!("the creature already has ability {ability}"));
         }
         let (points_left, name) = if kind == SKILL {
@@ -223,20 +214,16 @@ fn plan_checked(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Resul
             return Err(format!("ability {ability} is given twice"));
         }
         chosen.push(ability);
-        if f.game
-            .tables
-            .and_then(|d| d.m2da_int(ABI_BASE, "AbilityType", ability, ""))
-            .is_none()
-        {
+        if f.tables.m2da_int(ABI_BASE, "AbilityType", ability, "").is_none() {
             return Err(format!("specialization {ability} has no row in abi_base"));
         }
-        if f.game.world.abilities(creature).is_some_and(|o| o.holds(ability)) {
+        if f.world.abilities(creature).is_some_and(|o| o.holds(ability)) {
             return Err(format!("the creature already has ability {ability}"));
         }
         if left.specialization < 1.0 {
             return Err(format!("specialization {ability}: no specialization point left"));
         }
-        if !crate::game::combat::ability_available(f.game.world, f.game.tables(), creature, ability) {
+        if !crate::game::combat::ability_available(f.world, f.tables, creature, ability) {
             return Err(format!(
                 "specialization {ability} cannot be learnt yet: {}",
                 why_not(f, creature, ability)
@@ -250,9 +237,9 @@ fn plan_checked(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Resul
 }
 
 /// A level-up's pick: it reaches the command native 0x00669AB0, which calls AddAbility (0x0071EAC0, at 0x00669BCB).
-fn learn(f: &mut Functions<'_>, creature: u32, ability: i32) {
+fn learn(f: &mut Game<'_>, creature: u32, ability: i32) {
     crate::game::abilities::giving::add_ability(
-        &mut f.game,
+        f,
         creature,
         ability,
         None,
@@ -261,10 +248,8 @@ fn learn(f: &mut Functions<'_>, creature: u32, ability: i32) {
 }
 
 /// Which prerequisite of an ability a creature lacks (`IsAbilityAvailable`'s tests, combat.rs), in words.
-fn why_not(f: &mut Functions<'_>, creature: u32, ability: i32) -> String {
-    let Some(d) = f.game.tables else {
-        return "no tables to read".into();
-    };
+fn why_not(game: &mut Game<'_>, creature: u32, ability: i32) -> String {
+    let d = game.tables;
     let column = |c: &str| d.m2da_int(ABI_BASE, c, ability, "").unwrap_or(0);
     let (level_needed, needs, attribute, value) = (
         column("PrereqLevel"),
@@ -272,24 +257,19 @@ fn why_not(f: &mut Functions<'_>, creature: u32, ability: i32) -> String {
         column("PrereqAttribute"),
         column("PrereqAttValue"),
     );
-    let level = crate::world::creature::life::property(
-        f.game.world,
-        f.game.tables(),
-        creature,
-        15,
-        crate::world::properties::TOTAL,
-    )
-    .unwrap_or(0.0);
+    let level =
+        crate::world::creature::life::property(game.world, game.tables, creature, 15, crate::world::properties::TOTAL)
+            .unwrap_or(0.0);
     if level < level_needed as f32 {
         return format!("it needs level {level_needed} and the creature is level {level}");
     }
-    if needs != 0 && !f.game.world.abilities(creature).is_some_and(|c| c.holds(needs)) {
+    if needs != 0 && !game.world.abilities(creature).is_some_and(|c| c.holds(needs)) {
         return format!("it needs ability {needs} first");
     }
     if attribute != 0 {
         let have = crate::world::creature::life::property(
-            f.game.world,
-            f.game.tables(),
+            game.world,
+            game.tables,
             creature,
             attribute,
             crate::world::properties::TOTAL,
@@ -362,8 +342,8 @@ mod tests {
         let data = rows();
         let result = {
             let mut f = crate::scripting::delivery::functions(&mut world);
-            f.game.tables = Some(&data);
-            plan(&mut f, c, spend)
+            f.game.tables = &data;
+            plan(&mut f.game, c, spend)
         };
         (result, world, c)
     }

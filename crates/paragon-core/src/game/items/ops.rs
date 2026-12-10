@@ -39,7 +39,7 @@ pub(crate) fn add_item_to(game: &mut Game<'_>, item: u32, to: u32) -> bool {
 /// (`World::next_due_event`). The caller has made the destroyable test.
 pub(crate) fn remove_before_destroy(world: &mut World, item: u32) {
     if world.get(item).is_some_and(|o| o.kind == ObjectType::Item) {
-        world.with_installed_tables(|f| inventory::take_item(&mut f.game, item));
+        world.with_installed_tables(|f| inventory::take_item(f, item));
     }
 }
 
@@ -248,7 +248,7 @@ pub fn give_placeable_items(game: &mut Game<'_>, placeable: u32, utp: &str) {
     } else {
         Cow::Borrowed(utp)
     };
-    for entry in game.tables().placeable_items(utp.strip_suffix(".utp").unwrap_or(&utp)) {
+    for entry in game.tables.placeable_items(utp.strip_suffix(".utp").unwrap_or(&utp)) {
         inventory::add_listed(game, placeable, &entry);
     }
     if let (Some(kept), Some(o)) = (kept, game.world.standing_mut(placeable)) {

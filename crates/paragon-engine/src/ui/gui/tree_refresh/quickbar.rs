@@ -49,20 +49,20 @@ pub(in crate::ui::gui) fn quickbars_update(
             .set_if_neq(Some(selected));
         if run_update {
             commands.queue(|world: &mut World| {
-                rules::with_game(world, paragon_core::gui::quickbar::update_quickbars);
+                rules::with_game(world, |f| paragon_core::gui::quickbar::update_quickbars(&mut f.game));
             });
         }
     } else {
         commands.queue(move |world: &mut World| {
             rules::with_game(world, |f| {
                 for creature in asks {
-                    paragon_core::gui::quickbar::set_selected_char(f, creature);
+                    paragon_core::gui::quickbar::set_selected_char(&mut f.game, creature);
                 }
                 if f.game.world.interface().selected_char != Some(selected) {
                     f.game.world.interface_mut().selected_char = Some(selected);
                 }
                 if run_update {
-                    paragon_core::gui::quickbar::update_quickbars(f);
+                    paragon_core::gui::quickbar::update_quickbars(&mut f.game);
                 }
             });
         });

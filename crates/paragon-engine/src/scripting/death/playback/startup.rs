@@ -317,7 +317,7 @@ fn death_step(
     let held = effect.engine.is_flag_set(DEATH_HELD_FLAG);
     let loops = |row| object_animation_loops(world, data, object, row);
     let state = |row| paragon_core::animation::rows::get_anim_state(data, row);
-    let flags = paragon_core::game::effects::queries::effects_flags(world, Some(data), object);
+    let flags = paragon_core::game::effects::queries::effects_flags(world, data, object);
     // IsSync for a death effect uses script int 0. The placement branch uses death_shown's sync flag.
     let row = if effect.script.ints().get(DEATH_ROW).copied().unwrap_or(0) <= 0
         && flags & 5 != 0

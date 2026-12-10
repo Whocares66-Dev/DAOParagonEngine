@@ -247,7 +247,7 @@ fn run_list(w: &mut World, book: &mut Book, table: &PrcTable, list: &str) -> Dis
 /// `run_due` once more, the list as it stands.
 fn run_again(w: &mut World, book: &mut Book, table: &PrcTable) -> Dispatched {
     let mut done = Dispatched::default();
-    run_due(w, book, Some(table), &mut done);
+    run_due(w, book, table, &mut done);
     done
 }
 

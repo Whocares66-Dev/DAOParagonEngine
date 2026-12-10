@@ -59,7 +59,7 @@ pub fn set_object_interactive(game: &mut Game<'_>, object: u32, on: bool) {
 /// state's primary action (`CCPlaceable::ShouldShowInteractiveEffect` 0x0074E940), a creature when it is a corpse with
 /// loot (`CCCreature::ShouldShowInteractiveEffect` 0x006BA840), anything else never (`CCObject`'s `ReturnFalse`
 /// 0x005C5E80).
-pub(super) fn shows_marker(world: &World, tables: Option<&dyn Data>, object: u32) -> bool {
+pub(super) fn shows_marker(world: &World, tables: &dyn Data, object: u32) -> bool {
     match world.get(object).map(|o| o.kind) {
         Some(ObjectType::Placeable) => {
             crate::world::objects::placeables::placeable_should_show_interactive_effect(world, tables, object)

@@ -90,7 +90,7 @@ fn an_areas_doors_and_its_restored_doors_hold_their_base_type_byte() {
     assert!(!doors.is_empty(), "the estate has doors");
     for id in &doors {
         assert!(
-            paragon_core::world::objects::door::is_door(&world, None, *id),
+            paragon_core::world::objects::door::is_door(&world, &paragon_core::game::NO_TABLES, *id),
             "the area's door {} holds its byte",
             world.get(*id).map_or("?", |o| o.tag.as_str())
         );
@@ -124,7 +124,7 @@ fn an_areas_doors_and_its_restored_doors_hold_their_base_type_byte() {
     let (world, doors) = doors_made(&install, &restored);
     assert_eq!(doors, [SAVED_DOOR_ID], "the restored kitchen door, under its saved id");
     assert!(
-        paragon_core::world::objects::door::is_door(&world, None, SAVED_DOOR_ID),
+        paragon_core::world::objects::door::is_door(&world, &paragon_core::game::NO_TABLES, SAVED_DOOR_ID),
         "the restored kitchen door holds its byte"
     );
 }

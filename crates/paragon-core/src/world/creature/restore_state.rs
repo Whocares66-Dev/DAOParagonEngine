@@ -40,10 +40,10 @@ pub fn restore_state(world: &mut World, id: u32) {
                 data.droppable = true;
             }
         }
-        let mut f = crate::scripting::delivery::functions(world);
-        crate::game::party::membership::join_party_group(f.game.world, id);
-        if !in_pool(f.game.world, id) {
-            crate::game::party::membership::script_backend_set_follower_state(&mut f.game, id, ACTIVE);
+        let mut game = crate::game::Game::bare(world);
+        crate::game::party::membership::join_party_group(game.world, id);
+        if !in_pool(game.world, id) {
+            crate::game::party::membership::script_backend_set_follower_state(&mut game, id, ACTIVE);
         }
     }
     update_ai_level(world, id);

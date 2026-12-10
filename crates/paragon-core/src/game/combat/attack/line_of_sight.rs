@@ -28,7 +28,7 @@ pub const PLC_AT_DEST_AREA_TAG: &str = "PLC_AT_DEST_AREA_TAG";
 /// 0x2E0 null, only for a null placeable) has no case in an object that exists. The door is the placeable's `base_type`
 /// state, where the host gives one; the locals are the object's own. False for an id naming no object.
 pub fn has_los_mask(world: &World, o: u32) -> bool {
-    crate::world::objects::door::is_door(world, None, o)
+    crate::world::objects::door::is_door(world, &crate::game::NO_TABLES, o)
         && world.script_state(o).is_some_and(|s| {
             s.locals
                 .strings
@@ -160,7 +160,7 @@ pub fn ranged_sight_offset(game: &mut Game<'_>, creature: u32) -> f32 {
     if !game.world.creature(creature).is_some_and(|o| o.combat.weapons_drawn()) {
         return 0.0;
     }
-    match crate::game::items::equipment::main_hand_type(game.world, game.tables(), creature) {
+    match crate::game::items::equipment::main_hand_type(game.world, game.tables, creature) {
         // 0x007C3680: Type 6.
         Some(6) => 0.35,
         // 0x007C3680: Type 5.

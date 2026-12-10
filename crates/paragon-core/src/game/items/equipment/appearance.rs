@@ -82,7 +82,7 @@ pub(crate) fn set_appearance(game: &mut Game<'_>, creature: u32, changed: bool) 
 /// a material's, a race's) jumps past all of it (the JZ at 0x006BE008): the sound set and the style stay what they
 /// were.
 pub(crate) fn build_model(game: &mut Game<'_>, creature: u32, changed: bool) {
-    let data = game.tables();
+    let data = game.tables;
     let humanoid = is_creature(game.world, creature)
         && game.world.model_state(creature).is_some_and(|m| {
             get_model_kind(data, m.appearance) != MODEL_KIND_S && combat_humanoid_look(data, m.appearance)
@@ -99,10 +99,10 @@ pub(crate) fn build_model(game: &mut Game<'_>, creature: u32, changed: bool) {
     else {
         return;
     };
-    set_sound_set::rebuild_sound_set(game.world, Some(game.tables()), creature, original); // 0x006BE00E to 0x006BE08F
+    set_sound_set::rebuild_sound_set(game.world, game.tables, creature, original); // 0x006BE00E to 0x006BE08F
     hand_items::build_model_effects(game, creature);
-    melee_ring::create_melee_rings(game.world, game.tables(), creature); // CALL 0x006AC2A0 at 0x006BE1E6
-    super::recompute_weapon_style(game.world, game.tables(), creature); // CALL 0x006B8D40 at 0x006BE1F8
+    melee_ring::create_melee_rings(game.world, game.tables, creature); // CALL 0x006AC2A0 at 0x006BE1E6
+    super::recompute_weapon_style(game.world, game.tables, creature); // CALL 0x006B8D40 at 0x006BE1F8
 }
 
 /// EQUIP or UNEQUIP, delivered at once to the creature (`CCCreature::OnItemEquipped` 0x006C16E0, `OnItemUnequipped`
@@ -150,7 +150,7 @@ pub(crate) fn equip_event(game: &mut Game<'_>, kind: i32, creature: u32, item: u
         // stopped, for the next equip's apply to make again (`suspend::apply_all_effects`).
         suspend::remove_all_effects_keep(game, item); // CALL EDX at 0x006C1A6B
     }
-    let keep_style = kind == EVENT_UNEQUIP && keeps_style_on_unequip(game.world, game.tables(), creature);
+    let keep_style = kind == EVENT_UNEQUIP && keeps_style_on_unequip(game.world, game.tables, creature);
     if kind == EVENT_EQUIP {
         if let Some(o) = game.world.creature_mut(creature) {
             o.slot_looks
@@ -161,8 +161,8 @@ pub(crate) fn equip_event(game: &mut Game<'_>, kind: i32, creature: u32, item: u
     }
     if !keep_style {
         let stored = weapon_record(game.world, creature);
-        super::recompute_weapon_style(game.world, game.tables(), creature);
-        apply_equip_trees(game.world, game.tables(), kind, creature, item, stored);
+        super::recompute_weapon_style(game.world, game.tables, creature);
+        apply_equip_trees(game.world, game.tables, kind, creature, item, stored);
         // `SetAppearance` with the creature's own appearance (unchanged), its third argument 1 for the weapon slots 0,
         // 1 and 2 (0x006C1817 to 0x006C1829, 0x006C1A9A to 0x006C1AAC), which goes straight to `BuildModel`
         // (0x006C1693), and 0 for every other slot, which takes the whole of it.

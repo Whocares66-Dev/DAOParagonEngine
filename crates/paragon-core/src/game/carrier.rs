@@ -7,11 +7,11 @@
 //! controller) and the scene about it (the level's rays, the walk grid, the clips' files); the app answers with Bevy's
 //! players and the install.
 
+use crate::game::Game;
 use crate::game::approach::Approach;
 use crate::game::combat::attack::turn_toward::TURN_NO_WAY_SQUARED;
 use crate::game::combat::attack::turn_toward::TurnRun;
 use crate::math::{Vec2, Vec3};
-use crate::scripting::commands::Functions;
 use crate::world::World;
 use crate::world::state::object::place::Place;
 
@@ -83,15 +83,7 @@ pub trait CarrierHost {
     /// The same to a point, nothing ignored (`Combat::LineOfSightToPoint` 0x0067C700).
     fn point_sight(&self, ray: crate::game::combat::attack::line_of_sight::SightRay) -> bool;
     /// The ranged approach's goal about `place` made safe (0x007A6CA0), from `here`, between `least` and `most` of it.
-    fn ranged_goal(
-        &mut self,
-        f: &mut Functions<'_>,
-        object: u32,
-        here: Vec2,
-        place: Vec3,
-        most: f32,
-        least: f32,
-    ) -> Vec2;
+    fn ranged_goal(&mut self, f: &mut Game<'_>, object: u32, here: Vec2, place: Vec3, most: f32, least: f32) -> Vec2;
 }
 
 /// One run of a carrier's turn to face along `way` (sub-action 39 to an object, 40 to a point:
@@ -107,7 +99,7 @@ pub trait CarrierHost {
 /// The exe's creature has one orientation, which the step writes (`CCObject::SetOrientation`, the call at 0x007A53E2);
 /// here the world's object is given the host's after the run, so what is asked of the scripts next reads the body's.
 pub fn turn_to_face<H: CarrierHost + ?Sized>(
-    f: &mut Functions<'_>,
+    f: &mut Game<'_>,
     host: &mut H,
     object: u32,
     way: Vec3,
@@ -118,8 +110,8 @@ pub fn turn_to_face<H: CarrierHost + ?Sized>(
     }
     let mut orientation = host.orientation();
     let run = crate::game::combat::attack::turn_toward::turn_toward_run(
-        f.game.world,
-        f.game.tables(),
+        f.world,
+        f.tables,
         object,
         way,
         orientation.to_angle(),
@@ -131,8 +123,8 @@ pub fn turn_to_face<H: CarrierHost + ?Sized>(
     if wait || *turning {
         *turning = true;
         let (drawn, ms) = (
-            crate::world::objects::scene::controller_drawn(f.game.world, object),
-            f.game.world.update_ms(object, host.ms()),
+            crate::world::objects::scene::controller_drawn(f.world, object),
+            f.world.update_ms(object, host.ms()),
         );
         host.turn_toward(way, drawn, ms);
         if !wait {
@@ -140,13 +132,12 @@ pub fn turn_to_face<H: CarrierHost + ?Sized>(
         }
         orientation = host.orientation();
     }
-    if let Some(entity) = f.game.world.entity_of(object)
-        && f.game
-            .world
+    if let Some(entity) = f.world.entity_of(object)
+        && f.world
             .ecs()
             .get::<Place>(entity)
             .is_some_and(|o| o.orientation.to_array().map(f32::to_bits) != orientation.to_array().map(f32::to_bits))
-        && let Some(mut o) = f.game.world.ecs_mut().get_mut::<Place>(entity)
+        && let Some(mut o) = f.world.ecs_mut().get_mut::<Place>(entity)
     {
         o.orientation = orientation;
     }
@@ -263,7 +254,7 @@ pub(crate) mod recorded {
         }
         fn ranged_goal(
             &mut self,
-            _f: &mut Functions<'_>,
+            _f: &mut Game<'_>,
             _object: u32,
             _here: Vec2,
             place: Vec3,
@@ -306,11 +297,14 @@ mod tests {
         let mut f = crate::scripting::delivery::functions(&mut world);
         let mut turning = true;
         let none = Vec3::new(0.0005, 0.0005, 0.0005);
-        assert_eq!(turn_to_face(&mut f, &mut host, c, none, &mut turning), TurnRun::Done);
+        assert_eq!(
+            turn_to_face(&mut f.game, &mut host, c, none, &mut turning),
+            TurnRun::Done
+        );
         assert!(host.asked.is_empty());
         let mut turning = false;
         assert_eq!(
-            turn_to_face(&mut f, &mut host, c, Vec3::Z, &mut turning),
+            turn_to_face(&mut f.game, &mut host, c, Vec3::Z, &mut turning),
             TurnRun::Turning
         );
         assert!(turning);
@@ -326,18 +320,24 @@ mod tests {
         let mut f = crate::scripting::delivery::functions(&mut world);
         let mut host = Recorded::default();
         let mut turning = false;
-        assert_eq!(turn_to_face(&mut f, &mut host, c, Vec3::Y, &mut turning), TurnRun::Done);
+        assert_eq!(
+            turn_to_face(&mut f.game, &mut host, c, Vec3::Y, &mut turning),
+            TurnRun::Done
+        );
         assert!(!turning && host.asked.is_empty());
 
         assert_eq!(
-            turn_to_face(&mut f, &mut host, c, Vec3::X, &mut turning),
+            turn_to_face(&mut f.game, &mut host, c, Vec3::X, &mut turning),
             TurnRun::Turning
         );
         assert!(turning);
         assert_eq!(host.asked, ["turn_toward"]);
         assert_eq!(f.game.world.place(c).unwrap().orientation, Vec3::X);
         // The recorded body turned the whole way in its step: the next run is within a degree.
-        assert_eq!(turn_to_face(&mut f, &mut host, c, Vec3::X, &mut turning), TurnRun::Done);
+        assert_eq!(
+            turn_to_face(&mut f.game, &mut host, c, Vec3::X, &mut turning),
+            TurnRun::Done
+        );
         assert_eq!(host.asked, ["turn_toward", "turn_toward", "turn_done"]);
     }
 
@@ -350,16 +350,19 @@ mod tests {
         let mut host = Recorded::default();
         let mut turning = false;
         assert_eq!(
-            turn_to_face(&mut f, &mut host, c, Vec3::new(0.0, 1.0, 5.0), &mut turning),
+            turn_to_face(&mut f.game, &mut host, c, Vec3::new(0.0, 1.0, 5.0), &mut turning),
             TurnRun::Done
         );
         host.orientation = Some(Vec3::X);
-        assert_eq!(turn_to_face(&mut f, &mut host, c, Vec3::Z, &mut turning), TurnRun::Done);
+        assert_eq!(
+            turn_to_face(&mut f.game, &mut host, c, Vec3::Z, &mut turning),
+            TurnRun::Done
+        );
         assert!(!turning && host.asked.is_empty());
         // Across the half turn the difference wraps (`Angle::Wrap` 0x004EDD70): 179.7 and -179.7 are 0.6 degrees apart.
         host.orientation = Some(Vec3::from_angle(179.7));
         assert_eq!(
-            turn_to_face(&mut f, &mut host, c, Vec3::from_angle(-179.7), &mut turning),
+            turn_to_face(&mut f.game, &mut host, c, Vec3::from_angle(-179.7), &mut turning),
             TurnRun::Done
         );
     }
@@ -374,12 +377,12 @@ mod tests {
         let mut host = Recorded::default();
         let mut turning = false;
         assert_eq!(
-            turn_to_face(&mut f, &mut host, c, Vec3::from_angle(0.9), &mut turning),
+            turn_to_face(&mut f.game, &mut host, c, Vec3::from_angle(0.9), &mut turning),
             TurnRun::Done
         );
         assert!(!turning && host.asked.is_empty());
         assert_eq!(
-            turn_to_face(&mut f, &mut host, c, Vec3::from_angle(1.1), &mut turning),
+            turn_to_face(&mut f.game, &mut host, c, Vec3::from_angle(1.1), &mut turning),
             TurnRun::Turning
         );
         assert!(turning);
@@ -394,7 +397,7 @@ mod tests {
         let mut host = Recorded::default();
         for mut turning in [false, true] {
             assert_eq!(
-                turn_to_face(&mut f, &mut host, c, Vec3::X, &mut turning),
+                turn_to_face(&mut f.game, &mut host, c, Vec3::X, &mut turning),
                 TurnRun::Disabled
             );
         }
@@ -411,7 +414,7 @@ mod tests {
         let mut host = Recorded::default();
         let mut turning = true;
         assert_eq!(
-            turn_to_face(&mut f, &mut host, c, -Vec3::Y, &mut turning),
+            turn_to_face(&mut f.game, &mut host, c, -Vec3::Y, &mut turning),
             TurnRun::Turning
         );
         assert_eq!(host.asked, ["turn_toward"]);
@@ -428,7 +431,7 @@ mod tests {
         let mut host = Recorded::default();
         let mut turning = true;
         assert_eq!(
-            turn_to_face(&mut f, &mut host, c, Vec3::from_angle(0.5), &mut turning),
+            turn_to_face(&mut f.game, &mut host, c, Vec3::from_angle(0.5), &mut turning),
             TurnRun::Done
         );
         assert_eq!(host.asked, ["turn_toward", "turn_done"]);
@@ -442,11 +445,17 @@ mod tests {
         let mut f = crate::scripting::delivery::functions(&mut world);
         let mut host = Recorded::default();
         let mut turning = true;
-        assert_eq!(turn_to_face(&mut f, &mut host, c, Vec3::Y, &mut turning), TurnRun::Done);
+        assert_eq!(
+            turn_to_face(&mut f.game, &mut host, c, Vec3::Y, &mut turning),
+            TurnRun::Done
+        );
         assert_eq!(host.asked, ["turn_toward", "turn_done"]);
         // The first run is done at 0x007A52D3, before the effects' test is reached at all: nothing more is asked.
         let mut turning = false;
-        assert_eq!(turn_to_face(&mut f, &mut host, c, Vec3::Y, &mut turning), TurnRun::Done);
+        assert_eq!(
+            turn_to_face(&mut f.game, &mut host, c, Vec3::Y, &mut turning),
+            TurnRun::Done
+        );
         assert!(!turning);
         assert_eq!(host.asked, ["turn_toward", "turn_done"]);
     }
@@ -460,7 +469,7 @@ mod tests {
         let mut host = Recorded::default();
         let mut turning = false;
         assert_eq!(
-            turn_to_face(&mut f, &mut host, c, Vec3::ZERO, &mut turning),
+            turn_to_face(&mut f.game, &mut host, c, Vec3::ZERO, &mut turning),
             TurnRun::Done
         );
         assert!(!turning && host.asked.is_empty());
@@ -480,7 +489,7 @@ mod tests {
         };
         let mut turning = false;
         assert_eq!(
-            turn_to_face(&mut f, &mut host, c, Vec3::X, &mut turning),
+            turn_to_face(&mut f.game, &mut host, c, Vec3::X, &mut turning),
             TurnRun::Turning
         );
         assert!(turning);

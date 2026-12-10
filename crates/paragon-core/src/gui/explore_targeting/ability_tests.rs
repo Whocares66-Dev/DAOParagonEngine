@@ -265,8 +265,8 @@ fn order_world() -> (World, u32, u32, u32) {
 fn order(w: &mut World, row: (i32, i32, i32), caster: u32, force_self: bool, selected: Option<u32>) -> PerformAbility {
     let data = order_row(row.0, row.1, row.2, TALENT);
     let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = Some(&data);
-    handle_message_perform_ability_message(&mut f, ORDER_ABILITY, caster, OBJECT_INVALID, force_self, selected)
+    f.game.tables = &data;
+    handle_message_perform_ability_message(&mut f.game, ORDER_ABILITY, caster, OBJECT_INVALID, force_self, selected)
 }
 
 fn used_on(p: &PerformAbility) -> Option<u32> {
@@ -485,8 +485,8 @@ fn perform_ability_message_0x00711b50_can_use_ability_is_asked_with_the_items_ta
     let mut from = |item: u32| {
         let data = order_row(TARGET_SELF, 0, 0, ITEM_ABILITY);
         let mut f = crate::scripting::delivery::functions(&mut w);
-        f.game.tables = Some(&data);
-        handle_message_perform_ability_message(&mut f, ORDER_ABILITY, caster, item, false, None)
+        f.game.tables = &data;
+        handle_message_perform_ability_message(&mut f.game, ORDER_ABILITY, caster, item, false, None)
     };
     assert!(matches!(from(item), PerformAbility::Refused(_)));
     assert_eq!(used_on(&from(OBJECT_INVALID)), Some(caster));
@@ -528,7 +528,7 @@ fn on_selects(w: &World) -> Vec<(u32, u32)> {
 
 fn gui_order(w: &mut World, in_targeting_mode: bool, selected_char: Option<u32>) -> bool {
     handle_message_perform_ability_message_gui(
-        &mut crate::scripting::delivery::functions(w),
+        &mut crate::scripting::delivery::functions(w).game,
         in_targeting_mode,
         selected_char,
     )

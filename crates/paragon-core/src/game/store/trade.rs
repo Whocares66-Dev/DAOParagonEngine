@@ -49,11 +49,11 @@ pub fn buy(game: &mut Game<'_>, store: u32, buyer: u32, item: u32, count: i32) -
     if !is_creature(game.world, buyer) || game.world.item(item).is_none() {
         return Err(Refused::Missing);
     }
-    if count < 2 || stacking::stacks(game.world, game.tables(), item) {
+    if count < 2 || stacking::stacks(game.world, game.tables, item) {
         return buy_lot(game, store, buyer, item, count);
     }
     let (mut paid, mut bought) = (0_i32, 0);
-    for one in same_group(game.world, game.tables(), store, item) {
+    for one in same_group(game.world, game.tables, store, item) {
         if game.world.item(one).is_some_and(|i| i.props.infinite) {
             // An endless item gives the whole rest, one at a time (0x007ED4A4), and ends the walk.
             while bought < count {
@@ -82,11 +82,11 @@ pub fn sell(game: &mut Game<'_>, store: u32, seller: u32, item: u32, count: i32)
     if !is_creature(game.world, seller) {
         return Err(Refused::Missing);
     }
-    if count < 2 || stacking::stacks(game.world, game.tables(), item) {
+    if count < 2 || stacking::stacks(game.world, game.tables, item) {
         return sell_lot(game, store, seller, item, count);
     }
     let (mut received, mut sold) = (0_i32, 0);
-    for one in same_group(game.world, game.tables(), holder, item) {
+    for one in same_group(game.world, game.tables, holder, item) {
         received = received.wrapping_add(sell_lot(game, store, seller, one, 1)?);
         sold += 1;
         if sold >= count {

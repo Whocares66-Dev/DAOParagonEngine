@@ -157,8 +157,11 @@ struct StageMachine {
 }
 
 impl crate::scripting::delivery::ScriptHost for StageMachine {
-    fn with(&self, run: &mut dyn FnMut(&mut dyn Scripts, Option<&dyn Data>)) {
-        run(&mut self.book.clone(), self.data.map(|d| d as &dyn Data));
+    fn with(&self, run: &mut dyn FnMut(&mut dyn Scripts, &dyn Data)) {
+        run(
+            &mut self.book.clone(),
+            self.data.map_or(&crate::game::NO_TABLES as &dyn Data, |d| d),
+        );
     }
 }
 
@@ -450,13 +453,18 @@ impl MovementAnimation<()> for StageClips {
 /// ([`Carrying::movement_tick`]), its controller's update with its clips, the creature faced and placed by the answer
 /// where no clip's root motion holds it (with no capsule: the stage has no level), and last the root motion of the stop
 /// clip held carrying it.
-fn move_drawn(f: &mut Functions<'_>, bodies: &mut HashMap<u32, Bare>, clips: &mut HashMap<u32, StageClips>, ms: f32) {
-    let ends = f.game.world.take_all_command_ends();
-    for o in f.game.world.visible_order().to_vec() {
+fn move_drawn(
+    f: &mut crate::game::Game<'_>,
+    bodies: &mut HashMap<u32, Bare>,
+    clips: &mut HashMap<u32, StageClips>,
+    ms: f32,
+) {
+    let ends = f.world.take_all_command_ends();
+    for o in f.world.visible_order().to_vec() {
         let (Some(body), Some(anim)) = (bodies.get_mut(&o), clips.get_mut(&o)) else {
             continue;
         };
-        if f.game.world.creature_dead(o) {
+        if f.world.creature_dead(o) {
             continue;
         }
         let ended: Vec<_> = ends.iter().filter(|e| e.object == o).collect();
@@ -466,13 +474,13 @@ fn move_drawn(f: &mut Functions<'_>, bodies: &mut HashMap<u32, Bare>, clips: &mu
         }
         let whole_ms = crate::ai::movement::controller_ms(ms / 1000.0);
         body.carrying.movement_tick(&mut body.controller, whole_ms);
-        let Some(at) = f.game.world.place(o).map(|c| c.position) else {
+        let Some(at) = f.world.place(o).map(|c| c.position) else {
             continue;
         };
-        let drawn = crate::world::objects::scene::controller_drawn(f.game.world, o);
+        let drawn = crate::world::objects::scene::controller_drawn(f.world, o);
         let combat_speed = body.combat_speed;
         let column = body.controller.speed_column(combat_speed);
-        let pace = crate::ai::movement::get_speed(f.game.world, f.game.tables(), o, column);
+        let pace = crate::ai::movement::get_speed(f.world, f.tables, o, column);
         let (updated, to) = {
             let functions = &*f;
             let target = body.controller.move_target;
@@ -480,7 +488,7 @@ fn move_drawn(f: &mut Functions<'_>, bodies: &mut HashMap<u32, Bare>, clips: &mu
                 target.map(|t| {
                     crate::ai::strafe::direction_to_target(
                         from,
-                        crate::ai::strafe::aim_point(&*functions.game.world, t, from),
+                        crate::ai::strafe::aim_point(&*functions.world, t, from),
                     )
                 })
             };
@@ -499,17 +507,17 @@ fn move_drawn(f: &mut Functions<'_>, bodies: &mut HashMap<u32, Bare>, clips: &mu
                 .update(&mut frame, Some(&mut *anim as &mut dyn MovementAnimation<()>));
             (updated, frame.position)
         };
-        let enabled = f.game.world.movement_enabled(o);
+        let enabled = f.world.movement_enabled(o);
         if updated.moving || body.controller.is_moving(enabled, drawn) {
-            f.game.world.set_moving(o, true);
+            f.world.set_moving(o, true);
         } else {
-            f.game.world.set_moving(o, false);
-            f.game.world.remove_move_direction(o);
+            f.world.set_moving(o, false);
+            f.world.remove_move_direction(o);
         }
         let held = updated.clip_began || anim.root_motion_clip_held();
         if let Some(turned) = updated.turned.filter(|_| !held) {
             body.controller.orientation = turned;
-            if let Some(c) = f.game.world.place_mut(o) {
+            if let Some(c) = f.world.place_mut(o) {
                 c.orientation = turned;
             }
         }
@@ -521,9 +529,9 @@ fn move_drawn(f: &mut Functions<'_>, bodies: &mut HashMap<u32, Bare>, clips: &mu
         if let Some(to) = placed {
             let stepped = (to - at).xy();
             if stepped.length_squared() > 0.0 {
-                f.game.world.insert_move_direction(o, stepped);
+                f.world.insert_move_direction(o, stepped);
             }
-            crate::world::placement::set_position(f.game.world, f.game.tables(), o, to, false);
+            crate::world::placement::set_position(f.world, f.tables, o, to, false);
         }
     }
 }
@@ -531,7 +539,7 @@ fn move_drawn(f: &mut Functions<'_>, bodies: &mut HashMap<u32, Bare>, clips: &mu
 /// A creature's command step (`CCObject::StepCommands` 0x0073D320) on its body, the creature's fighter the body an
 /// attack's and a use's steps ask; a creature with no body takes none.
 fn step_body(
-    f: &mut Functions<'_>,
+    f: &mut crate::game::Game<'_>,
     bodies: &mut HashMap<u32, Bare>,
     fighters: &mut HashMap<u32, Recorded>,
     id: u32,
@@ -540,14 +548,14 @@ fn step_body(
 ) {
     let Some(body) = bodies.get_mut(&id) else { return };
     // The body is drawn where the world has its creature, as the app's drawing follows the world's place.
-    if let Some(o) = f.game.world.place(id) {
+    if let Some(o) = f.world.place(id) {
         body.here = o.position;
     }
-    let update_ms = f.game.world.update_ms(id, ms);
+    let update_ms = f.world.update_ms(id, ms);
     body.carrier = fighters.remove(&id).unwrap_or_default();
     {
         let mut cx = StepCx {
-            game: &mut f.game,
+            game: f,
             ctx: crate::ai::move_update::PathContext {
                 scene: None,
                 focus: None,
@@ -701,7 +709,7 @@ impl Stage {
         self.install_machine();
         let mut f = crate::scripting::delivery::functions(&mut self.w);
         f.game.scripts = self.scripts.as_mut().map(|s| s as &mut dyn Scripts);
-        f.game.tables = self.data.map(|d| d as &dyn Data);
+        f.game.tables = self.data.map_or(&crate::game::NO_TABLES as &dyn Data, |d| d);
         f
     }
 
@@ -738,12 +746,12 @@ impl Stage {
         let (bodies, fighters) = (&mut self.bodies, &mut self.fighters);
         let mut f = crate::scripting::delivery::functions(&mut self.w);
         f.game.scripts = self.scripts.as_mut().map(|s| s as &mut dyn Scripts);
-        f.game.tables = self.data.map(|d| d as &dyn Data);
-        hand_out_clip_events(&mut f, &mut self.heard);
+        f.game.tables = self.data.map_or(&crate::game::NO_TABLES as &dyn Data, |d| d);
+        hand_out_clip_events(&mut f.game, &mut self.heard);
         if !self.clips.is_empty() {
-            move_drawn(&mut f, bodies, &mut self.clips, ms);
+            move_drawn(&mut f.game, bodies, &mut self.clips, ms);
         }
-        crate::frame::update_creatures(&mut f, ms, false, &crate::frame::OpenHost, &mut |f, id| {
+        crate::frame::update_creatures(&mut f.game, ms, false, &crate::frame::OpenHost, &mut |f, id| {
             step_body(f, bodies, fighters, id, now, ms);
         });
         self.move_playheads(ms / 1000.0);
@@ -772,15 +780,15 @@ impl Stage {
         } = self;
         let mut f = crate::scripting::delivery::functions(w);
         f.game.scripts = scripts.as_mut().map(|s| s as &mut dyn Scripts);
-        f.game.tables = data.map(|d| d as &dyn Data);
+        f.game.tables = data.map_or(&crate::game::NO_TABLES as &dyn Data, |d| d);
         crate::frame::walk_frame(
-            &mut f,
+            &mut f.game,
             &mut crate::game_modes::game_mode_controller::NoHost,
             f64::from(now),
             ms / 1000.0,
             &crate::frame::OpenHost,
             &mut |f, part| {
-                at(f.game.world, part, false);
+                at(f.world, part, false);
                 match part {
                     crate::frame::HostPart::Client => {
                         hand_out_clip_events(f, heard);
@@ -791,7 +799,7 @@ impl Stage {
                     crate::frame::HostPart::Step(turn) => step_body(f, bodies, fighters, turn.id, now, ms),
                     _ => {}
                 }
-                at(f.game.world, part, true);
+                at(f.world, part, true);
             },
         );
         self.move_playheads(ms / 1000.0);
@@ -837,7 +845,7 @@ impl Stage {
         self.install_machine();
         let data = self.data.map(|d| d as &dyn Data);
         let scripts = self.scripts.get_or_insert_with(Book::default);
-        crate::scripting::events::dispatch(&mut self.w, scripts, data);
+        crate::scripting::events::dispatch(&mut self.w, scripts, data.unwrap_or(&crate::game::NO_TABLES));
     }
 
     /// The events given since the last call: those the engine delivered now, in the order raised, then those due,

@@ -1,8 +1,8 @@
 use super::order_received;
 use crate::TABLE_ABILITIES;
+use crate::game::Game;
 use crate::game::combat::is_creature;
 use crate::game::commands::{CommandData, Location, USE_ABILITY};
-use crate::scripting::commands::Functions;
 use crate::scripting::event_types::process_with_event;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::state::object::ObjectType;
@@ -38,40 +38,35 @@ pub enum AbilityOrder {
 ///   script's `CommandUseAbility`'s), queued as the player's at the back (`QueuePlayerCommand(25, .., 0)` 0x007F683A,
 ///   [`crate::game::commands::queue::queue_player_command`]).
 pub fn use_ability(
-    f: &mut Functions<'_>,
+    f: &mut Game<'_>,
     ability: i32,
     creature: u32,
     item: u32,
     target: u32,
     point: Option<crate::math::Vec3>,
 ) -> AbilityOrder {
-    if ability == 0 || !is_creature(f.game.world, creature) || f.game.world.creature_dead(creature) {
+    if ability == 0 || !is_creature(f.world, creature) || f.world.creature_dead(creature) {
         return AbilityOrder::Nothing;
     }
     order_received(f, creature, target);
-    if f.game
-        .world
-        .creature(creature)
-        .is_some_and(|o| o.modal.contains(&ability))
-    {
-        crate::game::combat::modal::switch_modal_off(&mut f.game, creature, ability);
+    if f.world.creature(creature).is_some_and(|o| o.modal.contains(&ability)) {
+        crate::game::combat::modal::switch_modal_off(f, creature, ability);
         return AbilityOrder::ModeOff;
     }
-    let is_item = f.game.world.get(item).is_some_and(|o| o.kind == ObjectType::Item);
-    if is_item && !crate::game::items::can_use::can_use_item(&mut f.game, creature, item) {
+    let is_item = f.world.get(item).is_some_and(|o| o.kind == ObjectType::Item);
+    if is_item && !crate::game::items::can_use::can_use_item(f, creature, item) {
         return AbilityOrder::Nothing;
     }
     let process = f
-        .game
         .tables
-        .and_then(|d| d.m2da_int(TABLE_ABILITIES, "ProcessWithEvent", ability, ""))
+        .m2da_int(TABLE_ABILITIES, "ProcessWithEvent", ability, "")
         .unwrap_or(0);
     if process != 0 {
         let event = process_with_event::use_ability(process, creature, ability, item);
-        f.run_event_script(creature, event);
+        crate::scripting::delivery::run_event_script(f, creature, event);
         return AbilityOrder::Event;
     }
-    let area = f.game.world.place(creature).map_or(OBJECT_INVALID, |o| o.area);
+    let area = f.world.place(creature).map_or(OBJECT_INVALID, |o| o.area);
     let order = CommandData {
         kind: USE_ABILITY,
         ints: vec![ability],
@@ -83,7 +78,7 @@ pub fn use_ability(
         }),
         ..CommandData::default()
     };
-    crate::game::commands::queue::queue_player_command(&mut f.game, creature, order, false);
+    crate::game::commands::queue::queue_player_command(f, creature, order, false);
     AbilityOrder::Queued
 }
 
@@ -94,7 +89,7 @@ pub fn use_ability(
 /// order did. `aim` is the host's aim (`g_abilityTargeting`); returned with what the order did is the cursor the end
 /// sets, for the GUI system.
 pub fn game_mode_explore_use_ability<A>(
-    f: &mut Functions<'_>,
+    game: &mut Game<'_>,
     aim: &mut Option<A>,
     ability: i32,
     caster: u32,
@@ -102,6 +97,6 @@ pub fn game_mode_explore_use_ability<A>(
     target: u32,
     point: Option<crate::math::Vec3>,
 ) -> (AbilityOrder, &'static str) {
-    let order = use_ability(f, ability, caster, item, target, point);
+    let order = use_ability(game, ability, caster, item, target, point);
     (order, crate::gui::explore_targeting::end_targeting(aim))
 }

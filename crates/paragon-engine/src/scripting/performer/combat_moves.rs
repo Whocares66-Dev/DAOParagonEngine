@@ -302,11 +302,14 @@ fn queue_evade(
         }
         let data = InstallData::of(install.as_deref());
         let mut functions = paragon_core::scripting::delivery::functions(rules);
-        functions.game.tables = as_data(data.as_ref());
-        let evaded =
-            paragon_core::game::performing::play_miss_evade_reaction(&mut functions, attacker, target, true, || {
-                paragon_core::game::performing::xorshift(&mut rng)
-            });
+        functions.game.tables = as_data(data.as_ref()).unwrap_or(&paragon_core::game::NO_TABLES);
+        let evaded = paragon_core::game::performing::play_miss_evade_reaction(
+            &mut functions.game,
+            attacker,
+            target,
+            true,
+            || paragon_core::game::performing::xorshift(&mut rng),
+        );
         if let Some(mut performer) = world.get_mut::<Performer>(entity) {
             performer.rng = rng;
         }

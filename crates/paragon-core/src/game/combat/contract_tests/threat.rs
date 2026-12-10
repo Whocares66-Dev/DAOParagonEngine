@@ -448,7 +448,7 @@ fn threat_cools_and_nears_at_each_update_in_combat_and_the_most_hated_is_first()
     call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(near), F(10.0)]);
     w.properties_mut(c).unwrap().store(THREAT_DECREASE_RATE, BASE, -0.5);
     let pass = |w: &mut World, ms: f32| {
-        crate::game::combat::threat::decay_threat(&mut crate::scripting::delivery::functions(w), ms);
+        crate::game::combat::threat::decay_threat(&mut crate::scripting::delivery::functions(w).game, ms);
     };
     pass(&mut w, 1000.0);
     assert_eq!(

@@ -129,10 +129,7 @@ impl Functions<'_> {
 
     /// Uses the same precedence as [`events::event_script`], borrowing the receiver's name when it loads the script.
     fn deliver_resolved(&mut self, object: u32, e: EventData, own: Option<&str>) -> Result<(), String> {
-        let table_script = self
-            .game
-            .tables
-            .and_then(|tables| tables.m2da_string(ENGINE_EVENTS, "Script", e.kind, ""));
+        let table_script = self.game.tables.m2da_string(ENGINE_EVENTS, "Script", e.kind, "");
         let name = table_script
             .as_deref()
             .filter(|name| !name.is_empty())
@@ -244,7 +241,7 @@ mod tests {
             TableRows::default()
                 .text(ENGINE_EVENTS, "Script", 100, "table")
                 .text(ENGINE_EVENTS, "Script", 101, "");
-        let mut functions = Functions::new(Game::new(&mut world, Some(&tables), Some(&mut scripts)));
+        let mut functions = Functions::new(Game::new(&mut world, &tables, Some(&mut scripts)));
 
         for (kind, own, expected) in [
             (100, Some("event"), "table"),

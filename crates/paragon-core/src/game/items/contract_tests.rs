@@ -619,7 +619,7 @@ fn rule_over<R>(
     body: impl FnOnce(&mut Functions<'_>) -> R,
 ) -> R {
     let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = tables;
+    f.game.tables = tables.unwrap_or(&crate::game::NO_TABLES);
     f.game.scripts = Some(scripts);
     let out = body(&mut f);
     log.append(&mut f.game.take_printed());
@@ -921,7 +921,7 @@ impl<T: Data> Bench<T> {
             bar.slots.insert((0, n), QuickSlot::ability(POTION_ABILITY));
         }
         self.w.interface_mut().quickbars.insert(hero, bar);
-        self.with(|f| crate::gui::quickbar::rebuild_movie_quick_slots(f, hero));
+        self.with(|f| crate::gui::quickbar::rebuild_movie_quick_slots(&mut f.game, hero));
         hero
     }
 

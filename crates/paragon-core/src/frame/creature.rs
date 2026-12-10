@@ -2,8 +2,8 @@
 
 use super::objects::end_finished_command;
 use super::{CreatureHost, Frame, HostPart};
+use crate::game::Game;
 use crate::game::combat::perception::PerceptionFrame;
-use crate::scripting::commands::Functions;
 use crate::scripting::events::Dispatched;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
@@ -166,7 +166,7 @@ impl UpdateRun {
     /// owed update then handed back to the pass. What the scripts the parts ran did is logged in `done`.
     pub fn next(
         &mut self,
-        f: &mut Functions<'_>,
+        f: &mut Game<'_>,
         frame: &Frame,
         host: &dyn CreatureHost,
         done: &mut Dispatched,
@@ -208,7 +208,7 @@ impl UpdateRun {
                 }
                 (Stage::Effects | Stage::StatueEnd | Stage::Heartbeat, None) | (Stage::Over, _) => {
                     if let Some(owed) = self.owed.take() {
-                        f.game.world.slice_mut().end_out_of_turn(owed.id);
+                        f.world.slice_mut().end_out_of_turn(owed.id);
                     }
                     self.stage = Stage::Over;
                     return None;
@@ -231,14 +231,8 @@ fn active_creature(world: &World, id: u32) -> bool {
 
 /// Decide the creature's turn, then run its ambient branch (V8b). An owed update passed its head at the call and
 /// uses the time read there, provided the creature still exists and is active.
-fn ambient_part(
-    f: &mut Functions<'_>,
-    frame: &Frame,
-    id: u32,
-    owed: Option<Owed>,
-    done: &mut Dispatched,
-) -> Option<Turn> {
-    let world = &mut *f.game.world;
+fn ambient_part(f: &mut Game<'_>, frame: &Frame, id: u32, owed: Option<Owed>, done: &mut Dispatched) -> Option<Turn> {
+    let world = &mut *f.world;
     let turn = if let Some(owed) = owed {
         if !active_creature(world, id) {
             return None;
@@ -249,32 +243,26 @@ fn ambient_part(
         turn_of(world, id)?
     };
     if turn.ambient
-        && let Some(scripts) = f.game.scripts.as_deref_mut()
+        && let Some(scripts) = f.scripts.as_deref_mut()
     {
-        crate::game::creature_update::ambient(f.game.world, scripts, f.game.tables, id, frame.frame_ms, done);
+        crate::game::creature_update::ambient(f.world, scripts, f.tables, id, frame.frame_ms, done);
     }
     Some(turn)
 }
 
 /// The update of one creature from its effects through the statue block's melee rings (V8c to V8f), at its turn: each
 /// block run as its [`Turn`] says, the parts testing none of its conditions.
-fn statue_block(
-    f: &mut Functions<'_>,
-    ms: f32,
-    perception: Option<&PerceptionFrame>,
-    turn: Turn,
-    host: &dyn CreatureHost,
-) {
+fn statue_block(f: &mut Game<'_>, ms: f32, perception: Option<&PerceptionFrame>, turn: Turn, host: &dyn CreatureHost) {
     let id = turn.id;
     let seconds = crate::ai::ai_slice::secs_of_ms(ms);
     // V8c: the effects (0x007A1800, from 0x006BE6F2) and the pending effect (0x006BE6FF-0x006BE76F).
-    crate::game::effects::age::age_effects(&mut f.game, id);
-    if let Some(data) = f.game.tables {
-        let playing = f.game.world.playing(id);
-        crate::game::effects::animation::pending_effect(f.game.world, id, data, playing);
+    crate::game::effects::age::age_effects(f, id);
+    if f.tables.has_install() {
+        let playing = f.world.playing(id);
+        crate::game::effects::animation::pending_effect(f.world, id, f.tables, playing);
     }
     // V8d: a hidden corpse (0x006BE771).
-    crate::game::combat::decay::decay_corpse_hidden(&mut f.game, id, seconds);
+    crate::game::combat::decay::decay_corpse_hidden(f, id, seconds);
     // V8e: perception in the Combatant block (0x006BE786, the mode's slot +0x4C).
     if turn.combatant_block
         && let Some(perception) = perception
@@ -287,21 +275,21 @@ fn statue_block(
             rooms: &rooms,
             sight: &sight,
         };
-        crate::game::combat::perception::perceive_one(f.game.world, perception, id, f.game.tables(), senses);
+        crate::game::combat::perception::perceive_one(f.world, perception, id, f.tables, senses);
     }
     if !turn.statue_block {
         return;
     }
     // V8f: the statue block (0x006BE7A9): the party byte (0x006BE7E8), the threat table (0x006BE7EE), the roam check
     // (0x006BE7FA), ClearTargetIfGone (0x006BE805), regeneration (0x006BE829), the rings (0x006BE853).
-    crate::game::creature_update::refresh_party_byte(f.game.world, id);
-    crate::game::combat::threat::threat_update(&mut f.game, id, ms);
-    crate::game::creature_update::check_roam_distance(f.game.world, id, ms);
-    crate::game::combat::combat_data::clear_creatures_target_if_gone(f.game.world, id);
-    crate::world::properties::regeneration::regenerate_one(&mut f.game, id, seconds);
+    crate::game::creature_update::refresh_party_byte(f.world, id);
+    crate::game::combat::threat::threat_update(f, id, ms);
+    crate::game::creature_update::check_roam_distance(f.world, id, ms);
+    crate::game::combat::combat_data::clear_creatures_target_if_gone(f.world, id);
+    crate::world::properties::regeneration::regenerate_one(f, id, seconds);
     crate::game::combat::melee_ring::refresh_melee_ring(
-        f.game.world,
-        f.game.tables(),
+        f.world,
+        f.tables,
         id,
         crate::game::combat::melee_ring::Walls::WalkGrid,
     );
@@ -312,7 +300,7 @@ fn statue_block(
 /// (V8h, `CCObject::StepCommands` 0x0073D320 at 0x006BE958): a command whose sub-actions a past step finished ends in
 /// success, its COMMAND_COMPLETE run at once ([`crate::scripting::events::end_finished_command`]), so the objects after
 /// it see what its handler did. The host's command step follows.
-fn after_statue_block(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut Dispatched) {
-    crate::game::creature_update::heartbeat(f.game.world, id, frame.frame_ms);
+fn after_statue_block(f: &mut Game<'_>, frame: &Frame, id: u32, done: &mut Dispatched) {
+    crate::game::creature_update::heartbeat(f.world, id, frame.frame_ms);
     end_finished_command(f, id, done);
 }

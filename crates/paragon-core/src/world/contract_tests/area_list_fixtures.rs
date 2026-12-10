@@ -53,7 +53,7 @@ pub(super) fn holds_effect(w: &World, area: u32) -> bool {
 /// One step of the area list (`CCModule::UpdateAreaList` 0x005FE200 -> `CSAreaList::UpdateStep` 0x006FA700): whether an
 /// entry was stepped.
 pub(super) fn list_step(w: &mut World) -> bool {
-    crate::frame::update_step(&mut functions(w))
+    crate::frame::update_step(&mut functions(w).game)
 }
 
 /// The area list's step cursor (`CSAreaList` +0xC4).

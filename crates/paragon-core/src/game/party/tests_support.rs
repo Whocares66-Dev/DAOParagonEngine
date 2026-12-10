@@ -167,7 +167,7 @@ pub(crate) fn run_with(
         m.push(v.clone());
     }
     let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = tables;
+    f.game.tables = tables.unwrap_or(&crate::game::NO_TABLES);
     let r = crate::scripting::machine::Host::call(&mut f, &mut m, command, args);
     (r, m.stack().to_vec())
 }

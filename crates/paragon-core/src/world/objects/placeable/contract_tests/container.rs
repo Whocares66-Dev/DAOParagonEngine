@@ -137,7 +137,7 @@ fn the_interactive_marker_shows_for_an_interactive_holder_offering_unlock_or_0xb
             .extend((0..case.items).map(|i| 1000 + i as u32));
         words(&mut w, p).load(case.state);
         assert_eq!(
-            placeable_should_show_interactive_effect(&w, Some(&Offers), p),
+            placeable_should_show_interactive_effect(&w, &Offers, p),
             case.shows,
             "{}",
             case.name
@@ -146,7 +146,7 @@ fn the_interactive_marker_shows_for_an_interactive_holder_offering_unlock_or_0xb
     let (mut w, p) = made_of(300);
     held_item(&mut w, p, 1);
     assert!(
-        !placeable_should_show_interactive_effect(&w, None, p),
+        !placeable_should_show_interactive_effect(&w, &crate::game::NO_TABLES, p),
         "no rules: GetAction answers 0"
     );
     let area = w.place(p).unwrap().area;
@@ -154,7 +154,7 @@ fn the_interactive_marker_shows_for_an_interactive_holder_offering_unlock_or_0xb
     w.model_state_mut(c).unwrap().appearance = 300;
     w.holdings_mut(c).unwrap().inventory.push(1);
     assert!(
-        !placeable_should_show_interactive_effect(&w, Some(&Offers), c),
+        !placeable_should_show_interactive_effect(&w, &Offers, c),
         "not a placeable"
     );
 }
@@ -220,7 +220,7 @@ fn a_chest_given_items_carries_the_marker_exactly_when_it_shows_one() {
                 }
                 CreateItem => create(&mut w, chest),
             }
-            let shows = placeable_should_show_interactive_effect(&w, Some(&Chest), chest);
+            let shows = placeable_should_show_interactive_effect(&w, &Chest, chest);
             if !matches!(given, StoreFollower) {
                 assert_eq!(
                     shows,
@@ -254,7 +254,11 @@ fn an_opened_container_plays_its_types_open_sound() {
     let cases = [("the type's sound", true, 7, Some("chest_open")), ("an empty cell", true, 8, None), ("a row the table lacks", true, 9, None), ("no rules", false, 7, None)];
     for (case, rules, appearance, sound) in cases {
         let data: Option<&dyn Data> = if rules { Some(&SOUNDS) } else { None };
-        assert_eq!(open_container_sound(data, appearance).as_deref(), sound, "{case}");
+        assert_eq!(
+            open_container_sound(data.unwrap_or(&crate::game::NO_TABLES), appearance).as_deref(),
+            sound,
+            "{case}"
+        );
     }
     // As OpenInventory opens the panel on a placeable.
     let mut w = World::default();
@@ -315,9 +319,9 @@ fn a_body_bags_personal_space_is_its_creatures_or_0() {
     use crate::world::doors::get_body_bag_personal_space;
     assert_eq!(
         [
-            get_body_bag_personal_space(Some(&Looping), 7),
-            get_body_bag_personal_space(Some(&Looping), 8),
-            get_body_bag_personal_space(None, 7)
+            get_body_bag_personal_space(&Looping, 7),
+            get_body_bag_personal_space(&Looping, 8),
+            get_body_bag_personal_space(&crate::game::NO_TABLES, 7)
         ],
         [0.5, 0.0, 0.0]
     );
@@ -330,9 +334,15 @@ fn a_body_bags_personal_space_is_its_creatures_or_0() {
 fn a_placeables_use_circle_is_a_body_bags_creatures_size_or_four_spaces() {
     use crate::world::doors::{body_bag_radius, no_patch_radius, use_circle_radius};
     let (mut w, p) = made();
-    assert_eq!(use_circle_radius(None, w.placeable(p), 0.5), no_patch_radius(0.5));
+    assert_eq!(
+        use_circle_radius(&crate::game::NO_TABLES, w.placeable(p), 0.5),
+        no_patch_radius(0.5)
+    );
     words(&mut w, p).container.lootable_object = Some(7_u32);
-    assert_eq!(use_circle_radius(None, w.placeable(p), 0.5), body_bag_radius(0.0, 0.5));
+    assert_eq!(
+        use_circle_radius(&crate::game::NO_TABLES, w.placeable(p), 0.5),
+        body_bag_radius(0.0, 0.5)
+    );
     assert!(
         body_bag_radius(1.0, 0.35) > body_bag_radius(0.3, 0.35),
         "a large corpse is not walked into"

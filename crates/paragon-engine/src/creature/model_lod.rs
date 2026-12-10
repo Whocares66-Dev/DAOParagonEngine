@@ -163,7 +163,7 @@ fn show_lod(mut commands: Commands, objects: Option<Res<Objects>>, mut frame: Lo
             RulesWorld::from_ecs_mut(world).with_installed_tables(|f| {
                 for object in swapped {
                     paragon_core::world::creature::model_loaded::on_model_loaded(
-                        &mut f.game,
+                        f,
                         object,
                         paragon_core::world::creature::model_loaded::MODEL_LEVEL_SWAPPED,
                     );

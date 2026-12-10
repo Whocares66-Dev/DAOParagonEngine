@@ -85,7 +85,7 @@ fn step_with(
 ) {
     let mut run = |w: &mut World| {
         let mut f = crate::scripting::delivery::functions(w);
-        f.game.tables = data;
+        f.game.tables = data.unwrap_or(&crate::game::NO_TABLES);
         let mut cx = StepCx {
             game: &mut f.game,
             ctx: crate::ai::move_update::PathContext {

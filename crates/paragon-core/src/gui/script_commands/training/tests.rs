@@ -3,7 +3,7 @@
 #[test]
 fn training_session_bit_wraps_for_the_smallest_signed_id() {
     let mut world = crate::world::World::default();
-    let mut game = crate::game::Game::new(&mut world, None, None);
+    let mut game = crate::game::Game::bare(&mut world);
     super::set_training_mode(&mut game, i32::MIN);
     assert_eq!(game.world.interface().training_mode, i32::MIN);
     super::set_training_mode(&mut game, 0);

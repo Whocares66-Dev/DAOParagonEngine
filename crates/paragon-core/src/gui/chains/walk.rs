@@ -1,7 +1,7 @@
 use super::ChainEntry;
 use super::table::{ABI_BASE, GUI_TYPES, listed_abilities};
+use crate::game::Game;
 use crate::game::combat::{ability_available, gui_ability_record_use_type};
-use crate::scripting::commands::Functions;
 use crate::world::{World, game::Data};
 
 /// The appearance table and the GUI type of a hidden class ability.
@@ -16,13 +16,11 @@ struct Row {
 }
 
 /// The creature's list of a type for a mode, in the engine's order.
-pub fn ability_chains(f: &mut Functions<'_>, creature: u32, kind: i32, mode: i32) -> Vec<ChainEntry> {
+pub fn ability_chains(game: &mut Game<'_>, creature: u32, kind: i32, mode: i32) -> Vec<ChainEntry> {
     if !(1..=3).contains(&kind) {
         return Vec::new();
     }
-    let Some(tables) = f.game.tables else {
-        return Vec::new();
-    };
+    let tables = game.tables;
     let rows: Vec<Row> = listed_abilities(tables)
         .filter(|&(_, listed_kind, _)| listed_kind == kind)
         .map(|(id, _, gui_type)| Row {
@@ -42,7 +40,7 @@ pub fn ability_chains(f: &mut Functions<'_>, creature: u32, kind: i32, mode: i32
         entries: Vec::new(),
         row: 0,
     };
-    walk.visit_children(f.game.world, 0, 0);
+    walk.visit_children(game.world, 0, 0);
     walk.entries
 }
 

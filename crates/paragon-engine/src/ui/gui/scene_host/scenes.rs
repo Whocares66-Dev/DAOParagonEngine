@@ -71,7 +71,9 @@ pub(in crate::ui::gui) fn scene_events(
                 if world.resource::<Interface>().gui_shown.contains(&scene) {
                     continue;
                 }
-                rules::with_game(world, |f| paragon_core::gui::system::gui_opened(f, scene, container));
+                rules::with_game(world, |f| {
+                    paragon_core::gui::system::gui_opened(&mut f.game, scene, container)
+                });
                 info!("gui: scene {scene} shown (GUI_OPENED)");
             }
         });

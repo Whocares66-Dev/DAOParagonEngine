@@ -553,7 +553,7 @@ fn a_destroyed_or_departed_creatures_barks_end() {
     assert_eq!(w.bark_clears().0, [BarkClear::of(c, true)], "destroyed");
     w.bark_clears_mut().0.clear();
     let hero = w.hero();
-    crate::scripting::events::controlled_exits_area(&mut w, &mut NoScripts, None);
+    crate::scripting::events::controlled_exits_area(&mut w, &mut NoScripts, &crate::game::NO_TABLES);
     assert!(w.bark_clears().0.contains(&BarkClear::of(hero, true)), "left its area");
 }
 

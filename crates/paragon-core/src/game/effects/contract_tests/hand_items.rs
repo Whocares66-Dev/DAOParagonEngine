@@ -93,6 +93,6 @@ fn a_party_creatures_stealth_ending_shows_its_weapons_property_visual_again_at_i
     w.insert_part(item, data);
     w.creature_data_mut(creature).concealment.stealth_mode = 0;
     w.creature_data_mut(creature).timers.stealth_dirty = true;
-    crate::game::creature_update::client_update(&mut w, Some(&ROWS), creature, None);
+    crate::game::creature_update::client_update(&mut w, &ROWS, creature, None);
     assert_eq!(marks(&w, item), [ON_HIT]);
 }

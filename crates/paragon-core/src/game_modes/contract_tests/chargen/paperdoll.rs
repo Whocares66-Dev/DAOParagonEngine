@@ -190,7 +190,7 @@ fn a_committed_head_is_written_over_the_save_and_set_on_the_hero() {
         let mut field = saved;
         let mut asked = false;
         let done = commit_head_morph(
-            &mut crate::scripting::delivery::functions(&mut w),
+            &mut crate::scripting::delivery::functions(&mut w).game,
             paperdoll,
             || {
                 asked = true;

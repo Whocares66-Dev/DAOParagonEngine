@@ -69,15 +69,18 @@ fn every_reason(w: &mut World, c: u32) {
 fn creature_can_glow_0x006ad200_needs_the_object_can_glow() {
     let (mut w, c) = glow_world();
     every_reason(&mut w, c);
-    assert!(creature_can_glow(&w, None, c));
+    assert!(creature_can_glow(&w, &crate::game::NO_TABLES, c));
     w.model_state_mut(c).unwrap().shown_in_room = false;
-    assert!(!creature_can_glow(&w, None, c), "not shown in its room");
+    assert!(
+        !creature_can_glow(&w, &crate::game::NO_TABLES, c),
+        "not shown in its room"
+    );
     w.model_state_mut(c).unwrap().shown_in_room = true;
     w.activity_mut(c).unwrap().active = false;
-    assert!(!creature_can_glow(&w, None, c), "not active");
+    assert!(!creature_can_glow(&w, &crate::game::NO_TABLES, c), "not active");
     w.activity_mut(c).unwrap().active = true;
     w.standing_mut(c).unwrap().interaction.interactive = false;
-    assert!(!creature_can_glow(&w, None, c), "not interactive");
+    assert!(!creature_can_glow(&w, &crate::game::NO_TABLES, c), "not interactive");
 }
 
 /// 0x006AD21A-0x006AD222: a dead creature (slot 0x1D0 answering 1) answers `HasLootableBodyBag` (0x006AB100) alone:
@@ -88,13 +91,16 @@ fn creature_can_glow_0x006ad200_a_corpse_glows_by_its_lootable_body_bag_alone() 
     let (mut w, c) = glow_world();
     every_reason(&mut w, c);
     w.set_dead_for_test(c, true);
-    assert!(!creature_can_glow(&w, Some(&bag_tables()), c), "no bag");
+    assert!(!creature_can_glow(&w, &bag_tables(), c), "no bag");
     let bag = give_bag_with_an_item(&mut w, c);
-    assert!(creature_can_glow(&w, Some(&bag_tables()), c), "a bag holding an item");
+    assert!(creature_can_glow(&w, &bag_tables(), c), "a bag holding an item");
     // The state tables give the bag's action: with none, the bag offers no use and the corpse does not glow.
-    assert!(!creature_can_glow(&w, None, c), "no state controller");
+    assert!(
+        !creature_can_glow(&w, &crate::game::NO_TABLES, c),
+        "no state controller"
+    );
     w.holdings_mut(bag).unwrap().inventory.clear();
-    assert!(!creature_can_glow(&w, Some(&bag_tables()), c), "an empty bag");
+    assert!(!creature_can_glow(&w, &bag_tables(), c), "an empty bag");
 }
 
 /// In combat mode with its combat word 0, any one reason glows a living creature with nothing else: it is the
@@ -109,9 +115,9 @@ fn creature_can_glow_0x006ad200_controlled_hostile_or_in_the_party_glows_in_comb
     ];
     for (reason, give) in reasons {
         let (mut w, c) = glow_world();
-        assert!(!creature_can_glow(&w, None, c), "{reason}");
+        assert!(!creature_can_glow(&w, &crate::game::NO_TABLES, c), "{reason}");
         give(&mut w, c);
-        assert!(creature_can_glow(&w, None, c), "{reason}");
+        assert!(creature_can_glow(&w, &crate::game::NO_TABLES, c), "{reason}");
     }
 }
 
@@ -120,7 +126,7 @@ fn creature_can_glow_0x006ad200_controlled_hostile_or_in_the_party_glows_in_comb
 #[test]
 fn creature_can_glow_0x006ad200_any_mode_but_combat_glows() {
     let (mut w, c) = glow_world();
-    assert!(!creature_can_glow(&w, None, c));
+    assert!(!creature_can_glow(&w, &crate::game::NO_TABLES, c));
     for mode in [
         crate::gui::GameMode::Invalid,
         crate::gui::GameMode::Explore,
@@ -130,7 +136,7 @@ fn creature_can_glow_0x006ad200_any_mode_but_combat_glows() {
         crate::gui::GameMode::Cutscene,
     ] {
         w.game_mode_controller_mut().set_mode_for_test(mode);
-        assert!(creature_can_glow(&w, None, c), "{mode:?}");
+        assert!(creature_can_glow(&w, &crate::game::NO_TABLES, c), "{mode:?}");
     }
 }
 
@@ -139,12 +145,12 @@ fn creature_can_glow_0x006ad200_any_mode_but_combat_glows() {
 #[test]
 fn creature_can_glow_0x006ad200_in_combat_the_combat_word_decides() {
     let (mut w, c) = glow_world();
-    assert!(!creature_can_glow(&w, None, c));
+    assert!(!creature_can_glow(&w, &crate::game::NO_TABLES, c));
     for (word, glows) in [(0, false), (1, true), (2, true), (-1, true)] {
         w.creature_data_mut(c)
             .combat
             .set_state(crate::game::combat::combat_data::CombatState::from_script(word));
-        assert_eq!(creature_can_glow(&w, None, c), glows, "{word}");
+        assert_eq!(creature_can_glow(&w, &crate::game::NO_TABLES, c), glows, "{word}");
     }
 }
 
@@ -165,7 +171,7 @@ fn hover_world() -> (World, u32, u32) {
 
 /// The hover with no target selected, no data, and the pointer off the interface, for `cursor` under the cursor.
 fn hovers(w: &World, cursor: u32) -> Option<u32> {
-    update_hover_object(w, None, None, None, Some(cursor), false)
+    update_hover_object(w, &crate::game::NO_TABLES, None, None, Some(cursor), false)
 }
 
 /// 0x0070D170-0x0070D17A: while `g_selectedTarget` (0x00C06794) is not -1 it returns at once with no
@@ -176,22 +182,22 @@ fn hovers(w: &World, cursor: u32) -> Option<u32> {
 fn update_hover_object_0x0070d170_returns_at_once_while_a_target_is_selected() {
     let (w, c, p) = hover_world();
     assert_eq!(
-        update_hover_object(&w, None, Some(c), Some(c), Some(p), false),
+        update_hover_object(&w, &crate::game::NO_TABLES, Some(c), Some(c), Some(p), false),
         Some(c),
         "the selected target stays lit, not the placeable under the cursor"
     );
     assert_eq!(
-        update_hover_object(&w, None, Some(c), Some(c), None, true),
+        update_hover_object(&w, &crate::game::NO_TABLES, Some(c), Some(c), None, true),
         Some(c),
         "nothing under the cursor does not clear it"
     );
     assert_eq!(
-        update_hover_object(&w, None, Some(c), None, Some(p), false),
+        update_hover_object(&w, &crate::game::NO_TABLES, Some(c), None, Some(p), false),
         None,
         "a hover the leave cleared is not given back to the selected target"
     );
     assert_eq!(
-        update_hover_object(&w, None, Some(c), Some(p), Some(c), false),
+        update_hover_object(&w, &crate::game::NO_TABLES, Some(c), Some(p), Some(c), false),
         Some(p),
         "the hover as it was, not the selected target"
     );
@@ -202,9 +208,18 @@ fn update_hover_object_0x0070d170_returns_at_once_while_a_target_is_selected() {
 #[test]
 fn update_hover_object_0x0070d170_no_cursor_object_hovers_none() {
     let (w, c, _) = hover_world();
-    assert_eq!(update_hover_object(&w, None, None, None, None, false), None);
-    assert_eq!(update_hover_object(&w, None, None, Some(c), None, false), None);
-    assert_eq!(update_hover_object(&w, None, None, Some(c), Some(9999), false), None);
+    assert_eq!(
+        update_hover_object(&w, &crate::game::NO_TABLES, None, None, None, false),
+        None
+    );
+    assert_eq!(
+        update_hover_object(&w, &crate::game::NO_TABLES, None, Some(c), None, false),
+        None
+    );
+    assert_eq!(
+        update_hover_object(&w, &crate::game::NO_TABLES, None, Some(c), Some(9999), false),
+        None
+    );
 }
 
 /// 0x0070D238, 0x0070D288, 0x0070D29A: with no target selected the earlier hover has no say: the cursor object
@@ -212,11 +227,23 @@ fn update_hover_object_0x0070d170_no_cursor_object_hovers_none() {
 #[test]
 fn update_hover_object_0x0070d170_the_earlier_hover_has_no_say_with_no_target_selected() {
     let (mut w, c, p) = hover_world();
-    assert_eq!(update_hover_object(&w, None, None, Some(p), Some(c), false), Some(c));
-    assert_eq!(update_hover_object(&w, None, None, Some(c), Some(p), false), Some(p));
+    assert_eq!(
+        update_hover_object(&w, &crate::game::NO_TABLES, None, Some(p), Some(c), false),
+        Some(c)
+    );
+    assert_eq!(
+        update_hover_object(&w, &crate::game::NO_TABLES, None, Some(c), Some(p), false),
+        Some(p)
+    );
     w.standing_mut(p).unwrap().interaction.interactive = false;
-    assert_eq!(update_hover_object(&w, None, None, Some(c), Some(p), false), None);
-    assert_eq!(update_hover_object(&w, None, None, Some(c), Some(c), true), None);
+    assert_eq!(
+        update_hover_object(&w, &crate::game::NO_TABLES, None, Some(c), Some(p), false),
+        None
+    );
+    assert_eq!(
+        update_hover_object(&w, &crate::game::NO_TABLES, None, Some(c), Some(c), true),
+        None
+    );
 }
 
 /// 0x0070D1CB-0x0070D241: a living creature, shown (+0x23C) and active (slot 0x6C), the pointer not over the
@@ -246,7 +273,9 @@ fn update_hover_object_0x0070d170_a_corpse_is_the_hover_by_its_lootable_body_bag
     let (mut w, c, _) = hover_world();
     w.set_dead_for_test(c, true);
     let bags = bag_tables();
-    let corpse_hovers = |w: &World, data: Option<&dyn Data>| update_hover_object(w, data, None, None, Some(c), false);
+    let corpse_hovers = |w: &World, data: Option<&dyn Data>| {
+        update_hover_object(w, data.unwrap_or(&crate::game::NO_TABLES), None, None, Some(c), false)
+    };
     assert_eq!(corpse_hovers(&w, Some(&bags)), None, "no bag");
     let bag = give_bag_with_an_item(&mut w, c);
     assert_eq!(corpse_hovers(&w, Some(&bags)), Some(c), "the corpse, not its bag");
@@ -260,8 +289,14 @@ fn update_hover_object_0x0070d170_a_corpse_is_the_hover_by_its_lootable_body_bag
 #[test]
 fn update_hover_object_0x0070d170_over_the_interface_hovers_none() {
     let (w, c, p) = hover_world();
-    assert_eq!(update_hover_object(&w, None, None, None, Some(c), true), None);
-    assert_eq!(update_hover_object(&w, None, None, None, Some(p), true), None);
+    assert_eq!(
+        update_hover_object(&w, &crate::game::NO_TABLES, None, None, Some(c), true),
+        None
+    );
+    assert_eq!(
+        update_hover_object(&w, &crate::game::NO_TABLES, None, None, Some(p), true),
+        None
+    );
 }
 
 /// 0x0070D268-0x0070D291: a placeable shown (+0x23C), active and interactive (+0x42C) is the hover; 0x0070D26E,
@@ -834,8 +869,8 @@ fn a_use_order_clears_the_users_commands_and_gives_a_use_object_with_the_action(
         },
     );
     let mut f = crate::scripting::delivery::functions(&mut world);
-    f.game.tables = Some(&crate::game::commands::queue::CommandsGda);
-    use_order(&mut f, door, user, 3);
+    f.game.tables = &crate::game::commands::queue::CommandsGda;
+    use_order(&mut f.game, door, user, 3);
     let commands = &world.orders(user).unwrap().commands;
     assert_eq!(commands.len(), 1);
     let command = commands.back().unwrap();
@@ -854,12 +889,17 @@ fn a_use_order_needs_an_object_and_a_creature_user() {
     let user = world.add(ObjectType::Creature, "u", "u", 0, Vec3::ZERO);
     let door = world.add(ObjectType::Placeable, "d", "d", 0, Vec3::new(1.0, 0.0, 0.0));
     use_order(
-        &mut crate::scripting::delivery::functions(&mut world),
+        &mut crate::scripting::delivery::functions(&mut world).game,
         u32::MAX,
         user,
         3,
     );
-    use_order(&mut crate::scripting::delivery::functions(&mut world), door, door, 3);
+    use_order(
+        &mut crate::scripting::delivery::functions(&mut world).game,
+        door,
+        door,
+        3,
+    );
     assert!(world.orders(user).unwrap().commands.is_empty());
     assert!(world.orders(door).unwrap().commands.is_empty());
 }
@@ -874,10 +914,10 @@ fn use_order_0x007f6550_skips_only_minus_one() {
     let mut world = World::default();
     let user = world.add(ObjectType::Creature, "u", "u", 0, Vec3::ZERO);
     let mut f = crate::scripting::delivery::functions(&mut world);
-    f.game.tables = Some(&crate::game::commands::queue::CommandsGda);
-    use_order(&mut f, crate::scripting::value::OBJECT_INVALID, user, 0);
+    f.game.tables = &crate::game::commands::queue::CommandsGda;
+    use_order(&mut f.game, crate::scripting::value::OBJECT_INVALID, user, 0);
     assert!(f.game.world.orders(user).unwrap().commands.is_empty());
-    use_order(&mut f, ANY_OTHER, user, 0);
+    use_order(&mut f.game, ANY_OTHER, user, 0);
     let commands = &world.orders(user).unwrap().commands;
     assert_eq!(commands.back().map(|c| c.objects.clone()), Some(vec![ANY_OTHER]));
 }

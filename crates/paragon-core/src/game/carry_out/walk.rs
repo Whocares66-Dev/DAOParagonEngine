@@ -271,7 +271,7 @@ pub(super) fn step_search<N>(
         Search::Regoal => true,
         Search::Retarget | Search::Repath | Search::Respot => false,
     };
-    let probe = (first && chooses).then(|| placement::safe_probe(cx.game.world, cx.game.tables(), object, false));
+    let probe = (first && chooses).then(|| placement::safe_probe(cx.game.world, cx.game.tables, object, false));
     if let Some(probe) = probe
         && let Some(g) = cx.game.world.walk_grid_of(object)
     {
@@ -431,7 +431,7 @@ fn request_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, goal:
         from: here.xy(),
         to: goal.xy(),
     };
-    let tables = cx.game.tables();
+    let tables = cx.game.tables;
     let answer = move_update::request_path(cx.game.world, tables, &cx.ctx, &mut w.search, call);
     if let Answer::Barred(barred) = &answer {
         let blocker = cx.game.world.path_blocker(object);

@@ -19,7 +19,7 @@ pub(super) fn script_run_logged(
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     let mut f = crate::scripting::delivery::functions(world);
-    f.game.tables = tables;
+    f.game.tables = tables.unwrap_or(&crate::game::NO_TABLES);
     let run = machine.run(&script, &mut f).is_ok();
     (run, machine.stack().to_vec(), f.game.printed().to_vec())
 }

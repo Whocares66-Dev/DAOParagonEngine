@@ -74,7 +74,7 @@ fn non_party(w: &mut World, tag: &str, at: Vec3) -> u32 {
 /// The script functions over `w` reading `tables`.
 fn functions_with<'a>(w: &'a mut World, tables: &'a dyn crate::world::game::Data) -> Functions<'a> {
     let mut f = functions(w);
-    f.game.tables = Some(tables);
+    f.game.tables = tables;
     f
 }
 
@@ -189,7 +189,7 @@ impl crate::world::game::Data for SlotGrid {
 fn moves(w: &mut World, follower: u32) -> bool {
     let leader = w.hero();
     let f = crate::world::game::human_spaces(w);
-    should_move(f.game.world, f.game.tables(), follower, leader, 0)
+    should_move(f.game.world, f.game.tables, follower, leader, 0)
 }
 
 /// A move to a location, not the player's, to the origin.

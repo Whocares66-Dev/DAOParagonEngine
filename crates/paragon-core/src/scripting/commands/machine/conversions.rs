@@ -116,7 +116,7 @@ mod tests {
             event: spawn,
             script: None,
         });
-        let done = dispatch(&mut world, &mut scripts, None);
+        let done = dispatch(&mut world, &mut scripts, &crate::game::NO_TABLES);
         assert!(done.ran.iter().all(|r| r.3.is_ok()), "{:?}", done.ran);
         assert_eq!(done.log, ["2", "0"]);
         // The host takes the first command: the animation, with its arguments as given.

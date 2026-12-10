@@ -17,6 +17,7 @@
 //! the load screen is up, then a slot inside its kind's bounds ([`load_game_message`]); a quick load of slot -1 is the
 //! proxy's Resume ([`resume_game`]), which loads the last game played or the newest save.
 
+use crate::game::Game;
 use crate::scripting::events::EventData;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
@@ -200,13 +201,13 @@ pub fn module_presave_event(world: &World) -> Option<EventData> {
 
 /// The module told a save begins ([`module_presave_event`]), its script run inside the call (`AIMaster::DeliverNow`
 /// 0x0064AD80), so what it changes is in the save. Whether it was raised.
-pub fn raise_module_presave(f: &mut crate::scripting::commands::Functions<'_>) -> bool {
-    let Some(e) = module_presave_event(f.game.world) else {
+pub fn raise_module_presave(game: &mut Game<'_>) -> bool {
+    let Some(e) = module_presave_event(game.world) else {
         return false;
     };
     let module = e.target;
-    if let Err(error) = f.run_on_object(module, e) {
-        f.game.print(format!("MODULE_PRESAVE: {error}"));
+    if let Err(error) = crate::scripting::delivery::run_on_object(game, module, e) {
+        game.print(format!("MODULE_PRESAVE: {error}"));
     }
     true
 }

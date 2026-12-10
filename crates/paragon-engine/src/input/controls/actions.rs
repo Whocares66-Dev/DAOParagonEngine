@@ -19,8 +19,8 @@ impl<'a> ClickHost<'a> {
 }
 
 impl paragon_core::gui::explore_actions::ActionHost for ClickHost<'_> {
-    fn data(&self) -> Option<&dyn paragon_core::world::game::Data> {
-        Some(&self.data)
+    fn data(&self) -> &dyn paragon_core::world::game::Data {
+        &self.data
     }
 
     fn has_conversation(&self, creature: u32) -> bool {
@@ -46,7 +46,7 @@ pub(crate) fn act_on(
         world.get(target).map_or("?", |o| o.tag.as_str())
     );
     crate::scripting::with_world_functions(world, install, cache, talks, |f| {
-        paragon_core::gui::explore_actions::perform_action_on_target(f, target, kind, false);
+        paragon_core::gui::explore_actions::perform_action_on_target(&mut f.game, target, kind, false);
     });
 }
 

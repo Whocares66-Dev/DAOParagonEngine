@@ -70,7 +70,7 @@ pub trait Scripts {
     /// object's effects (`CCObject::SetActive` 0x00698CD0, `SetVisible` 0x0069A950, `ResumeEffects` 0x006978F0) reads
     /// the tables. A host with no install (a test's) runs it over the world alone, with no tables or scripts.
     fn with_game(&mut self, world: &mut World, rule: &mut dyn FnMut(&mut crate::game::Game<'_>)) {
-        rule(&mut crate::scripting::delivery::functions(world).game);
+        rule(&mut crate::game::Game::bare(world));
     }
 }
 

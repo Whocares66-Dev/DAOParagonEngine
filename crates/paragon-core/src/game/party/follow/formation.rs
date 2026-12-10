@@ -154,13 +154,13 @@ pub(crate) fn would_be_location(
         Ok(slot) if slot < SLOTS => {
             let ground = ground.filter(|_| in_area(game.world, follower)); // `movement` tested at 0x0076068E
             let spot = would_be(game.world, leader, slot, arrival, ground)?;
-            Some(match area_grid(game.world, game.tables(), follower) {
+            Some(match area_grid(game.world, game.tables, follower) {
                 Some(data) if arrival => arrival_reach(game, data, leader, follower, spot, leader_at),
                 _ => spot,
             })
         }
         _ => Some(
-            area_grid(game.world, game.tables(), leader)
+            area_grid(game.world, game.tables, leader)
                 .and_then(|data| safe_place(game, data, follower, leader_at, 0.0, PAST_SLOTS_SAFE_REACH))
                 .unwrap_or(leader_at),
         ),
@@ -213,7 +213,7 @@ pub fn jump_spot(game: &mut Game<'_>, mover: u32, target: u32) -> Option<(Vec3, 
         // target's orientation (+0x130, `Vector3::Scale3` 0x008D8B00 at 0x007A3D73) from its place, facing it.
         _ => {
             return Some(facing_target(
-                at + orientation * reach::per_space(game.world, game.tables(), mover),
+                at + orientation * reach::per_space(game.world, game.tables, mover),
             ));
         }
     }
@@ -232,7 +232,7 @@ pub fn jump_spot(game: &mut Game<'_>, mover: u32, target: u32) -> Option<(Vec3, 
     let way = Vec3::X.rotate_about_axis(Vec3::Z, radians);
     // Both personal spaces (slot 0x9C of the target at 0x007A3E73, then the mover's at 0x007A3E83, `FADD` at
     // 0x007A3E85).
-    let away = reach::per_space(game.world, game.tables(), target) + reach::per_space(game.world, game.tables(), mover);
+    let away = reach::per_space(game.world, game.tables, target) + reach::per_space(game.world, game.tables, mover);
     // `Vector3::Scale3` (0x008D8B00 at 0x007A3E9F) added to the target's place (`ADDPS` at 0x007A3EB5).
     Some(facing_target(way * away + at))
 }
@@ -284,7 +284,7 @@ pub fn place_in_party_formation(game: &mut Game<'_>, creature: u32, controlled: 
     let slot = usize::try_from(slot_raw(world, creature, controlled)).unwrap_or(SLOTS); // CALL 0x00631D90 at 0x006AA47B
     let offset = slot_offset(slot, true, world.party_state().follow.swapped);
     let mut spot = slot_offset_location(offset, leader_at, orientation);
-    let Some(data) = area_grid(world, game.tables(), creature) else {
+    let Some(data) = area_grid(world, game.tables, creature) else {
         return Some(spot); // slot 0xA0 at 0x006AA49C
     };
     if let Some(free) = data.free_formation_spot(spot, leader_at) {
@@ -310,7 +310,7 @@ fn in_area(world: &World, o: u32) -> bool {
 /// creatureCheck 1), from radius `min` out to `max`: the point it writes, found or where the search stopped; none where
 /// it writes nothing.
 fn safe_place(game: &Game<'_>, data: &dyn Data, follower: u32, at: Vec3, min: f32, max: f32) -> Option<Vec3> {
-    let probe = placement::safe_probe(game.world, game.tables(), follower, true);
+    let probe = placement::safe_probe(game.world, game.tables, follower, true);
     match data.safe_search_beyond(at, min, max, &probe)? {
         placement::SafeSearch::Found(p) | placement::SafeSearch::Stopped(p) => Some(p),
         _ => None,
@@ -355,7 +355,6 @@ pub fn arrival_reach(
     if data.walk_straight(spot, leader_at, game.world.pathfinder_mover()) != Some(false) {
         return spot; // JNZ 0x007607D2 at 0x0076076D
     }
-    let away =
-        reach::per_space(game.world, game.tables(), leader) + reach::per_space(game.world, game.tables(), follower);
+    let away = reach::per_space(game.world, game.tables, leader) + reach::per_space(game.world, game.tables, follower);
     safe_place(game, data, follower, leader_at, away, ARRIVAL_SAFE_REACH).unwrap_or(spot)
 }

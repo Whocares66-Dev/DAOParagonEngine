@@ -324,9 +324,9 @@ impl crate::world::game::Data for Walled {
 /// The hero's controller as it stands under `host` after one more `UpdateControllerExtents`.
 fn grown(world: &mut World, host: &Walled, hero: u32) -> Controller {
     let mut f = crate::scripting::delivery::functions(world);
-    f.game.tables = Some(host);
+    f.game.tables = host;
     update_controller_extents(&mut f.game, hero);
-    controller_of(f.game.world, f.game.tables(), hero)
+    controller_of(f.game.world, f.game.tables, hero)
 }
 
 /// Whenever a creature with a controller is updated where nothing overlaps its capsule, the creature's controller

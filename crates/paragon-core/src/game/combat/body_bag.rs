@@ -73,7 +73,7 @@ pub(crate) fn spawn_body_bag(game: &mut Game<'_>, creature: u32, force: bool) {
     if !crate::game::combat::is_creature(game.world, creature) {
         return;
     }
-    if decay::behaviour(game.world, game.tables(), creature) == decay::BEHAVIOUR_SHORT_DELAY {
+    if decay::behaviour(game.world, game.tables, creature) == decay::BEHAVIOUR_SHORT_DELAY {
         decay::set_decay_delay(game.world, creature, 1000.0);
     }
     let world = &mut *game.world;
@@ -100,7 +100,7 @@ pub(crate) fn spawn_body_bag(game: &mut Game<'_>, creature: u32, force: bool) {
     let (area, position, orientation) = (place.area, place.position, place.orientation);
     let bag = if recorded == OBJECT_INVALID {
         let file = format!("{BODY_BAG}.utp");
-        if let Some(t) = game.tables().object_template(&file) {
+        if let Some(t) = game.tables.object_template(&file) {
             let tag = if t.tag.is_empty() { BODY_BAG } else { t.tag.as_str() };
             let bag = game.world.add(ObjectType::Placeable, tag, BODY_BAG, area, position);
             if let Some(b) = game.world.activity_mut(bag) {
@@ -121,7 +121,7 @@ pub(crate) fn spawn_body_bag(game: &mut Game<'_>, creature: u32, force: bool) {
                 game.world
                     .set_object_field(bag, key, crate::world::state::record::Value::Int(v));
             }
-            let d = game.tables();
+            let d = game.tables;
             d.with_template_fields(&file, &mut |s| {
                 crate::world::objects::placeable::saved::read_fields(game, bag, s);
             });

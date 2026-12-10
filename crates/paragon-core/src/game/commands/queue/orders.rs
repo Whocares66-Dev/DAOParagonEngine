@@ -70,9 +70,7 @@ pub(crate) fn queue_index(index: i32) -> usize {
 /// 0x007420F0). The drive (0x007A8C20) and the move update's answer ([`filter_move_result`])
 /// ask it.
 pub(crate) fn move_blocked_by_hold_position(world: &World, tables: &dyn Data, object: u32) -> bool {
-    if queries::effects_flags(world, Some(tables), object) & crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED
-        != 0
-    {
+    if queries::effects_flags(world, tables, object) & crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED != 0 {
         return true;
     }
     let Some(command) = world.orders(object).and_then(|o| o.current.as_ref()) else {

@@ -54,10 +54,10 @@ fn a_turn_is_done_within_a_degree_and_fails_disabled_over_it() {
     ];
     for (case, is_held, facing, way, run) in cases {
         let mut f = crate::scripting::delivery::functions(&mut w);
-        f.game.tables = Some(&disabled);
+        f.game.tables = &disabled;
         let c = if is_held { held } else { me };
         assert_eq!(
-            turn_toward_run(f.game.world, f.game.tables(), c, way, facing),
+            turn_toward_run(f.game.world, f.game.tables, c, way, facing),
             run,
             "{case}"
         );
@@ -108,7 +108,7 @@ fn a_turn_to_an_object_aims_at_its_strike_point_unless_ranged() {
             Owner::Placeable => w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO),
         };
         let mut f = crate::scripting::delivery::functions(&mut w);
-        f.game.tables = Some(&PLAIN);
+        f.game.tables = &PLAIN;
         assert_eq!(turn_goal(&mut f.game, o, target), goal, "{case}");
     }
 }
@@ -145,7 +145,7 @@ fn a_turns_way_is_the_unit_way_to_its_goal() {
     let held = armed(&mut w, area, FLAGGED, None);
     let disabled = Kinds { flags: TURN_FLAG };
     let mut f = crate::scripting::delivery::functions(&mut w);
-    f.game.tables = Some(&disabled);
+    f.game.tables = &disabled;
     let on = turn_to_point_way(here, here);
     let target = f
         .game
@@ -164,7 +164,7 @@ fn a_turns_way_is_the_unit_way_to_its_goal() {
     ];
     for (case, c, way, facing, run) in runs {
         assert_eq!(
-            turn_toward_run(f.game.world, f.game.tables(), c, way, facing.to_angle()),
+            turn_toward_run(f.game.world, f.game.tables, c, way, facing.to_angle()),
             run,
             "{case}"
         );

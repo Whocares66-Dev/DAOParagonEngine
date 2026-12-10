@@ -27,14 +27,14 @@ pub fn use_spot(
     // the field), else the constructor's 0.
     let interact = target_place.interaction_radius;
     let data = crate::scripting::install_data::InstallData::new(install, None);
-    let door = paragon_core::world::objects::door::is_door(world, Some(&data), target);
+    let door = paragon_core::world::objects::door::is_door(world, &data, target);
     let ring = paragon_core::ai::pathfinding::UseRing {
         personal_space,
         interact,
         door,
         area_transition: paragon_core::game::combat::attack::line_of_sight::has_los_mask(world, target),
         retry,
-        circle: paragon_core::world::doors::use_circle_radius(Some(&data), world.placeable(target), personal_space),
+        circle: paragon_core::world::doors::use_circle_radius(&data, world.placeable(target), personal_space),
     };
     let facing = facing_direction(target_place.facing());
     let state = world.placeable(target).map_or(0, Placeable::state);

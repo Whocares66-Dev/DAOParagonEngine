@@ -172,7 +172,7 @@ fn hover(
         let data = crate::scripting::install_data::InstallData::new(&install.0, None);
         paragon_core::world::interact::update_hover_object(
             rules::rules(access.p0()),
-            Some(&data),
+            &data,
             selected,
             before,
             under.object(),
@@ -190,7 +190,7 @@ fn hover(
 /// 0x006A52C0).
 pub(crate) fn creature_can_glow(w: &paragon_core::world::World, install: &paragon_assets::Index, id: u32) -> bool {
     let data = crate::scripting::install_data::InstallData::new(install, None);
-    paragon_core::world::interact::creature_can_glow(w, Some(&data), id)
+    paragon_core::world::interact::creature_can_glow(w, &data, id)
 }
 
 /// `UpdateGlow` (0x006965E0) of an object, as the colour its slot 0x1B8 gives: black for none.
@@ -231,7 +231,7 @@ fn colour_of(
         }
         paragon_core::world::state::object::ObjectType::Creature => {
             // Slot 0x1A4 is true for a creature. Slot 0x1B8, `set_glow` (0x006A1B80), never gets level 2 from it.
-            let can = paragon_core::world::interact::creature_can_glow(w, Some(data), id);
+            let can = paragon_core::world::interact::creature_can_glow(w, data, id);
             let level = update_glow(w.placeable(id), can, true, marks);
             // The cached attribute (+0x4E8), as `SetGlow` reads it: not the relation to the controlled creature.
             paragon_core::world::interact::set_glow(level, paragon_core::gui::explore_actions::is_hostile(w, id))
@@ -601,7 +601,7 @@ mod tests {
         let mut w = paragon_core::world::World::default();
         let id = w.add(ObjectType::Creature, "c", "c", 1, paragon_core::math::Vec3::ZERO);
         w.model_state_mut(id).unwrap().shown_in_room = true;
-        assert!(creature_can_glow(&w, None, id));
+        assert!(creature_can_glow(&w, &paragon_core::game::NO_TABLES, id));
         let o = w.placeable(id);
         let on = GlowMarks {
             key: true,

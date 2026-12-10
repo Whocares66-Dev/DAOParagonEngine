@@ -46,7 +46,7 @@ fn make_pooled(w: &mut World, c: u32) {
 /// `act` on the world's game, with [`Behaviours`] for tables.
 fn on_game(w: &mut World, act: impl FnOnce(&mut Game<'_>)) {
     let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = Some(&Behaviours);
+    f.game.tables = &Behaviours;
     act(&mut f.game);
 }
 
@@ -69,7 +69,7 @@ fn corpse(w: &mut World, appearance: i32) -> u32 {
 
 fn run(w: &mut World, seconds: f32, n: usize) {
     let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = Some(&Behaviours);
+    f.game.tables = &Behaviours;
     for _ in 0..n {
         f.game.world.clock_mut().now += f64::from(seconds);
         decay_corpses(&mut f, seconds);
@@ -604,7 +604,7 @@ fn decay_corpse_adds_the_bags_interactive_effect_once_when_it_shows_one() {
     w.interface_mut().loot_shimmer = false;
     let step_with = |w: &mut World, c: u32| {
         let mut f = crate::scripting::delivery::functions(w);
-        f.game.tables = Some(&Lootable);
+        f.game.tables = &Lootable;
         step(&mut f.game, c, false);
     };
     let hold = |w: &mut World, bag: u32| {

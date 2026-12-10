@@ -97,7 +97,7 @@ fn run(w: &mut World, caller: u32, command: u16, args: &[Value], data: Option<&d
     machine.caller = caller;
     let mut f = crate::scripting::delivery::functions(w);
     if data.is_some() {
-        f.game.tables = data;
+        f.game.tables = data.unwrap_or(&crate::game::NO_TABLES);
     }
     machine.run(&script, &mut f).unwrap();
     machine.stack().to_vec()
@@ -144,9 +144,9 @@ pub(super) fn set_entry(w: &mut World, c: u32, i: i32, row: [i32; 5]) {
 pub(super) fn send(w: &mut World, c: u32, text: &str) -> bool {
     let data = tables();
     let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = Some(&data);
+    f.game.tables = &data;
     screen::message(
-        &mut f,
+        &mut f.game,
         c,
         &format!("{}.{text}", screen::TOKEN),
         &mut |_, _: &mut ItemDisplay| {},

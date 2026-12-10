@@ -96,7 +96,7 @@ pub fn perform_ability(
     selected: Option<u32>,
 ) {
     let performed = crate::scripting::with_world_functions(world, install, cache, talks, |f| {
-        handle_message_perform_ability_message(f, ability, caster, item, force_self, selected)
+        handle_message_perform_ability_message(&mut f.game, ability, caster, item, force_self, selected)
     });
     let (choice, target_type) = match performed {
         PerformAbility::NoTargetType => return,
@@ -259,7 +259,7 @@ fn use_ability(
     point: Option<Vec3>,
 ) {
     let order = crate::scripting::with_world_functions(world, install, cache, talks, |f| {
-        paragon_core::input::aim::use_ability(f, ability, caster, item, target, point.core())
+        paragon_core::input::aim::use_ability(&mut f.game, ability, caster, item, target, point.core())
     });
     info!("use ability {ability} of {caster} at {target} {point:?}: {order:?}");
 }
@@ -358,7 +358,7 @@ fn aim_area(
                 centre: mark.at.core(),
                 direction: placed.direction.unwrap_or_default(),
             };
-            let inside = paragon_core::gui::explore_targeting::mark_aimed_area(w, good, &aimed, query, Some(&data));
+            let inside = paragon_core::gui::explore_targeting::mark_aimed_area(w, good, &aimed, query, &data);
             Some((mark, inside))
         })
         .unzip();

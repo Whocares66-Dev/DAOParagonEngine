@@ -72,7 +72,7 @@ pub fn ambient_branch(world: &World, id: u32) -> bool {
 pub fn ambient(
     world: &mut World,
     scripts: &mut dyn crate::scripting::events::Scripts,
-    data: Option<&dyn crate::world::game::Data>,
+    data: &dyn crate::world::game::Data,
     id: u32,
     frame_ms: f32,
     done: &mut crate::scripting::events::Dispatched,

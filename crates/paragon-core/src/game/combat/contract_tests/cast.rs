@@ -300,7 +300,7 @@ fn a_cast_impacts_object_1_is_the_item_only_for_an_item_ability() {
         assert_eq!(next_event(&mut w).data.get(ITEM), object, "{case}: an arrival's");
         w.creature_data_mut(caster).cast = filled(target);
         let mut f = crate::scripting::delivery::functions(&mut w);
-        f.game.tables = data;
+        f.game.tables = data.unwrap_or(&crate::game::NO_TABLES);
         cast_impact(&mut f.game, caster);
         assert_eq!(
             next_event(&mut w).data.get(ITEM),
@@ -689,7 +689,7 @@ fn a_use_with_no_cast_clip_queues_cast_impact_from_the_record() {
     assert_eq!(q.event.data.objects(), [caster, OBJECT_INVALID, target]);
     assert_eq!(q.event.data.get(AT), Vec3::new(10.0, 0.0, 0.0));
     cast_impact(&mut crate::scripting::delivery::functions(&mut w).game, caster);
-    let done = crate::scripting::events::dispatch(&mut w, &mut scripts, None);
+    let done = crate::scripting::events::dispatch(&mut w, &mut scripts, &crate::game::NO_TABLES);
     assert_eq!(
         done.ran.iter().map(|r| (r.0.as_str(), r.1)).collect::<Vec<_>>(),
         [(ABILITY_CORE, caster)]

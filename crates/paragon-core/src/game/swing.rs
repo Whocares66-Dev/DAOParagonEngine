@@ -6,6 +6,7 @@
 use crate::game::carrier::Blend;
 use crate::math::Vec3;
 use crate::world::World;
+use crate::world::game::Data;
 
 pub mod carry_out;
 
@@ -66,15 +67,15 @@ pub struct AttackOrder {
 /// `HasRangedWeapon` 0x006A2AD0 at 0x0074304B, the range at 0x0074305D) and its spaces with it
 /// ([`AttackOrder::spaces`]). The sub-actions' data is a fresh `CDataArrays` each (0x007430D6, 0x00743162) or the
 /// command's copied (0x00743209), allocations that fail only out of memory.
-pub fn attack_start(f: &crate::scripting::commands::Functions<'_>, attacker: u32, target: u32) -> Option<AttackOrder> {
-    if f.game.world.get(attacker)?.kind != crate::world::state::object::ObjectType::Creature {
+pub fn attack_start(world: &World, tables: &dyn Data, attacker: u32, target: u32) -> Option<AttackOrder> {
+    if world.get(attacker)?.kind != crate::world::state::object::ObjectType::Creature {
         return None;
     }
-    f.game.world.get(target)?;
-    let ranged = crate::game::items::equipment::ranged_attack_range(f.game.world, f.game.tables(), attacker);
+    world.get(target)?;
+    let ranged = crate::game::items::equipment::ranged_attack_range(world, tables, attacker);
     let spaces = match ranged {
-        Some(_) => crate::game::combat::attack::reach::ranged_spaces(f.game.world, f.game.tables(), attacker, target),
-        None => crate::game::combat::attack::reach::per_space(f.game.world, f.game.tables(), attacker),
+        Some(_) => crate::game::combat::attack::reach::ranged_spaces(world, tables, attacker, target),
+        None => crate::game::combat::attack::reach::per_space(world, tables, attacker),
     };
     Some(AttackOrder { target, ranged, spaces })
 }

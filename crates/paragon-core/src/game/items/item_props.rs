@@ -102,7 +102,7 @@ fn property_effect(world: &mut World, tables: &dyn Data, creator: u32, id: i32, 
     } else if scaling.eq_ignore_ascii_case("float1") {
         floats[1] *= power as f32;
     }
-    let mut e = record::new_effect(world, Some(tables), kind, creator);
+    let mut e = record::new_effect(world, tables, kind, creator);
     e.duration_type = DURATION_EQUIPPED;
     let [float0, float1] = floats;
     e.script.set(PROPERTY_INT0, itemprps::int0(tables, id));
@@ -132,12 +132,12 @@ fn apply_item_property(game: &mut Game<'_>, wearer: u32, item: u32, outer: u32, 
     else {
         return;
     };
-    match itemprps::ip_type(game.tables(), id) {
+    match itemprps::ip_type(game.tables, id) {
         IP_PASSIVE => {
             // The effect's id, or -1 where the row makes none (0x007594BC, 0x007594C7, reached from the Effect == 0
             // jump at 0x007592C7 too), goes to SetPropertyEffectId: a stale id from an earlier application is
             // overwritten.
-            let effect = property_effect(game.world, game.tables(), outer, id, power);
+            let effect = property_effect(game.world, game.tables, outer, id, power);
             let effect_id = effect.as_ref().map_or(-1, |e| e.id);
             if let Some(i) = game.world.item_mut(item) {
                 let n = i.props.properties.len();

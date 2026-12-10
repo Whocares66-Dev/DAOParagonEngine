@@ -60,7 +60,7 @@ const GUI_ROW: i32 = 15;
 
 /// A row's value as the exe reads it: `GetGlobalFloat(row, Value, 0.0)` truncated to an int.
 fn row_ms(data: &dyn Data, row: i32) -> i32 {
-    crate::global_float(Some(data), row, GLOBAL_VALUE_COLUMN, 0.0) as i32
+    crate::global_float(data, row, GLOBAL_VALUE_COLUMN, 0.0) as i32
 }
 
 /// The row's value the countdown starts from: mode 3 (GUI) first, then party membership, then hostility to the

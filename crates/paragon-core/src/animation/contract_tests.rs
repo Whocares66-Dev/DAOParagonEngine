@@ -1195,7 +1195,7 @@ mod gog_events {
         for (id, text) in [(39, "  Hood\t"), (40, "\nHood "), (39, ""), (40, " NéckM1 ")] {
             w.ecs_mut().resource_mut::<ClipEvents>().raise(event(c, id, text));
         }
-        hand_out_to(&mut crate::scripting::delivery::functions(&mut w), &mut body, c);
+        hand_out_to(&mut crate::scripting::delivery::functions(&mut w).game, &mut body, c);
         let nodes: Vec<_> = body
             .calls
             .iter()
@@ -1231,12 +1231,12 @@ mod gog_events {
             .resource_mut::<ClipEvents>()
             .raise(event(b, 39, "not a creature"));
         let mut f = crate::scripting::delivery::functions(&mut w);
-        hand_out_to(&mut f, &mut body, b);
+        hand_out_to(&mut f.game, &mut body, b);
         assert_eq!(body.calls, [(b, "blend", "draw_sword".to_owned())]);
         assert_eq!(f.game.world.ecs().resource::<ClipEvents>().waiting(), 1);
-        hand_out_to(&mut f, &mut body, b);
+        hand_out_to(&mut f.game, &mut body, b);
         assert_eq!(body.calls.len(), 1);
-        hand_out_to(&mut f, &mut body, a);
+        hand_out_to(&mut f.game, &mut body, a);
         assert_eq!(body.calls[1], (a, "hide", "hood".to_owned()));
         assert_eq!(f.game.world.ecs().resource::<ClipEvents>().waiting(), 0);
     }
@@ -1253,11 +1253,11 @@ mod gog_events {
             .resource_mut::<ClipEvents>()
             .raise(event(u32::MAX, 39, "gone"));
         w.set_paused(true);
-        hand_out_clip_events(&mut crate::scripting::delivery::functions(&mut w), &mut body);
+        hand_out_clip_events(&mut crate::scripting::delivery::functions(&mut w).game, &mut body);
         assert_eq!(w.ecs().resource::<ClipEvents>().waiting(), 2);
         assert!(body.calls.is_empty());
         w.set_paused(false);
-        hand_out_clip_events(&mut crate::scripting::delivery::functions(&mut w), &mut body);
+        hand_out_clip_events(&mut crate::scripting::delivery::functions(&mut w).game, &mut body);
         assert_eq!(w.ecs().resource::<ClipEvents>().waiting(), 0);
     }
 

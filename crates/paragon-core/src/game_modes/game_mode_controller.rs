@@ -47,8 +47,8 @@ pub trait FrameHost {
     /// (`CCPlaceable::ShouldShowInteractiveEffect` 0x0074E940) reads its state's primary action from the placeable
     /// state table (`GameModes::ClearType2EffectVisualsInArea` 0x007F2FF0). A host with no tables has every placeable
     /// answer false there, so no placeable's marker is stopped.
-    fn data(&self) -> Option<&dyn crate::world::game::Data> {
-        None
+    fn data(&self) -> &dyn crate::world::game::Data {
+        &crate::game::NO_TABLES
     }
 }
 

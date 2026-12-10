@@ -19,7 +19,7 @@ pub const TURN_DISABLED: i32 = crate::game::combat::ability::DISABLED;
 
 /// Whether the creature's effects forbid its turn to face (`TurnToward`, asked only when the angle is over a degree).
 fn turn_disabled(world: &World, tables: &dyn Data, object: u32) -> bool {
-    queries::effects_flags(world, Some(tables), object) & FLAG_TURN_DISABLED != 0
+    queries::effects_flags(world, tables, object) & FLAG_TURN_DISABLED != 0
 }
 
 /// The angle within which `CSSubActionHandler::TurnToward` (0x007A51F0) is done, degrees: the float 1.0 at 0x00B596AC,
@@ -88,7 +88,7 @@ pub fn turn_goal(game: &mut Game<'_>, owner: u32, target: u32) -> Option<Vec3> {
     }
     let here = place.position;
     let there = game.world.place(target)?.position;
-    if crate::game::items::equipment::ranged_attack_range(game.world, game.tables(), owner).is_some() {
+    if crate::game::items::equipment::ranged_attack_range(game.world, game.tables, owner).is_some() {
         Some(there)
     } else {
         Some(melee_ring::striking_point(game.world, target, here))
@@ -147,7 +147,7 @@ pub fn attack_pending_turn(game: &mut Game<'_>, owner: u32, target: u32) -> Resu
     if !crate::game::combat::is_creature(game.world, owner) {
         return Err(crate::game::commands::INVALID_DATA);
     }
-    let flags = queries::effects_flags(game.world, Some(game.tables()), owner);
+    let flags = queries::effects_flags(game.world, game.tables, owner);
     if flags & (FLAG_SWING_DISABLED | FLAG_TURN_DISABLED) != 0 {
         return Err(crate::game::combat::ability::DISABLED);
     }

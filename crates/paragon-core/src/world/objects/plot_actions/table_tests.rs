@@ -114,7 +114,7 @@ fn load_army_infos_from_gda_0x006fda30_the_scripts_see_the_loaded_list() {
     let script = std::sync::Arc::new(Script::assemble("count", ops));
     let mut machine = Machine::default();
     let mut f = crate::scripting::delivery::functions(&mut w);
-    f.game.tables = Some(&defines);
+    f.game.tables = &defines;
     machine.run(&script, &mut f).unwrap();
     assert_eq!(local(&w, target, "count"), ARMY_INFO_DEFAULT_COUNT);
     assert_eq!(w.plots().actions.table, [(4, 1)]);

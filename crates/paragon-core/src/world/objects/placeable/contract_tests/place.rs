@@ -291,7 +291,7 @@ fn set_facing_angle_keeps_the_target_and_begins_the_turn() {
     assert_eq!(w.place(p).unwrap().facing(), before, "unchanged until an update");
     let (mut w, p) = turned(10.0, 50.0);
     placeable_set_facing_angle(&mut w, p, 120.0);
-    placeable_update_turn(&mut w, Some(&turn_rate(0.0)), p, 0.1);
+    placeable_update_turn(&mut w, &turn_rate(0.0), p, 0.1);
     assert!(
         (w.place(p).unwrap().facing() - 120.0).abs() < 1e-3,
         "the later target replaces the earlier"
@@ -350,7 +350,12 @@ fn a_placeable_turns_at_its_rate_the_nearer_way_to_its_target() {
             placeable_set_facing_angle(&mut w, p, to);
         }
         let table = case.rate.map(turn_rate);
-        placeable_update_turn(&mut w, table.as_ref().map(|t| t as &dyn Data), p, case.dt);
+        placeable_update_turn(
+            &mut w,
+            table.as_ref().map_or(&crate::game::NO_TABLES as &dyn Data, |t| t),
+            p,
+            case.dt,
+        );
         assert!(
             (w.place(p).unwrap().facing() - case.facing).abs() < 1e-3,
             "{}: {}",
@@ -360,7 +365,7 @@ fn a_placeable_turns_at_its_rate_the_nearer_way_to_its_target() {
         assert_eq!(turning(&w, p), case.still, "{}", case.name);
     }
     let (mut w, p) = turned(0.0, f32::NAN);
-    placeable_update_turn(&mut w, Some(&turn_rate(90.0)), p, 0.1);
+    placeable_update_turn(&mut w, &turn_rate(90.0), p, 0.1);
     assert!(!turning(&w, p), "a NaN angle left ends the turn");
 }
 

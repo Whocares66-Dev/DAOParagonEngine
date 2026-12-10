@@ -85,7 +85,7 @@ const DEFAULT_SOUND_SET_COLUMN: &str = "Default_Sound_Set";
 /// own row (+0x58) is the one it was made with (+0x5A, `original`): the creature's default sound set (+0x988) again
 /// (0x006BE021 to 0x006BE02C, `SetSoundSet` without `default`); another row: its apr_base `Default_Sound_Set`, where
 /// the table has one (0x006BE063 to 0x006BE08A).
-pub fn rebuild_sound_set(world: &mut World, data: Option<&dyn Data>, creature: u32, original: i32) {
+pub fn rebuild_sound_set(world: &mut World, data: &dyn Data, creature: u32, original: i32) {
     let (Some(c), Some(model)) = (world.creature(creature), world.model_state(creature)) else {
         return;
     };
@@ -93,7 +93,7 @@ pub fn rebuild_sound_set(world: &mut World, data: Option<&dyn Data>, creature: u
     let set = if row == original {
         (c.voice.sound_set != c.voice.default_sound_set).then(|| c.voice.default_sound_set.clone())
     } else {
-        data.and_then(|d| d.m2da_string(crate::TABLE_APPEARANCE, DEFAULT_SOUND_SET_COLUMN, row, ""))
+        data.m2da_string(crate::TABLE_APPEARANCE, DEFAULT_SOUND_SET_COLUMN, row, "")
             .filter(|set| set != &c.voice.sound_set)
     };
     if let Some(set) = set

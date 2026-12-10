@@ -51,7 +51,7 @@ fn get_string_by_string_id(
     ));
     let mut machine = Machine::default();
     let mut functions = crate::scripting::delivery::functions(&mut w);
-    functions.game.tables = data;
+    functions.game.tables = data.unwrap_or(&crate::game::NO_TABLES);
     let result = machine.run(&script, &mut functions).map_err(|e| e.to_string());
     (result, machine.stack().to_vec())
 }
@@ -111,7 +111,7 @@ fn clear_ability_list_run(w: &mut crate::world::World, cells: &[Value]) -> (bool
     let mut machine = Machine::default();
     machine.caller = w.hero();
     let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = Some(&CLEAR_ROWS);
+    f.game.tables = &CLEAR_ROWS;
     let ran = machine.run(&script, &mut f);
     (ran.is_ok(), machine.stack().to_vec())
 }

@@ -237,7 +237,7 @@ impl Functions<'_> {
         let tag = m.pop_string()?;
         let count = crate::game::items::inventory::held_by_tag(self.game.world, o, &tag)
             .into_iter()
-            .map(|i| crate::game::items::inventory::count_of(self.game.world, self.game.tables(), i))
+            .map(|i| crate::game::items::inventory::count_of(self.game.world, self.game.tables, i))
             .sum();
         m.push(Value::Int(count));
         Ok(())

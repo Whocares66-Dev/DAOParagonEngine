@@ -144,7 +144,7 @@ impl FrameHost for ModeHost<'_> {
         .end_cutscene(world);
     }
 
-    fn data(&self) -> Option<&dyn paragon_core::world::game::Data> {
-        Some(self.data)
+    fn data(&self) -> &dyn paragon_core::world::game::Data {
+        self.data
     }
 }

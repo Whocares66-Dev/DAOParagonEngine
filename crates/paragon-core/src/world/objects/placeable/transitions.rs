@@ -18,8 +18,7 @@ const DEAD_REMOVAL_DELAY_MS: i32 = 3000;
 
 /// A placeable's row for a state (its current one by default): none where the tables or its type's state table are not
 /// at hand.
-pub(crate) fn state_row(world: &World, data: Option<&dyn Data>, o: u32, state: Option<i32>) -> Option<StateRow> {
-    let data = data?;
+pub(crate) fn state_row(world: &World, data: &dyn Data, o: u32, state: Option<i32>) -> Option<StateRow> {
     world.get(o)?;
     let state = state.unwrap_or_else(|| state_of(world.placeable(o)));
     data.placeable_state(world.model_state(o)?.appearance, state)
@@ -34,7 +33,7 @@ pub fn state_of(placeable: Option<&Placeable>) -> i32 {
 /// `CCPlaceable::GetAction` (slot +0x100, 0x0074C720): the action its current state offers, `index` 0 or 1, 0 with no
 /// state table. A Destroy (4) reads as none on a plot object (0x0074C744): a plot placeable cannot be destroyed by a
 /// click.
-pub fn placeable_action(world: &World, data: Option<&dyn Data>, o: u32, index: usize) -> i32 {
+pub fn placeable_action(world: &World, data: &dyn Data, o: u32, index: usize) -> i32 {
     let action = state_row(world, data, o, None).map_or(0, |row| row.action(index));
     action_unless_plot(world.standing(o), action)
 }
@@ -48,8 +47,8 @@ pub fn action_unless_plot(standing: Option<&crate::world::state::standing::Stand
 
 /// Whether a placeable's type is removed once it is dead (`IsRemovedWhenDead` 0x0074D1B0:
 /// `placeable_types.RemoveWhenDead`).
-pub(crate) fn removed_when_dead(data: Option<&dyn Data>, appearance: i32) -> bool {
-    data.and_then(|d| d.m2da_int(PLACEABLE_TYPES, "RemoveWhenDead", appearance, ""))
+pub(crate) fn removed_when_dead(data: &dyn Data, appearance: i32) -> bool {
+    data.m2da_int(PLACEABLE_TYPES, "RemoveWhenDead", appearance, "")
         .unwrap_or(0)
         != 0
 }
@@ -65,13 +64,13 @@ pub fn is_usable_now(placeable: Option<&Placeable>, standing: &crate::world::sta
 /// load over the 0 `InitFields` (0x0074EA90, 0x0074ED29) set. The byte the host read at the template's load
 /// ([`Placeable::base_type`]) where it gave one, else the table's (0 with no tables or no row); 0 for anything not a
 /// placeable.
-pub fn base_type(world: &World, data: Option<&dyn Data>, o: u32) -> i32 {
+pub fn base_type(world: &World, data: &dyn Data, o: u32) -> i32 {
     if world.get(o).is_none_or(|p| p.kind != ObjectType::Placeable) {
         return 0;
     }
     let byte = world.placeable(o).and_then(|h| h.base_type).unwrap_or_else(|| {
         let appearance = world.model_state(o).map_or(0, |m| m.appearance);
-        data.map_or(0, |d| crate::tables::placeable_types::base_type(d, appearance))
+        crate::tables::placeable_types::base_type(data, appearance)
     });
     byte & 0xFF
 }
@@ -80,7 +79,7 @@ pub fn base_type(world: &World, data: Option<&dyn Data>, o: u32) -> i32 {
 /// cleared; a dead placeable of a type removed when dead faded out (`SetVisibilityTarget(0)`) and destroyed 3 s on, so
 /// the 3 s run from the end of its last transition. A destroy already pending keeps its own time. The host calls this
 /// where the clip ends.
-pub fn placeable_animation_done(world: &mut World, data: Option<&dyn Data>, o: u32) {
+pub fn placeable_animation_done(world: &mut World, data: &dyn Data, o: u32) {
     if world.get(o).is_none_or(|p| p.kind != ObjectType::Placeable) {
         return;
     }
@@ -134,10 +133,12 @@ pub(crate) fn for_script_set_placeable_state(game: &mut Game<'_>, o: u32, state:
     let named_room = p.rooms.room_1 != NO_ROOM || p.rooms.room_2 != NO_ROOM;
     let appearance = game.world.model_state(o).map_or(0, |m| m.appearance);
     // A host with rows but no count has a table with no rows to clamp against.
-    let Some(count) = game
-        .tables
-        .map_or(Some(i32::MAX), |d| d.placeable_state_count(appearance))
-    else {
+    let count = if game.tables.has_install() {
+        game.tables.placeable_state_count(appearance)
+    } else {
+        Some(i32::MAX)
+    };
+    let Some(count) = count else {
         return;
     };
     if old == state && !at_once {
@@ -156,10 +157,10 @@ pub(crate) fn for_script_set_placeable_state(game: &mut Game<'_>, o: u32, state:
         }
         (Look::Idle { state }, None)
     } else {
-        let loops = game.tables.and_then(|d| {
-            d.placeable_transition(appearance, old, state)
-                .map(|t| crate::animation::is_animation_looping(d, t.animation, t.tree_loops))
-        });
+        let loops = game
+            .tables
+            .placeable_transition(appearance, old, state)
+            .map(|t| crate::animation::is_animation_looping(game.tables, t.animation, t.tree_loops));
         (Look::Transition { from: old, to: state }, loops)
     };
     let area = game.world.place(o).map(|p| p.area);
@@ -178,7 +179,7 @@ pub(crate) fn for_script_set_placeable_state(game: &mut Game<'_>, o: u32, state:
     }
     if game
         .tables
-        .and_then(|d| d.placeable_state(appearance, stored))
+        .placeable_state(appearance, stored)
         .map(StateRow::from_cells)
         .is_some_and(|row| !row.offers_an_action())
     {

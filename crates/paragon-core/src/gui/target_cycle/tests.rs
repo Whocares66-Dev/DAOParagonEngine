@@ -958,8 +958,8 @@ fn hostile_rule_asks_is_active_of_the_object() {
 
 struct NoData;
 impl crate::gui::explore_actions::ActionHost for NoData {
-    fn data(&self) -> Option<&dyn crate::world::game::Data> {
-        None
+    fn data(&self) -> &dyn crate::world::game::Data {
+        &crate::game::NO_TABLES
     }
     fn has_conversation(&self, _: u32) -> bool {
         false

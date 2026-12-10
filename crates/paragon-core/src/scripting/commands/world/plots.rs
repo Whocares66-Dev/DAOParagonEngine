@@ -93,7 +93,7 @@ impl Functions<'_> {
         let journal = find_plot(self.game.world, &plot).and_then(|p| p.flag(flag).map(|f| f.journal));
         let text = journal
             .filter(|&j| j != u32::MAX)
-            .and_then(|j| self.game.tables().string(j as i32))
+            .and_then(|j| self.game.tables.string(j as i32))
             .unwrap_or_default();
         // 0x006640B0: the handler, which inlines the cut (the substr at 0x00664256)
         m.push(Value::String(Arc::from(get_plot_summary(&text))));

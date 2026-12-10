@@ -2,9 +2,9 @@ use super::{
     ActionHost, KIND_ATTACK, KIND_DESELECT, KIND_SELECT, KIND_TALK, KIND_USE, get_primary_action_kind,
     get_secondary_action_kind, hostile_target_of_creature,
 };
+use crate::game::Game;
 use crate::game::combat::{hostile_to, is_creature};
 use crate::game::commands::{ATTACK, CommandData, START_CONVERSATION};
-use crate::scripting::commands::Functions;
 use crate::scripting::event_types::order_received as order_received_event;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
@@ -35,8 +35,8 @@ fn body_bag(world: &World, creature: u32) -> Option<u32> {
 ///   action of the target's (slot 0x100) that is not 0, the first member is ordered to use it (`Orders::UseObject`)
 ///   with that action.
 /// - any other kind: nothing.
-pub fn perform_action_on_target(f: &mut Functions<'_>, target: u32, kind: i32, secondary: bool) {
-    let members = crate::game::party::selection::selection_filtered(f.game.world, f.game.tables(), BARS_ORDERS);
+pub fn perform_action_on_target(f: &mut Game<'_>, target: u32, kind: i32, secondary: bool) {
+    let members = crate::game::party::selection::selection_filtered(f.world, f.tables, BARS_ORDERS);
     match kind {
         KIND_TALK => {
             if let Some(&speaker) = members.first() {
@@ -47,35 +47,30 @@ pub fn perform_action_on_target(f: &mut Functions<'_>, target: u32, kind: i32, s
             for member in members {
                 attack_order(f, member, target);
                 // The member's combat data's attack target (+0xC60's +4), written after the order (0x00712A60).
-                if let Some(m) = f.game.world.creature_mut(member) {
+                if let Some(m) = f.world.creature_mut(member) {
                     m.combat.set_attack_target(Some(target));
                 }
             }
         }
         KIND_SELECT => {
-            crate::game::party::selection::select(&mut f.game, target, false);
+            crate::game::party::selection::select(f, target, false);
         }
-        KIND_DESELECT => crate::game::party::selection::deselect(f.game.world, target),
+        KIND_DESELECT => crate::game::party::selection::deselect(f.world, target),
         KIND_USE => {
             let mut used = target;
-            if is_creature(f.game.world, target)
-                && f.game.world.creature_dead(target)
-                && let Some(bag) = body_bag(f.game.world, target)
-                && f.game.world.get(bag).is_some_and(|b| b.kind == ObjectType::Placeable)
+            if is_creature(f.world, target)
+                && f.world.creature_dead(target)
+                && let Some(bag) = body_bag(f.world, target)
+                && f.world.get(bag).is_some_and(|b| b.kind == ObjectType::Placeable)
             {
                 used = bag;
             }
             // The action is the target's slot 0x100 (0x00712C98): a placeable's row, and for a creature (a corpse not
             // swapped for its bag, CCCreature's slot answers) 0, which orders no use.
-            let action = if is_creature(f.game.world, used) {
+            let action = if is_creature(f.world, used) {
                 0
             } else {
-                crate::world::objects::placeable::placeable_action(
-                    f.game.world,
-                    f.game.tables,
-                    used,
-                    usize::from(secondary),
-                )
+                crate::world::objects::placeable::placeable_action(f.world, f.tables, used, usize::from(secondary))
             };
             if let Some(&user) = members.first()
                 && action != 0
@@ -88,23 +83,23 @@ pub fn perform_action_on_target(f: &mut Functions<'_>, target: u32, kind: i32, s
 }
 
 /// `PerformPrimaryActionOnTargetUnderCursor` (0x007132B0): the primary kind of the cursor's object, carried out.
-pub fn perform_primary_action(f: &mut Functions<'_>, host: &dyn ActionHost, target: u32) {
-    let kind = get_primary_action_kind(f.game.world, host, target);
-    perform_action_on_target(f, target, kind, false);
+pub fn perform_primary_action(game: &mut Game<'_>, host: &dyn ActionHost, target: u32) {
+    let kind = get_primary_action_kind(game.world, host, target);
+    perform_action_on_target(game, target, kind, false);
 }
 
 /// `PerformSecondaryActionOnTargetUnderCursor` (0x00713300) and `PerformSecondaryActionOnTarget` (0x00713390): the
 /// secondary kind of the object, carried out with the secondary action of a placeable.
-pub fn perform_secondary_action(f: &mut Functions<'_>, host: &dyn ActionHost, target: u32) {
-    let kind = get_secondary_action_kind(f.game.world, host, target);
-    perform_action_on_target(f, target, kind, true);
+pub fn perform_secondary_action(game: &mut Game<'_>, host: &dyn ActionHost, target: u32) {
+    let kind = get_secondary_action_kind(game.world, host, target);
+    perform_action_on_target(game, target, kind, true);
 }
 
 /// `PerformUseObjectMessage` (0x0070BC60): `Orders::UseObject(user, object, action)` with the message's three fields,
 /// whatever the object or the action (the loot panel's Close sends action 2).
-pub fn perform_use_object(f: &mut Functions<'_>, user: u32, object: u32, action: i32) {
+pub fn perform_use_object(game: &mut Game<'_>, user: u32, object: u32, action: i32) {
     // 0x0070BC83: `CALL Orders::UseObject` with the message's user, object and action, unchecked.
-    use_order(f, object, user, action);
+    use_order(game, object, user, action);
 }
 
 /// `Orders::Attack` (0x007F6410, read 2026-11-06): for a creature (`GetCreatureById`, `007f6445 TEST EDI,EDI / JZ
@@ -114,8 +109,8 @@ pub fn perform_use_object(f: &mut Functions<'_>, user: u32, object: u32, action:
 /// uninterruptible command under way kept), the attack in front of the queue; then `Orders::OrderReceived`
 /// ([`order_received`]). No test of the member's life: the selection it comes from is the caller's. A placeable's
 /// Destroy (`Orders::UseObject`'s action 4) comes here too.
-pub(crate) fn attack_order(f: &mut Functions<'_>, member: u32, target: u32) {
-    if !is_creature(f.game.world, member) {
+pub(crate) fn attack_order(f: &mut Game<'_>, member: u32, target: u32) {
+    if !is_creature(f.world, member) {
         return;
     }
     let order = CommandData {
@@ -124,16 +119,16 @@ pub(crate) fn attack_order(f: &mut Functions<'_>, member: u32, target: u32) {
         objects: vec![target],
         ..CommandData::default()
     };
-    crate::game::commands::queue::queue_player_command(&mut f.game, member, order, true);
+    crate::game::commands::queue::queue_player_command(f, member, order, true);
     order_received(f, member, target);
 }
 
 /// `Orders::OrderReceived` (0x007F6370): EVENT_TYPE_ORDER_RECEIVED (90), creator the ordered creature, target the
 /// object (-1 for a move), run at once on the creature's script (`CCObject::RunEventScript`,
-/// [`Functions::run_event_script`]). No script of the game handles it (DAOLib dev/PARTY.md); an add-in's may.
-pub fn order_received(f: &mut Functions<'_>, creature: u32, object: u32) {
+/// [`crate::scripting::delivery::run_event_script`]). No script of the game handles it (DAOLib dev/PARTY.md); an add-in's may.
+pub fn order_received(game: &mut Game<'_>, creature: u32, object: u32) {
     let received = order_received_event::order(creature, object);
-    f.run_event_script(creature, received);
+    crate::scripting::delivery::run_event_script(game, creature, received);
 }
 
 /// The primary click's talk (`Orders::Talk` 0x007F64C0, ID 21387, read 2026-11-06): speaker and target must both be
@@ -146,15 +141,12 @@ pub fn order_received(f: &mut Functions<'_>, creature: u32, object: u32) {
 /// override -1)` (`0069eef8 PUSH 0x1 / PUSH -0x1 / PUSH 0x0 (player issued) / PUSH EDX / PUSH EAX / PUSH ESI / PUSH
 /// 0x12`): not the player's, so no PLAYER_COMMAND_ADDED, and commands.gda's row 18 (2 in both columns) hard-clears
 /// first, static commands kept: a second click does not queue a second conversation. Then `Orders::OrderReceived`.
-fn talk_order(f: &mut Functions<'_>, speaker: u32, target: u32) {
-    if !is_creature(f.game.world, speaker)
-        || !is_creature(f.game.world, target)
-        || hostile_to(f.game.world, target, speaker)
-    {
+fn talk_order(f: &mut Game<'_>, speaker: u32, target: u32) {
+    if !is_creature(f.world, speaker) || !is_creature(f.world, target) || hostile_to(f.world, target, speaker) {
         return;
     }
-    if f.game.world.activity(target).is_some_and(|t| t.ai_level.level == 0) {
-        crate::ai::ai_level::for_script_set_ai_level(f.game.world, target, 1);
+    if f.world.activity(target).is_some_and(|t| t.ai_level.level == 0) {
+        crate::ai::ai_level::for_script_set_ai_level(f.world, target, 1);
     }
     let order = CommandData {
         kind: START_CONVERSATION,
@@ -162,7 +154,7 @@ fn talk_order(f: &mut Functions<'_>, speaker: u32, target: u32) {
         strings: vec![String::new()],
         ..CommandData::default()
     };
-    crate::game::commands::queue::queue_new_command(&mut f.game, speaker, order, -1, false);
+    crate::game::commands::queue::queue_new_command(f, speaker, order, -1, false);
     order_received(f, speaker, target);
 }
 
@@ -171,13 +163,13 @@ fn talk_order(f: &mut Functions<'_>, speaker: u32, target: u32) {
 /// exe asks for its id each time) is going for a hostile one ([`hostile_target_of_creature`], 0x00710B60), the primary
 /// action under the cursor is performed again (the message `PerformPrimaryActionOnTargetUnderCursor` to the mode: every
 /// selected member attacks); then the member's attack target is the cursor's object.
-pub fn select_hostile_under_cursor(f: &mut Functions<'_>, host: &dyn ActionHost, cursor_object: u32) {
-    for member in crate::game::party::selection::selection_filtered(f.game.world, f.game.tables(), BARS_ORDERS) {
-        let controlled = crate::game::party::selection::controlled(f.game.world.party_state());
-        if hostile_target_of_creature(f.game.world, controlled).is_some() {
+pub fn select_hostile_under_cursor(f: &mut Game<'_>, host: &dyn ActionHost, cursor_object: u32) {
+    for member in crate::game::party::selection::selection_filtered(f.world, f.tables, BARS_ORDERS) {
+        let controlled = crate::game::party::selection::controlled(f.world.party_state());
+        if hostile_target_of_creature(f.world, controlled).is_some() {
             perform_primary_action(f, host, cursor_object);
         }
-        if let Some(m) = f.game.world.creature_mut(member) {
+        if let Some(m) = f.world.creature_mut(member) {
             m.combat.set_attack_target(Some(cursor_object));
         }
     }

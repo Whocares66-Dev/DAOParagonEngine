@@ -205,7 +205,7 @@ fn load_area(world: &mut World, tag: &str, waypoint: &str) {
     // end action. The area's sounds and visual effects go with its root below. The list swap has no such step.
     if same_list {
         rules::rules_mut(world)
-            .with_installed_tables(|f| paragon_core::game_modes::game_mode_loading::reset_world_for_load(&mut f.game));
+            .with_installed_tables(|f| paragon_core::game_modes::game_mode_loading::reset_world_for_load(f));
     }
     let area = world
         .run_system_cached_with(crate::world::area::prepare_arrival, area)

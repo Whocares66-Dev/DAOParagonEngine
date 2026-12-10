@@ -49,7 +49,7 @@ pub(crate) fn message(
     };
     let mut display = item_display(install, talks);
     let handled = crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
-        screen::message(f, creature, message, &mut display)
+        screen::message(&mut f.game, creature, message, &mut display)
     });
     if handled {
         refresh_view(&mut tree.lock(), &*world);
@@ -85,6 +85,6 @@ pub(crate) fn question(
     args: &str,
 ) -> Option<(Vec<i32>, Option<Vec<i32>>)> {
     crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
-        screen::question(f.game.world, f.game.tables?, name, args)
+        screen::question(f.game.world, f.game.tables, name, args)
     })
 }

@@ -44,7 +44,7 @@ pub fn reach(world: &World, tables: &dyn Data, attacker: u32, target: u32) -> f3
 /// `CCCreature::HasRangedWeapon` (0x006A2AD0), as the attack's end (0x00746B30) and the turn to the target (0x007A69E0)
 /// ask it.
 pub fn has_ranged_weapon(game: &mut Game<'_>, creature: u32) -> bool {
-    crate::game::items::equipment::has_ranged_weapon(game.world, game.tables(), creature)
+    crate::game::items::equipment::has_ranged_weapon(game.world, game.tables, creature)
 }
 
 /// How long a ranged attack's projectile flies from the shooter to the target: prj_base's flight of the weapon's
@@ -62,8 +62,8 @@ pub fn ranged_flight_seconds(game: &mut Game<'_>, attacker: u32, target: u32) ->
 
 /// The prj_base `Flight` of a ranged attacker's projectile: none without a projectile row.
 fn ranged_flight(game: &Game<'_>, attacker: u32) -> Option<crate::game::combat::ability::Flight> {
-    crate::game::items::equipment::weapon_projectile(game.world, game.tables(), attacker)
-        .and_then(|row| crate::game::combat::ability::Flight::read(game.tables(), row))
+    crate::game::items::equipment::weapon_projectile(game.world, game.tables, attacker)
+        .and_then(|row| crate::game::combat::ability::Flight::read(game.tables, row))
 }
 
 /// The prj_base row of the projectile a creature's ranged attack shoots: bitm_base's `Projectile` of the ammunition
@@ -71,12 +71,12 @@ fn ranged_flight(game: &Game<'_>, attacker: u32) -> Option<crate::game::combat::
 /// replacing it; none without ammunition. Its sounds are the row's: `SoundFlying` in flight, `SoundMatType` at the
 /// impact (DAOLib dev/EFFECTS.md, "prj_base"; dev/COMBAT.md, "A shot's projectile").
 pub fn ranged_projectile(game: &mut Game<'_>, attacker: u32) -> Option<i32> {
-    crate::game::items::equipment::weapon_projectile(game.world, game.tables(), attacker)
+    crate::game::items::equipment::weapon_projectile(game.world, game.tables, attacker)
 }
 
 /// The prj_base row an ability launches: the weapon's (as an attack's) where its `Flags` bit 0 is set, else its own.
 pub fn ability_projectile(game: &mut Game<'_>, caster: u32, ability: &crate::game::combat::ability::AbilityRow) -> i32 {
-    crate::game::items::equipment::ability_projectile(game.world, game.tables(), caster, ability)
+    crate::game::items::equipment::ability_projectile(game.world, game.tables, caster, ability)
 }
 
 /// `CCObject::PersonalSpaces` (0x00695320): the sum of both objects' slot 39 ([`space_of_target`]), the least distance

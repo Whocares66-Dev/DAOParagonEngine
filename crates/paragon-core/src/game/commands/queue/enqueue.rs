@@ -1,7 +1,6 @@
 use crate::game::Game;
 use crate::game::combat::modal;
 use crate::game::commands::{CommandData, USE_ABILITY};
-use crate::scripting::delivery;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::game::Data;
@@ -39,7 +38,7 @@ impl World {
 /// is 0 and the first sub-action's +4 is 0; ClearAllCommands(x, y) passes (-2, 0, x, y); DAOLib 7713a03 commands.md).
 /// Whether there was anything to clear ([`World::clear_all_commands_with`]).
 pub(crate) fn clear(game: &mut Game<'_>, object: u32, hard: bool) -> bool {
-    let tables = game.tables();
+    let tables = game.tables;
     game.world.clear_all_commands_with(tables, object, hard, false)
 }
 
@@ -66,9 +65,9 @@ fn add_behaviour(world: &World, tables: &dyn Data, object: u32, kind: i32, overr
 
 /// `QueueCommand`'s PLAYER_COMMAND_ADDED (0x0073CD10, `0073cd57 MOV EAX,[EBP+0x10] / TEST EAX,EAX / JZ 0x0073cdd6`, the
 /// player-issued word): [`player_command_event`] run at once on the object's script (`RunEventScript` at 0x0073CDD1,
-/// [`crate::scripting::commands::Functions::run_event_script`]), before the add behaviour's clear.
+/// [`crate::scripting::delivery::run_event_script`]), before the add behaviour's clear.
 fn player_command_added(game: &mut Game<'_>, object: u32, kind: i32) {
-    delivery::through_functions(game, |f| f.run_event_script(object, player_command_event(object, kind)));
+    crate::scripting::delivery::run_event_script(game, object, player_command_event(object, kind));
 }
 
 /// `CCObject::QueueCommand`'s clear (0x0073CD10, read 2026-11-06), before the command is added: the add behaviour
@@ -77,7 +76,7 @@ fn player_command_added(game: &mut Game<'_>, object: u32, kind: i32) {
 /// `if (creature != 0 && param_4 == 3) local_10 = GetObject(0) != *(*(creature + 0xc60) + 4)`, 0x0073CE39..0x0073CE56),
 /// else, and for anything not a creature, a soft one; any other value nothing.
 fn apply_add_behaviour(game: &mut Game<'_>, object: u32, command: &CommandData, overridden: i32) {
-    let hard = match add_behaviour(game.world, game.tables(), object, command.kind, overridden) {
+    let hard = match add_behaviour(game.world, game.tables, object, command.kind, overridden) {
         ADD_SOFT_CLEAR => false,
         ADD_HARD_CLEAR => true,
         ADD_BY_TARGET => game.world.creature(object).is_some_and(|o| {
@@ -102,14 +101,14 @@ fn player_command_event(object: u32, kind: i32) -> crate::scripting::events::Eve
 /// nothing cleared); a caller whose exe passes -1 queues through [`queue_new_command`] with the data. False where there
 /// is no such object.
 pub fn queue_command_front(world: &mut World, object: u32, command: CommandData, behaviour: i32) -> bool {
-    world.with_installed_tables(|f| queue_new_command(&mut f.game, object, command, behaviour, true))
+    world.with_installed_tables(|f| queue_new_command(f, object, command, behaviour, true))
 }
 
 /// A command queued at the back with an add behaviour given, as `QueueNewCommand` (`0x0073D000`) with front 0 does it:
 /// the behaviour's clear first, then the command at the back (see [`queue_command_front`]). False where there is no
 /// such object.
 pub(crate) fn queue_command_back(world: &mut World, object: u32, command: CommandData, behaviour: i32) -> bool {
-    world.with_installed_tables(|f| queue_new_command(&mut f.game, object, command, behaviour, false))
+    world.with_installed_tables(|f| queue_new_command(f, object, command, behaviour, false))
 }
 
 /// The player's order of `kind`, as `CCObject::QueuePlayerCommand` (0x0073D060) queues it: `QueueNewCommand(type,
@@ -207,7 +206,7 @@ fn enqueue(
     source: crate::modding::CommandSource,
 ) -> bool {
     let decision = {
-        let tables = game.tables();
+        let tables = game.tables;
         game.world.evaluate_command_gates(tables, object, &command, source)
     };
     match decision {

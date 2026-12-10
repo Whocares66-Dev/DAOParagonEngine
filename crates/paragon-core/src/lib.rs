@@ -69,8 +69,8 @@ pub const TABLE_GLOBAL: i32 = 105;
 
 /// `CRules::GetGlobalFloat(row, column_hash, default)`: the float cell of the global table, the default where the table
 /// or the cell is missing.
-pub fn global_float(data: Option<&dyn crate::world::game::Data>, row: i32, column_hash: i32, default: f32) -> f32 {
-    data.and_then(|d| d.m2da_float_hashed(TABLE_GLOBAL, column_hash, row))
+pub fn global_float(data: &dyn crate::world::game::Data, row: i32, column_hash: i32, default: f32) -> f32 {
+    data.m2da_float_hashed(TABLE_GLOBAL, column_hash, row)
         .unwrap_or(default)
 }
 
@@ -116,13 +116,13 @@ mod tables_tests {
     fn get_global_float_0x00a2cd70_answers_the_global_tables_cell_or_the_default() {
         assert_eq!(TABLE_GLOBAL, 0x69);
         let other = cells(vec![(TABLE_GLOBAL + 1, 7, 3, 9.0)]);
-        assert_eq!(global_float(Some(&other), 3, 7, 1.5), 1.5);
+        assert_eq!(global_float(&other, 3, 7, 1.5), 1.5);
         let data = cells(vec![(TABLE_GLOBAL, 7, 3, 9.0), (TABLE_GLOBAL, 3, 7, 4.0)]);
-        assert_eq!(global_float(Some(&data), 3, 7, 1.5), 9.0);
-        assert_eq!(global_float(Some(&data), 7, 3, 1.5), 4.0);
-        assert_eq!(global_float(None, 3, 7, 1.5), 1.5);
-        assert_eq!(global_float(Some(&data), 4, 7, -2.0), -2.0);
-        assert_eq!(global_float(Some(&data), 3, 8, 0.0), 0.0);
+        assert_eq!(global_float(&data, 3, 7, 1.5), 9.0);
+        assert_eq!(global_float(&data, 7, 3, 1.5), 4.0);
+        assert_eq!(global_float(&crate::game::NO_TABLES, 3, 7, 1.5), 1.5);
+        assert_eq!(global_float(&data, 4, 7, -2.0), -2.0);
+        assert_eq!(global_float(&data, 3, 8, 0.0), 0.0);
     }
 
     /// `Gui_Get2DACellAsString` 0x0051C580, a row each (the number, the text, a float column, the text written):

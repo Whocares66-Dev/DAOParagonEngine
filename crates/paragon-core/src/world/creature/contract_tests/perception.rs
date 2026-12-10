@@ -588,11 +588,11 @@ fn the_handler_finds_the_set_already_changed() {
     let (me, foe) = perceiver_and(&mut w, area, HOSTILE, Vec3::new(5.0, 0.0, 0.0), RANGE);
     w.script_state_mut(me).unwrap().script = "seen".into();
     frames(&mut w, &Sight::default(), &FRAME);
-    let done = crate::scripting::events::dispatch(&mut w, &mut scripts, None);
+    let done = crate::scripting::events::dispatch(&mut w, &mut scripts, &crate::game::NO_TABLES);
     assert_eq!(done.log, ["25", "1"]);
     w.place_mut(foe).unwrap().position = Vec3::new(70.0, 0.0, 0.0);
     frames(&mut w, &Sight::default(), &FRAME);
-    let done = crate::scripting::events::dispatch(&mut w, &mut scripts, None);
+    let done = crate::scripting::events::dispatch(&mut w, &mut scripts, &crate::game::NO_TABLES);
     assert_eq!(done.log, ["26", "0"]);
 }
 
@@ -708,7 +708,7 @@ fn a_door_blocks_sight_while_closed_and_active() {
         let door = placeable(&mut w, area, Vec3::ZERO);
         w.placeable_mut(door).unwrap().load(state);
         w.activity_mut(door).unwrap().active = door_is == Door::Active;
-        let seen = crate::world::objects::door::door_blocks(&w, Some(&rows), door);
+        let seen = crate::world::objects::door::door_blocks(&w, &rows, door);
         assert_eq!(if seen { Blocks::Blocking } else { Blocks::Clear }, blocks, "{case}");
     }
 }

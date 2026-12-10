@@ -319,7 +319,7 @@ pub(crate) fn weapon(w: &mut World, base_item: i32) -> u32 {
 /// `has_ranged_weapon` of `c` over `data`.
 pub(crate) fn ranged(w: &mut World, data: Option<&dyn Data>, c: u32) -> bool {
     let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = data;
+    f.game.tables = data.unwrap_or(&crate::game::NO_TABLES);
     crate::game::combat::attack::reach::has_ranged_weapon(&mut f.game, c)
 }
 
@@ -356,15 +356,13 @@ pub(crate) const KIT: Kit = Kit { range: 45.0 };
 /// `attack_start` over `data` of `attacker`'s attack at `target`, the command `command`: the approach step it adds
 /// first (`Commands::AttackStart` 0x00742FD0, [`crate::game::swing::carry_out::attack_steps`]).
 pub(crate) fn start_with(
-    w: &mut World,
+    w: &World,
     data: &dyn Data,
     attacker: u32,
     target: u32,
     command: &CommandData,
 ) -> Option<crate::game::swing::carry_out::AttackApproach> {
-    let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = Some(data);
-    let order = crate::game::swing::attack_start(&f, attacker, target)?;
+    let order = crate::game::swing::attack_start(w, data, attacker, target)?;
     let timeout = crate::game::approach::approach_timeout(command);
     match crate::game::swing::carry_out::attack_steps(order, timeout, 0.0)
         .swap_remove(0)

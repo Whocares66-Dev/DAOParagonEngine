@@ -35,7 +35,7 @@ pub(super) fn run_action(
     let script = std::sync::Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = data;
+    f.game.tables = data.unwrap_or(&crate::game::NO_TABLES);
     let ok = machine.run(&script, &mut f).is_ok();
     (ok, machine.stack().to_vec())
 }

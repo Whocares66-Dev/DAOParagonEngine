@@ -34,7 +34,7 @@ fn run(w: &mut World, seconds: f32, n: usize) {
     for _ in 0..n {
         w.clock_mut().now += f64::from(seconds);
         let mut f = crate::scripting::delivery::functions(w);
-        f.game.tables = Some(&Tables::NONE);
+        f.game.tables = &Tables::NONE;
         decay_corpses_shown(&mut f.game, seconds);
         for id in f.game.world.update_order() {
             decay_corpse_hidden(&mut f.game, id, seconds);

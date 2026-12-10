@@ -95,14 +95,14 @@ impl Functions<'_> {
         let label = m.pop_string()?;
         let text = if &*heading == "OnlineOptions" {
             "Access Denied".to_owned()
-        } else if self.game.tables().run_cutscene_launch()
+        } else if self.game.tables.run_cutscene_launch()
             && heading.eq_ignore_ascii_case("DebugOptions")
             && label.eq_ignore_ascii_case("SkipCharGen")
         {
             "1".to_owned()
         } else {
             self.game
-                .tables()
+                .tables
                 .ini_value(&heading, &label)
                 // ReadIniString 0x004E1BF0 fails on a count of 0xFF (CMP at 0x004E1C66) or 0xFE (0x004E1C6E).
                 .filter(|v| !matches!(v.encode_utf16().count(), 0xFE | 0xFF) && v != "(UNASSIGNED)")
@@ -155,7 +155,7 @@ impl Functions<'_> {
             // GetDebugHelpersEnabled 0x00653C30: always 0.
             GET_DEBUG_HELPERS_ENABLED => 0,
             // IsPRCAvailable (0x0066D930): 1 where any add-in is listed.
-            _ => (self.game.tables().addin_count() > 0).into(),
+            _ => (self.game.tables.addin_count() > 0).into(),
         };
         m.push(Value::Int(v));
         Ok(())
@@ -167,7 +167,7 @@ impl Functions<'_> {
     // can't be read can't be played. "" or an unknown UID: 0.
     pub(crate) fn get_prc_enabled(&self, m: &mut Machine) -> Result<(), String> {
         let uid = m.pop_string()?;
-        let whole = !uid.is_empty() && self.game.tables().addin_whole(&uid);
+        let whole = !uid.is_empty() && self.game.tables.addin_whole(&uid);
         m.push(Value::Int(whole.into()));
         Ok(())
     }

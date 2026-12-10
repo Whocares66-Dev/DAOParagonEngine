@@ -15,12 +15,11 @@ pub fn refresh_action_labels(game: &mut Game<'_>, o: u32, enabled: bool) {
     refresh_labels(game.world, game.tables, o, enabled);
 }
 
-fn refresh_labels(world: &mut World, data: Option<&dyn Data>, o: u32, enabled: bool) {
-    let Some(data) = data else { return };
-    if world.placeable(o).is_none() {
+fn refresh_labels(world: &mut World, data: &dyn Data, o: u32, enabled: bool) {
+    if !data.has_install() || world.placeable(o).is_none() {
         return;
     }
-    let row = state_row(world, Some(data), o, None);
+    let row = state_row(world, data, o, None);
     let standing = world.standing(o);
     let [first, second] = [0, 1].map(|index| action_unless_plot(standing, row.as_ref().map_or(0, |r| r.action(index))));
     let label = |id: i32, strref: &str, name: &str| -> String {
@@ -64,7 +63,7 @@ const ACTION_UNLOCK: i32 = 3;
 /// texts take the disabled variants while it cannot be done.
 pub fn can_perform_placeable_action(
     world: &mut World,
-    data: Option<&dyn Data>,
+    data: &dyn Data,
     creature: u32,
     placeable: u32,
     action: i32,
@@ -110,7 +109,7 @@ pub fn is_pickable(placeable: Option<&Placeable>, standing: &crate::world::state
 /// interactive placeable that holds items and whose primary action (`GetAction(0)`, slot 0x100) is 3 or 0xB shows the
 /// interactive sparkle (`FinishLoad` 0x007528D0 adds it, or removes the innate effects, by this). Anything else does
 /// not.
-pub fn placeable_should_show_interactive_effect(world: &World, data: Option<&dyn Data>, o: u32) -> bool {
+pub fn placeable_should_show_interactive_effect(world: &World, data: &dyn Data, o: u32) -> bool {
     if world.get(o).is_none_or(|p| p.kind != ObjectType::Placeable) {
         return false;
     }

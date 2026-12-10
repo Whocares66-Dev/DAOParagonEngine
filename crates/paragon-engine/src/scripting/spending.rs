@@ -50,7 +50,7 @@ pub fn level_up_points(
     creature: u32,
 ) -> Points {
     with_world_functions(world, install, cache, talks, |f| {
-        paragon_core::gui::levelup::points(f, creature)
+        paragon_core::gui::levelup::points(&mut f.game, creature)
     })
 }
 
@@ -70,8 +70,8 @@ pub fn level_up(
 ) -> Result<LevelUpReport, String> {
     let (planned, before) = with_world_functions(world, install, cache, talks, |f| {
         (
-            paragon_core::gui::levelup::plan(f, creature, spend),
-            paragon_core::gui::levelup::points(f, creature),
+            paragon_core::gui::levelup::plan(&mut f.game, creature, spend),
+            paragon_core::gui::levelup::points(&mut f.game, creature),
         )
     });
     let steps = planned?;
@@ -97,7 +97,7 @@ pub fn level_up(
                 )
             })
             .collect();
-        (paragon_core::gui::levelup::points(f, creature), attributes)
+        (paragon_core::gui::levelup::points(&mut f.game, creature), attributes)
     });
     Ok(LevelUpReport {
         before,

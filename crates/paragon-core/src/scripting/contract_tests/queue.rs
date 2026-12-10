@@ -4,8 +4,8 @@
 //! properties 6 and 7.
 
 use super::*;
+use crate::game::Game;
 use crate::gui::GameMode;
-use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
     DELAY_EVENT, EVENT, FLOAT_TO_INT, GET_CURRENT_EVENT, GET_EVENT_TYPE, GET_LOCAL_INT, GET_REMAINING_COOLDOWN,
     SET_LOCAL_INT, SIGNAL_EVENT,
@@ -60,13 +60,13 @@ fn an_event_the_objects_update_queues_waits_for_the_next_frames_drain() {
     let during = {
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.scripts = Some(&mut book);
-        let mut step = |f: &mut Functions<'_>, id: u32| {
+        let mut step = |f: &mut Game<'_>, id: u32| {
             if id == c {
                 stepped += 1;
-                queue(f.game.world, c, 0, event(SCRIPTS_OWN, c, OBJECT_INVALID));
+                queue(f.world, c, 0, event(SCRIPTS_OWN, c, OBJECT_INVALID));
             }
         };
-        crate::frame::update_creatures(&mut f, FRAME_MS, false, &crate::frame::OpenHost, &mut step)
+        crate::frame::update_creatures(&mut f.game, FRAME_MS, false, &crate::frame::OpenHost, &mut step)
     };
     assert_eq!(stepped, 1, "the creature's update ran its step");
     assert!(
@@ -148,7 +148,7 @@ fn the_frames_drain_comes_after_the_client_pass() {
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.scripts = Some(&mut book);
         crate::frame::walk_frame(
-            &mut f,
+            &mut f.game,
             &mut crate::game_modes::game_mode_controller::NoHost,
             now,
             1.0,

@@ -199,7 +199,7 @@ fn arm_stealth_check(world: &mut World, data: &dyn Data, perceiver: u32, other: 
     if membership::in_party(world, perceiver) != membership::in_party(world, other)
         && let Some(o) = world.creature_mut(perceiver)
     {
-        let ms = crate::global_float(Some(data), STEALTH_CHECK_INTERVAL_ROW, GLOBAL_VALUE_COLUMN, 0.0) as i32;
+        let ms = crate::global_float(data, STEALTH_CHECK_INTERVAL_ROW, GLOBAL_VALUE_COLUMN, 0.0) as i32;
         o.perception.arm(ms as f32);
     }
 }

@@ -46,7 +46,7 @@ impl Functions<'_> {
         // As `CCParty::CCParty` (0x0063B76E-0x0063B801) stores it at +0xC4: 0 unless both tables are found and the
         // Max cell read (0x0063B78D-0x0063B7AD); then the rows from index 0, each passed while its XP cell is read
         // (0x0063B7DD) and at most the cap truncated (`_ftol2_sse`, `JG` at 0x0063B7F2), the last passed kept.
-        let d = self.game.tables();
+        let d = self.game.tables;
         let level = match (
             crate::tables::properties::max(d, EXPERIENCE),
             d.m2da_rows(exptable::ID, ""),
@@ -122,7 +122,7 @@ impl Functions<'_> {
         // == 0 && !SkipCharGen && +0x251 == 0)`. Left: that byte as DragonAge.ini's [DebugOptions] SkipCharGen gives it
         // (registered false; Paragon keeps DebugOptions at their registered values), and the first test, EclipseGame
         // +0x250 (0x0066B173), the `capturemovie` start's, which Paragon has not.
-        if mode == 0 && self.game.tables().run_cutscene_launch() {
+        if mode == 0 && self.game.tables.run_cutscene_launch() {
             return Ok(());
         }
         // No creature of that id: nothing is done (`0066b1bd` after GetCreatureById 0x005D58C0, which answers a
@@ -151,8 +151,8 @@ impl Functions<'_> {
             let event = gui_char_gen_base::handle_message_auto_level_up_message(module, creature);
             self.run_event_script(module, event); // Messages::Send, CALL 0x004D20C0 at 0x0066B22C
             if creature == self.game.world.hero() {
-                let tables = self.game.tables();
-                self.game.world.record_story_so_far_level_up(Some(tables));
+                let tables = self.game.tables;
+                self.game.world.record_story_so_far_level_up(tables);
             }
             return Ok(());
         }

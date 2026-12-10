@@ -128,7 +128,7 @@ pub(crate) fn on_item_added_in(game: &mut Game<'_>, item: u32) {
 /// `CCParty::AddItemAbilityToMembers` (0x0062FA70) for callers holding only `&mut World`.
 #[cfg(test)]
 pub(crate) fn on_item_added(world: &mut World, item: u32) {
-    world.with_script_host(|f| on_item_added_in(&mut f.game, item));
+    world.with_script_host(|f| on_item_added_in(f, item));
 }
 
 /// `CCCreature::AddAbility(ability, item)` (0x006A8A70): the item's ability given to a creature with the item
@@ -246,7 +246,7 @@ pub(crate) fn remove_item_ability_from_members_in(game: &mut Game<'_>, item: u32
 
 /// [`remove_item_ability_from_members_in`] for callers holding only `&mut World`.
 pub(crate) fn remove_item_ability_from_members(world: &mut World, item: u32, ability: i32, tag: &str) {
-    world.with_script_host(|f| remove_item_ability_from_members_in(&mut f.game, item, ability, tag));
+    world.with_script_host(|f| remove_item_ability_from_members_in(f, item, ability, tag));
 }
 
 /// A creature joining the pool is given the hero's instances (`GuiAbilitiesAddIfNotOwner` 0x00719B30 ->
@@ -271,7 +271,7 @@ pub(crate) fn on_join_pool_in(game: &mut Game<'_>, who: u32) {
 /// [`on_join_pool_in`] for callers holding only `&mut World`.
 #[cfg(test)]
 pub(crate) fn on_join_pool(world: &mut World, who: u32) {
-    world.with_script_host(|f| on_join_pool_in(&mut f.game, who));
+    world.with_script_host(|f| on_join_pool_in(f, who));
 }
 
 /// A creature out of the pool has no party data (`CCParty::RemoveFromPartyPool` 0x0063B8B0 calls

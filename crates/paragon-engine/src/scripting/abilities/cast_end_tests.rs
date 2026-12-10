@@ -153,12 +153,9 @@ impl paragon_core::scripting::events::Scripts for KeepsEventInts {
 impl paragon_core::scripting::delivery::ScriptHost for KeepsEventInts {
     fn with(
         &self,
-        run: &mut dyn FnMut(
-            &mut dyn paragon_core::scripting::events::Scripts,
-            Option<&dyn paragon_core::world::game::Data>,
-        ),
+        run: &mut dyn FnMut(&mut dyn paragon_core::scripting::events::Scripts, &dyn paragon_core::world::game::Data),
     ) {
-        run(&mut Self(self.0.clone()), None);
+        run(&mut Self(self.0.clone()), &paragon_core::game::NO_TABLES);
     }
 }
 

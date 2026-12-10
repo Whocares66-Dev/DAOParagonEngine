@@ -72,7 +72,7 @@ pub(super) fn create(
     at: crate::game::commands::Location,
 ) -> u32 {
     let mut f = functions(w);
-    f.game.tables = data;
+    f.game.tables = data.unwrap_or(&crate::game::NO_TABLES);
     crate::world::objects::create::create_object(
         &mut f.game,
         made.kind,

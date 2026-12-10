@@ -168,7 +168,7 @@ pub(super) fn use_placeable<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHo
                 .filter(|c| c.kind == USE_OBJECT)
                 .and_then(|c| c.ints.first().copied())
                 .unwrap_or(0);
-            carry_out::use_object(cx.game.world, cx.game.tables(), target, user, action)
+            carry_out::use_object(cx.game.world, cx.game.tables, target, user, action)
         }
     };
     let tag = cx.game.world.get(target).map_or("?", |o| o.tag.as_str());
@@ -230,7 +230,7 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
         return Answer::Failed(crate::game::combat::attack::TARGET_DESTROYED);
     };
     let here = host.here();
-    step.personal_space = reach::per_space(cx.game.world, cx.game.tables(), object);
+    step.personal_space = reach::per_space(cx.game.world, cx.game.tables, object);
     // A body bag's use radius asks for the appearance it holds (`GetBodyBagPersonalSpace` 0x0074CC30, from
     // `MeleeRingSpot` 0x0074F305), which is cached at the first ask (`CacheBodyBagAppearanceType` 0x0074CB30).
     doors::cache_body_bag_appearance_type(cx.game.world, step.target, None);
@@ -273,7 +273,7 @@ fn ask_use_spot<N>(cx: &StepCx<'_, '_>, host: &dyn CommandHost<N>, target: u32, 
     let here = host.here();
     // The user's IsLocationSafe probe for the spot's GetSafeLocation calls (creature check 0, 0x0074F56A and
     // 0x0074F5F3).
-    let probe = placement::safe_probe(cx.game.world, cx.game.tables(), object, false);
+    let probe = placement::safe_probe(cx.game.world, cx.game.tables, object, false);
     let t = cx.game.world.get(target)?;
     let t_place = cx.game.world.place(target)?;
     let base = objects::melee_ring_spot(t, t_place);
@@ -332,7 +332,7 @@ fn later_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
         fail_walk(cx, host, "loses the target of its walk to a use spot");
         return Some(Answer::Failed(crate::game::combat::attack::TARGET_DESTROYED));
     }
-    if swing::movement_disabled(cx.game.world, cx.game.tables(), object) {
+    if swing::movement_disabled(cx.game.world, cx.game.tables, object) {
         fail_walk(cx, host, "cannot move on its walk to a use spot");
         return Some(Answer::Failed(crate::game::combat::attack::turn_toward::TURN_DISABLED));
     }
@@ -389,7 +389,7 @@ fn respot_barred<N>(
     let here = host.here();
     let barred_by_target = cx.game.world.path_blocker(object) == Some(target);
     // The user's IsLocationSafe probe for the spot's GetSafeLocation calls (creature check 0).
-    let probe = barred_by_target.then(|| placement::safe_probe(cx.game.world, cx.game.tables(), object, false));
+    let probe = barred_by_target.then(|| placement::safe_probe(cx.game.world, cx.game.tables, object, false));
     if let Some(probe) = probe
         && let Some(g) = cx.game.world.walk_grid_of(object)
         && cx.game.world.get(target).is_some()

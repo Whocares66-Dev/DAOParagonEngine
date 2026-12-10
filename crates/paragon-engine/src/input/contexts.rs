@@ -134,7 +134,8 @@ pub fn effect_groups(mut commands: Commands, object_table: Option<Res<Objects>>)
         commands.queue(|world: &mut World| {
             let install = crate::world::level::Install::of(world);
             let data = InstallData::of(install.as_deref());
-            RulesWorld::from_ecs_mut(world).refresh_input_effect_groups(as_data(data.as_ref()));
+            RulesWorld::from_ecs_mut(world)
+                .refresh_input_effect_groups(as_data(data.as_ref()).unwrap_or(&paragon_core::game::NO_TABLES));
         });
     }
 }

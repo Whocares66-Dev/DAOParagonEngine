@@ -158,10 +158,8 @@ impl PlotActions {
 /// The plot actions' list loaded from plotactiondefines ([`PlotActions::load_army_infos_from_gda`]) the first time
 /// it is needed.
 pub(crate) fn plot_action_table(game: &mut Game<'_>) {
-    if game.world.plots().actions.table.is_empty()
-        && let Some(d) = game.tables
-    {
-        game.world.plots_mut().actions.load_army_infos_from_gda(d);
+    if game.tables.has_install() && game.world.plots().actions.table.is_empty() {
+        game.world.plots_mut().actions.load_army_infos_from_gda(game.tables);
     }
 }
 

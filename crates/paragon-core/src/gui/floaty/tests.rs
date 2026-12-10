@@ -2268,8 +2268,8 @@ impl Frame for Host {
     fn area(&self) -> Option<u32> {
         Some(1)
     }
-    fn data(&self) -> Option<&dyn Data> {
-        None
+    fn data(&self) -> &dyn Data {
+        &crate::game::NO_TABLES
     }
     fn tactical(&self) -> bool {
         false

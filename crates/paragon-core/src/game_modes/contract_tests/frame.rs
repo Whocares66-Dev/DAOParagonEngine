@@ -34,14 +34,14 @@ fn frame(w: &mut World, host: &mut Passes, at_step: &mut dyn FnMut(&World, u32))
     let mut parts = Vec::new();
     let mut f = crate::scripting::delivery::functions(w);
     crate::frame::walk_frame(
-        &mut f,
+        &mut f.game,
         host,
         0.0,
         FRAME,
         &crate::frame::OpenHost,
         &mut |f, part| match part {
-            crate::frame::HostPart::Client if !f.game.world.client_update_held() => parts.push("client pass"),
-            crate::frame::HostPart::Step(turn) => at_step(f.game.world, turn.id),
+            crate::frame::HostPart::Client if !f.world.client_update_held() => parts.push("client pass"),
+            crate::frame::HostPart::Step(turn) => at_step(f.world, turn.id),
             _ => {}
         },
     );
@@ -161,7 +161,7 @@ fn the_frame_delivers_queued_events_only_where_the_world_runs_and_in_character_c
         let mut event = EventData::new(100);
         event.target = w.hero();
         w.add_event_now(event.target, event);
-        dispatch_budgeted(&mut w, &mut NoScripts, None);
+        dispatch_budgeted(&mut w, &mut NoScripts, &crate::game::NO_TABLES);
         assert_eq!(w.queue_len() == 0, delivers, "{current:?}");
     }
 }
@@ -351,14 +351,14 @@ fn the_explore_colour_fade_steps_in_mode_update_only_for_explore_and_combat() {
         let mut at_step = None;
         let mut f = crate::scripting::delivery::functions(&mut w);
         crate::frame::walk_frame(
-            &mut f,
+            &mut f.game,
             &mut NoHost,
             0.0,
             HOLD_AND_FADE,
             &crate::frame::OpenHost,
             &mut |f, part| {
                 if matches!(part, crate::frame::HostPart::Step(turn) if turn.id == hero) {
-                    at_step = Some(f.game.world.frame_effects().colour_fade());
+                    at_step = Some(f.world.frame_effects().colour_fade());
                 }
             },
         );

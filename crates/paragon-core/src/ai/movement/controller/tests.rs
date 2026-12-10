@@ -12,7 +12,7 @@ fn met(w: &mut World, walker: u32) -> Vec<Vec3> {
     let f = crate::scripting::delivery::functions(w);
     obstacles(
         f.game.world,
-        f.game.tables(),
+        f.game.tables,
         walker,
         &HashMap::new(),
         Vec2::new(1.0, 0.0),

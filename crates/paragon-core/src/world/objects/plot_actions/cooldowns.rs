@@ -99,6 +99,6 @@ pub(super) fn update_army_cooldowns(game: &mut Game<'_>, dt: f32) {
         let script = c.script.clone();
         let target = c.target;
         // `AIMaster::DeliverNow(+0xC4, +0xC8, 10, event)` (0x006FCA11): processed before it returns, not queued.
-        crate::scripting::delivery::through_functions(game, |f| f.run_event_script_with(target, e, Some(&script)));
+        crate::scripting::delivery::run_event_script_with(game, target, e, Some(&script));
     }
 }

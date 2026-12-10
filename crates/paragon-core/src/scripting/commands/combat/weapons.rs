@@ -50,11 +50,11 @@ impl Functions<'_> {
             (GET_WEAPON_BASE_DAMAGE, false) => Value::Int(-1),
             (_, false) => Value::Float(WEAPON_DEFAULT),
             (GET_WEAPON_BASE_DAMAGE, true) => {
-                Value::Int(equipment::weapon_column(self.game.world, self.game.tables(), o, main_hand, command) as i32)
+                Value::Int(equipment::weapon_column(self.game.world, self.game.tables, o, main_hand, command) as i32)
             }
             _ => Value::Float(equipment::weapon_column(
                 self.game.world,
-                self.game.tables(),
+                self.game.tables,
                 o,
                 main_hand,
                 command,

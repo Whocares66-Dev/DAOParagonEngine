@@ -43,7 +43,6 @@ use crate::game::commands::MOVE_TO_LOCATION;
 use crate::game::commands::Subaction;
 use crate::game::commands::queue;
 use crate::math::Vec3;
-use crate::scripting::delivery;
 use crate::world::World;
 use crate::world::objects::scene;
 use crate::world::placement;
@@ -206,7 +205,7 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     }
     let place = place
         .xy()
-        .extend(cx.game.tables().ground_height(place).unwrap_or(place.z));
+        .extend(cx.game.tables.ground_height(place).unwrap_or(place.z));
     let (most, least) = approach::clamp_range(step.range.0, step.range.1);
     if melee_ring::within_band(host.here().xy(), place.xy(), most, least) {
         return arrived(cx, host, &mut step.walk);
@@ -336,7 +335,7 @@ pub(super) fn walk_part<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
     let w = host.parts().1;
     if cx.game.world.game_mode_controller().mode() == crate::gui::GameMode::Dialog && w.path.get(w.next).is_some() {
         let appearance = cx.game.world.model_state(object).map_or(0, |o| o.appearance);
-        let space = reach::per_space_of(cx.game.tables(), appearance);
+        let space = reach::per_space_of(cx.game.tables, appearance);
         let forward = host.forward();
         let state = host.parts().0.blocked.state();
         if cx
@@ -366,7 +365,7 @@ pub(super) fn fail_walk<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
 /// stall's does.
 fn hold_fails<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Walked {
     let disabled = crate::game::combat::ability::DISABLED;
-    if queue::filter_move_result(cx.game.world, cx.game.tables(), cx.object, 0) != disabled {
+    if queue::filter_move_result(cx.game.world, cx.game.tables, cx.object, 0) != disabled {
         return Walked::GoingOn;
     }
     fail_walk(cx, host, "is held in position");
@@ -418,7 +417,7 @@ fn step_undrawn<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, updat
     };
     let combat_speed = host.combat_speed(cx.game.world);
     let column = host.parts().1.speed_column(combat_speed);
-    let pace = movement::get_speed(cx.game.world, cx.game.tables(), object, column);
+    let pace = movement::get_speed(cx.game.world, cx.game.tables, object, column);
     let (moved, moving, facing) = {
         let world = &*cx.game.world;
         let w = host.controller_mut();
@@ -450,9 +449,7 @@ fn step_undrawn<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, updat
         if stepped.length_squared() > MOVED_SQUARED {
             world.insert_move_direction(object, stepped);
         }
-        delivery::through_functions(cx.game, |f| {
-            placement::set_position(f.game.world, f.game.tables(), object, to, false);
-        });
+        placement::set_position(cx.game.world, cx.game.tables, object, to, false);
     }
     if let Some(o) = cx.game.world.place_mut(object) {
         o.orientation = facing;
@@ -483,7 +480,7 @@ fn take_move_target<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, here:
         let goal = w.path.last().copied().unwrap_or(here);
         let target = strafe::within_approach_range(
             cx.game.world,
-            cx.game.tables(),
+            cx.game.tables,
             object,
             goal,
             false,

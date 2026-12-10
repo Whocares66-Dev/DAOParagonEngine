@@ -28,7 +28,6 @@ use crate::game::combat::melee_ring::Stall;
 use crate::game::commands::CommandData;
 use crate::game::commands::SUCCESSFUL;
 use crate::game::commands::Subaction;
-use crate::scripting::delivery;
 use crate::world::World;
 
 /// The indices of the saved walk's place (int 5) and weapon-state mode (int 2): a load walks on from the place it was
@@ -138,7 +137,7 @@ fn walk_points<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: 
     let goals = (!points.walk.begun).then(|| {
         first_goals(
             cx.game.world,
-            cx.game.tables(),
+            cx.game.tables,
             &cx.ctx,
             object,
             here.xy(),
@@ -182,7 +181,7 @@ fn walk_points<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: 
         host.carrying_mut().blocked = slot.blocked;
     }
     deliver_reached(reached, object, |event| {
-        delivery::through_functions(cx.game, |f| f.run_event_script(object, event));
+        crate::scripting::delivery::run_event_script(cx.game, object, event);
     });
     answer
 }

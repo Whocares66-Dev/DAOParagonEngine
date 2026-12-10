@@ -71,7 +71,7 @@ impl Functions<'_> {
         // else `SetGameMode(4, 1, data)` (0x00697765) and 0x0069777B `mov al, 1`.
         let asked = asking::begin_conversation_initiator(self.game.world, initiator, target).and_then(|i| {
             let name = asking::conversation_to_open(self.game.world, target, &file);
-            self.game.tables().conversation_opens(&name).then_some((i, name))
+            self.game.tables.conversation_opens(&name).then_some((i, name))
         });
         let answer = asked.is_some();
         if let Some((initiator, name)) = asked {

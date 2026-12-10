@@ -58,7 +58,7 @@ pub fn on_anim_event_attack_impact(game: &mut Game<'_>, attacker: u32, event_tex
     };
     blow.hands[hand] = record;
     attack_impact(game.world, attacker, record.target, &blow);
-    item_props::landed_blow(game.world, game.tables(), attacker, record.target, &blow);
+    item_props::landed_blow(game.world, game.tables, attacker, record.target, &blow);
     Some((record.target, record.result))
 }
 
@@ -106,7 +106,7 @@ const MOST_ELEVATION: f32 = 60.0;
 pub fn attack_pending(game: &mut Game<'_>, attacker: u32, target: u32, ranged: bool) -> Result<Swing, i32> {
     // ShotPending: 0x007A64ED and 0x007A6502 `JZ 0x007a6677` (`MOV EAX, 0xfffffffd`, -3) for an attacker gone or dead,
     // its 0x007A6510 `TEST AL, 0x4` as the swing's.
-    if let Some(failure) = swing_run_failure(game.world, game.tables(), attacker) {
+    if let Some(failure) = swing_run_failure(game.world, game.tables, attacker) {
         return Err(if ranged && failure == FAILED {
             NO_SHOOTER
         } else {
@@ -174,7 +174,7 @@ pub fn swing_run_failure(world: &World, tables: &dyn Data, attacker: u32) -> Opt
         return Some(FAILED);
     }
     // 0x007A882E `TEST AL, 0x4` on `GetEffectsFlags`, 0x007A8830 `JZ`, else `MOV EAX, 0xfffffff8`.
-    (queries::effects_flags(world, Some(tables), attacker) & FLAG_SWING_DISABLED != 0)
+    (queries::effects_flags(world, tables, attacker) & FLAG_SWING_DISABLED != 0)
         .then_some(crate::game::combat::ability::DISABLED)
 }
 
@@ -332,7 +332,7 @@ pub const FLAG_MOVEMENT_DISABLED: i32 = 1;
 
 /// Whether the creature's effects forbid its own movement ([`FLAG_MOVEMENT_DISABLED`]).
 pub fn movement_disabled(world: &World, tables: &dyn Data, object: u32) -> bool {
-    queries::effects_flags(world, Some(tables), object) & FLAG_MOVEMENT_DISABLED != 0
+    queries::effects_flags(world, tables, object) & FLAG_MOVEMENT_DISABLED != 0
 }
 
 /// `CSSubActionHandler::AttackPrepare`'s turn-attack branch (0x007A6150 at 0x007A62C4, read 2026-11-06): a melee
@@ -372,7 +372,7 @@ fn elevation(from: Vec3, to: Vec3) -> f32 {
 /// `Vector::Elevation` (0x004EE5A0) is atan2(z, h) × 57.29582595825195 (the double at 0x00AF0E50), its FABS compared
 /// with 60; more fails.
 fn swing_may_strike(game: &mut Game<'_>, attacker: u32, target: u32) -> bool {
-    if !reach::in_striking_reach(game.world, game.tables(), attacker, target) {
+    if !reach::in_striking_reach(game.world, game.tables, attacker, target) {
         return false;
     }
     let (Some(a), Some(t)) = (game.world.place(attacker), game.world.place(target)) else {
@@ -382,7 +382,7 @@ fn swing_may_strike(game: &mut Game<'_>, attacker: u32, target: u32) -> bool {
         return false;
     }
     // 0x007A8913 `JZ`: the swing's sight, `LineOfSight(attacker, target, targetId, 0)`.
-    line_of_sight::attack_sight_ray(game, attacker, target).is_some_and(|ray| ray.is_clear(game.tables(), target))
+    line_of_sight::attack_sight_ray(game, attacker, target).is_some_and(|ray| ray.is_clear(game.tables, target))
 }
 
 // How a melee swing is timed, as the swing's play call `0x006A41A0` (called by `CSSubActionHandler::Swing`,

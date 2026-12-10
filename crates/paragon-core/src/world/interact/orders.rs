@@ -1,5 +1,5 @@
+use crate::game::Game;
 use crate::game::commands::CommandData;
-use crate::scripting::commands::Functions;
 use crate::scripting::event_types::placeable_onclick;
 use crate::world::state::object::ObjectType;
 
@@ -18,7 +18,7 @@ use crate::world::state::object::ObjectType;
 /// `007f6666 CALL 0x007f6370`). The order's `action` (kept for GetPlaceableAction only by the use itself, once
 /// sub-action 21 has checked it against the state's: `carry_out::use_object`) is the one the placeable's state
 /// controller offers for its state (the app reads it from the install). The caller has checked [`super::interactive`].
-pub fn use_order(f: &mut Functions<'_>, object: u32, user: u32, action: i32) {
+pub fn use_order(f: &mut Game<'_>, object: u32, user: u32, action: i32) {
     // Only -1 skips the order (`007f6578 CMP EBP,-0x1 / JZ 0x007f666e`; the message handler, 0x0070BC83, tests nothing
     // before it): OBJECT_INVALID is -1, so it is skipped.
     if object == u32::MAX {
@@ -30,12 +30,12 @@ pub fn use_order(f: &mut Functions<'_>, object: u32, user: u32, action: i32) {
         crate::gui::explore_actions::attack_order(f, user, object);
         return;
     }
-    if !f.game.world.get(user).is_some_and(|u| u.kind == ObjectType::Creature) {
+    if !f.world.get(user).is_some_and(|u| u.kind == ObjectType::Creature) {
         return;
     }
     // Override -1: commands.gda's add behaviour of row 31, read through the game's tables (`queue_player_command`).
     crate::game::commands::queue::queue_player_command(
-        &mut f.game,
+        f,
         user,
         CommandData {
             kind: crate::game::commands::USE_OBJECT,
@@ -46,6 +46,6 @@ pub fn use_order(f: &mut Functions<'_>, object: u32, user: u32, action: i32) {
         false,
     );
     let click = placeable_onclick::use_object(user, object, action);
-    f.run_event_script(user, click);
+    crate::scripting::delivery::run_event_script(f, user, click);
     crate::gui::explore_actions::order_received(f, user, object);
 }

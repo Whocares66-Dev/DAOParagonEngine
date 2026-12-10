@@ -281,7 +281,7 @@ fn show_scene(w: &mut crate::world::World, scene: i32, container: bool) -> Vec<S
     let mut scripts = Recorder;
     let mut f = crate::scripting::delivery::functions(w);
     f.game.scripts = Some(&mut scripts);
-    gui_opened(&mut f, scene, container);
+    gui_opened(&mut f.game, scene, container);
     f.game.take_printed()
 }
 

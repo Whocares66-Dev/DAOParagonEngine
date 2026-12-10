@@ -102,7 +102,7 @@ pub fn deathblow_choice(
     if kind != 0 {
         return choice(kind, script_placement(kind), victim, "the script's row".into());
     }
-    let data = game.tables();
+    let data = game.tables;
     let piercing =
         match crate::game::items::equipment::main_hand_piercing(game.world, data, attacker).or(standin.map(|s| s.0)) {
             Some(PIERCING_BLUNT) => 0,

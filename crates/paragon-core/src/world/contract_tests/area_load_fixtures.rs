@@ -78,7 +78,7 @@ pub(super) fn ran(
     scripts: &mut dyn Scripts,
     data: Option<&dyn crate::world::game::Data>,
 ) -> Vec<(u32, i32)> {
-    crate::scripting::events::dispatch(w, scripts, data)
+    crate::scripting::events::dispatch(w, scripts, data.unwrap_or(&crate::game::NO_TABLES))
         .ran
         .iter()
         .map(|r| (r.1, r.2))

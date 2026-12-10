@@ -71,7 +71,7 @@ pub trait Frame {
     /// The controlled creature's area, whose objects the explore update walks.
     fn area(&self) -> Option<u32>;
     /// The data tables, for the rules that read them.
-    fn data(&self) -> Option<&dyn Data>;
+    fn data(&self) -> &dyn Data;
     /// The camera is in its tactical view.
     fn tactical(&self) -> bool;
     /// The name an owner's stats floaty shows this frame (an object's name, else its tag: 0x00764E81, 0x00765025).
@@ -128,7 +128,7 @@ pub fn is_within_camera_range(f: &impl Frame, placeable: u32) -> bool {
 /// model's bounding box not being at hand here).
 pub fn height(f: &impl Frame, o: &Object) -> f32 {
     if o.kind != ObjectType::Creature {
-        return objects::get_height(f.world(), f.data().unwrap_or(&crate::game::NoTables), o.id, true);
+        return objects::get_height(f.world(), f.data(), o.id, true);
     }
     if let Some(stored) = f.world().creature(o.id).and_then(|c| c.appearance_height) {
         return stored;

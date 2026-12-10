@@ -41,14 +41,14 @@ pub fn patch_covers(corners: &[Vec2; 4], cell: f32, orientation: Vec3, at: Vec2,
 /// (0x00A49B70: the index times the cell plus the padding plus the base, on the x87 stack, rounded once to a float);
 /// the place (+0x120) and facing (+0x130) are the placeable's own.
 pub fn covers(
-    data: Option<&dyn Data>,
+    data: &dyn Data,
     placeable: Option<&crate::world::objects::placeable::Placeable>,
     place: &crate::world::state::object::place::Place,
     model: &crate::world::state::object::model_state::ModelState,
     point: Vec2,
 ) -> bool {
     let state = state_of(placeable);
-    let Some(patch) = data.and_then(|d| d.walk_patch(model.appearance, state)) else {
+    let Some(patch) = data.walk_patch(model.appearance, state) else {
         return false;
     };
     if patch.rows == 0 || patch.columns == 0 {

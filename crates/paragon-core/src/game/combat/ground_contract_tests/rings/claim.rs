@@ -349,7 +349,7 @@ fn a_point_is_fitted_with_the_attackers_own_personal_space() {
         let f = with_book(&mut world);
         let claimed = crate::game::combat::melee_ring::melee_ring_spot(
             f.game.world,
-            f.game.tables(),
+            f.game.tables,
             attacker,
             target,
             true,
@@ -358,7 +358,7 @@ fn a_point_is_fitted_with_the_attackers_own_personal_space() {
         assert!(claimed.is_some(), "{case}");
         let _ = crate::game::combat::attack::swing::swing_lunge(
             f.game.world,
-            f.game.tables(),
+            f.game.tables,
             attacker,
             target,
             RingFit::By(&fits),

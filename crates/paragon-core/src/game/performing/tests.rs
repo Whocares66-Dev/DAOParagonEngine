@@ -207,8 +207,8 @@ fn evade_facing_refuses_only_angles_greater_than_the_limit() {
 /// `PlayMissEvadeReaction` (0x006AAE20) over [`EVADE_TABLES`], the target having Evade v1's clip.
 fn evades(w: &mut World, attacker: u32, target: u32, random: impl FnOnce() -> u32) -> Option<i32> {
     let mut f = functions(w);
-    f.game.tables = Some(&EVADE_TABLES);
-    play_miss_evade_reaction(&mut f, attacker, target, true, random)
+    f.game.tables = &EVADE_TABLES;
+    play_miss_evade_reaction(&mut f.game, attacker, target, true, random)
 }
 
 /// A command of `kind` with nothing else set.
@@ -309,8 +309,11 @@ fn blow_at(w: &mut World, target: u32, at: u32, is_swing: bool, swing: Option<cr
 fn play_miss_evade_reaction_needs_the_evade_clip() {
     let (mut w, attacker, target) = evade_pair();
     let mut f = functions(&mut w);
-    f.game.tables = Some(&EVADE_TABLES);
-    assert_eq!(play_miss_evade_reaction(&mut f, attacker, target, false, || ODD), None);
+    f.game.tables = &EVADE_TABLES;
+    assert_eq!(
+        play_miss_evade_reaction(&mut f.game, attacker, target, false, || ODD),
+        None
+    );
     assert!(w.orders(target).unwrap().commands.is_empty());
     assert_eq!(evades(&mut w, attacker, target, || ODD), Some(EVADE_V1));
 }

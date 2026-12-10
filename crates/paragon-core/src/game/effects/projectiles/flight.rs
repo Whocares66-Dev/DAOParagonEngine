@@ -72,10 +72,7 @@ pub(crate) fn fly_projectiles(
         objects,
         ended: Vec::new(),
     };
-    crate::game::combat::projectile_manager::update_projectiles(
-        &mut crate::scripting::delivery::functions(world).game,
-        &mut level,
-    );
+    crate::game::combat::projectile_manager::update_projectiles(&mut crate::game::Game::bare(world), &mut level);
     level.ended
 }
 
@@ -126,7 +123,7 @@ pub fn update_projectile(game: &mut Game<'_>, host: &mut dyn ProjectileHost, id:
     let dt = (now - p.last).max(0.0) as f32;
     // The distance flown before the static test runs, from the caster's space as it is now (`IsInsideCasterSpace`
     // 0x007E6A10): none for a projectile with no creature owner.
-    let skip = crate::game::combat::projectile::arrow_sweep_skip(game.world, game.tables(), owner);
+    let skip = crate::game::combat::projectile::arrow_sweep_skip(game.world, game.tables, owner);
     let step_began = p.flying;
     let mut flying = step_began;
     let (stop, arrived) = {
@@ -215,9 +212,11 @@ pub fn update_projectile(game: &mut Game<'_>, host: &mut dyn ProjectileHost, id:
 /// now.
 pub fn arrive(game: &mut Game<'_>, host: &mut dyn ProjectileHost, id: u32, mut p: Projectile) {
     raise_impact(game, id, &mut p, None);
-    let on = game
-        .tables
-        .and_then(|data| arrival_on(data, game.world, p.kind, p.target).map(|arrival| (p.target, arrival)));
+    let on = if game.tables.has_install() {
+        arrival_on(game.tables, game.world, p.kind, p.target).map(|arrival| (p.target, arrival))
+    } else {
+        None
+    };
     let at = p.flying.at;
     host.ended(game.world, id, &p, Some(Arrived { on, at }));
     game.world.destroy(id);
@@ -248,7 +247,7 @@ fn raise_impact(game: &mut Game<'_>, id: u32, p: &mut Projectile, hits: Option<&
     if let Some(record) = p.ability {
         crate::game::combat::ability::queue_ability_cast_impact(
             game.world,
-            game.tables(),
+            game.tables,
             id,
             receiver,
             &record,
@@ -384,25 +383,32 @@ fn crowded_sweeps_remember_hits_and_keep_the_order_of_the_rays() {
     use crate::game::combat::ability::Flight;
 
     let mut world = World::default();
-    let id = super::add_projectile(&mut world, None, 1, OBJECT_INVALID, Vec3::ZERO, |p| {
-        p.phase = Phase::Flying;
-        p.point = Vec3::new(20.0, 0.0, 0.0);
-        p.owner = 98;
-        p.target = 99;
-        p.hits.push(100);
-        p.flight = Some(Flight {
-            initial: 10.0,
-            acceleration: 0.0,
-            min: 10.0,
-            top: 10.0,
-            simulation: false,
-            mass: 0.0,
-            static_collisions: false,
-            dynamic_collisions: true,
-            length: 0.0,
-            width: 0.5,
-        });
-    });
+    let id = super::add_projectile(
+        &mut world,
+        &crate::game::NO_TABLES,
+        1,
+        OBJECT_INVALID,
+        Vec3::ZERO,
+        |p| {
+            p.phase = Phase::Flying;
+            p.point = Vec3::new(20.0, 0.0, 0.0);
+            p.owner = 98;
+            p.target = 99;
+            p.hits.push(100);
+            p.flight = Some(Flight {
+                initial: 10.0,
+                acceleration: 0.0,
+                min: 10.0,
+                top: 10.0,
+                simulation: false,
+                mass: 0.0,
+                static_collisions: false,
+                dynamic_collisions: true,
+                length: 0.0,
+                width: 0.5,
+            });
+        },
+    );
     fly_projectiles(&mut world, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
     for last in [139, 140] {
         world.clock_mut().now += 0.1;

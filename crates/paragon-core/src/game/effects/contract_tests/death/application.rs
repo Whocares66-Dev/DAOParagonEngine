@@ -56,7 +56,11 @@ fn the_death_animation_is_the_death_tables_cell_or_die() {
     } in CASES
     {
         let data = tables.map(|t| t as &dyn Data);
-        assert_eq!(get_death_animation(data, row, unsync, cast), answer, "{case}");
+        assert_eq!(
+            get_death_animation(data.unwrap_or(&crate::game::NO_TABLES), row, unsync, cast),
+            answer,
+            "{case}"
+        );
     }
 }
 

@@ -80,7 +80,7 @@ fn armed(main: Option<i32>, off: Option<i32>, class: i32) -> (World, u32) {
 /// left written.
 fn conditions_with(w: &mut World, rows: &TableRows, c: u32, mask: i32) -> (bool, Option<i32>) {
     rule_with(w, rows, |f| {
-        use_conditions(f.game.world, f.game.tables(), c, CONDITIONED, mask)
+        use_conditions(f.game.world, f.game.tables, c, CONDITIONED, mask)
     })
 }
 

@@ -312,7 +312,7 @@ fn extent_stepped(now: f32, own: f32) -> Option<f32> {
 /// passed is blocked now. Before a creature's first update here its controller is taken at its own extents
 /// ([`controller_of`]): the exe grows it inside the creation.
 pub fn update_controller_extents(game: &mut crate::game::Game<'_>, creature: u32) {
-    let (world, tables) = (&*game.world, game.tables());
+    let (world, tables) = (&*game.world, game.tables);
     if !has_controller(world, tables, creature) {
         if let Some(c) = game.world.creature_mut(creature) {
             c.controller.extents = None;

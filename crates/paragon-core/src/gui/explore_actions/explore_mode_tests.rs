@@ -36,8 +36,14 @@ fn get_object_cursor_name_0x0070cda0_shows_invalid_for_kind_minus_one_outside_th
     let outsider = creature(&mut w, area, 0, Vec3::ZERO);
     let member = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
     set_follower_state(&mut w, member, 1);
-    assert_eq!(creature_cursor_name(&w, None, outsider, KIND_INVALID), CURSOR_INVALID);
-    assert_eq!(creature_cursor_name(&w, None, member, KIND_INVALID), CURSOR_STANDARD);
+    assert_eq!(
+        creature_cursor_name(&w, &crate::game::NO_TABLES, outsider, KIND_INVALID),
+        CURSOR_INVALID
+    );
+    assert_eq!(
+        creature_cursor_name(&w, &crate::game::NO_TABLES, member, KIND_INVALID),
+        CURSOR_STANDARD
+    );
 }
 
 /// A host with tables for the cursor. A placeable's appearance `a0 * 10 + a1` gives a state controller whose every
@@ -80,8 +86,8 @@ impl crate::world::game::Data for Cursors {
 }
 
 impl crate::gui::explore_actions::ActionHost for Cursors {
-    fn data(&self) -> Option<&dyn crate::world::game::Data> {
-        Some(self)
+    fn data(&self) -> &dyn crate::world::game::Data {
+        self
     }
     fn has_conversation(&self, creature: u32) -> bool {
         self.talkers.contains(&creature)
@@ -840,7 +846,10 @@ fn get_object_cursor_name_0x0070cda0_attack_is_standard_while_the_party_cannot_f
     let target = creature(&mut w, area, 0, Vec3::ZERO);
     let hero = w.hero();
     w.party_state_mut().selection.put(&[hero]);
-    assert_eq!(creature_cursor_name(&w, None, target, KIND_ATTACK), CURSOR_ATTACK);
+    assert_eq!(
+        creature_cursor_name(&w, &crate::game::NO_TABLES, target, KIND_ATTACK),
+        CURSOR_ATTACK
+    );
     *w.effects_mut(hero).unwrap() = vec![EffectData {
         id: 1,
         kind: 1014,
@@ -850,11 +859,14 @@ fn get_object_cursor_name_0x0070cda0_attack_is_standard_while_the_party_cannot_f
         ..EffectData::default()
     }]
     .into();
-    assert_eq!(creature_cursor_name(&w, None, target, KIND_ATTACK), CURSOR_STANDARD);
+    assert_eq!(
+        creature_cursor_name(&w, &crate::game::NO_TABLES, target, KIND_ATTACK),
+        CURSOR_STANDARD
+    );
     w.effects_mut(hero).unwrap().clear();
     w.party_state_mut().selection.put(&[]);
     assert_eq!(
-        creature_cursor_name(&w, None, target, KIND_ATTACK),
+        creature_cursor_name(&w, &crate::game::NO_TABLES, target, KIND_ATTACK),
         CURSOR_STANDARD,
         "nobody selected: all ones"
     );
@@ -871,13 +883,26 @@ fn get_object_cursor_name_0x0070cda0_talk_is_converse_or_examine_for_a_statue() 
     };
     let (mut w, area) = world();
     let someone = creature(&mut w, area, 0, Vec3::ZERO);
-    assert_eq!(creature_cursor_name(&w, None, someone, KIND_TALK), CURSOR_CONVERSE);
-    assert_eq!(creature_cursor_name(&w, None, someone, KIND_USE), CURSOR_CHEST);
+    assert_eq!(
+        creature_cursor_name(&w, &crate::game::NO_TABLES, someone, KIND_TALK),
+        CURSOR_CONVERSE
+    );
+    assert_eq!(
+        creature_cursor_name(&w, &crate::game::NO_TABLES, someone, KIND_USE),
+        CURSOR_CHEST
+    );
     for kind in [KIND_NONE, KIND_SELECT, KIND_DESELECT, KIND_ITEM] {
-        assert_eq!(creature_cursor_name(&w, None, someone, kind), CURSOR_STANDARD, "{kind}");
+        assert_eq!(
+            creature_cursor_name(&w, &crate::game::NO_TABLES, someone, kind),
+            CURSOR_STANDARD,
+            "{kind}"
+        );
     }
     w.creature_data_mut(someone).statue.is_statue = true;
-    assert_eq!(creature_cursor_name(&w, None, someone, KIND_TALK), CURSOR_EXAMINE);
+    assert_eq!(
+        creature_cursor_name(&w, &crate::game::NO_TABLES, someone, KIND_TALK),
+        CURSOR_EXAMINE
+    );
 }
 
 /// A creature and a placeable of the same area, the user and the object of a use.
@@ -911,13 +936,23 @@ fn last_queued(w: &crate::world::World, user: u32) -> crate::game::commands::Com
 fn perform_use_object_0x0070bc60_forwards_an_object_that_is_not_in_the_world() {
     let (mut w, area) = world();
     let user = creature(&mut w, area, 0, Vec3::ZERO);
-    perform_use_object(&mut crate::scripting::delivery::functions(&mut w), user, 0x0BAD_0001, 2);
+    perform_use_object(
+        &mut crate::scripting::delivery::functions(&mut w).game,
+        user,
+        0x0BAD_0001,
+        2,
+    );
     let queued = last_queued(&w, user);
     assert_eq!(queued.kind, crate::game::commands::USE_OBJECT);
     assert_eq!(queued.objects, [0x0BAD_0001]);
     // -1 alone is skipped (0x007F6578).
     let before = w.orders(user).unwrap().commands.len();
-    perform_use_object(&mut crate::scripting::delivery::functions(&mut w), user, u32::MAX, 2);
+    perform_use_object(
+        &mut crate::scripting::delivery::functions(&mut w).game,
+        user,
+        u32::MAX,
+        2,
+    );
     assert_eq!(w.orders(user).unwrap().commands.len(), before);
 }
 
@@ -926,7 +961,7 @@ fn perform_use_object_0x0070bc60_forwards_an_object_that_is_not_in_the_world() {
 #[test]
 fn perform_use_object_0x0070bc60_orders_the_user_on_the_object_with_the_action() {
     let (mut w, user, chest) = user_and_chest();
-    perform_use_object(&mut crate::scripting::delivery::functions(&mut w), user, chest, 2);
+    perform_use_object(&mut crate::scripting::delivery::functions(&mut w).game, user, chest, 2);
     let queued = last_queued(&w, user);
     assert_eq!(queued.kind, crate::game::commands::USE_OBJECT);
     assert_eq!(queued.objects, [chest]);
@@ -940,7 +975,7 @@ fn perform_use_object_0x0070bc60_orders_the_user_on_the_object_with_the_action()
 fn perform_use_object_0x0070bc60_a_user_that_is_no_creature_is_ordered_nothing() {
     let (mut w, creature_id, chest) = user_and_chest();
     perform_use_object(
-        &mut crate::scripting::delivery::functions(&mut w),
+        &mut crate::scripting::delivery::functions(&mut w).game,
         chest,
         creature_id,
         2,
@@ -955,7 +990,7 @@ fn perform_use_object_0x0070bc60_a_user_that_is_no_creature_is_ordered_nothing()
 fn perform_use_object_0x0070bc60_passes_the_actions_low_word() {
     let (mut w, user, chest) = user_and_chest();
     perform_use_object(
-        &mut crate::scripting::delivery::functions(&mut w),
+        &mut crate::scripting::delivery::functions(&mut w).game,
         user,
         chest,
         0x0001_0002,
@@ -971,7 +1006,7 @@ fn perform_use_object_0x0070bc60_passes_the_actions_low_word() {
 fn perform_use_object_0x0070bc60_a_low_word_of_4_is_an_attack() {
     let (mut w, user, chest) = user_and_chest();
     perform_use_object(
-        &mut crate::scripting::delivery::functions(&mut w),
+        &mut crate::scripting::delivery::functions(&mut w).game,
         user,
         chest,
         0x0001_0004,
@@ -1048,11 +1083,11 @@ impl Click {
     /// The click on `target`, through `host`'s tables.
     fn run(self, w: &mut crate::world::World, host: &Cursors, target: u32) {
         let mut f = crate::scripting::delivery::functions(w);
-        f.game.tables = Some(host);
+        f.game.tables = host;
         if self.is_secondary() {
-            crate::gui::explore_actions::perform_secondary_action(&mut f, host, target);
+            crate::gui::explore_actions::perform_secondary_action(&mut f.game, host, target);
         } else {
-            crate::gui::explore_actions::perform_primary_action(&mut f, host, target);
+            crate::gui::explore_actions::perform_primary_action(&mut f.game, host, target);
         }
     }
 }
@@ -1224,8 +1259,8 @@ fn the_secondary_click_handlers_do_nothing_on_a_member_or_the_controlled_creatur
 /// argument, with `data` for the tables.
 fn perform(w: &mut crate::world::World, data: &dyn crate::world::game::Data, target: u32, kind: i32, secondary: bool) {
     let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = Some(data);
-    crate::gui::explore_actions::perform_action_on_target(&mut f, target, kind, secondary);
+    f.game.tables = data;
+    crate::gui::explore_actions::perform_action_on_target(&mut f.game, target, kind, secondary);
 }
 
 /// commands.gda, for the orders of a talk or an attack.

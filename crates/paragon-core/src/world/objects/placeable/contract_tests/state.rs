@@ -184,7 +184,7 @@ fn a_placeable_is_usable_now_only_interactive_and_out_of_a_transition() {
     let (mut w, p, _) = stage(DOOR, CLOSED);
     set_state(&mut w, p, OPENED);
     assert!(!usable_now(&w, p), "closed to opened does not loop");
-    super::super::placeable_animation_done(&mut w, Some(&DOORS), p);
+    super::super::placeable_animation_done(&mut w, &DOORS, p);
     assert!(usable_now(&w, p), "its end");
     set_state(&mut w, p, CLOSED);
     assert!(usable_now(&w, p), "opened to closed loops");
@@ -211,7 +211,7 @@ fn a_state_with_no_action_clears_the_interactive_byte_and_one_with_an_action_lea
     let plot = standing(&mut w, 1, 0);
     standing_of(&mut w, plot).protection.plot = true;
     for_script_set_placeable_state(&mut functions(&mut w, &FourStates, None).game, plot, 3, false);
-    assert_eq!(super::super::placeable_action(&w, Some(&FourStates), plot, 0), 0);
+    assert_eq!(super::super::placeable_action(&w, &FourStates, plot, 0), 0);
     assert_eq!(interactive_byte(&w, plot), 1);
     // The door install: a destroyed door offers nothing; a later state with actions does not give it back; an item
     // added does (`OnItemAdded` 0x0074BE00).
@@ -508,13 +508,13 @@ fn an_animations_end_clears_the_transition_and_removes_a_dead_placeable_3_s_on()
         words(&mut w, p).set_transition_playing(true);
         words(&mut w, p).durability.health = health;
         w.clock_mut().now = ENDED_AT;
-        super::super::placeable_animation_done(&mut w, Some(&Looping), p);
+        super::super::placeable_animation_done(&mut w, &Looping, p);
         assert!(!transition_playing(&w, p), "{case}");
         assert_eq!(destroy_due(&w, p), due, "{case}");
         assert_eq!(w.model_state(p).unwrap().scene.shown(), due.is_none(), "{case}: faded");
         if due.is_some() {
             w.clock_mut().now = ENDED_AT + 1.0;
-            super::super::placeable_animation_done(&mut w, Some(&Looping), p);
+            super::super::placeable_animation_done(&mut w, &Looping, p);
             assert_eq!(destroy_due(&w, p), due, "{case}: the first deadline stands");
         }
     }
@@ -526,6 +526,6 @@ fn an_animations_end_clears_the_transition_and_removes_a_dead_placeable_3_s_on()
     words(&mut w, p).durability.health = 0;
     set_placeable_state(&mut functions(&mut w, &gate, None).game, p, 1);
     assert!(!destroy_pending(&w, p), "not from the state's set");
-    super::super::placeable_animation_done(&mut w, Some(&gate), p);
+    super::super::placeable_animation_done(&mut w, &gate, p);
     assert_eq!(destroy_due(&w, p), due);
 }

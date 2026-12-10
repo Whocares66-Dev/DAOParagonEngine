@@ -12,8 +12,8 @@ struct Host {
 }
 
 impl ActionHost for Host {
-    fn data(&self) -> Option<&dyn Data> {
-        Some(&crate::game::commands::queue::CommandsGda)
+    fn data(&self) -> &dyn Data {
+        &crate::game::commands::queue::CommandsGda
     }
     fn has_conversation(&self, creature: u32) -> bool {
         self.talkers.contains(&creature)
@@ -23,14 +23,14 @@ impl ActionHost for Host {
 /// The orders through the script functions, commands.gda's add behaviours the install's.
 fn act(w: &mut World, target: u32, kind: i32) {
     let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = Some(&crate::game::commands::queue::CommandsGda);
-    perform_action_on_target(&mut f, target, kind, false);
+    f.game.tables = &crate::game::commands::queue::CommandsGda;
+    perform_action_on_target(&mut f.game, target, kind, false);
 }
 
 fn select_hostile(w: &mut World, target: u32) {
     let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = Some(&crate::game::commands::queue::CommandsGda);
-    select_hostile_under_cursor(&mut f, &host(), target);
+    f.game.tables = &crate::game::commands::queue::CommandsGda;
+    select_hostile_under_cursor(&mut f.game, &host(), target);
 }
 
 /// Each creature's cached IsHostile (+0x4E8) as its load writes it (`CCCreature::OnGroupChanged` 0x006B8250, from
@@ -170,9 +170,9 @@ fn an_orders_events_run_at_once_on_the_scripts() {
     let foe = creature(&mut w, "foe", 5);
     let mut scripts = NoScripts;
     let mut f = crate::scripting::delivery::functions(&mut w);
-    f.game.tables = Some(&crate::game::commands::queue::CommandsGda);
+    f.game.tables = &crate::game::commands::queue::CommandsGda;
     f.game.scripts = Some(&mut scripts);
-    perform_action_on_target(&mut f, foe, KIND_ATTACK, false);
+    perform_action_on_target(&mut f.game, foe, KIND_ATTACK, false);
     let log = f.game.take_printed();
     drop(f);
     for kind in [crate::game::commands::PLAYER_COMMAND_ADDED, ORDER_RECEIVED] {
@@ -371,8 +371,8 @@ fn living() -> (World, u32) {
 
 fn order(w: &mut World, ability: i32, creature: u32, item: u32, target: u32, point: Option<Vec3>) -> AbilityOrder {
     let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = Some(&Orders);
-    use_ability(&mut f, ability, creature, item, target, point)
+    f.game.tables = &Orders;
+    use_ability(&mut f.game, ability, creature, item, target, point)
 }
 
 fn due(w: &mut World) -> Vec<EventData> {
@@ -504,8 +504,8 @@ fn explore_order(
     point: Option<Vec3>,
 ) -> (AbilityOrder, &'static str) {
     let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = Some(&Orders);
-    game_mode_explore_use_ability(&mut f, aim, ability, creature, item, target, point)
+    f.game.tables = &Orders;
+    game_mode_explore_use_ability(&mut f.game, aim, ability, creature, item, target, point)
 }
 
 #[test]

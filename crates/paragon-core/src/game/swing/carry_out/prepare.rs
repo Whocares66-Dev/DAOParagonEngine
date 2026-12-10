@@ -2,8 +2,8 @@
 
 use super::super::AttackOrder;
 use super::{AttackHost, Strike, StrikeKind, fail};
+use crate::game::Game;
 use crate::game::carry_out::sub_actions::{Answer, DrawOn, Entry, SubAction};
-use crate::scripting::commands::Functions;
 
 /// `CSSubActionHandler::AttackPrepare` (sub-action 50, 0x007A6150), its one run: -7 for a target gone or with no health
 /// left (`ForScript_IsDead` 0x00695300 at 0x007A61D5, a placeable as a creature); then `SetWeaponState(attacker, 1,
@@ -12,15 +12,15 @@ use crate::scripting::commands::Functions;
 /// weapon's attack (its int 1, the start's choice), the turn and the shot (39 and 2); for a melee attacker with
 /// `HasTurnAttacks` and its target 45 to 135 degrees off its facing now, the side turn attack alone (13, 0x007A62C4);
 /// else the turn and the swing (39 and 1). Done.
-pub(crate) fn prepare_run(f: &mut Functions<'_>, host: &mut dyn AttackHost, object: u32, order: AttackOrder) -> Answer {
+pub(crate) fn prepare_run(f: &mut Game<'_>, host: &mut dyn AttackHost, object: u32, order: AttackOrder) -> Answer {
     let target = order.target;
-    if f.game.world.get(target).is_none() || f.game.world.is_dead(target) {
+    if f.world.get(target).is_none() || f.world.is_dead(target) {
         return fail(host, object, crate::game::combat::attack::TARGET_DESTROYED);
     }
-    let drawn = f.game.world.creature(object).is_some_and(|o| o.combat.weapons_drawn());
+    let drawn = f.world.creature(object).is_some_and(|o| o.combat.weapons_drawn());
     let draw = if drawn {
         // As asked: only the combat trees follow, under the guards at 0x007A509F and 0x007A50CC.
-        host.full_stance(f.game.world, object, true);
+        host.full_stance(f.world, object, true);
         None
     } else {
         let now = host.now();
@@ -35,12 +35,12 @@ pub(crate) fn prepare_run(f: &mut Functions<'_>, host: &mut dyn AttackHost, obje
     };
     let kind = if order.ranged.is_some() {
         StrikeKind::Shot
-    } else if crate::game::combat::attack::swing::turn_attack_wanted(f.game.world, f.game.tables(), object, target) {
+    } else if crate::game::combat::attack::swing::turn_attack_wanted(f.world, f.tables, object, target) {
         StrikeKind::TurnAttack
     } else {
         StrikeKind::Swing
     };
-    if let Some(o) = f.game.world.orders_mut(object) {
+    if let Some(o) = f.world.orders_mut(object) {
         let turn = (kind != StrikeKind::TurnAttack)
             .then(|| Entry::giving_way(SubAction::AttackTurn { order, turning: false }));
         for step in draw.into_iter().chain(turn) {

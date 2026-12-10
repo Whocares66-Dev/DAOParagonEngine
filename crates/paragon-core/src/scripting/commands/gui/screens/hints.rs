@@ -13,7 +13,7 @@ impl Functions<'_> {
         let table = opt_int(m, args, 2, 206)?;
         // Looked up at the call: a table or row not found returns before ForScript_SetLoadHint (0x00660F8A,
         // 0x00660FA6), the earlier hint kept.
-        if let Some(strref) = set_load_hint(self.game.tables(), table, hint) {
+        if let Some(strref) = set_load_hint(self.game.tables, table, hint) {
             self.game.world.interface_mut().load_hint = Some(strref);
         }
         Ok(())
@@ -25,7 +25,7 @@ impl Functions<'_> {
         // is popped for 2 or more arguments alone (`00660e25`), else it stays 205 (0xCD).
         // CALL 0x00A2F3C0 at 0x00660E32 (205 for a shorter call)
         let table = opt_int(m, args, 2, 205)?;
-        if let Some(strref) = set_death_hint(self.game.tables(), table, hint) {
+        if let Some(strref) = set_death_hint(self.game.tables, table, hint) {
             self.game.world.interface_mut().death_hint = Some(strref);
         }
         Ok(())

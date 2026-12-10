@@ -140,7 +140,7 @@ fn apply_click(world: &mut World, message: KeyMessage, under: UnderCursor, portr
                 rules::with_scripts(world, |rules, install, cache, talks| {
                     let host = crate::input::controls::ClickHost::new(install, Vec::new());
                     crate::scripting::with_world_functions(rules, install, cache, talks, |f| {
-                        paragon_core::gui::explore_actions::select_hostile_under_cursor(f, &host, target);
+                        paragon_core::gui::explore_actions::select_hostile_under_cursor(&mut f.game, &host, target);
                     });
                 });
                 if let Some(mut selected) = world.get_resource_mut::<crate::ui::hud::Selected>() {

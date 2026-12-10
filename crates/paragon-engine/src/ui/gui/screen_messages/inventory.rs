@@ -56,7 +56,7 @@ pub(super) fn inventory_message(
         "SelectedChar.SwitchWeaponSet" => {
             let who = selected();
             crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
-                paragon_core::gui::quickbar::handle_message_switch_weapon_set_message(f, who);
+                paragon_core::gui::quickbar::handle_message_switch_weapon_set_message(&mut f.game, who);
             });
         }
         "SelectedChar.SwitchWeaponSetNow" => {
@@ -78,7 +78,7 @@ pub(super) fn inventory_message(
             // The gift screen's GiftItemMessage handler (0x00718210, run by the message, no CALL of it); its DeliverNow
             // CALL is 0x007182A6.
             crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
-                paragon_core::gui::gift::gift_item(f, follower as u32, item as u32); // the handler's work, 0x007182A6
+                paragon_core::gui::gift::gift_item(&mut f.game, follower as u32, item as u32); // the handler's work, 0x007182A6
             });
         }
 

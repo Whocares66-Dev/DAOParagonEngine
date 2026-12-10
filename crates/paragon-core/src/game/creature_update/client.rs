@@ -27,12 +27,7 @@ pub const LEVEL: i32 = 15;
 /// cooldowns' tick). Last, its controller's capsule is grown toward its own extents (`UpdateControllerExtents`
 /// 0x006B11D0 at 0x006BD6F3, [`crate::world::placement::update_controller_extents`]; the fade before it, `ApplyFade`,
 /// is the host's). Whether its shown-in-room flag turned on, which wakes its throttle (`SetShownInRoom` 0x006A0EA0).
-pub fn client_update(
-    world: &mut World,
-    data: Option<&dyn crate::world::game::Data>,
-    id: u32,
-    darkness: Option<f32>,
-) -> bool {
+pub fn client_update(world: &mut World, data: &dyn crate::world::game::Data, id: u32, darkness: Option<f32>) -> bool {
     let woke = crate::world::creature::room_visibility::refresh_shown_in_room(world, id, darkness);
     crate::game::combat::melee_ring::update_melee_ring_centre(world, id);
     let entity = world.entity_of(id);
@@ -43,12 +38,11 @@ pub fn client_update(
         refresh_shown_level_entity(world, id, entity);
         refresh_pool_member_state_entity(world, data, id, entity);
     }
-    let mut f = crate::scripting::delivery::functions(world);
-    f.game.tables = data;
+    let mut game = crate::game::Game::new(world, data, None);
     if combatant_block {
-        crate::game::effects::hand_items::refresh_hand_item_stealth(&mut f.game, id);
+        crate::game::effects::hand_items::refresh_hand_item_stealth(&mut game, id);
     }
-    crate::world::placement::update_controller_extents(&mut f.game, id);
+    crate::world::placement::update_controller_extents(&mut game, id);
     woke
 }
 

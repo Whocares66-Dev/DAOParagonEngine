@@ -45,21 +45,14 @@ fn achievement_name(data: &dyn crate::world::game::Data, id: i32) -> Option<Stri
 /// when it has one (an id below the records' count, 0x0047DB29) whose name is not empty (+0x14, the name's length,
 /// 0x0047DB4F); any other id, or a record already unlocked (0x0047DB37), is left as it is. The sending to the online
 /// service and its telemetry (`SendOnlineRecords` 0x00474770, `ForScript_SendOnlineTelemetry` 0x0047D4D0) and the
-/// answer, which both callers drop, are not kept. With no tables the id alone is kept.
+/// answer, which both callers drop, are not kept.
 pub(crate) fn unlock_achievement_by_index(
     ui: &mut crate::gui::Interface,
-    data: Option<&dyn crate::world::game::Data>,
+    data: &dyn crate::world::game::Data,
     id: i32,
 ) {
-    match data {
-        None => {
-            ui.achievements.insert(id);
-        }
-        Some(d) => {
-            if let Some(name) = achievement_name(d, id) {
-                ui.unlock_achievement(id, name);
-            }
-        }
+    if let Some(name) = achievement_name(data, id) {
+        ui.unlock_achievement(id, name);
     }
 }
 

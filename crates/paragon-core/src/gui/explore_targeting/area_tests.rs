@@ -73,7 +73,7 @@ fn marked(
     space: f32,
 ) -> Vec<u32> {
     let data = spaces(space);
-    mark_aimed_area(w, good, area, query, Some(&data))
+    mark_aimed_area(w, good, area, query, &data)
 }
 
 /// GameModeExplore::MarkAimedArea 0x00710B90 (0x00710C21, 0x00710D8F): with no good aim nothing is marked, the
@@ -224,7 +224,7 @@ fn game_mode_explore_mark_aimed_area_0x00710b90_a_creature_counts_by_its_persona
     let all = Some(crate::world::rooms::RoomMask::ALL);
     assert_eq!(marked(&w, true, &circle(), all, 0.5), vec![c]);
     assert!(marked(&w, true, &circle(), all, 0.4).is_empty());
-    let preset = mark_aimed_area(&w, true, &circle(), all, None);
+    let preset = mark_aimed_area(&w, true, &circle(), all, &crate::game::NO_TABLES);
     assert!(preset.contains(&c), "no PerSpace cell: the preset reaches 2.5");
     assert!(!preset.contains(&beyond), "and not 2.7");
 }

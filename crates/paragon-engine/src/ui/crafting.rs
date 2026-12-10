@@ -95,7 +95,7 @@ fn recipes(
     install: &paragon_assets::Index,
     talks: &crate::conversation::dialogue::talks::Talks,
 ) -> Vec<RecipeView> {
-    gui_crafting_on_show(f, |resref| template(install, talks, resref)).unwrap_or_default()
+    gui_crafting_on_show(f.game.world, f.game.tables, |resref| template(install, talks, resref)).unwrap_or_default()
 }
 
 /// The crafting screen's show (`GUICrafting::OnShow` 0x007276E0): its recipes made for the scene's Skill, which
@@ -103,7 +103,7 @@ fn recipes(
 pub(crate) fn on_show(cx: &mut crate::ui::gui::dispatch::Cx) {
     let (made, types) = crate::scripting::with_world_functions(cx.world, cx.install, cx.cache, Some(cx.talks), |f| {
         let made = recipes(f, cx.install, cx.talks);
-        let types = recipe_types(f.game.tables, &made);
+        let types = recipe_types(Some(f.game.tables), &made);
         (made, types)
     });
     let mut t = cx.tree.lock();

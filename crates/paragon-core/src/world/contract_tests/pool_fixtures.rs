@@ -76,11 +76,11 @@ pub(super) fn rejoins_pool(w: &mut World, area: u32, id: u32) {
 /// `templates`, every template loading with defaults otherwise.
 pub(super) fn make_pool_creatures(w: &mut World, area: u32, templates: bool) {
     let mut f = functions(w);
-    f.game.tables = Some(if templates {
+    f.game.tables = if templates {
         &Templates
     } else {
         &crate::test_support::EveryTemplate
-    });
+    };
     crate::world::objects::create::create_pool_creatures(&mut f.game, area);
 }
 

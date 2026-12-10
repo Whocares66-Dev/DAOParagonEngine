@@ -136,7 +136,7 @@ pub(super) fn run<N>(
                     cx.game.world,
                     row,
                     blend,
-                    object_animation_loops(cx.game.world, cx.game.tables(), object, row),
+                    object_animation_loops(cx.game.world, cx.game.tables, object, row),
                 );
             }
             if setting_up {
@@ -161,7 +161,7 @@ pub(super) fn run<N>(
 fn what_comes_now<N>(cx: &StepCx<'_, '_>, host: &dyn CommandHost<N>, playing: &mut PlayingAnimation) -> AnimationStep {
     let object = cx.object;
     let world = &*cx.game.world;
-    let data = cx.game.tables();
+    let data = cx.game.tables;
     playing.step(
         data,
         &PlayRows {

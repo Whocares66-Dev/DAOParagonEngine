@@ -19,7 +19,7 @@ impl Functions<'_> {
         let hash = m.pop_int()?;
         let row = m.pop_int()?;
         let v = (table != HASHED_M2DA_NO_TABLE)
-            .then(|| by_script::int_hashed(self.game.tables(), table, hash, row))
+            .then(|| by_script::int_hashed(self.game.tables, table, hash, row))
             .flatten();
         m.push(Value::Int(v.unwrap_or(0)));
         Ok(())

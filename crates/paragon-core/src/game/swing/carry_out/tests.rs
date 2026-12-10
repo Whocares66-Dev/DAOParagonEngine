@@ -65,10 +65,10 @@ impl Runs for Attacker<'_, '_> {
         } = entry;
         let (f, host, object) = (&mut *self.f, &mut *self.host, self.object);
         match action {
-            SubAction::AttackApproach(step) => approach_run(f, host, object, step),
-            SubAction::AttackPrepare(order) => prepare_run(f, host, object, *order),
-            SubAction::AttackTurn { order, turning } => turn_run(f, host, object, *order, turning),
-            SubAction::Strike(strike) => strike_run(f, host, object, strike, length_ms),
+            SubAction::AttackApproach(step) => approach_run(&mut f.game, host, object, step),
+            SubAction::AttackPrepare(order) => prepare_run(&mut f.game, host, object, *order),
+            SubAction::AttackTurn { order, turning } => turn_run(&mut f.game, host, object, *order, turning),
+            SubAction::Strike(strike) => strike_run(&mut f.game, host, object, strike, length_ms),
             SubAction::DrawOrSheathe { begun, .. } if !*begun => {
                 *begun = true;
                 host.asked.push("draw");
@@ -102,7 +102,7 @@ fn step(f: &mut Functions<'_>, host: &mut Recorded, attacker: u32, now: f32) -> 
     };
     let answer = run_current_command(&mut runs, attacker, ms.max(FRAME_MS));
     if let Answer::Failed(status) = answer {
-        let tables = f.game.tables();
+        let tables = f.game.tables;
         f.game.world.complete(tables, attacker, status);
     }
     answer
@@ -141,7 +141,7 @@ fn attacking(world: &mut World, forced: i32) -> (u32, u32, AttackOrder) {
         },
     );
     world.start_next(attacker, &crate::game::NoTables);
-    let order = super::super::attack_start(&functions(world), attacker, target).expect("an attack begins");
+    let order = super::super::attack_start(world, &crate::game::NO_TABLES, attacker, target).expect("an attack begins");
     list(world, attacker, attack_steps(order, None, 0.0));
     (attacker, target, order)
 }
@@ -432,7 +432,7 @@ fn attack_prepare_0x007a6150_fails_a_dead_target_before_drawing() {
     crate::test_support::set_health(&mut world, target, 0.0);
     let mut host = reach_host(&mut world, attacker, Some(1.0));
     let mut f = functions(&mut world);
-    f.game.tables = Some(&OGRE);
+    f.game.tables = &OGRE;
     let destroyed = TARGET_DESTROYED;
     assert_eq!(step(&mut f, &mut host, attacker, 0.0), Answer::Failed(destroyed));
     assert!(host.asked.is_empty() && host.played.is_empty());
@@ -483,7 +483,7 @@ fn attack_prepare_0x007a6150_the_side_attack_waits_for_the_draw() {
     let (attacker, _, _) = in_reach(&mut world, 47);
     let mut host = reach_host(&mut world, attacker, Some(1.0));
     let mut f = functions(&mut world);
-    f.game.tables = Some(&OGRE);
+    f.game.tables = &OGRE;
     assert_eq!(step(&mut f, &mut host, attacker, 0.0), Answer::GoingOn);
     assert!(host.played.is_empty());
     assert_eq!(step(&mut f, &mut host, attacker, 0.5), Answer::GoingOn);
@@ -516,7 +516,7 @@ fn attack_prepare_0x007a6150_a_ranged_attack_never_strikes_to_the_side() {
     );
     let mut host = reach_host(&mut world, attacker, None);
     let mut f = functions(&mut world);
-    f.game.tables = Some(&OGRE);
+    f.game.tables = &OGRE;
     assert_eq!(
         step(&mut f, &mut host, attacker, 0.0),
         Answer::GoingOn,
@@ -535,7 +535,7 @@ fn attack_prepare_0x007a6150_strikes_a_side_target_with_the_turn_attack_alone() 
     let (attacker, _, _) = in_reach(&mut world, 47);
     let mut host = reach_host(&mut world, attacker, None);
     let mut f = functions(&mut world);
-    f.game.tables = Some(&OGRE);
+    f.game.tables = &OGRE;
     assert_eq!(
         step(&mut f, &mut host, attacker, 0.0),
         Answer::GoingOn,
@@ -558,7 +558,7 @@ fn attack_prepare_0x007a6150_otherwise_turns_to_face_then_swings() {
         // The host's body faces as the world's does, +y.
         host.orientation = Some(Vec3::Y);
         let mut f = functions(&mut world);
-        f.game.tables = Some(&OGRE);
+        f.game.tables = &OGRE;
         // The preparation and the turn, then the swing within a degree.
         for now in [0.0, 0.1, 0.2] {
             step(&mut f, &mut host, attacker, now);
@@ -587,12 +587,12 @@ fn attack_prepare_0x007a6150_chooses_once_before_the_draw() {
         host.orientation = Some(Vec3::Y);
         {
             let mut f = functions(&mut world);
-            f.game.tables = Some(&OGRE);
+            f.game.tables = &OGRE;
             assert_eq!(step(&mut f, &mut host, attacker, 0.0), Answer::GoingOn, "the draw");
         }
         world.place_mut(target).unwrap().position = moved;
         let mut f = functions(&mut world);
-        f.game.tables = Some(&OGRE);
+        f.game.tables = &OGRE;
         step(&mut f, &mut host, attacker, 1.0);
         step(&mut f, &mut host, attacker, 1.0);
         assert_eq!(side_turned(&host), side, "{start:?} then {moved:?}: {:?}", host.lines);
@@ -630,7 +630,7 @@ fn swing_played(host: &mut Recorded, data: &dyn crate::world::game::Data) -> f32
     host.stance = Some(1.0);
     crate::test_support::give_walk_grid(&mut world, attacker, open_ground());
     let mut f = functions(&mut world);
-    f.game.tables = Some(data);
+    f.game.tables = data;
     for now in [0.0, 1.0, 1.0, 1.0] {
         step(&mut f, host, attacker, now);
     }
@@ -744,7 +744,7 @@ fn swing_0x007a87c0_a_result_of_zero_plays_nothing_and_ends_at_once() {
     let (attacker, target, _) = attacking(&mut world, 0);
     let mut host = Recorded { now: 1.0, ..host() };
     let mut f = functions(&mut world);
-    let set_up = melee_swing(&mut f, &mut host, attacker, target, Swing::default());
+    let set_up = melee_swing(&mut f.game, &mut host, attacker, target, Swing::default());
     assert!(matches!(set_up, Ok(None)), "{set_up:?}");
     assert!(host.played.is_empty(), "{:?}", host.played);
     assert!(!f.game.world.creature_data(attacker).root_motion.is_lunging());
@@ -868,7 +868,7 @@ fn a_held_arrow_hangs_at_its_weapons_offset_with_its_ammunitions_crust() {
     let mut host = Recorded { now: 1.1, ..host() };
     {
         let mut f = functions(&mut world);
-        f.game.tables = Some(&data);
+        f.game.tables = &data;
         assert_eq!(
             step(&mut f, &mut host, attacker, 1.2),
             Answer::GoingOn,
@@ -893,7 +893,7 @@ fn a_held_arrow_hangs_at_its_weapons_offset_with_its_ammunitions_crust() {
         .ints
         .insert("ITEM_CRUST".into(), 0);
     let mut f = functions(&mut world);
-    f.game.tables = Some(&data);
+    f.game.tables = &data;
     assert_eq!(step(&mut f, &mut host, attacker, 1.4), Answer::GoingOn);
     assert_eq!(arrow(f.game.world, attacker).unwrap().crust, CRUST);
 }

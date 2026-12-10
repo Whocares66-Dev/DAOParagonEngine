@@ -340,8 +340,8 @@ pub(super) fn order_mode_off(w: &mut World, rows: &TableRows, scripts: &mut Scri
     use crate::gui::explore_actions::{AbilityOrder, use_ability};
     let mut f = crate::scripting::delivery::functions(w);
     f.game.scripts = Some(scripts);
-    f.game.tables = Some(rows);
-    let order = use_ability(&mut f, ability, c, OBJECT_INVALID, OBJECT_INVALID, None);
+    f.game.tables = rows;
+    let order = use_ability(&mut f.game, ability, c, OBJECT_INVALID, OBJECT_INVALID, None);
     let log = f.game.take_printed();
     assert!(log.is_empty(), "{log:?}");
     order == AbilityOrder::ModeOff
@@ -447,7 +447,7 @@ pub(super) fn rule_on<T>(
     call: impl FnOnce(&mut Functions<'_>) -> T,
 ) -> T {
     let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = data;
+    f.game.tables = data.unwrap_or(&crate::game::NO_TABLES);
     if let Some(scripts) = scripts {
         f.game.scripts = Some(scripts);
     }
@@ -1402,13 +1402,13 @@ pub(super) fn run_use(
                 if answer != Answer::Done {
                     return answer;
                 }
-                let answer = state.conjure_run(f.game.world, f.game.tables(), host, caster, &mut length_ms);
+                let answer = state.conjure_run(f.game.world, f.game.tables, host, caster, &mut length_ms);
                 if answer != Answer::Done {
                     return answer;
                 }
             }
             CastPhase::Conjure { .. } => {
-                let answer = state.conjure_run(f.game.world, f.game.tables(), host, caster, &mut length_ms);
+                let answer = state.conjure_run(f.game.world, f.game.tables, host, caster, &mut length_ms);
                 if answer != Answer::Done {
                     return answer;
                 }

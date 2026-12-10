@@ -44,8 +44,8 @@ fn the_cluster_of_enemies_an_area_takes() {
     let cluster = |world: &mut World, size: i32, fail: i32| {
         rebuild_creature_trees(world, &|_, _, _| true, &|_, _| crate::world::rooms::RoomMask::ALL);
         let mut f = crate::scripting::delivery::functions(world);
-        f.game.tables = Some(&AREAS);
-        crate::world::objects::shapes::cluster_center(f.game.world, f.game.tables(), me, 10, size, fail)
+        f.game.tables = &AREAS;
+        crate::world::objects::shapes::cluster_center(f.game.world, f.game.tables, me, 10, size, fail)
     };
     // Two enemies and an ally between them; no ally fails it. The tree's walk meets me, (10, 0), (11, 0), then the ally
     // (10.5, 1): the best cluster (the later seed's, a tie) has the three in that order, its ally flag set at candidate
@@ -60,9 +60,9 @@ fn the_cluster_of_enemies_an_area_takes() {
     let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::world::rooms::RoomMask::ALL);
     let mut f = crate::scripting::delivery::functions(&mut world);
-    f.game.tables = Some(&AREAS);
+    f.game.tables = &AREAS;
     assert_eq!(
-        crate::world::objects::shapes::cluster_center(f.game.world, f.game.tables(), p, 10, 1, 0).area,
+        crate::world::objects::shapes::cluster_center(f.game.world, f.game.tables, p, 10, 1, 0).area,
         OBJECT_INVALID
     );
 }
@@ -89,8 +89,8 @@ fn the_cluster_centre_is_where_the_most_enemies_stand() {
     }
     rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::world::rooms::RoomMask::ALL);
     let mut f = crate::scripting::delivery::functions(&mut world);
-    f.game.tables = Some(&AREAS);
-    let l = crate::world::objects::shapes::cluster_center(f.game.world, f.game.tables(), me, 10, 2, 0);
+    f.game.tables = &AREAS;
+    let l = crate::world::objects::shapes::cluster_center(f.game.world, f.game.tables, me, 10, 2, 0);
     assert_eq!(l.area, area);
     assert!(
         l.position.y > 19.0,
@@ -99,7 +99,7 @@ fn the_cluster_centre_is_where_the_most_enemies_stand() {
     );
     // Four wanted: the lone one is no cluster and the three are too few.
     assert_eq!(
-        crate::world::objects::shapes::cluster_center(f.game.world, f.game.tables(), me, 10, 4, 0).area,
+        crate::world::objects::shapes::cluster_center(f.game.world, f.game.tables, me, 10, 4, 0).area,
         OBJECT_INVALID
     );
 }
@@ -123,9 +123,8 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
     };
     let cluster = |world: &mut World| {
         let mut f = crate::scripting::delivery::functions(world);
-        f.game.tables = Some(&AREAS);
-        crate::world::objects::shapes::cluster_center(f.game.world, f.game.tables(), me, 10, 2, 0).area
-            != OBJECT_INVALID
+        f.game.tables = &AREAS;
+        crate::world::objects::shapes::cluster_center(f.game.world, f.game.tables, me, 10, 2, 0).area != OBJECT_INVALID
     };
     let a = enemy(&mut world, Vec3::new(10.0, 0.0, 0.0));
     let b = enemy(&mut world, Vec3::new(10.5, 0.5, 0.0));
@@ -161,9 +160,8 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
         }
         rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::world::rooms::RoomMask::ALL);
         let mut f = crate::scripting::delivery::functions(&mut world);
-        f.game.tables = Some(&AREAS);
-        crate::world::objects::shapes::cluster_center(f.game.world, f.game.tables(), me, 10, 2, 0).area
-            != OBJECT_INVALID
+        f.game.tables = &AREAS;
+        crate::world::objects::shapes::cluster_center(f.game.world, f.game.tables, me, 10, 2, 0).area != OBJECT_INVALID
     };
     assert!(stealthy(Vec3::new(2.0, 0.0, 0.0)), "a pair within the radius is seen");
     assert!(!stealthy(Vec3::new(8.0, 0.0, 0.0)), "beyond the radius they are not");
@@ -233,8 +231,8 @@ fn cluster_world(places: &[(Vec3, i32)], creator_in_tree: bool) -> (World, u32, 
 /// `GetClusterCenter` for the creator, ability 10 with `data`'s area, `size` enemies at least and `fail` per ally.
 fn cluster_with(world: &mut World, data: &dyn crate::world::game::Data, me: u32, size: i32, fail: i32) -> Location {
     let mut f = crate::scripting::delivery::functions(world);
-    f.game.tables = Some(data);
-    crate::world::objects::shapes::cluster_center(f.game.world, f.game.tables(), me, 10, size, fail)
+    f.game.tables = data;
+    crate::world::objects::shapes::cluster_center(f.game.world, f.game.tables, me, 10, size, fail)
 }
 
 /// The default location the exe pushes when it finds no cluster (the CScriptLocation constructor 0x007ABD00: area -1).

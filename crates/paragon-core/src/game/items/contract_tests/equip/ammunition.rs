@@ -636,7 +636,7 @@ fn the_weapons_projectile_is_its_ammunitions() {
         let held = b.loose(resref);
         assert!(b.equip(c, held, MAIN, ACTIVE), "{case}");
         assert_eq!(
-            b.with(|f| crate::game::items::equipment::weapon_projectile(f.game.world, f.game.tables(), c)),
+            b.with(|f| crate::game::items::equipment::weapon_projectile(f.game.world, f.game.tables, c)),
             want,
             "{case}"
         );
@@ -674,7 +674,7 @@ fn a_projectile_override_wins_over_the_ammunitions_and_needs_ammunition() {
             .ints
             .insert(PROJECTILE_OVERRIDE.into(), value);
         assert_eq!(
-            b.with(|f| crate::game::items::equipment::weapon_projectile(f.game.world, f.game.tables(), c)),
+            b.with(|f| crate::game::items::equipment::weapon_projectile(f.game.world, f.game.tables, c)),
             want,
             "{case}"
         );
@@ -700,7 +700,7 @@ fn a_projectile_override_wins_over_the_ammunitions_and_needs_ammunition() {
         .insert(PROJECTILE_OVERRIDE.into(), 3);
     assert!(b.unequip(c, ammo));
     assert_eq!(
-        b.with(|f| crate::game::items::equipment::weapon_projectile(f.game.world, f.game.tables(), c)),
+        b.with(|f| crate::game::items::equipment::weapon_projectile(f.game.world, f.game.tables, c)),
         None,
         "no ammunition item, no projectile"
     );

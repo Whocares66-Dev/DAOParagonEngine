@@ -152,7 +152,10 @@ fn refusal(world: &World, data: &dyn Data, holder: u32, e: &EffectData) -> Optio
 /// creator on the other creature is ended, its holder's script told, and an equipped, innate or death one spared.
 /// Without the tables nothing is sync, and nothing is refused.
 pub(super) fn refused(game: &mut Game<'_>, holder: u32, e: &EffectData) -> bool {
-    let Some(data) = game.tables else { return false };
+    let data = game.tables;
+    if !data.has_install() {
+        return false;
+    }
     let Some(why) = refusal(game.world, data, holder, e) else {
         return false;
     };
@@ -211,12 +214,9 @@ impl EffectData {
 /// Starts the holder's part of the shared animation for a sync effect that stands: step 3 of the module's head (the
 /// end of `ApplyEffect` 0x007A0E30, from 0x007A12A0). `events` is the holder's notify byte (+4, read at 0x007A12AE):
 /// off, while the holder's effects are applied again quietly, nothing is started.
-pub(super) fn start(world: &mut World, tables: Option<&dyn Data>, holder: u32, e: &mut EffectData, notify: Notify) {
-    if notify == Notify::Told
-        && let Some(data) = tables
-        && may_start(world, data, holder, e)
-    {
-        take_holder(world, data, holder, e);
+pub(super) fn start(world: &mut World, tables: &dyn Data, holder: u32, e: &mut EffectData, notify: Notify) {
+    if notify == Notify::Told && tables.has_install() && may_start(world, tables, holder, e) {
+        take_holder(world, tables, holder, e);
     }
 }
 
@@ -364,7 +364,7 @@ pub struct Released {
 ///   ([`sync_align::after_play`]).
 ///
 /// The tree and the pause are the host's to do: one [`Released`] told to it.
-pub(super) fn release(world: &mut World, data: Option<&dyn Data>, holder: u32, e: &mut EffectData) {
+pub(super) fn release(world: &mut World, data: &dyn Data, holder: u32, e: &mut EffectData) {
     if !world.get(holder).is_some_and(|o| o.kind == ObjectType::Creature) {
         return;
     }
@@ -378,13 +378,13 @@ pub(super) fn release(world: &mut World, data: Option<&dyn Data>, holder: u32, e
             .get(e.creator)
             .filter(|c| c.kind == ObjectType::Creature)
             .and(world.model_state(e.creator))
-            .and_then(|c| sync_tree_name(data?, c.appearance));
+            .and_then(|c| sync_tree_name(data, c.appearance));
         e.give_back(Taken::Tree);
     }
     if e.took(Taken::Controller) {
         e.give_back(Taken::Controller);
         crate::ai::movement::set_controller_interaction_count(world, holder, 1);
-        world.end_manual_placement(data.unwrap_or(&crate::game::NoTables), holder);
+        world.end_manual_placement(data, holder);
     }
     if e.took(Taken::Clip) {
         e.give_back(Taken::Clip);
@@ -403,8 +403,10 @@ pub(super) fn release(world: &mut World, data: Option<&dyn Data>, holder: u32, e
 /// finds its safe spot (`JumpToObject` at 0x007A3F48, `JumpToLocation` at 0x007A42AD). Without the tables
 /// nothing is sync.
 pub(crate) fn remove_sync_effects(game: &mut Game<'_>, holder: u32) {
-    let Some(data) = game.tables else { return };
-    super::life::remove_effects_where(game, holder, |e| is_sync(data, e));
+    let data = game.tables;
+    if data.has_install() {
+        super::life::remove_effects_where(game, holder, |e| is_sync(data, e));
+    }
 }
 
 #[cfg(test)]
@@ -458,6 +460,30 @@ mod tests {
         ..crate::test_support::Tables::NONE
     };
 
+    #[test]
+    fn removing_sync_effects_distinguishes_missing_tables_from_an_empty_install() {
+        use super::{Game, TYPE_DEATH, remove_sync_effects};
+        use crate::game::effects::{DURATION_TEMPORARY, death::DEATH_ROW};
+
+        let (mut w, area) = world();
+        let holder = creature(&mut w, area, 1, Vec3::ZERO);
+        let mut effect = EffectData {
+            id: 1,
+            kind: TYPE_DEATH,
+            duration_type: DURATION_TEMPORARY,
+            ..Default::default()
+        };
+        effect.script.set(DEATH_ROW, 1);
+        w.effects_mut(holder).unwrap().push(effect);
+
+        remove_sync_effects(&mut Game::bare(&mut w), holder);
+        assert_eq!(w.effects(holder).unwrap().valid().count(), 1);
+
+        let mut game = Game::new(&mut w, &crate::test_support::Tables::NONE, None);
+        remove_sync_effects(&mut game, holder);
+        assert_eq!(w.effects(holder).unwrap().valid().count(), 0);
+    }
+
     /// `ApplyEffectOnObject` run by `attacker` on `victim` with the tables: the sync effect, its engine int 0 `int0`.
     fn apply(w: &mut World, attacker: u32, victim: u32, int0: i32) {
         use Value::{Engine as E, Float, Int, Object};
@@ -497,7 +523,7 @@ mod tests {
         let mut machine = Machine::default();
         machine.caller = attacker;
         let mut f = crate::scripting::delivery::functions(w);
-        f.game.tables = Some(&TABLES);
+        f.game.tables = &TABLES;
         machine.run(&script, &mut f).unwrap();
     }
 

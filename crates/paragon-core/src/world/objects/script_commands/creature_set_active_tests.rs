@@ -50,7 +50,7 @@ impl crate::world::game::Data for Ground {
 /// The creature's slot 0x140 with the host's tables, as a script's SetObjectActive calls it.
 fn set(w: &mut World, host: &Ground, c: u32, active: bool) {
     let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = Some(host);
+    f.game.tables = host;
     crate::world::objects::script_commands::set_active(&mut f.game, c, active);
 }
 
@@ -273,7 +273,7 @@ fn creature_set_active_0x006b5d90_a_scripts_activation_snaps_the_creature() {
     let mut machine = Machine::default();
     machine.caller = c;
     let mut f = crate::scripting::delivery::functions(&mut w);
-    f.game.tables = Some(&host);
+    f.game.tables = &host;
     machine.run(&script, &mut f).unwrap();
     drop(f);
     assert!(w.activity(c).unwrap().active);

@@ -84,7 +84,7 @@ impl HeroMorphs {
             self.made_head.as_ref().map(|m| m.file.clone())
         };
         let committed = paragon_core::game_modes::chargen::gui_paperdoll::commit_head_morph(
-            f,
+            &mut f.game,
             paper_creature,
             paper_head,
             Some(&mut saved),

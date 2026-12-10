@@ -130,7 +130,7 @@ mod tests {
         use crate::world::state::object::ObjectType;
 
         fn projectile(w: &mut World, area: u32) -> u32 {
-            crate::game::effects::projectiles::add_projectile(w, None, 1, area, Vec3::ZERO, |_| {})
+            crate::game::effects::projectiles::add_projectile(w, &crate::game::NO_TABLES, 1, area, Vec3::ZERO, |_| {})
         }
 
         fn event(e: EventData) -> Value {

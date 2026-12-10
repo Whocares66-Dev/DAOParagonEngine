@@ -4,7 +4,7 @@ use crate::world::World;
 
 /// The message sent through the world's own script machine.
 fn message(text: &str, t: &mut Tree, world: &mut World, log: &mut Vec<String>) -> bool {
-    message_with(text, t, &mut crate::scripting::delivery::functions(world), log)
+    message_with(text, t, &mut crate::scripting::delivery::functions(world).game, log)
 }
 
 /// 0x0067A374-0x0067A379: the message's float becomes the area's minimap scale (+0x574), replacing the last one,

@@ -276,7 +276,7 @@ pub(crate) fn run_given(w: &mut World, caller: u32, ops: Vec<Op>, given: Given<'
     machine.caller = caller;
     let mut f: Functions<'_> = crate::scripting::delivery::functions(w);
     f.game.scripts = given.book.map(|b| b as &mut dyn Scripts);
-    f.game.tables = given.tables;
+    f.game.tables = given.tables.unwrap_or(&crate::game::NO_TABLES);
     f.event = given.event;
     let result = machine.run(&script, &mut f);
     Ran {
@@ -385,17 +385,17 @@ pub(crate) fn later(w: &mut World, ms: u32) {
 /// The queue drained with `book`'s scripts and no tables: every event due delivered, those its scripts queue due
 /// with them too (`AIMaster::Update(0)`, unbudgeted).
 pub(crate) fn drain(w: &mut World, book: &mut Book) -> Dispatched {
-    crate::scripting::events::dispatch(w, book, None)
+    crate::scripting::events::dispatch(w, book, &crate::game::NO_TABLES)
 }
 
 /// [`drain`] with tables.
 pub(crate) fn drain_with(w: &mut World, book: &mut Book, tables: &dyn Data) -> Dispatched {
-    crate::scripting::events::dispatch(w, book, Some(tables))
+    crate::scripting::events::dispatch(w, book, tables)
 }
 
 /// The frame's drain, as the host's frame makes it: only where the frame drains, within the budget.
 pub(crate) fn frame_drain(w: &mut World, book: &mut Book) -> Dispatched {
-    crate::scripting::events::dispatch_budgeted(w, book, None)
+    crate::scripting::events::dispatch_budgeted(w, book, &crate::game::NO_TABLES)
 }
 
 /// The scripts a drain ran, in order: (the script, the object it ran for, the event's type).

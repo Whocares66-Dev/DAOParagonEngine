@@ -22,8 +22,8 @@ pub fn attack_target(world: &World, creature: u32) -> Option<u32> {
 /// with the members that [`MARKER_FILTER`] bars left out (0x00712747), the first member's `attack_target_unless_dead`
 /// (0x00712787), none (-1) as soon as any other's differs (0x007127A6), a dead member's counting as -1 so that it
 /// breaks the agreement; none with no member left or no party.
-fn common_attack_target(world: &World, data: Option<&dyn Data>) -> Option<u32> {
-    let members = selection_filtered(world, data.unwrap_or(&crate::game::NoTables), MARKER_FILTER);
+fn common_attack_target(world: &World, data: &dyn Data) -> Option<u32> {
+    let members = selection_filtered(world, data, MARKER_FILTER);
     let first = attack_target(world, *members.first()?);
     if members.iter().all(|&m| attack_target(world, m) == first) {
         first
@@ -37,7 +37,7 @@ fn common_attack_target(world: &World, data: Option<&dyn Data>) -> Option<u32> {
 /// 0x007127D8), the new one, where it names a creature (`GetCreatureById` 0x005D58C0), has its cursor-targeted byte set
 /// (`SetCursorTargeted(1)` 0x006AAE00, +0xA10, 0x007127FE), then the old one, where it names a creature, has it cleared
 /// (0x0071280B), and the new is kept (0x00712810). The byte holds while no explore update runs.
-pub fn update_selected_target_marker(world: &mut World, data: Option<&dyn Data>) {
+pub fn update_selected_target_marker(world: &mut World, data: &dyn Data) {
     let target = common_attack_target(world, data);
     let marked = world.interface().marked_target;
     if marked == target {
@@ -73,24 +73,24 @@ mod party_tests {
         let other = creature(&mut w, area, 0, Vec3::new(5.0, 30.0, 0.0));
         select_all(&mut w);
         assert_eq!(
-            crate::gui::explore_target_marker::common_attack_target(&w, None),
+            crate::gui::explore_target_marker::common_attack_target(&w, &crate::game::NO_TABLES),
             None,
             "nobody attacks"
         );
         w.creature_data_mut(hero).combat.set_attack_target(Some(foe));
         assert_eq!(
-            crate::gui::explore_target_marker::common_attack_target(&w, None),
+            crate::gui::explore_target_marker::common_attack_target(&w, &crate::game::NO_TABLES),
             None,
             "the other member has none"
         );
         w.creature_data_mut(m).combat.set_attack_target(Some(foe));
         assert_eq!(
-            crate::gui::explore_target_marker::common_attack_target(&w, None),
+            crate::gui::explore_target_marker::common_attack_target(&w, &crate::game::NO_TABLES),
             Some(foe)
         );
         w.creature_data_mut(m).combat.set_attack_target(Some(other));
         assert_eq!(
-            crate::gui::explore_target_marker::common_attack_target(&w, None),
+            crate::gui::explore_target_marker::common_attack_target(&w, &crate::game::NO_TABLES),
             None,
             "they differ"
         );
@@ -98,7 +98,10 @@ mod party_tests {
         w.creature_data_mut(m).combat.set_attack_target(Some(foe));
         crate::test_support::set_health(&mut w, m, 0.0);
         assert_eq!(crate::gui::explore_target_marker::attack_target(&w, m), None);
-        assert_eq!(crate::gui::explore_target_marker::common_attack_target(&w, None), None);
+        assert_eq!(
+            crate::gui::explore_target_marker::common_attack_target(&w, &crate::game::NO_TABLES),
+            None
+        );
     }
 }
 
@@ -137,7 +140,7 @@ mod tests {
         let (mut w, hero, a, _, x, y) = marker_party();
         attack(&mut w, hero, x);
         attack(&mut w, a, x);
-        update_selected_target_marker(&mut w, None);
+        update_selected_target_marker(&mut w, &crate::game::NO_TABLES);
         assert!(marked(&w, x));
         assert!(!marked(&w, y));
         assert_eq!(w.interface().marked_target, Some(x));
@@ -149,10 +152,10 @@ mod tests {
         let (mut w, hero, a, _, x, y) = marker_party();
         attack(&mut w, hero, x);
         attack(&mut w, a, x);
-        update_selected_target_marker(&mut w, None);
+        update_selected_target_marker(&mut w, &crate::game::NO_TABLES);
         attack(&mut w, hero, y);
         attack(&mut w, a, y);
-        update_selected_target_marker(&mut w, None);
+        update_selected_target_marker(&mut w, &crate::game::NO_TABLES);
         assert!(marked(&w, y));
         assert!(!marked(&w, x));
         assert_eq!(w.interface().marked_target, Some(y));
@@ -164,9 +167,9 @@ mod tests {
         let (mut w, hero, a, _, x, y) = marker_party();
         attack(&mut w, hero, x);
         attack(&mut w, a, x);
-        update_selected_target_marker(&mut w, None);
+        update_selected_target_marker(&mut w, &crate::game::NO_TABLES);
         attack(&mut w, a, y);
-        update_selected_target_marker(&mut w, None);
+        update_selected_target_marker(&mut w, &crate::game::NO_TABLES);
         assert!(!marked(&w, x) && !marked(&w, y), "they differ");
         assert_eq!(w.interface().marked_target, None);
     }
@@ -177,10 +180,10 @@ mod tests {
         let (mut w, hero, a, _, x, _) = marker_party();
         attack(&mut w, hero, x);
         attack(&mut w, a, x);
-        update_selected_target_marker(&mut w, None);
+        update_selected_target_marker(&mut w, &crate::game::NO_TABLES);
         assert!(marked(&w, x), "fixture: marked");
         w.party_state_mut().selection.put(&[]);
-        update_selected_target_marker(&mut w, None);
+        update_selected_target_marker(&mut w, &crate::game::NO_TABLES);
         assert!(!marked(&w, x), "no one selected");
         assert_eq!(w.interface().marked_target, None);
     }
@@ -192,7 +195,7 @@ mod tests {
         attack(&mut w, hero, x);
         attack(&mut w, a, x);
         crate::test_support::set_health(&mut w, a, 0.0);
-        update_selected_target_marker(&mut w, None);
+        update_selected_target_marker(&mut w, &crate::game::NO_TABLES);
         assert!(!marked(&w, x));
         assert_eq!(w.interface().marked_target, None);
     }
@@ -204,13 +207,13 @@ mod tests {
         let (mut w, hero, a, _, x, y) = marker_party();
         attack(&mut w, hero, x);
         attack(&mut w, a, y);
-        update_selected_target_marker(&mut w, None);
+        update_selected_target_marker(&mut w, &crate::game::NO_TABLES);
         assert!(!marked(&w, x), "fixture: they differ");
         w.effects_mut(a).unwrap().push(crate::game::effects::EffectData {
             flags: MARKER_FILTER,
             ..crate::game::effects::EffectData::default()
         });
-        update_selected_target_marker(&mut w, None);
+        update_selected_target_marker(&mut w, &crate::game::NO_TABLES);
         assert!(marked(&w, x));
         assert!(!marked(&w, y));
     }
@@ -221,9 +224,9 @@ mod tests {
         let (mut w, hero, a, _, x, _) = marker_party();
         attack(&mut w, hero, x);
         attack(&mut w, a, x);
-        update_selected_target_marker(&mut w, None);
+        update_selected_target_marker(&mut w, &crate::game::NO_TABLES);
         w.creature_data_mut(x).cursor_targeted = false;
-        update_selected_target_marker(&mut w, None);
+        update_selected_target_marker(&mut w, &crate::game::NO_TABLES);
         assert!(!marked(&w, x));
         assert_eq!(w.interface().marked_target, Some(x));
     }
@@ -237,16 +240,16 @@ mod tests {
         let chest = w.add(ObjectType::Placeable, "chest", "", here, Vec3::ZERO);
         attack(&mut w, hero, x);
         attack(&mut w, a, x);
-        update_selected_target_marker(&mut w, None);
+        update_selected_target_marker(&mut w, &crate::game::NO_TABLES);
         attack(&mut w, hero, chest);
         attack(&mut w, a, chest);
-        update_selected_target_marker(&mut w, None);
+        update_selected_target_marker(&mut w, &crate::game::NO_TABLES);
         assert!(!marked(&w, x));
         assert!(!marked(&w, chest));
         assert_eq!(w.interface().marked_target, Some(chest));
         attack(&mut w, hero, x);
         attack(&mut w, a, x);
-        update_selected_target_marker(&mut w, None);
+        update_selected_target_marker(&mut w, &crate::game::NO_TABLES);
         assert!(marked(&w, x));
     }
 
@@ -257,7 +260,7 @@ mod tests {
         let (mut w, hero, a, _, x, y) = marker_party();
         attack(&mut w, hero, x);
         attack(&mut w, a, x);
-        update_selected_target_marker(&mut w, None);
+        update_selected_target_marker(&mut w, &crate::game::NO_TABLES);
         attack(&mut w, hero, y);
         attack(&mut w, a, y);
         assert!(marked(&w, x));

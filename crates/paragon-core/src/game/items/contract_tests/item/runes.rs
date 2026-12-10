@@ -631,7 +631,7 @@ fn an_items_cost_is_its_base_cost_times_its_material_plus_its_properties() {
         }
         let item = stock.made(&mut b);
         b.data(item).material = COSTED;
-        b.with(|f| crate::game::items::worth::recalculate_cost(f.game.world, f.game.tables(), item));
+        b.with(|f| crate::game::items::worth::recalculate_cost(f.game.world, f.game.tables, item));
         assert_eq!(b.data(item).value, want, "{case}");
     }
 }
@@ -658,7 +658,7 @@ fn an_items_runes_add_their_own_cost_after_the_rest() {
         b.w.destroy(gone);
         let item = stock.made(&mut b);
         b.data(item).runes = vec![OBJECT_INVALID, worth, gone];
-        b.with(|f| crate::game::items::worth::recalculate_cost(f.game.world, f.game.tables(), item));
+        b.with(|f| crate::game::items::worth::recalculate_cost(f.game.world, f.game.tables, item));
         assert_eq!(b.data(item).value, want, "{case}");
     }
 }
@@ -716,7 +716,7 @@ fn an_items_cost_matches_the_games_own_figures() {
         let item = b.item_of(if ammunition { ARROWS_BASE } else { LONGSWORD });
         let d = b.data(item);
         (d.base_cost, d.material, d.props.properties, d.props.powers) = (base_cost, COSTED, vec![PRICED], vec![power]);
-        b.with(|f| crate::game::items::worth::recalculate_cost(f.game.world, f.game.tables(), item));
+        b.with(|f| crate::game::items::worth::recalculate_cost(f.game.world, f.game.tables, item));
         assert_eq!(b.data(item).value, want, "{case}");
     }
 }

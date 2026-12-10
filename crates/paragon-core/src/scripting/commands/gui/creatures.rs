@@ -20,7 +20,7 @@ impl Functions<'_> {
         // trails by it.
         let o = m.pop_object()?;
         let on = m.pop_int()?;
-        let data = self.game.tables();
+        let data = self.game.tables;
         if let Some(appearance) = self.game.world.model_state(o).map(|m| m.appearance)
             && let Some(cd) = self.game.world.creature_mut(o)
         {
@@ -54,7 +54,7 @@ impl Functions<'_> {
         if !self.is_creature(o) {
             return Ok(()); // the creature cast, slot 0x10 at 0x0066BEB8
         }
-        let had = placement::has_controller(self.game.world, self.game.tables(), o);
+        let had = placement::has_controller(self.game.world, self.game.tables, o);
         if let Some(c) = self
             .game
             .world

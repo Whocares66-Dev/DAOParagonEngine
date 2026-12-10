@@ -16,7 +16,7 @@ impl Functions<'_> {
         // notification whose text is the Classes (3) row's NameStrRef and whose icon its Icon; a row the table lacks
         // leaves both empty (the getter's failure skips the copy; no table, none).
         let class = m.pop_int()?;
-        let data = self.game.tables();
+        let data = self.game.tables;
         // No NameStrRef, no text: the read's answer tested at 0x00628EE4.
         let text = cla_data::name_str_ref(data, class)
             .and_then(|r| data.string(r))
@@ -61,7 +61,7 @@ impl Functions<'_> {
     // GetStringByStringId 0x00650680: handler (DAOLib dev/script_commands)
     pub(crate) fn get_string_by_string_id(&self, m: &mut Machine) -> Result<(), String> {
         let id = m.pop_int()?;
-        let s = self.game.tables().string(id).unwrap_or_default();
+        let s = self.game.tables.string(id).unwrap_or_default();
         m.push(Value::String(Arc::from(s)));
         Ok(())
     }
@@ -136,14 +136,10 @@ impl Functions<'_> {
         let owner = m.pop_object()?;
         let input = opt_bool(m, args, 4, false)?;
         let default_input = opt_int(m, args, 5, 0)?;
-        let text = self
-            .game
-            .tables()
-            .string(message)
-            .unwrap_or_else(|| message.to_string());
+        let text = self.game.tables.string(message).unwrap_or_else(|| message.to_string());
         self.game.print(format!("popup: {text}"));
         if kind != 0 {
-            let tables = self.game.tables();
+            let tables = self.game.tables;
             let button1 = crate::gui::panels::popup::BUTTON_COLUMNS[0];
             let label = tables.m2da_int(crate::gui::panels::popup::POPUPS_TABLE, button1, kind, "");
             let popup = Popup {

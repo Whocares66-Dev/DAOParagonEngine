@@ -188,7 +188,7 @@ pub(super) fn hero_stats_xml(
     let players = paragon_assets::save::own_characters_dir();
     let data = crate::scripting::install_data::InstallData::new(&install.0, talks.as_deref());
     let folder = folder.0.as_deref().unwrap_or_default();
-    let stats = paragon_core::gui::hero_stats::write_hero_stats_xml(rules::rules(world), Some(&data), &players, folder);
+    let stats = paragon_core::gui::hero_stats::write_hero_stats_xml(rules::rules(world), &data, &players, folder);
     let Some(stats) = stats else { return true };
     match std::fs::write(&stats.path, stats.file_bytes()) {
         Ok(()) => info!("hero stats: {}", stats.path.display()),

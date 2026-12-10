@@ -47,10 +47,10 @@ impl Functions<'_> {
             }
             let found = safe
                 .then(|| {
-                    self.game.tables().safe_location(
+                    self.game.tables.safe_location(
                         p,
                         SAFE_POSITION_REACH,
-                        &placement::safe_probe(self.game.world, self.game.tables(), o, true),
+                        &placement::safe_probe(self.game.world, self.game.tables, o, true),
                     )
                 })
                 .flatten();
@@ -77,7 +77,7 @@ impl Functions<'_> {
         // 0x00655698): nothing for the place it holds; else for a creature the snap (0x006B1790, placement.rs)
         // by OnPositionChanged's gate, the ground's z and the nearest safe place where the capsule would
         // overlap a shape or a creature's controller there, but in the loading mode (0x006B5F76).
-        placement::set_position(self.game.world, self.game.tables(), o, p, false);
+        placement::set_position(self.game.world, self.game.tables, o, p, false);
         Ok(())
     }
 
@@ -142,7 +142,7 @@ impl Functions<'_> {
         if let Some(at) = self.placed_object(o).map(|o| o.position) {
             let d = (p - at).normalized();
             // SETFACINGPOSITION's call, 0x00655778.
-            if apply_facing(self.game.world, self.game.tables(), o, d) {
+            if apply_facing(self.game.world, self.game.tables, o, d) {
                 self.game.world.after_set_location(o);
             }
         }
@@ -170,7 +170,7 @@ impl Functions<'_> {
                 d = -d;
             }
             // SETFACINGOBJECT's call, 0x006558F7.
-            if apply_facing(self.game.world, self.game.tables(), o, d) {
+            if apply_facing(self.game.world, self.game.tables, o, d) {
                 self.game.world.after_set_location(o);
             }
         }

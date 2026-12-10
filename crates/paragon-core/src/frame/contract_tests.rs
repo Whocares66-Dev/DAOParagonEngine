@@ -16,8 +16,8 @@ const SECONDS: f32 = 0.05;
 /// One frame walked with no scripts, `at` told the game as it stands at each host part.
 fn walk(w: &mut World, at: &mut dyn FnMut(&World, HostPart)) -> Dispatched {
     let mut f = crate::scripting::delivery::functions(w);
-    walk_frame(&mut f, &mut NoHost, ELAPSED, SECONDS, &OpenHost, &mut |f, part| {
-        at(f.game.world, part);
+    walk_frame(&mut f.game, &mut NoHost, ELAPSED, SECONDS, &OpenHost, &mut |f, part| {
+        at(f.world, part);
     })
 }
 
@@ -170,12 +170,12 @@ fn a_request_from_an_objects_step_waits_until_the_next_frames_head() {
     let b = creature(&mut w, 0);
     let mut seen = Vec::new();
     let mut f = crate::scripting::delivery::functions(&mut w);
-    walk_frame(&mut f, &mut NoHost, ELAPSED, SECONDS, &OpenHost, &mut |f, part| {
+    walk_frame(&mut f.game, &mut NoHost, ELAPSED, SECONDS, &OpenHost, &mut |f, part| {
         if let HostPart::Step(turn) = part {
             if turn.id == a {
-                f.game.world.return_to_start_menu(false);
+                f.world.return_to_start_menu(false);
             }
-            seen.push((turn.id, f.game.world.game_mode_controller().mode()));
+            seen.push((turn.id, f.world.game_mode_controller().mode()));
         }
     });
     assert!(seen.contains(&(a, GameMode::Explore)));
@@ -224,7 +224,7 @@ fn the_pause_key_holds_the_frame_it_is_pressed_in() {
     assert!(steps(&mut running, c), "fixture: unpaused, the creature's update runs");
     let mut w = World::default();
     let c = creature(&mut w, 0);
-    assert!(user_set_paused(&mut crate::game::Game::new(&mut w, None, None), true));
+    assert!(user_set_paused(&mut crate::game::Game::bare(&mut w), true));
     assert!(!steps(&mut w, c));
 }
 

@@ -887,7 +887,7 @@ fn equip(w: &mut World, d: &TableRows, creature: u32, item: u32, slot: i32) -> b
     let mut machine = Machine::default();
     machine.caller = creature;
     let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = Some(d);
+    f.game.tables = d;
     machine.run(&script, &mut f).unwrap();
     machine.stack().last() == Some(&Value::Int(1))
 }
@@ -951,7 +951,7 @@ fn on_item_equipped_applies_the_wield_trees_0x006c1812() {
     let mut machine = Machine::default();
     machine.caller = c;
     let mut f = crate::scripting::delivery::functions(&mut w);
-    f.game.tables = Some(&d);
+    f.game.tables = &d;
     machine.run(&script, &mut f).unwrap();
     assert_eq!(
         orders(&mut w),
@@ -1081,7 +1081,7 @@ fn set_modal_ability_gui_0x0071da90_queues_a_play_animation_that_carries_the_tre
     let module = w.module();
     let c = w.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
     let mut f = crate::scripting::delivery::functions(&mut w);
-    f.game.tables = Some(&cells);
+    f.game.tables = &cells;
     crate::game::combat::modal::set_modal_ability(&mut f.game, c, MODE, true, false);
     crate::game::combat::modal::set_modal_ability(&mut f.game, c, MODE, false, false);
     crate::game::combat::modal::set_modal_ability(&mut f.game, c, MODE, true, true);

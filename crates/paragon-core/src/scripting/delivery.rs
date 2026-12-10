@@ -28,7 +28,7 @@
 
 use std::sync::Arc;
 
-use crate::game::Game;
+use crate::game::{Game, NO_TABLES};
 use crate::scripting::commands::Functions;
 use crate::scripting::events::{Dispatched, EventData, Queued, Scripts, deliver};
 use crate::scripting::machine::Script;
@@ -40,7 +40,7 @@ use crate::world::game::Data;
 pub trait ScriptHost: Send + Sync {
     /// Calls `run` once with the scripts and the data tables. A script run inside `run` may raise another event now,
     /// which asks again, so nothing is held locked across the call.
-    fn with(&self, run: &mut dyn FnMut(&mut dyn Scripts, Option<&dyn Data>));
+    fn with(&self, run: &mut dyn FnMut(&mut dyn Scripts, &dyn Data));
 }
 
 /// The installed [`ScriptHost`], as the world holds it.
@@ -65,7 +65,7 @@ impl Scripts for NoScripts {
 /// The script functions for a call over `world`, with no tables and no scripts given yet: with [`nested`], the one
 /// place a call's [`Game`] is made. The caller gives it the tables and the scripts it has.
 pub fn functions(world: &mut World) -> Functions<'_> {
-    Functions::new(Game::new(world, None, None))
+    Functions::new(Game::bare(world))
 }
 
 /// Runs `run` as a script call nested in `outer`'s (`HandleEvent`, `ExecuteScript`, a console's `runscript`, a script
@@ -91,17 +91,23 @@ pub(crate) fn nested<T>(
     answer
 }
 
-/// A rule of an area not yet given the `Game` (still a method of `Functions`, or taking one), called from a rule that
-/// is: run over the same world, tables and scripts, handling no event, what it prints following in order. Each call
-/// goes when the callee's area takes its turn of family 1; their count is that turn's work list.
-pub(crate) fn through_functions<T>(game: &mut Game<'_>, run: impl FnOnce(&mut Functions<'_>) -> T) -> T {
-    nested(game, None, run)
-}
-
 /// An event run at once on an object's script by a rule given the `Game` (`CCObject::RunEventScript` 0x00698960, as
 /// [`Functions::run_on_object`] runs it): the run nested in the game's.
 pub(crate) fn run_on_object(game: &mut Game<'_>, object: u32, event: EventData) -> Result<(), String> {
     nested(game, None, |f| f.run_on_object(object, event))
+}
+
+/// Delivers an event on an object's script and records any failure in the game's log.
+pub(crate) fn run_event_script(game: &mut Game<'_>, object: u32, event: EventData) {
+    run_event_script_with(game, object, event, None);
+}
+
+pub(crate) fn run_event_script_with(game: &mut Game<'_>, object: u32, event: EventData, own: Option<&str>) {
+    nested(game, None, |f| f.run_event_script_with(object, event, own));
+}
+
+pub(crate) fn deliver_named(game: &mut Game<'_>, object: u32, event: EventData, name: &str) -> Result<(), String> {
+    nested(game, None, |f| f.deliver(object, event, name))
 }
 
 /// The events due delivered at once by a call that holds a game, as `AIMaster::Update(0)` does after a delivery the
@@ -135,7 +141,7 @@ impl World {
             let mut ran = Dispatched::default();
             match scripts {
                 Some(scripts) => deliver(world, scripts, data, &mut ran, to, delivery),
-                None => deliver(world, &mut NoScripts, None, &mut ran, to, delivery),
+                None => deliver(world, &mut NoScripts, data, &mut ran, to, delivery),
             }
             ran
         });
@@ -144,40 +150,14 @@ impl World {
         }
     }
 
-    /// Runs a rule that needs scripts or tables, now, for a caller that was handed neither: `run` is called with the
-    /// script functions over this world and the installed machine's scripts and tables (over none in a world with no
-    /// machine). What the scripts printed is kept for the host's log.
-    pub(crate) fn with_script_host<T>(&mut self, run: impl FnOnce(&mut Functions<'_>) -> T) -> T {
-        self.with_script_machine(|world, scripts, data| {
-            let (answer, mut printed) = {
-                let mut functions = crate::scripting::delivery::functions(&mut *world);
-                functions.game.scripts = scripts.map(|scripts| scripts as &mut dyn Scripts);
-                functions.game.tables = data;
-                let answer = run(&mut functions);
-                (answer, functions.game.take_printed())
-            };
-            world.script_delivery_mut().delivered.log.append(&mut printed);
-            answer
-        })
+    /// Runs a game rule with the installed scripts and tables, keeping its print log for the host.
+    pub(crate) fn with_script_host<T>(&mut self, run: impl FnOnce(&mut Game<'_>) -> T) -> T {
+        self.with_script_machine(|world, scripts, tables| run_game(world, tables, scripts, run))
     }
 
-    /// Runs a rule that reads the game's tables, for a caller that holds only the world: `run` is called with the
-    /// script functions over this world and the installed machine's tables (none in a world with no machine), and no
-    /// scripts of its own, so an event the rule raises now is delivered by the installed machine as
-    /// [`Self::deliver_now`] delivers it. The exe's rules read their tables through `g_rules` (0x00C1D090), loaded
-    /// before the first object exists, so no caller in the game runs a rule without them. What the scripts printed is
-    /// kept for the host's log.
-    pub fn with_installed_tables<T>(&mut self, run: impl FnOnce(&mut Functions<'_>) -> T) -> T {
-        self.with_script_machine(|world, _, data| {
-            let (answer, mut printed) = {
-                let mut functions = crate::scripting::delivery::functions(&mut *world);
-                functions.game.tables = data;
-                let answer = run(&mut functions);
-                (answer, functions.game.take_printed())
-            };
-            world.script_delivery_mut().delivered.log.append(&mut printed);
-            answer
-        })
+    /// Runs a game rule with installed tables. Immediate events use the world's installed machine.
+    pub fn with_installed_tables<T>(&mut self, run: impl FnOnce(&mut Game<'_>) -> T) -> T {
+        self.with_script_machine(|world, _, tables| run_game(world, tables, None, run))
     }
 
     /// Calls `run` with the installed machine's rules tables, none where no machine is installed or it does not answer:
@@ -190,7 +170,7 @@ impl World {
         let mut answer = None;
         host.0.with(&mut |_, data| {
             if let Some(run) = run.take() {
-                answer = Some(run(data));
+                answer = Some(run(data.has_install().then_some(data)));
             }
         });
         match (answer, run) {
@@ -204,10 +184,10 @@ impl World {
     /// machine is installed.
     fn with_script_machine<T>(
         &mut self,
-        run: impl for<'a> FnOnce(&'a mut Self, Option<&'a mut (dyn Scripts + 'a)>, Option<&'a (dyn Data + 'a)>) -> T,
+        run: impl for<'a> FnOnce(&'a mut Self, Option<&'a mut (dyn Scripts + 'a)>, &'a (dyn Data + 'a)) -> T,
     ) -> T {
         let Some(host) = self.script_delivery().host.clone() else {
-            return run(self, None, None);
+            return run(self, None, &NO_TABLES);
         };
         let mut run = Some(run);
         let mut answer = None;
@@ -219,7 +199,7 @@ impl World {
         match (answer, run) {
             (Some(answer), _) => answer,
             // A host that did not call back: as a world with no machine.
-            (None, Some(run)) => run(self, None, None),
+            (None, Some(run)) => run(self, None, &NO_TABLES),
             (None, None) => unreachable!("the run was taken, so it answered"),
         }
     }
@@ -248,4 +228,17 @@ impl World {
             .map(|(to, q)| (to, q.event))
             .collect()
     }
+}
+
+fn run_game<'a, T>(
+    world: &'a mut World,
+    tables: &'a dyn Data,
+    scripts: Option<&'a mut dyn Scripts>,
+    run: impl FnOnce(&mut Game<'_>) -> T,
+) -> T {
+    let mut game = Game::new(world, tables, scripts);
+    let answer = run(&mut game);
+    let mut printed = game.take_printed();
+    game.world.script_delivery_mut().delivered.log.append(&mut printed);
+    answer
 }

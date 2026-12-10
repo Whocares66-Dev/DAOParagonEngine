@@ -8,7 +8,6 @@ use crate::game::items::can_use;
 use crate::game::party::membership;
 use crate::game::{Game, combat};
 use crate::math::Vec3;
-use crate::scripting::delivery::through_functions;
 use crate::scripting::events::{self, EventData, Queued};
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
@@ -60,12 +59,12 @@ pub fn ability_pending(
     );
     // `SetAbilityGuiAttribute(ability, 0)` (0x007A858A, past the event and before the item's reservation): the
     // quickbar's toggle of the ability is reset whatever the answer.
-    combat::modal::set_ability_gui_status(game.world, game.tables(), caster, ability, 0); // 0x007A8585 (the call at 0x007A858A)
+    combat::modal::set_ability_gui_status(game.world, game.tables, caster, ability, 0); // 0x007A8585 (the call at 0x007A858A)
     // An item ability holds its item's place for the caster (0x007A859A..0x007A8640) before the answer is looked at: a
     // refusal leaves it, as the use's end lets it go; an item that is not the caster's or a stack used in full fails
     // the use.
     let answer = game.world.orders(caster).map(|o| o.command_result);
-    if is_item_ability(game.tables(), ability) && !can_use::reserve_for_use(game.world, caster, item) {
+    if is_item_ability(game.tables, ability) && !can_use::reserve_for_use(game.world, caster, item) {
         return Err(FAILED);
     }
     match answer {
@@ -75,7 +74,7 @@ pub fn ability_pending(
 }
 
 fn deliver_ability_event(game: &mut Game<'_>, caster: u32, event: EventData, script: &str, kind: &str, ability: i32) {
-    if let Err(error) = through_functions(game, |f| f.deliver(caster, event, script)) {
+    if let Err(error) = crate::scripting::delivery::deliver_named(game, caster, event, script) {
         game.print(format!("{kind} (ability {ability}) of {caster}: {error}"));
     }
 }
@@ -108,14 +107,14 @@ pub fn cast_start(game: &mut Game<'_>, caster: u32, ability: i32, target: u32, i
     if !combat::is_creature(game.world, caster) {
         return Err(crate::game::commands::INVALID_DATA);
     }
-    let row = AbilityRow::read(game.tables(), ability).ok_or(FAILED)?;
-    if conjure_disabled(game.world, game.tables(), caster, row.ability_type) {
+    let row = AbilityRow::read(game.tables, ability).ok_or(FAILED)?;
+    if conjure_disabled(game.world, game.tables, caster, row.ability_type) {
         return Err(DISABLED);
     }
     if row.range == 0
         && target != caster
         && game.world.get(target).is_some()
-        && !crate::game::combat::attack::reach::in_striking_reach(game.world, game.tables(), caster, target)
+        && !crate::game::combat::attack::reach::in_striking_reach(game.world, game.tables, caster, target)
     {
         return Err(FAILED);
     }
@@ -172,10 +171,10 @@ pub fn projectile_launched(game: &mut Game<'_>, caster: u32, record: Option<&Cas
 /// anything already queued; then, the record's item still there (`GetItemById` 0x007A77DC, 0x007A77E5), the caster's
 /// place on its stack is let go (0x007A77F1). Any other is queued with no delay (`AIMaster::AddEventDeltaTime`,
 /// 0x007A781A) and its item let go at the use's end. The at-once impact is
-/// [`Functions::run_event_script`](crate::scripting::commands::Functions::run_event_script)'s.
+/// [`run_event_script`](crate::scripting::delivery::run_event_script)'s.
 pub fn cast_impact(game: &mut Game<'_>, caster: u32) {
     let record = game.world.creature(caster).map_or(CastRecord::RESET, |o| o.cast);
-    let item_ability = is_item_ability(game.tables(), record.ability);
+    let item_ability = is_item_ability(game.tables, record.ability);
     let item_object = if item_ability { record.item } else { OBJECT_INVALID };
     let e = crate::scripting::event_types::ability_cast_impact::use_ability(cast_event_payload(
         caster,
@@ -186,13 +185,7 @@ pub fn cast_impact(game: &mut Game<'_>, caster: u32) {
     if !item_active || game.scripts.is_none() {
         queue_impact(game.world, caster, e);
     } else {
-        let name = events::event_script(
-            game.world,
-            Some(game.tables()),
-            caster,
-            ABILITY_CAST_IMPACT,
-            Some(ABILITY_CORE),
-        );
+        let name = events::event_script(game.world, game.tables, caster, ABILITY_CAST_IMPACT, Some(ABILITY_CORE));
         deliver_ability_event(game, caster, e, &name, "ABILITY_CAST_IMPACT", record.ability);
     }
     if item_active {

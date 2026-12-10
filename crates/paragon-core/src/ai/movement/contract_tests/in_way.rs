@@ -183,7 +183,7 @@ fn walker_world() -> (World, u32) {
 
 /// The ids [`near`] answers for `walker`, `view` its room test.
 fn near_ids(w: &mut World, walker: u32, view: &dyn Fn(&World, u32, u32) -> bool) -> Vec<u32> {
-    on_game(w, None, |f| near(f.game.world, f.game.tables(), walker, view))
+    on_game(w, None, |f| near(f.game.world, f.game.tables, walker, view))
         .iter()
         .map(|n| n.id)
         .collect()

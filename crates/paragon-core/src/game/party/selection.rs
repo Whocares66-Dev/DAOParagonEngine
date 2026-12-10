@@ -29,7 +29,6 @@ use crate::game::party::membership::members;
 use crate::game::party::party_bar::party_bar;
 use crate::game::party::player::set_controlled;
 use crate::gui::tutorials::send_training_event;
-use crate::scripting::delivery::through_functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::game::Data;
@@ -172,7 +171,7 @@ pub fn set_selection(world: &mut World, o: u32, click: bool) -> bool {
         s.input_group_refreshes.push(o);
     }
     if o != OBJECT_INVALID && o != leader(world.party_state()) {
-        world.with_script_host(|f| send_training_event(&mut f.game, SELECTED_ANOTHER, None));
+        world.with_script_host(|f| send_training_event(f, SELECTED_ANOTHER, None));
     }
     on_selection_changed(world);
     follow::reset_catch_up(world);
@@ -323,7 +322,7 @@ pub fn select(game: &mut Game<'_>, o: u32, add: bool) -> bool {
     // SetSelection answering nonzero (0x00639F09 not taken) sends ON_SELECT.
     if set_selection(world, o, true) {
         let event = crate::scripting::event_types::on_select::party_select(o);
-        through_functions(game, |f| f.run_event_script(o, event)); // CALL 0x00698960 at 0x00639F58
+        crate::scripting::delivery::run_event_script(game, o, event); // CALL 0x00698960 at 0x00639F58
     }
     true
 }
@@ -430,7 +429,7 @@ pub fn for_script_set_controllable(world: &mut World, o: u32, controllable: bool
 pub fn selection_filtered(world: &World, tables: &dyn Data, mask: i32) -> Vec<u32> {
     selection(world)
         .into_iter()
-        .filter(|&o| queries::effects_flags(world, Some(tables), o) & mask == 0)
+        .filter(|&o| queries::effects_flags(world, tables, o) & mask == 0)
         .collect()
 }
 

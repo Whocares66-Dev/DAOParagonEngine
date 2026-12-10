@@ -109,14 +109,14 @@ fn remove_object_0x0068b050_sends_no_exit_for_a_dead_controlled_creature() {
     w.script_state_mut(area).unwrap().script = "rec".into();
     let hero = w.hero();
     let mut scripts = rec();
-    let alive = controlled_exits_area(&mut w, &mut scripts, None);
+    let alive = controlled_exits_area(&mut w, &mut scripts, &crate::game::NO_TABLES);
     assert_eq!(
         alive.ran.len(),
         1,
         "a living controlled creature's leaving runs the area's EXIT"
     );
     crate::test_support::set_health(&mut w, hero, 0.0);
-    let dead = controlled_exits_area(&mut w, &mut scripts, None);
+    let dead = controlled_exits_area(&mut w, &mut scripts, &crate::game::NO_TABLES);
     assert!(dead.ran.is_empty(), "a dead one sends none");
 }
 
@@ -151,7 +151,7 @@ fn the_controlled_creature_leaving_its_area_exits_the_area() {
     let (mut world, area, hero) = hero_in_area();
     world.script_state_mut(area).unwrap().script = "rec".into();
     assert_eq!(selection::controlled(world.party_state()), hero);
-    let done = controlled_exits_area(&mut world, &mut rec(), None);
+    let done = controlled_exits_area(&mut world, &mut rec(), &crate::game::NO_TABLES);
     assert_eq!(
         done.ran.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>(),
         [(area, EXIT)],
@@ -159,10 +159,18 @@ fn the_controlled_creature_leaving_its_area_exits_the_area() {
     );
     assert_eq!(world.queue_len(), 0);
     world.script_state_mut(area).unwrap().disabled_events.insert(EXIT);
-    assert!(controlled_exits_area(&mut world, &mut rec(), None).ran.is_empty());
+    assert!(
+        controlled_exits_area(&mut world, &mut rec(), &crate::game::NO_TABLES)
+            .ran
+            .is_empty()
+    );
     // A hero in no area, as a new game's before its first transition, tells none.
     world.put_in_area(hero, OBJECT_INVALID);
-    assert!(controlled_exits_area(&mut world, &mut rec(), None).ran.is_empty());
+    assert!(
+        controlled_exits_area(&mut world, &mut rec(), &crate::game::NO_TABLES)
+            .ran
+            .is_empty()
+    );
 }
 
 /// `CCArea::AddObject` (0x0068BF90): the controlled creature added with the flag 1 and ENTER enabled queues ENTER
@@ -297,7 +305,7 @@ fn the_party_leaving_an_area_drops_its_orders() {
         is_static: true,
         ..order(WAIT)
     });
-    controlled_exits_area(&mut world, &mut rec(), None);
+    controlled_exits_area(&mut world, &mut rec(), &crate::game::NO_TABLES);
     let o = world.orders(hero).unwrap();
     assert!(o.current.is_none(), "the use under way ended");
     assert_eq!(o.commands.len(), 1);
@@ -322,7 +330,7 @@ fn taking_the_party_out_does_nothing_with_no_party() {
     let party = world.party();
     world.destroy(party);
     assert_eq!(membership::get_party(&world), None);
-    controlled_exits_area(&mut world, &mut rec(), None);
+    controlled_exits_area(&mut world, &mut rec(), &crate::game::NO_TABLES);
     assert!(world.orders(hero).unwrap().current.is_some());
     assert!(world.orders(f).unwrap().current.is_some());
 }
@@ -343,7 +351,7 @@ fn taking_the_party_out_takes_every_pool_member_out_of_its_area() {
         "in the pool, not the party"
     );
     world.orders_mut(hero).unwrap().current = Some(order(WAIT));
-    controlled_exits_area(&mut world, &mut rec(), None);
+    controlled_exits_area(&mut world, &mut rec(), &crate::game::NO_TABLES);
     assert!(world.orders(hero).unwrap().current.is_none(), "the hero is in the pool");
     assert!(world.orders(active).unwrap().current.is_none());
     assert!(
@@ -359,7 +367,7 @@ fn taking_the_party_out_leaves_a_creature_not_in_the_pool() {
     let (mut world, area, _) = hero_in_area();
     let stranger = ordered(&mut world, "stranger", area);
     assert!(!membership::pool(&world).contains(&stranger));
-    controlled_exits_area(&mut world, &mut rec(), None);
+    controlled_exits_area(&mut world, &mut rec(), &crate::game::NO_TABLES);
     assert!(world.orders(stranger).unwrap().current.is_some());
     assert_eq!(world.place(stranger).unwrap().area, area);
 }
@@ -372,7 +380,7 @@ fn taking_the_party_out_leaves_the_orders_of_a_member_in_no_area() {
     let away = ordered(&mut world, "away", OBJECT_INVALID);
     membership::set_follower_state(&mut world, away, AVAILABLE);
     assert!(membership::pool(&world).contains(&away));
-    controlled_exits_area(&mut world, &mut rec(), None);
+    controlled_exits_area(&mut world, &mut rec(), &crate::game::NO_TABLES);
     assert!(world.orders(away).unwrap().current.is_some());
 }
 
@@ -387,7 +395,7 @@ fn taking_the_party_out_leaves_a_follower_its_orders() {
         dog
     ));
     assert!(!membership::pool(&world).contains(&dog));
-    controlled_exits_area(&mut world, &mut rec(), None);
+    controlled_exits_area(&mut world, &mut rec(), &crate::game::NO_TABLES);
     assert!(world.orders(dog).unwrap().current.is_some());
     assert_eq!(world.place(dog).unwrap().area, area);
 }
@@ -408,7 +416,7 @@ fn a_pools_creatures_are_made_between_preloadexit_and_postloadexit() {
         e.target = area;
         world.add_event_now(e.target, e);
     }
-    dispatch(&mut world, &mut rec(), Some(&crate::test_support::EveryTemplate));
+    dispatch(&mut world, &mut rec(), &crate::test_support::EveryTemplate);
     let slots = world.pool(area, "arl101cr_undead.utc").unwrap().to_vec();
     assert_eq!(slots.len(), 4);
     assert!(slots.iter().all(|&s| world.activity(s).is_some_and(|o| !o.active)));

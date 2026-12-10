@@ -723,7 +723,7 @@ mod tests {
         let mut machine = Machine::default();
         machine.push(Value::Int(123));
         {
-            let mut f = Functions::new(crate::game::Game::new(&mut world, None, None));
+            let mut f = Functions::new(crate::game::Game::bare(&mut world));
             f.call(&mut machine, 7, 1).expect("intercepted call succeeds");
         }
         assert_eq!(calls.load(Ordering::Relaxed), 1);

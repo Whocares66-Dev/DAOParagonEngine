@@ -575,7 +575,7 @@ fn run_travel(world: &mut World, mut poll: Local<TravelPoll>) {
     };
     let mut log = Vec::new();
     rules::with_game(world, |f| {
-        paragon_core::gui::panels::world_map::travel_with(&mut tree.lock(), f, &mut poll, &mut log);
+        paragon_core::gui::panels::world_map::travel_with(&mut tree.lock(), &mut f.game, &mut poll, &mut log);
     });
     for line in log {
         info!("{line}");
@@ -595,7 +595,7 @@ pub fn message(
 ) -> bool {
     let mut log = Vec::new();
     let taken = crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
-        paragon_core::gui::panels::map::message_with(message, &mut tree.lock(), f, &mut log)
+        paragon_core::gui::panels::map::message_with(message, &mut tree.lock(), &mut f.game, &mut log)
     });
     for line in log {
         info!("{line}");

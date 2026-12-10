@@ -536,7 +536,7 @@ fn begin_conversation_0x0065d9a0_a_name_that_is_no_resource_fails_the_script() {
     let mut machine = Machine::default();
     let ran = {
         let mut functions = crate::scripting::delivery::functions(&mut world);
-        functions.game.tables = Some(&data);
+        functions.game.tables = &data;
         machine.run(&script, &mut functions).map(|_| ())
     };
     assert!(ran.is_err());

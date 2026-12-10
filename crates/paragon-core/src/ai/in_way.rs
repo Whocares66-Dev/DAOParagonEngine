@@ -478,12 +478,12 @@ fn push(
     };
     let p = project_on_line(at, probe, there);
     let away = ((there - p).normalized() + (there - at).normalized()).normalized();
-    let b_space = reach::per_space(game.world, game.tables(), b);
-    let spaces = reach::per_space(game.world, game.tables(), mover) + b_space;
+    let b_space = reach::per_space(game.world, game.tables, b);
+    let spaces = reach::per_space(game.world, game.tables, mover) + b_space;
     let spot = p + (away * spaces);
     let reach = PUSH_REACH * b_space;
-    let probe_b = placement::safe_probe(game.world, game.tables(), b, false);
-    let Some(Some(found)) = game.tables().snap_location(spot, reach, None, &probe_b) else {
+    let probe_b = placement::safe_probe(game.world, game.tables, b, false);
+    let Some(Some(found)) = game.tables.snap_location(spot, reach, None, &probe_b) else {
         return false;
     };
     // QueueMoveToLocation (CALL 0x006AC20B, its arguments pushed at 0x006AC1EC-0x006AC202): run 1, distance 0, flag 6
@@ -530,7 +530,7 @@ pub fn judge(
         return Verdict::Clear;
     }
     let mover_in_party = creature_update::party_byte(game.world, mover);
-    let mover_bump = (!mover_in_party).then(|| bump_level(game.world, game.tables(), mover));
+    let mover_bump = (!mover_in_party).then(|| bump_level(game.world, game.tables, mover));
     let controlled = selection::controlled(game.world.party_state());
     let mut blocked = false;
     for &b in list {
@@ -540,7 +540,7 @@ pub fn judge(
         let b_in_party = creature_update::party_byte(game.world, b);
         let pushed = if let Some(mover_bump) = mover_bump {
             b_in_party
-                && bump_level(game.world, game.tables(), b) <= mover_bump
+                && bump_level(game.world, game.tables, b) <= mover_bump
                 && push(game, mover, at, probe, b, in_combat)
         } else if !b_in_party {
             false
@@ -663,7 +663,7 @@ fn ahead_into(
 ) -> Vec3 {
     let probe = probe(at, delta);
     let world: &World = game.world;
-    let tables = game.tables();
+    let tables = game.tables;
     if !query_near_ids(world, tables, mover, view, out) || out.is_empty() {
         return probe;
     }

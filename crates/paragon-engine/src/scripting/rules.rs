@@ -84,7 +84,7 @@ pub(crate) fn with_tables<T>(world: &mut World, call: impl FnOnce(&mut paragon_c
     let rules = rules_mut(world);
     match install {
         Some(install) => super::install_data::with_install_data(rules, &install, |f| call(&mut f.game)),
-        None => rules.with_installed_tables(|f| call(&mut f.game)),
+        None => rules.with_installed_tables(|f| call(f)),
     }
 }
 
@@ -109,14 +109,14 @@ mod tests {
         app.insert_resource(crate::world::level::Install(install));
         let tables = with_game(app.world_mut(), |f| {
             f.game.world.clock_mut().now = SET_AT;
-            f.game.tables.is_some()
+            f.game.tables.has_install()
         });
         assert_eq!(tables, Some(true));
         assert_eq!(rules(app.world()).clock().now, SET_AT);
         app.init_resource::<Talks>();
         let tables = with_game(app.world_mut(), |f| {
             f.game.world.clock_mut().now = 2.0 * SET_AT;
-            f.game.tables.is_some()
+            f.game.tables.has_install()
         });
         assert_eq!(tables, Some(true));
         assert_eq!(rules(app.world()).clock().now, 2.0 * SET_AT);

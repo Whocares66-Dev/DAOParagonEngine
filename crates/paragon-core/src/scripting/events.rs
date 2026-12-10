@@ -54,7 +54,7 @@ pub(crate) fn frame_drains(mode: GameMode, stopped: bool, held: bool, area_steps
 pub(crate) fn event_handler_runs_named_script(
     world: &mut World,
     scripts: &mut dyn Scripts,
-    data: Option<&dyn Data>,
+    data: &dyn Data,
     done: &mut Dispatched,
     object: u32,
     event: EventData,

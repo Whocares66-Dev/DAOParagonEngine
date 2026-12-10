@@ -386,13 +386,13 @@ pub fn update_area_of_effect(game: &mut Game<'_>, aoe: u32, frame_ms: f32) -> bo
 
 /// Every area of effect's update by id: what a test of them runs in place of the whole loop ([`crate::world_update`]).
 #[cfg(test)]
-pub(crate) fn update_areas_of_effect(functions: &mut crate::scripting::commands::Functions<'_>, elapsed_ms: u32) {
-    let ecs = functions.game.world.ecs_mut();
+pub(crate) fn update_areas_of_effect(game: &mut Game<'_>, elapsed_ms: u32) {
+    let ecs = game.world.ecs_mut();
     let mut query = ecs.query_filtered::<&ObjectId, With<AoeData>>();
     let mut areas: Vec<_> = query.iter(ecs).map(|id| id.0).collect();
     areas.sort_unstable();
     for aoe in areas {
-        update_area_of_effect(&mut functions.game, aoe, elapsed_ms as f32);
+        update_area_of_effect(game, aoe, elapsed_ms as f32);
     }
 }
 

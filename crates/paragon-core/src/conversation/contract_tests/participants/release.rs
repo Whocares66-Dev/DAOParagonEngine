@@ -524,7 +524,7 @@ fn a_released_creature_is_placed_again() {
         }
         let ground = Ground::answering(safe);
         let mut f = crate::scripting::delivery::functions(&mut w);
-        f.game.tables = Some(&ground);
+        f.game.tables = &ground;
         release_look_at(&mut f.game, o, None).unwrap();
         assert_eq!(w.place(o).unwrap().position, after, "{case}");
         assert_eq!(ground.radius.get(), radius, "{case}: the safe search");
@@ -557,7 +557,7 @@ fn a_released_creature_has_its_physics_controller_made_again() {
         );
         let ground = Ground::answering(None);
         let mut f = crate::scripting::delivery::functions(&mut w);
-        f.game.tables = Some(&ground);
+        f.game.tables = &ground;
         release_look_at(&mut f.game, o, None).unwrap();
         assert_eq!(w.place(o).unwrap().position, after, "{case}");
         assert_eq!(

@@ -91,9 +91,9 @@ impl Functions<'_> {
             // stack, else 1 (runes, made ammunition); 0 for no item.
             match self.game.world.item(item) {
                 None => 0,
-                Some(_) if !stacking::stacks(self.game.world, self.game.tables(), item) => 1,
+                Some(_) if !stacking::stacks(self.game.world, self.game.tables, item) => 1,
                 Some(i) if command == GET_ITEM_STACK_SIZE => i.stack,
-                Some(_) => stacking::max_stack(self.game.world, self.game.tables(), item),
+                Some(_) => stacking::max_stack(self.game.world, self.game.tables, item),
             }
         // GetItemEquipSlot 0x00665410 (the wearer's Equipment, active slots then every weapon set; 255 when not worn).
         } else if command == GET_ITEM_EQUIP_SLOT {
@@ -152,8 +152,8 @@ impl Functions<'_> {
             // SetItemStackSize (0x0066A8A0, items.md): an item that stacks alone; the size
             // at most its StackSize and at least 0 (not 1, as script.ldf says); asked 0 or less,
             // the item is then destroyed, out of its holder.
-            if stacking::stacks(self.game.world, self.game.tables(), item) {
-                let most = stacking::max_stack(self.game.world, self.game.tables(), item);
+            if stacking::stacks(self.game.world, self.game.tables, item) {
+                let most = stacking::max_stack(self.game.world, self.game.tables, item);
                 let size = v.clamp(0, most);
                 // `CMP size,[+0x5F0] / JZ` at 0x0066A94B: a size equal to the item's own sets and destroys nothing
                 // (an item at 0 asked for 0 stays); 0x0066A95A then tests the clamped size, not the asked one.
@@ -186,7 +186,7 @@ impl Functions<'_> {
             // 0x0065D83D).
             let holder = holder.filter(|&(h, _)| self.game.world.creature(h).is_some());
             if let Some((holder, base)) = holder {
-                let mask = bitm_base::equippable_slots(self.game.tables(), base) as u32;
+                let mask = bitm_base::equippable_slots(self.game.tables, base) as u32;
                 let masked = character::mask_to_slot(mask); // call at 0x0065D854
                 let slot = character::slot_of_inventory_slot(i32::from(masked)); // 0x0065D85A
                 if let Some(c) = self.game.world.creature_mut(holder) {
@@ -248,7 +248,7 @@ impl Functions<'_> {
         let stat = m.pop_int()?;
         m.push(Value::Float(equipment::item_stat(
             self.game.world,
-            self.game.tables(),
+            self.game.tables,
             item,
             stat,
         )));
@@ -260,7 +260,7 @@ impl Functions<'_> {
         // item's row, no material or properties; 0.0 for no item.
         let item = m.pop_object()?;
         let base = self.game.world.item(item).map(|i| i.base_item);
-        let v = base.map(|b| bitm_base::combat_rating(self.game.tables(), b));
+        let v = base.map(|b| bitm_base::combat_rating(self.game.tables, b));
         m.push(Value::Float(v.unwrap_or(0.0)));
         Ok(())
     }

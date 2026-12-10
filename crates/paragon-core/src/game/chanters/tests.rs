@@ -208,7 +208,7 @@ fn chanter_plots() -> crate::test_support::Plots {
 
 pub(super) fn functions(world: &mut World) -> Functions<'_> {
     let mut f = crate::scripting::delivery::functions(world);
-    f.game.tables = Some(&Tables);
+    f.game.tables = &Tables;
     f
 }
 

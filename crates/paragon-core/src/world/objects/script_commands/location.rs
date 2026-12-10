@@ -1,6 +1,6 @@
+use crate::game::Game;
 use crate::game::commands::{CommandData, JUMP_TO_LOCATION, Location};
 use crate::math::Vec3;
-use crate::scripting::delivery;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::placement;
@@ -77,9 +77,8 @@ impl World {
         command.set_flag(0, reachable);
         // Override -1: commands.gda's add behaviour of the jump's row, read through `data` as QueueCommand reads it
         // (0x0073CD10).
-        let mut f = delivery::functions(self);
-        f.game.tables = Some(tables);
-        crate::game::commands::queue::queue_new_command(&mut f.game, object, command, -1, front)
+        let mut game = Game::new(self, tables, None);
+        crate::game::commands::queue::queue_new_command(&mut game, object, command, -1, front)
     }
 
     /// The snap `CCCreature::CreatePhysicsController` (0x006B1ED0) ends with where it builds a controller (its gates
@@ -87,16 +86,14 @@ impl World {
     /// asks): `SnapToGround(1)` outside the loading mode (the game mode +0x78 tested against 9 at 0x006B21B8, CALL
     /// 0x006B1790 at 0x006B21C2), the creature placed as it stands in it (0x006B21C9). A snap that moves the creature
     /// does so as its `SetPosition(spot, 0)` does: kept for the host and its regions refreshed.
-    pub(crate) fn create_physics_controller(&mut self, data: Option<&dyn Data>, o: u32) {
+    pub(crate) fn create_physics_controller(&mut self, data: &dyn Data, o: u32) {
         if self.game_mode_controller().mode() == crate::gui::GameMode::Loading {
             return;
         }
         let Some(at) = self.place(o).map(|x| x.position) else {
             return;
         };
-        let mut f = delivery::functions(self);
-        f.game.tables = data;
-        let landed = placement::snap_placement_forced(f.game.world, f.game.tables(), o, at);
+        let landed = placement::snap_placement_forced(self, data, o, at);
         if landed == at {
             return;
         }

@@ -124,7 +124,7 @@ fn rune(w: &mut World, item: u32, props: &[(i32, i32)]) -> u32 {
 /// The script functions over `w` with the property tables.
 fn with_tables(w: &mut World) -> Functions<'_> {
     let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = Some(&Tables);
+    f.game.tables = &Tables;
     f
 }
 

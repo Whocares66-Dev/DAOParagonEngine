@@ -162,7 +162,7 @@ fn play_phase<N>(
     phase: u8,
 ) -> Result<(), i32> {
     let (object, now) = (cx.object, cx.now);
-    let data = cx.game.tables();
+    let data = cx.game.tables;
     let table = interact::table_of(partner_is_creature);
     let clips = interact::interact_with_object_clips(
         data,

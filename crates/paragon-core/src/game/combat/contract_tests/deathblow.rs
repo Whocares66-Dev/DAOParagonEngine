@@ -364,7 +364,7 @@ fn choose(busy: Busy, kind: i32, playing: Option<i32>, no_target: bool, main_ite
     }
     let target = if no_target { OBJECT_INVALID } else { t };
     let mut f = crate::scripting::delivery::functions(&mut w);
-    f.game.tables = Some(&Rows);
+    f.game.tables = &Rows;
     deathblow_choice(
         &mut f.game,
         a,
@@ -490,7 +490,7 @@ fn pair(w: &mut World, row: i32, target_row: i32) -> (u32, u32) {
 /// The start of `a`'s blow of type `kind` at `t` over [`KIT`], a main hand of `hand`.
 fn start(w: &mut World, a: u32, t: u32, kind: i32, hand: (i32, i32)) -> DeathblowStarted {
     let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = Some(&KIT);
+    f.game.tables = &KIT;
     let mut rand = || 0;
     let host = DeathblowHost {
         gore: true,
@@ -618,7 +618,7 @@ fn a_deathblow_with_no_victim_kills_lends_and_binds_nothing() {
         assert!(w.creature_data(a).tree_orders.is_empty(), "{case}");
     }
     let mut f = crate::scripting::delivery::functions(&mut w);
-    f.game.tables = Some(&KIT);
+    f.game.tables = &KIT;
     crate::game::effects::death::deathblow_death(&mut f.game, a, t, 0, 0);
     let (choice, ..) = begun(start(&mut w, a, t, 0, BLADE));
     assert_eq!(choice.victim, None, "a target already dying");
@@ -828,10 +828,10 @@ fn a_dwarfs_offset_is_the_victims_rows() {
         let t = w.add(ObjectType::Creature, "target", "target", 0, Vec3::new(3.0, 0.0, 0.0));
         w.sync_align_mut(a).unwrap().set_dwarf_offset(HELD);
         let mut f = crate::scripting::delivery::functions(&mut w);
-        f.game.tables = Some(&DWARF);
+        f.game.tables = &DWARF;
         deathblow_bind(
             f.game.world,
-            f.game.tables(),
+            f.game.tables,
             a,
             t,
             0,
@@ -886,8 +886,8 @@ fn a_deathblows_cast_is_placed_against_its_bound_victim() {
         let near = w.add(ObjectType::Creature, "near", "near", 0, Vec3::new(10.0, 0.0, 0.0));
         let t = w.add(ObjectType::Creature, "target", "target", 0, at);
         let mut f = crate::scripting::delivery::functions(&mut w);
-        f.game.tables = Some(&Unsafe);
-        let placed = deathblow_bind(f.game.world, f.game.tables(), a, t, 0, None, None).expect("a placement");
+        f.game.tables = &Unsafe;
+        let placed = deathblow_bind(f.game.world, f.game.tables, a, t, 0, None, None).expect("a placement");
         assert_eq!(w.sync_align(a).unwrap().bound, Some(t), "{case}");
         assert_ne!(
             w.sync_align(a).unwrap().bound,
@@ -943,8 +943,8 @@ fn a_humanoid_is_a_creature_whose_combat_tree_names_combat_humanoid() {
     for (case, data, appearance, humanoid) in cases {
         w.model_state_mut(c).unwrap().appearance = appearance;
         let mut f = crate::scripting::delivery::functions(&mut w);
-        f.game.tables = data;
-        assert_eq!(combat_humanoid(f.game.world, f.game.tables(), c), humanoid, "{case}");
+        f.game.tables = data.unwrap_or(&crate::game::NO_TABLES);
+        assert_eq!(combat_humanoid(f.game.world, f.game.tables, c), humanoid, "{case}");
     }
 }
 
@@ -984,7 +984,7 @@ fn picked_from(table: &dyn Data, weapon: (i32, i32), roll: u32) -> (i32, u32) {
     let mut w = World::default();
     let a = w.add(ObjectType::Creature, "a", "a", 0, Vec3::ZERO);
     let mut f = crate::scripting::delivery::functions(&mut w);
-    f.game.tables = Some(table);
+    f.game.tables = table;
     let mut drawn = 0;
     let choice = deathblow_choice(
         &mut f.game,
@@ -1279,7 +1279,7 @@ fn a_large_targets_sync_place_reads_its_row_and_the_attackers_space() {
         w.model_state_mut(t).unwrap().appearance = target_row;
         w.place_mut(t).unwrap().set_facing(0.0);
         let mut f = crate::scripting::delivery::functions(&mut w);
-        f.game.tables = Some(&LARGE_TABLES);
+        f.game.tables = &LARGE_TABLES;
         let choice = deathblow_choice(&mut f.game, a, t, 0, false, Some((1, 1)), None, None, &mut || 0);
         assert_eq!(choice.placement, placement, "{case}");
     }

@@ -121,8 +121,8 @@ struct Shown {
 struct Talking(crate::test_support::Strings);
 
 impl FrameHost for Talking {
-    fn data(&self) -> Option<&dyn crate::world::game::Data> {
-        Some(&self.0)
+    fn data(&self) -> &dyn crate::world::game::Data {
+        &self.0
     }
 }
 
@@ -442,10 +442,10 @@ fn a_load_delivers_queued_events_only_at_its_area_steps() {
     let mut waiting_event = EventData::new(1001);
     waiting_event.target = w.module();
     w.add_event_now(waiting_event.target, waiting_event);
-    dispatch_budgeted(&mut w, &mut NoScripts, None);
+    dispatch_budgeted(&mut w, &mut NoScripts, &crate::game::NO_TABLES);
     assert!(w.has_queued(1001), "nothing drained before the area steps");
     w.begin_area_load_steps();
-    dispatch_budgeted(&mut w, &mut NoScripts, None);
+    dispatch_budgeted(&mut w, &mut NoScripts, &crate::game::NO_TABLES);
     assert!(!w.has_queued(1001), "the area steps drain");
 }
 
@@ -563,7 +563,7 @@ fn an_arrivals_area_sees_its_load_event_then_the_pools_creatures_then_its_post_l
         let last = w.add(ObjectType::Waypoint, "last", "", area, crate::math::Vec3::ZERO);
         let pooled = last + 1;
         area_load_steps(&mut w, saved, &mut crate::world::World::add_event_now);
-        let done = dispatch_budgeted(&mut w, &mut AreaScript::watching(pooled), Some(&PoolTemplate));
+        let done = dispatch_budgeted(&mut w, &mut AreaScript::watching(pooled), &PoolTemplate);
         assert_eq!(w.pool(area, POOL_TEMPLATE), Some(&[pooled][..]), "the pool's creature");
         let step = SAVED_LOAD_STEP * i32::from(saved);
         let loading = (GameMode::Loading as i32).to_string();
@@ -607,7 +607,7 @@ fn after_the_post_load_event_the_next_update_enters_what_was_queued_else_explore
         assert_eq!(mode(&w), GameMode::Loading, "not before the post-load event");
         w.update_loading_mode();
         assert_eq!(mode(&w), GameMode::Loading, "the steps' events still queued");
-        dispatch_budgeted(&mut w, &mut NoScripts, None);
+        dispatch_budgeted(&mut w, &mut NoScripts, &crate::game::NO_TABLES);
         w.update_loading_mode();
         update(&mut w, 2.0);
         assert_eq!(mode(&w), queued.unwrap_or(GameMode::Explore), "{queued:?}");

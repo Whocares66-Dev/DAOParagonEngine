@@ -151,14 +151,14 @@ fn craft_recipe(game: &mut Game<'_>, id: i32) -> bool {
     }
     // CraftRecipe reads only the ingredient columns and ItemCreated (0x0073FE97..0x0073FFCE),
     // never Skill. A row the screen cannot display can still be crafted by a message.
-    let ingredients = ingredients(game.tables(), id);
+    let ingredients = ingredients(game.tables, id);
     if ingredients
         .iter()
-        .any(|(tag, need)| backpack_count(game.world, game.tables(), tag) < *need)
+        .any(|(tag, need)| backpack_count(game.world, game.tables, tag) < *need)
     {
         return false;
     }
-    let template = crafting_recipes::item_created(game.tables(), id);
+    let template = crafting_recipes::item_created(game.tables, id);
     let Some(product) = crate::game::items::inventory::make_item(game, &template) else {
         return false;
     };
@@ -185,7 +185,7 @@ fn use_up(game: &mut Game<'_>, tag: &str, count: i32) {
         else {
             break;
         };
-        let n = if crate::game::items::stacking::stacks(game.world, game.tables(), item) {
+        let n = if crate::game::items::stacking::stacks(game.world, game.tables, item) {
             let n = left.min(game.world.item(item).map_or(0, |d| d.stack));
             left = left.wrapping_sub(n);
             n

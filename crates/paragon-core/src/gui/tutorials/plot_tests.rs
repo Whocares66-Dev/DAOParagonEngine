@@ -57,7 +57,7 @@ fn set(world: &mut World, plot: &str, flag: i32) {
     }
     let data = tut();
     let mut f = crate::scripting::delivery::functions(world);
-    f.game.tables = Some(&data);
+    f.game.tables = &data;
     set_plot_flag(&mut f.game, plot, flag, true, 0, false);
 }
 

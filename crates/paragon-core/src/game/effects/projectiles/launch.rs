@@ -33,7 +33,7 @@ const ATTACK_CASTER_HOOK: i32 = 0;
 /// ([`add_projectile`]); its flight's wall sweep (0x007E8C10) meets the current area's scene, the host's.
 pub(crate) fn fire_projectile(
     world: &mut World,
-    tables: Option<&dyn Data>,
+    tables: &dyn Data,
     kind: i32,
     source: Vec3,
     point: Vec3,
@@ -75,16 +75,16 @@ pub(crate) fn fire_projectile(
 /// the load's two tasks against the frame, which the code does not order: [`Phase::Removed`] keeps the removal.
 pub(crate) fn add_projectile(
     world: &mut World,
-    tables: Option<&dyn Data>,
+    tables: &dyn Data,
     kind: i32,
     area: u32,
     source: Vec3,
     set: impl FnOnce(&mut Projectile),
 ) -> u32 {
-    let flight = tables.and_then(|d| Flight::read(d, kind));
+    let flight = Flight::read(tables, kind);
     // `CProjectile::LoadModel` (0x007E7390, CALL from AddProjectile at 0x00679F7E): a row whose model does not load
     // marks the projectile for removal (the branch at 0x007E746D, MarkForRemoval at 0x007E7471).
-    let removed = tables.and_then(|d| d.projectile_model_loads(kind)) == Some(false);
+    let removed = tables.projectile_model_loads(kind) == Some(false);
     let last = world.clock().now;
     let is_area = |id: u32| world.get(id).is_some_and(|a| a.kind == ObjectType::Area);
     let controlled = crate::game::party::player::controlled_area(world);
@@ -143,28 +143,22 @@ pub(crate) fn load_target(world: &World, target: u32, point: Vec3) -> (u32, Vec3
 /// None where the shooter is gone.
 pub(crate) fn load_attack_projectile(
     world: &mut World,
-    tables: Option<&dyn Data>,
+    tables: &dyn Data,
     shooter: u32,
     target: u32,
     row: i32,
 ) -> Option<u32> {
     let place = world.place(shooter)?;
     let (area, source) = (place.area, crate::game::swing::launch_place(place));
-    let offset = crate::game::items::equipment::weapon_projectile_offset(
-        world,
-        tables.unwrap_or(&crate::game::NoTables),
-        shooter,
-    );
+    let offset = crate::game::items::equipment::weapon_projectile_offset(world, tables, shooter);
     let crust = crate::game::items::equipment::weapon_projectile_crust(world, shooter);
     let base_item = crate::game::items::equipment::ammunition_base_item(world, shooter);
     let (target, point) = load_target(world, target, CONSTRUCTED_POINT);
     let record = world
         .creature_mut(shooter)
         .map_or(Hand::RESET, |o| std::mem::replace(&mut o.attack.hands[0], Hand::RESET));
-    let on_hit = match (tables, crate::game::items::equipment::ammunition(world, shooter)) {
-        (Some(tables), Some(ammo)) => {
-            crate::game::items::item_props::build_on_hit_events(world, tables, ammo, shooter, record.target)
-        }
+    let on_hit = match crate::game::items::equipment::ammunition(world, shooter) {
+        Some(ammo) => crate::game::items::item_props::build_on_hit_events(world, tables, ammo, shooter, record.target),
         _ => Vec::new(),
     };
     let world = &mut *world;
@@ -251,7 +245,7 @@ pub(crate) fn launch_projectile(game: &mut Game<'_>, id: u32) {
 /// use's steps start it at the launch (`crate::game::cast::use_ability`).
 pub(crate) fn launch_ability_projectile(
     world: &mut World,
-    tables: Option<&dyn Data>,
+    tables: &dyn Data,
     launched: &crate::game::cast::use_ability::Launched,
 ) -> u32 {
     let area = world.place(launched.caster).map_or(OBJECT_INVALID, |o| o.area);

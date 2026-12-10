@@ -247,7 +247,7 @@ pub fn controller_entered(world: &mut World, creature: u32, placeable: u32, velo
 
 /// Whether the report's stay acts for this placeable (0x007E979A, 0x007E97A7): its BaseType a door's (+0x638 is 1) and
 /// its moving word clear (+0x6B0, [`crate::world::objects::placeable::Placeable::door_moving`]).
-pub fn still_door(world: &World, data: Option<&dyn Data>, placeable: u32) -> bool {
+pub fn still_door(world: &World, data: &dyn Data, placeable: u32) -> bool {
     let Some(entity) = world.entity_of(placeable) else {
         return false;
     };
@@ -266,7 +266,7 @@ pub fn still_door(world: &World, data: Option<&dyn Data>, placeable: u32) -> boo
     }
     let byte = placeable_data.and_then(|h| h.base_type).unwrap_or_else(|| {
         let appearance = entity_ref.get::<ModelState>().map_or(0, |m| m.appearance);
-        data.map_or(0, |d| crate::tables::placeable_types::base_type(d, appearance))
+        crate::tables::placeable_types::base_type(data, appearance)
     });
     (byte & 0xFF) == crate::world::objects::door::DOOR_BASE_TYPE
 }
@@ -300,9 +300,7 @@ pub fn controller_stays(world: &mut World, tables: &dyn Data, creature: u32, pla
     let Some(at) = entity_ref.get::<Place>().map(|c| c.position) else {
         return false;
     };
-    if !still_door(world, Some(tables), placeable)
-        || !placement::on_position_changed(world, tables, creature, at, at, true)
-    {
+    if !still_door(world, tables, placeable) || !placement::on_position_changed(world, tables, creature, at, at, true) {
         return false;
     }
     let landed = placement::snap_placement(world, tables, creature, at);

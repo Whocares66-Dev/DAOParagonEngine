@@ -82,7 +82,7 @@ pub fn on_model_loaded(game: &mut Game<'_>, creature: u32, mode: i32) {
     }
     match mode {
         MODEL_LOADED => {
-            let tables = game.tables();
+            let tables = game.tables;
             melee_ring::create_melee_rings(game.world, tables, creature); // CALL 0x006AC2A0 at 0x006C058E
             let world = &mut *game.world;
             let Some(c) = world.creature_mut(creature) else { return };

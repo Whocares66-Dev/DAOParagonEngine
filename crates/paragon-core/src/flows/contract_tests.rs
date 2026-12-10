@@ -409,7 +409,7 @@ impl Scene {
     pub(super) fn order_attack(&mut self) {
         let (hero, foe) = (self.hero, self.id(Who::Foe));
         let mut f = self.stage.functions();
-        crate::gui::explore_actions::attack_order(&mut f, hero, foe);
+        crate::gui::explore_actions::attack_order(&mut f.game, hero, foe);
     }
 
     // ---- The frame ----

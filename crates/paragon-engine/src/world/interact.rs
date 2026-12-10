@@ -94,7 +94,7 @@ impl SystemBuffer for PendingReports {
 
 fn deliver_reports(world: &mut World, reports: &TriggerReports) {
     if !reports.entered.is_empty() || !reports.staying.is_empty() {
-        rules::rules_mut(world).with_installed_tables(|f| traps::on_trigger(f.game.world, f.game.tables(), reports));
+        rules::rules_mut(world).with_installed_tables(|f| traps::on_trigger(f.world, f.tables, reports));
     }
 }
 
@@ -271,7 +271,7 @@ pub fn use_object(
     }
     let action = placeable_action_of(world, install, object, 0);
     crate::scripting::with_world_functions(world, install, cache, talks, |f| {
-        paragon_core::world::interact::use_order(f, object, user, action);
+        paragon_core::world::interact::use_order(&mut f.game, object, user, action);
     });
     info!("use order: {}", world.get(object).map_or("?", |o| o.tag.as_str()));
 }
@@ -290,7 +290,7 @@ pub fn placeable_action_of(
     n: usize,
 ) -> i32 {
     let data = crate::scripting::install_data::InstallData::new(install, None);
-    paragon_core::world::objects::placeable::placeable_action(world, Some(&data), object, n)
+    paragon_core::world::objects::placeable::placeable_action(world, &data, object, n)
 }
 
 #[cfg(test)]

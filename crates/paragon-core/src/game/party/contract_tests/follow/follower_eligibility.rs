@@ -20,7 +20,7 @@ fn moves_with_half_metre_spaces(w: &mut World, follower: u32, leader: u32, slot:
         0.5,
     );
     let f = functions_with(w, &data);
-    should_move(f.game.world, f.game.tables(), follower, leader, slot)
+    should_move(f.game.world, f.game.tables, follower, leader, slot)
 }
 
 /// A move numbered `id`, the player's or not.
@@ -95,7 +95,7 @@ fn a_follower_sets_off_past_its_start_distance() {
             moves_with_half_metre_spaces(&mut w, f[0], hero, slot)
         } else {
             let spaces = crate::world::game::human_spaces(&mut w);
-            should_move(spaces.game.world, spaces.game.tables(), f[0], hero, slot)
+            should_move(spaces.game.world, spaces.game.tables, f[0], hero, slot)
         };
         assert_eq!(got, sent, "{case}");
     }

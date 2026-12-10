@@ -84,7 +84,7 @@ pub fn get_object_cursor_name(
                     (action, DISABLED_CURSOR_ID_COLUMN)
                 }
             };
-            data.and_then(|d| d.m2da_string_hashed(PLACEABLE_INTERACTIONS, column as i32, action))
+            data.m2da_string_hashed(PLACEABLE_INTERACTIONS, column as i32, action)
                 .map_or(Cow::Borrowed(CURSOR_STANDARD), Cow::Owned)
         }
         _ => Cow::Borrowed(CURSOR_STANDARD),
@@ -110,7 +110,7 @@ pub fn get_object_cursor_name(
 /// "examine" for a creature whose byte +0xC94 is set (`Statue::is_statue`), else "converse"; 8 is "chest"; -1 is
 /// "invalid" where the creature's byte +0x4F8 (`Stub::GetByte_0xC`, 0x0070CEC0; set from `CCParty::IsInParty`,
 /// [`crate::game::party::membership::in_party`]) is clear; anything else "standard".
-pub(crate) fn creature_cursor_name(world: &World, data: Option<&dyn Data>, creature: u32, kind: i32) -> &'static str {
+pub(crate) fn creature_cursor_name(world: &World, data: &dyn Data, creature: u32, kind: i32) -> &'static str {
     match kind {
         KIND_ATTACK => {
             let flags = if world.party() == OBJECT_INVALID {

@@ -24,10 +24,10 @@ const CAST_COLUMN: &str = "CastAnim";
 /// 0x007462FE and 0x00746308, as at its kill, 0x007461F7), and so do Paragon's two gates there
 /// (`crate::game::combat::deathblow::deathblow_start`, [`deathblow_death`]); -1, Paragon's own `DEATHBLOW_REFUSED`,
 /// reaches neither.
-pub(crate) fn get_death_animation(data: Option<&dyn Data>, row: i32, unsync: bool, cast: bool) -> i32 {
-    let Some(data) = data else {
+pub(crate) fn get_death_animation(data: &dyn Data, row: i32, unsync: bool, cast: bool) -> i32 {
+    if !data.has_install() {
         return 0;
-    };
+    }
     // 102 `SyncDeathAnimations` (`ADD EAX, 0x66` at 0x005CA75F) plus the unsync byte (`SETNZ` at 0x005CA75C): 103
     // `UnsyncDeathAnimations`.
     let table = crate::game::combat::attack::deathblow_start::TABLE_SYNC_DEATH + i32::from(unsync);

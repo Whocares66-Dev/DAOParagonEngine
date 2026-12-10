@@ -12,11 +12,11 @@
 //! the close after the load, so a journey runs headless as it does on screen.
 
 use super::openers::{flag, index};
+use crate::game::Game;
 use crate::gui::GameMode;
 use crate::gui::full_screen::Screen;
 use crate::gui::tree::Tree;
 use crate::gui::views::{Invoke, PinView};
-use crate::scripting::commands::Functions;
 use crate::world::World;
 use crate::world::worldmap::journey::TravelState;
 use crate::world::worldmap::journey::world_map_closed;
@@ -118,7 +118,7 @@ pub struct TravelPoll {
 const AREA_LOAD_EVENTS: std::ops::RangeInclusive<i32> = 38..=43;
 
 /// The world map's messages. True where it was one; what the host's log is told goes to `log`.
-pub fn message_with(message: &str, t: &mut Tree, f: &mut Functions<'_>, log: &mut Vec<String>) -> bool {
+pub fn message_with(message: &str, t: &mut Tree, game: &mut Game<'_>, log: &mut Vec<String>) -> bool {
     let (name, args) = message.split_once(' ').unwrap_or((message, ""));
     match name {
         // The click: the start's area and the destination's index in the primary map's pins.
@@ -126,7 +126,7 @@ pub fn message_with(message: &str, t: &mut Tree, f: &mut Functions<'_>, log: &mu
             let mut a = args.split_whitespace();
             let from = a.next().unwrap_or("");
             match a.next().and_then(index) {
-                Some(index) if world_map_travel(&mut f.game, from, index) => {
+                Some(index) if world_map_travel(game, from, index) => {
                     let tag = t.worldmap.pins.get(index).map(|p| p.tag.as_str());
                     log.push(format!("world map: travel to {tag:?} from {from}"));
                 }
@@ -135,18 +135,18 @@ pub fn message_with(message: &str, t: &mut Tree, f: &mut Functions<'_>, log: &mu
             }
         }
         // The movie's `FinishScene` sends 1 where a pin's travel closed the scene, else 0, a cancel.
-        "WorldMap.WorldMapClosed" => world_map_closed(&mut f.game, i32::from(args.trim() == "1")),
+        "WorldMap.WorldMapClosed" => world_map_closed(game, i32::from(args.trim() == "1")),
         // The movie has begun to animate the route: the leg's transition, the load waiting on the movie.
         "WorldMap.WorldMapPreTransition" => {
-            world_map_pre_transition(&mut f.game);
-            f.game.world.set_world_map_movie_travelling(true);
+            world_map_pre_transition(game);
+            game.world.set_world_map_movie_travelling(true);
             t.map_leg = Leg::Sent;
             t.map_motion = None;
             t.map_notified = false;
         }
         // The toggle button (enabled while `WorldMap.SecondaryMap` is set): the movie then draws the other map.
         "WorldMap.WorldMapSwapMaps" => {
-            if f.game.world.world_map_swap_maps() {
+            if game.world.world_map_swap_maps() {
                 log.push("world map: the primary and secondary maps swapped".to_owned());
             }
         }
@@ -157,16 +157,16 @@ pub fn message_with(message: &str, t: &mut Tree, f: &mut Functions<'_>, log: &mu
 
 /// [`travel_with`] for a caller with no scripts in hand: the events go through the world's own script machine.
 pub fn travel(t: &mut Tree, world: &mut World, poll: &mut TravelPoll, log: &mut Vec<String>) {
-    travel_with(t, &mut crate::scripting::delivery::functions(world), poll, log);
+    travel_with(t, &mut crate::game::Game::bare(world), poll, log);
 }
 
 /// The journey's leg, each frame: with the movie, its answers carried to the load's hold; without it, the leg run by
 /// the poll itself.
-pub fn travel_with(t: &mut Tree, f: &mut Functions<'_>, poll: &mut TravelPoll, log: &mut Vec<String>) {
+pub fn travel_with(t: &mut Tree, game: &mut Game<'_>, poll: &mut TravelPoll, log: &mut Vec<String>) {
     if t.map_movie {
-        poll_movie(t, f.game.world, &mut poll.area, log);
+        poll_movie(t, game.world, &mut poll.area, log);
     } else {
-        run_leg_without_movie(t, f, poll);
+        run_leg_without_movie(t, game, poll);
     }
 }
 
@@ -217,26 +217,26 @@ fn poll_movie(t: &mut Tree, world: &mut World, area: &mut u32, log: &mut Vec<Str
 /// The leg without the movie: the pre-transition sent once for each state of the journey while the map is asked up (a
 /// refused encounter's transition, completing it at once, sends the next), the screen taken down, and the close told
 /// when the leg's load is over.
-fn run_leg_without_movie(t: &mut Tree, f: &mut Functions<'_>, poll: &mut TravelPoll) {
-    let loading = f.game.world.game_mode_controller().mode() == GameMode::Loading;
+fn run_leg_without_movie(t: &mut Tree, game: &mut Game<'_>, poll: &mut TravelPoll) {
+    let loading = game.world.game_mode_controller().mode() == GameMode::Loading;
     match poll.leg {
         Leg::Sent if loading => poll.leg = Leg::Loading,
         Leg::Loading if !loading => {
             poll.leg = Leg::None;
-            world_map_closed(&mut f.game, 1);
+            world_map_closed(game, 1);
         }
         _ => {}
     }
-    let state = f.game.world.world_map().travel_state();
+    let state = game.world.world_map().travel_state();
     if state == TravelState::Idle {
         poll.sent_in = None;
         return;
     }
-    if poll.sent_in == Some(state) || !f.game.world.world_map().screen_asked() {
+    if poll.sent_in == Some(state) || !game.world.world_map().screen_asked() {
         return;
     }
     poll.sent_in = Some(state);
-    world_map_pre_transition(&mut f.game);
+    world_map_pre_transition(game);
     poll.leg = Leg::Sent;
     t.full_screens.pop_all();
 }

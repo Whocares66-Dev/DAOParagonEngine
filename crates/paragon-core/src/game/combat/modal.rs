@@ -183,7 +183,7 @@ pub(crate) fn switch_modal_off(game: &mut Game<'_>, creature: u32, ability: i32)
     // After the event: the blend tree off, queued when the creature has no command under way (0x0073C600 answering 0,
     // 0x006B9A75: a command queued and not begun is not counted), else applied at once.
     let queued = commands::current_command_type(game.world, creature) == 0;
-    if let Some(tree) = blend_tree(game.tables(), ability) {
+    if let Some(tree) = blend_tree(game.tables, ability) {
         if queued {
             queue_blend_tree(game, creature, tree, false, false);
         } else if let Some(o) = game.world.creature_mut(creature) {
@@ -225,12 +225,12 @@ pub fn set_modal_ability(game: &mut Game<'_>, creature: u32, ability: i32, on: b
     // Status (Attribute<int>::Set), so a repeat of the state it is in leaves INT_MIN there.
     let value = if changed { i32::from(on) } else { i32::MIN };
     if changed
-        && let Some(tree) = blend_tree(game.tables(), ability)
-        && held_items_allow_tree(game.world, game.tables(), creature)
+        && let Some(tree) = blend_tree(game.tables, ability)
+        && held_items_allow_tree(game.world, game.tables, creature)
     {
         queue_blend_tree(game, creature, tree, on, quiet);
     }
-    set_ability_gui_status(game.world, game.tables(), creature, ability, value); // CALL 0x0071DCA8
+    set_ability_gui_status(game.world, game.tables, creature, ability, value); // CALL 0x0071DCA8
 }
 
 /// Updates `creature`'s GUI status attribute for `ability` (`CCCreatureStats::SetAbilityGuiAttribute` 0x00719A40) when
@@ -298,7 +298,7 @@ pub(crate) fn check_modal_abilities(
     if !crate::game::combat::is_creature(game.world, creature) {
         return;
     }
-    let data = game.tables();
+    let data = game.tables;
     // The asked ability's group is 0 where its cell is absent (local_2c set to 0 before the read).
     let group = if ability != 0 {
         abi_base::condition_group(data, ability).unwrap_or(0)
@@ -364,7 +364,7 @@ pub fn queue_player_command_now(
 ) -> (bool, Vec<String>) {
     let mut f = delivery::functions(world);
     f.game.scripts = Some(scripts);
-    f.game.tables = Some(data);
+    f.game.tables = data;
     let queued = queue::queue_player_command(&mut f.game, object, command, false);
     (queued, f.game.take_printed())
 }
@@ -435,7 +435,7 @@ mod tests {
         ops.push(Op::Retn);
         let script = Arc::new(Script::assemble("run", ops));
         let mut f = crate::scripting::delivery::functions(world);
-        f.game.tables = Some(tables);
+        f.game.tables = tables;
         crate::scripting::events::run_event(&mut f, &script, c, EventData::new(0)).unwrap();
     }
 

@@ -686,7 +686,7 @@ fn a_hand_items_stealth_waits_for_the_client_update() {
         |w| vec![w.effects(item).unwrap().len()],
         |w| _ = call(w, hero, SET_STEALTH_ENABLED, &[O(hero), I(1)]),
         2,
-        |w| _ = crate::game::creature_update::client_update(w, None, hero, None),
+        |w| _ = crate::game::creature_update::client_update(w, &crate::game::NO_TABLES, hero, None),
     );
     trace.at_next_update(&1);
     trace.never(&2);

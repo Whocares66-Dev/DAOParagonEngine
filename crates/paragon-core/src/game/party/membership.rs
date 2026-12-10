@@ -34,7 +34,6 @@ use crate::game::party::names;
 use crate::game::party::selection::controlled;
 use crate::game::party::selection::set_selection;
 use crate::gui::quickbar;
-use crate::scripting::delivery::through_functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::creature::appearance;
@@ -310,7 +309,7 @@ pub fn for_script_remove_non_party_follower(world: &mut World, o: u32) {
 
 /// SetFollowerState from the host (a load's, the remote control's): the script function's own work.
 pub fn set_follower_state(world: &mut World, o: u32, state: i32) {
-    world.with_installed_tables(|f| script_backend_set_follower_state(&mut f.game, o, state));
+    world.with_installed_tables(|f| script_backend_set_follower_state(f, o, state));
 }
 
 /// Why a creature leaves: asked by a state (a script, a load, the picker), which the party may refuse, or destroyed
@@ -337,7 +336,7 @@ pub(crate) fn script_backend_set_follower_state(game: &mut Game<'_>, o: u32, sta
     }
     match change {
         FollowerChange::Leave => {
-            if remove(game.world, game.tables(), o, Leaving::Asked) {
+            if remove(game.world, game.tables, o, Leaving::Asked) {
                 remove_from_pool(game.world, o, Leaving::Asked);
             }
         }
@@ -346,7 +345,7 @@ pub(crate) fn script_backend_set_follower_state(game: &mut Game<'_>, o: u32, sta
             add(game, o);
         }
         FollowerChange::Bench(state) => {
-            if remove(game.world, game.tables(), o, Leaving::Asked) {
+            if remove(game.world, game.tables, o, Leaving::Asked) {
                 add_to_pool(game, o, state);
             }
         }
@@ -385,7 +384,7 @@ fn add_to_pool(game: &mut Game<'_>, o: u32, state: FollowerState) {
     quickbar::ensure_party_data(game.world, o); // CALL 0x0071CCD0 at 0x0063A11C
     item_abilities::on_join_pool_in(game, o); // 0x00719B30
     if game.world.is_hero(o) {
-        names::set_hero(game.world, game.tables(), o); // CALL 0x00630240 at 0x0063A159
+        names::set_hero(game.world, game.tables, o); // CALL 0x00630240 at 0x0063A159
     } else if let Some(name) = game
         .world
         .get(o)
@@ -429,10 +428,10 @@ fn add(game: &mut Game<'_>, o: u32) {
         .activity(o)
         .is_some_and(crate::world::state::activity::Activity::is_active)
     {
-        through_functions(game, |f| script_commands::set_active(&mut f.game, o, true));
+        script_commands::set_active(game, o, true);
     }
     game.world.tell(crate::game::performing::BandPassAsked);
-    perception::refresh_survival(game.world, game.tables());
+    perception::refresh_survival(game.world, game.tables);
 }
 
 /// A creature joining the active party takes the party's group (`CCParty::Add` 0x00637560 calls the creature's
@@ -581,9 +580,9 @@ pub(crate) fn remove_destroyed(world: &mut World, o: u32) {
         return;
     }
     world.with_installed_tables(|f| {
-        let tables = f.game.tables();
-        remove(f.game.world, tables, o, Leaving::Destroyed);
-        remove_from_pool(f.game.world, o, Leaving::Destroyed);
+        let tables = f.tables;
+        remove(f.world, tables, o, Leaving::Destroyed);
+        remove_from_pool(f.world, o, Leaving::Destroyed);
     });
 }
 
@@ -603,14 +602,14 @@ mod tests {
         let items: [u32; 34] = world.with_installed_tables(|f| {
             std::array::from_fn(|index| {
                 let tag = format!("item{index}");
-                let item = f.game.world.add(ObjectType::Item, &tag, "", area, Vec3::ZERO);
+                let item = f.world.add(ObjectType::Item, &tag, "", area, Vec3::ZERO);
                 let data = ItemData::of(&ItemTemplate {
                     stack: 1,
                     plot: index == 33,
                     ..Default::default()
                 });
-                f.game.world.insert_part(item, data);
-                inventory::put_in(&mut f.game, follower, item);
+                f.world.insert_part(item, data);
+                inventory::put_in(f, follower, item);
                 item
             })
         });

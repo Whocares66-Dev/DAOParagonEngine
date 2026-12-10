@@ -152,7 +152,7 @@ fn stock<T: Data>(b: &mut Bench<T>) {
 fn counts<T: Data>(b: &mut Bench<T>) -> [i32; 4] {
     b.with(|f| {
         ["elfroot", "flask", "trigger", "poultice"]
-            .map(|t| crate::game::crafting::backpack_count(f.game.world, f.game.tables(), t))
+            .map(|t| crate::game::crafting::backpack_count(f.game.world, f.game.tables, t))
     })
 }
 
@@ -361,8 +361,8 @@ fn a_craft_counts_the_backpacks_items_of_the_exact_tag() {
     }
     let counted = b.with_tables(None, |f| {
         (
-            crate::game::crafting::backpack_count(f.game.world, f.game.tables(), "elfroot"),
-            crate::game::crafting::backpack_count(f.game.world, f.game.tables(), "ELFROOT"),
+            crate::game::crafting::backpack_count(f.game.world, f.game.tables, "elfroot"),
+            crate::game::crafting::backpack_count(f.game.world, f.game.tables, "ELFROOT"),
         )
     });
     assert_eq!(counted, (2, 0));
@@ -398,7 +398,7 @@ fn the_create_message_delivers_craft_item_to_the_module() {
             .unwrap()
             .ingredients
             .iter()
-            .map(|(tag, _)| b.with(|f| crate::game::crafting::backpack_count(f.game.world, f.game.tables(), tag)))
+            .map(|(tag, _)| b.with(|f| crate::game::crafting::backpack_count(f.game.world, f.game.tables, tag)))
             .collect();
         let want = if made || !stocked { vec![0, 0, 0] } else { vec![1, 2, 1] };
         assert_eq!(

@@ -340,7 +340,7 @@ fn an_item_is_two_handed_when_its_slots_word_is_exactly_1() {
         }
         let item = g.loose(resref);
         assert_eq!(
-            g.with(|f| crate::game::items::equipment::two_handed(f.game.world, f.game.tables(), item)),
+            g.with(|f| crate::game::items::equipment::two_handed(f.game.world, f.game.tables, item)),
             two_handed,
             "{case}"
         );

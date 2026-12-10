@@ -7,7 +7,6 @@ use crate::game::party::selection::{self, controlled};
 use crate::gui::explore_actions;
 use crate::gui::tutorials::send_training_event;
 use crate::math::Vec3;
-use crate::scripting::delivery::through_functions;
 
 /// How long a click's same point is ignored, in the real clock's milliseconds, and how near is the same, metres squared
 /// (0x00764020: 1000 ms, `0076404a CMP EAX,0x3e8`; 0.01 squared, the float at 0x00AF7498).
@@ -42,9 +41,7 @@ pub fn move_click(game: &mut Game<'_>, point: Vec3, ground: Option<Ground>) {
         return;
     }
     group_move(game, point, true, ground); // CALL 0x006389F0 at 0x0076412C, run 1 pushed at 0x00764122
-    through_functions(game, |f| {
-        explore_actions::order_received(f, leader, crate::scripting::value::OBJECT_INVALID);
-    });
+    explore_actions::order_received(game, leader, crate::scripting::value::OBJECT_INVALID);
     send_training_event(game, TRAINING_MOVE, None);
 }
 
@@ -160,7 +157,7 @@ pub fn group_move(game: &mut Game<'_>, point: Vec3, run: bool, ground: Option<Gr
     // (`GetSelectionFiltered(0x81)` at 0x00638A48). With none left nobody is ordered, the controlled creature neither
     // (0x00638A53, 0x00638A62); with any left the controlled creature is ordered all the same, left out or not
     // (0x00638A86), and the count and the last creature below are the filtered list's.
-    let movers = selection::selection_filtered(game.world, game.tables(), IMMOBILE);
+    let movers = selection::selection_filtered(game.world, game.tables, IMMOBILE);
     if movers.is_empty() {
         return;
     }

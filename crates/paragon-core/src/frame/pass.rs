@@ -1,7 +1,7 @@
 //! The world pass, its perception frame, and its ordered object updates.
 
 use super::{CreatureHost, Frame, HostPart, Owed, UpdateRun, object_update, take_owed, update_step};
-use crate::scripting::commands::Functions;
+use crate::game::Game;
 use crate::scripting::events::Dispatched;
 use crate::world::World;
 
@@ -18,24 +18,18 @@ pub struct Pass {
 impl Pass {
     /// The pass begun ([`begin`]) with the updates owed since the last ([`take_owed`]); none where World_Update returns
     /// at its head.
-    pub fn begin(
-        f: &mut Functions<'_>,
-        host: &dyn CreatureHost,
-        ms: f32,
-        loading: bool,
-        perceives: bool,
-    ) -> Option<Self> {
-        let frame = begin(f.game.world, ms, loading, perceives, host)?;
+    pub fn begin(f: &mut Game<'_>, host: &dyn CreatureHost, ms: f32, loading: bool, perceives: bool) -> Option<Self> {
+        let frame = begin(f.world, ms, loading, perceives, host)?;
         Some(Self {
             frame,
-            owed: take_owed(f.game.world).into(),
+            owed: take_owed(f.world).into(),
             update: None,
         })
     }
 
     /// Core's parts of the pass up to the host's next part of a creature's update, which it answers; none once the
     /// levels' walk is over.
-    pub fn next(&mut self, f: &mut Functions<'_>, host: &dyn CreatureHost, done: &mut Dispatched) -> Option<HostPart> {
+    pub fn next(&mut self, f: &mut Game<'_>, host: &dyn CreatureHost, done: &mut Dispatched) -> Option<HostPart> {
         loop {
             if let Some(run) = &mut self.update {
                 if let Some(part) = run.next(f, &self.frame, host, done) {
@@ -48,9 +42,8 @@ impl Pass {
                 self.update = Some(UpdateRun::owed(owed));
                 continue;
             }
-            let id = crate::ai::ai_slice::next_creature(f.game.world)?;
-            if f.game
-                .world
+            let id = crate::ai::ai_slice::next_creature(f.world)?;
+            if f.world
                 .get(id)
                 .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
             {
@@ -95,24 +88,24 @@ pub fn begin(
 /// The objects' update of a frame alone (steps 7 to 10 of the module's head) for a host with no parts of its own (a
 /// test, a tool): [`Pass`] walked, `step` standing for the host's command step, then the area list's step.
 pub fn update_creatures(
-    f: &mut Functions<'_>,
+    game: &mut Game<'_>,
     frame_ms: f32,
     loading: bool,
     host: &dyn CreatureHost,
-    step: &mut dyn FnMut(&mut Functions<'_>, u32),
+    step: &mut dyn FnMut(&mut Game<'_>, u32),
 ) -> Dispatched {
     let mut done = Dispatched::default();
-    let perceives = f.game.world.game_mode_controller().mode() != crate::gui::GameMode::Dialog;
-    let Some(mut pass) = Pass::begin(f, host, frame_ms, loading, perceives) else {
+    let perceives = game.world.game_mode_controller().mode() != crate::gui::GameMode::Dialog;
+    let Some(mut pass) = Pass::begin(game, host, frame_ms, loading, perceives) else {
         return done;
     };
-    while let Some(part) = pass.next(f, host, &mut done) {
+    while let Some(part) = pass.next(game, host, &mut done) {
         if let HostPart::Step(turn) = part {
-            step(f, turn.id);
+            step(game, turn.id);
         }
     }
     // The module's area step follows the levels' walk (`CCModule::UpdateAreaList`, its CALL of UpdateStep at
     // 0x005FE20D).
-    update_step(f); // CALL 0x005FE20D
+    update_step(game); // CALL 0x005FE20D
     done
 }

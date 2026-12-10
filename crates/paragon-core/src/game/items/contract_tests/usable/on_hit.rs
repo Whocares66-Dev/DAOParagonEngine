@@ -61,7 +61,7 @@ fn one_blow(result: i32, target: u32, left: bool) -> Swing {
 fn struck(g: &mut Bench, c: u32, d: u32, blow: &Swing) -> Vec<(u32, EventData)> {
     g.with(|f| {
         crate::game::combat::attack::swing::attack_impact(f.game.world, c, d, blow);
-        crate::game::items::item_props::landed_blow(f.game.world, f.game.tables(), c, d, blow);
+        crate::game::items::item_props::landed_blow(f.game.world, f.game.tables, c, d, blow);
         f.game.world.take_due_for_test()
     })
 }
@@ -280,7 +280,7 @@ fn an_items_own_on_hit_events_are_posted_before_its_runes() {
     let rune = given_on_hit(&mut g, c, "sword", DAGGER_POWER);
     g.data(sword).runes = vec![rune];
     g.w.take_due_events_for_test();
-    g.with(|f| crate::game::items::item_props::item_on_hit(f.game.world, f.game.tables(), c, d, sword));
+    g.with(|f| crate::game::items::item_props::item_on_hit(f.game.world, f.game.tables, c, d, sword));
     let order: Vec<u32> = g.w.take_due_for_test().into_iter().map(|(to, _)| to).collect();
     assert_eq!(order, [sword, rune]);
 }

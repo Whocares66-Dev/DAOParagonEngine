@@ -22,7 +22,7 @@ mod walk;
 pub(crate) use table::build;
 pub use walk::ability_chains;
 
-use crate::scripting::commands::Functions;
+use crate::game::Game;
 
 /// One listed ability, as `GetAbilityAttributes` and the screen read it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -45,15 +45,14 @@ pub struct ChainEntry {
 /// 0x007180A9 and 0x00719466 before `FindAbilityChains`), in which case the lists served so far stay as they are and
 /// nothing is made.
 pub fn handle_message_find_ability_chains_message(
-    f: &mut Functions<'_>,
+    game: &mut Game<'_>,
     creature: u32,
     kind: i32,
     mode: i32,
 ) -> Option<Vec<ChainEntry>> {
-    let is_creature = f
-        .game
+    let is_creature = game
         .world
         .get(creature)
         .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
-    is_creature.then(|| ability_chains(f, creature, kind, mode))
+    is_creature.then(|| ability_chains(game, creature, kind, mode))
 }

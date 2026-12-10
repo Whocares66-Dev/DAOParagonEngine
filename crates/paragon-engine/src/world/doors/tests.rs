@@ -99,8 +99,8 @@ fn add_placeable_shapes(
         return;
     };
     let data = crate::scripting::install_data::InstallData::new(install, None);
-    let on = !paragon_core::world::objects::door::is_door(world, Some(&data), id)
-        || paragon_core::world::objects::door::door_blocks(world, Some(&data), id);
+    let on = !paragon_core::world::objects::door::is_door(world, &data, id)
+        || paragon_core::world::objects::door::door_blocks(world, &data, id);
     ground.add_placeable(
         id,
         &phy,

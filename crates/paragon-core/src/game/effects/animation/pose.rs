@@ -52,7 +52,7 @@ pub fn effect_start_row(world: &World, object: u32, data: &dyn Data, current: i3
         data,
         current,
         |row| object_animation_loops(world, data, object, row),
-        || queries::effects_flags(world, Some(data), object),
+        || queries::effects_flags(world, data, object),
     )
 }
 
@@ -115,7 +115,7 @@ pub(in crate::game::effects) fn shows_dead(
     e: &EffectData,
     current: i32,
 ) -> bool {
-    pose_uses_dead(data, e, current, queries::effects_flags(world, Some(data), object))
+    pose_uses_dead(data, e, current, queries::effects_flags(world, data, object))
 }
 
 fn pose_uses_dead(data: &dyn Data, e: &EffectData, current: i32, flags: i32) -> bool {

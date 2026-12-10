@@ -16,6 +16,7 @@
 //!    (`GameModeExplore::Leave` 0x00711480). Every end sets the interface's cursor to "standard" (`EndTargeting`
 //!    0x007113F0), which the host takes before the mode's own cursor ([`CursorTarget::take_ended_cursor`]).
 
+use crate::game::Game;
 use crate::gui::explore_targeting::{AimShape, ScriptTarget, ability_target_shape};
 use crate::scripting::value::OBJECT_INVALID;
 
@@ -216,10 +217,10 @@ fn sized(shape: AimShape, size: f32, length: f32, scale: f32) -> Aim {
 /// where the controlled creature is not its caster or the caster can no longer use it (core's
 /// [`crate::gui::explore_targeting::check_targeting`], `CanUseAbility` asked with the install's tables `f` carries); a
 /// script's request is left alone.
-pub fn check_targeting(f: &mut crate::scripting::commands::Functions<'_>) {
-    let mut aim = f.game.world.input_mut().aim.take();
-    let ended = crate::gui::explore_targeting::check_targeting(f, &mut aim, |aim: &Aim| (aim.caster, aim.ability));
-    f.game.world.input_mut().aim.put_back(aim, ended);
+pub fn check_targeting(game: &mut Game<'_>) {
+    let mut aim = game.world.input_mut().aim.take();
+    let ended = crate::gui::explore_targeting::check_targeting(game, &mut aim, |aim: &Aim| (aim.caster, aim.ability));
+    game.world.input_mut().aim.put_back(aim, ended);
 }
 
 impl crate::input::InputState {
@@ -236,17 +237,18 @@ impl crate::input::InputState {
 /// 0x007F6690), then the aim ended whatever the order did (core's
 /// [`crate::gui::explore_actions::game_mode_explore_use_ability`]).
 pub fn use_ability(
-    f: &mut crate::scripting::commands::Functions<'_>,
+    game: &mut Game<'_>,
     ability: i32,
     caster: u32,
     item: u32,
     target: u32,
     point: Option<crate::math::Vec3>,
 ) -> crate::gui::explore_actions::AbilityOrder {
-    let mut aim = f.game.world.input_mut().aim.take();
-    let (order, cursor) =
-        crate::gui::explore_actions::game_mode_explore_use_ability(f, &mut aim, ability, caster, item, target, point);
-    f.game.world.input_mut().aim.put_back(aim, Some(cursor));
+    let mut aim = game.world.input_mut().aim.take();
+    let (order, cursor) = crate::gui::explore_actions::game_mode_explore_use_ability(
+        game, &mut aim, ability, caster, item, target, point,
+    );
+    game.world.input_mut().aim.put_back(aim, Some(cursor));
     order
 }
 

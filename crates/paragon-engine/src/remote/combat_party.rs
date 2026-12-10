@@ -279,7 +279,7 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
 /// Clears every command of `object`, as the scripts' ClearAllCommands does.
 fn clear_commands(world: &mut World, object: u32) {
     rules::with_tables(world, |game| {
-        let tables = game.tables();
+        let tables = game.tables;
         game.world.clear_all_commands(tables, object);
     });
 }
@@ -375,7 +375,7 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
         // The click's attack (`PerformActionOnTarget` 0x00712830, case 4), the core's one model of it.
         with_orders(world, |f| {
             paragon_core::gui::explore_actions::perform_action_on_target(
-                f,
+                &mut f.game,
                 target,
                 paragon_core::gui::explore_actions::KIND_ATTACK,
                 false,

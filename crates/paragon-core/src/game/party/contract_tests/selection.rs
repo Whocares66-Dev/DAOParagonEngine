@@ -1302,7 +1302,7 @@ fn a_purse_written_is_told_at_the_next_update() {
     assert_eq!(m.len(), 2);
     let module = w.module();
     let party = w.party();
-    let update = |w: &mut World| crate::gui::quickbar::update_quickbars(&mut functions(w));
+    let update = |w: &mut World| crate::gui::quickbar::update_quickbars(&mut functions(w).game);
     // The joins wrote the purse: the first update tells of that.
     update(&mut w);
     seen(&mut w);

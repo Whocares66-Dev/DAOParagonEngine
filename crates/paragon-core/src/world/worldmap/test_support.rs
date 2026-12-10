@@ -180,8 +180,8 @@ impl Scripts for OneScript {
 }
 
 impl crate::scripting::delivery::ScriptHost for OneScript {
-    fn with(&self, run: &mut dyn FnMut(&mut dyn Scripts, Option<&dyn Data>)) {
-        run(&mut self.clone(), None);
+    fn with(&self, run: &mut dyn FnMut(&mut dyn Scripts, &dyn Data)) {
+        run(&mut self.clone(), &crate::game::NO_TABLES);
     }
 }
 

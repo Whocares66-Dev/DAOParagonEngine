@@ -128,7 +128,7 @@ impl World {
     /// the app has no player or the hero no stats, inventory or equipment (`!g_clientExoApp->player ||
     /// !hero->stats...`), which would leave a record of nothing but 0xFF: a game is played with its player, and every
     /// creature is made with all three.
-    pub fn record_story_so_far_level_up(&mut self, data: Option<&dyn Data>) {
+    pub fn record_story_so_far_level_up(&mut self, data: &dyn Data) {
         let hero = self.hero();
         let Some(hero_entity) = self.entity_of(hero) else {
             return;
@@ -161,7 +161,7 @@ impl World {
                 a.name
                     .text
                     .clone()
-                    .or_else(|| strref.and_then(|id| data?.string(id)))
+                    .or_else(|| strref.and_then(|id| data.string(id)))
                     .unwrap_or_default()
             });
         let hero_abilities = ecs.get::<crate::game::abilities::held::Abilities>(hero_entity);
@@ -260,7 +260,7 @@ mod tests {
         let mut w = World::default();
         set_level(&mut w, 3.0);
         w.tick(12.75);
-        w.record_story_so_far_level_up(None);
+        w.record_story_so_far_level_up(&crate::game::NO_TABLES);
         let [record] = w.interface().story_so_far.level_ups.as_slice() else {
             panic!("one record");
         };
@@ -273,10 +273,10 @@ mod tests {
     fn record_story_so_far_level_up_0x00646740_records_each_level_once() {
         let mut w = World::default();
         set_level(&mut w, 2.0);
-        w.record_story_so_far_level_up(None);
-        w.record_story_so_far_level_up(None);
+        w.record_story_so_far_level_up(&crate::game::NO_TABLES);
+        w.record_story_so_far_level_up(&crate::game::NO_TABLES);
         set_level(&mut w, 3.0);
-        w.record_story_so_far_level_up(None);
+        w.record_story_so_far_level_up(&crate::game::NO_TABLES);
         let levels: Vec<i32> = w.interface().story_so_far.level_ups.iter().map(|r| r.level).collect();
         assert_eq!(levels, [2, 3]);
     }
@@ -288,7 +288,7 @@ mod tests {
         let hero = w.hero();
         w.get_mut(hero).unwrap().kind = ObjectType::Placeable;
         w.remove_part::<crate::game::combat::CreatureData>(hero);
-        w.record_story_so_far_level_up(None);
+        w.record_story_so_far_level_up(&crate::game::NO_TABLES);
         assert!(w.interface().story_so_far.level_ups.is_empty());
     }
 
@@ -305,7 +305,7 @@ mod tests {
         held.equipped.insert(SLOT_MAIN, sword);
         held.equipped.insert(4, armour);
         held.weapon_sets.insert((1, SLOT_MAIN), spare);
-        w.record_story_so_far_level_up(None);
+        w.record_story_so_far_level_up(&crate::game::NO_TABLES);
         let record = &w.interface().story_so_far.level_ups[0];
         let worn: Vec<(u32, &str, i32)> = record
             .equipment
@@ -324,13 +324,13 @@ mod tests {
     fn revisiting_an_older_fractional_level_does_not_replace_its_snapshot() {
         let mut w = World::default();
         set_level(&mut w, 2.75);
-        w.record_story_so_far_level_up(None);
+        w.record_story_so_far_level_up(&crate::game::NO_TABLES);
         let first = w.interface().story_so_far.level_ups[0].clone();
         set_level(&mut w, 3.5);
-        w.record_story_so_far_level_up(None);
+        w.record_story_so_far_level_up(&crate::game::NO_TABLES);
         set_level(&mut w, 2.25);
         w.set_money(w.hero(), 999);
-        w.record_story_so_far_level_up(None);
+        w.record_story_so_far_level_up(&crate::game::NO_TABLES);
         let records = &w.interface().story_so_far.level_ups;
         assert_eq!(records.len(), 2);
         assert_eq!(records[0], first);
@@ -363,7 +363,7 @@ mod tests {
         abilities.give(AbilityType::Talent, 70);
         abilities.give(AbilityType::Skill, 30);
         let before = utc_now();
-        w.record_story_so_far_level_up(None);
+        w.record_story_so_far_level_up(&crate::game::NO_TABLES);
         let r = &w.interface().story_so_far.level_ups[0];
         assert_eq!((r.current_health, r.total_health), (45, expected_health));
         assert_eq!((r.current_stamina, r.total_stamina), (23, expected_stamina));
@@ -387,7 +387,7 @@ mod tests {
         w.tick(2.75);
         let before = utc_now();
         w.for_script_log_story_event(-1, "first.dds");
-        w.record_story_so_far_level_up(None);
+        w.record_story_so_far_level_up(&crate::game::NO_TABLES);
         w.for_script_log_story_event(-1, "second.dds");
         let story = &w.interface().story_so_far;
         assert_eq!(story.events.len(), 2);
@@ -416,7 +416,7 @@ mod tests {
         w.item_mut(rune).unwrap().props.powers = vec![5, 6];
         w.item_mut(sword).unwrap().stack = 3;
         w.holdings_mut(hero).unwrap().equipped.insert(SLOT_MAIN, sword);
-        w.record_story_so_far_level_up(None);
+        w.record_story_so_far_level_up(&crate::game::NO_TABLES);
         w.item_mut(rune).unwrap().props.powers[0] = 100;
         w.item_mut(sword).unwrap().stack = 1;
         let r = &w.interface().story_so_far.level_ups[0].equipment[0];
@@ -436,10 +436,10 @@ mod tests {
         let data = crate::test_support::Fixture::default()
             .strings(crate::test_support::Strings::default().string(123, "Denerim"));
         set_level(&mut w, 2.0);
-        w.record_story_so_far_level_up(Some(&data));
+        w.record_story_so_far_level_up(&data);
         w.get_mut(area).unwrap().name.text = Some("Camp".into());
         set_level(&mut w, 3.0);
-        w.record_story_so_far_level_up(Some(&data));
+        w.record_story_so_far_level_up(&data);
         assert_eq!(w.interface().story_so_far.level_ups[0].area, "Denerim");
         assert_eq!(w.interface().story_so_far.level_ups[1].area, "Camp");
     }

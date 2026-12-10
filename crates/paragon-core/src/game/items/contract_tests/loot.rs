@@ -1270,7 +1270,7 @@ fn an_arriving_stack_fills_its_like_entries_to_their_size() {
         assert_eq!(
             s.b.with_printed(|f| crate::game::items::stacking::merge_onto_stacks(
                 f.game.world,
-                f.game.tables(),
+                f.game.tables,
                 hero,
                 item
             ))
@@ -1345,7 +1345,7 @@ fn an_item_merges_only_onto_its_like() {
         assert_eq!(
             s.b.with_printed(|f| crate::game::items::inventory::find_location_for_or_invalid(
                 f.game.world,
-                f.game.tables(),
+                f.game.tables,
                 hero,
                 item
             ))
@@ -1361,7 +1361,7 @@ fn an_item_merges_only_onto_its_like() {
     assert_eq!(
         s.b.with_printed(|f| crate::game::items::inventory::find_location_for_or_invalid(
             f.game.world,
-            f.game.tables(),
+            f.game.tables,
             hero,
             own
         ))
@@ -1370,13 +1370,8 @@ fn an_item_merges_only_onto_its_like() {
         "CanStack says yes to itself"
     );
     assert!(
-        !s.b.with_printed(|f| crate::game::items::stacking::merge_onto_stacks(
-            f.game.world,
-            f.game.tables(),
-            hero,
-            own
-        ))
-        .0,
+        !s.b.with_printed(|f| crate::game::items::stacking::merge_onto_stacks(f.game.world, f.game.tables, hero, own))
+            .0,
         "the add never merges an entry onto itself"
     );
     assert_eq!(s.b.stack(own), ARROWS_STACK - 1);

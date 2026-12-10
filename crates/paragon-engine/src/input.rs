@@ -149,7 +149,7 @@ mod game_mode_explore {
         commands.queue(move |world: &mut World| {
             let updated = rules::with_scripts(world, |rules, install, cache, talks| {
                 crate::scripting::with_world_functions(rules, install, cache, talks, |f| {
-                    paragon_core::input::explore::update_explore_input(f, seconds);
+                    paragon_core::input::explore::update_explore_input(&mut f.game, seconds);
                 });
                 update_target_and_pause(rules, Some(install), pausing);
             });
@@ -172,7 +172,10 @@ mod game_mode_explore {
     ) {
         // `UpdateSelectedTargetMarker` (0x00712700, called at 0x007130B5): the party's common attack target marked.
         let data = InstallData::of(install);
-        paragon_core::gui::explore_target_marker::update_selected_target_marker(rules, as_data(data.as_ref()));
+        paragon_core::gui::explore_target_marker::update_selected_target_marker(
+            rules,
+            as_data(data.as_ref()).unwrap_or(&paragon_core::game::NO_TABLES),
+        );
         // The controlled creature's attack target kept as the pending target (+0xBC, 0x007130E4).
         rules.store_pending_target();
         if pausing {

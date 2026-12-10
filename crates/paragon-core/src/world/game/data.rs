@@ -3,9 +3,14 @@ use crate::math::{Vec2, Vec3};
 use crate::world::World;
 
 /// The game's data tables, as `GetM2DA*` read them: a cell of a table by its m2da_base number
-/// (with a table file's name for one of a group), its column and its row's id. Every method answers none (or
-/// nothing) where the host has no such data, so a host gives only what it has.
+/// (with a table file's name for one of a group), its column and its row's id. Lookups have default answers for
+/// missing data, so a host gives only what it has.
 pub trait Data {
+    /// Whether a data source was supplied, even if its tables have no matching rows.
+    fn has_install(&self) -> bool {
+        true
+    }
+
     fn m2da_int(&self, _table: i32, _column: &str, _row: i32, _file: &str) -> Option<i32> {
         None
     }
@@ -348,8 +353,19 @@ pub trait Data {
     /// `GraphicsStructures::Object::GetUsePointCount` (0x0054BBC0) gathers the object's nodes of kind 0xF, in the order
     /// of its node list, into the list `GetUsePointNode` (0x00547FA0) indexes. `CCPlaceable::CollectNodePoints`
     /// (0x00751EA0) places them as the model is made
-    /// ([`crate::scripting::commands::Functions::on_model_ready`]).
+    /// ([`crate::world::objects::placeables::on_model_ready`]).
     fn use_points(&self, _appearance: i32) -> Vec<Vec3> {
         Vec::new()
     }
 }
+
+/// The default data source for a game without installed tables.
+pub struct NoTables;
+
+impl Data for NoTables {
+    fn has_install(&self) -> bool {
+        false
+    }
+}
+
+pub static NO_TABLES: NoTables = NoTables;

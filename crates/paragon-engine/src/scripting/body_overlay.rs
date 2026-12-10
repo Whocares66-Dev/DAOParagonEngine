@@ -112,8 +112,8 @@ pub(super) fn overlay(
     let install = &install.0;
     let data = InstallData::new(install, None);
     let (global_13, global_14) = (
-        paragon_core::global_float(Some(&data), GLOBAL_SLOT0, GLOBAL_VALUE_COLUMN, 0.1),
-        paragon_core::global_float(Some(&data), GLOBAL_SLOT1, GLOBAL_VALUE_COLUMN, 0.2),
+        paragon_core::global_float(&data, GLOBAL_SLOT0, GLOBAL_VALUE_COLUMN, 0.1),
+        paragon_core::global_float(&data, GLOBAL_SLOT1, GLOBAL_VALUE_COLUMN, 0.2),
     );
     for (draws, mut overlay, mut performer, mut player, graph, rest, tree) in &mut bodies.creatures {
         let Some(entity) = bodies.ids.get(draws.0).ok().and_then(|id| table.entity(id.0)) else {

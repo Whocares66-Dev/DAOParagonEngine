@@ -38,7 +38,7 @@ const MOST_EVENTS_A_DISPATCH: usize = 10_000;
 /// script command reads the event the engine parks with the listener), through the listener's own
 /// gate and script; none is told when the target has switched 21 off, and a listener gone is
 /// skipped.
-pub fn dispatch(world: &mut World, scripts: &mut dyn Scripts, data: Option<&dyn Data>) -> Dispatched {
+pub fn dispatch(world: &mut World, scripts: &mut dyn Scripts, data: &dyn Data) -> Dispatched {
     let mut done = Dispatched::default();
     dispatch_within(world, scripts, data, None, &mut done);
     done
@@ -56,7 +56,7 @@ pub fn dispatch(world: &mut World, scripts: &mut dyn Scripts, data: Option<&dyn 
 /// at once (`AIMaster::DeliverNow` 0x0064AD80) is not part of the drain and never on the queue
 /// ([`World::deliver_now`]); what the deliveries at once since the last call ran and printed is handed back with this
 /// call's own.
-pub(crate) fn dispatch_budgeted(world: &mut World, scripts: &mut dyn Scripts, data: Option<&dyn Data>) -> Dispatched {
+pub(crate) fn dispatch_budgeted(world: &mut World, scripts: &mut dyn Scripts, data: &dyn Data) -> Dispatched {
     let mode = world.game_mode_controller().mode();
     let stopped = world.world_clocks_stopped();
     let area_steps = world.loading_routine() == Some(crate::game_modes::game_mode_loading::LoadRoutine::AreaLoadSteps);
@@ -88,7 +88,7 @@ pub(crate) fn dispatch_budgeted(world: &mut World, scripts: &mut dyn Scripts, da
 fn dispatch_within(
     world: &mut World,
     scripts: &mut dyn Scripts,
-    data: Option<&dyn Data>,
+    data: &dyn Data,
     budget: Option<(i64, i64)>,
     done: &mut Dispatched,
 ) {

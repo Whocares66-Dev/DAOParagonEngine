@@ -1,6 +1,6 @@
 use super::has_party_data;
+use crate::game::Game;
 use crate::game::commands::{CommandData, USE_ABILITY};
-use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
@@ -19,12 +19,12 @@ use crate::world::state::object::ObjectType;
 ///
 /// The instance is keyed as [`Quickbar::errors`](super::Quickbar::errors) keys it: the ability and the tag of the item
 /// instance found (empty for one of the creature's own abilities).
-pub fn refresh_queued_abilities(f: &mut Functions<'_>, o: u32) {
-    if !has_party_data(f.game.world, o) {
+pub fn refresh_queued_abilities(f: &mut Game<'_>, o: u32) {
+    if !has_party_data(f.world, o) {
         return;
     }
-    let data = f.game.tables();
-    let world = &mut *f.game.world;
+    let data = f.tables;
+    let world = &mut *f.world;
     if world.abilities(o).is_none() || world.orders(o).is_none() {
         return;
     }
@@ -76,7 +76,7 @@ pub fn refresh_queued_abilities(f: &mut Functions<'_>, o: u32) {
     }
     last_queued.clear();
     last_queued.extend(queued);
-    let bar = f.game.world.interface_mut().quickbars.get_mut(&o).unwrap();
+    let bar = f.world.interface_mut().quickbars.get_mut(&o).unwrap();
     bar.pending = pending;
     bar.last_queued = last_queued;
 }

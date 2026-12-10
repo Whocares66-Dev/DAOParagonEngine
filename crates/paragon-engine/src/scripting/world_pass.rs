@@ -178,7 +178,7 @@ fn read_doors(world: &World, doors: &mut Vec<Door>) {
             world.get(entity),
             world.get(entity),
             world.get(entity),
-            Some(&data),
+            &data,
         ))
     });
 }
@@ -203,7 +203,7 @@ fn next(world: &mut World, run: &mut FrameRun, trace: &mut FrameTrace) -> Option
         doors: &trace.doors,
     };
     let mut done = Dispatched::default();
-    let part = rules::with_game(world, |f| run.next(f, &host, &mut done)).flatten();
+    let part = rules::with_game(world, |f| run.next(&mut f.game, &host, &mut done)).flatten();
     if !tracing {
         return part;
     }

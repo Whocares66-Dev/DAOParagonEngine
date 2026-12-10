@@ -188,7 +188,7 @@ fn raise(w: &mut World) -> (Vec<String>, bool, usize) {
     let mut scripts = module_printer();
     let mut f = crate::scripting::delivery::functions(w);
     f.game.scripts = Some(&mut scripts);
-    let raised = raise_module_presave(&mut f);
+    let raised = raise_module_presave(&mut f.game);
     let log = f.game.take_printed();
     drop(f);
     (log, raised, w.queue_len())

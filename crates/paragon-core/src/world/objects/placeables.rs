@@ -41,9 +41,8 @@ pub(crate) fn object_field_word(world: &World, o: u32, key: &str, default: i32) 
 /// replaced when `ReadFields` (0x00750370, at 0x007508BF) finds the cell: `placeable_types` (table 93) `TurnRate` (hash
 /// 0x5F75A070, a float) at the row of the placeable's Appearance (+0x4F0). Only the core's Ballista 2 row gives one
 /// (20); a placeable told to turn with none takes its angle at once.
-pub(crate) fn turn_rate(data: Option<&dyn Data>, appearance: i32) -> f32 {
-    data.and_then(|d| d.m2da_float(93, "TurnRate", appearance, ""))
-        .unwrap_or(0.0)
+pub(crate) fn turn_rate(data: &dyn Data, appearance: i32) -> f32 {
+    data.m2da_float(93, "TurnRate", appearance, "").unwrap_or(0.0)
 }
 
 /// `CCPlaceable::ForScript_SetLocName` (0x0074CFC0, the placeable's vtable slot 0x130): the placeable's name takes the
@@ -74,7 +73,7 @@ pub(crate) fn collect_node_points(game: &mut Game<'_>, o: u32) {
     let Some(appearance) = game.world.model_state(o).map(|p| p.appearance) else {
         return;
     };
-    let nodes = game.tables.map_or_default(|d| d.use_points(appearance));
+    let nodes = game.tables.use_points(appearance);
     let Some(at) = game.world.place(o) else { return };
     let placed = Mat4::from_quaternion_translation(at.rotation, at.position);
     // The placeable's own list: `CollectNodePoints` is a `CCPlaceable` method, called only for one.

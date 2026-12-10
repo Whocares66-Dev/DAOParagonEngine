@@ -23,7 +23,7 @@ pub(in crate::ui::gui) fn make_chains(
 ) {
     // 0x007180A9 / 0x00719466: an id that is no creature makes no list and leaves the served ones.
     let Some(entries) = crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
-        paragon_core::gui::chains::handle_message_find_ability_chains_message(f, creature, kind, mode)
+        paragon_core::gui::chains::handle_message_find_ability_chains_message(&mut f.game, creature, kind, mode)
     }) else {
         return;
     };

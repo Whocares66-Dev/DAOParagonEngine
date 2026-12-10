@@ -113,7 +113,7 @@ pub(super) fn make_placeables(
         // and weapon racks are 0 in the .are; Eluvian's GetObjectInteractive agrees): the portal's spawn script picks
         // its effect on it (cir000ip_raw_fade_jump: 4045 active, 4046 inactive).
         with_install_data(world, install, |f| {
-            f.game.tables().with_template_fields(&utp, &mut |s| {
+            f.game.tables.with_template_fields(&utp, &mut |s| {
                 paragon_core::world::objects::placeable::saved::read_fields(&mut f.game, object, s);
             });
             if placed.saved.is_none() {

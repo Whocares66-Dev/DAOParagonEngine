@@ -57,7 +57,7 @@ pub(super) fn flush_mod_actions(world: &mut World) {
 fn apply_action_with_scripts(f: &mut paragon_core::scripting::commands::Functions<'_>, action: &ModAction) {
     match action {
         ModAction::ClearCommands { creature, hard } => {
-            let tables = f.game.tables();
+            let tables = f.game.tables;
             f.game.world.clear_all_commands_with(tables, *creature, *hard, false);
         }
         ModAction::SelectControlled { creature } => {

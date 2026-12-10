@@ -51,7 +51,7 @@ impl World {
                 .is_some_and(|o| self.get(o.area).is_some_and(|a| a.kind == ObjectType::Area));
             if in_area {
                 self.with_installed_tables(|f| {
-                    crate::game::commands::script_commands::remove_from_area(&mut f.game, id);
+                    crate::game::commands::script_commands::remove_from_area(f, id);
                 }); // CALL 0x006BB143
             }
             // Off the corpses waiting to decay (`VectorRemoveValue` on 0x00C3552C, 0x006BB15D), the list's only remover

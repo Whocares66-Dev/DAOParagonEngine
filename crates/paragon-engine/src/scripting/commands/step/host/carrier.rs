@@ -227,7 +227,7 @@ impl<X> CarrierHost for Carrier<'_, '_, X> {
         fn stop_left([&] self, world: &RulesWorld, object: u32) -> f32;
         fn shot_sight([&] self, ray: Option<SightRay>, target: u32) -> bool;
         fn point_sight([&] self, ray: SightRay) -> bool;
-        fn ranged_goal([&mut] self, f: &mut paragon_core::scripting::commands::Functions<'_>, object: u32, here: CoreVec2, place: CoreVec3, most: f32, least: f32) -> CoreVec2;
+        fn ranged_goal([&mut] self, f: &mut paragon_core::game::Game<'_>, object: u32, here: CoreVec2, place: CoreVec3, most: f32, least: f32) -> CoreVec2;
     }
 
     fn drop_path(&mut self) {

@@ -88,7 +88,7 @@ fn a_removed_sync_half_gives_back_what_it_took_in_order() {
             }),
             ..half(VICTIMS, TYPE_GRABBED, creator, GRAB, holder)
         };
-        crate::game::effects::sync_pair::release(&mut w, Some(&PAIR_ROWS), holder, &mut e);
+        crate::game::effects::sync_pair::release(&mut w, &PAIR_ROWS, holder, &mut e);
         let expected: Vec<Released> = host
             .into_iter()
             .map(|(tree, pause)| Released {
@@ -121,7 +121,7 @@ fn a_removed_sync_half_gives_back_what_it_took_in_order() {
         }),
         ..half(1, TYPE_GRABBED, door, GRAB, door)
     };
-    crate::game::effects::sync_pair::release(&mut w, Some(&PAIR_ROWS), door, &mut e);
+    crate::game::effects::sync_pair::release(&mut w, &PAIR_ROWS, door, &mut e);
     assert_eq!(e.engine.flags(), [1, 0, 1], "a placeable keeps its marks");
     assert!(w.told::<Released>().is_empty(), "a placeable");
 }

@@ -234,7 +234,7 @@ fn a_long_move_is_snapped_to_the_ground() {
                 .set_mode_for_test(crate::gui::GameMode::Loading);
         }
         on_game(&mut w, Some(&GROUND), |g| {
-            set_position(g.game.world, g.game.tables(), c, m.to, m.force);
+            set_position(g.game.world, g.game.tables, c, m.to, m.force);
         });
         assert_eq!(position_of(&w, c), m.ends, "{}", m.name);
     }
@@ -272,9 +272,9 @@ fn a_snap_takes_the_ground_and_on_an_overlap_the_searchs_spot() {
         let host = SnapHost::new(case.overlap, case.answer);
         let ends = on_game(&mut w, Some(&host), |g| {
             if case.forced {
-                snap_placement_forced(g.game.world, g.game.tables(), hero, PUT)
+                snap_placement_forced(g.game.world, g.game.tables, hero, PUT)
             } else {
-                snap_placement(g.game.world, g.game.tables(), hero, PUT)
+                snap_placement(g.game.world, g.game.tables, hero, PUT)
             }
         });
         assert_eq!(ends, case.ends, "{}", case.name);
@@ -288,8 +288,8 @@ fn a_snap_takes_the_ground_and_on_an_overlap_the_searchs_spot() {
         let host = SnapHost::new(true, Some(FOUND));
         let ends = on_game(&mut w, Some(&host), |g| {
             (
-                snap_placement(g.game.world, g.game.tables(), hero, PUT),
-                snap_placement_forced(g.game.world, g.game.tables(), hero, PUT),
+                snap_placement(g.game.world, g.game.tables, hero, PUT),
+                snap_placement_forced(g.game.world, g.game.tables, hero, PUT),
             )
         });
         assert_eq!(ends, (PUT, PUT), "{name}");
@@ -305,7 +305,7 @@ fn a_snap_takes_the_ground_and_on_an_overlap_the_searchs_spot() {
     let host = SnapHost::new(true, Some(FOUND));
     let snap = |w: &mut World| {
         on_game(w, Some(&host), |g| {
-            snap_placement(g.game.world, g.game.tables(), hero, PUT)
+            snap_placement(g.game.world, g.game.tables, hero, PUT)
         })
     };
     snap(&mut w);
@@ -340,8 +340,8 @@ fn a_snap_takes_the_ground_and_on_an_overlap_the_searchs_spot() {
     let hero = hero_in_an_area(&mut w);
     let ends = on_game(&mut w, Some(&void), |g| {
         (
-            snap_placement(g.game.world, g.game.tables(), hero, PUT),
-            snap_placement_forced(g.game.world, g.game.tables(), hero, PUT),
+            snap_placement(g.game.world, g.game.tables, hero, PUT),
+            snap_placement_forced(g.game.world, g.game.tables, hero, PUT),
         )
     });
     assert_eq!(ends, (PUT, Vec3::new(1.0, 2.0, 0.0)));

@@ -163,8 +163,8 @@ impl paragon_core::gui::floaty::Frame for Frame<'_> {
         self.area
     }
 
-    fn data(&self) -> Option<&dyn paragon_core::world::game::Data> {
-        Some(&self.data)
+    fn data(&self) -> &dyn paragon_core::world::game::Data {
+        &self.data
     }
 
     fn tactical(&self) -> bool {

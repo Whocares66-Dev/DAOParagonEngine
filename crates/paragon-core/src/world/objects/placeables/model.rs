@@ -75,7 +75,7 @@ pub fn placeable_on_anim_event_projectile_load(game: &mut Game<'_>, o: u32) -> O
     let p = game.world.holdings(o)?;
     let (item, base_item, kind) = p.inventory.iter().find_map(|&item| {
         let base = game.world.item(item)?.base_item;
-        let row = bitm_base::projectile(game.tables(), base);
+        let row = bitm_base::projectile(game.tables, base);
         (row != 0).then_some((item, base, row))
     })?;
     let crust = game

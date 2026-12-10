@@ -122,7 +122,7 @@ pub fn mark_aimed_area(
     good: bool,
     area: &AimedArea,
     query: Option<crate::world::rooms::RoomMask>,
-    data: Option<&dyn Data>,
+    data: &dyn Data,
 ) -> Vec<u32> {
     if !good || area.shape == AimShape::Creature {
         return Vec::new();
@@ -175,10 +175,7 @@ pub fn mark_aimed_area(
             && interactive
             && hit(
                 place,
-                crate::game::combat::attack::reach::per_space_of(
-                    data.unwrap_or(&crate::game::NoTables),
-                    model.appearance,
-                ),
+                crate::game::combat::attack::reach::per_space_of(data, model.appearance),
             )
             && !inside.contains(&id)
         {

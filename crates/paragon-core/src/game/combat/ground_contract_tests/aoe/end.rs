@@ -361,7 +361,7 @@ fn the_removal_runs_exit_for_each_listed_creature_inside() {
     let aoe = the_aoe(&w).unwrap();
     frame(&mut w, 16);
     assert!(is_in_aoe(&mut w, c, aoe));
-    let expire = |w: &mut World| with_scripts(w, crate::game::effects::age::expire_effects);
+    let expire = |w: &mut World| with_scripts(w, |f| crate::game::effects::age::expire_effects(&mut f.game));
     assert!(expire(&mut w).is_empty(), "the plate's update before the time passes");
     w.clock_mut().now = 31.0;
     assert!(expire(&mut w).is_empty());

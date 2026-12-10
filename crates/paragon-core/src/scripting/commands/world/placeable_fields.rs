@@ -112,7 +112,7 @@ impl Functions<'_> {
                 // GetPlaceablePopupText (0x0065F2E0): the placeable's LocPopupText (+0x5B8), its text, else its
                 // talk-table string taken when it is asked (`LocString::GetText` 0x004D1EB0 resolving through
                 // 0x004D1D50); a string the table lacks, or no table, is empty.
-                crate::world::state::record::Value::Tlk(t) => t.text.or_else(|| self.game.tables().string(t.strref?)),
+                crate::world::state::record::Value::Tlk(t) => t.text.or_else(|| self.game.tables.string(t.strref?)),
                 _ => None,
             });
         m.push(Value::String(Arc::from(s.unwrap_or_default())));

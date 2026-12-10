@@ -29,8 +29,8 @@ fn a_spawn_placed_dead_dies_by_its_own_death() {
     for _ in 0..6 {
         w.clock_mut().now += STEP;
         rule_with(&mut w, None, &mut scripts, |f| {
-            crate::frame::update_creatures(f, 500.0, false, &crate::frame::OpenHost, &mut |f, object| {
-                crate::game::effects::animation::begin_execute_effect(f.game.world, object);
+            crate::frame::update_creatures(&mut f.game, 500.0, false, &crate::frame::OpenHost, &mut |f, object| {
+                crate::game::effects::animation::begin_execute_effect(f.world, object);
             });
         });
     }

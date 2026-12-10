@@ -1,5 +1,6 @@
 //! `GUI::GUIPaperdoll`: the character's data, the portrait, the seeded characters and the head morph.
 
+use crate::game::Game;
 use crate::game_modes::chargen::Picks;
 use crate::game_modes::chargen::gui_char_gen_base::Select;
 use crate::game_modes::chargen::gui_char_gen_base::SelectKind;
@@ -505,7 +506,7 @@ pub const COMMIT_EMPTIED_APPEARANCE: u16 = 0;
 /// has its slot +0x98 called with no argument (0x0080328F): a call on the model the host holds, of which the script
 /// world has nothing.
 pub fn commit_head_morph(
-    f: &mut crate::scripting::commands::Functions<'_>,
+    f: &mut Game<'_>,
     paper_creature: bool,
     paper_head: impl FnOnce() -> Option<Vec<u8>>,
     saved: Option<&mut Vec<u8>>,
@@ -521,17 +522,16 @@ pub fn commit_head_morph(
         *saved = file;
     }
     let Some((hero, row)) = hero.and_then(|id| {
-        f.game
-            .world
+        f.world
             .get(id)
             .filter(|c| c.kind == crate::world::state::object::ObjectType::Creature)?;
-        Some((id, f.game.world.model_state(id)?.appearance))
+        Some((id, f.world.model_state(id)?.appearance))
     }) else {
         return true;
     };
     // The row is a word in the appearance (+0x58), compared as one (`CMP CX,DX` after 0x006C1469).
     let changed = row as u16 != COMMIT_EMPTIED_APPEARANCE;
-    crate::game::items::equipment::set_appearance(&mut f.game, hero, changed); // CALL 0x006C1400 at 0x008032AB
+    crate::game::items::equipment::set_appearance(f, hero, changed); // CALL 0x006C1400 at 0x008032AB
     true
 }
 

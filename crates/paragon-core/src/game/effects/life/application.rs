@@ -100,9 +100,9 @@ pub(in crate::game::effects) fn apply_effect(
 /// A type whose effects.gda row sets `CameraFollow` puts its holder on the explore camera's follow list, and the
 /// effect is marked so that its removal takes the holder off again (0x007A0EA4 to 0x007A0EE3, before the type's own
 /// step and whether or not the holder is active).
-fn follow_with_camera(world: &mut World, tables: Option<&dyn Data>, holder: u32, e: &mut EffectData) {
+fn follow_with_camera(world: &mut World, tables: &dyn Data, holder: u32, e: &mut EffectData) {
     let follows = tables
-        .and_then(|d| d.m2da_int(TABLE_EFFECTS, "CameraFollow", e.kind, ""))
+        .m2da_int(TABLE_EFFECTS, "CameraFollow", e.kind, "")
         .is_some_and(|f| f != 0);
     if follows {
         world.interface_mut().camera_followed.push(holder);
@@ -138,8 +138,7 @@ fn apply_engine_type(
         },
         EngineType::Visual => apply_visual(game.world, holder, e, applying),
         EngineType::AreaOfEffect
-            if crate::game::combat::aoe::apply_area_of_effect(game.world, game.tables(), holder, e, notify)
-                .refuses() =>
+            if crate::game::combat::aoe::apply_area_of_effect(game.world, game.tables, holder, e, notify).refuses() =>
         {
             Applied::Refused
         }

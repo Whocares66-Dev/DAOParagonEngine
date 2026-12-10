@@ -43,7 +43,7 @@ pub fn can_glow(world: &World, id: u32, shown_in_room: bool) -> bool {
 /// `combat_state`) is not 0: in combat a creature out of the fight, not hostile and not of the party, does not. The two
 /// bytes are read a second time at 0x006AD25F and 0x006AD26A, a set one there answering false; the first reads having
 /// found both clear, nothing between them writes either, so that answer is never given.
-pub fn creature_can_glow(world: &World, data: Option<&dyn Data>, creature: u32) -> bool {
+pub fn creature_can_glow(world: &World, data: &dyn Data, creature: u32) -> bool {
     let (Some(_), Some(model)) = (world.get(creature), world.model_state(creature)) else {
         return false;
     };
@@ -51,8 +51,7 @@ pub fn creature_can_glow(world: &World, data: Option<&dyn Data>, creature: u32) 
         return false;
     }
     if world.creature_dead(creature) {
-        return crate::game::items::loot::lootable_body_bag(world, data.unwrap_or(&crate::game::NoTables), creature)
-            .is_some();
+        return crate::game::items::loot::lootable_body_bag(world, data, creature).is_some();
     }
     creature == crate::game::party::selection::controlled(world.party_state())
         || crate::gui::explore_actions::is_hostile(world, creature)

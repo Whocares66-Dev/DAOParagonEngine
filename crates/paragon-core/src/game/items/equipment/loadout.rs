@@ -19,7 +19,6 @@ use crate::game::items::{
 use crate::game::party::membership;
 use crate::gui::quickbar;
 use crate::gui::tutorials::send_training_event;
-use crate::scripting::delivery::through_functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::tables::bitm_base;
 
@@ -56,7 +55,7 @@ pub(in crate::game::items) fn equipment_on_item_removed(
     }
     if let Some(set) = set
         && let Some(removed) = game.world.item(item)
-        && bitm_base::ammo(game.tables(), removed.base_item) != 0
+        && bitm_base::ammo(game.tables, removed.base_item) != 0
     {
         destroy_made_ammo(game, creature, set); // CALL 0x006A5CD0 at 0x00797EA1
     }
@@ -95,14 +94,14 @@ pub fn equip(game: &mut Game<'_>, creature: u32, item: u32, slot: i32, set: i32)
     let Some(base) = game.world.item(item).map(|i| i.base_item) else {
         return false;
     };
-    let kind = bitm_base::type_(game.tables(), base);
+    let kind = bitm_base::type_(game.tables, base);
     inventory::with_flags(game, NO_EVENTS | NO_CAN_ADD | NO_NEW_MARK, |game| {
         let set = resolve_set(game.world, creature, set);
         // The ammunition step, at entry (0x006BC87F), ahead of the move's slot test.
         if kind == TYPE_AMMO && !is_made(game.world, item) {
             destroy_made_ammo(game, creature, set);
             if let Some((main, main_item)) = slot_item(game.world, creature, SLOT_MAIN, set) {
-                let shoots = bitm_base::ammo(game.tables(), main_item.base_item);
+                let shoots = bitm_base::ammo(game.tables, main_item.base_item);
                 if shoots == 0 || shoots != base {
                     let off = in_slot(game.world, creature, SLOT_OFFHAND, set);
                     unequip(game, creature, main);
@@ -125,7 +124,7 @@ pub fn equip(game: &mut Game<'_>, creature: u32, item: u32, slot: i32, set: i32)
                 send_training_event(game, TRAINING_EQUIP, Some(u64::from(slot as u8)));
             }
         }
-        through_functions(game, |f| quickbar::update_quickbar_usable(f, creature));
+        quickbar::update_quickbar_usable(game, creature);
         moved.is_some()
     })
 }
@@ -134,7 +133,7 @@ pub fn equip(game: &mut Game<'_>, creature: u32, item: u32, slot: i32, set: i32)
 /// slot the item went to, none where the move was refused.
 fn equip_move(game: &mut Game<'_>, creature: u32, item: u32, slot: i32, set: i32) -> Option<i32> {
     // [`equip`] has found the item.
-    let mask = bitm_base::equippable_slots(game.tables(), game.world.item(item)?.base_item);
+    let mask = bitm_base::equippable_slots(game.tables, game.world.item(item)?.base_item);
     let active = active_set(game.world, creature);
     let (slot, set) = if slot == SLOT_INVALID {
         // The item chooses its slot (`MoveItem`'s 0x00762C40 through `Equipment::FindLocationFor` 0x00797EC0), whose
@@ -196,14 +195,14 @@ fn equip_move(game: &mut Game<'_>, creature: u32, item: u32, slot: i32, set: i32
         // unequipped (`CCCreature::Unequip` 0x006B7690, CALL at 0x006C174E), whatever slot it went to; then an item put
         // in the off hand has the active set's main hand unequipped where that is two-handed (CALL at 0x006C1798), read
         // after the first. A stowed set's item runs no on-equip, so nothing in that set is unequipped.
-        if two_handed(game.world, game.tables(), item)
+        if two_handed(game.world, game.tables, item)
             && let Some(off) = in_slot(game.world, creature, SLOT_OFFHAND, active)
         {
             unequip(game, creature, off); // CALL 0x006C174E
         }
         if slot == SLOT_OFFHAND
             && let Some(main) =
-                in_slot(game.world, creature, SLOT_MAIN, active).filter(|m| two_handed(game.world, game.tables(), *m))
+                in_slot(game.world, creature, SLOT_MAIN, active).filter(|m| two_handed(game.world, game.tables, *m))
         {
             unequip(game, creature, main); // CALL 0x006C1798
         }
@@ -228,7 +227,7 @@ fn merged_into_occupant(game: &mut Game<'_>, creature: u32, item: u32, occupant:
     if game.world.inventory_flags().0 & NO_MERGE != 0 {
         return false;
     }
-    match stacking::merge_stack(game.world, game.tables(), occupant, item) {
+    match stacking::merge_stack(game.world, game.tables, occupant, item) {
         Merge::Refused => return false,
         Merge::Whole => {
             game.world.destroy(item);
@@ -270,13 +269,13 @@ pub fn unequip(game: &mut Game<'_>, creature: u32, item: u32) -> bool {
         if is_made(game.world, item) {
             // 0x006B773D not taken: the destroy, the move marked done, and on to the quickbar alone.
             destroy_made_ammo(game, creature, resolve_set(game.world, creature, set));
-            through_functions(game, |f| quickbar::update_quickbar_usable(f, creature));
+            quickbar::update_quickbar_usable(game, creature);
             return true;
         }
         // From wherever it is, worn or not (0x006B776B).
         let done = inventory::move_into(game, item, creature);
         if done {
-            if bitm_base::type_(game.tables(), base) == TYPE_AMMO {
+            if bitm_base::type_(game.tables, base) == TYPE_AMMO {
                 let set = resolve_set(game.world, creature, set);
                 make_ammo_for_main_hand(game, creature, set);
             }
@@ -284,7 +283,7 @@ pub fn unequip(game: &mut Game<'_>, creature: u32, item: u32) -> bool {
                 send_training_event(game, TRAINING_UNEQUIP, Some(u64::from(slot as u8)));
             }
         }
-        through_functions(game, |f| quickbar::update_quickbar_usable(f, creature));
+        quickbar::update_quickbar_usable(game, creature);
         done
     })
 }

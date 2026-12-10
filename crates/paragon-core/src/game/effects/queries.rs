@@ -21,17 +21,15 @@ use crate::world::state::object::ObjectType;
 /// `CGameEffect::ConsidersHostile` (0x00A653B0): whether an effect of type `kind` counts as hostile, its effects.gda
 /// (table 0x88) `BConsiderHostile` (column hash 0x1F420294) at the type's row not 0, through `GetEffectsTableInt`
 /// (0x00A65260) with the default 0: false with no tables, no row or no cell.
-pub fn considers_hostile(data: Option<&dyn Data>, kind: i32) -> bool {
-    data.and_then(|d| d.m2da_int(TABLE_EFFECTS, "BConsiderHostile", kind, ""))
-        .unwrap_or(0)
-        != 0
+pub fn considers_hostile(data: &dyn Data, kind: i32) -> bool {
+    data.m2da_int(TABLE_EFFECTS, "BConsiderHostile", kind, "").unwrap_or(0) != 0
 }
 
 /// The flags of an object's valid effects together (`EffectsHolder::GetEffectsFlags` 0x00A64740,
 /// `EffectList::GetEffectFlags` 0x00A646E0 OR-ing each listed effect's +0x3C and skipping the invalid ones, +0x48 not
 /// 0) with, for a creature, its base flags (0x006A9000: apr_base's `DefaultEffectFlags`, which the appearance entry's
 /// loader reads into +0xA0 at 0x0074842D-0x0074843C): 0 for an area, the module or an object not there.
-pub fn effects_flags(world: &World, data: Option<&dyn Data>, object: u32) -> i32 {
+pub fn effects_flags(world: &World, data: &dyn Data, object: u32) -> i32 {
     world
         .get(object)
         .filter(|o| !matches!(o.kind, ObjectType::Area | ObjectType::Module))
@@ -47,12 +45,12 @@ pub fn effects_flags(world: &World, data: Option<&dyn Data>, object: u32) -> i32
 /// 0x00A64740 calls first at 0x00A64749): for a creature its appearance's `DefaultEffectFlags` (0x006A9000, apr_base),
 /// 0 for anything else or an object not there. `Commands::UseAbilityStart` (0x00743F50) asks this slot itself, not
 /// `GetEffectsFlags`.
-pub(crate) fn default_effect_flags(world: &World, data: Option<&dyn Data>, object: u32) -> i32 {
+pub(crate) fn default_effect_flags(world: &World, data: &dyn Data, object: u32) -> i32 {
     world
         .get(object)
         .filter(|o| o.kind == ObjectType::Creature)
         .and(world.model_state(object))
-        .and_then(|m| data.and_then(|d| d.m2da_int(TABLE_APPEARANCE, "DefaultEffectFlags", m.appearance, "")))
+        .and_then(|m| data.m2da_int(TABLE_APPEARANCE, "DefaultEffectFlags", m.appearance, ""))
         .unwrap_or(0)
 }
 
@@ -60,7 +58,7 @@ pub(crate) fn default_effect_flags(world: &World, data: Option<&dyn Data>, objec
 /// [`effects_flags`] over the selection (`CCParty` +0x194), from 0xFFFFFFFF: with nobody selected it is all ones
 /// (DAOLib dev/GUI.md, "The cursor"). The attack cursor tests its bit 4 ([`super::FLAG_DISABLE_COMBAT`], `test bl, 4`
 /// at 0x0070CE4A).
-pub(crate) fn common_effect_flags(world: &World, data: Option<&dyn Data>) -> i32 {
+pub(crate) fn common_effect_flags(world: &World, data: &dyn Data) -> i32 {
     crate::game::party::selection::selection(world)
         .into_iter()
         .fold(-1, |all, o| all & effects_flags(world, data, o))

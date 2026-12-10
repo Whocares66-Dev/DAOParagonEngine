@@ -202,7 +202,7 @@ fn two_sets() -> (World, u32, u32, u32) {
     let (first, second) = (sword(&mut w), sword(&mut w));
     {
         let mut f = crate::scripting::delivery::functions(&mut w);
-        f.game.tables = Some(&crate::test_support::SWORD_SLOTS);
+        f.game.tables = &crate::test_support::SWORD_SLOTS;
         assert!(crate::game::items::equipment::equip(
             &mut f.game,
             c,

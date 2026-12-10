@@ -725,7 +725,7 @@ fn a_landed_blow_queues_one_event_to_the_item_for_each_on_hit_property() {
         d.props.properties = props.iter().map(|p| p.0).collect();
         d.props.powers = props.iter().map(|p| p.1).collect();
         b.w.take_due_for_test();
-        b.with(|f| crate::game::items::item_props::item_on_hit(f.game.world, f.game.tables(), hero, target, item));
+        b.with(|f| crate::game::items::item_props::item_on_hit(f.game.world, f.game.tables, hero, target, item));
         let events = b.w.take_due_for_test();
         let got: Vec<(u32, i32, u32, u32, Vec<u32>, Vec<i32>)> = events
             .into_iter()
@@ -765,7 +765,7 @@ fn a_landed_blows_events_wait_behind_the_events_due_and_while_the_world_is_held(
             script: None,
         },
     );
-    b.with(|f| crate::game::items::item_props::item_on_hit(f.game.world, f.game.tables(), hero, target, item));
+    b.with(|f| crate::game::items::item_props::item_on_hit(f.game.world, f.game.tables, hero, target, item));
     let order: Vec<(u32, i32)> =
         b.w.take_due_for_test()
             .into_iter()
@@ -773,7 +773,7 @@ fn a_landed_blows_events_wait_behind_the_events_due_and_while_the_world_is_held(
             .collect();
     assert_eq!(order, [(hero, 0), (item, ON_HIT), (item, ON_HIT_NO_VISUAL)]);
     b.w.set_held(true);
-    b.with(|f| crate::game::items::item_props::item_on_hit(f.game.world, f.game.tables(), hero, target, item));
+    b.with(|f| crate::game::items::item_props::item_on_hit(f.game.world, f.game.tables, hero, target, item));
     assert!(b.w.next_due_to().is_none());
     assert_eq!(b.w.queue_len(), 2);
     b.w.set_held(false);
@@ -790,7 +790,7 @@ fn a_landed_blows_events_are_queued_by_the_item() {
     let target = b.stranger();
     let item = with_properties(&mut b, LONGSWORD, &[(ON_HIT, 1), (ON_HIT_NO_VISUAL, 2)]);
     b.w.take_due_for_test();
-    b.with(|f| crate::game::items::item_props::item_on_hit(f.game.world, f.game.tables(), hero, target, item));
+    b.with(|f| crate::game::items::item_props::item_on_hit(f.game.world, f.game.tables, hero, target, item));
     let entries: Vec<(u32, u32, u32)> =
         b.w.write_event_queue()
             .iter()
@@ -815,7 +815,7 @@ fn a_landed_blow_queues_the_runes_events_after_the_items_own() {
     b.data(first).runes = vec![nested];
     b.data(item).runes = vec![first, target, second];
     b.w.take_due_for_test();
-    b.with(|f| crate::game::items::item_props::item_on_hit(f.game.world, f.game.tables(), hero, target, item));
+    b.with(|f| crate::game::items::item_props::item_on_hit(f.game.world, f.game.tables, hero, target, item));
     let got: Vec<(u32, u32, u32, Vec<i32>)> =
         b.w.take_due_for_test()
             .into_iter()

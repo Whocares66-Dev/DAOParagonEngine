@@ -1,7 +1,7 @@
 use super::{AreaMap, Built};
+use crate::game::Game;
 use crate::gui::panels::{openers, world_map};
 use crate::gui::tree::Tree;
-use crate::scripting::commands::Functions;
 use std::collections::HashMap;
 
 /// Summary of a creature on the minimap or area map, for `Objects.<id>.*` lookups (`minimap.gfx`, `map.gfx`).
@@ -222,8 +222,8 @@ pub fn show_all_labels(show: bool) -> crate::gui::views::Invoke {
 
 /// The map movies' messages: the world map's ([`world_map::message_with`]) and the minimap's scale. True where
 /// it was one; what the host's log is told goes to `log`.
-pub fn message_with(message: &str, t: &mut Tree, f: &mut Functions<'_>, log: &mut Vec<String>) -> bool {
-    if world_map::message_with(message, t, f, log) {
+pub fn message_with(message: &str, t: &mut Tree, game: &mut Game<'_>, log: &mut Vec<String>) -> bool {
+    if world_map::message_with(message, t, game, log) {
         return true;
     }
     let (name, args) = message.split_once(' ').unwrap_or((message, ""));

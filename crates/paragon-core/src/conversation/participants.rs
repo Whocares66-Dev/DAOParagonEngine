@@ -275,7 +275,7 @@ pub fn bind_effects(world: &mut World, scripts: &mut dyn Scripts, object: u32) -
     // class has none.
     if matches!(kind, Some(ObjectType::Creature | ObjectType::Placeable)) {
         scripts.with_game(world, &mut |game| {
-            let tables = game.tables();
+            let tables = game.tables;
             game.world.clear_all_commands_hard(tables, object);
         });
     }

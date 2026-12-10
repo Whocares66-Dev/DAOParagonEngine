@@ -1,7 +1,7 @@
 use super::*;
+use crate::game::Game;
 use crate::math::Vec2;
 use crate::math::Vec3;
-use crate::scripting::commands::Functions;
 use crate::world::state::object::ObjectType;
 
 fn creature(w: &mut World, tag: &str, level: i32) -> u32 {
@@ -57,7 +57,7 @@ fn world_update_0x0064b010_steps_the_area_list_after_the_levels() {
     w.module_lists_mut().area_cursor = CURSOR_OFF_START;
     let mut during = Vec::new();
     run(&mut w, 16.0, &mut |f, id| {
-        during.push((id, f.game.world.module_lists().area_cursor));
+        during.push((id, f.world.module_lists().area_cursor));
     });
     assert!(during.contains(&(c, CURSOR_OFF_START)), "{during:?}");
     assert!(during.iter().all(|(_, cursor)| *cursor == CURSOR_OFF_START));
@@ -77,12 +77,12 @@ fn a_creature_killed_by_an_earlier_step_does_not_step_and_its_attackers_see_it_d
     w.creature_data_mut(b).combat.set_attack_target(Some(c));
     let mut stepped = Vec::new();
     run(&mut w, 16.0, &mut |f, id| {
-        if f.game.world.creature_dead(id) || id == f.game.world.hero() {
+        if f.world.creature_dead(id) || id == f.world.hero() {
             return;
         }
         stepped.push(id);
         if id == a {
-            f.game.world.set_dead_for_test(c, true);
+            f.world.set_dead_for_test(c, true);
         }
     });
     assert_eq!(stepped, [a, b], "the dead creature's step does not run");
@@ -110,7 +110,7 @@ fn a_creature_past_the_budget_is_untouched_and_runs_next_frame() {
     let frame = |w: &mut World| {
         let mut stepped = Vec::new();
         run(w, 16.0, &mut |f, id| {
-            if id == f.game.world.hero() {
+            if id == f.world.hero() {
                 return;
             }
             stepped.push(id);
@@ -147,14 +147,8 @@ fn a_placeable_updates_in_level_zero_its_finished_command_ending_at_its_turn() {
 }
 
 /// One frame of `ms` milliseconds with no scripts, `step` standing for the host's command step.
-fn run(w: &mut World, ms: f32, step: &mut dyn FnMut(&mut Functions<'_>, u32)) {
-    update_creatures(
-        &mut crate::scripting::delivery::functions(w),
-        ms,
-        false,
-        &OpenHost,
-        step,
-    );
+fn run(w: &mut World, ms: f32, step: &mut dyn FnMut(&mut Game<'_>, u32)) {
+    update_creatures(&mut Game::bare(w), ms, false, &OpenHost, step);
 }
 
 /// One frame of `ms` milliseconds with no scripts and no step.
@@ -188,7 +182,7 @@ fn update_0x006be4b0_called_out_of_turn_runs_whole_with_the_held_time_before_the
     );
     let mut stepped = Vec::new();
     run(&mut w, 16.0, &mut |f, id| {
-        stepped.push((id, f.game.world.update_ms(id, 0.0)));
+        stepped.push((id, f.world.update_ms(id, 0.0)));
     });
     assert_eq!(stepped.first(), Some(&(c, 80.0)), "first, with the five frames held");
     let own: Vec<f32> = stepped.iter().filter(|(id, _)| *id == c).map(|(_, ms)| *ms).collect();
@@ -306,7 +300,7 @@ fn update_0x0074da40_and_0x00752b40_the_effects_end_before_the_finished_command_
         w.effects_mut(id).unwrap().push(scripted_effect(0));
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.scripts = Some(&mut scripts);
-        update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
+        update_creatures(&mut f.game, 16.0, false, &OpenHost, &mut |_, _| {});
         assert_eq!(
             f.game.printed().first(),
             Some(&crate::game::commands::WAIT.to_string()),
@@ -503,12 +497,12 @@ fn a_level_changed_in_a_turn_moves_the_creature_in_the_pass_under_way() {
     let b = creature(&mut w, "b", 1);
     let mut stepped = Vec::new();
     run(&mut w, 16.0, &mut |f, id| {
-        if id == f.game.world.hero() {
+        if id == f.world.hero() {
             return;
         }
         stepped.push(id);
         if id == a {
-            crate::ai::ai_level::store_ai_level(f.game.world, b, 2);
+            crate::ai::ai_level::store_ai_level(f.world, b, 2);
         }
     });
     assert_eq!(stepped, [a, b, c]);
@@ -768,7 +762,7 @@ fn update_0x006be4b0_the_step_runs_after_the_heartbeat() {
     for ms in [16.0, 100.0] {
         run(&mut w, ms, &mut |f, id| {
             if id == c {
-                seen.push(f.game.world.creature_data(c).timers.heartbeat_s);
+                seen.push(f.world.creature_data(c).timers.heartbeat_s);
             }
         });
     }

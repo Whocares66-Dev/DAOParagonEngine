@@ -21,7 +21,7 @@ impl Functions<'_> {
         // current, truncated; a placeable's health (+0x66C, as SetPlaceableHealth keeps it); a waypoint's slot answers
         // 1; every other object, and no object, -1. IsDead (game.rs) answers from the same slot.
         let o = m.pop_object()?;
-        properties::read_property_tables(self.game.world, self.game.tables());
+        properties::read_property_tables(self.game.world, self.game.tables);
         m.push(Value::Int(self.game.world.health_of(o)));
         Ok(())
     }
@@ -38,7 +38,7 @@ impl Functions<'_> {
         let n = i32::from(m.pop_int()? as i16);
         match self.game.world.get(o).map(|o| o.kind) {
             Some(ObjectType::Creature) => {
-                properties::read_property_tables(self.game.world, self.game.tables());
+                properties::read_property_tables(self.game.world, self.game.tables);
                 life::set_health(self.game.world, o, n); // slot +0x12C, 0x0065A388
             }
             Some(ObjectType::Placeable) => {
@@ -63,7 +63,7 @@ impl Functions<'_> {
             TOTAL
         };
         let v = if self.is_creature(o) {
-            life::property(self.game.world, self.game.tables(), o, MANA_STAMINA, kind).map_or(0, |v| v as i32)
+            life::property(self.game.world, self.game.tables, o, MANA_STAMINA, kind).map_or(0, |v| v as i32)
         } else {
             -1
         };
@@ -84,7 +84,7 @@ impl Functions<'_> {
             BASE
         };
         if self.is_creature(o) {
-            properties::read_property_tables(self.game.world, self.game.tables());
+            properties::read_property_tables(self.game.world, self.game.tables);
             if let Some(x) = self.game.world.properties_mut(o) {
                 x.set(MANA_STAMINA, kind, n);
             }
@@ -126,7 +126,7 @@ impl Functions<'_> {
         // resets them (so health 1, DamageScale 1, Healing_Effect_Factor 100, not script.ldf's "all else 0").
         // The modifiers are kept, ids of 1000 and up untouched; no event, no notice. A creature alone.
         let (o, _) = Self::pop_object_property_value(m, args)?;
-        properties::read_property_tables(self.game.world, self.game.tables());
+        properties::read_property_tables(self.game.world, self.game.tables);
         if combat::is_creature(self.game.world, o)
             && let Some(p) = self.game.world.properties_mut(o)
         {

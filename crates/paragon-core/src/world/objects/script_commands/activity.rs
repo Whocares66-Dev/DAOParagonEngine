@@ -96,7 +96,7 @@ fn object_set_active(game: &mut Game<'_>, o: u32, active: bool) {
         // `EffectsHolder::RemoveSyncEffects` (CALL 0x007A0DC0 at 0x00698E3A, on the holder +0x70), between the two,
         // with the game's tables, which say what is sync.
         sync_pair::remove_sync_effects(game, o);
-        let tables = game.tables();
+        let tables = game.tables;
         game.world.clear_all_commands_with(tables, o, true, true);
     }
     if game.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {

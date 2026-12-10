@@ -26,7 +26,7 @@ use crate::world::state::object::ObjectType;
 /// corpse with a bag and the cursor id (0x0070D238): the creature was found by the cursor id, so both are the one id.
 pub fn update_hover_object(
     world: &World,
-    data: Option<&dyn Data>,
+    data: &dyn Data,
     selected: Option<u32>,
     hover: Option<u32>,
     cursor: Option<u32>,
@@ -46,9 +46,7 @@ pub fn update_hover_object(
             && world
                 .activity(id)
                 .is_some_and(crate::world::state::activity::Activity::is_active)
-            && (!world.creature_dead(id)
-                || crate::game::items::loot::lootable_body_bag(world, data.unwrap_or(&crate::game::NoTables), id)
-                    .is_some()))
+            && (!world.creature_dead(id) || crate::game::items::loot::lootable_body_bag(world, data, id).is_some()))
         .then_some(id),
         ObjectType::Placeable => can_glow(world, id, shown_in_room).then_some(id),
         _ => None,

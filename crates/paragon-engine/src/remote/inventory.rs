@@ -27,7 +27,7 @@ pub(super) fn gift(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
     // GiftItemMessage's handler (0x00718210), as the screen's message runs it; its DeliverNow CALL is 0x007182A6.
     let before = game(world, |f| {
         let before = paragon_core::game::party::approval::for_script_get_follower_approval(f.game.world, follower);
-        paragon_core::gui::gift::gift_item(f, follower, item); // the handler's work, 0x007182A6
+        paragon_core::gui::gift::gift_item(&mut f.game, follower, item); // the handler's work, 0x007182A6
         before
     })?;
     Ok(json!({ "follower": follower, "item": item, "approval_before": before }))
@@ -166,7 +166,7 @@ pub(super) fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpR
                     );
                 }
                 paragon_core::gui::quickbar::set_quickslot(
-                    f,
+                    &mut f.game,
                     o,
                     int("slot").unwrap_or(-1),
                     int("ability").unwrap_or(0),
@@ -187,7 +187,7 @@ pub(super) fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpR
             crate::scripting::with_world_functions(script, install, cache, talks, |f| {
                 shown
                     .into_iter()
-                    .map(|n| (n, paragon_core::gui::quickbar::quickslot_usable(f, o, n)))
+                    .map(|n| (n, paragon_core::gui::quickbar::quickslot_usable(&mut f.game, o, n)))
                     .collect()
             });
         let w = &*script;

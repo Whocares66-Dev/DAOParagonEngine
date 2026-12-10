@@ -32,14 +32,14 @@ pub(super) const FLAG_EQUIPMENT_LOCK_SHIFT: u32 = 9;
 /// they are used, not kept; the controlled creature's input groups ([`refresh_input_effect_groups`]) are asked of the
 /// host by [`crate::game::party::selection::take_input_group_refreshes`]. The flags are those of the effects alone
 /// (`GetEffectsFlags` 0x00A64740 adds the appearance's default word, bits 0 and 1).
-pub fn refresh_pool_member_state(world: &mut World, data: Option<&dyn crate::world::game::Data>, id: u32) {
+pub fn refresh_pool_member_state(world: &mut World, data: &dyn crate::world::game::Data, id: u32) {
     let Some(entity) = world.entity_of(id) else { return };
     refresh_pool_member_state_entity(world, data, id, entity);
 }
 
 pub(super) fn refresh_pool_member_state_entity(
     world: &mut World,
-    data: Option<&dyn crate::world::game::Data>,
+    data: &dyn crate::world::game::Data,
     id: u32,
     entity: Entity,
 ) {
@@ -100,7 +100,7 @@ pub(super) fn refresh_pool_member_state_entity(
 /// 0x0069F2FC). The host's modes are handed in.
 pub fn refresh_input_effect_groups(
     world: &World,
-    data: Option<&dyn crate::world::game::Data>,
+    data: &dyn crate::world::game::Data,
     id: u32,
     modes: &mut crate::input::modes::InputModes,
 ) {

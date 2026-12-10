@@ -101,7 +101,7 @@ impl Functions<'_> {
         let ability = m.pop_int()?;
         let yes = combat::is_creature(self.game.world, o)
             && quickbar::has_party_data(self.game.world, o)
-            && combat::ability_available(self.game.world, self.game.tables(), o, ability);
+            && combat::ability_available(self.game.world, self.game.tables, o, ability);
         m.push(Value::Int(yes.into()));
         Ok(())
     }
@@ -113,7 +113,7 @@ impl Functions<'_> {
         let (o, kind, gui) = Self::pop_object_property(m, args)?;
         m.push(Value::Int(combat::count_abilities(
             self.game.world,
-            self.game.tables(),
+            self.game.tables,
             o,
             kind,
             gui,
@@ -157,7 +157,7 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let conditions = m.pop_int()?;
         let mut modes: Vec<i32> = self.game.world.creature(o).map_or(Vec::new(), |c| c.modal.clone());
-        modes.retain(|&a| !combat::conditions_met(self.game.world, self.game.tables(), o, a, conditions));
+        modes.retain(|&a| !combat::conditions_met(self.game.world, self.game.tables, o, a, conditions));
         m.push(ints_array(modes));
         Ok(())
     }
@@ -182,7 +182,7 @@ impl Functions<'_> {
         let ability = m.pop_int()?;
         let conditions = m.pop_int()?;
         let yes = combat::is_creature(self.game.world, o)
-            && combat::conditions_met(self.game.world, self.game.tables(), o, ability, conditions);
+            && combat::conditions_met(self.game.world, self.game.tables, o, ability, conditions);
         m.push(Value::Int(yes.into()));
         Ok(())
     }

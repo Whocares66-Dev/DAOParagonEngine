@@ -73,13 +73,13 @@ pub fn stats_floaty_name(mut name: String, tag: &str) -> String {
 /// `CCCreatureStats::ClassHasMana` (0x0071A060, called by `StatsFloaty::Update` at 0x00764FC0): the stats' byte +0x6C,
 /// which `SetClassHasMana` (0x0071A070) sets to cla_ BUsesMana at the class, the creature's CurrentClass property (27,
 /// `GetClass` 0x0071B010) as its base.
-pub fn class_has_mana(world: &World, data: Option<&dyn crate::world::game::Data>, creature: u32) -> bool {
+pub fn class_has_mana(world: &World, data: &dyn crate::world::game::Data, creature: u32) -> bool {
     let class = world.property(
         creature,
         crate::game::abilities::gate::CURRENT_CLASS,
         crate::world::properties::BASE,
     );
-    crate::game::abilities::gate::uses_mana(data.unwrap_or(&crate::game::NoTables), class as i32)
+    crate::game::abilities::gate::uses_mana(data, class as i32)
 }
 
 /// `StatsFloaty::Update` (0x00764E40): the owner's plate numbers. An owner that is not a creature has flags 1 and zeros
@@ -133,9 +133,9 @@ mod tests {
             crate::world::properties::BASE,
         );
         world.store_property(c, class.0, class.1, 2.0);
-        assert!(class_has_mana(&world, Some(&CLASSES), c));
+        assert!(class_has_mana(&world, &CLASSES, c));
         world.store_property(c, class.0, class.1, 1.0);
-        assert!(!class_has_mana(&world, Some(&CLASSES), c));
+        assert!(!class_has_mana(&world, &CLASSES, c));
     }
 
     fn flags_of(f: impl Fn(&mut StatsFlagInputs)) -> i32 {

@@ -355,12 +355,12 @@ pub(crate) fn shapes_now(
     appearance: i32,
 ) -> Option<Shapes> {
     let activity = w.activity(id)?;
-    let door = activity.active && paragon_core::world::objects::door::is_door(w, Some(data), id);
+    let door = activity.active && paragon_core::world::objects::door::is_door(w, data, id);
     Some(paragon_core::world::objects::placeables::placeable_shapes(
         w.placeable(id),
         activity,
         door,
-        door && paragon_core::world::objects::door::door_blocks(w, Some(data), id),
+        door && paragon_core::world::objects::door::door_blocks(w, data, id),
         || {
             install
                 .table_number("placeable_types.gda", appearance, "RemoveWhenDead")

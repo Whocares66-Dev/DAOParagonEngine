@@ -3,7 +3,7 @@
 mod data;
 mod templates;
 
-pub use data::Data;
+pub use data::{Data, NO_TABLES, NoTables};
 pub use templates::{ObjectTemplate, PlaceableTransition};
 
 use crate::world::World;
@@ -21,7 +21,7 @@ pub(crate) const HUMAN_SPACES: crate::test_support::Tables = crate::test_support
 #[cfg(test)]
 pub(crate) fn human_spaces(world: &mut crate::world::World) -> crate::scripting::commands::Functions<'_> {
     let mut f = crate::scripting::delivery::functions(world);
-    f.game.tables = Some(&HUMAN_SPACES);
+    f.game.tables = &HUMAN_SPACES;
     f
 }
 

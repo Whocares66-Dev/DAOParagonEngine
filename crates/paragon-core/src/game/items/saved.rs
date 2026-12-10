@@ -101,7 +101,7 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
     // (gen_im_arm_cht_mas_wms: the massive chest piece in the material wms): no .uti of that name, the
     // base's is the template, the saved material the rest.
     let template = loop {
-        if let Some(t) = game.tables().item_template(&resref) {
+        if let Some(t) = game.tables.item_template(&resref) {
             break Some(t);
         }
         match resref.rfind('_') {
@@ -140,7 +140,7 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
     // 0x00755820, its `ReadFields` 0x007572D0) before the save's struct: the name and CCObject's fields are the
     // template's ([`inventory::read_fields`]), as a made item's.
     if !no_template {
-        let d = game.tables();
+        let d = game.tables;
         d.with_template_fields(&format!("{resref}.uti"), &mut |s| {
             inventory::read_fields(game.world, id, s);
         });
@@ -239,7 +239,7 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
     // cost is all that is known of it, and is kept.
     let countable = !no_template || saved.base_cost.is_some();
     if saved.material.is_some() && countable {
-        worth::recalculate_cost(game.world, game.tables(), id);
+        worth::recalculate_cost(game.world, game.tables, id);
     }
     runes::restore_runes(game, id, &saved.subitems);
     match holding {
@@ -248,7 +248,7 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
         // that takes it whole uses the loaded item up (`MergeStack` 0x00755D10, then the item's destroy), as a
         // template's list does (`inventory::add_listed`).
         Holding::Pack => {
-            if stacking::merge_onto_stacks(game.world, game.tables(), owner, id) {
+            if stacking::merge_onto_stacks(game.world, game.tables, owner, id) {
                 game.world.destroy(id);
             } else {
                 inventory::put_in(game, owner, id);

@@ -276,8 +276,8 @@ fn rekeyed_hero_receives_clip_events_in_client_pass() {
         text: Arc::from(""),
     });
     let mut seen = SeenBlend::default();
-    let mut f = Functions::new(Game::new(&mut w, None, None));
-    hand_out_clip_events(&mut f, &mut seen);
+    let mut f = Functions::new(Game::bare(&mut w));
+    hand_out_clip_events(&mut f.game, &mut seen);
     assert_eq!(seen.0, vec![(saved_hero, "mh_c.ua_atk_v1.ani".to_owned())]);
 }
 

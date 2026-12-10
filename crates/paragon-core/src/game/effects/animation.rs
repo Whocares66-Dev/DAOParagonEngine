@@ -204,9 +204,8 @@ pub fn object_animation_loops(world: &World, data: &dyn Data, object: u32, row: 
 /// creature's `AnimBase::IsAnimationLooping` ([`crate::animation::is_animation_looping`]) over what its model says of
 /// the clip; an object with no animation base (0x006953A6) takes the table's `Type` bit alone, as that function does
 /// with no model.
-pub fn animation_loops(world: &World, tables: Option<&dyn Data>, creature: u32, row: i32) -> bool {
-    let Some(data) = tables else { return false };
-    object_animation_loops(world, data, creature, row)
+pub fn animation_loops(world: &World, tables: &dyn Data, creature: u32, row: i32) -> bool {
+    object_animation_loops(world, tables, creature, row)
 }
 
 /// `CCObject::ReplayEffectAnimation(playPause)` (0x006964D0), as a conversation's or a cut's release runs it
@@ -217,7 +216,7 @@ pub fn animation_loops(world: &World, tables: Option<&dyn Data>, creature: u32, 
 /// played only if it ends on one; with no top effect animation, the pause (1) where `play_pause` is set, else nothing.
 pub(crate) fn replay_effect_animation(
     world: &World,
-    tables: Option<&dyn Data>,
+    tables: &dyn Data,
     creature: u32,
     play_pause: bool,
 ) -> Option<i32> {
@@ -225,7 +224,7 @@ pub(crate) fn replay_effect_animation(
     if row == 0 {
         return play_pause.then_some(crate::game::performing::PAUSE_ROW);
     }
-    let transition = |r: i32| tables.map_or(0, |d| crate::game::performing::row_transition(d, r));
+    let transition = |r: i32| crate::game::performing::row_transition(tables, r);
     let mut loops = animation_loops(world, tables, creature, row);
     for _ in 0..5 {
         if loops {
@@ -284,7 +283,7 @@ pub(super) fn execute_effect(game: &mut Game<'_>, target: u32, e: &EffectData) {
 /// handlers before it (`if (type - 1 <= 10 && applyHandlers[type])`, the dispatch ahead of the sync test), so a
 /// placeable's death effect never comes here, and the table's other rows with a clip and a priority above 0 are
 /// creatures' effects (the 2026-12-04 census of effects.gda).
-pub(super) fn animate_effect(world: &World, tables: Option<&dyn Data>, target: u32, e: &mut EffectData) -> bool {
+pub(super) fn animate_effect(world: &World, tables: &dyn Data, target: u32, e: &mut EffectData) -> bool {
     let Some(o) = world.get(target) else {
         return true;
     };
@@ -309,9 +308,9 @@ pub(super) fn animate_effect(world: &World, tables: Option<&dyn Data>, target: u
     }
     let gender = crate::world::creature::appearance::gender(world.creature(target));
     // The clip's length in whole milliseconds, as `CCObject::AnimationLength` (0x00694E50) answers it.
-    let clip_ms = tables
-        .zip(world.model_state(target))
-        .and_then(|(d, m)| d.animation_length(m.appearance, gender, e.animation))
+    let clip_ms = world
+        .model_state(target)
+        .and_then(|m| tables.animation_length(m.appearance, gender, e.animation))
         .map_or(0, |seconds| crate::ai::ai_slice::ms_of(seconds) as i32);
     if instant {
         e.duration_type = DURATION_TEMPORARY;
@@ -433,10 +432,9 @@ pub(crate) fn death_hold(world: &mut World, object: u32, data: &dyn Data, playin
     if !object_animation_loops(world, data, object, row) {
         return false;
     }
-    let mut f = crate::scripting::delivery::functions(world);
-    f.game.tables = Some(data);
+    let mut game = crate::game::Game::new(world, data, None);
     crate::world::creature::life::set_property(
-        &mut f.game,
+        &mut game,
         object,
         crate::game::combat::HEALTH,
         crate::world::properties::CURRENT,

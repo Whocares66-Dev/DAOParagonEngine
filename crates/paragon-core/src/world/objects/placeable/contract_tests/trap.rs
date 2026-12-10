@@ -277,13 +277,13 @@ fn a_controller_entering_a_placeables_shape_springs_its_trap_once_and_then_stays
 #[test]
 fn a_door_counts_as_still_until_its_state_changes_and_again_when_its_animation_ends() {
     let (mut w, door, _) = stage(DOOR, CLOSED);
-    assert!(still_door(&w, Some(&DOORS), door), "as made");
+    assert!(still_door(&w, &DOORS, door), "as made");
     set_state(&mut w, door, OPENED);
-    assert!(!still_door(&w, Some(&DOORS), door), "moving from the change");
-    super::super::placeable_animation_done(&mut w, Some(&DOORS), door);
-    assert!(still_door(&w, Some(&DOORS), door), "still again at the animation's end");
+    assert!(!still_door(&w, &DOORS, door), "moving from the change");
+    super::super::placeable_animation_done(&mut w, &DOORS, door);
+    assert!(still_door(&w, &DOORS, door), "still again at the animation's end");
     let (mut w, chest, _) = stage(CHEST, CLOSED);
-    assert!(!still_door(&w, Some(&DOORS), chest), "no door");
+    assert!(!still_door(&w, &DOORS, chest), "no door");
     set_state(&mut w, chest, OPENED);
-    assert!(!still_door(&w, Some(&DOORS), chest));
+    assert!(!still_door(&w, &DOORS, chest));
 }

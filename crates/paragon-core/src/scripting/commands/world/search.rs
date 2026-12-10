@@ -98,7 +98,7 @@ impl Functions<'_> {
         let size = m.pop_int()?;
         let ally_fail = m.pop_int()?;
         m.pop_int()?; // bReturnFirstMatch: popped and never read by the exe
-        let l = shapes::cluster_center(self.game.world, self.game.tables(), creator, ability, size, ally_fail);
+        let l = shapes::cluster_center(self.game.world, self.game.tables, creator, ability, size, ally_fail);
         let v = script_commands::location_value(l);
         m.push(v);
         Ok(())
@@ -121,7 +121,7 @@ impl Functions<'_> {
         let exclude_dead = opt_bool(m, args, among.as_ref().map_or(7, |_| 8), false)?;
         let found = shapes::filter_or_get_objects_in_shape(
             self.game.world,
-            self.game.tables(),
+            self.game.tables,
             among,
             kind,
             shape,
@@ -148,7 +148,7 @@ impl Functions<'_> {
         let seen = match (self.placed_object_in_area(a), self.placed_object(b)) {
             (Some(a), Some(b)) if b.area == a.area => self
                 .game
-                .tables()
+                .tables
                 .line_of_sight(eye(a.position), eye(b.position))
                 .unwrap_or(true),
             _ => false,
@@ -167,7 +167,7 @@ impl Functions<'_> {
         let from = m.pop_vector()?;
         let to = m.pop_vector()?;
         let in_area = self.placed_object_in_area(m.caller).is_some();
-        let seen = in_area && self.game.tables().line_of_sight(eye(from), eye(to)).unwrap_or(true);
+        let seen = in_area && self.game.tables.line_of_sight(eye(from), eye(to)).unwrap_or(true);
         m.push(Value::Int(seen.into()));
         Ok(())
     }

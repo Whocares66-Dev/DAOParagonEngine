@@ -431,7 +431,7 @@ fn an_effect_type_is_hostile_when_its_row_says_so() {
     } in cases
     {
         assert_eq!(
-            crate::game::effects::queries::considers_hostile(data, kind),
+            crate::game::effects::queries::considers_hostile(data.unwrap_or(&crate::game::NO_TABLES), kind),
             answer,
             "{case}"
         );

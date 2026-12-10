@@ -294,7 +294,7 @@ impl Scripts for NoScripts {
 /// The AI master's drain as the frame makes it (`AIMaster::Update` 0x0064AF00 -> `UpdateState` 0x0064AE30), with no
 /// scripts: what was delivered.
 pub(super) fn drain(w: &mut World) -> Dispatched {
-    dispatch_budgeted(w, &mut NoScripts, None)
+    dispatch_budgeted(w, &mut NoScripts, &crate::game::NO_TABLES)
 }
 
 /// The events waiting on the AI master's queue, front first, as (to whom, kind); none taken.

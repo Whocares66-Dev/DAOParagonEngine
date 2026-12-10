@@ -89,7 +89,7 @@ fn add_property_vfx_effect(game: &mut Game<'_>, holder: u32, outer: u32, row: i3
 /// The passive property's visual (`ApplyProperty` 0x00759190 at 0x007594EB): its row's `VFX`, when it has one, put on
 /// the item whose list it is, and its id kept at the index (-1 where there is none: the exe stores it either way).
 pub(crate) fn apply_passive_property_vfx(game: &mut Game<'_>, item: u32, outer: u32, index: usize, property: i32) {
-    let row = crate::tables::itemprps::vfx(game.tables(), property);
+    let row = crate::tables::itemprps::vfx(game.tables, property);
     let id = if row != 0 {
         add_property_vfx_effect(game, item, outer, row, property)
     } else {
@@ -122,14 +122,14 @@ pub(crate) fn apply_property_vfx(game: &mut Game<'_>, item: u32, outer: u32, ind
     let (base, shown_power) = (o.base_item, o.property_vfx.power);
     let suppressed = game
         .tables
-        .and_then(|d| d.m2da_int(crate::game::items::BITM_BASE, COLUMN_SUPPRESS, base, ""))
+        .m2da_int(crate::game::items::BITM_BASE, COLUMN_SUPPRESS, base, "")
         .unwrap_or(0)
         != 0;
     if power < shown_power || suppressed {
         set_property_vfx_id(game.world, item, index, -1);
         return;
     }
-    let row = crate::tables::itemprps::vfx(game.tables(), property);
+    let row = crate::tables::itemprps::vfx(game.tables, property);
     if row == 0 {
         return;
     }
@@ -145,7 +145,7 @@ pub(crate) fn apply_property_vfx(game: &mut Game<'_>, item: u32, outer: u32, ind
 /// `CCItem::ApplyLastOnHitPropertyVfx` (0x00759880): shows the last IPType-2 property of the item's list, and failing
 /// that the first of its runes' lists that has one. Whether one was shown.
 pub(crate) fn apply_last_on_hit_property_vfx(game: &mut Game<'_>, item: u32, outer: u32) -> bool {
-    let Some((owner, index, property, power)) = last_on_hit_property(game.world, game.tables(), item) else {
+    let Some((owner, index, property, power)) = last_on_hit_property(game.world, game.tables, item) else {
         return false;
     };
     apply_property_vfx(game, owner, outer, index, property, power);

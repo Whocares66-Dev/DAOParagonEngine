@@ -90,7 +90,7 @@ pub fn check_use_why(
     if !combat::is_creature(game.world, caster) {
         return Err((FAILED, "the caster is not a creature".into()));
     }
-    let row = AbilityRow::read(game.tables(), ability)
+    let row = AbilityRow::read(game.tables, ability)
         .ok_or_else(|| (FAILED, "the ability has no readable row in abi_base".to_owned()))?;
     let (item, item_tag) = if row.ability_type == ITEM_TYPE {
         let item = item_for_use(game.world, caster, ability, tag, given).ok_or_else(|| {
@@ -142,7 +142,7 @@ pub fn use_item(
     // The command keeps the tag the item had before the gate could run restriction scripts.
     let tag = object.tag.clone();
     let (row, _) = check_use_why(game, caster, ability, &tag, item).map_err(|(_, why)| why)?;
-    let tables = game.tables();
+    let tables = game.tables;
     let world = &mut *game.world;
     let target = match (target, point) {
         (Some(t), _) => t,

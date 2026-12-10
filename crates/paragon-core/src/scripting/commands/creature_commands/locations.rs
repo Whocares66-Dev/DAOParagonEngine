@@ -64,7 +64,7 @@ impl Functions<'_> {
         // the party's, changes nothing (`JZ` at 0x0065526A) and the command succeeds.
         if self.game.world.object(object).is_some() {
             // SETFACING's call, 0x00655272.
-            if shapes::apply_facing(self.game.world, self.game.tables(), object, direction) {
+            if shapes::apply_facing(self.game.world, self.game.tables, object, direction) {
                 self.game.world.after_set_location(object);
             }
         }

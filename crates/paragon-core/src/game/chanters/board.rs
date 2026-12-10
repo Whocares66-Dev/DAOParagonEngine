@@ -122,5 +122,5 @@ fn text_of(game: &Game<'_>, strref: u32) -> String {
     if strref == u32::MAX {
         return String::new();
     }
-    game.tables.and_then(|d| d.string(strref as i32)).unwrap_or_default()
+    game.tables.string(strref as i32).unwrap_or_default()
 }

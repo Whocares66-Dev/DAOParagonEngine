@@ -244,8 +244,8 @@ pub(super) fn world_from_tables(tables: &crate::test_support::TableRows, hero_se
         w.creature_data_mut(hero).profile.char_type = 0;
     }
     let mut f = crate::scripting::delivery::functions(&mut w);
-    f.game.tables = Some(tables);
-    crate::world::properties::read_property_tables(f.game.world, f.game.tables());
+    f.game.tables = tables;
+    crate::world::properties::read_property_tables(f.game.world, f.game.tables);
     (w, area)
 }
 
@@ -473,8 +473,8 @@ pub(super) fn frames_with(
     let mut stepped = Vec::new();
     for &ms in ms {
         let mut f = crate::scripting::delivery::functions(w);
-        f.game.tables = data;
-        update_creatures(&mut f, ms, false, host, &mut |_, id| stepped.push(id));
+        f.game.tables = data.unwrap_or(&crate::game::NO_TABLES);
+        update_creatures(&mut f.game, ms, false, host, &mut |_, id| stepped.push(id));
     }
     stepped
 }
@@ -843,8 +843,8 @@ pub(super) fn set_up_hero(w: &mut World, tables: &crate::test_support::TableRows
     let hero = w.hero();
     w.creature_data_mut(hero).profile.char_type = 1;
     let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = Some(tables);
-    crate::world::properties::read_property_tables(f.game.world, f.game.tables());
+    f.game.tables = tables;
+    crate::world::properties::read_property_tables(f.game.world, f.game.tables);
 }
 
 /// The object a health case asks of: a creature whose health's current a save holds (none: its row's default, Min 1),

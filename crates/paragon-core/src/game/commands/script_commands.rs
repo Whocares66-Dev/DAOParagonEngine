@@ -9,7 +9,6 @@ use crate::game::effects::life::Notify;
 use crate::game::effects::suspend;
 use crate::math::Vec3;
 use crate::rendering::lod_band;
-use crate::scripting::delivery;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{Engine, Value};
 use crate::world::World;
@@ -60,9 +59,7 @@ pub fn set_location(game: &mut Game<'_>, object: u32, area: u32, position: Vec3,
     if current != area && game.world.get(area).is_some_and(|a| a.kind == ObjectType::Area) {
         class_set_location(game, object, area, position, SET_LOCATION_MODE_MOVE);
     }
-    delivery::through_functions(game, |f| {
-        placement::set_position(f.game.world, f.game.tables(), object, position, false);
-    });
+    placement::set_position(game.world, game.tables, object, position, false);
     if let (Some(orientation), Some(o)) = (orientation, game.world.place_mut(object)) {
         o.orientation = orientation;
     }
@@ -172,7 +169,7 @@ pub(crate) fn remove_from_area(game: &mut Game<'_>, creature: u32) -> bool {
         .world
         .place(creature)
         .is_some_and(|c| game.world.get(c.area).is_some_and(|a| a.kind == ObjectType::Area));
-    let tables = game.tables();
+    let tables = game.tables;
     let cleared = in_area && game.world.clear_all_commands_hard(tables, creature); // CALL 0x006B6EB6
     aoe::leave_areas_of_effect(game, creature); // CALL 0x006B6ED2, the loop at 0x006B6EE0
     // CALL 0x006B6F52: GetAnimation (0x006A2159) non-null, then `RootMotion::Reset`, which is a no-op with no clip
@@ -234,9 +231,7 @@ pub(crate) fn class_set_location(game: &mut Game<'_>, object: u32, area: u32, po
         // no linked area of effect (`MoveLinkedObjects` 0x006969F0, CALL at 0x00697AE3, walks a list only a creature's
         // `AttachToObject` 0x007E64D0 fills).
         if !removed {
-            delivery::through_functions(game, |f| {
-                placement::set_position(f.game.world, f.game.tables(), object, position, true);
-            });
+            placement::set_position(game.world, game.tables, object, position, true);
         } else if let Some(o) = game.world.place_mut(object) {
             o.position = position;
         }
@@ -305,17 +300,11 @@ fn creature_set_location_tail(game: &mut Game<'_>, object: u32, area: u32, posit
         let built = if loading {
             at
         } else {
-            delivery::through_functions(game, |f| {
-                placement::snap_placement_forced(f.game.world, f.game.tables(), object, at)
-            })
+            placement::snap_placement_forced(game.world, game.tables, object, at)
         };
-        let snaps = delivery::through_functions(game, |f| {
-            placement::on_position_changed(f.game.world, f.game.tables(), object, position, built, true)
-        });
+        let snaps = placement::on_position_changed(game.world, game.tables, object, position, built, true);
         let landed = if snaps && !loading {
-            delivery::through_functions(game, |f| {
-                placement::snap_placement(f.game.world, f.game.tables(), object, built)
-            })
+            placement::snap_placement(game.world, game.tables, object, built)
         } else {
             built
         };

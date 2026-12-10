@@ -1,3 +1,4 @@
+use crate::game::Game;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 
@@ -118,32 +119,29 @@ pub enum PerformAbility {
 /// attribute's null test (0x00711BDC) has no case, every creature having its stats; the answer (AL 1 on every path,
 /// 0x00711E3E, 0x00711E68) has no reader, the host calling the order with no message dispatcher.
 pub fn handle_message_perform_ability_message(
-    f: &mut crate::scripting::commands::Functions<'_>,
+    f: &mut Game<'_>,
     ability: i32,
     caster: u32,
     item: u32,
     force_self: bool,
     selected: Option<u32>,
 ) -> PerformAbility {
-    let data = f.game.tables;
-    let row = |column: &str| {
-        data.and_then(|d| d.m2da_int(crate::TABLE_ABILITIES, column, ability, ""))
-            .unwrap_or(0)
-    };
+    let data = f.tables;
+    let row = |column: &str| data.m2da_int(crate::TABLE_ABILITIES, column, ability, "").unwrap_or(0);
     let target_type = row("TargetType");
     if target_type == 0 {
         return PerformAbility::NoTargetType;
     }
-    let is_creature = f.game.world.get(caster).is_some_and(|o| o.kind == ObjectType::Creature);
+    let is_creature = f.world.get(caster).is_some_and(|o| o.kind == ObjectType::Creature);
     if is_creature {
-        let tag = f.game.world.get(item).map_or_default(|o| o.tag.clone());
-        if let Err(refusal) = crate::game::abilities::gate::can_use_ability(&mut f.game, caster, ability, &tag) {
+        let tag = f.world.get(item).map_or_default(|o| o.tag.clone());
+        if let Err(refusal) = crate::game::abilities::gate::can_use_ability(f, caster, ability, &tag) {
             return PerformAbility::Refused(refusal);
         }
     }
-    let w = &*f.game.world;
-    let mode_on = row("UseType") == USE_TYPE_MODE
-        && crate::game::combat::modal::order_sees_mode_on(w, data.unwrap_or(&crate::game::NoTables), caster, ability);
+    let w = &*f.world;
+    let mode_on =
+        row("UseType") == USE_TYPE_MODE && crate::game::combat::modal::order_sees_mode_on(w, data, caster, ability);
     let order = if on_caster(target_type, force_self, mode_on) {
         Order::Use(caster)
     } else {
@@ -169,16 +167,15 @@ pub fn handle_message_perform_ability_message(
 /// mode's input group lets through only the Escape menu (`PopGUIScreenMessage`, input/tables.rs), no screen with an
 /// ability to use.
 pub fn handle_message_perform_ability_message_gui(
-    f: &mut crate::scripting::commands::Functions<'_>,
+    f: &mut Game<'_>,
     in_targeting_mode: bool,
     selected_char: Option<u32>,
 ) -> bool {
     if !in_targeting_mode {
         return false;
     }
-    let selected =
-        selected_char.unwrap_or_else(|| crate::game::party::selection::controlled(f.game.world.party_state()));
-    crate::game::party::selection::select(&mut f.game, selected, false);
+    let selected = selected_char.unwrap_or_else(|| crate::game::party::selection::controlled(f.world.party_state()));
+    crate::game::party::selection::select(f, selected, false);
     true
 }
 

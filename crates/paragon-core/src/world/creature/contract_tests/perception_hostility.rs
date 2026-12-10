@@ -270,7 +270,7 @@ fn a_change_in_an_earlier_turn_is_announced_by_a_later_turn_of_the_same_frame() 
     fn frame<'a>(w: &'a mut World, scripts: Option<&'a mut (dyn crate::scripting::events::Scripts + 'a)>) {
         let mut f = crate::scripting::delivery::functions(w);
         f.game.scripts = scripts;
-        update_creatures(&mut f, 16.0, false, &Sight::default(), &mut |_, _| {});
+        update_creatures(&mut f.game, 16.0, false, &Sight::default(), &mut |_, _| {});
     }
 
     use crate::scripting::machine::{Op, Script};

@@ -17,7 +17,7 @@ impl Functions<'_> {
         // SETQUICKSLOT 0x0066B690 (COMMAND_SETQUICKSLOT 748): the item's tag is popped for more than 3 arguments alone,
         // else it stays the empty string (`CMP argc,3 / JLE` at 0x0066B72A).
         let tag = opt_string(m, args, 4)?;
-        set_quickslot(self, o, slot, ability, &tag, "");
+        set_quickslot(&mut self.game, o, slot, ability, &tag, "");
         Ok(())
     }
 

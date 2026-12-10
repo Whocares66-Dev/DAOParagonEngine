@@ -132,12 +132,12 @@ fn cache_body_bag_appearance_value(world: &mut crate::world::World, bag: u32, cr
 /// `PLC_BonePile_01_0` where it is empty or there is none.
 pub fn get_body_bag_model_name(
     world: &mut crate::world::World,
-    data: Option<&dyn crate::world::game::Data>,
+    data: &dyn crate::world::game::Data,
     bag: u32,
     creature: Option<u32>,
 ) -> String {
     let appearance = cache_body_bag_appearance_value(world, bag, creature);
-    data.and_then(|d| d.m2da_string(crate::TABLE_APPEARANCE, "CorpseModel", appearance, ""))
+    data.m2da_string(crate::TABLE_APPEARANCE, "CorpseModel", appearance, "")
         .filter(|m| !m.is_empty())
         .unwrap_or_else(|| BONE_PILE_MODEL.to_owned())
 }
@@ -153,8 +153,8 @@ const USE_SPOT_EXTRA_RADIUS: f32 = 5.0;
 /// the cached appearance row (`FindTable(2)`, slot 0x24 with the hash 0xB04DB298). The out-float starts at 0.0 (`FLDZ`,
 /// 0x0074CC4D) and the lookup writes it only on a hit, so a missing row, cell or table gives 0.0, not the 0.6
 /// [`crate::game::combat::attack::reach::per_space_of`] falls back to for a creature's own personal space.
-pub fn get_body_bag_personal_space(data: Option<&dyn crate::world::game::Data>, appearance: i32) -> f32 {
-    data.and_then(|d| d.m2da_float(crate::TABLE_APPEARANCE, "PerSpace", appearance, ""))
+pub fn get_body_bag_personal_space(data: &dyn crate::world::game::Data, appearance: i32) -> f32 {
+    data.m2da_float(crate::TABLE_APPEARANCE, "PerSpace", appearance, "")
         .unwrap_or(0.0)
 }
 
@@ -169,11 +169,7 @@ pub fn body_bag_radius(bag_space: f32, personal_space: f32) -> f32 {
 /// (0x0074F2F9..0x0074F324, [`crate::ai::pathfinding::UseRing::circle`]): a body bag holding its creature (+0x664 not
 /// -1) has [`body_bag_radius`] of the creature's PerSpace by the appearance it cached (`GetBodyBagPersonalSpace`
 /// 0x0074CC30 at 0x0074F305), any other placeable [`no_patch_radius`].
-pub fn use_circle_radius(
-    data: Option<&dyn crate::world::game::Data>,
-    target: Option<&Placeable>,
-    personal_space: f32,
-) -> f32 {
+pub fn use_circle_radius(data: &dyn crate::world::game::Data, target: Option<&Placeable>, personal_space: f32) -> f32 {
     match target
         .and_then(|h| h.container.lootable_object.map(|o| o as i32))
         .as_ref()

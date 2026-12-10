@@ -130,7 +130,7 @@ impl World {
             .collect();
         for target in uses {
             if self.get(target).is_some_and(|o| o.kind == ObjectType::Item) {
-                self.with_installed_tables(|f| crate::game::items::inventory::consume_one(&mut f.game, target));
+                self.with_installed_tables(|f| crate::game::items::inventory::consume_one(f, target));
             }
         }
     }
@@ -165,7 +165,7 @@ impl World {
         let place = Vec3::from_array(std::array::from_fn(float));
         self.with_installed_tables(|f| {
             crate::game::commands::script_commands::class_set_location(
-                &mut f.game,
+                f,
                 mover,
                 area,
                 place,
@@ -484,7 +484,7 @@ impl World {
                 Due::Handled => {}
                 Due::AreaOfEffectDestroy(aoe) => {
                     self.with_installed_tables(|f| {
-                        crate::game::combat::aoe::area_of_effect_destroy_event(&mut f.game, aoe);
+                        crate::game::combat::aoe::area_of_effect_destroy_event(f, aoe);
                     });
                 }
                 Due::Script(to, queued) => return Some((to, *queued)),

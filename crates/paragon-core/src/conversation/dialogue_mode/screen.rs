@@ -82,7 +82,7 @@ pub(in crate::conversation) fn begin_conversation(
             EntryStep::StopControlled => screen.entry_acts.push((controlled, step)),
             // The owner's `ClearAllCommands` with the install's tables, its end's work inside the call.
             EntryStep::ClearCommands => talk.scripts.with_game(world, &mut |game| {
-                let tables = game.tables();
+                let tables = game.tables;
                 game.world.clear_all_commands(tables, owner);
             }),
             _ => screen.entry_acts.push((owner, step)),

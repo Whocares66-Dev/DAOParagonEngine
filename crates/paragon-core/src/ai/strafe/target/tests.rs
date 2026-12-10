@@ -39,13 +39,13 @@ fn spaces(offset: Option<f32>) -> crate::test_support::TableRows {
 /// [`within_approach_range`] of `me` with the game's own tables.
 fn ask(w: &mut World, me: u32, point: Vec3, check_facing: bool, has_target: bool) -> Option<u32> {
     let f = crate::scripting::delivery::functions(w);
-    within_approach_range(f.game.world, f.game.tables(), me, point, check_facing, has_target)
+    within_approach_range(f.game.world, f.game.tables, me, point, check_facing, has_target)
 }
 
 /// [`within_approach_range`] of the hero with `data` for tables and every creature's rings made.
 fn asked(w: &mut World, data: &dyn crate::world::game::Data, hero: u32, point: Vec3, facing: bool) -> Option<u32> {
     let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = Some(data);
+    f.game.tables = data;
     // Every creature's rings as its model's build makes them, centred where it stands now (the client update's).
     let ecs = f.game.world.ecs_mut();
     let mut query = ecs.query::<(
@@ -55,9 +55,9 @@ fn asked(w: &mut World, data: &dyn crate::world::game::Data, hero: u32, point: V
     let mut creatures: Vec<_> = query.iter(ecs).map(|(id, _)| id.0).collect();
     creatures.sort_unstable();
     for id in creatures {
-        crate::game::combat::melee_ring::create_melee_rings(f.game.world, f.game.tables(), id);
+        crate::game::combat::melee_ring::create_melee_rings(f.game.world, f.game.tables, id);
     }
-    within_approach_range(f.game.world, f.game.tables(), hero, point, facing, false)
+    within_approach_range(f.game.world, f.game.tables, hero, point, facing, false)
 }
 
 #[test]

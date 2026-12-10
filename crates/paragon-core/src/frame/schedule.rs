@@ -1,7 +1,7 @@
 //! The frame's declared order and its walk between host parts.
 
 use super::{CreatureHost, HostPart, Pass, update_step};
-use crate::scripting::commands::Functions;
+use crate::game::Game;
 use crate::scripting::events::Dispatched;
 use crate::world::World;
 use crate::world::objects::plot_actions::update_module;
@@ -89,20 +89,20 @@ pub const FRAME: [Declared; 8] = [
 /// client update runs this frame ([`World::client_secs`]): the cooldowns' tick (`TickCooldowns` 0x0071CA70), the shown
 /// corpses' decay (0x006BD58C), the melee rings' centres (0x006BD5F4), the quickbar's step and rebuild (0x006BD6B0,
 /// 0x006BD6BE). The drain after it so reads them as this frame's pass left them.
-pub fn client_parts(f: &mut Functions<'_>, seconds: f32) {
-    crate::world::properties::tick_cooldowns(f.game.world, seconds); // TickCooldowns 0x0071CA70
-    crate::game::combat::decay::decay_corpses_shown(&mut f.game, seconds); // 0x006BD58C
-    crate::game::combat::melee_ring::update_melee_ring_centres_shown(f.game.world, seconds); // 0x006BD5F4
+pub fn client_parts(f: &mut Game<'_>, seconds: f32) {
+    crate::world::properties::tick_cooldowns(f.world, seconds); // TickCooldowns 0x0071CA70
+    crate::game::combat::decay::decay_corpses_shown(f, seconds); // 0x006BD58C
+    crate::game::combat::melee_ring::update_melee_ring_centres_shown(f.world, seconds); // 0x006BD5F4
     crate::gui::quickbar::update_quickbars_in_client_update(f, seconds); // 0x006BD6B0, 0x006BD6BE
 }
 
 /// The AI events' drain (`AIMaster::Update` 0x0064AF00, the first call of `World_Update` at 0x0064B047;
 /// [`crate::scripting::events::dispatch_budgeted`], which asks its own gate) over the call's scripts and tables, what
 /// it ran added to `done`.
-pub fn drain(f: &mut Functions<'_>, done: &mut Dispatched) {
-    let tables = f.game.tables;
-    let world = &mut *f.game.world;
-    let drained = match f.game.scripts.as_deref_mut() {
+pub fn drain(game: &mut Game<'_>, done: &mut Dispatched) {
+    let tables = game.tables;
+    let world = &mut *game.world;
+    let drained = match game.scripts.as_deref_mut() {
         Some(scripts) => crate::scripting::events::dispatch_budgeted(world, scripts, tables),
         None => crate::scripting::events::dispatch_budgeted(world, &mut crate::scripting::delivery::NoScripts, tables),
     };
@@ -112,11 +112,11 @@ pub fn drain(f: &mut Functions<'_>, done: &mut Dispatched) {
 /// Core's part of the mode's update (the mode's slot +0x20, CALL at 0x00641FEA): the explore mode lets a colour fade go
 /// (`GameModeExplore::Update` 0x00712F90, 0x0071318F; combat's update is the explore mode's), and `GameMode::Update`
 /// (0x00694640) updates the module where the mode allows (0x006946B9, [`update_module`]).
-pub fn mode_update(f: &mut Functions<'_>, seconds: f32) {
-    if f.game.world.game_mode_controller().mode().is_explore_or_combat() {
-        f.game.world.frame_effects_mut().explore_colour_fade(seconds);
+pub fn mode_update(game: &mut Game<'_>, seconds: f32) {
+    if game.world.game_mode_controller().mode().is_explore_or_combat() {
+        game.world.frame_effects_mut().explore_colour_fade(seconds);
     }
-    update_module(&mut f.game, seconds);
+    update_module(game, seconds);
 }
 
 /// One frame as it is walked: where it stands in [`FRAME`], whether its mode runs the world, its seconds, and the
@@ -166,7 +166,7 @@ impl FrameRun {
 
     /// Core's steps over the game, in [`FRAME`]'s order, up to the next part only the host runs, which it answers; none
     /// once the frame is over. What their scripts ran is added to `done`.
-    pub fn next(&mut self, f: &mut Functions<'_>, host: &dyn CreatureHost, done: &mut Dispatched) -> Option<HostPart> {
+    pub fn next(&mut self, f: &mut Game<'_>, host: &dyn CreatureHost, done: &mut Dispatched) -> Option<HostPart> {
         loop {
             if let Some(pass) = &mut self.pass {
                 if let Some(part) = pass.next(f, host, done) {
@@ -186,7 +186,7 @@ impl FrameRun {
                 Step::ClientParts => client_parts(f, self.seconds),
                 Step::Drain => drain(f, done),
                 Step::Objects => {
-                    let mode = f.game.world.game_mode_controller().mode();
+                    let mode = f.world.game_mode_controller().mode();
                     let ms = self.seconds * crate::ai::ai_slice::MS_PER_SECOND;
                     // The loading mode's pass serves all (0x0064B0C0); perception stops in a conversation, whose mode
                     // does not perceive (slot +0x4C), the creature trees rebuilt all the same (0x0064B05F).
@@ -209,17 +209,17 @@ impl FrameRun {
 /// A whole frame for a host whose parts need only the game (a test, a tool, the flows' scene): [`FrameRun`] walked over
 /// `f`, each host part handed to `part` with the game, `modes` the switch's host. Answers what the frame's scripts ran.
 pub fn walk_frame(
-    f: &mut Functions<'_>,
+    game: &mut Game<'_>,
     modes: &mut dyn crate::game_modes::game_mode_controller::FrameHost,
     elapsed: f64,
     seconds: f32,
     host: &dyn CreatureHost,
-    part: &mut dyn FnMut(&mut Functions<'_>, HostPart),
+    part: &mut dyn FnMut(&mut Game<'_>, HostPart),
 ) -> Dispatched {
     let mut done = Dispatched::default();
-    let mut run = FrameRun::begin(f.game.world, modes, elapsed, seconds);
-    while let Some(p) = run.next(f, host, &mut done) {
-        part(f, p);
+    let mut run = FrameRun::begin(game.world, modes, elapsed, seconds);
+    while let Some(p) = run.next(game, host, &mut done) {
+        part(game, p);
     }
     done
 }

@@ -837,7 +837,7 @@ fn a_ground_approach_checks_line_of_sight_to_the_grounded_point_when_flag_7_is_s
             blind: false,
             ..Recorded::default()
         };
-        let mut game = Game::new(&mut world, None, None);
+        let mut game = Game::bare(&mut world);
         assert_eq!(state.approach_run(&mut game, &mut host, caster), Answer::Done);
         assert!(!host.asked.contains(&"walk"), "visible point in range arrives at once");
     }
@@ -850,7 +850,7 @@ fn a_ground_approach_checks_line_of_sight_to_the_grounded_point_when_flag_7_is_s
             blind: true,
             ..Recorded::default()
         };
-        let mut game = Game::new(&mut world, None, None);
+        let mut game = Game::bare(&mut world);
         // Run 1: band starts at 2.0, cut by 1.0 to 1.0 (> 0.6 personal space) -> keeps walking.
         assert_eq!(state.approach_run(&mut game, &mut host, caster), Answer::GoingOn);
         assert!(host.asked.contains(&"walk"), "occluded point in range walks on");
@@ -875,7 +875,7 @@ fn a_ground_approach_checks_line_of_sight_to_the_grounded_point_when_flag_7_is_s
             walk_ends: Some(BARRED),
             ..Recorded::default()
         };
-        let mut game = Game::new(&mut world, None, None);
+        let mut game = Game::bare(&mut world);
         assert_eq!(
             state.approach_run(&mut game, &mut host, caster),
             Answer::Failed(BARRED),
@@ -899,7 +899,7 @@ fn a_ground_approach_checks_line_of_sight_to_the_grounded_point_when_flag_7_is_s
             blind: true,
             ..Recorded::default()
         };
-        let mut game = Game::new(&mut world, None, None);
+        let mut game = Game::bare(&mut world);
         assert_eq!(state.approach_run(&mut game, &mut host, caster), Answer::Done);
         assert!(!host.asked.contains(&"walk"));
 
@@ -910,7 +910,7 @@ fn a_ground_approach_checks_line_of_sight_to_the_grounded_point_when_flag_7_is_s
             walk_ends: Some(-9),
             ..Recorded::default()
         };
-        let mut game = Game::new(&mut world, None, None);
+        let mut game = Game::bare(&mut world);
         assert_eq!(state.approach_run(&mut game, &mut host, caster), Answer::Failed(-9));
     }
 
@@ -930,7 +930,7 @@ fn a_ground_approach_checks_line_of_sight_to_the_grounded_point_when_flag_7_is_s
             blind: true,
             ..Recorded::default()
         };
-        let mut game = Game::new(&mut world, None, None);
+        let mut game = Game::bare(&mut world);
         assert_eq!(state.approach_run(&mut game, &mut host, caster), Answer::Done);
         assert!(!host.asked.contains(&"walk"));
 
@@ -940,7 +940,7 @@ fn a_ground_approach_checks_line_of_sight_to_the_grounded_point_when_flag_7_is_s
             blind: true,
             ..Recorded::default()
         };
-        let mut game = Game::new(&mut world, None, None);
+        let mut game = Game::bare(&mut world);
         assert_eq!(state.approach_run(&mut game, &mut host, caster), Answer::GoingOn);
         assert!(host.asked.contains(&"walk"));
     }
@@ -957,7 +957,7 @@ fn a_ground_approach_checks_line_of_sight_to_the_grounded_point_when_flag_7_is_s
         let (caster, mut state) = ground_state(&mut world, proj_row, 8.0, Vec3::new(4.0, 0.0, 9.0));
         let ground = GroundAt(2.5);
         let mut host = Recorded::default();
-        let mut game = Game::new(&mut world, Some(&ground), None);
+        let mut game = Game::new(&mut world, &ground, None);
         assert_eq!(state.approach_run(&mut game, &mut host, caster), Answer::Done);
         let ray = host.last_point_ray.get().expect("point_sight called");
         assert_eq!(ray.end, Vec3::new(4.0, 0.0, 2.5));

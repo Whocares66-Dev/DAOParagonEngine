@@ -237,7 +237,7 @@ fn apply_bands(In(update): In<LodUpdate>, world: &mut World, mut classifier: Loc
                 }
                 _ => 0.0,
             };
-            let door = paragon_core::world::objects::door::is_door(w, None, id);
+            let door = paragon_core::world::objects::door::is_door(w, &paragon_core::game::NO_TABLES, id);
             list.push(Candidate {
                 id,
                 distance: paragon_core::game::performing::band_distance(w, id, eye, position, size, door),

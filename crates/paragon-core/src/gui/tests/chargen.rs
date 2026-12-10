@@ -69,7 +69,7 @@ fn start_char_gen_run(
     let script = Arc::new(Script::assemble("test", ops));
     let mut functions = crate::scripting::delivery::functions(w);
     functions.game.scripts = Some(&mut scripts);
-    functions.game.tables = data;
+    functions.game.tables = data.unwrap_or(&crate::game::NO_TABLES);
     let result = Machine::default().run(&script, &mut functions);
     let log = functions
         .game

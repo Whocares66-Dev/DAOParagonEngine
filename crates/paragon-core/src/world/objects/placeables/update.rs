@@ -28,7 +28,7 @@ const TURN_DONE: f32 = 1e-6;
 /// (+0x63C) that is not above 0 (0x0074CEF0, unordered too), the turn ends on the target itself; else the placeable
 /// turns by the rate times `dt`, no further than the angle left (0x0074CEFB), the way of its sign (0x0074CF1D). The
 /// facing is set (`SetOrientation`) on every update that is turning.
-pub fn placeable_update_turn(world: &mut World, data: Option<&dyn Data>, o: u32, dt: f32) {
+pub fn placeable_update_turn(world: &mut World, data: &dyn Data, o: u32, dt: f32) {
     if world.get(o).is_none_or(|p| p.kind != ObjectType::Placeable) {
         return;
     }

@@ -3,12 +3,12 @@
 use super::super::{ATTACK_SWING, AttackOrder, SWING_SECONDS, SwingState, aim_wait_failure};
 use super::ranged::{advance_projectile, shoot};
 use super::{AttackHost, fail};
+use crate::game::Game;
 use crate::game::carrier::Blend;
 use crate::game::carry_out::sub_actions::Answer;
 use crate::game::combat::attack::attack_record::Swing;
 use crate::game::commands::{SUBACTION_SHOT, SUBACTION_SWING, SUBACTION_TURN_ATTACK};
 use crate::game::sync::Placement;
-use crate::scripting::commands::Functions;
 
 /// Which blow a strike step deals.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,7 +73,7 @@ impl StrikeKind {
 /// result taken, then the swing's clip, the shot's plan or the side clip), its later ones carry it on until its time is
 /// out. Its length, milliseconds, is written for a save (`SubAction` +0x14).
 pub(crate) fn strike_run(
-    f: &mut Functions<'_>,
+    f: &mut Game<'_>,
     host: &mut dyn AttackHost,
     object: u32,
     step: &mut Strike,
@@ -90,7 +90,7 @@ pub(crate) fn strike_run(
                 // 0x007A8820, its flags' bit 4 -8 at 0x007A8830, then the target gone or dead -7 at 0x007A888A;
                 // `ShotPending` 0x007A6490: -3, -8, -7): no test of the target is made ahead of it here.
                 let ranged = step.kind == StrikeKind::Shot;
-                match crate::game::combat::attack::swing::attack_pending(&mut f.game, object, target, ranged) {
+                match crate::game::combat::attack::swing::attack_pending(f, object, target, ranged) {
                     Err(status) => Err(status),
                     Ok(swing) if ranged => Ok(shoot(f, host, object, target, swing)),
                     Ok(swing) => melee_swing(f, host, object, target, swing),
@@ -110,9 +110,9 @@ pub(crate) fn strike_run(
     // A shot's aim wait, each run until it is over (`CSSubActionHandler::AimWait` 0x007A2410): the cone is measured
     // from the shooter's orientation vector. An attack keeps no point to aim at beside its target.
     if s.aim_wait.is_some_and(|(from, to)| now >= from && now < to) {
-        let ray = crate::game::combat::attack::line_of_sight::attack_sight_ray(&mut f.game, object, target);
+        let ray = crate::game::combat::attack::line_of_sight::attack_sight_ray(f, object, target);
         let failure = aim_wait_failure(
-            f.game.world,
+            f.world,
             object,
             target,
             None,
@@ -129,8 +129,7 @@ pub(crate) fn strike_run(
     // The swing's later runs (`CSSubActionHandler::Swing` 0x007A87C0) test the attacker first, as its first did: dead
     // (-1, 0x007A8820) or its effects' bit 4 (-8, 0x007A8830), before the wait (0x007A8867), so no blow left lands.
     if step.kind == StrikeKind::Swing
-        && let Some(status) =
-            crate::game::combat::attack::swing::swing_run_failure(f.game.world, f.game.tables(), object)
+        && let Some(status) = crate::game::combat::attack::swing::swing_run_failure(f.world, f.tables, object)
     {
         return fail(host, object, status);
     }
@@ -141,11 +140,11 @@ pub(crate) fn strike_run(
 /// time. A melee swing's blows and its target's evade are not struck here: they are its clip's impact and reaction
 /// events, handed out in the client pass (`animation/clip_events.rs`). A shot's blow is its arrow's, landed when it
 /// arrives (`CProjectile::Arrive` 0x007E90B0), after the command if need be.
-fn swinging(f: &mut Functions<'_>, host: &mut dyn AttackHost, object: u32, target: u32, s: &mut SwingState) -> Answer {
+fn swinging(game: &mut Game<'_>, host: &mut dyn AttackHost, object: u32, target: u32, s: &mut SwingState) -> Answer {
     let now = host.now();
     // A shot's clips' events are the animation's: they do not advance while the creature is out of the scene (the band
     // pass's show distance), so they wait for its return, while the command's own time goes on.
-    s.wait_for_scene(crate::world::objects::scene::away(f.game.world, object));
+    s.wait_for_scene(crate::world::objects::scene::away(game.world, object));
     while let Some(&(at, row, repeat, blend)) = s.steps.first()
         && now >= at
     {
@@ -153,7 +152,7 @@ fn swinging(f: &mut Functions<'_>, host: &mut dyn AttackHost, object: u32, targe
         host.play(row, repeat, blend);
     }
 
-    advance_projectile(f, host, object, target, s, now);
+    advance_projectile(game, host, object, target, s, now);
     if now >= s.until {
         host.say(format!("{now:.2} s: object {object}'s blow at {target} is over"));
         return Answer::Done;
@@ -170,14 +169,14 @@ fn swinging(f: &mut Functions<'_>, host: &mut dyn AttackHost, object: u32, targe
 /// `AnimationStepLength` (0x006957A0, `PlayAnimation` 0x007A4390 with flags 3 and 4 clear: the clip and what it runs on
 /// into up to the first loop).
 fn pending_turn(
-    f: &mut Functions<'_>,
+    f: &mut Game<'_>,
     host: &mut dyn AttackHost,
     object: u32,
     target: u32,
 ) -> Result<Option<SwingState>, i32> {
     let now = host.now();
-    let turn = crate::game::combat::attack::turn_toward::attack_pending_turn(&mut f.game, object, target)?;
-    let swing = f.game.world.creature(object).map_or_else(Swing::default, |o| Swing {
+    let turn = crate::game::combat::attack::turn_toward::attack_pending_turn(f, object, target)?;
+    let swing = f.world.creature(object).map_or_else(Swing::default, |o| Swing {
         hands: o.attack.hands,
         left: false,
     });
@@ -186,7 +185,7 @@ fn pending_turn(
         // `HasAnimName` test), the command fails.
         return Err(crate::game::combat::attack::swing::PLAY_REFUSED);
     }
-    let seconds = host.step_seconds(f.game.world, object, turn.clip);
+    let seconds = host.step_seconds(f.world, object, turn.clip);
     // Sub-action 37's play at its default rate (int 7 unset: 2.5, `PlayAnimation` 0x007A4390), the usual blend.
     host.play(turn.clip, false, Blend::Usual);
     host.placed(
@@ -212,7 +211,7 @@ fn pending_turn(
         steps: Vec::new(),
         aim_wait: None,
         shot: None,
-        away: crate::world::objects::scene::away(f.game.world, object),
+        away: crate::world::objects::scene::away(f.world, object),
     }))
 }
 
@@ -223,7 +222,7 @@ fn pending_turn(
 /// ([`crate::game::combat::attack::swing::swing_lunge`]), whose ring with no room fails the swing -5 with its clip
 /// begun.
 pub(super) fn melee_swing(
-    f: &mut Functions<'_>,
+    f: &mut Game<'_>,
     host: &mut dyn AttackHost,
     object: u32,
     target: u32,
@@ -233,15 +232,13 @@ pub(super) fn melee_swing(
     // GetSwingResults reads the creature's weapon style as it is now (GetWeaponStyle 0x006A3C30), not the one its
     // figure was built with: a creature that switched weapon sets swings as the set it holds. A bare model, with
     // nothing equipped in the world, is taken in the style it was built in.
-    let armed = f.game.world.holdings(object).is_some_and(|h| !h.equipped.is_empty());
+    let armed = f.world.holdings(object).is_some_and(|h| !h.equipped.is_empty());
     let style = f
-        .game
         .world
         .get(object)
         .map_or(crate::game::combat::combat_data::WeaponStyle::None, |_| {
             if armed {
-                f.game
-                    .world
+                f.world
                     .creature(object)
                     .map_or(crate::game::combat::combat_data::WeaponStyle::None, |c| {
                         c.combat.weapon_style()
@@ -252,7 +249,7 @@ pub(super) fn melee_swing(
                 crate::game::combat::combat_data::WeaponStyle::None
             }
         });
-    let forced = crate::game::combat::attack::swing::forced_result(f.game.world, object);
+    let forced = crate::game::combat::attack::swing::forced_result(f.world, object);
     let (result, mask) = crate::game::combat::attack::swing::swing_key(&swing, forced, style);
     if result == 0 {
         // No animation, +0x14 = 0 and flag 0 left clear: `RemainingMs` < 1 answers 1 at once (0x007A8A7F ->
@@ -264,21 +261,17 @@ pub(super) fn melee_swing(
     }
     // The row of table 104 for the merged result and the hands that struck, never the attacker's last for that key
     // (`PickNonRepeating` 0x00A3AFE0, the call at 0x007A8A2D).
-    let tables = f.game.tables();
+    let tables = f.tables;
     // The picker is held across the pick, which draws from the world's randoms.
-    let mut swing_rows = std::mem::take(f.game.world.swing_rows_mut());
-    let row = swing_rows.pick(tables, object, result, mask, f.game.world.random_mut());
-    *f.game.world.swing_rows_mut() = swing_rows;
+    let mut swing_rows = std::mem::take(f.world.swing_rows_mut());
+    let row = swing_rows.pick(tables, object, result, mask, f.world.random_mut());
+    *f.world.swing_rows_mut() = swing_rows;
     // `HasAnimation(row)` else Attack v1 (0x006A41A0).
     let row = if host.clip(row).is_some() { row } else { ATTACK_SWING };
     let clip = host.clip(row);
     // Its time, speed and fade in, as the swing's play call works them out (0x006A41A0,
     // [`crate::game::combat::attack::swing::swing_timing`]).
-    let duration = f
-        .game
-        .world
-        .creature(object)
-        .map_or(0, |o| o.combat.attack_duration_ms());
+    let duration = f.world.creature(object).map_or(0, |o| o.combat.attack_duration_ms());
     let timing = crate::game::combat::attack::swing::swing_timing(duration, clip, SWING_SECONDS);
     let (seconds, speed) = (timing.seconds, timing.speed);
     match clip {
@@ -292,8 +285,8 @@ pub(super) fn melee_swing(
         position: place,
         orientation,
         ..
-    }) = f.game.world.place(object)
-        && let Some(c) = f.game.world.creature_mut(object)
+    }) = f.world.place(object)
+        && let Some(c) = f.world.creature_mut(object)
     {
         c.root_motion.play(None, place, orientation, speed);
     }
@@ -301,8 +294,8 @@ pub(super) fn melee_swing(
     // attacker's ring place, fitted with the attacker's own personal space (the 0.0 the swing pushes is never read,
     // 0x006A8F47).
     if seconds > 0.0 {
-        let tables = f.game.tables();
-        let lunge = crate::game::combat::melee_ring::with_own_stamp_lifted(f.game.world, object, |world| {
+        let tables = f.tables;
+        let lunge = crate::game::combat::melee_ring::with_own_stamp_lifted(f.world, object, |world| {
             crate::game::combat::attack::swing::swing_lunge(
                 world,
                 tables,
@@ -329,6 +322,6 @@ pub(super) fn melee_swing(
         steps: Vec::new(),
         aim_wait: None,
         shot: None,
-        away: crate::world::objects::scene::away(f.game.world, object),
+        away: crate::world::objects::scene::away(f.world, object),
     }))
 }

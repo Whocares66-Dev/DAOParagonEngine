@@ -166,7 +166,7 @@ impl Command for FinishedAnimations {
         let data = crate::scripting::install_data::InstallData::new(&self.install, None);
         let rules = paragon_core::world::World::from_ecs_mut(world);
         for id in self.ids {
-            paragon_core::world::objects::placeable::placeable_animation_done(rules, Some(&data), id);
+            paragon_core::world::objects::placeable::placeable_animation_done(rules, &data, id);
         }
     }
 }

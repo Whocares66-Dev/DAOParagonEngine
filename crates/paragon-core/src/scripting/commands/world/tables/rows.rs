@@ -9,7 +9,7 @@ impl Functions<'_> {
         let table = m.pop_int()?;
         // GetM2DARows 11: the string is popped only for more than 1 argument (0x00654A46).
         let file = (args >= 2).then(|| m.pop_string()).transpose()?;
-        let rows = by_script::rows(self.game.tables(), table, file.as_deref().unwrap_or_default());
+        let rows = by_script::rows(self.game.tables, table, file.as_deref().unwrap_or_default());
         m.push(Value::Int(rows.unwrap_or(0)));
         Ok(())
     }
@@ -30,7 +30,7 @@ impl Functions<'_> {
         // GETM2DAROWIDFROMROWINDEX 0x006543B0: the file name is popped for more than 2 arguments alone (`0065441f CMP
         // argc,0x2 / JLE`), else it stays the empty name (constructed at 0x0065441A).
         let file = (args >= 3).then(|| m.pop_string()).transpose()?;
-        let id = by_script::row_id(self.game.tables(), table, index, file.as_deref().unwrap_or_default());
+        let id = by_script::row_id(self.game.tables, table, index, file.as_deref().unwrap_or_default());
         m.push(Value::Int(id.unwrap_or(-1)));
         Ok(())
     }

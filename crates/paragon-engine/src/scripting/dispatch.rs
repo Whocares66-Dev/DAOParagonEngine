@@ -45,17 +45,14 @@ pub(crate) struct InstallHost {
 impl paragon_core::scripting::delivery::ScriptHost for InstallHost {
     fn with(
         &self,
-        run: &mut dyn FnMut(
-            &mut dyn paragon_core::scripting::events::Scripts,
-            Option<&dyn paragon_core::world::game::Data>,
-        ),
+        run: &mut dyn FnMut(&mut dyn paragon_core::scripting::events::Scripts, &dyn paragon_core::world::game::Data),
     ) {
         let mut scripts = InstallScripts {
             install: &self.install,
             cache: &self.cache.0,
         };
         let data = InstallData::new(&self.install, self.talks.as_ref());
-        run(&mut scripts, Some(&data));
+        run(&mut scripts, &data);
     }
 }
 
@@ -105,7 +102,7 @@ pub(crate) fn run_now_in(
     let data = InstallData::new(install, talks);
     let mut functions = paragon_core::scripting::delivery::functions(world);
     functions.game.scripts = Some(&mut scripts);
-    functions.game.tables = Some(&data);
+    functions.game.tables = &data;
     let mut machine = paragon_core::scripting::machine::Machine::default();
     machine.caller = caller;
     let result = machine.run(&script, &mut functions);
@@ -167,7 +164,7 @@ pub fn event_now_with(
     let data = InstallData::new(install, talks);
     let mut functions = paragon_core::scripting::delivery::functions(world);
     functions.game.scripts = Some(&mut scripts);
-    functions.game.tables = Some(&data);
+    functions.game.tables = &data;
     let result = paragon_core::scripting::events::run_event(&mut functions, &script, target, event);
     let log = functions.game.take_printed();
     result.map_err(|e| e.to_string())?;
@@ -219,7 +216,7 @@ pub(crate) fn with_world_functions<T>(
     let data = InstallData::new(install, talks);
     let mut functions = paragon_core::scripting::delivery::functions(world);
     functions.game.scripts = Some(&mut scripts);
-    functions.game.tables = Some(&data);
+    functions.game.tables = &data;
     let answer = call(&mut functions);
     for line in functions.game.take_printed() {
         info!("script: {line}");
@@ -279,7 +276,7 @@ pub(crate) fn exit_area(world: &mut bevy::ecs::world::World) {
             cache: &cache.0,
         };
         let data = InstallData::new(install, talks);
-        paragon_core::scripting::events::controlled_exits_area(rules, &mut scripts, Some(&data))
+        paragon_core::scripting::events::controlled_exits_area(rules, &mut scripts, &data)
     }) else {
         return;
     };

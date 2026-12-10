@@ -180,8 +180,8 @@ pub(crate) fn call_counted(w: &mut World, caller: u32, command: u16, cells: &[Va
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     machine.caller = caller;
-    w.with_installed_tables(|f| {
-        machine.run(&script, f).unwrap();
+    w.with_installed_tables(|game| {
+        crate::scripting::delivery::nested(game, None, |f| machine.run(&script, f)).unwrap();
     });
     machine.stack().to_vec()
 }
@@ -750,14 +750,10 @@ impl<S: crate::scripting::events::Scripts> Installed<S> {
 }
 
 impl<S: crate::scripting::events::Scripts + Send> crate::scripting::delivery::ScriptHost for Installed<S> {
-    fn with(
-        &self,
-        run: &mut dyn FnMut(&mut dyn crate::scripting::events::Scripts, Option<&dyn crate::world::game::Data>),
-    ) {
-        let data: Option<&dyn crate::world::game::Data> = match self.data {
-            Some(data) => Some(data),
-            None => None,
-        };
+    fn with(&self, run: &mut dyn FnMut(&mut dyn crate::scripting::events::Scripts, &dyn crate::world::game::Data)) {
+        let data = self
+            .data
+            .map_or(&crate::game::NO_TABLES as &dyn crate::world::game::Data, |data| data);
         run(&mut EachLoad(&self.scripts), data);
     }
 }
@@ -945,7 +941,7 @@ pub(crate) fn call_with_data(
     let mut machine = Machine::default();
     machine.caller = caller;
     let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = data;
+    f.game.tables = data.unwrap_or(&crate::game::NO_TABLES);
     let ran = machine.run(&script, &mut f);
     (ran, machine.stack().to_vec())
 }

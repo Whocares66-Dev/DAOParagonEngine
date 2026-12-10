@@ -14,8 +14,8 @@ fn the_direction_aims_at_the_rings_centre_0x00a637bc() {
     let (mut w, hero, foe) = fight(Vec3::new(4.0, 3.0, 0.0));
     w.place_mut(foe).unwrap().orientation = Vec3::new(-1.0, 0.0, 0.0);
     let mut f = crate::scripting::delivery::functions(&mut w);
-    f.game.tables = Some(&data);
-    crate::game::combat::melee_ring::create_melee_rings(f.game.world, f.game.tables(), foe);
+    f.game.tables = &data;
+    crate::game::combat::melee_ring::create_melee_rings(f.game.world, f.game.tables, foe);
     let from = Vec3::new(0.7, 0.0, 0.0);
     let aim = aim_point(f.game.world, foe, from);
     assert!(near(aim, Vec3::new(3.7, 3.0, 0.0)), "{aim:?}");
@@ -37,7 +37,7 @@ fn a_target_with_no_usable_ring_is_aimed_at_its_position_0x006a4ea0() {
     let (mut w, _, foe) = fight(Vec3::new(4.0, 0.0, 0.0));
     w.place_mut(foe).unwrap().orientation = Vec3::new(-1.0, 0.0, 0.0);
     let mut f = crate::scripting::delivery::functions(&mut w);
-    f.game.tables = Some(&data);
+    f.game.tables = &data;
     assert_eq!(aim_point(f.game.world, foe, Vec3::ZERO), Vec3::new(4.0, 0.0, 0.0));
 }
 
@@ -51,7 +51,7 @@ fn a_placeable_target_is_aimed_at_by_its_own_slot_29_0x00a637bc() {
     let chest = chest(&mut w, hero, Vec3::new(0.0, 4.0, 0.0));
     w.place_mut(chest).unwrap().orientation = Vec3::new(0.0, -1.0, 0.0);
     let mut f = crate::scripting::delivery::functions(&mut w);
-    f.game.tables = Some(&data);
+    f.game.tables = &data;
     let aim = aim_point(f.game.world, chest, Vec3::ZERO);
     assert_eq!(aim, Vec3::new(0.0, 4.0, 0.0));
     assert_eq!(direction_to_target(Vec3::ZERO, aim), Vec3::new(0.0, 1.0, 0.0));

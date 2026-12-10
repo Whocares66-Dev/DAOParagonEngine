@@ -670,8 +670,8 @@ fn outside_explore_the_cursors_slot_keeps_what_explore_left() {
 struct Talkers(Vec<u32>);
 
 impl crate::gui::explore_actions::ActionHost for Talkers {
-    fn data(&self) -> Option<&dyn crate::world::game::Data> {
-        None
+    fn data(&self) -> &dyn crate::world::game::Data {
+        &crate::game::NO_TABLES
     }
     fn has_conversation(&self, creature: u32) -> bool {
         self.0.contains(&creature)
@@ -853,7 +853,7 @@ fn for_two_seconds_after_a_cutscene_escape_opens_no_menu() {
     w.switch_input_mode(GameMode::Cutscene, GameMode::Explore);
     assert!(!w.input().modes.allows_text(menu));
     let second =
-        |w: &mut World| super::explore::update_explore_input(&mut crate::scripting::delivery::functions(w), 1.0);
+        |w: &mut World| super::explore::update_explore_input(&mut crate::scripting::delivery::functions(w).game, 1.0);
     second(&mut w);
     assert!(!w.input().modes.allows_text(menu));
     second(&mut w);

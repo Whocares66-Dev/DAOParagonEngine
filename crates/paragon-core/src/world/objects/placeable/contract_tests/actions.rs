@@ -60,7 +60,7 @@ fn a_placeables_action_is_its_states_row_and_no_destroy_while_plot() {
         }
         let data: Option<&dyn Data> = if case.rules { Some(&actions) } else { None };
         assert_eq!(
-            [0, 1].map(|n| placeable_action(&w, data, p, n)),
+            [0, 1].map(|n| placeable_action(&w, data.unwrap_or(&crate::game::NO_TABLES), p, n)),
             case.actions,
             "{}",
             case.name
@@ -216,7 +216,7 @@ fn a_rows_result_is_its_first_matching_actions_success() {
     let two = rows()
         .state(crate::test_support::ANY, 0, ROW)
         .state(crate::test_support::ANY, 1, ROW);
-    let result = |state| state_row(&w, Some(&two), p, Some(state)).and_then(|r| r.result_of(1, false));
+    let result = |state| state_row(&w, &two, p, Some(state)).and_then(|r| r.result_of(1, false));
     assert_eq!([0, 1, 2, -1].map(result), [Some(2), Some(2), None, None]);
 }
 
@@ -537,7 +537,7 @@ fn an_unlock_is_enabled_by_the_rogue_on_a_light_lock_or_by_the_key() {
             tagged_item(&mut w, creature, tag);
         }
         assert_eq!(
-            can_perform_placeable_action(&mut w, None, creature, chest, case.action),
+            can_perform_placeable_action(&mut w, &crate::game::NO_TABLES, creature, chest, case.action),
             case.enabled,
             "{}",
             case.name
@@ -557,7 +557,7 @@ fn the_unlocks_answer_makes_the_labels_disabled_or_enabled() {
     w.placeable_mut(chest).unwrap().lock.key.name = "key".into();
     assert!(!can_perform_placeable_action(
         &mut w,
-        Some(&UnlockLabels),
+        &UnlockLabels,
         creature,
         chest,
         UNLOCK
@@ -566,7 +566,7 @@ fn the_unlocks_answer_makes_the_labels_disabled_or_enabled() {
     tagged_item(&mut w, creature, "key");
     assert!(can_perform_placeable_action(
         &mut w,
-        Some(&UnlockLabels),
+        &UnlockLabels,
         creature,
         chest,
         UNLOCK

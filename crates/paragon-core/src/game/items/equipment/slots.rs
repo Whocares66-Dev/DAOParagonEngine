@@ -55,7 +55,7 @@ pub(crate) fn can_equip_item_in_slot(game: &mut Game<'_>, creature: u32, item: u
         return EQUIP_NO;
     };
     {
-        let mask = bitm_base::equippable_slots(game.tables(), base);
+        let mask = bitm_base::equippable_slots(game.tables, base);
         // `SHL EDX, CL` (0x006AF660) takes the low five bits of the count, as `wrapping_shl` does.
         if (mask as u32) & 1u32.wrapping_shl(slot as u32) == 0 {
             return EQUIP_NO;
@@ -68,13 +68,13 @@ pub(crate) fn can_equip_item_in_slot(game: &mut Game<'_>, creature: u32, item: u
             .and_then(|&i| game.world.item(i))
             .is_some_and(|i| i.irremovable)
     };
-    if irremovable(slot) || (two_handed(game.world, game.tables(), item) && irremovable(SLOT_OFFHAND)) {
+    if irremovable(slot) || (two_handed(game.world, game.tables, item) && irremovable(SLOT_OFFHAND)) {
         return EQUIP_NO;
     }
     if !can_use::can_use_item(game, creature, item) {
         return EQUIP_UNUSABLE;
     }
-    if heavy_one_handed(game.world, game.tables(), item)
+    if heavy_one_handed(game.world, game.tables, item)
         && slot == SLOT_OFFHAND
         && membership::in_pool(game.world, creature)
         && !has_heavy_off_hand_talent(game.world, creature)
@@ -107,7 +107,7 @@ pub(crate) fn find_location_for(game: &mut Game<'_>, creature: u32, item: u32) -
     while slot < EQUIPMENT_SLOTS {
         match in_slot(game.world, creature, slot, set) {
             Some(held) if game.world.item(held).is_some_and(|i| i.irremovable) => {
-                if slot == SLOT_MAIN && two_handed(game.world, game.tables(), held) {
+                if slot == SLOT_MAIN && two_handed(game.world, game.tables, held) {
                     slot = SLOT_RANGEDAMMO;
                     continue;
                 }

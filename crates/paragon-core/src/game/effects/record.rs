@@ -251,7 +251,7 @@ fn following(last: i32) -> i32 {
 /// into +0x34 and `Flags` into +0x3C, a cell the row lacks left at 0. A native type keeps the constructor's 0s and its
 /// handler sets what it sets (the paralysis's 0xFF and 998, the death's animation and 999), so `GetEffectsFlags` and
 /// the engine's own refusals see the row's of a scripted effect only, the scripts' EffectStun as the native paralysis.
-pub(crate) fn new_effect(world: &mut World, tables: Option<&dyn Data>, kind: i32, creator: u32) -> EffectData {
+pub(crate) fn new_effect(world: &mut World, tables: &dyn Data, kind: i32, creator: u32) -> EffectData {
     let id = if kind == 0 {
         0
     } else {
@@ -259,11 +259,7 @@ pub(crate) fn new_effect(world: &mut World, tables: Option<&dyn Data>, kind: i32
         running.last_id = following(running.last_id);
         running.last_id
     };
-    let row = |column: &str| {
-        tables
-            .and_then(|d| d.m2da_int(TABLE_EFFECTS, column, kind, ""))
-            .unwrap_or(0)
-    };
+    let row = |column: &str| tables.m2da_int(TABLE_EFFECTS, column, kind, "").unwrap_or(0);
     let (flags, animation, priority) = if kind <= LAST_NATIVE {
         (0, 0, 0)
     } else {

@@ -51,7 +51,7 @@ fn create_object_0x00651a90_sets_the_script_asked_over_the_one_held() {
     let (area, first, _) = pooled(&mut w);
     w.script_state_mut(first).unwrap().script = "old_script".into();
     let mut f = crate::scripting::delivery::functions(&mut w);
-    f.game.tables = Some(&crate::test_support::EveryTemplate);
+    f.game.tables = &crate::test_support::EveryTemplate;
     let taken = crate::world::objects::create::create_object(
         &mut f.game,
         CREATURE_TYPE,
@@ -82,7 +82,7 @@ const CREATURE_TYPE: i32 = 32;
 /// CreateObject's creature of the template `resref` in `area` over the host's data `data`, with no script asked.
 fn create_creature(world: &mut World, data: &dyn crate::world::game::Data, area: u32, resref: &str) -> u32 {
     let mut f = crate::scripting::delivery::functions(world);
-    f.game.tables = Some(data);
+    f.game.tables = data;
     crate::world::objects::create::create_object(
         &mut f.game,
         CREATURE_TYPE,

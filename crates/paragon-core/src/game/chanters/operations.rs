@@ -13,7 +13,7 @@ pub fn build_chanter_board(game: &mut Game<'_>, id: i32) -> ChanterBoard {
         id,
         ..ChanterBoard::default()
     };
-    let Some(data) = game.tables else { return board };
+    let data = game.tables;
     let (Some(label), Some(texture), Some(header)) = (
         data.m2da_string(JOB_BOARDS, "Label", id, ""),
         data.m2da_string(JOB_BOARDS, "Texture", id, ""),

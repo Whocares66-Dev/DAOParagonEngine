@@ -77,11 +77,15 @@ fn every_scene_shown_by_id_is_told_with_its_id() {
 fn a_scene_is_told_once_per_show() {
     let mut w = World::default();
     let mut f = crate::scripting::delivery::functions(&mut w);
-    assert!(crate::gui::system::gui_opened(&mut f, Screen::Journal.id(), false));
-    assert!(!crate::gui::system::gui_opened(&mut f, Screen::Journal.id(), false));
+    assert!(crate::gui::system::gui_opened(&mut f.game, Screen::Journal.id(), false));
+    assert!(!crate::gui::system::gui_opened(
+        &mut f.game,
+        Screen::Journal.id(),
+        false
+    ));
     crate::gui::system::gui_closed(f.game.world, Screen::Journal.id());
     let mut f = crate::scripting::delivery::functions(&mut w);
-    assert!(crate::gui::system::gui_opened(&mut f, Screen::Journal.id(), false));
+    assert!(crate::gui::system::gui_opened(&mut f.game, Screen::Journal.id(), false));
 }
 
 /// Property 5 (0x00A55910, 0x00523FF0): a scene closed is not shown from the call on, and its movie is to be told

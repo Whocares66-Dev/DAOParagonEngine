@@ -91,7 +91,7 @@ fn a_drawn_bow_or_staff_shifts_the_sight_to_the_right() {
             draw(&mut w, c);
         }
         let mut f = crate::scripting::delivery::functions(&mut w);
-        f.game.tables = Some(&PLAIN);
+        f.game.tables = &PLAIN;
         assert_eq!(ranged_sight_offset(&mut f.game, c), offset, "{case}");
     }
 }
@@ -165,7 +165,7 @@ fn an_attacks_sight_at_a_creature_runs_head_to_head_under_0x24() {
     w.holdings_mut(a).unwrap().equipped.insert(SLOT_MAIN, bow);
     let start = |w: &mut World| {
         let mut f = crate::scripting::delivery::functions(w);
-        f.game.tables = Some(&BOWS);
+        f.game.tables = &BOWS;
         attack_sight_ray(&mut f.game, a, t).unwrap().from
     };
     let sheathed = start(&mut w);
@@ -341,14 +341,14 @@ fn an_attacks_sight_ignores_its_target() {
     let foe = creature(&mut w, area, 1, Vec3::new(3.0, 0.0, 0.0));
     let (data, other) = (IgnoresOnly(foe), IgnoresOnly(me));
     let mut f = crate::scripting::delivery::functions(&mut w);
-    f.game.tables = Some(&data);
+    f.game.tables = &data;
     assert!(crate::game::combat::ability::queue_aim_fire_if_seen(
         &mut f.game,
         me,
         foe,
         Vec3::ZERO
     ));
-    f.game.tables = Some(&other);
+    f.game.tables = &other;
     assert!(!crate::game::combat::ability::queue_aim_fire_if_seen(
         &mut f.game,
         me,

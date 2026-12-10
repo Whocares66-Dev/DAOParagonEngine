@@ -244,11 +244,11 @@ fn set_modifier_0x0071b280_writes_the_modifier_and_keeps_the_current_within_the_
     write(&mut w, c, HEALTH, Write::SetModifier, -20.0);
     let f = crate::scripting::delivery::functions(&mut w);
     assert_eq!(
-        life::property(f.game.world, f.game.tables(), c, HEALTH, MODIFIER),
+        life::property(f.game.world, f.game.tables, c, HEALTH, MODIFIER),
         Some(-20.0)
     );
     assert_eq!(
-        life::property(f.game.world, f.game.tables(), c, HEALTH, TOTAL),
+        life::property(f.game.world, f.game.tables, c, HEALTH, TOTAL),
         Some(30.0)
     );
     assert_eq!(current(&mut w, c, HEALTH), 30.0);
@@ -280,11 +280,11 @@ fn add_modifier_0x0071b2d0_accumulates_and_keeps_the_current_within_the_total() 
     write(&mut w, c, HEALTH, Write::AddModifier(true), -15.0);
     let f = crate::scripting::delivery::functions(&mut w);
     assert_eq!(
-        life::property(f.game.world, f.game.tables(), c, HEALTH, MODIFIER),
+        life::property(f.game.world, f.game.tables, c, HEALTH, MODIFIER),
         Some(-25.0)
     );
     assert_eq!(
-        life::property(f.game.world, f.game.tables(), c, HEALTH, TOTAL),
+        life::property(f.game.world, f.game.tables, c, HEALTH, TOTAL),
         Some(25.0)
     );
     assert_eq!(current(&mut w, c, HEALTH), 25.0);
@@ -327,12 +327,9 @@ fn add_to_current_0x0071b370_adds_to_the_current_within_the_total() {
     write(&mut w, c, MANA_STAMINA, Write::AddToCurrent(true), -100.0);
     assert_eq!(current(&mut w, c, MANA_STAMINA), 0.0, "held at 0");
     let f = crate::scripting::delivery::functions(&mut w);
+    assert_eq!(life::property(f.game.world, f.game.tables, c, HEALTH, BASE), Some(50.0));
     assert_eq!(
-        life::property(f.game.world, f.game.tables(), c, HEALTH, BASE),
-        Some(50.0)
-    );
-    assert_eq!(
-        life::property(f.game.world, f.game.tables(), c, HEALTH, MODIFIER).unwrap_or(0.0),
+        life::property(f.game.world, f.game.tables, c, HEALTH, MODIFIER).unwrap_or(0.0),
         0.0
     );
 }
@@ -354,12 +351,9 @@ fn update_creature_property_0x006699c0_of_another_kind_neither_writes_nor_notifi
         );
     }
     let f = crate::scripting::delivery::functions(&mut w);
+    assert_eq!(life::property(f.game.world, f.game.tables, c, HEALTH, BASE), Some(50.0));
     assert_eq!(
-        life::property(f.game.world, f.game.tables(), c, HEALTH, BASE),
-        Some(50.0)
-    );
-    assert_eq!(
-        life::property(f.game.world, f.game.tables(), c, HEALTH, MODIFIER).unwrap_or(0.0),
+        life::property(f.game.world, f.game.tables, c, HEALTH, MODIFIER).unwrap_or(0.0),
         0.0
     );
     assert_eq!(current(&mut w, c, HEALTH), 0.5);
@@ -395,12 +389,9 @@ fn update_creature_property_0x006699c0_kind_current_adds_to_the_current() {
     );
     assert_eq!(current(&mut w, c, HEALTH), 30.0);
     let f = crate::scripting::delivery::functions(&mut w);
+    assert_eq!(life::property(f.game.world, f.game.tables, c, HEALTH, BASE), Some(50.0));
     assert_eq!(
-        life::property(f.game.world, f.game.tables(), c, HEALTH, BASE),
-        Some(50.0)
-    );
-    assert_eq!(
-        life::property(f.game.world, f.game.tables(), c, HEALTH, MODIFIER).unwrap_or(0.0),
+        life::property(f.game.world, f.game.tables, c, HEALTH, MODIFIER).unwrap_or(0.0),
         0.0
     );
 }
@@ -425,15 +416,12 @@ fn update_creature_property_0x006699c0_kind_modifier_adds_to_the_modifier() {
     );
     let f = crate::scripting::delivery::functions(&mut w);
     assert_eq!(
-        life::property(f.game.world, f.game.tables(), c, HEALTH, MODIFIER),
+        life::property(f.game.world, f.game.tables, c, HEALTH, MODIFIER),
         Some(-15.0)
     );
+    assert_eq!(life::property(f.game.world, f.game.tables, c, HEALTH, BASE), Some(50.0));
     assert_eq!(
-        life::property(f.game.world, f.game.tables(), c, HEALTH, BASE),
-        Some(50.0)
-    );
-    assert_eq!(
-        life::property(f.game.world, f.game.tables(), c, HEALTH, TOTAL),
+        life::property(f.game.world, f.game.tables, c, HEALTH, TOTAL),
         Some(35.0)
     );
 }

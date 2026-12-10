@@ -203,7 +203,7 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     step.range = (range, least);
     host.carrying_mut().approach_timer = step.timeout.map(|t| Approach::new(now, Some(t)));
     // Away from a creature (0x007A5450): a point `away` from the target, straight to walk, none else.
-    let flee = approach::asks_away_goal(step.away).then(|| reach::per_space(cx.game.world, cx.game.tables(), object));
+    let flee = approach::asks_away_goal(step.away).then(|| reach::per_space(cx.game.world, cx.game.tables, object));
     let searches = carry_out::approach_searches(flee.is_some(), here.xy(), there, range, least);
     if searches || flee.is_some() {
         host.set_weapon_state(cx.game.world, object, step.mode, now);

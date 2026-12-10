@@ -227,13 +227,7 @@ impl PartyTactics {
     }
 
     /// Writes the row only if the follower AI allows its condition, target and command.
-    pub(crate) fn write_script_row(
-        world: &mut World,
-        data: Option<&dyn Data>,
-        creature: u32,
-        index: i32,
-        written: &TacticRow,
-    ) {
+    pub(crate) fn write_script_row(world: &mut World, data: &dyn Data, creature: u32, index: i32, written: &TacticRow) {
         if tactic_entry_allowed(world, data, creature, written)
             && let Some(t) = Self::of_mut(world, creature)
         {
@@ -433,8 +427,7 @@ fn copy_preset_fields(from: &[TacticRow], to: &mut [TacticRow]) {
 
 /// The tests `SetTacticEntry` makes of a row before writing it (0x00661714 to 0x006617C2). With no tables nothing
 /// is allowed: every flag stays 0.
-fn tactic_entry_allowed(world: &World, data: Option<&dyn Data>, creature: u32, written: &TacticRow) -> bool {
-    let Some(data) = data else { return false };
+fn tactic_entry_allowed(world: &World, data: &dyn Data, creature: u32, written: &TacticRow) -> bool {
     let offers = Offers::new(world, data);
     let base = offers.base_of(written.condition);
     // Table 139 is read only for a base of 0 or more (`JL` at 0x00661740).
@@ -485,7 +478,7 @@ mod tests {
         }
         assert_eq!(t.preset_ids(), [4, 9], "added once");
         t.mark_edited();
-        PartyTactics::load_predefined(&mut Game::new(&mut w, None, None), a, 9);
+        PartyTactics::load_predefined(&mut Game::bare(&mut w), a, 9);
         let t = PartyTactics::of(&w, a).unwrap();
         assert_eq!(
             (t.preset(), t.preset_index(), t.edited(), t.preset_id()),

@@ -1,5 +1,7 @@
 use super::geometry::{PLACES, SLOPE_DEGREES, place_middle, ring_vertex};
 use super::{MeleeRings, Ring, ring_facing, rings_of_mut, update_melee_ring_centre};
+#[cfg(test)]
+use crate::game::Game;
 use crate::game::combat::attack::reach;
 use crate::math::{Vec2, Vec3};
 use crate::world::World;
@@ -201,8 +203,8 @@ pub(crate) fn clear_body(world: &mut World, owner: u32, who: u32) {
 /// [`refresh_melee_ring`] for every creature whose rings are built, by id, where its update reaches the statue block:
 /// what a test of the rings runs in place of the whole loop ([`crate::world_update`]).
 #[cfg(test)]
-pub(crate) fn refresh_bodies(f: &mut crate::scripting::commands::Functions<'_>, walls: &RingWalls<'_>) {
-    let ecs = f.game.world.ecs_mut();
+pub(crate) fn refresh_bodies(f: &mut Game<'_>, walls: &RingWalls<'_>) {
+    let ecs = f.world.ecs_mut();
     let mut query = ecs.query::<(&ObjectId, &CreatureData)>();
     let mut owners: Vec<u32> = query
         .iter(ecs)
@@ -211,13 +213,8 @@ pub(crate) fn refresh_bodies(f: &mut crate::scripting::commands::Functions<'_>, 
         .collect();
     owners.sort_unstable();
     for owner in owners {
-        if crate::frame::turn_of(f.game.world, owner).is_some_and(|t| t.statue_block) {
-            crate::game::combat::melee_ring::refresh_melee_ring(
-                f.game.world,
-                f.game.tables(),
-                owner,
-                Walls::Given(walls),
-            );
+        if crate::frame::turn_of(f.world, owner).is_some_and(|t| t.statue_block) {
+            crate::game::combat::melee_ring::refresh_melee_ring(f.world, f.tables, owner, Walls::Given(walls));
         }
     }
 }

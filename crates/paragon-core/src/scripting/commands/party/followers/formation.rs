@@ -14,7 +14,7 @@ impl Functions<'_> {
         // (`Data::free_formation_spot`: the cleanup the exe's `SlotLocation` makes, CALL 0x00632BB0 at 0x006666D5).
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0066668E
         let leader = controlled(self.game.world.party_state());
-        let data = self.game.tables();
+        let data = self.game.tables;
         // The free-cell cleanup is `SlotLocation`'s `NearestFree` (CALL 0x0073E7F0 at 0x00760703, in
         // `WouldBeLocation`).
         let ground = |spot: Vec3, toward: Vec3| data.free_formation_spot(spot, toward);

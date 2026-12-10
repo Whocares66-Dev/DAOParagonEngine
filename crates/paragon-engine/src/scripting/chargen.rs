@@ -172,7 +172,7 @@ pub fn char_gen_end(
             }
             CharGenEndStep::RecordStorySoFarLevelUp => {
                 let data = super::install_data::InstallData::new(install, talks);
-                world.record_story_so_far_level_up(Some(&data));
+                world.record_story_so_far_level_up(&data);
             }
             CharGenEndStep::AiMasterUpdate => {
                 let mut scripts = super::InstallScripts {
@@ -180,7 +180,7 @@ pub fn char_gen_end(
                     cache: &cache.0,
                 };
                 let data = super::install_data::InstallData::new(install, talks);
-                log.extend(paragon_core::scripting::events::dispatch(world, &mut scripts, Some(&data)).log);
+                log.extend(paragon_core::scripting::events::dispatch(world, &mut scripts, &data).log);
             }
             other => host(&other),
         }
@@ -346,7 +346,7 @@ mod chargen_tests {
             cache: &cache.0,
         };
         let data = InstallData::new(&install, None);
-        paragon_core::scripting::events::dispatch(&mut world, &mut scripts, Some(&data));
+        paragon_core::scripting::events::dispatch(&mut world, &mut scripts, &data);
         Some((world, install))
     }
 

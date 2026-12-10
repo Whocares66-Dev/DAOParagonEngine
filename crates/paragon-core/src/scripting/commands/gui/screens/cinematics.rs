@@ -66,7 +66,7 @@ impl Functions<'_> {
         let name = m.stack_pop_resource()?; // StackPopResource, 0x0065DC7A
         let stem = name.split('.').next().unwrap_or_default();
         self.game.print(format!("gui: slideshow {stem}"));
-        let opens = self.game.tables().conversation_opens(stem); // `Conversation::Open` CALL 0x0068CF49
+        let opens = self.game.tables.conversation_opens(stem); // `Conversation::Open` CALL 0x0068CF49
         if opens {
             self.game.world.interface_mut().slideshow = Some(stem.to_owned());
         }

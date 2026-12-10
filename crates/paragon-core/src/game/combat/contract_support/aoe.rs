@@ -105,22 +105,24 @@ pub(crate) fn with_scripts(world: &mut World, body: impl FnOnce(&mut Functions<'
     let mut scripts = Table;
     let mut f = crate::scripting::delivery::functions(world);
     f.game.scripts = Some(&mut scripts);
-    f.game.tables = Some(&PERSISTENT);
+    f.game.tables = &PERSISTENT;
     body(&mut f);
     f.game.take_printed()
 }
 
 /// One update of the world: the area effects' updates, the creatures' crossings, then the events due: what ran.
 pub(crate) fn frame(world: &mut World, ms: u32) -> Vec<String> {
-    let mut log = with_scripts(world, |f| crate::game::combat::aoe::update_areas_of_effect(f, ms));
+    let mut log = with_scripts(world, |f| {
+        crate::game::combat::aoe::update_areas_of_effect(&mut f.game, ms);
+    });
     crate::game::combat::aoe::creatures_moved(world);
-    log.extend(crate::scripting::events::dispatch(world, &mut Table, Some(&PERSISTENT)).log);
+    log.extend(crate::scripting::events::dispatch(world, &mut Table, &PERSISTENT).log);
     log
 }
 
 /// The events queued so far, run on their scripts: what they printed.
 pub(crate) fn drain(world: &mut World) -> Vec<String> {
-    crate::scripting::events::dispatch(world, &mut Table, Some(&PERSISTENT)).log
+    crate::scripting::events::dispatch(world, &mut Table, &PERSISTENT).log
 }
 
 /// `ApplyEffectOnObject(duration_type, EffectAreaOfEffect(row, "plate.ncs"), target, duration)` run by `caller`.
@@ -206,8 +208,8 @@ pub(crate) fn apply_with(
     notify: Notify,
 ) -> AreaOfEffectApplied {
     let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = Some(tables);
-    crate::game::combat::aoe::apply_area_of_effect(f.game.world, f.game.tables(), holder, e, notify)
+    f.game.tables = tables;
+    crate::game::combat::aoe::apply_area_of_effect(f.game.world, f.game.tables, holder, e, notify)
 }
 
 /// [`apply_with`] over [`PERSISTENT`], the holder's scripts told.

@@ -49,7 +49,7 @@ pub(crate) fn end_finished_commands(world: &mut World, tables: &dyn Data) {
 /// in memory, so the EXIT is delivered here, before that, in both cases. The camp's script (`cam000ar_all_camps`)
 /// clears `MAIN_PLOT_GENERIC_PARTY_AT_CAMP` on it, the flag its ENTER set; the party's other creatures are told of
 /// nothing. Read 2026-10-25 in the GOG exe; the flag's clearing seen in Eluvian (camp, world map, forest).
-pub fn controlled_exits_area(world: &mut World, scripts: &mut dyn Scripts, data: Option<&dyn Data>) -> Dispatched {
+pub fn controlled_exits_area(world: &mut World, scripts: &mut dyn Scripts, data: &dyn Data) -> Dispatched {
     let cleared = party_leaves_area(world);
     if !queue_controlled_exit(world) && !cleared {
         return Dispatched::default();
@@ -73,11 +73,11 @@ fn party_leaves_area(world: &mut World) -> bool {
         cleared |= world.with_installed_tables(|f| {
             // `CCCreature::RemoveFromArea` (0x006B6E60, slot 0xFC, from 0x006C8720) up to the items' effects: the
             // barks, the path, the commands, the areas of effect.
-            let cleared = script_commands::remove_from_area(&mut f.game, o);
+            let cleared = script_commands::remove_from_area(f, o);
             // Then the equipped items' effects taken off inside the same call, whether or not it was in an area
             // (`SetEquippedItemsEffectsActive(false)`, the CALL at 0x006B6F44, after the physics controller's
             // destruction).
-            suspend::set_equipped_items_effects_active(&mut f.game, o, false);
+            suspend::set_equipped_items_effects_active(f, o, false);
             cleared
         });
     }

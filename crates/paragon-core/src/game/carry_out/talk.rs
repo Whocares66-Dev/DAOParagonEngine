@@ -4,7 +4,6 @@
 use crate::game::Game;
 use crate::game::commands::{CommandData, SUCCESSFUL};
 use crate::math::Vec3;
-use crate::scripting::delivery;
 use crate::scripting::event_types::dialogue as dialogue_event;
 use crate::world::World;
 
@@ -103,6 +102,6 @@ pub(crate) fn speak_to(game: &mut Game<'_>, target: u32, speaker: u32, command: 
         command.objects.clone(),
         command.strings.clone(),
     );
-    delivery::through_functions(game, |f| f.run_event_script(target, e));
+    crate::scripting::delivery::run_event_script(game, target, e);
     SUCCESSFUL
 }

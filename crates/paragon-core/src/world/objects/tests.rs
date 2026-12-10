@@ -53,7 +53,7 @@ fn run_with(
     let mut machine = Machine::default();
     machine.caller = caller;
     let mut functions = crate::scripting::delivery::functions(world);
-    functions.game.tables = data;
+    functions.game.tables = data.unwrap_or(&crate::game::NO_TABLES);
     machine.run(&script, &mut functions).unwrap();
     machine.stack().to_vec()
 }

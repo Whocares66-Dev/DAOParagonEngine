@@ -24,7 +24,7 @@ fn update_codex_entry_of_a_missing_resref_does_nothing() {
     let mut w = world_with_entry();
     let before = w.plots().journal.codex.clone();
     assert_eq!(
-        update_codex_entry(&mut Game::new(&mut w, None, None), "cod_none", 0, 5, true, true, true),
+        update_codex_entry(&mut Game::bare(&mut w), "cod_none", 0, 5, true, true, true),
         None
     );
     assert_eq!(w.plots().journal.codex, before);
@@ -36,7 +36,7 @@ fn update_codex_entry_of_a_missing_resref_does_nothing() {
 #[test]
 fn update_codex_entry_without_notify_raises_nothing() {
     let mut w = world_with_entry();
-    let u = update_codex_entry(&mut Game::new(&mut w, None, None), "cod_a", 0, 5, true, false, true).unwrap();
+    let u = update_codex_entry(&mut Game::bare(&mut w), "cod_a", 0, 5, true, false, true).unwrap();
     assert_eq!(u.alert, None);
     assert!(w.told::<CodexUpdate>().is_empty());
     assert!(codex_events(&w).is_empty());
@@ -48,7 +48,7 @@ fn update_codex_entry_without_notify_raises_nothing() {
 fn update_codex_entry_an_open_entry_gets_the_plain_alert() {
     for uber in [false, true] {
         let mut w = world_with_entry();
-        let mut game = Game::new(&mut w, None, None);
+        let mut game = Game::bare(&mut w);
         update_codex_entry(&mut game, "cod_a", 0, 5, false, false, false);
         let u = update_codex_entry(&mut game, "cod_a", 1, 6, true, true, uber).unwrap();
         assert!(!u.was_locked);
@@ -64,7 +64,7 @@ fn update_codex_entry_an_open_entry_gets_the_plain_alert() {
 fn update_codex_entry_a_locked_entry_gets_the_banner_only_with_uber() {
     for (uber, alert) in [(true, CodexAlert::Banner), (false, CodexAlert::Entry)] {
         let mut w = world_with_entry();
-        let u = update_codex_entry(&mut Game::new(&mut w, None, None), "cod_a", 0, 5, true, true, uber).unwrap();
+        let u = update_codex_entry(&mut Game::bare(&mut w), "cod_a", 0, 5, true, true, uber).unwrap();
         assert!(u.was_locked);
         assert_eq!(u.alert, Some(alert));
         assert_eq!((u.resref.as_str(), u.name), ("cod_a", 10));
@@ -77,7 +77,7 @@ fn update_codex_entry_a_locked_entry_gets_the_banner_only_with_uber() {
 #[test]
 fn update_codex_entry_queues_the_event_to_the_module_now() {
     let mut w = world_with_entry();
-    update_codex_entry(&mut Game::new(&mut w, None, None), "cod_a", 0, 5, true, true, false);
+    update_codex_entry(&mut Game::bare(&mut w), "cod_a", 0, 5, true, true, false);
     let module = w.module();
     let [(to, q)]: [(u32, &Queued); 1] = codex_events(&w).try_into().expect("one event");
     assert_eq!(to, module);
@@ -91,7 +91,7 @@ fn update_codex_entry_queues_the_event_to_the_module_now() {
 #[test]
 fn update_codex_entry_fills_the_event_with_resref_unlock_name_and_text() {
     let mut w = world_with_entry();
-    let mut game = Game::new(&mut w, None, None);
+    let mut game = Game::bare(&mut w);
     update_codex_entry(&mut game, "cod_a", 0, 5, true, true, false);
     update_codex_entry(&mut game, "cod_a", 1, 6, true, true, false);
     let events = codex_events(&w);
@@ -114,12 +114,12 @@ fn update_codex_entry_loading_drops_the_plain_alert_but_not_the_banner() {
         w
     };
     let mut w = loading();
-    let mut game = Game::new(&mut w, None, None);
+    let mut game = Game::bare(&mut w);
     update_codex_entry(&mut game, "cod_a", 0, 5, true, true, false);
     update_codex_entry(&mut game, "cod_a", 1, 6, true, true, false);
     assert!(w.told::<CodexUpdate>().is_empty());
     assert_eq!(codex_events(&w).len(), 2);
     let mut w = loading();
-    let u = update_codex_entry(&mut Game::new(&mut w, None, None), "cod_a", 0, 5, true, true, true).unwrap();
+    let u = update_codex_entry(&mut Game::bare(&mut w), "cod_a", 0, 5, true, true, true).unwrap();
     assert_eq!(w.told::<CodexUpdate>(), [u]);
 }

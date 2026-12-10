@@ -151,8 +151,7 @@ impl Functions<'_> {
     pub(crate) fn is_humanoid(&self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let v = i32::from(
-            self.game.world.get(o).is_some()
-                && deathblow_start::combat_humanoid(self.game.world, self.game.tables(), o),
+            self.game.world.get(o).is_some() && deathblow_start::combat_humanoid(self.game.world, self.game.tables, o),
         );
         m.push(Value::Int(v));
         Ok(())

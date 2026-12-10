@@ -23,6 +23,7 @@
 use super::contexts::{ExploreCursor, explore_update_input_context, mode_group, update_input_context};
 use super::modes::Slot;
 use super::tables::Group;
+use crate::game::Game;
 use crate::game::party::follow::MovePressed;
 use crate::gui::GameMode;
 use crate::world::World;
@@ -158,9 +159,9 @@ impl World {
 /// The input's share of the explore mode's update (`GameModeExplore::Update` 0x00712F90, which the combat mode's update
 /// 0x0076E6C0 runs first): the aim checked (0x00711E80, [`super::aim::check_targeting`] with the install's tables `f`
 /// carries), then the filter's time run down by the mode's `dt` seconds, the game's pause not stopping it.
-pub fn update_explore_input(f: &mut crate::scripting::commands::Functions<'_>, dt: f32) {
-    super::aim::check_targeting(f);
-    f.game.world.input_mut().run_down_filter(dt);
+pub fn update_explore_input(game: &mut Game<'_>, dt: f32) {
+    super::aim::check_targeting(game);
+    game.world.input_mut().run_down_filter(dt);
 }
 
 impl super::InputState {
@@ -216,7 +217,7 @@ impl World {
     /// [`crate::game::creature_update::refresh_input_effect_groups`]) on the gate for each creature the party asked it
     /// of since the last call ([`crate::game::party::selection::take_input_group_refreshes`]); `data` the install's
     /// tables.
-    pub fn refresh_input_effect_groups(&mut self, data: Option<&dyn crate::world::game::Data>) {
+    pub fn refresh_input_effect_groups(&mut self, data: &dyn crate::world::game::Data) {
         let refreshes = crate::game::party::selection::take_input_group_refreshes(self);
         if refreshes.is_empty() {
             return;

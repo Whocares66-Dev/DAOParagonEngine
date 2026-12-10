@@ -191,7 +191,7 @@ impl World {
         o.commands.push_back(command);
         if let Some(ability) = ability {
             // CCCreatureStats::CheckModalAbilities(0, ability, 0), CALL 0x0073CEF3: inside the queueing, paused or not.
-            self.with_script_host(|f| modal::check_modal_abilities(&mut f.game, object, false, ability, false));
+            self.with_script_host(|f| modal::check_modal_abilities(f, object, false, ability, false));
         }
         true
     }

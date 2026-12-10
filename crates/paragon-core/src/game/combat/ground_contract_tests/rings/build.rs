@@ -178,7 +178,7 @@ fn the_client_pass_centres_a_shown_creatures_rings_where_it_stands() {
         o.position = new_at;
         o.orientation = Vec3::X;
         world.model_state_mut(c).unwrap().posed.crust_nodes = vec![(LEFT, new_node)];
-        crate::frame::client_parts(&mut crate::scripting::delivery::functions(&mut world), STEP);
+        crate::frame::client_parts(&mut crate::scripting::delivery::functions(&mut world).game, STEP);
         let want = if again {
             [new_at + Vec3::X * MOST_OFFSET * OFFSET_SHARE, new_node]
         } else {

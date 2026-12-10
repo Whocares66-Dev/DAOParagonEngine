@@ -79,9 +79,9 @@ pub(crate) fn hand_out(
         };
         let install = Install::of(world);
         let rules = RulesWorld::from_ecs_mut(world);
-        let dispatch = |f: &mut paragon_core::scripting::commands::Functions<'_>| hand_out_clip_events(f, &mut body);
+        let mut dispatch = |game: &mut paragon_core::game::Game<'_>| hand_out_clip_events(game, &mut body);
         if let Some(install) = install {
-            crate::scripting::install_data::with_install_data(rules, &install, dispatch);
+            crate::scripting::install_data::with_install_data(rules, &install, |f| dispatch(&mut f.game));
         } else {
             rules.with_installed_tables(dispatch);
         }

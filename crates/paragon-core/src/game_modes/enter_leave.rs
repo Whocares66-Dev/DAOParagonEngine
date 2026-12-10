@@ -146,9 +146,8 @@ impl World {
     fn dialogue_mode_leave(&mut self, host: &mut dyn FrameHost) {
         self.mode_states_mut().dialog.leaving = true;
         {
-            let mut f = crate::scripting::delivery::functions(self);
-            f.game.tables = host.data();
-            crate::world::objects::script_commands::reactivate_hostiles(&mut f.game);
+            let mut game = crate::game::Game::new(self, host.data(), None);
+            crate::world::objects::script_commands::reactivate_hostiles(&mut game);
         }
         // Under the `began` byte (cleared there): the mode's input group taken (`DeactivateDialogInputMode`) and the
         // roofs given back (`ShowRoofsForScene(true)`); the camera rig's place put back is the host's.
@@ -236,10 +235,10 @@ impl World {
     /// `GameModePregame::Enter` (0x0064CB50): the box of the data its `AcceptData` took shown (+0x88 not null,
     /// `ShowPopup` 0x00606BD0 at 0x0064CCC4), a failed load's ([`Self::fail_load`]), its one button's label tested in
     /// the host's talk table (none without one, as `LocString::Resolve` finds nothing with no table, 0x004D1D9A).
-    fn pregame_mode_enter(&mut self, data: Option<&dyn crate::world::game::Data>) {
+    fn pregame_mode_enter(&mut self, data: &dyn crate::world::game::Data) {
         if let Some(popup) = self.interface_mut().pregame.popup.take() {
             let label = popup.notice.as_ref().map_or(0, |n| n.label);
-            let string = |id: u32| data.and_then(|d| d.string(id as i32));
+            let string = |id: u32| data.string(id as i32);
             self.interface_mut().show_popup(popup, label, string);
         }
     }

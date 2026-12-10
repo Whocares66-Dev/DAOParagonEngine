@@ -66,7 +66,7 @@ pub(crate) fn rune_slot_count(world: &World, tables: &dyn Data, item: u32) -> us
 
 /// The rune slots sized to the count, as the material's setter does (0x00756540): the runes past it destroyed.
 pub(crate) fn fit_runes(game: &mut Game<'_>, item: u32) {
-    let n = rune_slot_count(game.world, game.tables(), item);
+    let n = rune_slot_count(game.world, game.tables, item);
     let Some(i) = game.world.item_mut(item) else {
         return;
     };
@@ -119,7 +119,7 @@ fn set_rune(game: &mut Game<'_>, item: u32, slot: usize, rune: u32) {
         item_props::apply_item_properties(game, w, item);
     }
     // The value counted again, the runes' with it (0x00755430 at 0x00759BF3 and 0x00759DCE).
-    worth::recalculate_cost(game.world, game.tables(), item);
+    worth::recalculate_cost(game.world, game.tables, item);
 }
 
 /// `<item>.AttachRuneToItem <rune> <slot>` (0x00759B00): the rune out of the backpack into an empty slot. Whether it

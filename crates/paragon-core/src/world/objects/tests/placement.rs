@@ -217,7 +217,7 @@ fn a_created_creature_is_snapped_like_a_placed_one() {
     };
     let make = |w: &mut World, x: f32| {
         let mut f = crate::scripting::delivery::functions(w);
-        f.game.tables = Some(&Made);
+        f.game.tables = &Made;
         crate::world::objects::create::create_object(&mut f.game, 32, "hurlock", at(x), "", true, NO_PERM_DEATH_CLEAR)
     };
     let inside = make(&mut w, 5.0);

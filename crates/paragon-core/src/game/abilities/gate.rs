@@ -94,7 +94,7 @@ pub(crate) fn can_use_ability(
     if game.world.get(caster).is_none() {
         return Err(no(FAILED, None, "the caster is gone".into()));
     }
-    let tables = game.tables();
+    let tables = game.tables;
     // `ScriptBackend::GetAbilityType` 0x00719990, called by CanUseAbility: 0 where absent (0x007199BC).
     let ability_type = abi_base::ability_type(tables, ability).unwrap_or(0);
     if ability_type == ITEM_TYPE {
@@ -130,7 +130,7 @@ pub(crate) fn can_use_ability(
         return Ok(None); // 0x0071CF95
     }
     let mask = disabled_mask(ability_type) | crate::game::effects::FLAG_DISABLE_INPUT;
-    if queries::effects_flags(world, Some(tables), caster) & mask != 0 {
+    if queries::effects_flags(world, tables, caster) & mask != 0 {
         return Err(no(
             crate::game::combat::ability::DISABLED,
             Some(REASON_DISABLED),

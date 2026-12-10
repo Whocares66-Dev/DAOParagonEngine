@@ -2,13 +2,13 @@
 
 use super::super::{AttackOrder, NO_SPACE};
 use super::{AttackHost, fail};
+use crate::game::Game;
 use crate::game::approach::{Approach, Ranged};
 use crate::game::carrier::turn_to_face;
 use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
 use crate::game::combat::attack::turn_toward::TurnRun;
 use crate::game::commands::{SUBACTION_APPROACH_MELEE, SUBACTION_APPROACH_OBJECT};
 use crate::math::Vec3;
-use crate::scripting::commands::Functions;
 use crate::world::World;
 
 /// The approach's step (sub-action 4 or 15): the order and the walk's own state, whose countdown the creature's update
@@ -66,21 +66,16 @@ fn target_place(world: &World, target: u32) -> Option<Vec3> {
 /// InMeleeReach, the centres within both spaces and 1.2 m and the attacker within 1.25 m of the place; else it walks to
 /// the place, found again as the goal moves). Done at the arrival, the attacker stopped (`StopMovement`), so the turn
 /// can begin from idle.
-pub fn approach_run(
-    f: &mut Functions<'_>,
-    host: &mut dyn AttackHost,
-    object: u32,
-    step: &mut AttackApproach,
-) -> Answer {
+pub fn approach_run(f: &mut Game<'_>, host: &mut dyn AttackHost, object: u32, step: &mut AttackApproach) -> Answer {
     let AttackOrder { target, ranged, spaces } = step.order;
     // StopClipTravelLeft (0x00A636B0), for the approach's goal tests.
-    let stop_left = host.stop_left(f.game.world, object);
-    let Some(there) = target_place(f.game.world, target) else {
+    let stop_left = host.stop_left(f.world, object);
+    let Some(there) = target_place(f.world, target) else {
         return fail(host, object, crate::game::combat::attack::TARGET_DESTROYED);
     };
     // `ApproachTargetValid` (0x007A59C0), which both approaches open with on every run (0x007AA28B, and ApproachMelee's
     // call with distance 0.0): a target in another area, or the attacker itself, is -7 too.
-    if crate::game::approach::elsewhere_or_itself(f.game.world, object, target) {
+    if crate::game::approach::elsewhere_or_itself(f.world, object, target) {
         return fail(host, object, crate::game::combat::attack::TARGET_DESTROYED);
     }
     let here = host.here();
@@ -98,7 +93,7 @@ pub fn approach_run(
         // turn and its shot step, which tests the sight again. A creature target: the eye-to-eye ray (mask 0x24,
         // creatures not blocking); a placeable: the placeable branch's ray (mask 4), from the attacker's eye to its
         // place.
-        let ray = crate::game::combat::attack::line_of_sight::attack_sight_ray(&mut f.game, object, target);
+        let ray = crate::game::combat::attack::line_of_sight::attack_sight_ray(f, object, target);
         let sight = host.shot_sight(ray, target);
         // Floats 0 and 1 are the range and both spaces (float 2 = their difference); the band is about the goal, the
         // target's place with `spaces` toward the walker (0x007A6CA0), so a straight approach stops `range` from it.
@@ -120,17 +115,14 @@ pub fn approach_run(
     } else {
         // The attacker's place on the target's melee ring, asked and claimed (`MeleeRingSpot` 0x006A8EE0 over the walk
         // grid, its own stamp lifted): none where the ring has no room.
-        let Some(place) = crate::game::combat::melee_ring::melee_place(f.game.world, f.game.tables(), object, target)
-        else {
+        let Some(place) = crate::game::combat::melee_ring::melee_place(f.world, f.tables, object, target) else {
             return fail(host, object, NO_SPACE);
         };
         // A later run of `ApproachMelee` (flag 0 set: `GetFlag(0)`, 0x007AA684 `JNZ 0x007aa86d`) fails -8 for a
         // creature whose effects forbid its movement (0x007AA870 `CALL GetEffectsFlags`, 0x007AA875 `TEST AL, 0x1`,
         // 0x007AA877 `JZ`, 0x007AA879 `MOV EAX, 0xfffffff8`), after the ring's place is asked (0x007AA64E);
         // `ApproachRanged` has no such test.
-        if step.approach.begun
-            && crate::game::combat::attack::swing::movement_disabled(f.game.world, f.game.tables(), object)
-        {
+        if step.approach.begun && crate::game::combat::attack::swing::movement_disabled(f.world, f.tables, object) {
             return fail(host, object, crate::game::combat::attack::turn_toward::TURN_DISABLED);
         }
         // Slot 33 (InMeleeReach) is asked at the first run alone of a creature (0x007AA749; the later runs ask it only
@@ -141,7 +133,7 @@ pub fn approach_run(
         // wolf's place (0.6 of its `MeleeRingOffset` 0.4 in the stand radius) lies outside InMeleeReach by design, and
         // the swing's InStrikingReach, a metre wider, lets the blow land from there (DAOLib dev/TURN_BASED.md).
         let in_reach = !step.approach.begun
-            && crate::game::combat::melee_ring::in_melee_reach(f.game.world, f.game.tables(), object, target, place);
+            && crate::game::combat::melee_ring::in_melee_reach(f.world, f.tables, object, target, place);
         let goal = step.approach.melee_goal(here.xy(), place, stop_left);
         let arrived = in_reach || crate::game::combat::melee_ring::on_place(here.xy(), goal);
         (arrived, place, first_run && !in_reach)
@@ -149,7 +141,7 @@ pub fn approach_run(
     if draws {
         // `SetWeaponState(creature, 1, overlay 1)` (0x007A4F90): weapons not drawn are drawn over the legs (row 108 at
         // a 3.0 blend), or with no such clip the combat trees taken at once; drawn, its guards.
-        host.overlay_stance(f.game.world, object, true);
+        host.overlay_stance(f.world, object, true);
     }
     if arrived {
         host.stop_movement();
@@ -160,19 +152,10 @@ pub fn approach_run(
     // only toward a creature.
     let melee = ranged.is_none();
     let look_ahead = melee
-        && f.game
-            .world
+        && f.world
             .get(target)
             .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
-    match host.walk(
-        &mut f.game,
-        &mut step.approach,
-        object,
-        goal,
-        look_ahead,
-        stop_left,
-        melee,
-    ) {
+    match host.walk(f, &mut step.approach, object, goal, look_ahead, stop_left, melee) {
         Some(status) => fail(host, object, status),
         None => Answer::GoingOn,
     }
@@ -184,16 +167,16 @@ pub fn approach_run(
 /// gives the movement controller the way to the target where it now is, so the turn follows a moving target, made unit
 /// first (0x007A6AB5); going on while the angle is over a degree, -8 with the effects' bit 2.
 pub fn turn_run(
-    f: &mut Functions<'_>,
+    f: &mut Game<'_>,
     host: &mut dyn AttackHost,
     object: u32,
     order: AttackOrder,
     turning: &mut bool,
 ) -> Answer {
-    if target_place(f.game.world, order.target).is_none() {
+    if target_place(f.world, order.target).is_none() {
         return fail(host, object, crate::game::combat::attack::TARGET_DESTROYED);
     }
-    let Some(goal) = crate::game::combat::attack::turn_toward::turn_goal(&mut f.game, object, order.target) else {
+    let Some(goal) = crate::game::combat::attack::turn_toward::turn_goal(f, object, order.target) else {
         return fail(host, object, crate::game::combat::attack::FAILED);
     };
     let way = crate::game::combat::attack::turn_toward::turn_to_object_way(goal, host.here());

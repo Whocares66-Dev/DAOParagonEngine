@@ -130,12 +130,7 @@ pub(crate) fn update_rooms(
             let data = InstallData::new(&install.0, None);
             collect_doors(areas.rooms(area), &mut doors, |id| {
                 let parts = parts.get(table.entity(id)?).ok()?;
-                Some(door_blocks_sight(
-                    parts.placeable,
-                    parts.activity,
-                    parts.model,
-                    Some(&data),
-                ))
+                Some(door_blocks_sight(parts.placeable, parts.activity, parts.model, &data))
             });
         }
         let loading = mode.mode() == GameMode::Loading;

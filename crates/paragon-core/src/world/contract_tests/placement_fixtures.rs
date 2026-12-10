@@ -54,7 +54,7 @@ pub(super) fn set_position(w: &mut World, host: &Ground, cells: &[Value]) -> (Re
     ops.push(Op::Retn);
     let script = Arc::new(Script::assemble("test", ops));
     let mut f = functions(w);
-    f.game.tables = Some(host);
+    f.game.tables = host;
     let mut machine = Machine::default();
     let result = machine.run(&script, &mut f).map(|_| ()).map_err(|e| e.to_string());
     (result, machine.stack().to_vec())

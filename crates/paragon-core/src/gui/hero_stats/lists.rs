@@ -18,18 +18,16 @@ const STAT_LIST: [i32; 6] = [1, 2, 3, 4, 5, 6];
 /// The row index the two heroic lists start at (`MOV EBP, 0x1` at 0x007B9EA9 and 0x007BA0C3): row 0 is in neither.
 const HEROIC_FIRST_ROW: i32 = 1;
 
-pub(super) fn xp_needed(data: Option<&dyn Data>, xp: i32) -> i32 {
+pub(super) fn xp_needed(data: &dyn Data, xp: i32) -> i32 {
     let mut xp_needed = 0;
-    if let Some(d) = data {
-        for index in 0..d.m2da_rows(TABLE_EXPERIENCE, "").unwrap_or(0) {
-            // A read that writes nothing leaves the int as the row before left it (the one local at [ESP+0x50]).
-            let read = d
-                .m2da_row_id(TABLE_EXPERIENCE, index, "")
-                .and_then(|row| d.m2da_int_hashed(TABLE_EXPERIENCE, XP_COLUMN, row));
-            xp_needed = read.unwrap_or(xp_needed);
-            if xp_needed > xp {
-                break;
-            }
+    for index in 0..data.m2da_rows(TABLE_EXPERIENCE, "").unwrap_or(0) {
+        // A read that writes nothing leaves the int as the row before left it (the one local at [ESP+0x50]).
+        let read = data
+            .m2da_row_id(TABLE_EXPERIENCE, index, "")
+            .and_then(|row| data.m2da_int_hashed(TABLE_EXPERIENCE, XP_COLUMN, row));
+        xp_needed = read.unwrap_or(xp_needed);
+        if xp_needed > xp {
+            break;
         }
     }
     xp_needed
@@ -55,11 +53,11 @@ pub(super) fn ability_lists(abilities: &Abilities) -> [Element; 3] {
     })
 }
 
-pub(super) fn attribute_list(data: Option<&dyn Data>, value: impl Fn(i32, PropertyValue) -> i32) -> Element {
+pub(super) fn attribute_list(data: &dyn Data, value: impl Fn(i32, PropertyValue) -> i32) -> Element {
     let mut stats = Element::new("StatList");
     stats.children.reserve(STAT_LIST.len());
     for id in STAT_LIST {
-        let label = data.and_then(|d| d.m2da_string_hashed(TABLE_PROPERTIES, LABEL_COLUMN, id));
+        let label = data.m2da_string_hashed(TABLE_PROPERTIES, LABEL_COLUMN, id);
         let mut e = Element::new(label.unwrap_or_default());
         e.set_attribute("Base", value(id, BASE));
         e.set_attribute("Modifier", value(id, MODIFIER));
@@ -68,21 +66,19 @@ pub(super) fn attribute_list(data: Option<&dyn Data>, value: impl Fn(i32, Proper
     stats
 }
 
-pub(super) fn heroic_lists(data: Option<&dyn Data>, value: impl Fn(i32, PropertyValue) -> i32) -> [Element; 2] {
+pub(super) fn heroic_lists(data: &dyn Data, value: impl Fn(i32, PropertyValue) -> i32) -> [Element; 2] {
     [
         ("HeroicStatList", TABLE_HEROIC),
         ("HeroicPartyStatList", TABLE_HEROIC_PARTY),
     ]
     .map(|(list, table)| {
         let mut list = Element::new(list);
-        if let Some(d) = data
-            && let Some(rows) = d.m2da_rows(table, "")
-        {
+        if let Some(rows) = data.m2da_rows(table, "") {
             let mut id = 0;
             for index in HEROIC_FIRST_ROW..rows {
                 // The row's ID column (0x66FBC936, its int by the row's index at 0x007B9EE9) is the row's id.
-                id = d.m2da_row_id(table, index, "").unwrap_or(id);
-                let label = d.m2da_string_hashed(table, LABEL_COLUMN, id).unwrap_or_else(|| {
+                id = data.m2da_row_id(table, index, "").unwrap_or(id);
+                let label = data.m2da_string_hashed(table, LABEL_COLUMN, id).unwrap_or_else(|| {
                     list.children
                         .last()
                         .map_or_else(String::new, |previous| previous.name.clone())

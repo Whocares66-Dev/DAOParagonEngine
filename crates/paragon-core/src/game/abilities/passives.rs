@@ -134,7 +134,7 @@ pub(crate) fn apply_passive(
     style: WeaponStyle,
     direction: Direction,
 ) {
-    if let Some(passive) = Passive::read(game.tables(), ability) {
+    if let Some(passive) = Passive::read(game.tables, ability) {
         apply(game, creature, &passive, style, direction);
     }
 }
@@ -144,19 +144,18 @@ fn apply(game: &mut Game<'_>, creature: u32, passive: &Passive, style: WeaponSty
         Direction::On => 1.0,
         Direction::Off => -1.0,
     };
-    let max_health = |game: &mut Game<'_>| {
-        life::property(game.world, game.tables(), creature, HEALTH, TOTAL).map_or(-1, |t| t as i32)
-    };
+    let max_health =
+        |game: &mut Game<'_>| life::property(game.world, game.tables, creature, HEALTH, TOTAL).map_or(-1, |t| t as i32);
     for (property, amount) in passive.amounts(style) {
         if List::of(property).is_some_and(|(list, _)| list == List::Party) {
-            crate::world::properties::read_property_tables(game.world, game.tables());
+            crate::world::properties::read_property_tables(game.world, game.tables);
             continue;
         }
         let max_before = (direction == Direction::On && property == HEALTH).then(|| max_health(game));
         life::update_property_flagged(game, creature, property, MODIFIER, amount * sign, true);
         if let Some(max_before) = max_before {
             let current_after =
-                life::property(game.world, game.tables(), creature, property, CURRENT).map_or(0, |c| c as i32);
+                life::property(game.world, game.tables, creature, property, CURRENT).map_or(0, |c| c as i32);
             if tops_up(max_before, max_health(game), current_after) {
                 life::update_property(game, creature, property, CURRENT, amount);
             }
@@ -181,14 +180,14 @@ pub(crate) fn reapply_passives_for_weapons(game: &mut Game<'_>, creature: u32) {
     let Some(o) = game.world.abilities(creature) else {
         return;
     };
-    let style = weapon_style_of_hands(game.world, game.tables(), creature);
+    let style = weapon_style_of_hands(game.world, game.tables, creature);
     let held = o.weapon_style();
     if held == style || !is_creature(game.world, creature) {
         return;
     }
     let abilities = o.snapshot();
     for &ability in abilities.iter().flat_map(|lists| lists.iter().flatten()) {
-        if let Some(passive) = Passive::read(game.tables(), ability) {
+        if let Some(passive) = Passive::read(game.tables, ability) {
             apply(game, creature, &passive, held, Direction::Off);
             apply(game, creature, &passive, style, Direction::On);
         }

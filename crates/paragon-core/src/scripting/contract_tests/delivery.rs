@@ -239,14 +239,7 @@ fn an_area_or_the_module_runs_its_own_script_alone() {
             Reached::Now => {
                 let mut done = Dispatched::default();
                 let tables: &dyn crate::world::game::Data = &table;
-                run_event_now(
-                    &mut w,
-                    &mut book,
-                    Some(tables),
-                    &mut done,
-                    receiver,
-                    EventData::new(KIND),
-                );
+                run_event_now(&mut w, &mut book, tables, &mut done, receiver, EventData::new(KIND));
                 done
             }
             Reached::Handed => {
@@ -298,7 +291,14 @@ fn an_objects_switched_off_type_runs_nothing() {
             }
             Reached::Now => {
                 let mut done = Dispatched::default();
-                run_event_now(&mut w, &mut book, None, &mut done, c, EventData::new(SCRIPTS_OWN));
+                run_event_now(
+                    &mut w,
+                    &mut book,
+                    &crate::game::NO_TABLES,
+                    &mut done,
+                    c,
+                    EventData::new(SCRIPTS_OWN),
+                );
                 done.log
             }
             Reached::Handed => handed(&mut w, &mut book, c, HANDLE_EVENT, "obj"),
@@ -541,7 +541,7 @@ fn an_event_delivered_now_runs_before_the_call_returns() {
     run_event_now(
         &mut w,
         &mut reporters(&["obj", "heard"]),
-        None,
+        &crate::game::NO_TABLES,
         &mut done,
         o,
         EventData::new(100),
@@ -871,5 +871,8 @@ fn an_event_queued_before_set_event_script_runs_the_new_script() {
     p.cmd(SET_EVENT_SCRIPT, &[O(c), res("no_such_script.ncs")]);
     let queued = p.w.next_given().expect("the event is queued");
     let own = queued.script.as_deref();
-    assert_eq!(event_script(&p.w, None, c, queued.event.kind, own), "no_such_script");
+    assert_eq!(
+        event_script(&p.w, &crate::game::NO_TABLES, c, queued.event.kind, own),
+        "no_such_script"
+    );
 }

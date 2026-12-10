@@ -87,7 +87,7 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
                 ObjectType::Placeable => "utp",
                 _ => return OBJECT_INVALID,
             };
-            let Some(t) = game.tables().object_template(&format!("{name}.{extension}")) else {
+            let Some(t) = game.tables.object_template(&format!("{name}.{extension}")) else {
                 return OBJECT_INVALID;
             };
             let tag = if t.tag.is_empty() {
@@ -98,7 +98,7 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
             // The factory (0x006861F0) takes only the location's x and y: its z is the
             // ground's (GroundHeight, 0x00685430).
             let mut position = l.position;
-            if let Some(z) = game.tables().ground_height(position) {
+            if let Some(z) = game.tables.ground_height(position) {
                 position.z = z;
             }
             let id = game.world.add(k, tag, &name, l.area, position);
@@ -138,7 +138,7 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
             }
             // The template's appearance sized with its gender (`CAppearance::ReadFromGff3` 0x00748AE0: `SetGender`,
             // then `SizeFromAprBase` 0x00748A40).
-            let data = game.tables();
+            let data = game.tables;
             crate::world::creature::appearance::size_from_apr_base(game.world, data, id);
             let template_abilities = t.abilities;
             if let Some(range) = t.perception_range
@@ -161,7 +161,7 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
             // (`CCCreature::ReadFields` 0x006C06F0, from `LoadTemplate` 0x006A27B0), whose first step is CCObject's
             // (`CCObject::ReadFields` 0x0069AAD0 at 0x006C0745: GroupId, TeamId, Plot, Immortal, IsDestroyable, the
             // name).
-            let d = game.tables();
+            let d = game.tables;
             let file = format!("{name}.{extension}");
             if k == ObjectType::Placeable {
                 d.with_template_fields(&file, &mut |s| {
@@ -194,7 +194,7 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
             // nearest safe place (GetSafeLocation within 10 m) always asked for, so a spot that is not safe (in
             // the void, beyond a wall) moves the creature to one that is. Read 2026-11-04; Eluvian's spawns agree.
             if k == ObjectType::Creature && game.world.game_mode_controller().mode() != GameMode::Loading {
-                let landed = placement::snap_placement_forced(game.world, game.tables(), id, position);
+                let landed = placement::snap_placement_forced(game.world, game.tables, id, position);
                 if let Some(o) = game.world.place_mut(id) {
                     o.position = landed;
                 }
@@ -273,7 +273,7 @@ pub(crate) fn reset_pooled_creature(game: &mut Game<'_>, id: u32) {
     }
     for property in [crate::game::combat::HEALTH, 8] {
         let total =
-            life::property(game.world, game.tables(), id, property, crate::world::properties::TOTAL).unwrap_or(0.0);
+            life::property(game.world, game.tables, id, property, crate::world::properties::TOTAL).unwrap_or(0.0);
         life::set_property(game, id, property, crate::world::properties::CURRENT, total);
     }
     // 0x006AB9F6: the creature's area (slot 0xA0), when it has one, takes it out of its team (RemoveObjectFromTeam) and

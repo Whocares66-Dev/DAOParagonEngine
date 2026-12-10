@@ -49,9 +49,9 @@ pub(super) fn stop_left(
 
 /// A ranged approach's goal (SetApproachGoal 0x007A6CA0 into PlainApproachGoal 0x007A31C0:
 /// `paragon_core::ai::move_update::plain_goal`): the target's `place` with the least distance toward the walker, made
-/// safe where the level has a walk grid; for a rule of core's asking its host, the script functions in hand.
+/// safe where the level has a walk grid; for a rule of core's asking its host, with its world and tables.
 pub(super) fn ranged_goal_in(
-    f: &paragon_core::scripting::commands::Functions<'_>,
+    game: &paragon_core::game::Game<'_>,
     object: u32,
     here: Vec2,
     place: Vec3,
@@ -59,15 +59,15 @@ pub(super) fn ranged_goal_in(
     least: f32,
 ) -> Vec2 {
     let (most, least) = clamp_range(most, least);
-    if f.game.world.walk_grid_of(object).is_none() {
+    if game.world.walk_grid_of(object).is_none() {
         return place.truncate() + (here - place.truncate()).normalize_or_zero() * least;
     }
-    let probe = paragon_core::world::placement::safe_probe(f.game.world, f.game.tables(), object, false);
+    let probe = paragon_core::world::placement::safe_probe(game.world, game.tables, object, false);
     let area = Area::new();
     let scene = area.scene();
     // Plain-goal placement only uses the scene and safe-spot search, not the movement far-goal focus.
     let ctx = super::route::Area::context(&scene, None);
-    let Some(grid) = f.game.world.walk_grid_of(object) else {
+    let Some(grid) = game.world.walk_grid_of(object) else {
         return place.truncate() + (here - place.truncate()).normalize_or_zero() * least;
     };
     let goal = paragon_core::ai::move_update::plain_goal(&ctx, grid, &probe, place.core(), here.core(), (most, least));

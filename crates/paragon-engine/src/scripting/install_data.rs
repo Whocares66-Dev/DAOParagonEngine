@@ -30,7 +30,7 @@ pub fn with_install_data<T>(
 ) -> T {
     let data = InstallData::new(install, None);
     let mut functions = paragon_core::scripting::delivery::functions(world);
-    functions.game.tables = Some(&data);
+    functions.game.tables = &data;
     let answer = call(&mut functions);
     for line in functions.game.take_printed() {
         info!("script: {line}");

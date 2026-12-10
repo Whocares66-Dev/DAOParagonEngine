@@ -151,10 +151,7 @@ impl Codex {
 
     /// The journal's codex sections from the plot types table as the host's data has it ([`Codex::journal`] over each
     /// row, by index, its two cells read through the column hashes); no sections without data.
-    pub fn from_plot_types(data: Option<&dyn crate::world::game::Data>) -> Self {
-        let Some(data) = data else {
-            return Self::default();
-        };
+    pub fn from_plot_types(data: &dyn crate::world::game::Data) -> Self {
         let rows = data.m2da_rows(CODEX_GROUP_TABLE, "").unwrap_or(0);
         Self::journal((0..rows).map(|index| {
             let row = data.m2da_row_id(CODEX_GROUP_TABLE, index, "").unwrap_or(index);

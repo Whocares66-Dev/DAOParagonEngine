@@ -512,9 +512,9 @@ fn the_movies_messages_are_taken() {
         "WorldMap.WorldMapPreTransition",
         "WorldMap.WorldMapClosed 1",
     ] {
-        assert!(message_with(message, &mut t, &mut f, &mut log), "{message}");
+        assert!(message_with(message, &mut t, &mut f.game, &mut log), "{message}");
     }
-    assert!(!message_with("WorldMap.Other", &mut t, &mut f, &mut log));
+    assert!(!message_with("WorldMap.Other", &mut t, &mut f.game, &mut log));
     assert_eq!(w.world_map().last_clicked_pin(), 0, "no pin at 9");
 }
 

@@ -163,7 +163,7 @@ impl Readiness {
 
 /// `CCCreature::EnterCombat` (0x006ABA40).
 fn enter(game: &mut Game<'_>, o: u32) {
-    let me = Readiness::of(game.world, game.tables(), o);
+    let me = Readiness::of(game.world, game.tables, o);
     if !me.humanoid {
         if !me.busy {
             play_in_front(game, o, ENTER); // 0x006ABBC9, and the return before the trees
@@ -181,7 +181,7 @@ fn enter(game: &mut Game<'_>, o: u32) {
 
 /// `CCCreature::LeaveCombat` (0x006ABBF0).
 fn leave(game: &mut Game<'_>, o: u32) {
-    let me = Readiness::of(game.world, game.tables(), o);
+    let me = Readiness::of(game.world, game.tables, o);
     if !me.humanoid {
         if !me.busy {
             play_in_front(game, o, EXIT); // 0x006ABD8C

@@ -79,12 +79,12 @@ pub(crate) fn property(world: &mut World, tables: &dyn Data, o: u32, p: i32, val
 /// 0x0066994A, `SetCurrent` at 0x00669970, `SetModifier` at 0x00669982): the property's current read, the property
 /// written, the creature told ([`notify_property_changed`]). A party-wide property tells no one.
 pub(crate) fn set_property(game: &mut Game<'_>, o: u32, p: i32, value: PropertyValue, to: f32) {
-    properties::read_property_tables(game.world, game.tables());
+    properties::read_property_tables(game.world, game.tables);
     if List::of(p).is_some_and(|(list, _)| list == List::Party) {
         game.world.set_property_value(o, p, value, to);
         return;
     }
-    let old = property(game.world, game.tables(), o, p, CURRENT).unwrap_or(0.0);
+    let old = property(game.world, game.tables, o, p, CURRENT).unwrap_or(0.0);
     game.world.set_property_value(o, p, value, to);
     notify_property_changed(game, o, p, old, true);
 }
@@ -111,8 +111,8 @@ pub(crate) fn update_property_flagged(
     if party || !matches!(value, CURRENT | MODIFIER) {
         return;
     }
-    properties::read_property_tables(game.world, game.tables());
-    let old = property(game.world, game.tables(), o, p, CURRENT).unwrap_or(0.0);
+    properties::read_property_tables(game.world, game.tables);
+    let old = property(game.world, game.tables, o, p, CURRENT).unwrap_or(0.0);
     if let Some(x) = game.world.properties_mut(o) {
         x.add(p, value, delta);
     }
@@ -132,7 +132,7 @@ pub(crate) fn notify_property_changed(game: &mut Game<'_>, o: u32, p: i32, old: 
             Some(_) => health_changed(game, o, true, flag),
             None => {}
         },
-        MANA_STAMINA => mana_changed(game.world, game.tables(), o, p, old),
+        MANA_STAMINA => mana_changed(game.world, game.tables, o, p, old),
         _ => {}
     }
 }
@@ -163,7 +163,7 @@ fn die(game: &mut Game<'_>, o: u32, flag: bool) {
     }
     perception::clear_perception_list(game.world, o);
     if membership::in_party(game.world, o) {
-        perception::refresh_survival(game.world, game.tables());
+        perception::refresh_survival(game.world, game.tables);
     }
     if !simulates_death(game.world, o) {
         crate::game::effects::death::on_death(game.world, o);
@@ -177,7 +177,7 @@ fn die(game: &mut Game<'_>, o: u32, flag: bool) {
 /// (0x006BC60B, 0x006BC631); the interactive marker taken off (`RemoveInnateType2Effects` 0x0069B830 at 0x006BC638);
 /// and, unless a SimulateDeath effect is held, `SEffectsHolder_OnRevive` (0x006B3690 at 0x006BC655).
 fn revive(game: &mut Game<'_>, o: u32, flag: bool) {
-    let tables = game.tables();
+    let tables = game.tables;
     game.world.clear_all_commands_hard(tables, o);
     if flag {
         remove_death_effects(game, o);
@@ -186,7 +186,7 @@ fn revive(game: &mut Game<'_>, o: u32, flag: bool) {
         x.decay.dead_ms = 0.0;
     }
     if membership::in_party(game.world, o) {
-        perception::refresh_survival(game.world, game.tables());
+        perception::refresh_survival(game.world, game.tables);
     }
     aoe::refresh_trigger_membership(game.world, o);
     if let Some(x) = game.world.script_state_mut(o)

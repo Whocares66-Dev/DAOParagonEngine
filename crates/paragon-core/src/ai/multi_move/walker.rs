@@ -121,7 +121,7 @@ impl<N> MultiMoveWalker<'_, '_, N> {
                     from: from.xy(),
                     to: goal.xy(),
                 };
-                let tables = self.game.tables();
+                let tables = self.game.tables;
                 request_path(self.game.world, tables, &self.ctx, &mut slot.search, call)
             };
             walk.new_goal = false;
@@ -234,7 +234,7 @@ impl<N> Mover for MultiMoveWalker<'_, '_, N> {
 
     fn move_update(&mut self, walk: &mut MultiMove, flags: u32) -> i32 {
         let answer = self.update(walk, flags);
-        queue::filter_move_result(self.game.world, self.game.tables(), self.object, answer)
+        queue::filter_move_result(self.game.world, self.game.tables, self.object, answer)
     }
 
     fn place_stall(&mut self) {

@@ -82,7 +82,7 @@ pub(super) fn begin_deathblow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn Command
         .or(figures.attacker_look);
     if script_type == 0
         && crate::game::combat::is_creature(cx.game.world, attacker)
-        && crate::game::combat::attack::deathblow_start::combat_humanoid_look(cx.game.tables(), look.unwrap_or(0))
+        && crate::game::combat::attack::deathblow_start::combat_humanoid_look(cx.game.tables, look.unwrap_or(0))
     {
         crate::game::combat::attack::deathblow_start::deathblow_choice(
             cx.game,
@@ -119,7 +119,7 @@ pub(super) fn begin_deathblow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn Command
             host.info(&format!(
                 "{now:.2} s: object {attacker}'s deathblow on {target} starts nothing: the attacker is no combat humanoid"
             ));
-            let tables = cx.game.tables();
+            let tables = cx.game.tables;
             cx.game.world.complete(tables, attacker, START_REFUSED_END);
             return;
         }
@@ -129,7 +129,7 @@ pub(super) fn begin_deathblow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn Command
                 choice.why
             ));
             stop_dead(host);
-            let tables = cx.game.tables();
+            let tables = cx.game.tables;
             cx.game.world.complete(tables, attacker, START_REFUSED_END);
             return;
         }
@@ -143,7 +143,7 @@ pub(super) fn begin_deathblow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn Command
     // `AddPlayAnimationSubAction` (0x007A5FC0) adds nothing for the animation 0 and answers 0: none of the start's tail
     // runs (0x00746406), and the command has no sub-action.
     if cast == 0 {
-        let tables = cx.game.tables();
+        let tables = cx.game.tables;
         cx.game.world.complete(tables, attacker, START_REFUSED_END);
         return;
     }

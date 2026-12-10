@@ -48,12 +48,12 @@ mod training;
 fn a_scene_raises_gui_opened_once_until_closed() {
     let mut w = World::default();
     let mut f = crate::scripting::delivery::functions(&mut w);
-    assert!(gui_opened(&mut f, 22, false));
-    assert!(!gui_opened(&mut f, 22, false));
-    assert!(gui_opened(&mut f, 9, false));
+    assert!(gui_opened(&mut f.game, 22, false));
+    assert!(!gui_opened(&mut f.game, 22, false));
+    assert!(gui_opened(&mut f.game, 9, false));
     gui_closed(f.game.world, 22);
-    assert!(gui_opened(&mut f, 22, false));
-    assert!(!gui_opened(&mut f, -1, false));
+    assert!(gui_opened(&mut f.game, 22, false));
+    assert!(!gui_opened(&mut f.game, -1, false));
     assert_eq!(
         (
             gui_opened_int(8, true),
@@ -80,7 +80,7 @@ fn execute(
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     let mut functions = crate::scripting::delivery::functions(world);
-    functions.game.tables = tables;
+    functions.game.tables = tables.unwrap_or(&crate::game::NO_TABLES);
     machine.run(&script, &mut functions).map_err(|e| e.to_string())?;
     Ok((functions.game.take_printed(), machine.stack().to_vec()))
 }
@@ -1219,7 +1219,7 @@ fn the_talk_table_answers_a_string_id() {
     ));
     let mut machine = Machine::default();
     let mut functions = crate::scripting::delivery::functions(&mut world);
-    functions.game.tables = Some(&talk);
+    functions.game.tables = &talk;
     machine.run(&script, &mut functions).unwrap();
     assert_eq!(
         machine.stack(),
@@ -1371,7 +1371,7 @@ fn max_level_after(xp: &'static [Option<i32>], cap: Option<f32>, mut ops: Vec<Op
     }
     let mut world = World::default();
     let mut functions = crate::scripting::delivery::functions(&mut world);
-    functions.game.tables = Some(&tables);
+    functions.game.tables = &tables;
     ops.push(Op::Retn);
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();

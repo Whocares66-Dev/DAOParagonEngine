@@ -1,5 +1,6 @@
 //! Combat swing masks and evade reactions.
 
+use crate::game::Game;
 use crate::game::commands::queue::Orders;
 use crate::game::commands::{ATTACK, CommandData};
 use crate::math::Vec3;
@@ -105,7 +106,7 @@ const EVADE_BLOCK_KIND: i32 = crate::animation::trees::APPLY_FIRST;
 /// (0x006AB040) drops, going straight from its CALL (0x006AB0D2) to its epilogue; and the record's own test for a miss
 /// (0x006AAE7C), made where the reaction is raised (`crate::game::swing::carry_out`), with the hand the event names.
 pub fn play_miss_evade_reaction(
-    f: &mut crate::scripting::commands::Functions<'_>,
+    f: &mut Game<'_>,
     attacker: u32,
     target: u32,
     has_evade: bool,
@@ -114,7 +115,7 @@ pub fn play_miss_evade_reaction(
     if !has_evade {
         return None;
     }
-    let world = &*f.game.world;
+    let world = &*f.world;
     let ecs = world.ecs();
     let attacker_ref = ecs.get_entity(world.entity_of(attacker)?).ok()?;
     let from = attacker_ref.get::<Place>()?.position;
@@ -133,7 +134,7 @@ pub fn play_miss_evade_reaction(
             at_id == attacker
                 && swing.hands.iter().all(|h| EVADE_FREE_RESULTS.contains(&h.result))
                 // CALL 0x006A2AD0 at 0x006AAF07: only checked when actually swinging at this attacker.
-                && !crate::game::items::equipment::has_ranged_weapon(world, f.game.tables(), target)
+                && !crate::game::items::equipment::has_ranged_weapon(world, f.tables, target)
         }),
         Some(_) => false,
     };
@@ -141,12 +142,12 @@ pub fn play_miss_evade_reaction(
         return None;
     }
     // CALL 0x006A3DC0 at 0x006AAF5D
-    if !crate::game::combat::attack::reach::in_striking_reach(world, f.game.tables(), attacker, target) {
+    if !crate::game::combat::attack::reach::in_striking_reach(world, f.tables, attacker, target) {
         return None;
     }
     let row = evade_row(random()); // CALL 0x008E6A8E at 0x006AAFBF
     crate::game::commands::queue::queue_new_command(
-        &mut f.game,
+        f,
         target,
         CommandData {
             kind: crate::game::commands::PLAY_ANIMATION,

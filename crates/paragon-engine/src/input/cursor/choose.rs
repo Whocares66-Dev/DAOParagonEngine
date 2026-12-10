@@ -61,8 +61,8 @@ struct CursorActionHost<'a> {
 }
 
 impl paragon_core::gui::explore_actions::ActionHost for CursorActionHost<'_> {
-    fn data(&self) -> Option<&dyn paragon_core::world::game::Data> {
-        Some(&self.data)
+    fn data(&self) -> &dyn paragon_core::world::game::Data {
+        &self.data
     }
 
     fn has_conversation(&self, creature: u32) -> bool {

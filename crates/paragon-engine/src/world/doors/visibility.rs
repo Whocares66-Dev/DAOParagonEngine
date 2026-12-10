@@ -67,7 +67,7 @@ pub(crate) fn show_doors_for_scene(
             continue;
         }
         let blocks =
-            paragon_core::world::objects::door::door_blocks_sight(Some(placeable), activity, Some(&model), Some(&data));
+            paragon_core::world::objects::door::door_blocks_sight(Some(placeable), activity, Some(&model), &data);
         // At entry doors are opaque; at exit their state supplies the open-door alpha again.
         let fade_scale = if !blocks && !now {
             paragon_core::world::objects::door::OPEN_DOOR_ALPHA

@@ -1,3 +1,4 @@
+use crate::game::Game;
 /// `GameModeExplore::EndTargeting` (0x007113F0): the aim ended. `ResetAbilityTargeting` (0x0070AB60, at 0x0071141B, on
 /// the global 0x00C35F60 whichever mode calls) leaves no aim up, an ability's or a script's request alike; `UpdateAim`
 /// (0x00710F80, at 0x00711422) then finds none and takes the mark away ([`super::update_aim`] with no good aim, which the
@@ -29,7 +30,7 @@ pub fn end_targeting<A>(aim: &mut Option<A>) -> &'static str {
 /// which finds the aim already gone and sets the same cursor again; the stats attribute's read (+0x7C4, 0x00711EE7),
 /// how the exe reaches the creature's stats; the saved register (ESI), the compiler's.
 pub fn check_targeting<A>(
-    f: &mut crate::scripting::commands::Functions<'_>,
+    f: &mut Game<'_>,
     aim: &mut Option<A>,
     key: impl Fn(&A) -> (u32, i32),
 ) -> Option<&'static str> {
@@ -37,9 +38,9 @@ pub fn check_targeting<A>(
     if ability == 0 {
         return None;
     }
-    let keeps = crate::game::party::selection::controlled(f.game.world.party_state()) == caster
-        && f.game.world.get(caster).is_some()
-        && crate::game::combat::ability::usable(&mut f.game, caster, ability).is_ok();
+    let keeps = crate::game::party::selection::controlled(f.world.party_state()) == caster
+        && f.world.get(caster).is_some()
+        && crate::game::combat::ability::usable(f, caster, ability).is_ok();
     (!keeps).then(|| end_targeting(aim))
 }
 

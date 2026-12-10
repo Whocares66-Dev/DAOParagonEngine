@@ -52,7 +52,7 @@ impl World {
     ///
     /// The exe's list is the area's +0x690, here the objects whose area is this one (the same set unless an object's
     /// area field and that list differ, which nothing makes).
-    pub(crate) fn clear_type2_effect_visuals_in_area(&mut self, area: u32, data: Option<&dyn Data>) {
+    pub(crate) fn clear_type2_effect_visuals_in_area(&mut self, area: u32, data: &dyn Data) {
         let objects: Vec<(u32, ObjectType)> = self
             .objects()
             .filter(|o| self.place(o.id).is_some_and(|at| at.area == area))

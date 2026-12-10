@@ -182,7 +182,7 @@ pub(super) fn set_object_active(w: &mut World, o: u32, active: bool, animation: 
     let script = Arc::new(Script::assemble("test", ops));
     let data = activation_clip_lengths();
     let mut f = functions(w);
-    f.game.tables = Some(&data);
+    f.game.tables = &data;
     let mut machine = Machine::default();
     machine.run(&script, &mut f).expect("SetObjectActive runs");
     machine.stack().to_vec()
@@ -194,7 +194,7 @@ pub(super) fn engine_set_active(w: &mut World, o: u32, on: bool, rows: Option<&c
     match rows {
         Some(rows) => {
             let mut f = functions(w);
-            f.game.tables = Some(rows);
+            f.game.tables = rows;
             crate::world::objects::script_commands::set_active(&mut f.game, o, on);
         }
         None => w.set_active(o, on),

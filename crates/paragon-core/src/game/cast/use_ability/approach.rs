@@ -10,7 +10,6 @@ use crate::game::commands::{CommandData, SUBACTION_PENDING, SUCCESSFUL, USE_ABIL
 use crate::game::effects::{animation, engine_adds};
 use crate::game::swing::NO_SPACE;
 use crate::math::Vec3;
-use crate::scripting::delivery::through_functions;
 use crate::world::World;
 use crate::world::objects::scene;
 
@@ -62,7 +61,7 @@ impl Casting {
             } else if row.range == 0 && game.world.get(target).is_some() {
                 Some(crate::game::combat::attack::reach::reach(
                     game.world,
-                    game.tables(),
+                    game.tables,
                     object,
                     target,
                 ))
@@ -73,11 +72,11 @@ impl Casting {
                 Some(0.0)
             } else {
                 Some(
-                    row.reach(game.tables())
+                    row.reach(game.tables)
                         .unwrap_or(crate::game::combat::ability::MAX_RANGE),
                 )
             };
-            let tables = game.tables();
+            let tables = game.tables;
             let (loops, loop_anim, flight, stance) = (
                 row.conjure_loops(tables),
                 row.conjure_loop_anim(tables),
@@ -85,8 +84,8 @@ impl Casting {
                 crate::game::combat::ability::ability_stance(game.world, tables, object, ability),
             );
             // The conjure's loop clip counts only where it loops on the caster (`IsAnimationLooping`, 0x0074462A).
-            let looping = loop_anim.is_some_and(|r| animation::animation_loops(game.world, Some(tables), object, r));
-            let moves = crate::game::combat::ability::use_moves(game.world, game.tables(), object, target);
+            let looping = loop_anim.is_some_and(|r| animation::animation_loops(game.world, tables, object, r));
+            let moves = crate::game::combat::ability::use_moves(game.world, game.tables, object, target);
             Ok((row, item, reach, loops, loop_anim, flight, stance, looping, moves))
         })();
         let (row, item, reach, loops, loop_anim, flight, stance, looping, moves) = match checked {
@@ -95,7 +94,7 @@ impl Casting {
                 // A refusal queues no sub-action (`Commands::UseAbilityStart` 0x00743F50), and a command with none ends
                 // in success at the next step (`CCObject::StepCommands` 0x0073D320). Eluvian: Deadly Strike ordered at
                 // a neutral creature ended `success` one frame after it began.
-                let tables = game.tables();
+                let tables = game.tables;
                 game.world.complete(tables, object, SUCCESSFUL);
                 // Why: the checks' own reason, else the target's validity for the ability's TargetType.
                 host.say(format!(
@@ -226,7 +225,7 @@ impl Casting {
         // `CSSubActionHandler::MoveToLocation` (0x007A99B0 at 0x007A9A6C): grounds vector 0 via `CCArea::GroundHeight`
         // before both the first-run `LineOfSightToPoint` (0x007A9B1B) and `MoveUpdate`'s sight check (0x007A9130).
         let there = if ground {
-            there.xy().extend(game.tables().ground_height(there).unwrap_or(there.z))
+            there.xy().extend(game.tables.ground_height(there).unwrap_or(there.z))
         } else {
             there
         };
@@ -241,12 +240,11 @@ impl Casting {
         let here = host.here();
         let stop_left = host.stop_left(game.world, object);
         if self.melee {
-            let Some(place) = melee_ring::melee_place(game.world, game.tables(), object, target) else {
+            let Some(place) = melee_ring::melee_place(game.world, game.tables, object, target) else {
                 return self.end(host, object, NO_SPACE);
             };
             let arrived = melee_ring::on_place(here.xy(), place)
-                || (!self.approach.begun
-                    && melee_ring::in_melee_reach(game.world, game.tables(), object, target, place));
+                || (!self.approach.begun && melee_ring::in_melee_reach(game.world, game.tables, object, target, place));
             if arrived {
                 host.stand();
                 return Answer::Done;
@@ -270,7 +268,7 @@ impl Casting {
         // check (`WithinBand && los`), then `MoveUpdate` (0x007A9130): `RequestPath` (`host.walk`) runs before the
         // sight-band cut/give-up check so a barred (-9) or failed (-4) search ends the approach first.
         let sees = self.approach_sight(game, host, object, there);
-        let spaces = crate::game::combat::attack::reach::ranged_spaces(game.world, game.tables(), object, target);
+        let spaces = crate::game::combat::attack::reach::ranged_spaces(game.world, game.tables, object, target);
         let run = Ranged {
             here: here.xy(),
             target: there.xy(),
@@ -280,9 +278,10 @@ impl Casting {
             spaces,
             stop_left,
         };
-        if self.approach.ranged_prepare(&run, || {
-            through_functions(game, |f| host.ranged_goal(f, object, here.xy(), there, reach, 0.0))
-        }) {
+        if self
+            .approach
+            .ranged_prepare(&run, || host.ranged_goal(game, object, here.xy(), there, reach, 0.0))
+        {
             host.stand();
             return Answer::Done;
         }
@@ -331,7 +330,7 @@ impl Casting {
         } else {
             turn_toward::turn_to_object_way(goal, host.here())
         };
-        match through_functions(game, |f| turn_to_face(f, host, object, way, &mut self.turning)) {
+        match turn_to_face(game, host, object, way, &mut self.turning) {
             crate::game::combat::attack::turn_toward::TurnRun::Disabled => {
                 self.end(host, object, crate::game::combat::attack::turn_toward::TURN_DISABLED)
             }

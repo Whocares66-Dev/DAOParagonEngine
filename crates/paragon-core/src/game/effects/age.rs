@@ -227,10 +227,10 @@ pub(crate) fn expire_effects_in(game: &mut crate::game::Game<'_>) {
     }
 }
 
-/// Thin delegation for test callers outside `effects` that still pass `&mut Functions<'_>`.
+/// Thin delegation for test callers outside `effects` that still pass `&mut Game<'_>`.
 #[cfg(test)]
-pub(crate) fn expire_effects(functions: &mut crate::scripting::commands::Functions<'_>) {
-    expire_effects_in(&mut functions.game);
+pub(crate) fn expire_effects(game: &mut Game<'_>) {
+    expire_effects_in(game);
 }
 
 #[cfg(test)]

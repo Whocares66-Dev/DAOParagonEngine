@@ -23,7 +23,7 @@ fn check_line_of_sight_vector(w: &mut World, caller: u32, from: Vec3, to: Vec3, 
     let mut machine = Machine::default();
     machine.caller = caller;
     let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = host;
+    f.game.tables = host.unwrap_or(&crate::game::NO_TABLES);
     machine.run(&script, &mut f).unwrap();
     machine.stack().to_vec()
 }

@@ -80,7 +80,7 @@ pub(super) fn seen_states(rooms: &crate::world::rooms::RoomVisibility) -> [Optio
 /// `door`'s state set by the script command SetPlaceableState (`CCPlaceable::ForScript_SetPlaceableState`).
 pub(super) fn set_door_state(w: &mut World, door: u32, state: i32) {
     let mut f = functions(w);
-    f.game.tables = Some(&Doors);
+    f.game.tables = &Doors;
     for_script_set_placeable_state(&mut f.game, door, state, false);
 }
 

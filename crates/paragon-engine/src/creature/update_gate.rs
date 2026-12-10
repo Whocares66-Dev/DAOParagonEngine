@@ -270,8 +270,12 @@ fn run_client_updates(world: &mut World) {
         let darkness = world
             .get_resource::<crate::world::rooms::RoomVisibility>()
             .map_or(Some(0.0), |r| r.darkness_of_room(room));
-        if paragon_core::game::creature_update::client_update(RulesWorld::from_ecs_mut(world), data, object, darkness)
-            && let Some(mut gate) = world.get_mut::<UpdateGate>(entity)
+        if paragon_core::game::creature_update::client_update(
+            RulesWorld::from_ecs_mut(world),
+            data.unwrap_or(&paragon_core::game::NO_TABLES),
+            object,
+            darkness,
+        ) && let Some(mut gate) = world.get_mut::<UpdateGate>(entity)
         {
             gate.wake();
         }

@@ -239,11 +239,11 @@ pub(crate) fn click_route(
                 }
                 // The click's repeat/goal filters and group move run with the script host's tables and events.
                 let ground = |spot, toward| crate::movement::follow::free_toward(&grid, spot, toward);
-                let order = |f: &mut paragon_core::scripting::commands::Functions<'_>| {
-                    paragon_core::game::party::follow::move_click(&mut f.game, at.core(), Some(&ground));
+                let order = |game: &mut paragon_core::game::Game<'_>| {
+                    paragon_core::game::party::follow::move_click(game, at.core(), Some(&ground));
                 };
                 if world.contains_resource::<Install>() {
-                    rules::with_game(world, order);
+                    rules::with_game(world, |f| order(&mut f.game));
                 } else {
                     paragon_core::world::World::from_ecs_mut(world).with_installed_tables(order);
                 }

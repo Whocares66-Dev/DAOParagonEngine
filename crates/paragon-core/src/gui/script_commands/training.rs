@@ -75,9 +75,12 @@ pub(crate) fn set_training_mode(game: &mut Game<'_>, requested: i32) {
     if game.world.get(controlled).is_some() {
         let event = crate::scripting::event_types::training::begin(mode);
         // Delivered to genev_tutorial, as `SendEvent` does (0x0069304D).
-        if let Err(error) = crate::scripting::delivery::through_functions(game, |f| {
-            f.deliver(controlled, event, crate::gui::tutorials::TUTORIAL_EVENT_SCRIPT)
-        }) {
+        if let Err(error) = crate::scripting::delivery::deliver_named(
+            game,
+            controlled,
+            event,
+            crate::gui::tutorials::TUTORIAL_EVENT_SCRIPT,
+        ) {
             game.print(format!("training begin {mode}: {error}"));
         }
     }

@@ -40,7 +40,7 @@ impl HeroTables for Fixture {
 
 /// What the function answers for the world's hero, the characters' folder `players`.
 fn written(w: &World, data: &Fixture, folder: &str) -> Option<HeroStatsXml> {
-    write_hero_stats_xml(w, Some(data), Path::new("players"), folder)
+    write_hero_stats_xml(w, data, Path::new("players"), folder)
 }
 
 /// The `PlayerCharacter` element written for the folder `Ana`.

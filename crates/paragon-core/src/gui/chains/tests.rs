@@ -57,8 +57,8 @@ fn tree(d: &Abi, kind: i32) -> Vec<i32> {
     let (mut w, _) = crate::test_support::world();
     let hero = w.hero();
     let mut f = crate::scripting::delivery::functions(&mut w);
-    f.game.tables = Some(d);
-    ability_chains(&mut f, hero, kind, LEVEL_UP)
+    f.game.tables = d;
+    ability_chains(&mut f.game, hero, kind, LEVEL_UP)
         .into_iter()
         .map(|e| e.id)
         .collect()
@@ -89,8 +89,8 @@ fn ability_chains_entry_use_type_is_the_records() {
     let (mut w, _) = crate::test_support::world();
     let hero = w.hero();
     let mut f = crate::scripting::delivery::functions(&mut w);
-    f.game.tables = Some(&d);
-    let listed: Vec<(i32, i32)> = ability_chains(&mut f, hero, TALENTS, LEVEL_UP)
+    f.game.tables = &d;
+    let listed: Vec<(i32, i32)> = ability_chains(&mut f.game, hero, TALENTS, LEVEL_UP)
         .into_iter()
         .map(|e| (e.id, e.use_type))
         .collect();
@@ -289,8 +289,8 @@ fn walked(d: &Chains, owned: &[i32]) -> Vec<(i32, i32, i32, i32)> {
         o.give(crate::game::abilities::held::AbilityType::Talent, a);
     }
     let mut f = crate::scripting::delivery::functions(&mut w);
-    f.game.tables = Some(&table);
-    ability_chains(&mut f, hero, TALENTS, LEVEL_UP)
+    f.game.tables = &table;
+    ability_chains(&mut f.game, hero, TALENTS, LEVEL_UP)
         .into_iter()
         .map(|e| (e.id, e.row, e.column, e.state))
         .collect()
@@ -448,10 +448,10 @@ fn find_ability_chains_makes_no_list_for_what_is_no_creature() {
     let (mut w, _) = crate::test_support::world();
     let module = w.module();
     let mut f = crate::scripting::delivery::functions(&mut w);
-    f.game.tables = Some(&table);
+    f.game.tables = &table;
     for (handler, mode) in HANDLERS {
         for object in [NO_SUCH_OBJECT, module] {
-            let listed = handle_message_find_ability_chains_message(&mut f, object, TALENTS, mode);
+            let listed = handle_message_find_ability_chains_message(&mut f.game, object, TALENTS, mode);
             assert_eq!(listed, None, "{handler}: {object:#x}");
         }
     }
@@ -466,15 +466,19 @@ fn find_ability_chains_gives_a_creatures_list_for_the_type_and_mode() {
     let (mut w, _) = crate::test_support::world();
     let hero = w.hero();
     let mut f = crate::scripting::delivery::functions(&mut w);
-    f.game.tables = Some(&table);
+    f.game.tables = &table;
     for (handler, mode) in HANDLERS {
-        let talents = handle_message_find_ability_chains_message(&mut f, hero, TALENTS, mode);
+        let talents = handle_message_find_ability_chains_message(&mut f.game, hero, TALENTS, mode);
         assert_eq!(
             talents.as_ref().map(|l| l.iter().map(|e| e.id).collect::<Vec<_>>()),
             Some(vec![10, 11, 12, 13]),
             "{handler}"
         );
-        assert_eq!(talents, Some(ability_chains(&mut f, hero, TALENTS, mode)), "{handler}");
+        assert_eq!(
+            talents,
+            Some(ability_chains(&mut f.game, hero, TALENTS, mode)),
+            "{handler}"
+        );
     }
 }
 
@@ -487,19 +491,19 @@ fn find_ability_chains_passes_the_type_and_the_mode_in_their_places() {
     let (mut w, _) = crate::test_support::world();
     let hero = w.hero();
     let mut f = crate::scripting::delivery::functions(&mut w);
-    f.game.tables = Some(&table);
+    f.game.tables = &table;
     for (handler, mode) in HANDLERS {
-        let spells = handle_message_find_ability_chains_message(&mut f, hero, SPELLS, mode);
+        let spells = handle_message_find_ability_chains_message(&mut f.game, hero, SPELLS, mode);
         assert_eq!(spells, Some(Vec::new()), "{handler}: a type no row has");
-        let unshown = handle_message_find_ability_chains_message(&mut f, hero, TALENTS, UNSHOWN_MODE);
+        let unshown = handle_message_find_ability_chains_message(&mut f.game, hero, TALENTS, UNSHOWN_MODE);
         assert_eq!(
             unshown,
-            Some(ability_chains(&mut f, hero, TALENTS, UNSHOWN_MODE)),
+            Some(ability_chains(&mut f.game, hero, TALENTS, UNSHOWN_MODE)),
             "{handler}"
         );
         assert_ne!(
             unshown,
-            Some(ability_chains(&mut f, hero, TALENTS, mode)),
+            Some(ability_chains(&mut f.game, hero, TALENTS, mode)),
             "{handler}: a mode none of the children is shown in"
         );
     }

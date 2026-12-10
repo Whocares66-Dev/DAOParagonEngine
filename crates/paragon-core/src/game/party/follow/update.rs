@@ -84,7 +84,7 @@ fn follow_member(
     // Its follow flag (`ForScript_GetFollowPartyLeader` 0x00632A80): TRUE for one with no follower-map entry.
     if !for_script_get_follow_party_leader(game.world, follower)
         || slot >= SLOTS
-        || !should_move(game.world, game.tables(), follower, leader, slot)
+        || !should_move(game.world, game.tables, follower, leader, slot)
     {
         return;
     }
@@ -135,14 +135,14 @@ fn follow_member(
     // The turn is kept on the object, not `place`d: the host would put the follower back where
     // it stood after carrying out the jump. (The host shows the jump, not the turn.)
     // `ForScript_ClearAllCommands(1, 0)` (0x007610F7-0x00761102): hard, a static command kept.
-    let tables = game.tables();
+    let tables = game.tables;
     game.world.clear_all_commands_hard(tables, follower);
     if let Some(o) = game.world.place_mut(follower) {
         o.orientation = leader_orientation.normalized();
     }
     // `QueueJumpToLocation` (0x0073D080) with (spot, area, 1, 1, 0): reachable, in front, the follower's own facing
     // the jump's second vector.
-    let tables = game.tables();
+    let tables = game.tables;
     game.world
         .queue_jump_to_location(tables, follower, spot, area, true, true, false);
 }

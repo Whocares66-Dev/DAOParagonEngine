@@ -193,7 +193,7 @@ pub(crate) fn stand(radius: f32, space: f32, offset: f32) -> f32 {
 /// Functions over `world` with the fixtures' install.
 pub(crate) fn with_book(world: &mut World) -> Functions<'_> {
     let mut f = crate::scripting::delivery::functions(world);
-    f.game.tables = Some(&Book);
+    f.game.tables = &Book;
     f
 }
 

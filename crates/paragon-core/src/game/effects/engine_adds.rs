@@ -132,7 +132,7 @@ pub(crate) fn on_anim_event_deathblow_damage(game: &mut Game<'_>, object: u32, t
 
 /// Whether the object is a creature with a model that can bleed (`CCCreature::CanBleed` 0x006A3A30, by its appearance),
 /// as the two blood events ask it; with no tables at hand, any creature with a model.
-fn bleeds(world: &World, tables: Option<&dyn Data>, object: u32) -> bool {
+fn bleeds(world: &World, tables: &dyn Data, object: u32) -> bool {
     let Some(appearance) = world
         .get(object)
         .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
@@ -141,7 +141,7 @@ fn bleeds(world: &World, tables: Option<&dyn Data>, object: u32) -> bool {
     else {
         return false;
     };
-    tables.is_none_or(|d| crate::world::creature::effect_queries::can_bleed(d, appearance))
+    crate::world::creature::effect_queries::can_bleed(tables, appearance)
 }
 
 /// The visual effects row of a decapitation's blood (`OnAnimEventDecapitateVFX` 0x006A5C10: `MOV dword ptr [ESP + 0xc],
@@ -152,7 +152,7 @@ pub(crate) const DECAPITATE_BLOOD_VFX: i32 = 0x402;
 /// 0x1D, the call at 0x006C0C8D): a creature that can bleed (`CanBleed`, CALL 0x006A5C37, `JZ` at 0x006A5C3E) has the
 /// blood [`DECAPITATE_BLOOD_VFX`] placed on it (`VfxManager::Get`, CALL 0x006A5C79, then `Place`, CALL 0x006A5C80), no
 /// effect behind it; one that cannot bleed, nothing. Not for a thing that is not a creature.
-pub(crate) fn on_anim_event_decapitate_vfx(world: &mut World, tables: Option<&dyn Data>, object: u32) {
+pub(crate) fn on_anim_event_decapitate_vfx(world: &mut World, tables: &dyn Data, object: u32) {
     if !bleeds(world, tables, object) {
         return;
     }

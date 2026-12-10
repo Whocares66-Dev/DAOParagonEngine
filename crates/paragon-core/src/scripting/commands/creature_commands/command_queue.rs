@@ -61,7 +61,7 @@ impl Functions<'_> {
         if c.id == 0 || self.game.world.object(object).is_none() {
             return Ok(());
         }
-        let tables = self.game.tables();
+        let tables = self.game.tables;
         self.game.world.for_script_remove_command(tables, object, c.id); // CALL 0x0073C9E0 at 0x0066EB7A
         Ok(())
     }
@@ -260,7 +260,7 @@ impl Functions<'_> {
         // (COMMAND_FAILED_COMMAND_CLEARED) unless static (0x0073C759), whatever its step.
         let object = m.pop_object()?;
         if self.game.world.object(object).is_some() {
-            let tables = self.game.tables();
+            let tables = self.game.tables;
             self.game.world.clear_current_command(tables, object, true, false);
         }
         Ok(())

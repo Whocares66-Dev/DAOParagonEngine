@@ -14,9 +14,8 @@ use crate::world::state::object::ObjectType;
 /// `GUIInventory::OnShow` 0x00731280 calls on the panel's container): placeable_types' (table 93) `OpenContainerSound`
 /// (hash 0x98094859) at the placeable's appearance row (+0x4F0), when the cell is set. The exe starts it with
 /// `ForScript_PlaySound` (0x005BC7F0) with no position, no loop and no parameters: a plain 2D event by name.
-pub(crate) fn open_container_sound(data: Option<&dyn Data>, appearance: i32) -> Option<String> {
-    data?
-        .m2da_string(93, "OpenContainerSound", appearance, "")
+pub(crate) fn open_container_sound(data: &dyn Data, appearance: i32) -> Option<String> {
+    data.m2da_string(93, "OpenContainerSound", appearance, "")
         .filter(|s| !s.is_empty())
 }
 

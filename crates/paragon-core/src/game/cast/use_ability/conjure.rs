@@ -30,7 +30,7 @@ pub fn take_failed_uses(game: &mut Game<'_>) {
         ability,
     } in game.world.take_told::<FailedUse>()
     {
-        let row = crate::game::combat::ability::AbilityRow::read(game.tables(), ability).map_or(0, |r| r.conjure_vfx);
+        let row = crate::game::combat::ability::AbilityRow::read(game.tables, ability).map_or(0, |r| r.conjure_vfx);
         if row != 0 {
             engine_adds::remove_visual_effects(game, object, row, ability);
         }

@@ -210,7 +210,7 @@ pub fn lootable_body_bag(world: &World, tables: &dyn Data, creature: u32) -> Opt
     if !inventory::is_placeable(world, bag) {
         return None;
     }
-    if placeable::placeable_action(world, Some(tables), bag, 0) == 0 {
+    if placeable::placeable_action(world, tables, bag, 0) == 0 {
         return None;
     }
     (body_bag::has_loot(world, c) || !world.holdings(bag)?.inventory.is_empty()).then_some(bag)
@@ -226,7 +226,7 @@ fn handle_emptied_body_bag(game: &mut Game<'_>, creature: u32, coin_bag: bool) {
     if coin_bag && let Some(c) = game.world.creature_mut(creature) {
         c.corpse.body_bag = None;
     }
-    if decay::decayable(game.world, game.tables(), creature) {
+    if decay::decayable(game.world, game.tables, creature) {
         decay::set_decay_delay(game.world, creature, 0.0);
     }
 }
@@ -254,7 +254,7 @@ pub(crate) fn emptied(game: &mut Game<'_>, container: u32) {
     let creature = placeable.container.lootable_object;
     let die_when_empty = placeable.container.die_when_empty;
     let coin_bag = creature.is_some_and(|c| {
-        let model = doors::get_body_bag_model_name(game.world, Some(game.tables()), container, Some(c));
+        let model = doors::get_body_bag_model_name(game.world, game.tables, container, Some(c));
         model.eq_ignore_ascii_case(COIN_BAG_MODEL)
     });
     shimmer::set_object_interactive(game, container, false); // CCObject::SetObjectInteractive(0) 0x0069BA70

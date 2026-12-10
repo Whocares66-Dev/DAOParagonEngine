@@ -167,7 +167,12 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
         if let (Some(creature), Some(slot), Some(ability)) = (creature, slot, ability) {
             crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
                 paragon_core::gui::quickbar::game_mode_explore_handle_message_set_quickslot_message(
-                    f, creature, slot, ability, tag, template,
+                    &mut f.game,
+                    creature,
+                    slot,
+                    ability,
+                    tag,
+                    template,
                 );
             });
         }
@@ -285,7 +290,7 @@ fn deliver_actions(world: &mut World, mut logged: Local<std::collections::HashSe
                     let selected_char = tree.lock().selected_char;
                     let aiming = world.input().aim.is_in_targeting_mode();
                     let hide = paragon_core::gui::explore_targeting::handle_message_perform_ability_message_gui(
-                        &mut paragon_core::scripting::delivery::functions(world),
+                        &mut paragon_core::scripting::delivery::functions(world).game,
                         aiming,
                         selected_char,
                     );
@@ -305,7 +310,12 @@ fn deliver_actions(world: &mut World, mut logged: Local<std::collections::HashSe
                 // creature test being its.
                 rules::with_scripts(world, |world, install, cache, talks| {
                     crate::scripting::with_world_functions(world, install, cache, talks, |f| {
-                        paragon_core::gui::explore_actions::perform_use_object(f, user, object, action as i32);
+                        paragon_core::gui::explore_actions::perform_use_object(
+                            &mut f.game,
+                            user,
+                            object,
+                            action as i32,
+                        );
                     });
                 });
             }

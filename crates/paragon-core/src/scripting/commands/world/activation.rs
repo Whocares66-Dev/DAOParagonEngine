@@ -49,7 +49,7 @@ impl Functions<'_> {
         // milliseconds, of the host's length in seconds (`crate::animation::animation_length`).
         let length_ms = self
             .game
-            .tables()
+            .tables
             .animation_length(appearance, gender, animation)
             .map(|s| crate::animation::animation_length(true, animation, Some(s), false));
         if active {
@@ -59,7 +59,7 @@ impl Functions<'_> {
             }
             // The pending animated deactivation (+0x421) is ended by clearing every command first (0x006619A2).
             if pending {
-                let tables = self.game.tables();
+                let tables = self.game.tables;
                 // ClearAllCommands(1, 1) called at 0x006619AA
                 self.game.world.clear_all_commands_with(tables, o, true, true);
             }

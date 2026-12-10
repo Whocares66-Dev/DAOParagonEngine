@@ -38,7 +38,7 @@ pub(crate) fn on_game<'w, R>(
     call: impl FnOnce(&mut Functions<'w>) -> R,
 ) -> R {
     let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = tables;
+    f.game.tables = tables.unwrap_or(&crate::game::NO_TABLES);
     call(&mut f)
 }
 

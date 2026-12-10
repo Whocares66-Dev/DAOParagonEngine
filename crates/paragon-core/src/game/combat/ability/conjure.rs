@@ -53,7 +53,7 @@ pub fn conjure_effect_ms(seconds: f32, speed: f32) -> i32 {
 /// sub-action, the first and each after): the use's int 2, `4 << AbilityType` ([`disabled_mask`]), meets the caster's
 /// effects' flags now, so an effect that disables the caster after the use began ends it in its conjure.
 pub fn conjure_disabled(world: &World, data: &dyn Data, caster: u32, ability_type: i32) -> bool {
-    queries::effects_flags(world, Some(data), caster) & disabled_mask(ability_type) != 0
+    queries::effects_flags(world, data, caster) & disabled_mask(ability_type) != 0
 }
 
 /// The conjure's first run (`CSSubActionHandler::Conjure` 0x007A66A0, its flag 0 not yet set: 0x007A66F5): Err(−3)

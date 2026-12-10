@@ -782,8 +782,8 @@ mod tests {
 
         struct Host;
         impl ScriptHost for Host {
-            fn with(&self, run: &mut dyn FnMut(&mut dyn crate::scripting::events::Scripts, Option<&dyn Data>)) {
-                run(&mut NoScripts, None);
+            fn with(&self, run: &mut dyn FnMut(&mut dyn crate::scripting::events::Scripts, &dyn Data)) {
+                run(&mut NoScripts, &crate::game::NO_TABLES);
             }
         }
 

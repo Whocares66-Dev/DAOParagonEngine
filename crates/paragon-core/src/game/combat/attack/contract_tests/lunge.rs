@@ -214,7 +214,7 @@ fn only_a_creature_with_turn_attacks_strikes_to_the_side() {
             Turned::Orientation(v) => o.orientation = v,
         }
         let mut f = crate::scripting::delivery::functions(&mut w);
-        f.game.tables = Some(&TURN_ATTACKS);
-        assert_eq!(turn_attack_wanted(f.game.world, f.game.tables(), a, t), side, "{case}");
+        f.game.tables = &TURN_ATTACKS;
+        assert_eq!(turn_attack_wanted(f.game.world, f.game.tables, a, t), side, "{case}");
     }
 }

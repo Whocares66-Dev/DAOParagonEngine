@@ -63,8 +63,8 @@ fn chest(w: &mut World, area: u32, action: i32, items: usize) -> u32 {
 /// The frame host, holding the tables of [`Chests`].
 struct WithChests;
 impl crate::game_modes::game_mode_controller::FrameHost for WithChests {
-    fn data(&self) -> Option<&dyn crate::world::game::Data> {
-        Some(&Chests)
+    fn data(&self) -> &dyn crate::world::game::Data {
+        &Chests
     }
 }
 

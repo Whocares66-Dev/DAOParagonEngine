@@ -41,7 +41,7 @@ impl Functions<'_> {
         // The talk table's text of the name's strref, where it has one with text.
         let text = |x: &crate::world::state::object::Object| {
             let strref = x.name.strref.filter(|&id| id >= 0);
-            strref.and_then(|id| self.game.tables().string(id))
+            strref.and_then(|id| self.game.tables.string(id))
         };
         // The id is tried as an object (`GetObjectById` 0x005D5BE0 at 0x0066BC1D), then as an area
         // (`GetAreaById` 0x005D5960 at 0x0066BC4F), then as the module (`GetModuleById` 0x005D5910 at 0x0066BC7A);
@@ -52,7 +52,7 @@ impl Functions<'_> {
             // template's LocName held), else the talk table's text of its strref (the template's LocName as
             // `CCObject::ReadFields` 0x0069AAD0 reads it, or SetLocName's), else "" (`LocString::Resolve` 0x004D1D50
             // finding no string): [`TlkString::get_text`](crate::world::state::object::TlkString::get_text).
-            Some(x) if x.kind.is_object() => x.name.get_text(|id| self.game.tables().string(id as i32)),
+            Some(x) if x.kind.is_object() => x.name.get_text(|id| self.game.tables.string(id as i32)),
             // An area answers its LocString at +0x158 alone (0x0066BC58), whose default text is empty.
             Some(x) if x.kind == ObjectType::Area => text(x).unwrap_or_default(),
             // The module answers its name (`CCModule::ForScript_GetName` 0x0051B370, module +0x230, at 0x0066BC8A).
@@ -89,7 +89,7 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         // IsDead (0x0065A3A0 -> 0x00695300): the slot +0x120's health, GetHealth's, at or
         // below 0; an invalid object, 0. There is no dead flag.
-        properties::read_property_tables(self.game.world, self.game.tables());
+        properties::read_property_tables(self.game.world, self.game.tables);
         m.push(Value::Int(self.game.world.is_dead(o).into()));
         Ok(())
     }
@@ -106,7 +106,7 @@ impl Functions<'_> {
         let known_kind = PropertyValue::from_script(kind).filter(|_| self.is_creature(o));
         Ok(match known_kind {
             Some(kind) => {
-                let value = life::property(self.game.world, self.game.tables(), o, property, kind).unwrap_or(-1.0);
+                let value = life::property(self.game.world, self.game.tables, o, property, kind).unwrap_or(-1.0);
                 if property == PROPERTY_ATTRIBUTE_DAMAGE_SCALE && kind == PropertyValue::Total && value >= 0.0 {
                     self.game.world.mod_hooks().apply_damage_scale(value)
                 } else {
@@ -132,7 +132,7 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let property = m.pop_int()?;
         let creature = self.is_creature(o);
-        properties::read_property_tables(self.game.world, self.game.tables());
+        properties::read_property_tables(self.game.world, self.game.tables);
         let v = match self.game.world.property_kind(o, property) {
             Some(kind) if creature => kind.script_number(),
             _ => 0,

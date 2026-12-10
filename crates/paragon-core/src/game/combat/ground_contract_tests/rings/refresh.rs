@@ -447,12 +447,12 @@ fn a_ring_is_refreshed_only_in_its_owners_update() {
     let body = narrow_on(&mut world, owner, 10, human_ring());
     perceive(&mut world, owner, &[body]);
     world.creature_data_mut(owner).statue.is_statue = true;
-    refresh_bodies(&mut with_book(&mut world), &RingWalls::open());
+    refresh_bodies(&mut with_book(&mut world).game, &RingWalls::open());
     assert!(
         places_of(&world, owner, body).is_empty(),
         "a statue's update does not reach the block"
     );
     world.creature_data_mut(owner).statue.is_statue = false;
-    refresh_bodies(&mut with_book(&mut world), &RingWalls::open());
+    refresh_bodies(&mut with_book(&mut world).game, &RingWalls::open());
     assert_eq!(places_of(&world, owner, body), [10]);
 }

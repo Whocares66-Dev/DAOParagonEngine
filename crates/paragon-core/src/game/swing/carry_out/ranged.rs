@@ -2,15 +2,15 @@
 
 use super::super::{AIM, AIM_LOOP, FIRE, Shot, ShotClips, ShotEvents, ShotPlan, SwingState, WITHDRAW, plan_shot};
 use super::AttackHost;
+use crate::game::Game;
 use crate::game::cast::PROJECTILE_HEIGHT;
 use crate::game::combat::attack::attack_record::Swing;
 use crate::game::effects::projectiles::{launch_projectile, load_attack_projectile};
 use crate::math::Vec3;
-use crate::scripting::commands::Functions;
 
 /// Runs the projectile events when their shot clips reach them.
 pub(super) fn advance_projectile(
-    f: &mut Functions<'_>,
+    f: &mut Game<'_>,
     host: &mut dyn AttackHost,
     object: u32,
     target: u32,
@@ -20,7 +20,7 @@ pub(super) fn advance_projectile(
     let Some(shot) = s.shot.as_mut() else {
         return;
     };
-    let mut load = |row| load_attack_projectile(f.game.world, f.game.tables, object, target, row);
+    let mut load = |row| load_attack_projectile(f.world, f.tables, object, target, row);
     // "Projectile Load" (`CCCreature::OnAnimEventProjectileLoad` 0x006B6F60): the arrow made and held at the hand,
     // the main hand's record moved into it.
     if shot.projectile.is_none() && shot.load_at.is_some_and(|t| now >= t) {
@@ -35,10 +35,10 @@ pub(super) fn advance_projectile(
         }
         let (row, seconds) = (shot.row, shot.seconds);
         s.shot = None;
-        if let Some(id) = crate::game::combat::ability::projectile_launched(&mut f.game, object, None) {
-            launch_projectile(&mut f.game, id);
+        if let Some(id) = crate::game::combat::ability::projectile_launched(f, object, None) {
+            launch_projectile(f, id);
         }
-        let at = |id: u32| f.game.world.place(id).map(|o| o.position + Vec3::Z * PROJECTILE_HEIGHT);
+        let at = |id: u32| f.world.place(id).map(|o| o.position + Vec3::Z * PROJECTILE_HEIGHT);
         if let (Some(from), Some(to)) = (at(object), at(target)) {
             host.arrow_launched(object, target, row, from, to, seconds);
         }
@@ -56,14 +56,14 @@ pub(super) fn advance_projectile(
 /// whose ammunition gives no projectile row makes no arrow, so its shot lands no blow (`OnAnimEventProjectileLoad`
 /// 0x006B6F60 returns at 0x006B709F with no row).
 pub(super) fn shoot(
-    f: &mut Functions<'_>,
+    f: &mut Game<'_>,
     host: &mut dyn AttackHost,
     object: u32,
     target: u32,
     swing: Swing,
 ) -> Option<SwingState> {
     let now = host.now();
-    let ray = crate::game::combat::attack::line_of_sight::attack_sight_ray(&mut f.game, object, target);
+    let ray = crate::game::combat::attack::line_of_sight::attack_sight_ray(f, object, target);
     if !host.shot_sight(ray, target) {
         host.say(format!("{now:.2} s: object {object} does not see {target}: no shot"));
         return None;
@@ -72,7 +72,6 @@ pub(super) fn shoot(
     let (load, launch) = (1, 2);
     // The scripts' times as the combat record holds them after COMMAND_PENDING (+0x64, +0x60).
     let (attack_duration_ms, aim_loop_ms) = f
-        .game
         .world
         .creature(object)
         .map_or((0, 0), |o| (o.combat.attack_duration_ms(), o.combat.aim_loop_ms()));
@@ -102,8 +101,8 @@ pub(super) fn shoot(
         },
     );
     // How long the arrow is heard to fly (prj_base's flight of the weapon's projectile), for its launch's sound.
-    let flight = crate::game::combat::attack::reach::ranged_flight_seconds(&mut f.game, object, target);
-    let row = crate::game::combat::attack::reach::ranged_projectile(&mut f.game, object);
+    let flight = crate::game::combat::attack::reach::ranged_flight_seconds(f, object, target);
+    let row = crate::game::combat::attack::reach::ranged_projectile(f, object);
     match host.clip(AIM) {
         Some(_) => host.play_at(AIM, aim_speed, None),
         None => host.play_pause(),
@@ -118,7 +117,7 @@ pub(super) fn shoot(
         melee: false,
         until: fire_at + fire_seconds,
         steps,
-        away: crate::world::objects::scene::away(f.game.world, object),
+        away: crate::world::objects::scene::away(f.world, object),
         aim_wait: Some((now + aim_seconds, fire_at)),
         shot: row.map(|row| Shot {
             row,

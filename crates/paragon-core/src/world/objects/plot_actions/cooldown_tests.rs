@@ -58,7 +58,7 @@ fn set_plot_action_cooldown_0x006fcf40_a_second_call_starts_it_again() {
     w.plots_mut()
         .actions
         .set_plot_action_cooldown(1, 4.0, 7, 1, target, "a");
-    update_army_cooldowns(&mut Game::new(&mut w, None, None), 1.0);
+    update_army_cooldowns(&mut Game::bare(&mut w), 1.0);
     assert_eq!(w.plots().actions.cooldowns[&1].remaining, 3.0);
     w.plots_mut()
         .actions
@@ -231,7 +231,7 @@ fn update_cooldowns_0x006fc7b0_does_nothing_while_paused() {
     let (mut w, _, target) = army();
     w.plots_mut().actions.set_plot_action_cooldown(1, 1.0, 7, 0, target, "");
     w.set_paused(true);
-    update_army_cooldowns(&mut Game::new(&mut w, None, None), 2.0);
+    update_army_cooldowns(&mut Game::bare(&mut w), 2.0);
     assert_eq!(w.plots().actions.cooldowns[&1].remaining, 1.0);
     assert_eq!(w.plots().actions.cooldowns[&1].percent, 1.0);
     assert!(queued(&w).is_empty());
@@ -243,7 +243,7 @@ fn update_cooldowns_0x006fc7b0_does_nothing_with_no_controlled_creature() {
     let (mut w, _, target) = army();
     w.party_state_mut().selection.put(&[]);
     w.plots_mut().actions.set_plot_action_cooldown(1, 1.0, 7, 0, target, "");
-    update_army_cooldowns(&mut Game::new(&mut w, None, None), 2.0);
+    update_army_cooldowns(&mut Game::bare(&mut w), 2.0);
     assert_eq!(w.plots().actions.cooldowns[&1].remaining, 1.0);
     assert!(queued(&w).is_empty());
 }
@@ -258,7 +258,7 @@ fn update_cooldowns_0x006fc7b0_counts_down_only_the_shown_actions() {
             .actions
             .set_plot_action_cooldown(id, 4.0, 7, 0, target, "");
     }
-    update_army_cooldowns(&mut Game::new(&mut w, None, None), 1.0);
+    update_army_cooldowns(&mut Game::bare(&mut w), 1.0);
     assert_eq!(w.plots().actions.cooldowns[&1].remaining, 3.0);
     assert_eq!(w.plots().actions.cooldowns[&2].remaining, 4.0, "state 0: not shown");
     assert_eq!(w.plots().actions.cooldowns[&3].remaining, 4.0, "set 2: not shown");
@@ -271,7 +271,7 @@ fn update_cooldowns_0x006fc7b0_runs_nothing_with_no_set_shown() {
     let (mut w, _, target) = army();
     w.plots_mut().actions.set_plot_action_cooldown(1, 4.0, 7, 0, target, "");
     w.plots_mut().actions.set_set(0);
-    update_army_cooldowns(&mut Game::new(&mut w, None, None), 1.0);
+    update_army_cooldowns(&mut Game::bare(&mut w), 1.0);
     assert_eq!(w.plots().actions.cooldowns[&1].remaining, 4.0);
 }
 
@@ -280,9 +280,9 @@ fn update_cooldowns_0x006fc7b0_runs_nothing_with_no_set_shown() {
 fn update_cooldowns_0x006fc7b0_passes_an_ended_cooldown_by() {
     let (mut w, _, target) = army();
     w.plots_mut().actions.set_plot_action_cooldown(1, 1.0, 7, 0, target, "");
-    update_army_cooldowns(&mut Game::new(&mut w, None, None), 1.0);
+    update_army_cooldowns(&mut Game::bare(&mut w), 1.0);
     assert_eq!(queued(&w).len(), 1);
-    update_army_cooldowns(&mut Game::new(&mut w, None, None), 1.0);
+    update_army_cooldowns(&mut Game::bare(&mut w), 1.0);
     assert_eq!(w.plots().actions.cooldowns[&1].remaining, 0.0);
     assert_eq!(w.plots().actions.cooldowns[&1].percent, 0.0);
     assert_eq!(queued(&w).len(), 1, "sent once");
@@ -293,9 +293,9 @@ fn update_cooldowns_0x006fc7b0_passes_an_ended_cooldown_by() {
 fn update_cooldowns_0x006fc7b0_takes_dt_off_and_stops_at_0() {
     let (mut w, _, target) = army();
     w.plots_mut().actions.set_plot_action_cooldown(1, 4.0, 7, 0, target, "");
-    update_army_cooldowns(&mut Game::new(&mut w, None, None), 1.5);
+    update_army_cooldowns(&mut Game::bare(&mut w), 1.5);
     assert_eq!(w.plots().actions.cooldowns[&1].remaining, 2.5);
-    update_army_cooldowns(&mut Game::new(&mut w, None, None), 10.0);
+    update_army_cooldowns(&mut Game::bare(&mut w), 10.0);
     assert_eq!(w.plots().actions.cooldowns[&1].remaining, 0.0);
 }
 
@@ -304,9 +304,9 @@ fn update_cooldowns_0x006fc7b0_takes_dt_off_and_stops_at_0() {
 fn update_cooldowns_0x006fc7b0_percent_is_what_is_left_of_the_whole() {
     let (mut w, _, target) = army();
     w.plots_mut().actions.set_plot_action_cooldown(1, 4.0, 7, 0, target, "");
-    update_army_cooldowns(&mut Game::new(&mut w, None, None), 1.0);
+    update_army_cooldowns(&mut Game::bare(&mut w), 1.0);
     assert_eq!(w.plots().actions.cooldowns[&1].percent, 0.75);
-    update_army_cooldowns(&mut Game::new(&mut w, None, None), 5.0);
+    update_army_cooldowns(&mut Game::bare(&mut w), 5.0);
     assert_eq!(w.plots().actions.cooldowns[&1].percent, 0.0);
 }
 
@@ -315,9 +315,9 @@ fn update_cooldowns_0x006fc7b0_percent_is_what_is_left_of_the_whole() {
 fn update_cooldowns_0x006fc7b0_sends_the_event_only_at_0() {
     let (mut w, _, target) = army();
     w.plots_mut().actions.set_plot_action_cooldown(1, 2.0, 7, 0, target, "");
-    update_army_cooldowns(&mut Game::new(&mut w, None, None), 1.0);
+    update_army_cooldowns(&mut Game::bare(&mut w), 1.0);
     assert!(queued(&w).is_empty(), "time is left");
-    update_army_cooldowns(&mut Game::new(&mut w, None, None), 1.0);
+    update_army_cooldowns(&mut Game::bare(&mut w), 1.0);
     assert_eq!(queued(&w).len(), 1);
 }
 
@@ -330,7 +330,7 @@ fn update_cooldowns_0x006fc7b0_event_is_the_cooldowns_from_the_controlled_creatu
     w.plots_mut()
         .actions
         .set_plot_action_cooldown(1, 1.0, 1001, caller, target, "");
-    update_army_cooldowns(&mut Game::new(&mut w, None, None), 1.0);
+    update_army_cooldowns(&mut Game::bare(&mut w), 1.0);
     let pending = w.given_events();
     assert_eq!(pending.len(), 1);
     let (to, q) = &pending[0];
@@ -349,13 +349,13 @@ fn update_cooldowns_0x006fc7b0_the_script_is_the_events_own() {
     w.plots_mut()
         .actions
         .set_plot_action_cooldown(1, 1.0, 7, 0, target, "named");
-    update_army_cooldowns(&mut Game::new(&mut w, None, None), 1.0);
+    update_army_cooldowns(&mut Game::bare(&mut w), 1.0);
     let q = queued(&w);
     assert_eq!(q[0].script.as_deref(), Some("named"));
     assert!(q[0].event.data.strings().is_empty(), "not string 0");
     let (mut w, _, target) = army();
     w.plots_mut().actions.set_plot_action_cooldown(1, 1.0, 7, 0, target, "");
-    update_army_cooldowns(&mut Game::new(&mut w, None, None), 1.0);
+    update_army_cooldowns(&mut Game::bare(&mut w), 1.0);
     assert_eq!(queued(&w)[0].script, None);
 }
 

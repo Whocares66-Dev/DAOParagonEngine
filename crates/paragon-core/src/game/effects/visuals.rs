@@ -412,7 +412,7 @@ pub fn start_held_visual_effect(world: &mut World, holder: u32, id: i32) {
 /// again at the next update (`IsVisualUnstarted`, the jump at 0x007A0B55); any other that names one has its duration
 /// fitted to the visual ([`fit_duration`], the call at 0x007A0B6C) and is started. An effect that is not started
 /// counts no time and, instant, is not dropped.
-pub(super) fn start(data: Option<&dyn crate::world::game::Data>, e: &mut EffectData) -> bool {
+pub(super) fn start(data: &dyn crate::world::game::Data, e: &mut EffectData) -> bool {
     if !e.started {
         if e.visual_row_named() != 0 {
             if e.visual_unstarted() {
@@ -436,11 +436,11 @@ pub(super) fn start(data: Option<&dyn crate::world::game::Data>, e: &mut EffectD
 /// Not ported: the other branch, for an effect that keeps its duration (from 0x0079FBDC): the exe takes the visual of
 /// an instant one away again unless the visual is an impact alone. Here an instant effect of such a type is told to the
 /// host with no visual at all ([`make_named`]), and a held visual effect is the conjure's, which is not instant.
-fn fit_duration(data: Option<&dyn crate::world::game::Data>, e: &mut EffectData) {
+fn fit_duration(data: &dyn crate::world::game::Data, e: &mut EffectData) {
     if !e.visual.is_made() || e.keeps_its_duration() {
         return;
     }
-    let Some(clips) = data.and_then(|data| data.visual_clip_seconds(e.visual_row_named())) else {
+    let Some(clips) = data.visual_clip_seconds(e.visual_row_named()) else {
         return;
     };
     // The clips' lengths are seconds as the files give them; the effect's duration is whole milliseconds, and the fit

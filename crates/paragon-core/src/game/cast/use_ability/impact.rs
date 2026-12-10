@@ -144,7 +144,7 @@ impl Casting {
             // when the record's event string is not empty (0x006AF53D), which only an event 7 assigns
             // (`OnAnimationEvent` 0x006C0C63) and `CastRecord::Reset` (0x00695420) empties; no event 7 has run on this
             // path, as 0x006AF430(0)'s.
-            let raised = crate::game::combat::ability::animation_impact(game.world, game.tables(), object, "");
+            let raised = crate::game::combat::ability::animation_impact(game.world, game.tables, object, "");
             host.say(format!(
                 "{now:.2} s: object {object}: ABILITY_CAST_IMPACT {ability} of its cast clip (raised {raised}) at {target} (health {health:?})"
             ));

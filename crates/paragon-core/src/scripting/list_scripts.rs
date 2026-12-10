@@ -110,14 +110,13 @@ pub(crate) fn list_scripts_of(rows: &[(i32, String, String)], list: &str, module
 pub(crate) fn run_due(
     world: &mut World,
     scripts: &mut dyn Scripts,
-    data: Option<&dyn crate::world::game::Data>,
+    data: &dyn crate::world::game::Data,
     done: &mut Dispatched,
 ) {
     if !world.module_lists().list_scripts.due() {
         return;
     }
     world.module_lists_mut().list_scripts.state = State::Done;
-    let Some(data) = data else { return };
     let list = world.module_lists().list_scripts.made_for.clone().unwrap_or_default();
     let names = list_scripts_of(&data.list_scripts(), &list, &world.module_lists().module_name);
     // OBJECT_SELF the controlled creature, read once before the first (0x006FA4C1).
@@ -129,7 +128,7 @@ pub(crate) fn run_due(
         };
         let mut functions = crate::scripting::delivery::functions(world);
         functions.game.scripts = Some(&mut *scripts);
-        functions.game.tables = Some(data);
+        functions.game.tables = data;
         let mut machine = Machine::default();
         machine.caller = caller;
         let result = machine.run(&script, &mut functions);

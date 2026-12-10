@@ -347,7 +347,7 @@ fn an_items_piercing_type_is_its_base_items_cell() {
             base_int(&mut g, "PiercingType", base, v);
         }
         assert_eq!(
-            g.with(|f| crate::game::items::equipment::get_piercing_type(f.game.world, f.game.tables(), item)),
+            g.with(|f| crate::game::items::equipment::get_piercing_type(f.game.world, f.game.tables, item)),
             answer,
             "{case}"
         );
@@ -361,8 +361,8 @@ fn an_items_piercing_type_with_no_rules_is_0() {
     let mut g = Bench::new();
     let sword = g.loose("sword");
     let piercing = g.with_tables(None, |f| {
-        assert!(f.game.tables.is_none());
-        crate::game::items::equipment::get_piercing_type(f.game.world, f.game.tables(), sword)
+        assert!(!f.game.tables.has_install());
+        crate::game::items::equipment::get_piercing_type(f.game.world, f.game.tables, sword)
     });
     assert_eq!(piercing, 0);
 }

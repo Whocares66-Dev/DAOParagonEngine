@@ -23,9 +23,7 @@ pub fn send_training_event(game: &mut Game<'_>, kind: i32, event: Option<u64>) -
         return false;
     }
     let posted = crate::scripting::event_types::training::send(kind, mode);
-    if let Err(error) =
-        crate::scripting::delivery::through_functions(game, |f| f.deliver(controlled, posted, TUTORIAL_EVENT_SCRIPT))
-    {
+    if let Err(error) = crate::scripting::delivery::deliver_named(game, controlled, posted, TUTORIAL_EVENT_SCRIPT) {
         game.print(format!("training event {kind}: {error}"));
     }
     true

@@ -358,7 +358,7 @@ fn a_patch_covers_its_cells_and_margin_turned_with_the_placeable() {
         let (w, p) = faced(appearance, orientation);
         assert_eq!(
             covers(
-                Some(&Patches),
+                &Patches,
                 w.placeable(p),
                 w.place(p).unwrap(),
                 w.model_state(p).unwrap(),
@@ -373,7 +373,7 @@ fn a_patch_covers_its_cells_and_margin_turned_with_the_placeable() {
     words(&mut w, p).load(1);
     assert!(
         !covers(
-            Some(&Patches),
+            &Patches,
             w.placeable(p),
             w.place(p).unwrap(),
             w.model_state(p).unwrap(),
@@ -383,7 +383,7 @@ fn a_patch_covers_its_cells_and_margin_turned_with_the_placeable() {
     );
     assert!(
         !covers(
-            None,
+            &crate::game::NO_TABLES,
             w.placeable(p),
             w.place(p).unwrap(),
             w.model_state(p).unwrap(),
@@ -395,7 +395,7 @@ fn a_patch_covers_its_cells_and_margin_turned_with_the_placeable() {
     w.place_mut(p).unwrap().position.z = 50.0;
     assert!(
         covers(
-            Some(&Patches),
+            &Patches,
             w.placeable(p),
             w.place(p).unwrap(),
             w.model_state(p).unwrap(),

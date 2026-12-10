@@ -180,7 +180,7 @@ fn move_item_to(game: &mut Game<'_>, item: u32, to: u32) -> bool {
         .holdings(pack)
         .and_then(|o| o.inventory.iter().position(|&i| i == item));
     let own_place = held_at.is_some() && {
-        let list = ListItemLocation::of(stacking::records(game.world, game.tables()), to, item);
+        let list = ListItemLocation::of(stacking::records(game.world, game.tables), to, item);
         matches!(list.find_location_for(item), ListPlace::Stack(e) | ListPlace::Before { entry: e, .. } if e == item)
     };
     // A move done with nothing moved (0x00762A64) needs the item's location to be the one it goes to (`CMP [ESI+0x4E8],
@@ -193,7 +193,7 @@ fn move_item_to(game: &mut Game<'_>, item: u32, to: u32) -> bool {
     if own_place && !game.world.is_inventory(to) {
         return true;
     }
-    if !can_add(game.world, game.tables(), to, item) {
+    if !can_add(game.world, game.tables, to, item) {
         return false;
     }
     let before = game.world.item(item).map(|i| (i.stack, i.props.stacking_group));
@@ -274,16 +274,16 @@ pub(crate) fn add_item(game: &mut Game<'_>, item: u32, to: u32) -> bool {
 /// so stays an item. The craft adds its product so (0x0074014F).
 pub(crate) fn add_to_location(game: &mut Game<'_>, item: u32, to: u32) -> bool {
     let stack = game.world.item(item).map_or(0, |i| i.stack);
-    if let Some(stack) = stacking::merge_onto(game.world, game.tables(), to, item) {
+    if let Some(stack) = stacking::merge_onto(game.world, game.tables, to, item) {
         game.world.destroy(item);
         owner_told::tell_owner_added(game, to, stack);
         return true;
     }
     let merged_in_part = game.world.item(item).is_some_and(|i| i.stack != stack);
-    if merged_in_part && !can_add(game.world, game.tables(), to, item) {
+    if merged_in_part && !can_add(game.world, game.tables, to, item) {
         return false;
     }
-    place_in_list(game.world, game.tables(), to, item);
+    place_in_list(game.world, game.tables, to, item);
     owner_told::tell_owner_added(game, to, item);
     true
 }
@@ -312,7 +312,7 @@ fn add_to_money(game: &mut Game<'_>, item: u32, to: u32) -> bool {
 /// Places an item in `to`'s list at its `FindLocationFor` position with its `StackingGroupID`, giving the party pool
 /// its ability without raising inventory events or alerts (used by silent template list loads).
 pub(super) fn put_in_list(game: &mut Game<'_>, to: u32, item: u32) {
-    let added = place_in_list(game.world, game.tables(), to, item);
+    let added = place_in_list(game.world, game.tables, to, item);
     if added && game.world.pack_of(to) == game.world.party() {
         item_abilities::on_item_added_in(game, item);
     }

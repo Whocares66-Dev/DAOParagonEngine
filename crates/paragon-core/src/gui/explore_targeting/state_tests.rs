@@ -74,7 +74,7 @@ type Kept = (u32, i32);
 fn check(w: &mut World, aim: Option<Kept>) -> (Option<&'static str>, Option<Kept>) {
     let mut aim = aim;
     let mut f = crate::scripting::delivery::functions(w);
-    let ended = check_targeting(&mut f, &mut aim, |a: &Kept| *a);
+    let ended = check_targeting(&mut f.game, &mut aim, |a: &Kept| *a);
     (ended, aim)
 }
 

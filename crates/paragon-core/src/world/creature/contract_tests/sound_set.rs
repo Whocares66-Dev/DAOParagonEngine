@@ -239,7 +239,7 @@ fn a_rebuilt_model_takes_its_appearances_sound_set() {
     set_sound_set(&mut w, c, "ss_scripted", false);
     for row in rows {
         of_appearance(&mut w, c, row.appearance);
-        rebuild_sound_set(&mut w, Some(&SETS), c, ORIGINAL_ROW);
+        rebuild_sound_set(&mut w, &SETS, c, ORIGINAL_ROW);
         assert_eq!(sound_set(&w, c), row.set, "{}", row.case);
     }
 }

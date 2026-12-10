@@ -18,7 +18,6 @@ use crate::game::Game;
 use crate::game::effects::{animation, death};
 use crate::game::party::{membership, player};
 use crate::math::Vec3;
-use crate::scripting::delivery::through_functions;
 use crate::scripting::event_types::ambient_continue;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
@@ -47,7 +46,7 @@ pub fn send_ambient_continue(game: &mut Game<'_>, creature: u32) {
         return;
     }
     let event = ambient_continue::released(creature);
-    through_functions(game, |f| f.run_event_script(creature, event));
+    crate::scripting::delivery::run_event_script(game, creature, event);
     frame::update_out_of_turn(game.world, creature); // CALL EDX at 0x007F27B3
 }
 
@@ -153,19 +152,19 @@ pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>)
     let area = player::controlled_area(game.world);
     if game.world.get(area).is_some() {
         let to = if pooled {
-            let probe = placement::safe_probe(game.world, game.tables(), creature, false);
-            game.tables()
+            let probe = placement::safe_probe(game.world, game.tables, creature, false);
+            game.tables
                 .safe_location(place, GET_SAFE_LOCATION_RADIUS, &probe)
                 .flatten()
         } else if game.world.area(creature).is_some() {
-            Some(Vec3::new(x, y, game.tables().ground_height(place).unwrap_or(z)))
+            Some(Vec3::new(x, y, game.tables.ground_height(place).unwrap_or(z)))
         } else {
             // SnapToGround leaves the place as it is for a creature in no area of its own (its slot 0xA0 `GetArea`
             // 0x00695CD0, the JZ at 0x006A5E1F): SetPosition then finds it unmoved.
             None
         };
         if let Some(to) = to {
-            placement::set_position(game.world, game.tables(), creature, to, false);
+            placement::set_position(game.world, game.tables, creature, to, false);
         }
     }
     let ambient = state & AMBIENT_ENABLED != 0 && !pooled;
@@ -186,7 +185,7 @@ pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>)
     let play_pause = death::spawn_dead(game, creature);
     let shown = ReleaseShown {
         pause: !ambient,
-        replay: animation::replay_effect_animation(game.world, Some(game.tables()), creature, play_pause),
+        replay: animation::replay_effect_animation(game.world, game.tables, creature, play_pause),
     };
     // The replay is `CCCreature::Play` (0x006AA7E0) with its fourth argument set (`PUSH 0x1` at 0x00696531 and
     // 0x00696566), which lets go of the pair; the clip is the host's.

@@ -196,7 +196,7 @@ fn placeable_blocks(world: &World, tables: &dyn Data, id: u32, barred: Vec3) -> 
     f64::from(squared) <= PATH_BLOCKER_REACH_SQUARED
         && world
             .model_state(id)
-            .is_some_and(|model| placeables::covers(Some(tables), world.placeable(p.id), at, model, barred.xy()))
+            .is_some_and(|model| placeables::covers(tables, world.placeable(p.id), at, model, barred.xy()))
 }
 
 /// `CCCreature::PathBlocker` (0x006A7E10): the placeable barring a creature's path at `barred` (the path's barred

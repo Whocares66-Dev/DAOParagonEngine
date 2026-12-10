@@ -138,7 +138,7 @@ fn update_quickbar_usable_0x0071d4a0_publishes_once_a_cycle() {
     r.w.interface_mut().quickbars.insert(hero, bar);
     // The bar is rebuilt each frame by the creature's update (`RefreshIsInParty` 0x006BD4D0): its item instances
     // exist.
-    r.with(|f| crate::gui::quickbar::rebuild_movie_quick_slots(f, hero));
+    r.with(|f| crate::gui::quickbar::rebuild_movie_quick_slots(&mut f.game, hero));
     let errors = |w: &World| -> Vec<i32> {
         let bar = &w.interface().quickbars[&hero];
         (0..3)
@@ -146,10 +146,10 @@ fn update_quickbar_usable_0x0071d4a0_publishes_once_a_cycle() {
             .collect()
     };
     for _ in 0..2 {
-        r.with(|f| crate::gui::quickbar::update_quickbar_usable(f, hero));
+        r.with(|f| crate::gui::quickbar::update_quickbar_usable(&mut f.game, hero));
         assert_eq!(errors(&r.w), [-1, -1, -1], "nothing shown before the cycle ends");
     }
-    r.with(|f| crate::gui::quickbar::update_quickbar_usable(f, hero));
+    r.with(|f| crate::gui::quickbar::update_quickbar_usable(&mut f.game, hero));
     assert_eq!(errors(&r.w), [crate::game::abilities::gate::REASON_NO_ITEM; 3]);
 
     // Another creature's bar, neither controlled nor selected, is left as it is.
@@ -157,11 +157,11 @@ fn update_quickbar_usable_0x0071d4a0_publishes_once_a_cycle() {
     let mut bar = crate::gui::quickbar::Quickbar::default();
     bar.slots.insert((0, 0), QuickSlot::ability(POTION_ABILITY));
     r.w.interface_mut().quickbars.insert(other, bar);
-    r.with(|f| crate::gui::quickbar::rebuild_movie_quick_slots(f, other));
-    r.with(|f| crate::gui::quickbar::update_quickbar_usable(f, other));
+    r.with(|f| crate::gui::quickbar::rebuild_movie_quick_slots(&mut f.game, other));
+    r.with(|f| crate::gui::quickbar::update_quickbar_usable(&mut f.game, other));
     assert_eq!(r.w.interface().quickbars[&other].error(POTION_ABILITY, ""), -1);
     r.w.interface_mut().selected_char = Some(hero);
-    r.with(|f| crate::gui::quickbar::update_quickbar_usable(f, other));
+    r.with(|f| crate::gui::quickbar::update_quickbar_usable(&mut f.game, other));
     assert_eq!(
         r.w.interface().quickbars[&other].error(POTION_ABILITY, ""),
         -1,
@@ -169,7 +169,7 @@ fn update_quickbar_usable_0x0071d4a0_publishes_once_a_cycle() {
     );
     // Selected, its one-slot bar is a cycle of one.
     r.w.interface_mut().selected_char = Some(other);
-    r.with(|f| crate::gui::quickbar::update_quickbar_usable(f, other));
+    r.with(|f| crate::gui::quickbar::update_quickbar_usable(&mut f.game, other));
     assert_eq!(
         r.w.interface().quickbars[&other].error(POTION_ABILITY, ""),
         crate::game::abilities::gate::REASON_NO_ITEM
@@ -177,7 +177,7 @@ fn update_quickbar_usable_0x0071d4a0_publishes_once_a_cycle() {
     // No bars: nothing to refresh, nothing made.
     let bare = creature(&mut r.w, r.area, 0, Vec3::ZERO);
     r.w.interface_mut().selected_char = Some(bare);
-    r.with(|f| crate::gui::quickbar::update_quickbar_usable(f, bare));
+    r.with(|f| crate::gui::quickbar::update_quickbar_usable(&mut f.game, bare));
     assert!(!r.w.interface().quickbars.contains_key(&bare));
 }
 
@@ -202,9 +202,9 @@ fn rebuild_movie_quick_slots_0x0062e680_makes_an_item_instance_only_for_a_slot_w
     bar.slots.get_mut(&(0, 1)).unwrap().template = "potion1_resref".into();
     r.w.interface_mut().quickbars.insert(hero, bar);
     let cycle = |r: &mut Bench| {
-        r.with(|f| crate::gui::quickbar::rebuild_movie_quick_slots(f, hero));
+        r.with(|f| crate::gui::quickbar::rebuild_movie_quick_slots(&mut f.game, hero));
         for _ in 0..2 {
-            r.with(|f| crate::gui::quickbar::update_quickbar_usable(f, hero));
+            r.with(|f| crate::gui::quickbar::update_quickbar_usable(&mut f.game, hero));
         }
         let bar = &r.w.interface().quickbars[&hero];
         [

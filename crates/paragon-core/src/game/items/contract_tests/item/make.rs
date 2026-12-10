@@ -664,7 +664,7 @@ fn an_item_made_from_its_template_is_named_by_its_localized_name() {
         let mut w = crate::world::World::default();
         let item = {
             let mut f = crate::scripting::delivery::functions(&mut w);
-            f.game.tables = Some(&NamedItems);
+            f.game.tables = &NamedItems;
             crate::game::items::inventory::make_item(&mut f.game, template).expect("the template loads")
         };
         let ask = |w: &mut crate::world::World, command| {

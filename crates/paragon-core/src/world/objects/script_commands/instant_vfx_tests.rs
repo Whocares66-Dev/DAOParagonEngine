@@ -98,7 +98,7 @@ fn on_anim_event_vfx_instant_0x00696de0_adds_to_the_objects_holder_and_keeps_not
     assert_eq!(w.visuals().played_once().len(), 1);
     assert_eq!(w.visuals().played_once()[0].0, c);
     assert_eq!(w.visuals().played_once()[0].1.creator, c);
-    crate::game::effects::age::expire_effects(&mut crate::scripting::delivery::functions(&mut w));
+    crate::game::effects::age::expire_effects(&mut crate::scripting::delivery::functions(&mut w).game);
     assert!(w.effects(c).unwrap().is_empty());
     assert!(w.effects(other).unwrap().is_empty());
 }

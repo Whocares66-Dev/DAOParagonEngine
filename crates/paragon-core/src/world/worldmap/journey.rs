@@ -29,7 +29,6 @@
 
 use crate::game::Game;
 use crate::gui::GameMode;
-use crate::scripting::delivery;
 use crate::scripting::event_types::world_map as world_map_events;
 use crate::scripting::events::EventData;
 use crate::scripting::value::OBJECT_INVALID;
@@ -105,7 +104,7 @@ impl WorldMap {
 impl World {
     /// The click: [`world_map_travel`] with the world's own script machine.
     pub fn world_map_travel(&mut self, from_area: &str, index: usize) -> bool {
-        world_map_travel(&mut Game::new(self, None, None), from_area, index)
+        world_map_travel(&mut Game::bare(self), from_area, index)
     }
 
     /// `WorldMapStartTravelling` (`WorldMap::StartTravelling` 0x00700990), in its order: the encounter's area and
@@ -138,7 +137,7 @@ impl World {
 
     /// The movie's pre-transition: [`world_map_pre_transition`] with the world's own script machine.
     pub fn world_map_pre_transition(&mut self) -> bool {
-        world_map_pre_transition(&mut Game::new(self, None, None))
+        world_map_pre_transition(&mut Game::bare(self))
     }
 
     /// Step 2 of an area load (`GameModeLoading::AreaLoadSteps` 0x006C8EF0, the CALL at 0x006C8FE1): with the world map
@@ -157,7 +156,7 @@ impl World {
 
     /// The movie's close: [`world_map_closed`] with the world's own script machine.
     pub fn world_map_closed(&mut self, kind: i32) {
-        world_map_closed(&mut Game::new(self, None, None), kind);
+        world_map_closed(&mut Game::bare(self), kind);
     }
 
     /// Whether the loading screen is the world map (`GameModeLoading` +0x14C is 0x10, tested at 0x006C8FBA): the load's
@@ -246,7 +245,7 @@ pub fn world_map_travel(game: &mut Game<'_>, from_area: &str, index: usize) -> b
         return false;
     };
     let module = game.world.module();
-    delivery::through_functions(game, |f| f.run_event_script(module, event));
+    crate::scripting::delivery::run_event_script(game, module, event);
     true
 }
 
@@ -258,7 +257,7 @@ pub fn world_map_pre_transition(game: &mut Game<'_>) -> bool {
     if game.world.begin_transition() {
         let module = game.world.module();
         let event = world_map_events::pre_transition(module);
-        delivery::through_functions(game, |f| f.run_event_script(module, event));
+        crate::scripting::delivery::run_event_script(game, module, event);
     }
     true
 }
@@ -268,5 +267,5 @@ pub fn world_map_pre_transition(game: &mut Game<'_>) -> bool {
 pub fn world_map_closed(game: &mut Game<'_>, kind: i32) {
     let event = game.world.end_journey(kind);
     let module = game.world.module();
-    delivery::through_functions(game, |f| f.run_event_script(module, event));
+    crate::scripting::delivery::run_event_script(game, module, event);
 }

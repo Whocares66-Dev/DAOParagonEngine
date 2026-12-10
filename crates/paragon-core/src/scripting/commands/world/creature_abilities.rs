@@ -128,7 +128,7 @@ impl Functions<'_> {
         };
         let kind = creature
             .as_ref()
-            .and_then(|_| abi_base::ability_type(self.game.tables(), ability));
+            .and_then(|_| abi_base::ability_type(self.game.tables, ability));
         if command == HAS_ABILITY {
             let has = kind.is_some()
                 && creature
@@ -145,7 +145,7 @@ impl Functions<'_> {
                 // CALL 0x0071EAC0 at 0x00669BCB
                 giving::add_ability(&mut self.game, o, ability, None, Acquisition::Live);
                 if third != 0 && membership::in_pool(self.game.world, o) {
-                    crate::world::creature::alert_ability_given(self.game.world, self.game.tables(), o, ability, kind);
+                    crate::world::creature::alert_ability_given(self.game.world, self.game.tables, o, ability, kind);
                 }
             }
             _ => {

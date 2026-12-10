@@ -61,7 +61,7 @@ use crate::world::game::Data;
 /// What the host knows of a creature that the world does not.
 pub trait ActionHost {
     /// The game data, for the effects' base flags and a placeable's action.
-    fn data(&self) -> Option<&dyn Data>;
+    fn data(&self) -> &dyn Data;
 
     /// Whether the creature has a conversation to start (`+0x860`, the byte the click's talk tests).
     fn has_conversation(&self, creature: u32) -> bool;

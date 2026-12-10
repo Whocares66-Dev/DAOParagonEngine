@@ -299,7 +299,7 @@ fn drive_scripted(
     let tables = as_data(data.as_ref());
     if let Some(camera) = turn {
         let mut f = paragon_core::scripting::delivery::functions(ScriptWorld::from_ecs_mut(world));
-        f.game.tables = tables;
+        f.game.tables = tables.unwrap_or(&paragon_core::game::NO_TABLES);
         turn_to_angle(&mut f.game, object, camera);
     }
     if let Some(steer) = steer {
@@ -310,13 +310,7 @@ fn drive_scripted(
             .and_then(|orders| drive::steer_orders(orders, steer))
         {
             script.with_installed_tables(|f| {
-                paragon_core::game::commands::queue::queue_new_command(
-                    &mut f.game,
-                    object,
-                    command,
-                    drive::ADD_BEHAVIOUR,
-                    false,
-                );
+                paragon_core::game::commands::queue::queue_new_command(f, object, command, drive::ADD_BEHAVIOUR, false);
             });
         }
         if script.orders(object).is_some_and(|orders| orders.current.is_none()) {
@@ -332,7 +326,7 @@ fn drive_scripted(
     let ground = crate::movement::ground::Ground::walk_of(world).cloned();
     let step = {
         let mut f = paragon_core::scripting::delivery::functions(ScriptWorld::from_ecs_mut(world));
-        f.game.tables = tables;
+        f.game.tables = tables.unwrap_or(&paragon_core::game::NO_TABLES);
         paragon_core::ai::drive::drive(&mut f.game, object, mover)
     };
     let Some(step) = step else {
@@ -353,7 +347,7 @@ fn drive_scripted(
         walker.give_drive(apply);
     }
     let mut f = paragon_core::scripting::delivery::functions(ScriptWorld::from_ecs_mut(world));
-    f.game.tables = tables;
+    f.game.tables = tables.unwrap_or(&paragon_core::game::NO_TABLES);
     // `Drive` (0x007A8C20, 0x007A8F3A) asks 0x007A3810 about the creatures in the way of its direction each frame:
     // a party member there is pushed aside (a move to a safe spot beside the line), as for a move's walk
     // (`in_way::judge`).

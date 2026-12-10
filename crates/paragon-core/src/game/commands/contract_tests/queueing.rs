@@ -434,7 +434,7 @@ fn the_players_attack_order_goes_in_front_after_its_soft_clear_then_tells_the_cr
         s.add(c, &kept, 0, 1, 0);
         s.add(c, &other, 0, 0, 0);
         s.listen(ordered, tail.clone());
-        attack_order(&mut s.functions(), ordered, target);
+        attack_order(&mut s.functions().game, ordered, target);
         if !creature {
             assert_eq!(
                 (s.ran(ordered, PLAYER_COMMAND_ADDED), s.ran(ordered, ORDER_RECEIVED)),

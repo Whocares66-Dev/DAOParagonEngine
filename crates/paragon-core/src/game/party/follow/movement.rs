@@ -57,7 +57,7 @@ pub fn issue_move(game: &mut Game<'_>, o: u32, spot: Location, run: bool, player
         obj.commands.retain(|c| c.kind != MOVE_TO_LOCATION);
     } else {
         // The follow's `ForScript_RemoveCommand(0x14)` first (0x007610A4-0x007610A8).
-        let tables = game.tables();
+        let tables = game.tables;
         game.world.for_script_remove_command(tables, o, FOLLOW_REMOVED_COMMAND);
     }
     // The click's (`006ae063`-`006ae08b`: its distance, flag 6 its own argument, the delay, front 0, static 0, player

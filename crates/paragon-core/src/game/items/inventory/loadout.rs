@@ -19,7 +19,7 @@ pub(crate) fn add_listed(game: &mut Game<'_>, to: u32, entry: &TemplateItem) -> 
         return None;
     };
     read_entry_fields(game.world, item, entry);
-    if stacking::merge_onto_stacks(game.world, game.tables(), to, item) {
+    if stacking::merge_onto_stacks(game.world, game.tables, to, item) {
         game.world.destroy(item);
     } else {
         put_in_list(game, to, item);
@@ -56,7 +56,7 @@ pub fn load_items_from_template(game: &mut Game<'_>, creature: u32, template: &s
         std::borrow::Cow::Borrowed(template)
     };
     let template = template.strip_suffix(".utc").unwrap_or(&template);
-    let Some(items) = game.tables().creature_items(template) else {
+    let Some(items) = game.tables.creature_items(template) else {
         game.note(format!("LoadItemsFromTemplate: no template {template}"));
         return;
     };

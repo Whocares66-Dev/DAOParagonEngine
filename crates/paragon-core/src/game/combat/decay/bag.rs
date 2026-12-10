@@ -3,7 +3,6 @@ use crate::game::Game;
 use crate::game::combat::body_bag;
 use crate::game::effects::shimmer;
 use crate::game::items::loot;
-use crate::scripting::delivery::through_functions;
 use crate::world::destroy;
 use crate::world::doors;
 use crate::world::objects::placeables;
@@ -29,7 +28,7 @@ pub(super) fn step(game: &mut Game<'_>, creature: u32, at_end: bool) {
     if c.decay.stepped || (bag == crate::scripting::value::OBJECT_INVALID && c.decay.dead_ms < NO_BAG_WAIT_MS) {
         return;
     }
-    if !decayable(game.world, game.tables(), creature) || pooled(game.world, creature) {
+    if !decayable(game.world, game.tables, creature) || pooled(game.world, creature) {
         return;
     }
     let delay_ms = if at_end { 0 } else { STEP_LEFT_MS as i32 };
@@ -84,15 +83,13 @@ pub(super) fn init_body_bag_from_creature(game: &mut Game<'_>, bag: u32, creatur
     let Some(b_place) = game.world.place(bag) else {
         return;
     };
-    let ground = game.tables().ground_height(b_place.position);
+    let ground = game.tables.ground_height(b_place.position);
     let Some(b) = game.world.place_mut(bag) else { return };
     b.set_facing(facing);
     // CALL 0x00752815, unforced: nothing where the bag lies on the ground already.
     if let Some(z) = ground {
         let mut p = b.position;
         p.z = z;
-        through_functions(game, |f| {
-            placement::set_position(f.game.world, f.game.tables(), bag, p, false);
-        });
+        placement::set_position(game.world, game.tables, bag, p, false);
     }
 }

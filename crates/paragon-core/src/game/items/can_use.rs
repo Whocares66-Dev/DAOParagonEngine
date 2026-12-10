@@ -12,7 +12,6 @@
 use crate::game::Game;
 use crate::game::combat::read_unsigned;
 use crate::game::party::membership;
-use crate::scripting::delivery::through_functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::tables::{GLOBAL_VALUE_COLUMN, bitm_base, equipmentlayout, itemprps, materialrules, properties};
 use crate::world::World;
@@ -31,7 +30,7 @@ pub(crate) const IGNORE_REQUIREMENTS_ROW: i32 = 18;
 /// `ITEM_PROPERTY_IGNORE_ITEM_REQUIREMENTS` (`CRules::GetGlobalFloat(0x12, Value, 0.0)` truncated by `_ftol2_sse`,
 /// 0x00755E6C).
 pub fn ignores_requirements(tables: &dyn Data, properties: &[i32]) -> bool {
-    let property = crate::global_float(Some(tables), IGNORE_REQUIREMENTS_ROW, GLOBAL_VALUE_COLUMN, 0.0) as i32;
+    let property = crate::global_float(tables, IGNORE_REQUIREMENTS_ROW, GLOBAL_VALUE_COLUMN, 0.0) as i32;
     properties.contains(&property)
 }
 /// `INVALID_ITEM_ABILITY`, an item's ability when it has none (the immediate 0x30D40 of `CCItem::InitDefaults`
@@ -158,7 +157,7 @@ pub fn stack_free_to(stack: i32, reservations: &[u32], creature: u32) -> bool {
 /// leaves it 0.
 ///
 /// The event goes through `CCObject::DeliverEventScript` (0x006985F0, the call at 0x006AD0D3;
-/// [`Functions::deliver`](crate::scripting::commands::Functions::deliver)): a creature that has switched event 70 off,
+/// [`deliver_named`](crate::scripting::delivery::deliver_named)): a creature that has switched event 70 off,
 /// or a row with no script name, runs nothing and the answer stays 0; the event's target, left none, becomes the
 /// creature; and the creature's listeners for event 70 are told after the script.
 ///
@@ -169,10 +168,10 @@ pub fn item_restriction_answer(game: &mut Game<'_>, creature: u32, item: u32, pr
     if let Some(o) = game.world.creature_mut(creature) {
         o.gear.item_condition_result = 0;
     }
-    let script = itemprps::condition_script(game.tables(), property);
+    let script = itemprps::condition_script(game.tables, property);
     let e = crate::scripting::event_types::item_ontest_usable::condition(creature, item, property);
     if game.scripts.is_some() {
-        if let Err(error) = through_functions(game, |f| f.deliver(creature, e, &script)) {
+        if let Err(error) = crate::scripting::delivery::deliver_named(game, creature, e, &script) {
             game.note(format!("an item's restriction: {error}"));
         }
     } else if !script.is_empty() {
@@ -226,7 +225,7 @@ pub(crate) fn can_use_item(game: &mut Game<'_>, creature: u32, item: u32) -> boo
     if damaged || (ability != NO_ITEM_ABILITY && quickbar_locked_out(game.world, creature)) {
         return false;
     }
-    let d = game.tables();
+    let d = game.tables;
     let ignores = ignores_requirements(d, &i.props.properties);
     if !ignores {
         let in_pool = membership::in_pool(game.world, creature);

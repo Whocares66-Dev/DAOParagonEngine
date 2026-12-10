@@ -140,7 +140,7 @@ pub(super) fn refresh(
             member.tactics = tactics.cloned();
         }
         member.effects = effect_icons(effects.valid(), |kind| {
-            paragon_core::game::effects::queries::considers_hostile(Some(&data), kind)
+            paragon_core::game::effects::queries::considers_hostile(&data, kind)
         });
         member.quickbar_locked = w.interface().quickbars.get(&id).is_some_and(|b| b.locked);
         member.id = id;

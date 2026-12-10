@@ -228,7 +228,7 @@ impl<X> CarrierHost for Host<'_, '_, X> {
 
     fn ranged_goal(
         &mut self,
-        f: &mut paragon_core::scripting::commands::Functions<'_>,
+        f: &mut paragon_core::game::Game<'_>,
         object: u32,
         here: CoreVec2,
         place: CoreVec3,

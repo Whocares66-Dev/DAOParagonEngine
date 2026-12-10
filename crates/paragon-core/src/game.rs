@@ -121,21 +121,17 @@
 //!
 //! # How a test gets a `Game`
 //!
-//! As the app does, from the runner: `crate::scripting::delivery::functions(&mut w)`, its tables and scripts set to
-//! what the test gives (`f.game.tables = Some(&rows)`, `f.game.scripts = Some(&mut scripts)`) while they are options
-//! (conditions 2 and 5). `test_support::call` and `call_counted` build theirs inside, and a `Trace::run` step is a
-//! closure over `&mut World` that calls one of them. A test keeps its own `w` and reads it after the call.
+//! Use [`Game::bare`] for rules over a test world. Script tests use `scripting::delivery::functions` and supply
+//! their table and script fixtures on its game. `test_support::call` and `call_counted` set up their own script calls.
 //!
-//! **What replaces `None`.** [`NoTables`], a table with no cell. To a rule it is an install whose tables lack the row,
-//! which the game can be in (a modded or missing row); `None` was a state the game cannot be in. A test whose answer
-//! changes under it was pinning the rule's no-tables branch: the rows it needs are given, or the test is retired with
-//! the verdict that the game cannot be in that state.
+//! [`NO_TABLES`] supplies the default table answers. Rules that distinguish an absent install from a missing row
+//! ask [`Data::has_install`]; both paths still use the same table reference type.
 //!
 //! # The family's conditions, and the searches that check them
 //!
 //! 1. No `impl Functions` outside `scripting/commands`, no function outside `scripting` that takes a `Functions`, and
 //!    no field of type `Functions` outside `scripting`.
-//! 2. No `Option<&dyn Data>` in core outside tests: no parameter, no field, no return.
+//! 2. Domain rules read `&dyn Data`. Optional data references are reserved for APIs where absence carries meaning.
 //! 3. No function that takes the world and a walk grid as two parameters, but `World::set_walk_grid`, the call that
 //!    hands the grid in.
 //! 4. No struct but `Game` that holds the world (or a `Game`, or a `Functions`) and the tables together: today's
@@ -180,18 +176,15 @@ pub mod traps;
 use crate::scripting::events::Scripts;
 use crate::world::World;
 use crate::world::game::Data;
+pub use crate::world::game::{NO_TABLES, NoTables};
 
 /// What the exe's globals hold, for one call into the game: the world, the tables, the scripts, and what the scripts
 /// printed (the module's head says why each is here). The runner makes one ([`crate::scripting::delivery`]).
-///
-/// The tables and the scripts are options while the areas' rules still take them so: each area's turn of the family
-/// makes its rules read them as the game has them, and the last turn makes them plain (the module's conditions 2 and
-/// 5).
 pub struct Game<'g> {
     /// The module, its areas and objects, the clock, the walk grids (`g_clientExoApp` 0x00C327EC's).
     pub world: &'g mut World,
     /// The game's data tables and the talk table (`g_rules` 0x00C1D090, `g_tlkTable` 0x00C1D08C).
-    pub tables: Option<&'g dyn Data>,
+    pub tables: &'g dyn Data,
     /// Where a script is found by its name (`g_pVirtualMachine` 0x00C1D080's loader).
     pub scripts: Option<&'g mut dyn Scripts>,
     /// What the scripts printed in this call, in order, for the host's log (PrintString 0x0064E0F0 writes nothing in
@@ -200,13 +193,8 @@ pub struct Game<'g> {
 }
 
 impl<'g> Game<'g> {
-    /// A game over `world` with the tables and scripts given, nothing printed yet: the runner's alone
-    /// ([`crate::scripting::delivery::functions`], [`crate::scripting::delivery::nested`]).
-    pub(crate) fn new(
-        world: &'g mut World,
-        tables: Option<&'g dyn Data>,
-        scripts: Option<&'g mut dyn Scripts>,
-    ) -> Self {
+    /// A game over `world` with the supplied tables and scripts and an empty print log.
+    pub(crate) fn new(world: &'g mut World, tables: &'g dyn Data, scripts: Option<&'g mut dyn Scripts>) -> Self {
         Self {
             world,
             tables,
@@ -215,11 +203,9 @@ impl<'g> Game<'g> {
         }
     }
 
-    /// The game's tables, as a rule reads them: the installed ones, or [`NoTables`] where none were installed (no rule
-    /// of the exe has a branch for "no tables"; the module's head says why). The answer outlives the borrow of the
-    /// game, so a rule reads the tables while it changes the world.
-    pub fn tables(&self) -> &'g dyn Data {
-        self.tables.unwrap_or(&NoTables)
+    /// A game over a world without installed tables or scripts.
+    pub fn bare(world: &'g mut World) -> Self {
+        Self::new(world, &NO_TABLES, None)
     }
 
     /// A line printed, after those printed before it.
@@ -249,9 +235,3 @@ impl<'g> Game<'g> {
         self.printed.append(&mut lines);
     }
 }
-
-/// The tables of a game with none installed: every cell absent, every other answer the trait's own. What a caller that
-/// holds no install (a test's world) reads through [`Game::tables`].
-pub struct NoTables;
-
-impl Data for NoTables {}

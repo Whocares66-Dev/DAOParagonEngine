@@ -40,7 +40,7 @@ pub(crate) fn scale_equipped_items(game: &mut Game<'_>, creature: u32, level: i3
     if area_id == 0 && level <= 0 {
         return;
     }
-    let data = game.tables();
+    let data = game.tables;
     let level = if level > 0 {
         level
     } else {
@@ -86,7 +86,7 @@ fn apply_item_stats(game: &mut Game<'_>, creature: u32, item: u32, scale: f32) {
     let Some((base_item, material)) = game.world.item(item).map(|i| (i.base_item, i.material)) else {
         return;
     };
-    let tables = game.tables();
+    let tables = game.tables;
     for_each_stat(tables, base_item, material, |p, v| {
         life::update_property_flagged(game, creature, p, MODIFIER, v * scale, true); // CALL 0x0071B5AC
     });

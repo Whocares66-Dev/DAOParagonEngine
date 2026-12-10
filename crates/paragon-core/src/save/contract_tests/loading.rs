@@ -197,7 +197,7 @@ fn a_loaded_items_material_recounts_its_cost_from_base_and_properties() {
             ..Default::default()
         };
         let mut f = crate::scripting::delivery::functions(&mut w);
-        f.game.tables = Some(&data);
+        f.game.tables = &data;
         let item = restore_item(&mut f.game, owner, &saved, Holding::Pack).unwrap();
         assert_eq!(
             f.game.world.item(item).unwrap().value,

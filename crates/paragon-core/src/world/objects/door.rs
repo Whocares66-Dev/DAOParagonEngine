@@ -33,13 +33,13 @@ pub const OPEN_DOOR_ALPHA: f32 = 0.6;
 /// the exe makes wherever it asks (`UpdateDoorCollision` 0x0074E850, `ApplyWalkPatch` 0x0074DBA0,
 /// `UpdateInteractionMarker` 0x0074CABA, `HasLosMask` 0x0074D28E, `ForScript_SetPlaceableState` 0x0074F9FD, the trigger
 /// report 0x007E979A, the LOD manager 0x00617240, ApproachMelee 0x007AA89C). False for anything not a placeable.
-pub fn is_door(world: &World, data: Option<&dyn Data>, o: u32) -> bool {
+pub fn is_door(world: &World, data: &dyn Data, o: u32) -> bool {
     base_type(world, data, o) == DOOR_BASE_TYPE
 }
 
 /// `CCPlaceable::DoorBlocks` (0x0074BCC0): active (the byte, +0x2C5), with a state table, and its 16-bit state's
 /// (+0x658) BlockVis set. What the rooms' sight asks live, and what the door's collision and fade follow.
-pub fn door_blocks(world: &World, data: Option<&dyn Data>, o: u32) -> bool {
+pub fn door_blocks(world: &World, data: &dyn Data, o: u32) -> bool {
     let Some(entity) = world.entity_of(o) else {
         return false;
     };
@@ -52,9 +52,9 @@ pub fn door_blocks_sight(
     placeable: Option<&Placeable>,
     activity: Option<&Activity>,
     model: Option<&ModelState>,
-    data: Option<&dyn Data>,
+    data: &dyn Data,
 ) -> bool {
-    let (Some(placeable), Some(model), Some(data)) = (placeable, model, data) else {
+    let (Some(placeable), Some(model)) = (placeable, model) else {
         return false;
     };
     activity.is_some_and(|a| a.active)
@@ -132,29 +132,29 @@ mod tests {
     #[test]
     fn door_blocks_0x0074bcc0_checks_active_byte_and_16_bit_state_row_on_placeables_only() {
         let (mut w, door, user) = stage(DOOR, CLOSED);
-        assert!(door_blocks(&w, Some(&DOORS), door));
+        assert!(door_blocks(&w, &DOORS, door));
 
         // Deactivating (+0x421) does not clear +0x2C5, so DoorBlocks still sees active == 1.
         w.activity_mut(door).unwrap().deactivating = true;
-        assert!(door_blocks(&w, Some(&DOORS), door));
+        assert!(door_blocks(&w, &DOORS, door));
 
         w.activity_mut(door).unwrap().active = false;
-        assert!(!door_blocks(&w, Some(&DOORS), door));
+        assert!(!door_blocks(&w, &DOORS, door));
         w.activity_mut(door).unwrap().active = true;
 
         // Low 16 bits of +0x658 (`movzx ecx, word ptr [ecx + 0x658]` at 0x0074BCD3): 0x1_0000 -> state 0 (LOCKED, BlockVis 1),
         // 0x1_0002 -> state 2 (OPENED, BlockVis 0), -1 -> 0xFFFF (out of bounds -> false).
         w.placeable_mut(door).unwrap().load(0x1_0000);
-        assert!(door_blocks(&w, Some(&DOORS), door));
+        assert!(door_blocks(&w, &DOORS, door));
         w.placeable_mut(door).unwrap().load(0x1_0002);
-        assert!(!door_blocks(&w, Some(&DOORS), door));
+        assert!(!door_blocks(&w, &DOORS, door));
         w.placeable_mut(door).unwrap().load(-1);
-        assert!(!door_blocks(&w, Some(&DOORS), door));
+        assert!(!door_blocks(&w, &DOORS, door));
 
         // Non-placeable (creature) or missing state table never blocks.
         w.model_state_mut(user).unwrap().appearance = DOOR;
-        assert!(!door_blocks(&w, Some(&DOORS), user));
-        assert!(!door_blocks(&w, None, door));
+        assert!(!door_blocks(&w, &DOORS, user));
+        assert!(!door_blocks(&w, &crate::game::NO_TABLES, door));
     }
 
     /// When door collision/fade updates or a scene begins/ends, only doors (`BaseType == 1`) in the controlled
@@ -212,9 +212,9 @@ mod tests {
     #[test]
     fn door_open_close_0x0074f9d0_transitions_state_blocking_fade_and_moving() {
         let (mut w, door, user) = stage(DOOR, CLOSED);
-        assert!(is_door(&w, Some(&DOORS), door));
-        assert!(door_blocks(&w, Some(&DOORS), door));
-        assert_eq!(placeable_action(&w, Some(&DOORS), door, 0), OPEN);
+        assert!(is_door(&w, &DOORS, door));
+        assert!(door_blocks(&w, &DOORS, door));
+        assert_eq!(placeable_action(&w, &DOORS, door, 0), OPEN);
 
         // User opens the door (with variation = false -> OPENED, variation = true -> OPENED_AWAY).
         assert_eq!(use_object(&mut w, &DOORS, door, user, OPEN), 1);
@@ -223,12 +223,12 @@ mod tests {
         assert_eq!(w.placeable(door).unwrap().state(), OPENED);
         assert!(w.placeable(door).unwrap().door_moving());
         assert!(w.placeable(door).unwrap().transition_playing());
-        assert!(!door_blocks(&w, Some(&DOORS), door));
+        assert!(!door_blocks(&w, &DOORS, door));
         assert_eq!(w.model_state(door).unwrap().fade_scale, OPEN_DOOR_ALPHA);
-        assert_eq!(placeable_action(&w, Some(&DOORS), door, 0), CLOSE);
+        assert_eq!(placeable_action(&w, &DOORS, door, 0), CLOSE);
 
         // Animation done (event 13) clears door_moving and transition_playing.
-        placeable_animation_done(&mut w, Some(&DOORS), door);
+        placeable_animation_done(&mut w, &DOORS, door);
         assert!(!w.placeable(door).unwrap().door_moving());
         assert!(!w.placeable(door).unwrap().transition_playing());
 
@@ -236,14 +236,14 @@ mod tests {
         assert_eq!(use_object(&mut w, &DOORS, door, user, CLOSE), 1);
         action_result(&mut w, door, CLOSE, true, false);
         assert_eq!(w.placeable(door).unwrap().state(), CLOSED);
-        assert!(door_blocks(&w, Some(&DOORS), door));
+        assert!(door_blocks(&w, &DOORS, door));
         assert_eq!(w.model_state(door).unwrap().fade_scale, 1.0);
 
         // Opening with variation swings to OPENED_AWAY.
         assert_eq!(use_object(&mut w, &DOORS, door, user, OPEN), 1);
         action_result(&mut w, door, OPEN, true, true);
         assert_eq!(w.placeable(door).unwrap().state(), OPENED_AWAY);
-        assert!(!door_blocks(&w, Some(&DOORS), door));
+        assert!(!door_blocks(&w, &DOORS, door));
 
         // Outside an area (GetArea() == NULL at 0x0074FB33), SetPlaceableState skips UpdateDoorCollision.
         let mut w_out = World::default();
@@ -271,38 +271,74 @@ mod tests {
         assert_eq!(words(&mut w, door).lock.key_required, 0);
 
         // Locked door refuses Open, offers Unlock.
-        assert_eq!(placeable_action(&w, Some(&DOORS), door, 0), UNLOCK);
+        assert_eq!(placeable_action(&w, &DOORS, door, 0), UNLOCK);
         assert_eq!(use_object(&mut w, &DOORS, door, user, OPEN), -1);
-        assert!(!can_perform_placeable_action(&mut w, None, user, door, UNLOCK));
+        assert!(!can_perform_placeable_action(
+            &mut w,
+            &crate::game::NO_TABLES,
+            user,
+            door,
+            UNLOCK
+        ));
 
         // Rogue picks a lock below 10000 when KeyRequired == 0, but not >= 10000 or when KeyRequired != 0.
         w.abilities_mut(user).unwrap().give(AbilityType::Talent, HIDDEN_ROGUE);
-        assert!(can_perform_placeable_action(&mut w, None, user, door, UNLOCK));
+        assert!(can_perform_placeable_action(
+            &mut w,
+            &crate::game::NO_TABLES,
+            user,
+            door,
+            UNLOCK
+        ));
 
         words(&mut w, door).lock.pick_lock = PICK_LOCK_LIMIT;
-        assert!(!can_perform_placeable_action(&mut w, None, user, door, UNLOCK));
+        assert!(!can_perform_placeable_action(
+            &mut w,
+            &crate::game::NO_TABLES,
+            user,
+            door,
+            UNLOCK
+        ));
 
         words(&mut w, door).lock.pick_lock = 10;
         words(&mut w, door).lock.key_required = 1;
         words(&mut w, door).lock.key.name = "KeepKey".into();
-        assert!(!can_perform_placeable_action(&mut w, None, user, door, UNLOCK));
+        assert!(!can_perform_placeable_action(
+            &mut w,
+            &crate::game::NO_TABLES,
+            user,
+            door,
+            UNLOCK
+        ));
 
         // Case-exact key match enables unlock.
         tagged_item(&mut w, user, "keepkey");
-        assert!(!can_perform_placeable_action(&mut w, None, user, door, UNLOCK));
+        assert!(!can_perform_placeable_action(
+            &mut w,
+            &crate::game::NO_TABLES,
+            user,
+            door,
+            UNLOCK
+        ));
         tagged_item(&mut w, user, "KeepKey");
-        assert!(can_perform_placeable_action(&mut w, None, user, door, UNLOCK));
+        assert!(can_perform_placeable_action(
+            &mut w,
+            &crate::game::NO_TABLES,
+            user,
+            door,
+            UNLOCK
+        ));
 
         // Failed Unlock leaves door locked; succeeded Unlock transitions to CLOSED and allows Open.
         assert_eq!(use_object(&mut w, &DOORS, door, user, UNLOCK), 1);
         action_result(&mut w, door, UNLOCK, false, false);
         assert_eq!(w.placeable(door).unwrap().state(), LOCKED);
-        assert!(door_blocks(&w, Some(&DOORS), door));
+        assert!(door_blocks(&w, &DOORS, door));
 
         assert_eq!(use_object(&mut w, &DOORS, door, user, UNLOCK), 1);
         action_result(&mut w, door, UNLOCK, true, false);
         assert_eq!(w.placeable(door).unwrap().state(), CLOSED);
-        assert_eq!(placeable_action(&w, Some(&DOORS), door, 0), OPEN);
+        assert_eq!(placeable_action(&w, &DOORS, door, 0), OPEN);
     }
 
     /// When a door is bashed (`DESTROY = 4`) or reduced to health `<= 0`, non-plot doors shall allow `DESTROY`, become
@@ -316,16 +352,16 @@ mod tests {
         // Plot door hides DESTROY (action index 1) and rejects bash use.
         let (mut w, plot_door, user) = stage(DOOR, CLOSED);
         standing_of(&mut w, plot_door).protection.plot = true;
-        assert_eq!(placeable_action(&w, Some(&DOORS), plot_door, 1), 0);
+        assert_eq!(placeable_action(&w, &DOORS, plot_door, 1), 0);
         assert_eq!(use_object(&mut w, &DOORS, plot_door, user, DESTROY), -1);
 
         // Non-plot door allows bash (DESTROY) -> DESTROYED state: non-blocking, fade 0.6, non-interactive.
         let (mut w, door, user) = stage(DOOR, CLOSED);
-        assert_eq!(placeable_action(&w, Some(&DOORS), door, 1), DESTROY);
+        assert_eq!(placeable_action(&w, &DOORS, door, 1), DESTROY);
         assert_eq!(use_object(&mut w, &DOORS, door, user, DESTROY), 1);
         action_result(&mut w, door, DESTROY, true, false);
         assert_eq!(w.placeable(door).unwrap().state(), DESTROYED);
-        assert!(!door_blocks(&w, Some(&DOORS), door));
+        assert!(!door_blocks(&w, &DOORS, door));
         assert_eq!(w.model_state(door).unwrap().fade_scale, OPEN_DOOR_ALPHA);
         assert!(!interactive(&w, door), "no actions offered -> non-interactive");
 
@@ -335,7 +371,7 @@ mod tests {
         assert_eq!(w.health_of(removable), 0);
         assert!(!interactive(&w, removable));
         assert!(destroy_due(&w, removable).is_none());
-        placeable_animation_done(&mut w, Some(&DOORS), removable);
+        placeable_animation_done(&mut w, &DOORS, removable);
         assert_eq!(destroy_due(&w, removable), Some(3.0));
     }
 

@@ -1113,7 +1113,7 @@ fn a_conversations_start_hides_the_markers_of_its_area() {
         w.set_dead_for_test(corpse, true);
         w.set_money(corpse, 5);
         *w.effects_mut(corpse).unwrap() = effects.into();
-        w.clear_type2_effect_visuals_in_area(area, None);
+        w.clear_type2_effect_visuals_in_area(area, &crate::game::NO_TABLES);
         let effects = list_of(&w, corpse).with_invalid();
         let now: Vec<bool> = effects.iter().map(|e| !e.visual.is_made()).collect();
         assert_eq!(now, unmade, "{name}");

@@ -82,7 +82,7 @@ pub fn use_moves(world: &World, data: &dyn Data, caster: u32, target: u32) -> Us
             turn: false,
         };
     }
-    let flags = queries::default_effect_flags(world, Some(data), caster);
+    let flags = queries::default_effect_flags(world, data, caster);
     UseMoves {
         approach: flags & crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED == 0,
         turn: flags & crate::game::combat::attack::turn_toward::FLAG_TURN_DISABLED == 0,
@@ -162,5 +162,5 @@ pub fn queue_aim_fire_if_seen(game: &mut Game<'_>, caster: u32, target: u32, poi
     } else {
         line_of_sight::point_sight_ray(game.world, caster, point).map(|r| (r, line_of_sight::NO_IGNORE))
     };
-    ray.is_some_and(|(ray, ignore)| ray.is_clear(game.tables(), ignore))
+    ray.is_some_and(|(ray, ignore)| ray.is_clear(game.tables, ignore))
 }

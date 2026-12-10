@@ -36,7 +36,7 @@ pub(super) fn equipment_on_item_added_ammunition(game: &mut Game<'_>, creature: 
     let Some(added) = game.world.item(item) else {
         return;
     };
-    let ammo = bitm_base::ammo(game.tables(), added.base_item);
+    let ammo = bitm_base::ammo(game.tables, added.base_item);
     if ammo != 0 && slot_item(game.world, creature, SLOT_RANGEDAMMO, set).is_none_or(|(_, a)| a.base_item != ammo) {
         make_ammunition(game, ammo, item, creature, set);
     }
@@ -60,7 +60,7 @@ fn make_ammunition(game: &mut Game<'_>, base_item: i32, launcher: u32, creature:
     if game.world.inventory_flags().0 & NO_AMMO != 0 {
         return;
     }
-    let resource = bitm_base::default_resource(game.tables(), base_item);
+    let resource = bitm_base::default_resource(game.tables, base_item);
     // The template's load over the item (0x006A0855).
     let loaded = if resource.is_empty() {
         None
@@ -84,7 +84,7 @@ fn make_ammunition(game: &mut Game<'_>, base_item: i32, launcher: u32, creature:
     // 0x006A088D), and so does a launcher whose row has no worksheet: the read's out holds nothing the exe stored, and
     // no table is taken for it. A table without the cell gives its default (0x006A08AA). The launcher is the item its
     // callers hold (0x006A0750's second argument).
-    let tables = game.tables();
+    let tables = game.tables;
     let variation = game.world.item(launcher).and_then(|launcher| {
         let sheet = bitm_base::variation_worksheet(tables, launcher.base_item)?;
         item_variations::present(tables, sheet)
@@ -107,7 +107,7 @@ pub(crate) fn is_made(world: &World, item: u32) -> bool {
 
 pub(super) fn make_ammo_for_main_hand(game: &mut Game<'_>, creature: u32, set: i32) {
     if let Some((launcher, item)) = slot_item(game.world, creature, SLOT_MAIN, set) {
-        let want = bitm_base::ammo(game.tables(), item.base_item);
+        let want = bitm_base::ammo(game.tables, item.base_item);
         if want != 0 {
             make_ammunition(game, want, launcher, creature, set);
         }
@@ -128,7 +128,7 @@ pub(crate) fn shot_fired(game: &mut Game<'_>, creature: u32) {
     let Some((ammo, item)) = slot_item(game.world, creature, SLOT_RANGEDAMMO, set) else {
         return;
     };
-    if item.made || bitm_base::projectile(game.tables(), item.base_item) == 0 {
+    if item.made || bitm_base::projectile(game.tables, item.base_item) == 0 {
         return;
     }
     // `ForScript_RemoveItem(ammo, 1)` (CALL 0x00762100 at 0x006A67E4) and the moved item deleted (0x006A680C): the

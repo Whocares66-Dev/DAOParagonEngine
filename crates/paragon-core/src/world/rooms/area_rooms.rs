@@ -142,7 +142,7 @@ impl World {
                 ecs.get(entity),
                 ecs.get(entity),
                 ecs.get(entity),
-                Some(data),
+                data,
             ))
         });
         doors

@@ -15,7 +15,7 @@ pub(crate) fn functions<'a>(
     scripts: Option<&'a mut dyn Scripts>,
 ) -> Functions<'a> {
     let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = Some(data);
+    f.game.tables = data;
     f.game.scripts = scripts;
     f
 }
@@ -57,7 +57,7 @@ pub(crate) fn call_with(
     args: &[Value],
 ) -> Vec<Value> {
     let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = data;
+    f.game.tables = data.unwrap_or(&crate::game::NO_TABLES);
     run_command(&mut f, caller, command, args)
 }
 

@@ -100,7 +100,7 @@ impl Functions<'_> {
         let v = match self.game.world.get(o).map(|o| o.kind) {
             Some(ObjectType::Creature) => life::property(
                 self.game.world,
-                self.game.tables(),
+                self.game.tables,
                 o,
                 crate::game::combat::HEALTH,
                 crate::world::properties::TOTAL,

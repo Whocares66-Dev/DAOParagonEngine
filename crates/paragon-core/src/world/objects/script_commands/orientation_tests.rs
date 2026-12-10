@@ -103,13 +103,13 @@ fn set_facing_turns_a_placeable_over_time_at_its_turn_rate() {
         let mut machine = Machine::default();
         machine.caller = p;
         let mut f = crate::scripting::delivery::functions(&mut w);
-        f.game.tables = Some(&data);
+        f.game.tables = &data;
         machine.run(&script, &mut f).unwrap();
-        placeable_update_turn(&mut w, Some(&data), p, 1.0);
+        placeable_update_turn(&mut w, &data, p, 1.0);
         let turned = w.place(p).unwrap().facing();
         assert!((turned - after_one_second).abs() < 1e-3, "rate {rate}: {turned}");
         for _ in 0..10 {
-            placeable_update_turn(&mut w, Some(&data), p, 1.0);
+            placeable_update_turn(&mut w, &data, p, 1.0);
         }
         assert!((w.place(p).unwrap().facing() - 90.0).abs() < 1e-3, "rate {rate}");
     }

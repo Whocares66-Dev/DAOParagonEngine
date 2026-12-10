@@ -595,13 +595,13 @@ fn for_script_spawn_body_bag_loads_template_appearance_so_corpse_is_lootable() {
     w.set_dead_for_test(c, true);
     item(&mut w, c, true);
 
-    let mut game = crate::game::Game::new(&mut w, Some(&BodyBagTables), None);
+    let mut game = crate::game::Game::new(&mut w, &BodyBagTables, None);
     crate::game::combat::body_bag::spawn_body_bag(&mut game, c, false);
 
     let bag = crate::game::combat::body_bag::body_bag(&w, c);
     assert_eq!(w.model_state(bag).unwrap().appearance, 16);
     assert_eq!(
-        crate::world::objects::placeable::placeable_action(&w, Some(&BodyBagTables), bag, 0),
+        crate::world::objects::placeable::placeable_action(&w, &BodyBagTables, bag, 0),
         11
     );
     assert_eq!(

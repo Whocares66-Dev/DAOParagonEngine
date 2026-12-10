@@ -272,7 +272,7 @@ pub fn step_commands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) 
     };
     if let Answer::Failed(result) = run_current_command(&mut runs, object, step_ms) {
         // `ClearCurrentCommand(answer, 1, 1, 0)` at 0x0073D436: the end is immediate.
-        let tables = cx.game.tables();
+        let tables = cx.game.tables;
         cx.game.world.complete(tables, object, result);
     }
 }
@@ -346,7 +346,7 @@ fn whole_ms(update_ms: f32) -> i32 {
 /// deathblow's ([`begin_deathblow`]), an attack's ([`attack::attack_start`]) and a use's ([`use_ability::use_start`]).
 fn start_next<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
     let (object, now) = (cx.object, cx.now);
-    cx.game.world.start_next(object, cx.game.tables());
+    cx.game.world.start_next(object, cx.game.tables);
     end_on_body(cx, host);
     host.end_commands(cx.game.world, object);
     let Some(kind) = cx

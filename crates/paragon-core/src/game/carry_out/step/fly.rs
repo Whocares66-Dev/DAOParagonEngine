@@ -42,7 +42,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> 
         .and_then(|c| c.flags.first().copied())
         .unwrap_or(false);
     // `CCCreature::PersonalSpace` (0x006A21A0, slot 0x9C), within which the turn clips by angle are asked.
-    let personal_space = reach::per_space(cx.game.world, cx.game.tables(), object);
+    let personal_space = reach::per_space(cx.game.world, cx.game.tables, object);
     // The grid `CanWalkStraight` looks up is the from location's area's (+0x20), and Fly gives both of its locations
     // the creature's own area (+0x254 read at 0x007A2D29, stored at 0x007A2D51 and 0x007A2D62), never the command
     // location's: the grid of that area.

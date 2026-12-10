@@ -232,7 +232,7 @@ fn a_slot_past_the_formation_is_a_safe_place_about_the_leader() {
     assert_eq!(would_be_of(&mut w, stranger, hero, None), Some(leader_at));
     let grid = SlotGrid::new(None, true, SafeSearch::Found(safe));
     let mut fns = functions(&mut w);
-    fns.game.tables = Some(&grid);
+    fns.game.tables = &grid;
     assert_eq!(
         get_follower_would_be_location(&mut fns.game, stranger, hero, None),
         Some(safe)
@@ -402,7 +402,7 @@ fn an_arrival_spot_is_moved_to_free_ground_and_a_straight_walk() {
         }
         let grid = SlotGrid::new(free, straight, search);
         let mut fns = functions(&mut w);
-        fns.game.tables = Some(&grid);
+        fns.game.tables = &grid;
         let got = place_in_party_formation(&mut fns.game, f[0], hero).unwrap();
         assert!(near(got, want), "{case}: {got:?}");
         assert_eq!(grid.walked.get(), walked_from.map(|from| (from, leader_at)), "{case}");

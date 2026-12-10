@@ -214,7 +214,7 @@ pub struct Apply {
 /// grid's own stamps are the host's). The vector 0 write of the position is never read by anything.
 pub fn drive(game: &mut Game<'_>, object: u32, mover: Mover) -> Option<Step> {
     let live = game.world.under_way(object).filter(|c| c.kind == DRIVE)?.clone();
-    let tables = game.tables();
+    let tables = game.tables;
     if commands::queue::move_blocked_by_hold_position(game.world, tables, object) {
         game.world
             .complete(tables, object, crate::game::combat::ability::DISABLED);

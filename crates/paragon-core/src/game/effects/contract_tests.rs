@@ -331,7 +331,7 @@ fn run_with(
     machine.caller = caller;
     let mut f = crate::scripting::delivery::functions(w);
     f.game.scripts = Some(scripts);
-    f.game.tables = data;
+    f.game.tables = data.unwrap_or(&crate::game::NO_TABLES);
     machine.run(&script, &mut f).unwrap();
     (machine.stack().to_vec(), f.game.take_printed())
 }
@@ -498,7 +498,7 @@ fn rule_with<R>(
 ) -> (R, Vec<String>) {
     let mut f = crate::scripting::delivery::functions(w);
     f.game.scripts = Some(scripts);
-    f.game.tables = data;
+    f.game.tables = data.unwrap_or(&crate::game::NO_TABLES);
     let answer = step(&mut f);
     (answer, f.game.take_printed())
 }

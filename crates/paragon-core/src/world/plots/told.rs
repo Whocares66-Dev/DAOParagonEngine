@@ -32,17 +32,17 @@ use crate::world::plots::plot::{
 pub const PLOT_COMPLETED: i32 = plot_completed::KIND;
 
 /// The talk table's text of a string id, "" for none.
-pub fn talk(data: Option<&dyn Data>) -> impl Fn(u32) -> String + '_ {
+pub fn talk(data: &dyn Data) -> impl Fn(u32) -> String + '_ {
     move |id| {
         if id == u32::MAX {
             return String::new();
         }
-        data.and_then(|d| d.string(id as i32)).unwrap_or_default()
+        data.string(id as i32).unwrap_or_default()
     }
 }
 
 /// Whether a string id has text (`LocString::HasText` 0x004D1ED0): a flag files nothing without it.
-fn has_text(data: Option<&dyn Data>, id: u32) -> bool {
+fn has_text(data: &dyn Data, id: u32) -> bool {
     !talk(data)(id).is_empty()
 }
 
@@ -199,7 +199,7 @@ fn tell_tutorial(game: &mut Game<'_>, key: &str, plot: &PlotData, flag: &PlotFla
 /// board shows the quest then, and the flag files no journal entry (0x0075FCD1..0x0075FD97).
 fn is_board_visible_flag(game: &Game<'_>, resref: &str, flag: i32) -> bool {
     use crate::game::chanters::JOB_BOARD_PLOTS;
-    let Some(data) = game.tables else { return false };
+    let data = game.tables;
     (0..data.m2da_rows(JOB_BOARD_PLOTS, "").unwrap_or(0)).any(|index| {
         let row = data.m2da_row_id(JOB_BOARD_PLOTS, index, "").unwrap_or(index);
         data.m2da_int(JOB_BOARD_PLOTS, "VisibleFlag", row, "") == Some(flag)

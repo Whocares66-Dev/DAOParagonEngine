@@ -10,9 +10,9 @@ use crate::world::World;
 fn frame(world: &mut World, elapsed: f64) -> GameMode {
     let mut mode = GameMode::Invalid;
     let mut f = crate::scripting::delivery::functions(world);
-    walk_frame(&mut f, &mut NoHost, elapsed, 0.016, &OpenHost, &mut |f, part| {
+    walk_frame(&mut f.game, &mut NoHost, elapsed, 0.016, &OpenHost, &mut |f, part| {
         if part == HostPart::Switched {
-            mode = f.game.world.game_mode_controller().mode();
+            mode = f.world.game_mode_controller().mode();
         }
     });
     mode

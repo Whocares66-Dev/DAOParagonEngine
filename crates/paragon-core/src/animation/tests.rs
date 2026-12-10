@@ -110,7 +110,7 @@ fn cc_object_is_animation_looping_0x00695390_asks_is_animation_looping_0x00a5e94
         );
         let d = rows(model);
         let mut f = crate::scripting::delivery::functions(&mut world);
-        f.game.tables = Some(&d);
+        f.game.tables = &d;
         crate::game::effects::animation::animation_loops(f.game.world, f.game.tables, c, row)
     };
     assert!(loops(Some(None), LOOP_ROW));

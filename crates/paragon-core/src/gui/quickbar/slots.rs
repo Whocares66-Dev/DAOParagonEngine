@@ -1,8 +1,8 @@
 use super::{QUICKSLOTS, QuickSlot, Quickbar, rebuild_movie_quick_slots, update_quickbar_usable};
 use crate::TABLE_ABILITIES;
+use crate::game::Game;
 use crate::game::combat::is_creature;
 use crate::gui::tutorials::send_training_event;
-use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 
@@ -54,13 +54,13 @@ pub(crate) fn ensure_party_data(world: &mut World, o: u32) {
 ///    marked changed), and the bar is to be rebuilt (0x0071F47C);
 /// 8. the ability it held before, an item ability (type 4) the creature has no source for any more, is let go of
 ///    (0x0071F4A5, `RemoveAbility(ability, 4, tag, 2)`, [`drop_item_ability`]).
-pub fn set_quickslot(f: &mut Functions<'_>, o: u32, slot: i32, ability: i32, tag: &str, template: &str) {
-    if !has_party_data(f.game.world, o) {
+pub fn set_quickslot(f: &mut Game<'_>, o: u32, slot: i32, ability: i32, tag: &str, template: &str) {
+    if !has_party_data(f.world, o) {
         return;
     }
     if ability == 0 {
         // 0x0062C0F0: a slot below 50 only; none above it holds anything.
-        let bar = f.game.world.interface_mut().quickbars.entry(o).or_default();
+        let bar = f.world.interface_mut().quickbars.entry(o).or_default();
         let current = bar.current;
         bar.slots.remove(&(current, slot));
         return;
@@ -72,11 +72,11 @@ pub fn set_quickslot(f: &mut Functions<'_>, o: u32, slot: i32, ability: i32, tag
     let item = if tag.is_empty() {
         OBJECT_INVALID
     } else {
-        crate::game::combat::ability::find_ability_item(f.game.world, o, ability, tag, false).unwrap_or(OBJECT_INVALID)
+        crate::game::combat::ability::find_ability_item(f.world, o, ability, tag, false).unwrap_or(OBJECT_INVALID)
     };
     let template = if !tag.is_empty() && template.is_empty() {
         // 0x0071F296: no template given, so the found item's (0x0071F2C0); none, nothing (0x0071F2D7).
-        match f.game.world.get(item).map(|i| i.resref.clone()) {
+        match f.world.get(item).map(|i| i.resref.clone()) {
             Some(resref) if !resref.is_empty() => resref,
             _ => return,
         }
@@ -84,16 +84,13 @@ pub fn set_quickslot(f: &mut Functions<'_>, o: u32, slot: i32, ability: i32, tag
         template.to_owned()
     };
     // abi_base's UseType 3 (passive) is refused; AbilityType 3 (a skill) is put from slot 9.
-    let data = f.game.tables;
-    let int = |c: &str| {
-        data.and_then(|d| d.m2da_int(TABLE_ABILITIES, c, ability, ""))
-            .unwrap_or(0)
-    };
+    let data = f.tables;
+    let int = |c: &str| data.m2da_int(TABLE_ABILITIES, c, ability, "").unwrap_or(0);
     let (passive, skill) = (int("UseType") == 3, int("AbilityType") == 3);
     if passive {
         return;
     }
-    let bar = f.game.world.interface_mut().quickbars.entry(o).or_default();
+    let bar = f.world.interface_mut().quickbars.entry(o).or_default();
     let current = bar.current;
     let slot = if slot == -1 {
         // Nothing if the bar holds the ability (for that item's tag) already, else the first free slot.
@@ -118,9 +115,9 @@ pub fn set_quickslot(f: &mut Functions<'_>, o: u32, slot: i32, ability: i32, tag
         slot
     };
     if !tag.is_empty() {
-        send_training_event(&mut f.game, TRAINING_QUICKSLOT, None);
+        send_training_event(f, TRAINING_QUICKSLOT, None);
     }
-    let Some(bar) = f.game.world.interface_mut().quickbars.get_mut(&o) else {
+    let Some(bar) = f.world.interface_mut().quickbars.get_mut(&o) else {
         return;
     };
     // The slot's record (`MapFindValue` 0x005D0AB0): one there is reused, its ability and tag kept for the end
@@ -150,16 +147,16 @@ pub fn set_quickslot(f: &mut Functions<'_>, o: u32, slot: i32, ability: i32, tag
 /// its usable marks (`UpdateQuickbarUsable` 0x0071D4A0 at 0x006A750F, [`update_quickbar_usable`]), whether or not the
 /// slot was set. The message is always handled (`MOV AL,1` at 0x006A7515).
 pub fn handle_message_set_quickslot_message(
-    f: &mut Functions<'_>,
+    game: &mut Game<'_>,
     o: u32,
     slot: i32,
     ability: i32,
     tag: &str,
     template: &str,
 ) {
-    set_quickslot(f, o, slot, ability, tag, template);
-    rebuild_movie_quick_slots(f, o);
-    update_quickbar_usable(f, o);
+    set_quickslot(game, o, slot, ability, tag, template);
+    rebuild_movie_quick_slots(game, o);
+    update_quickbar_usable(game, o);
 }
 
 /// `GameModeExplore::HandleMessage_SetQuickslotMessage` (0x0070BE30), the explore mode's SetQuickslotMessage (the
@@ -169,15 +166,15 @@ pub fn handle_message_set_quickslot_message(
 /// even the bar's rebuild (the JZ at 0x0070BE46). The message is always handled (`MOV AL,1` at 0x0070BE50): the answer
 /// is true.
 pub fn game_mode_explore_handle_message_set_quickslot_message(
-    f: &mut Functions<'_>,
+    game: &mut Game<'_>,
     o: u32,
     slot: i32,
     ability: i32,
     tag: &str,
     template: &str,
 ) -> bool {
-    if is_creature(f.game.world, o) {
-        handle_message_set_quickslot_message(f, o, slot, ability, tag, template);
+    if is_creature(game.world, o) {
+        handle_message_set_quickslot_message(game, o, slot, ability, tag, template);
     }
     true
 }
@@ -189,15 +186,15 @@ pub fn game_mode_explore_handle_message_set_quickslot_message(
 /// 0)` 0x0073C930 at 0x006AB398: a static one stays); then the next weapon set (`ForScript_SwitchWeaponSet(-1)`
 /// 0x006A8FA0 at 0x006AB3A1, `PUSH -0x1` at 0x006AB39D), and one step of the quickbar's usable marks
 /// (`UpdateQuickbarUsable` 0x0071D4A0 at 0x006AB3B3). The message is always handled (`MOV AL,1` at 0x006AB3B8).
-pub fn handle_message_switch_weapon_set_message(f: &mut Functions<'_>, o: u32) {
+pub fn handle_message_switch_weapon_set_message(f: &mut Game<'_>, o: u32) {
     if matches!(
-        crate::game::commands::current_command_type(f.game.world, o),
+        crate::game::commands::current_command_type(f.world, o),
         crate::game::commands::ATTACK | crate::game::commands::USE_ABILITY
     ) {
-        let tables = f.game.tables();
-        f.game.world.clear_all_commands_hard(tables, o);
+        let tables = f.tables;
+        f.world.clear_all_commands_hard(tables, o);
     }
-    crate::game::items::switch_weapon_set(&mut f.game, o, -1);
+    crate::game::items::switch_weapon_set(f, o, -1);
     update_quickbar_usable(f, o);
 }
 
@@ -205,19 +202,17 @@ pub fn handle_message_switch_weapon_set_message(f: &mut Functions<'_>, o: u32) {
 /// 0x00719990, abi_base AbilityType 4) with no source left (`HasAbilitySource` 0x0071C0A0) goes through
 /// `RemoveAbility(ability, 4, tag, 2)` (0x0071EF00): the creature's type-4 vector keeps the ability and only its
 /// instance for the tag is let go of ([`crate::game::abilities::giving`]).
-fn drop_item_ability(f: &mut Functions<'_>, o: u32, ability: i32, tag: &str) {
-    let data = f.game.tables;
-    if data
-        .and_then(|d| d.m2da_int(TABLE_ABILITIES, "AbilityType", ability, ""))
-        .unwrap_or(0)
+fn drop_item_ability(f: &mut Game<'_>, o: u32, ability: i32, tag: &str) {
+    let data = f.tables;
+    if data.m2da_int(TABLE_ABILITIES, "AbilityType", ability, "").unwrap_or(0)
         != crate::game::combat::ability::ITEM_TYPE
-        || crate::game::party::item_abilities::has_ability_source(f.game.world, o, ability, tag, None)
+        || crate::game::party::item_abilities::has_ability_source(f.world, o, ability, tag, None)
     {
         return;
     }
     let kind = crate::game::abilities::held::AbilityType::Item;
     crate::game::abilities::giving::remove_ability(
-        &mut f.game,
+        f,
         o,
         ability,
         kind,
