@@ -1,7 +1,10 @@
 //! Device state and per-draw overrides.
 
 use bevy::prelude::AlphaMode;
-use bevy::render::render_resource::{BlendComponent, BlendFactor, BlendOperation, BlendState, CompareFunction, Face};
+use bevy::render::render_resource::{
+    BlendComponent, BlendFactor, BlendOperation, BlendState, CompareFunction, Face, StencilFaceState, StencilOperation,
+    StencilState,
+};
 use paragon_assets::RenderState;
 
 // `sta::DeviceState`, the render states' order in the engine (0x004F93B0).
@@ -15,8 +18,21 @@ const ALPHA_BLEND_ENABLE: usize = 11;
 const ALPHA_TEST_ENABLE: usize = 4;
 const ALPHA_REF: usize = 9;
 const ALPHA_FUNC: usize = 10;
+const STENCIL_ENABLE: usize = 19;
+const STENCIL_FAIL: usize = 20;
+const STENCIL_ZFAIL: usize = 21;
+const STENCIL_PASS: usize = 22;
+const STENCIL_FUNC: usize = 23;
+const STENCIL_REF: usize = 24;
+const STENCIL_MASK: usize = 25;
+const STENCIL_WRITE_MASK: usize = 26;
 const COLOR_WRITE_MASK: usize = 32;
 const SLOPE_SCALE_DEPTH_BIAS: usize = 35;
+const TWO_SIDED_STENCIL_MODE: usize = 36;
+const CCW_STENCIL_FAIL: usize = 37;
+const CCW_STENCIL_ZFAIL: usize = 38;
+const CCW_STENCIL_PASS: usize = 39;
+const CCW_STENCIL_FUNC: usize = 40;
 const DEPTH_BIAS: usize = 46;
 const BLEND_OP: usize = 33;
 const SEPARATE_ALPHA_BLEND_ENABLE: usize = 47;
@@ -68,6 +84,59 @@ impl AlphaTest {
     }
 }
 
+/// DS_STENCILENABLE's face operations and masks (`D3DGraphicsDriver.cpp`, 0x004F93B0).
+///
+/// Direct3D 9 applies `DS_STENCIL*` to clockwise triangles and, when `DS_TWOSIDEDSTENCILMODE` is set,
+/// `DS_CCW_STENCIL*` to counter-clockwise triangles. WebGPU's default `FrontFace::Ccw` matches `CULL_CCW` as
+/// `Face::Front` and `CULL_CW` as `Face::Back`, so two-sided mode maps `DS_CCW_STENCIL*` to `front` and `DS_STENCIL*`
+/// to `back`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Stencil {
+    pub front: StencilFaceState,
+    pub back: StencilFaceState,
+    pub read_mask: u32,
+    pub write_mask: u32,
+    pub reference: u32,
+}
+
+impl Stencil {
+    pub fn state(self) -> StencilState {
+        StencilState {
+            front: self.front,
+            back: self.back,
+            read_mask: self.read_mask,
+            write_mask: self.write_mask,
+        }
+    }
+}
+
+/// Precomputed draw-group depth biases (`order_bias`) for a material object at rest and under each fade attribute
+/// (`dadefaultsub.sub.xml`: `Occluder`, `FadeoutGeometry` / `FadeoutGeometry2`, `PreEmitterFadeoutGeometry`,
+/// `TransparentGeometry`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct GroupOrders {
+    pub base: f32,
+    pub cutoff: f32,
+    pub fadeout: f32,
+    pub pre_emitter: f32,
+    pub lod_fade: f32,
+}
+
+impl GroupOrders {
+    /// Returns the draw-group bias while faded by `mode`, preserving any multi-pass offset (`original_order - base`,
+    /// e.g. `HairAlpha.mat` passes 2..4).
+    pub fn faded_order(self, original_order: f32, mode: FadeMode, pre_emitter: bool) -> f32 {
+        let pass_offset = original_order - self.base;
+        let group = match mode {
+            FadeMode::Cutoff => self.cutoff,
+            FadeMode::Model if pre_emitter => self.pre_emitter,
+            FadeMode::Model => self.fadeout,
+            FadeMode::Tile { .. } | FadeMode::Tree => self.lod_fade,
+        };
+        group + pass_offset
+    }
+}
+
 /// What a pass's state says to a pipeline: the key a material's pipeline is specialised on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Draw {
@@ -90,6 +159,8 @@ pub struct Draw {
     pub slope_bias: u32,
     /// ALPHATESTENABLE with ALPHAFUNC and ALPHAREF.
     pub alpha_test: Option<AlphaTest>,
+    /// DS_STENCILENABLE with face ops, masks and reference.
+    pub stencil: Option<Stencil>,
 }
 
 #[cfg(test)]
@@ -106,6 +177,7 @@ impl Draw {
             depth_bias: 0,
             slope_bias: 0,
             alpha_test: None,
+            stencil: None,
         }
     }
 }
@@ -113,8 +185,8 @@ impl Draw {
 /// Who fades a model, and so which render state the fade overrides its first pass with (`MaterialStateOverride`'s mode,
 /// 0x004F4D20; the callers' `AddState` calls). Every mode blends SRCALPHA over INVSRCALPHA and is entered only from
 /// idle; the exact-0 skip is the instance's own rule (`MaterialObjectInstance::Render`, 0x004F5840), not the mode's.
-// The tile mode has no caller yet: a tile is not faded. The trees' pipeline holds no `Draw` and takes the tree mode's
-// blend and depth write on its own (material.rs's DaoTree).
+// The trees' pipeline holds no `Draw` and takes the tree mode's blend and depth write on its own (material.rs's
+// DaoTree).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FadeMode {
     /// Mode 0: the roof cutoff (`EclipseUmbraScene::ApplyCutoffToMesh`, 0x00466930; states 0x004669C5-0x004669F6): the
@@ -176,11 +248,12 @@ impl Draw {
     }
 
     /// The state of a pass not drawn (`MaterialObjectInstance::Render` 0x004F5840 returning before its passes, core's
-    /// `material_instance::render`): no colour and no depth written, the rest as it was.
+    /// `material_instance::render`): no colour, depth or stencil written, the rest as it was.
     pub fn skipped(self) -> Self {
         Self {
             color_write_mask: 0,
             depth_write: false,
+            stencil: None,
             ..self
         }
     }
@@ -276,8 +349,36 @@ fn compare(code: u32) -> CompareFunction {
     }
 }
 
+/// The stencil compare, straight (not reversed like depth: stencil values are not reverse-Z).
+fn stencil_compare(code: u32) -> CompareFunction {
+    match code {
+        26 => CompareFunction::Never,
+        27 => CompareFunction::Less,
+        28 => CompareFunction::Equal,
+        29 => CompareFunction::LessEqual,
+        30 => CompareFunction::Greater,
+        31 => CompareFunction::NotEqual,
+        32 => CompareFunction::GreaterEqual,
+        _ => CompareFunction::Always,
+    }
+}
+
+fn stencil_operation(code: u32) -> StencilOperation {
+    match code {
+        38 => StencilOperation::Keep,
+        39 => StencilOperation::Zero,
+        40 => StencilOperation::Replace,
+        41 => StencilOperation::IncrementClamp,
+        42 => StencilOperation::DecrementClamp,
+        43 => StencilOperation::Invert,
+        44 => StencilOperation::IncrementWrap,
+        45 => StencilOperation::DecrementWrap,
+        _ => StencilOperation::Keep,
+    }
+}
+
 /// The pipeline settings of a pass's state. A value nothing sets (DefaultState.sta sets them all) is Direct3D's own
-/// default: depth tested and written, less-equal, counter-clockwise culled, no blend.
+/// default: depth tested and written, less-equal, counter-clockwise culled, no blend, no stencil.
 pub fn draw(state: &RenderState) -> Draw {
     let get = |at: usize| state.device[at];
     let component = |src: usize, dst: usize, op: usize| BlendComponent {
@@ -291,6 +392,28 @@ pub fn draw(state: &RenderState) -> Draw {
     } else {
         colour
     };
+    let stencil_face = |func: usize, fail: usize, zfail: usize, pass: usize| StencilFaceState {
+        compare: stencil_compare(get(func).unwrap_or(33)),
+        fail_op: stencil_operation(get(fail).unwrap_or(38)),
+        depth_fail_op: stencil_operation(get(zfail).unwrap_or(38)),
+        pass_op: stencil_operation(get(pass).unwrap_or(38)),
+    };
+    let stencil = (get(STENCIL_ENABLE).unwrap_or(0) != 0).then(|| {
+        let cw = stencil_face(STENCIL_FUNC, STENCIL_FAIL, STENCIL_ZFAIL, STENCIL_PASS);
+        let (front, back) = if get(TWO_SIDED_STENCIL_MODE).unwrap_or(0) != 0 {
+            let ccw = stencil_face(CCW_STENCIL_FUNC, CCW_STENCIL_FAIL, CCW_STENCIL_ZFAIL, CCW_STENCIL_PASS);
+            (ccw, cw)
+        } else {
+            (cw, cw)
+        };
+        Stencil {
+            front,
+            back,
+            read_mask: get(STENCIL_MASK).unwrap_or(0xFF) & 0xFF,
+            write_mask: get(STENCIL_WRITE_MASK).unwrap_or(0xFF) & 0xFF,
+            reference: get(STENCIL_REF).unwrap_or(0) & 0xFF,
+        }
+    });
     Draw {
         depth_test: get(Z_ENABLE).unwrap_or(1) != 0,
         depth_write: get(Z_WRITE_ENABLE).unwrap_or(1) != 0,
@@ -308,6 +431,7 @@ pub fn draw(state: &RenderState) -> Draw {
             function: get(ALPHA_FUNC).unwrap_or(33),
             reference: get(ALPHA_REF).unwrap_or(0) & 255,
         }),
+        stencil,
     }
 }
 

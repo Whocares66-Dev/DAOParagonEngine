@@ -160,26 +160,27 @@ fn the_alpha_mode_follows_the_blend() {
     assert!(matches!(draw(&state(&[])).alpha_mode(), AlphaMode::Opaque));
 }
 
-/// ParseDeviceStateName (0x004F93B0) gives the other 33 names the indices 1, 2, 12 to 31, 34, 36 to 45
-/// (DS_FILLMODE, DS_SHADEMODE, the fog, stencil, clip and multisample states, DS_SCISSORTESTENABLE, the CCW stencil
-/// states, the further colour write masks, DS_BLENDFACTOR, DS_SRGBWRITEENABLE): a state set there is none of the
-/// ones a pass's pipeline is read from.
+/// ParseDeviceStateName (0x004F93B0) gives the other 20 names the indices 1, 2, 12 to 18, 27 to 31, 34, 41 to 45
+/// (DS_FILLMODE, DS_SHADEMODE, the fog, clip and multisample states, DS_SCISSORTESTENABLE, the further colour write
+/// masks, DS_BLENDFACTOR, DS_SRGBWRITEENABLE): a state set there is none of the ones a pass's pipeline is read from.
 #[test]
 fn parse_device_state_name_0x004f93b0_keeps_the_other_names_off_the_indices_read() {
     let others: Vec<(usize, u32)> = [1, 2]
         .into_iter()
-        .chain(12..=31)
+        .chain(12..=18)
+        .chain(27..=31)
         .chain([34])
-        .chain(36..=45)
+        .chain(41..=45)
         .map(|at| (at, 1))
         .collect();
-    assert_eq!(others.len(), 33);
+    assert_eq!(others.len(), 20);
     assert_eq!(draw(&state(&others)), draw(&state(&[])));
 }
 
 /// ParseDeviceStateName (0x004F93B0) puts DS_ZENABLE at 0, DS_ZWRITEENABLE 3, DS_ALPHATESTENABLE 4, DS_SRCBLEND 5,
 /// DS_DESTBLEND 6, DS_CULLMODE 7, DS_ZFUNC 8, DS_ALPHAREF 9, DS_ALPHAFUNC 10, DS_ALPHABLENDENABLE 11,
-/// DS_COLORWRITEMASK 32, DS_BLENDOP 33, DS_SLOPESCALEDEPTHBIAS 35, DS_DEPTHBIAS 46, DS_SEPARATEALPHABLENDENABLE 47,
+/// DS_STENCILENABLE 19..DS_STENCILWRITEMASK 26, DS_COLORWRITEMASK 32, DS_BLENDOP 33, DS_SLOPESCALEDEPTHBIAS 35,
+/// DS_TWOSIDEDSTENCILMODE 36..DS_CCW_STENCILFUNC 40, DS_DEPTHBIAS 46, DS_SEPARATEALPHABLENDENABLE 47,
 /// DS_SRCBLENDALPHA 48, DS_DESTBLENDALPHA 49, DS_BLENDOPALPHA 50: a state DAOLib fills at those indices is read as
 /// those states.
 #[test]
@@ -195,9 +196,22 @@ fn parse_device_state_name_0x004f93b0_reads_the_states_at_the_engines_indices() 
         (9, 127),
         (10, 30),
         (11, 1),
+        (19, 1),
+        (20, 39),
+        (21, 40),
+        (22, 41),
+        (23, 27),
+        (24, 3),
+        (25, 0x7F),
+        (26, 0x3F),
         (32, 1),
         (33, 47),
         (35, 2.0f32.to_bits()),
+        (36, 1),
+        (37, 42),
+        (38, 43),
+        (39, 44),
+        (40, 30),
         (46, 0.5f32.to_bits()),
         (47, 1),
         (48, 9),
@@ -222,6 +236,32 @@ fn parse_device_state_name_0x004f93b0_reads_the_states_at_the_engines_indices() 
             reference: 127
         }),
         "DS_ALPHATESTENABLE 4, DS_ALPHAREF 9, DS_ALPHAFUNC 10"
+    );
+    let stencil = d.stencil.expect("DS_STENCILENABLE is 19");
+    assert_eq!(
+        stencil.back,
+        StencilFaceState {
+            compare: CompareFunction::Less,
+            fail_op: StencilOperation::Zero,
+            depth_fail_op: StencilOperation::Replace,
+            pass_op: StencilOperation::IncrementClamp,
+        },
+        "DS_STENCILFAIL 20..DS_STENCILFUNC 23 map to CW (WebGPU back face) without reverse-Z flip"
+    );
+    assert_eq!(
+        stencil.front,
+        StencilFaceState {
+            compare: CompareFunction::Greater,
+            fail_op: StencilOperation::DecrementClamp,
+            depth_fail_op: StencilOperation::Invert,
+            pass_op: StencilOperation::IncrementWrap,
+        },
+        "DS_TWOSIDEDSTENCILMODE 36..DS_CCW_STENCILFUNC 40 map to CCW (WebGPU front face)"
+    );
+    assert_eq!(
+        (stencil.reference, stencil.read_mask, stencil.write_mask),
+        (3, 0x7F, 0x3F),
+        "DS_STENCILREF 24, DS_STENCILMASK 25, DS_STENCILWRITEMASK 26"
     );
     assert_eq!(d.color_write_mask, 1, "DS_COLORWRITEMASK is 32");
     assert_eq!(f32::from_bits(d.slope_bias), 2.0, "DS_SLOPESCALEDEPTHBIAS is 35");
@@ -450,4 +490,63 @@ fn set_state_0x004fc2c0_ends_with_the_kept_alpha_whatever_the_pass_before_named(
 fn the_cull_maps_to_the_face() {
     let of = |code| draw(&state(&[(CULL_MODE, code)])).cull;
     assert_eq!((of(23), of(24), of(25)), (None, Some(Face::Back), Some(Face::Front)));
+}
+
+#[test]
+fn stencil_states_map_character_static_highlight_and_skipped_draws() {
+    // Character.sta / HairAlphaPass1..4.sta: DS_STENCILENABLE TRUE, CMP_ALWAYS (33), STENCILOP_INCRSAT (41).
+    let character = draw(&state(&[
+        (STENCIL_ENABLE, 1),
+        (STENCIL_FUNC, 33),
+        (STENCIL_PASS, 41),
+        (STENCIL_FAIL, 38),
+        (STENCIL_ZFAIL, 38),
+    ]));
+    let s = character.stencil.expect("character stencil enabled");
+    assert_eq!(
+        s.front, s.back,
+        "single-sided stencil applies equally to front and back"
+    );
+    assert_eq!(s.front.compare, CompareFunction::Always);
+    assert_eq!(s.front.pass_op, StencilOperation::IncrementClamp);
+    assert_eq!((s.read_mask, s.write_mask, s.reference), (0xFF, 0xFF, 0));
+
+    // DAMshOpqe1S.sta: DS_STENCILENABLE TRUE, CMP_ALWAYS (33), STENCILOP_ZERO (39).
+    let static_opaque = draw(&state(&[(STENCIL_ENABLE, 1), (STENCIL_FUNC, 33), (STENCIL_PASS, 39)]));
+    assert_eq!(static_opaque.stencil.unwrap().front.pass_op, StencilOperation::Zero);
+
+    // CharHighlight.sta: DS_STENCILENABLE TRUE, CMP_EQUAL (28), DS_STENCILREF 0.
+    let highlight = draw(&state(&[(STENCIL_ENABLE, 1), (STENCIL_FUNC, 28), (STENCIL_REF, 0)]));
+    let hs = highlight.stencil.unwrap();
+    assert_eq!((hs.front.compare, hs.reference), (CompareFunction::Equal, 0));
+
+    // With DS_STENCILENABLE off, stencil ops and masks do not enable stencil.
+    assert!(
+        draw(&state(&[(STENCIL_FUNC, 28), (STENCIL_PASS, 41)]))
+            .stencil
+            .is_none()
+    );
+
+    // MaterialObjectInstance::Render skipping a 0-opacity pass clears stencil writes as well as color/depth.
+    assert!(character.skipped().stencil.is_none());
+}
+
+#[test]
+fn group_orders_shift_fade_groups_while_preserving_multipass_hair_offsets() {
+    let orders = GroupOrders {
+        base: -18_000.0,
+        cutoff: -19_000.0,
+        fadeout: -9_000.0,
+        pre_emitter: -13_000.0,
+        lod_fade: -8_000.0,
+    };
+    // Pass 3 of HairAlpha.mat has original_order = base + 2.0.
+    let hair_pass_3 = orders.base + 2.0;
+    assert_eq!(orders.faded_order(hair_pass_3, FadeMode::Cutoff, false), -18_998.0);
+    assert_eq!(orders.faded_order(hair_pass_3, FadeMode::Model, false), -8_998.0);
+    assert_eq!(orders.faded_order(hair_pass_3, FadeMode::Model, true), -12_998.0);
+    assert_eq!(
+        orders.faded_order(hair_pass_3, FadeMode::Tile { biased: false }, false),
+        -7_998.0
+    );
 }

@@ -1,11 +1,15 @@
 //! Specialization of Bevy pipelines from draw state.
 
 use super::Draw;
-use bevy::render::render_resource::{ColorWrites, CompareFunction, DepthBiasState, RenderPipelineDescriptor};
+use bevy::render::render_resource::{
+    ColorWrites, CompareFunction, DepthBiasState, RenderPipelineDescriptor, StencilState,
+};
 
-/// Sets a specialised pipeline to a pass's state: the faces culled, the depth write, compare and bias, the blend and
-/// the colour write mask. Bevy's depth is reverse-Z, so the bias pushes the other way: the slope scale is negated, and
-/// the constant (INFERRED, #169: DEPTHBIAS is a fraction of the 24-bit range of Direct3D 9's buffer) likewise.
+/// Sets a specialised pipeline to a pass's state: the faces culled, the depth write, compare and bias, the stencil
+/// state (on depth-stencil formats; ignored on depth-only formats such as `Depth32Float`, where wgpu rejects an
+/// enabled stencil state), the blend and the colour write mask. Bevy's depth is reverse-Z, so the bias pushes the
+/// other way: the slope scale is negated, and the constant (INFERRED, #169: DEPTHBIAS is a fraction of the 24-bit
+/// range of Direct3D 9's buffer) likewise.
 pub fn apply(descriptor: &mut RenderPipelineDescriptor, draw: &Draw) {
     descriptor.primitive.cull_mode = draw.cull;
     if let Some(depth) = descriptor.depth_stencil.as_mut() {
@@ -23,6 +27,10 @@ pub fn apply(descriptor: &mut RenderPipelineDescriptor, draw: &Draw) {
                 clamp: 0.0,
             };
         }
+        depth.stencil = match draw.stencil {
+            Some(stencil) if depth.format.has_stencil_aspect() => stencil.state(),
+            _ => StencilState::default(),
+        };
     }
     if let Some(fragment) = descriptor.fragment.as_mut() {
         let write_mask = ColorWrites::from_bits_truncate(draw.color_write_mask);
@@ -72,5 +80,78 @@ fn fragment(@location(0) colour: vec3<f32>, @location(1) to_eye: vec3<f32>) -> @
         naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
             .validate(&module)
             .unwrap();
+    }
+
+    #[test]
+    fn apply_specializes_stencil_on_stencil_formats_and_ignores_depth_only_formats() {
+        use super::*;
+        use crate::render::state::Stencil;
+        use bevy::render::render_resource::{
+            DepthStencilState, MultisampleState, PrimitiveState, StencilFaceState, StencilOperation, TextureFormat,
+            VertexState,
+        };
+        use bevy::shader::Shader;
+
+        let face = StencilFaceState {
+            compare: CompareFunction::Equal,
+            fail_op: StencilOperation::Keep,
+            depth_fail_op: StencilOperation::Keep,
+            pass_op: StencilOperation::IncrementClamp,
+        };
+        let draw = Draw {
+            stencil: Some(Stencil {
+                front: face,
+                back: face,
+                read_mask: 0x7F,
+                write_mask: 0x3F,
+                reference: 0,
+            }),
+            ..Draw::opaque()
+        };
+        let mut shaders = Assets::<Shader>::default();
+        let dummy = shaders.add(Shader::from_wgsl(
+            "@vertex fn vs() -> @builtin(position) vec4<f32> { return vec4<f32>(0.0); }",
+            "dummy.wgsl",
+        ));
+        let descriptor_for = |format: TextureFormat| RenderPipelineDescriptor {
+            label: None,
+            layout: Vec::new(),
+            immediate_size: 0,
+            vertex: VertexState {
+                shader: dummy.clone(),
+                shader_defs: Vec::new(),
+                entry_point: None,
+                constants: Vec::new(),
+                buffers: Vec::new(),
+            },
+            primitive: PrimitiveState::default(),
+            depth_stencil: Some(DepthStencilState {
+                format,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(CompareFunction::GreaterEqual),
+                stencil: StencilState::default(),
+                bias: DepthBiasState::default(),
+            }),
+            multisample: MultisampleState::default(),
+            fragment: None,
+            zero_initialize_workgroup_memory: true,
+        };
+
+        for format in [TextureFormat::Depth24PlusStencil8, TextureFormat::Depth32FloatStencil8] {
+            let mut desc = descriptor_for(format);
+            apply(&mut desc, &draw);
+            let stencil = &desc.depth_stencil.unwrap().stencil;
+            assert!(stencil.is_enabled(), "{format:?} should enable stencil");
+            assert_eq!(stencil.front, face);
+            assert_eq!(stencil.back, face);
+            assert_eq!((stencil.read_mask, stencil.write_mask), (0x7F, 0x3F));
+        }
+
+        let mut depth_only = descriptor_for(TextureFormat::Depth32Float);
+        apply(&mut depth_only, &draw);
+        assert!(
+            !depth_only.depth_stencil.unwrap().stencil.is_enabled(),
+            "Depth32Float has no stencil aspect so wgpu requires StencilState::default()"
+        );
     }
 }

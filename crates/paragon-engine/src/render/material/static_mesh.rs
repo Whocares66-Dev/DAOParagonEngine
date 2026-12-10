@@ -638,6 +638,8 @@ macro_rules! static_material {
         pub struct DaoStatic {
             $(pub $field: $ty,)+
             pub state: Draw,
+            pub order: f32,
+            pub orders: crate::render::state::GroupOrders,
         }
 
         #[derive(AsBindGroup)]
@@ -748,6 +750,10 @@ impl Material for DaoStatic {
 
     fn alpha_mode(&self) -> AlphaMode {
         self.effective_alpha_mode()
+    }
+
+    fn depth_bias(&self) -> f32 {
+        self.order
     }
 
     state_pipeline!(specialize);
@@ -975,6 +981,8 @@ mod static_instance_tests {
             reflection: Handle::default(),
             relief_map: Handle::default(),
             state: Draw::opaque(),
+            order: 0.0,
+            orders: default(),
         };
 
         // Standard opaque static mesh stays Opaque (fast depth-only prepass).

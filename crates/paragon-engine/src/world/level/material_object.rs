@@ -18,10 +18,8 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub(super) struct MaterialObject {
     pub(super) definition: String,
-    /// The definition's name as the object writes it ("Water.mat") and the semantic it names ("" for the default),
-    /// for the draw-order program's group (`Loader::order`).
-    material: String,
-    semantic: String,
+    /// Its draw-group depth biases at rest and under each fade attribute (`order_bias`).
+    pub(super) orders: crate::render::state::GroupOrders,
     /// The vertex shader of the same pass, in lower case ("char2.vsh").
     pub(super) vertex_shader: String,
     pub(super) pixel_shader: String,
@@ -316,10 +314,29 @@ impl Loader<'_> {
                 } else {
                     Vec::new()
                 };
+                let orders = {
+                    use paragon_core::rendering::material_instance::order_bias;
+                    use paragon_formats::submission_program::attribute;
+                    let material_name = mao.material();
+                    let groups = self.definitions.draw_groups();
+                    let bias = |attrs| {
+                        order_bias(
+                            &groups,
+                            self.definitions
+                                .draw_group_with_attributes(&material_name, &semantic, attrs),
+                        )
+                    };
+                    crate::render::state::GroupOrders {
+                        base: bias(0),
+                        cutoff: bias(attribute::OCCLUDER),
+                        fadeout: bias(attribute::FADEOUT_OBJECT),
+                        pre_emitter: bias(attribute::FADEOUT_OBJECT | attribute::FADEOUT_PRE_EMITTER),
+                        lod_fade: bias(attribute::LOD_FADE),
+                    }
+                };
                 let built = Some(Arc::new(MaterialObject {
                     definition,
-                    material: mao.material(),
-                    semantic,
+                    orders,
                     vertex_shader,
                     pixel_shader,
                     state,
@@ -462,12 +479,17 @@ impl Loader<'_> {
         crate::render::state::draw(&state)
     }
 
-    /// The bias of the draw-order program's group a material object is in (`order_bias`).
-    pub(super) fn order(&self, object: &MaterialObject) -> f32 {
-        paragon_core::rendering::material_instance::order_bias(
-            &self.definitions.draw_groups(),
-            self.definitions.draw_group(&object.material, &object.semantic),
-        )
+    /// Whether a model mesh node's material qualifies for the draw-order program's shadow groups (`Shadow0_*` /
+    /// `Shadow1_*` in `dadefaultsub.sub.xml`): its definition has a `PSSM` semantic (else `CreateMaterialInstance`
+    /// 0x0055A050 sets `UnsupportedCaster`, 0x20000) and its render class does not include `eye` (`exclude class eye`).
+    pub(super) fn supports_shadow_group(&mut self, name: &str) -> bool {
+        use paragon_core::rendering::material_instance::{NODE_NO_PSSM, create_material_instance};
+        use paragon_core::rendering::shadow_partition::{CasterSource, casts_in_shadow_group};
+        let key = object_key(name);
+        self.object(&key).is_none_or(|o| {
+            let attrs = create_material_instance(o.categories, o.pssm, NODE_NO_PSSM).node;
+            casts_in_shadow_group(CasterSource::Model, true, o.categories, attrs)
+        })
     }
 
     /// `count` vectors of four of a material object's array parameter.

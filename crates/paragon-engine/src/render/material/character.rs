@@ -194,6 +194,8 @@ macro_rules! character_material {
             pub state: Draw,
             /// Its draw group's depth bias and, for hair cards, pass order.
             pub order: f32,
+            /// Its draw-group depth biases at rest and under each fade attribute.
+            pub orders: crate::render::state::GroupOrders,
             /// HairAlpha's second pass draws after the opaque phase despite having no blend.
             pub after_opaque: bool,
         }

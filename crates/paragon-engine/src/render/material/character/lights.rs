@@ -395,6 +395,7 @@ mod light_tests {
             remote_decal: default(),
             state: Draw::opaque(),
             order: 0.0,
+            orders: default(),
             after_opaque: false,
         };
         let mut legacy = material.clone();

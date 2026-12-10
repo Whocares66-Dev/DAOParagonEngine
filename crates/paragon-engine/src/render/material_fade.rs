@@ -8,14 +8,16 @@ pub(crate) use crate::render::state::FadeMode;
 use bevy::prelude::*;
 use paragon_core::rendering::material_instance::{ModelOpacity, apply_model_opacity, render, set_model_opacity};
 
-/// A mesh faded by the camera: the materials it had, its own copies which the fade writes, and the tint bits at the
-/// time the fade began so ending the fade never clobbers in-place tint updates (room darkness or object glow).
+/// A mesh faded by the camera: the materials it had, its own copies which the fade writes, the active fade mode, and
+/// the tint bits at the time the fade began so ending the fade never clobbers in-place tint updates (room darkness or
+/// object glow).
 #[derive(Component)]
 #[component(storage = "SparseSet")]
 pub(crate) struct CameraFaded {
     original: PathMaterials,
     own: PathMaterials,
     snapshot_tint: Option<[u32; 4]>,
+    mode: FadeMode,
 }
 
 impl CameraFaded {
@@ -91,21 +93,45 @@ impl FadeAssets<'_> {
             } else {
                 self.write(materials, &faded.original, None, mode);
             }
+            if matches!(faded.mode, FadeMode::Model) {
+                commands
+                    .entity(entity)
+                    .try_remove::<crate::render::shadow::FadeoutObject>();
+            }
             commands.entity(entity).try_remove::<CameraFaded>();
             return;
         };
         if let Some(faded) = faded {
             self.write(materials, &faded.original, Some(alpha), mode);
+            if faded.mode != mode {
+                if matches!(mode, FadeMode::Model) {
+                    commands.entity(entity).try_insert(crate::render::shadow::FadeoutObject);
+                } else if matches!(faded.mode, FadeMode::Model) {
+                    commands
+                        .entity(entity)
+                        .try_remove::<crate::render::shadow::FadeoutObject>();
+                }
+                commands.entity(entity).try_insert(CameraFaded {
+                    original: faded.original.clone(),
+                    own: faded.own.clone(),
+                    snapshot_tint: faded.snapshot_tint,
+                    mode,
+                });
+            }
         } else {
             let original = materials.clone();
             let snapshot_tint = self.tint_bits(&original);
             let own = self.own(&original);
             *materials = own.clone();
             self.write(materials, &original, Some(alpha), mode);
+            if matches!(mode, FadeMode::Model) {
+                commands.entity(entity).try_insert(crate::render::shadow::FadeoutObject);
+            }
             commands.entity(entity).try_insert(CameraFaded {
                 original,
                 own,
                 snapshot_tint,
+                mode,
             });
         }
     }
@@ -128,6 +154,11 @@ impl FadeAssets<'_> {
         } else {
             self.restore_original_opacity_and_state(materials, &faded.original);
         }
+        if matches!(faded.mode, FadeMode::Model) {
+            commands
+                .entity(entity)
+                .try_remove::<crate::render::shadow::FadeoutObject>();
+        }
         commands.entity(entity).try_remove::<CameraFaded>();
     }
 
@@ -145,31 +176,35 @@ impl FadeAssets<'_> {
     fn restore_original_opacity_and_state(&mut self, materials: &PathMaterials, original: &PathMaterials) {
         match (&materials.vanilla, &original.vanilla) {
             (Vanilla::Static(h), Vanilla::Static(o)) => {
-                let Some((opacity, state)) = self.statics.get(o).map(|m| (m.params.misc.x, m.state)) else {
+                let Some((opacity, state, order)) = self.statics.get(o).map(|m| (m.params.misc.x, m.state, m.order))
+                else {
                     return;
                 };
-                if self
-                    .statics
-                    .get(h)
-                    .is_some_and(|m| m.params.misc.x.to_bits() != opacity.to_bits() || m.state != state)
-                    && let Some(mut m) = self.statics.get_mut(h)
+                if self.statics.get(h).is_some_and(|m| {
+                    m.params.misc.x.to_bits() != opacity.to_bits()
+                        || m.state != state
+                        || m.order.to_bits() != order.to_bits()
+                }) && let Some(mut m) = self.statics.get_mut(h)
                 {
                     m.params.misc.x = opacity;
                     m.state = state;
+                    m.order = order;
                 }
             }
             (Vanilla::Character(h), Vanilla::Character(o)) => {
-                let Some((opacity, state)) = self.characters.get(o).map(|m| (m.params.misc.x, m.state)) else {
+                let Some((opacity, state, order)) = self.characters.get(o).map(|m| (m.params.misc.x, m.state, m.order))
+                else {
                     return;
                 };
-                if self
-                    .characters
-                    .get(h)
-                    .is_some_and(|m| m.params.misc.x.to_bits() != opacity.to_bits() || m.state != state)
-                    && let Some(mut m) = self.characters.get_mut(h)
+                if self.characters.get(h).is_some_and(|m| {
+                    m.params.misc.x.to_bits() != opacity.to_bits()
+                        || m.state != state
+                        || m.order.to_bits() != order.to_bits()
+                }) && let Some(mut m) = self.characters.get_mut(h)
                 {
                     m.params.misc.x = opacity;
                     m.state = state;
+                    m.order = order;
                 }
             }
             _ => {}
@@ -208,40 +243,60 @@ impl FadeAssets<'_> {
     }
 
     /// The fade at `alpha` (none: a model's, ended) on `materials`, from the original's state: blended while faded, the
-    /// original's blending at the end; the opacity [`multiplier`]'s.
+    /// original's blending at the end; the opacity [`multiplier`]'s; the draw-group depth bias shifted to the fade
+    /// attribute's group while faded and restored on end.
     fn write(&mut self, materials: &PathMaterials, original: &PathMaterials, alpha: Option<f32>, mode: FadeMode) {
         let opacity = multiplier(alpha);
-        let changed =
-            |held_opacity: f32, held_state, state| held_opacity.to_bits() != opacity.to_bits() || held_state != state;
+        let changed = |held_opacity: f32, held_state, state, held_order: f32, order: f32| {
+            held_opacity.to_bits() != opacity.to_bits()
+                || held_state != state
+                || held_order.to_bits() != order.to_bits()
+        };
         match (&materials.vanilla, &original.vanilla) {
             (Vanilla::Static(h), Vanilla::Static(o)) => {
-                let Some(state) = self.statics.get(o).map(|m| m.state) else {
+                let Some((orig_state, orig_order, orig_orders)) =
+                    self.statics.get(o).map(|m| (m.state, m.order, m.orders))
+                else {
                     return;
                 };
-                let state = faded_state(state, alpha, mode);
+                let state = faded_state(orig_state, alpha, mode);
+                let order = if alpha.is_some() {
+                    orig_orders.faded_order(orig_order, mode, false)
+                } else {
+                    orig_order
+                };
                 if self
                     .statics
                     .get(h)
-                    .is_some_and(|m| changed(m.params.misc.x, m.state, state))
+                    .is_some_and(|m| changed(m.params.misc.x, m.state, state, m.order, order))
                     && let Some(mut m) = self.statics.get_mut(h)
                 {
                     m.params.misc.x = opacity;
                     m.state = state;
+                    m.order = order;
                 }
             }
             (Vanilla::Character(h), Vanilla::Character(o)) => {
-                let Some(state) = self.characters.get(o).map(|m| m.state) else {
+                let Some((orig_state, orig_order, orig_orders)) =
+                    self.characters.get(o).map(|m| (m.state, m.order, m.orders))
+                else {
                     return;
                 };
-                let state = faded_state(state, alpha, mode);
+                let state = faded_state(orig_state, alpha, mode);
+                let order = if alpha.is_some() {
+                    orig_orders.faded_order(orig_order, mode, false)
+                } else {
+                    orig_order
+                };
                 if self
                     .characters
                     .get(h)
-                    .is_some_and(|m| changed(m.params.misc.x, m.state, state))
+                    .is_some_and(|m| changed(m.params.misc.x, m.state, state, m.order, order))
                     && let Some(mut m) = self.characters.get_mut(h)
                 {
                     m.params.misc.x = opacity;
                     m.state = state;
+                    m.order = order;
                 }
             }
             _ => {}
@@ -277,6 +332,142 @@ fn same(a: &PathMaterials, b: &PathMaterials) -> bool {
     }
 }
 
+/// A fine-detail-only model placed by an exterior chunk tile (`<level>_<x>_<y>_0.rml` where `<level>_<x>_<y>_1.rml`
+/// leaves the slot empty): `EC::ChunkTile` (`0x005CCFE0` `ChooseDetail`, `0x005CCBC0` `SetDetail`, `0x005CD180`
+/// `Update`) cross-fades its meshes through `FadeMode::Tile` (`0x005CC7D0` `SetModelOpacity`, `LODFade` attribute
+/// `0x20`) across the 80 m +- 0.5 m detail boundary.
+#[derive(Component)]
+pub(crate) struct ChunkTileModel(pub paragon_core::rendering::material_instance::TileFadeState);
+
+/// Active exterior chunk-tile fade counter (`ChunkManager::activeFades`, `+0x4D0`), incremented on `TileFade::Begin`
+/// (`0x005CBC20`) and decremented on `TileFade::End` (`0x005CBD60`).
+#[derive(Resource, Default)]
+pub(crate) struct ActiveTileFades(pub usize);
+
+fn apply_tile_opacity(
+    commands: &mut Commands,
+    root: Entity,
+    opacity: f32,
+    biased: bool,
+    children: &Query<&Children>,
+    meshes: &mut Query<(&mut PathMaterials, Option<&CameraFaded>)>,
+    assets: &mut FadeAssets,
+    pending: &mut std::collections::VecDeque<Entity>,
+) {
+    pending.clear();
+    pending.push_back(root);
+    while let Some(node) = pending.pop_front() {
+        if let Ok(kids) = children.get(node) {
+            pending.extend(kids.iter());
+        }
+        if let Ok((mut materials, faded)) = meshes.get_mut(node) {
+            assets.set(
+                commands,
+                node,
+                &mut materials,
+                faded,
+                opacity,
+                FadeMode::Tile { biased },
+            );
+        }
+    }
+}
+
+/// `EC::CExteriorChunk::Update` (`0x005CE410`) -> `EC::ChunkTile::Update` (`0x005CD180`): updates every exterior
+/// chunk-tile model against `ChunkManager::streamPoint` (`LayoutOrigin` in gameplay, or the scene camera's position in
+/// level space when standalone) and drives `FadeMode::Tile` (`SetModelOpacity` `0x005CC7D0`).
+pub(crate) fn update_chunk_tiles(
+    mut commands: Commands,
+    frame_time: Option<Res<Time<crate::frame::Frame>>>,
+    time: Option<Res<Time>>,
+    layout_origin: Option<Res<paragon_core::game::performing::LayoutOrigin>>,
+    roots: Query<&GlobalTransform, With<crate::world::level::LevelRoot>>,
+    cameras: Query<&GlobalTransform, With<crate::render::render_path::PathCamera>>,
+    children: Query<&Children>,
+    mut tiles: Query<(Entity, &mut ChunkTileModel, &mut Visibility)>,
+    mut meshes: Query<(&mut PathMaterials, Option<&CameraFaded>)>,
+    assets: Option<FadeAssets>,
+    mut active_fades: ResMut<ActiveTileFades>,
+    mut pending: Local<std::collections::VecDeque<Entity>>,
+) {
+    if tiles.is_empty() {
+        if active_fades.0 != 0 {
+            active_fades.0 = 0;
+        }
+        return;
+    }
+    let Some(mut assets) = assets else {
+        return;
+    };
+    let Some(pos) = layout_origin
+        .and_then(|o| o.0)
+        .map(paragon_core::math::Vec3::to_array)
+        .or_else(|| {
+            let root = roots.single().ok()?;
+            let camera = cameras.iter().next()?;
+            Some(
+                root.affine()
+                    .inverse()
+                    .transform_point3(camera.translation())
+                    .to_array(),
+            )
+        })
+    else {
+        return;
+    };
+    let dt = frame_time
+        .map(|t| t.delta_secs())
+        .or_else(|| time.map(|t| t.delta_secs()))
+        .unwrap_or(0.0)
+        .min(0.1);
+    for (entity, mut tile, mut visibility) in &mut tiles {
+        use paragon_core::rendering::material_instance::TileStep;
+        match tile.0.update(dt, pos, &mut active_fades.0) {
+            TileStep::Unchanged | TileStep::StartedFade => {}
+            TileStep::CrossFade { current, previous } => {
+                let (opacity, biased) = if current.0 == 0 {
+                    (current.1, current.2)
+                } else {
+                    (previous.1, previous.2)
+                };
+                if *visibility != Visibility::Inherited {
+                    *visibility = Visibility::Inherited;
+                }
+                apply_tile_opacity(
+                    &mut commands,
+                    entity,
+                    opacity,
+                    biased,
+                    &children,
+                    &mut meshes,
+                    &mut assets,
+                    &mut pending,
+                );
+            }
+            TileStep::Settled { active_detail } => {
+                apply_tile_opacity(
+                    &mut commands,
+                    entity,
+                    1.0,
+                    false,
+                    &children,
+                    &mut meshes,
+                    &mut assets,
+                    &mut pending,
+                );
+                let wanted = if active_detail == 0 {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                };
+                if *visibility != wanted {
+                    *visibility = wanted;
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -309,6 +500,14 @@ mod tests {
             reflection: default(),
             relief_map: default(),
             state: Draw::opaque(),
+            order: -26_000.0,
+            orders: crate::render::state::GroupOrders {
+                base: -26_000.0,
+                cutoff: -19_000.0,
+                fadeout: -12_000.0,
+                pre_emitter: -13_000.0,
+                lod_fade: -8_000.0,
+            },
         })
     }
 
@@ -745,5 +944,115 @@ mod tests {
                 .tint,
             Vec4::new(0.0, 0.0, 0.0, 0.7)
         );
+    }
+
+    #[test]
+    fn fade_modes_shift_draw_group_order_and_toggle_fadeout_shadow_exclusion() {
+        let (mut world, _, part) = one_mesh(1.0);
+        let order_of = |w: &World| w.resource::<Assets<DaoStatic>>().get(&handle(w, part)).unwrap().order;
+        assert_eq!(order_of(&world), -26_000.0);
+
+        fade(&mut world, part, 0.5, FadeMode::Cutoff);
+        assert_eq!(order_of(&world), -19_000.0);
+        assert!(world.get::<crate::render::shadow::FadeoutObject>(part).is_none());
+
+        fade(&mut world, part, 0.5, FadeMode::Model);
+        assert_eq!(order_of(&world), -12_000.0);
+        assert!(world.get::<crate::render::shadow::FadeoutObject>(part).is_some());
+
+        fade(&mut world, part, 0.5, FadeMode::Tile { biased: false });
+        assert_eq!(order_of(&world), -8_000.0);
+        assert!(world.get::<crate::render::shadow::FadeoutObject>(part).is_none());
+
+        fade(&mut world, part, 1.0, FadeMode::Tile { biased: false });
+        assert_eq!(order_of(&world), -26_000.0);
+        assert!(world.get::<CameraFaded>(part).is_none());
+    }
+
+    #[test]
+    fn update_chunk_tiles_fades_fine_only_models_across_detail_boundary() {
+        let mut app = App::new();
+        app.init_resource::<Assets<DaoStatic>>()
+            .init_resource::<Assets<DaoCharacter>>()
+            .init_resource::<ActiveTileFades>()
+            .init_resource::<Time>()
+            .insert_resource(paragon_core::game::performing::LayoutOrigin(Some(
+                paragon_core::math::Vec3::ZERO,
+            )))
+            .add_systems(Update, update_chunk_tiles);
+
+        let shared = material(app.world_mut(), 1.0);
+        let tile = app
+            .world_mut()
+            .spawn((
+                ChunkTileModel(paragon_core::rendering::material_instance::TileFadeState::fine_only(
+                    [0.0, 0.0, 0.0],
+                    4.0,
+                )),
+                Visibility::Inherited,
+            ))
+            .id();
+        let child_mesh = app
+            .world_mut()
+            .spawn((
+                ChildOf(tile),
+                PathMaterials {
+                    vanilla: Vanilla::Static(shared.clone()),
+                    instance: None,
+                },
+            ))
+            .id();
+
+        // Initial update at 0 m (< 80 m): settles immediately to fine detail (detail 0), shown, unblended.
+        app.update();
+        assert_eq!(*app.world().get::<Visibility>(tile).unwrap(), Visibility::Inherited);
+        assert_eq!(handle(app.world(), child_mesh), shared);
+        assert_eq!(app.world().resource::<ActiveTileFades>().0, 0);
+
+        // Move streamPoint past 80.4 m (to 82 m): begins 0.1 s cross-fade (`TILE_FADE_SECONDS`, 0x00AFFE84) into coarse.
+        app.world_mut()
+            .resource_mut::<paragon_core::game::performing::LayoutOrigin>()
+            .0 = Some(paragon_core::math::Vec3::new(82.0, 0.0, 0.0));
+        app.update();
+        assert_eq!(app.world().resource::<ActiveTileFades>().0, 1);
+
+        // Advance 75 ms (fraction = 0.75 -> opacity = 2 * (1 - 0.75) = 0.5).
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_millis(75));
+        app.update();
+        let (opacity, state) = drawn(app.world(), child_mesh);
+        assert!(
+            (opacity - 0.5).abs() < 1e-5,
+            "expected mid-fade opacity 0.5, got {opacity}"
+        );
+        assert!(!state.depth_write && state.blend.is_some());
+        assert_eq!(
+            app.world()
+                .resource::<Assets<DaoStatic>>()
+                .get(&handle(app.world(), child_mesh))
+                .unwrap()
+                .order,
+            -8_000.0,
+            "LODFade (0x20) routes tile fade into TransparentGeometry order"
+        );
+
+        // Advance another 30 ms past 0.1 s: fade ends, shared material restored, tile hidden.
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_millis(30));
+        app.update();
+        assert_eq!(app.world().resource::<ActiveTileFades>().0, 0);
+        assert_eq!(*app.world().get::<Visibility>(tile).unwrap(), Visibility::Hidden);
+        assert_eq!(handle(app.world(), child_mesh), shared);
+
+        // Move streamPoint back inside 79.5 m (to 70 m): PlaceModel(..., flag = 0) restores fine detail visible.
+        app.world_mut()
+            .resource_mut::<paragon_core::game::performing::LayoutOrigin>()
+            .0 = Some(paragon_core::math::Vec3::new(70.0, 0.0, 0.0));
+        app.update();
+        assert_eq!(app.world().resource::<ActiveTileFades>().0, 0);
+        assert_eq!(*app.world().get::<Visibility>(tile).unwrap(), Visibility::Inherited);
+        assert_eq!(drawn(app.world(), child_mesh), (ENDED_MULTIPLIER, Draw::opaque()));
     }
 }

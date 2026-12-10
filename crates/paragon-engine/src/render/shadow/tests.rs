@@ -573,6 +573,45 @@ fn hidden_mesh_does_not_extend_its_figures_shadow_bounds() {
     assert_eq!(maps_of(&app, sun, view), first);
 }
 
+#[test]
+fn fadeout_object_excludes_caster_from_shadow_maps_and_restores_on_end() {
+    let (mut app, view, sun, mesh) = sun_app(true, ACROSS_THE_CUT);
+    app.add_systems(Update, (classify, sync_fadeout_casters).chain().before(fit));
+    app.world_mut().entity_mut(mesh).insert(Mesh3d::default());
+    app.update();
+    assert!(app.world().get::<NotShadowCaster>(mesh).is_none());
+    let active_maps = maps_of(&app, sun, view);
+
+    // Adding FadeoutObject (attribute fadeoutobject, 0x10) suppresses shadow casting and cascade bounds.
+    let faded_caster = app
+        .world_mut()
+        .spawn((
+            Mesh3d::default(),
+            CastsShadow,
+            FadeoutObject,
+            GlobalTransform::from_translation(TO_THE_SIDE),
+            Aabb {
+                center: Vec3::ZERO.into(),
+                half_extents: Vec3::splat(0.5).into(),
+            },
+            InheritedVisibility::VISIBLE,
+        ))
+        .id();
+    app.update();
+    assert!(app.world().get::<NotShadowCaster>(faded_caster).is_some());
+    assert_eq!(maps_of(&app, sun, view), active_maps);
+
+    // Transitioning an already-sorted caster into FadeoutObject and back out toggles NotShadowCaster.
+    app.world_mut().entity_mut(faded_caster).remove::<FadeoutObject>();
+    app.update();
+    assert!(app.world().get::<NotShadowCaster>(faded_caster).is_none());
+    assert_ne!(maps_of(&app, sun, view), active_maps);
+
+    app.world_mut().entity_mut(faded_caster).insert(FadeoutObject);
+    app.update();
+    assert!(app.world().get::<NotShadowCaster>(faded_caster).is_some());
+}
+
 /// `Partition::SetUmbraCameraParameters` (0x00451790): the light's camera sees a square image, the map's size (the
 /// descriptor's +4) a side both ways (pushed twice, 0x004517AB and 0x004517AC). So one texel is the same either
 /// way: the box's longer side over the map's size, whether the box is wide or tall, 512 at levels 1 and 2 and 1024

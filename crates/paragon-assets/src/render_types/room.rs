@@ -35,6 +35,10 @@ pub struct Placed {
     /// EnvModelBlendTreeName (3505, core's level::Placed::blendTree): that tree, `<this>.anb`, the room's own
     /// ([`RoomAnimTree`]); empty for none.
     pub blend_tree: String,
+    /// Bounding sphere centre (`0xcf9` / 3321) in the level's space (`EC::CExteriorChunk::LoadTileLevel` 0x005CF030).
+    pub bounds_center: Option<[f32; 3]>,
+    /// Bounding sphere radius (`0xcfa` / 3322); 0 where absent.
+    pub bounds_radius: f32,
 }
 
 /// A node of a room's animation tree ([`RoomAnimTree::find`]): its clip, Speed and NoLoop.
@@ -102,6 +106,11 @@ impl Room {
         (self.0.at, self.0.turn)
     }
 
+    /// The room's bounding-box centre (`0xc5d` / 3165, `ReadRmlHeader`).
+    pub fn bounds_center(&self) -> [f32; 3] {
+        self.0.bounds_center
+    }
+
     /// The numbers of the rooms seen from this one.
     pub fn sees(&self) -> Vec<u32> {
         self.0.sees.clone()
@@ -141,6 +150,8 @@ impl Room {
                 cut_away_override: placed.cut_away_override,
                 default_animation: placed.default_animation.clone(),
                 blend_tree: placed.blend_tree.clone(),
+                bounds_center: placed.bounds_center,
+                bounds_radius: placed.bounds_radius,
             })
             .collect()
     }

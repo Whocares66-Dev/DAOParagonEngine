@@ -28,6 +28,27 @@ fn a_models_mesh_casts_exactly_when_its_casts_shadow_slot_is_set() {
     assert!(!casts_into_sun_maps(CasterSource::Model, false));
 }
 
+/// `dadefaultsub.sub.xml` `Shadow0_*` / `Shadow1_*` exclude `class eye`, `attribute fadeoutobject` (0x10),
+/// `attribute hidden` (0x400), and `attribute UnsupportedCaster` (`NODE_NO_PSSM`, 0x20000).
+#[test]
+fn shadow_group_excludes_fadeoutobject_unsupported_caster_hidden_and_eye_class() {
+    assert!(casts_in_shadow_group(CasterSource::Model, true, 1 << 10, 0x4000));
+    assert!(!casts_in_shadow_group(CasterSource::Level, true, 0, 0));
+    assert!(!casts_in_shadow_group(CasterSource::Model, false, 0, 0));
+    assert!(!casts_in_shadow_group(
+        CasterSource::Model,
+        true,
+        EYE_SHADOW_CATEGORY,
+        0
+    ));
+    for excluded in [0x10, 0x400, 0x2_0000] {
+        assert!(
+            !casts_in_shadow_group(CasterSource::Model, true, 0, excluded),
+            "attribute {excluded:#x} must exclude caster"
+        );
+    }
+}
+
 /// Fixture: a hull wide enough to hold nothing back.
 fn wide_hull() -> Bounds {
     bounds(splat(-100.0), splat(100.0))

@@ -8,11 +8,11 @@ use paragon_core::world::state::object::model_state::ModelState;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-/// A figure's mesh while its corpse fades (`fade_corpses`): its material made its own, and the pass's own state, which
-/// the fade's end gives back (`MaterialStateOverride::End` 0x004F3200).
+/// A figure's mesh while its corpse fades (`fade_corpses`): its material made its own, and the pass's own state and
+/// draw-group order, which the fade's end gives back (`MaterialStateOverride::End` 0x004F3200).
 #[derive(Component)]
 #[component(storage = "SparseSet")]
-pub(crate) struct Fading(crate::render::state::Draw);
+pub(crate) struct Fading(crate::render::state::Draw, f32, crate::render::state::GroupOrders);
 
 /// A decaying corpse's fade (decay.rs, the creature's alpha at +0x190, 1 to 0 over its last 2 s): drawn as the game's
 /// mml_fOpacityMultiplier over its character materials, which blend while it is below 1 (the corpse is destroyed when
@@ -73,8 +73,8 @@ pub(crate) fn fade_part(
     use crate::render::material_fade::{ENDED_MULTIPLIER, faded_state};
     use crate::render::render_path::Vanilla;
     use paragon_core::rendering::material_instance::{ModelOpacity, apply_model_opacity};
-    let own = if let Some(fading) = fading {
-        fading.0
+    let (own_state, own_order, own_orders) = if let Some(fading) = fading {
+        (fading.0, fading.1, fading.2)
     } else {
         let Vanilla::Character(handle) = &materials.vanilla else {
             return;
@@ -82,22 +82,33 @@ pub(crate) fn fade_part(
         let Some(own) = characters.get(handle).cloned() else {
             return;
         };
-        let state = own.state;
+        let (state, order, orders) = (own.state, own.order, own.orders);
         materials.vanilla = Vanilla::Character(characters.add(own));
-        commands.entity(part).insert(Fading(state));
-        state
+        commands.entity(part).insert(Fading(state, order, orders));
+        (state, order, orders)
     };
     if let Vanilla::Character(handle) = &materials.vanilla
         && let Some(mut m) = characters.get_mut(handle)
     {
-        (m.params.misc.x, m.state) = match apply_model_opacity(alpha) {
+        match apply_model_opacity(alpha) {
             // At exactly 0 (the fade's end) the passes are not drawn (`MaterialObjectInstance::Render` 0x004F5840).
-            ModelOpacity::Faded(alpha) => (
-                alpha,
-                faded_state(own, Some(alpha), crate::render::state::FadeMode::Model),
-            ),
-            ModelOpacity::Ended => (ENDED_MULTIPLIER, own),
-        };
+            // Corpse decay passes `flag = true` to `AnimBase::ApplyModelOpacity` (0x00A61280), setting
+            // `FADEOUT_OBJECT | FADEOUT_PRE_EMITTER` (0x80010 -> `PreEmitterFadeoutGeometry`, excluded from shadow maps).
+            ModelOpacity::Faded(alpha) => {
+                m.params.misc.x = alpha;
+                m.state = faded_state(own_state, Some(alpha), crate::render::state::FadeMode::Model);
+                m.order = own_orders.faded_order(own_order, crate::render::state::FadeMode::Model, true);
+                commands.entity(part).try_insert(crate::render::shadow::FadeoutObject);
+            }
+            ModelOpacity::Ended => {
+                m.params.misc.x = ENDED_MULTIPLIER;
+                m.state = own_state;
+                m.order = own_order;
+                commands
+                    .entity(part)
+                    .try_remove::<crate::render::shadow::FadeoutObject>();
+            }
+        }
     }
 }
 
@@ -140,7 +151,14 @@ mod tests {
             gore: default(),
             remote_decal: default(),
             state: Draw::opaque(),
-            order: 0.0,
+            order: -18_000.0,
+            orders: crate::render::state::GroupOrders {
+                base: -18_000.0,
+                cutoff: -19_000.0,
+                fadeout: -12_000.0,
+                pre_emitter: -13_000.0,
+                lod_fade: -8_000.0,
+            },
             after_opaque: false,
         })
     }
@@ -278,5 +296,33 @@ mod tests {
         fade(&mut world, part, 0.25);
         assert_eq!(handle(&world, part), Handle::default());
         assert!(world.get::<Fading>(part).is_none());
+    }
+
+    #[test]
+    fn corpse_fade_routes_to_pre_emitter_fadeout_order_and_excludes_from_shadows() {
+        let mut world = world();
+        let material = material(&mut world, 1.0);
+        let part = part(&mut world, Vanilla::Character(material));
+        fade(&mut world, part, 0.4);
+        assert_eq!(
+            world
+                .resource::<Assets<DaoCharacter>>()
+                .get(&handle(&world, part))
+                .unwrap()
+                .order,
+            -13_000.0
+        );
+        assert!(world.get::<crate::render::shadow::FadeoutObject>(part).is_some());
+
+        fade(&mut world, part, 1.0);
+        assert_eq!(
+            world
+                .resource::<Assets<DaoCharacter>>()
+                .get(&handle(&world, part))
+                .unwrap()
+                .order,
+            -18_000.0
+        );
+        assert!(world.get::<crate::render::shadow::FadeoutObject>(part).is_none());
     }
 }

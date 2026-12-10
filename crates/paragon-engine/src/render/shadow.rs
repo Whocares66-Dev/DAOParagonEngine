@@ -107,6 +107,13 @@ impl Plugin for SunShadowPlugin {
             )
             .add_systems(
                 PostUpdate,
+                sync_fadeout_casters
+                    .after(classify)
+                    .after(crate::camera::CameraFadeSystems)
+                    .before(fit),
+            )
+            .add_systems(
+                PostUpdate,
                 fit.after(SimulationLightSystems::UpdateDirectionalLightCascades)
                     .before(SimulationLightSystems::UpdateLightFrusta),
             )
@@ -191,6 +198,12 @@ pub struct CastsShadow;
 #[component(storage = "SparseSet")]
 pub(crate) struct Sorted;
 
+/// Marks a mesh currently carrying the `fadeoutobject` submission attribute (`0x10`, `AnimBase::ApplyModelOpacity`
+/// 0x00A61280): `dadefaultsub.sub.xml` excludes `attribute fadeoutobject` from `Shadow0_*` and `Shadow1_*`.
+#[derive(Component)]
+#[component(storage = "SparseSet")]
+pub(crate) struct FadeoutObject;
+
 /// Each room's dynamic shadow (EnvRoomDynShadowEnabled, DynamicShadowVectorGame), read from its `.rml`: the focus
 /// room's is what a room level's shadows follow.
 pub fn dyn_shadow_of(rml: &[u8]) -> Option<paragon_core::rendering::lights::sun::DynShadow> {
@@ -270,19 +283,46 @@ pub fn vanilla_sun(direction: Vec3) -> impl Bundle {
 /// Sorts each new mesh once, after its hierarchy is built: only flagged meshes outside the sky dome cast.
 fn classify(
     mut commands: Commands,
-    meshes: Query<(Entity, Has<CastsShadow>, Has<NotShadowCaster>), (With<Mesh3d>, Without<Sorted>)>,
+    meshes: Query<
+        (Entity, Has<CastsShadow>, Has<NotShadowCaster>, Has<FadeoutObject>),
+        (With<Mesh3d>, Without<Sorted>),
+    >,
     parents: Query<&ChildOf>,
     domes: Query<(), With<crate::render::sky::SkyDome>>,
 ) {
-    for (mesh, casts, has_not_caster) in &meshes {
+    for (mesh, casts, has_not_caster, fadeout) in &meshes {
         let mut entity = commands.entity(mesh);
-        if !casts || parents.iter_ancestors(mesh).any(|a| domes.contains(a)) {
+        if !casts || fadeout || parents.iter_ancestors(mesh).any(|a| domes.contains(a)) {
             entity.insert((Sorted, NotShadowCaster));
         } else {
             entity.insert(Sorted);
             if has_not_caster {
                 entity.remove::<NotShadowCaster>();
             }
+        }
+    }
+}
+
+/// Syncs `NotShadowCaster` as `FadeoutObject` (`attribute fadeoutobject`, 0x10) is added or removed on shadow casters,
+/// matching `dadefaultsub.sub.xml`'s `exclude attribute fadeoutobject` on `Shadow0_*` and `Shadow1_*`.
+fn sync_fadeout_casters(
+    mut commands: Commands,
+    added: Query<(Entity, Has<NotShadowCaster>), (With<CastsShadow>, With<Sorted>, Added<FadeoutObject>)>,
+    mut removed: RemovedComponents<FadeoutObject>,
+    casters: Query<(Has<CastsShadow>, Has<Sorted>, Has<FadeoutObject>, Has<NotShadowCaster>)>,
+    parents: Query<&ChildOf>,
+    domes: Query<(), With<crate::render::sky::SkyDome>>,
+) {
+    for (mesh, has_not_caster) in &added {
+        if !has_not_caster {
+            commands.entity(mesh).try_insert(NotShadowCaster);
+        }
+    }
+    for mesh in removed.read() {
+        if let Ok((true, true, false, true)) = casters.get(mesh)
+            && !parents.iter_ancestors(mesh).any(|a| domes.contains(a))
+        {
+            commands.entity(mesh).try_remove::<NotShadowCaster>();
         }
     }
 }

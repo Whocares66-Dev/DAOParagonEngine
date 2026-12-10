@@ -163,6 +163,8 @@ impl Loader<'_> {
             reflection,
             relief_map,
             state: object.draw,
+            order: object.orders.base,
+            orders: object.orders,
         });
         self.cache.statics.insert(cache_key, handle.clone());
         (handle, tag)

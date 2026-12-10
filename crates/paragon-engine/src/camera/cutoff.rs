@@ -299,6 +299,8 @@ mod tests {
             reflection: default(),
             relief_map: default(),
             state: Draw::opaque(),
+            order: 0.0,
+            orders: default(),
         });
         let roof = world
             .spawn((

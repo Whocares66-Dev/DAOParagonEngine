@@ -334,6 +334,12 @@ impl Materials {
     /// The index in [`Self::draw_groups`] of the group the program draws a material object of this definition and
     /// semantic ("" for the definition's default) in, or `None` where no group takes it.
     pub fn draw_group(&self, definition: &str, semantic: &str) -> Option<usize> {
+        self.draw_group_with_attributes(definition, semantic, 0)
+    }
+
+    /// [`Self::draw_group`] for a renderable node carrying `attributes` (`paragon_formats::submission_program::attribute`,
+    /// e.g. `FADEOUT_OBJECT` 0x10, `FADEOUT_PRE_EMITTER` 0x80000, `LOD_FADE` 0x20, `OCCLUDER` 0x1, `HIDDEN` 0x400).
+    pub fn draw_group_with_attributes(&self, definition: &str, semantic: &str, attributes: u32) -> Option<usize> {
         nul_free(definition).ok()?;
         nul_free(semantic).ok()?;
         let def = self.definition_or_missing(definition)?;
@@ -343,8 +349,10 @@ impl Materials {
             .flatten()
             .or_else(|| def.default_semantic())?;
         // The node the program classifies: the semantic's RenderClass (a list of categories, split on commas and
-        // spaces as ParseMaterialCategories does, 0x004F6B40), the material's and the semantic's names.
+        // spaces as ParseMaterialCategories does, 0x004F6B40), the node's render-modifier attributes, and the
+        // material's and the semantic's names.
         let node = sub::Node {
+            attributes,
             material: definition.to_owned(),
             semantic: chosen.name.clone(),
             semantics: def.semantics.iter().map(|s| s.name.clone()).collect(),

@@ -144,7 +144,8 @@ pub(super) fn spawn_meshes(
             && paragon_core::rendering::shadow_partition::casts_into_sun_maps(
                 paragon_core::rendering::shadow_partition::CasterSource::Model,
                 mesh.casts_shadow,
-            );
+            )
+            && loader.supports_shadow_group(&mesh.material);
         // An edge pass skins by the same bones as its mesh node.
         if let Some(edge_mesh) = edge_mesh {
             for (at, pass) in edges.into_iter().enumerate() {

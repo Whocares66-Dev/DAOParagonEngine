@@ -1,11 +1,11 @@
 //! Fits the shadow cascades to the visible casters in each light camera.
 
-use super::{CastsShadow, VanillaSun};
+use super::{CastsShadow, FadeoutObject, VanillaSun};
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{LevelRoot, creature_spawn::DrawnAs, hero::Player};
 use bevy::camera::primitives::Aabb;
 use bevy::light::cascade::Cascade;
-use bevy::light::{CascadeShadowConfig, Cascades, DirectionalLightShadowMap};
+use bevy::light::{CascadeShadowConfig, Cascades, DirectionalLightShadowMap, NotShadowCaster};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::rendering::shadow_partition::{
@@ -76,7 +76,10 @@ pub(super) fn fit(
     map: Res<DirectionalLightShadowMap>,
     roots: Query<&GlobalTransform, With<LevelRoot>>,
     views: Query<(&GlobalTransform, &Projection)>,
-    casters: Query<(Entity, &GlobalTransform, &Aabb, &InheritedVisibility), With<CastsShadow>>,
+    casters: Query<
+        (Entity, &GlobalTransform, &Aabb, &InheritedVisibility),
+        (With<CastsShadow>, Without<NotShadowCaster>, Without<FadeoutObject>),
+    >,
     parents: Query<&ChildOf>,
     objects: Query<(), Or<(With<DrawnAs>, With<Player>)>>,
     mut suns: Query<(&VanillaSun, &DirectionalLight, &CascadeShadowConfig, &mut Cascades)>,

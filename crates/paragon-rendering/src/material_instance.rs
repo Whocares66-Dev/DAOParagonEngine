@@ -22,8 +22,10 @@ pub use object::{
     set_material_object,
 };
 pub use opacity::{
-    CUTOFF_FULL, CUTOFF_HIDDEN, CutoffToMesh, MODEL_OPACITY_FLOOR, MODEL_OPACITY_FULL, ModelOpacity, TILE_OPACITY_FULL,
-    TILE_OPACITY_TOLERANCE, apply_cutoff_to_mesh, apply_model_opacity, set_model_opacity,
+    CUTOFF_FULL, CUTOFF_HIDDEN, CutoffToMesh, DEFAULT_TILE_BOUNDS_RADIUS, MAX_SMOOTH_TILE_FADES, MODEL_OPACITY_FLOOR,
+    MODEL_OPACITY_FULL, ModelOpacity, TILE_FADE_CROWDED_SECONDS, TILE_FADE_SECONDS, TILE_OPACITY_FULL,
+    TILE_OPACITY_TOLERANCE, TileBounds, TileFadeState, TileStep, apply_cutoff_to_mesh, apply_model_opacity,
+    set_model_opacity,
 };
 pub use parameters::{ParameterKind, Parameters, apply_pass_parameters, has_float_parameter, vector};
 pub use shaders::{

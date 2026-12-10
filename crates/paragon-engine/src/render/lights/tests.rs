@@ -98,6 +98,7 @@ fn character() -> DaoCharacter {
         remote_decal: default(),
         state: Draw::opaque(),
         order: 0.0,
+        orders: default(),
         after_opaque: false,
     }
 }
@@ -497,6 +498,8 @@ fn static_material() -> DaoStatic {
         reflection: default(),
         relief_map: default(),
         state: Draw::opaque(),
+        order: 0.0,
+        orders: default(),
     }
 }
 

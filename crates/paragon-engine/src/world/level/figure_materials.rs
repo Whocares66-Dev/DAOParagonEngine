@@ -233,7 +233,8 @@ impl Loader<'_> {
             gore,
             remote_decal: self.defaults.white.clone(),
             state: object.draw,
-            order: self.order(object),
+            order: object.orders.base,
+            orders: object.orders,
             after_opaque: false,
         })
     }

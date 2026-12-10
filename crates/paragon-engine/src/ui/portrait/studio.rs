@@ -620,6 +620,7 @@ mod tests {
             depth_bias: 0,
             slope_bias: 0,
             alpha_test: None,
+            stencil: None,
         };
         let blend = hair.apply_state(PORTRAIT_SCENE_KEEPS_ALPHA).blend.expect("blended");
         assert_eq!(

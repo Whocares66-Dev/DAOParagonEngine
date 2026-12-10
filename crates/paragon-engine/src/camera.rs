@@ -329,6 +329,7 @@ impl Plugin for CameraFadePlugin {
             .init_resource::<cutoff::RoofFade>()
             .init_resource::<cutoff::SceneCutoff>()
             .init_resource::<near_fade::NearFade>()
+            .init_resource::<crate::render::material_fade::ActiveTileFades>()
             .configure_sets(
                 PostUpdate,
                 CameraFadeSystems
@@ -337,7 +338,11 @@ impl Plugin for CameraFadePlugin {
             )
             .add_systems(
                 PostUpdate,
-                (near_fade::fade_near, cutoff::fade_roofs).in_set(CameraFadeSystems),
+                (
+                    near_fade::fade_near,
+                    (cutoff::fade_roofs, crate::render::material_fade::update_chunk_tiles).chain(),
+                )
+                    .in_set(CameraFadeSystems),
             );
     }
 }

@@ -39,8 +39,11 @@ const MODEL_FILE: u32 = 3063;
 const CONNECTS: u32 = 3099;
 const MODEL_CUT_AWAY_OVERRIDE: u32 = 3109;
 const LIGHT_VIS: u32 = 3164;
+const BOUNDS_CENTER: u32 = 3165;
 const LIGHTMAP_PART: u32 = 3235;
 const MODEL_INSTANCE_ID: u32 = 3320;
+const MODEL_BOUNDS_CENTER: u32 = 3321;
+const MODEL_BOUNDS_RADIUS: u32 = 3322;
 const LIGHTMAP_ATLAS: u32 = 3323;
 const LIGHTMAP_OFFSET_SCALE: u32 = 3324;
 const MODEL_LIGHTMAPS: u32 = 3326;
@@ -107,6 +110,12 @@ pub struct Placed {
     /// EnvModelInstanceID: its own lightmap's name part, `lm` + this + a mesh node's MMHID + `.dds` (DAOLib
     /// dev/MATERIALS.md, "The texture variant"); empty for none, as most are.
     pub instance_id: String,
+    /// Its bounding sphere's centre in the level's space (`0xcf9` / 3321, `EC::CExteriorChunk::LoadTileLevel`
+    /// 0x005CF030), where the record gives three floats; falls back to the room's [`Room::bounds_center`].
+    pub bounds_center: Option<Point>,
+    /// Its bounding sphere's radius (`0xcfa` / 3322); 0 where the record lacks it (0x005CF030 substitutes 40 m for a
+    /// named model).
+    pub bounds_radius: f32,
 }
 
 /// A SpeedTree tree or grass placed in a room, in the room's space (DAOLib #182: the room reader 0x00A28D50 keeps each
@@ -132,6 +141,8 @@ pub struct PlacedTree {
 pub struct Room {
     pub at: Point,
     pub turn: Quaternion,
+    /// The room's bounding-box centre (`0xc5d` / 3165, `ReadRmlHeader`); `[0, 0, 0]` where absent.
+    pub bounds_center: Point,
     /// EnvRoomVisibilityList: the numbers of the rooms seen from it.
     pub sees: Vec<u32>,
     /// EnvRoomConnectivityList: the numbers of the rooms it opens onto; empty in most levels. The engine walks it room
@@ -155,6 +166,7 @@ pub fn read(bytes: &[u8]) -> Result<Room, ReadError> {
     Ok(Room {
         at: point(&root, POSITION),
         turn: quaternion(&root, ORIENTATION),
+        bounds_center: point(&root, BOUNDS_CENTER),
         sees: root.numbers(SEES),
         connects: root.numbers(CONNECTS),
         light_vis: root.numbers(LIGHT_VIS).into_iter().map(|n| n as i32).collect(),
@@ -202,6 +214,8 @@ fn placed(m: &gff4::Struct<'_>) -> Placed {
         default_animation: text(MODEL_DEFAULT_ANIMATION),
         blend_tree: text(MODEL_BLEND_TREE),
         instance_id: text(MODEL_INSTANCE_ID),
+        bounds_center: exactly(m, MODEL_BOUNDS_CENTER),
+        bounds_radius: m.f32(MODEL_BOUNDS_RADIUS).unwrap_or(0.0),
     }
 }
 
@@ -321,6 +335,9 @@ mod tests {
         assert_eq!(m.cut_away_override, 2);
         assert_eq!(m.blend_tree, "lak303d_0");
         assert_eq!(m.instance_id, "");
+        assert_eq!(m.bounds_center, None);
+        assert_eq!(m.bounds_radius, 0.0);
+        assert_eq!(r.bounds_center, [0.0; 3]);
         assert_eq!(m.parts[0].offset_scale, [0.5, 0.25, 0.5, 0.5]);
         assert_eq!(m.parts[1].atlas, "");
         assert_eq!(m.parts[1].offset_scale, WHOLE_ATLAS);

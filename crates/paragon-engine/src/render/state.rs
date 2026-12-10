@@ -18,6 +18,6 @@ mod device;
 mod pipeline;
 mod sampler;
 
-pub use device::{AlphaTest, Draw, FadeMode, draw};
+pub use device::{AlphaTest, Draw, FadeMode, GroupOrders, Stencil, draw};
 pub use pipeline::apply;
 pub use sampler::Sampler;

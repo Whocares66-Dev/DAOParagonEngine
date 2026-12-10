@@ -109,5 +109,168 @@ pub fn apply_cutoff_to_mesh(cutoff: f32) -> CutoffToMesh {
     }
 }
 
+/// Duration (in seconds) of a smooth `EC::TileFade::Begin` (`0x005CBC20`, `s_fadeSeconds` at `0x00AFFE84`).
+pub const TILE_FADE_SECONDS: f32 = 0.1;
+/// Duration (in seconds) when `s_activeCount` exceeds [`MAX_SMOOTH_TILE_FADES`] (`0x005CBC20`).
+pub const TILE_FADE_CROWDED_SECONDS: f32 = 0.0001;
+/// Maximum concurrent smooth tile fades before new fades switch to [`TILE_FADE_CROWDED_SECONDS`] (`0x005CBC20`).
+pub const MAX_SMOOTH_TILE_FADES: usize = 5;
+/// Default bounding radius (in metres) `EC::CExteriorChunk::LoadTileLevel` (`0x005CF030`) assigns a named tile model
+/// whose record carries `0.0`.
+pub const DEFAULT_TILE_BOUNDS_RADIUS: f32 = 40.0;
+
+/// A chunk tile's bounding sphere and detail-switch distances (`EC::ChunkTile::SetBounds` `0x005CBD00`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TileBounds {
+    pub center: [f32; 3],
+    pub switch_distance: f32,
+    pub hysteresis: f32,
+}
+
+impl TileBounds {
+    /// Computes `detailSwitchDistance` (`max(80.0, radius / 0.7770000100135803)`) and `detailSwitchHysteresis`
+    /// (`min(10.0, radius * 0.10000000149011612)`) as `EC::ChunkTile::SetBounds` (`0x005CBD00`) does.
+    pub fn of(center: [f32; 3], radius: f32) -> Self {
+        let r = f64::from(radius);
+        let switch_distance = (r / 0.777_000_010_013_580_3).max(80.0) as f32;
+        let hysteresis = (r * 0.100_000_001_490_116_12).min(10.0) as f32;
+        Self {
+            center,
+            switch_distance,
+            hysteresis,
+        }
+    }
+}
+
+/// Outcome of one `EC::ChunkTile::Update` (`0x005CD180`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TileStep {
+    /// Detail level and fade state did not change this tick.
+    Unchanged,
+    /// Began a cross-fade (`EC::TileFade::Begin` `0x005CBC20`); opacity steps follow on subsequent `update` ticks.
+    StartedFade,
+    /// Mid-fade step (`0x005CD1F0-0x005CD258`): `(detail, opacity, depth_bias)` for `current` (`biased = true`) and
+    /// `previous` (`biased = false`).
+    CrossFade {
+        current: (u8, f32, bool),
+        previous: (u8, f32, bool),
+    },
+    /// Settled on `active_detail` (`0` fine or `1` coarse) at full opacity (`1.0`, `biased = false`), with the other
+    /// detail removed/hidden (`PlaceModel` `0x005CCB94` / `Update` `0x005CD1C9`).
+    Settled { active_detail: u8 },
+}
+
+/// Per-tile LOD and fade state (`EC::ChunkTile`: `ChooseDetail` `0x005CCFE0`, `SetDetail` `0x005CCBC0`, `Update`
+/// `0x005CD180`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TileFadeState {
+    pub bounds: TileBounds,
+    pub has_detail: [bool; 2],
+    pub current_detail: i8,
+    pub previous_detail: i8,
+    pub fade_duration: f32,
+    pub fade_elapsed: f32,
+    pub fading: bool,
+}
+
+impl TileFadeState {
+    /// A fine-detail-only tile (`records[0]` non-empty, `records[1]` empty), the exterior-chunk case where
+    /// `ChunkTile::SetDetail` (`0x005CCBC0` at `0x005CCC5E`) runs `TileFade::Begin` when switching `0 -> 1`.
+    pub fn fine_only(center: [f32; 3], radius: f32) -> Self {
+        let effective_radius = if radius == 0.0 {
+            DEFAULT_TILE_BOUNDS_RADIUS
+        } else {
+            radius
+        };
+        Self {
+            bounds: TileBounds::of(center, effective_radius),
+            has_detail: [true, false],
+            current_detail: -1,
+            previous_detail: -1,
+            fade_duration: 0.0,
+            fade_elapsed: 0.0,
+            fading: false,
+        }
+    }
+
+    fn dist_sq(&self, viewer: [f32; 3]) -> f32 {
+        let dx = viewer[0] - self.bounds.center[0];
+        let dy = viewer[1] - self.bounds.center[1];
+        let dz = viewer[2] - self.bounds.center[2];
+        dx * dx + dy * dy + dz * dz
+    }
+
+    /// `EC::ChunkTile::ChooseDetail` (`0x005CCFE0`).
+    pub fn choose_detail(&self, viewer: [f32; 3]) -> u8 {
+        let dist = self.dist_sq(viewer);
+        let switch = self.bounds.switch_distance;
+        let hyst = self.bounds.hysteresis;
+        let sq = |v: f32| v * v;
+        match self.current_detail {
+            -1 if dist < sq(switch) => 0,
+            -1 => 1,
+            0 if sq(hyst + switch) < dist => 1,
+            0 => 0,
+            1 if dist < sq(switch - hyst) => 0,
+            _ => 1,
+        }
+    }
+
+    /// One frame of `EC::ChunkTile::Update` (`0x005CD180`).
+    pub fn update(&mut self, dt: f32, viewer: [f32; 3], active_fades: &mut usize) -> TileStep {
+        if self.fading {
+            let fraction = if self.fade_duration > 0.0 {
+                self.fade_elapsed = (self.fade_elapsed + dt).min(self.fade_duration);
+                (self.fade_elapsed / self.fade_duration).min(1.0)
+            } else {
+                1.0
+            };
+            if fraction >= 1.0 {
+                self.fading = false;
+                *active_fades = active_fades.saturating_sub(1);
+                return TileStep::Settled {
+                    active_detail: self.current_detail as u8,
+                };
+            }
+            let (t, opacity) = if fraction < 0.5 {
+                (fraction + fraction, 1.0)
+            } else {
+                let rem = 1.0 - fraction;
+                (1.0, rem + rem)
+            };
+            return TileStep::CrossFade {
+                current: (self.current_detail as u8, t, true),
+                previous: (self.previous_detail as u8, opacity, false),
+            };
+        }
+
+        let wanted = self.choose_detail(viewer) as i8;
+        if wanted == self.current_detail {
+            return TileStep::Unchanged;
+        }
+        self.previous_detail = self.current_detail;
+        self.current_detail = wanted;
+        if !self.has_detail[wanted as usize] {
+            if self.previous_detail != -1 {
+                *active_fades += 1;
+                self.fade_duration = if *active_fades > MAX_SMOOTH_TILE_FADES {
+                    TILE_FADE_CROWDED_SECONDS
+                } else {
+                    TILE_FADE_SECONDS
+                };
+                self.fade_elapsed = 0.0;
+                self.fading = true;
+                return TileStep::StartedFade;
+            }
+            return TileStep::Settled {
+                active_detail: wanted as u8,
+            };
+        }
+        TileStep::Settled {
+            active_detail: wanted as u8,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;

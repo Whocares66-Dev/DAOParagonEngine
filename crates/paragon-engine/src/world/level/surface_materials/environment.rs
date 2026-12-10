@@ -70,7 +70,7 @@ impl Loader<'_> {
         let params = self.look.sky.unwrap_or_default();
         // Both Sky.mat and Clouds.mat live in `SkyDome` at the camera's origin; step the sky 1m earlier so the opaque
         // sky pass always draws beneath the alpha-blended clouds (and before every other transparent object).
-        let order = self.order(object) - 1.0;
+        let order = object.orders.base - 1.0;
         let handle = self.skies.add(crate::render::material::sky::DaoSky {
             params,
             disc,
@@ -107,7 +107,7 @@ impl Loader<'_> {
             .unwrap_or(1.0);
         let mut params = self.look.clouds.unwrap_or_default();
         params.opacity.x = opacity;
-        let order = self.order(object);
+        let order = object.orders.base;
         let state = object.draw;
         let handle = self.clouds.add(crate::render::material::sky::DaoClouds {
             params,

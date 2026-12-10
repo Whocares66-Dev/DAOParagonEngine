@@ -1198,6 +1198,7 @@ fn validate_0x00503240_an_invalid_semantic_beside_a_valid_one_keeps_the_material
 /// The draw-order program (dadefaultsub): the sky dome's clouds, then the water, then the transparent geometry.
 #[test]
 fn the_draw_order_puts_the_sky_then_the_water_before_the_transparent_geometry() {
+    use paragon_formats::submission_program::attribute;
     let Some(game) = game() else { return };
     let materials = paragon_assets::Materials::open(&game).expect("materials.erf");
     let groups = materials.draw_groups();
@@ -1213,6 +1214,51 @@ fn the_draw_order_puts_the_sky_then_the_water_before_the_transparent_geometry() 
     println!("sky {sky}, clouds {clouds}, water {water}, transparent {transparent}");
     assert_eq!(sky, clouds, "{groups:?}");
     assert!(sky < water && water < transparent, "{groups:?}");
+
+    let group_named = |id: &str| groups.iter().position(|g| g == id).unwrap_or_else(|| panic!("{id}"));
+    let pre_emitter = group_named("PreEmitterFadeoutGeometry");
+    let fadeout = group_named("FadeoutGeometry");
+    let fadeout2 = group_named("FadeoutGeometry2");
+    let occluder = group_named("Occluder");
+    for (mat, sem) in [("Character.mat", ""), ("Prop.mat", ""), ("Static.mat", "")] {
+        assert_eq!(
+            materials.draw_group_with_attributes(mat, sem, attribute::FADEOUT_OBJECT),
+            Some(fadeout),
+            "{mat} under fadeoutobject"
+        );
+        assert_eq!(
+            materials.draw_group_with_attributes(mat, sem, attribute::FADEOUT_OBJECT | attribute::FADEOUT_PRE_EMITTER),
+            Some(pre_emitter),
+            "{mat} under corpse fadeoutpreemitter"
+        );
+    }
+    assert_eq!(
+        materials.draw_group_with_attributes("HairAlpha.mat", "", attribute::FADEOUT_OBJECT),
+        Some(fadeout2),
+        "multipassHair under fadeoutobject routes to FadeoutGeometry2"
+    );
+    assert_eq!(
+        materials.draw_group_with_attributes("Static.mat", "", attribute::LOD_FADE),
+        Some(transparent),
+        "LODFade routes to TransparentGeometry"
+    );
+    assert_eq!(
+        materials.draw_group_with_attributes("Static.mat", "", attribute::OCCLUDER),
+        Some(occluder),
+        "occluder routes to Occluder"
+    );
+    for mat in ["Terrain.mat", "Static.mat", "HairAlpha.mat", "Vista.mat"] {
+        assert_eq!(
+            materials.draw_group_with_attributes(mat, "", attribute::HIDDEN),
+            None,
+            "{mat} under hidden enters no group in dadefaultsub"
+        );
+    }
+    assert_eq!(
+        materials.draw_group_with_attributes("Character.mat", "", attribute::FADEOUT_OBJECT | attribute::HIDDEN),
+        None,
+        "faded character under hidden is excluded by FadeoutGeometry"
+    );
 }
 
 /// Clouds.sta over DefaultState.sta: SRCALPHA over INVSRCALPHA blended, no culling, depth not written.
@@ -1826,4 +1872,57 @@ fn shipped_clips_and_model_exports_are_lowercase_and_sorted_for_bind_tracks() {
             );
         }
     }
+}
+
+#[test]
+fn ost100d_chunk_tiles_pair_fine_only_placements_and_shipped_states_carry_stencil() {
+    let Some(game) = game() else { return };
+    let Some(index) = index() else { return };
+    let materials = paragon_assets::Materials::open(&game).expect("open materials.erf");
+
+    // Stencil device states (19..=26) in real shipped states.erf files.
+    let character = materials.state("Character.sta").expect("Character.sta");
+    assert_eq!(character.device[19], Some(1));
+    assert_eq!(character.device[22], Some(41)); // STENCILOP_INCRSAT
+    assert_eq!(character.device[23], Some(33)); // CMP_ALWAYS
+
+    let static_opaque = materials.state("DAMshOpqe1S.sta").expect("DAMshOpqe1S.sta");
+    assert_eq!(static_opaque.device[19], Some(1));
+    assert_eq!(static_opaque.device[22], Some(39)); // STENCILOP_ZERO
+
+    let highlight = materials.state("CharHighlight.sta").expect("CharHighlight.sta");
+    assert_eq!(highlight.device[19], Some(1));
+    assert_eq!(highlight.device[23], Some(28)); // CMP_EQUAL
+    assert_eq!(highlight.device[24], Some(0)); // DS_STENCILREF = 0
+
+    // Chunked exterior terrain level ost100d: parallel <chunk>_0.rml / <chunk>_1.rml placement lists.
+    let mut fine_only = 0usize;
+    let mut coarse_only = 0usize;
+    for name in index
+        .names()
+        .filter(|n| n.starts_with("ost100d_") && n.ends_with("_0.rml"))
+    {
+        let stem = name.strip_suffix("_0.rml").unwrap();
+        let Ok(coarse_bytes) = index.read(&format!("{stem}_1.rml")) else {
+            continue;
+        };
+        let fine_room = Room::parse(&index.read(&name).expect("fine rml")).expect("parse fine rml");
+        let coarse_room = Room::parse(&coarse_bytes).expect("parse coarse rml");
+        let fine_models = fine_room.models();
+        let coarse_models = coarse_room.models();
+        assert_eq!(fine_models.len(), coarse_models.len(), "{name}");
+        for (f, c) in fine_models.iter().zip(&coarse_models) {
+            match (!f.file.is_empty(), !c.file.is_empty()) {
+                (true, false) => {
+                    fine_only += 1;
+                    assert!(f.bounds_center.is_some(), "{name} fine-only model has bounds center");
+                    assert!(f.bounds_radius >= 0.0);
+                }
+                (false, true) => coarse_only += 1,
+                _ => {}
+            }
+        }
+    }
+    assert_eq!(fine_only, 166);
+    assert_eq!(coarse_only, 0);
 }

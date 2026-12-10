@@ -46,7 +46,7 @@ impl Loader<'_> {
             .and_then(|name| self.object_image(object, "mat_tnormalmap", name))
             .unwrap_or_else(|| self.defaults.flat_normal.clone());
         let reflection = self.probe_cube(lighting);
-        let order = self.order(object);
+        let order = object.orders.base;
         let state = object.draw;
         let handle = self.waters.add(crate::render::material::water::DaoWater {
             params,
@@ -106,7 +106,7 @@ impl Loader<'_> {
             .and_then(|name| self.object_image(object, "mml_twatermask", name))
             .unwrap_or_else(|| self.defaults.white.clone());
         let reflection = self.probe_cube(lighting);
-        let order = self.order(object);
+        let order = object.orders.base;
         let handle = self.flows.add(crate::render::material::water::DaoFlowingWater {
             params,
             normal_map,

@@ -149,6 +149,7 @@ pub fn spawn_level(
         level_layout.as_ref().map_or_default(|layout| layout.effects.clone()),
     ));
     commands.insert_resource(crate::camera::cutoff::Cutoff::of(level_layout.as_ref()));
+    commands.insert_resource(crate::render::material_fade::ActiveTileFades(0));
     let world = commands
         .spawn((
             Name::new(format!("level {}", level.0)),
@@ -282,6 +283,7 @@ pub fn spawn_level(
         // bits 1 and 2 of the flags at 0x00C1E7E4 (0x00453935, 0x0045393D; the options' `Quality`, shadow.rs).
         commands.spawn((crate::render::shadow::vanilla_sun(Vec3::NEG_Z), ChildOf(world)));
     }
+    let chunked = level_layout.as_ref().is_some_and(|l| l.chunked);
     let rooms::RoomDraw {
         placed_count,
         drawn,
@@ -297,6 +299,7 @@ pub fn spawn_level(
         override_ambient,
         lightmaps,
         lightmap_srgb,
+        chunked,
     );
 
     trees::spawn(

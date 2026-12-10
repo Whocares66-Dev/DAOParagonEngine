@@ -28,6 +28,23 @@ pub fn casts_into_sun_maps(source: CasterSource, mesh_flag: bool) -> bool {
     mesh_flag && source == CasterSource::Model
 }
 
+/// Draw category bit 18 (`"eye"`, `0x004F6660`), excluded by all four `Shadow*` submission groups in
+/// `dadefaultsub.sub.xml`.
+pub const EYE_SHADOW_CATEGORY: u64 = 1 << 18;
+/// Node render-modifier attribute bits (`0x00472670`) that exclude a caster from `dadefaultsub.sub.xml`'s `Shadow*`
+/// submission groups: `fadeoutobject` (`0x10`), `hidden` (`0x400`), and `UnsupportedCaster` (`0x20000`,
+/// `NODE_NO_PSSM`).
+pub const SHADOW_EXCLUDED_ATTRIBUTES: u32 = 0x10 | 0x400 | 0x2_0000;
+
+/// Whether a renderable mesh enters `dadefaultsub.sub.xml`'s shadow partition groups (`Shadow0_visible`,
+/// `Shadow0_invisible`, `Shadow1_visible`, `Shadow1_invisible`): [`casts_into_sun_maps`] holds, its semantic does not
+/// carry `class eye`, and its node carries none of `fadeoutobject`, `hidden`, or `UnsupportedCaster`.
+pub fn casts_in_shadow_group(source: CasterSource, mesh_flag: bool, categories: u64, attributes: u32) -> bool {
+    casts_into_sun_maps(source, mesh_flag)
+        && (categories & EYE_SHADOW_CATEGORY) == 0
+        && (attributes & SHADOW_EXCLUDED_ATTRIBUTES) == 0
+}
+
 /// A box in the sun's frame: the slice's hull, or the casters' box being built.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bounds {
