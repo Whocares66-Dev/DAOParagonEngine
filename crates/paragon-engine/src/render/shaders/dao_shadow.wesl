@@ -174,6 +174,17 @@ fn far_shadow(layer: i32, at: MapPlace, single: bool) -> f32 {
         + tap_lit(layer, at.uv + TAP_1, at.depth) + tap_lit(layer, at.uv + TAP_2, at.depth));
 }
 
+// Unit vector toward the active shadow-casting sun in Bevy's world space, or zero when no shadow
+// map is active. Reading the directional light directly preserves the live per-room shadow
+// direction (`GetShadowDirection` 0x00462290) even on room levels whose sunlight diffuse colour is
+// black (`material.sun_direction.w == 0`).
+fn sun_shadow_to_light() -> vec3<f32> {
+    if (lights.n_directional_lights == 0u || (lights.directional_lights[0].flags & 1u) == 0u) {
+        return vec3<f32>(0.0);
+    }
+    return lights.directional_lights[0].direction_to_light;
+}
+
 // The sun's shadow at a place in Bevy's world: 1 where it reaches, 0 in a figure's shade, 1 where
 // there is no sun. The near map is read on this side of c20, the plane at the near map's reach
 // ahead of the eye (its distance d is that reach less the view depth, 0x00451DB0), the far beyond,

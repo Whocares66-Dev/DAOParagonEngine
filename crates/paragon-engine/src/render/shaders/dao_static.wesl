@@ -49,7 +49,7 @@ import paragon_engine::render::shaders::dao_common::{game_axes, blinn_phong_ligh
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_functions::get_tag;
 import bevy_pbr::render::mesh_view_bindings::view;
-import paragon_engine::render::shaders::dao_shadow::sun_shadow_taps;
+import paragon_engine::render::shaders::dao_shadow::{sun_shadow_taps, sun_shadow_to_light};
 @if(SHADOW_NEAR_BLUR)
 import paragon_engine::render::shaders::dao_shadow::sun_shadow_prefiltered;
 
@@ -356,9 +356,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     // The dynamic shadow, from the sun's maps, is 1 until they're drawn; the game never shadows a
-    // surface facing away from the sun (r2.x = max(shadow, 1 - saturate(N.-sun * 10))). Skip the
-    // shadow map lookup entirely when the surface faces away from the sun.
-    let back_face = 1.0 - saturate(dot(n, -material.sun_direction.xyz) * 10.0);
+    // surface facing away from the shadow light (r2.x = max(shadow, 1 - saturate(N.to_light * 10))).
+    // Reading the shadow-casting directional light preserves the live per-room shadow direction
+    // (`GetShadowDirection` 0x00462290) even when room sunlight colour is black (`sun_direction.w == 0`).
+    let back_face = 1.0 - saturate(dot(n, sun_shadow_to_light()) * 10.0);
     var shadow = 1.0;
     if (back_face < 1.0) {
         shadow = max(static_sun_shadow(p, fast), back_face);

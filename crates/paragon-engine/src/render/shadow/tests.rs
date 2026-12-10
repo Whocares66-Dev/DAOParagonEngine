@@ -593,3 +593,71 @@ fn the_light_cameras_image_is_square_at_the_maps_size() {
         }
     }
 }
+
+#[test]
+fn room_shadow_sun_points_upward_under_level_root() {
+    let root = GlobalTransform::from(Transform::from_rotation(Quat::from_rotation_x(
+        -std::f32::consts::FRAC_PI_2,
+    )));
+    let mut app = App::new();
+    let sun = app.world_mut().spawn(vanilla_sun(Vec3::NEG_Z)).id();
+    let local = *app.world().get::<Transform>(sun).unwrap();
+    let global = root.mul_transform(local);
+    let to_light = global.back().as_vec3();
+    assert!(
+        to_light.distance(Vec3::Y) < 1e-5,
+        "straight-down room shadow (0, 0, -1) in game space should point straight up (+Y) in Bevy world space, got {to_light:?}"
+    );
+}
+
+#[test]
+fn steer_sun_updates_global_transform_same_frame() {
+    let root = GlobalTransform::from(Transform::from_rotation(Quat::from_rotation_x(
+        -std::f32::consts::FRAC_PI_2,
+    )));
+    let mut sun = VanillaSun { going: Vec3::NEG_Z };
+    let mut transform = Transform::default().looking_to(Vec3::NEG_Z, Vec3::Z);
+    let mut global = root.mul_transform(transform);
+
+    // An angled room shadow vector in game axes (Z-up) maps to Bevy axes via bevy_space.
+    let angled = Vec3::new(0.3, 0.4, -0.866).normalize();
+    apply_sun_direction(&mut sun, &mut transform, &mut global, Some(&root), angled);
+
+    assert_eq!(sun.going, angled);
+    let expected_to_light = -Vec3::new(angled.x, angled.z, -angled.y).normalize();
+    let actual_to_light = global.back().as_vec3();
+    assert!(
+        actual_to_light.distance(expected_to_light) < 1e-5,
+        "expected GlobalTransform::back() = {expected_to_light:?}, got {actual_to_light:?}"
+    );
+    assert_eq!(global, root.mul_transform(transform));
+}
+
+#[test]
+fn static_receiver_uses_active_shadow_light_direction_when_room_sun_is_black() {
+    let to_light = crate::render::shader_fn_body(include_str!("../shaders/dao_shadow.wesl"), "sun_shadow_to_light");
+    assert!(
+        to_light.contains("(lights.directional_lights[0].flags & 1u) == 0u"),
+        "sun_shadow_to_light must return zero when directional shadows are disabled"
+    );
+    assert!(
+        to_light.contains("lights.directional_lights[0].direction_to_light"),
+        "sun_shadow_to_light must read the active directional shadow light's direction"
+    );
+
+    let static_frag = crate::render::shader_fn_body(include_str!("../shaders/dao_static.wesl"), "fragment");
+    assert!(
+        static_frag.contains("dot(n, sun_shadow_to_light())"),
+        "dao_static.wesl must test shadow back-facing against sun_shadow_to_light() so room levels with black sunlight still receive dynamic shadows"
+    );
+    assert!(
+        !static_frag.contains("dot(n, -material.sun_direction.xyz) * 10.0"),
+        "dao_static.wesl must not gate dynamic shadows on material.sun_direction (which is zero on room levels)"
+    );
+
+    let terrain_frag = crate::render::shader_fn_body(include_str!("../shaders/dao_terrain.wesl"), "fragment");
+    assert!(
+        terrain_frag.contains("dot(n, sun_shadow_to_light())"),
+        "dao_terrain.wesl should also read sun_shadow_to_light() for shadow back-facing"
+    );
+}

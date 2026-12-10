@@ -203,23 +203,42 @@ pub fn dyn_shadow_of(rml: &[u8]) -> Option<paragon_core::rendering::lights::sun:
     })
 }
 
+/// Updates `VanillaSun`'s direction and syncs both local `Transform` and world `GlobalTransform`
+/// immediately so `lights.directional_lights[0].direction_to_light` matches `fit`'s cascades on
+/// the same frame (`steer_sun` runs after `TransformSystems::Propagate`).
+fn apply_sun_direction(
+    sun: &mut VanillaSun,
+    transform: &mut Transform,
+    global: &mut GlobalTransform,
+    parent_global: Option<&GlobalTransform>,
+    going: Vec3,
+) {
+    if sun.going != going {
+        sun.going = going;
+        *transform = Transform::default().looking_to(going.normalize_or(Vec3::NEG_Z), Vec3::Z);
+        *global = parent_global.map_or_else(
+            || GlobalTransform::from(*transform),
+            |parent| parent.mul_transform(*transform),
+        );
+    }
+}
+
 /// The vanilla sun's way: the scene's light manager's shadow way (`GetShadowDirection` 0x00462290, prepared this frame
 /// by render/lights.rs `prepare_lights`), in a room level, where it follows the focus room's dynamic shadow; a terrain
 /// level's sun keeps the way it was spawned with, its sun's. The cascades' frame (`fit`) takes it.
 fn steer_sun(
     lights: Option<Res<crate::world::level::lights::LevelLights>>,
-    mut suns: Query<(&mut VanillaSun, &mut Transform)>,
+    mut suns: Query<(&mut VanillaSun, &mut Transform, &mut GlobalTransform, Option<&ChildOf>)>,
+    parents: Query<&GlobalTransform, Without<VanillaSun>>,
 ) {
     let Some(lights) = lights else { return };
     if crate::movement::ground::walk_scene().is_none_or(|g| g.chunked()) {
         return;
     }
     let going = lights.scene.manager.shadow_direction().glam();
-    for (mut sun, mut transform) in &mut suns {
-        if sun.going != going {
-            sun.going = going;
-            *transform = Transform::default().looking_to(going.normalize_or(Vec3::NEG_Z), Vec3::Z);
-        }
+    for (mut sun, mut transform, mut global, parent) in &mut suns {
+        let parent_global = parent.and_then(|p| parents.get(p.parent()).ok());
+        apply_sun_direction(&mut sun, &mut transform, &mut global, parent_global, going);
     }
 }
 

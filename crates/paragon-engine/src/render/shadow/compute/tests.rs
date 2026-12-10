@@ -197,7 +197,7 @@ fn linked_shadow_receivers_lower_to_vulkan_and_metal() {
         r#"
 struct View { view_from_world: mat4x4<f32>, world_position: vec3<f32> }
 struct Cascade { clip_from_world: mat4x4<f32>, far_bound: f32 }
-struct Sun { flags: u32, depth_texture_base_index: u32, cascades: array<Cascade, 2> }
+struct Sun { direction_to_light: vec3<f32>, flags: u32, depth_texture_base_index: u32, cascades: array<Cascade, 2> }
 struct Lights { directional_lights: array<Sun, 1>, n_directional_lights: u32 }
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<uniform> lights: Lights;
@@ -232,13 +232,14 @@ struct Lights { directional_lights: array<Sun, 1>, n_directional_lights: u32 }
     );
     let caller = register(
         r#"
-import paragon_engine::render::shaders::dao_shadow::{sun_shadow, sun_shadow_taps, sun_shadow_prefiltered};
+import paragon_engine::render::shaders::dao_shadow::{sun_shadow, sun_shadow_taps, sun_shadow_prefiltered, sun_shadow_to_light};
 @group(3) @binding(15) var cover_tex: texture_2d<f32>;
 @group(3) @binding(16) var cover_sampler: sampler;
 @fragment
 fn fragment(@location(0) p: vec3<f32>) -> @location(0) vec4<f32> {
+    let to_light = sun_shadow_to_light();
     return vec4<f32>(sun_shadow(p), sun_shadow_taps(p, true),
-        sun_shadow_prefiltered(p, cover_tex, cover_sampler), 1.0);
+        sun_shadow_prefiltered(p, cover_tex, cover_sampler), to_light.y);
 }
 "#,
         "shaders/shadow_caller.wesl",

@@ -45,7 +45,7 @@
 import paragon_engine::render::shaders::dao_common::{game_axes, apply_fog, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, iec_to_working_linear, lamp_falloff, blinn_phong_light};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
-import paragon_engine::render::shaders::dao_shadow::sun_shadow_prefiltered;
+import paragon_engine::render::shaders::dao_shadow::{sun_shadow_prefiltered, sun_shadow_to_light};
 
 struct SceneLight {
     pos_reach: vec4<f32>,
@@ -299,7 +299,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let lightmap = vec4<f32>(iec_to_working_linear(lightmap_raw.rgb), lightmap_raw.a); // r3
     // Terrain1.psh's Sh: the maps' shadow, none on what faces away from the sun; it lowers the sun's light
     // and the bake by 15 percent of itself (0.15 + 0.35 sat(g_vCameraPosition.w), whose w is 0).
-    let back_face = 1.0 - saturate(dot(n, -material.sun_direction.xyz) * 10.0);
+    let back_face = 1.0 - saturate(dot(n, sun_shadow_to_light()) * 10.0);
     var shadow = 1.0;
     if (back_face < 1.0) {
         shadow = max(sun_shadow_prefiltered(p, near_cover, near_cover_sampler), back_face);
