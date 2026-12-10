@@ -129,12 +129,13 @@ pub(in crate::ui::gui) fn appearance_head(
     install: Res<Install>,
     talks: Res<Talks>,
     mut state: ResMut<CharGenState>,
+    mut morphs: ResMut<crate::creature::character::HeroMorphs>,
 ) {
     let mut t = tree.lock();
     let Some(looks) = t.chargen_creature.as_ref().map(Looks::of_member) else {
         return;
     };
-    make_appearance_head(&mut state, looks, &mut t, &install.0, &talks);
+    make_appearance_head(&mut state, looks, &mut t, &install.0, &talks, &mut morphs);
 }
 
 /// [`appearance_head`]'s work, which `CommitHeadMorph` (0x00803000) also has done before it takes the head: the
@@ -145,6 +146,7 @@ pub(super) fn make_appearance_head(
     t: &mut Tree,
     install: &paragon_assets::Index,
     talks: &Talks,
+    morphs: &mut crate::creature::character::HeroMorphs,
 ) {
     if t.front_end != 1 || looks.race == 0 || t.appearance.sliders.is_empty() {
         return;
@@ -181,7 +183,7 @@ pub(super) fn make_appearance_head(
     };
     let beard = crate::ui::appearance::head_bearded(&head);
     match crate::ui::appearance::compose(install, &head) {
-        Ok(morph) => crate::creature::character::make_head(Some(morph)),
+        Ok(morph) => morphs.make_head(Some(morph)),
         Err(e) => warn!("character creation: the head: {e}"),
     }
     t.appearance.beard = beard;
@@ -232,7 +234,10 @@ pub(super) fn appearance_message(
             {
                 match step {
                     AppearanceSceneStep::ResetHead => {
-                        crate::creature::character::reset_head();
+                        world
+                            .ecs_mut()
+                            .get_resource_or_init::<crate::creature::character::HeroMorphs>()
+                            .reset_head();
                         // `ResetHead`'s `SetMorphName("")` (0x0074BAC5) on the paperdoll's hero's appearance (+0x58,
                         // +0x7B0).
                         let hero = world.hero();
@@ -240,7 +245,12 @@ pub(super) fn appearance_message(
                             h.morph_name = paragon_core::animation::character::set_morph_name("").to_owned();
                         }
                     }
-                    AppearanceSceneStep::ClearPlayerCharMorph => crate::creature::character::clear_player_char_morph(),
+                    AppearanceSceneStep::ClearPlayerCharMorph => {
+                        world
+                            .ecs_mut()
+                            .get_resource_or_init::<crate::creature::character::HeroMorphs>()
+                            .clear_player_char_morph();
+                    }
                     // The portrait record's Default row camera is `paper_default`'s, which the sliders read as they are
                     // made.
                     AppearanceSceneStep::BeginOver => {

@@ -221,6 +221,7 @@ pub struct DrawAssets<'w> {
     pub(super) characters: ResMut<'w, Assets<crate::render::material::character::DaoCharacter>>,
     pub(super) images: ResMut<'w, Assets<Image>>,
     pub(super) picture_stats: ResMut<'w, super::pictures::PictureStats>,
+    pub(super) hero_morphs: Option<Res<'w, crate::creature::character::HeroMorphs>>,
 }
 
 impl DrawAssets<'_> {
@@ -288,6 +289,7 @@ impl DrawAssets<'_> {
             images: &mut self.images,
             picture_stats: &mut self.picture_stats,
             defaults,
+            hero_morphs: self.hero_morphs.as_deref(),
             lamps: Vec::new(),
             probes: Vec::new(),
             look,

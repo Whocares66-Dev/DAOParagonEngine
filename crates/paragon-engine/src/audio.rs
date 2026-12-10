@@ -655,8 +655,9 @@ mod tests {
         let path = paragon_core::audio::voice_play::voice_event_path(&clip.name).expect("a voice event");
         let event = bank.event(&path).expect("the line's event");
         let part = &crate::audio::soundbank::parts(&event, &[("(distance)", 0.0)])[0];
+        let mut rng = crate::audio::soundbank::AudioRng::default();
         let pcm = bank
-            .load(&part.entries[part.pick(None).expect("its entry")].0)
+            .load(&part.entries[part.pick(None, &mut rng).expect("its entry")].0)
             .expect("decoded");
         assert_eq!((pcm.rate, pcm.channels), (24_000, 1));
         let decoded = pcm.seconds();

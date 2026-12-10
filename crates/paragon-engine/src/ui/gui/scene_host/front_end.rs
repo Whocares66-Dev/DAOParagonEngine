@@ -36,6 +36,7 @@ pub(in crate::ui::gui) fn front_end(
         interface,
         party,
         chargen,
+        mut hero_morphs,
     } = p;
     let (Some(_), Some(_), Some(_), Some(mut mode), Some(mut interface), Some(party), Some(mut chargen)) =
         (object_table, install, talks, mode, interface, party, chargen)
@@ -59,7 +60,9 @@ pub(in crate::ui::gui) fn front_end(
                 t.front_end = 1;
                 t.chargen_import = interface.chargen_import_enabled;
                 *chargen = CharGenState::default();
-                crate::creature::character::make_head(None);
+                if let Some(morphs) = hero_morphs.as_deref_mut() {
+                    morphs.make_head(None);
+                }
                 info!("front end: character creation");
             }
             // The level-up (0x0066B0E0, mode 1; an auto level-up core has answered in the command and asks nothing):

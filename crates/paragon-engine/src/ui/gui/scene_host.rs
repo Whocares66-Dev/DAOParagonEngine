@@ -35,6 +35,7 @@ pub(super) struct FrontEndState<'w> {
     interface: Option<ResMut<'w, Interface>>,
     party: Option<Res<'w, PartyData>>,
     chargen: Option<ResMut<'w, CharGenState>>,
+    hero_morphs: Option<ResMut<'w, crate::creature::character::HeroMorphs>>,
 }
 
 /// What the screens asked of the GUI mode, and whether that mode has entered since the request.

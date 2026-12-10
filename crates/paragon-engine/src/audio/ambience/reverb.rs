@@ -4,12 +4,6 @@ use bevy::prelude::*;
 use paragon_core::audio::reverb_regions::{AreaReverb, ReverbRegion, ReverbRegionKind};
 use paragon_core::math::Vec2 as CoreVec2;
 use paragon_core::world::interact::contains_point;
-use std::cell::RefCell;
-
-thread_local! {
-    // Point queries can run before the listener's area state is available.
-    static REVERB_OUTLINE: RefCell<Vec<CoreVec2>> = const { RefCell::new(Vec::new()) };
-}
 
 /// The reverb preset of a point (`CCArea::GetReverbPresetAtPoint` 0x0067DCB0, core's `reverb_preset_at_point`), over
 /// the area's triggers as its file gives them: each (Type, outline, preset).
@@ -19,21 +13,20 @@ pub fn reverb_preset_at<'a>(
     point: Vec2,
 ) -> &'a str {
     let point = point.core();
+    let mut scratch = Vec::new();
     paragon_core::audio::reverb_regions::reverb_preset_at(
         own,
         triggers.into_iter().filter_map(|(kind, outline, preset)| {
             ReverbRegionKind::of_type(kind)?;
-            REVERB_OUTLINE.with_borrow_mut(|scratch| {
-                scratch.clear();
-                let (mut min, mut max) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
-                for &vertex in outline {
-                    scratch.push(vertex.core());
-                    min = Vec2::new(min.x.min(vertex.x), min.y.min(vertex.y));
-                    max = Vec2::new(max.x.max(vertex.x), max.y.max(vertex.y));
-                }
-                let holds = contains_point(point, scratch);
-                Some((preset, holds, max.x - min.x, max.y - min.y))
-            })
+            scratch.clear();
+            let (mut min, mut max) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+            for &vertex in outline {
+                scratch.push(vertex.core());
+                min = Vec2::new(min.x.min(vertex.x), min.y.min(vertex.y));
+                max = Vec2::new(max.x.max(vertex.x), max.y.max(vertex.y));
+            }
+            let holds = contains_point(point, &scratch);
+            Some((preset, holds, max.x - min.x, max.y - min.y))
         }),
     )
 }

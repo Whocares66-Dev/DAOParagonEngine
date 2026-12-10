@@ -29,7 +29,6 @@ use paragon_data::sound_files::{Bank, Project};
 use paragon_formats::{fev, fsb};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Decoded sound: 16-bit samples, channels interleaved.
@@ -59,15 +58,26 @@ pub struct Wave {
     pub index: u32,
 }
 
-/// A uniform random number in [0, 1): xorshift, one stream for all sound.
-pub fn rand() -> f32 {
-    static STATE: AtomicU64 = AtomicU64::new(0x9E37_79B9_7F4A_7C15);
-    let mut x = STATE.load(Ordering::Relaxed);
-    x ^= x << 13;
-    x ^= x >> 7;
-    x ^= x << 17;
-    STATE.store(x, Ordering::Relaxed);
-    ((x >> 40) as f32) / (1u64 << 24) as f32
+/// Xorshift PRNG stream owned by [`crate::audio::mixer::Mixer`] for sound selection, spawn waits, and occlusion rolls.
+#[derive(Clone, Debug)]
+pub struct AudioRng(u64);
+
+impl Default for AudioRng {
+    fn default() -> Self {
+        Self(0x9E37_79B9_7F4A_7C15)
+    }
+}
+
+impl AudioRng {
+    /// A uniform random number in `[0, 1)`.
+    pub fn next_f32(&mut self) -> f32 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        ((x >> 40) as f32) / (1u64 << 24) as f32
+    }
 }
 
 /// An event of a project, as `SoundEventInstance::Resolve` (0x005BA530) found it.
@@ -131,10 +141,10 @@ pub struct Part {
 impl Part {
     /// The entry to play, not `last` where the play mode says so and there is a choice; a template's line's own entry
     /// where the definition is programmer selected; its index among the entries ([`pick_entry`]).
-    pub fn pick(&self, last: Option<usize>) -> Option<usize> {
+    pub fn pick(&self, last: Option<usize>, rng: &mut AudioRng) -> Option<usize> {
         let weights: Vec<u32> = self.entries.iter().map(|e| e.1).collect();
         let selected = self.event.line.as_ref().map(|l| l.index);
-        pick_entry(self.play_mode, &weights, last, selected, rand)
+        pick_entry(self.play_mode, &weights, last, selected, || rng.next_f32())
     }
 
     /// The envelope over the distance from the listener (flags `0x0008` Volume, `0x000C` with active bit):
@@ -508,9 +518,10 @@ mod tests {
         );
         assert_eq!(line.event().category, "VOconversation");
         assert_eq!(line.event_path(), "bhm100_jowan/vo/36667_m");
+        let mut rng = AudioRng::default();
         let played: Vec<String> = parts(&line, &[("(distance)", 0.0)])
             .iter()
-            .filter_map(|p| Some(p.entries[p.pick(None)?].2.clone()))
+            .filter_map(|p| Some(p.entries[p.pick(None, &mut rng)?].2.clone()))
             .collect();
         assert!(
             !played.is_empty() && played.iter().all(|f| *f == "36667_m.wav"),

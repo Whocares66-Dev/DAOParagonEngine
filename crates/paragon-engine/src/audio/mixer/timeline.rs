@@ -2,9 +2,8 @@
 //! handle for its emitter, including between the waves it plays.
 use super::voice::{Entry, State};
 use super::{Listener, Mixer, VoiceId, VoiceSpec};
-use crate::audio::soundbank::SoundBank;
 use crate::audio::soundbank::{
-    EventRef, Part, collect_parts, curve_parameter, distance_parameter, envelope_value, rand,
+    AudioRng, EventRef, Part, SoundBank, collect_parts, curve_parameter, distance_parameter, envelope_value,
 };
 use paragon_core::audio::event::{Repeat, instance_plays, parameter_fraction};
 use paragon_core::audio::event_parameters::{
@@ -112,6 +111,7 @@ impl Timeline {
         &mut self,
         voices: &mut std::collections::BTreeMap<VoiceId, Entry>,
         bank: &Arc<SoundBank>,
+        rng: &mut AudioRng,
         dt: f32,
     ) -> bool {
         let manager = self.owner == EventOwner::Manager;
@@ -124,7 +124,7 @@ impl Timeline {
             if expired && entry.stop_after.is_none() {
                 entry.fade_out(entry.spec.fade_out);
             }
-            let pending = slot.step(entry, bank, &self.parameters, self.playback_time, dt);
+            let pending = slot.step(entry, bank, rng, &self.parameters, self.playback_time, dt);
             keep |= !matches!(entry.state, State::Dormant)
                 || (!time_ended && pending)
                 || (retain_silent && entry.stop_after.is_none());
@@ -209,7 +209,15 @@ fn filter_hz(env: &fev::Envelope, value: f32, min: f32) -> f32 {
 }
 
 impl Slot {
-    fn step(&mut self, entry: &mut Entry, bank: &Arc<SoundBank>, parameters: &[Parameter], now: f32, dt: f32) -> bool {
+    fn step(
+        &mut self,
+        entry: &mut Entry,
+        bank: &Arc<SoundBank>,
+        rng: &mut AudioRng,
+        parameters: &[Parameter],
+        now: f32,
+        dt: f32,
+    ) -> bool {
         if entry.stop_after.is_some() {
             return false;
         }
@@ -256,11 +264,11 @@ impl Slot {
                 && let Repeat::Spawn { min_ms, max_ms } = self.part.repeat
             {
                 self.respawn
-                    .get_or_insert_with(|| now + Repeat::spawn_wait(min_ms, max_ms, rand()));
+                    .get_or_insert_with(|| now + Repeat::spawn_wait(min_ms, max_ms, rng.next_f32()));
             }
             if entered || self.respawn.is_some_and(|at| now >= at) {
                 if self.played
-                    && let Some(i) = self.part.pick(Some(self.selected))
+                    && let Some(i) = self.part.pick(Some(self.selected), rng)
                 {
                     self.selected = i;
                     entry.spec.wave = self.part.entries[i].0.clone();
@@ -293,7 +301,9 @@ impl Mixer {
             let layer = &event.event().layers[part.layer];
             let parameter = layer.parameter_index().and_then(|i| timeline.parameters.get(i));
             let inside = parameter.is_none_or(|p| in_range(p, &layer.instances[part.instance]));
-            let Some(i) = part.pick(None) else { continue };
+            let Some(i) = part.pick(None, &mut self.rng) else {
+                continue;
+            };
             let voice = spec(&part, i);
             let start = inside && owner != EventOwner::Cutscene;
             if !repeat {
@@ -341,7 +351,7 @@ impl Mixer {
         for p in &mut t.parameters {
             p.previous = p.state.value();
         }
-        t.step_parts(&mut self.voices, &self.bank, 0.0);
+        t.step_parts(&mut self.voices, &self.bank, &mut self.rng, 0.0);
     }
 
     pub(crate) fn pin_event(&mut self, id: VoiceId) {
@@ -353,6 +363,7 @@ impl Mixer {
     pub(super) fn step_events(&mut self, dt: f32, listener: &Listener, ended: &mut Vec<VoiceId>) {
         let bank = &self.bank;
         let voices = &mut self.voices;
+        let rng = &mut self.rng;
         self.timelines.retain(|id, t| {
             t.elapsed += dt;
             let Some(first) = voices.get(id) else {
@@ -385,7 +396,7 @@ impl Mixer {
             }
             let dt = if held { 0.0 } else { dt };
             t.playback_time += dt;
-            let keep = t.step_parts(voices, bank, dt);
+            let keep = t.step_parts(voices, bank, rng, dt);
             if !keep {
                 ended.extend(t.slots.iter().map(|s| s.id));
             }

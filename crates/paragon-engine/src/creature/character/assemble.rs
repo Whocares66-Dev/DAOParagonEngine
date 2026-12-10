@@ -7,7 +7,7 @@ use paragon_core::animation::character::{
 use paragon_core::rendering::model_node::{LodUndrawn, model_file_for_level};
 use paragon_data::tables::Tables;
 
-use super::morph::{made_head_morph, morph_bytes};
+use super::morph::{HeroMorphs, morph_bytes};
 use super::{CharacterParts, WeaponPart};
 use crate::scripting::install_data::InstallData;
 
@@ -51,7 +51,7 @@ pub fn assemble(install: &Index, utc: &str) -> Result<CharacterParts, String> {
         message
     })?;
     let resolved = Resolved::resolve(install, &bytes).map_err(|e| resolution_error(format!("{utc}.utc: {e}")))?;
-    Ok(parts_of(install, resolved))
+    Ok(parts_of(install, resolved, None))
 }
 
 /// Whether a creature's template is in the install, for a caller that assembles it if so. A template that is there
@@ -76,10 +76,10 @@ fn resolution_error(message: String) -> String {
 /// The models a creature is drawn with from its template's fields as the scripts left them (the hero after character
 /// creation). The appearance's slots are set from the worn items (`SetSlotFromItem`, as `OnItemEquipped` calls it,
 /// 0x006C1801) and cleared as an item leaves (`ClearInventorySlot`, as `ClearUnmaskedSlots` calls it, 0x007CD1D7).
-pub fn assemble_look(install: &Index, look: &Look) -> Result<CharacterParts, String> {
+pub fn assemble_look(install: &Index, look: &Look, morphs: Option<&HeroMorphs>) -> Result<CharacterParts, String> {
     let resolved = Resolved::resolve_look(install, look)
         .map_err(|e| resolution_error(format!("appearance {}: {e}", look.appearance)))?;
-    Ok(parts_of(install, resolved))
+    Ok(parts_of(install, resolved, morphs))
 }
 
 /// A text cell of a merged table, none where it is empty.
@@ -91,7 +91,7 @@ fn text_cell(install: &Index, table: i32, row: i32, column: &str) -> Option<Stri
         .filter(|t| !t.is_empty())
 }
 
-fn parts_of(install: &Index, mut resolved: Resolved) -> CharacterParts {
+fn parts_of(install: &Index, mut resolved: Resolved, morphs: Option<&HeroMorphs>) -> CharacterParts {
     let mut parts = CharacterParts {
         appearance: Some(resolved.appearance),
         gender: resolved.gender,
@@ -196,7 +196,7 @@ fn parts_of(install: &Index, mut resolved: Resolved) -> CharacterParts {
     // The head morph: always for a body of parts; for a creature of one model, as before, unless the morph named is a
     // .mop (see the one-model branch above).
     if resolved.parts || !is_head_preset(&resolved.head_morph) {
-        head_morph(install, &resolved, &mut parts);
+        head_morph(install, &resolved, morphs, &mut parts);
     }
     parts
 }
@@ -224,18 +224,20 @@ fn is_head_preset(name: &str) -> bool {
 }
 
 /// The head's morph: its parts' models (those the helmet leaves) and vertices.
-fn head_morph(install: &Index, resolved: &Resolved, parts: &mut CharacterParts) {
+fn head_morph(install: &Index, resolved: &Resolved, morphs: Option<&HeroMorphs>, parts: &mut CharacterParts) {
     if !resolved.head_morph.is_empty() {
         // The head character creation made, by its name; a head preset (.mop, the hero's) is composed into its morph
         // (core's ComposeHead).
-        let made = made_head_morph(&resolved.head_morph);
+        let made = morphs.and_then(|m| m.made_head_morph(&resolved.head_morph));
         let preset = is_head_preset(&resolved.head_morph);
         let read = match made {
             Some(made) => Ok(made),
             None if preset => install
                 .read(&resolved.head_morph)
                 .and_then(|bytes| Morph::compose(install, &bytes)),
-            None => morph_bytes(install, &morph_file(&resolved.head_morph)).and_then(|bytes| Morph::parse(&bytes)),
+            None => {
+                morph_bytes(install, morphs, &morph_file(&resolved.head_morph)).and_then(|bytes| Morph::parse(&bytes))
+            }
         };
         match read {
             Ok(mut morph) => {

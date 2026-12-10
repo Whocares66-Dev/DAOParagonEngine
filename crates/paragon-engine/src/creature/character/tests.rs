@@ -6,7 +6,7 @@ use paragon_core::world::World;
 use paragon_core::world::state::object::ObjectType;
 
 use super::assemble::morph_file;
-use super::morph::{COMPOSED_MORPH_STEM, compose_morph_name, made_head, made_head_morph};
+use super::morph::{COMPOSED_MORPH_STEM, compose_morph_name};
 use super::*;
 
 /// A creature in an area with each `(slot, resref, data)` an item object it has equipped.
@@ -154,7 +154,7 @@ fn alistair_chest_template_failure_reaches_both_assembly_paths() {
     let mut look = template_look(&install, UTC, None).unwrap();
     for error in [
         assemble(&install, UTC).unwrap_err(),
-        assemble_look(&install, &look).unwrap_err(),
+        assemble_look(&install, &look, None).unwrap_err(),
     ] {
         assert!(error.contains("read error") && error.contains(&chest_file), "{error}");
     }
@@ -162,7 +162,7 @@ fn alistair_chest_template_failure_reaches_both_assembly_paths() {
     std::fs::write(&live_chest, []).unwrap();
     let live = vec![LookItem::of_template(4, "live_525_chest")];
     let live = template_look(&install, UTC, Some(live)).unwrap();
-    let error = assemble_look(&install, &live).unwrap_err();
+    let error = assemble_look(&install, &live, None).unwrap_err();
     assert!(
         error.contains("read error") && error.contains("live_525_chest.uti"),
         "{error}"
@@ -172,11 +172,11 @@ fn alistair_chest_template_failure_reaches_both_assembly_paths() {
     std::fs::write(&path, vec![0; bytes.len()]).unwrap();
     let error = assemble(&install, UTC).unwrap_err();
     assert!(error.contains(&chest_file) && !error.contains("read error"), "{error}");
-    let error = assemble_look(&install, &look).unwrap_err();
+    let error = assemble_look(&install, &look, None).unwrap_err();
     assert!(error.contains(&chest_file) && !error.contains("read error"), "{error}");
 
     look.equipment = vec![LookItem::of_template(4, "missing_issue_525_chest")];
-    let parts = assemble_look(&install, &look).unwrap();
+    let parts = assemble_look(&install, &look, None).unwrap();
     assert_eq!(parts.skeleton.as_deref(), Some("hm_arm_nuda_0"));
     assert!(!parts.tints.iter().any(|(_, _, slot)| *slot == Some(0)));
 
@@ -201,16 +201,6 @@ fn bare_morph_names() {
     assert!(parts.head.as_ref().is_some_and(|m| !m.parts.is_empty()), "{parts:?}");
 }
 
-/// The tests below share the one made head (MADE_HEAD): each holds this while it makes heads.
-static MADE_HEAD_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-/// [`MADE_HEAD_TESTS`] held, whatever a test that panicked holding it left.
-fn hold_made_head() -> std::sync::MutexGuard<'static, ()> {
-    MADE_HEAD_TESTS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
 /// A head the sliders made, its one part named.
 fn made(part: &str) -> (Morph, Vec<u8>) {
     let morph = Morph {
@@ -227,11 +217,11 @@ fn made(part: &str) -> (Morph, Vec<u8>) {
 #[test]
 fn a_made_head_is_named_head_morph_and_its_number() {
     assert_eq!(COMPOSED_MORPH_STEM, "Head_Morph");
-    let count = std::sync::atomic::AtomicU32::new(12);
-    assert_eq!(compose_morph_name(&count), "Head_Morph12");
-    let _held = hold_made_head();
-    make_head(Some(made("face_a")));
-    let name = made_head().expect("a made head");
+    let mut count = 12;
+    assert_eq!(compose_morph_name(&mut count), "Head_Morph12");
+    let mut morphs = HeroMorphs::default();
+    morphs.make_head(Some(made("face_a")));
+    let name = morphs.made_head().expect("a made head");
     let number = name.strip_prefix(COMPOSED_MORPH_STEM).expect("the stem");
     assert!(
         !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()),
@@ -243,16 +233,16 @@ fn a_made_head_is_named_head_morph_and_its_number() {
 /// no number.
 #[test]
 fn the_count_starts_at_0_and_no_number_is_used_twice() {
-    let count = std::sync::atomic::AtomicU32::new(0);
-    let names: Vec<String> = (0..3).map(|_| compose_morph_name(&count)).collect();
+    let mut count = 0;
+    let names: Vec<String> = (0..3).map(|_| compose_morph_name(&mut count)).collect();
     assert_eq!(names, ["Head_Morph0", "Head_Morph1", "Head_Morph2"]);
-    let _held = hold_made_head();
-    make_head(Some(made("face_a")));
-    let first = made_head().expect("a made head");
-    make_head(None);
-    assert_eq!(made_head(), None);
-    make_head(Some(made("face_b")));
-    let second = made_head().expect("a made head");
+    let mut morphs = HeroMorphs::default();
+    morphs.make_head(Some(made("face_a")));
+    let first = morphs.made_head().expect("a made head");
+    morphs.make_head(None);
+    assert_eq!(morphs.made_head(), None);
+    morphs.make_head(Some(made("face_b")));
+    let second = morphs.made_head().expect("a made head");
     let number = |n: &str| {
         n.strip_prefix(COMPOSED_MORPH_STEM)
             .and_then(|d| d.parse::<u32>().ok())
@@ -265,10 +255,10 @@ fn the_count_starts_at_0_and_no_number_is_used_twice() {
 /// (0x004C3970 lowercases it), draws it; another name does not.
 #[test]
 fn a_made_head_is_found_by_its_name_in_any_case() {
-    let _held = hold_made_head();
-    make_head(Some(made("face_a")));
-    let name = made_head().expect("a made head");
-    let parts = |n: &str| made_head_morph(n).map(|m| m.parts);
+    let mut morphs = HeroMorphs::default();
+    morphs.make_head(Some(made("face_a")));
+    let name = morphs.made_head().expect("a made head");
+    let parts = |n: &str| morphs.made_head_morph(n).map(|m| m.parts);
     assert_eq!(parts(&name), Some(vec!["face_a".to_owned()]));
     assert_eq!(parts(&name.to_ascii_lowercase()), Some(vec!["face_a".to_owned()]));
     assert_eq!(parts(&name.to_ascii_uppercase()), Some(vec!["face_a".to_owned()]));
@@ -278,14 +268,17 @@ fn a_made_head_is_found_by_its_name_in_any_case() {
 /// 0x00802E96 and 0x00802FA7: a newer head takes the place of the one before; the old name draws nothing.
 #[test]
 fn a_newer_head_replaces_the_one_made_before() {
-    let _held = hold_made_head();
-    make_head(Some(made("face_a")));
-    let old = made_head().expect("a made head");
-    make_head(Some(made("face_b")));
-    let new = made_head().expect("a made head");
+    let mut morphs = HeroMorphs::default();
+    morphs.make_head(Some(made("face_a")));
+    let old = morphs.made_head().expect("a made head");
+    morphs.make_head(Some(made("face_b")));
+    let new = morphs.made_head().expect("a made head");
     assert_ne!(old, new);
-    assert!(made_head_morph(&old).is_none());
-    assert_eq!(made_head_morph(&new).map(|m| m.parts), Some(vec!["face_b".to_owned()]));
+    assert!(morphs.made_head_morph(&old).is_none());
+    assert_eq!(
+        morphs.made_head_morph(&new).map(|m| m.parts),
+        Some(vec!["face_b".to_owned()])
+    );
 }
 
 /// A world whose hero has a race's appearance, so it has looks.
@@ -300,12 +293,12 @@ fn world_with_hero() -> World {
 /// and its name draws nothing.
 #[test]
 fn reset_head_lets_the_made_head_go() {
-    let _held = hold_made_head();
-    make_head(Some(made("face_a")));
-    let name = made_head().expect("a made head");
-    reset_head();
-    assert_eq!(made_head(), None);
-    assert!(made_head_morph(&name).is_none());
+    let mut morphs = HeroMorphs::default();
+    morphs.make_head(Some(made("face_a")));
+    let name = morphs.made_head().expect("a made head");
+    morphs.reset_head();
+    assert_eq!(morphs.made_head(), None);
+    assert!(morphs.made_head_morph(&name).is_none());
 }
 
 /// 0x0074BAC5: `SetMorphName(L"")`. The hero's figure no longer takes its head morph from the head made before:
@@ -313,13 +306,18 @@ fn reset_head_lets_the_made_head_go() {
 /// empty.
 #[test]
 fn reset_head_empties_the_figures_morph_name() {
-    let _held = hold_made_head();
-    let world = world_with_hero();
-    make_head(Some(made("face_a")));
-    let name = made_head().expect("a made head");
+    let mut world = world_with_hero();
+    let name = {
+        let mut morphs = world.ecs_mut().get_resource_or_init::<HeroMorphs>();
+        morphs.make_head(Some(made("face_a")));
+        morphs.made_head().expect("a made head")
+    };
     assert_eq!(hero_look(&world).expect("looks").head_morph, name);
-    reset_head();
-    clear_player_char_morph();
+    {
+        let mut morphs = world.ecs_mut().get_resource_or_init::<HeroMorphs>();
+        morphs.reset_head();
+        morphs.clear_player_char_morph();
+    }
     let after = hero_look(&world).expect("looks").head_morph;
     assert_eq!(after, "");
 }
@@ -327,10 +325,12 @@ fn reset_head_empties_the_figures_morph_name() {
 /// 0x0074BADC to 0x0074BAE8: the head parts' three variations (+0x1A8, +0x1A9, +0x1AA) are 1 after the reset.
 #[test]
 fn reset_head_leaves_the_three_head_variations_at_1() {
-    let _held = hold_made_head();
-    let world = world_with_hero();
-    make_head(Some(made("face_a")));
-    reset_head();
+    let mut world = world_with_hero();
+    {
+        let mut morphs = world.ecs_mut().get_resource_or_init::<HeroMorphs>();
+        morphs.make_head(Some(made("face_a")));
+        morphs.reset_head();
+    }
     let rows = hero_look(&world).expect("looks").head_rows;
     assert_eq!(rows[..3], [1, 1, 1]);
 }
@@ -340,27 +340,27 @@ fn reset_head_leaves_the_three_head_variations_at_1() {
 /// head.
 #[test]
 fn reset_head_and_clear_player_char_morph_each_clear_their_own() {
-    let _held = hold_made_head();
-    embed_morph(b"saved".to_vec());
-    make_head(Some(made("face_a")));
-    reset_head();
-    assert_eq!(hero_morph_bytes(), b"saved".to_vec());
-    make_head(Some(made("face_b")));
-    let name = made_head().expect("a made head");
-    clear_player_char_morph();
-    assert!(hero_morph_bytes().is_empty());
-    assert_eq!(made_head(), Some(name));
+    let mut morphs = HeroMorphs::default();
+    morphs.embed_morph(b"saved".to_vec());
+    morphs.make_head(Some(made("face_a")));
+    morphs.reset_head();
+    assert_eq!(morphs.hero_morph_bytes(), b"saved");
+    morphs.make_head(Some(made("face_b")));
+    let name = morphs.made_head().expect("a made head");
+    morphs.clear_player_char_morph();
+    assert!(morphs.hero_morph_bytes().is_empty());
+    assert_eq!(morphs.made_head(), Some(name));
 }
 
 /// `ClearPlayerCharMorph` 0x007FEF0E: `ResizeList(0)` on the save's morph field (0x4236) leaves it without a byte,
 /// so the head the save held is no longer the hero's to save.
 #[test]
 fn clear_player_char_morph_empties_the_saves_morph_field() {
-    let _held = hold_made_head();
-    embed_morph(b"saved".to_vec());
-    assert_eq!(hero_morph_bytes(), b"saved".to_vec());
-    clear_player_char_morph();
-    assert!(hero_morph_bytes().is_empty());
+    let mut morphs = HeroMorphs::default();
+    morphs.embed_morph(b"saved".to_vec());
+    assert_eq!(morphs.hero_morph_bytes(), b"saved");
+    morphs.clear_player_char_morph();
+    assert!(morphs.hero_morph_bytes().is_empty());
 }
 
 /// The emptied field answers `HasSavedPlayerMorph` (0x007FEF20, `GetListCount` then `SETNZ` at 0x007FEF69) false,
@@ -368,23 +368,23 @@ fn clear_player_char_morph_empties_the_saves_morph_field() {
 #[test]
 fn clear_player_char_morph_leaves_no_saved_head() {
     use paragon_core::game_modes::chargen::gui_char_gen::{has_saved_player_morph, rebuild_paper_creature};
-    let _held = hold_made_head();
-    embed_morph(b"saved".to_vec());
-    assert!(has_saved_player_morph(Some(hero_morph_bytes().as_slice())));
-    clear_player_char_morph();
-    assert!(!has_saved_player_morph(Some(hero_morph_bytes().as_slice())));
+    let mut morphs = HeroMorphs::default();
+    morphs.embed_morph(b"saved".to_vec());
+    assert!(has_saved_player_morph(Some(morphs.hero_morph_bytes())));
+    morphs.clear_player_char_morph();
+    assert!(!has_saved_player_morph(Some(morphs.hero_morph_bytes())));
     assert!(rebuild_paper_creature(true, true, || has_saved_player_morph(Some(
-        hero_morph_bytes().as_slice()
+        morphs.hero_morph_bytes()
     ))));
 }
 
 /// 0x007FEEEC, 0x007FEF06: with nothing saved there is nothing to resize, and the field stays empty.
 #[test]
 fn clear_player_char_morph_on_an_empty_field_leaves_it_empty() {
-    let _held = hold_made_head();
-    embed_morph(Vec::new());
-    clear_player_char_morph();
-    assert!(hero_morph_bytes().is_empty());
+    let mut morphs = HeroMorphs::default();
+    morphs.embed_morph(Vec::new());
+    morphs.clear_player_char_morph();
+    assert!(morphs.hero_morph_bytes().is_empty());
 }
 
 #[test]

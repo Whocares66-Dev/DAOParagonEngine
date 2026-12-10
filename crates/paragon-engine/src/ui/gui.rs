@@ -22,7 +22,7 @@ use crate::ui::gui::frame::{
     copy_frames, extract_layers, finish_layers, interface_over_frame, over_frame, share_device,
 };
 use crate::ui::gui::lend::Lend;
-use crate::ui::gui::movies::{MovieNames, Movies, convert_ahead, spawn_nodes, sync_mod_movies};
+use crate::ui::gui::movies::{MovieCache, MovieNames, Movies, convert_ahead, spawn_nodes, sync_mod_movies};
 use crate::ui::gui::remote_hooks::{GuiInput, release_remote_pointer};
 use crate::ui::gui::scene_host::{
     QuickSaveKey, book_blur, book_scene, chargen_left, explore_select_default, front_end, hud_on_mode_change,
@@ -123,8 +123,9 @@ impl Plugin for GuiPlugin {
         pointer::in_layer_order(&mut names);
         let shared = Shared::default();
         shared.0.frames.lock().unwrap().resize(names.len(), None);
+        let movie_cache = MovieCache::default();
         if let Some(install) = app.world().get_resource::<crate::world::level::Install>() {
-            convert_ahead(install.0.clone(), names.clone());
+            convert_ahead(movie_cache.clone(), install.0.clone(), names.clone());
         }
         crate::ui::approval::add_notices(app);
         if !app.world().contains_resource::<paragon_plugin::gui::UiScale>() {
@@ -133,6 +134,8 @@ impl Plugin for GuiPlugin {
         app.init_non_send::<Movies>()
             .init_non_send::<Lend>()
             .insert_resource(shared.clone())
+            .insert_resource(movie_cache)
+            .init_resource::<crate::creature::character::HeroMorphs>()
             .add_plugins(crate::ui::picture::PicturePlugin)
             .insert_resource(MovieNames(names.clone()))
             .init_resource::<GuiCalls>()

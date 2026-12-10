@@ -38,7 +38,10 @@ pub(super) fn read_hero(
     cache: &crate::scripting::ScriptCache,
     save: &Save,
 ) {
-    crate::creature::character::embed_morph(save.hero.morph.clone());
+    world
+        .ecs_mut()
+        .get_resource_or_init::<crate::creature::character::HeroMorphs>()
+        .embed_morph(save.hero.morph.clone());
     let hero = world.hero();
     world.rekey(hero, save.hero.id);
     let hero = world.hero();

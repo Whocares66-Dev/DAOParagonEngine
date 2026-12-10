@@ -52,6 +52,7 @@ impl Plugin for ScriptPlugin {
             .init_resource::<ScriptTrace>()
             .init_resource::<HostOrders>()
             .init_resource::<crate::frame::ClockHolds>()
+            .init_resource::<crate::creature::character::HeroMorphs>()
             .init_resource::<performer::play_rows::LoopingRows>()
             .add_systems(PreStartup, ensure_script_host)
             .add_systems(First, ensure_script_host)

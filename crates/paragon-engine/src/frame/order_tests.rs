@@ -121,68 +121,36 @@ fn the_interfaces_update_follows_the_modes() {
 /// The game's plugins built headless: every plugin main.rs adds but those that need the renderer's device, a window,
 /// the audio device, the install or the network.
 fn game_app() -> App {
+    use crate::main_setup::plugins::{
+        AudioPlugins, ConversationPlugins, CreaturePlugins, InputCameraPlugins, MovementPlugins, RenderPlugins,
+        ScriptingPlugins, UiPlugins, WorldPlugins,
+    };
+
     let mut app = App::new();
-    app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
-        .add_plugins(crate::render::distortion_mask::DistortionMaskPlugin)
-        .add_plugins(crate::render::dynamic_mesh::DynamicMeshPlugin)
-        .add_plugins((
-            crate::render::render_path::RenderPathPlugin,
-            crate::render::draw_order::DrawOrderPlugin,
-            crate::render::frame::FramePlugin,
-            crate::movement::walk::WalkPlugin,
-            crate::scripting::ScriptPlugin,
-            crate::creature::lookat::LookAtPlugin,
-            crate::conversation::dialogue::DialoguePlugin,
-            crate::world::transition::TransitionPlugin,
-            crate::world::interact::InteractPlugin,
-            crate::conversation::cutscene::CutscenePlugin,
-            crate::movement::follow::FollowPlugin,
-        ))
-        .add_plugins((
-            crate::creature::model_lod::ModelLodPlugin,
-            crate::creature::clip_events::ClipEventsPlugin,
-            crate::creature::root_motion::RootMotionPlugin,
-            crate::creature::gore::GorePlugin,
-            crate::render::vignette::VignettePlugin,
-            crate::render::pillarbox::PillarboxPlugin,
-            crate::save::saving::SavingPlugin,
-        ))
-        .add_plugins(crate::render::screenshot::ScreenshotPlugin)
-        .add_plugins((
-            crate::ui::hud::HudPlugin,
-            crate::ui::video::VideoPlugin,
-            crate::creature::face::FacePlugin,
-            crate::ui::loadscreen::LoadScreenPlugin,
-            crate::render::shadow::SunShadowPlugin,
-            crate::creature::tilt::TiltPlugin,
-            crate::render::sky::SkyPlugin,
-            crate::world::doors::DoorsPlugin,
-            crate::world::rooms::RoomsPlugin,
-            (
-                crate::camera::GameCameraPlugin,
-                crate::input::controls::ControlsPlugin,
-                crate::input::InputPlugin,
-                crate::input::cursor::CursorPlugin,
-                crate::render::glow::GlowPlugin,
-                crate::input::aim::AimPlugin,
-            ),
-            crate::audio::SoundPlugin,
-            crate::audio::gamesound::GameSoundPlugin(std::path::PathBuf::new()),
-            crate::render::vfx::VfxPlugin,
-            crate::render::arrows::ArrowsPlugin,
-        ))
-        .add_plugins(FrameOrderPlugin)
-        .add_plugins(crate::creature::clipset::ClipSetPlugin)
-        .add_plugins(crate::creature::pose_gate::PoseGatePlugin)
-        .add_plugins((
-            crate::render::trails::TrailsPlugin,
-            crate::render::cloth::ClothPlugin,
-            crate::render::trees::TreesPlugin,
-            crate::camera::CameraFadePlugin,
-            crate::render::lights::SceneLightsPlugin,
-            crate::world::room_anim::RoomAnimationPlugin,
-        ))
-        .add_plugins(crate::modes::ModesPlugin);
+    app.add_plugins((
+        MinimalPlugins,
+        bevy::asset::AssetPlugin::default(),
+        ScriptingPlugins.build().disable::<crate::mods::ModsHostPlugin>(),
+        WorldPlugins,
+        MovementPlugins,
+        CreaturePlugins,
+        ConversationPlugins,
+        InputCameraPlugins
+            .build()
+            .disable::<bevy::camera_controller::free_camera::FreeCameraPlugin>(),
+        AudioPlugins::new(std::path::PathBuf::new())
+            .build()
+            .disable::<crate::audio::audio_device::AudioDevicePlugin>(),
+        UiPlugins,
+        RenderPlugins
+            .build()
+            .disable::<crate::render::enhancements::GraphicsEnhancementsPlugin>()
+            .disable::<crate::render::gtao::GtaoPlugin>()
+            .disable::<crate::render::occlusion::CreatureOcclusionPlugin>()
+            .disable::<crate::render::material::DaoMaterialPlugin>()
+            .disable::<crate::render::display_gamma::DisplayGammaPlugin>(),
+        crate::modes::ModesPlugin,
+    ));
     app
 }
 

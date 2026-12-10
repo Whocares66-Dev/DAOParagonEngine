@@ -250,6 +250,7 @@ pub fn redraw_hero(
     hero_parts: Query<(&Object, Option<&CreatureData>, Option<&ModelState>, Option<&Holdings>)>,
     items: Query<(&Object, &ItemData)>,
     walked: Query<(Entity, Option<&Draws>, Option<&HeroDrawnFrom>), With<Player>>,
+    hero_morphs: Option<Res<crate::creature::character::HeroMorphs>>,
 ) {
     let Some(hero) = hero else { return };
     // A hero made again or a loaded hero under the same id can have a new object entity.
@@ -291,7 +292,7 @@ pub fn redraw_hero(
                     .collect(),
                 _ => Vec::new(),
             };
-            crate::creature::character::hero_look_from_parts(creature, appearance, equipment)
+            crate::creature::character::hero_look_from_parts(creature, appearance, equipment, hero_morphs.as_deref())
         });
     if !hero_needs_redraw(drawn.and_then(|d| d.0.as_ref()), look.as_ref()) {
         return;

@@ -296,7 +296,7 @@ impl<'a> ThemePlayer<'a> {
             e.voice = None;
             match piece.map(|p| p.repeat) {
                 Some(Repeat::Spawn { min_ms, max_ms }) => {
-                    let wait = Repeat::spawn_wait(min_ms, max_ms, crate::audio::soundbank::rand());
+                    let wait = Repeat::spawn_wait(min_ms, max_ms, mixer.rng.next_f32());
                     e.next_wave = Some((e.began + wait).max(now));
                 }
                 Some(Repeat::Loop) => {}
@@ -320,7 +320,9 @@ impl<'a> ThemePlayer<'a> {
         }
         e.piece = key;
         let Some(piece) = piece else { return };
-        let Some(i) = piece.pick(e.last_entry) else { return };
+        let Some(i) = piece.pick(e.last_entry, &mut mixer.rng) else {
+            return;
+        };
         e.last_entry = Some(i);
         let (wave, _, file) = &piece.entries[i];
         let mut spec = VoiceSpec::new(format!("music {} [{file}]", e.event.path()), wave.clone(), piece.gain);

@@ -47,11 +47,17 @@ pub(super) fn select(
             // not at the calls of `GUIPaperdoll::SetCreature` (0x007BC110). So where the exe keeps the paper
             // creature because the save holds a head, the figure here still takes the choice's look.
             SelectStep::RebuildPaperCreature(_) => {
-                use crate::creature::character::hero_morph_bytes;
+                use crate::creature::character::HeroMorphs;
                 use paragon_core::game_modes::chargen::gui_char_gen::has_saved_player_morph;
                 use paragon_core::game_modes::chargen::gui_char_gen::rebuild_paper_creature;
                 let creature = shared.lock().chargen_creature.is_some();
-                let saved = || has_saved_player_morph(Some(hero_morph_bytes().as_slice()));
+                let saved = || {
+                    let bytes = world
+                        .ecs()
+                        .get_resource::<HeroMorphs>()
+                        .map_or(&[][..], HeroMorphs::hero_morph_bytes);
+                    has_saved_player_morph(Some(bytes))
+                };
                 let rebuilt = rebuild_paper_creature(true, creature, saved);
                 if !rebuilt {
                     debug!("character creation: the paper creature is kept (RebuildPaperCreature 0x007356F0)");
@@ -161,14 +167,19 @@ pub(super) fn event_message(
                         let hero = world.hero();
                         let hero = world.get(hero).map(|_| hero);
                         let looks = Looks::of_hero(world);
+                        let mut morphs = world
+                            .ecs_mut()
+                            .remove_resource::<crate::creature::character::HeroMorphs>()
+                            .unwrap_or_default();
                         crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
-                            crate::creature::character::commit_head_morph(
+                            morphs.commit_head_morph(
                                 f,
                                 hero.is_some(),
-                                || make_appearance_head(state, looks, &mut shared.lock(), install, talks),
+                                |morphs| make_appearance_head(state, looks, &mut shared.lock(), install, talks, morphs),
                                 hero,
                             );
                         });
+                        world.ecs_mut().insert_resource(morphs);
                     }
                 }
             }

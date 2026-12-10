@@ -2,7 +2,7 @@ use paragon_assets::{Index, Look, LookItem};
 use paragon_core::animation::character::{build_appearance_model_takes_player_morph, cut_keeps, hero_preset};
 use paragon_formats::template::{AppearanceData, InventoryEntry, Template};
 
-use super::morph::{embedded_morph, made_head};
+use super::morph::HeroMorphs;
 
 /// What a creature wears as its looks take it, from the item objects (CCCreature::OnItemEquipped 0x006C16E0 ->
 /// CAppearance::SetSlotFromItem 0x00748DA0): the active set's and the armour, each with its base item, variation,
@@ -92,7 +92,8 @@ pub fn hero_look(world: &paragon_core::world::World) -> Option<Look> {
     world.get(hero)?;
     let creature = world.creature(hero)?;
     let appearance = world.model_state(hero)?.appearance;
-    hero_look_from_parts(creature, appearance, worn_items(world, hero))
+    let morphs = world.ecs().get_resource::<HeroMorphs>();
+    hero_look_from_parts(creature, appearance, worn_items(world, hero), morphs)
 }
 
 /// Typed-ECS counterpart to [`hero_look`] so systems can build the hero's look without borrowing `&World`.
@@ -100,6 +101,7 @@ pub fn hero_look_from_parts(
     creature: &paragon_core::game::combat::CreatureData,
     appearance: i32,
     mut equipment: Vec<LookItem>,
+    morphs: Option<&HeroMorphs>,
 ) -> Option<Look> {
     (appearance > 0).then(|| {
         worn_in_cut(Some(creature), &mut equipment);
@@ -107,10 +109,11 @@ pub fn hero_look_from_parts(
             appearance,
             gender: paragon_core::world::creature::appearance::gender(Some(creature)),
             // The save's morph only in the hero's own appearance (core's `build_appearance_model_takes_player_morph`).
-            head_morph: made_head()
+            head_morph: morphs
+                .and_then(HeroMorphs::made_head)
                 .or_else(|| {
                     build_appearance_model_takes_player_morph(appearance, creature.original_appearance)
-                        .then(embedded_morph)
+                        .then(|| morphs.and_then(HeroMorphs::embedded_morph))
                         .flatten()
                 })
                 .unwrap_or_else(|| hero_preset(Some(creature.identity.race), Some(creature.identity.gender))),

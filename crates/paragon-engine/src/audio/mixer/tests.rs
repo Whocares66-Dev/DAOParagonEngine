@@ -599,7 +599,7 @@ fn only_a_sounding_spatial_voice_is_visited_by_the_occlusion_pass() {
     let id = test_voice(&mut m, "vfx");
     m.voices.get_mut(&id).unwrap().spec.spatial = Some(spatial(Vec3::ZERO));
     let mut seen = 0;
-    m.each_spatial(&Volumes::default(), |_, _, _| seen += 1);
+    m.each_spatial(&Volumes::default(), |_, _, _, _| seen += 1);
     assert_eq!(seen, 0, "still loading: no event to test (0x005B72E8)");
     let live = State::Live(Live {
         fade: 0.5,
@@ -607,7 +607,7 @@ fn only_a_sounding_spatial_voice_is_visited_by_the_occlusion_pass() {
         ..sounding(World::new().spawn_empty().id(), 4.0)
     });
     m.voices.get_mut(&id).unwrap().state = live;
-    m.each_spatial(&Volumes::default(), |_, _, gain| {
+    m.each_spatial(&Volumes::default(), |_, _, gain, _| {
         seen += 1;
         assert_eq!(gain, 0.5, "the volume times the fade");
     });

@@ -31,6 +31,7 @@ pub(crate) fn sitter_look(
         subject,
         || crate::creature::character::worn_items(world, member),
         paper,
+        world.ecs().get_resource::<crate::creature::character::HeroMorphs>(),
     )
 }
 
@@ -47,6 +48,7 @@ pub(crate) fn sitter_look_from_parts(
     )>,
     worn: impl Fn() -> Vec<paragon_assets::LookItem>,
     paper: Option<&Paperdoll>,
+    hero_morphs: Option<&crate::creature::character::HeroMorphs>,
 ) -> (String, Option<paragon_assets::Look>) {
     if member == PAPERDOLL {
         return match paper.and_then(|p| p.look.clone()) {
@@ -63,7 +65,7 @@ pub(crate) fn sitter_look_from_parts(
     let resref = object.resref.clone();
     let look = if member == hero {
         creature.zip(model).and_then(|(creature, model)| {
-            crate::creature::character::hero_look_from_parts(creature, model.appearance, worn())
+            crate::creature::character::hero_look_from_parts(creature, model.appearance, worn(), hero_morphs)
         })
     } else {
         crate::world::level::creature_spawn::creature_look_from_parts(

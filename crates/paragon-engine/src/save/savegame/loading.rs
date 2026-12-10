@@ -284,7 +284,9 @@ pub fn start_over(world: &mut World) -> Result<(), String> {
     // The old hero's head goes with it: the morph a loaded save held and the one creation made belong to the hero the
     // teardown lets go, not to the new game's default_player (else creation's paperdoll after New Game wore the old
     // hero's face, #301).
-    crate::creature::character::embed_morph(Vec::new());
+    world
+        .get_resource_or_init::<crate::creature::character::HeroMorphs>()
+        .embed_morph(Vec::new());
     world.insert_resource(crate::world::level::ShownArea::default());
     world.insert_resource(ModuleLoaded {
         held: true,

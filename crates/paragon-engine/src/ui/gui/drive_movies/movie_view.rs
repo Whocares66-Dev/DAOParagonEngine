@@ -4,7 +4,7 @@ use crate::audio::gamesound::InterfaceSounds;
 use crate::conversation::dialogue::talks::Talks;
 use crate::ui::gui::hook::Hook;
 use crate::ui::gui::lend::Lend;
-use crate::ui::gui::movies::{Movie, atlases, converted_patched, gui_movie};
+use crate::ui::gui::movies::{Movie, MovieCache, gui_movie};
 use crate::ui::gui::{GuiCalls, Messages, Shared, SharedTree};
 use crate::world::level::Install;
 use bevy::prelude::*;
@@ -38,11 +38,12 @@ impl CreateView<'_> {
             scale_factor,
             smooth_bitmaps,
         } = *self;
-        let (index, registered, talks, calls, messages, contexts) = lend
+        let (index, cache, registered, talks, calls, messages, contexts) = lend
             .with(|lent| {
                 let ecs = lent.world.ecs();
                 (
                     ecs.resource::<Install>().0.clone(),
+                    ecs.resource::<MovieCache>().clone(),
                     ecs.resource::<crate::ui::portrait::Registered>().0.clone(),
                     ecs.resource::<Talks>().clone(),
                     ecs.resource::<GuiCalls>().0.clone(),
@@ -70,7 +71,8 @@ impl CreateView<'_> {
                     {
                         return Some(paragon_gui::patch::unpack(&child).unwrap_or_else(|| child.as_ref().clone()));
                     }
-                    converted_patched(&index, &lib_file.replace(".swf", ".gfx"), scaleform)
+                    cache
+                        .converted_patched(&index, &lib_file.replace(".swf", ".gfx"), scaleform)
                         .ok()
                         .map(|s| s.as_ref().clone())
                 });
@@ -84,7 +86,7 @@ impl CreateView<'_> {
                     patched
                 })
             } else {
-                let raw = converted_patched(&index, &file, scaleform)?;
+                let raw = cache.converted_patched(&index, &file, scaleform)?;
                 if smooth_bitmaps {
                     Arc::new(paragon_gui::smooth::smooth_bitmap_fills(&raw))
                 } else {
@@ -92,8 +94,9 @@ impl CreateView<'_> {
                 }
             };
             // What a movie loads: other movies (the fonts, child mod SWFs), and pictures by `img://`.
-            let pictures = RefCell::new(atlases(&index).fresh().with_registered(registered));
+            let pictures = RefCell::new(cache.atlases(&index).fresh().with_registered(registered));
             let install = index.clone();
+            let files_cache = cache.clone();
             let files_scaleform = scaleform.cloned();
             let files = Box::new(move |url: &str| {
                 let rest = url.strip_prefix("img://").or_else(|| url.strip_prefix("imgps://"));
@@ -133,7 +136,8 @@ impl CreateView<'_> {
                     return Some(paragon_gui::patch::unpack(&child).unwrap_or_else(|| child.as_ref().clone()));
                 }
                 // A movie loaded into a movie (the fonts'): its pictures resolved too.
-                converted_patched(&install, &file.replace(".swf", ".gfx"), files_scaleform.as_ref())
+                files_cache
+                    .converted_patched(&install, &file.replace(".swf", ".gfx"), files_scaleform.as_ref())
                     .ok()
                     .map(|s| s.as_ref().clone())
             });

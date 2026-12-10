@@ -273,6 +273,7 @@ pub(super) struct Loader<'a> {
     pub(super) images: &'a mut Assets<Image>,
     pub(super) picture_stats: &'a mut super::pictures::PictureStats,
     pub(super) defaults: &'a DefaultTextures,
+    pub(super) hero_morphs: Option<&'a crate::creature::character::HeroMorphs>,
     /// The level's lamps, every room's, for the objects the engine gives them to.
     pub(super) lamps: Vec<LevelLamp>,
     /// The level's light probes, every room's; those never baked (all zero) left out.

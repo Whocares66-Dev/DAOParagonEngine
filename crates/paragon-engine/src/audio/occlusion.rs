@@ -92,52 +92,55 @@ fn occlude(
     }
     let dt = time.delta_secs();
     let mode = controller.mode();
-    mixer.each_spatial(&volumes, |spec: &Spatial, state: &mut OcclusionState, gain: f32| {
-        state.smooth_occlusion(dt);
-        let at_start = state.take_start();
-        // DisableSoundOcclusion is no option of Paragon's: the manager's switch is on. The voice is spatial.
-        if !passes_gates(true, spec.occludable, mode, true) {
-            return;
-        }
-        let offset = spec.offset(&listener);
-        let inputs = TestInputs {
-            start_distance: offset.length(),
-            max: spec.max,
-            audibility: crate::audio::mixer::audibility(spec, &listener, gain, state.applied()),
-            occlusion: state.applied(),
-            ray_length: spec.at.distance(listener.at),
-            // `rand() % 100` (0x005B7378, 0x005B737D), the draw spread over 0 to the modulus.
-            roll: (crate::audio::soundbank::rand() * ROLL_MODULUS as f32) as i32,
-        };
-        let direct = match state.test_occlusion(at_start, &inputs) {
-            Verdict::Return => return,
-            Verdict::Clear => 0.0,
-            Verdict::Query => {
-                // `Query` casts from the sound to the listener (0x00A2C852: `World::CollectRayHits` from its first
-                // argument, the sound's position, to its second, the listener's, as 0x005B7220 passes them).
-                let hits = ground
-                    .as_deref()
-                    .map_or_else(Vec::new, |g| g.sound_ray(spec.at.to_array(), listener.at.to_array()));
-                let kinds: Vec<Occluder> = hits
-                    .iter()
-                    .map(|(hit, owner)| match hit.bits0 {
-                        b if b & 0x4 != 0 => Occluder::Placeable(
-                            owner
-                                .and_then(|id| models.get(objects.entity(id)?).ok())
-                                .map_or(0.0, |o| placeable_factor(&install.0, &mut factors, o.appearance)),
-                        ),
-                        b if b & 0x1000 != 0 => Occluder::Tree { angle: hit.edge_angle },
-                        b if b & 0x20 != 0 => Occluder::Static {
-                            reach: occluder_reach(Vec3::from_array(hit.point).core()),
-                            angle: hit.edge_angle,
-                            low: surface_factor(&install.0, &mut surfaces, hit.sound),
-                        },
-                        _ => Occluder::Other,
-                    })
-                    .collect();
-                direct_occlusion(&kinds)
+    mixer.each_spatial(
+        &volumes,
+        |spec: &Spatial, state: &mut OcclusionState, gain: f32, rng| {
+            state.smooth_occlusion(dt);
+            let at_start = state.take_start();
+            // DisableSoundOcclusion is no option of Paragon's: the manager's switch is on. The voice is spatial.
+            if !passes_gates(true, spec.occludable, mode, true) {
+                return;
             }
-        };
-        state.store(direct);
-    });
+            let offset = spec.offset(&listener);
+            let inputs = TestInputs {
+                start_distance: offset.length(),
+                max: spec.max,
+                audibility: crate::audio::mixer::audibility(spec, &listener, gain, state.applied()),
+                occlusion: state.applied(),
+                ray_length: spec.at.distance(listener.at),
+                // `rand() % 100` (0x005B7378, 0x005B737D), the draw spread over 0 to the modulus.
+                roll: (rng.next_f32() * ROLL_MODULUS as f32) as i32,
+            };
+            let direct = match state.test_occlusion(at_start, &inputs) {
+                Verdict::Return => return,
+                Verdict::Clear => 0.0,
+                Verdict::Query => {
+                    // `Query` casts from the sound to the listener (0x00A2C852: `World::CollectRayHits` from its first
+                    // argument, the sound's position, to its second, the listener's, as 0x005B7220 passes them).
+                    let hits = ground
+                        .as_deref()
+                        .map_or_else(Vec::new, |g| g.sound_ray(spec.at.to_array(), listener.at.to_array()));
+                    let kinds: Vec<Occluder> = hits
+                        .iter()
+                        .map(|(hit, owner)| match hit.bits0 {
+                            b if b & 0x4 != 0 => Occluder::Placeable(
+                                owner
+                                    .and_then(|id| models.get(objects.entity(id)?).ok())
+                                    .map_or(0.0, |o| placeable_factor(&install.0, &mut factors, o.appearance)),
+                            ),
+                            b if b & 0x1000 != 0 => Occluder::Tree { angle: hit.edge_angle },
+                            b if b & 0x20 != 0 => Occluder::Static {
+                                reach: occluder_reach(Vec3::from_array(hit.point).core()),
+                                angle: hit.edge_angle,
+                                low: surface_factor(&install.0, &mut surfaces, hit.sound),
+                            },
+                            _ => Occluder::Other,
+                        })
+                        .collect();
+                    direct_occlusion(&kinds)
+                }
+            };
+            state.store(direct);
+        },
+    );
 }

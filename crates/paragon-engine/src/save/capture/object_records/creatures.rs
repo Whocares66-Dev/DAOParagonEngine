@@ -181,7 +181,10 @@ pub(in crate::save::capture) fn creature_of(
         effects: effects_of(effects),
         vars: script_variable_table_write_to_save(&state.locals), // CALL 0x006980E8
         morph: if hero {
-            crate::creature::character::hero_morph_bytes()
+            world
+                .ecs()
+                .get_resource::<crate::creature::character::HeroMorphs>()
+                .map_or_else(Vec::new, |m| m.hero_morph_bytes().to_vec())
         } else {
             Vec::new()
         },

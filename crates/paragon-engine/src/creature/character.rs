@@ -20,11 +20,7 @@ pub use assemble::{assemble, assemble_look, has_template, lod_file};
 pub use look::{
     hero_look, hero_look_from_parts, saved_look, template_look, worn_in_cut, worn_items, worn_items_from_parts,
 };
-#[cfg(feature = "gui")]
-pub use morph::commit_head_morph;
-#[cfg(any(feature = "gui", test))]
-pub use morph::{clear_player_char_morph, make_head, reset_head};
-pub use morph::{embed_morph, hero_morph_bytes};
+pub use morph::HeroMorphs;
 
 /// What a character is drawn with.
 #[derive(Debug, Default)]

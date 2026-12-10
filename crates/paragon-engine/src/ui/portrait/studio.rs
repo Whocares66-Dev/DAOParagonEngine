@@ -307,6 +307,7 @@ pub(super) fn subject(
         Option<&Holdings>,
         Option<&ItemData>,
     )>,
+    hero_morphs: Option<Res<crate::creature::character::HeroMorphs>>,
 ) -> Option<Subject> {
     let begins = studio.current.is_none() || studio.done.is_some();
     let member = studio.queue.first().copied().filter(|_| begins)?;
@@ -341,6 +342,7 @@ pub(super) fn subject(
             })
         },
         paper,
+        hero_morphs.as_deref(),
     );
     Some(Subject {
         member,

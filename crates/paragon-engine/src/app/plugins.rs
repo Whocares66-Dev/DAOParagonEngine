@@ -5,8 +5,10 @@ use crate::{
     audio, camera, conversation, create_main_window, creature, frame, input, log_json, mods, movement, render, save,
     scripting, ui, world,
 };
+use bevy::app::PluginGroupBuilder;
 use bevy::camera_controller::free_camera::FreeCameraPlugin;
 use bevy::prelude::*;
+use std::path::PathBuf;
 
 /// PARAGON_GPU: Bevy's render diagnostics, added after the render plugins that they record into.
 struct GpuDiagnostics;
@@ -87,75 +89,166 @@ pub(super) fn add_engine_plugins(app: &mut App) {
     add_window_systems(app, &options, startup_size);
 }
 
-/// The game's plugins, in the order the frame's systems are added in.
+/// Core frame orchestration, mod host, scripting runtime, and save system.
+pub(crate) struct ScriptingPlugins;
+
+impl PluginGroup for ScriptingPlugins {
+    fn build(self) -> PluginGroupBuilder {
+        PluginGroupBuilder::start::<Self>()
+            .add(mods::ModsHostPlugin)
+            .add(scripting::ScriptPlugin)
+            .add(save::saving::SavingPlugin)
+            .add(frame::FrameOrderPlugin)
+    }
+}
+
+/// Area transitions, triggers/interaction, doors, room visibility, and room animations.
+pub(crate) struct WorldPlugins;
+
+impl PluginGroup for WorldPlugins {
+    fn build(self) -> PluginGroupBuilder {
+        PluginGroupBuilder::start::<Self>()
+            .add(world::transition::TransitionPlugin)
+            .add(world::interact::InteractPlugin)
+            .add(world::doors::DoorsPlugin)
+            .add(world::rooms::RoomsPlugin)
+            .add(world::room_anim::RoomAnimationPlugin)
+    }
+}
+
+/// Creature locomotion and party follow.
+pub(crate) struct MovementPlugins;
+
+impl PluginGroup for MovementPlugins {
+    fn build(self) -> PluginGroupBuilder {
+        PluginGroupBuilder::start::<Self>()
+            .add(movement::walk::WalkPlugin)
+            .add(movement::follow::FollowPlugin)
+    }
+}
+
+/// Creature animation, look-at, LOD, root motion, gore, face, tilt, clipset, and pose gating.
+pub(crate) struct CreaturePlugins;
+
+impl PluginGroup for CreaturePlugins {
+    fn build(self) -> PluginGroupBuilder {
+        PluginGroupBuilder::start::<Self>()
+            .add(creature::lookat::LookAtPlugin)
+            .add(creature::model_lod::ModelLodPlugin)
+            .add(creature::clip_events::ClipEventsPlugin)
+            .add(creature::root_motion::RootMotionPlugin)
+            .add(creature::gore::GorePlugin)
+            .add(creature::face::FacePlugin)
+            .add(creature::tilt::TiltPlugin)
+            .add(creature::clipset::ClipSetPlugin)
+            .add(creature::pose_gate::PoseGatePlugin)
+    }
+}
+
+/// Dialogue and cutscene playback.
+pub(crate) struct ConversationPlugins;
+
+impl PluginGroup for ConversationPlugins {
+    fn build(self) -> PluginGroupBuilder {
+        PluginGroupBuilder::start::<Self>()
+            .add(conversation::dialogue::DialoguePlugin)
+            .add(conversation::cutscene::CutscenePlugin)
+    }
+}
+
+/// Camera controllers, camera fade, and keyboard/mouse input.
+pub(crate) struct InputCameraPlugins;
+
+impl PluginGroup for InputCameraPlugins {
+    fn build(self) -> PluginGroupBuilder {
+        PluginGroupBuilder::start::<Self>()
+            .add(FreeCameraPlugin)
+            .add(camera::GameCameraPlugin)
+            .add(input::controls::ControlsPlugin)
+            .add(input::InputPlugin)
+            .add(input::cursor::CursorPlugin)
+            .add(input::aim::AimPlugin)
+            .add(camera::CameraFadePlugin)
+    }
+}
+
+/// Audio output device, dialogue voice playback, and FMOD-style game sound mixer.
+pub(crate) struct AudioPlugins {
+    game_dir: PathBuf,
+}
+
+impl AudioPlugins {
+    pub(crate) fn new(game_dir: PathBuf) -> Self {
+        Self { game_dir }
+    }
+}
+
+impl PluginGroup for AudioPlugins {
+    fn build(self) -> PluginGroupBuilder {
+        PluginGroupBuilder::start::<Self>()
+            .add(audio::audio_device::AudioDevicePlugin)
+            .add(audio::SoundPlugin)
+            .add(audio::gamesound::GameSoundPlugin(self.game_dir))
+    }
+}
+
+/// Non-Flash HUD, video playback, and loading screen.
+pub(crate) struct UiPlugins;
+
+impl PluginGroup for UiPlugins {
+    fn build(self) -> PluginGroupBuilder {
+        PluginGroupBuilder::start::<Self>()
+            .add(ui::hud::HudPlugin)
+            .add(ui::video::VideoPlugin)
+            .add(ui::loadscreen::LoadScreenPlugin)
+    }
+}
+
+/// Rendering passes, materials, post-processing, lighting, VFX, cloth, trails, and foliage.
+pub(crate) struct RenderPlugins;
+
+impl PluginGroup for RenderPlugins {
+    fn build(self) -> PluginGroupBuilder {
+        PluginGroupBuilder::start::<Self>()
+            .add(render::distortion_mask::DistortionMaskPlugin)
+            .add(render::dynamic_mesh::DynamicMeshPlugin)
+            .add(render::enhancements::GraphicsEnhancementsPlugin)
+            .add(render::gtao::GtaoPlugin)
+            .add(render::occlusion::CreatureOcclusionPlugin)
+            .add(render::material::DaoMaterialPlugin)
+            .add(render::render_path::RenderPathPlugin)
+            .add(render::draw_order::DrawOrderPlugin)
+            .add(render::frame::FramePlugin)
+            .add(render::vignette::VignettePlugin)
+            .add(render::pillarbox::PillarboxPlugin)
+            .add(render::screenshot::ScreenshotPlugin)
+            .add(render::shadow::SunShadowPlugin)
+            .add(render::sky::SkyPlugin)
+            .add(render::glow::GlowPlugin)
+            .add(render::vfx::VfxPlugin)
+            .add(render::arrows::ArrowsPlugin)
+            .add(render::display_gamma::DisplayGammaPlugin)
+            .add(render::trails::TrailsPlugin)
+            .add(render::cloth::ClothPlugin)
+            .add(render::trees::TreesPlugin)
+            .add(render::lights::SceneLightsPlugin)
+    }
+}
+
+/// The game's subsystem plugin groups. `ScriptingPlugins` registers the world-pass schedules
+/// (`CreatureTwitch`, `CreatureStatue`, `CreatureStep`) before `MovementPlugins` adds systems to them.
 pub(super) fn add_game_plugins(app: &mut App, game: &std::path::Path) {
-    app.add_plugins(render::distortion_mask::DistortionMaskPlugin)
-        .add_plugins(render::dynamic_mesh::DynamicMeshPlugin)
-        .add_plugins(mods::ModsHostPlugin)
-        .add_plugins(render::enhancements::GraphicsEnhancementsPlugin)
-        .add_plugins(render::gtao::GtaoPlugin)
-        .add_plugins(render::occlusion::CreatureOcclusionPlugin)
-        .add_plugins((
-            FreeCameraPlugin,
-            audio::audio_device::AudioDevicePlugin,
-            render::material::DaoMaterialPlugin,
-            render::render_path::RenderPathPlugin,
-            render::draw_order::DrawOrderPlugin,
-            render::frame::FramePlugin,
-            movement::walk::WalkPlugin,
-            scripting::ScriptPlugin,
-            creature::lookat::LookAtPlugin,
-            conversation::dialogue::DialoguePlugin,
-            world::transition::TransitionPlugin,
-            world::interact::InteractPlugin,
-            conversation::cutscene::CutscenePlugin,
-            movement::follow::FollowPlugin,
-            #[cfg(feature = "remote")]
-            remote::ParagonRemotePlugin,
-        ))
-        .add_plugins((
-            creature::model_lod::ModelLodPlugin,
-            creature::clip_events::ClipEventsPlugin,
-            creature::root_motion::RootMotionPlugin,
-            creature::gore::GorePlugin,
-            render::vignette::VignettePlugin,
-            render::pillarbox::PillarboxPlugin,
-            save::saving::SavingPlugin,
-        ))
-        .add_plugins(render::screenshot::ScreenshotPlugin)
-        .add_plugins((
-            ui::hud::HudPlugin,
-            ui::video::VideoPlugin,
-            creature::face::FacePlugin,
-            ui::loadscreen::LoadScreenPlugin,
-            render::shadow::SunShadowPlugin,
-            creature::tilt::TiltPlugin,
-            render::sky::SkyPlugin,
-            world::doors::DoorsPlugin,
-            world::rooms::RoomsPlugin,
-            (
-                camera::GameCameraPlugin,
-                input::controls::ControlsPlugin,
-                input::InputPlugin,
-                input::cursor::CursorPlugin,
-                render::glow::GlowPlugin,
-                input::aim::AimPlugin,
-            ),
-            audio::SoundPlugin,
-            audio::gamesound::GameSoundPlugin(game.to_path_buf()),
-            render::vfx::VfxPlugin,
-            render::arrows::ArrowsPlugin,
-        ))
-        .add_plugins(render::display_gamma::DisplayGammaPlugin)
-        .add_plugins(frame::FrameOrderPlugin)
-        .add_plugins(creature::clipset::ClipSetPlugin)
-        .add_plugins(creature::pose_gate::PoseGatePlugin)
-        .add_plugins((
-            render::trails::TrailsPlugin,
-            render::cloth::ClothPlugin,
-            render::trees::TreesPlugin,
-            camera::CameraFadePlugin,
-            render::lights::SceneLightsPlugin,
-            world::room_anim::RoomAnimationPlugin,
-        ));
+    app.add_plugins((
+        ScriptingPlugins,
+        WorldPlugins,
+        MovementPlugins,
+        CreaturePlugins,
+        ConversationPlugins,
+        InputCameraPlugins,
+        AudioPlugins::new(game.to_path_buf()),
+        UiPlugins,
+        RenderPlugins,
+    ));
+    #[cfg(feature = "remote")]
+    app.add_plugins(remote::ParagonRemotePlugin);
 }

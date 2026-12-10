@@ -32,10 +32,15 @@ struct PreparedCreature {
 /// What `spawn_creature` reads and builds for a creature (`file` its template or model, `look` its looks): its parts as
 /// it assembles them, and the models it spawns (each part, its levels of detail and its weapons) with their mesh files
 /// and chunks. The levels of detail are made whether or not the drawing takes them (`lod_drawable` asks the materials).
-fn prepare_creature(install: &Index, file: &str, look: Option<&paragon_assets::Look>) -> PreparedCreature {
+fn prepare_creature(
+    install: &Index,
+    file: &str,
+    look: Option<&paragon_assets::Look>,
+    morphs: Option<&crate::creature::character::HeroMorphs>,
+) -> PreparedCreature {
     let _phase = paragon_assets::profile::phase("prepare creature");
     let parts = match look {
-        Some(look) => Some(crate::creature::character::assemble_look(install, look)),
+        Some(look) => Some(crate::creature::character::assemble_look(install, look, morphs)),
         None => crate::creature::character::has_template(install, file)
             .then(|| crate::creature::character::assemble(install, file)),
     };
@@ -101,9 +106,14 @@ impl Loader<'_> {
             if self.cache.prepared.asked.contains_key(&key) {
                 continue;
             }
-            let (install, f, l) = (self.shared.clone(), key.0.clone(), key.1.clone());
+            let (install, f, l, morphs) = (
+                self.shared.clone(),
+                key.0.clone(),
+                key.1.clone(),
+                self.hero_morphs.cloned(),
+            );
             let waiting = crate::world::pool::spawn(move || {
-                paragon_assets::profile::on_pool(|| prepare_creature(&install, &f, l.as_ref()))
+                paragon_assets::profile::on_pool(|| prepare_creature(&install, &f, l.as_ref(), morphs.as_ref()))
             });
             self.cache.prepared.asked.insert(key, waiting);
         }

@@ -9,77 +9,102 @@ use paragon_gui::atlas::Atlases;
 use paragon_gui::player::{ExternalValue, Gui, InitValue};
 use paragon_gui::pointer::StopCall;
 use paragon_gui::{gfx, pointer};
-use std::sync::{Arc, Mutex};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// A movie made plain SWF, or why it could not be.
 type Converted = Result<Arc<Vec<u8>>, String>;
 
-/// Each movie made plain SWF once a run (issue #93: every open converted it again, about 0.15 s a movie and 6 s for the
-/// crafting screen's, #216, on the main thread), by its file name. The conversion is a function of the install's files
-/// alone (the movie and the atlases' pictures its tags name), so the copy is the same as a conversion at the open.
+/// App-owned cache of converted SWF movie definitions (`ScaleformManager` +0x18, `GetMovieDef` 0x005146E0) and GUI
+/// atlas tables, shared with background pre-conversion (`convert_ahead`) and movie file loaders via `Arc`.
 ///
-/// This is the exe's map of movie definitions (`ScaleformManager` +0x18, filled by `GetMovieDef` 0x005146E0), kept for
-/// the whole run where the exe lets a definition go. Left unported, for that reason, is the exe's choice of when one
-/// goes: `GUIScene::OnNotified` 0x00A55A70, on a change of the scene's "Cached" attribute (scene +0xA8), asks the GUI
-/// system for the scene's id by its name (slot 0x30, `SceneIdByName` 0x00523ED0) and has it `CacheScene` (slot 0x50,
-/// 0x00524140: the id joins the list at system +0x6C and the definition is loaded ahead) when the attribute is set, or
-/// `UncacheScene` (slot 0x54, 0x00524070: the id leaves the list and the definition is erased unless the movie is up)
-/// when it is clear; the list's one reader, `CloseScreen` 0x00523FF0, erases a closed scene's definition unless its id
-/// is listed (`RemoveMovie` 0x005151C0). A scene opened makes its view anew from the definition either way
-/// (`CreateMovieView` 0x00514940), and a definition erased is read again from the same file, so the attribute decides
-/// only when the file is read: here every definition is held, as though every scene were cached, and no scene has the
-/// attribute.
-static CONVERTED: std::sync::LazyLock<Mutex<std::collections::HashMap<String, Arc<std::sync::OnceLock<Converted>>>>> =
-    std::sync::LazyLock::new(Default::default);
+/// Each movie is made plain SWF once per app (issue #93: every open converted it again, about 0.15 s a movie and 6 s
+/// for the crafting screen's, #216, on the main thread), by its file name. The conversion is a function of the
+/// install's files alone (the movie and the atlases' pictures its tags name), so the copy is the same as a conversion
+/// at the open.
+///
+/// Left unported, for that reason, is the exe's choice of when one goes: `GUIScene::OnNotified` 0x00A55A70, on a
+/// change of the scene's "Cached" attribute (scene +0xA8), asks the GUI system for the scene's id by its name (slot
+/// 0x30, `SceneIdByName` 0x00523ED0) and has it `CacheScene` (slot 0x50, 0x00524140: the id joins the list at system
+/// +0x6C and the definition is loaded ahead) when the attribute is set, or `UncacheScene` (slot 0x54, 0x00524070: the
+/// id leaves the list and the definition is erased unless the movie is up) when it is clear; the list's one reader,
+/// `CloseScreen` 0x00523FF0, erases a closed scene's definition unless its id is listed (`RemoveMovie` 0x005151C0). A
+/// scene opened makes its view anew from the definition either way (`CreateMovieView` 0x00514940), and a definition
+/// erased is read again from the same file, so the attribute decides only when the file is read: here every definition
+/// is held, as though every scene were cached, and no scene has the attribute.
+#[derive(Resource, Clone, Default)]
+pub(super) struct MovieCache(Arc<MovieCacheInner>);
 
-/// The atlases' lists, read once a run.
-static ATLASES: std::sync::OnceLock<Atlases> = std::sync::OnceLock::new();
-
-pub(super) fn atlases(index: &Arc<paragon_assets::Index>) -> &'static Atlases {
-    ATLASES.get_or_init(|| Atlases::new(index.clone()))
+#[derive(Default)]
+struct MovieCacheInner {
+    converted: Mutex<HashMap<String, Arc<OnceLock<Converted>>>>,
+    atlases: OnceLock<Atlases>,
 }
 
-/// The movie `file` (`quickbar.gfx`) as plain SWF, converted the first time it is asked for; a second asker while it is
-/// being converted waits for that conversion.
-pub(super) fn converted(index: &Arc<paragon_assets::Index>, file: &str) -> Converted {
-    kept_movie(file, || {
-        let _phase = paragon_assets::profile::phase("gui to_swf");
-        let mut at = atlases(index).fresh();
-        let bytes = index.read(file).map_err(|e| e.to_string())?;
-        let (swf, report) = gfx::to_swf(&bytes, &mut |n| at.image(n))?;
-        info!(
-            "gui: {file}: {} tags, {}/{} pictures from the atlases, {} missing",
-            report.tags,
-            report.resolved,
-            report.external,
-            report.missing.len()
-        );
-        Ok(Arc::new(swf))
-    })
-}
-
-/// Converts `file` via [`converted`] and applies all mod SWF bytecode patchers registered in `scaleform`.
-pub(super) fn converted_patched(
-    index: &Arc<paragon_assets::Index>,
-    file: &str,
-    scaleform: Option<&paragon_plugin::gui::ModScaleform>,
-) -> Converted {
-    if let Some(sf) = scaleform
-        && let Some(child) = sf.child_swf(file)
-    {
-        let swf = paragon_gui::patch::unpack(&child).unwrap_or_else(|| child.as_ref().clone());
-        return Ok(Arc::new(swf));
+impl MovieCache {
+    pub(super) fn atlases(&self, index: &Arc<paragon_assets::Index>) -> &Atlases {
+        self.0.atlases.get_or_init(|| Atlases::new(index.clone()))
     }
-    let base = converted(index, file)?;
-    let Some(sf) = scaleform else {
-        return Ok(base);
-    };
-    let movie_name = file
-        .strip_suffix(".gfx")
-        .or_else(|| file.strip_suffix(".swf"))
-        .unwrap_or(file);
-    let patched = sf.apply_movie_patches(movie_name, base.as_ref().clone());
-    Ok(Arc::new(patched))
+
+    /// The movie `file` (`quickbar.gfx`) as plain SWF, converted the first time it is asked for; a second asker while
+    /// it is being converted waits for that conversion.
+    pub(super) fn converted(&self, index: &Arc<paragon_assets::Index>, file: &str) -> Converted {
+        self.kept_movie(file, || {
+            let _phase = paragon_assets::profile::phase("gui to_swf");
+            let mut at = self.atlases(index).fresh();
+            let bytes = index.read(file).map_err(|e| e.to_string())?;
+            let (swf, report) = gfx::to_swf(&bytes, &mut |n| at.image(n))?;
+            info!(
+                "gui: {file}: {} tags, {}/{} pictures from the atlases, {} missing",
+                report.tags,
+                report.resolved,
+                report.external,
+                report.missing.len()
+            );
+            Ok(Arc::new(swf))
+        })
+    }
+
+    /// Converts `file` via [`Self::converted`] and applies all mod SWF bytecode patchers registered in `scaleform`.
+    pub(super) fn converted_patched(
+        &self,
+        index: &Arc<paragon_assets::Index>,
+        file: &str,
+        scaleform: Option<&paragon_plugin::gui::ModScaleform>,
+    ) -> Converted {
+        if let Some(sf) = scaleform
+            && let Some(child) = sf.child_swf(file)
+        {
+            let swf = paragon_gui::patch::unpack(&child).unwrap_or_else(|| child.as_ref().clone());
+            return Ok(Arc::new(swf));
+        }
+        let base = self.converted(index, file)?;
+        let Some(sf) = scaleform else {
+            return Ok(base);
+        };
+        let movie_name = file
+            .strip_suffix(".gfx")
+            .or_else(|| file.strip_suffix(".swf"))
+            .unwrap_or(file);
+        let patched = sf.apply_movie_patches(movie_name, base.as_ref().clone());
+        Ok(Arc::new(patched))
+    }
+
+    /// The movie `file` as `make` makes it, the first time it is asked for, then the one kept, a failure too: the
+    /// definitions' map of `ScaleformManager::GetMovieDef` 0x005146E0 (+0x10), which keeps what
+    /// `GFxLoader::CreateMovie` gave, none included, so that `CreateMovieView` 0x00514940 loads a movie once however
+    /// many views are made of it.
+    fn kept_movie(&self, file: &str, make: impl FnOnce() -> Converted) -> Converted {
+        let cell = self
+            .0
+            .converted
+            .lock()
+            .unwrap()
+            .entry(file.to_ascii_lowercase())
+            .or_default()
+            .clone();
+        cell.get_or_init(make).clone()
+    }
 }
 
 /// `ScaleformManager::PlayOutro` 0x005119F0 on a movie that is played: the call `paragon_core::gui::views::play_outro`
@@ -120,27 +145,14 @@ pub(super) fn create_movie_view(made: bool, failed: bool, manager_on: bool) -> M
     }
 }
 
-/// The movie `file` as `make` makes it, the first time it is asked for, then the one kept, a failure too: the
-/// definitions' map of `ScaleformManager::GetMovieDef` 0x005146E0 (+0x10), which keeps what `GFxLoader::CreateMovie`
-/// gave, none included, so that `CreateMovieView` 0x00514940 loads a movie once however many views are made of it.
-fn kept_movie(file: &str, make: impl FnOnce() -> Converted) -> Converted {
-    let cell = CONVERTED
-        .lock()
-        .unwrap()
-        .entry(file.to_ascii_lowercase())
-        .or_default()
-        .clone();
-    cell.get_or_init(make).clone()
-}
-
 /// The movies played converted ahead, in their order, on a thread of their own while the first area loads, so that the
 /// first frames and the screens' first opens find them made.
-pub(super) fn convert_ahead(index: Arc<paragon_assets::Index>, movies: Vec<String>) {
+pub(super) fn convert_ahead(cache: MovieCache, index: Arc<paragon_assets::Index>, movies: Vec<String>) {
     let spawned = std::thread::Builder::new()
         .name("gui movies converted ahead".into())
         .spawn(move || {
             for movie in movies {
-                let _ = paragon_assets::profile::on_pool(|| converted(&index, &format!("{movie}.gfx")));
+                let _ = paragon_assets::profile::on_pool(|| cache.converted(&index, &format!("{movie}.gfx")));
             }
         });
     if let Err(e) = spawned {
@@ -747,20 +759,22 @@ mod tests {
     /// (+0x10) keeps it by name: a movie is loaded once however many views are made of it.
     #[test]
     fn create_movie_view_0x00514940_loads_a_movie_once() {
+        let cache = MovieCache::default();
         let made = std::cell::Cell::new(0);
         let make = || {
             made.set(made.get() + 1);
             Ok(Arc::new(vec![1, 2, 3]))
         };
-        let first = kept_movie("create_movie_view_once.gfx", make).unwrap();
-        let second = kept_movie("create_movie_view_once.gfx", || {
-            made.set(made.get() + 1);
-            Ok(Arc::new(vec![4]))
-        })
-        .unwrap();
+        let first = cache.kept_movie("create_movie_view_once.gfx", make).unwrap();
+        let second = cache
+            .kept_movie("create_movie_view_once.gfx", || {
+                made.set(made.get() + 1);
+                Ok(Arc::new(vec![4]))
+            })
+            .unwrap();
         assert_eq!(made.get(), 1);
         assert!(Arc::ptr_eq(&first, &second), "the definition kept is the one given");
-        kept_movie("create_movie_view_other.gfx", make).unwrap();
+        cache.kept_movie("create_movie_view_other.gfx", make).unwrap();
         assert_eq!(made.get(), 2, "another movie is loaded of its own");
     }
 
@@ -769,13 +783,14 @@ mod tests {
     /// with no test of its result), so asking again makes none either and does not load the movie again.
     #[test]
     fn create_movie_view_0x00514940_makes_no_view_of_a_movie_that_failed() {
+        let cache = MovieCache::default();
         let made = std::cell::Cell::new(0);
         let fail = || {
             made.set(made.get() + 1);
             Err::<Arc<Vec<u8>>, _>("no movie".to_owned())
         };
-        assert!(kept_movie("create_movie_view_failed.gfx", fail).is_err());
-        assert!(kept_movie("create_movie_view_failed.gfx", fail).is_err());
+        assert!(cache.kept_movie("create_movie_view_failed.gfx", fail).is_err());
+        assert!(cache.kept_movie("create_movie_view_failed.gfx", fail).is_err());
         assert_eq!(made.get(), 1);
     }
 
