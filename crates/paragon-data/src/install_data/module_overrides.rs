@@ -2,19 +2,31 @@
 
 use crate::tables::Tables;
 
-/// `GdaStore::FindTableByName` (0x004E0590): the merged table whose m2da_base row has the name as its label, in any
-/// case; none where no m2da_base file has such a row.
+/// `GdaStore::FindTableByName` (0x004E0590): the merged table whose m2da_base row has the name as its worksheet, both
+/// trimmed and in any case; none where the name is empty or no m2da_base file has such a row. The store keys its
+/// tables by their worksheet: `GdaStore::Load` (0x004E0BF0) gives `BuildTable` (0x004E0690) each row's Worksheet
+/// (`GetRowWorksheet`), whose trimmed, lowercased CRC names the table, and the lookup takes the name's the same way.
+/// The Label is only the row's description ("Party Picker Information" for the worksheet `partypicker`,
+/// "ModuleOverrides_gib" for an add-in's `ModuleOverrides`): matched against it, the module's picker table was never
+/// found and the picker had no entries (#601, #152).
 pub fn worksheet_named(install: &paragon_assets::Index, name: &str) -> Option<i32> {
+    let name = name.trim();
+    if name.is_empty() {
+        return None;
+    }
     install.prefix_files("m2da_base").ok()?.into_iter().find_map(|file| {
         install.table_rows(&file).ok()?.into_iter().find(|&id| {
             install
-                .table_cell(&file, id, "Label")
+                .table_cell(&file, id, WORKSHEET)
                 .ok()
-                .and_then(|c| c.text().map(|l| l.eq_ignore_ascii_case(name)))
+                .and_then(|c| c.text().map(|w| w.trim().eq_ignore_ascii_case(name)))
                 .unwrap_or(false)
         })
     })
 }
+
+/// m2da_base's column of each table's worksheet, the file prefix its parts are merged by (`GetRowWorksheet`).
+const WORKSHEET: &str = "Worksheet";
 
 /// The ModuleOverrides table's rows, each (ModuleName 0xC9112DDA, the column 0x4612C7F7: the overrides the module
 /// allows), as `SaveLoadProxy::RefreshHeroes` (0x006CFB60) finds the table by its name (`GdaStore::FindTableByName`

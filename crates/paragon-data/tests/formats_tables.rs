@@ -233,3 +233,21 @@ fn the_talk_tables_answer_as_daolibs_for_either_gender() {
         println!("female {female}: {checked} ids");
     }
 }
+
+/// `GdaStore::FindTableByName` (0x004E0590) shall find a table by its m2da_base row's worksheet (the name
+/// `GdaStore::BuildTable` 0x004E0690 keys it by), trimmed and in any case, and not by the row's label or an empty
+/// string: the module's party picker table, `partypicker`, is m2da_base's row 158, labelled "Party Picker Information"
+/// (#601, #152).
+#[test]
+fn a_table_is_found_by_its_worksheet_not_its_label() {
+    const PARTY_PICKER: i32 = 158; // m2da_base.gda's row of the worksheet partypicker
+    let Some(install) = install() else {
+        return;
+    };
+    let found = |name| paragon_data::install_data::worksheet_named(&install, name);
+    assert_eq!(found("partypicker"), Some(PARTY_PICKER));
+    assert_eq!(found(" PartyPicker "), Some(PARTY_PICKER));
+    assert_eq!(found("Party Picker Information"), None);
+    assert_eq!(found(""), None);
+    assert_eq!(found("   "), None);
+}

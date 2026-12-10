@@ -84,26 +84,25 @@ pub(crate) fn open_step(
         return;
     }
     let ready = t.fade_complete;
+    // The update answers Open once per enter, and clears the opening flag (+0xA0) as it does: the step's own part is
+    // done here, where it answered, and only the world's part waits for the queue (#601, #152: a queued part that
+    // tested the flag again found it cleared and never opened the picker).
     if t.picker_phase.update(delta, ready) != paragon_core::gui::mode_effects::PickerStep::Open {
         return;
     }
+    t.picker_phase = Default::default();
+    t.fade_complete = false;
+    // `CloseScene(0x22)` (0x0076C720): the cover was shown on no stack.
+    t.full_screens.close(Screen::FadeToBlackLoading);
     drop(t);
     let tree = SharedTree::clone(&tree);
     let install = install.0.clone();
     commands.queue(move |world: &mut World| finish_opening(world, &tree, &install));
 }
 
+/// The opening's world part, after [`open_step`] closed the cover: the module's PARTYPICKER_INIT, then the entries
+/// built and the picker's view made.
 fn finish_opening(world: &mut World, tree: &SharedTree, install: &paragon_assets::Index) {
-    {
-        let mut t = tree.lock();
-        if !t.picker_phase.opening {
-            return;
-        }
-        t.picker_phase = Default::default();
-        t.fade_complete = false;
-        // `CloseScene(0x22)` (0x0076C720): the cover was shown on no stack.
-        t.full_screens.close(Screen::FadeToBlackLoading);
-    }
     let module = world.resource::<ActiveModule>().0;
     let mut e = paragon_core::scripting::events::EventData::new(PARTYPICKER_INIT);
     e.creator = module;
@@ -722,6 +721,48 @@ mod scene_tests {
             .resource::<paragon_core::game_modes::game_mode_controller::GameModeController>();
         assert_eq!(mode.mode(), GameMode::PartyPicker);
         assert!(opened(&app), "the enter ran after the take");
+    }
+
+    /// The picker's opening step shall, once the cover is ready (`GameModePartyPicker::Update` 0x0076C720: the wait
+    /// for scene 0x22 ends, +0xA0 cleared), close the cover and open the picker in that frame: the phase runs, the
+    /// cover is down, scene 0x1B is shown, and the picker's view is populated from the `partypicker` worksheet (#601,
+    /// #152).
+    #[test]
+    fn the_opening_step_closes_the_cover_and_opens_the_picker_once_the_cover_is_ready() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let mut app = App::new();
+        app.init_resource::<SharedTree>()
+            .init_resource::<Time<Real>>()
+            .init_resource::<crate::conversation::dialogue::talks::Talks>()
+            .insert_resource(Install(install));
+        paragon_core::world::World::install(app.world_mut());
+        app.add_systems(Update, open_step);
+        let tree = app.world().resource::<SharedTree>().clone();
+        {
+            let mut t = tree.lock();
+            paragon_core::gui::panels::party::gui_fade_to_black_loading_on_show(&mut t);
+            t.picker_phase = paragon_core::gui::mode_effects::PartyPickerPhase::entered();
+        }
+        app.update();
+        assert!(
+            tree.lock().up(Screen::FadeToBlackLoading),
+            "the cover waits while it is not ready"
+        );
+        assert!(tree.lock().picker.is_none());
+        tree.lock().fade_complete = true;
+        app.update();
+        let t = tree.lock();
+        assert!(!t.up(Screen::FadeToBlackLoading), "the cover is closed");
+        assert!(t.up(Screen::PartyPicker), "the party picker screen is shown");
+        assert!(!t.fade_complete, "the cover flag is cleared");
+        assert!(t.picker_phase.runs(), "the picker runs");
+        let view = t.picker.as_ref().expect("the picker's view is made");
+        assert!(
+            !view.order.is_empty(),
+            "partypicker worksheet rows populate the picker order"
+        );
     }
 
     /// The picker's enter from the GUI mode shall follow that mode's leave, which pops every full-screen screen
