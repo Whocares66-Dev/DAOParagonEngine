@@ -97,7 +97,7 @@ fn creature_visible_changed(game: &mut Game<'_>, o: u32, shown: bool) {
 /// `IsMoving` (0x00A630E0) and `CSSubActionHandler::TurnToward` (0x007A534A) and `MoveUpdate` (0x007A94EC) test. False
 /// for an object gone from the world.
 pub fn controller_drawn(world: &World, o: u32) -> bool {
-    world.model_state(o).is_some_and(|c| c.scene.controller_drawn)
+    world.model_state(o).is_some_and(|c| c.scene.controller_drawn())
 }
 
 /// `CCObject::SetVisibilityTarget` (0x00695C00): the fade's target alone (the byte +0x18D, [`Scene::shown`](super::Scene::shown)), which the

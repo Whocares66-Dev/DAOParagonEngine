@@ -41,7 +41,7 @@ mod position;
 mod safety;
 
 pub use controller::{
-    Controller, EXTENTS_AS_MADE, EXTENTS_MASK, LEAST_RADIUS, Placed, controller_of, controller_stands,
+    Controller, ControllerState, EXTENTS_AS_MADE, EXTENTS_MASK, LEAST_RADIUS, Placed, controller_of, controller_stands,
     controller_wanted, get_controller_height, grow_controller_extents, has_controller, update_controller_extents,
 };
 pub use position::{

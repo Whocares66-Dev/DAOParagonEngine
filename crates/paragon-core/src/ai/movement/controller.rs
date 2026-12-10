@@ -36,6 +36,6 @@ pub use interaction::{
 };
 pub use placement::{no_capsule_move, plain_placed, walk_without_capsule};
 pub use sweep::{
-    FALL, Flags, MIN_DIST, MOVE_MASK, SKIN, SLOPE_LIMIT, STEP_OFFSET, Slide, Stepped, displacement, obstacles,
-    retry_step_offset,
+    FALL, Flags, MIN_DIST, MOVE_MASK, OBSTACLE_REACH, SKIN, SLOPE_LIMIT, STEP_OFFSET, Slide, Stepped, displacement,
+    obstacles, retry_step_offset,
 };

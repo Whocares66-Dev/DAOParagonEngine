@@ -412,6 +412,24 @@ impl MeleeRings {
         !self.rings.is_empty()
     }
 
+    /// Each usable ring's `(centre, radius)` in ring order (rings whose disabled arc is under a full turn).
+    pub fn usable_centres(&self) -> impl Iterator<Item = (Vec3, f32)> + '_ {
+        self.rings
+            .iter()
+            .filter(|ring| !ring.row.closes_ring())
+            .map(|ring| (ring.centre, ring.radius))
+    }
+
+    /// The nearest usable ring's `(centre, radius)` from `from`, matching [`nearest_usable_ring`].
+    pub fn nearest_usable(&self, from: Vec3) -> Option<(Vec3, f32)> {
+        self.rings
+            .iter()
+            .filter(|ring| !ring.row.closes_ring())
+            .map(|ring| (ring.distance_from(from), ring))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, ring)| (ring.centre, ring.radius))
+    }
+
     /// `MeleeRings::ReleaseClaim` (0x007CC060): `MeleeRing::ReleaseClaim` (0x007CC000, [`Ring::release_claim`]) on each
     /// ring. That is all it does: a ring left with no claimant keeps its bodies, guard and near-only marks until its
     /// owner's next refresh empties it, so a claim made in between (the choice's own release at 0x007CC5E5, then its
@@ -454,6 +472,25 @@ fn rings_of_mut(world: &mut World, creature: u32) -> Option<&mut MeleeRings> {
     world.creature_mut(creature).map(|o| &mut o.melee_rings)
 }
 
+/// Component-ref form of [`striking_point`].
+pub fn strike_point_of(
+    object: &crate::world::state::object::Object,
+    place: &crate::world::state::object::place::Place,
+    model: Option<&crate::world::state::object::model_state::ModelState>,
+    creature: Option<&crate::game::combat::CreatureData>,
+    from: Vec3,
+) -> Vec3 {
+    match object.kind {
+        ObjectType::Creature => creature
+            .map(|c| &c.melee_rings)
+            .filter(|r| r.built())
+            .and_then(|r| r.nearest_usable(from))
+            .map_or(place.position, |(centre, _)| centre),
+        ObjectType::Placeable => model.map_or(place.position, |m| line_of_sight::placeable_strike_point(m, place)),
+        _ => place.position,
+    }
+}
+
 /// A creature's slot 29 point as asked with `from` (`CCCreature` slot 29, `CCCreature::GetStrikePoint` `0x006A4EA0`,
 /// DAOLib dev/TURN_BASED.md): its position, overridden by the centre of the nearest usable ring
 /// ([`nearest_usable_ring`]); the position where none is usable. One source with the rings the approach claims. A
@@ -464,13 +501,7 @@ pub fn striking_point(world: &World, target: u32, from: Vec3) -> Vec3 {
     let (Some(t), Some(t_place)) = (world.get(target), world.place(target)) else {
         return from;
     };
-    match t.kind {
-        ObjectType::Creature => nearest_usable_ring(world, target, from).map_or(t_place.position, |(centre, _)| centre),
-        ObjectType::Placeable => world
-            .model_state(target)
-            .map_or(t_place.position, |m| line_of_sight::placeable_strike_point(m, t_place)),
-        _ => t_place.position,
-    }
+    strike_point_of(t, t_place, world.model_state(target), world.creature(target), from)
 }
 
 /// `MeleeRings::NearestUsableRing` (0x007CC1A0) as [`striking_point`] takes it: the centre and radius of the first of
@@ -478,13 +509,7 @@ pub fn striking_point(world: &World, target: u32, from: Vec3) -> Vec3 {
 /// arc is under a whole turn (`MeleeRing::ArcLength` `0x007CAD50`, 0x007CC259..0x007CC269); none where no ring is
 /// usable.
 pub fn nearest_usable_ring(world: &World, target: u32, from: Vec3) -> Option<(Vec3, f32)> {
-    rings_of(world, target)?
-        .rings
-        .iter()
-        .filter(|ring| !ring.row.closes_ring())
-        .map(|ring| (ring.distance_from(from), ring))
-        .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, ring)| (ring.centre, ring.radius))
+    rings_of(world, target)?.nearest_usable(from)
 }
 
 /// The places a ring's disabled arc closes (`MeleeRing::MarkDisabledArc` `0x007CB240`; `FloorToPlace` `0x007CAE30`

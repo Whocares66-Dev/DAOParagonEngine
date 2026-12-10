@@ -7,9 +7,11 @@ use bevy::ecs::system::SystemParam;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::conversation::dialog_participant::SceneBound;
+use paragon_core::game::party::PartyData;
 use paragon_core::game::performing::{BandPassAsked, Candidate, ChunkOrigin, LayoutOrigin, LodManager, PassContext};
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::gui::{GameMode, Interface};
+use paragon_core::world::resources::VisibleOrder;
 use paragon_core::world::state::activity::Activity;
 use paragon_core::world::state::object::{Object, ObjectType, model_state::ModelState};
 use paragon_core::world::state::object_table::{ObjectId, Objects};
@@ -280,19 +282,31 @@ fn apply_bands(In(update): In<LodUpdate>, world: &mut World, mut classifier: Loc
 /// paused or not): an object the band pass hid leaves the scene when its half second is over. The render clock's, not
 /// the game's (`paragon_core::world::objects::scene::tick_scene`).
 pub(in crate::scripting) fn scene_fades(
-    mut commands: Commands,
-    object_table: Option<Res<Objects>>,
+    party: Option<Res<PartyData>>,
+    objects: Option<Res<Objects>>,
     time: Option<Res<Time>>,
     real: Option<Res<Time<Real>>>,
+    existing: Query<(), With<Object>>,
+    mut models: Query<(&ObjectId, Option<&Object>, &mut ModelState)>,
+    visible: Option<ResMut<VisibleOrder>>,
+    mut changes: Local<Vec<(u32, bool)>>,
 ) {
-    let (Some(_), Some(time), Some(real)) = (object_table, time, real) else {
+    let (Some(party), Some(objects), Some(time), Some(real), Some(mut visible)) = (party, objects, time, real, visible)
+    else {
         return;
     };
-    let (game_dt, dt) = (time.delta_secs(), real.delta_secs());
-    // Core steps the fades and keeps the client list in registration order.
-    commands.queue(move |world: &mut World| {
-        paragon_core::world::objects::scene::tick_scene(rules::rules_mut(world), dt, game_dt);
-    });
+    let controlled = paragon_core::game::party::selection::controlled(&party);
+    let nobody_controlled = objects.entity(controlled).is_none_or(|e| !existing.contains(e));
+    paragon_core::world::objects::scene::step_scene_fades(
+        models.iter_mut(),
+        nobody_controlled,
+        real.delta_secs(),
+        time.delta_secs(),
+        &mut changes,
+    );
+    if !changes.is_empty() {
+        paragon_core::world::objects::scene::apply_visible_changes(&mut visible, &mut changes);
+    }
 }
 
 #[derive(SystemParam)]

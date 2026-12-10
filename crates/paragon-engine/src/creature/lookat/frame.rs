@@ -106,7 +106,7 @@ pub(crate) fn update_look_at(
             )
         }));
     }
-    for (figure, of, mut figure_look, lods) in &mut f.figures {
+    for (of, mut figure_look, lods) in &mut f.figures {
         let entity = of.0;
         // A step expires even if the figure's owner updates its own look-at.
         let cut_steps = cut.as_mut().map_or_default(|cut| cut.take_head_steps(entity));
@@ -121,9 +121,8 @@ pub(crate) fn update_look_at(
         let model = owner.and_then(|e| objects.models.get(e).ok());
         let written = owner.and_then(|e| objects.writes.get(e).ok().map(|(_, written)| written));
         if let Some(id) = object.filter(|_| !model.is_some_and(|m| m.scene.listed())) {
-            // Core exposes the writes-only path through the world for figures outside the client list.
-            if written.is_some() {
-                f.commands.run_system_cached_with(take_writes, (figure, id));
+            if let Some(writes) = written {
+                figure_look.look.apply_writes(id, writes);
             }
             continue;
         }
@@ -258,17 +257,6 @@ pub(crate) fn update_look_at(
     }
 }
 
-fn take_writes(In((figure, id)): In<(Entity, u32)>, mut access: ParamSet<(&World, Query<&mut LookAt>)>) {
-    let world = access.p0();
-    let Some(mut look) = world.get::<LookAt>(figure).map(|f| f.look.clone()) else {
-        return;
-    };
-    look.take_writes(paragon_core::world::World::from_ecs(world), id);
-    if let Ok(mut figure) = access.p1().get_mut(figure) {
-        figure.look = look;
-    }
-}
-
 #[derive(SystemParam)]
 pub(crate) struct LookObjects<'w, 's> {
     table: Res<'w, Objects>,
@@ -297,7 +285,6 @@ pub(crate) struct LookFrame<'w, 's> {
         'w,
         's,
         (
-            Entity,
             &'static crate::creature::figure::FigureOf,
             &'static mut LookAt,
             Option<&'static crate::creature::model_lod::ModelLods>,

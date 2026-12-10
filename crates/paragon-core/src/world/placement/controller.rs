@@ -1,12 +1,17 @@
 //! Physics controller sizing, lifetime, and capsule geometry.
 
-use crate::game::combat::decay;
-use crate::game::effects::death;
+use crate::game::combat::{CreatureData, decay};
+use crate::game::effects::{EffectList, death};
 use crate::game::party::membership;
 use crate::math::Vec3;
 use crate::world::creature::records::Extents;
 use crate::world::game::Data;
-use crate::world::state::object::ObjectType;
+use crate::world::properties::{is_dead_creature, set::CreatureProperties};
+use crate::world::state::activity::Activity;
+use crate::world::state::object::model_state::ModelState;
+use crate::world::state::object::place::Place;
+use crate::world::state::object::{Object, ObjectType};
+use crate::world::state::script_variables::ScriptState;
 use crate::world::{World, objects};
 
 /// The most the creature's height is taken as (0x0069EE10's cap, the double at 0x00B0F310 and the float at 0x00B0F30C).
@@ -169,15 +174,108 @@ fn segment_distance(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3) -> f32 {
     (c1 - c2).dot(c1 - c2).sqrt()
 }
 
+/// Component-ref view of a creature for querying its physics controller without borrowing `&World`.
+#[derive(Clone, Copy)]
+pub struct ControllerState<'a> {
+    pub object: Option<&'a Object>,
+    pub place: Option<&'a Place>,
+    pub model: Option<&'a ModelState>,
+    pub creature: Option<&'a CreatureData>,
+    pub properties: Option<&'a CreatureProperties>,
+    pub activity: Option<&'a Activity>,
+    pub effects: Option<&'a EffectList>,
+    pub script_state: Option<&'a ScriptState>,
+    pub movement_enabled: bool,
+    pub in_area: bool,
+    pub active_party: bool,
+    pub dying: bool,
+}
+
+impl<'a> ControllerState<'a> {
+    fn from_world(world: &'a World, object: u32) -> Self {
+        Self {
+            object: world.get(object),
+            place: world.place(object),
+            model: world.model_state(object),
+            creature: world.creature(object),
+            properties: world.properties(object),
+            activity: world.activity(object),
+            effects: world.effects(object),
+            script_state: world.script_state(object),
+            movement_enabled: world.movement_enabled(object),
+            in_area: world.area(object).is_some(),
+            active_party: membership::is_active_party_member(world, object),
+            dying: world.deaths().dying.iter().any(|d| d.creature == object),
+        }
+    }
+
+    /// Component-ref form of [`controller_wanted`].
+    pub fn controller_wanted(&self, tables: &dyn Data) -> Controller {
+        let height = self.object.map_or(0.0, |object| {
+            objects::object_height(tables, object, self.place, self.model, self.creature, true)
+        });
+        Controller::for_appearance(
+            tables,
+            self.model.map_or(0, |o| o.appearance),
+            height,
+            self.active_party,
+        )
+    }
+
+    /// Component-ref form of [`controller_of`].
+    pub fn controller(&self, tables: &dyn Data) -> Controller {
+        let wanted = self.controller_wanted(tables);
+        self.creature
+            .and_then(|c| c.controller.extents)
+            .map_or(wanted, |extents| wanted.with_extents(extents))
+    }
+
+    /// Component-ref form of [`has_controller`].
+    pub fn has_controller(&self, tables: &dyn Data) -> bool {
+        if self.object.is_some_and(|o| is_dead_creature(o, self.properties))
+            && decay::behaviour_of(tables, self.model) != 2
+        {
+            return false;
+        }
+        self.has_controller_but_for_death()
+    }
+
+    /// Component-ref form of [`controller_stands`].
+    pub fn controller_stands(&self, tables: &dyn Data) -> bool {
+        if self.dying {
+            return self.has_controller_but_for_death();
+        }
+        self.has_controller(tables)
+    }
+
+    fn has_controller_but_for_death(&self) -> bool {
+        let Some(o) = self.object else {
+            return false;
+        };
+        if o.kind != ObjectType::Creature
+            || !self.movement_enabled
+            || !self.activity.is_some_and(Activity::is_active)
+            || self.effects.is_some_and(death::has_simulate_death)
+        {
+            return false;
+        }
+        // The script local the gate reads is local int 11, PHYSICS_DISABLED (`GetLocalInt` with key {0, 0xB} at
+        // 0x006B1F5F, called at 0x006B1F67).
+        let disabled = self
+            .script_state
+            .and_then(|s| s.locals.ints.get(crate::gui::PHYSICS_DISABLED).copied());
+        if disabled.unwrap_or(0) != 0 {
+            return false;
+        }
+        self.in_area && self.creature.is_some_and(|c| !c.controller.is_ghost())
+    }
+}
+
 /// A creature's controller as it stands: the capsule of its own extents ([`controller_wanted`]) while
 /// `UpdateControllerExtents` has not held it smaller ([`update_controller_extents`]), else of the radius and height
 /// that function last accepted, about the same centre (+0x784 is made once, of the creature's own height).
 pub fn controller_of(world: &World, tables: &dyn Data, object: u32) -> Controller {
-    let wanted = controller_wanted(world, tables, object);
-    world
-        .creature(object)
-        .and_then(|c| c.controller.extents)
-        .map_or(wanted, |extents| wanted.with_extents(extents))
+    ControllerState::from_world(world, object).controller(tables)
 }
 
 /// One extent stepped toward the creature's own as `UpdateControllerExtents` steps it (0x006B1334..0x006B1379 the
@@ -281,12 +379,7 @@ pub fn grow_controller_extents(tables: &dyn Data, own: Placed, was: Option<Exten
 /// extents `CreatePhysicsController` (0x006B1ED0) leaves in the creature's +0x77C and +0x780 for the capsule to grow
 /// to.
 pub fn controller_wanted(world: &World, tables: &dyn Data, object: u32) -> Controller {
-    Controller::for_appearance(
-        tables,
-        world.model_state(object).map_or(0, |o| o.appearance),
-        objects::get_height(world, tables, object, true),
-        membership::is_active_party_member(world, object),
-    )
+    ControllerState::from_world(world, object).controller_wanted(tables)
 }
 
 /// Whether the creature has a physics controller, which is all the IsLocationSafe ray and the overlap test can hit
@@ -304,36 +397,7 @@ pub fn controller_wanted(world: &World, tables: &dyn Data, object: u32) -> Contr
 /// writers of that byte, so a creature whose movement controller is off ([`World::movement_enabled`]) has no physics
 /// controller.
 pub fn has_controller(world: &World, tables: &dyn Data, object: u32) -> bool {
-    if world.creature_dead(object) && decay::behaviour(world, tables, object) != 2 {
-        return false;
-    }
-    has_controller_but_for_death(world, object)
-}
-
-/// [`has_controller`]'s tests other than the corpse's: active, not playing dead, local int 11 clear, in an area, no
-/// ghost, not held by a scene.
-fn has_controller_but_for_death(world: &World, object: u32) -> bool {
-    let Some(o) = world.get(object) else {
-        return false;
-    };
-    if o.kind != ObjectType::Creature
-        || !world.movement_enabled(object)
-        || !world
-            .activity(object)
-            .is_some_and(crate::world::state::activity::Activity::is_active)
-        || world.effects(object).is_some_and(death::has_simulate_death)
-    {
-        return false;
-    }
-    // The script local the gate reads is local int 11, PHYSICS_DISABLED (`GetLocalInt` with key {0, 0xB} at 0x006B1F5F,
-    // called at 0x006B1F67).
-    let disabled = world
-        .script_state(object)
-        .and_then(|s| s.locals.ints.get(crate::gui::PHYSICS_DISABLED).copied());
-    if disabled.unwrap_or(0) != 0 {
-        return false;
-    }
-    world.area(object).is_some() && world.creature(object).is_some_and(|c| !c.controller.is_ghost())
+    ControllerState::from_world(world, object).has_controller(tables)
 }
 
 /// Whether the creature's physics controller stands now, for another creature's sweep to meet and its own move to step:
@@ -342,8 +406,5 @@ fn has_controller_but_for_death(world: &World, object: u32) -> bool {
 /// creation's test (0x006B1F29) would already refuse one made anew. Its death clip's event 0x23 takes it out of the
 /// others' sweeps before that by its interaction count (`DisableControllerCollision` 0x006A0DF0).
 pub fn controller_stands(world: &World, tables: &dyn Data, object: u32) -> bool {
-    if world.deaths().dying.iter().any(|d| d.creature == object) {
-        return has_controller_but_for_death(world, object);
-    }
-    has_controller(world, tables, object)
+    ControllerState::from_world(world, object).controller_stands(tables)
 }

@@ -92,13 +92,20 @@ mod tests;
 ///   given, so a type with no such height reads 0;
 /// - any other object (`CCObject::GetHeight` 0x0069A030): 0.
 ///
-/// `has_model` is whether the host built the object's model.
-pub fn get_height(world: &World, data: &dyn Data, id: u32, has_model: bool) -> f32 {
-    let (Some(o), Some(place), Some(model)) = (world.get(id), world.place(id), world.model_state(id)) else {
+/// Component-ref form of [`get_height`].
+pub fn object_height(
+    data: &dyn Data,
+    object: &Object,
+    place: Option<&Place>,
+    model: Option<&crate::world::state::object::model_state::ModelState>,
+    creature: Option<&crate::game::combat::CreatureData>,
+    has_model: bool,
+) -> f32 {
+    let (Some(place), Some(model)) = (place, model) else {
         return 0.0;
     };
-    match o.kind {
-        ObjectType::Creature => crate::world::creature::appearance::height(world, data, id),
+    match object.kind {
+        ObjectType::Creature => crate::world::creature::appearance::creature_height(data, creature, Some(model)),
         ObjectType::Placeable if has_model => {
             // 0x0074CCC6 `PUSH 0x5d`: placeable_types.
             let table = crate::tables::placeable_types::height(data, model.appearance);
@@ -106,6 +113,21 @@ pub fn get_height(world: &World, data: &dyn Data, id: u32, has_model: bool) -> f
         }
         _ => 0.0,
     }
+}
+
+/// `has_model` is whether the host built the object's model.
+pub fn get_height(world: &World, data: &dyn Data, id: u32, has_model: bool) -> f32 {
+    let Some(object) = world.get(id) else {
+        return 0.0;
+    };
+    object_height(
+        data,
+        object,
+        world.place(id),
+        world.model_state(id),
+        world.creature(id),
+        has_model,
+    )
 }
 
 /// `CCObject::MeleeRingSpot` (0x0069A0E0, slot 0x98): the base answer of where an asker stands at `target`, kept by

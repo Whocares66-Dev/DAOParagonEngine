@@ -46,12 +46,21 @@ pub fn size_from_apr_base(world: &mut crate::world::World, data: &dyn crate::wor
     c.appearance_height = Some(crate::world::area::apr_base_height(data, row, c.identity.gender));
 }
 
+/// Component-ref form of [`height`]: what [`size_from_apr_base`] stored on `creature`, else its `model` row's at its
+/// current gender.
+pub fn creature_height(
+    data: &dyn crate::world::game::Data,
+    creature: Option<&crate::game::combat::CreatureData>,
+    model: Option<&crate::world::state::object::model_state::ModelState>,
+) -> f32 {
+    creature.and_then(|c| c.appearance_height).unwrap_or_else(|| {
+        let row = model.map_or(0, |m| m.appearance);
+        crate::world::area::apr_base_height(data, row, gender(creature))
+    })
+}
+
 /// The creature's height as its appearance keeps it (+0x64, `CCCreature::GetHeight` 0x006A1A30 reads it at 0x006A1A6B):
 /// what the last [`size_from_apr_base`] stored; for a creature never sized, its row's at its gender now.
 pub fn height(world: &crate::world::World, data: &dyn crate::world::game::Data, creature: u32) -> f32 {
-    let c = world.creature(creature);
-    c.and_then(|c| c.appearance_height).unwrap_or_else(|| {
-        let row = world.model_state(creature).map_or(0, |m| m.appearance);
-        crate::world::area::apr_base_height(data, row, gender(c))
-    })
+    creature_height(data, world.creature(creature), world.model_state(creature))
 }

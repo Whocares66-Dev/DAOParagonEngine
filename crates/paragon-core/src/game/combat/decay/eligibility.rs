@@ -18,10 +18,18 @@ pub fn get_corpse_limit(graphics_detail_level: i32) -> usize {
         .unwrap_or(0)
 }
 
+/// A creature's `DecayBehaviour` (0x006A3A80) from its model state, 0 where the host cannot say.
+pub(crate) fn behaviour_of(
+    tables: &dyn Data,
+    model: Option<&crate::world::state::object::model_state::ModelState>,
+) -> i32 {
+    let appearance = model.map_or(0, |o| o.appearance & 0xFFFF);
+    tables.decay_behaviour(appearance).unwrap_or(0)
+}
+
 /// A creature's `DecayBehaviour` (0x006A3A80), 0 where the host cannot say.
 pub(crate) fn behaviour(world: &World, tables: &dyn Data, creature: u32) -> i32 {
-    let appearance = world.model_state(creature).map_or(0, |o| o.appearance & 0xFFFF);
-    tables.decay_behaviour(appearance).unwrap_or(0)
+    behaviour_of(tables, world.model_state(creature))
 }
 
 /// Whether the creature came from an area pool (+0xB60, `SavegameCreaturePoolName`): such a creature escapes the

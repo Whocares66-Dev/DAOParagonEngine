@@ -1,8 +1,8 @@
 //! Gather walkers and step their controllers in movement order.
 
 use super::animation::WalkerAnimation;
-use super::placement::{CapsuleOutcome, PreparedMove, finish_airborne};
-use super::{CapsuleStep, controller_move, leave};
+use super::placement::{CapsuleOutcome, finish_airborne, walk_without_capsule_move};
+use super::{CapsuleStep, leave};
 use crate::creature::clipset::ClipSet;
 use crate::creature::root_motion::RecordView;
 use crate::movement::ground::Ground;
@@ -14,19 +14,31 @@ use crate::vector::{ToCore, ToGlam, yaw_rotation};
 use crate::world::level::{ClipTree, Install, Walker};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use paragon_core::ai::movement::controller::{OBSTACLE_REACH, capsule_included};
 use paragon_core::ai::movement::frame_step::Frame;
 use paragon_core::ai::movement::frame_update::Updated;
-use paragon_core::ai::movement::{Motion, controller_ms};
+use paragon_core::ai::movement::path_search::{MIN_RADIUS, RADIUS_FACTOR};
+use paragon_core::ai::movement::{Motion, controller_ms, speed_of};
+use paragon_core::ai::pathfinding::area_grids::{AreaGrids, NO_GRID_CLEARANCE};
 use paragon_core::animation::playing::PlayingRows;
 use paragon_core::game::combat::CreatureData;
+use paragon_core::game::party::PartyData;
 use paragon_core::math::{Vec2 as CoreVec2, Vec3 as CoreVec3};
-use paragon_core::world::World as RulesWorld;
+use paragon_core::scripting::value::OBJECT_INVALID;
+use paragon_core::world::ActiveParty;
+use paragon_core::world::area::creature_tree::SceneCreatures;
 use paragon_core::world::game::Data;
-use paragon_core::world::placement;
+use paragon_core::world::placement::{self, ControllerState};
+use paragon_core::world::properties::{is_dead_creature, set::CreatureProperties};
+use paragon_core::world::state::activity::Activity;
+use paragon_core::world::state::death_effect::Deaths;
+use paragon_core::world::state::effects_holder::Effects;
 use paragon_core::world::state::movement_controller::{MoveDirection, MovementOff, Moving};
-use paragon_core::world::state::object::ObjectType;
+use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object::place::Place;
+use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::{ObjectId, Objects};
+use paragon_core::world::state::script_variables::ScriptState;
 use paragon_core::world::state::timer::WorldClock;
 
 /// The walkers' drawings, in movement order. Cutscene actors move by their tracks.
@@ -36,6 +48,18 @@ type WalkFilter = (
     With<Transform>,
     Without<crate::conversation::cutscene::Acting>,
 );
+type WalkParts = (
+    &'static Object,
+    Option<&'static ModelState>,
+    Option<&'static CreatureProperties>,
+    Option<&'static Activity>,
+    Option<&'static Effects>,
+    Option<&'static ScriptState>,
+    Has<MovementOff>,
+    Has<Moving>,
+    Has<paragon_core::conversation::dialog_participant::Frozen>,
+);
+type CreatureMut = (Option<&'static mut CreatureData>, Option<&'static mut MoveDirection>);
 
 /// Read-only scene inputs for [`walk`], disjoint from the mutable components in [`WalkWriters`].
 #[derive(SystemParam)]
@@ -51,17 +75,14 @@ pub(in crate::movement::walk) struct WalkReaders<'w, 's> {
             Has<crate::movement::follow::Controlled>,
         ),
     >,
-    flags: Query<
-        'w,
-        's,
-        (
-            Has<MovementOff>,
-            Has<Moving>,
-            Has<paragon_core::conversation::dialog_participant::Frozen>,
-        ),
-    >,
+    parts: Query<'w, 's, WalkParts>,
     ids: Query<'w, 's, &'static ObjectId>,
     objects: Option<Res<'w, Objects>>,
+    party: Option<Res<'w, PartyData>>,
+    active_party: Option<Res<'w, ActiveParty>>,
+    deaths: Option<Res<'w, Deaths>>,
+    area_grids: Option<Res<'w, AreaGrids>>,
+    scenes: Option<Res<'w, SceneCreatures>>,
     clock: Option<Res<'w, WorldClock>>,
     time: Option<Res<'w, Time>>,
     ground: Option<Res<'w, Ground>>,
@@ -83,7 +104,7 @@ pub(in crate::movement::walk) struct WalkWriters<'w, 's> {
     transforms: Query<'w, 's, &'static mut Transform>,
     rows: Query<'w, 's, &'static mut PlayingRows>,
     places: Query<'w, 's, &'static mut Place>,
-    creatures: Query<'w, 's, (Option<&'static mut CreatureData>, Option<&'static mut MoveDirection>)>,
+    creatures: Query<'w, 's, CreatureMut>,
     motions: Option<ResMut<'w, ClipMotions>>,
     camera: Option<ResMut<'w, crate::camera::GameCamera>>,
 }
@@ -147,11 +168,11 @@ enum WalkRead {
 /// earlier walkers landed.
 pub(in crate::movement::walk) fn walk(
     readers: WalkReaders,
-    mut params: ParamSet<(&World, WalkWriters)>,
+    mut writers: WalkWriters,
     mut commands: Commands,
     mut entries: Local<Vec<WalkEntry>>,
     mut aim_rings: Local<Vec<(CoreVec3, f32)>>,
-    empty_overrides: Local<std::collections::HashMap<u32, CoreVec3>>,
+    mut obstacles: Local<Vec<(CoreVec3, placement::Controller)>>,
 ) {
     let (Some(objects), Some(clock), Some(time)) = (
         readers.objects.as_deref(),
@@ -166,7 +187,7 @@ pub(in crate::movement::walk) fn walk(
     let Some(grid) = crate::movement::walk::current() else {
         return;
     };
-    if params.p1().motions.is_none() {
+    if writers.motions.is_none() {
         return;
     }
 
@@ -176,6 +197,13 @@ pub(in crate::movement::walk) fn walk(
     let data = InstallData::of(install.map(|i| &*i.0));
     let data_ref: Option<&dyn Data> = data.as_ref().map(|d| d as &dyn Data);
     let tables: &dyn Data = data_ref.unwrap_or(&paragon_core::game::NoTables);
+    let party = readers.party.as_deref();
+    let has_party = readers
+        .active_party
+        .as_deref()
+        .and_then(|p| objects.entity(p.0))
+        .is_some_and(|e| readers.parts.contains(e));
+    let deaths = readers.deaths.as_deref();
 
     entries.clear();
     entries.extend(readers.walkers.iter().map(|(entity, naming)| {
@@ -192,27 +220,24 @@ pub(in crate::movement::walk) fn walk(
         let Ok((performer, tree, gate, controlled_here)) = readers.meta.get(entry.entity) else {
             continue;
         };
-        let (movement_off, had_moving, frozen) = entry
-            .creature
-            .and_then(|e| readers.flags.get(e).ok())
-            .unwrap_or((false, false, false));
+        let part = entry.creature.and_then(|e| readers.parts.get(e).ok());
+        let (movement_off, had_moving, frozen) = part.map_or((false, false, false), |p| (p.6, p.7, p.8));
 
-        // Phase 1: snapshot read-only state for this walker from the current world (including prior walkers' places).
+        // Phase 1: snapshot read-only state for this walker (including prior walkers' places).
         let read = {
-            let world = params.p0();
-            let Some(mut at) = world.get::<Transform>(entry.entity).copied() else {
+            let Ok(mut at) = writers.transforms.get(entry.entity).copied() else {
                 continue;
             };
-            let w = RulesWorld::from_ecs(world);
             // `CCCreature::UpdateMovement` (0x006BB890) is for living creatures only (`carry_out_frame` skips dead
             // creatures too). Stepping a dead creature's movement controller can consume a stale `facing_asked` or
             // path and overwrite its death animation (`DIE`/`DEAD`) with a standing turn or idle `PAUSE_ROW`.
-            if entry.object.is_some_and(|o| w.creature_dead(o)) {
-                let had_facing = entry
+            if part.is_some_and(|(o, _, props, ..)| is_dead_creature(o, props)) {
+                let (creature, move_dir) = entry
                     .creature
-                    .and_then(|e| world.get::<CreatureData>(e))
-                    .is_some_and(|c| c.facing_asked.is_some());
-                let prev_dir = entry.creature.and_then(|e| world.get::<MoveDirection>(e)).is_some();
+                    .and_then(|e| writers.creatures.get(e).ok())
+                    .unwrap_or((None, None));
+                let had_facing = creature.is_some_and(|c| c.facing_asked.is_some());
+                let prev_dir = move_dir.is_some();
                 WalkRead::Dead { had_facing, prev_dir }
             } else {
                 // The creature as the rules have it: `CCCreature::UpdateMovement` (0x006BB890) reads its +0x120 and
@@ -220,7 +245,7 @@ pub(in crate::movement::walk) fn walk(
                 // last left it (a script's facing, a jump's). A walker with no creature (a level shown alone) stands
                 // where it is drawn.
                 let mut began_facing = None;
-                if let Some(place) = entry.creature.and_then(|e| world.get::<Place>(e)) {
+                if let Some(place) = entry.creature.and_then(|e| writers.places.get(e).ok()) {
                     at.translation = place.position.glam();
                     at.rotation = yaw_rotation(place.orientation);
                     began_facing = Some(place.orientation);
@@ -229,26 +254,32 @@ pub(in crate::movement::walk) fn walk(
                 // 0x110 of slot 0x160), a passing one is given all the time since the last (creature/update_gate.rs).
                 let Some(gated_dt) = crate::creature::update_gate::UpdateGate::dt(gate, dt) else {
                     if let Some(facing) = began_facing
-                        && let Ok((mut walker, ..)) = params.p1().walkers.get_mut(entry.entity)
+                        && let Ok((mut walker, ..)) = writers.walkers.get_mut(entry.entity)
                     {
                         walker.bypass_change_detection().orientation = facing;
                     }
                     continue;
                 };
-                let Some(walker_ro) = world.get::<Walker>(entry.entity) else {
+                let Ok((walker_ro, ..)) = writers.walkers.get(entry.entity) else {
                     continue;
                 };
                 // The byte +0x74 (`CCCreature::SetVisible`) the controller's update tests for its anim controller.
-                let drawn = entry
-                    .object
-                    .is_some_and(|o| paragon_core::world::objects::scene::controller_drawn(w, o));
+                let model = part.and_then(|(_, m, ..)| m);
+                let drawn = model.is_some_and(|m| m.scene.controller_drawn());
                 let in_combat = performer.is_some_and(crate::scripting::performer::Performer::in_combat);
+                let (creature, move_dir) = entry
+                    .creature
+                    .and_then(|e| writers.creatures.get(e).ok())
+                    .unwrap_or((None, None));
                 // The speed wanted (`GetSpeed` 0x00A63120), core's: the apr_base column of the controller's flags, the
                 // follow's catch-up and the movement rate effects. A walker with no script object has neither: its
                 // appearance's table speed.
                 let column = walker_ro.speed_column(in_combat);
                 let pace = match entry.object {
-                    Some(o) => paragon_core::ai::movement::get_speed(w, tables, o, column),
+                    Some(o) => {
+                        let offset = party.and_then(|p| p.catch_up.get(&o).copied()).unwrap_or(0.0);
+                        speed_of(tables, column, model, creature, offset)
+                    }
                     None => performer.map_or(paragon_core::ai::movement::GET_SPEED_PRESET, |p| {
                         column.table_speed(tables, p.appearance_row)
                     }),
@@ -263,16 +294,18 @@ pub(in crate::movement::walk) fn walk(
                 };
                 // The creature's root motion record as its movement update begins (`CCCreature::UpdateMovement` 0x006BB890
                 // reads it through `IsRootMotionClipHeld` 0x00695670); a creature with no script object has none.
-                let root = entry
-                    .object
-                    .and_then(|o| w.creature(o))
-                    .map_or_else(RecordView::default, |c| RecordView::of(&c.root_motion));
-                let has_facing_asked = entry
-                    .creature
-                    .and_then(|e| world.get::<CreatureData>(e))
-                    .is_some_and(|c| c.facing_asked.is_some());
-                let prev_move_dir = entry.creature.and_then(|e| world.get::<MoveDirection>(e)).map(|d| d.0);
-                let aim_target = resolve_aim_target(w, walker_ro.move_target, at.translation.core(), &mut aim_rings);
+                let root = creature.map_or_else(RecordView::default, |c| RecordView::of(&c.root_motion));
+                let has_facing_asked = creature.is_some_and(|c| c.facing_asked.is_some());
+                let prev_move_dir = move_dir.map(|d| d.0);
+                let aim_target = resolve_aim_target(
+                    objects,
+                    &readers.parts,
+                    &writers.places,
+                    &writers.creatures,
+                    walker_ro.move_target,
+                    at.translation.core(),
+                    &mut aim_rings,
+                );
                 WalkRead::Step(WalkSnapshot {
                     at,
                     began_facing,
@@ -293,11 +326,11 @@ pub(in crate::movement::walk) fn walk(
                     if had_moving || prev_dir {
                         commands.entity(creature).remove::<(Moving, MoveDirection)>();
                     }
-                    if had_facing && let Ok((Some(mut c), _)) = params.p1().creatures.get_mut(creature) {
+                    if had_facing && let Ok((Some(mut c), _)) = writers.creatures.get_mut(creature) {
                         c.facing_asked = None;
                     }
                 }
-                if let Ok((mut walker, player, transitions)) = params.p1().walkers.get_mut(entry.entity) {
+                if let Ok((mut walker, player, transitions)) = writers.walkers.get_mut(entry.entity) {
                     let walker = walker.bypass_change_detection();
                     walker.facing_asked = None;
                     if walker.anim.weights().is_some()
@@ -322,7 +355,6 @@ pub(in crate::movement::walk) fn walk(
         // Phase 2: step the movement controller and animation directly on typed ECS queries, then apply facing,
         // camera trail, and moving flags.
         let (updated, next, is_moving_now, removed_move_dir) = {
-            let mut writers = params.p1();
             let Some(motions) = writers.motions.as_deref_mut() else {
                 continue;
             };
@@ -475,72 +507,156 @@ pub(in crate::movement::walk) fn walk(
             // Its controller (0x006B1ED0's capsule, by its appearance and whether it is in the active party): walls,
             // placeables and the other creatures stop it or turn it along them, and its place is the capsule's.
             (Some(ground), Some(object)) => {
-                let prepared = {
-                    let rules = RulesWorld::from_ecs(params.p0());
-                    controller_move(
-                        ground,
-                        rules,
-                        data_ref,
-                        object,
-                        &empty_overrides,
-                        snapshot.at.translation,
-                        next,
-                    )
+                let view = WalkControllerView {
+                    objects,
+                    parts: &readers.parts,
+                    places: &writers.places,
+                    creatures: &writers.creatures,
+                    party,
+                    has_party,
+                    deaths,
                 };
-                match prepared {
-                    PreparedMove::Walked(feet) => feet,
-                    PreparedMove::Capsule {
-                        capsule,
-                        others,
-                        manual,
-                        standing,
-                    } => {
-                        let outcome = {
-                            let mut writers = params.p1();
+                let state = view.state(object);
+                let standing = state.controller_stands(tables);
+                let walked = if !standing
+                    && state.object.is_some_and(|o| o.kind == ObjectType::Creature)
+                    && state.in_area
+                    && let (Some(model), Some(place)) = (state.model, state.place)
+                {
+                    let target = Vec3::new(next.x, next.y, snapshot.at.translation.z).core();
+                    let clearance = readers
+                        .area_grids
+                        .as_deref()
+                        .map_or(NO_GRID_CLEARANCE, |g| g.clearance(place.area));
+                    Some(walk_without_capsule_move(
+                        ground,
+                        tables,
+                        place,
+                        model,
+                        state.creature,
+                        clearance,
+                        target,
+                    ))
+                } else {
+                    None
+                };
+                if let Some(feet) = walked {
+                    feet
+                } else {
+                    let capsule = state.controller(tables);
+                    let manual = state.place.is_some_and(|p| p.placement.manual);
+                    obstacles.clear();
+                    if let (Some(place), Some(scenes)) = (state.place, readers.scenes.as_deref()) {
+                        let area = place.area;
+                        let toward = next.core();
+                        for &id in scenes.of(area) {
+                            if id == object {
+                                continue;
+                            }
+                            let Some(other_entity) = objects.entity(id) else {
+                                continue;
+                            };
+                            let Ok(other_place) = writers.places.get(other_entity) else {
+                                continue;
+                            };
+                            if other_place.area != area {
+                                continue;
+                            }
+                            let feet = other_place.position;
+                            if (feet.x - toward.x).hypot(feet.y - toward.y) > OBSTACLE_REACH {
+                                continue;
+                            }
+                            let Ok((Some(other_creature), _)) = writers.creatures.get(other_entity) else {
+                                continue;
+                            };
+                            let other_model = readers.parts.get(other_entity).ok().and_then(|(_, m, ..)| m);
+                            if !capsule_included(&other_creature.controller, other_model) {
+                                continue;
+                            }
+                            let other_state = view.state(id);
+                            if !other_state.controller_stands(tables) {
+                                continue;
+                            }
+                            obstacles.push((feet, other_state.controller(tables)));
+                        }
+                    }
+                    let outcome = {
+                        let Ok((mut walker, ..)) = writers.walkers.get_mut(entry.entity) else {
+                            continue;
+                        };
+                        CapsuleStep {
+                            ground,
+                            capsule,
+                            others: &obstacles,
+                            walker: walker.bypass_change_detection(),
+                            dt: snapshot.gated_dt,
+                        }
+                        .step_capsule(snapshot.at.translation, next, manual)
+                    };
+                    match outcome {
+                        CapsuleOutcome::Landed(feet) => feet,
+                        CapsuleOutcome::Airborne { kept } => {
+                            let snapped = if state.has_controller(tables) {
+                                // A dying creature can still stand in its capsule after it stops qualifying for a
+                                // ground snap; only creatures with a controller snap.
+                                let direction = is_moving_now.then(|| snapshot.prev_move_dir.unwrap_or_default());
+                                let area = state.place.map_or(OBJECT_INVALID, |p| p.area);
+                                let other_controllers = || {
+                                    objects.iter().filter_map(|(id, entity)| {
+                                        if id == object {
+                                            return None;
+                                        }
+                                        let (other_object, ..) = readers.parts.get(entity).ok()?;
+                                        let other_place = writers.places.get(entity).ok()?;
+                                        if other_object.kind != ObjectType::Creature || other_place.area != area {
+                                            return None;
+                                        }
+                                        let other_state = view.state(id);
+                                        other_state.has_controller(tables).then(|| placement::Placed {
+                                            controller: other_state.controller(tables),
+                                            feet: other_place.position,
+                                        })
+                                    })
+                                };
+                                let mover_feet = state.place.map_or(CoreVec3::ZERO, |p| p.position);
+                                let appearance = state.model.map_or(0, |m| m.appearance);
+                                placement::snap_ground(
+                                    tables,
+                                    kept.core(),
+                                    direction,
+                                    |g| {
+                                        state.in_area
+                                            && placement::capsule_overlaps(
+                                                tables,
+                                                placement::Placed {
+                                                    controller: capsule,
+                                                    feet: g,
+                                                },
+                                                other_controllers(),
+                                            )
+                                    },
+                                    || placement::SafeProbe {
+                                        half: (RADIUS_FACTOR
+                                            * paragon_core::game::combat::attack::reach::per_space_of(
+                                                tables, appearance,
+                                            ))
+                                        .max(MIN_RADIUS),
+                                        others: other_controllers().collect(),
+                                        mover: Some(placement::Placed {
+                                            controller: capsule,
+                                            feet: mover_feet,
+                                        }),
+                                        discs: Vec::new(),
+                                    },
+                                )
+                            } else {
+                                kept.core()
+                            }
+                            .glam();
                             let Ok((mut walker, ..)) = writers.walkers.get_mut(entry.entity) else {
                                 continue;
                             };
-                            CapsuleStep {
-                                ground,
-                                capsule,
-                                others: &others,
-                                walker: walker.bypass_change_detection(),
-                                dt: snapshot.gated_dt,
-                            }
-                            .step_capsule(snapshot.at.translation, next, manual)
-                        };
-                        match outcome {
-                            CapsuleOutcome::Landed(feet) => feet,
-                            CapsuleOutcome::Airborne { kept } => {
-                                let snapped = {
-                                    let rules = RulesWorld::from_ecs(params.p0());
-                                    if standing {
-                                        // A dying creature can still stand in its capsule after it stops qualifying
-                                        // for a ground snap.
-                                        if placement::has_controller(rules, tables, object) {
-                                            let direction =
-                                                is_moving_now.then(|| snapshot.prev_move_dir.unwrap_or_default());
-                                            placement::snap_ground(
-                                                tables,
-                                                kept.core(),
-                                                direction,
-                                                |g| placement::placement_overlaps(rules, tables, object, g),
-                                                || placement::safe_probe(rules, tables, object, false),
-                                            )
-                                        } else {
-                                            kept.core()
-                                        }
-                                    } else {
-                                        placement::snap_placement(rules, tables, object, kept.core())
-                                    }
-                                    .glam()
-                                };
-                                let mut writers = params.p1();
-                                let Ok((mut walker, ..)) = writers.walkers.get_mut(entry.entity) else {
-                                    continue;
-                                };
-                                finish_airborne(walker.bypass_change_detection(), kept, snapped)
-                            }
+                            finish_airborne(walker.bypass_change_detection(), kept, snapped)
                         }
                     }
                 }
@@ -556,7 +672,6 @@ pub(in crate::movement::walk) fn walk(
         // The controller's move direction (+0x80, creature+0xAB0), which the snap's NearestFree search negates: the
         // step just taken, kept when the creature did not move.
         let stepped = (feet - snapshot.at.translation).truncate();
-        let mut writers = params.p1();
         leave(
             Some(objects),
             &mut writers.places,
@@ -581,10 +696,52 @@ pub(in crate::movement::walk) fn walk(
     }
 }
 
-/// Snapshot a move target's strike-point geometry from `&RulesWorld` so the controller can query `aim(from)` at any
-/// position without borrowing `&World` across mutable walker/animation queries.
+struct WalkControllerView<'a, 'w, 's> {
+    objects: &'a Objects,
+    parts: &'a Query<'w, 's, WalkParts>,
+    places: &'a Query<'w, 's, &'static mut Place>,
+    creatures: &'a Query<'w, 's, CreatureMut>,
+    party: Option<&'a PartyData>,
+    has_party: bool,
+    deaths: Option<&'a Deaths>,
+}
+
+impl<'a> WalkControllerView<'a, '_, '_> {
+    fn state(&self, id: u32) -> ControllerState<'a> {
+        let entity = self.objects.entity(id);
+        let part = entity.and_then(|e| self.parts.get(e).ok());
+        let place = entity.and_then(|e| self.places.get(e).ok());
+        let creature = entity.and_then(|e| self.creatures.get(e).ok()).and_then(|(c, _)| c);
+        let in_area = place.is_some_and(|p| {
+            self.objects
+                .entity(p.area)
+                .and_then(|e| self.parts.get(e).ok())
+                .is_some_and(|(o, ..)| o.kind == ObjectType::Area)
+        });
+        ControllerState {
+            object: part.map(|(o, ..)| o),
+            place,
+            model: part.and_then(|(_, m, ..)| m),
+            creature,
+            properties: part.and_then(|(_, _, p, ..)| p),
+            activity: part.and_then(|(_, _, _, a, ..)| a),
+            effects: part.and_then(|(_, _, _, _, e, ..)| e).map(|e| &e.0),
+            script_state: part.and_then(|(_, _, _, _, _, s, ..)| s),
+            movement_enabled: part.is_none_or(|p| !p.6),
+            in_area,
+            active_party: self.has_party && self.party.is_some_and(|p| p.membership.active().contains(&id)),
+            dying: self.deaths.is_some_and(|d| d.dying.iter().any(|d| d.creature == id)),
+        }
+    }
+}
+
+/// Snapshot a move target's strike-point geometry so the controller can query `aim(from)` at any position while
+/// mutating walker and animation queries.
 fn resolve_aim_target(
-    w: &RulesWorld,
+    objects: &Objects,
+    parts: &Query<WalkParts>,
+    places: &Query<&mut Place>,
+    creatures: &Query<CreatureMut>,
     move_target: Option<u32>,
     from: CoreVec3,
     rings: &mut Vec<(CoreVec3, f32)>,
@@ -593,27 +750,25 @@ fn resolve_aim_target(
     let Some(target) = move_target else {
         return AimTarget::None;
     };
-    let Some(object) = w.get(target) else {
+    let Some(entity) = objects.entity(target) else {
         return AimTarget::Fixed(paragon_core::ai::strafe::MOVE_TARGET_POINT);
     };
+    let Ok((object, model, ..)) = parts.get(entity) else {
+        return AimTarget::Fixed(paragon_core::ai::strafe::MOVE_TARGET_POINT);
+    };
+    let creature = creatures.get(entity).ok().and_then(|(c, _)| c);
     if object.kind == ObjectType::Creature
-        && paragon_core::game::combat::melee_ring::ring_centre(w, target, 1).is_some()
+        && let Some(melee) = creature.map(|c| &c.melee_rings).filter(|r| r.built())
     {
-        let mut i = 0;
-        while let Some(centre) = paragon_core::game::combat::melee_ring::ring_centre(w, target, i) {
-            if let Some((c, r)) = paragon_core::game::combat::melee_ring::nearest_usable_ring(w, target, centre)
-                && c == centre
-                && !rings.iter().any(|&(rc, _)| rc == c)
-            {
-                rings.push((c, r));
-            }
-            i += 1;
-        }
+        rings.extend(melee.usable_centres());
         if rings.len() > 1 {
             return AimTarget::Rings;
         }
     }
-    AimTarget::Fixed(paragon_core::ai::strafe::aim_point(w, target, from))
+    let point = places.get(entity).ok().map_or(from, |place| {
+        paragon_core::game::combat::melee_ring::strike_point_of(object, place, model, creature, from)
+    });
+    AimTarget::Fixed(point)
 }
 
 struct ControllerContext<'a> {

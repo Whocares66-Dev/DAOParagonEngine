@@ -4,10 +4,11 @@ use crate::movement::ground::Ground;
 use crate::vector::{ToCore, ToGlam, yaw_rotation};
 use crate::world::level::Walker;
 use bevy::prelude::*;
+use paragon_core::game::combat::CreatureData;
 use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::world::game::Data;
+use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object::place::Place;
-use paragon_core::world::state::object::{ObjectType, model_state::ModelState};
 use paragon_core::world::state::object_table::Objects;
 
 /// What the walk leaves of a walker: its creature's place in the rules, put at `translation` and turned to
@@ -74,8 +75,28 @@ pub(crate) fn write_place(mut place: Mut<Place>, translation: Option<Vec3>, orie
     }
 }
 
+/// Compute the accepted walk-line destination for a creature without a physics controller so the caller can write
+/// `Place` through typed ECS queries.
+pub(in crate::movement::walk) fn walk_without_capsule_move(
+    ground: &Ground,
+    tables: &dyn Data,
+    place: &Place,
+    model: &ModelState,
+    creature: Option<&CreatureData>,
+    clearance: f32,
+    target: CoreVec3,
+) -> Vec3 {
+    let radius = paragon_core::game::combat::attack::reach::per_space_of(tables, model.appearance);
+    let lift = paragon_core::world::creature::appearance::creature_height(tables, creature, Some(model));
+    let scene = crate::movement::walkgrid::SceneOf(Some(ground));
+    paragon_core::ai::movement::controller::walk_without_capsule(&scene, place, target, radius, lift, clearance)
+        .unwrap_or(place.position)
+        .glam()
+}
+
 /// Read-only preparation for a creature's movement step before mutating its `Walker`.
-pub(crate) enum PreparedMove {
+#[cfg(test)]
+enum PreparedMove {
     /// Creature has no physics controller and resolved its step along the walk line.
     Walked(Vec3),
     /// Creature sweeps its physics capsule against the ground and nearby obstacles.
@@ -83,12 +104,12 @@ pub(crate) enum PreparedMove {
         capsule: paragon_core::world::placement::Controller,
         others: Vec<(CoreVec3, paragon_core::world::placement::Controller)>,
         manual: bool,
-        standing: bool,
     },
 }
 
 /// Read-only equivalent of `paragon_core::ai::movement::no_capsule_move`: computes the accepted walk-line destination
 /// for a creature without a physics controller so the caller can write `Place` through typed ECS queries.
+#[cfg(test)]
 fn walk_without_capsule_in(
     ground: &Ground,
     world: &paragon_core::world::World,
@@ -96,36 +117,33 @@ fn walk_without_capsule_in(
     object: u32,
     target: CoreVec3,
 ) -> Option<Vec3> {
-    if world.get(object)?.kind != ObjectType::Creature {
+    if world.get(object)?.kind != paragon_core::world::state::object::ObjectType::Creature {
         return None;
     }
-    let model: &ModelState = world.model_state(object)?;
+    let model = world.model_state(object)?;
     let place = world.place(object)?;
     let area = place.area;
-    if world.get(area)?.kind != ObjectType::Area
+    if world.get(area)?.kind != paragon_core::world::state::object::ObjectType::Area
         || paragon_core::world::placement::controller_stands(world, tables, object)
     {
         return None;
     }
-    let radius = paragon_core::game::combat::attack::reach::per_space_of(tables, model.appearance);
-    let lift = paragon_core::world::creature::appearance::height(world, tables, object);
-    let scene = crate::movement::walkgrid::SceneOf(Some(ground));
-    let placed = paragon_core::ai::movement::controller::walk_without_capsule(
-        &scene,
+    Some(walk_without_capsule_move(
+        ground,
+        tables,
         place,
-        target,
-        radius,
-        lift,
+        model,
+        world.creature(object),
         world.grid_clearance(area),
-    )
-    .unwrap_or(place.position);
-    Some(placed.glam())
+        target,
+    ))
 }
 
 /// A creature's step to `next` prepared from a read-only rules world view (0x006B6880, from the creature update
 /// 0x006BBA30; the move of PATHFINDING.md, "How a walking creature gets its z"): either a direct walk-line move for a
 /// creature without a physics controller, or the capsule and nearby obstacles for [`CapsuleStep`].
-pub(crate) fn controller_move(
+#[cfg(test)]
+fn controller_move(
     ground: &Ground,
     world: &paragon_core::world::World,
     data: Option<&dyn Data>,
@@ -146,7 +164,6 @@ pub(crate) fn controller_move(
         capsule: paragon_core::world::placement::controller_of(world, tables, object),
         others: paragon_core::ai::movement::obstacles(world, tables, object, positions, next.core()),
         manual: world.place(object).is_some_and(|o| o.placement.manual),
-        standing,
     }
 }
 

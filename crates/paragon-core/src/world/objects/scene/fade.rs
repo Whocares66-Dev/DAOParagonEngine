@@ -5,7 +5,7 @@ use crate::world::resources::VisibleOrder;
 use crate::world::state::object::model_state::ModelState;
 use crate::world::state::object::{Object, ObjectType};
 use crate::world::state::object_table::ObjectId;
-use bevy_ecs::prelude::{FromWorld, Mut, QueryState, Resource};
+use bevy_ecs::prelude::Mut;
 
 /// The half-second of a fade (`CCObject::UpdateFade` 0x00695A90: the frame's milliseconds over 500 each update).
 const FADE_SECONDS: f32 = 0.5;
@@ -121,19 +121,52 @@ pub(super) fn fade_target_of(world: &World, o: u32, shown: bool) -> f32 {
     }
 }
 
-#[derive(Resource)]
-struct FadePass {
-    models: QueryState<(&'static ObjectId, Option<&'static Object>, &'static mut ModelState)>,
-    changes: Vec<(u32, bool)>,
+/// Step one frame of fades across `models`, collecting `(id, listed)` transitions into `changes`.
+pub fn step_scene_fades<'a>(
+    models: impl IntoIterator<Item = (&'a ObjectId, Option<&'a Object>, Mut<'a, ModelState>)>,
+    nobody_controlled: bool,
+    dt: f32,
+    game_dt: f32,
+    changes: &mut Vec<(u32, bool)>,
+) {
+    let frame = FadeFrame::new(dt, game_dt);
+    changes.clear();
+    changes.extend(models.into_iter().filter_map(|(id, object, mut model)| {
+        let mut scene = model.scene;
+        if let Some(object) = object.filter(|o| o.kind.is_object()) {
+            let target = if (object.kind == ObjectType::Creature && nobody_controlled) || scene.shown {
+                1.0
+            } else {
+                0.0
+            };
+            step_fade(&mut scene, &frame, target);
+        }
+        let relist = scene.relist();
+        if scene != model.scene {
+            model.scene = scene;
+        }
+        relist.map(|on| (id.0, on))
+    }));
 }
 
-impl FromWorld for FadePass {
-    fn from_world(ecs: &mut bevy_ecs::world::World) -> Self {
-        Self {
-            models: ecs.query(),
-            changes: Vec::new(),
-        }
+/// Apply `(id, listed)` transitions to `visible`, keeping existing entries in place and appending newly listed objects
+/// in ascending id order.
+pub fn apply_visible_changes(visible: &mut VisibleOrder, changes: &mut Vec<(u32, bool)>) {
+    if changes.is_empty() {
+        return;
     }
+    // Keep existing entries in place and append newly listed objects in id order.
+    changes.sort_unstable_by_key(|&(id, _)| id);
+    if changes.iter().any(|&(_, on)| !on) {
+        visible.0.retain(|id| {
+            changes
+                .binary_search_by_key(id, |&(changed, _)| changed)
+                .map_or(true, |index| changes[index].1)
+        });
+    }
+    visible
+        .0
+        .extend(changes.drain(..).filter_map(|(id, on)| on.then_some(id)));
 }
 
 /// A frame of the fades: an object hidden fades out and, at nothing, its model leaves the scene (the object's slot 67,
@@ -145,39 +178,13 @@ impl FromWorld for FadePass {
 /// none out of the scene).
 pub fn tick_scene(world: &mut World, dt: f32, game_dt: f32) {
     let nobody_controlled = world.get(controlled(world.party_state())).is_none();
-    let frame = FadeFrame::new(dt, game_dt);
     let ecs = world.ecs_mut();
-    ecs.init_resource::<FadePass>();
-    ecs.resource_scope(|ecs, mut pass: Mut<FadePass>| {
-        let FadePass { models, changes } = &mut *pass;
-        changes.extend(models.iter_mut(ecs).filter_map(|(id, object, mut model)| {
-            if let Some(object) = object.filter(|o| o.kind.is_object()) {
-                let target = if (object.kind == ObjectType::Creature && nobody_controlled) || model.scene.shown {
-                    1.0
-                } else {
-                    0.0
-                };
-                step_fade(&mut model.scene, &frame, target);
-            }
-            model.scene.relist().map(|on| (id.0, on))
-        }));
-        if changes.is_empty() {
-            return;
-        }
-        // Keep existing entries in place and append newly listed objects in id order.
-        changes.sort_unstable_by_key(|&(id, _)| id);
-        let mut visible = ecs.resource_mut::<VisibleOrder>();
-        if changes.iter().any(|&(_, on)| !on) {
-            visible.0.retain(|id| {
-                changes
-                    .binary_search_by_key(id, |&(changed, _)| changed)
-                    .map_or(true, |index| changes[index].1)
-            });
-        }
-        visible
-            .0
-            .extend(changes.drain(..).filter_map(|(id, on)| on.then_some(id)));
-    });
+    let mut models = ecs.query::<(&ObjectId, Option<&Object>, &mut ModelState)>();
+    let mut changes = Vec::new();
+    step_scene_fades(models.iter_mut(ecs), nobody_controlled, dt, game_dt, &mut changes);
+    if !changes.is_empty() {
+        apply_visible_changes(&mut ecs.resource_mut::<VisibleOrder>(), &mut changes);
+    }
 }
 
 /// `CCObject::GetAppliedFade` (0x00695140): the fade last handed to the object's model, +0x194 (`FLD [ECX + 0x194]`;

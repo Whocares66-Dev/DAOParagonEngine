@@ -73,6 +73,7 @@ fn name(
 
 /// The id of the object `drawing` draws ([`Draws::id`]), for an exclusive system or a `&World` reader: none for an
 /// entity that draws no object.
+#[cfg(test)]
 pub(crate) fn drawn_id(world: &World, drawing: Entity) -> Option<u32> {
     world.get::<Draws>(drawing)?.id(world)
 }

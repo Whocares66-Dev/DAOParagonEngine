@@ -125,7 +125,7 @@ pub fn displacement(feet: Vec3, to: Vec2, ground_normal: Vec3, slide: &mut Slide
 /// How far from a step's target another creature can be and still be met by the controller's sweep (its fall is
 /// straight down): the most a frame's slide adds (20 m/s for a frame of a tenth of a second), two of the widest
 /// capsules (a bronto's 0.9 m) and the skin, with room to spare.
-const OBSTACLE_REACH: f32 = 6.0;
+pub const OBSTACLE_REACH: f32 = 6.0;
 
 /// The other creatures' controllers a walker's moves meet (PhysX's `Controller::move` takes every other controller its
 /// filter keeps; the game's keeps those whose interaction flag is not EXCLUDE, DAOLib dev/PATHFINDING.md, "The

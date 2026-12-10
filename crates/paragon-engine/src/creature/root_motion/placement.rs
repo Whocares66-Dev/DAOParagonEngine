@@ -5,20 +5,29 @@ use crate::movement::walk::walk_system::{CapsuleStep, write_place};
 use crate::scripting::install_data::{InstallData, as_data};
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::hero::Walker;
-use bevy::ecs::system::{Deferred, SystemBuffer, SystemMeta, SystemParam};
-use bevy::ecs::world::DeferredWorld;
+use bevy::ecs::system::SystemParam;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use paragon_core::ai::movement::controller::{capsule_included, walk_without_capsule};
+use paragon_core::ai::movement::controller::{OBSTACLE_REACH, capsule_included, walk_without_capsule};
 use paragon_core::ai::movement::path_search::{MIN_RADIUS, RADIUS_FACTOR};
+use paragon_core::ai::pathfinding::area_grids::AreaGrids;
 use paragon_core::animation::sync_align::SyncAlign;
+use paragon_core::game::combat::CreatureData;
+use paragon_core::game::party::PartyData;
 use paragon_core::math::Vec3 as CoreVec3;
+use paragon_core::world::ActiveParty;
 use paragon_core::world::area::creature_tree::SceneCreatures;
 use paragon_core::world::game::Data;
-use paragon_core::world::placement::{self, Controller, SafeProbe};
+use paragon_core::world::placement::{self, Controller, ControllerState, SafeProbe};
+use paragon_core::world::properties::{is_dead_creature, set::CreatureProperties};
 use paragon_core::world::state::{
-    object::{ObjectType, place::Place},
+    activity::Activity,
+    death_effect::Deaths,
+    effects_holder::Effects,
+    movement_controller::MovementOff,
+    object::{Object, ObjectType, model_state::ModelState, place::Place},
     object_table::Objects,
+    script_variables::ScriptState,
     timer::WorldClock,
 };
 
@@ -57,83 +66,97 @@ impl CapsuleBody {
     }
 }
 
-#[derive(Default)]
-pub(super) struct CapsuleBuffer {
-    bodies: CapsuleBodies,
-    populated: bool,
+#[derive(SystemParam)]
+pub(super) struct CapsuleReaders<'w, 's> {
+    objects: Res<'w, Objects>,
+    party: Res<'w, PartyData>,
+    active_party: Res<'w, ActiveParty>,
+    deaths: Res<'w, Deaths>,
+    area_grids: Res<'w, AreaGrids>,
+    parts: Query<
+        'w,
+        's,
+        (
+            &'static Object,
+            Option<&'static Place>,
+            Option<&'static ModelState>,
+            Option<&'static CreatureData>,
+            Option<&'static CreatureProperties>,
+            Option<&'static Activity>,
+            Option<&'static Effects>,
+            Option<&'static ScriptState>,
+            Has<MovementOff>,
+        ),
+    >,
 }
 
-impl SystemBuffer for CapsuleBuffer {
-    fn apply(&mut self, _: &SystemMeta, world: &mut World) {
-        if self.populated {
-            std::mem::swap(&mut self.bodies, &mut world.resource_mut::<CapsuleBodies>());
-            self.populated = false;
-        } else if !world.resource::<CapsuleBodies>().in_order.is_empty() {
-            let mut bodies = world.resource_mut::<CapsuleBodies>();
-            bodies.by_id.clear();
-            bodies.in_order.clear();
-        }
-    }
-
-    fn queue(&mut self, _: &SystemMeta, mut world: DeferredWorld) {
-        if self.populated {
-            let bodies = std::mem::take(&mut self.bodies);
-            self.populated = false;
-            world.commands().insert_resource(bodies);
-        } else {
-            world.commands().queue(|world: &mut World| {
-                if !world.resource::<CapsuleBodies>().in_order.is_empty() {
-                    let mut bodies = world.resource_mut::<CapsuleBodies>();
-                    bodies.by_id.clear();
-                    bodies.in_order.clear();
-                }
-            });
-        }
-    }
-}
-
-/// Read the controller rules that still require a world view and publish the capsule metadata before placement.
+/// Snapshot the controller metadata needed for this pass's root-motion and sync-align placement.
 pub(super) fn read_capsules(
-    world: &World,
+    readers: CapsuleReaders,
     stepped: Res<SteppedRecords>,
     aligns: Query<&SyncAlign>,
     clock: Res<WorldClock>,
     install: Option<Res<crate::world::level::Install>>,
-    objects: Res<Objects>,
-    mut buffer: Deferred<CapsuleBuffer>,
+    mut bodies: ResMut<CapsuleBodies>,
 ) {
-    buffer.populated = false;
     if clock.world_held() || (!stepped.has_pose() && !aligns.iter().any(sync_running)) {
+        if !bodies.in_order.is_empty() {
+            bodies.by_id.clear();
+            bodies.in_order.clear();
+        }
         return;
     }
-    let bodies = &mut buffer.bodies;
     bodies.by_id.clear();
     bodies.in_order.clear();
-    let rules = paragon_core::world::World::from_ecs(world);
     let data = InstallData::of(install.as_ref().map(|i| &*i.0));
     let tables = as_data(data.as_ref()).unwrap_or(&paragon_core::game::NoTables);
-    for (id, entity) in objects.iter() {
-        let Some(object) = rules.get(id) else { continue };
+    let has_party = readers
+        .objects
+        .entity(readers.active_party.0)
+        .is_some_and(|e| readers.parts.contains(e));
+    for (id, entity) in readers.objects.iter() {
+        let Ok((object, place, model, creature, properties, activity, effects, script_state, movement_off)) =
+            readers.parts.get(entity)
+        else {
+            continue;
+        };
         if object.kind != ObjectType::Creature {
             continue;
         }
-        let area = rules.area(id);
-        let model = rules.model_state(id);
-        let has_controller = placement::has_controller(rules, tables, id);
+        let area = place.map(|p| p.area).filter(|&a| {
+            readers
+                .objects
+                .entity(a)
+                .and_then(|e| readers.parts.get(e).ok())
+                .is_some_and(|(o, ..)| o.kind == ObjectType::Area)
+        });
+        let state = ControllerState {
+            object: Some(object),
+            place,
+            model,
+            creature,
+            properties,
+            activity,
+            effects: effects.map(|e| &e.0),
+            script_state,
+            movement_enabled: !movement_off,
+            in_area: area.is_some(),
+            active_party: has_party && readers.party.membership.active().contains(&id),
+            dying: readers.deaths.dying.iter().any(|d| d.creature == id),
+        };
+        let has_controller = state.has_controller(tables);
         let body = CapsuleBody {
             entity,
-            capsule: placement::controller_of(rules, tables, id),
+            capsule: state.controller(tables),
             has_controller,
-            stands: placement::controller_stands(rules, tables, id),
-            included: rules
-                .creature(id)
-                .is_some_and(|c| capsule_included(&c.controller, model)),
+            stands: state.controller_stands(tables),
+            included: creature.is_some_and(|c| capsule_included(&c.controller, model)),
             area: area.filter(|_| model.is_some()),
-            clearance: area.map_or(0.0, |area| rules.grid_clearance(area)),
+            clearance: area.map_or(0.0, |area| readers.area_grids.clearance(area)),
             radius: paragon_core::game::combat::attack::reach::per_space_of(tables, model.map_or(0, |m| m.appearance)),
-            lift: paragon_core::world::objects::get_height(rules, tables, id, true),
-            dead: rules.creature_dead(id),
-            spawn_dead: rules.script_state(id).is_some_and(|o| {
+            lift: paragon_core::world::objects::object_height(tables, object, place, model, creature, true),
+            dead: is_dead_creature(object, properties),
+            spawn_dead: script_state.is_some_and(|o| {
                 o.locals
                     .ints
                     .get(paragon_core::game::effects::death::SPAWN_DEAD)
@@ -144,7 +167,6 @@ pub(super) fn read_capsules(
         bodies.by_id.insert(id, body);
         bodies.in_order.push(id);
     }
-    buffer.populated = true;
 }
 
 #[derive(SystemParam)]
@@ -247,7 +269,7 @@ impl Move<'_> {
             };
             let feet = sweep.positions.get(&id).copied().unwrap_or(at.position);
             // The core controller's sweep only includes capsules within six metres of its target.
-            if at.area == place.area && (feet.x - to.x).hypot(feet.y - to.y) <= 6.0 {
+            if at.area == place.area && (feet.x - to.x).hypot(feet.y - to.y) <= OBSTACLE_REACH {
                 sweep.obstacles.push((feet, other.capsule));
             }
         }

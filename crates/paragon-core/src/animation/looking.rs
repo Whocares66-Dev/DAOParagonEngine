@@ -320,7 +320,8 @@ impl LookAt {
         }
     }
 
-    fn apply_writes(&mut self, me: u32, writes: &LookAtWrites) {
+    /// Apply queued look-at writes for `me` directly from its [`LookAtWrites`] component.
+    pub fn apply_writes(&mut self, me: u32, writes: &LookAtWrites) {
         if writes.eye_offset_released {
             self.aim.release_offset();
             self.line_held = false;

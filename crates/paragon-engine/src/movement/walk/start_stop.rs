@@ -3,7 +3,7 @@
 use crate::creature::clipset::ClipSet;
 use crate::creature::root_motion::{GadTotals, RecordView, TransitionPlay};
 use crate::movement::transition::{ClipMotions, MvmtLock, SetOffset, SetTransition};
-use crate::movement::walk::walk_system::reaches_walker;
+use crate::scripting::Draws;
 use crate::scripting::performer::{MOVE_BLEND, Performer};
 use crate::world::level::{ClipTree, Install, Walker};
 use bevy::ecs::system::SystemParam;
@@ -12,7 +12,8 @@ use bevy::prelude::*;
 use paragon_core::ai::movement::movement_controller::MovementController;
 use paragon_core::ai::movement::transition::{Held, Kind, start_translation_scale, stop_translation_scale};
 use paragon_core::animation::playing::PlayingRows;
-use paragon_core::world::state::object_table::Objects;
+use paragon_core::world::state::object::model_state::ModelState;
+use paragon_core::world::state::object_table::{ObjectId, Objects};
 use std::sync::Arc;
 
 /// A transition row's clip for a creature (its node in its graph, its `.gad` and the root motion's totals): none in
@@ -204,20 +205,20 @@ pub(super) fn enter_start(
 }
 
 /// Clip events reach the movement controller while the drawing's controller is shown.
-type AnimatedWalkers<'w, 's> = Query<'w, 's, (Option<&'static ClipTree>, &'static mut Walker)>;
-
 #[derive(SystemParam)]
 pub(super) struct TransitionWalkers<'w, 's> {
-    walkers: ParamSet<'w, 's, (&'static World, AnimatedWalkers<'w, 's>)>,
+    walkers: Query<'w, 's, (Option<&'static ClipTree>, &'static mut Walker, &'static Draws)>,
+    models: Query<'w, 's, &'static ModelState, With<ObjectId>>,
 }
 
 impl TransitionWalkers<'_, '_> {
     fn get_mut(&mut self, entity: Entity) -> Option<(Option<&ClipTree>, Mut<'_, Walker>)> {
-        // The controller's visibility gate is exposed by core through its world API.
-        if !reaches_walker(self.walkers.p0(), entity) {
-            return None;
-        }
-        self.walkers.p1().get_inner(entity).ok()
+        let (tree, walker, draws) = self.walkers.get_mut(entity).ok()?;
+        self.models
+            .get(draws.0)
+            .ok()
+            .is_some_and(|model| model.scene.controller_drawn())
+            .then_some((tree, walker))
     }
 }
 

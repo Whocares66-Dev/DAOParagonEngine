@@ -144,17 +144,31 @@ pub const GET_SPEED_PRESET: f32 = 5.0;
 /// a state over 4 (`JA` at 0x00A63167) the preset 5, each times the multiplier, but `UpdateSpeed`'s callers,
 /// `FollowPath` (0x00A64350, which calls it before its own `SetState(3)`) and `StepPosition` (0x00A63D50), run only in
 /// states 1 and 2 (`MovementController::Update` 0x00A644E0 turns in 3 and 4 and does nothing in 0).
-pub fn get_speed(world: &World, tables: &dyn Data, creature: u32, column: SpeedColumn) -> f32 {
+/// Component-ref form of [`get_speed`].
+pub fn speed_of(
+    tables: &dyn Data,
+    column: SpeedColumn,
+    model: Option<&crate::world::state::object::model_state::ModelState>,
+    creature: Option<&crate::game::combat::CreatureData>,
+    catch_up_offset: f32,
+) -> f32 {
     // A creature of the world has its appearance row; an id of none has no row, and `GetFloat` leaves the preset.
-    let table = world
-        .model_state(creature)
-        .map_or(GET_SPEED_PRESET, |o| column.table_speed(tables, o.appearance));
-    let offset = world.party_state().catch_up.get(&creature).copied().unwrap_or(0.0);
-    let multiplier = world
-        .creature(creature)
+    let table = model.map_or(GET_SPEED_PRESET, |o| column.table_speed(tables, o.appearance));
+    let multiplier = creature
         .and_then(|o| o.speed_multiplier)
         .unwrap_or(SPEED_MULTIPLIER_INITIAL);
-    (table + offset) * multiplier
+    (table + catch_up_offset) * multiplier
+}
+
+pub fn get_speed(world: &World, tables: &dyn Data, creature: u32, column: SpeedColumn) -> f32 {
+    let offset = world.party_state().catch_up.get(&creature).copied().unwrap_or(0.0);
+    speed_of(
+        tables,
+        column,
+        world.model_state(creature),
+        world.creature(creature),
+        offset,
+    )
 }
 
 /// The movement controller's speed multiplier (+0xD4) before any movement rate effect writes it (movement-sheets: the

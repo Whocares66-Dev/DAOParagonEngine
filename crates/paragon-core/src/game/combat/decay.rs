@@ -20,7 +20,7 @@ mod corpse_tests;
 mod tests;
 
 pub use eligibility::get_corpse_limit;
-pub(crate) use eligibility::{behaviour, decayable, pooled};
+pub(crate) use eligibility::{behaviour, behaviour_of, decayable, pooled};
 #[cfg(test)]
 pub(crate) use tests::decay_corpses;
 pub use update::{decay_corpse_hidden, decay_corpses_shown};

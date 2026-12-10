@@ -8,7 +8,10 @@ mod lod;
 mod tests;
 mod visibility;
 
-pub use fade::{MS_PER_SECOND, draw_alpha, get_fade_target_alpha, scene_alpha, set_fade, tick_scene};
+pub use fade::{
+    MS_PER_SECOND, apply_visible_changes, draw_alpha, get_fade_target_alpha, scene_alpha, set_fade, step_scene_fades,
+    tick_scene,
+};
 pub use lod::{creature_show_distance, scene_controlled_list, shown_at};
 pub use visibility::{active_changed, controller_drawn, set_visibility_immediate, set_visibility_target, set_visible};
 
@@ -117,6 +120,11 @@ impl Scene {
     /// Whether its model is in the scene: shown, or hidden and not yet faded out.
     pub fn in_scene(&self) -> bool {
         self.shown || self.alpha > 0.0
+    }
+
+    /// The creature's movement controller drawn byte (+0xAA4 / +0x74), as `SetVisible` last stored it.
+    pub fn controller_drawn(&self) -> bool {
+        self.controller_drawn
     }
 
     fn set_target(&mut self, shown: bool) -> bool {

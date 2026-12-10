@@ -95,6 +95,14 @@ impl AreaGrids {
     pub fn revision(&self) -> u64 {
         self.revision
     }
+
+    /// `CCArea::GetGridClearance` (0x0067C950, through `Pathfinding::World::GetClearance` 0x00A46830): the clearance
+    /// of `area`'s grid where the map holds one with columns and rows, else [`NO_GRID_CLEARANCE`].
+    pub fn clearance(&self, area: u32) -> f32 {
+        self.get(area)
+            .filter(|g| g.columns > 0 && g.rows > 0)
+            .map_or(NO_GRID_CLEARANCE, |g| g.clearance)
+    }
 }
 
 impl World {
@@ -139,10 +147,7 @@ impl World {
     /// `area`'s grid (+0x34, [`WalkGrid::clearance`]) where the map holds one with columns and rows, else
     /// [`NO_GRID_CLEARANCE`]: the climb `CCArea::WalkSegment` (0x00685790) allows each segment of a walk line.
     pub fn grid_clearance(&self, area: u32) -> f32 {
-        self.area_grids()
-            .get(area)
-            .filter(|g| g.columns > 0 && g.rows > 0)
-            .map_or(NO_GRID_CLEARANCE, |g| g.clearance)
+        self.area_grids().clearance(area)
     }
 
     /// The walk grid of the area `object` is in (its area id, +0x254, as `ApplyWalkPatch` 0x0074DBA0 and `RequestPath`
