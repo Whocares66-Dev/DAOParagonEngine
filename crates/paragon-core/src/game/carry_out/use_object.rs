@@ -2,7 +2,7 @@
 
 use crate::game::commands::SUCCESSFUL;
 use crate::game::traps;
-use crate::scripting::events::EventData;
+use crate::scripting::event_types::use_object as use_object_event;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::objects::placeables;
@@ -11,7 +11,7 @@ use crate::world::objects::placeables;
 pub(crate) const USE_INVALID_DATA: i32 = -3;
 
 /// script.ldf's `EVENT_TYPE_USE` (0x007A78F0: `007a7b8d MOV dword ptr [ESI+0x20],0xe`).
-const USE: i32 = 14;
+const USE: i32 = use_object_event::KIND;
 
 /// The head of `CSSubActionHandler::UseObject` (sub-action 21, 0x007A78F0), before the body bag's fill: the target
 /// gone, or the user (-3, COMMAND_FAILED_INVALID_DATA: `007a7948 TEST EDI,EDI / JZ 0x007a7be4`, `007a7961 TEST ESI,ESI
@@ -74,10 +74,7 @@ pub fn use_object(world: &mut World, tables: &dyn Data, target: u32, user: u32, 
         (Some(p), Some(u)) => p.orientation.dot((u.position - p.position).normalized()) >= 0.0,
         _ => true,
     };
-    let mut e = EventData::new(USE);
-    e.target = target;
-    e.creator = user;
-    e.data.set_ints(vec![i32::from(front)]);
+    let e = use_object_event::use_object(user, target, front);
     world.add_event_now(e.target, e);
     SUCCESSFUL
 }

@@ -70,7 +70,7 @@ pub const PARTYMEMBER_DROPPED: i32 = 67;
 pub const PARTYPICKER_CLOSED: i32 = 71;
 pub const PARTYPICKER_INIT: i32 = 104;
 /// EVENT_TYPE_POPUP_RESULT and EVENT_TYPE_DEATH_RES_PARTY.
-pub const POPUP_RESULT: i32 = 76;
+pub const POPUP_RESULT: i32 = crate::scripting::event_types::popup_result::KIND;
 pub const DEATH_RES_PARTY: i32 = 61;
 
 /// The picker's entries but the hero and the empty seats, in the engine's order: the list `party_picker_entries` builds
@@ -329,13 +329,10 @@ pub fn popup_result(world: &World, owner: u32, row: i32, button: i32, input: &st
     if module == OBJECT_INVALID || world.get(module).is_none() {
         return None;
     }
-    let mut e = EventData::new(POPUP_RESULT);
-    e.creator = crate::game::party::selection::controlled(world.party_state());
-    e.target = module;
-    e.data.set_objects(vec![owner]);
-    e.data.set_ints(vec![row, button]);
-    e.data.set_strings(vec![input.to_owned()]);
-    Some(e)
+    let creator = crate::game::party::selection::controlled(world.party_state());
+    Some(crate::scripting::event_types::popup_result::script_dialog_result(
+        creator, module, owner, row, button, input,
+    ))
 }
 
 /// What entering `mode` does to the save proxy's saving flag (`SaveLoadProxy` +0x58), read from each mode's

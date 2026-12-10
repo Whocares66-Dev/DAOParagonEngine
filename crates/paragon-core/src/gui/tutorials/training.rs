@@ -22,8 +22,7 @@ pub fn send_training_event(game: &mut Game<'_>, kind: i32, event: Option<u64>) -
     if game.world.get(controlled).is_none() {
         return false;
     }
-    let mut posted = crate::scripting::events::EventData::new(kind);
-    posted.data.set_ints(vec![mode]);
+    let posted = crate::scripting::event_types::training::send(kind, mode);
     if let Err(error) =
         crate::scripting::delivery::through_functions(game, |f| f.deliver(controlled, posted, TUTORIAL_EVENT_SCRIPT))
     {

@@ -17,8 +17,8 @@ pub use placement::{
     get_ground_delta, get_position, heading_turn, jump_to_place_pose, set_model_place, snap_to_walkmesh,
     step_update_room, step_updates_room, track_orientation, track_position, track_velocity, update_room,
 };
-pub use state::{Action, Actor, ActorState, Ctx, Host, JumpPose, Light, Link, PlayerState};
-pub use timeline::{advance, cross_fifty, update_between_categories};
+pub use state::{Action, Actor, ActorState, Ctx, Host, JumpPose, Light, Link, PlayerState, StepPositions};
+pub use timeline::{advance, cross_fifty, step_substeps, update_between_categories};
 
 /// What a weight curve's value is divided by (`clamp(curve 0 / 100, 0, 1)`: the double at 0x00AED110, `FDIV` at
 /// 0x007DB450, clamped 0x007DB45A to 0x007DB486).

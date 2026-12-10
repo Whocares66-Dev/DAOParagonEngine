@@ -1,9 +1,9 @@
 use crate::gui::tutorials::send_training_event;
 use crate::scripting::commands::Functions;
-use crate::scripting::events::EventData;
+use crate::scripting::event_types::gui_opened as gui_opened_event;
 
 /// script.ldf's `EVENT_TYPE_GUI_OPENED`, raised with the scene's `GUI_*` id as int 0.
-pub const GUI_OPENED: i32 = 84;
+pub const GUI_OPENED: i32 = gui_opened_event::KIND;
 pub(super) const TRAINING_GUI_TACTICS_OPENED: i32 = 1061;
 pub(super) const TRAINING_GUI_LEVELUP_OPENED: i32 = 1062;
 pub(super) const TRAINING_GUI_INVENTORY_OPENED: i32 = 1063;
@@ -43,10 +43,7 @@ pub fn gui_opened(f: &mut Functions<'_>, scene: i32, container: bool) -> bool {
         return false;
     }
     let module = f.game.world.module();
-    let mut e = EventData::new(GUI_OPENED);
-    e.creator = module;
-    e.target = module;
-    e.data.set_ints(vec![super::gui_opened_int(scene, container)]);
+    let e = gui_opened_event::show_scene(module, super::gui_opened_int(scene, container));
     if let Err(error) = f.run_on_object(module, e) {
         f.game.print(format!("GUI_OPENED {scene}: {error}"));
     }

@@ -95,9 +95,7 @@ pub(super) fn update_army_cooldowns(game: &mut Game<'_>, dt: f32) {
         if c.remaining != 0.0 {
             continue;
         }
-        let mut e = crate::scripting::events::EventData::new(c.event);
-        e.creator = controlled;
-        e.data.set_ints(vec![id]);
+        let e = crate::scripting::event_types::plot_action::cooldown_expired(c.event, controlled, id);
         let script = c.script.clone();
         let target = c.target;
         // `AIMaster::DeliverNow(+0xC4, +0xC8, 10, event)` (0x006FCA11): processed before it returns, not queued.

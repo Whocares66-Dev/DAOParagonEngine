@@ -1,5 +1,7 @@
 //! Actor advancement in file order and the work done at category crossings.
 
+use std::borrow::BorrowMut;
+
 use crate::math::Vec3;
 
 use super::super::{
@@ -13,8 +15,59 @@ use super::super::{
     follower_ani_hack::follower_realign,
 };
 use super::action_update::HEADTRACKING;
-use super::placement::{mul_stage_turn, standing, standing_from};
-use super::{ActorState, Ctx, PlayerState, cross_twenty, remove_animations_not_covering, update_action};
+use super::placement::{get_position, mul_stage_turn, standing, standing_from, step_update_room};
+use super::{ActorState, Ctx, PlayerState, StepPositions, cross_twenty, remove_animations_not_covering, update_action};
+
+/// `CutscenePlayer::Step` (0x007DD4C0) over the prepared substep `times`:
+/// 1. snapshots each actor's pre-step position (`+0xD0`, 0x007DD59D) and clears its applied-look flag (`+0x162`);
+/// 2. for each time in `times`, advances every actor in `order` (`+0x1CC`, sorted at 0x007E3F45) and publishes its
+///    updated position immediately so later actors in the same substep see it;
+/// 3. runs the room pass (0x007DD770) in `order`, updating each drawn actor's room where it had none or moved.
+pub fn step_substeps<S: BorrowMut<ActorState>>(
+    ctx: &Ctx,
+    order: &[usize],
+    times: &[f32],
+    play_all: bool,
+    positions: &mut StepPositions,
+    actors: &mut [S],
+    player: &mut PlayerState,
+) {
+    // `Step` keeps where each actor stands before its times (+0xD0, 0x007DD59D), for the room pass at its end.
+    positions.before.clear();
+    positions.current.clear();
+    for (a, actor) in actors.iter().enumerate() {
+        let state = actor.borrow();
+        positions.before.push(get_position(ctx, a, state));
+        positions.current.push(state.position);
+    }
+    // `Step` clears each actor's applied-look flag before its times (0x007DD4C0, the store of +0x162 at the
+    // head of the function).
+    for actor in actors.iter_mut() {
+        actor.borrow_mut().realign.step();
+    }
+    // Each time, the actors in the player's sorted list (`Step` 0x007DD4C0 over +0x1CC, sorted at 0x007E3F45):
+    // the later one's camera, subtitle and fog stand.
+    for &time in times {
+        for &a in order {
+            let state = actors[a].borrow_mut();
+            advance(ctx, a, time, play_all, &positions.current, state, player);
+            // Later actors see this actor's new position, including within the same substep.
+            positions.current[a] = state.position;
+        }
+    }
+    // The room pass (0x007DD770): each actor's room found again where it has none or the step moved it.
+    for &a in order {
+        let state = actors[a].borrow_mut();
+        step_update_room(
+            ctx,
+            a,
+            positions.before[a],
+            ctx.drawn[a],
+            |at| ctx.host.room_at(at),
+            state,
+        );
+    }
+}
 
 /// `Actor::Advance` (0x007DA1E0) at one time: every action in the actor's list in the file's order, each entered from
 /// the category of the one before it (`UpdateBetweenCategories` 0x007D8610, called at 0x007DA354 before the liveness

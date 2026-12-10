@@ -38,7 +38,7 @@ pub fn reset_for_char_gen(
 
 /// script.ldf's `EVENT_TYPE_IMPORT_HERO`, which a whole import queues to the module (`CreateHeroFromChargen` 0x0069DF10
 /// stores it at 0x0069E0C4).
-pub const IMPORT_HERO: i32 = 0x35;
+pub const IMPORT_HERO: i32 = crate::scripting::event_types::import_hero::KIND;
 
 /// What a save gives `CreateHeroFromChargen`: whether it has the hero's record (`GetPlayerCharCharStruct` 0x00643420)
 /// and the party's (`GetPartyListStruct` 0x00642F60), the two it must have.
@@ -105,9 +105,7 @@ pub fn create_hero_from_chargen(
     if world.get(module).is_none() {
         return true;
     }
-    let mut event = crate::scripting::events::EventData::new(IMPORT_HERO);
-    event.creator = hero;
-    event.target = module;
+    let event = crate::scripting::event_types::import_hero::create_hero(hero, module);
     // `AIMaster::AddEventDeltaTime(0, 0, .., module, 10, event)` (0x0069E0F3): due now, behind the events due with it,
     // and waiting while the world is held.
     world.add_event_now(module, event);

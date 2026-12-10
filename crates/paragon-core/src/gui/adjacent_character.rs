@@ -39,7 +39,8 @@ fn adjacent_member(
 /// script.ldf's `EVENT_TYPE_CHAR_RECORD_OPENED`: the event `SelectAdjacentCharacter` sends with the record up
 /// (`MOV dword ptr [EBX + 0x20], 0x5f` at 0x0060F07D) and the record's `OnShow` sends as it shows
 /// (`MOV dword ptr [EDI + 0x20], 0x5f` at 0x0073C2AD).
-const CHAR_RECORD_OPENED: i32 = 0x5F;
+#[cfg(test)]
+const CHAR_RECORD_OPENED: i32 = crate::scripting::event_types::char_record_opened::KIND;
 
 /// `GUI::DragonAgeGUISystem::SelectAdjacentCharacter` (0x0060EE60): the creature the screens' arrows select from
 /// `from`, the one selected (+0x15C). In camp (`IsInCamp` 0x0062F250) the walk is the party's pool (+0x244), else the
@@ -58,8 +59,8 @@ pub fn select_adjacent_character(world: &World, in_camp: bool, from: u32, next: 
 }
 
 /// The module's event after `SelectAdjacentCharacter`'s `SetSelectedChar` (0x0060F01C-0x0060F0AD): with the character
-/// record's scene (scene 0) shown, [`CHAR_RECORD_OPENED`] delivered at once to the module, created by it, object 0 the
-/// creature selected; with the record not shown, none.
+/// record's scene (scene 0) shown, `EVENT_TYPE_CHAR_RECORD_OPENED` delivered at once to the module, created by it,
+/// object 0 the creature selected; with the record not shown, none.
 pub fn char_record_opened(
     world: &World,
     record_up: bool,
@@ -70,18 +71,15 @@ pub fn char_record_opened(
 
 /// `GUI::GUICharacterRecord::OnShow` (0x0073C1D0): the module's event as the record shows. The creature is the GUI
 /// system's selected one (+0x15C, read at 0x0073C204): `selected_char`, the screens' creature where one was picked
-/// apart from the controlled one, else the controlled creature. [`CHAR_RECORD_OPENED`] (0x0073C2AD) goes to the module
-/// at once, created by it, object 0 that creature (`SetObject(0, …)` 0x0073C2B7, `DeliverNow` 0x0073C2D1): the same
-/// event the arrows send with the record up ([`char_record_opened`]). The rest of the show (the paperdoll made anew,
-/// refreshed with the creature, bound to the movie, mode 0) is the app's paperdoll (ui/paperdoll.rs, ui/stage.rs).
+/// apart from the controlled one, else the controlled creature. `EVENT_TYPE_CHAR_RECORD_OPENED` (0x0073C2AD) goes to
+/// the module at once, created by it, object 0 that creature (`SetObject(0, …)` 0x0073C2B7, `DeliverNow` 0x0073C2D1):
+/// the same event the arrows send with the record up ([`char_record_opened`]). The rest of the show (the paperdoll
+/// made anew, refreshed with the creature, bound to the movie, mode 0) is the app's paperdoll (ui/paperdoll.rs,
+/// ui/stage.rs).
 pub fn gui_character_record_on_show(world: &World, selected_char: Option<u32>) -> crate::scripting::events::EventData {
     let selected = selected_char.unwrap_or_else(|| crate::game::party::selection::controlled(world.party_state()));
     let module = world.module();
-    let mut event = crate::scripting::events::EventData::new(CHAR_RECORD_OPENED);
-    event.creator = module;
-    event.target = module;
-    event.data.set_objects(vec![selected]);
-    event
+    crate::scripting::event_types::char_record_opened::on_show(module, selected)
 }
 
 #[cfg(test)]

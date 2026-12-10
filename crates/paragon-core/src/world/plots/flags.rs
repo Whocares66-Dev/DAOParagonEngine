@@ -29,9 +29,9 @@ use crate::world::plots::plot::{FlagKind, PlotData};
 use crate::world::plots::told;
 
 /// script.ldf's `EVENT_TYPE_SET_PLOT`: what a plot script hears for a set.
-pub const SET_PLOT: i32 = 27;
+pub const SET_PLOT: i32 = crate::scripting::event_types::plot_flag::SET_PLOT;
 /// script.ldf's `EVENT_TYPE_GET_PLOT`: what a plot script hears for a read.
-pub const GET_PLOT: i32 = 28;
+pub const GET_PLOT: i32 = crate::scripting::event_types::plot_flag::GET_PLOT;
 
 /// How deep plot scripts may ask one another. The exe has no bound: a script asking its own defined flag with the
 /// script called would overflow the stack (script.ldf warns of it). Past this depth a plot script is not run and
@@ -131,14 +131,21 @@ fn run_plot_script(
     if game.world.get(caller).is_none() {
         return true;
     }
-    let mut event = EventData::new(kind);
-    event.creator = caller;
-    event.data.set_strings(vec![plot.guid.clone(), plot.resref.clone()]);
     let defined = FlagKind::of(flag) == FlagKind::Defined;
-    event
-        .data
-        .set_ints(vec![0, flag, value.into(), old.into(), defined.into(), plot.entry_type]);
-    event.data.set_objects(vec![owner]);
+    let event = crate::scripting::event_types::plot_flag::plot_script(
+        crate::scripting::event_types::plot_flag::PlotScriptArgs {
+            kind,
+            caller,
+            guid: &plot.guid,
+            resref: &plot.resref,
+            flag,
+            value,
+            old,
+            defined,
+            entry_type: plot.entry_type,
+            owner,
+        },
+    );
     game.world.plot_depth_mut().0 += 1;
     let answer = run_for_answer(game, &plot.script, caller, event);
     game.world.plot_depth_mut().0 -= 1;

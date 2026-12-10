@@ -30,19 +30,24 @@
 use crate::game::Game;
 use crate::gui::GameMode;
 use crate::scripting::delivery;
+use crate::scripting::event_types::world_map as world_map_events;
 use crate::scripting::events::EventData;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::worldmap::WorldMap;
 
 /// script.ldf's `EVENT_TYPE_WORLD_MAP_CLOSED`.
-pub(super) const WORLD_MAP_CLOSED: i32 = 75;
+#[cfg(test)]
+pub(super) const WORLD_MAP_CLOSED: i32 = world_map_events::CLOSED;
 /// script.ldf's `EVENT_TYPE_BEGIN_TRAVEL`.
-pub(super) const BEGIN_TRAVEL: i32 = 91;
+#[cfg(test)]
+pub(super) const BEGIN_TRAVEL: i32 = world_map_events::BEGIN_TRAVEL;
 /// script.ldf's `EVENT_TYPE_WORLDMAP_PRETRANSITION`.
-pub(super) const PRE_TRANSITION: i32 = 92;
+#[cfg(test)]
+pub(super) const PRE_TRANSITION: i32 = world_map_events::PRE_TRANSITION;
 /// script.ldf's `EVENT_TYPE_WORLDMAP_POSTTRANSITION`.
-pub(super) const POST_TRANSITION: i32 = 103;
+#[cfg(test)]
+pub(super) const POST_TRANSITION: i32 = world_map_events::POST_TRANSITION;
 
 /// Where a journey stands (`GUITravelStatus`, `WorldMap` +0xA8), as the movie reads it: 0, 1 or 2. The engine's three
 /// writers set no other value (0x00700990, 0x00700A60, 0x00700610), and a save does not keep it.
@@ -146,8 +151,7 @@ impl World {
             return;
         }
         let module = self.module();
-        let mut event = EventData::new(POST_TRANSITION);
-        event.target = module;
+        let event = world_map_events::post_transition(module);
         self.deliver_now(module, event, None);
     }
 
@@ -180,20 +184,16 @@ impl World {
         let from = wm.first_pin_of_area(map_id, from_area);
         let from_pin = from.and_then(|id| wm.pin(id));
         // `RaiseBeginTravelEvent` 0x007006F0 stores only the target (0x0070076A): the creator stays invalid.
-        let mut event = EventData::new(BEGIN_TRAVEL);
-        event.creator = OBJECT_INVALID;
-        event.target = self.module();
-        event.data.set_strings(vec![
-            from_pin.map_or_else(String::new, |p| p.area().to_owned()),
-            destination.area().to_owned(),
-            destination.waypoint().to_owned(),
-        ]);
-        event.data.set_ints(vec![
-            from_pin.map_or(0, crate::world::worldmap::Pin::terrain),
-            destination.terrain(),
-            wm.map(destination.map()).map_or(0, |m| m.kind),
-        ]);
-        event.data.set_objects(vec![from.unwrap_or(OBJECT_INVALID)]);
+        let event = world_map_events::begin_travel(world_map_events::BeginTravelArgs {
+            module: self.module(),
+            from_area: from_pin.map_or_else(String::new, |p| p.area().to_owned()),
+            to_area: destination.area().to_owned(),
+            to_waypoint: destination.waypoint().to_owned(),
+            from_terrain: from_pin.map_or(0, crate::world::worldmap::Pin::terrain),
+            to_terrain: destination.terrain(),
+            map_kind: wm.map(destination.map()).map_or(0, |m| m.kind),
+            from_pin: from.unwrap_or(OBJECT_INVALID),
+        });
         self.world_map_mut().last_clicked_pin = index as u32;
         Some(event)
     }
@@ -233,11 +233,7 @@ impl World {
         map.close_screen();
         map.load_hold.forget_movie();
         let module = self.module();
-        let mut event = EventData::new(WORLD_MAP_CLOSED);
-        event.creator = module;
-        event.target = module;
-        event.data.set_ints(vec![kind]);
-        event
+        world_map_events::closed(module, kind)
     }
 }
 
@@ -261,9 +257,7 @@ pub fn world_map_travel(game: &mut Game<'_>, from_area: &str, index: usize) -> b
 pub fn world_map_pre_transition(game: &mut Game<'_>) -> bool {
     if game.world.begin_transition() {
         let module = game.world.module();
-        let mut event = EventData::new(PRE_TRANSITION);
-        event.creator = OBJECT_INVALID;
-        event.target = module;
+        let event = world_map_events::pre_transition(module);
         delivery::through_functions(game, |f| f.run_event_script(module, event));
     }
     true

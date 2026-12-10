@@ -92,10 +92,7 @@ impl World {
         if !SAVED_PLAIN_EVENTS.contains(&id) {
             return false; // CAIEvent::ReadFromSave, the switch at 0x0079C0F0: deleted at 0x0064ABBF
         }
-        let mut event = EventData::new(id);
-        event.creator = caller;
-        event.target = target;
-        event.plain = Some(id);
+        let event = crate::scripting::event_types::plain::restored(id, caller, target);
         // As `AIMaster::Load` (0x0064AAD0) appends each event it reads (`AIEventList::PushBack`, the CALL at
         // 0x0064ABD9).
         self.queue_restored(

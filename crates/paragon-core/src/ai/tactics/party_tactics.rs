@@ -29,7 +29,7 @@ pub const ROWS_AT_FIRST: usize = 4;
 /// The custom preset slots a new object has (`NumCustomSlots`, 3 at 0x007B1203).
 pub const CUSTOM_SLOTS: usize = 3;
 /// script.ldf's `EVENT_TYPE_LOAD_TACTICS_PRESET`: the event the creature's script writes a predefined preset's rows on.
-pub const LOAD_TACTICS_PRESET: i32 = 83;
+pub const LOAD_TACTICS_PRESET: i32 = crate::scripting::event_types::load_tactics_preset::KIND;
 
 /// Where the rows came from (`PresetType` +0xD4; a script or a save sees 0, 1 and 2). The game writes no other value:
 /// the constructor, the preset loads (0x007AE4B0, 0x007ADB40) and the preset save (0x007AE780) write only these.
@@ -255,11 +255,8 @@ impl PartyTactics {
         for row in &mut t.rows {
             row.reset();
         }
-        let mut event = crate::scripting::events::EventData::new(LOAD_TACTICS_PRESET);
         // The creator alone is set (0x007ADC4E); the delivery makes the creature the event's target (0x007ADC8F).
-        event.creator = creature;
-        event.data.set_objects(vec![creature]);
-        event.data.set_ints(vec![id]);
+        let event = crate::scripting::event_types::load_tactics_preset::set_preset_id(creature, id);
         if let Err(error) = delivery::run_on_object(game, creature, event) {
             game.print(format!("LOAD_TACTICS_PRESET of {creature}: {error}"));
         }

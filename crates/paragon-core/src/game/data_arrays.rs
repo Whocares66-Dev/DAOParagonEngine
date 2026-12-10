@@ -243,6 +243,9 @@ pub struct Flag(usize);
 /// An object's place: what `GetObject` (0x00A5A2B0) reads, -1 past the end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Object(usize);
+/// A string's place: what `GetString` (0x00A5A2E0) reads, the empty string past the end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Text(usize);
 /// A vector's place: what `GetVector` (0x00A59F10) reads, the zero vector past the end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Vector(usize);
@@ -276,6 +279,11 @@ impl Flag {
     }
 }
 impl Object {
+    pub(crate) const fn at(index: usize) -> Self {
+        Self(index)
+    }
+}
+impl Text {
     pub(crate) const fn at(index: usize) -> Self {
         Self(index)
     }
@@ -331,6 +339,16 @@ impl Slot for Object {
     }
     fn set(self, block: &mut DataArrays, value: u32) {
         put(&mut block.0.objects, self.0, 0, value);
+    }
+}
+
+impl Slot for Text {
+    type Value = String;
+    fn get(self, block: &DataArrays) -> String {
+        block.0.strings.get(self.0).cloned().unwrap_or_default()
+    }
+    fn set(self, block: &mut DataArrays, value: String) {
+        put(&mut block.0.strings, self.0, String::new(), value);
     }
 }
 

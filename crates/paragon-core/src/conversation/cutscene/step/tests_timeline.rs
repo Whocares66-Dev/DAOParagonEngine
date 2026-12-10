@@ -1,6 +1,7 @@
 use super::super::action_update::SHAKE_MOVES;
 use super::super::{
-    Actor, ActorState, Ctx, Host, Link, PlayerState, advance, remove_animations_not_covering, update_between_categories,
+    Actor, ActorState, Ctx, Host, Link, PlayerState, StepPositions, advance, remove_animations_not_covering,
+    step_substeps, update_between_categories,
 };
 use super::{FLAT, Noisy, Still, Travel, action, actor, gad_clip, near, placed, same_turn};
 use crate::conversation::cutscene::actions::ActionKind;
@@ -8,7 +9,7 @@ use crate::conversation::cutscene::actor::{camera_target_turn, get_stage_local_o
 use crate::conversation::cutscene::actor_gads::Extended;
 use crate::conversation::cutscene::actor_realign::Realign;
 use crate::conversation::cutscene::follower_ani_hack::PoseTimer;
-use crate::conversation::cutscene::tests_support::{NOWHERE, cut};
+use crate::conversation::cutscene::tests_support::{FakeHost, NOWHERE, cut};
 use crate::conversation::cutscene::{OFFSET_FADE, euler};
 use crate::math::{Quat, Vec3};
 
@@ -690,4 +691,167 @@ fn actor_advance_0x007da1e0_marks_only_the_updated_actions() {
     assert_eq!(state.updated, [0].into_iter().collect());
     advance_at(&actors, &host, 3.0, true, &mut state);
     assert_eq!(state.updated, [0, 1].into_iter().collect());
+}
+
+/// Multi-substep host: every curve returns `time`, and `room_at` encodes the integer X+Y+Z coordinate.
+struct RampAndRooms;
+
+impl FakeHost for RampAndRooms {
+    fn value(&self, _actor: usize, _action: usize, curve: usize, time: f32) -> f32 {
+        // Curve 0/1/2 = X/Y/Z. Use `time` for each axis; for actor 2's flat-Z test, handled by custom host below.
+        let _ = curve;
+        time
+    }
+
+    fn room_at(&self, place: Vec3) -> Option<i32> {
+        Some((place.x.round() as i32) * 100 + (place.y.round() as i32) * 10 + (place.z.round() as i32))
+    }
+}
+
+/// `CutscenePlayer::Step` (0x007DD4C0) over multiple substeps: actors run in `order`, the later actor's active camera
+/// stands, and a later actor in the same substep observes an earlier actor's newly updated position.
+#[test]
+fn step_substeps_respects_actor_order_and_same_substep_position_visibility() {
+    let mut cam_cut = action(ActionKind::MakeActiveCamera, 10, 2.0, 2.0);
+    cam_cut.actor = 10;
+    let mut target_cut = action(ActionKind::MakeActiveCamera, 10, 2.0, 2.0);
+    target_cut.actor = 20;
+
+    let camera = Actor {
+        camera_target: Some(20),
+        origin_position: Vec3::new(0.0, 0.0, 0.0),
+        ..actor(10, vec![cam_cut])
+    };
+    let target = actor(20, vec![action(ActionKind::MoveSpline, 10, 0.0, 5.0), target_cut]);
+    let actors = [camera, target];
+    let ctx = cut(&actors, &RampAndRooms);
+
+    // Order [1, 0]: target advances before camera in each substep, so camera wins MakeActiveCamera at t=2.0
+    // and aims at target's t=2.0 position (2, 2, 2) within the same substep.
+    let mut states_target_first = vec![ActorState::default(), ActorState::default()];
+    let mut player_target_first = PlayerState::default();
+    let mut positions = StepPositions::default();
+    step_substeps(
+        &ctx,
+        &[1, 0],
+        &[1.0, 2.0],
+        true,
+        &mut positions,
+        &mut states_target_first,
+        &mut player_target_first,
+    );
+    assert_eq!(player_target_first.camera_id, Some(10));
+    let expected_at_2 = camera_target_turn(Vec3::ZERO, Vec3::new(2.0, 2.0, 2.0), Quat::IDENTITY);
+    assert!(
+        same_turn(states_target_first[0].orientation.expect("aimed"), expected_at_2),
+        "camera after target sees target's new position at t=2.0"
+    );
+
+    // Order [0, 1]: camera advances before target, so target wins MakeActiveCamera at t=2.0 and camera at t=2.0
+    // still sees target's position from the earlier substep t=1.0 (1, 1, 1).
+    let mut states_cam_first = vec![ActorState::default(), ActorState::default()];
+    let mut player_cam_first = PlayerState::default();
+    step_substeps(
+        &ctx,
+        &[0, 1],
+        &[1.0, 2.0],
+        true,
+        &mut positions,
+        &mut states_cam_first,
+        &mut player_cam_first,
+    );
+    assert_eq!(player_cam_first.camera_id, Some(20));
+    let expected_at_1 = camera_target_turn(Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0), Quat::IDENTITY);
+    assert!(
+        same_turn(states_cam_first[0].orientation.expect("aimed"), expected_at_1),
+        "camera before target sees target's previous-substep position at t=1.0"
+    );
+}
+
+/// The room pass (0x007DD770) and pre-step realign reset in `step_substeps`:
+/// - drawn actors with no room yet get their room even without moving;
+/// - drawn actors with an existing room refresh it only when moved past `ROOM_MOVE_EPSILON` on all 3 axes;
+/// - undrawn actors are never given a room;
+/// - every actor's `realign.applied` flag is cleared at the start of the step.
+#[test]
+fn step_substeps_updates_rooms_for_drawn_actors_and_clears_realign_applied() {
+    struct AxisMove;
+    impl FakeHost for AxisMove {
+        fn value(&self, actor: usize, _action: usize, curve: usize, time: f32) -> f32 {
+            match actor {
+                // Actor 1 moves along X, Y, Z to (2, 2, 2).
+                1 => time,
+                // Actor 2 moves along X and Y only (Z stays 0), so its room must stay unchanged.
+                2 if curve < 2 => time,
+                // Actor 3 (undrawn) moves along all axes, but stays without a room.
+                3 => time,
+                _ => 0.0,
+            }
+        }
+        fn room_at(&self, place: Vec3) -> Option<i32> {
+            Some((place.x.round() as i32) * 100 + (place.y.round() as i32) * 10 + (place.z.round() as i32))
+        }
+    }
+
+    let actors = [
+        Actor {
+            origin_position: Vec3::new(1.0, 0.0, 0.0),
+            ..actor(1, vec![])
+        },
+        actor(2, vec![action(ActionKind::MoveSpline, 10, 0.0, 5.0)]),
+        actor(3, vec![action(ActionKind::MoveSpline, 10, 0.0, 5.0)]),
+        actor(4, vec![action(ActionKind::MoveSpline, 10, 0.0, 5.0)]),
+    ];
+    let drawn = [true, true, true, false];
+    let ctx = Ctx {
+        drawn: &drawn,
+        ..cut(&actors, &AxisMove)
+    };
+    let mut states = vec![
+        ActorState {
+            room: None,
+            realign: Realign {
+                applied: true,
+                ..Realign::default()
+            },
+            ..ActorState::default()
+        },
+        ActorState {
+            room: Some(7),
+            ..ActorState::default()
+        },
+        ActorState {
+            room: Some(9),
+            ..ActorState::default()
+        },
+        ActorState {
+            room: None,
+            ..ActorState::default()
+        },
+    ];
+    let mut player = PlayerState::default();
+    let mut positions = StepPositions::default();
+    step_substeps(
+        &ctx,
+        &[0, 1, 2, 3],
+        &[1.0, 2.0],
+        true,
+        &mut positions,
+        &mut states,
+        &mut player,
+    );
+
+    assert!(!states[0].realign.applied, "pre-step realign.step() clears applied");
+    assert_eq!(states[0].room, Some(100), "drawn actor with no room gets initial room");
+    assert_eq!(
+        states[1].room,
+        Some(222),
+        "drawn actor moving on all 3 axes refreshes room"
+    );
+    assert_eq!(
+        states[2].room,
+        Some(9),
+        "drawn actor staying flat on Z keeps existing room"
+    );
+    assert_eq!(states[3].room, None, "undrawn actor is skipped by room pass");
 }

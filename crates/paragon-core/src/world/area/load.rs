@@ -1,6 +1,7 @@
 //! Area arrival and the area and module load events.
 
 use crate::rendering::frame_effects::FrameEffects;
+use crate::scripting::event_types::{area_load as area_load_events, module_load as module_load_events};
 use crate::scripting::events::EventData;
 use crate::world::World;
 use crate::world::state::object::Object;
@@ -37,7 +38,7 @@ pub fn arrive(world: &mut World, area: u32) -> bool {
 
 /// script.ldf's `EVENT_TYPE_AREALOAD_SPECIAL`: `CCArea::RaiseAreaLoadSpecialEvent`'s `ADD ECX, 0x28` (0x0067F24D), one
 /// more after a saved game's load (AREALOADSAVE_SPECIAL).
-pub const AREALOAD_SPECIAL: i32 = 0x28;
+pub const AREALOAD_SPECIAL: i32 = area_load_events::SPECIAL;
 
 /// `CCArea::RaiseAreaLoadSpecialEvent` (0x0067F1C0), the area load's step 3: the event the area's script runs at once,
 /// AREALOAD_SPECIAL (40), or AREALOADSAVE_SPECIAL (41) after a saved game's load (`SETNZ` on the saved flag and `ADD
@@ -50,21 +51,18 @@ pub const AREALOAD_SPECIAL: i32 = 0x28;
 /// it to the host to run so, inside the step. Its null-player test (0x0067F1EC) is never taken: that one caller passes
 /// the client's player, which the load always has.
 pub fn area_load_special_event(world: &World, saved: bool) -> EventData {
-    let mut e = EventData::new(AREALOAD_SPECIAL + i32::from(saved)); // MOV [ESI+0x20], ECX at 0x0067F252
     let controlled = crate::game::party::selection::controlled(world.party_state());
-    if world.get(controlled).is_some() {
-        e.creator = controlled; // MOV [ESI+0x24], EAX at 0x0067F25F
-    }
-    e
+    let creator = world.get(controlled).map(|_| controlled);
+    area_load_events::special(saved, creator)
 }
 
 /// script.ldf's `EVENT_TYPE_AREALOAD_PRELOADEXIT`: the area load's step 4, `LEA ECX, [ECX*0x4 + 0x26]` (0x006C90CA).
-pub const AREALOAD_PRELOADEXIT: i32 = 0x26;
+pub const AREALOAD_PRELOADEXIT: i32 = area_load_events::PRELOADEXIT;
 /// script.ldf's `EVENT_TYPE_AREALOAD_POSTLOADEXIT`: the area load's step 8, `LEA ECX, [ECX*0x4 + 0x27]` (0x006C92D9).
-pub const AREALOAD_POSTLOADEXIT: i32 = 0x27;
+pub const AREALOAD_POSTLOADEXIT: i32 = area_load_events::POSTLOADEXIT;
 /// The saved flag's scale in the types of steps 4 and 8, the `*0x4` of 0x006C90CA and 0x006C92D9: 42
 /// (`EVENT_TYPE_AREALOADSAVE_PRELOADEXIT`) and 43 (`EVENT_TYPE_AREALOADSAVE_POSTLOADEXIT`) after a saved game's load.
-pub const SAVED_LOAD_STEP: i32 = 4;
+pub const SAVED_LOAD_STEP: i32 = area_load_events::SAVED_STEP;
 
 /// `GameModeLoading::AreaLoadSteps` (0x006C8EF0), the loading mode's routine of the kind 6 (`GameModeLoading::Update`
 /// 0x006C9680, the CALL at 0x006C9705): the steps an area's load ends with, one a frame by the state's +0x74 (step 6
@@ -122,9 +120,7 @@ pub fn area_load_steps(world: &mut World, saved: bool, run_now: &mut dyn FnMut(&
         run_now(world, area, special); // step 3, CALL 0x0067F1C0 at 0x006C9030
         let saved_step = SAVED_LOAD_STEP * i32::from(saved);
         for kind in [AREALOAD_PRELOADEXIT + saved_step, AREALOAD_POSTLOADEXIT + saved_step] {
-            let mut e = EventData::new(kind); // MOV [EDI+0x20], ECX at 0x006C90D1 and 0x006C92E0
-            // MOV [EDI+0x24], EAX at 0x006C90DC and 0x006C92EB
-            e.creator = crate::game::party::selection::controlled(world.party_state());
+            let e = area_load_events::load_step(kind, crate::game::party::selection::controlled(world.party_state()));
             // AddEventDeltaTime(0, 0, ...): a queued event, which the load's own drains deliver.
             world.add_event_now(area, e); // CALL 0x0064ACE0 at 0x006C9110 (step 4) and 0x006C9320 (step 8)
         }
@@ -143,11 +139,11 @@ pub fn area_load_steps(world: &mut World, saved: bool, run_now: &mut dyn FnMut(&
 }
 
 /// script.ldf's `EVENT_TYPE_MODULE_LOAD`: `CCModule::Load` builds it with 0x14 (0x006055FE's block).
-pub const MODULE_LOAD: i32 = 20;
+pub const MODULE_LOAD: i32 = module_load_events::LOAD;
 /// script.ldf's `EVENT_TYPE_MODULE_START`: `CCModule::Load` builds it with 0x13 (0x006056F8's block).
-pub const MODULE_START: i32 = 19;
+pub const MODULE_START: i32 = module_load_events::START;
 /// script.ldf's `EVENT_TYPE_MODULE_GETCHARSTAGE`: `CCModule::Load` builds it with 0x3F (0x0060576A's block).
-pub const MODULE_GETCHARSTAGE: i32 = 63;
+pub const MODULE_GETCHARSTAGE: i32 = module_load_events::GETCHARSTAGE;
 
 /// The module's load, as `CCModule::Load` (0x00605430) raises it (DAOLib dev/LOAD_EVENTS.md): MODULE_LOAD (20) and, for
 /// a new game (`ReadFromSave` false), MODULE_START (19), each queued to the module (`AddEventDeltaTime`) only where the
@@ -177,13 +173,11 @@ pub fn send_module_events(world: &mut World, from_save: bool) -> EventData {
         if off(world, kind) {
             continue;
         }
-        let e = EventData::new(kind);
+        let e = module_load_events::queued(kind);
         // AddEventDeltaTime(0, 0, module, module, 10, event): CALL 0x0064ACE0 at 0x00605653 (20) and 0x0060574D (19).
         world.add_event_now_by(module, module, e);
     }
-    let mut stage = EventData::new(MODULE_GETCHARSTAGE);
-    (stage.creator, stage.target) = (module, module);
-    stage
+    module_load_events::get_char_stage(module)
 }
 
 /// The shared character stage's default area name, `Load::s_defaultCharStageName` (0x00C35E00).

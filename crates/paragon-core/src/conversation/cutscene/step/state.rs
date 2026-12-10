@@ -199,6 +199,9 @@ pub trait Host {
     /// `TraceGroundHeight` (0x007D8EB0): the highest accepted hit of the physics scene's ray down from `range` above
     /// the place; none where nothing accepted is met or the area has no scene.
     fn trace_ground_height(&self, place: Vec3, range: f32) -> Option<f32>;
+    /// `CCArea::RoomAt` (0x0067B3A0) for [`super::step_update_room`]: the room id at `place`, or none where the area
+    /// has no ground scene.
+    fn room_at(&self, place: Vec3) -> Option<i32>;
     /// Whether the cut has a stage file (`ActionJumpToPlace::Update`'s buffer test, 0x007DC74B to 0x007DC76E).
     fn has_stage_file(&self) -> bool;
     /// A place of the stage file by its tag: its position and its turn as stored.
@@ -230,6 +233,9 @@ pub struct Ctx<'a> {
     pub light_occlusion: bool,
     /// Whether each actor has a look-at (`GetLookAt` 0x007CF730: a creature or a figure drawn).
     pub has_look_at: &'a [bool],
+    /// Whether each actor has a drawn entity or model (`GetEntity` 0x007CF410 / `GetModelHandle` 0x007D0640), used by
+    /// the room pass ([`super::step_update_room`]).
+    pub drawn: &'a [bool],
     /// Whether each actor drives a creature of the area (its mapping tag found), not a figure of its own.
     pub mapped: &'a [bool],
     /// Each actor's transition clip's length where its model has an animation tree to find it in
@@ -245,4 +251,12 @@ impl Ctx<'_> {
     pub(super) fn sample(&self, a: usize, n: usize, curve: usize, t: f32) -> f32 {
         self.host.value(a, n, curve, t)
     }
+}
+
+/// Reusable scratch storage for [`super::step_substeps`]: each actor's pre-step position (for the room pass) and
+/// live position across substeps (so later actors observe earlier actors' movement within the same substep).
+#[derive(Default)]
+pub struct StepPositions {
+    pub(super) before: Vec<Vec3>,
+    pub(super) current: Vec<Option<Vec3>>,
 }

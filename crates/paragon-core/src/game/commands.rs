@@ -59,7 +59,7 @@ pub(crate) const EQUIP_ITEM: i32 = 29;
 pub(crate) const UNEQUIP_ITEM: i32 = 30;
 
 /// script.ldf's `EVENT_TYPE_COMMAND_COMPLETE`.
-pub const COMMAND_COMPLETE: i32 = 36;
+pub const COMMAND_COMPLETE: i32 = crate::scripting::event_types::command_complete::KIND;
 /// script.ldf's `COMMAND_FAILED_PATH_ACTION_REQUIRED`: the move's path search answered 6, a door in the way.
 pub const PATH_ACTION_REQUIRED: i32 = -9;
 /// script.ldf's `COMMAND_SUCCESSFUL`, `COMMAND_FAILED_COMMAND_CLEARED`.
@@ -321,7 +321,7 @@ pub const FLAG_PLAYER: usize = 6;
 /// asked: a retarget to the spot it already has searches again.
 pub(crate) const FLAG_REGOAL: usize = 3;
 /// script.ldf's `EVENT_TYPE_PLAYER_COMMAND_ADDED` (0x5E): a player's order queued (`World::add_command`).
-pub const PLAYER_COMMAND_ADDED: i32 = 94;
+pub const PLAYER_COMMAND_ADDED: i32 = crate::scripting::event_types::player_command_added::KIND;
 /// CommandMoveToLocation's flag 10, bDeactivateAtEnd (0x0066F080, lib-agent-2's reading): popped only
 /// when the call passes more than 2 arguments, which a compiled call always does here (the
 /// machine checks each call's count against script.ldf's 3).

@@ -56,7 +56,8 @@ pub enum Removal {
 }
 
 /// script.ldf's `EVENT_TYPE_ABILITY_ACQUIRED`.
-pub(crate) const ABILITY_ACQUIRED: i32 = 73;
+#[cfg(test)]
+pub(crate) const ABILITY_ACQUIRED: i32 = crate::scripting::event_types::ability_acquired::KIND;
 
 /// The event's first int for an ability given (`AddAbility` passes 1) and one taken (`RemoveAbility` passes -1).
 pub(crate) const ACQUIRED: i32 = 1;
@@ -66,11 +67,7 @@ pub(crate) const LOST: i32 = -1;
 /// queued to the creature with no delay (`AIMaster::AddEventDeltaTime` 0x0064ACE0), its creator and target the
 /// creature, objects the creature and the item, ints `sign` and the ability.
 fn queue_ability_acquired(world: &mut World, creature: u32, ability: i32, item: u32, sign: i32) {
-    let mut event = crate::scripting::events::EventData::new(ABILITY_ACQUIRED);
-    event.creator = creature;
-    event.target = creature;
-    event.data.set_objects(vec![creature, item]);
-    event.data.set_ints(vec![sign, ability]);
+    let event = crate::scripting::event_types::ability_acquired::item_ability(creature, sign, ability, item);
     world.add_event_now(event.target, event);
 }
 

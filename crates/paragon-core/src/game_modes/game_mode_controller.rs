@@ -90,14 +90,7 @@ pub fn publish_switch(world: &mut bevy_ecs::world::World, switch: Switch) {
 
 /// Builds a module-to-module script event with object and integer payloads.
 pub(super) fn module_event(module: u32, kind: i32, objects: Vec<u32>, ints: Vec<i32>) -> EventData {
-    let mut e = EventData::new(kind);
-    e.creator = module;
-    e.target = module;
-    e.data.set_objects(objects);
-    if !ints.is_empty() {
-        e.data.set_ints(ints);
-    }
-    e
+    crate::scripting::event_types::module_event::module_event(module, kind, objects, ints)
 }
 
 /// The cuts the scripts asked to load (LoadCutscene, [`World::ask_cutscene`]), each its name and its pairs of a tag and

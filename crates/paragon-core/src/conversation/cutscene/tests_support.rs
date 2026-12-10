@@ -90,6 +90,9 @@ pub(crate) trait FakeHost {
     fn trace_ground_height(&self, _place: Vec3, _range: f32) -> Option<f32> {
         None
     }
+    fn room_at(&self, _place: Vec3) -> Option<i32> {
+        None
+    }
     fn has_stage_file(&self) -> bool {
         false
     }
@@ -116,6 +119,9 @@ impl<T: FakeHost> Host for T {
     }
     fn trace_ground_height(&self, place: Vec3, range: f32) -> Option<f32> {
         FakeHost::trace_ground_height(self, place, range)
+    }
+    fn room_at(&self, place: Vec3) -> Option<i32> {
+        FakeHost::room_at(self, place)
     }
     fn has_stage_file(&self) -> bool {
         FakeHost::has_stage_file(self)
@@ -157,6 +163,7 @@ pub(crate) fn cut<'a>(actors: &'a [Actor], host: &'a dyn Host) -> Ctx<'a> {
         grid: None,
         light_occlusion: false,
         has_look_at: &NO_FLAGS,
+        drawn: &NO_FLAGS,
         mapped: &NO_FLAGS,
         transition_clip: &NO_CLIPS,
         bound_at: &NOT_BOUND,

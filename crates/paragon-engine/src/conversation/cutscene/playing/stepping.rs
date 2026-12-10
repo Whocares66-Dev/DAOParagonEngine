@@ -20,13 +20,7 @@ pub(in super::super) struct StepBuffers {
     transition_clip: Vec<Option<f32>>,
     bound_at: Vec<Option<(CoreVec3, CoreQuat)>>,
     gad: GadKeys,
-    positions: StepPositions,
-}
-
-#[derive(Default)]
-pub(in super::super) struct StepPositions {
-    before: Vec<CoreVec3>,
-    current: Vec<Option<CoreVec3>>,
+    positions: step::StepPositions,
 }
 
 /// The host's answers to the step (core's `cutscene::step::Host`): the file's own samplers through the shim, the stage
@@ -99,6 +93,10 @@ impl step::Host for StepHost<'_> {
         self.ground
             .as_ref()
             .and_then(|ground| ground.trace_ground_height(place.to_array(), range))
+    }
+
+    fn room_at(&self, place: paragon_core::math::Vec3) -> Option<i32> {
+        self.ground.as_ref().map(|ground| ground.room_at(place.to_array()))
     }
 
     fn has_stage_file(&self) -> bool {
@@ -189,41 +187,7 @@ impl Playing {
             offset: self.offset.core(),
         };
         self.with_step_ctx(random, |ctx, host, actors, positions| {
-            // `Step` keeps where each actor stands before its times (+0xD0, 0x007DD59D), for the room pass at its end.
-            positions.before.clear();
-            positions.current.clear();
-            for (a, acted) in actors.iter().enumerate() {
-                positions.before.push(step::get_position(ctx, a, &acted.state));
-                positions.current.push(acted.position);
-            }
-            // `Step` clears each actor's applied-look flag before its times (0x007DD4C0, the store of +0x162 at the
-            // head of the function).
-            for acted in actors.iter_mut() {
-                acted.realign.step();
-            }
-            // Each time, the actors in the player's sorted list (`Step` 0x007DD4C0 over +0x1CC, sorted at 0x007E3F45):
-            // the later one's camera, subtitle and fog stand.
-            for &time in &times {
-                for &a in host.order {
-                    step::advance(
-                        ctx,
-                        a,
-                        time,
-                        play_all,
-                        &positions.current,
-                        &mut actors[a].state,
-                        &mut player,
-                    );
-                    // Later actors see this actor's new position, including within the same substep.
-                    positions.current[a] = actors[a].position;
-                }
-            }
-            // The room pass (0x007DD770): each actor's room found again where it has none or the step moved it.
-            for &a in host.order {
-                let drawn = actors[a].entity.is_some();
-                let room_at = |at: paragon_core::math::Vec3| host.ground.as_ref().map(|g| g.room_at(at.to_array()));
-                step::step_update_room(ctx, a, positions.before[a], drawn, room_at, &mut actors[a].state);
-            }
+            step::step_substeps(ctx, host.order, &times, play_all, positions, actors, &mut player);
         });
         self.camera_id = player.camera_id;
         self.fog_action = player.fog;
@@ -238,7 +202,7 @@ impl Playing {
     pub(in super::super) fn with_step_ctx<R>(
         &mut self,
         random: &Cell<paragon_core::random::Randoms>,
-        f: impl FnOnce(&step::Ctx, &StepHost, &mut [Acted], &mut StepPositions) -> R,
+        f: impl FnOnce(&step::Ctx, &StepHost, &mut [Acted], &mut step::StepPositions) -> R,
     ) -> R {
         let stage = self.stage();
         let plain = self.plain.get_or_insert_with(|| plain_actors(&self.cut, &self.actors));
@@ -296,6 +260,7 @@ impl Playing {
             grid: grid.as_deref(),
             light_occlusion: self.cut.light_occlusion,
             has_look_at: &buffers.has_look_at,
+            drawn: &buffers.has_look_at,
             mapped: &buffers.mapped,
             transition_clip: &buffers.transition_clip,
             bound_at: &buffers.bound_at,

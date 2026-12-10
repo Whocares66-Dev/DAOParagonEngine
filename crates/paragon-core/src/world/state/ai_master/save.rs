@@ -134,7 +134,7 @@ impl World {
                 continue; // CAIEvent::ReadFromSave answers false: deleted at 0x0064ABCD
             }
             let ReadScriptEvent { event, script } = record.data.unwrap_or_else(|| ReadScriptEvent {
-                event: EventData::new(0),
+                event: crate::scripting::event_types::plain::empty(),
                 script: None,
             });
             let queued = Queued { at, event, script };

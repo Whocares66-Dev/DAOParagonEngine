@@ -94,6 +94,18 @@ impl std::ops::DerefMut for Acted {
     }
 }
 
+impl std::borrow::Borrow<step::ActorState> for Acted {
+    fn borrow(&self) -> &step::ActorState {
+        &self.state
+    }
+}
+
+impl std::borrow::BorrowMut<step::ActorState> for Acted {
+    fn borrow_mut(&mut self) -> &mut step::ActorState {
+        &mut self.state
+    }
+}
+
 /// A clip on an actor's graph: its node, its length, and the sampler's list its flags put it in.
 #[derive(Clone, Copy)]
 pub(super) struct Clip {

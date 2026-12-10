@@ -5,7 +5,7 @@ use crate::game::Game;
 use crate::game::commands::{CommandData, SUCCESSFUL};
 use crate::math::Vec3;
 use crate::scripting::delivery;
-use crate::scripting::events::EventData;
+use crate::scripting::event_types::dialogue as dialogue_event;
 use crate::world::World;
 
 /// The least reach of a conversation's walk to an object with no interaction radius ([`talk_approach`]: max(3, PerSpace
@@ -76,7 +76,8 @@ pub(crate) fn talk_waits(world: &World, target: u32, started: &mut bool) -> Resu
 
 /// script.ldf's `EVENT_TYPE_DIALOGUE`, the type `CSSubActionHandler::Talk` (0x007A3700) gives its event (`MOV dword ptr
 /// [EAX+0x20],0x12` at 0x007A37C0).
-pub(crate) const EVENT_TYPE_DIALOGUE: i32 = 18;
+#[cfg(test)]
+pub(crate) const EVENT_TYPE_DIALOGUE: i32 = dialogue_event::KIND;
 
 /// `CSSubActionHandler::Talk` (sub-action 12, 0x007A3700), second step: EVENT_TYPE_DIALOGUE run on the target's script.
 /// The event is built on a copy of the sub-action's data (`CScriptEvent::CScriptEvent` 0x0069BB30 over
@@ -94,13 +95,14 @@ pub(crate) fn speak_to(game: &mut Game<'_>, target: u32, speaker: u32, command: 
     if game.world.get(target).is_none() || game.world.is_dead(target) {
         return crate::game::combat::attack::FAILED;
     }
-    let mut e = EventData::new(EVENT_TYPE_DIALOGUE);
-    e.target = target;
-    e.creator = speaker;
-    e.data.set_ints(command.ints.clone());
-    e.data.set_floats(command.floats.clone());
-    e.data.set_objects(command.objects.clone());
-    e.data.set_strings(command.strings.clone());
+    let e = dialogue_event::talk(
+        speaker,
+        target,
+        command.ints.clone(),
+        command.floats.clone(),
+        command.objects.clone(),
+        command.strings.clone(),
+    );
     delivery::through_functions(game, |f| f.run_event_script(target, e));
     SUCCESSFUL
 }

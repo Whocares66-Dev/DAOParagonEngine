@@ -173,6 +173,7 @@ fn undo_applied_gad_gives_the_travel_back_once() {
         grid: None,
         light_occlusion: false,
         has_look_at: &[false],
+        drawn: &[false],
         mapped: &[false],
         transition_clip: &[None],
         bound_at: &[None],

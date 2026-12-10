@@ -1,6 +1,6 @@
 use crate::game::commands::CommandData;
 use crate::scripting::commands::Functions;
-use crate::scripting::events::EventData;
+use crate::scripting::event_types::placeable_onclick;
 use crate::world::state::object::ObjectType;
 
 /// A placeable used by `user`: `Orders::UseObject` (0x007F6550), as a click gives it. Nothing for no object (`007f6578
@@ -45,13 +45,7 @@ pub fn use_order(f: &mut Functions<'_>, object: u32, user: u32, action: i32) {
         },
         false,
     );
-    let mut click = EventData::new(PLACEABLE_ONCLICK);
-    click.target = object;
-    click.creator = user;
-    click.data.set_ints(vec![action]);
+    let click = placeable_onclick::use_object(user, object, action);
     f.run_event_script(user, click);
     crate::gui::explore_actions::order_received(f, user, object);
 }
-
-/// EVENT_TYPE_PLACEABLE_ONCLICK (`Orders::UseObject` 0x007F6550 makes the event 0x4E).
-const PLACEABLE_ONCLICK: i32 = 78;

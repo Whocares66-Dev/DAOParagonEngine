@@ -1,9 +1,9 @@
 use crate::game::Game;
-use crate::scripting::events::EventData;
+use crate::scripting::event_types::codex_updated;
 
 /// The event `UpdateCodexEntry` queues to the module (the type stored at CScriptEvent +0, 0x006F45xx: 100), string 0
 /// the entry's resref, int 0 whether it was just unlocked, int 1 its name's strref and int 2 the text's.
-pub const CODEX_UPDATED_EVENT: i32 = 100;
+pub const CODEX_UPDATED_EVENT: i32 = codex_updated::KIND;
 
 /// What an update asks the host to raise.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,12 +51,7 @@ pub fn update_codex_entry(
     }
     if notify {
         let module = game.world.module();
-        let mut e = EventData::new(CODEX_UPDATED_EVENT);
-        e.creator = module;
-        e.target = module;
-        e.data.set_strings(vec![resref.to_owned()]);
-        e.data
-            .set_ints(vec![i32::from(update.was_locked), update.name as i32, text as i32]);
+        let e = codex_updated::update_entry(module, resref.to_owned(), update.was_locked, update.name, text);
         game.world.add_event_now(module, e);
     }
     Some(update)

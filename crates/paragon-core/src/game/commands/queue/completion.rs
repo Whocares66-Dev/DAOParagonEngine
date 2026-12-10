@@ -4,14 +4,15 @@ use crate::animation::sync_align;
 use crate::game::combat::melee_ring;
 use crate::game::commands::interact;
 use crate::game::commands::{
-    ATTACK, COMMAND_COMPLETE, CommandData, DEATHBLOW, EXECUTE_EFFECT, FLY, INTERACT, MOVE_TO_LOCATION, MOVE_TO_POINTS,
+    ATTACK, CommandData, DEATHBLOW, EXECUTE_EFFECT, FLY, INTERACT, MOVE_TO_LOCATION, MOVE_TO_POINTS,
     PATH_ACTION_REQUIRED, PLAY_ANIMATION, SUCCESSFUL, TURN, USE_ABILITY,
 };
 use crate::game::effects::animation;
 use crate::game::effects::death;
 use crate::game::items::can_use;
 use crate::game::party::membership;
-use crate::scripting::events::{EventData, Queued};
+use crate::scripting::event_types::command_complete;
+use crate::scripting::events::Queued;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::creature::setters;
@@ -315,17 +316,12 @@ impl World {
         if silent {
             return;
         }
-        let mut event = EventData::new(COMMAND_COMPLETE);
-        event.creator = object;
-        event.target = object;
-        event.data.set_ints(vec![kind, status, third_int]);
         let third_object = if status == PATH_ACTION_REQUIRED {
             self.path_blocker(object).unwrap_or(OBJECT_INVALID)
         } else {
             OBJECT_INVALID
         };
-        // SetObject(0, the owner) and SetObject(1, the command's object 0 when it has any, else -1).
-        event.data.set_objects(vec![object, first_object, third_object]);
+        let event = command_complete::end_shared(object, kind, status, third_int, first_object, third_object);
         if immediate {
             self.deliver_now(object, event, None); // run at once: RunEventScript, CALL 0x00698960 at 0x00743EFA
         } else {

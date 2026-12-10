@@ -5,7 +5,7 @@ use super::{
 use crate::game::combat::{hostile_to, is_creature};
 use crate::game::commands::{ATTACK, CommandData, START_CONVERSATION};
 use crate::scripting::commands::Functions;
-use crate::scripting::events::EventData;
+use crate::scripting::event_types::order_received as order_received_event;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::interact::use_order;
@@ -15,7 +15,8 @@ use crate::world::state::object::ObjectType;
 const BARS_ORDERS: i32 = 0x80;
 
 /// EVENT_TYPE_ORDER_RECEIVED (`Orders::OrderReceived` 0x007F6370 makes the event 0x5A).
-pub(crate) const ORDER_RECEIVED: i32 = 90;
+#[cfg(test)]
+pub(crate) const ORDER_RECEIVED: i32 = order_received_event::KIND;
 
 /// The creature's body bag at all, where it is still in the world, for a use of the corpse.
 fn body_bag(world: &World, creature: u32) -> Option<u32> {
@@ -131,9 +132,7 @@ pub(crate) fn attack_order(f: &mut Functions<'_>, member: u32, target: u32) {
 /// object (-1 for a move), run at once on the creature's script (`CCObject::RunEventScript`,
 /// [`Functions::run_event_script`]). No script of the game handles it (DAOLib dev/PARTY.md); an add-in's may.
 pub fn order_received(f: &mut Functions<'_>, creature: u32, object: u32) {
-    let mut received = EventData::new(super::ORDER_RECEIVED);
-    received.creator = creature;
-    received.target = object;
+    let received = order_received_event::order(creature, object);
     f.run_event_script(creature, received);
 }
 

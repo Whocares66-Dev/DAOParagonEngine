@@ -13,7 +13,7 @@ pub use labels::annotate;
 pub use video::{DisplayChange, DisplayMode, ListedMode, full_screen_mode};
 
 use self::ini::load_group_from_ini;
-use crate::scripting::events::EventData;
+use crate::scripting::event_types::options_changed;
 use crate::world::World;
 use std::collections::BTreeMap;
 
@@ -123,7 +123,8 @@ pub struct Options {
 
 /// script.ldf's `EVENT_TYPE_OPTIONS_CHANGED`: `HandleMessage_CommitOptionsMessage` builds it with 0x60 (the store into
 /// the event's type at 0x005E6BFE).
-const OPTIONS_CHANGED: i32 = 96;
+#[cfg(test)]
+const OPTIONS_CHANGED: i32 = options_changed::KIND;
 
 /// The module is told of an OK on the Options screen (`CClientOptions::HandleMessage_CommitOptionsMessage` 0x005E6B60,
 /// after the save and `ApplyChangedOptions`): with a module (`GetModule` 0x005D4FC0, tested at 0x005E6BA2), an
@@ -136,9 +137,7 @@ pub fn raise_options_changed(world: &mut World) {
     if world.get(module).is_none() {
         return;
     }
-    let mut event = EventData::new(OPTIONS_CHANGED);
-    event.creator = module;
-    event.target = module;
+    let event = options_changed::commit_options(module);
     world.add_event_now(event.target, event);
 }
 

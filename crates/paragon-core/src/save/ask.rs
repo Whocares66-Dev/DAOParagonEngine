@@ -179,7 +179,7 @@ pub fn ask_for_save(
 /// The event a save's start gives the module (`CClientExoApp::RaiseModulePresave` 0x005D6C40, from `BeginSave`
 /// 0x005D7FC0 for every kind, before the loading mode is asked for): EVENT_TYPE_MODULE_PRESAVE from the controlled
 /// creature, to the module. The script's name for type 62 is `EVENT_TYPE_MODULE_PRESAVE` (script.ldf).
-pub const MODULE_PRESAVE: i32 = 62;
+pub const MODULE_PRESAVE: i32 = crate::scripting::event_types::module_presave::KIND;
 
 /// [`MODULE_PRESAVE`] as the save's start makes it: creator the controlled creature (the event's +4), target the
 /// module; none without a controlled creature (0x005D6C73) or a module (0x005D6CCA), so a save in no game raises none.
@@ -193,10 +193,9 @@ pub fn module_presave_event(world: &World) -> Option<EventData> {
     {
         return None;
     }
-    let mut e = EventData::new(MODULE_PRESAVE);
-    e.creator = player;
-    e.target = module;
-    Some(e)
+    Some(crate::scripting::event_types::module_presave::begin_save(
+        player, module,
+    ))
 }
 
 /// The module told a save begins ([`module_presave_event`]), its script run inside the call (`AIMaster::DeliverNow`

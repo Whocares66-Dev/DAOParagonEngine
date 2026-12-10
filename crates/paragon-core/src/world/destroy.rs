@@ -7,12 +7,12 @@
 //! (`AIMaster::WriteEventQueue` 0x0064A9D0, `CAIEvent::WriteToSave` 0x0079BF10); the flag is no field of the save
 //! (`CCObject`'s load, 0x00698ED0, reads none), so a loaded object has it clear.
 
-use crate::scripting::events::EventData;
+use crate::scripting::event_types::plain;
 use crate::world::World;
 
 /// The engine event `DestroyObject` queues (`AddEventDeltaTime(.., 0xB, null)` in 0x00696A60; handler 0xB, NWN's
 /// EVENT_DESTROY_OBJECT).
-pub const DESTROY_EVENT: i32 = 0xB;
+pub const DESTROY_EVENT: i32 = plain::DESTROY;
 
 /// What `CCObject` slot 0x198 (0x00696A60) does for an object whose flag is clear: sets it and queues event 0xB to the
 /// object, from itself, `delay_ms` milliseconds from now (`AddEventDeltaTime(0, ms, ..)`,
@@ -22,10 +22,7 @@ pub fn queue(world: &mut World, id: u32, delay_ms: i32) {
     if std::mem::replace(&mut o.destroy_pending, true) {
         return;
     }
-    let mut event = EventData::new(DESTROY_EVENT);
-    event.creator = id;
-    event.target = id;
-    event.plain = Some(DESTROY_EVENT);
+    let event = plain::destroy(id);
     world.add_event_delta_time(id, 0, delay_ms, event, None);
 }
 

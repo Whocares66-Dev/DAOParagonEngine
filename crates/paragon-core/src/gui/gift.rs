@@ -3,7 +3,8 @@
 use crate::scripting::commands::Functions;
 
 /// EVENT_TYPE_GIFT_ITEM (script.ldf).
-const GIFT_ITEM: i32 = 82;
+#[cfg(test)]
+const GIFT_ITEM: i32 = crate::scripting::event_types::gift_item::KIND;
 
 /// The gift screen's give (GiftItemMessage, GameModeGUI::HandleMessage 0x00718210): an EVENT_TYPE_GIFT_ITEM (0x52, the
 /// store at 0x0071828C), the item its object 0, from the hero to the follower, and nothing else, no check of the item
@@ -14,10 +15,7 @@ const GIFT_ITEM: i32 = 82;
 /// [`crate::vm::events::dispatch`](crate::scripting::events::dispatch)), which the frame's own drain would otherwise do
 /// later.
 pub fn gift_item(f: &mut Functions<'_>, follower: u32, item: u32) {
-    let mut event = crate::scripting::events::EventData::new(GIFT_ITEM);
-    event.creator = f.game.world.hero();
-    event.target = follower;
-    event.data.push_object(item);
+    let event = crate::scripting::event_types::gift_item::gift(f.game.world.hero(), follower, item);
     f.run_event_script(follower, event);
     crate::scripting::delivery::drain_due(&mut f.game);
 }

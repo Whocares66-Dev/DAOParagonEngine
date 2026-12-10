@@ -33,12 +33,8 @@ impl ScriptTarget {
     /// 0x00658470 puts the creator's area to it). No ints, floats or strings; the request's string is the event's own
     /// script ([`Self::own_script`], 0x0070D966), which the host delivers with it at once.
     pub fn build_target_event(&self, world: &World, target: u32, point: Vec3) -> EventData {
-        let mut e = EventData::new(self.event);
-        e.creator = crate::game::party::selection::controlled(world.party_state());
-        e.target = self.receiver;
-        e.data.set_objects(vec![target]);
-        e.data.set_vectors(vec![point]);
-        e
+        let creator = crate::game::party::selection::controlled(world.party_state());
+        crate::scripting::event_types::script_target::pick(self.event, creator, self.receiver, target, point)
     }
 
     /// `GameModeExplore::BeginScriptTargeting` (0x0070BB70): the shape, size and length of the aim the request begins.

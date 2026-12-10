@@ -41,8 +41,8 @@
 
 use crate::ai::ai_level;
 use crate::game::party::selection;
+use crate::scripting::event_types::{enter as enter_event, spawn as spawn_event};
 use crate::scripting::events;
-use crate::scripting::events::EventData;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::area::creature_tree::CreatureTree;
@@ -386,8 +386,7 @@ impl World {
     /// `CCObject::DeliverEventScript` 0x006985F0 gives an untargeted event its object). So GetEventTarget answers
     /// OBJECT_INVALID in an area's ENTER and EXIT.
     fn queue_area_event(&mut self, area: u32, kind: i32, creature: u32) {
-        let mut event = EventData::new(kind);
-        event.creator = creature;
+        let event = enter_event::area_crossing(kind, creature);
         self.add_event_now_by(creature, area, event);
     }
 
@@ -461,7 +460,7 @@ impl World {
             s.disabled_events.contains(&crate::scripting::events::SPAWN)
         };
         if first && !self.script_state(object).is_some_and(off) {
-            let spawn = EventData::new(crate::scripting::events::SPAWN);
+            let spawn = spawn_event::add_to_area();
             // AIMaster::AddEventDeltaTime(0, 0, self, self, 10, event): CALL 0x006B6C7F, 0x00750BB1, 0x0079B78D.
             self.add_event_now_by(object, object, spawn);
         }

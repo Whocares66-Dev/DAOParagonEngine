@@ -48,7 +48,9 @@ pub use kinds::{
     get_primary_action_kind, is_hostile,
 };
 pub(crate) use kinds::{get_secondary_action_kind, hostile_target_of_creature};
-pub(crate) use orders::{ORDER_RECEIVED, attack_order};
+#[cfg(test)]
+pub(crate) use orders::ORDER_RECEIVED;
+pub(crate) use orders::attack_order;
 pub use orders::{
     order_received, perform_action_on_target, perform_primary_action, perform_secondary_action, perform_use_object,
     select_hostile_under_cursor,

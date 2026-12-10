@@ -1,9 +1,6 @@
 use crate::game::Game;
 use crate::gui::{GUI_HIGHLIGHTS, GameMode};
 
-/// script.ldf's `EVENT_TYPE_TRAINING_BEGIN`.
-const TRAINING_BEGIN: i32 = 1059;
-
 /// SetTrainingMode (`ForScript_SetTrainingMode` 0x00692E90 on the module's tutorial control; DAOLib dev/CAMERA.md
 /// and dev/script_commands/inventory.md, read again here for the details):
 /// - a session is dropped (0) when `ShowTutorials` is off, above 32, or its bit is set in `CompletedTraining`
@@ -76,8 +73,7 @@ pub(crate) fn set_training_mode(game: &mut Game<'_>, requested: i32) {
     game.world.interface_mut().training_mode = mode; // 0x00692FD0
     let controlled = crate::game::party::selection::controlled(game.world.party_state());
     if game.world.get(controlled).is_some() {
-        let mut event = crate::scripting::events::EventData::new(TRAINING_BEGIN);
-        event.data.set_ints(vec![mode]);
+        let event = crate::scripting::event_types::training::begin(mode);
         // Delivered to genev_tutorial, as `SendEvent` does (0x0069304D).
         if let Err(error) = crate::scripting::delivery::through_functions(game, |f| {
             f.deliver(controlled, event, crate::gui::tutorials::TUTORIAL_EVENT_SCRIPT)

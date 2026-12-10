@@ -3,7 +3,7 @@ use crate::TABLE_ABILITIES;
 use crate::game::combat::is_creature;
 use crate::game::commands::{CommandData, Location, USE_ABILITY};
 use crate::scripting::commands::Functions;
-use crate::scripting::events::EventData;
+use crate::scripting::event_types::process_with_event;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::state::object::ObjectType;
 
@@ -67,11 +67,7 @@ pub fn use_ability(
         .and_then(|d| d.m2da_int(TABLE_ABILITIES, "ProcessWithEvent", ability, ""))
         .unwrap_or(0);
     if process != 0 {
-        let mut event = EventData::new(process);
-        event.creator = creature;
-        event.target = creature;
-        event.data.set_ints(vec![ability]);
-        event.data.set_objects(vec![item]);
+        let event = process_with_event::use_ability(process, creature, ability, item);
         f.run_event_script(creature, event);
         return AbilityOrder::Event;
     }

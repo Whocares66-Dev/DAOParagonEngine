@@ -45,7 +45,7 @@ pub const MOVE_WALK: u32 = 7;
 /// and bit 1, without bit 2, so it searches and does not walk (0x007A9BD0 passes 9).
 pub const MOVE_AHEAD: u32 = 9;
 /// The script event the sub-action raises at a place (`EVENT_TYPE_...`, 0x4F).
-pub const EVENT_REACHED: i32 = 0x4F;
+pub const EVENT_REACHED: i32 = crate::scripting::event_types::multi_move_reached::KIND;
 /// The least arrival radius at a place the creature walks on from (the double at 0x00B03BE8 and the float at
 /// 0x00AE7538, both 1.5): so a creature that goes on, or loops, turns toward the next place before it is quite on this
 /// one.
@@ -363,11 +363,7 @@ impl MultiMove {
 /// The event 0x4F a walk through places raises at a place (0x007A9BD0: `CCObject::RunEventScript` on the creature, its
 /// +4 the creature, int 0 the place's index and int 1 the count), run at once as the exe does.
 pub fn reached_event(object: u32, index: usize, count: usize) -> crate::scripting::events::EventData {
-    let mut event = crate::scripting::events::EventData::new(EVENT_REACHED);
-    event.creator = object;
-    event.target = object;
-    event.data.set_ints(vec![index as i32, count as i32]);
-    event
+    crate::scripting::event_types::multi_move_reached::reached(object, index, count)
 }
 
 /// Each place reached this update raises its event 0x4F on the creature at once (`RunEventScript`, 0x007A9BD0), one

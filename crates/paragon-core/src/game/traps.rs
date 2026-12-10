@@ -34,7 +34,8 @@
 use std::collections::HashSet;
 
 use crate::math::Vec3;
-use crate::scripting::events::{EventData, gated};
+use crate::scripting::event_types::{placeable_collision, trap_triggered};
+use crate::scripting::events::gated;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::objects::placeable::Placeable;
@@ -43,9 +44,9 @@ use crate::world::state::object::place::Place;
 use crate::world::state::object::{Object, ObjectType};
 
 /// script.ldf's `EVENT_TYPE_TRAP_TRIGGERED`.
-pub const TRAP_TRIGGERED: i32 = 16;
+pub const TRAP_TRIGGERED: i32 = trap_triggered::KIND;
 /// script.ldf's `EVENT_TYPE_PLACEABLE_COLLISION`.
-pub const PLACEABLE_COLLISION: i32 = 77;
+pub const PLACEABLE_COLLISION: i32 = placeable_collision::KIND;
 /// The state key of a placeable's TrapFlag (+0x628), from its template.
 /// (Its path in the placeable's records, which the lists by name give.)
 pub const TRAP_FLAG: &str = "placeable.trap.flag";
@@ -70,9 +71,7 @@ pub fn trap_on_use(world: &mut World, target: u32, user: u32) -> bool {
         return false;
     }
     if !gated(world, target, TRAP_TRIGGERED) {
-        let mut e = EventData::new(TRAP_TRIGGERED);
-        e.target = target;
-        e.creator = user;
+        let e = trap_triggered::on_use(user, target);
         // `AIMaster::AddEventDeltaTime(0, 0, user, target, 10)`: delivered by the AI master's update only.
         world.add_event_now(e.target, e);
     }
@@ -321,10 +320,7 @@ pub fn controller_stays(world: &mut World, tables: &dyn Data, creature: u32, pla
 /// ev)` (0x0064ACE0) does, to wait for the next drain: type 77, the placeable its creator and target, the creature
 /// object 0, no ints and no vector.
 pub fn raise_placeable_collision_event(world: &mut World, placeable: u32, creature: u32) {
-    let mut e = EventData::new(PLACEABLE_COLLISION);
-    e.target = placeable;
-    e.creator = placeable;
-    e.data.set_objects(vec![creature]);
+    let e = placeable_collision::collision(placeable, creature);
     world.add_event_now(e.target, e);
 }
 
@@ -337,12 +333,7 @@ pub fn raise_placeable_collision_event(world: &mut World, placeable: u32, creatu
 /// (`SetVector(0)` 0x00A5A9B0 at 0x0074F988), no ints.
 pub fn raise_trap_triggered_event(world: &mut World, placeable: u32, object: u32, position: Vec3) {
     world.count_trap_patch(placeable, crate::world::objects::walk_patch::PatchWrite::Lift);
-    let mut e = EventData::new(TRAP_TRIGGERED);
-    e.target = placeable;
-    e.creator = placeable;
-    e.data.set_objects(vec![object]);
-    // An event's vector is a location's position alone (`SetEventLocation` 0x006585F0 keeps no area or facing).
-    e.data.set_vectors(vec![position]);
+    let e = trap_triggered::triggered(placeable, object, position);
     world.add_event_now(e.target, e);
 }
 

@@ -1,6 +1,6 @@
 use crate::game::Game;
 use crate::game::combat::modal;
-use crate::game::commands::{CommandData, PLAYER_COMMAND_ADDED, USE_ABILITY};
+use crate::game::commands::{CommandData, USE_ABILITY};
 use crate::scripting::delivery;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
@@ -92,12 +92,7 @@ fn apply_add_behaviour(game: &mut Game<'_>, object: u32, command: &CommandData, 
 /// EVENT_TYPE_PLAYER_COMMAND_ADDED (94, `0073cd94 MOV dword ptr [EAX+0x20],0x5e`) for a player's command of `kind`:
 /// creator the object, object 0 the object, int 0 the command's type (0x0073CD9B..0x0073CDC5).
 fn player_command_event(object: u32, kind: i32) -> crate::scripting::events::EventData {
-    let mut event = crate::scripting::events::EventData::new(PLAYER_COMMAND_ADDED);
-    event.creator = object;
-    event.target = object;
-    event.data.set_objects(vec![object]);
-    event.data.set_ints(vec![kind]);
-    event
+    crate::scripting::event_types::player_command_added::queue_command(object, kind)
 }
 
 /// A command queued at the front with an add behaviour given, as the engine's own `QueueNewCommand` does it

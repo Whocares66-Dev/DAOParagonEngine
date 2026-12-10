@@ -19,7 +19,7 @@
 
 use crate::game::Game;
 use crate::gui::{QuestBanner, QuestNotice};
-use crate::scripting::events::EventData;
+use crate::scripting::event_types::plot_completed;
 use crate::world::codex;
 use crate::world::game::Data;
 use crate::world::plots::flags;
@@ -29,7 +29,7 @@ use crate::world::plots::plot::{
 };
 
 /// `EVENT_TYPE_PLOT_COMPLETED`: what the module's script hears when a quest is completed, its name text as string 0.
-pub const PLOT_COMPLETED: i32 = 98;
+pub const PLOT_COMPLETED: i32 = plot_completed::KIND;
 
 /// The talk table's text of a string id, "" for none.
 pub fn talk(data: Option<&dyn Data>) -> impl Fn(u32) -> String + '_ {
@@ -241,10 +241,7 @@ pub fn complete_plot_group(game: &mut Game<'_>, group: &str, fire_event: bool) {
 
 fn tell_module_completed(game: &mut Game<'_>, name: String) {
     let module = game.world.module();
-    let mut event = EventData::new(PLOT_COMPLETED);
-    event.creator = module;
-    event.target = module;
-    event.data.set_strings(vec![name]);
+    let event = plot_completed::completed(module, name);
     game.world.add_event_now(module, event);
 }
 
