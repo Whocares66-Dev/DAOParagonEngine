@@ -1,12 +1,20 @@
-//! Native Ground-Truth Ambient Occlusion (XeGTAO) running in `Core3d` before bloom.
+//! Native Ground-Truth Ambient Occlusion (XeGTAO) with screen-space sun contact shadows and
+//! subtle color-tinted indirect bounce, running in `Core3d` before bloom.
 //!
 //! Ported from DAOElgaraShaders (`occlusion.hlsl` + `occlusion_blur.hlsl`) to Bevy's reverse-Z depth
-//! buffer and linear HDR `ViewTarget`. Unlike Bevy's built-in `ScreenSpaceAmbientOcclusion`, this
-//! pass works with every MSAA sample count (`@if(GTAO_MSAA)`) and shades all custom `Dao*` world,
-//! terrain, and character shaders while protecting bright HDR emissives.
+//! buffer and linear HDR `ViewTarget`, upgraded with:
+//! - **Screen-Space Contact Shadows (Micro-Shadows)** along the outdoor sun direction, grounding
+//!   boots, armor creases, weapons, foliage, and close-up facial features where shadow maps cannot reach.
+//! - **Subtle Color-Tinted Indirect Bounce (Lightweight SSGI)** gathered alongside the XeGTAO horizon
+//!   rays into an `Rgba16Float` bilateral-filtered buffer so torches, fire, lava, stained glass, and
+//!   sunlit grass gently bleed natural color bounce into nearby crevices without washing out DAO's mood.
+//!
+//! Unlike Bevy's built-in `ScreenSpaceAmbientOcclusion`, this pass works with every MSAA sample count
+//! (`@if(GTAO_MSAA)`), skips completely at zero cost when `AoMode::Off`, and protects bright HDR emissives.
 
-use crate::render::enhancements::GraphicsEnhancements;
+use crate::render::enhancements::{AoMode, GraphicsEnhancements};
 use crate::render::frame::GameFrameEffects;
+use crate::render::render_path::AreaLook;
 use bevy::asset::embedded_asset;
 use bevy::core_pipeline::FullscreenShader;
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
@@ -23,12 +31,86 @@ use bevy::render::render_resource::{
 };
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
 use bevy::render::view::{ExtractedView, Msaa, ViewDepthStencilTexture, ViewTarget};
-use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
+use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::{Shader, ShaderDefVal};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-const GTAO_FORMAT: TextureFormat = TextureFormat::R16Float;
+/// `Rgba16Float` intermediate format: `.rgb` = subtle indirect color bounce, `.a` = AO × contact shadow visibility.
+const GTAO_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
+
+/// Derived XeGTAO, screen-space contact shadow, and indirect color bounce parameters for an [`AoMode`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct GtaoQuality {
+    /// XeGTAO occlusion exponent.
+    pub(crate) ao_strength: f32,
+    /// XeGTAO world-space search radius in meters.
+    pub(crate) ao_radius: f32,
+    /// Maximum screen-space contact shadow darkening fraction (`0.0..1.0`).
+    pub(crate) contact_strength: f32,
+    /// Base world-space contact shadow ray range in meters (scaled gracefully with distance).
+    pub(crate) contact_range: f32,
+    /// Subtle indirect color bounce composite gain.
+    pub(crate) bounce_strength: f32,
+}
+
+/// Returns the combined GTAO + contact shadow + indirect bounce parameters for `mode`, or `None` when disabled.
+pub(crate) fn gtao_quality(mode: AoMode) -> Option<GtaoQuality> {
+    let (ao_strength, ao_radius) = mode.params()?;
+    let (contact_strength, contact_range, bounce_strength) = match mode {
+        AoMode::Off => return None,
+        AoMode::Low => (0.25, 0.42, 0.12),
+        AoMode::Medium => (0.42, 0.52, 0.17),
+        AoMode::High => (0.55, 0.62, 0.22),
+    };
+    Some(GtaoQuality {
+        ao_strength,
+        ao_radius,
+        contact_strength,
+        contact_range,
+        bounce_strength,
+    })
+}
+
+/// Outdoor sun direction (unit vector pointing *toward* the sun in Bevy Y-up world space),
+/// extracted from [`AreaLook`] for screen-space contact shadows. `None` indoors.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct ExtractedSunDir {
+    pub(crate) to_sun_world: Option<Vec3>,
+}
+
+/// Extracts a unit vector pointing *toward* the outdoor sun in Bevy world space (Y-up) from
+/// [`AreaLook::sun`] (which stores light travel direction in DAO Z-up space and linear RGB color).
+/// Returns `None` indoors (`sun == None`), when the sun color is black, or when the direction is degenerate.
+pub(crate) fn extract_to_sun_world(look: &AreaLook) -> Option<Vec3> {
+    let (dao_light_dir, sun_color) = look.sun?;
+    if !sun_color.is_finite() || sun_color.max_element() <= 1e-4 {
+        return None;
+    }
+    let to_sun_bevy = crate::coords::to_bevy(-dao_light_dir);
+    let len_sq = to_sun_bevy.length_squared();
+    if !len_sq.is_finite() || len_sq <= 1e-8 {
+        return None;
+    }
+    Some(to_sun_bevy / len_sq.sqrt())
+}
+
+/// Transforms a unit Bevy world-space vector pointing toward the sun into `dao_gtao.wesl` view space
+/// (`+X` right, `+Y` up, `+Z` into screen), returning `Vec4::ZERO` (`w == 0.0`) when `to_sun_world` is `None`.
+pub(crate) fn sun_view_dir(world_from_view: Mat4, to_sun_world: Option<Vec3>) -> Vec4 {
+    let Some(to_sun_world) = to_sun_world else {
+        return Vec4::ZERO;
+    };
+    let view_from_world = world_from_view.inverse();
+    let in_bevy_view = view_from_world.transform_vector3(to_sun_world);
+    // `dao_gtao.wesl` uses +Z into the screen, opposite Bevy's -Z forward view axis.
+    let in_gtao_view = Vec3::new(in_bevy_view.x, in_bevy_view.y, -in_bevy_view.z);
+    let len_sq = in_gtao_view.length_squared();
+    if !len_sq.is_finite() || len_sq <= 1e-8 {
+        return Vec4::ZERO;
+    }
+    (in_gtao_view / len_sq.sqrt()).extend(1.0)
+}
 
 /// Uniform parameters for `dao_gtao.wesl`.
 #[derive(Clone, Copy, Debug, Default, ShaderType)]
@@ -37,10 +119,21 @@ pub(crate) struct GtaoUniform {
     pub(crate) lens_proj: Vec4,
     /// `(strength, radius_meters, 1.0 / width, 1.0 / height)`.
     pub(crate) params: Vec4,
+    /// Unit direction pointing *toward* the outdoor sun in GTAO view space (`+X` right, `+Y` up,
+    /// `+Z` into screen), with `w == 1.0` outdoors and `w == 0.0` indoors.
+    pub(crate) sun_view_dir: Vec4,
+    /// `(contact_strength, contact_range_meters, bounce_strength, 0.0)`.
+    pub(crate) lighting: Vec4,
 }
 
-/// Computes `dao_gtao.wesl`'s projection and strength uniform from a camera's `clip_from_view` matrix.
-pub(crate) fn gtao_uniform(clip_from_view: Mat4, strength: f32, radius: f32, size: Extent3d) -> GtaoUniform {
+/// Computes `dao_gtao.wesl`'s projection, sun direction, and quality uniform from the camera and [`GtaoQuality`].
+pub(crate) fn gtao_uniform(
+    clip_from_view: Mat4,
+    world_from_view: Mat4,
+    to_sun_world: Option<Vec3>,
+    quality: GtaoQuality,
+    size: Extent3d,
+) -> GtaoUniform {
     let m00 = clip_from_view.x_axis.x.abs().max(1e-5);
     let m11 = clip_from_view.y_axis.y.abs().max(1e-5);
     let lens_x = 2.0 / m00;
@@ -51,11 +144,19 @@ pub(crate) fn gtao_uniform(clip_from_view: Mat4, strength: f32, radius: f32, siz
     let inv_h = 1.0 / (size.height.max(1) as f32);
     GtaoUniform {
         lens_proj: Vec4::new(lens_x, lens_y, proj_c22, proj_c32),
-        params: Vec4::new(strength, radius, inv_w, inv_h),
+        params: Vec4::new(quality.ao_strength, quality.ao_radius, inv_w, inv_h),
+        sun_view_dir: sun_view_dir(world_from_view, to_sun_world),
+        lighting: Vec4::new(
+            quality.contact_strength,
+            quality.contact_range,
+            quality.bounce_strength,
+            0.0,
+        ),
     }
 }
 
-/// Registers the 3-pass MSAA-compatible XeGTAO post-process in `Core3d` before HDR bloom.
+/// Registers the 3-pass MSAA-compatible XeGTAO + contact shadow + indirect bounce post-process
+/// in `Core3d` before HDR bloom.
 pub struct GtaoPlugin;
 
 impl Plugin for GtaoPlugin {
@@ -66,7 +167,9 @@ impl Plugin for GtaoPlugin {
         };
         render_app
             .init_resource::<GtaoScratch>()
+            .init_resource::<ExtractedSunDir>()
             .add_systems(RenderStartup, init_gtao_pipelines)
+            .add_systems(ExtractSchedule, extract_sun_dir)
             .add_systems(
                 Render,
                 (
@@ -80,6 +183,13 @@ impl Plugin for GtaoPlugin {
                     .before(bevy::post_process::bloom::bloom)
                     .in_set(Core3dSystems::PostProcess),
             );
+    }
+}
+
+fn extract_sun_dir(mut target: ResMut<ExtractedSunDir>, look: Extract<Option<Res<AreaLook>>>) {
+    let next = look.as_deref().and_then(extract_to_sun_world);
+    if target.to_sun_world != next {
+        target.to_sun_world = next;
     }
 }
 
@@ -133,7 +243,15 @@ fn make_layout_set(
     let float_tex = || texture_2d(TextureSampleType::Float { filterable: true });
     let trace = BindGroupLayoutDescriptor::new(
         format!("dao_gtao_trace_{label_suffix}"),
-        &BindGroupLayoutEntries::sequential(ShaderStages::FRAGMENT, (depth, uniform_buffer::<GtaoUniform>(false))),
+        &BindGroupLayoutEntries::with_indices(
+            ShaderStages::FRAGMENT,
+            (
+                (0, depth),
+                (1, uniform_buffer::<GtaoUniform>(false)),
+                (3, sampler(SamplerBindingType::Filtering)),
+                (4, float_tex()),
+            ),
+        ),
     );
     let blur_h = BindGroupLayoutDescriptor::new(
         format!("dao_gtao_blur_h_{label_suffix}"),
@@ -196,7 +314,7 @@ fn prepare_gtao_pipelines(
     cache: Res<PipelineCache>,
     views: Query<(&ViewTarget, &Msaa), With<GameFrameEffects>>,
 ) {
-    if enhancements.as_ref().and_then(|e| e.ao.params()).is_none() {
+    if enhancements.as_ref().and_then(|e| gtao_quality(e.ao)).is_none() {
         return;
     }
     for (target, msaa) in &views {
@@ -264,12 +382,13 @@ fn create_scratch_target(device: &RenderDevice, size: Extent3d, label: &'static 
 
 fn prepare_gtao_resources(
     enhancements: Option<Res<GraphicsEnhancements>>,
+    sun: Option<Res<ExtractedSunDir>>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
     mut scratch: ResMut<GtaoScratch>,
     views: Query<(&ViewTarget, &ExtractedView), With<GameFrameEffects>>,
 ) {
-    let Some((strength, radius)) = enhancements.as_ref().and_then(|e| e.ao.params()) else {
+    let Some(quality) = enhancements.as_ref().and_then(|e| gtao_quality(e.ao)) else {
         return;
     };
     let Some((target, view)) = views.iter().next() else {
@@ -281,9 +400,14 @@ fn prepare_gtao_resources(
         scratch.ao_b = Some(create_scratch_target(&device, size, "dao_gtao_b"));
         scratch.size = Some(size);
     }
-    scratch
-        .uniform
-        .set(gtao_uniform(view.clip_from_view, strength, radius, size));
+    let to_sun_world = sun.as_deref().and_then(|s| s.to_sun_world);
+    scratch.uniform.set(gtao_uniform(
+        view.clip_from_view,
+        view.world_from_view.to_matrix(),
+        to_sun_world,
+        quality,
+        size,
+    ));
     scratch.uniform.write_buffer(&device, &queue);
 }
 
@@ -298,7 +422,7 @@ pub(crate) fn gtao_pass(
     cache: Res<PipelineCache>,
     mut ctx: RenderContext,
 ) {
-    if enhancements.as_ref().and_then(|e| e.ao.params()).is_none() {
+    if enhancements.as_ref().and_then(|e| gtao_quality(e.ao)).is_none() {
         return;
     }
     let (target, depth) = view.into_inner();
@@ -339,11 +463,17 @@ pub(crate) fn gtao_pass(
 
     let layouts = pipelines.layouts(multisampled);
     let device = ctx.render_device();
+    let post = target.post_process_write();
 
     let trace_bg = device.create_bind_group(
         "dao_gtao_trace_bg",
         &cache.get_bind_group_layout(&layouts.trace),
-        &BindGroupEntries::sequential((&depth_view, uniform_binding.clone())),
+        &BindGroupEntries::with_indices((
+            (0, &depth_view),
+            (1, uniform_binding.clone()),
+            (3, &pipelines.linear_sampler),
+            (4, post.source),
+        )),
     );
     let blur_h_bg = device.create_bind_group(
         "dao_gtao_blur_h_bg",
@@ -355,7 +485,6 @@ pub(crate) fn gtao_pass(
             &pipelines.linear_sampler,
         )),
     );
-    let post = target.post_process_write();
     let composite_bg = device.create_bind_group(
         "dao_gtao_composite_bg",
         &cache.get_bind_group_layout(&layouts.composite),
@@ -433,6 +562,12 @@ mod tests {
     use super::*;
     use bevy::camera::CameraProjection;
 
+    const TEST_SIZE: Extent3d = Extent3d {
+        width: 1280,
+        height: 720,
+        depth_or_array_layers: 1,
+    };
+
     #[test]
     fn gtao_uniform_reconstructs_exact_view_depth() {
         let proj = PerspectiveProjection {
@@ -443,16 +578,8 @@ mod tests {
             ..default()
         };
         let clip_from_view = proj.get_clip_from_view();
-        let u = gtao_uniform(
-            clip_from_view,
-            0.75,
-            0.85,
-            Extent3d {
-                width: 1280,
-                height: 720,
-                depth_or_array_layers: 1,
-            },
-        );
+        let quality = gtao_quality(AoMode::Medium).expect("medium quality");
+        let u = gtao_uniform(clip_from_view, Mat4::IDENTITY, None, quality, TEST_SIZE);
         for z in [0.25_f32, 1.5, 8.0, 25.0, 55.0] {
             let view_pos = Vec4::new(0.0, 0.0, -z, 1.0);
             let clip = clip_from_view * view_pos;
@@ -468,6 +595,103 @@ mod tests {
         let half_x = half_y * proj.aspect_ratio;
         assert!((u.lens_proj.x * 0.5 - half_x).abs() < 1e-5);
         assert!((u.lens_proj.y * 0.5 - half_y).abs() < 1e-5);
+        assert_eq!(u.sun_view_dir, Vec4::ZERO);
+    }
+
+    #[test]
+    fn extract_to_sun_world_converts_dao_z_up_travel_dir_and_handles_indoors() {
+        // Indoor room level: sun is None.
+        let indoor = AreaLook::default();
+        assert_eq!(extract_to_sun_world(&indoor), None);
+
+        // Black sun color disables outdoor contact shadows.
+        let black_sun = AreaLook {
+            sun: Some((Vec3::NEG_Z, Vec3::ZERO)),
+            ..default()
+        };
+        assert_eq!(extract_to_sun_world(&black_sun), None);
+
+        // Degenerate zero direction disables outdoor contact shadows.
+        let zero_dir = AreaLook {
+            sun: Some((Vec3::ZERO, Vec3::ONE)),
+            ..default()
+        };
+        assert_eq!(extract_to_sun_world(&zero_dir), None);
+
+        // Overhead DAO sun: light travels straight down (-Z in DAO) -> toward sun is +Y in Bevy.
+        let overhead = AreaLook {
+            sun: Some((Vec3::new(0.0, 0.0, -1.0), Vec3::splat(0.8))),
+            ..default()
+        };
+        let to_sun = extract_to_sun_world(&overhead).expect("overhead sun");
+        assert!(to_sun.abs_diff_eq(Vec3::Y, 1e-5), "got {to_sun}");
+
+        // Angled DAO sun: light travels along (1, 2, -2) in DAO Z-up -> toward sun is (-1, -2, +2)
+        // in DAO, which maps via to_bevy(x, y, z) = (x, z, -y) to (-1, +2, +2) normalized in Bevy.
+        let angled = AreaLook {
+            sun: Some((Vec3::new(1.0, 2.0, -2.0), Vec3::new(0.9, 0.85, 0.7))),
+            ..default()
+        };
+        let to_sun = extract_to_sun_world(&angled).expect("angled sun");
+        let expected = Vec3::new(-1.0, 2.0, 2.0).normalize();
+        assert!(to_sun.abs_diff_eq(expected, 1e-5), "got {to_sun}, expected {expected}");
+    }
+
+    #[test]
+    fn sun_view_dir_transforms_to_gtao_plus_z_forward_view_space() {
+        // Indoors: w == 0.0.
+        assert_eq!(sun_view_dir(Mat4::IDENTITY, None), Vec4::ZERO);
+
+        // Identity camera looks along Bevy -Z, which is GTAO +Z.
+        let overhead = sun_view_dir(Mat4::IDENTITY, Some(Vec3::Y));
+        assert!(overhead.truncate().abs_diff_eq(Vec3::Y, 1e-5));
+        assert_eq!(overhead.w, 1.0);
+
+        let ahead = sun_view_dir(Mat4::IDENTITY, Some(Vec3::NEG_Z));
+        assert!(ahead.truncate().abs_diff_eq(Vec3::Z, 1e-5), "got {ahead}");
+        assert_eq!(ahead.w, 1.0);
+
+        let behind = sun_view_dir(Mat4::IDENTITY, Some(Vec3::Z));
+        assert!(behind.truncate().abs_diff_eq(Vec3::NEG_Z, 1e-5), "got {behind}");
+        assert_eq!(behind.w, 1.0);
+
+        // Camera pitched downward toward the origin: overhead world +Y leans slightly toward camera (-Z in GTAO).
+        let cam = Transform::from_xyz(0.0, 2.0, 10.0).looking_at(Vec3::ZERO, Vec3::Y);
+        let pitched = sun_view_dir(cam.to_matrix(), Some(Vec3::Y));
+        assert_eq!(pitched.w, 1.0);
+        assert!((pitched.truncate().length() - 1.0).abs() < 1e-5);
+        assert!(pitched.x.abs() < 1e-5);
+        assert!(pitched.y > 0.9, "expected strong +Y, got {pitched}");
+        assert!(pitched.z < -0.1, "expected slight -Z toward camera, got {pitched}");
+    }
+
+    #[test]
+    fn ao_mode_scales_ao_contact_shadows_and_bounce_monotonically() {
+        assert_eq!(gtao_quality(AoMode::Off), None);
+
+        let low = gtao_quality(AoMode::Low).expect("low");
+        let med = gtao_quality(AoMode::Medium).expect("medium");
+        let high = gtao_quality(AoMode::High).expect("high");
+
+        assert!(low.ao_strength < med.ao_strength && med.ao_strength < high.ao_strength);
+        assert!(low.ao_radius < med.ao_radius && med.ao_radius < high.ao_radius);
+        assert!(low.contact_strength < med.contact_strength && med.contact_strength < high.contact_strength);
+        assert!(low.contact_range < med.contact_range && med.contact_range < high.contact_range);
+        assert!(low.bounce_strength < med.bounce_strength && med.bounce_strength < high.bounce_strength);
+
+        // Keep contact shadows natural (never pitch black) and indirect bounce tasteful.
+        assert!(low.contact_strength >= 0.20 && high.contact_strength <= 0.60);
+        assert!(low.bounce_strength >= 0.10 && high.bounce_strength <= 0.25);
+
+        let proj = PerspectiveProjection::default().get_clip_from_view();
+        let u = gtao_uniform(proj, Mat4::IDENTITY, Some(Vec3::Y), high, TEST_SIZE);
+        assert_eq!(u.params.x, high.ao_strength);
+        assert_eq!(u.params.y, high.ao_radius);
+        assert_eq!(
+            u.lighting,
+            Vec4::new(high.contact_strength, high.contact_range, high.bounce_strength, 0.0)
+        );
+        assert_eq!(u.sun_view_dir.w, 1.0);
     }
 
     #[test]
