@@ -75,43 +75,27 @@ fn checked_entry(folder: &Path, wanted: &str, fallbacks: [Option<&str>; 2]) -> O
 }
 
 impl InstallIndex {
-    /// The talk tables in the order the game loads them (core's `install::LoadOrder`, before any gender reorder): each
-    /// table's file name, lower case, and whether it is a female one. Core's, the enabled add-ins' `<uid>_c` and the
-    /// offers' in their add-in order, the campaign's packages, the add-ins and offers extending the campaign, and the
-    /// campaign's own; each name its language's table or else en-us's, then the female one the same way.
-    pub(crate) fn talk_table_order(&self) -> Vec<(String, bool)> {
-        let language = self.options.language.as_str();
-        let mut tables = Vec::new();
-        let mut file = String::new();
-        let mut load = |name: &str, qualifier: &str| {
-            for female in [false, true] {
-                let suffix = if female { "_f.tlk" } else { ".tlk" };
-                for lang in [language, "en-us"] {
-                    file.clear();
-                    file.push_str(name);
-                    file.make_ascii_lowercase();
-                    file.push_str(qualifier);
-                    file.push('_');
-                    file.push_str(lang);
-                    file.push_str(suffix);
-                    if self.text_copy(&file).is_some() {
-                        tables.push((file.clone(), female));
-                        break;
-                    }
-                }
-            }
+    /// The talk-table stems in the order the game loads them (`CTlkTable::LoadTables` 0x004E5A80): core, the enabled
+    /// add-ins' `<uid>_c` and the offers' in their add-in order, the campaign's packages, the add-ins and offers
+    /// extending the campaign, and the campaign's own — each ASCII lower-case.
+    pub(crate) fn talk_table_stems(&self) -> Vec<String> {
+        let mut stems = Vec::new();
+        let mut push = |name: &str, qualifier: &str| {
+            let mut stem = name.to_ascii_lowercase();
+            stem.push_str(qualifier);
+            stems.push(stem);
         };
         let addins = addin_order(&self.addins, true);
         let offers = addin_order(&self.offers, false);
-        load("core", "");
+        push("core", "");
         for &i in &addins {
-            load(&self.addins[i].uid, "_c");
+            push(&self.addins[i].uid, "_c");
         }
         for &i in &offers {
-            load(&self.offers[i].uid, "_c");
+            push(&self.offers[i].uid, "_c");
         }
         for package in &self.packages {
-            load(package, "");
+            push(package, "");
         }
         let campaign = &self.options.campaign;
         if !campaign.is_empty() {
@@ -121,12 +105,20 @@ impl InstallIndex {
                 .chain(offers.iter().map(|&i| &self.offers[i]))
             {
                 if item.extends.eq_ignore_ascii_case(campaign) {
-                    load(&item.uid, "");
+                    push(&item.uid, "");
                 }
             }
-            load(&campaign_file_name(campaign), "");
+            push(&campaign_file_name(campaign), "");
         }
-        tables
+        stems
+    }
+
+    pub(crate) fn language(&self) -> &str {
+        &self.options.language
+    }
+
+    pub(crate) fn has_text_copy(&self, name: &str) -> bool {
+        self.text_copy(name).is_some()
     }
 
     pub(super) fn text_copy(&self, name: &str) -> Option<&CopyRecord> {

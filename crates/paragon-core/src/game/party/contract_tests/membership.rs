@@ -784,6 +784,25 @@ fn set_party_leader_orders_the_talk_tables_by_the_leaders_gender() {
         }
         assert_eq!(w.party_state().talk_female, Some(female), "{case}");
     }
+    assert_eq!(
+        w.told::<crate::game::party::TalkGender>(),
+        cases
+            .iter()
+            .map(|&(_, _, _, female)| crate::game::party::TalkGender(female))
+            .collect::<Vec<_>>(),
+        "every SetPartyLeader call tells TalkGender in order"
+    );
+    // Repeated same-gender calls each emit their own TalkGender message.
+    w.forget_told::<crate::game::party::TalkGender>();
+    for_script_set_party_leader(&mut w, woman);
+    for_script_set_party_leader(&mut w, woman);
+    assert_eq!(
+        w.told::<crate::game::party::TalkGender>(),
+        vec![
+            crate::game::party::TalkGender(true),
+            crate::game::party::TalkGender(true)
+        ]
+    );
 }
 
 // What scripts read.

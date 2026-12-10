@@ -56,7 +56,7 @@ impl Functions<'_> {
         // The gender is popped and answers nothing: the exe makes one other than 0 or 1 a 0 (0x00654BFA, 0x00654C05)
         // and stores it as the table's current gender (+0x1C, 0x00654C17), but `CTlkTable::GetString` (0x004E4990) is
         // handed the id alone (its third argument the constant 0, 0x00654C1A) and walks its tables in order without
-        // reading +0x1C; the hero's gender ordered those tables (`Talks::set_female`).
+        // reading +0x1C; the hero's gender ordered those tables (`Talks::set_gender`).
         m.pop_int()?;
         let s = self.game.tables().string(id);
         m.push(Value::String(Arc::from(s.unwrap_or_default())));

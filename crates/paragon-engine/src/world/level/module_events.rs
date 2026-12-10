@@ -23,6 +23,11 @@ pub fn send_module_events(
     cache: &crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
 ) {
+    // Step 8 (`GameModeLoading::UpdateGameLoad` 0x006C7B7C): a new game sets male gender before `CCModule::Load`;
+    // a save load set the saved hero's gender in `world_from_save_running` before reading module state.
+    if !from_save && let Some(talks) = talks {
+        talks.set_gender(false);
+    }
     let stage = paragon_core::world::area::send_module_events(world, from_save);
     let module = world.module();
     crate::scripting::with_world_functions(world, install, cache, talks, |f| {

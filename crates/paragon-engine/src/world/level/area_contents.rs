@@ -140,7 +140,11 @@ fn load_area(
         .run_system_cached(prepare_module_events)
         .expect("prepare module load events");
     if let Some(from_save) = from_save {
-        send_module_events(world, from_save, install, cache, None); // CALL 0x00605430 at 0x006C7B83
+        let talks = world
+            .ecs()
+            .get_resource::<crate::conversation::dialogue::talks::Talks>()
+            .cloned();
+        send_module_events(world, from_save, install, cache, talks.as_ref()); // CALL 0x00605430 at 0x006C7B83
         // The game load's step 0xB, once a load (CALL 0x0069DBB0 at 0x006C7F2B): the hero's module ENTER (and DEATH).
         if !paragon_core::game::party::player::load_from_savegame(world) {
             // `FailLoad(0x23)`, the CALL of 0x006C5A60 in `UpdateGameLoad` (0x006C76F0).

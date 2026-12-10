@@ -182,20 +182,21 @@ fn every_talk_table_finds_each_id_it_holds() {
     );
 }
 
-/// The talk tables in DAOLib's search order, for a hero of either gender, shall answer every id they hold as DAOLib
-/// answers it: the first table that holds the id.
+/// The loaded talk tables, reordered for either gender, shall answer every id they hold identically to
+/// `paragon_formats::talk_tables::TalkTables`.
 #[test]
-fn the_talk_tables_in_daolibs_order_answer_as_daolib_does() {
+fn the_talk_tables_in_exe_order_answer_as_talk_tables_do() {
     let Some(index) = install() else { return };
     for female in [false, true] {
-        let strings = Strings::build(&index, female).expect("DAOLib's talk tables");
+        let strings = Strings::build(&index, female).expect("talk tables");
         let mut ours = talk_tables::TalkTables::new();
-        for (name, is_female) in strings.tables() {
-            let bytes = index.read(&name).expect("a table DAOLib read");
+        for (file, is_female) in strings.tables() {
+            let bytes = index.read(&file).expect("a loaded talk table");
             ours.push(talk_tables::Entry {
-                name,
+                name: file.clone(),
+                file,
                 female: is_female,
-                table: Arc::new(tlk::Table::parse(bytes).expect("a table DAOLib read")),
+                table: Arc::new(tlk::Table::parse(bytes).expect("a loaded talk table")),
             });
         }
         let mut ids: Vec<u32> = ours
@@ -212,21 +213,24 @@ fn the_talk_tables_in_daolibs_order_answer_as_daolib_does() {
     }
 }
 
-/// paragon-data's talk tables shall answer every id as DAOLib's do for the same gender: the load order made of DAOLib's
-/// male order, with the gender then set on it, is DAOLib's order for either gender, a change of gender and back again.
+/// `paragon_data::talk_tables::Talks` shall track `CTlkTable::SetGender` across switches and repeated same-gender
+/// calls identically to `Strings::load` + `set_gender`.
 #[test]
-fn the_talk_tables_answer_as_daolibs_for_either_gender() {
+fn the_talk_tables_follow_repeated_and_switched_set_gender_calls() {
     let Some(index) = install() else { return };
     let (talks, unread) = paragon_data::talk_tables::Talks::new(Arc::clone(&index));
     assert!(unread.is_none(), "{unread:?}");
-    for female in [false, true, false] {
-        assert!(talks.set_female(female).is_none());
-        let strings = Strings::build(&index, female).expect("DAOLib's talk tables");
+    let mut expected = Strings::load(&index).expect("talk tables");
+    assert_eq!(talks.strings().unwrap().tables(), expected.tables());
+    for female in [false, false, true, false, true, true] {
+        talks.set_gender(female);
+        expected.set_gender(female);
+        assert_eq!(talks.strings().unwrap().tables(), expected.tables());
         let mut checked = 0;
-        for (name, _) in strings.tables() {
+        for (name, _) in expected.tables() {
             let table = tlk::Table::parse(index.read(&name).expect("a table")).expect("a table");
             for id in table.ids().filter(|&id| id != tlk::EMPTY) {
-                assert_eq!(talks.string(id), strings.lookup(id), "id {id}, female {female}");
+                assert_eq!(talks.string(id), expected.lookup(id), "id {id}, female {female}");
                 checked += 1;
             }
         }

@@ -203,6 +203,66 @@ fn slot_of(file: &gff4::File<'_>, element: Option<Value<'_>>) -> Slot {
     }
 }
 
+/// Encodes `(id, text)` entries into a GFF V4.0 `TLK V0.2` open-addressed hash table, with `None` written as a null
+/// text offset (matching empty text).
+pub fn encode(strings: &[(u32, Option<&str>)]) -> Vec<u8> {
+    encode_with_slots(strings.len() + 2, strings)
+}
+
+fn encode_with_slots(slot_count: usize, strings: &[(u32, Option<&str>)]) -> Vec<u8> {
+    let mut slots: Vec<(u32, Option<&str>)> = vec![(EMPTY, None); slot_count];
+    for &(id, text) in strings {
+        let mut at = hash(id) as usize % slot_count;
+        while slots[at].0 != EMPTY {
+            at = (at + 1) % slot_count;
+        }
+        slots[at] = (id, text);
+    }
+    encode_raw(&slots)
+}
+
+fn encode_raw(slots: &[(u32, Option<&str>)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let words = |out: &mut Vec<u8>, values: &[u32]| {
+        for v in values {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+    };
+    out.extend_from_slice(b"GFF V4.0PC  TLK V0.2");
+    words(&mut out, &[2, 96]);
+    out.extend_from_slice(b"TLK ");
+    words(&mut out, &[1, 60, 4]);
+    out.extend_from_slice(b"STRN");
+    words(&mut out, &[2, 72, 8]);
+    let list = (u32::from(gff4::LIST | gff4::STRUCT) << 16) | 1;
+    words(&mut out, &[SLOT_LIST, list, 0]);
+    words(&mut out, &[SLOT_ID, gff4::Type::U32 as u32, 0]);
+    words(&mut out, &[SLOT_TEXT, gff4::Type::String as u32, 4]);
+    debug_assert_eq!(out.len(), 96);
+    // The top struct, the list, the texts.
+    words(&mut out, &[4, slots.len() as u32]);
+    let texts_at = 8 + 8 * slots.len() as u32;
+    let mut texts = Vec::new();
+    for (id, text) in slots {
+        let offset = match text {
+            None => NULL,
+            Some(text) => {
+                let at = texts_at + texts.len() as u32;
+                let units: Vec<u16> = text.encode_utf16().chain([0]).collect();
+                texts.extend_from_slice(&(units.len() as u32).to_le_bytes());
+                for u in units {
+                    texts.extend_from_slice(&u.to_le_bytes());
+                }
+                texts.resize(texts.len().next_multiple_of(4), 0xFF);
+                at
+            }
+        };
+        words(&mut out, &[*id, offset]);
+    }
+    out.extend_from_slice(&texts);
+    out
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -211,58 +271,12 @@ pub(crate) mod tests {
     /// (an id and a text by offset), the data at 96: the top struct, the list of `slots.len()` slots each put where
     /// the game's search would put it, then the texts. A text of none is a null offset.
     pub(crate) fn tlk_bytes(slot_count: usize, strings: &[(u32, Option<&str>)]) -> Vec<u8> {
-        let mut slots: Vec<(u32, Option<&str>)> = vec![(EMPTY, None); slot_count];
-        for &(id, text) in strings {
-            let mut at = hash(id) as usize % slot_count;
-            while slots[at].0 != EMPTY {
-                at = (at + 1) % slot_count;
-            }
-            slots[at] = (id, text);
-        }
-        raw_tlk(&slots)
+        encode_with_slots(slot_count, strings)
     }
 
     /// A talk table of these slots in this order.
     pub(crate) fn raw_tlk(slots: &[(u32, Option<&str>)]) -> Vec<u8> {
-        let mut out = Vec::new();
-        let words = |out: &mut Vec<u8>, values: &[u32]| {
-            for v in values {
-                out.extend_from_slice(&v.to_le_bytes());
-            }
-        };
-        out.extend_from_slice(b"GFF V4.0PC  TLK V0.2");
-        words(&mut out, &[2, 96]);
-        out.extend_from_slice(b"TLK ");
-        words(&mut out, &[1, 60, 4]);
-        out.extend_from_slice(b"STRN");
-        words(&mut out, &[2, 72, 8]);
-        let list = (u32::from(gff4::LIST | gff4::STRUCT) << 16) | 1;
-        words(&mut out, &[SLOT_LIST, list, 0]);
-        words(&mut out, &[SLOT_ID, gff4::Type::U32 as u32, 0]);
-        words(&mut out, &[SLOT_TEXT, gff4::Type::String as u32, 4]);
-        assert_eq!(out.len(), 96);
-        // The top struct, the list, the texts.
-        words(&mut out, &[4, slots.len() as u32]);
-        let texts_at = 8 + 8 * slots.len() as u32;
-        let mut texts = Vec::new();
-        for (id, text) in slots {
-            let offset = match text {
-                None => NULL,
-                Some(text) => {
-                    let at = texts_at + texts.len() as u32;
-                    let units: Vec<u16> = text.encode_utf16().chain([0]).collect();
-                    texts.extend_from_slice(&(units.len() as u32).to_le_bytes());
-                    for u in units {
-                        texts.extend_from_slice(&u.to_le_bytes());
-                    }
-                    texts.resize(texts.len().next_multiple_of(4), 0xFF);
-                    at
-                }
-            };
-            words(&mut out, &[*id, offset]);
-        }
-        out.extend_from_slice(&texts);
-        out
+        encode_raw(slots)
     }
 
     /// The hash shall be the exe's: the slot the search starts at for an id.

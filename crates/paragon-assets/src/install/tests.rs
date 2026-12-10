@@ -296,3 +296,103 @@ fn settled_languages_matches_game_rules() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn strings_load_uses_exe_locale_fallback_and_reorders_on_every_set_gender() {
+    let root = temp_dir("talk_tables");
+    let game = root.join("game");
+    let core_tlk = game.join("packages/core/data/talktables");
+    let sp_tlk = game.join("modules/single player/data/talktables");
+
+    // French locale:
+    // - `core` has `core_fr-fr.tlk` but NO `core_fr-fr_f.tlk`; `core_en-us_f.tlk` MUST NOT be loaded.
+    // - `singleplayer` has NO `singleplayer_fr-fr.tlk` (only a stray `_f`), so it MUST fall back to `en-us`
+    //   for BOTH plain and `_f` (`singleplayer_en-us.tlk` and `singleplayer_en-us_f.tlk`), ignoring `singleplayer_fr-fr_f.tlk`.
+    write(
+        &core_tlk.join("core_fr-fr.tlk"),
+        &paragon_formats::tlk::encode(&[(1, Some("core_fr")), (2, Some("only_core"))]),
+    );
+    write(
+        &core_tlk.join("core_en-us.tlk"),
+        &paragon_formats::tlk::encode(&[(1, Some("core_en"))]),
+    );
+    write(
+        &core_tlk.join("core_en-us_f.tlk"),
+        &paragon_formats::tlk::encode(&[(1, Some("core_en_f"))]),
+    );
+
+    write(
+        &sp_tlk.join("singleplayer_fr-fr_f.tlk"),
+        &paragon_formats::tlk::encode(&[(1, Some("sp_fr_f"))]),
+    );
+    write(
+        &sp_tlk.join("singleplayer_en-us.tlk"),
+        &paragon_formats::tlk::encode(&[(1, Some("sp_en"))]),
+    );
+    write(
+        &sp_tlk.join("singleplayer_en-us_f.tlk"),
+        &paragon_formats::tlk::encode(&[(1, Some("sp_en_f"))]),
+    );
+
+    let install = InstallIndex::build_with_options(
+        &game,
+        None,
+        Options {
+            language: "fr-fr".to_owned(),
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    let index = crate::Index::from_install(install);
+
+    let mut strings = crate::Strings::load(&index).unwrap();
+    assert_eq!(
+        strings.tables(),
+        vec![
+            ("core_fr-fr.tlk".to_owned(), false),
+            ("singleplayer_en-us.tlk".to_owned(), false),
+            ("singleplayer_en-us_f.tlk".to_owned(), true),
+        ]
+    );
+    // Load order: core_fr-fr.tlk is ahead of singleplayer_en-us.tlk.
+    assert_eq!(strings.lookup(1).as_deref(), Some("core_fr"));
+
+    // First SetGender(false) reverses plain tables: singleplayer_en-us.tlk moves ahead of core_fr-fr.tlk.
+    strings.set_gender(false);
+    assert_eq!(
+        strings.tables(),
+        vec![
+            ("singleplayer_en-us.tlk".to_owned(), false),
+            ("core_fr-fr.tlk".to_owned(), false),
+            ("singleplayer_en-us_f.tlk".to_owned(), true),
+        ]
+    );
+    assert_eq!(strings.lookup(1).as_deref(), Some("sp_en"));
+
+    // Repeated SetGender(false) reverses plain tables again: core_fr-fr.tlk wins again!
+    strings.set_gender(false);
+    assert_eq!(
+        strings.tables(),
+        vec![
+            ("core_fr-fr.tlk".to_owned(), false),
+            ("singleplayer_en-us.tlk".to_owned(), false),
+            ("singleplayer_en-us_f.tlk".to_owned(), true),
+        ]
+    );
+    assert_eq!(strings.lookup(1).as_deref(), Some("core_fr"));
+
+    // SetGender(true) moves female tables ahead while keeping plain tables in their current order.
+    strings.set_gender(true);
+    assert_eq!(
+        strings.tables(),
+        vec![
+            ("singleplayer_en-us_f.tlk".to_owned(), true),
+            ("core_fr-fr.tlk".to_owned(), false),
+            ("singleplayer_en-us.tlk".to_owned(), false),
+        ]
+    );
+    assert_eq!(strings.lookup(1).as_deref(), Some("sp_en_f"));
+    assert_eq!(strings.lookup(2).as_deref(), Some("only_core"));
+
+    let _ = fs::remove_dir_all(&root);
+}

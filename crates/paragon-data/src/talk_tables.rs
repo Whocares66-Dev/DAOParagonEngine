@@ -1,77 +1,69 @@
 //! The game's talk tables: the text of every string id the game shows (a line of dialogue, an item's name, a table's
-//! StrRef). [`Talks`] reads them through [`Strings`] for a male hero, rebuilds them when the hero's gender changes,
-//! and answers a string by its id from the first table that holds it. The tables are read and searched by
-//! paragon-formats through [`Strings`].
+//! StrRef). [`Talks`] loads them once through [`Strings`] (`CTlkTable::LoadTables` 0x004E5A80), reorders them in
+//! memory on every [`Talks::set_gender`] call (`CTlkTable::SetGender` 0x004E5CF0), and answers a string by its id from
+//! the first table that holds it.
 //!
-//! Nothing is logged here: where the tables cannot be read, [`Talks::new`] and [`Talks::set_female`] give the error
-//! back for the caller to report.
+//! Nothing is logged here: where the tables cannot be read, [`Talks::new`] gives the error back for the caller to
+//! report.
 
 use paragon_assets::{Index, Strings};
 use paragon_formats::gff3::{LocString, NO_STRREF};
+use paragon_formats::talk_tables::TalkTables;
 use std::sync::{Arc, Mutex};
 
-/// The game's talk tables (`CTlkTable`, DAOLib #106, `dev/FILES.md` "Talk tables"), read through the install: the
-/// core's, the add-ins' and offers' (when the index has them) and the campaign's, searched in the game's order, the
-/// first table that holds an id answering. No lookup reads a gender: the hero's being female puts the `_f` tables ahead
-/// (`set_female`). Shared with the scripts' host (`GetStringByStringId`, `GetTlkTableString`), so cheap to clone.
+/// The game's talk tables (`CTlkTable`, 0x00C1D08C), loaded once through the install: core, add-ins, offers, packages,
+/// and campaign tables searched in order, the first table that holds an id answering. No lookup reads a gender: each
+/// [`Talks::set_gender`] call reorders that gender's tables to the front (`CTlkTable::SetGender` 0x004E5CF0). Shared
+/// with the scripts' host (`GetStringByStringId`, `GetTlkTableString`), so cheap to clone.
 #[derive(Clone, Default)]
 pub struct Talks(Arc<Mutex<TalkState>>);
 
 #[derive(Default)]
 struct TalkState {
     index: Option<Arc<Index>>,
-    female: bool,
-    /// The parsed tables in the hero's search order, shared by string and template lookups.
+    /// The parsed tables in their current search order, shared by string and template lookups.
     strings: Option<Arc<Strings>>,
 }
 
 impl Talks {
-    /// The game's tables for the install the index reads, in the order for a male hero until `set_female` says
-    /// otherwise. Where they cannot be read there are none, and the error comes back with them.
+    /// The game's tables for the install the index reads, in raw load order (`CTlkTable::LoadTables` 0x004E5A80) until
+    /// [`Self::set_gender`] reorders them. Where they cannot be read there are none, and the error comes back with
+    /// them.
     pub fn new(index: Arc<Index>) -> (Self, Option<paragon_assets::Error>) {
-        let (strings, unread) = match Strings::build(&index, false) {
+        let (strings, unread) = match Strings::load(&index) {
             Ok(strings) => (Some(Arc::new(strings)), None),
             Err(e) => (None, Some(e)),
         };
         let talks = Self(Arc::new(Mutex::new(TalkState {
             index: Some(index),
-            female: false,
             strings,
         })));
         (talks, unread)
     }
 
-    /// The hero's gender as the tables' order follows it: when it changes the tables are put in the order one setting
-    /// of the new gender gives from the load order (`CTlkTable::SetGender` 0x004E5CF0).
+    /// Wraps an already-loaded [`TalkTables`] with no backing [`Index`].
+    pub fn from_tables(tables: TalkTables) -> Self {
+        Self(Arc::new(Mutex::new(TalkState {
+            index: None,
+            strings: Some(Arc::new(Strings::from_tables(tables))),
+        })))
+    }
+
+    /// Reorders the loaded tables for `female` (`CTlkTable::SetGender` 0x004E5CF0): walks the list once and moves each
+    /// table of that gender to the front (`RemoveAt(index)`, `InsertAt(entry, 0)`) on every call — as a campaign or
+    /// save loads (0x006C7B7C), on `SetPartyLeader` (0x006361D5), and on leader `CCCreature::SetGender` (0x006A68C0).
     ///
-    /// `SetGender` walks its list once and moves each table of the gender set to the front (`RemoveAt(index)`,
-    /// `InsertAt(entry, 0)`), on every call: as a campaign loads (0x006C7B7C), by SetPartyLeader (0x006361D5) and by
-    /// the hero's appearance taking a gender (0x006A6915, 0x006A692B). The tables of that gender so end up ahead of the
-    /// others in the reverse of the order they had, and a second setting of the same gender reverses them again; the
-    /// other gender's tables keep the order the settings before left them.
-    ///
-    /// Left: the order after more than one setting. Here a setting of the gender already held changes nothing, and a
-    /// change orders the tables as one setting does from the load order. The two differ only where two tables of one
-    /// gender hold the same id with different text. paragon-formats' list keeps the engine's order setting by setting;
-    /// [`Strings`] builds its tables whole for a gender and both lookup paths share them. The error of a reading
-    /// that failed comes back.
-    pub fn set_female(&self, female: bool) -> Option<paragon_assets::Error> {
+    /// A repeated call for the same gender reverses that gender's tables again, while the other gender's tables keep
+    /// the order left by prior calls. Publishes a new `Arc<Strings>` (cloning only the small `Vec` of `Arc<tlk::Table>`
+    /// handles, with no disk I/O) so caches keyed on `Arc::ptr_eq` invalidate.
+    pub fn set_gender(&self, female: bool) {
         let mut state = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if state.female == female {
-            return None;
-        }
-        state.female = female;
-        let index = state.index.clone()?;
-        match Strings::build(&index, female) {
-            Ok(strings) => {
-                state.strings = Some(Arc::new(strings));
-                None
-            }
-            Err(e) => {
-                state.strings = None;
-                Some(e)
-            }
-        }
+        let Some(current) = state.strings.as_ref() else {
+            return;
+        };
+        let mut next = (**current).clone();
+        next.set_gender(female);
+        state.strings = Some(Arc::new(next));
     }
 
     /// The install the tables were read through; none for tables made empty.
@@ -83,7 +75,7 @@ impl Talks {
             .clone()
     }
 
-    /// DAOLib's tables in the order for the hero's gender, which a template's localised text is read through.
+    /// The loaded tables in their current search order, which a template's localised text is read through.
     pub fn strings(&self) -> Option<Arc<Strings>> {
         self.0
             .lock()
@@ -120,6 +112,58 @@ impl Talks {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paragon_formats::{talk_tables::Entry, tlk};
+
+    fn entry(name: &str, female: bool, strings: &[(u32, Option<&str>)]) -> Entry {
+        Entry {
+            name: name.to_owned(),
+            file: name.to_owned(),
+            female,
+            table: Arc::new(tlk::Table::parse(tlk::encode(strings)).unwrap()),
+        }
+    }
+
+    #[test]
+    fn repeated_same_gender_and_switches_reorder_duplicate_ids_and_invalidate_arc() {
+        let mut tables = TalkTables::new();
+        tables.push(entry("core", false, &[(1, Some("core_m")), (2, Some("core_only"))]));
+        tables.push(entry("core_f", true, &[(1, Some("core_f"))]));
+        tables.push(entry("sp", false, &[(1, Some("sp_m"))]));
+        tables.push(entry("sp_f", true, &[(1, Some("sp_f"))]));
+
+        let talks = Talks::from_tables(tables);
+        assert_eq!(talks.string(1).as_deref(), Some("core_m"));
+        let raw = talks.strings().unwrap();
+
+        // First SetGender(false): plain tables reversed -> [sp, core, core_f, sp_f].
+        talks.set_gender(false);
+        let m1 = talks.strings().unwrap();
+        assert!(!Arc::ptr_eq(&raw, &m1));
+        assert_eq!(talks.string(1).as_deref(), Some("sp_m"));
+
+        // Repeated SetGender(false): plain tables reversed again -> [core, sp, core_f, sp_f].
+        talks.set_gender(false);
+        let m2 = talks.strings().unwrap();
+        assert!(!Arc::ptr_eq(&m1, &m2));
+        assert_eq!(talks.string(1).as_deref(), Some("core_m"));
+
+        // Switch to female: female tables reversed ahead of plain tables -> [sp_f, core_f, core, sp].
+        talks.set_gender(true);
+        let f1 = talks.strings().unwrap();
+        assert!(!Arc::ptr_eq(&m2, &f1));
+        assert_eq!(talks.string(1).as_deref(), Some("sp_f"));
+        assert_eq!(talks.string(2).as_deref(), Some("core_only"));
+
+        // Repeated SetGender(true): female tables reversed again -> [core_f, sp_f, core, sp].
+        talks.set_gender(true);
+        let f2 = talks.strings().unwrap();
+        assert!(!Arc::ptr_eq(&f1, &f2));
+        assert_eq!(talks.string(1).as_deref(), Some("core_f"));
+
+        // Back to male: plain tables were [core, sp], so reversing puts sp ahead -> [sp, core, core_f, sp_f].
+        talks.set_gender(false);
+        assert_eq!(talks.string(1).as_deref(), Some("sp_m"));
+    }
 
     #[test]
     fn string_and_template_lookups_share_the_gendered_tables() {
@@ -129,14 +173,14 @@ mod tests {
         let (talks, error) = Talks::new(index);
         assert!(error.is_none(), "{error:?}");
         for female in [false, true, false] {
-            assert!(talks.set_female(female).is_none());
+            talks.set_gender(female);
             let strings = talks.strings().unwrap();
             assert!(!strings.tables().is_empty());
             for id in [1, 100, 1000, u32::MAX] {
                 assert_eq!(talks.string(id), strings.lookup(id));
             }
-            assert!(talks.set_female(female).is_none());
-            assert!(Arc::ptr_eq(&strings, &talks.strings().unwrap()));
+            talks.set_gender(female);
+            assert!(!Arc::ptr_eq(&strings, &talks.strings().unwrap()));
         }
     }
 }

@@ -2,13 +2,16 @@
 //! `paragon_formats`.
 
 use crate::{Error, Index, Result, profile};
-use paragon_formats::{campaign, gff4, ldf, ncs, tlk};
+use paragon_formats::{campaign, gff4, ldf, ncs, talk_tables, tlk};
+use std::sync::Arc;
 
-/// The talk tables of an install in the order the game searches them (core's `install::Strings`, DAOLib
-/// #106): the core's, the add-ins' and offers' and the campaign's, with the female tables ahead for a female hero.
-/// Built from an [`Index`], which it does not keep.
+/// The talk tables of an install in the order the game searches them (`CTlkTable`,
+/// [`paragon_formats::talk_tables::TalkTables`]): core, add-ins, offers, packages, and campaign tables loaded by
+/// `CTlkTable::LoadTables` (0x004E5A80) and reordered on each [`Strings::set_gender`] call (`CTlkTable::SetGender`
+/// 0x004E5CF0). Built from an [`Index`], which it does not keep.
+#[derive(Clone)]
 pub struct Strings {
-    tables: Vec<(String, bool, tlk::Table)>,
+    tables: talk_tables::TalkTables,
 }
 
 impl std::fmt::Debug for Strings {
@@ -29,59 +32,84 @@ pub enum TableKind {
 }
 
 impl Strings {
-    /// Reads the tables for a hero of this gender (the `_f` tables are searched first for a female hero).
-    pub fn build(index: &Index, female: bool) -> Result<Self> {
-        let _phase = profile::phase("core Strings::build");
-        let mut order = index.talk_table_order();
-        // SetGender (0x004E5CF0): walk front to back and move each matching entry to index 0.
-        for i in 0..order.len() {
-            if order[i].1 == female {
-                order[..=i].rotate_right(1);
-            }
-        }
-        let mut tables = Vec::with_capacity(order.len());
-        for (name, is_female) in order {
-            let bytes = match index.read_text_copy(&name) {
-                Ok(b) => b,
-                Err(err) if err.is_read_error() => return Err(err),
-                Err(_) => continue,
-            };
-            if let Ok(table) = tlk::Table::parse(bytes) {
-                tables.push((name, is_female, table));
+    /// Reads the tables in load order (`CTlkTable::LoadTables` 0x004E5A80, before any [`Self::set_gender`] call).
+    pub fn load(index: &Index) -> Result<Self> {
+        let _phase = profile::phase("Strings::load");
+        let language = index.language();
+        let mut tables = talk_tables::TalkTables::new();
+        let mut read_error = None;
+        for stem in index.talk_table_stems() {
+            tables.load_tables(
+                &stem,
+                language,
+                |name| index.has_text_copy(name),
+                |name| match index.read_text_copy(name) {
+                    Ok(bytes) => tlk::Table::parse(bytes).ok().map(Arc::new),
+                    Err(err) if err.is_read_error() => {
+                        if read_error.is_none() {
+                            read_error = Some(err);
+                        }
+                        None
+                    }
+                    Err(_) => None,
+                },
+            );
+            if let Some(err) = read_error {
+                return Err(err);
             }
         }
         Ok(Self { tables })
     }
 
-    /// The tables read, in the order searched: a name in lower case ("core_en-us.tlk") and whether it is a `_f` one.
+    /// Wraps an already-loaded [`talk_tables::TalkTables`].
+    pub fn from_tables(tables: talk_tables::TalkTables) -> Self {
+        Self { tables }
+    }
+
+    /// Reads the tables and applies one [`Self::set_gender`] call for a hero of this gender.
+    pub fn build(index: &Index, female: bool) -> Result<Self> {
+        let mut strings = Self::load(index)?;
+        strings.set_gender(female);
+        Ok(strings)
+    }
+
+    /// Reorders the loaded tables for a gender (`CTlkTable::SetGender` 0x004E5CF0), moving matching tables to the
+    /// front in reverse order on every call (including repeated calls for the same gender).
+    pub fn set_gender(&mut self, female: bool) {
+        self.tables.set_gender(female);
+    }
+
+    /// The tables read, in the order searched: a file name in lower case ("core_en-us.tlk") and whether it is a `_f`
+    /// one.
     pub fn tables(&self) -> Vec<(String, bool)> {
         self.tables
+            .entries()
             .iter()
-            .map(|(name, female, _)| (name.clone(), *female))
+            .map(|entry| (entry.file.clone(), entry.female))
             .collect()
     }
 
     /// An id's text and its table's place in [`Strings::tables`], from the first table of this kind that holds it.
     pub fn lookup_in(&self, id: u32, kind: TableKind) -> Option<(String, usize)> {
-        for (at, (_, female, table)) in self.tables.iter().enumerate() {
+        for (at, entry) in self.tables.entries().iter().enumerate() {
             let ok = match kind {
                 TableKind::Any => true,
-                TableKind::Plain => !*female,
-                TableKind::Female => *female,
+                TableKind::Plain => !entry.female,
+                TableKind::Female => entry.female,
             };
             if !ok {
                 continue;
             }
-            if let Some(found) = table.find_string(id) {
+            if let Some(found) = entry.table.find_string(id) {
                 return Some((found, at));
             }
         }
         None
     }
 
-    /// An id's text from the first table that holds it, as the game shows it.
+    /// An id's text from the first table that holds it, as the game shows it (`CTlkTable::GetString` 0x004E4990).
     pub fn lookup(&self, id: u32) -> Option<String> {
-        self.lookup_in(id, TableKind::Any).map(|(s, _)| s)
+        self.tables.get_string(id)
     }
 }
 

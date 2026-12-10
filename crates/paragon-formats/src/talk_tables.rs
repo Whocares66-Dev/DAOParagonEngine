@@ -35,6 +35,8 @@ const EXTENSION: &str = ".tlk";
 pub struct Entry {
     /// The name it was loaded by, as given (`Core`, an add-in's uid): what [`TalkTables::unload`] compares.
     pub name: String,
+    /// The file name that was opened (`core_en-us.tlk`, `core_en-us_f.tlk`).
+    pub file: String,
     /// A `_f` table: the text a female hero is shown in a plain table's place.
     pub female: bool,
     pub table: Arc<tlk::Table>,
@@ -96,11 +98,13 @@ impl TalkTables {
         open: &mut dyn FnMut(&str) -> Option<Arc<tlk::Table>>,
     ) -> bool {
         let gender = if female { FEMALE_SUFFIX } else { "" };
-        let Some(table) = open(&format!("{name}{suffix}{gender}{EXTENSION}")) else {
+        let file = format!("{name}{suffix}{gender}{EXTENSION}");
+        let Some(table) = open(&file) else {
             return false;
         };
         self.entries.push(Entry {
             name: name.to_owned(),
+            file,
             female,
             table,
         });
@@ -197,6 +201,16 @@ mod tests {
         assert_eq!(loaded(&list), [row("core", false, "core_en-us.tlk")]);
     }
 
+    /// Where the language has a plain table but no female table, en-us's female table shall not be loaded in its place.
+    #[test]
+    fn a_localized_plain_table_does_not_fall_back_to_en_us_female_table() {
+        let files = files(&["core_fr-fr.tlk", "core_en-us.tlk", "core_en-us_f.tlk"]);
+        let mut list = TalkTables::new();
+        assert!(load(&mut list, &files, "core", "fr-fr"));
+        assert_eq!(loaded(&list), [row("core", false, "core_fr-fr.tlk")]);
+        assert_eq!(list.entries()[0].file, "core_fr-fr.tlk");
+    }
+
     /// Where no plain table of the name is loaded, nothing shall be, its female table neither, and the load says so.
     #[test]
     fn no_plain_table_loads_no_female_table() {
@@ -211,6 +225,7 @@ mod tests {
         for (name, female) in [("a", false), ("b", true), ("c", false), ("d", true)] {
             list.push(Entry {
                 name: name.to_owned(),
+                file: name.to_owned(),
                 female,
                 table: table(&[]),
             });
@@ -247,6 +262,7 @@ mod tests {
         ] {
             list.push(Entry {
                 name: "t".to_owned(),
+                file: "t".to_owned(),
                 female: false,
                 table: table(&strings),
             });
@@ -263,6 +279,7 @@ mod tests {
         let mut list = gendered();
         list.push(Entry {
             name: "a".to_owned(),
+            file: "a_f".to_owned(),
             female: true,
             table: table(&[]),
         });

@@ -34,6 +34,12 @@ pub mod stored_items;
 #[cfg(test)]
 pub(crate) mod tests_support;
 
+/// One call of `CTlkTable::SetGender` (0x004E5CF0), told to the host ([`crate::world::World::tell`]) in call order
+/// whenever `ForScript_SetPartyLeader` (0x006361D5) or leader `CCCreature::SetGender` (0x006A68C0) runs. A message,
+/// not a polled boolean: every call — including a repeat of the same gender — reorders that gender's tables again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
+pub struct TalkGender(pub bool);
+
 /// The party (`CCParty`): who is in it ([`membership::Membership`]), who is selected and controlled
 /// ([`selection::Selection`]), who leads, the approval records, and the words the party keeps for following, the
 /// options and the interface. One resource of the Bevy world under [`World`](crate::world::World), which the rules reach

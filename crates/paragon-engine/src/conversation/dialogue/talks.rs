@@ -32,17 +32,17 @@ fn warn_unread(unread: Option<paragon_assets::Error>) {
 }
 
 impl Talks {
-    /// The game's tables for the install the index reads, in the order for a male hero until `set_female` says
-    /// otherwise.
+    /// The game's tables for the install the index reads, in load order (`CTlkTable::LoadTables` 0x004E5A80) until
+    /// `set_gender` reorders them.
     pub fn new(index: Arc<paragon_assets::Index>) -> Self {
         let (tables, unread) = paragon_data::talk_tables::Talks::new(index);
         warn_unread(unread);
         Self(tables)
     }
 
-    /// The hero's gender as the tables' order follows it (`paragon_data::talk_tables::Talks::set_female`).
-    pub fn set_female(&self, female: bool) {
-        warn_unread(self.0.set_female(female));
+    #[cfg(test)]
+    pub(crate) fn from_tables(tables: paragon_formats::talk_tables::TalkTables) -> Self {
+        Self(paragon_data::talk_tables::Talks::from_tables(tables))
     }
 
     /// A reply icon's label (`GameModeDialog::GetReplyIconLabel` 0x0068CD80, core's `text::reply_icon_label`), its row
@@ -127,23 +127,59 @@ pub(super) fn voice_of(
     voices.voice(bank, text, female)
 }
 
-/// The talk tables' order follows the gender last set: the hero's, or the party leader's after `SetPartyLeader`
-/// (`Talks::set_female`).
+/// Applies every `CTlkTable::SetGender` call told by the rules (`ForScript_SetPartyLeader` 0x006361D5 and leader
+/// `CCCreature::SetGender` 0x006A68C0) in call order.
 pub(super) fn talk_tables_follow_hero(
-    module: Option<Res<paragon_core::world::ActiveModule>>,
-    hero: Option<Res<paragon_core::world::ActiveHero>>,
-    table: Option<Res<paragon_core::world::state::object_table::Objects>>,
-    party: Option<Res<paragon_core::game::party::PartyData>>,
-    creatures: Query<&paragon_core::game::combat::CreatureData>,
+    mut genders: MessageReader<paragon_core::game::party::TalkGender>,
     talks: Res<Talks>,
 ) {
-    let (Some(_), Some(hero), Some(table), Some(party)) = (module, hero, table, party) else {
-        return;
-    };
-    // The gender `SetPartyLeader` last set (0x006361D5), the hero's until then.
-    let female = party.talk_female.unwrap_or_else(|| {
-        let creature = table.entity(hero.0).and_then(|e| creatures.get(e).ok());
-        paragon_core::world::creature::appearance::gender(creature) == 2
-    });
-    talks.set_female(female);
+    for gender in genders.read() {
+        talks.set_gender(gender.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paragon_formats::{talk_tables, tlk};
+
+    fn entry(name: &str, female: bool, strings: &[(u32, Option<&str>)]) -> talk_tables::Entry {
+        talk_tables::Entry {
+            name: name.to_owned(),
+            file: name.to_owned(),
+            female,
+            table: Arc::new(tlk::Table::parse(tlk::encode(strings)).unwrap()),
+        }
+    }
+
+    #[test]
+    fn repeated_same_gender_messages_reorder_tables_every_call() {
+        let mut tables = talk_tables::TalkTables::new();
+        tables.push(entry("core", false, &[(1, Some("core_m"))]));
+        tables.push(entry("sp", false, &[(1, Some("sp_m"))]));
+        tables.push(entry("core_f", true, &[(1, Some("core_f"))]));
+        tables.push(entry("sp_f", true, &[(1, Some("sp_f"))]));
+
+        let mut app = App::new();
+        paragon_core::world::World::install(app.world_mut());
+        app.insert_resource(Talks::from_tables(tables));
+        app.add_systems(PreUpdate, talk_tables_follow_hero);
+
+        // One male call reverses plain tables -> sp_m wins.
+        paragon_core::world::World::from_ecs_mut(app.world_mut()).tell(paragon_core::game::party::TalkGender(false));
+        app.update();
+        assert_eq!(app.world().resource::<Talks>().string(1).as_deref(), Some("sp_m"));
+
+        // A second male call reverses plain tables again -> core_m wins.
+        paragon_core::world::World::from_ecs_mut(app.world_mut()).tell(paragon_core::game::party::TalkGender(false));
+        app.update();
+        assert_eq!(app.world().resource::<Talks>().string(1).as_deref(), Some("core_m"));
+
+        // Two female calls in one frame each run in order: sp_f then reversed back to core_f.
+        let rules = paragon_core::world::World::from_ecs_mut(app.world_mut());
+        rules.tell(paragon_core::game::party::TalkGender(true));
+        rules.tell(paragon_core::game::party::TalkGender(true));
+        app.update();
+        assert_eq!(app.world().resource::<Talks>().string(1).as_deref(), Some("core_f"));
+    }
 }

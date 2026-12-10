@@ -74,6 +74,8 @@ fn each_told(v: &mut impl EachTold) {
     v.each::<crate::game::performing::BandPassAsked>();
     // The roofs shown for a scene and given back, as the scene modes call the controller's fade.
     v.each::<crate::game_modes::roof_fade::ShowRoofsForScene>();
+    // Each CTlkTable::SetGender call from ForScript_SetPartyLeader or leader CCCreature::SetGender.
+    v.each::<crate::game::party::TalkGender>();
 }
 
 /// Each type registered with `ecs`'s message registry where it has no buffer yet (an app's `add_message` may have made

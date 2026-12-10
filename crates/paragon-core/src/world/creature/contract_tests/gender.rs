@@ -157,8 +157,18 @@ fn the_leaders_gender_orders_the_talk_tables() {
             call(&mut w, hero, SET_PARTY_LEADER, &[O(other)]);
         }
         let before = w.party_state().talk_female;
+        w.forget_told::<crate::game::party::TalkGender>();
         set_gender(&mut w, id(c.on), c.value);
         assert_eq!(w.party_state().talk_female, c.female.or(before), "{}", c.name);
+        assert_eq!(
+            w.told::<crate::game::party::TalkGender>(),
+            c.female
+                .into_iter()
+                .map(crate::game::party::TalkGender)
+                .collect::<Vec<_>>(),
+            "{}",
+            c.name
+        );
     }
 }
 

@@ -386,8 +386,21 @@ impl Index {
         Ok(files)
     }
 
-    pub(crate) fn talk_table_order(&self) -> Vec<(String, bool)> {
-        self.0.talk_table_order()
+    #[cfg(test)]
+    pub(crate) fn from_install(inner: install::InstallIndex) -> Self {
+        Self(inner, Kept::default(), RwLock::new(ModOverlays::default()))
+    }
+
+    pub(crate) fn talk_table_stems(&self) -> Vec<String> {
+        self.0.talk_table_stems()
+    }
+
+    pub(crate) fn language(&self) -> &str {
+        self.0.language()
+    }
+
+    pub(crate) fn has_text_copy(&self, name: &str) -> bool {
+        self.0.has_text_copy(name)
     }
 
     pub(crate) fn read_text_copy(&self, name: &str) -> Result<Vec<u8>> {

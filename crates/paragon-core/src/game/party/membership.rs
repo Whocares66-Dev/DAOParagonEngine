@@ -245,6 +245,7 @@ pub fn for_script_set_party_leader(world: &mut World, o: u32) {
     set_leader(world, o);
     let female = appearance::gender(world.creature(o)) == crate::gui::portrait::GENDER_FEMALE; // 0x006361B7
     world.party_state_mut().talk_female = Some(female); // CALL 0x004E5CF0 at 0x006361D5
+    world.tell(crate::game::party::TalkGender(female));
 }
 
 /// A new game's join: the hero made ACTIVE where it is outside the pool, as its making does (`RestoreState`

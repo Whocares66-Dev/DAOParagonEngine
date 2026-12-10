@@ -90,6 +90,7 @@ impl Plugin for DialoguePlugin {
             .init_resource::<crate::conversation::line_camera::LodOrigin>()
             .add_message::<StartConversation>()
             .add_message::<EntryAct>()
+            .add_message::<paragon_core::game::party::TalkGender>()
             .add_systems(Startup, setup_text)
             .add_systems(PreUpdate, talk_tables_follow_hero)
             .add_systems(

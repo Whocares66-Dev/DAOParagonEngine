@@ -66,6 +66,8 @@ fn world_from_save_running(
     let _phase = paragon_assets::profile::phase("world_from_save");
     let mut world = module_made(game, install, save, clocks);
     read_counters(&mut world, save);
+    // Step 8 (`GameModeLoading::UpdateGameLoad` 0x006C7B7C): `CTlkTable::SetGender` before `CCModule::Load`.
+    talks.set_gender(save.hero.appearance.gender == Some(paragon_core::gui::portrait::GENDER_FEMALE));
     read_module_state(&mut world, install, talks, save);
     make_party(&mut world, save);
     read_hero(&mut world, install, talks, cache, save);
