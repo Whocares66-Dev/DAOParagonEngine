@@ -355,7 +355,7 @@ impl Loader<'_> {
                     }
                     made.clone()
                 } else {
-                    let made = self.bake(kind, look);
+                    let made = self.bake(key.clone(), kind, look);
                     self.cache.bakes.insert(key, made.clone());
                     made
                 };

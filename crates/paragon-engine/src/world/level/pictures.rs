@@ -38,21 +38,162 @@ pub(crate) fn slot_is_color_texture(slot: &str) -> bool {
     .any(|color_slot| slot.eq_ignore_ascii_case(color_slot))
 }
 
+const MIN_TEXTURE_CACHE_BYTES: usize = 256 * 1024 * 1024;
+const DEFAULT_TEXTURE_CACHE_BYTES: usize = 512 * 1024 * 1024;
+const MAX_TEXTURE_CACHE_BYTES: usize = 2 * 1024 * 1024 * 1024;
+
+/// Computes the GPU texture cache budget from detected VRAM / unified memory bytes:
+/// 12.5% of VRAM clamped to `[256 MiB, 2 GiB]` (e.g. 4 GiB → 512 MiB, 8 GiB → 1 GiB, 24 GiB → 2 GiB),
+/// or `512 MiB` if VRAM cannot be queried.
+fn budget_for_vram(vram_bytes: Option<u64>) -> usize {
+    let Some(vram) = vram_bytes.filter(|&v| v > 0) else {
+        return DEFAULT_TEXTURE_CACHE_BYTES;
+    };
+    let scaled = usize::try_from(vram / 8).unwrap_or(MAX_TEXTURE_CACHE_BYTES);
+    scaled.clamp(MIN_TEXTURE_CACHE_BYTES, MAX_TEXTURE_CACHE_BYTES)
+}
+
+#[cfg(target_os = "macos")]
+fn detected_vram_bytes() -> Option<u64> {
+    unsafe extern "C" {
+        fn sysctlbyname(
+            name: *const std::ffi::c_char,
+            oldp: *mut std::ffi::c_void,
+            oldlenp: *mut usize,
+            newp: *const std::ffi::c_void,
+            newlen: usize,
+        ) -> std::ffi::c_int;
+    }
+    let mut memsize: u64 = 0;
+    let mut size = std::mem::size_of::<u64>();
+    // SAFETY: `memsize` is a valid 8-byte buffer and `"hw.memsize"` is NUL-terminated.
+    let ok = unsafe {
+        sysctlbyname(
+            c"hw.memsize".as_ptr(),
+            (&raw mut memsize).cast(),
+            &raw mut size,
+            std::ptr::null(),
+            0,
+        )
+    };
+    (ok == 0 && memsize > 0).then_some(memsize)
+}
+
+#[cfg(target_os = "windows")]
+fn detected_vram_bytes() -> Option<u64> {
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1};
+    // SAFETY: Standard DXGI factory creation and adapter enumeration on Windows.
+    let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1().ok()? };
+    let mut best_dedicated: u64 = 0;
+    let mut best_shared: u64 = 0;
+    let mut index = 0u32;
+    while let Ok(adapter) = unsafe { factory.EnumAdapters1(index) } {
+        index += 1;
+        let Ok(desc) = (unsafe { adapter.GetDesc1() }) else {
+            continue;
+        };
+        if desc.Flags & (DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0 {
+            continue;
+        }
+        best_dedicated = best_dedicated.max(desc.DedicatedVideoMemory as u64);
+        best_shared = best_shared.max(desc.SharedSystemMemory as u64);
+    }
+    let bytes = if best_dedicated > 0 {
+        best_dedicated
+    } else {
+        best_shared
+    };
+    (bytes > 0).then_some(bytes)
+}
+
+#[cfg(target_os = "linux")]
+fn detected_vram_bytes() -> Option<u64> {
+    let mut best: u64 = 0;
+    if let Ok(entries) = std::fs::read_dir("/sys/class/drm") {
+        for entry in entries.flatten() {
+            let path = entry.path().join("device/mem_info_vram_total");
+            if let Ok(text) = std::fs::read_to_string(path)
+                && let Ok(bytes) = text.trim().parse::<u64>()
+            {
+                best = best.max(bytes);
+            }
+        }
+    }
+    if best > 0 {
+        return Some(best);
+    }
+    let meminfo = std::fs::read_to_string("/proc/meminfo").ok()?;
+    for line in meminfo.lines() {
+        if let Some(rest) = line.strip_prefix("MemTotal:") {
+            let kb: u64 = rest.split_whitespace().next()?.parse().ok()?;
+            return Some(kb.saturating_mul(1024));
+        }
+    }
+    None
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+fn detected_vram_bytes() -> Option<u64> {
+    None
+}
+
+fn texture_cache_budget_bytes() -> usize {
+    if let Ok(val) = std::env::var("PARAGON_TEXTURE_CACHE_MB")
+        && let Ok(mb) = val.trim().parse::<usize>()
+    {
+        return mb.saturating_mul(1024 * 1024);
+    }
+    budget_for_vram(detected_vram_bytes())
+}
+
+/// Cache key for immutable level/figure textures retained across area loads.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) enum TextureKey {
+    File(String, bool, Sampler),
+    Cube(String),
+    Bake(String),
+}
+
+pub(super) fn image_bytes(image: &Image) -> usize {
+    image.data.as_ref().map_or(0, Vec::len)
+}
+
 /// PARAGON_PROFILE: each bake reused, as often as it was (issue #93). The load's picture hash counts a reused picture
 /// as many times as it is asked for, so that it stays the hash of the pictures the figures are drawn with, as before
-/// the bakes were shared.
-#[derive(Resource, Default)]
+/// the bakes were shared. Also holds the app's VRAM-scaled cross-load GPU texture LRU cache.
+#[derive(Resource)]
 pub struct PictureStats {
     pub reused_bakes: Vec<AssetId<Image>>,
     /// Completed pictures and their hash sum, recorded when each load puts work into assets.
     /// Independent of which first-frame systems ran before the profile report.
     made: (usize, u64),
+    cache: paragon_assets::cache::LruCache<TextureKey, Handle<Image>>,
+}
+
+impl Default for PictureStats {
+    fn default() -> Self {
+        let budget = texture_cache_budget_bytes();
+        info!("texture cache budget: {} MiB", budget / (1024 * 1024));
+        Self {
+            reused_bakes: Vec::new(),
+            made: (0, 0),
+            cache: paragon_assets::cache::LruCache::with_budget(usize::MAX, budget),
+        }
+    }
 }
 
 impl PictureStats {
     fn record(&mut self, image: &Image) {
         self.made.0 += 1;
         self.made.1 = self.made.1.wrapping_add(picture_hash(image));
+    }
+
+    pub(super) fn get_cached(&mut self, key: &TextureKey) -> Option<Handle<Image>> {
+        self.cache.get(key).cloned()
+    }
+
+    pub(super) fn insert_cached(&mut self, key: TextureKey, handle: Handle<Image>, bytes: usize) {
+        self.cache.insert(key, handle, bytes);
     }
 }
 
@@ -106,6 +247,7 @@ fn baked(install: &Index, kind: Bake, look: &convert::FaceLook) -> Result<Image,
 /// picture for each (issue #93).
 pub(super) struct Pending {
     pub(super) handles: Vec<Handle<Image>>,
+    pub(super) cache_key: Option<TextureKey>,
     pub(super) task: Work,
 }
 
@@ -162,21 +304,27 @@ pub fn report_pictures(stats: &PictureStats, when: &str) {
 pub(super) fn put_pictures(
     images: &mut Assets<Image>,
     stats: &mut PictureStats,
-    ids: &[AssetId<Image>],
+    handles: &[Handle<Image>],
+    cache_key: Option<TextureKey>,
     made: Result<Vec<Image>, String>,
 ) {
     match made {
-        Ok(made) if made.len() == ids.len() => {
-            for (&id, image) in ids.iter().zip(made) {
+        Ok(made) if made.len() == handles.len() => {
+            let mut cache_key = cache_key;
+            for (handle, image) in handles.iter().zip(made) {
                 if paragon_assets::profile::enabled() {
                     stats.record(&image);
                 }
-                let _ = images.insert(id, image);
+                let bytes = image_bytes(&image);
+                let _ = images.insert(handle.id(), image);
+                if let Some(key) = cache_key.take() {
+                    stats.insert_cached(key, handle.clone(), bytes);
+                }
             }
         }
         other => {
             warn!("a picture was not made: {}", other.err().unwrap_or_default());
-            for &id in ids {
+            for handle in handles {
                 let black = Image::new_fill(
                     bevy::render::render_resource::Extent3d::default(),
                     bevy::render::render_resource::TextureDimension::D2,
@@ -184,7 +332,7 @@ pub(super) fn put_pictures(
                     bevy::render::render_resource::TextureFormat::Rgba8Unorm,
                     RenderAssetUsages::RENDER_WORLD,
                 );
-                let _ = images.insert(id, black);
+                let _ = images.insert(handle.id(), black);
             }
         }
     }
@@ -192,11 +340,16 @@ pub(super) fn put_pictures(
 
 impl Loader<'_> {
     /// A picture made by `work` on the task pool, under a handle reserved now and filled by [`Self::finish`].
-    fn later(&mut self, work: impl FnOnce(&Index) -> Result<Image, String> + Send + 'static) -> Handle<Image> {
+    fn later(
+        &mut self,
+        cache_key: Option<TextureKey>,
+        work: impl FnOnce(&Index) -> Result<Image, String> + Send + 'static,
+    ) -> Handle<Image> {
         let handle = self.images.reserve_handle();
         let install = self.shared.clone();
         self.pending.push(Pending {
             handles: vec![handle.clone()],
+            cache_key,
             task: Work::start(move || work(&install).map(|image| vec![image])),
         });
         handle
@@ -277,9 +430,15 @@ impl Loader<'_> {
         image
     }
 
-    /// The texture `file` of the install, read and decoded on the pool.
+    /// The texture `file` of the install, reused from the cross-load cache or read and decoded on the pool.
     fn read_image_later(&mut self, file: String, srgb: bool, sampler: Sampler) -> Handle<Image> {
-        self.later(move |install| read_image_sampled(install, &file, srgb, sampler))
+        let key = TextureKey::File(file.clone(), srgb, sampler);
+        if let Some(hit) = self.picture_stats.get_cached(&key) {
+            return hit;
+        }
+        self.later(Some(key), move |install| {
+            read_image_sampled(install, &file, srgb, sampler)
+        })
     }
 
     /// A texture `name` bound to a material object's (`material`, a .mao's name) parameter `slot`, under the sampler
@@ -324,21 +483,36 @@ impl Loader<'_> {
         if let Some(found) = self.cache.cubes.get(&file) {
             return found.clone().unwrap_or_else(|| self.defaults.black_cube.clone());
         }
+        let cache_key = TextureKey::Cube(file.clone());
+        if let Some(hit) = self.picture_stats.get_cached(&cache_key) {
+            self.cache.cubes.insert(file, Some(hit.clone()));
+            return hit;
+        }
         let made = self
             .install
             .read(&file)
             .and_then(|b| paragon_assets::Cube::decode(&b))
-            .map(|cube| self.images.add(convert::cube_image(&cube, true)))
+            .map(|cube| {
+                let img = convert::cube_image(&cube, true);
+                let bytes = image_bytes(&img);
+                let handle = self.images.add(img);
+                self.picture_stats.insert_cached(cache_key, handle.clone(), bytes);
+                handle
+            })
             .map_err(|e| self.cache.missing.push(format!("{file}: {e}")))
             .ok();
         self.cache.cubes.insert(file, made.clone());
         made.unwrap_or_else(|| self.defaults.black_cube.clone())
     }
 
-    /// A tinted sRGB bake made on the pool.
-    pub(super) fn bake(&mut self, kind: Bake, look: &convert::FaceLook) -> Handle<Image> {
+    /// A tinted sRGB bake made on the pool and retained in the bounded cross-load texture cache under `cache_key`.
+    pub(super) fn bake(&mut self, cache_key: String, kind: Bake, look: &convert::FaceLook) -> Handle<Image> {
+        let key = TextureKey::Bake(cache_key);
+        if let Some(hit) = self.picture_stats.get_cached(&key) {
+            return hit;
+        }
         let look = look.clone();
-        self.later(move |install| baked(install, kind, &look))
+        self.later(Some(key), move |install| baked(install, kind, &look))
     }
 }
 
@@ -509,6 +683,47 @@ mod tests {
         ] {
             assert!(!slot_is_color_texture(slot), "{slot}");
         }
+    }
+
+    #[test]
+    fn texture_cache_budget_scales_with_vram_and_clamps() {
+        use super::budget_for_vram;
+        const MIB: usize = 1024 * 1024;
+        const GIB: u64 = 1024 * 1024 * 1024;
+        assert_eq!(budget_for_vram(None), 512 * MIB);
+        assert_eq!(budget_for_vram(Some(GIB)), 256 * MIB);
+        assert_eq!(budget_for_vram(Some(4 * GIB)), 512 * MIB);
+        assert_eq!(budget_for_vram(Some(8 * GIB)), 1024 * MIB);
+        assert_eq!(budget_for_vram(Some(24 * GIB)), 2048 * MIB);
+        assert_eq!(budget_for_vram(Some(64 * GIB)), 2048 * MIB);
+    }
+
+    #[test]
+    fn put_pictures_caches_succeeded_textures_and_skips_errors() {
+        use super::{TextureKey, put_pictures};
+        let mut images = Assets::<Image>::default();
+        let mut stats = PictureStats::default();
+        let ok_handle = images.reserve_handle();
+        let ok_key = TextureKey::File("test.dds".into(), true, crate::render::state::Sampler::LINEAR_WRAP);
+        put_pictures(
+            &mut images,
+            &mut stats,
+            std::slice::from_ref(&ok_handle),
+            Some(ok_key.clone()),
+            Ok(vec![Image::default()]),
+        );
+        assert_eq!(stats.get_cached(&ok_key), Some(ok_handle));
+
+        let err_handle = images.reserve_handle();
+        let err_key = TextureKey::File("missing.dds".into(), true, crate::render::state::Sampler::LINEAR_WRAP);
+        put_pictures(
+            &mut images,
+            &mut stats,
+            std::slice::from_ref(&err_handle),
+            Some(err_key.clone()),
+            Err("boom".into()),
+        );
+        assert_eq!(stats.get_cached(&err_key), None);
     }
 
     #[test]

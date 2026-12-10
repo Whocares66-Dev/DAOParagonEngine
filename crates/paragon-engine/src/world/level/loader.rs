@@ -297,11 +297,13 @@ impl Loader<'_> {
     /// Waits for the pool's work and puts its pictures in the assets; a failed one leaves a black pixel and a warning.
     fn finish(&mut self) {
         let _phase = paragon_assets::profile::phase("waiting for the pool's pictures");
-        let mut ids = Vec::new();
-        for Pending { handles, task } in self.pending.drain(..) {
-            ids.clear();
-            ids.extend(handles.iter().map(Handle::id));
-            put_pictures(self.images, self.picture_stats, &ids, task.made());
+        for Pending {
+            handles,
+            cache_key,
+            task,
+        } in self.pending.drain(..)
+        {
+            put_pictures(self.images, self.picture_stats, &handles, cache_key, task.made());
         }
     }
 
