@@ -48,6 +48,15 @@ fn movie_of_any(ids: &[i32], movie: &str) -> bool {
 }
 
 impl Tree {
+    /// Close creation's scene (1), returning whether it was open.
+    pub fn close_creation(&mut self) -> bool {
+        if self.front_end != CREATION {
+            return false;
+        }
+        self.front_end = IN_GAME;
+        true
+    }
+
     /// `HandleMessage_ToggleMainInterfaceMessage` (0x00606720): the byte +0x1F8 (the interface is shown; 1 from the
     /// constructor, 0x00613CD6) picks the call, 0 `ShowHud` and 1 `HideHud`, and is then flipped. The byte is kept as
     /// its opposite, `interface_hidden`.

@@ -25,8 +25,8 @@ use crate::ui::gui::lend::Lend;
 use crate::ui::gui::movies::{MovieNames, Movies, convert_ahead, spawn_nodes, sync_mod_movies};
 use crate::ui::gui::remote_hooks::{GuiInput, release_remote_pointer};
 use crate::ui::gui::scene_host::{
-    QuickSaveKey, book_blur, book_scene, explore_select_default, front_end, hud_on_mode_change, quit_asked,
-    saving_scene, scene_events, screen_pause, screens,
+    QuickSaveKey, book_blur, book_scene, chargen_left, explore_select_default, front_end, hud_on_mode_change,
+    quit_asked, saving_scene, scene_events, screen_pause, screens,
 };
 use crate::ui::gui::screen_messages::{
     TalkAsked, levelup_chains, portrait_talk, screen_keys, script_screen_asks, talk_to,
@@ -108,6 +108,7 @@ fn scripts_ready(world: &World) -> bool {
 /// The interface's hooks on the game mode's enters and leaves (crate::modes), run at the switch in its frame.
 pub(crate) fn add_mode_hooks(app: &mut App) {
     app.add_systems(OnEnter(crate::modes::ExploreOrCombat), explore_select_default)
+        .add_systems(OnExit(paragon_core::gui::GameMode::CharGen), chargen_left)
         .add_systems(
             OnEnter(paragon_core::gui::GameMode::PartyPicker),
             crate::ui::party::open,

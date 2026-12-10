@@ -199,6 +199,31 @@ fn a_creation_with_no_screen_up_is_finished_at_its_enter() {
     assert!(!world.paused());
 }
 
+#[test]
+fn the_creation_movies_end_message_is_delivered_after_its_scene_closes() {
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let tree = SharedTree::default();
+    tree.lock().front_end = 2;
+    tree.lock().chargen_creature = Some(default());
+    let mut world = paragon_core::world::World::default();
+    let hero = world.hero();
+    let mut state = CharGenState::default();
+    assert!(crate::ui::gui::chargen_messages::chargen_message(
+        &format!("GUICharGen.CharGenEnd {hero} 0 1"),
+        &mut state,
+        &tree,
+        &mut world,
+        &install,
+        &crate::scripting::ScriptCache::default(),
+        &Talks::default(),
+    ));
+    assert!(tree.lock().chargen_creature.is_none());
+    assert!(state.character_portrait_due);
+    assert!(state.hero_stats_due);
+}
+
 /// `GUIMainMenu::OnShow` 0x0072E130: the Escape menu's show turns the tutorials off (0x0072E169) and hides the HUD
 /// (0x0072E179, HideHud) whatever the mode's change left: here explore's shown HUD, the mode not yet switched.
 #[test]

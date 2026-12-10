@@ -16,7 +16,7 @@ use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::gui::Interface;
 use paragon_core::world::state::object_table::Objects;
 
-pub(super) use front_end::front_end;
+pub(super) use front_end::{chargen_left, front_end};
 pub(super) use mode::{explore_select_default, hud_on_mode_change, screen_pause};
 pub(super) use scenes::{book_blur, book_message, book_scene, quit_asked, saving_scene, scene_events, screens};
 

@@ -9,6 +9,7 @@ use bevy::prelude::*;
 use paragon_core::game::party::selection;
 use paragon_core::game_modes::game_mode_loading::LoadingRequest;
 use paragon_core::gui::full_screen::Screen;
+use paragon_core::gui::views::CHARGEN_MOVIE;
 use paragon_core::gui::{GameMode, Interface, ModeData};
 
 /// The front end's steps the engine takes outside the movies: the module's load New Game asked for (MODULE_LOAD and
@@ -41,10 +42,7 @@ pub(in crate::ui::gui) fn front_end(
     else {
         return;
     };
-    let request = interface.start_chargen;
-    if request.is_some() {
-        interface.start_chargen = None;
-    }
+    let request = interface.start_chargen.take();
     let front = {
         let mut t = tree.lock();
         t.movie_playing = video.busy();
@@ -67,7 +65,7 @@ pub(in crate::ui::gui) fn front_end(
             // The level-up (0x0066B0E0, mode 1; an auto level-up core has answered in the command and asks nothing):
             // scene 0x2E's object, which the GUI system's slot 0x60 answers (the CALL at 0x0066B32B), is given the
             // creature (its +0xC0, 0x0066B335), and the mode asked for shows the scene as it is entered
-            // (`chargen_mode`).
+            // (`chargen_entered`).
             Some((creature, 1)) => {
                 t.levelup = creature;
             }
@@ -118,7 +116,16 @@ pub(super) fn chargen_entered(tree: &SharedTree, controlled: u32, interface: &mu
     if interface.chargen.entered().screen == Screen::LevelUp.id() {
         tree.full_screens.show_only(Screen::LevelUp);
         interface.open_container = None;
-    } else if tree.front_end != 1 {
+    } else if !tree.screen_open(CHARGEN_MOVIE) {
         interface.chargen.finish();
+    }
+}
+
+/// `GameModeCharGen::Leave` (0x00719690) closes scene 1. Its close (0x007355D0) clears the creature token and
+/// shuts down the paperdoll. The movie and the stage both follow the scene's visibility.
+pub(in crate::ui::gui) fn chargen_left(tree: Res<SharedTree>) {
+    let mut tree = tree.lock();
+    if tree.close_creation() {
+        tree.chargen_creature = None;
     }
 }

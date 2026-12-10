@@ -46,6 +46,7 @@ use bevy::animation::AnimationPlayer;
 use bevy::prelude::*;
 use bevy::transform::helper::TransformHelper;
 use paragon_core::game::effects::DURATION_INSTANT;
+use paragon_core::gui::views::CHARGEN_MOVIE;
 use paragon_core::random::Randoms;
 use paragon_core::world::ActiveHero;
 use paragon_core::world::module::TagIndex;
@@ -162,7 +163,7 @@ impl Plugin for StagePlugin {
 }
 
 fn open(tree: &SharedTree) -> bool {
-    tree.lock().front_end == 1
+    tree.lock().screen_open(CHARGEN_MOVIE)
 }
 
 /// The module's shared character stage is switched to while creation or the party picker is up (`0x00707040` sets its
@@ -180,7 +181,7 @@ fn switch_stage(
         *cached = tags.nth("char_stage", 0);
     }
     let tree = tree.lock();
-    if tree.front_end != 1 && tree.picker.is_none() {
+    if !tree.screen_open(CHARGEN_MOVIE) && tree.picker.is_none() {
         return None;
     }
     cached.filter(|id| {
@@ -571,5 +572,56 @@ fn camera(
     if *driver == crate::camera::CameraDriver::Creation {
         let (place, forward) = stage.camera.view();
         game.show_looking(place, forward, stage.camera.rig.fov);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paragon_core::gui::GameMode;
+    use paragon_core::world::{World as Rules, area_list::ModuleLists};
+
+    #[test]
+    fn a_queued_movie_closes_creation_and_releases_its_stage() {
+        let mut rules = Rules::default();
+        let stage = rules.add(
+            ObjectType::Area,
+            "char_stage",
+            "char_stage",
+            rules.module(),
+            paragon_core::math::Vec3::ZERO,
+        );
+        let tree = SharedTree::default();
+        {
+            let mut tree = tree.lock();
+            tree.front_end = 1;
+            tree.chargen_creature = Some(default());
+        }
+        let mut app = App::new();
+        rules.move_into(app.world_mut());
+        app.insert_resource(tree.clone())
+            .add_plugins(crate::modes::ModesPlugin)
+            .add_systems(Update, switch_stage.pipe(set_stage_area));
+        crate::ui::gui::add_mode_hooks(&mut app);
+        Rules::from_ecs_mut(app.world_mut()).set_game_mode(GameMode::CharGen, false);
+        crate::modes::update_for_test(app.world_mut());
+        app.update();
+        assert!(tree.lock().screen_open(CHARGEN_MOVIE));
+        assert_eq!(app.world().resource::<ModuleLists>().stage_area, Some(stage));
+
+        let rules = Rules::from_ecs_mut(app.world_mut());
+        assert_eq!(rules.game_mode_controller().mode(), GameMode::CharGen);
+        assert!(rules.paused());
+        assert!(!rules.interface().chargen.finished);
+        rules.play_movie("intro");
+        crate::modes::update_for_test(app.world_mut());
+
+        let rules = Rules::from_ecs(app.world());
+        assert_eq!(rules.game_mode_controller().mode(), GameMode::Movie);
+        assert!(!rules.paused());
+        assert!(!tree.lock().screen_open(CHARGEN_MOVIE));
+        assert!(tree.lock().chargen_creature.is_none());
+        app.update();
+        assert_eq!(app.world().resource::<ModuleLists>().stage_area, None);
     }
 }

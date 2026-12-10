@@ -3,18 +3,15 @@ use super::appearance::{Looks, appearance_sliders, make_appearance_head};
 use crate::conversation::dialogue::talks::Talks;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
-use paragon_core::game_modes::chargen::gui_char_gen_base::{AssignAbility, AssignAttribute, Select, SelectStep};
+use paragon_core::game_modes::chargen::gui_char_gen_base::{
+    AssignAbility, AssignAttribute, CharGenEndStep, Select, SelectStep,
+};
 use paragon_core::gui::tree::Tree;
 use std::sync::MutexGuard;
 
 /// The creation screen's name (`TempCharName`, +0xE8, filed by `GUICharGen`'s constructor 0x0073B460), which the movie
 /// writes before it sends `CharGenSelectName`.
 const TEMP_CHAR_NAME: &str = "GUICharGen.TempCharName";
-
-/// The tree's `front_end` once creation is over and the game is under way (tree.rs): what the loading mode creation's
-/// end asks for (`SetGameMode(9, ..)` at 0x007FCB35, in `HandleMessage_CharGenEndMessage` 0x007FCA90) leaves the front
-/// end in.
-const FRONT_END_GAME: u8 = 2;
 
 pub(super) fn select(
     select: Select,
@@ -210,8 +207,9 @@ pub(super) fn event_message(
 
         // `CharGenEnd <creature> 0 <exit point>` (CharGenEndMessage, 0x007FCA90): the end of creation, CHARGEN_END in
         // create mode with the movie's exit point (1 Quick Play, 2 every page), the events due drained, and
-        // `CharGenCreature` cleared. Creation's screen is up, with its paperdoll.
-        "GUICharGen.CharGenEnd" if tree.front_end == 1 => {
+        // `CharGenCreature` cleared. The closing movie sends this from FinishScene only when the player chose to
+        // finish creation (CharGen.bUserExit), even if the mode has already closed scene 1.
+        "GUICharGen.CharGenEnd" => {
             // The message's three words as they are (+4, +8, +0xC), the movie's exit point among them.
             let end = paragon_core::game_modes::chargen::gui_char_gen_base::CharGenEnd::parse(tokens);
             drop(tree);
@@ -221,23 +219,14 @@ pub(super) fn event_message(
             // hero's stats file (0x007FCD0D) follows them into the folder they name.
             let mut portrait_due = false;
             let mut stats_due = false;
-            let host = |step: &paragon_core::game_modes::chargen::gui_char_gen_base::CharGenEndStep| {
-                let mut tree = shared.lock();
-                match step {
-                    paragon_core::game_modes::chargen::gui_char_gen_base::CharGenEndStep::SetGameModeLoading => {
-                        tree.front_end = FRONT_END_GAME;
-                    }
-                    paragon_core::game_modes::chargen::gui_char_gen_base::CharGenEndStep::UpdateCharacterPortrait => {
-                        portrait_due = true;
-                    }
-                    paragon_core::game_modes::chargen::gui_char_gen_base::CharGenEndStep::WriteHeroStatsXml => {
-                        stats_due = true;
-                    }
-                    paragon_core::game_modes::chargen::gui_char_gen_base::CharGenEndStep::ClearCharGenCreature => {
-                        tree.chargen_creature = None;
-                    }
-                    _ => {}
+            let host = |step: &CharGenEndStep| match step {
+                CharGenEndStep::SetGameModeLoading => {
+                    shared.lock().close_creation();
                 }
+                CharGenEndStep::UpdateCharacterPortrait => portrait_due = true,
+                CharGenEndStep::WriteHeroStatsXml => stats_due = true,
+                CharGenEndStep::ClearCharGenCreature => shared.lock().chargen_creature = None,
+                _ => {}
             };
             // Every choice was run as it was made: only the end is left.
             match crate::scripting::chargen::end_character(world, install, cache, Some(talks), &end, true, host) {
