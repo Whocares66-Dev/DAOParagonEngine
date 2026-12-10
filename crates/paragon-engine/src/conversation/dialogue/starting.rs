@@ -9,6 +9,7 @@ use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::gui::{ConversationRequest, GameMode, Interface, ModeData};
 use paragon_core::scripting::value::OBJECT_INVALID;
 use paragon_core::world::ActiveModule;
+use paragon_core::world::module::TagIndex;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object_table::{ObjectId, Objects};
 
@@ -149,12 +150,13 @@ pub(super) fn talk_key(
 pub(super) fn test_talk(
     time: Res<Time>,
     mut done: Local<bool>,
-    world: &World,
     module: Option<Res<ActiveModule>>,
+    tags: Option<Res<TagIndex>>,
     ids: Option<Res<Objects>>,
     objects: Query<&Object>,
 ) -> Option<StartConversation> {
     module?;
+    let tags = tags?;
     let ids = ids?;
     if *done || time.elapsed_secs() < 3.0 {
         return None;
@@ -163,7 +165,7 @@ pub(super) fn test_talk(
     let Ok(tag) = std::env::var("PARAGON_TALK") else {
         return None;
     };
-    let Some(object) = paragon_core::world::World::from_ecs(world).by_tag(&tag, 0) else {
+    let Some(object) = tags.nth(&tag, 0) else {
         warn!("PARAGON_TALK: no object tagged {tag}");
         return None;
     };

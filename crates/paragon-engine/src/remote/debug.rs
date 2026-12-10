@@ -3,8 +3,8 @@
 
 use crate::conversation::dialogue::talks::Talks;
 use crate::remote::{
-    bad, float3, game, named_object, object_of, param, param_bool, param_f64, param_i64, param_str, param_u64, scripts,
-    tagged,
+    bad, float3, game, named_object, object_by_tag, object_of, param, param_bool, param_f64, param_i64, param_str,
+    param_u64, scripts, tagged,
 };
 use crate::vector::ToCore;
 use bevy::prelude::*;
@@ -13,7 +13,8 @@ use paragon_core::ai::pathfinding::{area_grids::AreaGrids, grid::WalkGrid};
 use paragon_core::gui::Interface;
 use paragon_core::scripting::value::OBJECT_INVALID;
 use paragon_core::world::{
-    World as RulesWorld,
+    ActiveModule, World as RulesWorld,
+    module::TagIndex,
     state::{effects_holder::Effects, object::place::Place, object_table::Objects, timer::WorldClock},
     worldmap::{Pin, PinStatus, WorldMap},
 };
@@ -155,9 +156,11 @@ pub(super) fn immortal(In(params): In<Option<Value>>, world: &mut World) -> BrpR
 /// stun's penalties) are not run.
 pub(super) fn effect(
     In(params): In<Option<Value>>,
-    mut access: ParamSet<(&World, Query<&mut Effects>)>,
+    module: Res<ActiveModule>,
+    tags: Res<TagIndex>,
     objects: Res<Objects>,
     places: Query<&Place>,
+    mut effects: Query<&mut Effects>,
     install: Option<Res<crate::world::level::Install>>,
 ) -> BrpResult {
     let tag = param_str(params.as_ref(), "tag").ok_or_else(|| bad("effect wants a tag"))?;
@@ -165,7 +168,7 @@ pub(super) fn effect(
         let n = |i: usize| a.get(i).and_then(Value::as_f64).unwrap_or(0.0) as f32;
         [n(0), n(1), n(2)]
     });
-    let mut object = object_of(access.p0(), tag)?;
+    let mut object = object_by_tag(module.0, &tags, tag)?;
     // With `at`, on the object's area at that place, as Engine_ApplyEffectAtLocation applies it.
     if at.is_some()
         && let Some(o) = objects.entity(object).and_then(|entity| places.get(entity).ok())
@@ -173,7 +176,6 @@ pub(super) fn effect(
         object = o.area;
     }
     let entity = objects.entity(object);
-    let mut effects = access.p1();
     if let Some(id) = param_i64(params.as_ref(), "remove") {
         if let Some(mut listed) = entity.and_then(|entity| effects.get_mut(entity).ok()) {
             listed.0.with_invalid_mut().retain(|e| e.id != id as i32);

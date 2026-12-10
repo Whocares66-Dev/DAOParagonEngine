@@ -3,9 +3,12 @@
 use crate::conversation::dialogue::RealConversation;
 use crate::conversation::dialogue::open_conversation::{Dialogue, RepliesHeld};
 use crate::conversation::dialogue::talks::{Talks, dialog_tags};
-use crate::scripting::rules as seam;
 use bevy::prelude::*;
 use paragon_core::conversation as rules;
+use paragon_core::game::party::PartyData;
+use paragon_core::world::ActiveParty;
+use paragon_core::world::state::object::Object;
+use paragon_core::world::state::object_table::Objects;
 
 #[derive(Component)]
 pub(super) struct DialogueText;
@@ -52,7 +55,10 @@ pub(super) fn setup_text(mut commands: Commands) {
 /// The placeholder's text for the line shown and its backing's colour, read from the rules (the speaker's tag, the
 /// line's markup); none where nothing is to change ([`show`] puts it on screen).
 pub(super) fn shown_text(
-    world: &World,
+    party_id: Option<Res<ActiveParty>>,
+    party: Option<Res<PartyData>>,
+    table: Option<Res<Objects>>,
+    objects: Query<&Object>,
     dialogue: Res<Dialogue>,
     talks: Res<Talks>,
     held: Res<RepliesHeld>,
@@ -60,22 +66,26 @@ pub(super) fn shown_text(
     install: Res<crate::world::level::Install>,
     mut tags: Local<Vec<(String, String)>>,
 ) -> Option<(String, Color)> {
-    if !seam::has_rules(world) || real.is_some() {
+    let (Some(party_id), Some(party), Some(table)) = (party_id, party, table) else {
+        return None;
+    };
+    if real.is_some() {
         return None;
     }
     if tags.is_empty() {
         *tags = dialog_tags(&install.0);
     }
-    let world = seam::rules(world);
+    let get = |id: u32| table.entity(id).and_then(|entity| objects.get(entity).ok());
+    let party_names = get(party_id.0).map(|_| &party.names);
     let mode = &dialogue.mode;
     let (Some(line), Some(file), Some(owner)) = (mode.shown_line(), mode.file(), dialogue.owner()) else {
         return Some((String::new(), Color::srgba(0.0, 0.0, 0.0, 0.0)));
     };
     let npc = file.line(line)?;
     // Who speaks as resolved (an inactive speaker's line is the owner's).
-    let speaker = mode.speaker().and_then(|s| world.get(s)).or_else(|| world.get(owner));
+    let speaker = mode.speaker().and_then(get).or_else(|| get(owner));
     let speaker = speaker.map_or_default(|o| o.tag.clone());
-    let words = rules::text::plain_line(&tags, world, &talks.text(npc.text));
+    let words = rules::text::plain_line_with_names(&tags, party_names, &talks.text(npc.text));
     let mut shown = if words.is_empty() {
         String::new()
     } else {
@@ -99,7 +109,7 @@ pub(super) fn shown_text(
     }
     for (i, r) in mode.replies().iter().enumerate().filter(|_| offered) {
         let said = r.line().map_or(u32::MAX, |i| file.text(i));
-        let words = rules::text::plain_line(&tags, world, &talks.text(said));
+        let words = rules::text::plain_line_with_names(&tags, party_names, &talks.text(said));
         let words = if words.is_empty() {
             "[Continue]".to_owned()
         } else {

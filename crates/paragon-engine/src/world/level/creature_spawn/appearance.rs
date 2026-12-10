@@ -47,6 +47,20 @@ pub fn creature_look(install: &Index, world: &paragon_core::world::World, id: u3
     let object = world.get(id)?;
     let creature = world.creature(id);
     let appearance = world.model_state(id).map_or(0, |m| m.appearance);
+    creature_look_from_parts(install, object, creature, appearance, world.holdings(id), || {
+        crate::creature::character::worn_items(world, id)
+    })
+}
+
+/// Typed-ECS counterpart to [`creature_look`] so systems can build a creature's look without borrowing `&World`.
+pub fn creature_look_from_parts(
+    install: &Index,
+    object: &paragon_core::world::state::object::Object,
+    creature: Option<&paragon_core::game::combat::CreatureData>,
+    appearance: i32,
+    holdings: Option<&paragon_core::game::items::list_item_location::Holdings>,
+    worn: impl FnOnce() -> Vec<paragon_assets::LookItem>,
+) -> Option<paragon_assets::Look> {
     if appearance > 0 {
         let template = install
             .read(&format!("{}.utc", object.resref))
@@ -71,12 +85,8 @@ pub fn creature_look(install: &Index, world: &paragon_core::world::World, id: u3
         }
     }
     // Draw a creature in the equipment the save or cut gave it.
-    if world.holdings(id).is_some_and(|h| !h.equipped.is_empty()) || creature.is_some_and(|c| c.cut_worn.is_some()) {
-        let mut look = crate::creature::character::template_look(
-            install,
-            &object.resref,
-            Some(crate::creature::character::worn_items(world, id)),
-        )?;
+    if holdings.is_some_and(|h| !h.equipped.is_empty()) || creature.is_some_and(|c| c.cut_worn.is_some()) {
+        let mut look = crate::creature::character::template_look(install, &object.resref, Some(worn()))?;
         crate::creature::character::worn_in_cut(creature, &mut look.equipment);
         return Some(look);
     }

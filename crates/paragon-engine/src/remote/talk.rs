@@ -8,8 +8,7 @@ use crate::conversation::dialogue::{
     rules_host::InstallFiles,
     talks::Talks,
 };
-use crate::remote::inspection::object_component;
-use crate::remote::{bad, object_of, param, param_bool, param_str, param_u64};
+use crate::remote::{bad, object_by_tag, param, param_bool, param_str, param_u64};
 use crate::ui::video::Movies;
 use crate::world::level::Install;
 use bevy::prelude::*;
@@ -18,7 +17,10 @@ use paragon_core::audio::ducking::ON_MOVIE;
 use paragon_core::conversation::dialogue_mode::SelectReplyError;
 use paragon_core::game_modes::game_mode_controller::{CutscenesAsked, GameModeController};
 use paragon_core::gui::{GameMode, Interface, sound::SoundRequest};
+use paragon_core::world::ActiveModule;
+use paragon_core::world::module::TagIndex;
 use paragon_core::world::state::object::Object;
+use paragon_core::world::state::object_table::Objects;
 use serde_json::{Value, json};
 
 /// Opens a creature's conversation (its own, or `file`).
@@ -29,19 +31,24 @@ use serde_json::{Value, json};
 /// the owner, as the engine's inactive-speaker rule has it.
 pub(super) fn talk(
     In(params): In<Option<Value>>,
-    mut access: ParamSet<(&World, (ResMut<OpenAt>, MessageWriter<StartConversation>))>,
+    module: Res<ActiveModule>,
+    tags: Res<TagIndex>,
+    table: Res<Objects>,
+    objects: Query<&Object>,
+    mut open_at: ResMut<OpenAt>,
+    mut start: MessageWriter<StartConversation>,
 ) -> BrpResult {
     let tag = param_str(params.as_ref(), "tag").ok_or_else(|| bad("talk wants a tag"))?;
-    let world = access.p0();
-    let object = object_of(world, tag)?;
+    let object = object_by_tag(module.0, &tags, tag)?;
     let file = match param_str(params.as_ref(), "file") {
         Some(f) => f.to_owned(),
-        None => object_component::<Object>(world, object)
+        None => table
+            .entity(object)
+            .and_then(|entity| objects.get(entity).ok())
             .filter(|o| o.dialog.is_set())
             .map(|o| o.dialog.conversation.clone())
             .ok_or_else(|| bad(format!("{tag} has no conversation")))?,
     };
-    let (mut open_at, mut start) = access.p1();
     // With `line`, the conversation opens at that line, its conditions not asked.
     if let Some(at) = param_u64(params.as_ref(), "line") {
         open_at.0 = Some(at as u32);

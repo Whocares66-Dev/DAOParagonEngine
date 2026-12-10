@@ -9,20 +9,32 @@ use super::morph::{embedded_morph, made_head};
 /// material and heraldry, where the template alone would lose what a save or a scaling gave it and ammunition the
 /// engine made has no template.
 pub fn worn_items(world: &paragon_core::world::World, creature: u32) -> Vec<LookItem> {
-    let Some(o) = world.holdings(creature) else {
+    worn_items_from_parts(world.holdings(creature), |id| Some((world.get(id)?, world.item(id)?)))
+}
+
+/// Typed-ECS counterpart to [`worn_items`] so systems can collect equipped look items without borrowing `&World`.
+pub fn worn_items_from_parts<'a>(
+    holdings: Option<&paragon_core::game::items::list_item_location::Holdings>,
+    item_of: impl Fn(
+        u32,
+    ) -> Option<(
+        &'a paragon_core::world::state::object::Object,
+        &'a paragon_core::game::items::ItemData,
+    )>,
+) -> Vec<LookItem> {
+    let Some(o) = holdings else {
         return Vec::new();
     };
     let mut equipment = Vec::with_capacity(o.equipped.len());
-    equipment.extend(o.equipped.iter().filter_map(|(slot, id)| {
-        let object = world.get(*id)?;
-        let item = world.item(*id)?;
+    equipment.extend(o.equipped.iter().filter_map(|(&slot, &id)| {
+        let (object, item) = item_of(id)?;
         // An item whose template was not read (an add-in's, enciphered) has no base item or variation to draw: it
         // leaves its slot to the bare body, and a helmet that is not there hides no head (ItemData::no_template).
         if item.no_template {
             return None;
         }
         Some(LookItem {
-            slot: *slot,
+            slot,
             template: object.resref.clone(),
             base_item: item.base_item,
             variation: item.variation,

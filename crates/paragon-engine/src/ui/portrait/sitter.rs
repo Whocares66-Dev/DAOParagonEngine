@@ -16,6 +16,38 @@ pub(crate) fn sitter_look(
     member: u32,
     paper: Option<&Paperdoll>,
 ) -> (String, Option<paragon_assets::Look>) {
+    let subject = world.get(member).map(|object| {
+        (
+            object,
+            world.model_state(member),
+            world.creature(member),
+            world.holdings(member),
+        )
+    });
+    sitter_look_from_parts(
+        install,
+        member,
+        world.hero(),
+        subject,
+        || crate::creature::character::worn_items(world, member),
+        paper,
+    )
+}
+
+/// Typed-ECS counterpart to [`sitter_look`] so systems can build a portrait sitter's look without borrowing `&World`.
+pub(crate) fn sitter_look_from_parts(
+    install: &paragon_assets::Index,
+    member: u32,
+    hero: u32,
+    subject: Option<(
+        &paragon_core::world::state::object::Object,
+        Option<&paragon_core::world::state::object::model_state::ModelState>,
+        Option<&paragon_core::game::combat::CreatureData>,
+        Option<&paragon_core::game::items::list_item_location::Holdings>,
+    )>,
+    worn: impl Fn() -> Vec<paragon_assets::LookItem>,
+    paper: Option<&Paperdoll>,
+) -> (String, Option<paragon_assets::Look>) {
     if member == PAPERDOLL {
         return match paper.and_then(|p| p.look.clone()) {
             Some(look) => ("paperdoll".into(), Some(look)),
@@ -25,17 +57,25 @@ pub(crate) fn sitter_look(
             ),
         };
     }
-    let resref = world.get(member).map_or_else(String::new, |o| o.resref.clone());
-    let look = if member == world.hero() {
-        crate::creature::character::hero_look(world)
+    let Some((object, model, creature, holdings)) = subject else {
+        return (String::new(), None);
+    };
+    let resref = object.resref.clone();
+    let look = if member == hero {
+        creature.zip(model).and_then(|(creature, model)| {
+            crate::creature::character::hero_look_from_parts(creature, model.appearance, worn())
+        })
     } else {
-        crate::world::level::creature_spawn::creature_look(install, world, member)
+        crate::world::level::creature_spawn::creature_look_from_parts(
+            install,
+            object,
+            creature,
+            model.map_or(0, |m| m.appearance),
+            holdings,
+            &worn,
+        )
     }
-    .or_else(|| {
-        let o = world.get(member)?;
-        let worn = crate::creature::character::worn_items(world, member);
-        crate::creature::character::template_look(install, &o.resref, world.holdings(member).is_some().then_some(worn))
-    });
+    .or_else(|| crate::creature::character::template_look(install, &object.resref, holdings.is_some().then(&worn)));
     (resref, look)
 }
 

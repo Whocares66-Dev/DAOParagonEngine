@@ -3,8 +3,8 @@
 
 use crate::remote::inspection::{object_component, object_component_mut, object_json};
 use crate::remote::{
-    bad, float3, game, named_object, object_of, param, param_bool, param_f64, param_i64, param_str, param_u64, scripts,
-    tagged,
+    bad, float3, game, named_object, named_object_in, object_of, param, param_bool, param_f64, param_i64, param_str,
+    param_u64, scripts, tagged,
 };
 use crate::ui::hud::Selected;
 use crate::world::level::Install;
@@ -19,8 +19,9 @@ use paragon_core::game_modes::{
 use paragon_core::gui::{GameMode, Interface, ModeData};
 use paragon_core::scripting::commands::NO_PERM_DEATH_CLEAR;
 use paragon_core::world::{
-    ActiveHero, World as RulesWorld,
+    ActiveHero, ActiveModule, World as RulesWorld,
     creature::group_hostility::GroupHostility,
+    module::TagIndex,
     state::{object::place::Place, standing::Standing, timer::WorldClock},
 };
 use serde_json::{Value, json};
@@ -86,9 +87,14 @@ pub(super) fn spawn(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
 }
 
 /// Selects a creature, as a left click on it does (hud.rs): by `id`, or `tag`; none with neither.
-pub(super) fn select(In(params): In<Option<Value>>, mut access: ParamSet<(&World, ResMut<Selected>)>) -> BrpResult {
-    let id = named_object(access.p0(), params.as_ref())?;
-    access.p1().0 = id;
+pub(super) fn select(
+    In(params): In<Option<Value>>,
+    module: Res<ActiveModule>,
+    tags: Res<TagIndex>,
+    mut selected: ResMut<Selected>,
+) -> BrpResult {
+    let id = named_object_in(module.0, &tags, params.as_ref())?;
+    selected.0 = id;
     Ok(json!({ "selected": id }))
 }
 

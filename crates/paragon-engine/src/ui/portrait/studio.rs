@@ -2,10 +2,10 @@
 
 use super::rig::shoot;
 use super::rows::{override_of, row_of};
-use super::sitter::{collect_bones, pose};
+use super::sitter::{collect_bones, pose, sitter_look_from_parts};
 use super::{
     Compiling, DisplayScale, LAYER, PAPERDOLL, PortraitNames, PortraitRig, Registered, Rig, drawn, figure_camera,
-    figure_meshes, gamma_target, light, scaled_figure_size, sitter_look, stand_in_light, unpadded,
+    figure_meshes, gamma_target, light, scaled_figure_size, stand_in_light, unpadded,
 };
 use crate::render::material::character::DaoCharacter;
 use crate::scripting::Draws;
@@ -17,11 +17,13 @@ use bevy::render::gpu_readback::{ReadbackComplete, ReadbackOnce};
 use bevy::transform::helper::TransformHelper;
 use paragon_assets::Clip;
 use paragon_core::game::combat::CreatureData;
+use paragon_core::game::items::{ItemData, list_item_location::Holdings};
 use paragon_core::gui::PortraitRender;
 use paragon_core::gui::portrait::{
     GENDER_FEMALE, PORTRAIT_CLEAR_COLOR, PORTRAIT_FAR, PORTRAIT_FOV, PORTRAIT_NEAR, PORTRAIT_SCENE_KEEPS_ALPHA,
     PORTRAIT_SIZE, Pose, paper_moves, refresh_clone, rendering_moves,
 };
+use paragon_core::world::ActiveHero;
 use paragon_core::world::state::{
     object::{Object, model_state::ModelState},
     object_table::Objects,
@@ -293,17 +295,24 @@ pub(super) struct Subject {
 /// The rules [`make`] reads for the next portrait in the queue, where the studio comes to begin one this frame: none
 /// under way, or the one under way finished (its picture read back).
 pub(super) fn subject(
-    world: &World,
     install: Res<Install>,
     studio: Res<Studio>,
     paper: Query<(Entity, &Paperdoll)>,
+    hero: Res<ActiveHero>,
     table: Res<Objects>,
-    objects: Query<(&Object, Option<&ModelState>, Option<&CreatureData>)>,
+    objects: Query<(
+        &Object,
+        Option<&ModelState>,
+        Option<&CreatureData>,
+        Option<&Holdings>,
+        Option<&ItemData>,
+    )>,
 ) -> Option<Subject> {
     let begins = studio.current.is_none() || studio.done.is_some();
     let member = studio.queue.first().copied().filter(|_| begins)?;
     let subject = table.entity(member).and_then(|entity| objects.get(entity).ok());
-    let creature = subject.and_then(|(_, _, creature)| creature);
+    let creature = subject.and_then(|(_, _, creature, _, _)| creature);
+    let holdings = subject.and_then(|(_, _, _, holdings, _)| holdings);
     let paper = paper.iter().next().map(|(_, paper)| paper);
     let who = if member == PAPERDOLL {
         (
@@ -313,18 +322,31 @@ pub(super) fn subject(
         )
     } else {
         (
-            subject.map_or_else(String::new, |(object, _, _)| object.tag.clone()),
+            subject.map_or_else(String::new, |(object, _, _, _, _)| object.tag.clone()),
             subject
-                .and_then(|(_, model, _)| model)
+                .and_then(|(_, model, _, _, _)| model)
                 .map_or(0, |model| model.appearance),
             paragon_core::world::creature::appearance::gender(creature),
         )
     };
+    let looks = sitter_look_from_parts(
+        &install.0,
+        member,
+        hero.0,
+        subject.map(|(object, model, creature, holdings, _)| (object, model, creature, holdings)),
+        || {
+            crate::creature::character::worn_items_from_parts(holdings, |id| {
+                let (object, _, _, _, item) = objects.get(table.entity(id)?).ok()?;
+                Some((object, item?))
+            })
+        },
+        paper,
+    );
     Some(Subject {
         member,
         who,
         original: creature.and_then(|c| c.original_appearance),
-        looks: sitter_look(&install.0, paragon_core::world::World::from_ecs(world), member, paper),
+        looks,
     })
 }
 

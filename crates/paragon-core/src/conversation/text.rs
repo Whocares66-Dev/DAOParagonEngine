@@ -1,5 +1,6 @@
 //! What a conversation's text reads as: a line drawn without the movie, and a reply as the movie is given it.
 
+use crate::game::party::names::PartyNames;
 use crate::world::World;
 
 /// A line as a text field shows it, for the text Paragon draws itself (a bark's floaty, the stand-ins without the
@@ -9,6 +10,13 @@ use crate::world::World;
 /// words and the brackets `<desc>` gives stay (inferred: the drawn text without the bold and italics). Key tokens,
 /// which only the tutorials carry, are the interface's.
 pub fn plain_line(tags: &[(String, String)], world: &World, text: &str) -> String {
+    let names = world.get(world.party()).map(|_| &world.party_state().names);
+    plain_line_with_names(tags, names, text)
+}
+
+/// Typed-ECS counterpart to [`plain_line`] taking the active party's [`PartyNames`] directly (`None` when the world
+/// has no party object).
+pub fn plain_line_with_names(tags: &[(String, String)], names: Option<&PartyNames>, text: &str) -> String {
     if !text.contains('<') {
         return text.to_owned();
     }
@@ -21,8 +29,6 @@ pub fn plain_line(tags: &[(String, String)], world: &World, text: &str) -> Strin
     // The party's names (`CCParty::SetHero` 0x00630240; `GetFirstNameString` 0x0062ECA0, `GetLastNameString`
     // 0x0062ECB0, `GetFullNameString` 0x0062ECC0, `GetDogNameString` 0x0062ED50). With no party `ExpandDesignerTag`
     // (0x0051D620) gives the tag back as it is (0x0051D667), which the movie's htmlText then drops.
-    let party = world.get(world.party()).is_some();
-    let names = &world.party_state().names;
     let mut out = String::with_capacity(text.len());
     let mut rest = text.as_str();
     while let Some(open) = rest.find('<') {
@@ -31,12 +37,14 @@ pub fn plain_line(tags: &[(String, String)], world: &World, text: &str) -> Strin
             rest = &rest[open..];
             break;
         };
-        match &rest[open..=close] {
-            "<FirstName/>" if party => out.push_str(&names.first),
-            "<LastName/>" if party => out.push_str(&names.last),
-            "<FullName/>" if party => out.push_str(&names.full()),
-            "<DogName/>" if party => out.push_str(&names.dog),
-            _ => {}
+        if let Some(names) = names {
+            match &rest[open..=close] {
+                "<FirstName/>" => out.push_str(&names.first),
+                "<LastName/>" => out.push_str(&names.last),
+                "<FullName/>" => out.push_str(&names.full()),
+                "<DogName/>" => out.push_str(&names.dog),
+                _ => {}
+            }
         }
         rest = &rest[close + 1..];
     }

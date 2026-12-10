@@ -179,18 +179,25 @@ fn game_space(v: Vec3) -> [f32; 3] {
     crate::coords::to_game(v).to_array()
 }
 
-/// The object of a tag, in the world.
-fn object_of(world: &World, tag: &str) -> Result<u32, BrpError> {
+/// The object of a tag (`#module`, `#<id>`, or registered tag) from typed resources.
+fn object_by_tag(module: u32, tags: &paragon_core::world::module::TagIndex, tag: &str) -> Result<u32, BrpError> {
     // `#<id>` names an object by its id, `#module` the module (which has no tag): for an event to it.
     if let Some(rest) = tag.strip_prefix('#') {
         return match rest {
-            "module" => Ok(world.resource::<paragon_core::world::ActiveModule>().0),
+            "module" => Ok(module),
             _ => rest.parse::<u32>().map_err(|_| bad(format!("no object {tag}"))),
         };
     }
-    paragon_core::world::World::from_ecs(world)
-        .by_tag(tag, 0)
-        .ok_or_else(|| bad(format!("no object tagged {tag}")))
+    tags.nth(tag, 0).ok_or_else(|| bad(format!("no object tagged {tag}")))
+}
+
+/// The object of a tag, in the world.
+fn object_of(world: &World, tag: &str) -> Result<u32, BrpError> {
+    object_by_tag(
+        world.resource::<paragon_core::world::ActiveModule>().0,
+        world.resource::<paragon_core::world::module::TagIndex>(),
+        tag,
+    )
 }
 
 /// The object a value names: an id, or a tag ([`object_of`]).
@@ -206,6 +213,19 @@ fn object_named(world: &World, v: &Value) -> Result<u32, BrpError> {
 fn tagged(world: &World, params: Option<&Value>, method: &str) -> Result<u32, BrpError> {
     let tag = param_str(params, "tag").ok_or_else(|| bad(format!("{method} wants a tag")))?;
     object_of(world, tag)
+}
+
+/// The object a call names by `id`, else by `tag` ([`object_by_tag`]); none where it names neither.
+fn named_object_in(
+    module: u32,
+    tags: &paragon_core::world::module::TagIndex,
+    params: Option<&Value>,
+) -> Result<Option<u32>, BrpError> {
+    match (param_u64(params, "id"), param_str(params, "tag")) {
+        (Some(id), _) => Ok(Some(id as u32)),
+        (None, Some(tag)) => object_by_tag(module, tags, tag).map(Some),
+        (None, None) => Ok(None),
+    }
 }
 
 /// The object a call names by `id`, else by `tag` ([`object_of`]); none where it names neither.
