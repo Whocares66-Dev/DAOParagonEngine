@@ -25,8 +25,8 @@ pub(crate) struct NativeOptionsHostState {
     last_registry_version: u64,
 }
 
-fn mod_ini_path(mod_id: &str) -> Option<PathBuf> {
-    let base = crate::ui::options::own_settings_file("DragonAge.ini")?
+fn mod_ini_path(mod_id: &str, options_file: Option<&std::path::Path>) -> Option<PathBuf> {
+    let base = crate::ui::options::own_settings_file_at("DragonAge.ini", options_file)?
         .parent()?
         .to_path_buf();
     Some(base.join("mods").join(format!("{mod_id}.ini")))
@@ -36,11 +36,13 @@ fn mod_ini_path(mod_id: &str) -> Option<PathBuf> {
 pub(crate) fn load_and_persist_mod_options(
     mut registry: ResMut<ModOptionsRegistry>,
     mut state: ResMut<NativeOptionsHostState>,
+    settings: Option<Res<crate::settings::Settings>>,
 ) {
+    let options_file = settings.as_ref().and_then(|s| s.options_file.as_deref());
     let mod_ids: Vec<String> = registry.sections().iter().map(|s| s.mod_id.clone()).collect();
     for mod_id in &mod_ids {
         if state.loaded_mods.insert(mod_id.clone())
-            && let Some(path) = mod_ini_path(mod_id)
+            && let Some(path) = mod_ini_path(mod_id, options_file)
             && let Ok(text) = std::fs::read_to_string(&path)
         {
             registry.apply_ini(mod_id, &text);
@@ -48,7 +50,7 @@ pub(crate) fn load_and_persist_mod_options(
     }
     if registry.take_dirty() {
         for mod_id in &mod_ids {
-            if let Some(path) = mod_ini_path(mod_id)
+            if let Some(path) = mod_ini_path(mod_id, options_file)
                 && let Some(ini) = registry.serialize_ini(mod_id)
             {
                 crate::ui::options::write_file(&path, &ini);
@@ -66,6 +68,7 @@ pub(crate) fn sync_native_options_and_keys(
     tree: Option<Res<SharedTree>>,
     mode: Option<Res<State<GameMode>>>,
     mut action_keys: Option<ResMut<crate::input::ActionKeys>>,
+    settings: Option<Res<crate::settings::Settings>>,
     mut input_state: Option<ResMut<InputState>>,
 ) {
     // 1. Register or update the `optionsmenu.swf` bytecode patcher whenever sections or key sections change.
@@ -130,7 +133,7 @@ pub(crate) fn sync_native_options_and_keys(
         }
     }
     if newly_registered && let Some(keys) = action_keys.as_deref_mut() {
-        keys.load_key_bindings();
+        keys.load_key_bindings_at(settings.as_ref().and_then(|s| s.options_file.as_deref()));
     }
 
     // 3. Synchronize `SharedTree::mod_options` and drain live option messages from `optionsmenu.swf`.

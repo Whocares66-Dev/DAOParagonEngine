@@ -36,6 +36,7 @@ mod idle_countdown;
 mod plugin;
 mod trace;
 
+pub(crate) use campaign::world_of_campaign_with_profile;
 pub use campaign::{hero_template_script, lay_template_looks, module_file_opens, world_of_campaign};
 pub use dispatch::{ScriptCache, event_now, event_now_with};
 pub use objects::{Draws, ObjectDrawings};
@@ -48,7 +49,7 @@ use dispatch::InstallScripts;
 pub(crate) use dispatch::queue_player_order;
 pub(crate) use dispatch::{InstallHost, exit_area, run_now_in, with_world_functions};
 pub(crate) use plugin::ShowActiveSet;
-pub(crate) use trace::{log_slice, script_trace, trace_ran};
+pub(crate) use trace::{log_slice, trace_ran};
 
 /// The single player campaign's module name: the one module Paragon's module load makes ([`world_of_campaign`]).
 pub const SINGLE_PLAYER_MODULE: &str = "single player";

@@ -81,10 +81,8 @@ pub(crate) fn sync_ui_scale(
     registry: Option<Res<ModOptionsRegistry>>,
     mut ui_scale: ResMut<UiScale>,
     mut last_choice: Local<Option<usize>>,
-    mut env_override: Local<Option<bool>>,
+    settings: Option<Res<crate::settings::Settings>>,
 ) {
-    let env_locked = *env_override
-        .get_or_insert_with(|| UiScale::parse_env(std::env::var("PARAGON_UI_SCALE").ok().as_deref()).is_some());
     let Some(registry) = registry else {
         return;
     };
@@ -93,7 +91,7 @@ pub(crate) fn sync_ui_scale(
     };
     if last_choice.is_none() {
         *last_choice = Some(selected);
-        if env_locked {
+        if settings.is_some_and(|s| s.gui.scale.is_some()) {
             return;
         }
     } else if *last_choice == Some(selected) {

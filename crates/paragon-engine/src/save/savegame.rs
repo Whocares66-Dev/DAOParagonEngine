@@ -122,7 +122,7 @@ pub struct LoadedGame {
 }
 
 impl LoadedGame {
-    /// The world made again from the save ([`world_restore::world_from_save`]), its story so far the save's: the tree
+    /// The world made again from the save, its story so far the save's: the tree
     /// the game holds after a load is the file's (`SaveGame::ParseData` 0x006488A0), so its records go on from those.
     pub fn world(
         &self,
@@ -132,7 +132,24 @@ impl LoadedGame {
         now: f64,
         frame_clock: Option<f64>,
     ) -> paragon_core::world::World {
-        let mut world = world_restore::world_from_save(game, install, talks, &self.save, now, frame_clock);
+        self.world_with_profile(
+            game,
+            install,
+            talks,
+            (now, frame_clock),
+            &crate::save::profile::profile_file(),
+        )
+    }
+
+    pub(crate) fn world_with_profile(
+        &self,
+        game: &std::path::Path,
+        install: &paragon_assets::Index,
+        talks: &crate::conversation::dialogue::talks::Talks,
+        clocks: (f64, Option<f64>),
+        profile: &std::path::Path,
+    ) -> paragon_core::world::World {
+        let mut world = world_restore::world_from_save_with_profile(game, install, talks, &self.save, clocks, profile);
         world.interface_mut().story_so_far = self.story.clone();
         world
     }

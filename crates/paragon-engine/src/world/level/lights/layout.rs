@@ -151,15 +151,3 @@ pub(in crate::world::level) fn room_lights(
     }
     ambient
 }
-
-/// PARAGON_AMBIENT="r,g,b": the ambient colour in place of the room layouts' own.
-pub fn ambient_override() -> Vec3 {
-    std::env::var("PARAGON_AMBIENT")
-        .ok()
-        .and_then(|s| {
-            let mut channels = s.split(',').filter_map(|v| v.trim().parse().ok());
-            let colour = Vec3::new(channels.next()?, channels.next()?, channels.next()?);
-            channels.next().is_none().then_some(colour)
-        })
-        .unwrap_or(Vec3::ZERO)
-}

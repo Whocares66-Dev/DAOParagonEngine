@@ -47,7 +47,12 @@ pub(super) fn cache_hash(bytes: impl IntoIterator<Item = u8>) -> u64 {
 
 /// The baked trees the level needs, by `.spt` name in lower case: read from the cache, the ones
 /// it lacks baked first by tools/spt_bake from the game's DLL.
-pub(super) fn baked_trees(install: &Index, game: &Path, names: &[&str]) -> HashMap<String, Baked> {
+pub(super) fn baked_trees(
+    install: &Index,
+    game: &Path,
+    names: &[&str],
+    baker: Option<&Path>,
+) -> HashMap<String, Baked> {
     let _phase = paragon_assets::profile::phase("trees: cache keys and reads");
     let dir = cache_dir();
     let mut keys = Vec::with_capacity(names.len());
@@ -67,7 +72,7 @@ pub(super) fn baked_trees(install: &Index, game: &Path, names: &[&str]) -> HashM
         keys.push((*name, key));
     }
     if !missing.is_empty() {
-        bake(&dir, game, &missing);
+        bake(&dir, game, &missing, baker);
     }
     drop(missing); // Release source .spt bytes before decoding the baked geometry.
     // Scope completion order is unspecified, so put results in input-indexed slots and
@@ -101,9 +106,9 @@ pub(super) fn baked_trees(install: &Index, game: &Path, names: &[&str]) -> HashM
 
 /// Runs the baker over the trees not yet baked: their bytes written beside the cache as
 /// `<key>.spt` for it to read, then taken away.
-fn bake(dir: &Path, game: &Path, trees: &[(String, Vec<u8>)]) {
+fn bake(dir: &Path, game: &Path, trees: &[(String, Vec<u8>)], baker: Option<&Path>) {
     let _phase = paragon_assets::profile::phase("trees: baker process");
-    let Some(baker) = baker() else {
+    let Some(baker) = baker else {
         warn!("no tree baker was built (no Visual Studio x86 compiler): trees are not drawn");
         return;
     };
@@ -120,7 +125,7 @@ fn bake(dir: &Path, game: &Path, trees: &[(String, Vec<u8>)]) {
         .collect();
     let started = std::time::Instant::now();
     let dll = game.join("bin_ship").join("speedtreert.dll");
-    match Command::new(&baker).arg(&dll).arg(dir).args(&inputs).output() {
+    match Command::new(baker).arg(&dll).arg(dir).args(&inputs).output() {
         Ok(output) => {
             let said = String::from_utf8_lossy(&output.stdout);
             for line in said.lines().filter(|l| !l.starts_with("ok ")) {

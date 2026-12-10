@@ -316,7 +316,15 @@ fn the_heros_equip_runs_before_the_partys_plots_are_read() {
     };
     let save = Save::from_parts(campaign, hero, party, Vec::new(), Vec::new(), 0, 0);
     let talks = crate::conversation::dialogue::talks::Talks::new(install.clone());
-    let world = world_from_save_running(&game, &install, &talks, &save, (0.0, None), &cache);
+    let world = world_from_save_running(
+        &game,
+        &install,
+        &talks,
+        &save,
+        (0.0, None),
+        &cache,
+        &crate::save::profile::profile_file(),
+    );
     assert_eq!(
         world.script_state(HERO).and_then(|h| h.locals.ints.get(SEEN)).copied(),
         Some(1),
@@ -376,7 +384,15 @@ fn a_loaded_hero_and_its_party_have_melee_rings() {
     let save = Save::from_parts(campaign, hero, party, Vec::new(), Vec::new(), 0, 0);
     let talks = crate::conversation::dialogue::talks::Talks::new(install.clone());
     let cache = crate::scripting::ScriptCache::default();
-    let world = world_from_save_running(&game, &install, &talks, &save, (0.0, None), &cache);
+    let world = world_from_save_running(
+        &game,
+        &install,
+        &talks,
+        &save,
+        (0.0, None),
+        &cache,
+        &crate::save::profile::profile_file(),
+    );
     for (who, id) in [("the hero", HERO), ("the pool's member", MEMBER)] {
         assert!(
             paragon_core::game::combat::melee_ring::ring_centre(&world, id, 0).is_some(),

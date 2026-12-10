@@ -143,6 +143,7 @@ fn drive_movies(
     keep: &mut Kept,
     movies: &mut Movies,
 ) {
+    let trace_mouse = crate::settings::Settings::in_world(world).gui.trace_mouse;
     let mode = world
         .get_resource::<paragon_core::game_modes::game_mode_controller::GameModeController>()
         .map(paragon_core::game_modes::game_mode_controller::GameModeController::mode);
@@ -492,7 +493,7 @@ fn drive_movies(
             if !movie.started {
                 movie.started = true;
                 // PARAGON_GUI_TRACE_MOUSE: each mouse event the movie is sent, and what it lands on, in the log.
-                if std::env::var_os("PARAGON_GUI_TRACE_MOUSE").is_some() {
+                if trace_mouse {
                     gui.set_variable("_global.daoTrace", ExternalValue::Bool(true));
                 }
                 // As the engine shows a screen: `_root.StartSceneFromGame()` (the movie asks for its platform, sets

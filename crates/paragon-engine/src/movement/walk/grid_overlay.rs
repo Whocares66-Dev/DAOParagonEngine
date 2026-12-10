@@ -29,6 +29,7 @@ fn bevy_space(p: Vec3) -> Vec3 {
 pub fn read_grid(
     mut commands: Commands,
     mut route: ResMut<Route>,
+    settings: Option<Res<crate::settings::Settings>>,
     install: Res<Install>,
     level: Res<LevelName>,
     trees: Option<Res<crate::render::trees::TreeActors>>,
@@ -47,7 +48,7 @@ pub fn read_grid(
     // each tree is placed (render/trees.rs), go in the area's scene unless its static physics is loaded
     // (`attach_to_physics_scene`, 0x00531E90): so not in a level's own scene.
     // The area's one scene, its static physics in it or not.
-    let ground = Ground::read(&install.0, &level.0);
+    let ground = Ground::read_with_collision(&install.0, &level.0, settings.as_ref().is_none_or(|s| !s.no_ground));
     if let Some(trees) = &trees {
         attach_to_physics_scene(Some(&ground), &trees.0);
     }
@@ -74,7 +75,7 @@ pub fn read_grid(
             .map(|l| (l.columns, l.rows, l.blocks.iter().map(Vec::len).sum::<usize>()))
             .collect::<Vec<_>>()
     );
-    let visibility = if std::env::var_os("PARAGON_OVERLAY").is_some() {
+    let visibility = if settings.as_ref().is_some_and(|s| s.diagnostics.overlay) {
         Visibility::Visible
     } else {
         Visibility::Hidden
@@ -105,10 +106,7 @@ pub fn read_grid(
     }
     // PARAGON_ROUTE="x1,y1,x2,y2": a route between two points of the level, found at the start, for
     // a look without clicking.
-    let ends: Vec<f32> = std::env::var("PARAGON_ROUTE")
-        .ok()
-        .map_or_default(|s| s.split(',').filter_map(|v| v.trim().parse().ok()).collect());
-    if let [x1, y1, x2, y2] = ends[..] {
+    if let Some([x1, y1, x2, y2]) = settings.as_ref().and_then(|s| s.startup.route) {
         let (from, to) = (Vec2::new(x1, y1), Vec2::new(x2, y2));
         let ground = walk_scene();
         if let Some(path) = grid.find_path(

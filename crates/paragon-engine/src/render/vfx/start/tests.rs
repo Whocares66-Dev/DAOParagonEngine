@@ -1028,6 +1028,7 @@ fn attach_scaled(
             level_root,
             None,
             scale,
+            None,
         )
     };
     queue.apply(&mut ecs);

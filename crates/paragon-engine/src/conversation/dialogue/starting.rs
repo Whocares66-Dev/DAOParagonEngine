@@ -150,6 +150,7 @@ pub(super) fn talk_key(
 pub(super) fn test_talk(
     time: Res<Time>,
     mut done: Local<bool>,
+    settings: Option<Res<crate::settings::Settings>>,
     module: Option<Res<ActiveModule>>,
     tags: Option<Res<TagIndex>>,
     ids: Option<Res<Objects>>,
@@ -162,10 +163,8 @@ pub(super) fn test_talk(
         return None;
     }
     *done = true;
-    let Ok(tag) = std::env::var("PARAGON_TALK") else {
-        return None;
-    };
-    let Some(object) = tags.nth(&tag, 0) else {
+    let tag = settings.as_ref()?.startup.talk.as_deref()?;
+    let Some(object) = tags.nth(tag, 0) else {
         warn!("PARAGON_TALK: no object tagged {tag}");
         return None;
     };
@@ -177,7 +176,7 @@ pub(super) fn test_talk(
         Some(StartConversation {
             owner: object,
             other: paragon_core::scripting::value::OBJECT_INVALID,
-            tag,
+            tag: tag.to_owned(),
             file: o.dialog.conversation.clone(),
             forced: false,
         })

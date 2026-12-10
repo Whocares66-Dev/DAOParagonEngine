@@ -191,6 +191,7 @@ pub(crate) fn selection_rings(
             level_root,
             None,
             scale,
+            assets.settings.as_deref(),
         );
         effect.life = kept_life_of(&effect.asset);
         effect.follows = follows;
@@ -393,6 +394,7 @@ pub(crate) fn aim_ring(
         level_root,
         None,
         mark.scale * ratio,
+        assets.settings.as_deref(),
     );
     effect.life = kept_life_of(&effect.asset);
     effect.anchor = Some(anchor);

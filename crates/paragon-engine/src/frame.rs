@@ -219,8 +219,8 @@ fn animation_time_out(mut time: ResMut<Time>, world: Res<Time<Virtual>>) {
 }
 
 /// Whether `PARAGON_ORDER_CHECK` asks for [`log_unordered_world_writers`].
-fn order_check_asked() -> bool {
-    std::env::var_os("PARAGON_ORDER_CHECK").is_some()
+fn order_check_asked(settings: Option<Res<crate::settings::Settings>>) -> bool {
+    settings.is_some_and(|s| s.diagnostics.order_check)
 }
 
 /// `Update`'s pairs of [`unordered_world_writers`], logged once every plugin has added its systems.

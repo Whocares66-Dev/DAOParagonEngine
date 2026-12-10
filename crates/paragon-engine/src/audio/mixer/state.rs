@@ -83,7 +83,10 @@ pub fn read_sound_settings(install: &paragon_assets::Index) -> SoundSettings {
 
 impl Mixer {
     pub fn new(bank: Arc<SoundBank>) -> Self {
-        let off = std::env::var("PARAGON_SOUND").is_ok_and(|v| v == "off");
+        Self::with_sound_off(bank, std::env::var("PARAGON_SOUND").is_ok_and(|s| s == "off"))
+    }
+
+    pub(in crate::audio) fn with_sound_off(bank: Arc<SoundBank>, off: bool) -> Self {
         Self {
             bank,
             next: 1,

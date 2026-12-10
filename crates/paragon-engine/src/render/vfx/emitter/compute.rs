@@ -51,7 +51,11 @@ impl Plugin for VfxComputePlugin {
         {
             register_compute_assets(app);
         }
-        install(app, std::env::var_os("PARAGON_GPU_VFX").as_deref());
+        let setting = crate::settings::Settings::in_world(app.world())
+            .graphics
+            .gpu_vfx
+            .clone();
+        install(app, setting.as_deref());
     }
 }
 

@@ -358,8 +358,8 @@ fn resolve_window_size(options: &paragon_core::gui::panels::options::Options, en
 /// (paragon_gui::player::view_scale); measured the same as the game's at 1280 by 800 and 1920 by 1080 (the HUD and the
 /// inventory), so a window of another size than the game's shows it larger or smaller only as a picture of another size
 /// does.
-pub(super) fn window_size(options: &paragon_core::gui::panels::options::Options) -> UVec2 {
-    resolve_window_size(options, std::env::var("PARAGON_SIZE").ok().as_deref())
+pub(super) fn window_size(options: &paragon_core::gui::panels::options::Options, env_size: Option<&str>) -> UVec2 {
+    resolve_window_size(options, env_size)
 }
 
 #[cfg(test)]

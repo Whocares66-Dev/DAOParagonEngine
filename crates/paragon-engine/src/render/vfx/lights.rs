@@ -125,6 +125,7 @@ mod tests {
                 level_root,
                 None,
                 1.0,
+                None,
             );
             let root = effect.root;
             effect.lights.push(LightSim {

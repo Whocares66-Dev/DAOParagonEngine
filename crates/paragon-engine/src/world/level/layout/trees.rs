@@ -2,7 +2,7 @@
 
 use crate::render::material::tree::DaoTree;
 use crate::render::state::Sampler;
-use crate::render::trees::{TreeActors, TreeAssets, WindCounter, wind_table};
+use crate::render::trees::{TreeActors, TreeAssets, WindCounter, wind_table_with_baker};
 use crate::world::level::GameDir;
 use crate::world::level::loader::Loader;
 use crate::world::level::pictures::{TextureKey, image_bytes, read_image};
@@ -19,6 +19,7 @@ pub(super) fn spawn(
     world: Entity,
     tree_materials: &mut Assets<DaoTree>,
     wind_counter: &mut WindCounter,
+    baker: Option<&std::path::Path>,
 ) {
     // The rooms' SpeedTree trees and grass (trees.rs), baked by the game's DLL where not yet.
     if let Some(layout) = layout {
@@ -32,7 +33,7 @@ pub(super) fn spawn(
             look,
             ..
         } = loader;
-        let wind = images.add(wind_table(install, &game.0, layout));
+        let wind = images.add(wind_table_with_baker(install, &game.0, layout, baker));
         let mut read: [HashMap<String, Option<Handle<Image>>>; 2] = Default::default();
         let mut file = String::new();
         let mut image = |name: &str, srgb: bool| -> Option<Handle<Image>> {
@@ -60,7 +61,7 @@ pub(super) fn spawn(
             read.insert(file.clone(), found.clone());
             found
         };
-        let actors = crate::render::trees::spawn(
+        let actors = crate::render::trees::spawn_with_baker(
             commands,
             install,
             &game.0,
@@ -77,6 +78,7 @@ pub(super) fn spawn(
                 wind,
                 counter: wind_counter,
             },
+            baker,
         );
         commands.insert_resource(TreeActors(actors));
     } else {

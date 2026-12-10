@@ -72,6 +72,7 @@ fn spawned(made: EffectAsset, materials: Assets<DaoVfxMesh>, held: Option<bool>)
             level_root,
             None,
             1.0,
+            None,
         );
         if let Some(held) = held {
             effect.life = life_of(&effect.asset, held);

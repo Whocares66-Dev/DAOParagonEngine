@@ -15,7 +15,7 @@ struct GpuDiagnostics;
 
 impl Plugin for GpuDiagnostics {
     fn build(&self, app: &mut App) {
-        if std::env::var_os("PARAGON_GPU").is_some() {
+        if crate::settings::Settings::in_world(app.world()).diagnostics.gpu {
             app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
         }
     }
@@ -27,14 +27,15 @@ pub(super) fn add_engine_plugins(app: &mut App) {
     // PARAGON_FPS: the frame rate in the log, once a second; PARAGON_GPU: and each render pass's time on the GPU and
     // the CPU (Bevy's render diagnostics, which need the adapter's timestamp queries; the interface's own passes,
     // Ruffle's, are not among them).
-    if std::env::var_os("PARAGON_FPS").is_some() || std::env::var_os("PARAGON_GPU").is_some() {
+    let settings = crate::settings::Settings::in_world(app.world());
+    let options = ui::options::load_from(settings.options_file.as_deref());
+    let startup_size = window_size(&options, settings.startup.window_size.as_deref());
+    if settings.diagnostics.fps || settings.diagnostics.gpu {
         app.add_plugins((
             bevy::diagnostic::FrameTimeDiagnosticsPlugin::default(),
             bevy::diagnostic::LogDiagnosticsPlugin::default(),
         ));
     }
-    let options = ui::options::load();
-    let startup_size = window_size(&options);
     app.add_plugins(
         DefaultPlugins
             .build()

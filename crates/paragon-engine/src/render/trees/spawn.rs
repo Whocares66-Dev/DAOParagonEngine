@@ -1,7 +1,7 @@
 //! Level tree placement, shared meshes, materials, and collision actors.
 use super::{
     TreeLod,
-    bake::{Billboard, baked_trees},
+    bake::{Billboard, baked_trees, baker},
     lod::{LodSlot, TreeLevels},
     mesh::{billboard_mesh, indexed_meshes, leaf_mesh, leaf_solid_mesh},
     wind::WindCounter,
@@ -70,7 +70,31 @@ pub fn spawn(
     rooms: &[(String, Room)],
     root: Entity,
     look: &AreaLook,
+    assets: TreeAssets,
+) -> Vec<paragon_assets::TreeActor> {
+    spawn_with_baker(
+        commands,
+        install,
+        game,
+        layout,
+        rooms,
+        root,
+        look,
+        assets,
+        baker().as_deref(),
+    )
+}
+
+pub(crate) fn spawn_with_baker(
+    commands: &mut Commands,
+    install: &Index,
+    game: &Path,
+    layout: &LevelLayout,
+    rooms: &[(String, Room)],
+    root: Entity,
+    look: &AreaLook,
     mut assets: TreeAssets,
+    baker: Option<&Path>,
 ) -> Vec<paragon_assets::TreeActor> {
     let placed: Vec<([f32; 3], [f32; 4], paragon_assets::PlacedTree)> = rooms
         .iter()
@@ -98,7 +122,7 @@ pub fn spawn(
     let mut used: Vec<_> = placed.iter().filter_map(|(_, _, t)| file(t.tree)).collect();
     used.sort_unstable();
     used.dedup();
-    let baked = baked_trees(install, game, &used);
+    let baked = baked_trees(install, game, &used, baker);
 
     let baked_count = baked.len();
     let mut parts = HashMap::<String, Parts>::with_capacity(baked_count);

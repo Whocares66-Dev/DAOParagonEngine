@@ -558,6 +558,7 @@ pub(super) fn crust(
                         level_root,
                         None,
                         scale,
+                        assets.settings.as_deref(),
                     );
                     // Placed held (`StageEntry::PlaceEffect` 0x00765F90, held mode 1); not crust-bound, it follows the
                     // clone.

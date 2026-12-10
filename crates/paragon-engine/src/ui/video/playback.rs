@@ -49,7 +49,11 @@ pub(super) struct Active {
 /// (`GameModeMovie::HandleMessage_SkipMovieMessage` 0x006DC130: `Finish` only with `ClientOptions`+0x540 clear). Not a
 /// cut's movie: the message is let through by the movie mode's group alone, and a cut plays its movie in cutscene mode,
 /// whose skip is the cut's (cutscene.rs), which stops the movie with it.
-pub(super) fn keys(mut keys: MessageReader<crate::input::KeyMessage>, mut movies: ResMut<Movies>) {
+pub(super) fn keys(
+    mut keys: MessageReader<crate::input::KeyMessage>,
+    mut movies: ResMut<Movies>,
+    settings: Option<Res<crate::settings::Settings>>,
+) {
     let asked = keys.read().any(|m| *m == crate::input::KeyMessage::SkipMovie);
     if !asked
         || movies
@@ -59,9 +63,9 @@ pub(super) fn keys(mut keys: MessageReader<crate::input::KeyMessage>, mut movies
     {
         return;
     }
-    let first_run = *movies
-        .first_run
-        .get_or_insert_with(|| crate::ui::options::load().first_run());
+    let first_run = *movies.first_run.get_or_insert_with(|| {
+        crate::ui::options::load_from(settings.as_ref().and_then(|s| s.options_file.as_deref())).first_run()
+    });
     if paragon_core::gui::MovieMode::handle_message_skip_movie_message(first_run) {
         movies.skip = true;
     }
@@ -70,10 +74,11 @@ pub(super) fn keys(mut keys: MessageReader<crate::input::KeyMessage>, mut movies
 /// `GameModePregame::Enter` (0x0064CB50, at 0x0064CCE2): a FirstRun still set is cleared and the options saved
 /// (Paragon's own file: `ui::options::commit`), so the next run's movies can be skipped. Run at the start menu's enter
 /// (`OnEnter`, the switch's own point: crate::modes).
-pub(super) fn end_first_run(mut movies: ResMut<Movies>) {
-    let mut options = crate::ui::options::load();
+pub(super) fn end_first_run(mut movies: ResMut<Movies>, settings: Option<Res<crate::settings::Settings>>) {
+    let path = settings.as_ref().and_then(|s| s.options_file.as_deref());
+    let mut options = crate::ui::options::load_from(path);
     if options.end_first_run() {
-        crate::ui::options::commit(&mut options);
+        crate::ui::options::commit_to(&mut options, path);
         info!("movies: FirstRun cleared by the start menu's mode");
     }
     movies.first_run = Some(false);

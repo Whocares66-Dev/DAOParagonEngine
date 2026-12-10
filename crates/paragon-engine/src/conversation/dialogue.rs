@@ -96,10 +96,11 @@ impl Plugin for DialoguePlugin {
                 Update,
                 (
                     talk_key.pipe(ask_talk),
-                    test_talk.pipe(ask_talk).run_if(|| {
-                        static HAS_TEST_TALK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-                        *HAS_TEST_TALK.get_or_init(|| std::env::var_os("PARAGON_TALK").is_some())
-                    }),
+                    test_talk
+                        .pipe(ask_talk)
+                        .run_if(|settings: Option<Res<crate::settings::Settings>>| {
+                            settings.is_some_and(|s| s.startup.talk.is_some())
+                        }),
                     restore_barks,
                     start,
                 )

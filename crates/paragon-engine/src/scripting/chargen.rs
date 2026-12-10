@@ -192,12 +192,16 @@ pub fn char_gen_end(
 }
 
 /// Test the one-shot creation request after the first second of the frame clock.
-pub(super) fn new_game_due(time: Option<Res<Time>>, mut checked: Local<bool>) -> bool {
+pub(super) fn new_game_due(
+    time: Option<Res<Time>>,
+    mut checked: Local<bool>,
+    settings: Option<Res<crate::settings::Settings>>,
+) -> bool {
     if *checked || time.is_none_or(|time| time.elapsed_secs() < 1.0) {
         return false;
     }
     *checked = true;
-    std::env::var_os("PARAGON_NEW_GAME").is_some()
+    settings.is_some_and(|s| s.startup.new_game.is_some())
 }
 
 /// First player sound set matching `(race, gender)` in `playersoundsets` (worksheet 212), for `PARAGON_NEW_GAME` when
@@ -227,7 +231,8 @@ fn default_sound_set(install: &paragon_assets::Index, race: i32, gender: i32) ->
 
 /// Make the hero from PARAGON_NEW_GAME and run the origin's scripts.
 pub(super) fn new_game(world: &mut bevy::ecs::world::World) {
-    let Ok(spec) = std::env::var("PARAGON_NEW_GAME") else {
+    let settings = crate::settings::Settings::in_world(world);
+    let Some(spec) = crate::settings::unicode(settings.startup.new_game.as_deref()) else {
         return;
     };
     let mut parts = spec.split(',').map(str::trim);

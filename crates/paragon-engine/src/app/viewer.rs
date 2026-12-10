@@ -1,5 +1,5 @@
 use crate::world::level::LevelBounds;
-use crate::{camera, render};
+use crate::{camera, render, settings::Settings};
 use bevy::camera::Exposure;
 use bevy::camera_controller::free_camera::FreeCamera;
 use bevy::prelude::*;
@@ -7,18 +7,15 @@ use bevy::render::render_resource::TextureUsages;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
 pub(super) fn add_screenshot_system(app: &mut App) {
-    if let Some(screenshot) = ScreenshotConfig::from_env() {
-        app.insert_resource(screenshot);
+    if Settings::in_world(app.world()).startup.screenshot.is_some() {
+        app.add_systems(Update, screenshot_and_quit);
     }
-    app.add_systems(Update, screenshot_and_quit.run_if(resource_exists::<ScreenshotConfig>));
 }
 
-pub(super) fn spawn_camera(mut commands: Commands, bounds: Res<LevelBounds>) {
-    let placed: Option<Vec<f32>> = std::env::var("PARAGON_CAMERA")
-        .ok()
-        .map(|s| s.split(',').filter_map(|v| v.trim().parse().ok()).collect());
-    let (eye, target) = if let Some([x, y, z, tx, ty, tz]) = placed.as_deref() {
-        (Vec3::new(*x, *y, *z), Vec3::new(*tx, *ty, *tz))
+pub(super) fn spawn_camera(mut commands: Commands, bounds: Res<LevelBounds>, settings: Option<Res<Settings>>) {
+    let startup = settings.as_ref().map(|s| &s.startup);
+    let (eye, target) = if let Some([x, y, z, tx, ty, tz]) = startup.and_then(|s| s.camera) {
+        (Vec3::new(x, y, z), Vec3::new(tx, ty, tz))
     } else {
         // From above the box's south side, looking at its middle.
         let centre = (bounds.min + bounds.max) / 2.0;
@@ -43,11 +40,7 @@ pub(super) fn spawn_camera(mut commands: Commands, bounds: Res<LevelBounds>) {
         // projection read in play, DAOLib dao/Camera.cpp CurrentProjection); Bevy's depth is reversed
         // and infinite, so the far plane bounds only the frustum's culling.
         Projection::Perspective(PerspectiveProjection {
-            fov: std::env::var("PARAGON_FOV")
-                .ok()
-                .and_then(|s| s.parse::<f32>().ok())
-                .unwrap_or(60.0)
-                .to_radians(),
+            fov: startup.and_then(|s| s.fov).unwrap_or(60.0).to_radians(),
             near: paragon_core::camera::AREA_NEAR,
             far: camera::projection::AREA_FAR,
             ..default()
@@ -61,41 +54,25 @@ pub(super) fn spawn_camera(mut commands: Commands, bounds: Res<LevelBounds>) {
     ));
 }
 
-/// Startup configuration for taking a screenshot and quitting (`PARAGON_SCREENSHOT`, `PARAGON_SCREENSHOT_DELAY`).
-#[derive(Resource)]
-struct ScreenshotConfig {
-    path: String,
-    delay: f32,
-}
-
-impl ScreenshotConfig {
-    fn from_env() -> Option<Self> {
-        std::env::var_os("PARAGON_SCREENSHOT")?;
-        let path = std::env::var("PARAGON_SCREENSHOT").unwrap_or_default();
-        let delay = std::env::var("PARAGON_SCREENSHOT_DELAY")
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(8.0);
-        Some(Self { path, delay })
-    }
-}
-
 /// Saves a frame once the shaders have compiled (Bevy builds pipelines in the background and draws
 /// nothing with one not ready: a frame taken early shows some materials and not others), then quits.
 /// PARAGON_SCREENSHOT_DELAY is the wait in seconds, 8 unless said.
 fn screenshot_and_quit(
     mut commands: Commands,
     time: Res<Time<Real>>,
-    config: Res<ScreenshotConfig>,
+    settings: Res<Settings>,
     mut taken: Local<Option<f32>>,
     mut exit: MessageWriter<AppExit>,
 ) {
+    let Some((path, delay)) = &settings.startup.screenshot else {
+        return;
+    };
     let now = time.elapsed_secs();
     match *taken {
-        None if now >= config.delay => {
+        None if now >= *delay => {
             commands
                 .spawn(Screenshot::primary_window())
-                .observe(save_to_disk(config.path.clone()));
+                .observe(save_to_disk(path.clone()));
             *taken = Some(now);
         }
         Some(at) if now >= at + 1.0 => {

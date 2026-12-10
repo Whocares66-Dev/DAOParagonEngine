@@ -43,10 +43,10 @@ pub fn keymap_rows(install: &paragon_assets::Index) -> Vec<(String, String)> {
 
 /// The key bindings' files as Paragon reads them, in order: the player's `KeyBindings.ini` (the game's, never written),
 /// then Paragon's own, which the Options screen's OK writes (as options.rs keeps Paragon's options over DragonAge.ini).
-fn key_binding_files() -> impl Iterator<Item = String> {
+fn key_binding_files(options_file: Option<&std::path::Path>) -> impl Iterator<Item = String> {
     [
         crate::ui::options::settings_file(KEY_BINDINGS_FILE),
-        crate::ui::options::own_settings_file(KEY_BINDINGS_FILE),
+        crate::ui::options::own_settings_file_at(KEY_BINDINGS_FILE, options_file),
     ]
     .into_iter()
     .flatten()
@@ -57,18 +57,26 @@ impl ActionKeys {
     /// The keys as the game starts with them (core's `load`, `ResetKeys` then `LoadKeyBindings`): keymap.gda's rows and
     /// the key bindings' files.
     pub fn load(install: &paragon_assets::Index) -> Self {
+        Self::load_with_options(install, crate::ui::options::env_options_file().as_deref())
+    }
+
+    pub(crate) fn load_with_options(install: &paragon_assets::Index, options_file: Option<&std::path::Path>) -> Self {
         let mut keys = Self(paragon_core::input::bindings::ActionKeys::load(
             keymap_rows(install),
             None,
         ));
-        keys.load_key_bindings();
+        keys.load_key_bindings_at(options_file);
         keys
     }
 
     /// `LoadKeyBindings` (0x006EA8F0): `LoadFromConfig` over the keys as they are, from each of the key bindings'
     /// files.
     pub fn load_key_bindings(&mut self) {
-        for ini in key_binding_files() {
+        self.load_key_bindings_at(crate::ui::options::env_options_file().as_deref());
+    }
+
+    pub(crate) fn load_key_bindings_at(&mut self, options_file: Option<&std::path::Path>) {
+        for ini in key_binding_files(options_file) {
             self.load_from_config(&ini);
         }
     }
@@ -77,7 +85,12 @@ impl ActionKeys {
     /// write. The Options screen's OK is its one caller.
     #[cfg(feature = "gui")]
     pub fn save_key_bindings(&mut self) {
-        let Some(path) = crate::ui::options::own_settings_file(KEY_BINDINGS_FILE) else {
+        self.save_key_bindings_at(crate::ui::options::env_options_file().as_deref());
+    }
+
+    #[cfg(feature = "gui")]
+    pub(crate) fn save_key_bindings_at(&mut self, options_file: Option<&std::path::Path>) {
+        let Some(path) = crate::ui::options::own_settings_file_at(KEY_BINDINGS_FILE, options_file) else {
             return;
         };
         let ini = std::fs::read_to_string(&path).unwrap_or_default();

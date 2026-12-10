@@ -16,8 +16,8 @@ pub(super) fn refresh(
     text: &mut TalkStrings,
     item_names: &mut ItemCache,
     last_container: &mut Option<u32>,
+    fake: bool,
 ) {
-    let fake = fake_loot();
     let mut view = |id| item_view(w, install, talks, item_names, id);
     refresh_container(tree, w, text, &mut view, fake);
 
@@ -206,8 +206,8 @@ static FAKE_BACKPACK: LazyLock<Vec<ItemView>> = LazyLock::new(|| {
         .collect()
 });
 
-pub(super) fn newly_acquired(tree: &Tree, w: &paragon_core::world::World) -> Option<Vec<ItemView>> {
-    if fake_loot() {
+pub(super) fn newly_acquired(tree: &Tree, w: &paragon_core::world::World, fake: bool) -> Option<Vec<ItemView>> {
+    if fake {
         return None;
     }
 
@@ -250,10 +250,4 @@ pub(in crate::ui::gui) fn write_back_newly_acquired(
             item.map_unchanged(|item| &mut item.newly_acquired).set_if_neq(true);
         }
     }
-}
-
-/// PARAGON_GUI_FAKE_LOOT, read once.
-fn fake_loot() -> bool {
-    static FAKE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *FAKE.get_or_init(|| std::env::var_os("PARAGON_GUI_FAKE_LOOT").is_some())
 }

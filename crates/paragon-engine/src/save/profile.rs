@@ -73,29 +73,48 @@ impl OwnProfile {
 /// Paragon's profile file, beside its saves: PARAGON_SAVES itself when that is set, else `%LOCALAPPDATA%\Paragon` (the
 /// folder the saves' own is in).
 pub fn profile_file() -> PathBuf {
-    let saves = paragon_assets::save::own_saves_dir();
-    let beside = if std::env::var_os("PARAGON_SAVES").is_some() {
-        saves
-    } else {
-        saves.parent().map_or(saves.clone(), Path::to_path_buf)
-    };
-    beside.join("Profile.json")
+    profile_file_from(std::env::var_os("PARAGON_SAVES").as_deref().map(Path::new))
+}
+
+pub(crate) fn profile_file_in(world: &World) -> PathBuf {
+    profile_file_from(crate::settings::Settings::in_world(world).saves_dir.as_deref())
+}
+
+pub(crate) fn profile_file_from(saves_dir: Option<&Path>) -> PathBuf {
+    saves_dir
+        .map_or_else(
+            || {
+                std::env::var_os("LOCALAPPDATA")
+                    .map_or_else(std::env::temp_dir, PathBuf::from)
+                    .join("Paragon")
+            },
+            Path::to_path_buf,
+        )
+        .join("Profile.json")
 }
 
 /// The profile written from the rules' interface: a save's last step and the end, as the engine's.
 pub fn write(interface: &paragon_core::gui::Interface) {
-    let path = profile_file();
-    if let Err(e) = OwnProfile::of(interface).write(&path) {
+    write_to(interface, &profile_file());
+}
+
+pub(super) fn write_to(interface: &paragon_core::gui::Interface, path: &Path) {
+    if let Err(e) = OwnProfile::of(interface).write(path) {
         warn!("profile: {e}");
     }
 }
 
 /// The end of the game: the profile is written (`OnlineFeatures::Shutdown` 0x004031F0 → 0x0048A030).
-pub(super) fn write_at_exit(mut exits: MessageReader<AppExit>, interface: Option<Res<paragon_core::gui::Interface>>) {
+pub(super) fn write_at_exit(
+    mut exits: MessageReader<AppExit>,
+    interface: Option<Res<paragon_core::gui::Interface>>,
+    settings: Option<Res<crate::settings::Settings>>,
+) {
     if exits.read().next().is_some()
         && let Some(interface) = interface
     {
-        write(&interface);
+        let path = profile_file_from(settings.as_ref().and_then(|s| s.saves_dir.as_deref()));
+        write_to(&interface, &path);
     }
 }
 

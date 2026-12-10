@@ -31,7 +31,9 @@ mod spawn;
 mod wind;
 
 pub use lod::{TreeLod, TreeLodFactor, TreesPlugin};
+pub(crate) use spawn::spawn_with_baker;
 pub use spawn::{TreeActors, TreeAssets, spawn};
+pub(crate) use wind::wind_table_with_baker;
 pub use wind::{WindCounter, wind_table};
 
 #[cfg(test)]

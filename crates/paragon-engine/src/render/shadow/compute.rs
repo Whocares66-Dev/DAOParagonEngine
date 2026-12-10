@@ -27,6 +27,12 @@ fn shadow_compute_enabled(setting: Option<&OsStr>) -> bool {
 
 impl Plugin for ShadowBlurPlugin {
     fn build(&self, app: &mut App) {
+        let enabled = shadow_compute_enabled(
+            crate::settings::Settings::in_world(app.world())
+                .graphics
+                .shadow_compute
+                .as_deref(),
+        );
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
             return;
         };
@@ -40,7 +46,7 @@ impl Plugin for ShadowBlurPlugin {
                     .after(RenderSystems::ExtractCommands)
                     .before(RenderSystems::PrepareAssets),
             );
-        if shadow_compute_enabled(std::env::var_os("PARAGON_SHADOW_COMPUTE").as_deref()) {
+        if enabled {
             render_app
                 .add_systems(ExtractSchedule, extract_settings)
                 .add_systems(RenderStartup, init_pipelines)

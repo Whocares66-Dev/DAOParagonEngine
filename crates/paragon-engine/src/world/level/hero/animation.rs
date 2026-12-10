@@ -85,6 +85,7 @@ pub(super) fn animate_hero(
     walk_file: &str,
     walk: paragon_assets::Result<Arc<Clip>>,
     kept_performer: Option<Mut<Performer>>,
+    appearance_override: Option<i32>,
 ) -> bool {
     // The walk cycle and the pause (animation 1 from the creature's trees), each a clip on the
     // skeleton's rest translations as posed (the face's the head's), for their deltas.
@@ -223,10 +224,7 @@ pub(super) fn animate_hero(
     state.run_lean = lean_node(66).zip(lean_node(65));
     // The appearance's movement trees and speeds (apr_base, `MovementAnimController::LoadAppearance` 0x00A6B2B0):
     // the template's, else PARAGON_APPEARANCE's, else 1, the humanoids'.
-    let appearance: i32 = built
-        .appearance
-        .or_else(|| std::env::var("PARAGON_APPEARANCE").ok().and_then(|s| s.parse().ok()))
-        .unwrap_or(1);
+    let appearance: i32 = built.appearance.or(appearance_override).unwrap_or(1);
     let moves = paragon_core::ai::movement::load_appearance(
         &crate::scripting::install_data::InstallData::new(install, None),
         appearance,

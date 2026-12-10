@@ -44,10 +44,9 @@ pub struct ParagonRemotePlugin;
 
 impl Plugin for ParagonRemotePlugin {
     fn build(&self, app: &mut App) {
-        let Ok(port) = std::env::var("PARAGON_REMOTE") else {
+        let Some(port) = crate::settings::Settings::in_world(app.world()).startup.remote_port else {
             return;
         };
-        let port = port.trim().parse().unwrap_or(bevy::remote::http::DEFAULT_PORT);
         info!("remote control on 127.0.0.1:{port}");
         let remote = RemotePlugin::default()
             .with_method_main("paragon/status", status)

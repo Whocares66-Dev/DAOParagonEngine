@@ -325,8 +325,10 @@ fn frame_buffer_effects_startup(
     mut images: ResMut<Assets<Image>>,
     mut curves: ResMut<ColourCurves>,
     mut effects: ResMut<FrameEffects>,
+    settings: Option<Res<crate::settings::Settings>>,
 ) {
-    apply_changed_options(&mut effects, &crate::ui::options::load());
+    let options = crate::ui::options::load_from(settings.as_ref().and_then(|s| s.options_file.as_deref()));
+    apply_changed_options(&mut effects, &options);
     if let Some(curve) = load_curve(&install.0, &mut images, DEFAULT_COLOR_CURVE) {
         curves.default = curve;
     }

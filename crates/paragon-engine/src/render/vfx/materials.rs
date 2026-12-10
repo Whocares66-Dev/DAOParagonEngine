@@ -77,4 +77,5 @@ pub(crate) struct VfxAssets<'w> {
     distortions: ResMut<'w, Assets<DaoDistortion>>,
     images: ResMut<'w, Assets<Image>>,
     pub(crate) meshes: ResMut<'w, Assets<Mesh>>,
+    pub(crate) settings: Option<Res<'w, crate::settings::Settings>>,
 }

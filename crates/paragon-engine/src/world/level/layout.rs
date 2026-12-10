@@ -36,6 +36,7 @@ pub fn spawn_level(
     mut area: ResMut<AreaLight>,
     mut look: ResMut<AreaLook>,
     mut assets: DrawAssets,
+    settings: Option<Res<crate::settings::Settings>>,
     mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
     mut tree_materials: ResMut<Assets<crate::render::material::tree::DaoTree>>,
     game: Res<GameDir>,
@@ -149,7 +150,8 @@ pub fn spawn_level(
         );
     }
     let lightmap_srgb = true;
-    let lightmaps = std::env::var_os("PARAGON_NO_LIGHTMAPS").is_none();
+    let graphics = settings.as_ref().map(|s| &s.graphics);
+    let lightmaps = graphics.is_none_or(|g| !g.no_lightmaps);
     // Each room's number in the layout's room list, by its definition's name (rooms.rs).
     let rooms_phase = paragon_assets::profile::phase("rooms read");
     let room_ids = room_ids(level_layout.as_ref());
@@ -196,7 +198,7 @@ pub fn spawn_level(
     }
     let commonest = counted.values().max_by_key(|(n, _)| *n).map_or(Vec3::ZERO, |(_, a)| *a);
     // PARAGON_AMBIENT: its colour in place of the room layouts' own, the props' ambient light's too.
-    let override_ambient = std::env::var_os("PARAGON_AMBIENT").is_some().then_some(area.ambient);
+    let override_ambient = graphics.is_some_and(|g| g.ambient.is_some()).then_some(area.ambient);
     // The scene's light manager, the rooms' layout models' lights joined to it.
     let first_scene_light = loader.scene_lights.append(loader.lamps.iter().map(draw_lamp));
     loader.scene_lights.append(fills.iter().map(draw_lamp));
@@ -222,12 +224,12 @@ pub fn spawn_level(
     }
     if let Some((direction, _)) = loader.look.sun {
         // PARAGON_NO_SUN_SHADOWS: none, for comparing.
-        if std::env::var_os("PARAGON_NO_SUN_SHADOWS").is_none() {
+        if graphics.is_none_or(|g| !g.no_sun_shadows) {
             commands.spawn((crate::render::shadow::vanilla_sun(direction), ChildOf(world)));
         }
     } else if !level_layout.as_ref().is_some_and(|l| l.chunked)
         && shadow_rooms.values().any(|s| s.enabled)
-        && std::env::var_os("PARAGON_NO_SUN_SHADOWS").is_none()
+        && graphics.is_none_or(|g| !g.no_sun_shadows)
     {
         // A room level has no sun, and its shadows follow a room's dynamic shadow (`steer_sun`): the sun that casts
         // them starts straight down (LightManagerDefault's +0xC0..+0xC8, written -UnitZ by its constructor at
@@ -264,6 +266,7 @@ pub fn spawn_level(
         world,
         &mut tree_materials,
         &mut wind_counter,
+        graphics.and_then(|g| g.tree_baker.as_deref()),
     );
 
     if let Some(placed_bounds) = placed_bounds {

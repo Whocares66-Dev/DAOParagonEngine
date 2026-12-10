@@ -151,6 +151,9 @@ pub(super) fn publish(world: &mut World, tree: &SharedTree, movies: &mut Movies,
         );
     }
     deliver_callbacks(tree, movies, keep, result.at);
+    if let Some((x, y, at)) = crate::settings::Settings::in_world(world).gui.click {
+        scripted(movies, x, y, at);
+    }
 }
 
 fn publish_input(
@@ -233,19 +236,10 @@ fn deliver_callbacks(tree: &SharedTree, movies: &mut Movies, keep: &mut Kept, at
             debug!("gui: no movie {} to stop", stop.movie);
         }
     }
-    scripted(movies);
 }
 
 /// Scripted input for pictures and tests: `PARAGON_GUI_CLICK="x,y[,seconds]"` clicks the first movie.
-fn scripted(movies: &mut Movies) {
-    let Ok(spec) = std::env::var("PARAGON_GUI_CLICK") else {
-        return;
-    };
-    let mut values = spec.split(',').filter_map(|s| s.trim().parse::<f64>().ok());
-    let (Some(x), Some(y)) = (values.next(), values.next()) else {
-        return;
-    };
-    let at = values.next().unwrap_or(3.0) as f32;
+fn scripted(movies: &mut Movies, x: f64, y: f64, at: f32) {
     let Some(movie) = movies.0.first_mut() else { return };
     let (elapsed, started) = (movie.elapsed, movie.started);
     let Some(gui) = movie.gui.as_mut() else { return };

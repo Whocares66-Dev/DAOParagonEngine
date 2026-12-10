@@ -128,15 +128,6 @@ fn detected_gpu_memory() -> Option<GpuMemory> {
     paragon_assets::cache::system_ram_bytes().map(GpuMemory::Unified)
 }
 
-fn texture_cache_budget_bytes() -> usize {
-    if let Ok(val) = std::env::var("PARAGON_TEXTURE_CACHE_MB")
-        && let Ok(mb) = val.trim().parse::<usize>()
-    {
-        return mb.saturating_mul(1024 * 1024);
-    }
-    budget_for_gpu_memory(detected_gpu_memory())
-}
-
 /// Cache key for immutable level/figure textures retained across area loads.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum TextureKey {
@@ -158,22 +149,31 @@ pub struct PictureStats {
     /// Completed pictures and their hash sum, recorded when each load puts work into assets.
     /// Independent of which first-frame systems ran before the profile report.
     made: (usize, u64),
+    load_sync: bool,
     cache: paragon_assets::cache::LruCache<TextureKey, Handle<Image>>,
 }
 
 impl Default for PictureStats {
     fn default() -> Self {
-        let budget = texture_cache_budget_bytes();
-        info!("texture cache budget: {} MiB", budget / (1024 * 1024));
-        Self {
-            reused_bakes: Vec::new(),
-            made: (0, 0),
-            cache: paragon_assets::cache::LruCache::with_budget(usize::MAX, budget),
-        }
+        Self::new(None, false)
     }
 }
 
 impl PictureStats {
+    pub(crate) fn new(texture_cache_mb: Option<usize>, load_sync: bool) -> Self {
+        let budget = texture_cache_mb.map_or_else(
+            || budget_for_gpu_memory(detected_gpu_memory()),
+            |mb| mb.saturating_mul(1024 * 1024),
+        );
+        info!("texture cache budget: {} MiB", budget / (1024 * 1024));
+        Self {
+            reused_bakes: Vec::new(),
+            made: (0, 0),
+            load_sync,
+            cache: paragon_assets::cache::LruCache::with_budget(usize::MAX, budget),
+        }
+    }
+
     fn record(&mut self, image: &Image) {
         self.made.0 += 1;
         self.made.1 = self.made.1.wrapping_add(picture_hash(image));
@@ -250,8 +250,8 @@ pub(super) enum Work {
 
 impl Work {
     /// The work begun: on the pool, or at once with PARAGON_LOAD_SYNC.
-    fn start(work: impl FnOnce() -> Result<Vec<Image>, String> + Send + 'static) -> Self {
-        if std::env::var_os("PARAGON_LOAD_SYNC").is_some() {
+    fn start(sync: bool, work: impl FnOnce() -> Result<Vec<Image>, String> + Send + 'static) -> Self {
+        if sync {
             Self::Done(work())
         } else {
             Self::Pool(crate::world::pool::spawn(move || {
@@ -341,7 +341,9 @@ impl Loader<'_> {
         self.pending.push(Pending {
             handles: vec![handle.clone()],
             cache_key,
-            task: Work::start(move || work(&install).map(|image| vec![image])),
+            task: Work::start(self.picture_stats.load_sync, move || {
+                work(&install).map(|image| vec![image])
+            }),
         });
         handle
     }

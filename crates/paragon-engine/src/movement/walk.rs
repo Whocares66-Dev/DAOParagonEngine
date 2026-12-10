@@ -25,7 +25,7 @@ pub struct WalkPlugin;
 
 impl Plugin for WalkPlugin {
     fn build(&self, app: &mut App) {
-        let spawn_hero = std::env::var_os("PARAGON_NO_CHARACTER").is_none();
+        let spawn_hero = !crate::settings::Settings::in_world(app.world()).no_character;
         app.init_resource::<Route>()
             .init_resource::<LevelGrid>()
             .init_resource::<ClipMotions>()

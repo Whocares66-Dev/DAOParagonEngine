@@ -167,14 +167,16 @@ pub fn autosave(world: &mut World) {
     }
     ui.autosave_asked = false;
     if !world.contains_resource::<crate::save::saving::Saving>()
-        || crate::ui::options::load().number("GameOptions.AutoSave") == 0.0
+        || crate::ui::options::load_from(crate::settings::Settings::in_world(world).options_file.as_deref())
+            .number("GameOptions.AutoSave")
+            == 0.0
     {
         return;
     }
     let character = save_character(world);
     // The proxy's +0x7C as its listing leaves it (0x006D0A50).
     let kind = paragon_core::save::ask::SaveKind::Auto.number();
-    let slot = if crate::save::saving::json_format() {
+    let slot = if crate::save::saving::json_format(world) {
         autosave_slot(character, save_file)
     } else {
         use paragon_core::gui::panels::saves::{autosave_slot_of, hero_folder, slot_prefix};

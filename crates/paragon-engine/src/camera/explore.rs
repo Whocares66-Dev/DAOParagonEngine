@@ -201,7 +201,7 @@ pub(super) fn update_camera(
         Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
         Res<paragon_core::gui::Interface>,
     ),
-    mut game: ResMut<GameCamera>,
+    (mut game, settings): (ResMut<GameCamera>, Option<Res<crate::settings::Settings>>),
     mut followed: Followed,
     (cutoff, clip): (Res<super::cutoff::Cutoff>, Res<super::projection::SceneClip>),
     mut free: Query<&mut FreeCameraState>,
@@ -221,7 +221,7 @@ pub(super) fn update_camera(
     }
     // F between the game's camera and the free one is the level viewer's: a debug switch, so a name typed in a field
     // does not take it.
-    if debug_camera() && input.keys.just_pressed(KeyCode::KeyF) {
+    if settings.is_some_and(|s| s.diagnostics.debug_camera) && input.keys.just_pressed(KeyCode::KeyF) {
         let on = !game.is_on();
         game.set_on(on);
         if on {
@@ -566,12 +566,6 @@ pub(super) fn on_zoom_changed(mut commands: Commands, mut zoomed: MessageReader<
 
 /// `EVENT_TYPE_TRAINING_ZOOM_IN` (script.ldf), the event number `OnZoomChanged` pushes (0x007EE72E).
 const ZOOM_TRAINING_EVENT: i32 = 0x429;
-
-/// F switches the game's camera and the free one only where `PARAGON_DEBUG_CAMERA` is set.
-fn debug_camera() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("PARAGON_DEBUG_CAMERA").is_some())
-}
 
 #[cfg(test)]
 mod tests {

@@ -171,11 +171,16 @@ pub struct Quality(pub ShadowMaps);
 
 /// VideoOptions.GraphicsDetailLevel, clamped to 0 to 3 as the start-up's reader does before giving it (0x0040E4F0).
 pub fn graphics_detail() -> i32 {
-    paragon_core::rendering::shadow_maps::graphics_detail_of(&crate::ui::options::load())
+    graphics_detail_from(crate::ui::options::env_options_file().as_deref())
 }
 
-fn read_quality(mut commands: Commands) {
-    let quality = Quality(ShadowMaps::at_start(&crate::ui::options::load()));
+pub(crate) fn graphics_detail_from(options_file: Option<&std::path::Path>) -> i32 {
+    paragon_core::rendering::shadow_maps::graphics_detail_of(&crate::ui::options::load_from(options_file))
+}
+
+fn read_quality(mut commands: Commands, settings: Option<Res<crate::settings::Settings>>) {
+    let options = crate::ui::options::load_from(settings.as_ref().and_then(|s| s.options_file.as_deref()));
+    let quality = Quality(ShadowMaps::at_start(&options));
     info!("sun's shadow maps on the vanilla path: {:?}", quality.0.maps());
     commands.insert_resource(quality);
 }

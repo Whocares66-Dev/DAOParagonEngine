@@ -83,6 +83,7 @@ pub(super) fn refresh_tree(
         party,
         text,
     } = &mut *cache;
+    let gui = &crate::settings::Settings::in_world(world).gui;
     let w = rules::rules(world);
     text.update_tables(&talks);
     let mut tree = tree.lock();
@@ -151,7 +152,16 @@ pub(super) fn refresh_tree(
         debug!("gui: reply icons {:?}", c.responses);
     }
 
-    inventory::refresh(&mut tree, w, &install.0, &talks, text, items, last_container);
+    inventory::refresh(
+        &mut tree,
+        w,
+        &install.0,
+        &talks,
+        text,
+        items,
+        last_container,
+        gui.fake_loot,
+    );
 
     // The cutscene mode's subtitle (`Cutscene.SubtitleText`, `GameModeCutscene::SetSubtitle` 0x00691FF0), while a
     // script's cut plays.
@@ -164,9 +174,8 @@ pub(super) fn refresh_tree(
     text::replace_text(&mut tree.subtitle, subtitle);
     // PARAGON_GUI_TEXT=<text, with \r and \n written out>: the fixed tooltip's text, for looking at how a movie draws
     // one.
-    if let Ok(text) = std::env::var("PARAGON_GUI_TEXT") {
-        tree.written
-            .insert("GUI.TooltipText".into(), text.replace("\\r", "\r").replace("\\n", "\n"));
+    if let Some(text) = &gui.text {
+        tree.written.insert("GUI.TooltipText".into(), text.clone());
     }
 
     let module_name = w.get(w.module()).map(|_| w.module_lists().module_name.as_str());
@@ -190,7 +199,7 @@ pub(super) fn refresh_tree(
     Refreshed {
         world_map,
         loading_closed,
-        newly_acquired: inventory::newly_acquired(&tree, w),
+        newly_acquired: inventory::newly_acquired(&tree, w, gui.fake_loot),
     }
 }
 

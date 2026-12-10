@@ -174,6 +174,7 @@ fn apply_effect_plan(
             level_root,
             id.map(|id| (object, id)),
             scale,
+            assets.settings.as_deref(),
         );
         let model = if at_location { None } else { wearer.or(Some(object)) };
         effect.objects = EffectObjects::create(object, crust, model);
@@ -259,6 +260,7 @@ pub(crate) fn start_effects(
             level_root,
             None,
             1.0,
+            assets.settings.as_deref(),
         );
         if let Some(room) = room {
             effect.scale = room.scale;
@@ -311,6 +313,7 @@ pub(crate) fn start_effects(
             level_root,
             None,
             ratio,
+            assets.settings.as_deref(),
         );
         effect.follows = (!crust_attached).then_some(fixed_orientation);
         if crust_attached {

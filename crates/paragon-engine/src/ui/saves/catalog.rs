@@ -1,8 +1,9 @@
 //! Save discovery, hero selection, and the lists sent to the save screen.
 
 use super::metadata::{hero_raw_name, meta_path, unix_of};
-use super::{OwnMeta, can_open_for_read, own_saves};
+use super::{OwnMeta, can_open_for_read, own_saves_excluding_profile};
 use crate::conversation::dialogue::talks::Talks;
+use crate::save::profile::profile_file_in;
 use paragon_core::game::abilities::gate::CURRENT_CLASS;
 use paragon_core::gui::panels::saves::{hero_folders, kind_word, newest_first, original_folder};
 use paragon_core::gui::tree::{HeroEntry, SaveEntry};
@@ -103,7 +104,12 @@ fn original_saves(install: &paragon_assets::Index, hero: &str, talks: &Talks) ->
 /// order. `for_import`: the module being played ("" before one is loaded), for the hero import's list
 /// (`RefreshHeroes(1)`), which leaves out the heroes whose newest save's modules hold it
 /// ([`paragon_core::gui::panels::saves::import_leaves_out`]).
-fn heroes(install: &paragon_assets::Index, talks: &Talks, for_import: Option<&str>) -> Vec<HeroEntry> {
+fn heroes(
+    install: &paragon_assets::Index,
+    talks: &Talks,
+    for_import: Option<&str>,
+    profile: &std::path::Path,
+) -> Vec<HeroEntry> {
     let overrides = for_import.and_then(|_| paragon_data::install_data::module_overrides(install));
     let mut names: Vec<String> = Vec::new();
     let own_root = paragon_assets::save::own_characters_dir();
@@ -115,7 +121,7 @@ fn heroes(install: &paragon_assets::Index, talks: &Talks, for_import: Option<&st
         }
     }
     names.extend(
-        own_saves(install, talks)
+        own_saves_excluding_profile(install, talks, profile)
             .into_iter()
             .map(|e| paragon_core::gui::panels::saves::hero_folder(&e.hero))
             .filter(|h| !h.is_empty()),
@@ -145,7 +151,7 @@ fn heroes(install: &paragon_assets::Index, talks: &Talks, for_import: Option<&st
     for (at, hero) in names.into_iter().filter_map(|name| {
         // The newest over the four kinds, in order (0x006CF1B8 to 0x006CF230); a character with no valid save is left
         // out (0x006CF23C).
-        let saves = saves_of(install, &name, true, talks);
+        let saves = saves_of(install, &name, true, talks, profile);
         let mut found = None;
         for kind in 0..paragon_core::gui::panels::saves::FOLDER_KINDS.len() as i32 {
             paragon_core::gui::panels::saves::find_newest_save_of_kind(&mut found, kind, &saves, save_folder);
@@ -234,9 +240,15 @@ fn save_folder(e: &SaveEntry) -> Option<(i32, &str)> {
 /// A character's saves, own and original, newest first (`all`: of every kind, as the load screens list them; the save
 /// screen lists the manual saves alone, kind 0, 0x006D1160, and of those the own ones, the only ones it can write
 /// over).
-fn saves_of(install: &paragon_assets::Index, hero: &str, all: bool, talks: &Talks) -> Vec<SaveEntry> {
+fn saves_of(
+    install: &paragon_assets::Index,
+    hero: &str,
+    all: bool,
+    talks: &Talks,
+    profile: &std::path::Path,
+) -> Vec<SaveEntry> {
     let hero = paragon_core::gui::panels::saves::hero_folder(hero);
-    let mut out: Vec<SaveEntry> = own_saves(install, talks)
+    let mut out: Vec<SaveEntry> = own_saves_excluding_profile(install, talks, profile)
         .into_iter()
         .filter(|e| {
             e.hero.is_empty() || paragon_core::gui::panels::saves::hero_folder(&e.hero).eq_ignore_ascii_case(&hero)
@@ -297,7 +309,7 @@ pub fn refresh(
     choose: Choose,
 ) {
     let mut t = tree.lock();
-    t.saves.heroes = heroes(install, talks, None); // RefreshHeroes(0), CALL 0x006D074B in ResetForPregame
+    t.saves.heroes = heroes(install, talks, None, &profile_file_in(world.ecs())); // RefreshHeroes(0), CALL 0x006D074B in ResetForPregame
     match choose {
         Choose::Keep => {}
         Choose::ResetForPregame => t.saves.reset_for_pregame(), // 0x006D077C
@@ -320,7 +332,14 @@ pub fn choose_hero_and_refresh_saves(
     let t = &mut *t;
     let (class_id, hero) = (hero_class_id(t), playing_hero(t, world));
     t.saves.choose_hero_and_refresh_saves(hero, |saves| {
-        list_saves(saves, class_id, world.play_time(), install, talks); // RefreshSaves 0x006D1160
+        list_saves(
+            saves,
+            class_id,
+            world.play_time(),
+            install,
+            talks,
+            &profile_file_in(world.ecs()),
+        ); // RefreshSaves 0x006D1160
     });
 }
 
@@ -333,7 +352,14 @@ pub(super) fn refresh_saves(
     talks: &Talks,
 ) {
     let class_id = hero_class_id(t);
-    list_saves(&mut t.saves, class_id, world.play_time(), install, talks);
+    list_saves(
+        &mut t.saves,
+        class_id,
+        world.play_time(),
+        install,
+        talks,
+        &profile_file_in(world.ecs()),
+    );
 }
 
 /// The party hero's class, which the New Save entry takes (0 where the hero is not a member).
@@ -350,10 +376,11 @@ pub(super) fn hero_class_id(t: &paragon_core::gui::tree::Tree) -> i32 {
 /// install (`RefreshHeroes(0)` 0x006CFB60, [`heroes`] with no module).
 pub(super) fn handle_message_refresh_heroes_message(
     tree: &crate::ui::gui::SharedTree,
+    world: &paragon_core::world::World,
     install: &paragon_assets::Index,
     talks: &Talks,
 ) -> bool {
-    let heroes = heroes(install, talks, None);
+    let heroes = heroes(install, talks, None, &profile_file_in(world.ecs()));
     tree.lock().handle_message_refresh_heroes_message(heroes)
 }
 
@@ -367,7 +394,12 @@ pub(super) fn handle_message_refresh_heroes_for_import_message(
     install: &paragon_assets::Index,
     talks: &Talks,
 ) {
-    let heroes = heroes(install, talks, Some(&world.module_lists().module_name));
+    let heroes = heroes(
+        install,
+        talks,
+        Some(&world.module_lists().module_name),
+        &profile_file_in(world.ecs()),
+    );
     heroes_for_import(&mut tree.lock(), heroes);
 }
 
@@ -387,11 +419,12 @@ pub(crate) fn list_saves(
     play_time: f64,
     install: &paragon_assets::Index,
     talks: &Talks,
+    profile: &std::path::Path,
 ) {
     let mode = saves.mode;
     saves.refresh_saves(
         |hero, all| {
-            let mut files = saves_of(install, hero, all, talks);
+            let mut files = saves_of(install, hero, all, talks, profile);
             // The story text is read in the load mode alone (0x006CF8FF).
             if !paragon_core::gui::panels::saves::story_listed(mode) {
                 for e in &mut files {

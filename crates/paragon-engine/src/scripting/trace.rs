@@ -46,12 +46,6 @@ pub(super) fn log_notes(notes: Option<ResMut<WorldNotes>>) {
     }
 }
 
-/// `PARAGON_SCRIPT_TRACE`, read once: the creatures' steps ask it every turn.
-pub(crate) fn script_trace() -> bool {
-    static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *TRACE.get_or_init(|| std::env::var_os("PARAGON_SCRIPT_TRACE").is_some())
-}
-
 /// The scripts a dispatch ran, traced (PARAGON_SCRIPT_TRACE's lines) and their failures logged.
 pub(crate) fn trace_ran(
     trace: &mut ScriptTrace,

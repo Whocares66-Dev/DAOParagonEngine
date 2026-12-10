@@ -20,6 +20,10 @@ const CONTROLS_GROUP: i32 = 2;
 /// The options' messages, and the Controls tab's remapping ones (core's `RemapMessage`, queued for [`key_remap`]).
 /// False where the message is none of them.
 pub fn message(message: &str, tree: &SharedTree) -> bool {
+    message_with_options(message, tree, crate::ui::options::env_options_file().as_deref())
+}
+
+pub(crate) fn message_with_options(message: &str, tree: &SharedTree, options_file: Option<&std::path::Path>) -> bool {
     {
         let mut t = tree.lock();
         if let Some(remap) = paragon_core::input::bindings::RemapMessage::parse_with_custom(message, |name| {
@@ -45,7 +49,7 @@ pub fn message(message: &str, tree: &SharedTree) -> bool {
         }
         "ClientOptions.CommitOptions" => {
             let mut t = tree.lock();
-            crate::ui::options::commit_options_message(&mut t.options);
+            crate::ui::options::commit_message_to(&mut t.options, options_file);
             // `SaveToDragonAgeIni` saves each group (0x005E6B90), the Controls tab's with `SaveKeyBindings`.
             t.key_file_asks.push(paragon_core::gui::tree::KeyFileAsk::Save);
             true
@@ -93,6 +97,7 @@ pub struct ApplyFrame<'w, 's> {
     volumes: ResMut<'w, Volumes>,
     gamma: ResMut<'w, crate::render::display_gamma::GammaOption>,
     definitions: Res<'w, crate::world::level::MaterialDefinitions>,
+    settings: Option<Res<'w, crate::settings::Settings>>,
     shadows: ResMut<'w, crate::render::shadow::Quality>,
     windows: Query<'w, 's, &'static mut Window, With<bevy::window::PrimaryWindow>>,
     monitors: Query<'w, 's, &'static bevy::window::Monitor, With<bevy::window::PrimaryMonitor>>,
@@ -197,13 +202,14 @@ fn apply_options(frame: ApplyFrame) -> OptionsTold {
         mut volumes,
         mut gamma,
         definitions,
+        settings,
         mut shadows,
         mut windows,
         monitors,
     } = frame;
     let mut t = tree.lock();
     if !t.options.loaded() {
-        t.options = crate::ui::options::load();
+        t.options = crate::ui::options::load_from(settings.as_ref().and_then(|s| s.options_file.as_deref()));
     }
     let window = t.resolution;
     t.options.set_window(window);
@@ -319,7 +325,11 @@ fn apply_display_change(window: &mut Mut<Window>, change: DisplayChange, vsync: 
 /// Alt+Enter (`Eclipse::PlatformWin32::OnWindowMessage` 0x00414970: WM_SYSKEYUP of VK_RETURN, 0x00414E76, which Windows
 /// sends for a key let go while Alt is held): Full Screen turned over and the options committed as OK commits them
 /// (core's `Options::toggle_full_screen`, then `CommitOptionsMessage` sent at once, 0x00414ECD).
-pub fn alt_enter(keys: Res<ButtonInput<KeyCode>>, tree: Res<SharedTree>) {
+pub fn alt_enter(
+    keys: Res<ButtonInput<KeyCode>>,
+    tree: Res<SharedTree>,
+    settings: Option<Res<crate::settings::Settings>>,
+) {
     if alt_enter_released(&keys) {
         let mut t = tree.lock();
         t.options.toggle_full_screen();
@@ -327,7 +337,10 @@ pub fn alt_enter(keys: Res<ButtonInput<KeyCode>>, tree: Res<SharedTree>) {
             "Alt+Enter: full screen {}",
             t.options.number("VideoOptions.FullScreen") != 0.0
         );
-        crate::ui::options::commit_options_message(&mut t.options);
+        crate::ui::options::commit_message_to(
+            &mut t.options,
+            settings.as_ref().and_then(|s| s.options_file.as_deref()),
+        );
     }
 }
 
@@ -363,6 +376,7 @@ pub fn key_remap(
     talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
     mut keys: ResMut<crate::input::ActionKeys>,
     mut remap: ResMut<crate::input::bindings::KeyRemap>,
+    settings: Option<Res<crate::settings::Settings>>,
     mut records: Local<Option<paragon_core::input::tables::KeyRecords>>,
     mut shown: Local<Option<(bool, bool, usize)>>,
 ) {
@@ -372,10 +386,11 @@ pub fn key_remap(
     for message in t.remap_messages.drain(..) {
         remap.handle(message);
     }
+    let options_file = settings.as_ref().and_then(|s| s.options_file.as_deref());
     for ask in t.key_file_asks.drain(..) {
         match ask {
-            KeyFileAsk::Save => keys.save_key_bindings(),
-            KeyFileAsk::Load => keys.load_key_bindings(),
+            KeyFileAsk::Save => keys.save_key_bindings_at(options_file),
+            KeyFileAsk::Load => keys.load_key_bindings_at(options_file),
             KeyFileAsk::Reset => keys.reset(crate::input::bindings::keymap_rows(&install.0)),
         }
     }

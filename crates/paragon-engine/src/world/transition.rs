@@ -252,7 +252,7 @@ fn load_area(world: &mut World, tag: &str, waypoint: &str) {
     }
     let start = found.unwrap_or((Vec3::ZERO, Quat::IDENTITY));
     world.insert_resource(StartAt(Some(start.0.truncate()), Some(start.1)));
-    if std::env::var_os("PARAGON_NO_CHARACTER").is_none() {
+    if !crate::settings::Settings::in_world(world).no_character {
         report(
             "character",
             world.run_system_cached(crate::world::level::hero::spawn_character),

@@ -57,11 +57,18 @@ pub fn message(
             let t = &mut *t;
             let (class_id, hero) = (hero_class_id(t), playing_hero(t, world));
             return t.saves.handle_message_set_save_load_mode_message(mode, hero, |saves| {
-                list_saves(saves, class_id, world.play_time(), install, talks); // RefreshSaves 0x006D1160
+                list_saves(
+                    saves,
+                    class_id,
+                    world.play_time(),
+                    install,
+                    talks,
+                    &crate::save::profile::profile_file_in(world.ecs()),
+                ); // RefreshSaves 0x006D1160
             });
         }
         "SaveLoad.RefreshHeroes" => {
-            handle_message_refresh_heroes_message(tree, install, talks);
+            handle_message_refresh_heroes_message(tree, world, install, talks);
         }
         "SaveLoad.RefreshHeroesForImport" => {
             handle_message_refresh_heroes_for_import_message(tree, world, install, talks);
@@ -149,7 +156,16 @@ pub fn message(
                 world,
                 &mut t.saves,
                 hero,
-                |saves| list_saves(saves, class_id, world.play_time(), install, talks), // RefreshSaves 0x006D1160
+                |saves| {
+                    list_saves(
+                        saves,
+                        class_id,
+                        world.play_time(),
+                        install,
+                        talks,
+                        &crate::save::profile::profile_file_in(world.ecs()),
+                    );
+                }, // RefreshSaves 0x006D1160
                 last_played,
                 loadable, // CanOpenForRead 0x006CB910
             );

@@ -26,8 +26,9 @@ pub(super) fn module_made(
     install: &paragon_assets::Index,
     save: &Save,
     clocks: (f64, Option<f64>),
+    profile: &std::path::Path,
 ) -> World {
-    let mut world = crate::scripting::world_of_campaign(game, install);
+    let mut world = crate::scripting::world_of_campaign_with_profile(game, install, profile);
     let (now, frame_clock) = clocks;
     let mut clock = world.ecs_mut().resource_mut::<WorldClock>();
     clock.now = now;

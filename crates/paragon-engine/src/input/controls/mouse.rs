@@ -13,7 +13,13 @@ pub struct MouseButtons {
 
 impl Default for MouseButtons {
     fn default() -> Self {
-        let swapped = crate::ui::options::load().number("ControlOptions.SwapMouseButtons") != 0.0;
+        Self::from_options(&crate::ui::options::load())
+    }
+}
+
+impl MouseButtons {
+    pub(super) fn from_options(options: &paragon_core::gui::panels::options::Options) -> Self {
+        let swapped = options.number("ControlOptions.SwapMouseButtons") != 0.0;
         if swapped {
             Self {
                 act: MouseButton::Left,
@@ -44,7 +50,12 @@ pub struct MouseOptions {
 
 impl Default for MouseOptions {
     fn default() -> Self {
-        let options = crate::ui::options::load();
+        Self::from_options(&crate::ui::options::load())
+    }
+}
+
+impl MouseOptions {
+    pub(super) fn from_options(options: &paragon_core::gui::panels::options::Options) -> Self {
         Self {
             sensitivity: options.number("ControlOptions.MouseSensitivity"),
             invert_x: options.number("ControlOptions.InvertXAxis") != 0.0,

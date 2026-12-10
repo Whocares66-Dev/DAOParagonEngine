@@ -11,7 +11,6 @@ use paragon_core::game::combat::CreatureData;
 use paragon_core::scripting::value::OBJECT_INVALID;
 use paragon_core::world::ActiveHero;
 use paragon_core::world::state::{movement_controller::Placed, object::place::Place, object_table::Objects};
-use std::borrow::Cow;
 
 /// A creature to walk the level with, at the start: PARAGON_CHARACTER's model (a man in heavy
 /// armour, hm_arm_hvya_0, unless said), at PARAGON_START ("x,y" in the level) or the walkable cell
@@ -23,6 +22,7 @@ pub fn spawn_character(
     shown: Option<Res<ShownArea>>,
     grids: Option<Res<AreaGrids>>,
     start_at: Option<Res<StartAt>>,
+    settings: Option<Res<crate::settings::Settings>>,
     ground: Option<Res<Ground>>,
     table: Option<Res<Objects>>,
     creatures: Query<&CreatureData>,
@@ -35,24 +35,18 @@ pub fn spawn_character(
     let area = shown.and_then(|area| area.0).unwrap_or(OBJECT_INVALID);
     let Some(grid) = grids.get(area) else { return };
     let _phase = paragon_assets::profile::phase("spawn_character (self)");
+    let startup = settings.as_ref().map(|s| &s.startup);
     let start_at = start_at.as_deref();
     let turn = start_at.and_then(|s| s.1);
     let start = start_at.and_then(|s| s.0).or_else(|| {
-        std::env::var("PARAGON_START")
-            .ok()
-            .and_then(|s| {
-                let mut coordinates = s.split(',').filter_map(|v| v.trim().parse().ok());
-                let start = Vec2::new(coordinates.next()?, coordinates.next()?);
-                coordinates.next().is_none().then_some(start)
-            })
-            .or_else(|| {
-                let middle = (grid.rows / 2, grid.columns / 2);
-                (0..grid.rows)
-                    .flat_map(|r| (0..grid.columns).map(move |c| (r, c)))
-                    .filter(|&(r, c)| grid.walkable(r, c))
-                    .min_by_key(|&(r, c)| (r - middle.0).pow(2) + (c - middle.1).pow(2))
-                    .map(|(r, c)| grid.centre(r, c).xy().glam())
-            })
+        startup.and_then(|s| s.position).or_else(|| {
+            let middle = (grid.rows / 2, grid.columns / 2);
+            (0..grid.rows)
+                .flat_map(|r| (0..grid.columns).map(move |c| (r, c)))
+                .filter(|&(r, c)| grid.walkable(r, c))
+                .min_by_key(|&(r, c)| (r - middle.0).pow(2) + (c - middle.1).pow(2))
+                .map(|(r, c)| grid.centre(r, c).xy().glam())
+        })
     });
     let Some(start) = start else { return };
     let (row, column) = grid.cell_of(start.core());
@@ -104,13 +98,11 @@ pub fn spawn_character(
                 });
         // PARAGON_CHARACTER's model or template, else the hero as character creation made it, else a
         // placeholder model.
-        let chosen = std::env::var("PARAGON_CHARACTER").ok();
+        let chosen = startup.and_then(|s| s.character.as_deref());
         let hero_look = chosen.is_none().then_some(current_look.as_ref()).flatten();
-        let file = chosen
-            .as_deref()
-            .unwrap_or(if hero_look.is_some() { "hero" } else { "hm_arm_hvya_0" });
-        let walk_file = std::env::var("PARAGON_WALK").map_or(Cow::Borrowed("mov.walkf.ani"), Cow::Owned);
-        let walk = paragon_data::animation_clips::read_clip(&install.0, &walk_file);
+        let file = chosen.unwrap_or(if hero_look.is_some() { "hero" } else { "hm_arm_hvya_0" });
+        let walk_file = startup.and_then(|s| s.walk.as_deref()).unwrap_or("mov.walkf.ani");
+        let walk = paragon_data::animation_clips::read_clip(&install.0, walk_file);
         let (mut loader, fills_from) =
             assets.loader(&install.0, &definitions.0, &defaults, *look, level_lights.as_deref());
         let walker = match redraw {
@@ -164,10 +156,7 @@ pub fn spawn_character(
         }
         // PARAGON_FACING: the game's facing in degrees (0 along -y, 90 along -x, as Eluvian reads a
         // creature's); the model looks along its +y at a bearing of 0, so the bearing is 180 less it.
-        if let Some(facing) = std::env::var("PARAGON_FACING")
-            .ok()
-            .and_then(|f| f.trim().parse::<f32>().ok())
-        {
+        if let Some(facing) = startup.and_then(|s| s.facing) {
             state.orientation = paragon_core::math::Vec3::from_angle(paragon_core::math::angle::HALF_TURN - facing);
             commands
                 .entity(walker)
@@ -183,9 +172,10 @@ pub fn spawn_character(
             walker,
             built,
             &mut state,
-            &walk_file,
+            walk_file,
             walk,
             kept_performer,
+            startup.and_then(|s| s.appearance),
         );
         let orientation = state.orientation;
         match kept_walker {

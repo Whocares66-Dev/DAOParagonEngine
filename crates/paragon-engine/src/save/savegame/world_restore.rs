@@ -36,6 +36,7 @@ pub(super) const RACES_TABLE: i32 = 5;
 /// from 0, which a load into a running game would put in the past. `frame_clock` is the frame clock's total where the
 /// app runs one (`EclipseGame` +0xB4), which the load's sample of the time played is taken on
 /// (`CCPlayer::LoadFromSave`); none before the app's first frame. `talks` reads the journal's texts.
+#[cfg(test)]
 pub fn world_from_save(
     game: &std::path::Path,
     install: &paragon_assets::Index,
@@ -44,17 +45,36 @@ pub fn world_from_save(
     now: f64,
     frame_clock: Option<f64>,
 ) -> World {
-    world_from_save_running(
+    world_from_save_with_profile(
         game,
         install,
         talks,
         save,
         (now, frame_clock),
-        &crate::scripting::ScriptCache::default(),
+        &crate::save::profile::profile_file(),
     )
 }
 
-/// [`world_from_save`], its scripts run from `cache`.
+pub(super) fn world_from_save_with_profile(
+    game: &std::path::Path,
+    install: &paragon_assets::Index,
+    talks: &crate::conversation::dialogue::talks::Talks,
+    save: &Save,
+    clocks: (f64, Option<f64>),
+    profile: &std::path::Path,
+) -> World {
+    world_from_save_running(
+        game,
+        install,
+        talks,
+        save,
+        clocks,
+        &crate::scripting::ScriptCache::default(),
+        profile,
+    )
+}
+
+/// Restore the saved world with scripts from `cache`.
 fn world_from_save_running(
     game: &std::path::Path,
     install: &paragon_assets::Index,
@@ -62,9 +82,10 @@ fn world_from_save_running(
     save: &Save,
     clocks: (f64, Option<f64>),
     cache: &crate::scripting::ScriptCache,
+    profile: &std::path::Path,
 ) -> World {
     let _phase = paragon_assets::profile::phase("world_from_save");
-    let mut world = module_made(game, install, save, clocks);
+    let mut world = module_made(game, install, save, clocks, profile);
     read_counters(&mut world, save);
     // Step 8 (`GameModeLoading::UpdateGameLoad` 0x006C7B7C): `CTlkTable::SetGender` before `CCModule::Load`.
     talks.set_gender(save.hero.appearance.gender == Some(paragon_core::gui::portrait::GENDER_FEMALE));

@@ -32,11 +32,12 @@ use paragon_core::camera::{CameraController, CameraRig};
 /// modes (the game-mode controller's +0x5C and +0x60, made once a process by `GameModeController::Initialize`
 /// 0x00641870), their rules and numbers in `paragon_core::camera`. What the scene's camera shows is the rig's place,
 /// orientation and field of view (`rig`'s `apply_pose`).
-#[derive(Resource)]
+#[derive(Resource, Default)]
 pub struct GameCamera {
     pub controller: CameraController,
     pub rig: CameraRig,
     /// Whether the game's camera is wanted, else the free camera of the level viewer.
+    // A game made or loaded uses its explore camera. The level viewer starts with a free camera.
     on: bool,
     /// The window's cursor is hidden and held for the orbit (PlatformWin32's +0x5E).
     pub cursor_held: bool,
@@ -51,23 +52,6 @@ pub struct GameCamera {
 /// The last explore focus in this app, absent before the explore camera has a target.
 pub fn focus(world: &World) -> Option<paragon_core::math::Vec3> {
     world.get_resource::<GameCamera>().and_then(|game| game.focus)
-}
-
-impl Default for GameCamera {
-    fn default() -> Self {
-        Self {
-            controller: CameraController::default(),
-            rig: CameraRig::default(),
-            // A game made or loaded is the game's: its explore camera (#180), the free one the level viewer's.
-            on: ["PARAGON_NEW_GAME", "PARAGON_LOAD", "PARAGON_FOLLOW"]
-                .iter()
-                .any(|v| std::env::var_os(v).is_some()),
-            cursor_held: false,
-            placed: false,
-            written: false,
-            focus: None,
-        }
-    }
 }
 
 impl GameCamera {
@@ -248,8 +232,11 @@ pub struct GameCameraPlugin;
 
 impl Plugin for GameCameraPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<GameCamera>()
-            .init_resource::<CameraDriver>()
+        if !app.world().contains_resource::<GameCamera>() {
+            let on = crate::settings::Settings::in_world(app.world()).startup.game_camera();
+            app.insert_resource(GameCamera { on, ..default() });
+        }
+        app.init_resource::<CameraDriver>()
             .init_resource::<projection::PixelAspect>()
             .init_resource::<projection::SceneClip>()
             .init_resource::<projection::SplitBlend>()

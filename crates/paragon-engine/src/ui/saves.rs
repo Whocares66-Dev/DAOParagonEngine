@@ -34,6 +34,14 @@ use metadata::{meta_path, unix_of};
 
 /// The own saves, newest first.
 pub fn own_saves(install: &paragon_assets::Index, talks: &Talks) -> Vec<SaveEntry> {
+    own_saves_excluding_profile(install, talks, &crate::save::profile::profile_file())
+}
+
+fn own_saves_excluding_profile(
+    install: &paragon_assets::Index,
+    talks: &Talks,
+    profile: &std::path::Path,
+) -> Vec<SaveEntry> {
     let dates = crate::ui::datetime::dates(install, talks);
     let Ok(dir) = std::fs::read_dir(crate::save::capture::saves_dir()) else {
         return Vec::new();
@@ -41,7 +49,6 @@ pub fn own_saves(install: &paragon_assets::Index, talks: &Talks) -> Vec<SaveEntr
     let mut out = Vec::new();
     // The profile's own file lives in the saves' folder when PARAGON_SAVES names it (save/profile.rs `profile_file`):
     // it is no save, and listed as one it was every character's newest, their details then blank (#506).
-    let profile = crate::save::profile::profile_file();
     for entry in dir.filter_map(Result::ok) {
         let path = entry.path();
         if path == profile {

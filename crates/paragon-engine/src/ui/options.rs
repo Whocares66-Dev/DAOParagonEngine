@@ -30,7 +30,7 @@
 #![cfg_attr(not(feature = "gui"), allow(dead_code))]
 
 use bevy::prelude::*;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use paragon_core::gui::panels::options::Options;
 use paragon_core::gui::panels::options::{parse, profile_value};
@@ -47,11 +47,14 @@ fn game_ini() -> Option<String> {
 }
 
 /// Paragon's own options file.
-fn own_file() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("PARAGON_OPTIONS") {
-        return Some(p.into());
-    }
-    std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Paragon").join("options.ini"))
+pub(crate) fn env_options_file() -> Option<PathBuf> {
+    std::env::var_os("PARAGON_OPTIONS").map(PathBuf::from)
+}
+
+fn own_file(override_path: Option<&Path>) -> Option<PathBuf> {
+    override_path
+        .map(Path::to_path_buf)
+        .or_else(|| std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Paragon").join("options.ini")))
 }
 
 /// A value of the game's own DragonAge.ini (`Section.Key`), read now.
@@ -72,8 +75,12 @@ pub fn game_ini_value(section: &str, key: &str) -> Option<String> {
 /// The game's file with Paragon's kept changes over it, as the renderer's start leaves them: `SetLowEndHardwareMode`
 /// (0x004591C0, from `StartRenderer` 0x00529D44) with Paragon's device, which has the capability the game asks for.
 pub fn load() -> Options {
+    load_from(env_options_file().as_deref())
+}
+
+pub(crate) fn load_from(override_path: Option<&Path>) -> Options {
     let game = game_ini();
-    let own = own_file().and_then(|p| std::fs::read_to_string(p).ok());
+    let own = own_file(override_path).and_then(|p| std::fs::read_to_string(p).ok());
     let mut options = Options::from_texts(game.as_deref(), own.as_deref());
     options.set_low_end_hardware_mode(false);
     options
@@ -81,24 +88,36 @@ pub fn load() -> Options {
 
 /// A save: the values are kept, in Paragon's file (the keys that differ from the game's).
 pub fn commit(options: &mut Options) {
-    write_own(&options.commit());
+    commit_to(options, env_options_file().as_deref());
+}
+
+pub(crate) fn commit_to(options: &mut Options, override_path: Option<&Path>) {
+    write_own(&options.commit(), override_path);
 }
 
 /// OK and Alt+Enter (`HandleMessage_CommitOptionsMessage` 0x005E6B60, [`Options::commit_options_message`]): the save,
 /// and the display change it asks for held for options_menu.rs's apply.
 pub fn commit_options_message(options: &mut Options) {
-    write_own(&options.commit_options_message());
+    commit_message_to(options, env_options_file().as_deref());
+}
+
+pub(crate) fn commit_message_to(options: &mut Options, override_path: Option<&Path>) {
+    write_own(&options.commit_options_message(), override_path);
 }
 
 /// Paragon's own copy of one of the game's settings files (KeyBindings.ini), beside its options file: what Paragon
 /// writes in place of the game's.
 pub fn own_settings_file(name: &str) -> Option<PathBuf> {
-    own_file().and_then(|p| p.parent().map(|dir| dir.join(name)))
+    own_settings_file_at(name, env_options_file().as_deref())
+}
+
+pub(crate) fn own_settings_file_at(name: &str, override_path: Option<&Path>) -> Option<PathBuf> {
+    own_file(override_path).and_then(|p| p.parent().map(|dir| dir.join(name)))
 }
 
 /// Paragon's file written with `text`.
-fn write_own(text: &str) {
-    if let Some(path) = own_file() {
+fn write_own(text: &str, override_path: Option<&Path>) {
+    if let Some(path) = own_file(override_path) {
         write_file(&path, text);
     }
 }

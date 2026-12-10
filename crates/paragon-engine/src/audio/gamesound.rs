@@ -31,7 +31,8 @@ fn read_sound_settings(install: Res<crate::world::level::Install>, mut mixer: Re
 
 impl Plugin for GameSoundPlugin {
     fn build(&self, app: &mut App) {
-        let mixer = Mixer::new(Arc::new(SoundBank::new(&self.0)));
+        let off = crate::settings::Settings::in_world(app.world()).sound_off;
+        let mixer = Mixer::with_sound_off(Arc::new(SoundBank::new(&self.0)), off);
         let off = mixer.off;
         app.insert_resource(mixer)
             .add_message::<crate::audio::creature_sound::ClipSound>()

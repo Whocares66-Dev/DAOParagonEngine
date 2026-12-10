@@ -13,7 +13,6 @@ mod scene;
 
 pub(crate) use atmosphere::area_look_live;
 pub(super) use atmosphere::{area_look, scene_layout};
-pub use layout::ambient_override;
 pub(crate) use layout::{LevelLamp, LevelProbe};
 pub(super) use layout::{draw_lamp, light_subsets, room_lights};
 pub(crate) use scene::SceneLights;

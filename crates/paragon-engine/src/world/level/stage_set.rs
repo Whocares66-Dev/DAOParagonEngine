@@ -43,6 +43,7 @@ pub(crate) fn spawn_stage_set(
     definitions: Res<MaterialDefinitions>,
     defaults: Res<DefaultTextures>,
     mut assets: DrawAssets,
+    settings: Option<Res<crate::settings::Settings>>,
 ) {
     let layout = install
         .0
@@ -106,7 +107,7 @@ pub(crate) fn spawn_stage_set(
         ))
         .id();
     let lightmap_srgb = true;
-    let lightmaps = std::env::var_os("PARAGON_NO_LIGHTMAPS").is_none();
+    let lightmaps = settings.is_none_or(|s| !s.graphics.no_lightmaps);
     // The stage's light manager (its constructor 0x00464BE0), its rooms' lights joined, its lists' capacities by the
     // graphics detail (`ApplyQuality` 0x00462210). Its own sun is none: the area's shows.
     let first_scene_light = loader.scene_lights.append(loader.lamps.iter().map(draw_lamp));

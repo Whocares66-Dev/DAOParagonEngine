@@ -366,6 +366,7 @@ pub(super) fn make(
     paper: Query<(Entity, &Paperdoll)>,
     figures: Figures,
     compiling: Res<Compiling>,
+    settings: Option<Res<crate::settings::Settings>>,
 ) {
     // Whether a subject has a figure in the scene (one not drawn yet, or not in the area, has no portrait yet).
     let in_scene = |member: u32| -> bool {
@@ -407,7 +408,7 @@ pub(super) fn make(
         let name = c.name;
         info!("portrait: {name} made ({}x{})", c.size, c.size);
         // PARAGON_PORTRAIT_DUMP=<folder>: each picture as a PNG, for a look.
-        if let Some(dir) = std::env::var_os("PARAGON_PORTRAIT_DUMP") {
+        if let Some(dir) = settings.as_ref().and_then(|s| s.gui.portrait_dump.as_deref()) {
             let _ = std::fs::write(std::path::Path::new(&dir).join(format!("{name}.png")), picture.png());
         }
         let key = name.to_ascii_lowercase();

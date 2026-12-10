@@ -12,21 +12,18 @@ use bevy::log::tracing_subscriber::Layer;
 use bevy::log::tracing_subscriber::layer::Context;
 use serde_json::{Map, Value};
 use std::io::Write;
-use std::path::PathBuf;
 use std::sync::Mutex;
 
 /// The variable naming the file the log is written to.
 const VARIABLE: &str = "PARAGON_LOG_JSON";
 
-/// The file the log is written to, when PARAGON_LOG_JSON names one.
-pub fn path() -> Option<PathBuf> {
-    std::env::var_os(VARIABLE).filter(|v| !v.is_empty()).map(PathBuf::from)
-}
-
 /// LogPlugin's extra layer: the JSON lines, when PARAGON_LOG_JSON names a file (made anew each run).
-pub fn layer(_app: &mut bevy::app::App) -> Option<BoxedLayer> {
-    let path = path()?;
-    match std::fs::File::create(&path) {
+pub fn layer(app: &mut bevy::app::App) -> Option<BoxedLayer> {
+    let path = crate::settings::Settings::in_world(app.world())
+        .diagnostics
+        .log_json
+        .as_deref()?;
+    match std::fs::File::create(path) {
         Ok(file) => Some(Box::new(JsonLines::new(file))),
         Err(e) => {
             // The log is not up yet: stderr is where this can be said.

@@ -19,11 +19,10 @@ pub(super) struct Start {
 }
 
 impl Start {
-    pub(super) fn from_env() -> Self {
-        let shortcut = std::env::args().nth(1).is_some()
-            || std::env::var_os("PARAGON_LOAD").is_some()
-            || std::env::var_os("PARAGON_NEW_GAME").is_some();
-        let gui_named = std::env::var("PARAGON_GUI").ok();
+    pub(super) fn new(settings: &crate::settings::Settings) -> Self {
+        let shortcut =
+            std::env::args().nth(1).is_some() || settings.startup.load.is_some() || settings.startup.new_game.is_some();
+        let gui_named = settings.gui.movies.clone();
         let start_menu = cfg!(feature = "gui")
             && match &gui_named {
                 Some(g) => g.split(',').any(|m| m.trim() == "startmenu2"),
@@ -120,13 +119,14 @@ impl Start {
 pub(super) fn read_install(
     game: &std::path::Path,
     options: &mut paragon_core::gui::panels::options::Options,
+    settings: &crate::settings::Settings,
 ) -> Result<Arc<Index>, String> {
     // The archives' directories are kept between runs (core's install::Options::cache).
     let cache = std::env::temp_dir().join("paragon-index");
     // The player's plain copies of the add-ins' archives core cannot read (DAOLib #211's archiveCopies):
     // PARAGON_ADDINS, else `%LOCALAPPDATA%\Paragonddins` where it exists. Laid out <uid>/<the archive's path,
     // full name>/<file>; made by the player outside Paragon, which only reads it.
-    let addins = std::env::var_os("PARAGON_ADDINS").map(PathBuf::from).or_else(|| {
+    let addins = settings.startup.addins.clone().or_else(|| {
         std::env::var_os("LOCALAPPDATA")
             .map(|d| PathBuf::from(d).join("Paragon").join("addins"))
             .filter(|d| d.is_dir())
@@ -153,7 +153,7 @@ pub(super) fn read_install(
         &paragon_assets::setup_language(),
     );
     if options.settle_languages(&settled.locale, &settled.voice) {
-        ui::options::commit(options);
+        ui::options::commit_to(options, settings.options_file.as_deref());
     }
     paragon_assets::set_language(&settled.locale);
     paragon_assets::set_voice(&settled.voice);
@@ -181,12 +181,13 @@ pub(super) fn read_area(
     index: &Index,
     level: String,
     loaded: Option<&save::savegame::LoadedGame>,
+    settings: &crate::settings::Settings,
 ) -> (String, Option<world::area::Area>) {
     let Ok(mut area) = world::area::Area::read(index, &level) else {
         return (level, None);
     };
     // The creatures the graphics detail chooses (VideoOptions.GraphicsDetailLevel, ClientOptions +0x4F0; #438).
-    let detail = render::shadow::graphics_detail();
+    let detail = render::shadow::graphics_detail_from(settings.options_file.as_deref());
     if let Some(saved) = loaded.and_then(|l| l.save.area(&area.tag)) {
         save::savegame::area_overlay::overlay_area(&mut area, &saved, detail);
     } else {
@@ -205,28 +206,29 @@ pub(super) fn read_area(
 
 /// The material definitions, each material's technique chosen by the graphics detail (SelectTechnique, DAOLib #298),
 /// clamped to 0 to 3 as the start-up's reader does (0x0040E4F0), as the shadow maps' size is (render/shadow.rs).
-pub(super) fn read_materials(game: &std::path::Path) -> Result<Materials, String> {
+pub(super) fn read_materials(
+    game: &std::path::Path,
+    settings: &crate::settings::Settings,
+) -> Result<Materials, String> {
     let materials =
         Materials::open(game).map_err(|e| format!("no material definitions read at {}: {e}", game.display()))?;
-    materials.set_detail(render::shadow::graphics_detail());
+    materials.set_detail(render::shadow::graphics_detail_from(settings.options_file.as_deref()));
     Ok(materials)
 }
 
 /// The area's colour grade (the frame's last pass on the vanilla path): the area's own AREA_ID, or PARAGON_AREA_ID's
 /// for a level shown alone (lak303d, the mage origin's tower, is 54).
-pub(super) fn area_grade(index: &Index, area: Option<&world::area::Area>) -> Option<render::grade::AreaGrade> {
-    area.and_then(|a| a.area_id)
-        .or_else(|| {
-            std::env::var("PARAGON_AREA_ID")
-                .ok()
-                .and_then(|s| s.parse::<i32>().ok())
-        })
-        .and_then(|id| {
-            let _phase = paragon_assets::profile::phase("render::grade::of_area");
-            render::grade::of_area(index, id)
-                .map_err(|e| eprintln!("area {id}: no grade: {e}"))
-                .ok()
-        })
+pub(super) fn area_grade(
+    index: &Index,
+    area: Option<&world::area::Area>,
+    override_id: Option<i32>,
+) -> Option<render::grade::AreaGrade> {
+    area.and_then(|a| a.area_id).or(override_id).and_then(|id| {
+        let _phase = paragon_assets::profile::phase("render::grade::of_area");
+        render::grade::of_area(index, id)
+            .map_err(|e| eprintln!("area {id}: no grade: {e}"))
+            .ok()
+    })
 }
 
 /// The script world the game starts with: a loaded game's, its load asked for, or the campaign's, a new game's module
@@ -238,15 +240,17 @@ pub(super) fn script_world(
     loaded: Option<&save::savegame::LoadedGame>,
     new_game: bool,
     options: &paragon_core::gui::panels::options::Options,
+    settings: &crate::settings::Settings,
 ) -> paragon_core::world::World {
+    let profile = save::profile::profile_file_from(settings.saves_dir.as_deref());
     let mut world = if let Some(l) = loaded {
         // The saved game's load asked for (`LoadModule` 0x005D95C0), which the controller takes before the area is
         // built ([`super::take_the_load`]): the area's build is the load's routine, in the loading mode.
-        let mut world = l.world(game, index, talks, 0.0, None);
+        let mut world = l.world_with_profile(game, index, talks, (0.0, None), &profile);
         world.ask_game_load();
         world
     } else {
-        let mut world = scripting::world_of_campaign(game, index);
+        let mut world = scripting::world_of_campaign_with_profile(game, index, &profile);
         // A new game's module load asked for (`LoadModule` 0x005D95C0, a kind 8 request) where an area is built for
         // it and the start menu does not hold the module back: the controller takes it before the area is built
         // ([`super::take_the_load`]), so the module's start and the area's arrival are the loading mode's, as New Game's

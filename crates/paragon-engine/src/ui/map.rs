@@ -157,6 +157,7 @@ pub fn map_view(
     mut fog: Local<Fog>,
     (camera, time, mut batch): (Option<Res<crate::camera::GameCamera>>, Res<Time<Real>>, Local<Batch>),
 ) -> MapViewTold {
+    let settings = crate::settings::Settings::in_world(world);
     let world = rules::rules(world);
     let mut told = MapViewTold::default();
     let (screens_up, map_up, front_end, plot_assist, plot_assist_level) = {
@@ -292,7 +293,7 @@ pub fn map_view(
                     "map mask painted for {tag}: {} cells",
                     fog.grid.as_ref().map_or(0, Grid::count)
                 );
-                if let Some(path) = std::env::var_os("PARAGON_MASK_DUMP") {
+                if let Some(path) = &settings.gui.mask_dump {
                     let _ = std::fs::write(path, image.png());
                 }
                 registered.0.lock().unwrap().insert("mapmask".into(), image);

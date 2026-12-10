@@ -213,7 +213,8 @@ fn start_from_save(world: &mut World, loaded: LoadedGame) -> Result<(), String> 
     let frame_clock = world.resource::<Time<crate::frame::Frame>>().elapsed_secs_f64();
     let game = &world.resource::<GameDir>().0;
     let talks = world.resource::<crate::conversation::dialogue::talks::Talks>();
-    let script = loaded.world(game, &install, talks, now, Some(frame_clock));
+    let profile = crate::save::profile::profile_file_in(world);
+    let script = loaded.world_with_profile(game, &install, talks, (now, Some(frame_clock)), &profile);
     // The random streams and the achievements are the process's, not the save's: the unload carries them over.
     rules::unload_module(world, script); // CALL 0x005D6A50 at 0x006C78CB
     // The HUD's selection is not the save's, and a load does not clear it: the engine's target (`g_selectedTarget`) is
@@ -277,7 +278,8 @@ pub fn start_over(world: &mut World) -> Result<(), String> {
         )
         .expect("start menu scene can be despawned");
     let game = &world.resource::<GameDir>().0;
-    let fresh = crate::scripting::world_of_campaign(game, &install);
+    let profile = crate::save::profile::profile_file_in(world);
+    let fresh = crate::scripting::world_of_campaign_with_profile(game, &install, &profile);
     // A new game goes on with the process's random streams and the profile's achievements: the unload carries them
     // over. CALL 0x005D6A50 at 0x0064CB9F (the pregame mode's enter) and 0x006C5B2D (a failed load).
     rules::unload_module(world, fresh);
@@ -320,7 +322,7 @@ fn spawn_scene(world: &mut World, operation: &str) -> Result<(), String> {
     world
         .run_system_cached(crate::world::level::spawn_area)
         .map_err(|e| format!("{operation}: area: {e}"))?;
-    if std::env::var_os("PARAGON_NO_CHARACTER").is_none() {
+    if !crate::settings::Settings::in_world(world).no_character {
         world
             .run_system_cached(crate::world::level::spawn_character)
             .map_err(|e| format!("{operation}: character: {e}"))?;

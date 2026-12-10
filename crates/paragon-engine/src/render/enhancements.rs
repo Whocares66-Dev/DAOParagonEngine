@@ -462,8 +462,8 @@ fn parse_bool_env(value: &str) -> Option<bool> {
 }
 
 /// Explicit environment variable overrides captured at startup.
-#[derive(Resource, Clone, Copy, Debug, Default)]
-struct EnvOverrides {
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct EnvOverrides {
     ao: Option<AoMode>,
     anisotropy: Option<AnisotropyMode>,
     relief: Option<bool>,
@@ -475,29 +475,16 @@ struct EnvOverrides {
 }
 
 impl EnvOverrides {
-    fn from_env() -> Self {
+    pub(crate) fn from_lookup(text: impl Fn(&str) -> Option<String>) -> Self {
         Self {
-            ao: std::env::var("PARAGON_AO").ok().as_deref().and_then(AoMode::parse_env),
-            anisotropy: std::env::var("PARAGON_AF")
-                .ok()
-                .as_deref()
-                .and_then(AnisotropyMode::parse_env),
-            relief: std::env::var("PARAGON_RELIEF").ok().as_deref().and_then(parse_bool_env),
-            bloom: std::env::var("PARAGON_BLOOM")
-                .ok()
-                .as_deref()
-                .and_then(BloomMode::parse_env),
-            shadows: std::env::var("PARAGON_SHADOWS")
-                .ok()
-                .as_deref()
-                .and_then(ShadowMode::parse_env),
-            dof: std::env::var("PARAGON_DOF")
-                .ok()
-                .as_deref()
-                .and_then(DofMode::parse_env),
-            smaa: std::env::var("PARAGON_SMAA").ok().as_deref().and_then(parse_bool_env),
-            sharpening: std::env::var("PARAGON_SHARPENING")
-                .ok()
+            ao: text("PARAGON_AO").as_deref().and_then(AoMode::parse_env),
+            anisotropy: text("PARAGON_AF").as_deref().and_then(AnisotropyMode::parse_env),
+            relief: text("PARAGON_RELIEF").as_deref().and_then(parse_bool_env),
+            bloom: text("PARAGON_BLOOM").as_deref().and_then(BloomMode::parse_env),
+            shadows: text("PARAGON_SHADOWS").as_deref().and_then(ShadowMode::parse_env),
+            dof: text("PARAGON_DOF").as_deref().and_then(DofMode::parse_env),
+            smaa: text("PARAGON_SMAA").as_deref().and_then(parse_bool_env),
+            sharpening: text("PARAGON_SHARPENING")
                 .as_deref()
                 .and_then(SharpeningMode::parse_env),
         }
@@ -541,7 +528,7 @@ pub struct GraphicsEnhancementsPlugin;
 
 impl Plugin for GraphicsEnhancementsPlugin {
     fn build(&self, app: &mut App) {
-        let env_overrides = EnvOverrides::from_env();
+        let env_overrides = crate::settings::Settings::in_world(app.world()).graphics.enhancements;
         let mut initial = GraphicsEnhancements::default();
         env_overrides.apply(&mut initial);
         info!(
@@ -563,7 +550,6 @@ impl Plugin for GraphicsEnhancementsPlugin {
             .register_type::<DofMode>()
             .register_type::<DofOverride>()
             .register_type::<GraphicsEnhancements>()
-            .insert_resource(env_overrides)
             .insert_resource(initial)
             .add_plugins(ExtractResourcePlugin::<GraphicsEnhancements>::default())
             .add_systems(Startup, register_video_options)
@@ -659,7 +645,7 @@ fn register_video_options(registry: Option<ResMut<ModOptionsRegistry>>, enhancem
 
 fn sync_video_options(
     registry: Option<Res<ModOptionsRegistry>>,
-    env_overrides: Res<EnvOverrides>,
+    settings: Option<Res<crate::settings::Settings>>,
     mut enhancements: ResMut<GraphicsEnhancements>,
     mut last_version: Local<u64>,
 ) {
@@ -697,7 +683,9 @@ fn sync_video_options(
     if let Some(choice) = registry.get_choice(GRAPHICS_MOD_ID, KEY_SHARPENING) {
         next.sharpening = SharpeningMode::from_choice(choice);
     }
-    env_overrides.apply(&mut next);
+    if let Some(settings) = settings {
+        settings.graphics.enhancements.apply(&mut next);
+    }
     if next != *enhancements {
         *enhancements = next;
     }
@@ -1201,7 +1189,6 @@ mod tests {
     fn video_options_sync_updates_enhancements_and_camera_components() {
         let mut app = App::new();
         app.init_resource::<ModOptionsRegistry>()
-            .insert_resource(EnvOverrides::default())
             .insert_resource(GraphicsEnhancements::default())
             .add_systems(Startup, register_video_options)
             .add_systems(

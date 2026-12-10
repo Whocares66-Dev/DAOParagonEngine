@@ -48,9 +48,15 @@ pub struct ControlsPlugin;
 
 impl Plugin for ControlsPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<MouseButtons>()
-            .init_resource::<MouseOptions>()
-            .init_resource::<Orbit>()
+        let settings = crate::settings::Settings::in_world(app.world());
+        let options = crate::ui::options::load_from(settings.options_file.as_deref());
+        if !app.world().contains_resource::<MouseButtons>() {
+            app.insert_resource(MouseButtons::from_options(&options));
+        }
+        if !app.world().contains_resource::<MouseOptions>() {
+            app.insert_resource(MouseOptions::from_options(&options));
+        }
+        app.init_resource::<Orbit>()
             .init_resource::<GroundClick>()
             .init_resource::<DragBox>()
             .init_resource::<UnderCursor>()

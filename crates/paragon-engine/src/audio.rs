@@ -259,10 +259,18 @@ pub struct Voices(pub Arc<dyn VoiceSource>);
 impl Voices {
     /// As PARAGON_VOICE says: `off`, `tone`, else the install's banks.
     pub fn from_env(game: &Path) -> Self {
-        match std::env::var("PARAGON_VOICE").as_deref() {
-            Ok("off") => Self(Arc::new(Silent)),
-            Ok("tone") => Self(Arc::new(Tone(Pcm::tone(330.0, 1.5, 24_000)))),
-            _ => Self(Arc::new(InstallVoices::new(game))),
+        Self::new(
+            game,
+            crate::settings::Voice::parse(std::env::var("PARAGON_VOICE").ok().as_deref()),
+        )
+    }
+
+    pub(crate) fn new(game: &Path, voice: crate::settings::Voice) -> Self {
+        use crate::settings::Voice;
+        match voice {
+            Voice::Off => Self(Arc::new(Silent)),
+            Voice::Tone => Self(Arc::new(Tone(Pcm::tone(330.0, 1.5, 24_000)))),
+            Voice::Install => Self(Arc::new(InstallVoices::new(game))),
         }
     }
 

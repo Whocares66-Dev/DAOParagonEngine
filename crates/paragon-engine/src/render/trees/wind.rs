@@ -30,6 +30,10 @@ pub(super) const WIND_TEXELS: u32 = 28;
 /// texture of one sample a row at 30 Hz: dao_tree.wesl reads it by Bevy's time. With no wind file, or no baker, the
 /// matrices are the identity and the leaves still.
 pub fn wind_table(install: &Index, game: &Path, layout: &LevelLayout) -> Image {
+    wind_table_with_baker(install, game, layout, baker().as_deref())
+}
+
+pub(crate) fn wind_table_with_baker(install: &Index, game: &Path, layout: &LevelLayout, baker: Option<&Path>) -> Image {
     let values = (!layout.wind.is_empty())
         .then(|| {
             let mut name = layout.wind.to_ascii_lowercase();
@@ -46,7 +50,7 @@ pub fn wind_table(install: &Index, game: &Path, layout: &LevelLayout) -> Image {
         let path = dir.join(format!("wind-{hash:016x}.pwnd"));
         if !path.exists() {
             let _phase = paragon_assets::profile::phase("trees: wind baker process");
-            let baker = baker()?;
+            let baker = baker?;
             std::fs::create_dir_all(&dir).ok()?;
             let dll = game.join("bin_ship").join("speedtreert.dll");
             let output = Command::new(baker)

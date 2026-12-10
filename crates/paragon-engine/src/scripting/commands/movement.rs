@@ -173,15 +173,16 @@ pub(in crate::scripting) fn test_move(
     mut orders: ResMut<paragon_core::app::host_orders::HostOrders>,
     time: Res<Time>,
     mut done: Local<bool>,
+    settings: Option<Res<crate::settings::Settings>>,
 ) {
     if *done || time.elapsed_secs() < 3.0 {
         return;
     }
     *done = true;
-    let Ok(spec) = std::env::var("PARAGON_MOVE") else {
+    let Some(spec) = settings.as_ref().and_then(|s| s.startup.move_order.as_deref()) else {
         return;
     };
-    let Some((tag, x, y)) = carry_out::parse_move(&spec) else {
+    let Some((tag, x, y)) = carry_out::parse_move(spec) else {
         warn!("PARAGON_MOVE wants \"tag,x,y\"");
         return;
     };

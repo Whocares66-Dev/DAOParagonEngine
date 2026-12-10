@@ -304,19 +304,20 @@ fn request_picture(In(picture): In<crate::ui::picture::Destination>, world: &Wor
 /// Whether saves go in Paragon's JSON format, which they do unless `PARAGON_SAVE_FORMAT=das`. The `.das` writer
 /// ([`savewrite::save_own`](crate::save::savewrite::save_own): the original's format with its `.das.met`, in Paragon's
 /// own saves folder) is off until a `.das` save, reloaded in Paragon, loses nothing against the JSON writer.
-pub(crate) fn json_format() -> bool {
-    !std::env::var("PARAGON_SAVE_FORMAT").is_ok_and(|f| f.eq_ignore_ascii_case("das"))
+pub(crate) fn json_format(world: &World) -> bool {
+    !crate::settings::Settings::in_world(world).save_das
 }
 
 /// The worker's steps 2 to 10: the game written (`SaveGame::Write`), its sidecar and its picture; then step 0xB's
 /// profile (`OnlineFeatures::LoadOrCreateProfile` 0x0048A030).
 fn write_and_finish(world: &mut World, run: &Run) {
-    if json_format() {
+    if json_format(world) {
         write_json(world, run);
     } else {
         write_das(world, run);
     }
-    crate::save::profile::write(world.resource::<Interface>());
+    let profile = crate::save::profile::profile_file_in(world);
+    crate::save::profile::write_to(world.resource::<Interface>(), &profile);
     // The private loading worker belongs to core. Finish it at the same boundary as the write.
     paragon_core::world::World::from_ecs_mut(world).finish_save();
     let mut saving = world.resource_mut::<Saving>();

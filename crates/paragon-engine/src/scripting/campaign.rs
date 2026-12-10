@@ -86,6 +86,14 @@ pub fn lay_template_looks(world: &mut World, install: &paragon_assets::Index, cr
 /// `modules/single player/singleplayer.cif`, read by paragon-formats' `campaign`, and the enabled add-ins' files that
 /// extend it): sp_module, which MODULE_LOAD and MODULE_START go to.
 pub fn world_of_campaign(game: &std::path::Path, install: &paragon_assets::Index) -> World {
+    world_of_campaign_with_profile(game, install, &crate::save::profile::profile_file())
+}
+
+pub(crate) fn world_of_campaign_with_profile(
+    game: &std::path::Path,
+    install: &paragon_assets::Index,
+    profile: &std::path::Path,
+) -> World {
     let _phase = paragon_assets::profile::phase("world_of_campaign");
     let mut world = World::default();
     // The hero is the engine's player creature, default_player.utc's (its event script
@@ -182,7 +190,7 @@ pub fn world_of_campaign(game: &std::path::Path, install: &paragon_assets::Index
         }
         Err(e) => warn!("{}: {e}", file.display()),
     }
-    seed_achievements(world.interface_mut(), install);
+    seed_achievements(world.interface_mut(), install, profile);
     // The property definitions (CreatureProperties::LoadDefinitions 0x007964F0) are read when the engine starts.
     paragon_core::world::properties::read_property_tables(&mut world, &InstallData::new(install, None));
     // The module's journal and the party's plot manager (`CCModule::CCModule` 0x00604410, `CCParty::EnsurePlotManager`
@@ -241,9 +249,8 @@ const TABLE_ACHIEVEMENTS: i32 = 268;
 /// 0x0048A030 at a save's last step and the end), and that file, when there is one, is what the world starts from: it
 /// holds what the original gave and what play added since. Which account the engine asks for (`LoadProfile` 0x00481D30)
 /// is inferred [I]: the one `lastUsed` names, else the first, as 0x00480440 falls back.
-fn seed_achievements(ui: &mut Interface, install: &paragon_assets::Index) {
-    let own = crate::save::profile::profile_file();
-    if let Some(profile) = crate::save::profile::OwnProfile::read(&own) {
+fn seed_achievements(ui: &mut Interface, install: &paragon_assets::Index, own: &std::path::Path) {
+    if let Some(profile) = crate::save::profile::OwnProfile::read(own) {
         profile.apply(ui);
         info!(
             "profile: {}: {} achievements unlocked ({} by id)",

@@ -129,7 +129,11 @@ impl Plugin for GuiPlugin {
         }
         crate::ui::approval::add_notices(app);
         if !app.world().contains_resource::<paragon_plugin::gui::UiScale>() {
-            app.insert_resource(paragon_plugin::gui::UiScale::from_env());
+            let scale = crate::settings::Settings::in_world(app.world())
+                .gui
+                .scale
+                .unwrap_or_default();
+            app.insert_resource(scale);
         }
         app.init_non_send::<Movies>()
             .init_non_send::<Lend>()

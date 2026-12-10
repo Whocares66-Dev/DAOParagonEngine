@@ -12,8 +12,13 @@ const LOG_PAGE: u64 = 200;
 /// Issue #86: the log's lines as PARAGON_LOG_JSON has them (log_json.rs), each whole: from line `since` (0, the first),
 /// of `level` or more severe (error, warn, info, debug, trace), whose target begins with `target`, whose message holds
 /// `contains` (without case), at most `limit`. Answers the lines and `next`, the `since` that goes on from them.
-pub(in crate::remote) fn log_lines(In(params): In<Option<Value>>) -> BrpResult {
-    let path = crate::log_json::path()
+pub(in crate::remote) fn log_lines(
+    In(params): In<Option<Value>>,
+    settings: Option<Res<crate::settings::Settings>>,
+) -> BrpResult {
+    let path = settings
+        .as_ref()
+        .and_then(|s| s.diagnostics.log_json.as_deref())
         .ok_or_else(|| bad("PARAGON_LOG_JSON names no file: the log is written as JSON lines only when it does"))?;
     let text = |name: &str| param_str(params.as_ref(), name).map(str::to_owned);
     let level = match param_str(params.as_ref(), "level") {
@@ -27,7 +32,7 @@ pub(in crate::remote) fn log_lines(In(params): In<Option<Value>>) -> BrpResult {
         contains: text("contains"),
         limit: param_u64(params.as_ref(), "limit").unwrap_or(LOG_PAGE) as usize,
     };
-    let file = std::fs::File::open(&path).map_err(|e| bad(format!("{}: {e}", path.display())))?;
+    let file = std::fs::File::open(path).map_err(|e| bad(format!("{}: {e}", path.display())))?;
     let found = crate::log_json::query(std::io::BufReader::new(file), &query)
         .map_err(|e| bad(format!("{}: {e}", path.display())))?;
     Ok(Value::Object(

@@ -88,7 +88,11 @@ impl Ground {
     /// (`LoadEnvStatPhys` 0x00822B10 returns early at 0x00822B4E and 0x00822B79), the placeables' shapes put in after
     /// ([`super::placeable_shapes`]). Replaces [`current`].
     pub fn read(install: &Arc<Index>, level: &str) -> Self {
-        let ground = Self::scene(install, level);
+        Self::read_with_collision(install, level, !std::env::var_os("PARAGON_NO_GROUND").is_some())
+    }
+
+    pub(crate) fn read_with_collision(install: &Arc<Index>, level: &str, collision_enabled: bool) -> Self {
+        let ground = Self::scene_with_collision(install, level, collision_enabled);
         if let Ok(mut current) = CURRENT.write() {
             *current = Some(ground.clone());
         }
@@ -121,10 +125,13 @@ impl Ground {
         world.get_resource::<Self>().and_then(Self::walk)
     }
 
+    #[cfg(test)]
     pub(super) fn scene(install: &Arc<Index>, level: &str) -> Self {
+        Self::scene_with_collision(install, level, std::env::var_os("PARAGON_NO_GROUND").is_none())
+    }
+
+    fn scene_with_collision(install: &Arc<Index>, level: &str, collision_enabled: bool) -> Self {
         let _phase = paragon_assets::profile::phase("Ground::read");
-        // PARAGON_NO_GROUND: no collision, the walk grid's heights as before (for comparing pictures).
-        let disabled = std::env::var_os("PARAGON_NO_GROUND").is_some();
         // The .opf's XML where there is one, else the .arl's EnvStatPhysData, the same collection in
         // NXU's binary form (core reads both into the same shapes, DAOLib #197).
         let physics = install
@@ -145,7 +152,7 @@ impl Ground {
                     })
             });
         let ground = physics.and_then(|bytes| {
-            if disabled {
+            if !collision_enabled {
                 return Err("PARAGON_NO_GROUND".to_string());
             }
             let mut collision = Collision::new();

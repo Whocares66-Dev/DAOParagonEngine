@@ -572,8 +572,8 @@ fn apply_materials(
 
 /// The multisampling the game's device is made with: VideoOptions.AntialiasingLevel, the sample count of the back
 /// buffer (DragonAge.ini; 0 or 1 none), as far as Bevy has it (2, 4, 8).
-fn game_msaa() -> Msaa {
-    match crate::ui::options::load().number("VideoOptions.AntialiasingLevel") as u32 {
+fn game_msaa(options_file: Option<&std::path::Path>) -> Msaa {
+    match crate::ui::options::load_from(options_file).number("VideoOptions.AntialiasingLevel") as u32 {
         0 | 1 => Msaa::Off,
         2 | 3 => Msaa::Sample2,
         4..=7 => Msaa::Sample4,
@@ -581,29 +581,27 @@ fn game_msaa() -> Msaa {
     }
 }
 
-/// GPU two-phase Hi-Z culling, enabled unless explicitly disabled for A/B benchmarking.
-fn occlusion_culling_enabled() -> bool {
-    std::env::var("PARAGON_OCCLUSION_CULLING")
-        .map_or(true, |value| value != "0" && !value.eq_ignore_ascii_case("false"))
-}
-
 fn set_camera_frame_space(camera: &mut EntityCommands) {
     // DAO rolls off highlights in linear light before Bevy's linear pass applies native dithering.
     camera.insert((Hdr, Tonemapping::Linear, DebandDither::Enabled));
 }
 
-fn set_up_cameras(mut commands: Commands, added: Query<Entity, Added<PathCamera>>) {
+fn set_up_cameras(
+    mut commands: Commands,
+    added: Query<Entity, Added<PathCamera>>,
+    settings: Option<Res<crate::settings::Settings>>,
+) {
     for camera in &added {
         let mut camera = commands.entity(camera);
         set_camera_frame_space(&mut camera);
         camera.insert((
             CameraMainTextureUsages::default().with(TextureUsages::COPY_DST),
-            game_msaa(),
+            game_msaa(settings.as_ref().and_then(|s| s.options_file.as_deref())),
             ShadowFilteringMethod::Hardware2x2,
             // The game's frame effects, the grade among them (frame.rs).
             crate::render::frame::GameFrameEffects,
         ));
-        if occlusion_culling_enabled() {
+        if settings.as_ref().is_none_or(|s| !s.graphics.no_occlusion_culling) {
             // Bevy 0.20's experimental/depth.rs selects a multisampled Hi-Z pipeline,
             // reducing all samples conservatively. prepass/node.rs copies depth to a
             // texture with the same sample count (core_3d/mod.rs).

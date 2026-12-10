@@ -29,9 +29,11 @@ pub(super) fn add_mode_hooks(app: &mut App) {
 impl Plugin for MixerPlugin {
     fn build(&self, app: &mut App) {
         add_mode_hooks(app);
+        let options =
+            crate::ui::options::load_from(crate::settings::Settings::in_world(app.world()).options_file.as_deref());
         app.add_device_audio::<Clip>()
             .init_resource::<Listener>()
-            .insert_resource(Volumes::from_options(&crate::ui::options::load()))
+            .insert_resource(Volumes::from_options(&options))
             .init_resource::<ReverbPresets>()
             .add_systems(PreUpdate, track_mode)
             .add_systems(

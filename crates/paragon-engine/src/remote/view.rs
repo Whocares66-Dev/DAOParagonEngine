@@ -90,6 +90,7 @@ pub(super) fn record_frames(mut commands: Commands, time: Res<Time<Real>>, mut r
 /// Reads the camera, or with `position` and `target` (game coordinates) places it.
 pub(super) fn camera(
     In(params): In<Option<Value>>,
+    settings: Option<Res<crate::settings::Settings>>,
     mut game_camera: ResMut<GameCamera>,
     mut cameras: Query<(&mut Transform, &mut Projection, Option<&mut FreeCameraState>), With<PathCamera>>,
 ) -> BrpResult {
@@ -117,12 +118,9 @@ pub(super) fn camera(
     // The vertical field of view, in degrees: as given, else where a position is given PARAGON_FOV or
     // the game's 60, so a placed camera never keeps the explore or a cut's camera's (#84).
     let fov = param_f64(params.as_ref(), "fov").map(|f| f as f32).or_else(|| {
-        param(params.as_ref(), "position").is_some().then(|| {
-            std::env::var("PARAGON_FOV")
-                .ok()
-                .and_then(|s| s.parse::<f32>().ok())
-                .unwrap_or(60.0)
-        })
+        param(params.as_ref(), "position")
+            .is_some()
+            .then(|| settings.as_ref().and_then(|s| s.startup.fov).unwrap_or(60.0))
     });
     if let (Some(fov), Projection::Perspective(p)) = (fov, projection.as_mut()) {
         p.fov = fov.to_radians();

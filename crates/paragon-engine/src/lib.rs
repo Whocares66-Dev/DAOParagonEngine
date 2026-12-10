@@ -22,6 +22,7 @@ pub mod remote;
 pub mod render;
 pub mod save;
 pub mod scripting;
+pub mod settings;
 #[cfg(test)]
 mod test_support;
 pub mod transforms;

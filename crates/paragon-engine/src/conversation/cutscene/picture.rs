@@ -104,7 +104,12 @@ pub(super) fn subtitle_text(
             let tree = tree.lock();
             tree.options.loaded().then(|| tree.options.subtitles())
         });
-        let level = level.unwrap_or_else(|| *start_level.get_or_insert_with(|| crate::ui::options::load().subtitles()));
+        let level = level.unwrap_or_else(|| {
+            *start_level.get_or_insert_with(|| {
+                crate::ui::options::load_from(crate::settings::Settings::in_world(world).options_file.as_deref())
+                    .subtitles()
+            })
+        });
         state.cutscene_mode.subtitle().shown(level)
     });
     if *shown == wanted {

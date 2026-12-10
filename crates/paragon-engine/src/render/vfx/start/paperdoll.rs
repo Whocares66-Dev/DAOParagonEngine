@@ -83,6 +83,7 @@ pub(crate) fn start_paperdoll_effects(
                 level_root,
                 None,
                 scale,
+                assets.settings.as_deref(),
             );
             attach_effect_object(&mut commands, &effect, &children, &physics.names, level_root);
             let items = &effect.asset.effect.items;

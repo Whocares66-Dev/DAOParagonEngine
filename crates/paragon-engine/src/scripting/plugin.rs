@@ -260,7 +260,7 @@ impl Plugin for ScriptPlugin {
                 PostUpdate,
                 body_overlay::step_weight.before(crate::creature::clipset::advance),
             );
-        if std::env::var_os("PARAGON_ANIM_TRACE").is_some() {
+        if crate::settings::Settings::in_world(app.world()).diagnostics.anim_trace {
             app.add_systems(Update, trace_clips);
         }
     }

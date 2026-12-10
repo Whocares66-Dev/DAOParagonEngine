@@ -14,13 +14,18 @@ use paragon_core::app::host_orders::HostOrders;
 pub(super) fn client_options(
     tree: Option<Res<crate::ui::gui::SharedTree>>,
     mut orders: ResMut<HostOrders>,
+    settings: Option<Res<crate::settings::Settings>>,
     mut start: Local<Option<paragon_core::gui::panels::options::ScriptRead>>,
 ) {
     let live = tree.and_then(|tree| {
         let t = tree.0.lock().unwrap();
         t.options.loaded().then(|| t.options.script_read())
     });
-    let read = live.unwrap_or_else(|| *start.get_or_insert_with(|| crate::ui::options::load().script_read()));
+    let read = live.unwrap_or_else(|| {
+        *start.get_or_insert_with(|| {
+            crate::ui::options::load_from(settings.as_ref().and_then(|s| s.options_file.as_deref())).script_read()
+        })
+    });
     orders.set_client_options(read);
 }
 
@@ -28,9 +33,12 @@ pub(super) fn client_options(
 #[cfg(not(feature = "gui"))]
 pub(super) fn client_options(
     mut orders: ResMut<HostOrders>,
+    settings: Option<Res<crate::settings::Settings>>,
     mut start: Local<Option<paragon_core::gui::panels::options::ScriptRead>>,
 ) {
-    let read = *start.get_or_insert_with(|| crate::ui::options::load().script_read());
+    let read = *start.get_or_insert_with(|| {
+        crate::ui::options::load_from(settings.as_ref().and_then(|s| s.options_file.as_deref())).script_read()
+    });
     orders.set_client_options(read);
 }
 
@@ -42,6 +50,7 @@ pub(super) fn tutorial_option(
     tree: Option<Res<crate::ui::gui::SharedTree>>,
     interface: Res<paragon_core::gui::Interface>,
     mut orders: ResMut<HostOrders>,
+    settings: Option<Res<crate::settings::Settings>>,
     mut loaded: Local<bool>,
 ) {
     let Some(tree) = tree else { return };
@@ -65,7 +74,10 @@ pub(super) fn tutorial_option(
         let completed = interface.completed_training | orders.completed_training_waiting();
         if stored != Some(completed) && (stored.is_some() || completed != 0) {
             t.options.set(SEEN, &completed.to_string());
-            crate::ui::options::commit(&mut t.options);
+            crate::ui::options::commit_to(
+                &mut t.options,
+                settings.as_ref().and_then(|s| s.options_file.as_deref()),
+            );
         }
     }
 }

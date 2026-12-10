@@ -236,7 +236,11 @@ impl Plugin for ClothPlugin {
         {
             bevy::asset::embedded_asset!(app, "shaders/dao_cloth_compute.wgsl");
         }
-        compute::install(app, std::env::var_os("PARAGON_GPU_CLOTH").as_deref());
+        let setting = crate::settings::Settings::in_world(app.world())
+            .graphics
+            .gpu_cloth
+            .clone();
+        compute::install(app, setting.as_deref());
         if !app.is_plugin_added::<crate::movement::ground::PhysicsClockPlugin>() {
             app.add_plugins(crate::movement::ground::PhysicsClockPlugin);
         }

@@ -55,7 +55,9 @@ pub(crate) fn spawn_effect(
     level_root: Entity,
     key: Option<(u32, i32)>,
     scale: f32,
+    settings: Option<&crate::settings::Settings>,
 ) -> VisualEffect {
+    let skip_emitters = settings.map_or(&[][..], |s| s.graphics.vfx_skip.as_slice());
     let root = commands
         .spawn((
             Name::new(format!("vfx {}", asset.row.label)),
@@ -167,7 +169,7 @@ pub(crate) fn spawn_effect(
         let Some(Some(material)) = asset.materials.get(i) else {
             continue;
         };
-        if skipped_emitter(&item.name) {
+        if skip_emitters.iter().any(|name| name.eq_ignore_ascii_case(&item.name)) {
             continue;
         }
         // The distortion's material takes the tangent vertex (a vertex stream of kind 6, 0x00553D4D).
@@ -227,22 +229,6 @@ pub(crate) fn spawn_effect(
         emitters,
         ..VisualEffect::new(asset, life, root, owner)
     }
-}
-
-/// PARAGON_VFX_SKIP="smoke,glow" leaves the emitters of those node names out, to see which of an effect's
-/// emitters a difference from the game comes from.
-fn skipped_emitter(name: &str) -> bool {
-    static SKIP: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-    SKIP.get_or_init(|| {
-        std::env::var("PARAGON_VFX_SKIP").map_or_default(|v| {
-            v.split(',')
-                .map(|s| s.trim().to_ascii_lowercase())
-                .filter(|s| !s.is_empty())
-                .collect()
-        })
-    })
-    .iter()
-    .any(|s| s.eq_ignore_ascii_case(name))
 }
 
 fn empty_mesh() -> Mesh {

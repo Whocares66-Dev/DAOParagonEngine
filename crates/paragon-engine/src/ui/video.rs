@@ -162,7 +162,8 @@ impl Movies {
 /// 0x005DC732). Paragon reads none of those options, and its own shortcuts past the menu (main.rs) do not come here at
 /// all.
 pub fn start_up(world: &mut World) {
-    let names = crate::ui::options::load().startup_movies();
+    let names = crate::ui::options::load_from(crate::settings::Settings::in_world(world).options_file.as_deref())
+        .startup_movies();
     start_with(world, names);
 }
 

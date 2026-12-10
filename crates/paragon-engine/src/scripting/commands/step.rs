@@ -50,7 +50,7 @@ pub(crate) fn carry_out(
     let (pass_id, pass_entity) = (pass.id, pass.entity);
     let frame_ms = time.delta_secs() * paragon_core::ai::ai_slice::MS_PER_SECOND;
     let now = creature_clock(rules::rules(world));
-    let log = crate::scripting::script_trace();
+    let log = crate::settings::Settings::in_world(world).diagnostics.script_trace;
     let focus = crate::camera::focus(world);
     let area = crate::scripting::route::Area::new();
     let scene = area.scene();

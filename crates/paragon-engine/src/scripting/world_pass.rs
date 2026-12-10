@@ -266,13 +266,12 @@ fn host_part(world: &mut World, part: HostPart) {
 /// core's order until the frame is over (the module's head).
 pub(crate) fn world_frame(world: &mut World, mut trace: Local<FrameTrace>) {
     // PARAGON_SLICE_PROFILE: each pass logged, per level and per creature, as measured against the budgets.
-    static SLICE_PROFILE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
     if !world.contains_resource::<crate::world::level::Install>() || !rules::has_rules(world) {
         return;
     }
     let mut run = begin(world);
-    if *SLICE_PROFILE.get_or_init(|| std::env::var_os("PARAGON_SLICE_PROFILE").is_some()) {
+    if crate::settings::Settings::in_world(world).diagnostics.slice_profile {
         world.resource_mut::<SliceState>().set_profiling(true);
     }
     world.init_resource::<PassCreature>();

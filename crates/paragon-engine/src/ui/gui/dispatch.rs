@@ -50,7 +50,8 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
     if message.starts_with("Paperdoll.") {
         return false;
     }
-    if crate::ui::options_menu::message(message, tree)
+    let options_file = crate::settings::Settings::in_world(world.ecs()).options_file.as_deref();
+    if crate::ui::options_menu::message_with_options(message, tree, options_file)
         || crate::ui::content::message(message, tree)
         || crate::ui::map::message(message, tree, world, install, cache, talks)
         || crate::ui::popup::message(message, tree, world, install, cache, talks)
