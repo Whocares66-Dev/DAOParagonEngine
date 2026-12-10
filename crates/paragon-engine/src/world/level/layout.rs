@@ -1,16 +1,14 @@
 //! The level's load: every room of its layout, each room's placed models and lamps, spawned under the root.
 
-use crate::render::material::{
-    DefaultTextures,
-    static_mesh::{DaoStatic, SceneLights as GpuSceneLights, StaticInstances},
-};
+use crate::render::material::DefaultTextures;
 use crate::render::render_path::{AreaLight, AreaLook};
+use crate::world::level::drawing::DrawAssets;
 use crate::world::level::drawing::StaticLevelLamps;
 use crate::world::level::lights::{
     LevelLights, ObjectLighting, RoomsLights, SceneLights, area_look, draw_lamp, light_subsets, room_lights,
     scene_layout,
 };
-use crate::world::level::loader::{Cache, Loader, ascii_lowercase, read_rooms, room_id, room_ids};
+use crate::world::level::loader::{ascii_lowercase, read_rooms, room_id, room_ids};
 use crate::world::level::model_tree::{Assembly, spawn_model_tree};
 use crate::world::level::{GameDir, Install, LevelBounds, LevelName, LevelRoot, MaterialDefinitions};
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
@@ -37,30 +35,11 @@ pub fn spawn_level(
     defaults: Res<DefaultTextures>,
     mut area: ResMut<AreaLight>,
     mut look: ResMut<AreaLook>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut standard: ResMut<Assets<StandardMaterial>>,
-    mut statics: ResMut<Assets<DaoStatic>>,
-    (mut terrains, mut skies, mut waters, mut bindposes, mut tree_materials, game, mut instances, mut scene_lights): (
-        ResMut<Assets<crate::render::material::terrain::DaoTerrain>>,
-        ResMut<Assets<crate::render::material::sky::DaoSky>>,
-        ResMut<Assets<crate::render::material::water::DaoWater>>,
-        ResMut<Assets<SkinnedMeshInverseBindposes>>,
-        ResMut<Assets<crate::render::material::tree::DaoTree>>,
-        Res<GameDir>,
-        ResMut<StaticInstances>,
-        ResMut<GpuSceneLights>,
-    ),
-    mut characters: ResMut<Assets<crate::render::material::character::DaoCharacter>>,
-    (mut flows, mut lavas, mut clouds, mut vistas, mut distortions, mut picture_stats, mut wind_counter): (
-        ResMut<Assets<crate::render::material::water::DaoFlowingWater>>,
-        ResMut<Assets<crate::render::material::water::DaoLava>>,
-        ResMut<Assets<crate::render::material::sky::DaoClouds>>,
-        ResMut<Assets<crate::render::material::terrain::DaoVista>>,
-        ResMut<Assets<crate::render::material::distortion::DaoDistortion>>,
-        ResMut<super::pictures::PictureStats>,
-        ResMut<crate::render::trees::WindCounter>,
-    ),
-    mut images: ResMut<Assets<Image>>,
+    mut assets: DrawAssets,
+    mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
+    mut tree_materials: ResMut<Assets<crate::render::material::tree::DaoTree>>,
+    game: Res<GameDir>,
+    mut wind_counter: ResMut<crate::render::trees::WindCounter>,
     mut bounds: ResMut<LevelBounds>,
     mut clear: ResMut<ClearColor>,
 ) {
@@ -68,37 +47,10 @@ pub fn spawn_level(
     let _phase = paragon_assets::profile::phase("spawn_level (self)");
     // The light manager's lists' capacities by the graphics detail (its constructor 0x00464BE0 through `ApplyQuality`
     // 0x00462210).
-    let detail = crate::render::shadow::graphics_detail();
-    instances.reset();
-    scene_lights.reset();
-    let mut loader = Loader {
-        install: &install.0,
-        shared: install.0.clone(),
-        definitions: &definitions.0,
-        meshes: &mut meshes,
-        standard: &mut standard,
-        statics: &mut statics,
-        instances: &mut instances,
-        scene_lights: &mut scene_lights,
-        first_scene_light: None,
-        terrains: &mut terrains,
-        skies: &mut skies,
-        clouds: &mut clouds,
-        vistas: &mut vistas,
-        distortions: &mut distortions,
-        waters: &mut waters,
-        flows: &mut flows,
-        lavas: &mut lavas,
-        characters: &mut characters,
-        images: &mut images,
-        picture_stats: &mut picture_stats,
-        defaults: &defaults,
-        lamps: Vec::new(),
-        probes: Vec::new(),
-        look: AreaLook::default(),
-        cache: Cache::default(),
-        pending: Vec::new(),
-    };
+    let detail = definitions.0.detail();
+    assets.instances.reset();
+    assets.scene_lights.reset();
+    let mut loader = assets.scene_loader(&install.0, &definitions.0, &defaults, AreaLook::default());
     // The level's layout: its sun, fog and glow; and its trees.
     let mut level_layout = None;
     match install
@@ -249,6 +201,7 @@ pub fn spawn_level(
     let first_scene_light = loader.scene_lights.append(loader.lamps.iter().map(draw_lamp));
     loader.scene_lights.append(fills.iter().map(draw_lamp));
     loader.first_scene_light = Some(first_scene_light);
+    loader.cache.material_context = None;
     let scene = SceneLights::new(
         detail,
         level_layout

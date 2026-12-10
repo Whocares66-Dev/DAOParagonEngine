@@ -28,6 +28,8 @@ pub struct DaoTreeParams {
     /// instance's, by its MeshTag: trees.rs's tree_levels); w g_fAlphaMultiplier, 1 but for a cut-away tree's
     /// parts while the roofs fade.
     pub variant: Vec4,
+    /// Whether the selected part shader samples the sun shadow maps.
+    pub receives_sun_shadow: u32,
     /// The 360° billboard's width and height (the tree's units), its number of images and their cross-fade
     /// (token 75005, spt_billboards0.vsh's v2.x).
     pub billboard_size: Vec4,
@@ -59,6 +61,27 @@ pub enum TreePart {
     LeafMesh = 4,
 }
 
+/// The shadow lookup in the selected SpeedTree pixel shaders. The low and SM2 branch
+/// and frond listings sample only their surface textures.
+pub(crate) fn shadow_techniques(definitions: &paragon_assets::Materials, install: &paragon_assets::Index) -> [bool; 5] {
+    [
+        "SPT_Branch.mat",
+        "SPT_Fronds.mat",
+        "SPT_LeafCards.mat",
+        "SPT_Billboards0.mat",
+        "SPT_LeafMesh.mat",
+    ]
+    .map(|name| {
+        definitions
+            .pass_loaded(name, "", 0, Some(&|file| install.has(file)))
+            .is_ok_and(|pass| {
+                pass.parameters
+                    .iter()
+                    .any(|p| p.name.eq_ignore_ascii_case("mml_tShadowPartition1") && p.sampler.is_some())
+            })
+    })
+}
+
 impl Default for DaoTreeParams {
     fn default() -> Self {
         Self {
@@ -68,6 +91,7 @@ impl Default for DaoTreeParams {
             fog_colour: Vec4::ZERO,
             fog: Vec4::ZERO,
             variant: Vec4::new(0.0, 0.0, 0.0, 1.0),
+            receives_sun_shadow: 1,
             billboard_size: Vec4::ZERO,
             billboard_light: Vec4::ZERO,
             leaf_scalars: Vec4::ZERO,

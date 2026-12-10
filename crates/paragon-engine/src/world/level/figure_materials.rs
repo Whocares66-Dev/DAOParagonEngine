@@ -216,6 +216,7 @@ impl Loader<'_> {
     ) -> Handle<DaoCharacter> {
         let gore = self.gore_map();
         self.characters.add(DaoCharacter {
+            origin: None,
             params,
             decal: textures.decal,
             tint_mask: textures.tint_mask,

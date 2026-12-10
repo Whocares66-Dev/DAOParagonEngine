@@ -131,6 +131,7 @@ mod tests {
     /// A character material whose own mml_fOpacityMultiplier is `opacity`.
     fn material(world: &mut World, opacity: f32) -> Handle<DaoCharacter> {
         world.resource_mut::<Assets<DaoCharacter>>().add(DaoCharacter {
+            origin: None,
             params: DaoCharacterParams {
                 misc: Vec4::new(opacity, 1.0, 0.0, 0.0),
                 ..default()

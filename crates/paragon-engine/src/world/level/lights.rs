@@ -141,6 +141,7 @@ impl LevelLights {
 }
 
 /// A renderable's layout lamp indices, ambient colour and probe.
+#[derive(Clone)]
 pub(super) struct ObjectLighting {
     pub(super) lamps: Vec<usize>,
     pub(super) ambient: Vec3,

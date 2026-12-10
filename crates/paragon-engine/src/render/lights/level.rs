@@ -64,7 +64,7 @@ fn flickered_color(scene: &SceneLights, index: usize, color: Vec3) -> Vec4 {
 /// The stage has its own lamps and wave state, at a different offset in the same GPU buffer.
 #[derive(Component)]
 pub(crate) struct StageLampFlicker {
-    scene: SceneLights,
+    pub(crate) scene: SceneLights,
     first: u32,
     lamps: Vec<(usize, Vec3)>,
 }

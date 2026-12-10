@@ -188,6 +188,7 @@ macro_rules! character_material {
         /// Character.mat's shader family, on a skinned mesh in the game's gamma space.
         #[derive(Asset, TypePath, Clone, Debug)]
         pub struct DaoCharacter {
+            pub(crate) origin: Option<std::sync::Arc<crate::world::level::live_material::Origin<Self>>>,
             pub params: DaoCharacterParams,
             $(pub $field: $ty,)+
             /// Its pass's blend, culling, depth and alpha-test state.
@@ -397,6 +398,7 @@ mod prepass_tests {
             order: 0.0,
             orders: default(),
             after_opaque: false,
+            origin: default(),
         }
     }
 

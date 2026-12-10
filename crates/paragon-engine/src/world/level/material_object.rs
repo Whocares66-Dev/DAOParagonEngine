@@ -8,14 +8,14 @@ use crate::world::level::model_tree::{MorphNodeParameters, MorphValue};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_assets::Mao;
-use paragon_core::rendering::material_instance::{StaticVariant, TextureRequest, add_texture_request};
+use paragon_core::rendering::material_instance::{TextureRequest, add_texture_request};
 use paragon_core::rendering::texture_manager::MISSING_TEXTURE;
 use std::sync::Arc;
 
 /// A material object as read: its definition, semantic, the pixel shader the game draws it with
 /// (its definition's pass for that semantic, at shader model 3), and its textures and parameters
 /// by their names in lower case, each parameter the object's own or else the pass's default.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(super) struct MaterialObject {
     pub(super) definition: String,
     /// Its draw-group depth biases at rest and under each fade attribute (`order_bias`).
@@ -114,10 +114,6 @@ impl MaterialObject {
 
     /// The ported static shader drawing it, if its pixel shader is one: Static1.psh and its
     /// alpha, punch-through and black variants, so far.
-    pub(super) fn static_variant(&self) -> Option<StaticVariant> {
-        self.static_shader().map(|s| s.variant)
-    }
-
     pub(super) fn static_shader(&self) -> Option<paragon_core::rendering::material_instance::StaticShader> {
         paragon_core::rendering::material_instance::StaticShader::of(&self.pixel_shader)
     }
@@ -140,7 +136,9 @@ pub(super) struct StaticKey {
 }
 
 /// Bounded cross-load cache of parsed `.mao` material objects attached to an [`paragon_assets::Index`].
-struct MaterialObjectCache(std::sync::Mutex<paragon_assets::cache::LruCache<String, Option<Arc<MaterialObject>>>>);
+struct MaterialObjectCache(
+    std::sync::Mutex<paragon_assets::cache::LruCache<(i32, String), Option<Arc<MaterialObject>>>>,
+);
 
 const MAX_CACHED_MATERIAL_OBJECTS: usize = 2048;
 
@@ -174,7 +172,8 @@ impl Loader<'_> {
                 )),
             ))
         });
-        if let Some(hit) = shared.0.lock().ok().and_then(|mut c| c.get(key).cloned()) {
+        let cache_key = (self.definitions.detail(), key.to_owned());
+        if let Some(hit) = shared.0.lock().ok().and_then(|mut c| c.get(&cache_key).cloned()) {
             if let Some(obj) = &hit {
                 *self.cache.definitions.entry(obj.definition.clone()).or_default() += 1;
                 *self.cache.pixel_shaders.entry(obj.pixel_shader.clone()).or_default() += 1;
@@ -192,7 +191,7 @@ impl Loader<'_> {
                 .push(format!("{key}.mao: no resource {key}.mao ({MISSING_OBJECT}.mao drawn)"));
             self.cache.objects.insert(key.to_owned(), None);
             if let Ok(mut c) = shared.0.lock() {
-                c.insert(key.to_owned(), None, 0);
+                c.insert(cache_key, None, 0);
             }
             return None;
         };
@@ -360,7 +359,7 @@ impl Loader<'_> {
                     samplers,
                 }));
                 if let Ok(mut c) = shared.0.lock() {
-                    c.insert(key.to_owned(), built.clone(), 0);
+                    c.insert(cache_key, built.clone(), 0);
                 }
                 built
             }
@@ -372,7 +371,7 @@ impl Loader<'_> {
                     .push(format!("{key}.mao: {e} ({MISSING_OBJECT}.mao drawn)"));
                 self.cache.objects.insert(key.to_owned(), None);
                 if let Ok(mut c) = shared.0.lock() {
-                    c.insert(key.to_owned(), None, 0);
+                    c.insert(cache_key, None, 0);
                 }
                 None
             }
@@ -400,15 +399,6 @@ impl Loader<'_> {
         self.object(&key).map_or_else(Vec::new, |o| o.later_passes.clone())
     }
 
-    /// Whether a material object is drawn by Char2.vsh or Hair2.vsh, which skin by two bones (`two_bone`; hair2.vsh.asm
-    /// lines 46-59 skin as char2.vsh.asm's 48-61 do).
-    pub(super) fn skins_two_bones(&mut self, name: &str) -> bool {
-        let lower = name.to_ascii_lowercase();
-        let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
-        self.object(&key)
-            .is_some_and(|o| matches!(o.vertex_shader.as_str(), "char2.vsh" | "hair2.vsh"))
-    }
-
     /// Whether a material object is one whose shader reads the mesh's COLOR0: Water.mat's and
     /// Lava.mat's.
     pub(super) fn is_water(&mut self, name: &str) -> bool {
@@ -418,8 +408,6 @@ impl Loader<'_> {
             .is_some_and(|o| matches!(o.definition.as_str(), "water.mat" | "lava.mat"))
     }
 
-    /// Whether the engine draws a material object at all: its definition has a technique it can draw with (a definition
-    /// the install lacks is drawn by the stand-in, inferred). A mesh with none is not spawned.
     /// A cloth node's draw (render/cloth.rs): its rest mesh under the material object it names, and the simulation that
     /// rewrites the mesh each frame. False where the material is not spawned.
     pub(super) fn spawn_cloth(
@@ -428,30 +416,21 @@ impl Loader<'_> {
         cloth: &paragon_assets::Cloth,
         lighting: &ObjectLighting,
     ) -> bool {
-        if !self.is_drawn(&cloth.material) {
-            return false;
-        }
-        let materials = self.materials(&cloth.material, None, lighting);
+        let (materials, source) = self.bind_material(&cloth.material, None, lighting, None, false);
         // Its own mesh: nothing else shares it, the simulation rewrites it.
         let mesh = self.meshes.add(crate::render::cloth::rest_mesh(cloth));
         crate::render::render_path::insert_rendered_mesh(
             entity,
             (
                 Mesh3d(mesh.clone()),
-                crate::render::cloth::ClothNode::new(cloth, mesh),
+                crate::render::cloth::ClothNode::new(cloth, mesh.clone()),
                 bevy::camera::visibility::NoFrustumCulling,
             ),
             materials,
             None,
             false,
         );
-        true
-    }
-
-    pub(super) fn is_drawn(&mut self, name: &str) -> bool {
-        let lower = name.to_ascii_lowercase();
-        let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
-        self.object(&key).is_none_or(|o| o.drawn)
+        source.attach(entity, mesh)
     }
 
     /// The distortion pass of a material object whose definition draws one after its surface

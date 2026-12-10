@@ -67,6 +67,7 @@ struct DaoTree {
     fog_colour: vec4<f32>,       // mml_vFogParams[0]: rgb, and w the intensity squared
     fog: vec4<f32>,              // x one less the cap; y 1 where the level has fog
     variant: vec4<f32>,          // x 0 branch, 1 frond, 2 leaf card, 3 billboard; y > 0 alpha tested; z the billboards' alpha reference (trees.rs's OPAQUE_ALPHA, SPT_Billboards.sta)
+    receives_sun_shadow: u32,
     billboard_size: vec4<f32>,   // the billboard's width, height, number of images and their cross-fade
     billboard_light: vec4<f32>,  // the billboards' lighting scalars, v6.x and v6.y of spt_billboards0.psh
     leaf_scalars: vec4<f32>,     // g_vLeafAngleScalars: x rock, y rustle
@@ -475,7 +476,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         var shadow = 1.0;
         // Unlike static/terrain, this is a lerp, not max(shadow, back_face).
         // Only a zero shadow coefficient permits an exact lookup early-out.
-        if (1.0 + n_dot_l != 0.0) {
+        if (material.receives_sun_shadow != 0u && 1.0 + n_dot_l != 0.0) {
             shadow = sun_shadow_prefiltered(in.world_position, near_cover, near_cover_sampler);
         }
         let sh = -n_dot_l + (1.0 + n_dot_l) * shadow;
@@ -487,7 +488,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // spt_leafcards.psh per pixel, both on the geometric normal; the darkening alone.
         lit = material.color_multiplier.rgb + max(dot(geometric, l), 0.0) * sun;
         // The fronds' shadow is the maps' alone, and takes half its lack from the darkening again.
-        let sh = sun_shadow_prefiltered(in.world_position, near_cover, near_cover_sampler);
+        var sh = 1.0;
+        if (material.receives_sun_shadow != 0u) {
+            sh = sun_shadow_prefiltered(in.world_position, near_cover, near_cover_sampler);
+        }
         kept = max(darkening(in.height, sh) - 0.5 * (1.0 - sh), 0.25);
     }
     var dynamic_diffuse = vec3<f32>(0.0);

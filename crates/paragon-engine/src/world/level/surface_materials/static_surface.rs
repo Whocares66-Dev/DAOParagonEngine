@@ -9,7 +9,7 @@ use crate::world::level::loader::Loader;
 use crate::world::level::material_object::{MaterialObject, StaticKey};
 use bevy::prelude::*;
 use paragon_assets::LightmapPart;
-use paragon_core::rendering::material_instance::StaticVariant;
+use paragon_core::rendering::material_instance::StaticShader;
 
 impl Loader<'_> {
     /// The lightmap of a room model's mesh node (core's `choose_lightmap`). `told`: the node was told the model's
@@ -44,8 +44,10 @@ impl Loader<'_> {
         &mut self,
         key: &str,
         object: &MaterialObject,
+        shader: StaticShader,
         part: Option<&LightmapPart>,
         lighting: &ObjectLighting,
+        previous_instance: Option<u32>,
     ) -> (Handle<DaoStatic>, u32) {
         let _phase = paragon_assets::profile::phase("static_material");
         let (atlas, place) = match part {
@@ -73,7 +75,9 @@ impl Loader<'_> {
                 *rows = Vec4::from_array(*v);
             }
         }
-        let tag = if let Some(first) = self.first_scene_light {
+        let tag = if let Some(tag) = previous_instance {
+            tag
+        } else if let Some(first) = self.first_scene_light {
             self.instances.add_indexed(
                 row,
                 lighting.lamps.iter().map(|&i| {
@@ -120,7 +124,6 @@ impl Loader<'_> {
         }
         .unwrap_or_else(|| self.defaults.black.clone());
 
-        let variant = object.static_variant().unwrap_or(StaticVariant::Opaque);
         let mut params = DaoStaticParams {
             ambient: srgb_to_linear_rgb(ambient).extend(1.0),
             ..default()
@@ -138,8 +141,8 @@ impl Loader<'_> {
         if let Some(reflection) = parameter("mml_fspecularreflectionmult").and_then(|v| v.trim().parse().ok()) {
             params.misc.y = reflection;
         }
-        params.variant.x = variant as u8 as f32;
-        params.variant.z = object.static_shader().map_or(0, |s| s.model as u8) as f32;
+        params.variant.x = shader.variant as u8 as f32;
+        params.variant.z = shader.model as u8 as f32;
         params.alpha_test = crate::render::state::AlphaTest::uniform(object.draw.alpha_test);
         // mml_fReliefAspect, static.mat's default 1.
         params.variant.y = parameter("mml_freliefaspect")
@@ -153,6 +156,7 @@ impl Loader<'_> {
         }
         let reflection = self.probe_cube(lighting);
         let handle = self.statics.add(DaoStatic {
+            origin: None,
             params,
             instances: STATIC_INSTANCES,
             decal,

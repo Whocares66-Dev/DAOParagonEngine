@@ -251,6 +251,21 @@ impl DrawAssets<'_> {
         lamps: Vec<LevelLamp>,
         probes: Vec<LevelProbe>,
     ) -> Loader<'a> {
+        let first = self.level_static_lamps.as_deref().map(|level| level.first);
+        let mut loader = self.scene_loader(install, definitions, defaults, look);
+        loader.first_scene_light = first;
+        loader.lamps = lamps;
+        loader.probes = probes;
+        loader
+    }
+
+    pub(super) fn scene_loader<'a>(
+        &'a mut self,
+        install: &'a Arc<paragon_assets::Index>,
+        definitions: &'a paragon_assets::Materials,
+        defaults: &'a DefaultTextures,
+        look: AreaLook,
+    ) -> Loader<'a> {
         Loader {
             install,
             shared: install.clone(),
@@ -260,7 +275,7 @@ impl DrawAssets<'_> {
             statics: &mut self.statics,
             instances: &mut self.instances,
             scene_lights: &mut self.scene_lights,
-            first_scene_light: self.level_static_lamps.as_deref().map(|level| level.first),
+            first_scene_light: None,
             terrains: &mut self.terrains,
             skies: &mut self.skies,
             clouds: &mut self.clouds,
@@ -273,8 +288,8 @@ impl DrawAssets<'_> {
             images: &mut self.images,
             picture_stats: &mut self.picture_stats,
             defaults,
-            lamps,
-            probes,
+            lamps: Vec::new(),
+            probes: Vec::new(),
             look,
             cache: Cache::default(),
             pending: Vec::new(),

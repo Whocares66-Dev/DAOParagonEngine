@@ -49,11 +49,12 @@ fn parameter_vectors<const N: usize>(object: &MaterialObject, name: &str) -> [Ve
 
 impl Loader<'_> {
     /// A mesh node's material.
-    pub(super) fn materials(
+    pub(super) fn build_materials(
         &mut self,
         name: &str,
         part: Option<&LightmapPart>,
         lighting: &ObjectLighting,
+        previous_instance: Option<u32>,
     ) -> PathMaterials {
         let _phase = paragon_assets::profile::phase("materials");
         let lower = name.to_ascii_lowercase();
@@ -61,15 +62,15 @@ impl Loader<'_> {
         let object = self.object(key);
         let mut instance = None;
         let vanilla = match &object {
-            // Not spawned at the mesh sites (`Loader::is_drawn`); a character part is given this stand-in.
+            // Keep a binding for a dormant mesh so that a later technique can draw it.
             Some(object) if !object.drawn => {
                 return PathMaterials {
-                    vanilla: Vanilla::Standard(self.nothing_material()),
+                    vanilla: Vanilla::Standard(self.nothing_material(key)),
                     instance: None,
                 };
             }
-            Some(object) if object.static_variant().is_some() => {
-                let (handle, slot) = self.static_material(key, object, part, lighting);
+            Some(object) if let Some(shader) = object.static_shader() => {
+                let (handle, slot) = self.static_material(key, object, shader, part, lighting, previous_instance);
                 instance = Some(slot);
                 Vanilla::Static(handle)
             }
@@ -105,15 +106,15 @@ impl Loader<'_> {
             }
             // FadeClouds (Clouds.mat's other semantic, which tilts the layer in its vertex shader)
             // is not ported: not drawn.
-            Some(object) if object.definition == "clouds.mat" => Vanilla::Standard(self.nothing_material()),
+            Some(object) if object.definition == "clouds.mat" => Vanilla::Standard(self.nothing_material(key)),
             _ => Vanilla::Standard(self.standard_material(key, object.as_deref())),
         };
         PathMaterials { vanilla, instance }
     }
 
     /// A material that draws nothing, for a family left out (the clouds).
-    fn nothing_material(&mut self) -> Handle<StandardMaterial> {
-        if let Some(found) = self.cache.standard.get("|nothing") {
+    fn nothing_material(&mut self, key: &str) -> Handle<StandardMaterial> {
+        if let Some(found) = self.cache.standard.get(key) {
             return found.clone();
         }
         let handle = self.standard.add(StandardMaterial {
@@ -122,7 +123,7 @@ impl Loader<'_> {
             unlit: true,
             ..default()
         });
-        self.cache.standard.insert("|nothing".to_owned(), handle.clone());
+        self.cache.standard.insert(key.to_owned(), handle.clone());
         handle
     }
 

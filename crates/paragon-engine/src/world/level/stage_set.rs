@@ -1,16 +1,14 @@
 //! A level drawn as a set beside the area: the party picker's stage.
 
 use crate::render::lights::uniform_rgb;
-use crate::render::material::{
-    DefaultTextures,
-    static_mesh::{DaoStatic, SceneLights as GpuSceneLights, StaticInstances},
-};
+use crate::render::material::DefaultTextures;
 use crate::render::state::Sampler;
+use crate::world::level::drawing::DrawAssets;
 use crate::world::level::layout::tells_texture_variant;
 use crate::world::level::lights::{
     LevelBody, LevelChoice, ObjectLighting, RoomsLights, SceneLights, area_look, draw_lamp, room_lights,
 };
-use crate::world::level::loader::{Cache, Loader, read_rooms, room_id, room_ids};
+use crate::world::level::loader::{read_rooms, room_id, room_ids};
 use crate::world::level::{Install, MaterialDefinitions, bevy_space, quat};
 use bevy::math::Rect;
 use bevy::pbr::Lightmap;
@@ -44,26 +42,7 @@ pub(crate) fn spawn_stage_set(
     install: Res<Install>,
     definitions: Res<MaterialDefinitions>,
     defaults: Res<DefaultTextures>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut standard: ResMut<Assets<StandardMaterial>>,
-    mut statics: ResMut<Assets<DaoStatic>>,
-    (mut terrains, mut skies, mut waters, mut characters): (
-        ResMut<Assets<crate::render::material::terrain::DaoTerrain>>,
-        ResMut<Assets<crate::render::material::sky::DaoSky>>,
-        ResMut<Assets<crate::render::material::water::DaoWater>>,
-        ResMut<Assets<crate::render::material::character::DaoCharacter>>,
-    ),
-    (mut flows, mut lavas, mut clouds, mut vistas, mut distortions, mut picture_stats): (
-        ResMut<Assets<crate::render::material::water::DaoFlowingWater>>,
-        ResMut<Assets<crate::render::material::water::DaoLava>>,
-        ResMut<Assets<crate::render::material::sky::DaoClouds>>,
-        ResMut<Assets<crate::render::material::terrain::DaoVista>>,
-        ResMut<Assets<crate::render::material::distortion::DaoDistortion>>,
-        ResMut<super::pictures::PictureStats>,
-    ),
-    mut images: ResMut<Assets<Image>>,
-    mut instances: ResMut<StaticInstances>,
-    mut scene_lights: ResMut<GpuSceneLights>,
+    mut assets: DrawAssets,
 ) {
     let layout = install
         .0
@@ -74,34 +53,7 @@ pub(crate) fn spawn_stage_set(
     // The stage's scene draws with its own atmosphere, not the area played's: the set's materials are made with its
     // look.
     let look = layout.as_ref().map_or_default(area_look);
-    let mut loader = Loader {
-        install: &install.0,
-        shared: install.0.clone(),
-        definitions: &definitions.0,
-        meshes: &mut meshes,
-        standard: &mut standard,
-        statics: &mut statics,
-        instances: &mut instances,
-        scene_lights: &mut scene_lights,
-        first_scene_light: None,
-        terrains: &mut terrains,
-        skies: &mut skies,
-        clouds: &mut clouds,
-        vistas: &mut vistas,
-        distortions: &mut distortions,
-        waters: &mut waters,
-        flows: &mut flows,
-        lavas: &mut lavas,
-        characters: &mut characters,
-        images: &mut images,
-        picture_stats: &mut picture_stats,
-        defaults: &defaults,
-        lamps: Vec::new(),
-        probes: Vec::new(),
-        look,
-        cache: Cache::default(),
-        pending: Vec::new(),
-    };
+    let mut loader = assets.scene_loader(&install.0, &definitions.0, &defaults, look);
     let room_ids = room_ids(layout.as_ref());
     let mut light_vis = HashMap::with_capacity(room_ids.len());
     let rooms: Vec<_> = read_rooms(&install.0, &level, |_| ())
@@ -165,7 +117,7 @@ pub(crate) fn spawn_stage_set(
     }));
     loader.first_scene_light = Some(first_scene_light);
     let scene = SceneLights::new(
-        crate::render::shadow::graphics_detail(),
+        definitions.0.detail(),
         paragon_core::rendering::lights::sun::SceneLayout::None,
         Vec::new(),
         RoomsLights {
@@ -249,13 +201,14 @@ pub(crate) fn spawn_stage_set(
                     let handle = loader.unskinned(&handle);
                     let centre = matrix.transform_point3((low + high) * 0.5);
                     let radius = (high - low).length() * 0.5;
-                    let LevelChoice { lamps, probe, .. } = scene.level_choice(LevelBody {
+                    let body = LevelBody {
                         centre,
                         radius,
                         room: room_id,
                         kind: paragon_core::rendering::lights::manager::RENDERABLE_MESH,
                         owner_prop: false,
-                    });
+                    };
+                    let LevelChoice { lamps, probe, .. } = scene.level_choice(body);
                     let lighting = ObjectLighting {
                         lamps,
                         // As the area's room meshes: no ambient (see there).
@@ -266,7 +219,9 @@ pub(crate) fn spawn_stage_set(
                     let part = lightmaps
                         .then(|| loader.room_lightmap(&placed, mesh, variant_told))
                         .flatten();
-                    let materials = loader.materials(&mesh.material, part.as_ref(), &lighting);
+                    let (materials, source) =
+                        loader.bind_material(&mesh.material, part.as_ref(), &lighting, None, false);
+                    let source = source.in_room(body, Some(set));
                     let lightmap = part.as_ref().and_then(|part| {
                         loader
                             .image_or_none(&part.atlas, lightmap_srgb, Sampler::LINEAR_CLAMP)
@@ -279,21 +234,18 @@ pub(crate) fn spawn_stage_set(
                                 }
                             })
                     });
-                    if loader.is_drawn(&mesh.material) {
-                        let casts_shadow = paragon_core::rendering::shadow_partition::casts_into_sun_maps(
-                            paragon_core::rendering::shadow_partition::CasterSource::Level,
-                            mesh.casts_shadow,
-                        );
-                        crate::render::render_path::insert_rendered_mesh(
-                            &mut entity,
-                            Mesh3d(handle),
-                            materials,
-                            lightmap,
-                            casts_shadow,
-                        );
-                    } else if let Some(lightmap) = lightmap {
-                        entity.insert(crate::render::render_path::PathLightmap(lightmap));
-                    }
+                    let casts_shadow = paragon_core::rendering::shadow_partition::casts_into_sun_maps(
+                        paragon_core::rendering::shadow_partition::CasterSource::Level,
+                        mesh.casts_shadow,
+                    );
+                    crate::render::render_path::insert_rendered_mesh(
+                        &mut entity,
+                        Mesh3d(handle.clone()),
+                        materials,
+                        lightmap,
+                        casts_shadow,
+                    );
+                    source.attach(&mut entity, handle);
                 }
                 spawned.push((entity.id(), matrix));
             }

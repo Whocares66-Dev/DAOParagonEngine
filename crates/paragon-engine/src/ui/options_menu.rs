@@ -88,12 +88,12 @@ pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
 /// What [`apply`] reads and changes of the app.
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct ApplyFrame<'w, 's> {
+    commands: Commands<'w, 's>,
     tree: Res<'w, SharedTree>,
     volumes: ResMut<'w, Volumes>,
     gamma: ResMut<'w, crate::render::display_gamma::GammaOption>,
     definitions: Res<'w, crate::world::level::MaterialDefinitions>,
     shadows: ResMut<'w, crate::render::shadow::Quality>,
-    lights: Option<ResMut<'w, crate::world::level::lights::LevelLights>>,
     windows: Query<'w, 's, &'static mut Window, With<bevy::window::PrimaryWindow>>,
     monitors: Query<'w, 's, &'static bevy::window::Monitor, With<bevy::window::PrimaryMonitor>>,
 }
@@ -192,12 +192,12 @@ pub fn apply(
 /// materials' detail; what the rules are told is answered.
 fn apply_options(frame: ApplyFrame) -> OptionsTold {
     let ApplyFrame {
+        mut commands,
         tree,
         mut volumes,
         mut gamma,
         definitions,
         mut shadows,
-        lights,
         mut windows,
         monitors,
     } = frame;
@@ -226,9 +226,7 @@ fn apply_options(frame: ApplyFrame) -> OptionsTold {
     // The graphics detail, chosen again where it changed: `CClientOptions::ApplyChangedOptions` (0x005E1370, GOG; the
     // option compared with the saved one, then `SetGraphicsDetailLevel` 0x00458EB0 ->
     // `MaterialManager::RebindMaterials` 0x004F7BF0, which selects every material's technique again by the level).
-    // Paragon chooses at each `pass`, so a material made from now on has the new level's; the meshes already made keep
-    // their own until the area is loaded again (the exe's `MaterialObjectManager::ReloadAll` 0x004F6F60 swaps them in
-    // place: not ported, #386). The texture quality (`ApplyChangedOptions` -> `SwitchTextureQuality` 0x005FBD50, which
+    // The texture quality (ApplyChangedOptions -> SwitchTextureQuality 0x005FBD50)
     // drops each package's texture folder of the old quality and adds the new one's, then the live textures are
     // reloaded). PARTIAL: the mips dropped (`mip_skip`) follow at once, for every picture decoded from now on; the
     // index's folder sources are built once (core's install::Options::textures), so the new folder's files are read
@@ -259,19 +257,7 @@ fn apply_options(frame: ApplyFrame) -> OptionsTold {
     // a load, takes it again).
     let creature_show_distance = paragon_core::world::objects::scene::creature_show_distance(shadows.0.detail());
     let detail = paragon_core::rendering::shadow_maps::graphics_detail_of(&saved);
-    // The light lists' limits, set again by the level (`SetGraphicsDetailLevel` 0x00458EB0 calls the graphics' slot
-    // +0x14 at 0x00458FF4, `ApplyLightQuality` 0x00528450 -> `ApplySceneLightQuality` 0x005272F0 -> `ApplyQuality`
-    // 0x00462210). A figure's choice and an effect's light follow with the next frame; a level mesh keeps the lamps it
-    // was given at the load (world/level/lights.rs `level_choice`, chosen once) until the area is loaded again.
-    if let Some(mut lights) = lights
-        && lights.scene.manager.graphics_detail() != detail
-    {
-        lights.scene.manager.set_graphics_detail(detail);
-    }
-    if definitions.0.detail() != detail {
-        definitions.0.set_detail(detail);
-        info!("graphics detail {detail}: techniques chosen again");
-    }
+    definitions.set_detail(detail, &mut commands);
     OptionsTold {
         difficulty,
         options_changed,

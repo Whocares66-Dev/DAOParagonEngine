@@ -72,6 +72,7 @@ pub(super) fn spawn(
                 meshes,
                 trees: tree_materials,
                 image: &mut image,
+                shadow_techniques: crate::render::material::tree::shadow_techniques(loader.definitions, install),
                 flat_normal: defaults.flat_normal.clone(),
                 wind,
                 counter: wind_counter,

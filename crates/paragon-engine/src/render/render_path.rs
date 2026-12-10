@@ -22,7 +22,8 @@ pub struct RenderPathPlugin;
 
 impl Plugin for RenderPathPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<AreaLight>()
+        app.add_observer(crate::world::level::live_material::rebind)
+            .init_resource::<AreaLight>()
             .init_resource::<AreaLook>()
             .init_resource::<FogOverride>()
             .init_resource::<AreaLayout>()
@@ -321,6 +322,18 @@ pub struct PathMaterials {
     pub instance: Option<u32>,
 }
 
+impl PathMaterials {
+    pub(crate) fn private_character(handle: Handle<DaoCharacter>) -> (Self, MeshMaterial3d<DaoCharacter>) {
+        (
+            Self {
+                vanilla: Vanilla::Character(handle.clone()),
+                instance: None,
+            },
+            MeshMaterial3d(handle),
+        )
+    }
+}
+
 /// A mesh's Bevy lightmap, on the entity as `Lightmap` only where Bevy reads it: Bevy's own materials. The game's
 /// ported shaders bind the lightmap themselves, and Bevy makes a mesh bind group per lightmap and metadata slab every
 /// frame (`prepare_mesh_bind_groups`, 4 to 5 ms of the render thread in Eamon's hall).
@@ -334,9 +347,9 @@ pub struct PathLightmap(pub bevy::pbr::Lightmap);
 pub struct PathCamera;
 
 /// Marks a mesh whose initial [`PathMaterials`] has already been materialized into its concrete `MeshMaterial3d`.
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 #[component(storage = "SparseSet")]
-struct AppliedMaterial;
+pub(crate) struct AppliedMaterial;
 
 /// Inserts `extra`, `materials`, its concrete `MeshMaterial3d` / `MeshTag` / `Lightmap`, and its initial shadow
 /// classification (`Sorted` + `CastsShadow` or `NotShadowCaster`) in a single ECS command so newly spawned meshes
@@ -499,10 +512,12 @@ fn apply_materials(
                 None
             }
         };
-        let same_family = materials.is_added()
-            || (has_static && matches!(materials.vanilla, Vanilla::Static(_)))
+        let same_family = (has_static && matches!(materials.vanilla, Vanilla::Static(_)))
             || (has_char && matches!(materials.vanilla, Vanilla::Character(_)))
             || (has_std && matches!(materials.vanilla, Vanilla::Standard(_)));
+        if has_static && materials.instance.is_none() {
+            entity.remove::<bevy::mesh::MeshTag>();
+        }
         if !same_family {
             entity.remove::<(
                 MeshMaterial3d<DaoStatic>,

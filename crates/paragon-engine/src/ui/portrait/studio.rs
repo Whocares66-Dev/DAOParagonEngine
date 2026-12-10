@@ -410,7 +410,9 @@ pub(super) fn make(
                 {
                     material.state = material.state.apply_state(PORTRAIT_SCENE_KEEPS_ALPHA);
                     let own = characters.add(material);
-                    entity.insert(MeshMaterial3d(own.clone()));
+                    entity.insert(crate::render::render_path::PathMaterials::private_character(
+                        own.clone(),
+                    ));
                     current.materials.push(own);
                 }
             }

@@ -1,5 +1,5 @@
 use super::{Assembly, materials::ModelMaterials};
-use crate::render::render_path::{PathMaterials, Vanilla};
+use crate::render::render_path::Vanilla;
 use crate::world::level::lights::ObjectLighting;
 use crate::world::level::loader::{DrawModel, Loader};
 use crate::world::level::mesh::apply_morph_vertices;
@@ -57,46 +57,19 @@ pub(super) fn spawn_meshes(
         {
             handle = loader.meshes.add(morphed);
         }
-        // Char2.vsh (the Ch2 family, Character.mat's L2 and L3 semantics) skins by the first two of a vertex's four
-        // bones only, their weights over their own sum (char2.vsh.asm lines 47-60: `mad r0.xyz, v3.x, r2, r1` over
-        // v3.y's bone, then `rcp` of v3.x + v3.y); Char1.vsh takes all four.
         let skinned = !mesh.bones_used.is_empty();
-        if skinned {
-            if loader.skins_two_bones(&mesh.material) {
-                handle = loader.two_bone(&handle);
-            }
-        } else {
+        if !skinned {
             handle = loader.unskinned(&handle);
-        }
-        // A skinned mesh's bounds by its bones as they are posed (DynamicSkinnedMeshBounds, below), not its rest's:
-        // with the rest's, a figure lying down (a corpse, the hero abed in a cut) lost its head to the frustum's
-        // culling, the head's box standing 1.6 m over the creature's place while the clip had laid it on the floor
-        // (#224).
-        if skinned
-            && loader
-                .meshes
-                .get(&handle)
-                .is_some_and(|m| m.skinned_mesh_bounds().is_none())
-            && let Some(mut skinned) = loader.meshes.get_mut(&handle)
-            && let Err(e) = skinned.generate_skinned_mesh_bounds()
-        {
-            warn!("{file} {}: no skinned bounds: {e}", node.name);
         }
         drawn += 1;
         if !is_stump(&node.name) {
             drawn_meshes.push(mesh_entity);
         }
 
-        let mut materials = model_materials.for_mesh(loader, &mesh.material, &node.name, node_key, lighting);
-        if shared_lighting
-            && let Vanilla::Static(handle) = &mut materials.vanilla
-            && let Some(material) = loader.statics.get(handle.id()).cloned()
-        {
-            // The cached static material is shared across Objects. This draw's sun and cube follow its own owner.
-            *handle = loader.statics.add(material);
-        }
+        let overrides = model_materials.for_mesh(loader, &mesh.material, &node.name, node_key);
+        let (materials, mut source) = loader.bind_material(&mesh.material, None, lighting, overrides, shared_lighting);
+        handle = source.model_mesh(loader, handle, skinned);
         let mut face_head = None;
-        let mut edges = Vec::new();
         if let Vanilla::Character(material) = &materials.vanilla
             && let Some(character) = loader.characters.get(material)
         {
@@ -110,15 +83,6 @@ pub(super) fn spawn_meshes(
                         head,
                         material: material.clone(),
                     });
-            }
-            // HairAlpha.mat's later passes draw the same mesh as children of the first.
-            if variant == f32::from(paragon_core::rendering::material_instance::HAIR_VARIANT) {
-                let later = loader.later_passes(&mesh.material);
-                edges = loader.hair_passes(material, &later);
-            }
-            // Only body shaders read gore by model-space coordinates. The face uses UVs.
-            if !matches!(variant as u8, 3 | 4 | 6 | 7 | 8) {
-                handle = loader.gore_coordinates(&handle);
             }
         }
         let skin = skinned.then(|| {
@@ -139,45 +103,26 @@ pub(super) fn spawn_meshes(
                 joints,
             }
         });
-        let edge_mesh = (!edges.is_empty()).then(|| handle.clone());
         let casts_shadow = !assembly.sky_dome
             && paragon_core::rendering::shadow_partition::casts_into_sun_maps(
                 paragon_core::rendering::shadow_partition::CasterSource::Model,
                 mesh.casts_shadow,
             )
             && loader.supports_shadow_group(&mesh.material);
-        // An edge pass skins by the same bones as its mesh node.
-        if let Some(edge_mesh) = edge_mesh {
-            for (at, pass) in edges.into_iter().enumerate() {
-                let mut over = commands.spawn_empty();
-                let base = (
-                    Name::new(format!("{} pass {}", node.name, at + 2)),
-                    Transform::default(),
-                    Visibility::default(),
-                    ChildOf(mesh_entity),
-                    Mesh3d(edge_mesh.clone()),
-                );
-                let pass_materials = PathMaterials {
-                    vanilla: Vanilla::Character(pass),
-                    instance: None,
-                };
-                if let Some(skin) = &skin {
-                    crate::render::render_path::insert_rendered_mesh(
-                        &mut over,
-                        (base, skin.clone(), bevy::camera::visibility::DynamicSkinnedMeshBounds),
-                        pass_materials,
-                        None,
-                        false,
-                    );
-                } else {
-                    crate::render::render_path::insert_rendered_mesh(&mut over, base, pass_materials, None, false);
-                }
-                if mesh.cut_away {
-                    over.insert(crate::camera::cutoff::CutAway);
-                }
-            }
-        }
+        source.spawn_passes(
+            loader,
+            commands,
+            super::super::live_material::PassMesh {
+                parent: mesh_entity,
+                mesh: &handle,
+                skin: skin.as_ref(),
+                name: &node.name,
+                cut_away: mesh.cut_away,
+                layers: None,
+            },
+        );
         let mut entity = commands.entity(mesh_entity);
+        let mesh_handle = handle.clone();
         if let Some(skin) = skin {
             crate::render::render_path::insert_rendered_mesh(
                 &mut entity,
@@ -195,6 +140,7 @@ pub(super) fn spawn_meshes(
                 casts_shadow,
             );
         }
+        source.attach(&mut entity, mesh_handle);
         if mesh.cut_away {
             entity.insert(crate::camera::cutoff::CutAway);
         }

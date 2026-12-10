@@ -80,6 +80,7 @@ fn level() -> App {
 fn character() -> DaoCharacter {
     use crate::render::state::Draw;
     DaoCharacter {
+        origin: None,
         params: DaoCharacterParams::default(),
         decal: default(),
         tint_mask: default(),
@@ -488,6 +489,7 @@ fn unchanged_figure_lighting_leaves_the_material_store_clean() {
 fn static_material() -> DaoStatic {
     use crate::render::state::Draw;
     DaoStatic {
+        origin: None,
         params: DaoStaticParams::default(),
         instances: default(),
         decal: default(),

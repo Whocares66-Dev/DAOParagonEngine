@@ -3,6 +3,7 @@ use crate::convert;
 use crate::render::render_path::{PathMaterials, Vanilla};
 use crate::world::level::figure_materials::tint_mask_uniforms;
 use crate::world::level::lights::ObjectLighting;
+use crate::world::level::live_material::FigureOverrides;
 use crate::world::level::loader::{Loader, ascii_lowercase};
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
@@ -86,8 +87,7 @@ impl<'a> ModelMaterials<'a> {
         material: &str,
         node: &str,
         node_key: &str,
-        lighting: &ObjectLighting,
-    ) -> PathMaterials {
+    ) -> Option<Box<FigureOverrides>> {
         let has_node = |name: &str| self.nodes.iter().any(|x| x.name.eq_ignore_ascii_case(name));
         let mut own = self.parameters.get(node_key).map_or_else(Cow::default, Cow::Borrowed);
         let setup_mask = self
@@ -108,7 +108,6 @@ impl<'a> ModelMaterials<'a> {
                 MorphValue::Vectors(block.to_vec()),
             );
         }
-        let mut materials = loader.materials(material, None, lighting);
         // A part's tint, on its face- and hair-shader surfaces: their colour baked into a texture
         // for the stand-in material both paths draw them with, until those families are ported.
         // The morph's own parameters for the mesh node (`own`, above) come first (its tint array is the toolset's
@@ -134,84 +133,95 @@ impl<'a> ModelMaterials<'a> {
                     .then(|| loader.object_tint(material))
                     .flatten()
             });
-        if let Some(tint) = tint
-            && let Some(tinted) = loader.tinted_material(
-                material,
-                &convert::FaceLook {
-                    tint,
-                    facial_hair_colour: self
-                        .facial_hair
-                        .get(node_key)
-                        .copied()
-                        .or_else(|| {
-                            vector("g_vfacialhaircolour")
-                                .and_then(|v| v.first())
-                                .map(|v| Vec3::new(v[0], v[1], v[2]))
-                        })
-                        .unwrap_or(Vec3::ZERO),
-                    facial_hair_weights: {
-                        let weights = vector("g_vfacialhairweights").unwrap_or_default();
-                        std::array::from_fn(|i| weights.get(i).map_or(Vec4::ZERO, |v| Vec4::from_array(*v)))
-                    },
-                    age: {
-                        let weights = vector("mml_fageblendweight").unwrap_or_default();
-                        std::array::from_fn(|i| weights.get(i).map_or(Vec4::ZERO, |v| Vec4::from_array(*v)))
-                    },
-                    tattoo: {
-                        let vectors = vector("mml_vtattooparameters").unwrap_or_default();
-                        let mut parameters = [[0.0; 4]; 5];
-                        let len = vectors.len().min(parameters.len());
-                        parameters[..len].copy_from_slice(&vectors[..len]);
-                        if let Some(block) = self.tattoo_colours
-                            && node.eq_ignore_ascii_case("facem1")
-                        {
-                            paragon_core::animation::character::apply_tattoo_tint_parameters(
-                                &mut parameters[..len],
-                                block,
-                            );
-                        }
-                        parameters.map(Vec4::from_array)
-                    },
-                },
-                &own,
-                lighting,
-            )
+        let face = tint.map(|tint| convert::FaceLook {
+            tint,
+            facial_hair_colour: self
+                .facial_hair
+                .get(node_key)
+                .copied()
+                .or_else(|| {
+                    vector("g_vfacialhaircolour")
+                        .and_then(|v| v.first())
+                        .map(|v| Vec3::new(v[0], v[1], v[2]))
+                })
+                .unwrap_or(Vec3::ZERO),
+            facial_hair_weights: {
+                let weights = vector("g_vfacialhairweights").unwrap_or_default();
+                std::array::from_fn(|i| weights.get(i).map_or(Vec4::ZERO, |v| Vec4::from_array(*v)))
+            },
+            age: {
+                let weights = vector("mml_fageblendweight").unwrap_or_default();
+                std::array::from_fn(|i| weights.get(i).map_or(Vec4::ZERO, |v| Vec4::from_array(*v)))
+            },
+            tattoo: {
+                let vectors = vector("mml_vtattooparameters").unwrap_or_default();
+                let mut parameters = [[0.0; 4]; 5];
+                let len = vectors.len().min(parameters.len());
+                parameters[..len].copy_from_slice(&vectors[..len]);
+                if let Some(block) = self.tattoo_colours
+                    && node.eq_ignore_ascii_case("facem1")
+                {
+                    paragon_core::animation::character::apply_tattoo_tint_parameters(&mut parameters[..len], block);
+                }
+                parameters.map(Vec4::from_array)
+            },
+        });
+        let item = self
+            .item_tint
+            .filter(|_| tint_block_names(self.item_slot, self.nodes, node))
+            .or(self.weapon_tint);
+        let skin = self
+            .morph_skin
+            .filter(|_| takes_morph_skin(node, has_node))
+            .or(self.skin)
+            .map(|skin| {
+                TINT_MASK_SKIN_LABELS
+                    .map(|label| convert::tint_label(&skin, label).map_or(TINT_BLOCK_DEFAULT_COLOUR, |v| v.to_array()))
+            });
+        let tint = tint.filter(|_| setup_colours.is_some()).or(item.copied());
+        if face.is_none() && setup_mask.is_none() && tint.is_none() && skin.is_none() && self.heraldry.is_none() {
+            return None;
+        }
+        Some(Box::new(FigureOverrides {
+            face,
+            own: own.into_owned(),
+            mask: setup_mask.cloned(),
+            tint,
+            skin,
+            heraldry: self.heraldry.map(str::to_owned),
+        }))
+    }
+}
+
+impl FigureOverrides {
+    pub(in crate::world::level) fn apply(
+        &self,
+        loader: &mut Loader,
+        material: &str,
+        lighting: &ObjectLighting,
+        mut materials: PathMaterials,
+    ) -> PathMaterials {
+        if let Some(face) = &self.face
+            && let Some(tinted) = loader.tinted_material(material, face, &self.own, lighting)
         {
             materials.vanilla = Vanilla::Character(tinted);
         } else if let Vanilla::Character(made) = &materials.vanilla
-            && let item = self.item_tint.filter(|_| tint_block_names(self.item_slot, self.nodes, node)).or(self.weapon_tint)
-            && let skin = self.morph_skin.filter(|_| takes_morph_skin(node, has_node)).or(self.skin)
-            // The colours the head's setup gave the node (a whole model's `mesh1`, its body's block), set after any
-            // item's block (the slot 0x18 call follows ApplyMaterialOverrides').
-            && let setup_tint = tint.filter(|_| setup_colours.is_some())
-            && (item.is_some()
-                || skin.is_some()
-                || self.heraldry.is_some()
-                || setup_tint.is_some()
-                || setup_mask.is_some())
+            && (self.tint.is_some() || self.skin.is_some() || self.heraldry.is_some() || self.mask.is_some())
             && let Some(mut tinted) = loader.characters.get(made).cloned()
         {
-            // The tint mask the setup gave the node (AnimBase::SetTintMask 0x00A5D210); a file the install lacks
-            // leaves the material's.
-            if let Some(mask) = setup_mask
+            if let Some(mask) = &self.mask
                 && let Some(image) = loader.material_texture(material, "mml_ttintmask", mask)
             {
                 tinted.tint_mask = image;
             }
-            let skin = skin.map(|skin| {
-                TINT_MASK_SKIN_LABELS
-                    .map(|label| convert::tint_label(&skin, label).map_or(TINT_BLOCK_DEFAULT_COLOUR, |v| v.to_array()))
-            });
-            tinted.params.tint_mask = equipment_tint_mask(tinted.params.tint_mask, setup_tint.or(item.copied()), skin);
-            // Read by Weapon1.psh alone (`character_material`); a heraldry row with no texture leaves the material's.
-            if let Some(name) = self.heraldry
+            tinted.params.tint_mask = equipment_tint_mask(tinted.params.tint_mask, self.tint, self.skin);
+            if let Some(name) = &self.heraldry
                 && let Some(map) = loader.material_texture(material, "mml_theraldrymap", name)
             {
                 tinted.noise = map;
             }
             materials.vanilla = Vanilla::Character(loader.characters.add(tinted));
         }
-
         materials
     }
 }

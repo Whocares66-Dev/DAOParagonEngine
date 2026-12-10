@@ -1,7 +1,7 @@
 //! The models and their node trees placed by a level's rooms.
 
 use super::tells_texture_variant;
-use crate::render::render_path::{PathMaterials, Vanilla};
+use crate::render::render_path::Vanilla;
 use crate::render::state::Sampler;
 use crate::world::level::lights::{LevelBody, LevelChoice, ObjectLighting, SceneLights};
 use crate::world::level::loader::Loader;
@@ -223,17 +223,14 @@ pub(super) fn spawn(
                     // The lamps and the probe in the chunk's room: a room's mesh is of the room whose .rml placed it
                     // (`CRoom::TakeInObjects` 0x005D2970 gives each model object of its placements the room,
                     // 0x005D2A24: `Object::SetRoom`, whose nodes keep the room's id), as its layout's lamps are.
-                    let lighting = room_lighting(
-                        scene,
-                        LevelBody {
-                            centre,
-                            radius,
-                            room: room_id,
-                            kind: paragon_core::rendering::lights::manager::RENDERABLE_MESH,
-                            owner_prop,
-                        },
-                        override_ambient,
-                    );
+                    let body = LevelBody {
+                        centre,
+                        radius,
+                        room: room_id,
+                        kind: paragon_core::rendering::lights::manager::RENDERABLE_MESH,
+                        owner_prop,
+                    };
+                    let lighting = room_lighting(scene, body, override_ambient);
                     // The first record of the mesh's exact name (0x00548860 compares with 0x004C0DE0, case-sensitive,
                     // in order); a mesh with none keeps its own material. Over the install's 154499 lookups in 6027
                     // rooms the exact and the case-blind find never differ (examples/lightmap_case.rs).
@@ -241,8 +238,9 @@ pub(super) fn spawn(
                         .then(|| loader.room_lightmap(&placed, mesh, tell_meshes))
                         .flatten();
                     drop(lighting_phase);
-                    let materials = loader.materials(&mesh.material, part.as_ref(), &lighting);
-                    let is_drawn = loader.is_drawn(&mesh.material);
+                    let (materials, source) =
+                        loader.bind_material(&mesh.material, part.as_ref(), &lighting, None, false);
+                    let mut source = source.in_room(body, None);
                     if matches!(materials.vanilla, Vanilla::Static(_)) {
                         ported += 1;
                     }
@@ -252,7 +250,6 @@ pub(super) fn spawn(
                     // draws its `render pass 0` (the blended surface) after it, so the surface lies over the distorted
                     // frame: the distortion child here (the transmissive phase) comes before the blended surface (the
                     // transparent phase), as the game's.
-                    let distortion = loader.distortion_over(&mesh.material);
                     // Bevy's lightmap, for the stand-ins; the ported shader reads its own.
                     let lightmap = {
                         let _phase = paragon_assets::profile::phase("mesh node lightmap");
@@ -269,48 +266,32 @@ pub(super) fn spawn(
                                 })
                         })
                     };
-                    if is_drawn {
-                        let over_mesh = distortion.as_ref().map(|_| handle.clone());
-                        let casts_shadow = paragon_core::rendering::shadow_partition::casts_into_sun_maps(
-                            paragon_core::rendering::shadow_partition::CasterSource::Level,
-                            mesh.casts_shadow,
-                        );
-                        crate::render::render_path::insert_rendered_mesh(
-                            &mut entity,
-                            Mesh3d(handle),
-                            materials,
-                            lightmap,
-                            casts_shadow,
-                        );
-                        if let Some((distortion, over_mesh)) = distortion.zip(over_mesh) {
-                            info!("{}: {} drawn with its distortion pass too", node.name, mesh.material);
-                            let parent = entity.id();
-                            let mut over = commands.spawn_empty();
-                            crate::render::render_path::insert_rendered_mesh(
-                                &mut over,
-                                (
-                                    Name::new(format!("{} distortion", node.name)),
-                                    Transform::default(),
-                                    Visibility::default(),
-                                    ChildOf(parent),
-                                    Mesh3d(over_mesh),
-                                ),
-                                PathMaterials {
-                                    vanilla: Vanilla::Distortion(distortion),
-                                    instance: None,
-                                },
-                                None,
-                                false,
-                            );
-                            // The mask is a second draw of the one mesh node, whose cut-away byte is the overridden one.
-                            if cut_away {
-                                over.insert(crate::camera::cutoff::CutAway);
-                            }
-                            entity = commands.entity(parent);
-                        }
-                    } else if let Some(lightmap) = lightmap {
-                        entity.insert(crate::render::render_path::PathLightmap(lightmap));
-                    }
+                    let parent = entity.id();
+                    source.spawn_passes(
+                        loader,
+                        commands,
+                        super::super::live_material::PassMesh {
+                            parent,
+                            mesh: &handle,
+                            skin: None,
+                            name: &node.name,
+                            cut_away,
+                            layers: None,
+                        },
+                    );
+                    entity = commands.entity(parent);
+                    let casts_shadow = paragon_core::rendering::shadow_partition::casts_into_sun_maps(
+                        paragon_core::rendering::shadow_partition::CasterSource::Level,
+                        mesh.casts_shadow,
+                    );
+                    crate::render::render_path::insert_rendered_mesh(
+                        &mut entity,
+                        Mesh3d(handle.clone()),
+                        materials,
+                        lightmap,
+                        casts_shadow,
+                    );
+                    source.attach(&mut entity, handle);
                     if let Some(id) = room_id {
                         entity.insert(crate::world::rooms::RoomMember(id));
                     }

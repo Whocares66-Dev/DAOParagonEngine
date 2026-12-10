@@ -27,6 +27,7 @@ pub struct TreeAssets<'a> {
     pub trees: &'a mut Assets<DaoTree>,
     /// A texture as stored (`false`) or decoded as sRGB (`true`), by name.
     pub image: &'a mut dyn FnMut(&str, bool) -> Option<Handle<Image>>,
+    pub shadow_techniques: [bool; 5],
     pub flat_normal: Handle<Image>,
     /// The area's wind ([`super::wind_table`]).
     pub wind: Handle<Image>,
@@ -282,6 +283,7 @@ pub(super) fn tree_materials(
     let stored = image(diffuse).unwrap_or_default();
     let normal_stored = image(normal).unwrap_or_else(|| assets.flat_normal.clone());
     let mut params = DaoTreeParams {
+        receives_sun_shadow: u32::from(assets.shadow_techniques[part as usize]),
         color_multiplier: tint,
         variant: Vec4::new(part as u8 as f32, cut, OPAQUE_ALPHA, 1.0),
         leaf_scalars: Vec4::new(leaf_scalars[0], leaf_scalars[1], 0.0, 0.0),

@@ -24,7 +24,6 @@ mod level;
 mod tests;
 
 pub use figures::{FigureObject, HeldRoom, HeldSubset};
-#[cfg(feature = "gui")]
 pub(crate) use level::StageLampFlicker;
 pub(super) use level::flicker_statics;
 

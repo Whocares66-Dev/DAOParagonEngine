@@ -20,6 +20,7 @@ pub(crate) mod figures;
 pub(crate) mod hero;
 pub(crate) mod layout;
 pub(crate) mod lights;
+pub(crate) mod live_material;
 mod loader;
 mod material_object;
 pub(crate) mod mesh;

@@ -261,6 +261,7 @@ pub(in crate::world::level) struct LevelChoice {
 
 /// A level renderable as [`SceneLights::level_choice`] lights it: its bounding sphere and room, its kind (the
 /// renderable's slot +0x1C) and whether its model's Object has the prop flag.
+#[derive(Clone, Copy)]
 pub(in crate::world::level) struct LevelBody {
     pub(in crate::world::level) centre: Vec3,
     pub(in crate::world::level) radius: f32,

@@ -377,6 +377,7 @@ mod light_tests {
         let mut params = DaoCharacterParams::default();
         params.set_lights(&inputs);
         let material = DaoCharacter {
+            origin: None,
             params,
             decal: default(),
             tint_mask: default(),

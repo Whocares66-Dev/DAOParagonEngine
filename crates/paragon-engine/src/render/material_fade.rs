@@ -487,6 +487,7 @@ mod tests {
     /// A static material whose own mml_fOpacityMultiplier is `opacity`.
     fn material(world: &mut World, opacity: f32) -> Handle<DaoStatic> {
         world.resource_mut::<Assets<DaoStatic>>().add(DaoStatic {
+            origin: None,
             params: DaoStaticParams {
                 misc: Vec4::new(opacity, 1.0, 0.0, 0.0),
                 ..default()

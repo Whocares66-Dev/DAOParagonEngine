@@ -286,6 +286,7 @@ mod tests {
     /// A cut-away mesh, shown, whose static material's own mml_fOpacityMultiplier is 1.
     fn roof(world: &mut World) -> (Entity, Handle<DaoStatic>) {
         let material = world.resource_mut::<Assets<DaoStatic>>().add(DaoStatic {
+            origin: None,
             params: DaoStaticParams {
                 misc: Vec4::new(1.0, 1.0, 0.0, 0.0),
                 ..default()

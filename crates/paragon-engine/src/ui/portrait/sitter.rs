@@ -54,6 +54,9 @@ pub(crate) fn copy_of(commands: &mut Commands, root: Entity, locals: &Query<&mut
                 bevy::mesh::skinning::SkinnedMesh,
                 MeshMaterial3d<DaoCharacter>,
                 MeshMaterial3d<StandardMaterial>,
+                crate::world::level::live_material::LiveMaterial,
+                crate::render::render_path::PathMaterials,
+                crate::render::render_path::AppliedMaterial,
                 ChildOf,
                 Children,
             )>();

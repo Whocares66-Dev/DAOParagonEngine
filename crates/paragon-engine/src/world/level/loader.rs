@@ -21,6 +21,7 @@ use std::sync::{Arc, OnceLock};
 /// What a level's spawn reads more than once: each model, mesh chunk, material and texture once.
 #[derive(Default)]
 pub(super) struct Cache {
+    pub(super) material_context: Option<Arc<super::live_material::MaterialContext>>,
     pub(super) models: HashMap<String, Option<Arc<DrawModel>>>,
     /// Each model's box as its blueprint holds it ([`Loader::model_box`]).
     boxes: HashMap<String, [[f32; 4]; 2]>,

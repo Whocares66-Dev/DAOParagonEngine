@@ -309,6 +309,7 @@ const MIN_INSTANCE_ROWS: usize = 64;
 pub struct StaticInstances {
     rows: StorageRows<{ StaticInstance::BYTES }>,
     indices: StorageRows<4>,
+    rebound_indices: bevy::platform::collections::HashMap<Vec<u32>, u32>,
     dirty_range: Option<std::ops::Range<usize>>,
     last_upload: Option<std::ops::Range<usize>>,
     revision: u64,
@@ -319,6 +320,7 @@ impl Default for StaticInstances {
         let mut instances = Self {
             rows: StorageRows::new(MIN_INSTANCE_ROWS),
             indices: StorageRows::new(1),
+            rebound_indices: default(),
             dirty_range: Some(0..StaticInstance::BYTES),
             last_upload: None,
             revision: 0,
@@ -362,6 +364,22 @@ impl StaticInstances {
         self.add_indexed(row, start..end)
     }
 
+    /// Replace a room mesh's lamp slice without moving its lightmap or probe row. Meshes
+    /// choosing the same lamps (including on a later option change) share the index slice.
+    pub(crate) fn set_level_lamps(&mut self, tag: u32, indices: Vec<u32>) {
+        let count = indices.len() as u32;
+        let offset = *self
+            .rebound_indices
+            .entry(indices)
+            .or_insert_with_key(|lamps| self.indices.append(lamps.iter().map(|i| i.to_ne_bytes())));
+        let start = (tag as usize + 1) * StaticInstance::BYTES - 16;
+        let range = start..start + 8;
+        self.rows.bytes[start..start + 4].copy_from_slice(&offset.to_ne_bytes());
+        self.rows.bytes[start + 4..range.end].copy_from_slice(&count.to_ne_bytes());
+        self.rows.dirty = true;
+        self.mark_dirty(range);
+    }
+
     /// Give this draw the lamps and probe selected for its moving Object.
     pub(crate) fn set_object_lighting(
         &mut self,
@@ -396,6 +414,7 @@ impl StaticInstances {
     pub fn reset(&mut self) {
         self.rows.reset(MIN_INSTANCE_ROWS);
         self.indices.reset(1);
+        self.rebound_indices.clear();
         self.dirty_range = Some(0..self.rows.bytes.len());
         self.add_indexed(StaticInstance::default(), std::iter::empty());
     }
@@ -636,6 +655,7 @@ macro_rules! static_material {
         /// static.mat's "Default" semantic, Static1.vsh and Static1.psh and their variants.
         #[derive(Asset, TypePath, Clone, Debug)]
         pub struct DaoStatic {
+            pub(crate) origin: Option<std::sync::Arc<crate::world::level::live_material::Origin<Self>>>,
             $(pub $field: $ty,)+
             pub state: Draw,
             pub order: f32,
@@ -971,6 +991,7 @@ mod static_instance_tests {
     #[test]
     fn static_alpha_mode_routes_punch_alpha_test_and_blended_passes_for_prepass() {
         let base = || DaoStatic {
+            origin: None,
             params: DaoStaticParams::default(),
             instances: STATIC_INSTANCES,
             decal: Handle::default(),
