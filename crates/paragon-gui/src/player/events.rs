@@ -14,9 +14,12 @@ impl Gui {
         if !self.input.admit(EventKind::Mouse, 0) {
             return;
         }
-        let mut player = self.player.lock().unwrap();
-        player.set_mouse_in_stage(true);
-        player.handle_event(PlayerEvent::MouseMove { x, y });
+        {
+            let mut player = self.player.lock().unwrap();
+            player.set_mouse_in_stage(true);
+            player.handle_event(PlayerEvent::MouseMove { x, y });
+        }
+        self.sync_mouse_cursor();
     }
 
     /// A button (0 left, 1 right, 2 middle, as the engine numbers them) pressed or released.
@@ -24,24 +27,28 @@ impl Gui {
         if !self.input.admit(EventKind::Mouse, 0) {
             return false;
         }
-        let mut player = self.player.lock().unwrap();
-        player.set_mouse_in_stage(true);
-        let button = match button {
-            0 => MouseButton::Left,
-            1 => MouseButton::Right,
-            _ => MouseButton::Middle,
+        let handled = {
+            let mut player = self.player.lock().unwrap();
+            player.set_mouse_in_stage(true);
+            let button = match button {
+                0 => MouseButton::Left,
+                1 => MouseButton::Right,
+                _ => MouseButton::Middle,
+            };
+            let event = if down {
+                PlayerEvent::MouseDown {
+                    x,
+                    y,
+                    button,
+                    index: None,
+                }
+            } else {
+                PlayerEvent::MouseUp { x, y, button }
+            };
+            player.handle_event(event)
         };
-        let event = if down {
-            PlayerEvent::MouseDown {
-                x,
-                y,
-                button,
-                index: None,
-            }
-        } else {
-            PlayerEvent::MouseUp { x, y, button }
-        };
-        player.handle_event(event)
+        self.sync_mouse_cursor();
+        handled
     }
 
     /// The wheel, in notches (the engine gives the front movie 3.0 a notch).

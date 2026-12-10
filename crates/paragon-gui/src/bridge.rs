@@ -75,6 +75,13 @@ pub enum Init {
 
 fn script(init: &[(String, Init)]) -> Vec<u8> {
     let mut main = Asm(Vec::new());
+    // Scaleform GFx cursor type constants expected by `Element.as`'s `Mouse.setCursorType` switch.
+    for (name, value) in [("ARROW", 0), ("HAND", 1), ("IBEAM", 2)] {
+        main.push(&[Item::Str("Mouse")]);
+        main.0.push(0x1C); // GetVariable
+        main.push(&[Item::Str(name), Item::Int(value)]);
+        main.0.push(0x4F); // SetMember
+    }
     for (path, value) in init {
         main.push(&[Item::Str(path)]);
         match value {

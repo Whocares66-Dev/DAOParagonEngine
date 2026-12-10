@@ -284,6 +284,7 @@ impl Hook {
             // `ScaleformManager::Update` (0x00516760) gives the movie's cursor to the interface's default each frame
             // (cursor.rs `interface_default`).
             "SetCursor" => {
+                debug!("gui {}: SetCursor {args:?}", self.movie);
                 gui_fs_command_set_cursor(&mut self.tree.lock(), &self.movie, args);
                 None
             }

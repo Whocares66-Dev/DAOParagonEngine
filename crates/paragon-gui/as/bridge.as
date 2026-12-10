@@ -87,10 +87,13 @@ _root.addProperty("fsc_retval2", function()
 });
 
 // The movies' mouse listeners (GUI.Element's) are skipped unless these are defined, and read them as the engine's
-// button numbers.
+// button numbers. Scaleform's cursor type constants match `Mouse.setCursorType` (`Element.as`).
 Mouse.LEFT = 0;
 Mouse.RIGHT = 1;
 Mouse.MIDDLE = 2;
+Mouse.ARROW = 0;
+Mouse.HAND = 1;
+Mouse.IBEAM = 2;
 
 // Scaleform's text fields have no `restrict`: the exe's GFx names every other TextField property (maxChars, condenseWhite,
 // caretIndex, ...) and not that one, so a movie's `restrict = "^ /t"` (creation's name field, the popups' and the screenshots'

@@ -358,11 +358,16 @@ fn drive_movies(
         }
     }
     // The loading task is the loading screen up while the engine is still in `GameMode::Loading`. Once loading
-    // finishes and the load screen is only waiting out `CALM_FRAMES` behind the opaque `load_town` cover, HUD and
-    // cutscene movies wake up and settle (minimap texture swap, letterbox bars) before the cover lifts.
-    let loading_task = {
+    // finishes and the load screen is only waiting out `CALM_FRAMES` behind the world-hiding cover (`load_town` /
+    // `load_light`), HUD and cutscene movies wake up and settle (minimap texture swap, letterbox bars) off-screen
+    // while only `FLAG_LOADING` movies composite over the black cover so HUD elements never flash over black.
+    let (loading_task, loading_cover) = {
         let t = tree.lock();
-        t.loading_up && !t.loading_outro && t.game_mode == paragon_core::gui::GameMode::Loading
+        let up = t.loading_up && !t.loading_outro;
+        (
+            up && t.game_mode == paragon_core::gui::GameMode::Loading,
+            up && !t.loading_map,
+        )
     };
     let resized = &mut keep.resized;
     resized.clear();
@@ -684,7 +689,11 @@ fn drive_movies(
             for line in gui.take_traces() {
                 debug!("gui {} trace: {line}", movie.name);
             }
-            movie.draw(&shared, i, view_updated);
+            if !loading_cover || pointer::scene_flags(&movie.name) & pointer::FLAG_LOADING != 0 {
+                movie.draw(&shared, i, view_updated);
+            } else {
+                shared.0.frames.lock().unwrap()[i] = None;
+            }
         }
         true
     };

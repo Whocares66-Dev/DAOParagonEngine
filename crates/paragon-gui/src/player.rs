@@ -16,14 +16,14 @@ mod observer_tests;
 #[cfg(test)]
 mod tests;
 
-use self::backend::{External, Fs, Log, Navigator, Shared};
+use self::backend::{External, Fs, Log, Navigator, Shared, Ui};
 use crate::bridge::{self, Init};
 use crate::ime::Imm;
 use crate::input::MovieInput;
 use crate::layers::{Layers, MovieTarget};
 use crate::sticky::Sticky;
 use ruffle_core::backend::navigator::NullExecutor;
-use ruffle_core::backend::ui::FontDefinition;
+use ruffle_core::backend::ui::{FontDefinition, MouseCursor};
 use ruffle_core::external::Value;
 use ruffle_core::font::FontFileData;
 use ruffle_core::tag_utils::SwfMovieData;
@@ -239,6 +239,7 @@ impl Gui {
         };
         let player = PlayerBuilder::new()
             .with_boxed_renderer(renderer)
+            .with_ui(Ui::new(shared.clone()))
             .with_log(Log(shared.clone()))
             .with_navigator(Navigator {
                 spawner: executor.spawner(),
@@ -399,6 +400,25 @@ impl Gui {
         drop(player);
         self.executor.run();
         self.apply_sticky();
+        self.sync_mouse_cursor();
+    }
+
+    /// Forwards Ruffle's `UiBackend::set_mouse_cursor` transitions to Scaleform's `Mouse.setCursorType`
+    /// (`0` = `Mouse.ARROW`, `1` = `Mouse.HAND`, `2` = `Mouse.IBEAM`), matching GFx's cursor notifications so
+    /// movies like `chargen.gfx` reset custom rollover cursors (e.g. `panning1_h`) when leaving a drag area.
+    pub(super) fn sync_mouse_cursor(&mut self) {
+        if !self.preloaded {
+            return;
+        }
+        let Some(cursor) = self.shared.mouse_cursor.take() else {
+            return;
+        };
+        let code = match cursor {
+            MouseCursor::Arrow => 0.0,
+            MouseCursor::Hand | MouseCursor::Grab => 1.0,
+            MouseCursor::IBeam => 2.0,
+        };
+        self.invoke("Mouse", "setCursorType", &[Value::Number(code)]);
     }
 
     /// A font for text that names it (the game's `$BodyFont` is "Dragon Text", `$TitleFont` is "Nogard"): the TTF

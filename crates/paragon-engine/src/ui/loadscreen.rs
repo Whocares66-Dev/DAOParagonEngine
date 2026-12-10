@@ -213,6 +213,7 @@ fn run(
     meshes: Query<(), With<Mesh3d>>,
     mut last_mode: Local<GameMode>,
     mut last_sent: Local<bool>,
+    mut saw_loading: Local<bool>,
     object_table: Option<Res<Objects>>,
     controller: Option<Res<GameModeController>>,
     interface: Option<ResMut<Interface>>,
@@ -227,9 +228,15 @@ fn run(
     };
     let mode = controller.mode();
     let loading = is_load(mode, &interface);
-    // Begun: the load mode is entered (a saved game, a transition), or the module's first area of a new game is made.
+    if loading {
+        *saw_loading = true;
+    }
+    // Begun: the load mode is entered (a saved game, a transition, or a new game), or a direct area
+    // launch (without GameMode::Loading) sends its module's first area events. Skipping the `module.sent`
+    // fallback once `GameMode::Loading` has run prevents a duplicate load screen flash right after New Game.
     if !screen.pending
-        && ((loading && *last_mode != GameMode::Loading) || (module.sent && !*last_sent && !marks.loaded_from_save()))
+        && ((loading && *last_mode != GameMode::Loading)
+            || (!*saw_loading && module.sent && !*last_sent && !marks.loaded_from_save()))
     {
         screen.pending = true;
     }
@@ -366,6 +373,60 @@ mod tests {
         assert!(
             no_movie.world_hidden(),
             "no movie plays an Outro: the world stays hidden until the scene is down"
+        );
+    }
+
+    #[test]
+    fn module_sent_does_not_flash_second_load_screen_after_game_mode_loading() {
+        use super::{Compiling, LoadScreenPlugin, ModuleLoaded};
+        use bevy::prelude::*;
+        use paragon_core::game_modes::game_mode_controller::GameModeController;
+        use paragon_core::gui::{GameMode, Interface};
+        use paragon_core::save::marks::SaveMarks;
+        use paragon_core::world::state::object_table::Objects;
+        use paragon_core::world::worldmap::WorldMap;
+
+        let mut app = App::new();
+        app.add_plugins(LoadScreenPlugin)
+            .init_resource::<ModuleLoaded>()
+            .init_resource::<Objects>()
+            .init_resource::<GameModeController>()
+            .init_resource::<Interface>()
+            .init_resource::<SaveMarks>()
+            .init_resource::<WorldMap>();
+        app.world_mut()
+            .spawn((crate::world::level::LevelRoot, Mesh3d::default()));
+
+        // Enter GameMode::Loading (as New Game does) -> brings up LoadScreen.
+        app.world_mut()
+            .resource_mut::<GameModeController>()
+            .set_mode_for_test(GameMode::Loading);
+        app.update();
+        assert!(app.world().resource::<LoadScreen>().up);
+
+        // Leave GameMode::Loading and let CALM_FRAMES complete -> LoadScreen drops.
+        app.world_mut()
+            .resource_mut::<GameModeController>()
+            .set_mode_for_test(GameMode::Explore);
+        for _ in 0..super::CALM_FRAMES {
+            app.update();
+        }
+        assert!(!app.world().resource::<LoadScreen>().up);
+
+        // ModuleLoaded::sent flipping after GameMode::Loading must NOT reopen a second LoadScreen.
+        app.world_mut().resource_mut::<ModuleLoaded>().sent = true;
+        app.update();
+        assert!(
+            !app.world().resource::<LoadScreen>().up,
+            "module.sent must not flash a second load screen after GameMode::Loading already ran"
+        );
+        // Keep Compiling referenced so test stays aligned with system state.
+        assert_eq!(
+            app.world()
+                .resource::<Compiling>()
+                .0
+                .load(std::sync::atomic::Ordering::Relaxed),
+            0
         );
     }
 }

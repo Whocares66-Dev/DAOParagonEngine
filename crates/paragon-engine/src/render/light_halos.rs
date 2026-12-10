@@ -252,11 +252,15 @@ fn extract_practical_lights(
         return;
     };
     let manager = &lights.scene.manager;
-    // Practical lights only: level static/dynamic lamps and figure dynamic effects (torches,
-    // braziers, lyrium, fireballs, flaming weapons). Excludes `FigureStatic` room fills, probes,
-    // and ambient lights.
+    // Practical lights only: dynamic level/figure lights (torches, braziers, lyrium, fireballs,
+    // flaming weapons) and flickering static flame lamps. Excludes steady baked `LevelStatic`
+    // architectural/studio fill lights (e.g. `char_stage`'s backdrop lights), `FigureStatic` fills,
+    // probes, and ambient lights so invisible room fills never cast glowing fog blobs in mid-air.
     for kind in [ListKind::LevelStatic, ListKind::LevelDynamic, ListKind::FigureDynamic] {
         for &id in manager.list(kind) {
+            if kind == ListKind::LevelStatic && !manager.is_flickering(id) {
+                continue;
+            }
             let Some(node) = manager.light(id) else {
                 continue;
             };

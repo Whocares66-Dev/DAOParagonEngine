@@ -182,6 +182,15 @@ impl LightStore {
         is_alive_in(&self.slots, id)
     }
 
+    pub(super) fn is_flickering(&self, id: LightId) -> bool {
+        let (idx, generation) = unpack_id(id);
+        self.slots
+            .get(idx)
+            .filter(|slot| slot.generation == generation)
+            .and_then(|slot| slot.entry.as_ref())
+            .is_some_and(|live| live.has_wave)
+    }
+
     pub(super) fn list(&self, kind: ListKind) -> &[LightId] {
         &self.lists[kind.index()]
     }

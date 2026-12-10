@@ -260,3 +260,18 @@ fn hit_test_respects_timeline_clip_depth_masks() {
         "outside the mask must not hit even though map_mc extends to (800, 600)"
     );
 }
+
+#[test]
+fn scaleform_mouse_cursor_constants_and_cursor_type_updates() {
+    let mut g = gui((1024, 768), (1024, 768));
+    g.tick(0.0);
+    assert_eq!(g.get_variable("Mouse.ARROW"), Value::Number(0.0));
+    assert_eq!(g.get_variable("Mouse.HAND"), Value::Number(1.0));
+    assert_eq!(g.get_variable("Mouse.IBEAM"), Value::Number(2.0));
+    // Calling sync_mouse_cursor on a movie without `Mouse.setCursorType` must be a clean no-op.
+    g.shared.mouse_cursor.set(Some(MouseCursor::Hand));
+    g.sync_mouse_cursor();
+    g.shared.mouse_cursor.set(Some(MouseCursor::Arrow));
+    g.sync_mouse_cursor();
+    assert!(g.take_traces().is_empty());
+}

@@ -182,6 +182,11 @@ impl LightManager {
         self.store.list(kind)
     }
 
+    /// Whether the light has an authored flicker wave (`IntensityVariation > 0`).
+    pub fn is_flickering(&self, id: LightId) -> bool {
+        self.store.is_flickering(id)
+    }
+
     /// Updates `shown` on every dynamic light (`LevelDynamic`, `FigureDynamic`) owned by a room using
     /// `room_shown(room)` (`CRoom::Show` 0x005D2360 sets or clears owner flag bit 1 on the room's scene objects;
     /// `LightList::ChooseFor` 0x00463E40 tests that flag for dynamic lists alone, leaving static lights, probes and
@@ -533,6 +538,10 @@ mod tests {
         let flicker = |id| manager.light(id).and_then(SceneLight::point).map(|p| p.flicker);
         assert_ne!(flicker(ids[0]), Some(1.0));
         assert_eq!(flicker(ids[1]), Some(1.0));
+        assert!(manager.is_flickering(ids[0]));
+        assert!(!manager.is_flickering(ids[1]));
+        manager.remove_model(&ids[..1]);
+        assert!(!manager.is_flickering(ids[0]));
     }
 
     /// Removing and re-adding lights reuses slab slots without stale ids ever resolving to newly inserted lights.

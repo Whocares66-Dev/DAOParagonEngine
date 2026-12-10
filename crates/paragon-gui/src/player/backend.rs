@@ -7,7 +7,12 @@ use ruffle_core::backend::log::LogBackend;
 use ruffle_core::backend::navigator::{
     ErrorResponse, NavigationMethod, NavigatorBackend, NullSpawner, OwnedFuture, Request, SuccessResponse,
 };
+use ruffle_core::backend::ui::{
+    DialogResultFuture, FileFilter, FontDefinition, FullscreenError, LanguageIdentifier, MouseCursor,
+    MultiDialogResultFuture, NullUiBackend, UiBackend,
+};
 use ruffle_core::external::{ExternalInterfaceProvider, FsCommandProvider, Value};
+use ruffle_core::font::FontQuery;
 use ruffle_core::indexmap::IndexMap;
 use ruffle_core::loader::Error as LoadError;
 use std::borrow::Cow;
@@ -25,6 +30,9 @@ pub(super) struct Shared {
     pub(super) traces: RefCell<Vec<String>>,
     pub(super) commands: RefCell<Vec<String>>,
     pub(super) record_commands: Cell<bool>,
+    /// Last cursor transition reported by Ruffle's `UiBackend::set_mouse_cursor`, forwarded to Scaleform's
+    /// `Mouse.setCursorType`.
+    pub(super) mouse_cursor: Cell<Option<MouseCursor>>,
 }
 
 impl Default for Shared {
@@ -37,7 +45,99 @@ impl Default for Shared {
             traces: RefCell::default(),
             commands: RefCell::default(),
             record_commands: Cell::new(true),
+            mouse_cursor: Cell::new(None),
         }
+    }
+}
+
+/// Ruffle UI backend that captures cursor type changes (`Arrow`/`Hand`/`IBeam`) so [`super::Gui`] can notify
+/// Scaleform's `Mouse.setCursorType` callback just like GFx does.
+pub(super) struct Ui {
+    shared: Rc<Shared>,
+    inner: NullUiBackend,
+}
+
+impl Ui {
+    pub(super) fn new(shared: Rc<Shared>) -> Self {
+        Self {
+            shared,
+            inner: NullUiBackend::new(),
+        }
+    }
+}
+
+impl UiBackend for Ui {
+    fn mouse_visible(&self) -> bool {
+        self.inner.mouse_visible()
+    }
+
+    fn set_mouse_visible(&mut self, visible: bool) {
+        self.inner.set_mouse_visible(visible);
+    }
+
+    fn set_mouse_cursor(&mut self, cursor: MouseCursor) {
+        self.shared.mouse_cursor.set(Some(cursor));
+    }
+
+    fn clipboard_content(&mut self) -> String {
+        self.inner.clipboard_content()
+    }
+
+    fn set_clipboard_content(&mut self, content: String) {
+        self.inner.set_clipboard_content(content);
+    }
+
+    fn set_fullscreen(&mut self, is_full: bool) -> Result<(), FullscreenError> {
+        self.inner.set_fullscreen(is_full)
+    }
+
+    fn display_root_movie_download_failed_message(&self, invalid_swf: bool, fetch_error: String) {
+        self.inner
+            .display_root_movie_download_failed_message(invalid_swf, fetch_error);
+    }
+
+    fn message(&self, message: &str) {
+        self.inner.message(message);
+    }
+
+    fn open_virtual_keyboard(&self) {
+        self.inner.open_virtual_keyboard();
+    }
+
+    fn close_virtual_keyboard(&self) {
+        self.inner.close_virtual_keyboard();
+    }
+
+    fn language(&self) -> LanguageIdentifier {
+        self.inner.language()
+    }
+
+    fn display_unsupported_video(&self, url: Url) {
+        self.inner.display_unsupported_video(url);
+    }
+
+    fn load_device_font(&self, query: &FontQuery, register: &mut dyn FnMut(FontDefinition)) {
+        self.inner.load_device_font(query, register);
+    }
+
+    fn sort_device_fonts(&self, query: &FontQuery, register: &mut dyn FnMut(FontDefinition)) -> Vec<FontQuery> {
+        self.inner.sort_device_fonts(query, register)
+    }
+
+    fn display_file_open_dialog(&mut self, filters: Vec<FileFilter>) -> Option<DialogResultFuture> {
+        self.inner.display_file_open_dialog(filters)
+    }
+
+    fn display_file_open_dialog_multiple(&mut self, filters: Vec<FileFilter>) -> Option<MultiDialogResultFuture> {
+        self.inner.display_file_open_dialog_multiple(filters)
+    }
+
+    fn display_file_save_dialog(&mut self, file_name: String, title: String) -> Option<DialogResultFuture> {
+        self.inner.display_file_save_dialog(file_name, title)
+    }
+
+    fn close_file_dialog(&mut self) {
+        self.inner.close_file_dialog();
     }
 }
 
