@@ -49,7 +49,8 @@ impl Default for PlotActions {
 }
 
 /// plotactiondefines' number in the data tables (`LoadArmyInfosFromGda` 0x006FDA30: `PUSH 0x8e` at 0x006FDA69).
-const PLOT_ACTION_DEFINES: i32 = 0x8E;
+#[cfg(test)]
+const PLOT_ACTION_DEFINES: i32 = crate::tables::plotactiondefines::ID;
 
 /// An action's count (`Health`, ArmyInfo +0x7C) as `ArmyInfo::ArmyInfo` (0x006FCBD0) makes it, before a script sets
 /// one: -1, which the bar's movie shows as no counter.
@@ -66,17 +67,18 @@ impl PlotActions {
         self.table = rows.into_iter().filter(|&(id, set)| id != 0 && set != 0).collect();
     }
 
-    /// `ArmyControl::LoadArmyInfosFromGda` (0x006FDA30): plotactiondefines ([`PLOT_ACTION_DEFINES`], `FindTable(0x8E)`
-    /// at 0x006FDA6E) walked by row index (0x006FDA94-0x006FDB22), each row's ID and ActionSet read (slot +0x48 at
-    /// 0x006FDAA6 and 0x006FDABC). A row both cells of which are read and non-zero is an action, in row order
-    /// ([`Self::load_table`]); any other is passed by. With no table the list stays empty. Each action starts as
+    /// `ArmyControl::LoadArmyInfosFromGda` (0x006FDA30): plotactiondefines ([`crate::tables::plotactiondefines::ID`],
+    /// `FindTable(0x8E)` at 0x006FDA6E) walked by row index (0x006FDA94-0x006FDB22), each row's ID and ActionSet read
+    /// (slot +0x48 at 0x006FDAA6 and 0x006FDABC). A row both cells of which are read and non-zero is an action, in row
+    /// order ([`Self::load_table`]); any other is passed by. With no table the list stays empty. Each action starts as
     /// `ArmyInfo::ArmyInfo` (0x006FCBD0) makes it: state 0, count [`ARMY_INFO_DEFAULT_COUNT`], not Updated, no
     /// cooldown.
     pub fn load_army_infos_from_gda(&mut self, data: &dyn crate::world::game::Data) {
-        let rows = (0..data.m2da_rows(PLOT_ACTION_DEFINES, "").unwrap_or(0)).filter_map(|i| {
-            let id = data.m2da_row_id(PLOT_ACTION_DEFINES, i, "")?;
-            Some((id, data.m2da_int(PLOT_ACTION_DEFINES, "ActionSet", id, "")?))
-        });
+        use crate::tables::plotactiondefines;
+        let rows = plotactiondefines::ids(data)
+            .into_iter()
+            .flatten()
+            .filter_map(|id| Some((id, plotactiondefines::action_set(data, id)?)));
         self.load_table(rows);
     }
 

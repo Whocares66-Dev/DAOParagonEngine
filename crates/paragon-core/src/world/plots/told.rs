@@ -198,14 +198,11 @@ fn tell_tutorial(game: &mut Game<'_>, key: &str, plot: &PlotData, flag: &PlotFla
 /// Whether a `jobboardplots` row has this plot as PlotRef (exactly) and this flag as VisibleFlag: the Chanter's
 /// board shows the quest then, and the flag files no journal entry (0x0075FCD1..0x0075FD97).
 fn is_board_visible_flag(game: &Game<'_>, resref: &str, flag: i32) -> bool {
-    use crate::game::chanters::JOB_BOARD_PLOTS;
+    use crate::tables::jobboardplots;
     let data = game.tables;
-    (0..data.m2da_rows(JOB_BOARD_PLOTS, "").unwrap_or(0)).any(|index| {
-        let row = data.m2da_row_id(JOB_BOARD_PLOTS, index, "").unwrap_or(index);
-        data.m2da_int(JOB_BOARD_PLOTS, "VisibleFlag", row, "") == Some(flag)
-            && data
-                .m2da_string(JOB_BOARD_PLOTS, "PlotRef", row, "")
-                .is_some_and(|p| p == resref)
+    jobboardplots::row_ids_or_index(data).into_iter().any(|row| {
+        jobboardplots::visible_flag(data, row) == Some(flag)
+            && jobboardplots::plot_ref(data, row).is_some_and(|p| p == resref)
     })
 }
 

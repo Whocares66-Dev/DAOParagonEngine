@@ -137,9 +137,12 @@ pub fn get_body_bag_model_name(
     creature: Option<u32>,
 ) -> String {
     let appearance = cache_body_bag_appearance_value(world, bag, creature);
-    data.m2da_string(crate::TABLE_APPEARANCE, "CorpseModel", appearance, "")
-        .filter(|m| !m.is_empty())
-        .unwrap_or_else(|| BONE_PILE_MODEL.to_owned())
+    let model = crate::tables::apr_base::corpse_model(data, appearance);
+    if model.is_empty() {
+        BONE_PILE_MODEL.to_owned()
+    } else {
+        model
+    }
 }
 
 /// The model a body bag takes where its creature's appearance names none (`GetBodyBagModelName` 0x0074CB80).
@@ -154,8 +157,7 @@ const USE_SPOT_EXTRA_RADIUS: f32 = 5.0;
 /// 0x0074CC4D) and the lookup writes it only on a hit, so a missing row, cell or table gives 0.0, not the 0.6
 /// [`crate::game::combat::attack::reach::per_space_of`] falls back to for a creature's own personal space.
 pub fn get_body_bag_personal_space(data: &dyn crate::world::game::Data, appearance: i32) -> f32 {
-    data.m2da_float(crate::TABLE_APPEARANCE, "PerSpace", appearance, "")
-        .unwrap_or(0.0)
+    crate::tables::apr_base::per_space(data, appearance).unwrap_or(0.0)
 }
 
 /// The radius of that circle for a body bag with its creature (+0x664 not -1): the creature's PerSpace

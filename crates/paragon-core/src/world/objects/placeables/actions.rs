@@ -1,6 +1,7 @@
 use super::super::placeable::{Placeable, action_unless_plot, placeable_action, state_row};
 use super::is_inventory_empty;
 use crate::game::Game;
+use crate::tables::placeable_interactions;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::interact;
@@ -22,24 +23,31 @@ fn refresh_labels(world: &mut World, data: &dyn Data, o: u32, enabled: bool) {
     let row = state_row(world, data, o, None);
     let standing = world.standing(o);
     let [first, second] = [0, 1].map(|index| action_unless_plot(standing, row.as_ref().map_or(0, |r| r.action(index))));
-    let label = |id: i32, strref: &str, name: &str| -> String {
+    let label = |id: i32, strref: fn(&dyn Data, i32) -> i32, name: fn(&dyn Data, i32) -> String| -> String {
         if id == 0 {
             return String::new();
         }
-        if let Some(reference) = data.m2da_int(100, strref, id, "").filter(|&s| s != 0) {
+        let reference = strref(data, id);
+        if reference != 0 {
             data.string(reference).unwrap_or_default()
         } else {
-            let mut text = data.m2da_string(100, name, id, "").unwrap_or_default();
+            let mut text = name(data, id);
             text.insert(0, '?');
             text
         }
     };
-    let (s0, l0) = if enabled {
-        ("StrRef", "Label")
+    let (s0, l0): (fn(&dyn Data, i32) -> i32, fn(&dyn Data, i32) -> String) = if enabled {
+        (placeable_interactions::str_ref, placeable_interactions::label)
     } else {
-        ("DisabledStrRef", "DisabledLabel")
+        (
+            placeable_interactions::disabled_str_ref,
+            placeable_interactions::disabled_label,
+        )
     };
-    let texts = (label(first, s0, l0), label(second, "StrRef", "Label"));
+    let texts = (
+        label(first, s0, l0),
+        label(second, placeable_interactions::str_ref, placeable_interactions::label),
+    );
     if let Some(p) = world.placeable_mut(o) {
         p.labels.primary_action.text = Some(texts.0);
         p.labels.secondary_action.text = Some(texts.1);

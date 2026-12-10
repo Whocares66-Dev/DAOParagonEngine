@@ -235,7 +235,7 @@ impl<C> RootMotion<C> {
         let Some(row) = self.clip_row.filter(|_| self.clip.is_some()) else {
             return false;
         };
-        let name = data.m2da_string(crate::tables::anim_base::ID, "AnimName", row, "");
+        let name = crate::tables::anim_base::anim_name(data, row);
         let name = name
             .as_deref()
             .and_then(|name| crate::trim(name, &crate::animation::rows::ANIM_NAME_TRIM))

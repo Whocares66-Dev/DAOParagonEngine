@@ -20,15 +20,9 @@ use std::collections::HashSet;
 
 use super::row::{NamedFollower, USE_ABILITY, USE_ITEM};
 use crate::game::abilities::held::AbilityType;
+use crate::tables::{abi_base, commandtypes, tacticsbaseconditions, tacticsconditions, tacticstargettypes};
 use crate::world::World;
 use crate::world::game::Data;
-
-/// The tables, as the exe hands their numbers to `GdaStore::FindTable` (0x004DF580).
-const ABILITIES: i32 = 1;
-const CONDITIONS: i32 = 137;
-const BASE_CONDITIONS: i32 = 139;
-const TARGET_TYPES: i32 = 140;
-const COMMANDS: i32 = 141;
 
 /// The target types the item and ability rules map to an ability's target bits (`TargetTypeToAbilityTargetBit`
 /// 0x007AC000): Self (140 row 1) to bit 1, Enemy (row 3) to bit 4, any other to bit 2.
@@ -85,24 +79,10 @@ impl<'a> Offers<'a> {
         Offers { world, data }
     }
 
-    /// A cell of a table as an int, none where the cell is missing.
-    fn cell(&self, table: i32, column: &str, row: i32) -> Option<i32> {
-        self.data.m2da_int(table, column, row, "")
-    }
-
-    fn has_table(&self, table: i32) -> bool {
-        self.data.m2da_rows(table, "").is_some()
-    }
-
-    /// A table's row ids, in the table's order.
-    fn rows(&self, table: i32) -> impl Iterator<Item = i32> + '_ {
-        let count = self.data.m2da_rows(table, "").unwrap_or(0);
-        (0..count).filter_map(move |i| self.data.m2da_row_id(table, i, ""))
-    }
-
     /// A target type's 140 `Type` bits, none where the cell is missing or 0 (0x007AFED0).
     fn target_bits(&self, target: i32) -> Option<i32> {
-        self.cell(TARGET_TYPES, "Type", target).filter(|&t| t != 0)
+        let bits = tacticstargettypes::type_(self.data, target);
+        (bits != 0).then_some(bits)
     }
 
     /// The pool members a per-follower row is made for: the party's pool (+0x244) but the hero (`GetHero` 0x0062F390).
@@ -136,16 +116,12 @@ impl<'a> Offers<'a> {
     fn item_fits_target(&self, item_id: u32, bit: i32) -> bool {
         let ability = self.world.item(item_id).map_or(0, |d| d.ability);
         ability != 0
-            && self
-                .cell(ABILITIES, "TargetType", ability)
-                .is_some_and(|targets| targets & bit != 0)
-            && self
-                .cell(ABILITIES, "ShowInTactics", ability)
-                .is_some_and(|shown| shown != 0)
+            && abi_base::target_type(self.data, ability).is_some_and(|targets| targets & bit != 0)
+            && abi_base::show_in_tactics(self.data, ability) != 0
     }
 
     fn item_ids(&self, target: i32) -> impl Iterator<Item = u32> + '_ {
-        let available = self.has_table(ABILITIES);
+        let available = abi_base::present(self.data);
         let bit = target_bit(target);
         available
             .then(|| self.world.backpack(self.world.party()))
@@ -164,20 +140,15 @@ impl<'a> Offers<'a> {
     }
 
     fn ability_offered(&self, ability: i32, filter_aoe: bool) -> bool {
-        self.cell(ABILITIES, "UseType", ability) == Some(ABILITY_USED)
-            && self
-                .cell(ABILITIES, "ShowInTactics", ability)
-                .is_some_and(|shown| shown != 0)
-            && self
-                .cell(ABILITIES, "AOE_Type", ability)
-                .is_some_and(|aoe| !filter_aoe || aoe != 0)
-            && self.cell(ABILITIES, "TargetType", ability).is_some()
+        abi_base::use_type(self.data, ability) == Some(ABILITY_USED)
+            && abi_base::show_in_tactics(self.data, ability) != 0
+            && abi_base::aoe_type(self.data, ability).is_some_and(|aoe| !filter_aoe || aoe != 0)
+            && abi_base::target_type(self.data, ability).is_some()
     }
 
     fn ability_ids(&self, creature: u32, base: i32) -> impl Iterator<Item = i32> + '_ {
-        let available = self.has_table(ABILITIES) && self.has_table(BASE_CONDITIONS);
-        let filter_aoe =
-            available && base != 0 && self.cell(BASE_CONDITIONS, "FilterAOE", base).is_some_and(|f| f != 0);
+        let available = abi_base::present(self.data) && tacticsbaseconditions::present(self.data);
+        let filter_aoe = available && base != 0 && tacticsbaseconditions::filter_aoe(self.data, base) != 0;
         available
             .then(|| self.creature_abilities(creature))
             .into_iter()
@@ -191,13 +162,12 @@ impl<'a> Offers<'a> {
     }
 
     fn modal_ability_ids(&self, creature: u32) -> impl Iterator<Item = i32> + '_ {
-        self.has_table(ABILITIES)
+        abi_base::present(self.data)
             .then(|| self.creature_abilities(creature))
             .into_iter()
             .flatten()
             .filter(|&a| {
-                self.cell(ABILITIES, "UseType", a) == Some(ABILITY_MODE)
-                    && self.cell(ABILITIES, "ShowInTactics", a).is_some_and(|shown| shown != 0)
+                abi_base::use_type(self.data, a) == Some(ABILITY_MODE) && abi_base::show_in_tactics(self.data, a) != 0
             })
     }
 
@@ -210,43 +180,45 @@ impl<'a> Offers<'a> {
     }
 
     fn command_row_use(&self, command: i32, bits: i32) -> Option<(CommandUse, i32)> {
-        if !self.cell(COMMANDS, "FollowerAI", command).is_some_and(|ai| ai != 0) {
+        if commandtypes::follower_ai(self.data, command) == 0 {
             return None;
         }
-        if !self
-            .cell(COMMANDS, "ValidForTarget", command)
-            .is_some_and(|valid_for| valid_for & bits != 0)
-        {
+        if commandtypes::valid_for_target(self.data, command) & bits == 0 {
             return None;
         }
-        let use_kind = CommandUse::of(self.cell(COMMANDS, "UseType", command)?);
+        let use_kind = CommandUse::of(commandtypes::use_type(self.data, command)?);
         if use_kind == CommandUse::Unknown {
             return None;
         }
-        let use_item = self.cell(COMMANDS, "UseItem", command)?;
+        let use_item = commandtypes::use_item(self.data, command)?;
         Some((use_kind, use_item))
     }
 
     fn command_ids(&self, creature: u32, target: i32, base: i32) -> impl Iterator<Item = i32> + '_ {
-        let bits = self.target_bits(target).filter(|_| self.has_table(COMMANDS));
+        let bits = self.target_bits(target).filter(|_| commandtypes::present(self.data));
         let (mut items, mut abilities, mut modes) = (None, None, None);
         bits.into_iter().flat_map(move |bits| {
-            self.rows(COMMANDS).filter(move |&command| {
-                let Some((use_kind, use_item)) = self.command_row_use(command, bits) else {
-                    return false;
-                };
-                match use_kind {
-                    CommandUse::Nothing => true,
-                    CommandUse::Ability if use_item != 0 => {
-                        *items.get_or_insert_with(|| self.item_ids(target).next().is_some())
+            commandtypes::ids(self.data)
+                .into_iter()
+                .flatten()
+                .filter(move |&command| {
+                    let Some((use_kind, use_item)) = self.command_row_use(command, bits) else {
+                        return false;
+                    };
+                    match use_kind {
+                        CommandUse::Nothing => true,
+                        CommandUse::Ability if use_item != 0 => {
+                            *items.get_or_insert_with(|| self.item_ids(target).next().is_some())
+                        }
+                        CommandUse::Ability => {
+                            *abilities.get_or_insert_with(|| self.ability_ids(creature, base).next().is_some())
+                        }
+                        CommandUse::Mode => {
+                            *modes.get_or_insert_with(|| self.modal_ability_ids(creature).next().is_some())
+                        }
+                        CommandUse::Unknown => false,
                     }
-                    CommandUse::Ability => {
-                        *abilities.get_or_insert_with(|| self.ability_ids(creature, base).next().is_some())
-                    }
-                    CommandUse::Mode => *modes.get_or_insert_with(|| self.modal_ability_ids(creature).next().is_some()),
-                    CommandUse::Unknown => false,
-                }
-            })
+                })
         })
     }
 
@@ -256,20 +228,18 @@ impl<'a> Offers<'a> {
         let mut item_bits = 0;
         let mut has_ability = None;
         let mut has_mode = None;
-        for command in self.rows(COMMANDS) {
-            if !self.cell(COMMANDS, "FollowerAI", command).is_some_and(|ai| ai != 0) {
+        for command in commandtypes::ids(self.data).into_iter().flatten() {
+            if commandtypes::follower_ai(self.data, command) == 0 {
                 continue;
             }
-            let Some(valid_for) = self.cell(COMMANDS, "ValidForTarget", command) else {
-                continue;
-            };
+            let valid_for = commandtypes::valid_for_target(self.data, command);
             if valid_for == 0 {
                 continue;
             }
-            let Some(use_type) = self.cell(COMMANDS, "UseType", command) else {
+            let Some(use_type) = commandtypes::use_type(self.data, command) else {
                 continue;
             };
-            let Some(use_item) = self.cell(COMMANDS, "UseItem", command) else {
+            let Some(use_item) = commandtypes::use_item(self.data, command) else {
                 continue;
             };
             match CommandUse::of(use_type) {
@@ -302,7 +272,7 @@ impl<'a> Offers<'a> {
     /// either of whose two cells gives no value is passed over (`hasActive & hasPerMember`, the two reads at the loop's
     /// head).
     pub fn targets(&self, creature: u32) -> Vec<(i32, NamedFollower)> {
-        if !self.has_table(COMMANDS) {
+        if !commandtypes::present(self.data) {
             return Vec::new();
         }
         let (non_item_bits, item_bits) = self.command_target_bits(creature);
@@ -330,22 +300,22 @@ impl<'a> Offers<'a> {
             *item_for_bit[slot].get_or_insert_with(|| self.item_ids(target).next().is_some())
         };
         let mut offered = Vec::new();
-        for target in self.rows(TARGET_TYPES) {
+        for target in tacticstargettypes::ids(self.data).into_iter().flatten() {
             if !self.follower_ai(TacticsTable::TargetTypes, target) {
                 continue;
             }
-            let Some(per_follower) = self.cell(TARGET_TYPES, "GeneratePerFollower", target) else {
+            let Some(per_follower) = tacticstargettypes::generate_per_follower(self.data, target) else {
                 continue;
             };
-            if per_follower == 0 {
-                let hero_asking_for_hero = is_hero && target == TARGET_HERO;
-                if !hero_asking_for_hero && has_command(target) {
-                    offered.push((target, NamedFollower::NoFollower));
-                }
-            } else {
+            if per_follower {
                 let mut members = self.followers().filter(|&m| m != creature).peekable();
                 if members.peek().is_some() && has_command(target) {
                     offered.extend(members.map(|member| (target, NamedFollower::Follower(member))));
+                }
+            } else {
+                let hero_asking_for_hero = is_hero && target == TARGET_HERO;
+                if !hero_asking_for_hero && has_command(target) {
+                    offered.push((target, NamedFollower::NoFollower));
                 }
             }
         }
@@ -358,40 +328,43 @@ impl<'a> Offers<'a> {
     pub fn conditions(&self, base: i32, target: i32) -> Vec<(i32, NamedFollower)> {
         let mut offered = Vec::new();
         for (condition, per_follower) in self.condition_rows(base, target) {
-            if per_follower == 0 {
-                offered.push((condition, NamedFollower::NoFollower));
-            } else {
+            if per_follower {
                 offered.extend(self.followers().map(|m| (condition, NamedFollower::Follower(m))));
+            } else {
+                offered.push((condition, NamedFollower::NoFollower));
             }
         }
         offered
     }
 
-    fn condition_rows(&self, base: i32, target: i32) -> impl Iterator<Item = (i32, i32)> + '_ {
-        self.rows(CONDITIONS).filter_map(move |condition| {
-            if self.cell(CONDITIONS, "ConditionBase", condition) != Some(base) {
-                return None;
-            }
-            if !self.cell(CONDITIONS, "FollowerAI", condition).is_some_and(|ai| ai != 0) {
-                return None;
-            }
-            let show_on_self = self.cell(CONDITIONS, "ShowOnSelf", condition)?;
-            if target == TARGET_SELF && show_on_self != 1 {
-                return None;
-            }
-            let per_follower = self.cell(CONDITIONS, "GeneratePerFollower", condition)?;
-            Some((condition, per_follower))
-        })
+    fn condition_rows(&self, base: i32, target: i32) -> impl Iterator<Item = (i32, bool)> + '_ {
+        tacticsconditions::ids(self.data)
+            .into_iter()
+            .flatten()
+            .filter_map(move |condition| {
+                if tacticsconditions::condition_base(self.data, condition) != Some(base) {
+                    return None;
+                }
+                if tacticsconditions::follower_ai(self.data, condition) == 0 {
+                    return None;
+                }
+                let show_on_self = tacticsconditions::show_on_self_raw(self.data, condition)?;
+                if target == TARGET_SELF && show_on_self != 1 {
+                    return None;
+                }
+                let per_follower = tacticsconditions::generate_per_follower(self.data, condition)?;
+                Some((condition, per_follower))
+            })
     }
 
     fn condition_matches_target(&self, condition: i32, target: i32, has_follower: bool) -> bool {
-        let Some(per_follower) = self.cell(CONDITIONS, "GeneratePerFollower", condition) else {
+        let Some(per_follower) = tacticsconditions::generate_per_follower(self.data, condition) else {
             return false;
         };
-        if per_follower != 0 && !has_follower {
+        if per_follower && !has_follower {
             return false;
         }
-        let Some(show_on_self) = self.cell(CONDITIONS, "ShowOnSelf", condition) else {
+        let Some(show_on_self) = tacticsconditions::show_on_self_raw(self.data, condition) else {
             return false;
         };
         target != TARGET_SELF || show_on_self == 1
@@ -400,19 +373,21 @@ impl<'a> Offers<'a> {
     /// `PartyTactics::ListBaseConditions` (0x007AF570): each base condition of table 139 the follower AI may use, valid
     /// for the target's type, with at least one condition offered under it.
     pub fn base_conditions(&self, target: i32) -> Vec<i32> {
-        let Some(bits) = self.target_bits(target).filter(|_| self.has_table(BASE_CONDITIONS)) else {
+        let Some(bits) = self
+            .target_bits(target)
+            .filter(|_| tacticsbaseconditions::present(self.data))
+        else {
             return Vec::new();
         };
-        let mut candidates: Vec<i32> = self
-            .rows(BASE_CONDITIONS)
+        let mut candidates: Vec<i32> = tacticsbaseconditions::ids(self.data)
+            .into_iter()
+            .flatten()
             .filter(|&base| {
                 self.follower_ai(TacticsTable::BaseConditions, base)
-                    && self
-                        .cell(BASE_CONDITIONS, "ValidForTarget", base)
-                        .is_some_and(|v| v & bits != 0)
+                    && tacticsbaseconditions::valid_for_target(self.data, base) & bits != 0
             })
             .collect();
-        if candidates.is_empty() || !self.has_table(CONDITIONS) {
+        if candidates.is_empty() || !tacticsconditions::present(self.data) {
             return Vec::new();
         }
         let has_follower = self.followers().next().is_some();
@@ -423,11 +398,11 @@ impl<'a> Offers<'a> {
             } else {
                 (1u64 << candidates.len()) - 1
             };
-            for condition in self.rows(CONDITIONS) {
-                if !self.cell(CONDITIONS, "FollowerAI", condition).is_some_and(|ai| ai != 0) {
+            for condition in tacticsconditions::ids(self.data).into_iter().flatten() {
+                if tacticsconditions::follower_ai(self.data, condition) == 0 {
                     continue;
                 }
-                let Some(its_base) = self.cell(CONDITIONS, "ConditionBase", condition) else {
+                let Some(its_base) = tacticsconditions::condition_base(self.data, condition) else {
                     continue;
                 };
                 let mut hit_mask: u64 = 0;
@@ -454,11 +429,11 @@ impl<'a> Offers<'a> {
             });
         } else {
             let mut remaining: HashSet<i32> = candidates.iter().copied().collect();
-            for condition in self.rows(CONDITIONS) {
-                if !self.cell(CONDITIONS, "FollowerAI", condition).is_some_and(|ai| ai != 0) {
+            for condition in tacticsconditions::ids(self.data).into_iter().flatten() {
+                if tacticsconditions::follower_ai(self.data, condition) == 0 {
                     continue;
                 }
-                let Some(its_base) = self.cell(CONDITIONS, "ConditionBase", condition) else {
+                let Some(its_base) = tacticsconditions::condition_base(self.data, condition) else {
                     continue;
                 };
                 if !remaining.contains(&its_base) {
@@ -477,18 +452,18 @@ impl<'a> Offers<'a> {
     }
 
     fn is_ability_offered(&self, creature: u32, base: i32, ability: i32) -> bool {
-        if !self.has_table(ABILITIES) || !self.has_table(BASE_CONDITIONS) {
+        if !abi_base::present(self.data) || !tacticsbaseconditions::present(self.data) {
             return false;
         }
         if !self.creature_abilities(creature).any(|a| a == ability) {
             return false;
         }
-        let filter_aoe = base != 0 && self.cell(BASE_CONDITIONS, "FilterAOE", base).is_some_and(|f| f != 0);
+        let filter_aoe = base != 0 && tacticsbaseconditions::filter_aoe(self.data, base) != 0;
         self.ability_offered(ability, filter_aoe)
     }
 
     fn is_item_offered(&self, target: i32, item_id: u32) -> bool {
-        if !self.has_table(ABILITIES) {
+        if !abi_base::present(self.data) {
             return false;
         }
         if !self.world.backpack(self.world.party()).contains(&item_id) {
@@ -510,9 +485,12 @@ impl<'a> Offers<'a> {
         param: i32,
         item: Option<u32>,
     ) -> bool {
-        if let Some(bits) = self.target_bits(target).filter(|_| self.has_table(COMMANDS))
+        if let Some(bits) = self.target_bits(target).filter(|_| commandtypes::present(self.data))
             && let Some((use_kind, use_item)) = self.command_row_use(command, bits)
-            && self.rows(COMMANDS).any(|id| id == command)
+            && commandtypes::ids(self.data)
+                .into_iter()
+                .flatten()
+                .any(|id| id == command)
         {
             let offered = match use_kind {
                 CommandUse::Nothing => true,
@@ -534,12 +512,17 @@ impl<'a> Offers<'a> {
 
     /// A condition's base (137 `ConditionBase`), 0 where the cell is missing.
     pub fn base_of(&self, condition: i32) -> i32 {
-        self.cell(CONDITIONS, "ConditionBase", condition).unwrap_or(0)
+        tacticsconditions::condition_base(self.data, condition).unwrap_or(0)
     }
 
     /// Whether the follower AI may use a row of a table (`FollowerAI` non-zero; 0 where the cell is missing).
     pub(super) fn follower_ai(&self, table: TacticsTable, row: i32) -> bool {
-        self.cell(table.number(), "FollowerAI", row).is_some_and(|ai| ai != 0)
+        match table {
+            TacticsTable::Conditions => tacticsconditions::follower_ai(self.data, row) != 0,
+            TacticsTable::BaseConditions => tacticsbaseconditions::follower_ai(self.data, row) != 0,
+            TacticsTable::TargetTypes => tacticstargettypes::follower_ai(self.data, row) != 0,
+            TacticsTable::Commands => commandtypes::follower_ai(self.data, row) != 0,
+        }
     }
 }
 
@@ -550,17 +533,6 @@ pub(super) enum TacticsTable {
     BaseConditions,
     TargetTypes,
     Commands,
-}
-
-impl TacticsTable {
-    fn number(self) -> i32 {
-        match self {
-            Self::Conditions => CONDITIONS,
-            Self::BaseConditions => BASE_CONDITIONS,
-            Self::TargetTypes => TARGET_TYPES,
-            Self::Commands => COMMANDS,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -681,7 +653,11 @@ mod tests {
         data.ids.retain(|(table, _)| *table != 141);
         let data = data.ids(141, &[2, 8, 19]);
         let offers = Offers::new(&w, &data);
-        assert!(offers.rows(141).eq([2, 8, 19]), "the two refused rows are walked");
+        assert_eq!(
+            crate::tables::commandtypes::ids(&data).unwrap_or_default(),
+            [2, 8, 19],
+            "the two refused rows are walked"
+        );
         assert_eq!(
             offers.commands(a, 3, 0),
             [2],

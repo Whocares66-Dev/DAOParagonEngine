@@ -11,4 +11,13 @@ table! { placeable_types = 93 {
     /// at 0x0074CCC6), takes the model's box where it is absent or 0, so it answers none and that reader's port says
     /// what it takes.
     height: Float "Height" 0x0DD1F4C1, absent by reader;
+    /// The placeable's turn rate in degrees a second (+0x63C); 0.0 where absent (`CCPlaceable::ReadFields` 0x00750370
+    /// at 0x007508BF over `InitFields` 0x0074EA90's 0.0).
+    turn_rate: Float "TurnRate" 0x5F75A070, absent 0.0;
+    /// The 2D sound event played when a container opens; empty where absent, none (`CCPlaceable::PlayOpenContainerSound`
+    /// 0x0074C2B0).
+    open_container_sound: Text "OpenContainerSound" 0x98094859, absent "";
+    /// Whether the placeable is removed when its health reaches 0; 0 where absent (`CCPlaceable::IsRemovedWhenDead`
+    /// 0x0074D1B0).
+    remove_when_dead: Int "RemoveWhenDead" 0x1DEAA1EA, absent 0;
 } }

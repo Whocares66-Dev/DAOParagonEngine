@@ -5,12 +5,10 @@ use super::{Dispatched, EventData, LISTENER, Queued, Scripts};
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::{Error, Machine, Script};
 use crate::scripting::value::OBJECT_INVALID;
+use crate::tables::engineevents;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
-
-/// The table of the engine's events, engineevents.gda (m2da_base 114): a script by event type.
-const ENGINE_EVENTS: i32 = 114;
 
 /// Runs a script for `target` with `event` as its current event, through `functions` (whose
 /// world it changes); nested runs (`HandleEvent`) come back through here.
@@ -61,10 +59,8 @@ fn resolve_event_script<'a>(
     kind: i32,
     own: Option<&'a str>,
 ) -> Cow<'a, str> {
-    if let Some(script) = data
-        .m2da_string(ENGINE_EVENTS, "Script", kind, "")
-        .filter(|s| !s.is_empty())
-    {
+    let script = engineevents::script(data, kind);
+    if !script.is_empty() {
         return Cow::Owned(script);
     }
     if let Some(own) = own.filter(|s| !s.is_empty()) {
@@ -85,10 +81,8 @@ fn resolve_queued_event_script<'a>(
     kind: i32,
     own: Option<String>,
 ) -> Cow<'a, str> {
-    if let Some(script) = data
-        .m2da_string(ENGINE_EVENTS, "Script", kind, "")
-        .filter(|s| !s.is_empty())
-    {
+    let script = engineevents::script(data, kind);
+    if !script.is_empty() {
         return Cow::Owned(script);
     }
     if let Some(own) = own.filter(|s| !s.is_empty()) {

@@ -36,6 +36,7 @@ use std::sync::Arc;
 use crate::game::abilities::held::Abilities;
 use crate::game::combat::CreatureData;
 use crate::game::party::membership;
+use crate::tables::cla_data;
 use crate::world::World;
 use crate::world::objects::placeable::Placeable;
 use crate::world::properties::definitions::Definitions;
@@ -288,8 +289,6 @@ pub fn update_can_level_up(world: &mut World, creature: u32) {
 const SPECIALISATION_POINTS: i32 = 38;
 /// The class property (27), whose total cut to an int is `CCCreatureStats::GetClass` (0x0071B010).
 const CLASS_PROPERTY: i32 = 27;
-/// The classes table (3, `cla_`), which `CanLevelUp` walks by row index (`FindTable(3)`).
-const TABLE_CLASSES: i32 = 3;
 
 /// One row of the classes table as `CCCreature::CanLevelUp` (0x006ACBC0) reads it, a cell that gives no value none:
 /// BaseClass (hash 0x37760E31), StartingAbility1 (0x4D8C23AB) and Achievement (0x1E6721D3).
@@ -335,26 +334,22 @@ pub fn can_level_up(world: &World, tables: &dyn Data, creature: u32) -> bool {
         return false;
     };
     let class = properties.total(CLASS_PROPERTY) as i32;
-    let rows = tables.m2da_rows(TABLE_CLASSES, "").unwrap_or(0);
-    (0..rows)
-        .filter_map(|index| tables.m2da_row_id(TABLE_CLASSES, index, ""))
-        .any(|row| {
-            let Some(base) = tables.m2da_int(TABLE_CLASSES, "BaseClass", row, "") else {
-                return false;
-            };
-            if base == 0 || base != class {
-                return false;
-            }
-            let Some(ability) = tables.m2da_int(TABLE_CLASSES, "StartingAbility1", row, "") else {
-                return false;
-            };
-            if o.holds(ability) {
-                return false;
-            }
-            tables
-                .m2da_string(TABLE_CLASSES, "Achievement", row, "")
-                .is_some_and(|name| world.interface().has_achievement_by_name(Some(tables), &name))
-        })
+    cla_data::ids(tables).into_iter().flatten().any(|row| {
+        let Some(base) = cla_data::base_class(tables, row) else {
+            return false;
+        };
+        if base == 0 || base != class {
+            return false;
+        }
+        let Some(ability) = cla_data::starting_ability1(tables, row) else {
+            return false;
+        };
+        if o.holds(ability) {
+            return false;
+        }
+        cla_data::achievement(tables, row)
+            .is_some_and(|name| world.interface().has_achievement_by_name(Some(tables), &name))
+    })
 }
 
 /// One element of a creature's attribute mirror, the interface's `Attributes.<id>` (a `CCreatureAttribute`: Base +0x58,

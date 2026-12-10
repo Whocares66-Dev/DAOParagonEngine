@@ -37,6 +37,7 @@ impl Data for Install {
         match (table, column) {
             (PLOT_TYPES, "IsCodex") => Some((row == CODEX_TYPE).into()),
             (PLOT_TYPES, "IsTutorial") => Some((row == TUTORIAL_TYPE).into()),
+            (PLOT_TYPES, "GUILabel") => Some(7000 + row),
             _ => None,
         }
     }

@@ -18,8 +18,7 @@ pub mod emitter {
     /// `CCVisualEffect::GetRowPriority` (0x007E9CA0): vfx_base's Priority of the row with this ID, read by the table's
     /// int getter by row ID and column hash.
     pub fn get_row_priority(data: &dyn crate::world::game::Data, row: u32) -> i32 {
-        data.m2da_int_hashed(VISUAL_EFFECTS, PRIORITY_HASH as i32, row as i32)
-            .unwrap_or(0)
+        crate::tables::vfx_base::priority(data, row as i32)
     }
 }
 

@@ -76,10 +76,6 @@ pub fn handle_message_set_sound_set_message(world: &mut World, creature: u32, na
     true
 }
 
-/// apr_base's `Default_Sound_Set` (0x1F6B90F1), the sound set a creature takes with an appearance that is not its own
-/// (`CCCreature::BuildModel` 0x006BDC70 at 0x006BE063: `CRules::GetString(2, row, 0x1F6B90F1)`).
-const DEFAULT_SOUND_SET_COLUMN: &str = "Default_Sound_Set";
-
 /// The sound set `CCCreature::BuildModel` (0x006BDC70) leaves on a creature whose appearance it has rebuilt after a
 /// change (its `SetAppearance` 0x006C1400 passes the change in `BuildModel`'s third argument): the appearance copy's
 /// own row (+0x58) is the one it was made with (+0x5A, `original`): the creature's default sound set (+0x988) again
@@ -93,8 +89,7 @@ pub fn rebuild_sound_set(world: &mut World, data: &dyn Data, creature: u32, orig
     let set = if row == original {
         (c.voice.sound_set != c.voice.default_sound_set).then(|| c.voice.default_sound_set.clone())
     } else {
-        data.m2da_string(crate::TABLE_APPEARANCE, DEFAULT_SOUND_SET_COLUMN, row, "")
-            .filter(|set| set != &c.voice.sound_set)
+        crate::tables::apr_base::default_sound_set(data, row).filter(|set| set != &c.voice.sound_set)
     };
     if let Some(set) = set
         && let Some(c) = world.creature_mut(creature)

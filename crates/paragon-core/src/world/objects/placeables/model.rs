@@ -53,7 +53,7 @@ pub fn on_model_ready(game: &mut Game<'_>, o: u32, failed: bool) {
 /// column (worksheet 0, `CRules::GetInt(0, row, 0x12A02374)`) has a bit of the mask; `CCObject::IsAnimationLooping`
 /// (0x00695390) asks it with mask 1 of an object with no animation base.
 pub(crate) fn anim_type_has_flag(data: &dyn Data, row: i32, mask: i32) -> bool {
-    row != 0 && data.m2da_int(0, "Type", row, "").is_some_and(|t| t & mask != 0)
+    row != 0 && crate::tables::anim_base::type_(data, row) & mask != 0
 }
 
 /// `CCPlaceable::OnAnimEventProjectileLoad` (0x00751410), the animation event "Projectile Load" of a placeable that

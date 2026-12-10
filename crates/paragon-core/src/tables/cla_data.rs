@@ -1,6 +1,7 @@
 //! cla_data (m2da_base 3, Classes): one row a creature class (1 warrior, 2 mage, 3 rogue, ...).
 
 use super::table;
+use crate::world::game::Data;
 
 table! { cla_data = 3 {
     /// Whether the class has mana rather than stamina, as the stats' flag (+0x6C) holds it; 0 where absent, stamina:
@@ -12,4 +13,19 @@ table! { cla_data = 3 {
     name_str_ref: Int "NameStrRef" 0x3273F70D, absent by reader;
     /// The class's icon; empty where absent: 0x00628E10 reads it into an empty string it makes first (0x00628F33).
     icon: Text "Icon" 0xBCDDB871, absent "";
+    /// The base class of a specialisation row (`CCCreature::CanLevelUp` 0x006ACBC0 checks `ok && rowVal != 0 && rowVal
+    /// == cls`), so it answers none where absent.
+    base_class: Int "BaseClass" 0x37760E31, absent by reader;
+    /// The starting ability granted by a specialisation (`CCCreature::CanLevelUp` 0x006ACBC0 skips the row where the
+    /// read fails), so it answers none where absent.
+    starting_ability1: Int "StartingAbility1" 0x4D8C23AB, absent by reader;
+    /// The achievement name that unlocks a specialisation (`CCCreature::CanLevelUp` 0x006ACBC0 skips the row where the
+    /// read fails), so it answers none where absent.
+    achievement: Text "Achievement" 0x1E6721D3, absent by reader;
 } }
+
+/// The rows' ids in the table's order (`CCCreature::CanLevelUp` 0x006ACBC0 walks by row index); none where there is no
+/// such table.
+pub fn ids(tables: &dyn Data) -> Option<Vec<i32>> {
+    super::row_ids(tables, ID)
+}

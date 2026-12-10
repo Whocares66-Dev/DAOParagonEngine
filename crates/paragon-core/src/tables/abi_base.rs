@@ -44,13 +44,16 @@ table! { abi_base = 1 {
     /// `ScriptCommand::GETCLUSTERCENTER` 0x00671980 stores 0 in the out before the read (`local_e8`, the `GetInt` at
     /// 0x006719CF).
     aoe_idx: Int "AOE_Idx" 0x5D3E0787, absent 0;
-    /// The area of effect's shape, 1 a circle whose radius is doubled in the cluster's search; 0 where absent
-    /// (0x00671980: `local_e0` stored 0 first, the `GetInt` at 0x006719C1).
-    aoe_type: Int "AOE_Type" 0x2EB7565C, absent 0;
+    /// The area of effect's shape, 1 a circle whose radius is doubled in the cluster's search. Readers differ or branch
+    /// on absence: `ScriptCommand::GETCLUSTERCENTER` 0x00671980 stores 0 first (`local_e0`, the `GetInt` at
+    /// 0x006719C1), while `PartyTactics::ListAbilities` 0x007AED50 skips rows whose cell does not read; so it answers
+    /// none where absent.
+    aoe_type: Int "AOE_Type" 0x2EB7565C, absent by reader;
     /// The area of effect's radius where it has no persistent row; 0.0 where absent (0x00671980: `local_120` stored 0
     /// first, the `GetFloat` at 0x006719F9).
     aoe_param1: Float "AOE_Param1" 0x5E269FD0, absent 0.0;
-    /// UseAbilityStart (0x00743F50) ends the use when the target type cannot be read; explore targeting uses 0.
+    /// UseAbilityStart (0x00743F50) ends the use when the target type cannot be read; explore targeting uses 0;
+    /// PartyTactics skips absent cells.
     target_type: Int "TargetType" 0x0F642429, absent by reader;
     /// UseAbilityStart (0x00743F50) ends the use when its range row cannot be read.
     range: Int "Range" 0x81F2A384, absent by reader;
@@ -78,19 +81,31 @@ table! { abi_base = 1 {
     prereq_attribute: Int "PrereqAttribute" 0xB15C2B51, absent 0;
     /// The availability check (0x0071BEF0) uses 0 for a missing required value.
     prereq_att_value: Int "PrereqAttValue" 0x7CFE85D1, absent 0;
-    /// GuiAbilityRecords::Find (0x0062C871) and AbilityChains::Build (0x0062E050) require the cell; quickbar/explore use 0.
+    /// GuiAbilityRecords::Find (0x0062C871), AbilityChains::Build (0x0062E050), and PartyTactics require the cell;
+    /// quickbar/explore use 0.
     use_type: Int "UseType" 0xACEFC4C2, absent by reader;
     /// The modes in which the chain node is shown. The chain walker uses mask 7 where absent.
     show_in_char_gen: Int "ShowInCharGen", absent 7;
-    /// The chain node's icon. A missing cell gives an empty icon name.
-    icon: Text "Icon", absent "";
+    /// The ability's icon name; empty where absent (`Notifications::AddUberAbilityAlert` 0x006291C0).
+    icon: Text "Icon" 0xBCDDB871, absent "";
     /// Whether explore targeting may choose a target automatically. Defaults to false.
     auto_target: Int "AutoTarget", absent 0;
     /// The use event to dispatch. A missing cell gives 0, so ordinary ability use continues.
     process_with_event: Int "ProcessWithEvent", absent 0;
+    /// The talk table's string of the ability's name; 0 where absent (`GuiAbilityRecords::Find` 0x0062C730 at
+    /// 0x0062CA5B, `Notifications::AddUberAbilityAlert` 0x006291C0).
+    name_str_ref: Int "NameStrRef" 0x3273F70D, absent 0;
+    /// Whether the ability is shown on the tactics screen; 0 where absent, hidden (`PartyTactics::ListItems`
+    /// 0x007AF6C0, `ListAbilities` 0x007AED50, `ListModalAbilities` 0x007AEF50).
+    show_in_tactics: Int "ShowInTactics" 0x50A30845, absent 0;
 } }
 
 /// Row ids in order, stopping if a row has no id, as in `AbilityChains::Build` 0x0062E050.
 pub fn ordered_ids(tables: &dyn Data) -> impl Iterator<Item = i32> + '_ {
     (0..tables.m2da_rows(ID, "").unwrap_or(0)).map_while(|index| tables.m2da_row_id(ID, index, ""))
+}
+
+/// Whether the table is there (`GdaStore::FindTable(1)`).
+pub fn present(tables: &dyn Data) -> bool {
+    super::present(tables, ID)
 }

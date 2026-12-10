@@ -24,16 +24,16 @@ pub use update::{CODEX_UPDATED_EVENT, CodexAlert, CodexUpdate, update_codex_entr
 
 /// The plot types table (`GdaStore::FindTable(0x6C)` at 0x006F69EF) whose rows the journal's constructor makes codex
 /// groups of.
-pub const CODEX_GROUP_TABLE: i32 = 0x6C;
+pub const CODEX_GROUP_TABLE: i32 = crate::tables::plottypes::ID;
 
 /// The plot types column (hash 0xEB84EE4D, `PUSH` at 0x006F6A30) whose non-zero cell makes a row a codex group (`CMP
 /// dword ptr [ESP + 0x1c], 0x0` at 0x006F6A54): the one `Plots::IsCodexType` reads by a row's ID (`PUSH` at
 /// 0x0075BCD8), IsCodex.
-pub const CODEX_GROUP_SET_COLUMN: u32 = 0xEB84_EE4D;
+pub const CODEX_GROUP_SET_COLUMN: u32 = crate::tables::column_hash("IsCodex");
 
-/// The plot types column (hash 0xA4227C06, `PUSH` at 0x006F6A46; its name unread) holding a codex group's name's string
-/// id (the LocString made of it at 0x006F6A80).
-pub const CODEX_GROUP_NAME_COLUMN: u32 = 0xA422_7C06;
+/// The plot types column (hash 0xA4227C06, `PUSH` at 0x006F6A46, `GUILabel`) holding a codex group's name's string id
+/// (the LocString made of it at 0x006F6A80).
+pub const CODEX_GROUP_NAME_COLUMN: u32 = crate::tables::column_hash("GUILabel");
 
 /// The journal's codex.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -150,15 +150,13 @@ impl Codex {
     }
 
     /// The journal's codex sections from the plot types table as the host's data has it ([`Codex::journal`] over each
-    /// row, by index, its two cells read through the column hashes); no sections without data.
+    /// row, by index); no sections without data.
     pub fn from_plot_types(data: &dyn crate::world::game::Data) -> Self {
-        let rows = data.m2da_rows(CODEX_GROUP_TABLE, "").unwrap_or(0);
-        Self::journal((0..rows).map(|index| {
-            let row = data.m2da_row_id(CODEX_GROUP_TABLE, index, "").unwrap_or(index);
-            let cell = |column: u32| data.m2da_int_hashed(CODEX_GROUP_TABLE, column as i32, row);
+        use crate::tables::plottypes;
+        Self::journal(plottypes::row_ids_or_index(data).into_iter().map(|row| {
             (
-                cell(CODEX_GROUP_SET_COLUMN),
-                cell(CODEX_GROUP_NAME_COLUMN).map(|n| n as u32),
+                plottypes::is_codex(data, row),
+                plottypes::gui_label(data, row).map(|n| n as u32),
             )
         }))
     }

@@ -15,7 +15,7 @@
 //! as depletables from 1 and 0, every other own and heroic id an unbounded attribute, every party-wide id an unbounded
 //! simple one ([`Definitions::without_tables`]).
 
-use crate::tables::{TABLE_HEROIC, TABLE_HEROIC_PARTY, TABLE_PROPERTIES};
+use crate::tables::{heroicpartystats, heroicstats, properties};
 use std::collections::HashMap;
 
 use super::property::{Kind, Property, Regeneration};
@@ -207,34 +207,77 @@ fn as_template_leaves_them(created: Vec<Option<Property>>) -> Vec<Option<Propert
     set.into_own()
 }
 
+/// Typed readers for one property-definitions table (`properties`, `heroicstats`, or `heroicpartystats`).
+struct DefinitionsTable {
+    row_ids: fn(&dyn Data) -> Vec<i32>,
+    type_: fn(&dyn Data, i32) -> String,
+    min: fn(&dyn Data, i32) -> f32,
+    max: fn(&dyn Data, i32) -> f32,
+    engine_link: fn(&dyn Data, i32) -> i32,
+    regen: Option<(fn(&dyn Data, i32) -> i32, fn(&dyn Data, i32) -> i32)>,
+}
+
+const PROPERTIES_TABLE: DefinitionsTable = DefinitionsTable {
+    row_ids: properties::row_ids_or_index,
+    type_: properties::type_,
+    min: properties::min,
+    max: |data, id| properties::max(data, id).unwrap_or(f32::MAX),
+    engine_link: properties::engine_link,
+    regen: Some((properties::non_combat_effect, properties::combat_effect)),
+};
+
+const HEROIC_TABLE: DefinitionsTable = DefinitionsTable {
+    row_ids: heroicstats::row_ids_or_index,
+    type_: heroicstats::type_,
+    min: heroicstats::min,
+    max: heroicstats::max,
+    engine_link: heroicstats::engine_link,
+    regen: None,
+};
+
+const HEROIC_PARTY_TABLE: DefinitionsTable = DefinitionsTable {
+    row_ids: heroicpartystats::row_ids_or_index,
+    type_: heroicpartystats::type_,
+    min: heroicpartystats::min,
+    max: heroicpartystats::max,
+    engine_link: heroicpartystats::engine_link,
+    regen: None,
+};
+
 /// The property `CreatureProperty::Create` (0x00796230) makes of a definitions table's row and `SetLimitsFromRow`
 /// (0x0079C390) limits: its `Type` string giving the class (any other string, an empty cell too, a simple one), its
-/// `EngineLink`, its Min and Max, and where `regenerates`, its NonCombatEffect and CombatEffect (both 0 leaves the
-/// constructor's 0, 0x0079CA4E).
-pub(super) fn made_row(data: &dyn Data, table: i32, id: i32, regenerates: bool) -> Row {
-    let kind = match data.m2da_string(table, "Type", id, "").as_deref() {
-        Some(s) if s.eq_ignore_ascii_case("DEPLETABLE") => Kind::Depletable,
-        Some(s) if s.eq_ignore_ascii_case("ATTRIBUTE") => Kind::Attribute,
-        Some(s) if s.eq_ignore_ascii_case("DERIVED") => Kind::Derived,
-        _ => Kind::Simple,
+/// `EngineLink`, its Min and Max, and where `table.regen` is present, its NonCombatEffect and CombatEffect (both 0
+/// leaves the constructor's 0, 0x0079CA4E).
+fn made_row(data: &dyn Data, table: &DefinitionsTable, id: i32) -> Row {
+    let type_name = (table.type_)(data, id);
+    let kind = if type_name.eq_ignore_ascii_case("DEPLETABLE") {
+        Kind::Depletable
+    } else if type_name.eq_ignore_ascii_case("ATTRIBUTE") {
+        Kind::Attribute
+    } else if type_name.eq_ignore_ascii_case("DERIVED") {
+        Kind::Derived
+    } else {
+        Kind::Simple
     };
-    let int = |column| data.m2da_int(table, column, id, "").unwrap_or(0);
+    let (regen, regen_combat) = match table.regen {
+        Some((non_combat, combat)) => (non_combat(data, id), combat(data, id)),
+        None => (0, 0),
+    };
     Row {
         kind,
-        min: data.m2da_float(table, "Min", id, "").unwrap_or(f32::MIN),
-        max: data.m2da_float(table, "Max", id, "").unwrap_or(f32::MAX),
-        link: int("EngineLink"),
-        regen: if regenerates { int("NonCombatEffect") } else { 0 },
-        regen_combat: if regenerates { int("CombatEffect") } else { 0 },
+        min: (table.min)(data, id),
+        max: (table.max)(data, id),
+        link: (table.engine_link)(data, id),
+        regen,
+        regen_combat,
     }
 }
 
 /// A row for each of a table's rows up to its row count, at `first` plus the row's index: the order `Create` pushes
 /// them in (0x007965CC, 0x007967C2, 0x007968CC), a row's cells read by its ID.
-fn read_rows(data: &dyn Data, table: i32, first: i32, regenerates: bool, rows: &mut Rows) {
-    for index in 0..data.m2da_rows(table, "").unwrap_or(0) {
-        let id = data.m2da_row_id(table, index, "").unwrap_or(index);
-        rows.insert(first + index, made_row(data, table, id, regenerates));
+fn read_rows(data: &dyn Data, table: &DefinitionsTable, first: i32, rows: &mut Rows) {
+    for (index, id) in (table.row_ids)(data).into_iter().enumerate() {
+        rows.insert(first + index as i32, made_row(data, table, id));
     }
 }
 
@@ -242,8 +285,8 @@ fn read_rows(data: &dyn Data, table: i32, first: i32, regenerates: bool, rows: &
 /// 0x10D loop from 0x00796720).
 pub(super) fn read_creature_rows(data: &dyn Data) -> Rows {
     let mut rows = Rows::new();
-    read_rows(data, TABLE_PROPERTIES, List::Own.first_id(), true, &mut rows);
-    read_rows(data, TABLE_HEROIC, List::Heroic.first_id(), false, &mut rows);
+    read_rows(data, &PROPERTIES_TABLE, List::Own.first_id(), &mut rows);
+    read_rows(data, &HEROIC_TABLE, List::Heroic.first_id(), &mut rows);
     rows
 }
 
@@ -251,6 +294,6 @@ pub(super) fn read_creature_rows(data: &dyn Data) -> Rows {
 /// [ESP+0xA4], 1` at 0x00796809).
 pub(super) fn read_party_rows(data: &dyn Data) -> Rows {
     let mut rows = Rows::new();
-    read_rows(data, TABLE_HEROIC_PARTY, List::Party.first_id(), false, &mut rows);
+    read_rows(data, &HEROIC_PARTY_TABLE, List::Party.first_id(), &mut rows);
     rows
 }

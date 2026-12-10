@@ -159,15 +159,15 @@ pub(crate) fn get_nearest_objects(
 /// an abi_base row: `GuiAbilityRecords::Find` (0x0062C730) reads each field of it from table 1 by column hash (GUIType
 /// 0xDE32796D into +0x1B8 at 0x0062C97D).
 pub(crate) fn alert_ability_given(world: &mut World, tables: &dyn Data, creature: u32, ability: i32, kind: i32) {
-    let d = tables;
-    let Some(ability_type) = d.m2da_int(1, "AbilityType", ability, "") else {
+    use crate::tables::abi_base;
+    let Some(ability_type) = abi_base::ability_type(tables, ability) else {
         return;
     };
-    if d.m2da_int(1, "GUIType", ability, "") == Some(GUI_TYPE_HIDDEN) {
+    if abi_base::gui_type(tables, ability) == GUI_TYPE_HIDDEN {
         return;
     }
-    let name = d.m2da_int(1, "NameStrRef", ability, "").unwrap_or(0);
-    let icon = d.m2da_string(1, "Icon", ability, "").unwrap_or_default();
+    let name = abi_base::name_str_ref(tables, ability);
+    let icon = abi_base::icon(tables, ability);
     world.tell(crate::gui::AlertRequest::UberAbility {
         creature,
         ability,

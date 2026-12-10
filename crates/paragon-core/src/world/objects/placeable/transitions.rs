@@ -9,9 +9,6 @@ use crate::world::objects::walk_patch::PatchWrite;
 use crate::world::objects::{door, placeables};
 use crate::world::state::object::ObjectType;
 
-/// The rules' table of placeable types, `placeable_types` (93).
-const PLACEABLE_TYPES: i32 = 93;
-
 /// How long after its last animation ends a dead placeable of a type removed when dead is destroyed (the 3000 ms
 /// `ForScript_DestroyObject` is given at 0x0074D234), in milliseconds.
 const DEAD_REMOVAL_DELAY_MS: i32 = 3000;
@@ -48,9 +45,7 @@ pub fn action_unless_plot(standing: Option<&crate::world::state::standing::Stand
 /// Whether a placeable's type is removed once it is dead (`IsRemovedWhenDead` 0x0074D1B0:
 /// `placeable_types.RemoveWhenDead`).
 pub(crate) fn removed_when_dead(data: &dyn Data, appearance: i32) -> bool {
-    data.m2da_int(PLACEABLE_TYPES, "RemoveWhenDead", appearance, "")
-        .unwrap_or(0)
-        != 0
+    crate::tables::placeable_types::remove_when_dead(data, appearance) != 0
 }
 
 /// `CCPlaceable::IsUsableNow` (slot 0x194, 0x00750F90): interactive (an absent byte reads as interactive) and no

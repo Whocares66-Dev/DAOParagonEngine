@@ -15,6 +15,7 @@ table! { anim_base = 0 {
     state: Int "State" 0xE991BD51, absent -1;
     /// The fallback animation. `GdaTables::GetAnimReplacement` 0x005CA6E0 returns 0 for a missing cell.
     replacement: Int "Replacement" 0xC47761F2, absent 0;
-    /// The flags read by `GdaTables::AnimTypeHasFlag` 0x005CA610. A missing cell provides no flags.
+    /// Bitflags of the animation row (bit 0 looping, bit 2 look request); 0 where absent (`GdaTables::AnimTypeHasFlag`
+    /// 0x005CA610 returns false where absent or no bit matches).
     type_: Int "Type" 0x12A02374, absent 0;
 } }

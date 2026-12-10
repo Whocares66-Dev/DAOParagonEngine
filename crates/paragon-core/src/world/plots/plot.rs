@@ -28,7 +28,7 @@ pub const JOB_BOARD_TYPE: i32 = 12;
 pub const PLOT_GROUP_TYPE: i32 = 14;
 
 /// The `plottypes` table's m2da_base number (`GdaStore::FindTable(0x6C)`).
-pub const PLOT_TYPES: i32 = 108;
+pub const PLOT_TYPES: i32 = crate::tables::plottypes::ID;
 
 /// The plot resources' extension: what `LoadPlotResources` (0x0075DB80) lists (L"PLO") and appends to a plot's resref
 /// before comparing it with a resource's name (L".plo", 0x0075DE9A).
@@ -158,17 +158,11 @@ impl StoredFlags {
 /// Whether plots of this entry type are codex articles (`Plots::IsCodexType` 0x0075BCB0: plottypes' IsCodex cell
 /// non-zero).
 pub fn is_codex_type(data: &dyn Data, entry_type: i32) -> bool {
-    plot_type_cell_set(data, "IsCodex", entry_type)
+    crate::tables::plottypes::is_codex(data, entry_type).is_some_and(|n| n != 0)
 }
 
 /// Whether plots of this entry type are tutorial pages (`Plots::IsTutorialType` 0x0075BCF0: plottypes' IsTutorial cell
 /// non-zero).
 pub fn is_tutorial_type(data: &dyn Data, entry_type: i32) -> bool {
-    plot_type_cell_set(data, "IsTutorial", entry_type)
-}
-
-/// Whether the entry type's plottypes cell of `column` is non-zero; false where the host has no such cell.
-fn plot_type_cell_set(data: &dyn Data, column: &str, entry_type: i32) -> bool {
-    data.m2da_int(PLOT_TYPES, column, entry_type, "")
-        .is_some_and(|n| n != 0)
+    crate::tables::plottypes::is_tutorial(data, entry_type) != 0
 }

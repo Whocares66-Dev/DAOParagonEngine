@@ -98,10 +98,12 @@ pub mod bitm_base;
 pub mod by_script;
 pub mod cla_data;
 pub mod commands;
+pub mod commandtypes;
 pub mod crafting_recipe_types;
 pub mod crafting_recipes;
 pub mod deathhints;
 pub mod effects;
+pub mod engineevents;
 pub mod equipmentlayout;
 pub mod exptable;
 pub mod globals;
@@ -132,6 +134,8 @@ pub mod passive_abilities;
 pub mod persistent;
 pub mod placeable_interactions;
 pub mod placeable_types;
+pub mod plotactiondefines;
+pub mod plottypes;
 pub mod post_game_save;
 pub mod prj_base;
 pub mod properties;
@@ -151,19 +155,20 @@ pub mod synclargecreatures3;
 pub mod synclargecreatures4;
 pub mod synclargecreatures5;
 pub mod syncplaceableanimations;
+pub mod tacticsbaseconditions;
+pub mod tacticsconditions;
+pub mod tacticstargettypes;
 pub mod ts_material;
 pub mod unsyncdeathanimations;
+pub mod vfx_base;
 
 pub use anim_base::ID as TABLE_ANIMATIONS;
 pub use bitm_base::ID as TABLE_ITEMS;
 pub use effects::ID as TABLE_EFFECTS;
+pub use heroicpartystats::ID as TABLE_HEROIC_PARTY;
+pub use heroicstats::ID as TABLE_HEROIC;
 pub use properties::ID as TABLE_PROPERTIES;
-
 pub use ranges::ID as TABLE_RANGES;
-/// `HeroicStats`'s m2da_base id (0x007B9E56).
-pub const TABLE_HEROIC: i32 = 269;
-/// `HeroicPartyStats`'s m2da_base id (0x007BA070).
-pub const TABLE_HEROIC_PARTY: i32 = 270;
 
 /// Every declared column, a table's at a time.
 pub const ALL: &[&[Column]] = &[
@@ -177,10 +182,12 @@ pub const ALL: &[&[Column]] = &[
     bitm_base::COLUMNS,
     cla_data::COLUMNS,
     commands::COLUMNS,
+    commandtypes::COLUMNS,
     crafting_recipe_types::COLUMNS,
     crafting_recipes::COLUMNS,
     deathhints::COLUMNS,
     effects::COLUMNS,
+    engineevents::COLUMNS,
     equipmentlayout::COLUMNS,
     exptable::COLUMNS,
     globals::COLUMNS,
@@ -211,6 +218,8 @@ pub const ALL: &[&[Column]] = &[
     persistent::COLUMNS,
     placeable_interactions::COLUMNS,
     placeable_types::COLUMNS,
+    plotactiondefines::COLUMNS,
+    plottypes::COLUMNS,
     post_game_save::COLUMNS,
     prj_base::COLUMNS,
     properties::COLUMNS,
@@ -229,8 +238,12 @@ pub const ALL: &[&[Column]] = &[
     synclargecreatures4::COLUMNS,
     synclargecreatures5::COLUMNS,
     syncplaceableanimations::COLUMNS,
+    tacticsbaseconditions::COLUMNS,
+    tacticsconditions::COLUMNS,
+    tacticstargettypes::COLUMNS,
     ts_material::COLUMNS,
     unsyncdeathanimations::COLUMNS,
+    vfx_base::COLUMNS,
 ];
 
 /// The clip columns of an interaction's table (syncplaceableanimations, synccreatureanimations), as
@@ -402,6 +415,15 @@ fn heroic_stat_ids(tables: &dyn Data, table: i32) -> impl Iterator<Item = i32> +
         *id = tables.m2da_row_id(table, index, "").unwrap_or(*id);
         Some(*id)
     })
+}
+
+/// A table's row ids in index order (`m2da_rows`, then `m2da_row_id` of each index, falling back to the index itself
+/// where `m2da_row_id` answers none); empty where there is no such table.
+fn row_ids_or_index(tables: &dyn Data, table: i32) -> Vec<i32> {
+    let count = tables.m2da_rows(table, "").unwrap_or(0);
+    (0..count)
+        .map(|i| tables.m2da_row_id(table, i, "").unwrap_or(i))
+        .collect()
 }
 
 /// Whether a table is there, as `GdaStore::FindTable` 0x004DF580 finds one by its id.

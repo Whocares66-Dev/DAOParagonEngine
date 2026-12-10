@@ -42,7 +42,7 @@ pub(crate) fn object_field_word(world: &World, o: u32, key: &str, default: i32) 
 /// 0x5F75A070, a float) at the row of the placeable's Appearance (+0x4F0). Only the core's Ballista 2 row gives one
 /// (20); a placeable told to turn with none takes its angle at once.
 pub(crate) fn turn_rate(data: &dyn Data, appearance: i32) -> f32 {
-    data.m2da_float(93, "TurnRate", appearance, "").unwrap_or(0.0)
+    crate::tables::placeable_types::turn_rate(data, appearance)
 }
 
 /// `CCPlaceable::ForScript_SetLocName` (0x0074CFC0, the placeable's vtable slot 0x130): the placeable's name takes the

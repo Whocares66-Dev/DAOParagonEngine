@@ -31,7 +31,7 @@ fn ability_radius(tables: &dyn Data, ability: i32) -> f32 {
     } else {
         abi_base::aoe_param1(tables, ability)
     };
-    if abi_base::aoe_type(tables, ability) == 1 {
+    if abi_base::aoe_type(tables, ability) == Some(1) {
         radius * 2.0
     } else {
         radius

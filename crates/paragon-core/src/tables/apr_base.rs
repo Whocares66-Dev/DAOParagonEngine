@@ -91,4 +91,15 @@ table! { apr_base = 2 {
     disabled_armor_sounds: Bool "Disabled_Armor_Sounds" via file, absent false;
     /// `SetSoundMaterials` 0x006A0910 starts the armour sound material at 0.
     sound_default_armor: Int "Sound_Default_Armor" via file, absent 0;
+    /// Whether the appearance can bleed; 1 where absent (`CCCreature::CanBleed` 0x006A3A30).
+    b_can_bleed: Int "BCanBleed" 0x423AD260, absent 1;
+    /// Whether the appearance has turn attacks; false where absent (`CCCreature::GetAppearanceHasTurnAttacks`
+    /// 0x006A8AA0).
+    has_turn_attacks: Bool "HasTurnAttacks" 0xB0EAC96B, absent false;
+    /// The sound set a creature takes when rebuilt into an appearance other than its own (`CCCreature::BuildModel`
+    /// 0x006BDC70 at 0x006BE063): leaves the sound set unchanged where absent, so it answers none where absent.
+    default_sound_set: Text "Default_Sound_Set" 0x1F6B90F1, absent by reader;
+    /// The body bag model for a creature of this appearance; empty where absent, falling back to `PLC_BonePile_01_0`
+    /// (`CCPlaceable::GetBodyBagModelName` 0x0074CB80).
+    corpse_model: Text "CorpseModel" 0xCE39BFCD, absent "";
 } }

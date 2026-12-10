@@ -44,16 +44,12 @@ fn holds_effect_of_type(world: &crate::world::World, creature: u32, kind: i32) -
 /// `CCCreature::CanBleed` (0x006A3A30): apr_base's `BCanBleed` of the appearance (hash 0x423AD260, 1 where the cell is
 /// absent); the decapitation's blood (`OnAnimEventDecapitateVFX` 0x006A5C10) and the second caller 0x006A6327 ask it.
 pub fn can_bleed(data: &dyn crate::world::game::Data, appearance: i32) -> bool {
-    data.m2da_int(crate::TABLE_APPEARANCE, "BCanBleed", appearance, "")
-        .unwrap_or(1)
-        != 0
+    crate::tables::apr_base::b_can_bleed(data, appearance) != 0
 }
 
 /// `CCCreature::GetAppearanceHasTurnAttacks` (0x006A8AA0): apr_base's `HasTurnAttacks` (hash 0xB0EAC96B), which
 /// `AttackPrepare` (0x007A6150, at 0x007A62C4) tests before it turns a creature toward a target well off its facing.
 /// Its caller is `combat::attack::turn_attack_wanted`.
 pub fn appearance_has_turn_attacks(data: &dyn crate::world::game::Data, appearance: i32) -> bool {
-    data.m2da_int(crate::TABLE_APPEARANCE, "HasTurnAttacks", appearance, "")
-        .unwrap_or(0)
-        != 0
+    crate::tables::apr_base::has_turn_attacks(data, appearance)
 }
