@@ -6,7 +6,6 @@
 use super::*;
 use crate::ai::movement::Motion;
 use crate::ai::movement::creature_stamps::StampSync;
-use crate::ai::movement::path_search::{RECORD_MARGIN, get_stamp_record_size};
 use crate::ai::pathfinding::CreatureStamp;
 
 /// An ordinary creature's core kind.
@@ -249,12 +248,12 @@ fn placing_again_lifts_the_old_stamp_first_and_starts_a_fresh_record() {
     assert_eq!((g.kind(14, 14), g.ring_of(14, 14), g.ring_of(14, 15)), (LIFTED, 1, 1));
     g.place_creature(1, middle);
     assert_eq!((g.kind(14, 14), g.ring_of(14, 14)), (STANDING, 0));
-    // A record SetRadius filled is spent by the lift before the new stamp: another creature's core under it survives.
+    // Resizing via SetRadius before moving onto another creature's cell does not corrupt its core on the next lift.
     let mut g = ones();
     let shared = at(5.25, 5.25, HUMAN);
     g.place_creature(2, shared);
     g.place_creature(1, at(8.25, 8.25, HUMAN));
-    g.set_radius(1, OGRE);
+    assert!(g.set_radius(1, OGRE));
     g.place_creature(1, shared);
     g.lift_creature(1);
     assert_eq!(g.kind(10, 10), STANDING, "creature 2's core");
@@ -454,13 +453,14 @@ fn a_lift_takes_the_stamp_back_as_it_was_placed() {
     let placed = cell_bytes(&g);
     g.lift_creature(1);
     assert_eq!((cell_bytes(&g), g.creature_stamp(2)), (placed, Some(&middle)));
-    // At the radius placed: a mark 1.5 m east, past a human's reach and within an ogre's, is left after a growth.
+    // Growing into a standing mark 1.5 m east (past a human's reach and within an ogre's) skips that kind-6 cell and
+    // leaves it untouched on lift.
     let mut g = ones();
     let far = 10 * 20 + 13;
     set_byte(&mut g, far, (1 << RING_SHIFT) | STANDING);
     let before = cell_bytes(&g);
     g.place_creature(1, middle);
-    g.set_radius(1, OGRE);
+    assert!(g.set_radius(1, OGRE));
     g.lift_creature(1);
     assert_eq!(cell_bytes(&g), before);
     // A core made a wall since is not taken back; a counter cleared since does not wrap; a kind 3 core comes back 1.
@@ -478,92 +478,136 @@ fn a_lift_takes_the_stamp_back_as_it_was_placed() {
     assert_eq!(g.kind(10, 10), LIFTED, "kind 1 whatever the cell was");
 }
 
-/// Whether creature 1's next lift takes back the whole circle: creature 2 stands first on the cell creature 1 is placed
-/// on, so creature 1's own record leaves that kind-6 cell and only a whole record takes it back. `before` SetRadius
-/// calls run between the first and the placing, `after` between the placing and the lift.
-fn lift_is_whole(first: f32, before: &[f32], after: &[f32]) -> bool {
-    let mut g = ones();
-    let middle = at(5.25, 5.25, 0.0);
-    g.place_creature(2, middle);
-    g.set_radius(1, first);
-    for &ps in before {
-        g.set_radius(1, ps);
-    }
-    g.place_creature(1, middle);
-    for &ps in after {
-        g.set_radius(1, ps);
-    }
-    g.lift_creature(1);
-    g.kind(10, 10) == LIFTED
-}
+/// Shipped apr_base PerSpace of a Poisonous/Corrupted Spider (rows 59/57, shapechange 17008).
+const SPIDER: f32 = 0.7;
+/// Shipped apr_base PerSpace of a Black Bear (row 9, shapechange 17010).
+const BEAR: f32 = 1.0;
 
-/// A PersonalSpace a little over a human's whose record is the human's 4 bytes.
-const SAME_RECORD: f32 = 0.4;
-/// A PersonalSpace whose record is a byte more, 5.
-const ONE_BYTE_MORE: f32 = 0.5;
-
-/// When a placed stamp's record grows, the walk grid shall make its next lift take back the whole circle, another's
-/// core included. [SetRadius 0x00A62730: the record of the radius + 1.0 (FADD 0x00A62754, CALL 0x00A62766), never
-/// shrunk (JLE 0x00A62776), filled 0x00A6277D-0x00A627AE; #458]
+/// When a placed creature's `PersonalSpace` grows or shrinks, `set_radius` shall cleanly lift its old footprint and
+/// re-stamp at the new radius without corrupting any overlapping or adjacent creature's core or ring cells; an
+/// unplaced creature or an unchanged `PersonalSpace` shall be a no-op. [Fixes vanilla `MovementPath::SetRadius`
+/// 0x00A62730 bug (#458), which freed the old bit-record without lifting and filled the new buffer with 0xFF.]
 #[test]
-fn a_grown_record_makes_the_next_lift_whole() {
-    struct Case {
-        name: &'static str,
-        first: f32,
-        before: &'static [f32],
-        after: &'static [f32],
-        whole: bool,
-    }
+fn set_radius_lifts_and_restamps_cleanly_without_corrupting_neighbors() {
+    // Overlapping neighbor at the exact same cell: no sequence of grows or shrinks ever wipes creature 2's kind-6 core
+    // or ring counters, neither on set_radius nor on the subsequent lift.
+    let middle = at(5.25, 5.25, HUMAN);
+    let mut neighbor_only = ones();
+    neighbor_only.place_creature(2, middle);
+    let neighbor_bytes = cell_bytes(&neighbor_only);
 
-    let record_of = |ps: f32| get_stamp_record_size(Some(&ones_of(4)), at(0.0, 0.0, ps).radius() + RECORD_MARGIN);
-    assert_eq!(
-        (record_of(HUMAN), record_of(SAME_RECORD), record_of(ONE_BYTE_MORE)),
-        (4, 4, 5)
-    );
-    #[rustfmt::skip]
-    let cases = [
-        Case { name: "no growth", first: HUMAN, before: &[], after: &[], whole: false },
-        Case { name: "an ogre after placing", first: HUMAN, before: &[], after: &[OGRE], whole: true },
-        Case { name: "as many bytes: no growth", first: HUMAN, before: &[], after: &[SAME_RECORD], whole: false },
-        Case { name: "a byte more: a growth", first: HUMAN, before: &[], after: &[ONE_BYTE_MORE], whole: true },
-        Case { name: "smaller: never shrunk", first: OGRE, before: &[], after: &[HUMAN], whole: false },
-        Case { name: "back up to the big one: no growth", first: OGRE, before: &[HUMAN], after: &[OGRE], whole: false },
-        Case { name: "the grown size kept: the same again no growth", first: HUMAN, before: &[OGRE], after: &[OGRE], whole: false },
-        Case { name: "grown then past it", first: HUMAN, before: &[ONE_BYTE_MORE], after: &[OGRE], whole: true },
-        Case { name: "a growth with no stamp placed fills nothing", first: HUMAN, before: &[OGRE], after: &[], whole: false },
+    let sequences: &[(&str, &[f32], &[f32])] = &[
+        ("no change", &[], &[]),
+        ("human to spider to bear to ogre", &[], &[SPIDER, BEAR, OGRE]),
+        ("record-size boundary 0.4 then 0.5", &[], &[0.4, 0.5]),
+        ("grow then shrink back to human", &[], &[BEAR, HUMAN]),
+        ("ogre shrunk to human then grown back", &[OGRE], &[HUMAN, OGRE]),
+        (
+            "multiple grows before and after placing",
+            &[0.5, BEAR],
+            &[OGRE, HUMAN, SPIDER],
+        ),
     ];
-    for case in cases {
+    for &(name, before, after) in sequences {
+        let mut g = ones();
+        g.place_creature(2, middle);
+        for &ps in before {
+            assert!(!g.set_radius(1, ps), "{name}: unplaced set_radius must be a no-op");
+        }
+        g.place_creature(1, middle);
+        let mut current = HUMAN;
+        for &ps in after {
+            let changed = g.set_radius(1, ps);
+            assert_eq!(changed, ps != current, "{name}: set_radius({ps})");
+            current = ps;
+            assert_eq!(
+                g.creature_stamp(1),
+                Some(&at(5.25, 5.25, ps)),
+                "{name}: stamp updated to {ps}"
+            );
+            assert_eq!(g.kind(10, 10), STANDING, "{name}: creature 2's core intact after {ps}");
+        }
+        g.lift_creature(1);
         assert_eq!(
-            lift_is_whole(case.first, case.before, case.after),
-            case.whole,
-            "{}",
-            case.name
+            cell_bytes(&g),
+            neighbor_bytes,
+            "{name}: lifting creature 1 restores grid to creature 2 alone"
         );
     }
-    // Over a skipped core: left by a plain lift, taken back after a growth.
-    for grows in [false, true] {
-        let mut g = ones();
-        let middle = at(5.25, 5.25, 0.0);
-        g.place_creature(1, middle);
-        g.place_creature(2, middle);
-        if grows {
-            g.set_radius(2, OGRE);
-        }
-        g.lift_creature(2);
-        assert_eq!(g.kind(10, 10), if grows { LIFTED } else { STANDING }, "grows {grows}");
-    }
-    // SetRadius places nothing and moves no stamp.
+
+    // Adjacent neighbor whose core (10, 11) lies outside creature 1's human core (10, 10) but inside its grown bear/ogre
+    // core, with overlapping rings: growing expands creature 1's footprint while skipping creature 2's core, shrinking
+    // removes the extra cells cleanly (no stale footprint), and lifting restores creature 2's exact bytes.
+    let neighbor_pos = at(5.75, 5.25, HUMAN);
+    let mut expected_neighbor = ones();
+    expected_neighbor.place_creature(2, neighbor_pos);
+    let expected_neighbor_bytes = cell_bytes(&expected_neighbor);
+
     let mut g = ones();
-    let before = cell_bytes(&g);
-    g.set_radius(1, OGRE);
-    assert_eq!((cell_bytes(&g), g.creature_stamp(1)), (before, None));
+    g.place_creature(2, neighbor_pos);
+    g.place_creature(1, at(5.25, 5.25, HUMAN));
+    let human_pair_bytes = cell_bytes(&g);
+    assert_eq!(g.kind(10, 11), STANDING, "neighbor core stamped");
+    assert_eq!(g.kind(10, 9), LIFTED, "west cell is not in human core");
+
+    // Grow Human -> Ogre: west cell (10, 9) becomes kind-6 core, neighbor core (10, 11) stays kind-6.
+    assert!(g.set_radius(1, OGRE));
+    assert_eq!(g.creature_stamp(1), Some(&at(5.25, 5.25, OGRE)));
+    assert_eq!(g.kind(10, 9), STANDING, "ogre core expands west");
+    assert_eq!(g.kind(10, 11), STANDING, "neighbor core preserved on growth");
+    assert!(of_kind(&g, STANDING) > 2, "ogre stamps more core cells");
+
+    // Shrink Ogre -> Human: extra ogre cells are cleared, grid matches original human pair byte-for-byte.
+    assert!(g.set_radius(1, HUMAN));
+    assert_eq!(g.creature_stamp(1), Some(&at(5.25, 5.25, HUMAN)));
+    assert_eq!(g.kind(10, 9), LIFTED, "stale ogre core cell cleared on shrink");
+    assert_eq!(
+        cell_bytes(&g),
+        human_pair_bytes,
+        "shrinking back matches original two-human grid byte-for-byte"
+    );
+
+    // Grow again to Bear then lift creature 1: neighbor's cells are completely intact.
+    assert!(g.set_radius(1, BEAR));
+    g.lift_creature(1);
+    assert_eq!(
+        cell_bytes(&g),
+        expected_neighbor_bytes,
+        "lifting after growth leaves adjacent neighbor untouched"
+    );
+
+    // Unplaced creature: set_radius places nothing; unchanged PersonalSpace on a placed creature is a no-op.
+    let mut g = ones();
+    let empty = cell_bytes(&g);
+    assert!(!g.set_radius(1, OGRE));
+    assert_eq!((cell_bytes(&g), g.creature_stamp(1)), (empty, None));
     g.place_creature(1, at(5.0, 5.0, HUMAN));
     let placed = cell_bytes(&g);
-    g.set_radius(1, HUMAN * 4.0);
+    assert!(!g.set_radius(1, HUMAN));
     assert_eq!(
         (cell_bytes(&g), g.creature_stamp(1)),
         (placed, Some(&at(5.0, 5.0, HUMAN)))
     );
+
+    // Growing and shrinking preserve soft and ghost flags and match a fresh placement at the new PersonalSpace.
+    for base in [soft(at(5.25, 5.25, HUMAN)), ghost(at(5.25, 5.25, HUMAN))] {
+        let mut g = ones();
+        g.place_creature(1, base);
+        assert!(g.set_radius(1, BEAR));
+        let want = CreatureStamp {
+            personal_space: BEAR,
+            ..base
+        };
+        let mut fresh = ones();
+        fresh.place_creature(1, want);
+        assert_eq!(g.creature_stamp(1), Some(&want));
+        assert_eq!(cell_bytes(&g), cell_bytes(&fresh));
+        assert!(g.set_radius(1, HUMAN));
+        let mut fresh_back = ones();
+        fresh_back.place_creature(1, base);
+        assert_eq!(g.creature_stamp(1), Some(&base));
+        assert_eq!(cell_bytes(&g), cell_bytes(&fresh_back));
+    }
 }
 
 /// When a creature's movement path is set up, the creature's movement shall make its stamp radius 0.6 x PersonalSpace,
@@ -819,4 +863,87 @@ fn open_item_w3_a_corpse_of_decay_behaviour_2_keeps_its_stamp_until_it_moves() {
         sync_drawn(&mut sync, &mut w, area, &data, &[c]);
         assert_eq!(stamp_of(&w, area, c).is_some(), case.kept, "{}", case.name);
     }
+}
+
+/// Open item W3 / #458: when a standing creature shapeshifts (e.g. Human -> Black Bear -> Human) next to another
+/// stamped creature, `StampSync` shall cleanly lift its old footprint and re-stamp at the new `PersonalSpace` without
+/// corrupting the neighboring creature's kind-6 core or ring cells.
+#[test]
+fn open_item_w3_the_sync_updates_a_shapeshifted_creatures_stamp_without_corrupting_neighbors() {
+    const HUMAN_APR: i32 = 15;
+    const BEAR_APR: i32 = 9;
+    struct ShapeshiftData;
+    impl Data for ShapeshiftData {
+        fn m2da_float(&self, _table: i32, column: &str, row: i32, _file: &str) -> Option<f32> {
+            (column == "PerSpace").then_some(match row {
+                BEAR_APR => BEAR,
+                _ => HUMAN,
+            })
+        }
+    }
+
+    let (mut w, area) = crate::test_support::world();
+    w.set_walk_grid(
+        area,
+        ones(),
+        Arc::new(crate::world::objects::walk_patch::test_types::OneType::default()),
+    );
+    let neighbor = crate::test_support::creature(&mut w, area, 0, Vec3::new(5.25, 5.25, 0.0));
+    let shifter = crate::test_support::creature(&mut w, area, 0, Vec3::new(5.25, 5.25, 0.0));
+    for c in [neighbor, shifter] {
+        crate::test_support::set_health(&mut w, c, ALIVE);
+        w.model_state_mut(c).unwrap().appearance = HUMAN_APR;
+    }
+
+    let mut sync = StampSync::default();
+    assert_eq!(sync_drawn(&mut sync, &mut w, area, &ShapeshiftData, &[neighbor]), 1);
+    let neighbor_only = cell_bytes(w.walk_grid(area).unwrap());
+
+    assert_eq!(
+        sync_drawn(&mut sync, &mut w, area, &ShapeshiftData, &[neighbor, shifter]),
+        1,
+        "shifter placed alongside neighbor"
+    );
+    let both_human = cell_bytes(w.walk_grid(area).unwrap());
+
+    // No change on steady frame: zero placements.
+    assert_eq!(
+        sync_drawn(&mut sync, &mut w, area, &ShapeshiftData, &[neighbor, shifter]),
+        0
+    );
+
+    // Shapeshift Human -> Black Bear without moving: cleanly updates stamp to Bear radius.
+    w.model_state_mut(shifter).unwrap().appearance = BEAR_APR;
+    assert_eq!(
+        sync_drawn(&mut sync, &mut w, area, &ShapeshiftData, &[neighbor, shifter]),
+        1,
+        "bear shapeshift re-stamps"
+    );
+    assert_eq!(stamp_of(&w, area, shifter), Some(at(5.25, 5.25, BEAR)));
+    assert_eq!(w.walk_grid(area).unwrap().kind(10, 10), STANDING);
+    assert_eq!(w.walk_grid(area).unwrap().kind(10, 9), STANDING, "bear core widens");
+
+    // Shapeshift Black Bear -> Human without moving: cleanly shrinks back to Human radius.
+    w.model_state_mut(shifter).unwrap().appearance = HUMAN_APR;
+    assert_eq!(
+        sync_drawn(&mut sync, &mut w, area, &ShapeshiftData, &[neighbor, shifter]),
+        1,
+        "reverting to human re-stamps"
+    );
+    assert_eq!(stamp_of(&w, area, shifter), Some(at(5.25, 5.25, HUMAN)));
+    assert_eq!(cell_bytes(w.walk_grid(area).unwrap()), both_human);
+
+    // Grow to Bear again and lift shifter (no longer drawn): neighbor's stamp survives byte-for-byte.
+    w.model_state_mut(shifter).unwrap().appearance = BEAR_APR;
+    assert_eq!(
+        sync_drawn(&mut sync, &mut w, area, &ShapeshiftData, &[neighbor, shifter]),
+        1
+    );
+    sync_drawn(&mut sync, &mut w, area, &ShapeshiftData, &[neighbor]);
+    assert!(stamp_of(&w, area, shifter).is_none());
+    assert_eq!(
+        cell_bytes(w.walk_grid(area).unwrap()),
+        neighbor_only,
+        "lifting shapeshifted creature preserves neighbor's grid cells byte-for-byte"
+    );
 }

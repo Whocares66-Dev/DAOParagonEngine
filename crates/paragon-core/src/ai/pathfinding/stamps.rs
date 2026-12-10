@@ -6,7 +6,7 @@
 //! events (a position change, a stop, a death, a revive, activation, the ghost flag) come to the same two calls here,
 //! [`WalkGrid::place_creature`] and [`WalkGrid::lift_creature`].
 
-use crate::ai::movement::path_search::{MIN_RADIUS, RADIUS_FACTOR, RECORD_MARGIN, get_stamp_record_size};
+use crate::ai::movement::path_search::{MIN_RADIUS, RADIUS_FACTOR};
 use crate::ai::pathfinding::grid::WalkGrid;
 use crate::math::Vec2;
 use std::collections::HashMap;
@@ -48,14 +48,9 @@ pub struct CreatureStamp {
 }
 
 impl CreatureStamp {
-    /// The radius of the footprint: [`Self::radius_of`] its PersonalSpace.
+    /// The radius of the footprint: max(0.6 x PersonalSpace, 0.1) (`SetupMovementPath` 0x006A2A40).
     pub fn radius(&self) -> f32 {
-        Self::radius_of(self.personal_space)
-    }
-
-    /// The radius of a footprint of a PersonalSpace: max(0.6 x PersonalSpace, 0.1) (0x006A2A40).
-    fn radius_of(personal_space: f32) -> f32 {
-        (RADIUS_FACTOR * personal_space).max(MIN_RADIUS)
+        (RADIUS_FACTOR * self.personal_space).max(MIN_RADIUS)
     }
 
     /// `CCCreature::PlaceObstacle` (0x006A3BC0): the stamp a creature places, `stamp` as it stands (its place `+0x120`,
@@ -103,23 +98,17 @@ enum Write {
     Ring,
 }
 
-/// A placed stamp and the cells it wrote.
+/// A placed stamp and the exact cells it wrote.
 #[derive(Clone, Debug)]
 pub struct Footprint {
     pub stamp: CreatureStamp,
     cells: Vec<(u32, Write)>,
-    /// Its record was replaced while it was placed (`MovementPath::SetRadius` 0x00A62730 on a growth): the new buffer
-    /// is filled with 0xFF (0x00A627AE, the placed byte +0x40 set), so the next Lift takes every cell of the circle
-    /// back as if this stamp had written it (issue #458).
-    whole: bool,
 }
 
-/// The creatures' placed stamps, by object, and the size of each creature's stamp record (`MovementPathData` +0x4C, the
-/// byte SetRadius grows and never shrinks; kept across lifts, as the creature's movement path keeps it).
+/// The creatures' placed stamps, by object.
 #[derive(Clone, Debug, Default)]
 pub struct Creatures {
     placed: HashMap<u32, Footprint>,
-    record_size: HashMap<u32, i32>,
     /// A buffer from a lifted stamp, reused by the next placement.
     spare_cells: Vec<(u32, Write)>,
 }
@@ -181,24 +170,14 @@ impl WalkGrid {
             }
             cells.push((i as u32, write));
         });
-        Footprint {
-            stamp,
-            cells,
-            whole: false,
-        }
+        Footprint { stamp, cells }
     }
 
-    /// Takes a footprint back (0x00A627D0): the cells its record holds, or, for a record of 0xFF (`SetRadius` on a
-    /// growth, issue #458: every visited cell's bit set), every cell the stamp visits, another creature's kind-6 cells
-    /// included. A core cell still 5 or 6 goes to kind 1, whatever the level had there; a ring cell's counter steps
-    /// down to 0.
+    /// Takes a footprint back (0x00A627D0): only the cells its record holds. A core cell still 5 or 6 goes to kind 1,
+    /// whatever the level had there; a ring cell's counter steps down to 0.
     fn unstamp_footprint(&mut self, footprint: &Footprint) {
-        if footprint.whole {
-            self.visit_stamp_cells(footprint.stamp, Self::unstamp_cell);
-        } else {
-            for &(i, write) in &footprint.cells {
-                self.unstamp_cell(i as usize, write);
-            }
+        for &(i, write) in &footprint.cells {
+            self.unstamp_cell(i as usize, write);
         }
     }
 
@@ -226,22 +205,27 @@ impl WalkGrid {
     }
 
     /// `MovementPath::SetRadius` (0x00A62730, from `CCCreature::SetupMovementPath` 0x006A2A40 at 0x006A2A89, which
-    /// BuildModel and SetLocation call): the creature's record is made the size a stamp of the new PersonalSpace needs,
-    /// only where that is more than it has (0x00A62776). A bigger record is a new buffer: the old one is freed with no
-    /// Lift (0x00A6277D), and where the creature is placed (+0x40) the new one is filled with 0xFF (0x00A627AE), so its
-    /// next Lift takes back the whole circle of the stamp it has ([`Self::unstamp_footprint`]), other creatures' kind-6
-    /// cells included. The placed stamp itself is not moved. A vanilla fault, kept for parity: issue #458.
-    pub fn set_radius(&mut self, object: u32, personal_space: f32) {
-        let radius = CreatureStamp::radius_of(personal_space);
-        let size = get_stamp_record_size(Some(self), radius + RECORD_MARGIN); // CALL 0x00A62766
-        let held = self.creatures.record_size.get(&object).copied().unwrap_or(0);
-        if size <= held {
-            return;
+    /// BuildModel and SetLocation call): updates a placed creature's stamp when its `PersonalSpace` changes.
+    ///
+    /// Vanilla bug (issue #458): `MovementPath::SetRadius` only grows its fixed-size bit-record buffer (`0x00A62776`),
+    /// freeing the old record without calling `LiftObstacle` (`0x00A6277D`) and filling the new buffer with `0xFF`
+    /// (`0x00A627AE`) while the creature is placed. That leaves the stamp stale at its old radius and makes the next
+    /// `LiftObstacle` (`0x00A627D0`) clear every cell in the footprint circle — wiping overlapping creatures' kind-6
+    /// cores and decrementing ring counters it never wrote.
+    ///
+    /// Fix: cleanly lift the old footprint (restoring only the cells this creature wrote) and re-stamp at the new
+    /// `PersonalSpace` when the creature is placed and its `PersonalSpace` changed, preserving position, ghost, and
+    /// soft flags. An unplaced creature is left untouched. Answers whether a placed stamp was updated.
+    pub fn set_radius(&mut self, object: u32, personal_space: f32) -> bool {
+        let Some(mut stamp) = self.creatures.placed.get(&object).map(|f| f.stamp) else {
+            return false;
+        };
+        if stamp.personal_space == personal_space {
+            return false;
         }
-        self.creatures.record_size.insert(object, size);
-        if let Some(footprint) = self.creatures.placed.get_mut(&object) {
-            footprint.whole = true;
-        }
+        stamp.personal_space = personal_space;
+        self.place_creature(object, stamp);
+        true
     }
 
     /// Lift (0x00A627D0): the creature's stamp taken out, if it has one.

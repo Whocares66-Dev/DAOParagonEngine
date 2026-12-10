@@ -16,17 +16,18 @@
 //! frame and not inside the call that moves or stops the creature is Paragon's (the movement requirements' open item
 //! W3).
 //!
-//! Two faults of the engine's are deliberately not copied (DAOLib's dev/PATHFINDING.md section 12, :265 and :274, read
-//! in full by lib-agent-2): Destroy and RemoveFromArea never lift, so a destroyed living creature leaves its stamp in
-//! the area's grid until the grid is freed (and RemoveFromArea even re-places a standing one). Here a creature that is
-//! gone has its stamp lifted. A third is ported, for parity, as a possible vanilla bug (issue #458): a bigger
-//! PersonalSpace set on a placed stamp (`MovementPath::SetRadius` 0x00A62730, from SetupMovementPath) frees the record
-//! without a lift, so the next lift clears the whole circle of the stamp it has, other creatures' kind-6 cells included
-//! ([`crate::ai::pathfinding::grid::WalkGrid::set_radius`]); the stamp keeps its old radius until the creature is next
-//! placed. Copied, being behaviour: a walk cancelled mid-way (ClearAllCommands sets the state to 3 without
-//! StopMovement, 0x00A63AC0) leaves the stamp soft until the creature next moves (:271), as the state's change places
-//! nothing. A DecayBehaviour 2 corpse (Broodmother, High Dragon) keeps its stamp until it moves, as the engine's (the
-//! death handler does not lift it; the IsDead gate refuses the next).
+//! Three faults of the engine's are deliberately not copied (DAOLib's dev/PATHFINDING.md section 12, :265 and :274,
+//! read in full by lib-agent-2): Destroy and RemoveFromArea never lift, so a destroyed living creature leaves its stamp
+//! in the area's grid until the grid is freed (and RemoveFromArea even re-places a standing one); and
+//! `MovementPath::SetRadius` (0x00A62730, from SetupMovementPath, issue #458) frees a placed creature's bit-record
+//! without lifting on a `PersonalSpace` growth and fills the new buffer with `0xFF`, leaving the stamp stale at its old
+//! radius and wiping overlapping creatures' kind-6 cells and ring counters on the next lift. Here a creature that is
+//! gone has its stamp lifted, and a `PersonalSpace` change on a placed creature cleanly lifts its old footprint and
+//! re-stamps at the new radius ([`crate::ai::pathfinding::grid::WalkGrid::set_radius`]) with zero corruption of
+//! neighboring creatures' cells. Copied, being behaviour: a walk cancelled mid-way (ClearAllCommands sets the state to
+//! 3 without StopMovement, 0x00A63AC0) leaves the stamp soft until the creature next moves (:271), as the state's
+//! change places nothing. A DecayBehaviour 2 corpse (Broodmother, High Dragon) keeps its stamp until it moves, as the
+//! engine's (the death handler does not lift it; the IsDead gate refuses the next).
 
 use crate::ai::movement::movement_controller::MovementController;
 use crate::ai::pathfinding::CreatureStamp;
@@ -169,12 +170,14 @@ pub fn sync_stamps<'a, 'c, N: 'c>(
             }
             continue;
         };
-        // SetupMovementPath's SetRadius (CALL at 0x006A2A89): the record grows with a bigger PersonalSpace, the
-        // stamp not moved.
-        grid.set_radius(id, row.personal_space); // CALL 0x006A2A89
-        // Placed again only by the life events, at the radius it has then: see `CreatureStamp::placed_again`.
+        // Placed again by the life events, at the radius it has then: see `CreatureStamp::placed_again`.
+        // When only PersonalSpace changed (e.g. shapeshift), `set_radius` cleanly lifts the old footprint and
+        // re-stamps at the new radius without corrupting overlapping creatures' cells (fixing vanilla 0x00A62730,
+        // issue #458).
         if CreatureStamp::placed_again(placed.as_ref(), &want, stopped) {
             grid.place_creature(id, want);
+            placed_now += 1;
+        } else if grid.set_radius(id, row.personal_space) {
             placed_now += 1;
         }
     }
