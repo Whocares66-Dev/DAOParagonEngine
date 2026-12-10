@@ -32,11 +32,6 @@ pub(super) struct ChooseFrame<'w, 's> {
     objects: Query<'w, 's, &'static Object>,
     resets: MessageReader<'w, 's, ResetCursor>,
     switches: MessageReader<'w, 's, StateTransitionEvent<paragon_core::gui::GameMode>>,
-    focused: MessageReader<'w, 's, bevy::window::WindowFocused>,
-    moved: MessageReader<'w, 's, bevy::window::WindowMoved>,
-    resized: MessageReader<'w, 's, bevy::window::WindowResized>,
-    was_in_client: Local<'s, bool>,
-    was_held: Local<'s, bool>,
 }
 
 /// What the explore and combat modes' choice (0x0070F600) reads of the inputs and the pointer.
@@ -80,7 +75,6 @@ pub(super) fn choose(frame: Option<ChooseFrame>) {
     use paragon_core::input::tables::NumberedInput;
 
     let Some(mut f) = frame else { return };
-    f.window.begin_frame();
     let shape = update_cursor_shape(f.mode.mode());
     let entered = f
         .switches
@@ -97,20 +91,6 @@ pub(super) fn choose(frame: Option<ChooseFrame>) {
         .iter()
         .any(|(_, window)| window.cursor_position().is_some());
     let held = f.camera.as_ref().is_some_and(|c| c.cursor_held);
-    let regained_focus = f.focused.read().any(|event| event.focused);
-    let window_moved = f.moved.read().next().is_some();
-    let window_resized = f.resized.read().next().is_some();
-    if (in_client && !*f.was_in_client)
-        || (!held && *f.was_held)
-        || regained_focus
-        || window_moved
-        || window_resized
-        || entered > 0
-    {
-        f.window.mark_stale();
-    }
-    *f.was_in_client = in_client;
-    *f.was_held = held;
     let ended = f.input.bypass_change_detection().aim.take_ended_cursor();
     if ended.is_some() {
         f.input.set_changed();
@@ -174,7 +154,7 @@ pub(super) fn choose(frame: Option<ChooseFrame>) {
             });
         }
         Some(CursorRequest::Name(name)) => f.window.apply(set_cursor(name, &f.over.cursor), in_client, held),
-        None => f.window.reapply_current(in_client, held),
+        None => {}
     }
 }
 

@@ -1207,9 +1207,11 @@ fn the_draw_order_puts_the_sky_then_the_water_before_the_transparent_geometry() 
         .iter()
         .position(|g| g == "TransparentGeometry")
         .expect("TransparentGeometry");
-    let sky = of("Clouds.mat", "").expect("clouds in a group");
+    let sky = of("Sky.mat", "").expect("sky in a group");
+    let clouds = of("Clouds.mat", "").expect("clouds in a group");
     let water = of("Water.mat", "").expect("water in a group");
-    println!("clouds {sky}, water {water}, transparent {transparent}");
+    println!("sky {sky}, clouds {clouds}, water {water}, transparent {transparent}");
+    assert_eq!(sky, clouds, "{groups:?}");
     assert!(sky < water && water < transparent, "{groups:?}");
 }
 

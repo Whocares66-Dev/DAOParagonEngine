@@ -337,9 +337,11 @@ fn sort_by_bounds_uses_extracted_aabb_center_for_gpu_vfx() {
             GlobalTransform::IDENTITY,
         ))
         .id();
+    let sky_entity = main_world.spawn_empty().id();
     let clouds_entity = main_world.spawn_empty().id();
     let foliage_entity = main_world.spawn_empty().id();
     let wisp = MainEntity::from(wisp_entity);
+    let sky = MainEntity::from(sky_entity);
     let clouds = MainEntity::from(clouds_entity);
     let foliage = MainEntity::from(foliage_entity);
 
@@ -354,11 +356,12 @@ fn sort_by_bounds_uses_extracted_aabb_center_for_gpu_vfx() {
         &bevy::math::Affine3A::from_translation(eye),
     );
     let mut phase = SortedRenderPhase::<Transparent3d>::default();
-    // GPU-computed VFX keeps Bevy's static `mesh_center` at `Vec3::ZERO`, while `DaoClouds` sits at `eye` with a
-    // `SkyDome` depth bias (less than the 1338m distance to `Vec3::ZERO`).
+    // GPU-computed VFX keeps Bevy's static `mesh_center` at `Vec3::ZERO`, while `DaoSky` and `DaoClouds` sit at `eye`
+    // in the `SkyDome` group (`DaoSky` 1m ahead of `DaoClouds` so sky renders under clouds and every VFX).
     for (entity, mesh_center, depth_bias) in [
         (wisp, Vec3::ZERO, 0.0),
         (clouds, eye, -GROUP_STEP),
+        (sky, eye, -GROUP_STEP - 1.0),
         (foliage, foliage_origin, 0.0),
     ] {
         let sorting_info = TransparentSortingInfo3d::Sorted {
@@ -381,7 +384,7 @@ fn sort_by_bounds_uses_extracted_aabb_center_for_gpu_vfx() {
         if let Some(&origin) = stages.bounds_origins.get(&entity) {
             return Some(origin);
         }
-        if entity == clouds {
+        if entity == sky || entity == clouds {
             Some(eye)
         } else if entity == foliage {
             Some(foliage_origin)
@@ -392,8 +395,8 @@ fn sort_by_bounds_uses_extracted_aabb_center_for_gpu_vfx() {
     let drawn: Vec<MainEntity> = phase.items.values().map(PhaseItem::main_entity).collect();
     assert_eq!(
         drawn,
-        [clouds, foliage, wisp],
-        "clouds and distant foliage must draw before the nearer GPU-computed Spell Wisp"
+        [sky, clouds, foliage, wisp],
+        "sky, clouds, and distant foliage must draw before the nearer GPU-computed Spell Wisp"
     );
 
     // Removing SortByBounds removes the cached bounds origin on the next extract.

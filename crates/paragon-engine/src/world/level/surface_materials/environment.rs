@@ -68,9 +68,13 @@ impl Loader<'_> {
             .or_else(|| self.object_image(object, "celestialbody", "defaultmoon"))
             .unwrap_or_else(|| self.defaults.black.clone());
         let params = self.look.sky.unwrap_or_default();
+        // Both Sky.mat and Clouds.mat live in `SkyDome` at the camera's origin; step the sky 1m earlier so the opaque
+        // sky pass always draws beneath the alpha-blended clouds (and before every other transparent object).
+        let order = self.order(object) - 1.0;
         let handle = self.skies.add(crate::render::material::sky::DaoSky {
             params,
             disc,
+            order,
             state: object.draw,
         });
         self.cache.skies.insert(key.to_owned(), handle.clone());

@@ -101,6 +101,9 @@ pub struct DaoSky {
     #[texture(1)]
     #[sampler(2)]
     pub disc: Handle<Image>,
+    /// Its draw group's bias ([`order_bias`]), strictly before [`DaoClouds`] so the sky renders under the clouds and
+    /// every transparent surface/effect.
+    pub order: f32,
     /// Its pass's render state (`render::state::draw`).
     pub state: Draw,
 }
@@ -115,6 +118,12 @@ impl Material for DaoSky {
     /// Sky.sta disables depth writes; skip Bevy's default depth prepass so the dome never writes occluder depth.
     fn enable_prepass() -> bool {
         false
+    }
+
+    /// Sky.sta disables depth writes, so `state_pipeline!` routes the dome into `Transparent3d`. Bias it into the
+    /// `SkyDome` group (just ahead of `DaoClouds`) so it never sorts at `eye_key = 0` over clouds, water, or VFX.
+    fn depth_bias(&self) -> f32 {
+        self.order
     }
 
     // Sky.sta: no culling (the dome is seen from inside), depth tested and not written.

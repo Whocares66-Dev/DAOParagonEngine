@@ -69,9 +69,6 @@ pub struct CursorPlugin;
 impl Plugin for CursorPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<ResetCursor>()
-            .add_message::<bevy::window::WindowFocused>()
-            .add_message::<bevy::window::WindowMoved>()
-            .add_message::<bevy::window::WindowResized>()
             .init_resource::<assets::Cursors>()
             .add_systems(Startup, assets::load_cursors)
             .add_systems(
