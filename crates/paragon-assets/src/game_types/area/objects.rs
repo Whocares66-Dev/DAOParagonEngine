@@ -149,7 +149,7 @@ impl InstanceFields {
 }
 
 /// A waypoint's map note, as its area places it (core's area::Waypoint).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct MapNote {
     pub enabled: bool,
     /// A row of waypointtypes (table 106): its Icon is the pin's picture.

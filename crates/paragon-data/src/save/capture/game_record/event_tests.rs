@@ -1,6 +1,6 @@
 use super::events_of;
 use crate::save::savegame;
-use crate::save::test_support::{PARTY_AREA, add_area, area_in, captured, through_json};
+use crate::save::test_support::{PARTY_AREA, add_area, area_in, captured, through_das};
 use paragon_assets::save::{SavedEvent, SavedScriptEvent};
 use paragon_core::game::party::membership;
 use paragon_core::math::Vec3;
@@ -157,8 +157,8 @@ fn commands_tactics_events_and_clocks_round_trip() {
     let placed = area_in(&first, PARTY_AREA);
     assert_eq!(placed.placeables[0].commands.len(), 1);
 
-    // Through JSON, then into a world with another clock: the same save again.
-    let read = through_json(&first, "roundtrip");
+    // Through `.das`, then into a world with another clock: the same save again.
+    let read = through_das(&first);
     assert_eq!(read.hero.commands, first.hero.commands);
     let mut again = World::default();
     again.clock_mut().now = 900.0;

@@ -5,13 +5,12 @@ use super::catalog::{
     handle_message_refresh_heroes_message, hero_class_id, last_played, list_saves, loadable, playing_hero, refresh,
     refresh_saves,
 };
+use super::into_game;
 use super::screens::close_screens;
-use super::{into_game, picture_path};
 use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::rules;
 use bevy::prelude::*;
 use paragon_core::gui::panels::saves::stem;
-use paragon_data::save::catalog::meta_path;
 
 /// What a save or a load is asked to do; the exclusive system takes it, for both need the whole world.
 #[derive(Resource, Default)]
@@ -19,17 +18,15 @@ pub struct SaveJob {
     load: Option<String>,
     /// The `SaveGameMessage`'s slot, the proxy's open slot (+0x6C) and the description, for a manual save.
     save: Option<(i32, i32, String)>,
-    /// An own save's stem.
+    /// An own save, by its load name (`own:<hero>/<slot>`).
     delete: Option<String>,
-    /// An own save of the original's format, by its load name (`own:<hero>/<slot>`).
-    delete_das: Option<String>,
     /// The "Click" a `LoadGameMessage` plays (0x006D1E60), once the gate let it through.
     click: bool,
 }
 
 impl SaveJob {
     fn is_pending(&self) -> bool {
-        self.click || self.load.is_some() || self.save.is_some() || self.delete.is_some() || self.delete_das.is_some()
+        self.click || self.load.is_some() || self.save.is_some() || self.delete.is_some()
     }
 }
 
@@ -57,18 +54,11 @@ pub fn message(
             let t = &mut *t;
             let (class_id, hero) = (hero_class_id(t), playing_hero(t, world));
             return t.saves.handle_message_set_save_load_mode_message(mode, hero, |saves| {
-                list_saves(
-                    saves,
-                    class_id,
-                    world.play_time(),
-                    install,
-                    talks,
-                    &crate::save::profile::profile_file_in(world.ecs()),
-                ); // RefreshSaves 0x006D1160
+                list_saves(saves, class_id, world.play_time(), install, talks); // RefreshSaves 0x006D1160
             });
         }
         "SaveLoad.RefreshHeroes" => {
-            handle_message_refresh_heroes_message(tree, world, install, talks);
+            handle_message_refresh_heroes_message(tree, install, talks);
         }
         "SaveLoad.RefreshHeroesForImport" => {
             handle_message_refresh_heroes_for_import_message(tree, world, install, talks);
@@ -136,10 +126,7 @@ pub fn message(
                 .find(|e| e.own && e.slot == slot && e.kind == kind && slot > 0)
                 .map(|e| e.load.clone());
             if let Some(load) = own {
-                match load.strip_prefix("paragon:") {
-                    Some(stem) => job.delete = Some(stem.to_owned()),
-                    None => job.delete_das = Some(load),
-                }
+                job.delete = Some(load);
             } else {
                 warn!("save screen: the original game's saves are not deleted (slot {slot} kind {kind})");
             }
@@ -157,14 +144,7 @@ pub fn message(
                 &mut t.saves,
                 hero,
                 |saves| {
-                    list_saves(
-                        saves,
-                        class_id,
-                        world.play_time(),
-                        install,
-                        talks,
-                        &crate::save::profile::profile_file_in(world.ecs()),
-                    );
+                    list_saves(saves, class_id, world.play_time(), install, talks);
                 }, // RefreshSaves 0x006D1160
                 last_played,
                 loadable, // CanOpenForRead 0x006CB910
@@ -209,12 +189,7 @@ pub fn run_jobs(
         // PlayGUISound(0x45, "Click"), 0x006D1E60.
         sounds.push(paragon_core::save::ask::LOAD_CLICK, "Click");
     }
-    if back
-        || pending.delete.is_some()
-        || pending.delete_das.is_some()
-        || pending.save.is_some()
-        || pending.load.is_some()
-    {
+    if back || pending.delete.is_some() || pending.save.is_some() || pending.load.is_some() {
         commands.queue(move |world: &mut World| {
             run_world_jobs(world, back, pending);
         });
@@ -240,13 +215,7 @@ fn run_world_jobs(world: &mut World, back: bool, job: SaveJob) {
             world.insert_resource(stage);
         }
     }
-    if let Some(s) = job.delete {
-        for path in [crate::save::capture::save_file(&s), meta_path(&s), picture_path(&s)] {
-            let _ = std::fs::remove_file(path);
-        }
-        refresh_world(world);
-    }
-    if let Some(load) = job.delete_das {
+    if let Some(load) = job.delete {
         delete_own_slot(&load);
         refresh_world(world);
     }

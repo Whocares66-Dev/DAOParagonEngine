@@ -1,6 +1,6 @@
 use super::capture;
 use crate::save::savegame;
-use crate::save::test_support::{add_area, through_json};
+use crate::save::test_support::{add_area, through_das};
 use glam::Vec3;
 use paragon_assets::save::{Save, SavedArea};
 use paragon_core::game::party::membership;
@@ -79,8 +79,8 @@ fn a_loaded_save_is_captured_again() {
         save.hero.position,
         again.hero.position
     );
-    // And through JSON.
-    assert_eq!(through_json(&again, "test").hero, again.hero);
+    // And through `.das`.
+    assert_eq!(through_das(&again).hero, again.hero);
 }
 
 /// A world whose party is in the loaded area `tst100ar`, of the list `al_tst` with `tst200ar` (not loaded),
@@ -172,11 +172,11 @@ fn prepare_save_structs_0x006fb3a0_matches_the_whole_name() {
     assert!(areas.iter().any(|a| a.tag == "tst100ar_b" && a.aoes == 7));
 }
 
-/// A loaded hero's portrait camera (`SavegamePlayerPortrait*`) rides along through `capture` into both JSON and
-/// `.das` re-saves (including subsequent re-saves over an existing `.das`), while a fresh capture without a base
+/// A loaded hero's portrait camera (`SavegamePlayerPortrait*`) rides along through `capture` into `.das`
+/// re-saves (including subsequent re-saves over an existing `.das`), while a fresh capture without a base
 /// leaves it `None`.
 #[test]
-fn loaded_hero_portrait_camera_survives_capture_json_and_das_resave() {
+fn loaded_hero_portrait_camera_survives_capture_and_das_resave() {
     use paragon_assets::save::SavedPortrait;
 
     let mut world = World::default();
@@ -215,10 +215,6 @@ fn loaded_hero_portrait_camera_survives_capture_json_and_das_resave() {
     )
     .expect("resave capture");
     assert_eq!(again.hero.portrait, Some(portrait));
-
-    // JSON round-trip.
-    let from_json = through_json(&again, "hero_portrait");
-    assert_eq!(from_json.hero.portrait, Some(portrait));
 
     // `.das` write over blank and subsequent re-save over that `.das`.
     let blank = paragon_assets::save::blank().expect("blank");

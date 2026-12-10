@@ -2,7 +2,6 @@
 //! file reads.
 
 use crate::save::capture::game_record::capture;
-use crate::save::capture::{read, write};
 use crate::save::savegame;
 use glam::{Vec2, Vec3};
 use paragon_assets::save::{Save, SavedArea, SavedCreature, SavedEffect};
@@ -70,13 +69,11 @@ pub(super) fn captured(world: &World) -> Save {
     .expect("capture")
 }
 
-/// `save` written as Paragon's JSON to a file of the temporary folder named for `name`, and read back.
-pub(super) fn through_json(save: &Save, name: &str) -> Save {
-    let path = std::env::temp_dir().join(format!("paragon-capture-{name}-{}.json", std::process::id()));
-    write(save, &path).expect("write");
-    let read = read(&path).expect("read");
-    let _ = std::fs::remove_file(path);
-    read
+/// `save` written as a `.das` over a blank save (`Save::write_original`) and read back (`savegame::parse`).
+pub(super) fn through_das(save: &Save) -> Save {
+    let blank = paragon_assets::save::blank().expect("blank");
+    let written = save.write_original(&blank).expect("write .das");
+    crate::savegame::parse(&written.bytes).expect("parse .das")
 }
 
 /// The area of `save` tagged `tag`.

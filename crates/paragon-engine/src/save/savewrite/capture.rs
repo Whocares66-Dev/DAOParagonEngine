@@ -21,16 +21,26 @@ pub(super) fn loaded_name(world: &World) -> Option<&str> {
     world
         .get_resource::<crate::save::savegame::LoadedGame>()
         .map(|l| l.name.as_str())
-        .filter(|n| !n.starts_with("paragon:") && !n.ends_with(".json"))
 }
 
-/// The running game saved as Paragon's own save of the original's format, into
-/// [`paragon_assets::save::own_characters_dir`]: the engine's slot folder for the stem `file` ([`slot_folder_of`]:
-/// `Slot_<n>`, `AutoSave_<n>`, `QuickSave_<n>`), written over if it is there, with its `.das.met`. Laid over the `.das`
-/// the game was loaded from if it was one of that format; else over core's blank. `save_kind`: the proxy's kind of the
-/// save, whatever the mode (`capture_saving`).
+/// The running game saved as Paragon's own `.das` save into [`paragon_assets::save::own_characters_dir`]: the
+/// engine's slot folder for the stem `file` ([`slot_folder_of`]: `Slot_<n>`, `AutoSave_<n>`, `QuickSave_<n>`),
+/// written over if it is there, with its `.das.met`. Laid over the `.das` the game was loaded from if present;
+/// else over core's blank. `save_kind`: the proxy's kind of the save, whatever the mode (`capture_saving`).
 pub fn save_own(world: &mut World, file: &str, name: &str, save_kind: i32) -> Result<Made, String> {
     let slot = slot_folder_of(file).ok_or_else(|| format!("{file}: not a slot's name"))?;
+    save_own_slot(world, Some(&slot), name, save_kind, true)
+}
+
+/// The running game saved as Paragon's own `.das` save into [`paragon_assets::save::own_characters_dir`], into
+/// `slot` (or the next free manual slot when `None`).
+pub fn save_own_slot(
+    world: &mut World,
+    slot: Option<&str>,
+    name: &str,
+    save_kind: i32,
+    replace: bool,
+) -> Result<Made, String> {
     world.init_resource::<HeroFolder>();
     let (mut save, _) = crate::save::capture::save_slots::capture_saving(world, save_kind)?;
     let meta = prepare(world, &mut save);
@@ -49,19 +59,11 @@ pub fn save_own(world: &mut World, file: &str, name: &str, save_kind: i32) -> Re
     let deactivating = |id: u32| script.activity(id).is_some_and(|o| o.deactivating);
     let target = Target {
         characters: Some(&root),
-        replace: true,
+        replace,
         hero_folder: world.resource::<HeroFolder>().0.as_deref(),
         objects: Some(script),
     };
-    let made = write_slot(
-        save,
-        loaded_base(world),
-        Some(&slot),
-        name,
-        &deactivating,
-        meta,
-        &target,
-    )?;
+    let made = write_slot(save, loaded_base(world), slot, name, &deactivating, meta, &target)?;
     crate::save::capture::save_slots::remember_played(&format!("own:{}/{}", made.character, made.slot));
     Ok(made)
 }

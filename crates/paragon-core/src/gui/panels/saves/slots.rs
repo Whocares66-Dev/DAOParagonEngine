@@ -103,16 +103,6 @@ pub fn free_manual_slot(taken: impl IntoIterator<Item = i32>) -> i32 {
     (1..MANUAL_SLOT_END).find(|&n| !occupied[n as usize]).unwrap_or(0) as i32
 }
 
-/// An own save's slot and kind by its file's stem: `slot_<n>` a manual save (kind 0), `autosave_<character>_<n>` an
-/// autosave (kind 1, capture.rs's `autosave_name`), `quicksave_<character>_<n>` the quicksave (kind 2,
-/// `quicksave_name`); another a manual save past the slots.
-pub fn own_slot(stem: &str) -> (i32, i32) {
-    if let Some(n) = stem.strip_prefix("slot_").and_then(|n| n.parse::<i32>().ok()) {
-        return (n, 0);
-    }
-    stem_after_underscore::<i32>(stem, &[("autosave_", 1), ("quicksave_", 2)]).unwrap_or((9000, 0))
-}
-
 /// `SaveGame::SlotPrefix` (0x00642C70): the start of a save kind's slot folder name, as `SaveGame::SlotFolder`
 /// (0x00643DD0) and the proxy's listing (0x006D0A50) use it: a manual save (0) `Slot_`, an autosave (1) `AutoSave_`, a
 /// quicksave (2) `QuickSave_`, a post-campaign save (3) `PostCampaign_`; any other kind none (the empty string

@@ -21,7 +21,7 @@ use paragon_core::scripting::commands::Functions;
 use record::restore_item;
 
 /// A placeable's record of Paragon's own model as the PLC1 struct it stands for, by label: what the model
-/// (paragon-data's read of a save) and Paragon's JSON keep of each field. A field the record keeps as absent (none) is
+/// (paragon-data's read of a `.das` save). A field the record keeps as absent (none) is
 /// absent here, as a struct without it.
 pub struct PlaceableRecord<'a>(pub &'a SavedPlaceable);
 

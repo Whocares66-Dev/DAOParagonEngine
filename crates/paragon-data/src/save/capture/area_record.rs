@@ -252,12 +252,12 @@ mod tests {
     }
 
     /// `CCTriggerTrap::SaveToStruct` (0x00799EE0, fields 16105/16106): a trap trigger's detection and disarm checks
-    /// survive load -> live -> save -> reload across both JSON and `.das`; `Some(0)` overwrites a non-zero check,
-    /// while `None` leaves the template's checks untouched.
+    /// survive load -> live -> save -> reload in `.das`; `Some(0)` overwrites a non-zero check, while `None` leaves
+    /// the template's checks untouched.
     #[test]
-    fn trap_trigger_checks_survive_load_live_save_and_reload_in_json_and_das() {
+    fn trap_trigger_checks_survive_load_live_save_and_reload_in_das() {
         use crate::save::savegame::{SavedObject, saved_objects::apply_saved};
-        use crate::save::test_support::{hero_save, through_json};
+        use crate::save::test_support::{hero_save, through_das};
         use paragon_core::scripting::delivery::functions;
         use paragon_core::world::objects::trigger::TriggerClass;
 
@@ -318,7 +318,7 @@ mod tests {
         );
         assert_eq!(checks(&world, trigger), (0, 0));
 
-        // Mutate live trap checks, capture, round-trip through JSON and `.das`, and reload into a fresh world.
+        // Mutate live trap checks, capture, round-trip through `.das`, and reload into a fresh world.
         if let TriggerClass::Trap(trap) = &mut world.trigger_mut(trigger).unwrap().class {
             trap.checks.detection = 37;
             trap.checks.disarm = 51;
@@ -351,11 +351,6 @@ mod tests {
             assert_eq!(checks(&fresh, fresh_id), (37, 51), "{label}");
         };
 
-        verify_reload(&through_json(&save, "trap_checks"), "json");
-
-        let blank = paragon_assets::save::blank().expect("blank");
-        let written = save.write_original(&blank).expect("written");
-        let from_das = crate::savegame::parse(&written.bytes).expect("parsed");
-        verify_reload(&from_das, "das");
+        verify_reload(&through_das(&save), "das");
     }
 }

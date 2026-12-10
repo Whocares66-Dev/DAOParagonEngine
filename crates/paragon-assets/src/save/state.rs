@@ -1,6 +1,6 @@
 /// A script variable of an object (`ScriptVarTable`): one struct per variable, the struct's
 /// template saying its type (SVI1 int, SVF1 float, SVS1 string, SVO1 object, SVR1 resource).
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub enum VarValue {
     Int(i32),
     Float(f32),
@@ -9,14 +9,14 @@ pub enum VarValue {
     Resource(String),
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct Var {
     pub name: String,
     pub value: VarValue,
 }
 
 /// A dataarray (`DTA1`): the typed lists an effect keeps its arguments in.
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
 pub struct DataArrays {
     pub ints: Vec<i32>,
     pub floats: Vec<f32>,
@@ -24,13 +24,12 @@ pub struct DataArrays {
     pub objects: Vec<u32>,
     pub strings: Vec<String>,
     pub vectors: Vec<[f32; 3]>,
-    #[serde(default)]
     pub quaternions: Vec<[f32; 4]>,
 }
 
 /// A command of an object's queue, or the one it has under way (`CMD1`; the `CAQ1`'s sub-actions are not carried).
 /// `data` is the command's parameter block as the exe keeps it (`CDataArrays`: DAOLib dev/script_commands/commands.md).
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
 pub struct SavedCommand {
     /// commands.gda's row (`COMMAND_TYPE_*`).
     pub kind: u8,
@@ -42,7 +41,7 @@ pub struct SavedCommand {
 /// A sub-action of the command under way (`SAC1`), as the engine puts it back on a load (raw, no rebasing): its type,
 /// its flag and interruptable bytes, the elapsed and last-elapsed milliseconds, the duration (0 untimed) and the delay
 /// still to spend, and its data.
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
 pub struct SavedSubaction {
     pub kind: u32,
     pub flag: bool,
@@ -55,7 +54,7 @@ pub struct SavedSubaction {
 }
 
 /// One row of a party member's tactics (`PTE1`).
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct SavedTacticEntry {
     pub target_object: u32,
     pub condition_object: u32,
@@ -69,7 +68,7 @@ pub struct SavedTacticEntry {
 }
 
 /// A party member's tactics (`PTT1`): the rows, the preset in use and the custom presets.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct SavedTactics {
     pub enabled: bool,
     pub dirty: bool,
@@ -86,7 +85,7 @@ pub struct SavedTactics {
 /// for a script's), due at a day and milliseconds of the world timer. The game save writes the whole
 /// queue (0x0064A9D0) and reads it back (0x0064AAD0; DAOLib dev/LOAD_EVENTS.md); the area's save
 /// keeps none.
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
 pub struct SavedEvent {
     /// Its template: "EBAS" or "ESCR".
     pub kind: String,
@@ -100,7 +99,7 @@ pub struct SavedEvent {
 }
 
 /// A script event in the queue (`SCE1`).
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
 pub struct SavedScriptEvent {
     pub kind: i32,
     pub creator: u32,
@@ -110,7 +109,7 @@ pub struct SavedScriptEvent {
 }
 
 /// An effect on an object (`GME1`).
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
 pub struct SavedEffect {
     pub id: i32,
     pub kind: i32,
@@ -123,7 +122,6 @@ pub struct SavedEffect {
     pub creator: u32,
     pub ability: i32,
     /// SavegameEffectResource2 (16625, +0x78): the area-of-effect object's id; none where absent or `-1`.
-    #[serde(default)]
     pub aoe_object_id: Option<u32>,
     pub flags: i32,
     pub engine: DataArrays,

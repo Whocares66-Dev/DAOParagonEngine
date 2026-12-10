@@ -1,17 +1,15 @@
-//! The saves made: a game captured and written to a slot, the autosave, the last played game remembered.
+//! The saves made: a game captured, the autosave and post-campaign save triggers, and the last played game remembered.
 
 use crate::save::capture::audio_state;
 use crate::save::capture::game_record::capture_of_kind;
-use crate::save::capture::{save_file, write};
 use crate::save::savegame;
 use crate::scripting::install_data::{InstallData, as_data};
 use bevy::prelude::*;
 use paragon_assets::save::Save;
 use paragon_core::gui::Interface;
-use paragon_core::gui::panels::saves::{autosave_name, post_campaign_name};
+use paragon_core::gui::panels::saves::{autosave_name, autosave_slot_of, hero_folder, post_campaign_name, slot_prefix};
 use paragon_core::world::World as RulesWorld;
-pub use paragon_data::save::capture::save_slots::{autosave_slot, last_played_file, set_last_played_game};
-use std::path::PathBuf;
+pub use paragon_data::save::capture::save_slots::{last_played_file, set_last_played_game};
 
 /// The running game as a save (the model), with the save it was loaded from if there was one.
 /// Whether a save may be taken is not asked here but where it is asked for (`saving::ask`, core's
@@ -98,27 +96,6 @@ fn worker_hero_place(world: &mut World, save_kind: i32) -> Option<([f32; 3], [f3
     )
 }
 
-/// The running game saved under `name` (a file of Paragon's saves folder); its path.
-#[cfg(feature = "remote")]
-pub fn save_game(world: &World, name: &str) -> Result<PathBuf, String> {
-    let (save, _) = capture_game(world)?;
-    write_named(&save, name)
-}
-
-/// The running game saved under `name` as a save of the proxy's kind `save_kind`, whatever the mode ([`capture_any`]);
-/// its path.
-pub fn save_game_any(world: &mut World, name: &str, save_kind: i32) -> Result<PathBuf, String> {
-    let (save, _) = capture_saving(world, save_kind)?;
-    write_named(&save, name)
-}
-
-fn write_named(save: &Save, name: &str) -> Result<PathBuf, String> {
-    let path = save_file(name);
-    write(save, &path)?;
-    remember_played(&format!("paragon:{name}"));
-    Ok(path)
-}
-
 /// SaveGamePostCampaign's request (script command 832, kind 3), answered as the proxy does
 /// (`HandleMessage_SaveGameMessage` 0x006D1C60, whose BeginSave call is 0x006D1E0C): the save at slot 1, no name
 /// ([`autosave`] is the kind 1's). The save itself is the loading mode's, under the Saving scene (saving.rs).
@@ -149,10 +126,9 @@ pub fn post_campaign_save(world: &mut World) {
 /// the engine sends the save proxy a SaveGameMessage of slot -1 (the proxy chooses) and kind 1, an autosave with no
 /// name. The mode controller's check (0x006CB740) is made as the script asks (`paragon_core::interface::may_autosave`:
 /// refused only around loading), and the proxy's +0x5C (GM_DEAD's) does not gate it. The slot is the character's first
-/// free of four, else its oldest ([`autosave_slot`]), chosen as the message is handled, loaded with `paragon:<name>`.
+/// free of four, else its oldest (`autosave_slot_of`), chosen as the message is handled.
 /// The option is read from the game's ini when asked for. The save itself is the loading mode's, under the Saving scene
-/// (saving.rs); beside it go the sidecar the load list reads (`gui_saves::write_meta`, with no name: the engine's
-/// autosave has none, so the list shows `Auto-save (<n>) - <area>`) and the picture.
+/// (saving.rs), which writes `.das` + `.das.met` + `screen.dds` + co-save.
 pub fn autosave(world: &mut World) {
     let Some(mut ui) = world.get_resource_mut::<Interface>() else {
         return;
@@ -168,20 +144,14 @@ pub fn autosave(world: &mut World) {
     {
         return;
     }
-    let character = save_character(world);
+    let character = hero_folder(save_character(world));
     // The proxy's +0x7C as its listing leaves it (0x006D0A50).
     let kind = paragon_core::save::ask::SaveKind::Auto.number();
-    let slot = if crate::save::saving::json_format(world) {
-        autosave_slot(character, save_file)
-    } else {
-        use paragon_core::gui::panels::saves::{autosave_slot_of, hero_folder, slot_prefix};
-        let character = hero_folder(character);
-        let prefix = slot_prefix(kind);
-        autosave_slot_of(|slot| {
-            let file = paragon_assets::save::find_save(&format!("own:{character}/{prefix}{slot}"))?;
-            std::fs::metadata(file).and_then(|m| m.modified()).ok()
-        })
-    };
+    let prefix = slot_prefix(kind);
+    let slot = autosave_slot_of(|slot| {
+        let file = paragon_assets::save::find_save(&format!("own:{character}/{prefix}{slot}"))?;
+        std::fs::metadata(file).and_then(|m| m.modified()).ok()
+    });
     crate::save::saving::ask_with_file(
         world,
         kind,

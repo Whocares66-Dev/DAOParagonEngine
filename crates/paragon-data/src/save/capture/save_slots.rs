@@ -1,24 +1,12 @@
-//! Save slot selection and the last played game.
+//! The last played game remembered beside Paragon's saves.
 use super::saves_dir;
-use paragon_core::gui::panels::saves::autosave_name;
 use std::path::PathBuf;
-
-/// The slot a character's next autosave takes, as the proxy computes it (0x006D1C60 → 0x006D15D0 → 0x006D1160 →
-/// 0x006D0A50, into +0x7C): the first free slot of 1 to 4, else the oldest autosave's (the list at +0x134 sorted newest
-/// first by the `.das` time; here the file's). `file` names a save's file ([`save_file`]).
-pub fn autosave_slot(character: &str, file: impl Fn(&str) -> PathBuf) -> u32 {
-    paragon_core::gui::panels::saves::autosave_slot_of(|n| {
-        std::fs::metadata(file(&autosave_name(character, n)))
-            .and_then(|m| m.modified())
-            .ok()
-    })
-}
 
 /// Where the last game saved or loaded is kept: the engine's client option LastPlayedGame (DragonAge.ini's GameOptions,
 /// set on every save and every load, 0x00646622, 0x00645799, through `SetLastPlayedGame` 0x006CB8D0; DAOLib
 /// SAVES.md:247), whatever asked for it (a screen, a script, the remote control). The game's ini is never written, so
 /// Paragon's is a file of its own beside its saves (a test's PARAGON_SAVES keeps its own), holding a load name
-/// (`<character>/<slot>`, or `paragon:<name>`).
+/// (`<character>/<slot>`, or `own:<character>/<slot>`).
 pub fn last_played_file() -> PathBuf {
     saves_dir().join("last_played")
 }
@@ -29,7 +17,7 @@ pub fn last_played_file() -> PathBuf {
 /// 0x005E6280 at 0x006CB8F3): the file's folder is made where it is not there yet. An error where the file is not
 /// written.
 ///
-/// Not followed: the value is Paragon's load name (`<character>/<slot>`, `own:` or `paragon:`), not the exe's
+/// Not followed: the value is Paragon's load name (`<character>/<slot>` or `own:<character>/<slot>`), not the exe's
 /// savegame.das path: its one reader, the resume lookup (`ui::saves::last_played`), takes the load name first and the
 /// game's LastPlayedGame path after it.
 ///
@@ -83,10 +71,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("last_played");
         set_last_played_game(&file, "own:Hero Of Ferelden/AutoSave_2").unwrap();
-        set_last_played_game(&file, "paragon:a").unwrap();
+        set_last_played_game(&file, "Hero/Slot_1").unwrap();
         let kept = std::fs::read_to_string(&file);
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(kept.unwrap(), "paragon:a");
+        assert_eq!(kept.unwrap(), "Hero/Slot_1");
     }
 
     /// The value is on disk as the call returns (`SaveToDragonAgeIni` at 0x006CB8F3): the store is made where it is not
@@ -104,29 +92,5 @@ mod tests {
         assert!(set.is_ok());
         assert_eq!(kept.unwrap(), "Hero/Slot_1");
         assert!(blocked.is_err());
-    }
-
-    #[test]
-    fn autosaves_fill_four_slots_then_take_the_oldest() {
-        let dir = std::env::temp_dir().join(format!("paragon-autosave-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = |name: &str| dir.join(format!("{name}.json"));
-        let write = |n: u32, age: u64| {
-            let f = std::fs::File::create(file(&autosave_name("Hero", n))).unwrap();
-            f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(age))
-                .unwrap();
-        };
-        assert_eq!(autosave_slot("Hero", file), 1);
-        write(1, 400);
-        write(2, 300);
-        assert_eq!(autosave_slot("Hero", file), 3);
-        write(3, 200);
-        write(4, 100);
-        assert_eq!(autosave_slot("Hero", file), 1);
-        write(1, 0);
-        assert_eq!(autosave_slot("Hero", file), 2);
-        assert_eq!(autosave_slot("Other", file), 1);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

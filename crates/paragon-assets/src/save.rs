@@ -1,6 +1,6 @@
 //! A saved game of the original (DAOLib dev/SAVES.md; issue #20): `<name>.das`, GFF4 of type SAVE. The plain Rust
-//! structs here are Paragon's model of a save, the one its own JSON saves (capture.rs) share and [`write`] writes
-//! through `paragon-formats`. An original's save is read into it by paragon-data's `savegame` over paragon-formats'
+//! structs here are Paragon's model of a save, which `capture` builds from the running game and [`write`] writes
+//! through `paragon-formats`. A `.das` save is read into it by paragon-data's `savegame` over paragon-formats'
 //! reader (#565).
 //!
 //! A creature's stats are none (`has_stats` false) for a template whose Combatant flag is set: the writer saves
@@ -23,7 +23,7 @@ pub use state::*;
 pub use write::{Written, blank};
 
 /// A save's metadata (`.das.met`): what the load screen shows.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Meta {
     pub area: String,
     pub character: String,
@@ -36,52 +36,39 @@ pub struct Meta {
     pub background: i32,
     /// The journal's story so far (SavegameMetaStoryText 16511), which the load screen shows beside the save; a write
     /// leaves the file's.
-    #[serde(default)]
     pub story: String,
     /// The modules the save was made in (16809, "single player;") and their overrides (16810, "SP;"), which the hero
     /// import lists a hero by (`SaveLoadProxy::RefreshHeroes` 0x006CFB60); a write leaves the file's.
-    #[serde(default)]
     pub modules: String,
-    #[serde(default)]
     pub module_overrides: String,
 }
 
-/// A save: its campaign, the hero, the party, the plots and the areas it keeps, read whole (an original's by
-/// paragon-data's `savegame`, over paragon-formats' reader) or made by Paragon's capture.
-#[derive(serde::Serialize, serde::Deserialize)]
+/// A save: its campaign, the hero, the party, the plots and the areas it keeps, read whole (by paragon-data's
+/// `savegame`, over paragon-formats' reader) or made by Paragon's capture.
+#[derive(serde::Serialize)]
 pub struct Save {
     /// The areas the save holds, each read whole.
-    #[serde(default)]
     pub areas: Vec<SavedArea>,
     pub campaign: SavedCampaign,
     pub hero: SavedCreature,
     pub party: SavedParty,
     /// Whether the file had a PartyList (16003), which `GetPartyListStruct` (0x00642F60) answers no struct without: the
     /// hero import refuses such a save (`CreateHeroFromChargen` 0x0069DF70). A save of Paragon's own always has one.
-    #[serde(default = "has_party_by_default")]
     pub has_party: bool,
     /// The seconds played (SavegamePlayerTimePlayed).
     pub seconds_played: i32,
     /// The build that wrote the save (SavegameVersion's BuildNumber 16770) and its SaveVersionInternal (16771), which a
     /// load checks (`SaveGame::IsSupportedVersion` 0x00645510: [`Save::supported`]); 0 for a save of Paragon's own.
     pub build: i32,
-    #[serde(default)]
     pub save_version: i32,
     /// Whether a cheat was used (SavegameVersion's SavegameCheatUsed 16007 = 0x3E87): `SetCheatUsedFlag` (0x00643570)
-    /// sets it on the game's save and nothing clears it, so a game loaded from a save that has it goes on having it. A
-    /// save written before the field existed has none (the default), as an old save of the original does.
-    #[serde(default)]
+    /// sets it on the game's save and nothing clears it, so a game loaded from a save that has it goes on having it.
     pub cheat_used: bool,
     /// The player's area-map zoom and legend (PLYR's SavegamePlayerMapZoom 16295 and MapLegend 16296, `CCPlayer` +0x64
-    /// and +0x74). A save written before they were kept has a new party's, 1.0 and false (`CreateParty` 0x0069D200),
-    /// which is what the engine's load leaves where the fields are not there (0x0069DC53).
-    #[serde(default = "new_party_map_zoom")]
+    /// and +0x74), defaulting to a new party's 1.0 and false (`CreateParty` 0x0069D200).
     pub map_zoom: f32,
-    #[serde(default)]
     pub map_legend: bool,
-    /// The add-ins the save was made with (SavegameAddIns 16006), read from an original's file; Paragon's own keep
-    /// none.
-    #[serde(default)]
+    /// The add-ins the save was made with (SavegameAddIns 16006).
     pub add_ins: Vec<SavedAddIn>,
     /// The tags of the areas the save keeps.
     pub area_tags: Vec<String>,
@@ -93,12 +80,9 @@ pub struct Save {
     /// objects it made, so the next is one more.
     pub last_object_id: u32,
     /// Every id pool the save holds (SavegameWorldDatabase 16500, a WDBE each): the pool's number and its last id, in
-    /// file order. Read from an original's file; a Paragon save from before they were kept has none, and its
-    /// `last_object_id` stands for pool 0.
-    #[serde(default)]
+    /// file order.
     pub id_pools: Vec<(u32, u32)>,
     /// The AI master's queue: the events still to come, by the world timer.
-    #[serde(default)]
     pub events: Vec<SavedEvent>,
 }
 
@@ -107,13 +91,9 @@ fn new_party_map_zoom() -> f32 {
     1.0
 }
 
-fn has_party_by_default() -> bool {
-    true
-}
-
 /// An add-in a save was made with (core's `AddIn`): its uid and its name in each of the ten languages, in core's
 /// `AddInLanguage` order (English, French, Italian, German, Spanish, Polish, Russian, Pseudo, Czech, Hungarian).
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct SavedAddIn {
     pub uid: String,
     pub names: Vec<String>,

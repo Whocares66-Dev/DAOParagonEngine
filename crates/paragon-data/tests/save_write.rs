@@ -634,29 +634,40 @@ fn the_world_maps_secondary_map_round_trips() {
     save.campaign.world_map_secondary = "wm_test".into();
     let again = savegame::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
     assert_eq!(again.campaign.world_map_secondary, "wm_test");
-    // Paragon's JSON keeps it, and an older JSON without it reads as none.
-    let json = serde_json::to_value(&save.campaign).unwrap();
-    assert_eq!(json["world_map_secondary"], "wm_test");
-    let mut old = json;
-    old.as_object_mut().unwrap().remove("world_map_secondary");
-    let back: paragon_assets::save::SavedCampaign = serde_json::from_value(old).unwrap();
-    assert_eq!(back.world_map_secondary, "");
 }
 
-/// The flag in Paragon's own JSON: kept as a list, and a save of the older JSON, with none, reads as `None`.
+/// A world map pin's activated-once flag (16792) round-trips through `.das` over blank.
 #[test]
-fn a_pins_activated_flag_is_kept_in_json() {
-    let c = paragon_assets::save::SavedCampaign {
-        world_map_activated: Some(vec![("wm_wow".into(), "wml_wow_camp".into())]),
-        ..Default::default()
-    };
-    let json = serde_json::to_string(&c).unwrap();
-    let back: paragon_assets::save::SavedCampaign = serde_json::from_str(&json).unwrap();
-    assert_eq!(back.world_map_activated, c.world_map_activated);
-    let mut old: serde_json::Value = serde_json::from_str(&json).unwrap();
-    old.as_object_mut().unwrap().remove("world_map_activated");
-    let back: paragon_assets::save::SavedCampaign = serde_json::from_value(old).unwrap();
-    assert_eq!(back.world_map_activated, None);
+fn a_pins_activated_flag_round_trips_in_das() {
+    let mut save = Save::from_parts(
+        paragon_assets::save::SavedCampaign {
+            world_map: "wm_wow".into(),
+            world_map_maps: vec![paragon_assets::save::SavedWorldMapMap {
+                tag: "wm_wow".into(),
+                ..Default::default()
+            }],
+            world_map_pins: vec![("wm_wow".into(), "wml_wow_camp".into(), 2)],
+            world_map_activated: Some(vec![("wm_wow".into(), "wml_wow_camp".into())]),
+            ..Default::default()
+        },
+        Default::default(),
+        Default::default(),
+        Vec::new(),
+        Vec::new(),
+        0,
+        0,
+    );
+    let blank = paragon_assets::save::blank().expect("blank");
+    let written = save.write_original(&blank).expect("written");
+    let back = savegame::parse(&written.bytes).expect("reads");
+    assert_eq!(
+        back.campaign.world_map_activated,
+        Some(vec![("wm_wow".into(), "wml_wow_camp".into())])
+    );
+    save.campaign.world_map_activated = Some(Vec::new());
+    let cleared = save.write_original(&blank).expect("written");
+    let back = savegame::parse(&cleared.bytes).expect("reads");
+    assert_eq!(back.campaign.world_map_activated, Some(Vec::new()));
 }
 
 /// With no original, the metadata is written over core's blank one and every field the load list shows is set.
@@ -933,11 +944,6 @@ fn the_journals_conversations_round_trip() {
     let changed = save.campaign.journal_conversations.clone();
     let again = savegame::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
     assert_eq!(again.campaign.journal_conversations, changed);
-    // An older JSON without the field reads as none.
-    let mut json = serde_json::to_value(&save.campaign).unwrap();
-    json.as_object_mut().unwrap().remove("journal_conversations");
-    let back: paragon_assets::save::SavedCampaign = serde_json::from_value(json).unwrap();
-    assert!(back.journal_conversations.is_empty());
 }
 
 /// The hero's module history (the party creature's 16339 and 16340) is read, written back as it was, and a longer one

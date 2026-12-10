@@ -1,7 +1,7 @@
 use super::campaign::{restore_cheat, restore_decay};
 use super::{RACES_TABLE, restore_events, restore_party_settings};
 use crate::save::savegame::saved_objects::apply_creature;
-use paragon_assets::save::{Save, SavedCreature};
+use paragon_assets::save::SavedCreature;
 use paragon_core::gui::Interface;
 use paragon_core::world::World;
 use paragon_core::world::state::{death_effect::Deaths, object::ObjectType, timer::WorldClock};
@@ -187,25 +187,21 @@ fn a_saved_events_lists_are_written_back_as_read() {
 }
 
 /// A cheat used stays used (SetCheatUsedFlag 0x00643570, VERS 16007): the flag a save carries comes back on a load
-/// and goes into the next save, and a save written before the field existed (no key in its JSON) had none.
+/// and goes into the next `.das` save, while a blank save without it restores false.
 #[test]
 fn the_cheat_flag_survives_a_save_and_a_load() {
-    let mut save = empty_save();
+    let mut save = crate::save::test_support::hero_save();
     let mut world = World::default();
     restore_cheat(&mut world.ecs_mut().resource_mut::<Interface>(), &save);
     assert!(!world.interface().cheat_used);
     world.interface_mut().cheat_used = true;
     save.cheat_used = world.interface().cheat_used;
-    let json = serde_json::to_string(&save).unwrap();
-    let read: Save = serde_json::from_str(&json).unwrap();
+    let read = crate::save::test_support::through_das(&save);
     let mut again = World::default();
     restore_cheat(&mut again.ecs_mut().resource_mut::<Interface>(), &read);
     assert!(again.interface().cheat_used);
-    // A save of Paragon's before the field: the key is absent.
-    let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
-    value.as_object_mut().unwrap().remove("cheat_used");
-    let old: Save = serde_json::from_value(value).unwrap();
-    assert!(!old.cheat_used);
+    let clean = crate::save::test_support::through_das(&crate::save::test_support::hero_save());
+    assert!(!clean.cheat_used);
 }
 
 /// The corpse decay's total time is the save's (command 702's value, 16499), the default where the save has none.

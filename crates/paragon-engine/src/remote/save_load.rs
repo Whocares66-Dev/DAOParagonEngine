@@ -38,12 +38,11 @@ pub(super) fn load(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
     Ok(json!({ "loaded": name, "area": area }))
 }
 
-/// The running game saved. By default as Paragon's own (issue #20): `name` of a file in Paragon's saves folder
-/// (PARAGON_SAVES, else `%LOCALAPPDATA%\Paragon\saves`), loaded again with `paragon/load` of `paragon:<name>`. With
-/// `format` "original", as a saved game of the original in the profile: laid over the file of `base`
-/// (`<character>/<slot>`; the game loaded from by default), into a new slot of that character (`slot`, a name that
-/// does not exist; else the next `Slot_<n>`), named `name` on the load screen. Never over a slot that exists. The
-/// result lists what the writer could not write and the ids it holds twice.
+/// The running game saved in vanilla `.das` + `.das.met` format (with any mod co-save). By default into Paragon's own
+/// characters folder (`PARAGON_SAVES/Characters`, else `%LOCALAPPDATA%\Paragon\saves\Characters`), loaded again with
+/// `paragon/load` of `own:<character>/<slot>`. With `format` "original", into a new slot of that character in the
+/// player's profile (never overwriting an existing slot). The result lists what the writer could not write and any
+/// duplicate ids.
 pub(super) fn save(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     // As the game saves, in the loading mode under the Saving scene (saving.rs): `quick` as the quicksave key does.
     if param_str(params.as_ref(), "kind") == Some("quick") {
@@ -129,8 +128,22 @@ pub(super) fn save(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
             "unwritten": w.unwritten, "report": w.report, "duplicateIds": w.duplicate_ids,
         }));
     }
-    let path = crate::save::capture::save_slots::save_game(world, &name).map_err(bad)?;
-    Ok(
-        json!({ "saved": name, "path": path.display().to_string(), "bytes": std::fs::metadata(&path).map_or(0, |m| m.len()) }),
+    let slot = param_str(params.as_ref(), "slot");
+    let made = crate::save::savewrite::save_own_slot(
+        world,
+        slot,
+        &name,
+        paragon_core::save::ask::SaveKind::Manual.number(),
+        true,
     )
+    .map_err(bad)?;
+    crate::mods::cosave::write_cosave(world, &made.das);
+    let w = &made.written;
+    Ok(json!({
+        "saved": name, "character": made.character, "slot": made.slot,
+        "load": format!("own:{}/{}", made.character, made.slot),
+        "folder": made.folder.display().to_string(), "path": made.das.display().to_string(), "bytes": made.bytes,
+        "created": w.created, "removed": w.removed, "renumbered": w.renumbered,
+        "unwritten": w.unwritten, "report": w.report, "duplicateIds": w.duplicate_ids,
+    }))
 }

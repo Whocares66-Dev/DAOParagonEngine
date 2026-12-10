@@ -18,7 +18,6 @@ pub struct Settings {
     pub(crate) saves_dir: Option<PathBuf>,
     pub(crate) voice: Voice,
     pub(crate) sound_off: bool,
-    pub(crate) save_das: bool,
     pub(crate) no_character: bool,
     pub(crate) no_ground: bool,
     pub(crate) load_sync: bool,
@@ -209,7 +208,6 @@ impl Settings {
             saves_dir: path("PARAGON_SAVES"),
             voice: Voice::parse(text("PARAGON_VOICE").as_deref()),
             sound_off: text("PARAGON_SOUND").as_deref() == Some("off"),
-            save_das: text("PARAGON_SAVE_FORMAT").is_some_and(|s| s.eq_ignore_ascii_case("das")),
             no_character: present("PARAGON_NO_CHARACTER"),
             no_ground: present("PARAGON_NO_GROUND"),
             load_sync: present("PARAGON_LOAD_SYNC"),
@@ -266,7 +264,6 @@ mod tests {
         assert!(!default.no_character);
         assert!(!default.no_ground);
         assert!(!default.sound_off);
-        assert!(!default.save_das);
         assert!(!default.graphics.no_occlusion_culling);
         assert!(matches!(default.voice, Voice::Install));
     }
@@ -285,7 +282,6 @@ mod tests {
             ("PARAGON_LOG_JSON", ""),
             ("PARAGON_VFX_SKIP", " Smoke, ,GLOW "),
             ("PARAGON_OCCLUSION_CULLING", "FaLsE"),
-            ("PARAGON_SAVE_FORMAT", "DAS"),
             ("PARAGON_VOICE", "tone"),
             ("PARAGON_SOUND", "OFF"),
         ]);
@@ -299,7 +295,6 @@ mod tests {
         assert!(settings.diagnostics.log_json.is_none());
         assert_eq!(settings.graphics.vfx_skip, ["smoke", "glow"]);
         assert!(settings.graphics.no_occlusion_culling);
-        assert!(settings.save_das);
         assert!(matches!(settings.voice, Voice::Tone));
         assert!(!settings.sound_off);
     }

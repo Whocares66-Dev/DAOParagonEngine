@@ -7,6 +7,8 @@ use capture::loaded_name;
 use metadata::prepare;
 use paragon_core::world::World as RulesWorld;
 
+#[cfg(feature = "remote")]
+pub use capture::save_own_slot;
 pub use capture::{HeroFolder, save_own};
 pub use paragon_data::save::savewrite::{Made, Target, make_new_hero_folder_name, quirks, write_slot};
 

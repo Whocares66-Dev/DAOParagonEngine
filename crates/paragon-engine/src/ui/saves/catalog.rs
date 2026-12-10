@@ -1,7 +1,6 @@
 //! Save discovery, hero selection, and the lists sent to the save screen.
 
 use crate::conversation::dialogue::talks::Talks;
-use crate::save::profile::profile_file_in;
 use paragon_data::save::catalog::heroes;
 pub(crate) use paragon_data::save::catalog::list_saves;
 pub(super) use paragon_data::save::catalog::{hero_class_id, heroes_for_import, loadable, playing_hero};
@@ -27,7 +26,7 @@ pub fn refresh(
     choose: Choose,
 ) {
     let mut t = tree.lock();
-    t.saves.heroes = heroes(install, talks, None, &profile_file_in(world.ecs())); // RefreshHeroes(0), CALL 0x006D074B in ResetForPregame
+    t.saves.heroes = heroes(install, talks, None); // RefreshHeroes(0), CALL 0x006D074B in ResetForPregame
     match choose {
         Choose::Keep => {}
         Choose::ResetForPregame => t.saves.reset_for_pregame(), // 0x006D077C
@@ -50,14 +49,7 @@ pub fn choose_hero_and_refresh_saves(
     let t = &mut *t;
     let (class_id, hero) = (hero_class_id(t), playing_hero(t, world));
     t.saves.choose_hero_and_refresh_saves(hero, |saves| {
-        list_saves(
-            saves,
-            class_id,
-            world.play_time(),
-            install,
-            talks,
-            &profile_file_in(world.ecs()),
-        ); // RefreshSaves 0x006D1160
+        list_saves(saves, class_id, world.play_time(), install, talks); // RefreshSaves 0x006D1160
     });
 }
 
@@ -70,14 +62,7 @@ pub(super) fn refresh_saves(
     talks: &Talks,
 ) {
     let class_id = hero_class_id(t);
-    list_saves(
-        &mut t.saves,
-        class_id,
-        world.play_time(),
-        install,
-        talks,
-        &profile_file_in(world.ecs()),
-    );
+    list_saves(&mut t.saves, class_id, world.play_time(), install, talks);
 }
 
 /// `SaveLoadProxy::HandleMessage_RefreshHeroesMessage` (0x006D0890) on the tree: the rule is
@@ -85,11 +70,10 @@ pub(super) fn refresh_saves(
 /// install (`RefreshHeroes(0)` 0x006CFB60, [`heroes`] with no module).
 pub(super) fn handle_message_refresh_heroes_message(
     tree: &crate::ui::gui::SharedTree,
-    world: &paragon_core::world::World,
     install: &paragon_assets::Index,
     talks: &Talks,
 ) -> bool {
-    let heroes = heroes(install, talks, None, &profile_file_in(world.ecs()));
+    let heroes = heroes(install, talks, None);
     tree.lock().handle_message_refresh_heroes_message(heroes)
 }
 
@@ -103,12 +87,7 @@ pub(super) fn handle_message_refresh_heroes_for_import_message(
     install: &paragon_assets::Index,
     talks: &Talks,
 ) {
-    let heroes = heroes(
-        install,
-        talks,
-        Some(&world.module_lists().module_name),
-        &profile_file_in(world.ecs()),
-    );
+    let heroes = heroes(install, talks, Some(&world.module_lists().module_name));
     heroes_for_import(&mut tree.lock(), heroes);
 }
 

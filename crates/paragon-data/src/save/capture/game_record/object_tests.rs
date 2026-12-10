@@ -1,5 +1,5 @@
 use crate::save::savegame;
-use crate::save::test_support::{PARTY_AREA, area_in, captured, party_area, through_json};
+use crate::save::test_support::{PARTY_AREA, area_in, captured, party_area, through_das};
 use paragon_assets::save::SavedPlaceable;
 use paragon_assets::save::SavedStore;
 use paragon_core::game::effects::visuals;
@@ -77,7 +77,7 @@ fn save_to_struct_0x00697ee0_writes_the_immortal_and_plot_bytes_and_the_resref()
 
 /// A store goes into a save of Paragon's own and comes back as the engine's load gives it (#154): its money, marks
 /// and max price as left, the buy lists appended to the template's, its stock in place of the
-/// template's under the items' ids, an infinite item still so; save, JSON, load, save.
+/// template's under the items' ids, an infinite item still so; save, `.das`, load, save.
 #[test]
 fn a_store_round_trips() {
     let (mut world, area) = party_area();
@@ -118,7 +118,7 @@ fn a_store_round_trips() {
     assert_eq!(s.items.len(), 2);
     assert!(s.items[1].infinite && s.items[1].stack == 3);
 
-    let read = through_json(&first, "store");
+    let read = through_das(&first);
     let saved = area_in(&read, PARTY_AREA).stores[0].clone();
     assert_eq!(&saved, s);
 
@@ -308,7 +308,7 @@ fn an_area_of_effect_round_trips() {
         (aoe, 10, b'R', pad, 1, 3, "bdn200ip_floor_pad")
     );
 
-    let read = through_json(&first, "aoe");
+    let read = through_das(&first);
     let saved = area_in(&read, PARTY_AREA).aoe_objects[0].clone();
     assert_eq!(&saved, s);
 
@@ -390,7 +390,7 @@ fn an_items_effect_record_round_trips() {
     assert_eq!(saved.effects.len(), 1);
     assert_eq!((saved.effects[0].id, saved.effects[0].kind), (900, 4));
 
-    let read = through_json(&first, "item-effects");
+    let read = through_das(&first);
     let saved = area_in(&read, PARTY_AREA).stores[0].clone();
 
     // Into a store: back in the record under its id, not applied.

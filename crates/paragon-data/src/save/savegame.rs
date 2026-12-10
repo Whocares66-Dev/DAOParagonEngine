@@ -96,31 +96,14 @@ pub struct SaveFile {
     pub story: paragon_core::save::story_so_far::StorySoFar,
 }
 
-/// Resolves the on-disk file path for a save name (Paragon JSON or DAO `.das`).
+/// Resolves the on-disk `.das` file path for a save name (`<character>/<slot>` or `own:<character>/<slot>`).
 pub fn save_path(name: &str) -> Option<std::path::PathBuf> {
-    name.strip_prefix("paragon:")
-        .map(crate::save::capture::save_file)
-        .or_else(|| name.ends_with(".json").then(|| name.into()))
-        .or_else(|| paragon_assets::save::find_save(name))
+    paragon_assets::save::find_save(name)
 }
 
-/// The save named by PARAGON_LOAD (`<character>/<slot>`, as `Hero/Slot_4`), opened.
+/// The save named by PARAGON_LOAD (`<character>/<slot>` or `own:<character>/<slot>`), opened.
 pub fn open(name: &str, remember_played: impl FnOnce(&str)) -> Result<SaveFile, String> {
     let _phase = paragon_assets::profile::phase("savegame::open");
-    // One of Paragon's own (capture.rs): `paragon:<name>` in its saves folder, or the path of a `.json`.
-    let own = name
-        .strip_prefix("paragon:")
-        .map(crate::save::capture::save_file)
-        .or_else(|| name.ends_with(".json").then(|| name.into()));
-    if let Some(path) = own {
-        let save = crate::save::capture::read(&path)?;
-        remember_played(name);
-        return Ok(SaveFile {
-            name: name.to_owned(),
-            save: Arc::new(save),
-            story: Default::default(),
-        });
-    }
     let path = paragon_assets::save::find_save(name).ok_or_else(|| format!("no save {name} in the profile"))?;
     // `SaveGame::Read` (0x00645650, `paragon_core::gui::panels::saves::save_game_read`): the file read whole, then
     // taken only where it is a PC GFF V4.0 (0x00645728) of a supported version and build (0x0064573B); either refusal

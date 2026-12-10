@@ -5204,7 +5204,6 @@ dependencies = [
  "paragon-formats",
  "paragon-native",
  "serde",
- "serde_json",
 ]
 
 [[package]]

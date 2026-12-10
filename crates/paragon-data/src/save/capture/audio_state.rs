@@ -224,6 +224,7 @@ impl AudioNow {
                 _ => "TRAM",
             }
             .into();
+            s.trigger_type = Some(t.kind);
             if t.kind != 5 {
                 s.reverb = Some(t.reverb.clone());
             }
@@ -251,10 +252,11 @@ mod tests {
     /// it did.
     #[test]
     fn the_audio_regions_come_back_from_a_saved_area() {
-        // The script world holds the music region as a trigger, with an id.
+        // The sound object in the script world, switched off by a script (`ActivateSoundByTag`).
         let mut saved = SavedArea {
             tag: "tst100ar_audio".into(),
             id: 9,
+            whole: true,
             triggers: vec![SavedTrigger {
                 id: 0x7F00_0002,
                 kind: "TRGR".into(),
@@ -264,23 +266,29 @@ mod tests {
             }],
             ..Default::default()
         };
-        // The sound objects the host made, one of them switched off by a script.
-        saved.sound_objects = vec![paragon_assets::save::SavedSound {
-            tag: "amb_a".into(),
-            active: false,
-            ..Default::default()
-        }];
-        let saved = laid_over(audio_area(), saved);
+        AudioNow::of_area(&audio_area(), None, |id| (id == 100).then_some(false), &[], &[100]).apply(&mut saved);
         let kinds: Vec<&str> = saved.triggers.iter().map(|t| t.kind.as_str()).collect();
         assert_eq!(kinds, ["TRAM", "TRAV"]);
-        let json = serde_json::to_vec(&saved).expect("json");
-        let saved: SavedArea = serde_json::from_slice(&json).expect("reads");
+        let mut save = crate::save::test_support::hero_save();
+        save.areas.push(saved);
+        let from_das = crate::save::test_support::through_das(&save);
+        let saved = from_das.area("tst100ar_audio").expect("das area");
         let mut again = audio_area();
         again.triggers.iter_mut().for_each(|t| t.reverb.clear());
         savegame::area_overlay::overlay_area(&mut again, &saved, 1);
-        assert_eq!(again.triggers[0].reverb, "cave");
-        assert_eq!(again.triggers[0].sounds.len(), 1);
-        let music = again.triggers[1].saved_music.expect("the music region's states");
+        let sounds_region = again
+            .triggers
+            .iter()
+            .find(|t| t.placed.tag == "sounds_region")
+            .expect("the sounds region");
+        let music_region = again
+            .triggers
+            .iter()
+            .find(|t| t.placed.tag == "music_region")
+            .expect("the music region");
+        assert_eq!(sounds_region.reverb, "cave");
+        assert_eq!(sounds_region.sounds.len(), 1);
+        let music = music_region.saved_music.expect("the music region's states");
         assert_eq!((music.enter_state, music.exit_state, music.enter_delay_s), (3, 1, 0.5));
         assert!(!again.sounds[0].active, "the object a script switched off stays off");
     }

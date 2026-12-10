@@ -14,7 +14,7 @@ pub(in crate::save::capture) fn placeable_of(
     place: &Place,
     live: Live<'_>,
 ) -> SavedPlaceable {
-    // The model of the JSON writer and of DAOLib's typed writer, from the placeable's records (the constructor's where
+    // The model for `.das` writing, from the placeable's records (the constructor's where
     // none is held): a `.das`'s struct is then written over by the placeable's class (paragon-data's
     // `write_placeables`).
     let default_placeable = Default::default();

@@ -32,8 +32,7 @@ pub(crate) mod world_restore;
 pub struct LoadedGame {
     pub name: String,
     pub save: Arc<Save>,
-    /// The save's story so far (16008), which Paragon's model of a save has no room for; empty for one of Paragon's own
-    /// JSON saves, which keep none.
+    /// The save's story so far (16008), which Paragon's model of a save carries separately from `Save`.
     pub story: paragon_core::save::story_so_far::StorySoFar,
 }
 
@@ -76,15 +75,13 @@ pub use paragon_data::save::savegame::save_path;
 pub fn open(name: &str) -> Result<LoadedGame, String> {
     let started = std::time::Instant::now();
     let file = paragon_data::save::savegame::open(name, super::capture::save_slots::remember_played)?;
-    if !(name.starts_with("paragon:") || name.ends_with(".json")) {
-        info!(
-            "save {name}: {} kept areas, in {} at {:?}, read in {:?}",
-            file.save.area_tags.len(),
-            file.save.campaign.entry_area,
-            file.save.campaign.entry_position,
-            started.elapsed()
-        );
-    }
+    info!(
+        "save {name}: {} kept areas, in {} at {:?}, read in {:?}",
+        file.save.area_tags.len(),
+        file.save.campaign.entry_area,
+        file.save.campaign.entry_position,
+        started.elapsed()
+    );
     Ok(LoadedGame {
         name: file.name,
         save: file.save,

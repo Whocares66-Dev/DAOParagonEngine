@@ -1,6 +1,6 @@
 use super::object_tests::saved_item;
 use crate::save::savegame;
-use crate::save::test_support::{captured, party_area, party_world, through_json};
+use crate::save::test_support::{captured, party_area, party_world, through_das};
 use paragon_assets::save::Save;
 use paragon_core::game::items::saved::{Holding, restore_item};
 use paragon_core::game::party::approval;
@@ -13,7 +13,7 @@ use paragon_core::world::World;
 use paragon_core::world::plots::journal;
 use paragon_core::world::state::object::ObjectType;
 
-/// The world's approval records, not the base save's, go into a save, through its JSON, and come back (#161).
+/// The world's approval records, not the base save's, go into a `.das` save and come back (#161).
 #[test]
 fn approval_round_trips() {
     let (mut world, area) = party_area();
@@ -36,7 +36,7 @@ fn approval_round_trips() {
     let first = captured(&world);
     assert_eq!(first.party.approval, vec![(id as i32, 37)]);
     assert_eq!(first.party.approval_desc, vec![(id as i32, 555)]);
-    let read = through_json(&first, "approval");
+    let read = through_das(&first);
     assert_eq!(read.party.approval, first.party.approval);
     assert_eq!(read.party.approval_desc, first.party.approval_desc);
     let (mut again, area2) = party_area();
@@ -62,8 +62,8 @@ fn approval_round_trips() {
     assert_eq!(approval::approval_records(&again), approval::approval_records(&world));
 }
 
-/// The follower states (ACTIVE 1, AVAILABLE 2, LOCKEDACTIVE 7) and a creature's active modes go into a save of
-/// Paragon's own and come back as they were: save, JSON, load, save.
+/// The follower states (ACTIVE 1, AVAILABLE 2, LOCKEDACTIVE 7) and a creature's active modes go into a `.das` save
+/// and come back as they were: save, `.das`, load, save.
 #[test]
 fn follower_states_and_modes_round_trip() {
     let (mut world, area) = party_area();
@@ -85,7 +85,7 @@ fn follower_states_and_modes_round_trip() {
     assert!(of(&first, "wynne").in_party() && !of(&first, "morrigan").in_party());
     assert_eq!(first.hero.follower_state, 1);
 
-    let read = through_json(&first, "party");
+    let read = through_das(&first);
 
     // Loaded as savegame.rs loads a member: the state and the modes, in a world of its own.
     let (mut again, area2) = party_area();
@@ -119,7 +119,7 @@ fn follower_states_and_modes_round_trip() {
 /// The party's settings a vanilla save keeps (`CCParty::Load` 0x00637D50 reads what `WriteToSave` 0x006343A0
 /// writes) go into a save of Paragon's own and come back: the quick bar's lock and expansion, the backpack's sort,
 /// the auto level-up default, a member's own auto level-up (2, forced, is not a bool), the stored items and which
-/// items are newly acquired. Save, JSON, load, save: the same.
+/// items are newly acquired. Save, `.das`, load, save: the same.
 #[test]
 fn the_partys_settings_round_trip() {
     let pack = |world: &mut World| {
@@ -152,7 +152,7 @@ fn the_partys_settings_round_trip() {
     assert_eq!(first.party.new_items, vec![new], "only the item marked new");
     assert_eq!(first.hero.auto_level_up, 2);
 
-    let read = through_json(&first, "party-settings");
+    let read = through_das(&first);
     let (mut again, _) = party_area();
     let party = again.party();
     {

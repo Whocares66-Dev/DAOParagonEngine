@@ -1,54 +1,7 @@
-//! Paragon save sidecars and screenshots.
+//! Save screenshots (`screen.dds`).
 
 use bevy::prelude::*;
-use paragon_core::game::abilities::gate::CURRENT_CLASS;
-use paragon_core::game::creature_update::LEVEL;
-use paragon_core::gui::hero_stats::BACKGROUND;
-use paragon_core::world::properties::PropertyValue;
-use paragon_core::world::state::{object::Object, object_table::Objects};
-use paragon_core::world::{ActiveHero, ActiveModule};
-use paragon_data::save::catalog::unix_of;
-pub use paragon_data::save::catalog::{OwnMeta, picture_path, write_picture, write_picture_to};
-
-fn raw_name(hero: Option<&Object>) -> String {
-    hero.map_or_default(|h| h.name.text.clone().unwrap_or_else(|| h.tag.clone()))
-}
-
-/// An own save's sidecar written, for the save named `name` (the file's stem as `capture::save_file` makes it): what
-/// the load list shows of it, as the engine's `.das.met` holds it (0x00648110: the character 16807, the save's name
-/// 16808, the area 16800, the time played, the level and the class; the race 16805 by `GetRacialType`, the gender 16804
-/// by the appearance's, the background 16806 by property 37, 0x0071AFB0), the area's name being the one the screens
-/// show.
-pub fn write_meta(world: &World, name: &str, save_name: String) {
-    let (Some(hero), Some(table), Some(_)) = (
-        world.get_resource::<ActiveHero>(),
-        world.get_resource::<Objects>(),
-        world.get_resource::<ActiveModule>(),
-    ) else {
-        return;
-    };
-    let entity = table.entity(hero.0);
-    let creature = entity.and_then(|entity| world.get::<paragon_core::game::combat::CreatureData>(entity));
-    let object = entity.and_then(|entity| world.get::<Object>(entity));
-    let w = paragon_core::world::World::from_ecs(world);
-    let h = hero.0;
-    let area = world
-        .get_resource::<crate::ui::gui::SharedTree>()
-        .map_or_default(|t| t.0.lock().unwrap().area.clone());
-    let meta = OwnMeta {
-        name: save_name,
-        hero: raw_name(object),
-        area,
-        seconds: w.play_time() as i32,
-        saved_at: unix_of(std::time::SystemTime::now()),
-        class_id: w.property(h, CURRENT_CLASS, PropertyValue::Total) as i32,
-        level: w.property(h, LEVEL, PropertyValue::Total) as i32,
-        race: creature.map_or(0, |o| o.identity.race),
-        gender: paragon_core::world::creature::appearance::gender(creature),
-        background: w.property(h, BACKGROUND, PropertyValue::Total) as i32,
-    };
-    meta.write(name);
-}
+pub use paragon_data::save::catalog::write_picture_to;
 
 /// The world's picture without the interface, put into `into` when it comes (a save's, saving.rs:
 /// [`crate::ui::picture`]).

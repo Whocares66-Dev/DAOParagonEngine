@@ -199,14 +199,9 @@ fn autosaves_fill_four_slots_then_take_the_oldest() {
     }
 }
 
-/// An own save's file names its slot and kind: a manual slot, a character's autosave (a name with `_` in it too);
-/// the names the kinds are saved under.
+/// The names the save kinds are saved under before [`slot_folder_of`] maps them to slot folders.
 #[test]
 fn own_saves_slot_and_kind_by_file() {
-    assert_eq!(own_slot("slot_7"), (7, 0));
-    assert_eq!(own_slot("autosave_Tester_3"), (3, 1));
-    assert_eq!(own_slot("autosave_Two_Names_2"), (2, 1));
-    assert_eq!(own_slot("lot_camp1"), (9000, 0));
     assert_eq!(stem(4), "slot_4");
     assert_eq!(autosave_name("Hero", 3), "autosave_Hero_3");
     assert_eq!(quicksave_name("Hero"), "quicksave_Hero_1");

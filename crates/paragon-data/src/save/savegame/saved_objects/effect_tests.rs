@@ -121,11 +121,10 @@ fn write_to_save_a_flag_set_after_a_load_is_in_the_next_save() {
 }
 
 /// `CGameEffect::ReadFromSave` / `WriteToSave` (field 16625 `SavegameEffectResource2`): an effect's area-of-effect
-/// object id survives load -> live -> save -> reload across both JSON and `.das`, while an absent id stays `None`
-/// (including in legacy JSON that omits the field).
+/// object id survives load -> live -> save -> reload in `.das`, while an absent id stays `None`.
 #[test]
-fn aoe_object_id_survives_load_live_save_and_reload_in_json_and_das() {
-    use crate::save::test_support::{hero_save, through_json};
+fn aoe_object_id_survives_load_live_save_and_reload_in_das() {
+    use crate::save::test_support::{hero_save, through_das};
     use paragon_assets::save::SavedArea;
 
     let with_aoe = SavedEffect {
@@ -151,22 +150,7 @@ fn aoe_object_id_survives_load_live_save_and_reload_in_json_and_das() {
         ..Default::default()
     });
 
-    // JSON round-trip.
-    let from_json = through_json(&save, "aoe_object_id");
-    let json_area = from_json.area("tst100ar_aoe").expect("json area");
-    assert_eq!(effect_of(&json_area.effects[0]).aoe_object_id, Some(9001));
-    assert_eq!(effect_of(&json_area.effects[1]).aoe_object_id, None);
-
-    // Legacy JSON without the `aoe_object_id` field defaults to None (-1 in GFF4).
-    let mut legacy_value = serde_json::to_value(&with_aoe).expect("serialize");
-    legacy_value.as_object_mut().unwrap().remove("aoe_object_id");
-    let legacy: SavedEffect = serde_json::from_value(legacy_value).expect("deserialize");
-    assert_eq!(legacy.aoe_object_id, None);
-
-    // `.das` binary round-trip.
-    let blank = paragon_assets::save::blank().expect("blank");
-    let written = save.write_original(&blank).expect("written");
-    let from_das = crate::savegame::parse(&written.bytes).expect("parsed");
+    let from_das = through_das(&save);
     let das_area = from_das.area("tst100ar_aoe").expect("das area");
     assert_eq!(effect_of(&das_area.effects[0]).aoe_object_id, Some(9001));
     assert_eq!(effect_of(&das_area.effects[1]).aoe_object_id, None);

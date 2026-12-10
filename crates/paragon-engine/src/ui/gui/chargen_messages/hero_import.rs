@@ -42,12 +42,11 @@ fn import_hero_from_save(
         .and_then(|m| m.attributes.get(&paragon_core::game::abilities::gate::CURRENT_CLASS))
         .map_or(0, |a| a.1 as i32);
     let play_time = world.play_time();
-    let profile = crate::save::profile::profile_file_in(world.ecs());
     saves.import_hero_from_save(
         hero,
         save,
         refresh,
-        |saves| crate::ui::saves::list_saves(saves, class_id, play_time, install, talks, &profile),
+        |saves| crate::ui::saves::list_saves(saves, class_id, play_time, install, talks),
         |entry| {
             let save = crate::save::savegame::open(&entry.load)
                 .map_err(|e| warn!("character creation: import: {e}"))

@@ -301,21 +301,10 @@ fn request_picture(In(picture): In<crate::ui::picture::Destination>, world: &Wor
     crate::ui::saves::shot_into(world, picture);
 }
 
-/// Whether saves go in Paragon's JSON format, which they do unless `PARAGON_SAVE_FORMAT=das`. The `.das` writer
-/// ([`savewrite::save_own`](crate::save::savewrite::save_own): the original's format with its `.das.met`, in Paragon's
-/// own saves folder) is off until a `.das` save, reloaded in Paragon, loses nothing against the JSON writer.
-pub(crate) fn json_format(world: &World) -> bool {
-    !crate::settings::Settings::in_world(world).save_das
-}
-
-/// The worker's steps 2 to 10: the game written (`SaveGame::Write`), its sidecar and its picture; then step 0xB's
-/// profile (`OnlineFeatures::LoadOrCreateProfile` 0x0048A030).
+/// The worker's steps 2 to 10: the game written (`SaveGame::Write`), its `.das.met`, its `screen.dds`, and its mod
+/// co-save; then step 0xB's profile (`OnlineFeatures::LoadOrCreateProfile` 0x0048A030).
 fn write_and_finish(world: &mut World, run: &Run) {
-    if json_format(world) {
-        write_json(world, run);
-    } else {
-        write_das(world, run);
-    }
+    write_das(world, run);
     let profile = crate::save::profile::profile_file_in(world);
     crate::save::profile::write_to(world.resource::<Interface>(), &profile);
     // The private loading worker belongs to core. Finish it at the same boundary as the write.
@@ -326,7 +315,7 @@ fn write_and_finish(world: &mut World, run: &Run) {
 }
 
 /// A save of the original's format in Paragon's own folder, with the picture the screens show beside it (`screen.dds`
-/// in the slot's folder, where the engine's is: `SaveLoadProxy::ScreenshotPath` 0x006CB7A0).
+/// in the slot's folder, where the engine's is: `SaveLoadProxy::ScreenshotPath` 0x006CB7A0) and any mod co-save.
 fn write_das(world: &mut World, run: &Run) {
     let asked = &run.asked;
     match crate::save::savewrite::save_own(world, &run.file, asked.description.trim(), asked.kind.number()) {
@@ -339,24 +328,6 @@ fn write_das(world: &mut World, run: &Run) {
             }
             crate::mods::cosave::write_cosave(world, &made.das);
             info!("save: {} ({asked:?}) to {}", run.file, made.das.display());
-        }
-        Err(e) => error!("save: {}: {e}", run.file),
-    }
-}
-
-/// A save of Paragon's JSON format.
-fn write_json(world: &mut World, run: &Run) {
-    let asked = &run.asked;
-    match crate::save::capture::save_slots::save_game_any(world, &run.file, asked.kind.number()) {
-        Ok(path) => {
-            #[cfg(feature = "gui")]
-            {
-                crate::ui::saves::write_meta(world, &run.file, asked.description.trim().to_owned());
-                let picture = run.picture.as_ref().and_then(|picture| picture.lock().unwrap().take());
-                crate::ui::saves::write_picture(&run.file, picture);
-            }
-            crate::mods::cosave::write_cosave(world, &path);
-            info!("save: {} ({asked:?}) to {}", run.file, path.display());
         }
         Err(e) => error!("save: {}: {e}", run.file),
     }

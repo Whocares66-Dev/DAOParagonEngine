@@ -113,7 +113,7 @@ fn keep_party_creature(c: &mut SavedCreature, b: &SavedCreature) {
     // An imported creature's module history stands as the file had it.
     c.module_names.clone_from(&b.module_names);
     c.module_overrides.clone_from(&b.module_overrides);
-    // The loaded portrait camera rides along into JSON and `.das` re-saves (creature_of leaves it None).
+    // The loaded portrait camera rides along into `.das` re-saves (creature_of leaves it None).
     if c.portrait.is_none() {
         c.portrait = b.portrait;
     }
