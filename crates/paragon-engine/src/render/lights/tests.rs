@@ -1,12 +1,16 @@
 use super::figures::{AMBIENT_W, fill_figures, light_figures};
 use super::*;
 use crate::render::material::character::{DaoCharacter, DaoCharacterParams};
+use crate::render::material::static_mesh::{
+    DaoStatic, DaoStaticParams, DynamicLights, SceneLight, StaticInstance, StaticInstances,
+};
 use crate::render::render_path::{PathMaterials, Vanilla};
 use crate::world::level::lights::LevelLamp;
 use crate::world::level::{LevelRoot, hero::Player};
 use paragon_core::rendering::lights::manager::{Flicker, LightManager};
 use paragon_core::rendering::lights::node::Body;
 use paragon_core::rendering::lights::state::{LightState, Registers};
+use paragon_core::rendering::material_instance::OBJECT_CHARACTER;
 use paragon_core::rendering::scene_object::ObjectBounds;
 
 /// Keep light choice and fades in DAO's space. Only the colours sent to the GPU need decoding.
@@ -52,11 +56,23 @@ fn lamp(x: f32) -> LevelLamp {
 /// (0x0045BDB0) runs it: no device, no window.
 fn level() -> App {
     let mut app = App::new();
-    app.init_resource::<Time>()
+    app.add_plugins(TransformPlugin)
+        .init_resource::<Time>()
         .init_resource::<Assets<DaoCharacter>>()
+        .init_resource::<Assets<DaoStatic>>()
+        .init_resource::<StaticInstances>()
+        .init_resource::<DynamicLights>()
         .insert_resource(LevelLights::of_fills(vec![lamp(1.0)], 3))
-        .add_systems(Update, (prepare_lights, light_figures.pipe(fill_figures)).chain());
-    app.world_mut().spawn((LevelRoot, GlobalTransform::default()));
+        .add_systems(
+            PostUpdate,
+            (
+                prepare_lights,
+                light_figures.pipe(fill_figures).pipe(light_level_meshes),
+            )
+                .chain()
+                .after(TransformSystems::Propagate),
+        );
+    app.world_mut().spawn((LevelRoot, Transform::default()));
     app
 }
 
@@ -93,7 +109,6 @@ fn figure(app: &mut App, seen: ViewVisibility) -> Entity {
         .spawn((
             Player,
             Transform::default(),
-            GlobalTransform::default(),
             PathMaterials {
                 vanilla: Vanilla::Character(material),
                 instance: None,
@@ -108,7 +123,7 @@ fn mesh_under(app: &mut App, parent: Entity) -> Entity {
     let material = app.world_mut().resource_mut::<Assets<DaoCharacter>>().add(character());
     app.world_mut()
         .spawn((
-            GlobalTransform::default(),
+            Transform::default(),
             PathMaterials {
                 vanilla: Vanilla::Character(material),
                 instance: None,
@@ -121,11 +136,14 @@ fn mesh_under(app: &mut App, parent: Entity) -> Entity {
 
 /// An Object of a figure under `parent`: a box two high about its feet, tracking no node.
 fn object_under(app: &mut App, parent: Entity) -> Entity {
-    let bounds = ObjectBounds::instantiate([[-0.5, -0.5, 0.0, 1.0], [0.5, 0.5, 2.0, 1.0]], []);
+    let bounds = ObjectBounds {
+        flags: OBJECT_CHARACTER,
+        ..ObjectBounds::instantiate([[-0.5, -0.5, 0.0, 1.0], [0.5, 0.5, 2.0, 1.0]], [])
+    };
     app.world_mut()
         .spawn((
             FigureObject { bounds, root: None },
-            GlobalTransform::default(),
+            Transform::default(),
             ChildOf(parent),
         ))
         .id()
@@ -227,6 +245,129 @@ fn each_object_of_a_figure_has_one_light_state() {
         app.world().get::<FigureLit>(head).is_none(),
         "a mesh is lit by its Object's state"
     );
+}
+
+#[test]
+fn scaled_body_uses_its_rebuilt_sphere_while_its_weapon_keeps_its_own_scale() {
+    use crate::creature::figure::FigureOf;
+
+    let mut app = level();
+    let edge = LevelLamp {
+        at: Vec3::Z * 5.0,
+        radius: 0.5,
+        ..lamp(0.0)
+    };
+    let expected = edge.at.extend(edge.radius);
+    app.insert_resource(LevelLights::of_lamps_and_probes(
+        Vec::new(),
+        vec![edge],
+        [(Vec3::Z, [0.25; 48]), (Vec3::Z * 4.0, [0.5; 48])],
+        3,
+    ));
+    let figure = app.world_mut().spawn((Player, Transform::default())).id();
+    let body = object_under(&mut app, figure);
+    app.world_mut().entity_mut(body).insert(FigureOf(figure));
+    let weapon = object_under(&mut app, body);
+    let body_mesh = mesh_under(&mut app, body);
+    let weapon_mesh = mesh_under(&mut app, weapon);
+
+    frame(&mut app, 0.0);
+    assert_eq!(character_params(&app, body_mesh).misc.z, 0.0);
+    assert_eq!(character_params(&app, body_mesh).irradiance[0], Vec4::splat(0.25));
+    app.world_mut().get_mut::<Transform>(figure).unwrap().scale = Vec3::splat(2.0);
+    frame(&mut app, 0.0);
+
+    assert_eq!(character_params(&app, body_mesh).light_position_reach[0], expected);
+    assert_eq!(character_params(&app, weapon_mesh).misc.z, 0.0);
+    frame(&mut app, 1.0);
+    assert_eq!(character_params(&app, body_mesh).irradiance[0], Vec4::splat(0.5));
+    assert_eq!(character_params(&app, weapon_mesh).irradiance[0], Vec4::splat(0.25));
+
+    app.world_mut().get_mut::<Transform>(figure).unwrap().scale = Vec3::splat(-2.0);
+    frame(&mut app, 0.0);
+    assert_eq!(character_params(&app, body_mesh).light_position_reach[0], expected);
+
+    app.world_mut().get_mut::<Transform>(figure).unwrap().scale = Vec3::ZERO;
+    frame(&mut app, 0.0);
+    assert_eq!(character_params(&app, body_mesh).misc.z, 0.0);
+}
+
+#[test]
+fn a_visible_static_mesh_uses_its_character_owners_lamps_and_probe() {
+    let mut app = level();
+    let cube = bevy::asset::uuid_handle!("3fd133a2-ced1-4035-b6db-c73b184c96f5");
+    let dynamic = LevelLamp {
+        is_static: false,
+        ..lamp(2.0)
+    };
+    let mut lights = LevelLights::of_lamps_and_probes(vec![dynamic], vec![lamp(1.0)], [(Vec3::Z, [0.25; 48])], 3);
+    lights.probe_cubes = vec![cube.clone()];
+    app.insert_resource(lights);
+    let figure = app.world_mut().spawn((Player, Transform::default())).id();
+    let body = object_under(&mut app, figure);
+    let character = mesh_under(&mut app, body);
+    *app.world_mut().get_mut::<ViewVisibility>(character).unwrap() = ViewVisibility::HIDDEN;
+    let static_only = object_under(&mut app, body);
+    app.world_mut()
+        .get_mut::<FigureObject>(static_only)
+        .unwrap()
+        .bounds
+        .flags = 0;
+
+    let mut draws = Vec::new();
+    for owner in [body, body, static_only] {
+        let material = app
+            .world_mut()
+            .resource_mut::<Assets<DaoStatic>>()
+            .add(static_material());
+        let tag = app.world_mut().resource_mut::<StaticInstances>().add_indexed(
+            StaticInstance {
+                lightmap_offset_scale: Vec4::new(0.25, 0.5, 0.125, 0.125),
+                ..default()
+            },
+            [],
+        );
+        app.world_mut().spawn((
+            PathMaterials {
+                vanilla: Vanilla::Static(material.clone()),
+                instance: Some(tag),
+            },
+            ViewVisibility::VISIBLE,
+            ChildOf(owner),
+        ));
+        draws.push((material, tag));
+    }
+    frame(&mut app, 0.0);
+
+    let params = character_params(&app, character);
+    assert_eq!(params.misc.z, 2.0);
+    assert_eq!(params.irradiance, [Vec4::splat(0.25); 12]);
+    let points = app.world().resource::<DynamicLights>().lights();
+    assert_eq!(
+        points.len(),
+        3,
+        "one global dynamic lamp followed by one shared Object slice"
+    );
+    assert_eq!(
+        points[1..].iter().map(|point| point.pos_reach).collect::<Vec<_>>(),
+        params.light_position_reach[..2]
+    );
+
+    let materials = app.world().resource::<Assets<DaoStatic>>();
+    let instances = app.world().resource::<StaticInstances>();
+    for (handle, tag) in &draws[..2] {
+        assert_eq!(materials.get(handle).unwrap().reflection, cube);
+        let row = instances.row_bytes(*tag);
+        let read = |bytes: &[u8]| u32::from_ne_bytes(bytes.try_into().unwrap());
+        assert_eq!(read(&row[..4]), 0.25f32.to_bits(), "keep the lightmap transform");
+        assert_eq!(read(&row[16..20]), 0.25f32.to_bits(), "bind the shared irradiance");
+        let slice: [u32; 4] = std::array::from_fn(|i| read(&row[208 + i * 4..212 + i * 4]));
+        assert_eq!(slice, [0, 2, 1, 1]);
+    }
+    let (handle, tag) = &draws[2];
+    assert_eq!(materials.get(handle).unwrap().reflection, Handle::default());
+    assert_eq!(instances.row_bytes(*tag)[208..], [0; 16]);
+    assert!(app.world().get::<FigureLit>(static_only).is_none());
 }
 
 fn character_params(app: &App, entity: Entity) -> &DaoCharacterParams {
@@ -343,10 +484,24 @@ fn unchanged_figure_lighting_leaves_the_material_store_clean() {
     );
 }
 
+fn static_material() -> DaoStatic {
+    use crate::render::state::Draw;
+    DaoStatic {
+        params: DaoStaticParams::default(),
+        instances: default(),
+        decal: default(),
+        lightmap: default(),
+        normal_map: default(),
+        specular_mask: default(),
+        emissive_mask: default(),
+        reflection: default(),
+        relief_map: default(),
+        state: Draw::opaque(),
+    }
+}
+
 #[test]
 fn level_dynamic_lights_collect_level_and_figure_lights_without_mutating_materials() {
-    use crate::render::material::static_mesh::{DaoStatic, DaoStaticParams, DynamicLights, SceneLight};
-    use crate::render::state::Draw;
     use paragon_core::rendering::lights::manager::{ListKind, NewLight};
     use paragon_core::rendering::lights::node::{Domain, LightKind, PointLight, SceneLight as CoreLight};
 
@@ -382,21 +537,13 @@ fn level_dynamic_lights_collect_level_and_figure_lights_without_mutating_materia
         .init_resource::<Assets<DaoStatic>>()
         .init_resource::<DynamicLights>()
         .insert_resource(level_lights)
-        .add_systems(Update, (prepare_lights, light_level_meshes).chain());
+        .add_systems(Update, (prepare_lights, Vec::new.pipe(light_level_meshes)).chain());
     app.world_mut().spawn((LevelRoot, GlobalTransform::default()));
 
-    let shared = app.world_mut().resource_mut::<Assets<DaoStatic>>().add(DaoStatic {
-        params: DaoStaticParams::default(),
-        instances: default(),
-        decal: default(),
-        lightmap: default(),
-        normal_map: default(),
-        specular_mask: default(),
-        emissive_mask: default(),
-        reflection: default(),
-        relief_map: default(),
-        state: Draw::opaque(),
-    });
+    let shared = app
+        .world_mut()
+        .resource_mut::<Assets<DaoStatic>>()
+        .add(static_material());
     let mesh = app.world_mut().spawn(MeshMaterial3d(shared.clone())).id();
     let materials_tick = app.world().resource_ref::<Assets<DaoStatic>>().last_changed();
 

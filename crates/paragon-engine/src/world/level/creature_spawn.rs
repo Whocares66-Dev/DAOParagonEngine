@@ -108,6 +108,8 @@ pub(super) fn spawn_creature(
             ChildOf(parent),
         ))
         .id();
+    let bounds = loader.object_bounds(&models);
+    assembly.owner_flags = bounds.as_ref().map(|bounds| bounds.flags);
     let mut drawn = 0;
     // All max-LOD (LOD0) meshes drawn for this figure (model_lod.rs).
     let mut lods = Vec::with_capacity(models.len() + weapons.len());
@@ -138,7 +140,7 @@ pub(super) fn spawn_creature(
     }
     // The body's one Object: the skeleton's model with every other part merged into it, the head's among them (the head
     // base node is the Object's own, `Object::RegisterBoneNode` 0x00546D10), lit as one figure (render/lights.rs).
-    if let Some(bounds) = loader.object_bounds(&models) {
+    if let Some(bounds) = bounds {
         commands.entity(body_node).insert(crate::render::lights::FigureObject {
             bounds,
             root: assembly.root,

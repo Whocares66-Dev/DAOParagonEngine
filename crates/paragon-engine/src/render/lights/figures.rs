@@ -1,19 +1,23 @@
-//! Per-Object light selection and character material bindings.
+//! Per-Object light selection and material bindings.
 
 use super::{FigureLit, light_colour, uniform_rgb};
+use crate::creature::figure::FigureOf;
 use crate::render::material::character::{CharacterLightData, CharacterLights, DaoCharacter};
-use crate::render::material::static_mesh::PointLight;
+use crate::render::material::static_mesh::{DaoStatic, PointLight, SceneLight, StaticInstances};
 use crate::render::render_path::{PathMaterials, Vanilla};
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::lights::{LevelLights, SceneLights};
 use crate::world::level::{LevelRoot, creature_spawn::DrawnAs, hero::Player};
+use bevy::camera::primitives::Aabb;
 use bevy::ecs::entity::EntityHashMap;
+use bevy::math::Affine3A;
 use bevy::prelude::*;
 use paragon_core::game::combat::CreatureData;
 use paragon_core::rendering::lights::choice::{FADE_RATE, FADE_SECONDS};
 use paragon_core::rendering::lights::manager::SHADED_SUN;
 use paragon_core::rendering::lights::node::Body;
 use paragon_core::rendering::lights::subset::light_subset_of;
+use paragon_core::rendering::material_instance::OBJECT_CHARACTER;
 use paragon_core::rendering::scene_object::ObjectBounds;
 use paragon_core::world::state::object::{Object, ObjectType, model_state::ModelState, place::Place};
 use paragon_core::world::state::object_table::{ObjectId, Objects};
@@ -77,21 +81,12 @@ pub struct HeldSubset(pub i32);
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HeldRoom(pub i32);
 
-/// An Object of a figure as the frame finds it: the figure it is of, its meshes, and whether a camera draws any.
+/// A mesh and the entity that owns its light state.
 struct FigureMesh {
-    object: Entity,
+    owner: Entity,
     figure: Entity,
     mesh: Entity,
     seen: bool,
-}
-
-/// Where an Object of a figure stands this frame, in the level's space: its entity's place and turn, and the world
-/// translation of the node it tracks.
-#[derive(Clone, Copy)]
-struct Stands {
-    place: paragon_core::math::Vec3,
-    orientation: paragon_core::math::Quat,
-    tracked: Option<paragon_core::math::Vec3>,
 }
 
 /// An Object of a figure a camera draws this frame, as [`light_figures`] found it: its meshes, where it stands, and its
@@ -99,8 +94,7 @@ struct Stands {
 struct FigureBody {
     object: Entity,
     meshes: Range<usize>,
-    stands: Stands,
-    room: Option<i32>,
+    body: Body,
     subset: Option<usize>,
 }
 
@@ -128,17 +122,18 @@ pub(super) struct RoomLookup<'w, 's> {
 }
 
 /// Gather the visible figure Objects and the bounds, room and subset their light selection uses.
-/// A mesh belongs to its nearest [`FigureObject`] ancestor, or the figure itself. An attached Object
-/// uses its figure's room and subset. Hidden Objects retain their material lighting.
+/// A mesh shares the state of its nearest [`FigureObject`] when that Object has the character flag.
+/// An attached Object uses its figure's room and subset. Hidden Objects retain their material lighting.
 pub(super) fn light_figures(
     lookup: RoomLookup,
     lights: Option<Res<LevelLights>>,
     shown: Option<Res<crate::world::level::ShownArea>>,
     grids: Option<Res<paragon_core::ai::pathfinding::area_grids::AreaGrids>>,
     roots: Query<&GlobalTransform, With<LevelRoot>>,
-    parents: Query<&ChildOf>,
+    children: Query<&Children>,
     figures: Query<
         (
+            Entity,
             &Transform,
             crate::scripting::objects::Naming,
             Option<&HeldSubset>,
@@ -146,10 +141,11 @@ pub(super) fn light_figures(
         ),
         Or<(With<DrawnAs>, With<Player>)>,
     >,
-    objects: Query<&FigureObject>,
+    mut objects: Query<(&mut FigureObject, Option<&FigureOf>)>,
     nodes: Query<&GlobalTransform>,
-    meshes: Query<(Entity, &PathMaterials, &ViewVisibility)>,
+    meshes: Query<(&PathMaterials, &ViewVisibility, Option<&Aabb>)>,
     mut scratch: Local<Arc<VisibleFigures>>,
+    mut descendants: Local<Vec<(Entity, Option<Entity>)>>,
     mut locations: Local<EntityHashMap<(Option<i32>, Option<usize>)>>,
 ) -> Arc<VisibleFigures> {
     // The piped consumer releases its reference before the next frame.
@@ -160,36 +156,43 @@ pub(super) fn light_figures(
     let (Some(_), Ok(root)) = (lights, roots.single()) else {
         return Arc::clone(&scratch);
     };
-    for (entity, path, seen) in &meshes {
-        if !matches!(path.vanilla, Vanilla::Character(_)) {
-            continue;
-        }
-        // The figure the mesh is a part of (the creature, or the hero, it is or is under) and the Object it is a node
-        // of.
-        let mut nearest_object = None;
-        let mut figure = None;
-        for ancestor in std::iter::once(entity).chain(parents.iter_ancestors(entity)) {
-            if figures.contains(ancestor) {
-                figure = Some(ancestor);
-                break;
+    for (figure, transform, ..) in &figures {
+        descendants.push((figure, None));
+        while let Some((mesh, inherited_owner)) = descendants.pop() {
+            if mesh != figure && figures.contains(mesh) {
+                continue;
             }
-            if nearest_object.is_none() && objects.contains(ancestor) {
-                nearest_object = Some(ancestor);
+            let owner = objects.get_mut(mesh).map_or(inherited_owner, |(mut object, model_of)| {
+                // Actor::Bind sets the main model's scale (0x007E3B5F).
+                // Attached weapons keep their own scale.
+                if model_of.is_some_and(|model| model.0 == figure) && object.bounds.scale != transform.scale.x {
+                    object.bounds.set_uniform_scale(transform.scale.x);
+                }
+                (object.bounds.flags & OBJECT_CHARACTER != 0).then_some(mesh)
+            });
+            if let Ok(children) = children.get(mesh) {
+                descendants.extend(children.iter().map(|entity| (entity, owner)));
             }
+            let Ok((path, seen, _)) = meshes.get(mesh) else {
+                continue;
+            };
+            let owner = match owner {
+                Some(owner) => owner,
+                None if matches!(path.vanilla, Vanilla::Character(_)) => mesh,
+                None => continue,
+            };
+            parts.push(FigureMesh {
+                owner,
+                figure,
+                mesh,
+                seen: seen.get(),
+            });
         }
-        let Some(figure) = figure else { continue };
-        let object = nearest_object.unwrap_or(figure);
-        parts.push(FigureMesh {
-            object,
-            figure,
-            mesh: entity,
-            seen: seen.get(),
-        });
     }
     if parts.is_empty() {
         return Arc::clone(&scratch);
     }
-    parts.sort_unstable_by_key(|part| part.object);
+    parts.sort_unstable_by_key(|part| part.owner);
     let ground = crate::movement::ground::walk_scene();
     let area = shown
         .and_then(|shown| shown.0)
@@ -199,15 +202,15 @@ pub(super) fn light_figures(
     let table = lookup.table.as_deref();
     let to_level = root.affine().inverse();
     let mut end = 0;
-    for group in parts.chunk_by(|a, b| a.object == b.object) {
+    for group in parts.chunk_by(|a, b| a.owner == b.owner) {
         let start = end;
         end += group.len();
         if !group.iter().any(|part| part.seen) {
             continue;
         }
         let part = &group[0];
-        let object_entity = part.object;
-        let (Ok((transform, object, held_subset, held_room)), Ok(global)) =
+        let object_entity = part.owner;
+        let (Ok((_, transform, object, held_subset, held_room)), Ok(global)) =
             (figures.get(part.figure), nodes.get(object_entity))
         else {
             continue;
@@ -240,30 +243,50 @@ pub(super) fn light_figures(
             });
             (room, subset)
         });
-        let (_, orientation, place) = (to_level * global.affine()).to_scale_rotation_translation();
-        let tracked = objects
-            .get(object_entity)
-            .ok()
-            .and_then(|o| o.root)
-            .and_then(|node| nodes.get(node).ok())
-            .map(|node| to_level.transform_point3(node.translation()).core());
+        let matrix = to_level * global.affine();
+        // Keep the actor's uniform sign out of the orientation. A collapsed model has no affine rotation to extract.
+        let (scale, orientation, place) = if transform.scale.x == 0.0 {
+            (Vec3::ZERO, transform.rotation, matrix.translation.into())
+        } else {
+            let sign = Vec3::splat(transform.scale.x.signum());
+            (matrix * Affine3A::from_scale(sign)).to_scale_rotation_translation()
+        };
+        let body = if let Ok((mut object, _)) = objects.get_mut(object_entity)
+            && object.bounds.flags & OBJECT_CHARACTER != 0
+        {
+            object.bounds.place = place.core();
+            object.bounds.orientation = orientation.core();
+            object.bounds.tracked = object
+                .root
+                .and_then(|node| nodes.get(node).ok())
+                .map(|node| to_level.transform_point3(node.translation()).core());
+            Body::of_object(&mut object.bounds, room)
+        } else {
+            let (centre, radius) = match meshes.get(object_entity) {
+                Ok((_, _, Some(aabb))) => (
+                    matrix.transform_point3(aabb.center.into()),
+                    (Vec3::from(aabb.half_extents) * scale).length(),
+                ),
+                _ => (place, 0.0),
+            };
+            Body {
+                centre: centre.core(),
+                radius,
+                room,
+            }
+        };
         bodies.push(FigureBody {
             object: object_entity,
             meshes: start..end,
-            stands: Stands {
-                place: place.core(),
-                orientation: orientation.core(),
-                tracked,
-            },
-            room,
+            body,
             subset,
         });
     }
     Arc::clone(&scratch)
 }
 
-/// Select lights once per visible Object using its world bounding sphere, or its position when it
-/// has no bounds. Reuse the collected point lights for each mesh material on the Object.
+/// Choose once for each visible light state, from the owner's sphere or the mesh's own bounds.
+/// Bind the selected lamps, sun and probe to the draws that use that state.
 pub(super) fn fill_figures(
     In(visible): In<Arc<VisibleFigures>>,
     mut commands: Commands,
@@ -271,13 +294,20 @@ pub(super) fn fill_figures(
     mut character_lights: Option<ResMut<CharacterLights>>,
     time: Res<Time>,
     roots: Query<&GlobalTransform, With<LevelRoot>>,
-    mut objects: Query<(Option<&mut FigureLit>, Option<&mut FigureObject>)>,
-    meshes: Query<(&PathMaterials, Option<&MeshMaterial3d<DaoCharacter>>)>,
+    mut states: Query<&mut FigureLit>,
+    meshes: Query<(
+        &PathMaterials,
+        Option<&MeshMaterial3d<DaoCharacter>>,
+        Option<&MeshMaterial3d<DaoStatic>>,
+    )>,
     mut materials: ResMut<Assets<DaoCharacter>>,
+    mut statics: ResMut<Assets<DaoStatic>>,
+    mut instances: ResMut<StaticInstances>,
     mut points: Local<Vec<PointLight>>,
-) {
+) -> Vec<SceneLight> {
+    let mut moving_lights = Vec::new();
     let (Some(lights), Ok(root)) = (lights, roots.single()) else {
-        return;
+        return moving_lights;
     };
     let scene = &lights.scene;
     let dt = time.delta_secs();
@@ -288,21 +318,14 @@ pub(super) fn fill_figures(
     let [r, g, b, a] = sun.figure_colour;
     let sun_rgb = uniform_rgb(Vec3::new(r, g, b));
     for figure in &visible.bodies {
-        let Ok((lit, mut bounds)) = objects.get_mut(figure.object) else {
-            continue;
-        };
-        let mut no_box = ObjectBounds::default();
-        let bounds = bounds.as_deref_mut().map_or(&mut no_box, |o| &mut o.bounds);
-        bounds.place = figure.stands.place;
-        bounds.orientation = figure.stands.orientation;
-        bounds.tracked = figure.stands.tracked;
-        let body = Body::of_object(bounds, figure.room);
+        let body = &figure.body;
+        let lit = states.get_mut(figure.object).ok();
         let subset = scene.figure_subset(figure.subset);
         let mut new_state = FigureLit::default();
         let needs_state = lit.is_none();
         let state = lit.map_or(&mut new_state, Mut::into_inner);
-        state.update(scene, &body, subset, dt);
-        let (sun_colour, sun_direction) = match scene.low_detail_figure_sun(&body, subset) {
+        state.update(scene, body, subset, dt);
+        let (sun_colour, sun_direction) = match scene.low_detail_figure_sun(body, subset) {
             Some(fallback) => (
                 light_colour(Vec4::from_array(fallback.colour), 1.0),
                 crate::coords::to_bevy(fallback.direction.glam())
@@ -315,7 +338,8 @@ pub(super) fn fill_figures(
         let irradiance = probe
             .and_then(|i| lights.probes.get(i))
             .map_or(&NO_IRRADIANCE, |p| &p.irradiance);
-        let irradiance = std::array::from_fn(|i| Vec4::from_slice(&irradiance[i * 4..i * 4 + 4]));
+        let (rows, _) = irradiance.as_chunks::<4>();
+        let irradiance = std::array::from_fn(|i| Vec4::from_array(rows[i]));
         let cube = probe
             .and_then(|i| lights.probe_cubes.get(i))
             .unwrap_or(&lights.black_cube);
@@ -324,41 +348,71 @@ pub(super) fn fill_figures(
         }
 
         points.clear();
-        points.extend(scene.figure_points(&body, subset).filter_map(|(_, light)| {
+        let mut static_count = 0;
+        points.extend(scene.figure_points(body, subset).filter_map(|(_, light)| {
             let point = light.point()?;
+            static_count += u32::from(point.is_static);
             Some(PointLight {
                 position: root.transform_point(light.place.glam()),
                 reach: point.radius,
                 colour: light_colour(Vec4::from_array(light.colour()), point.flicker * point.intensity).truncate(),
             })
         }));
+        let mut static_slice = None;
         for part in &visible.meshes[figure.meshes.clone()] {
-            let Ok((path, bound)) = meshes.get(part.mesh) else {
+            let Ok((path, character_draw, static_draw)) = meshes.get(part.mesh) else {
                 continue;
             };
-            let Vanilla::Character(vanilla) = &path.vanilla else {
-                continue;
-            };
-            let mut fill = |handle| {
-                fill_figure(
-                    &mut materials,
-                    character_lights.as_deref_mut(),
-                    handle,
-                    &points,
-                    sun_colour,
-                    sun_direction,
-                    &irradiance,
-                    cube,
-                );
-            };
-            fill(vanilla);
-            if let Some(bound) = bound
-                && bound.0 != *vanilla
-            {
-                fill(&bound.0);
+            match &path.vanilla {
+                Vanilla::Character(vanilla) => {
+                    for handle in material_handles(vanilla, character_draw) {
+                        fill_figure(
+                            &mut materials,
+                            character_lights.as_deref_mut(),
+                            handle,
+                            &points,
+                            sun_colour,
+                            sun_direction,
+                            &irradiance,
+                            cube,
+                        );
+                    }
+                }
+                Vanilla::Static(handle) => {
+                    let Some(tag) = path.instance else { continue };
+                    let slice = *static_slice.get_or_insert_with(|| {
+                        let offset = u32::try_from(moving_lights.len()).expect("figure light offset fits u32");
+                        let count = u32::try_from(points.len()).expect("figure light count fits u32");
+                        moving_lights.extend(points.iter().copied().map(SceneLight::from));
+                        (offset, count)
+                    });
+                    instances.set_object_lighting(tag, slice, static_count, &irradiance);
+                    for handle in material_handles(handle, static_draw) {
+                        if statics.get(handle).is_some_and(|material| {
+                            material.reflection != *cube
+                                || material.params.sun_direction != sun_direction
+                                || material.params.sun_color != sun_colour
+                        }) && let Some(mut material) = statics.get_mut(handle)
+                        {
+                            material.reflection = cube.clone();
+                            material.params.sun_direction = sun_direction;
+                            material.params.sun_color = sun_colour;
+                        }
+                    }
+                }
+                _ => {}
             }
         }
     }
+    moving_lights
+}
+
+/// A material override may still be bound while the mesh's path material changes.
+fn material_handles<'a, M: bevy::pbr::Material>(
+    path: &'a Handle<M>,
+    bound: Option<&'a MeshMaterial3d<M>>,
+) -> impl Iterator<Item = &'a Handle<M>> {
+    std::iter::once(path).chain(bound.map(|bound| &bound.0).filter(|&handle| handle != path))
 }
 
 /// The irradiance of a state with no probe: `Math::Matrix4x4f::GetZero`'s (0x004D33C0) zero matrix, thrice

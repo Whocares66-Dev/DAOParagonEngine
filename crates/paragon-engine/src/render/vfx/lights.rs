@@ -102,7 +102,10 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(LevelLights::of_lamps(Vec::new(), Vec::new(), 3))
             .init_resource::<DynamicLights>()
-            .add_systems(Update, (light_effects, light_level_meshes).chain());
+            .add_systems(
+                Update,
+                (light_effects, (|| Vec::new()).pipe(light_level_meshes)).chain(),
+            );
 
         let level_root = app.world_mut().spawn((LevelRoot, GlobalTransform::default())).id();
         let owner = app

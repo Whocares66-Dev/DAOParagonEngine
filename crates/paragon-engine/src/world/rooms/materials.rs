@@ -321,7 +321,7 @@ mod tests {
                     .collect(),
                 ..default()
             }))
-            .add_systems(Update, (apply_rooms, light_level_meshes).chain());
+            .add_systems(Update, (apply_rooms, (|| Vec::new()).pipe(light_level_meshes)).chain());
         app.world_mut().spawn((LevelRoot, GlobalTransform::default()));
 
         // Frame 1: room 2 is never seen (darkness 1.0) -> only room 1's dynamic lamp is collected; room 2's static

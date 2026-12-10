@@ -34,7 +34,7 @@ pub(crate) use level::light_level_meshes;
 #[cfg(not(test))]
 use level::light_level_meshes;
 
-/// The sun and probe state on the Object, shared by all its character materials.
+/// Sun and probe state for a moving mesh or the Object that shares lighting across its meshes.
 #[derive(Component, Default)]
 pub struct FigureLit {
     layout_stamp: u32,
@@ -80,7 +80,10 @@ impl Plugin for SceneLightsPlugin {
         )
         .add_systems(
             PostUpdate,
-            (light_figures.pipe(fill_figures), light_level_meshes, flicker_statics)
+            (
+                light_figures.pipe(fill_figures).pipe(light_level_meshes),
+                flicker_statics,
+            )
                 .chain()
                 .in_set(LightApplySet)
                 .after(prepare_lights)

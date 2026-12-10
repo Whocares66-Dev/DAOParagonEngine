@@ -156,6 +156,29 @@ fn instantiate_0x00568590_widens_the_blueprints_box_by_each_parts() {
     );
 }
 
+#[test]
+fn set_uniform_scale_0x00545330_rebuilds_the_primary_box_on_changes() {
+    let blueprint = [[-2.0, 0.0, 0.0, 2.0], [6.0, 0.0, 4.0, 2.0]];
+    let parts = [[[-8.0, -8.0, -8.0, 1.0], [8.0, 8.0, 8.0, 1.0]]];
+    let mut bounds = ObjectBounds::instantiate(blueprint, parts);
+    bounds.set_uniform_scale(1.0);
+    assert_eq!(bounds.box_min, Vec3::new(-8.0, -8.0, -8.0));
+    assert_eq!(bounds.box_max, Vec3::new(8.0, 8.0, 8.0));
+
+    bounds.set_uniform_scale(2.0);
+    assert_eq!(bounds.box_min, Vec3::new(-2.0, 0.0, 0.0));
+    assert_eq!(bounds.box_max, Vec3::new(6.0, 0.0, 4.0));
+    let (centre, radius) = bounds.world_bounding_sphere().unwrap();
+    assert_eq!(centre, Vec3::new(4.0, 0.0, 4.0));
+    assert_eq!(radius, 80.0f32.sqrt() * 0.5);
+
+    bounds.set_uniform_scale(1.0);
+    assert_eq!(
+        (bounds.box_min, bounds.box_max),
+        (Vec3::new(-1.0, 0.0, 0.0), Vec3::new(3.0, 0.0, 2.0))
+    );
+}
+
 /// 0x0054556D-0x005455DD: an object whose box's squared diagonal is no more than 0.0001 shall make no sphere; one a
 /// little longer shall.
 #[test]

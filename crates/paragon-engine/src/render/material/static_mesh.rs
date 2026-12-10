@@ -76,7 +76,7 @@ pub struct StaticInstance {
     pub lightmap_offset_scale: Vec4,
     /// The room probe's irradiance: the red, green and blue matrices' rows (g_mLightParams).
     pub irradiance: [Vec4; 12],
-    /// Offset and count in the shared light index buffer, followed by two padding words.
+    /// Offset, count, moving Object selector, and number of static lamps for a moving Object.
     pub light_slice: UVec4,
 }
 
@@ -362,6 +362,36 @@ impl StaticInstances {
         self.add_indexed(row, start..end)
     }
 
+    /// Give this draw the lamps and probe selected for its moving Object.
+    pub(crate) fn set_object_lighting(
+        &mut self,
+        tag: u32,
+        (offset, count): (u32, u32),
+        static_count: u32,
+        irradiance: &[Vec4; 12],
+    ) {
+        let start = tag as usize * StaticInstance::BYTES + 16;
+        let payload = StaticInstance {
+            irradiance: *irradiance,
+            light_slice: UVec4::new(offset, count, 1, static_count),
+            ..default()
+        }
+        .to_bytes();
+        let range = start..start + StaticInstance::BYTES - 16;
+        let bytes = &mut self.rows.bytes[range.clone()];
+        if bytes != &payload[16..] {
+            bytes.copy_from_slice(&payload[16..]);
+            self.rows.dirty = true;
+            self.mark_dirty(range);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn row_bytes(&self, tag: u32) -> &[u8] {
+        let start = tag as usize * StaticInstance::BYTES;
+        &self.rows.bytes[start..start + StaticInstance::BYTES]
+    }
+
     /// Start a new level after the old level's meshes have been despawned.
     pub fn reset(&mut self) {
         self.rows.reset(MIN_INSTANCE_ROWS);
@@ -404,12 +434,13 @@ const MIN_DYNAMIC_LIGHTS: usize = 16;
 /// Byte offset of the `lights` array in the WGSL `DynamicLights` buffer (`count: vec4<u32>`).
 const DYNAMIC_LIGHTS_HEADER: usize = 16;
 
-/// All active dynamic point lights in the scene, uploaded once per frame and evaluated per-pixel by every
-/// environment shader (`DaoStatic`, `DaoTerrain`, `DaoTree`).
+/// The global dynamic lights used by the environment shaders, followed by the chosen lamp slices
+/// of moving Objects drawn with static materials.
 #[derive(Resource)]
 pub struct DynamicLights {
     bytes: Vec<u8>,
     lights: Vec<SceneLight>,
+    level_count: usize,
     dirty: bool,
     resized: bool,
     revision: u64,
@@ -420,6 +451,7 @@ impl Default for DynamicLights {
         Self {
             bytes: vec![0; DYNAMIC_LIGHTS_HEADER + MIN_DYNAMIC_LIGHTS * SceneLight::BYTES],
             lights: Vec::new(),
+            level_count: 0,
             dirty: true,
             resized: true,
             revision: 0,
@@ -428,23 +460,26 @@ impl Default for DynamicLights {
 }
 
 impl DynamicLights {
-    /// Replaces the frame's active dynamic point lights. No-ops cleanly when identical to the last frame.
-    pub fn set(&mut self, lights: &[SceneLight]) {
-        if self.lights == lights {
+    /// Replace the global dynamic lights, followed by the selected point lights of moving Objects.
+    pub fn set(&mut self, level: &[SceneLight], figures: &[SceneLight]) {
+        let (old_level, old_figures) = self.lights.split_at(self.level_count);
+        if old_level == level && old_figures == figures {
             return;
         }
         self.lights.clear();
-        self.lights.extend_from_slice(lights);
-        let slots = lights.len().max(MIN_DYNAMIC_LIGHTS).next_power_of_two();
+        self.lights.extend_from_slice(level);
+        self.lights.extend_from_slice(figures);
+        self.level_count = level.len();
+        let slots = self.lights.len().max(MIN_DYNAMIC_LIGHTS).next_power_of_two();
         let needed = DYNAMIC_LIGHTS_HEADER + slots * SceneLight::BYTES;
         if self.bytes.len() < needed {
             self.bytes.resize(needed, 0);
             self.resized = true;
         }
-        let count = u32::try_from(lights.len()).expect("dynamic light count fits u32");
+        let count = u32::try_from(self.level_count).expect("dynamic light count fits u32");
         self.bytes[..4].copy_from_slice(&count.to_ne_bytes());
         self.bytes[4..DYNAMIC_LIGHTS_HEADER].fill(0);
-        for (i, &light) in lights.iter().enumerate() {
+        for (i, &light) in self.lights.iter().enumerate() {
             let start = DYNAMIC_LIGHTS_HEADER + i * SceneLight::BYTES;
             self.bytes[start..start + SceneLight::BYTES].copy_from_slice(&light.to_bytes());
         }
@@ -911,7 +946,7 @@ mod static_instance_tests {
             color: Vec4::new(0.4, 0.6, 1.2, 1.0),
         };
 
-        app.world_mut().resource_mut::<DynamicLights>().set(&[light]);
+        app.world_mut().resource_mut::<DynamicLights>().set(&[light], &[]);
         app.update();
 
         assert_eq!(bytes_of(&app, STATIC_INSTANCES), rows_before);
@@ -922,7 +957,7 @@ mod static_instance_tests {
         assert_eq!(&uploaded[16..32], &vec4_bytes(light.pos_reach));
         assert_eq!(&uploaded[32..48], &vec4_bytes(light.color));
         let revision = app.world().resource::<DynamicLights>().revision;
-        app.world_mut().resource_mut::<DynamicLights>().set(&[light]);
+        app.world_mut().resource_mut::<DynamicLights>().set(&[light], &[]);
         app.update();
         assert_eq!(app.world().resource::<DynamicLights>().revision, revision);
     }

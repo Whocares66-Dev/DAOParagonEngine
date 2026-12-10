@@ -13,6 +13,7 @@ use paragon_core::rendering::lights::manager::ListKind;
 /// weapons, VFX) into the shared [`DynamicLights`] buffer evaluated per-pixel by `DaoStatic`, `DaoTerrain`, and
 /// `DaoTree`. This avoids per-mesh light slot limits, chunk seams where lights overlap, and unlit terrain/foliage.
 pub(crate) fn light_level_meshes(
+    In(figure_lights): In<Vec<GpuSceneLight>>,
     lights: Option<Res<LevelLights>>,
     roots: Query<&GlobalTransform, With<LevelRoot>>,
     mut dynamic_lights: ResMut<DynamicLights>,
@@ -48,7 +49,7 @@ pub(crate) fn light_level_meshes(
             }
         }
     }
-    dynamic_lights.set(&collected);
+    dynamic_lights.set(&collected, &figure_lights);
 }
 
 fn flickered_color(scene: &SceneLights, index: usize, color: Vec3) -> Vec4 {

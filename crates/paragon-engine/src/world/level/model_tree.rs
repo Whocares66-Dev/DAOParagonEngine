@@ -91,6 +91,8 @@ pub(super) struct Assembly<'a> {
     /// [`ROOT_BONE`](paragon_core::rendering::scene_object::ROOT_BONE), case aside (`Object::RegisterBoneNode`
     /// 0x00546D10, called for every bone node by `ObjectNodeBoneBlueprint::Instantiate` 0x005B09A0).
     pub(super) root: Option<Entity>,
+    /// Flags of the assembled figure Object, including every merged part.
+    pub(super) owner_flags: Option<u32>,
     /// True when spawning a level's sky dome, whose meshes never cast shadows into the sun maps.
     pub(super) sky_dome: bool,
 }
@@ -176,8 +178,7 @@ pub(super) fn spawn_draw_model(
         None
     };
 
-    // Any prop-class mesh lets the area's ambient reach every mesh of this Object.
-    let owner_prop = model.owner_prop(loader);
+    let owner_flags = assembly.owner_flags.unwrap_or_else(|| model.owner_flags(loader));
     let spawned = nodes::spawn_nodes(
         commands,
         parent,
@@ -198,7 +199,7 @@ pub(super) fn spawn_draw_model(
         &mut drawn_meshes,
         model,
         &spawned,
-        owner_prop,
+        owner_flags,
     );
     assembly.meshes = drawn_meshes;
     drawn

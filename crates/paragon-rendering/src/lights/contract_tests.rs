@@ -531,26 +531,20 @@ fn a_held_lights_registers_are_its_place_reach_and_weighted_colour() {
     assert_eq!(lit.colour, [0.5, 0.25, 0.125, 0.25]);
 }
 
-/// Contract 10, flicker (the look; the sequence the renderer's own). A light of intensity variation v above 0 holds one
-/// value through a cycle and steps at its end to a value 1 + u v drawn a cycle earlier; there is no easing within a
-/// cycle; a variation of 0 is steady (`Instantiate` 0x0055FAC0, the wave 0x008155F0 and 0x008156E0).
+/// Contract 10, flicker. A variation of 0 is steady (`Instantiate` 0x0055FAC0). With DAOLib's flicker fix, the
+/// wave eases within each cycle and stays within the authored variation around 1.
 #[test]
-fn a_flickering_light_holds_each_value_a_cycle_then_steps() {
+fn a_flickering_light_eases_within_its_authored_variation() {
     let mut seed = WaveSeed::default();
     assert!(Wave::of(0.0, 0.1, 0.0, &mut seed).is_none());
     assert_eq!(seed, WaveSeed::default(), "a steady light draws nothing");
     let mut wave = Wave::of(0.4, 0.1, 0.0, &mut seed).unwrap();
-    let first = wave.update(0.0, &mut seed);
-    let mut values = vec![first];
-    for _ in 0..9 {
-        values.push(wave.update(0.01, &mut seed));
-    }
-    assert!(values.iter().all(|v| *v == first), "held through the cycle");
-    let stepped = wave.update(0.05, &mut seed);
-    let after = wave.update(0.05, &mut seed);
-    assert_eq!(stepped, after);
-    for v in values.iter().chain([stepped].iter()) {
-        assert!((0.6..=1.4).contains(v), "{v}");
+    let start = wave.update(0.0, &mut seed);
+    let midpoint = wave.update(0.25, &mut seed);
+    assert_ne!(start, midpoint);
+    for _ in 0..60 {
+        let value = wave.update(0.01, &mut seed);
+        assert!((0.6..=1.4).contains(&value), "{value}");
     }
 }
 

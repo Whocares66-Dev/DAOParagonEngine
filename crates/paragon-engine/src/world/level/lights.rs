@@ -50,17 +50,36 @@ impl LevelLights {
 
     #[cfg(test)]
     pub(crate) fn of_lamps(lamps: Vec<LevelLamp>, fills: Vec<LevelLamp>, detail: i32) -> Self {
+        Self::of_lamps_and_probes(lamps, fills, [], detail)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn of_lamps_and_probes(
+        lamps: Vec<LevelLamp>,
+        fills: Vec<LevelLamp>,
+        probes: impl IntoIterator<Item = (Vec3, [f32; 48])>,
+        detail: i32,
+    ) -> Self {
+        let probes: Vec<_> = probes
+            .into_iter()
+            .map(|(at, irradiance)| LevelProbe {
+                at,
+                irradiance,
+                cube: String::new(),
+                room: None,
+            })
+            .collect();
         let rooms = RoomsLights {
             lamps: &lamps,
             fills: &fills,
-            probes: &[],
+            probes: &probes,
             ambients: &[],
             light_vis: Default::default(),
         };
         Self {
             scene: SceneLights::new(detail, SceneLayout::None, Vec::new(), rooms),
             lamps,
-            probes: Vec::new(),
+            probes,
             fills,
             shadow_rooms: HashMap::default(),
             probe_cubes: Vec::new(),
@@ -130,7 +149,7 @@ pub(super) struct ObjectLighting {
     /// owner that has it, 0x00465533): set on an Object by each of its mesh nodes whose material's render class has
     /// "prop" (0x0055A050, class bit 0x10000000 -> flag 0x10000 through slot 0x9C of the Object), which only prop.mat's
     /// semantics have. A static shader's `ambient` is the area's only where this is set, for every mesh of the model:
-    /// [`super::loader::Loader::owner_prop`], set by the model's spawn.
+    /// [`super::loader::DrawModel::owner_prop`], set by the model's spawn.
     pub(super) owner_prop: bool,
 }
 

@@ -264,7 +264,9 @@ pub(super) fn draw_weapons(
             },
             ChildOf(holder),
         ));
+        let bounds = loader.object_bounds(std::slice::from_ref(&weapon.model));
         let mut own = Assembly {
+            owner_flags: bounds.as_ref().map(|bounds| bounds.flags),
             weapon_tint,
             heraldry: weapon.heraldry.as_deref(),
             meshes: std::mem::take(&mut weapon_meshes),
@@ -286,7 +288,7 @@ pub(super) fn draw_weapons(
         weapon_meshes = own.meshes;
         let root = own.root;
         // A weapon is an Object of its own, attached to the body's node (`AttachWeaponToNode` 0x00A66B70), lit apart.
-        if let Some(bounds) = loader.object_bounds(std::slice::from_ref(&weapon.model)) {
+        if let Some(bounds) = bounds {
             commands
                 .entity(holder)
                 .insert(crate::render::lights::FigureObject { bounds, root });

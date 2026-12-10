@@ -14,7 +14,7 @@ use crate::world::level::prepared::Prepared;
 use bevy::platform::collections::{Equivalent, HashMap};
 use bevy::prelude::*;
 use paragon_assets::{Index, LevelLayout, Materials, Model, Node, Room};
-use paragon_core::rendering::scene_object::{self, ObjectBounds};
+use paragon_core::rendering::scene_object::ObjectBounds;
 use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
 
@@ -68,7 +68,7 @@ pub(super) struct DrawModel {
     pub(super) mesh_file: String,
     nodes: OnceLock<Vec<Node>>,
     bones: OnceLock<Vec<Option<usize>>>,
-    owner_prop: OnceLock<bool>,
+    owner_flags: OnceLock<u32>,
 }
 
 impl DrawModel {
@@ -81,7 +81,11 @@ impl DrawModel {
     }
 
     pub(super) fn owner_prop(&self, loader: &mut Loader) -> bool {
-        *self.owner_prop.get_or_init(|| loader.owner_prop(self.nodes()))
+        self.owner_flags(loader) & paragon_core::rendering::material_instance::OBJECT_PROP != 0
+    }
+
+    pub(super) fn owner_flags(&self, loader: &mut Loader) -> u32 {
+        *self.owner_flags.get_or_init(|| loader.owner_flags(self.nodes()))
     }
 }
 
@@ -325,7 +329,7 @@ impl Loader<'_> {
                             source,
                             nodes: OnceLock::new(),
                             bones: OnceLock::new(),
-                            owner_prop: OnceLock::new(),
+                            owner_flags: OnceLock::new(),
                         })
                     })
                     .map_err(|e| missing.push(format!("{key}.mmh: {e}")))
@@ -348,22 +352,16 @@ impl Loader<'_> {
         })
     }
 
-    /// The Object a model and the parts merged into it make (`ObjectBlueprint::Instantiate` 0x00568590): its box, the
-    /// first model's widened by each other's in order (core's `ObjectBounds::instantiate`), and the flags its meshes'
-    /// materials give it: 0x100 (`ObjectNodeMesh::CreateMaterialInstance` 0x0055A050, at 0x0055A281), which only a
-    /// mesh of a character's material sets and so every Object whose meshes are lit as a figure's has, and 0x10000
-    /// where any of its meshes' material is a prop's ([`Loader::owner_prop`]). None for no model.
+    /// Instantiate the owner bounds and combine the material flags of the primary model and its merged parts.
     pub(super) fn object_bounds(&mut self, models: &[String]) -> Option<ObjectBounds> {
         let (first, parts) = models.split_first()?;
         let blueprint = self.model_box(first);
         let parts = parts.iter().map(|part| self.model_box(part));
         let mut bounds = ObjectBounds::instantiate(blueprint, parts);
-        bounds.flags |= scene_object::FLAG_0X100;
-        let prop = models
-            .iter()
-            .any(|model| self.draw_model(model).is_some_and(|read| read.owner_prop(self)));
-        if prop {
-            bounds.flags |= scene_object::KEEPS_SPHERE;
+        for model in models {
+            if let Some(model) = self.draw_model(model) {
+                bounds.flags |= model.owner_flags(self);
+            }
         }
         Some(bounds)
     }

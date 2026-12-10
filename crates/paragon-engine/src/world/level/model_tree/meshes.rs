@@ -6,6 +6,7 @@ use crate::world::level::mesh::apply_morph_vertices;
 use bevy::mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes};
 use bevy::prelude::*;
 use paragon_core::animation::character::is_stump;
+use paragon_core::rendering::material_instance::{OBJECT_CHARACTER, OBJECT_PROP};
 
 pub(super) fn spawn_meshes(
     loader: &mut Loader,
@@ -17,9 +18,11 @@ pub(super) fn spawn_meshes(
     drawn_meshes: &mut Vec<Entity>,
     model: &DrawModel,
     spawned: &[(Entity, Mat4)],
-    owner_prop: bool,
+    owner_flags: u32,
 ) -> usize {
     let nodes = model.nodes();
+    let owner_prop = owner_flags & OBJECT_PROP != 0;
+    let shared_lighting = assembly.owner_flags.is_some() && owner_flags & OBJECT_CHARACTER != 0;
     let flagged = (lighting.owner_prop != owner_prop).then(|| ObjectLighting {
         lamps: lighting.lamps.clone(),
         ambient: lighting.ambient,
@@ -84,7 +87,14 @@ pub(super) fn spawn_meshes(
             drawn_meshes.push(mesh_entity);
         }
 
-        let materials = model_materials.for_mesh(loader, &mesh.material, &node.name, node_key, lighting);
+        let mut materials = model_materials.for_mesh(loader, &mesh.material, &node.name, node_key, lighting);
+        if shared_lighting
+            && let Vanilla::Static(handle) = &mut materials.vanilla
+            && let Some(material) = loader.statics.get(handle.id()).cloned()
+        {
+            // The cached static material is shared across Objects. This draw's sun and cube follow its own owner.
+            *handle = loader.statics.add(material);
+        }
         let mut face_head = None;
         let mut edges = Vec::new();
         if let Vanilla::Character(material) = &materials.vanilla

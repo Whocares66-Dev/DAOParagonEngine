@@ -81,7 +81,7 @@ struct StaticInstance {
     lightmap_offset_scale: vec4<f32>, // mml_vLightmapOffsetAndScale: u and v offset, u and v scale
     // The probe's irradiance, rows of the red, then green, then blue matrix (g_mLightParams).
     irradiance: array<vec4<f32>, 12>,
-    light_slice: vec4<u32>, // x: start in light_indices, y: count
+    light_slice: vec4<u32>, // offset, count, moving Object selector, moving Object static count
 };
 
 struct SceneLight {
@@ -172,25 +172,32 @@ fn instance_irradiance(idx: u32, n: vec4<f32>) -> vec3<f32> {
     return vec3<f32>(r, g, b);
 }
 
+// The global dynamic lights occupy the prefix of the moving-light buffer.
+fn mesh_lamp(slice: vec3<u32>, i: u32) -> SceneLight {
+    if (slice.z != 0u) {
+        return dynamic_lights.lights[dynamic_lights.count.x + slice.x + i];
+    }
+    return scene_lights[light_indices[slice.x + i]];
+}
+
 // Static3 and SM2 use the geometric normal for their diffuse lighting.
-fn geometric_lamps(light_slice: vec2<u32>, p: vec3<f32>, normal: vec3<f32>, sm2: bool) -> vec3<f32> {
+fn geometric_lamps(light_slice: vec3<u32>, p: vec3<f32>, normal: vec3<f32>, sm2: bool) -> vec3<f32> {
     var diffuse = vec3<f32>(0.0);
     for (var i = 0u; i < light_slice.y; i++) {
-        let light_index = light_indices[light_slice.x + i];
-        let pos_reach = scene_lights[light_index].pos_reach;
+        let light = mesh_lamp(light_slice, i);
+        let pos_reach = light.pos_reach;
         let to_light = pos_reach.xyz - p;
         let ndotl = dot(normal, normalize(to_light));
         let brightness = select(saturate(ndotl), half_lambert_squared(ndotl), sm2);
-        diffuse += brightness * lamp_falloff(to_light, pos_reach.w) * scene_lights[light_index].color.rgb;
+        diffuse += brightness * lamp_falloff(to_light, pos_reach.w) * light.color.rgb;
     }
     return diffuse;
 }
 
-fn geometric_dynamic_lights(p: vec3<f32>, normal: vec3<f32>, sm2: bool) -> vec3<f32> {
+fn geometric_dynamic_lights(p: vec3<f32>, normal: vec3<f32>, sm2: bool, slice: vec2<u32>) -> vec3<f32> {
     var diffuse = vec3<f32>(0.0);
-    let count = dynamic_lights.count.x;
-    for (var i = 0u; i < count; i++) {
-        let light = dynamic_lights.lights[i];
+    for (var i = 0u; i < slice.y; i++) {
+        let light = dynamic_lights.lights[slice.x + i];
         let reach = light.pos_reach.w;
         let to_light = light.pos_reach.xyz - p;
         if (reach <= 0.0 || dot(to_light, to_light) >= reach * reach) {
@@ -216,7 +223,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
         return vec4<f32>(0.0, 0.0, 0.0, 1.0); // Black.psh
     }
-    let light_slice = instances[idx].light_slice.xy;
+    let slice = instances[idx].light_slice;
+    let moving = slice.z != 0u;
+    let level_count = dynamic_lights.count.x;
+    let light_slice = vec3<u32>(slice.x, select(slice.y, slice.w, moving), slice.z);
+    let dynamic_slice = select(vec2<u32>(0u, level_count),
+        vec2<u32>(level_count + slice.x + slice.w, slice.y - slice.w), moving);
     let p = in.world_position.xyz;
     let to_eye = view.world_position - p;           // v4.xyz, the vertex shader's c17 - position
     let v = normalize(to_eye);
@@ -259,7 +271,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let sun_diffuse = select(saturate(sun_dot), half_lambert_squared(sun_dot), sm2);
         let sun_on = select(0.0, 1.0, material.sun_direction.w > 0.0);
         let vertex = geometric_lamps(light_slice, p, geometric, sm2) + sun_diffuse * material.sun_color.rgb * sun_on;
-        let dynamic_diffuse = geometric_dynamic_lights(p, geometric, sm2);
+        let dynamic_diffuse = geometric_dynamic_lights(p, geometric, sm2, dynamic_slice);
         var lit = (lm.rgb + material.ambient.rgb + dynamic_diffuse + lm.a * vertex) * decal.rgb;
         lit = mix(lit, material.tint.rgb, material.tint.a);
         let out_alpha = select(material.misc.x, alpha, variant == 9u);
@@ -278,7 +290,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         if (material.sun_direction.w > 0.0) {
             lights += half_lambert_squared(dot(geometric, -material.sun_direction.xyz)) * material.sun_color.rgb;
         }
-        let dynamic_diffuse = geometric_dynamic_lights(p, geometric, true);
+        let dynamic_diffuse = geometric_dynamic_lights(p, geometric, true, dynamic_slice);
         var lit: vec3<f32>;
         var emissive = vec3<f32>(0.0);
         if (prop) {
@@ -319,12 +331,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var diffuse = vec3<f32>(0.0);
     var specular = vec3<f32>(0.0);
     for (var i = 0u; i < light_slice.y; i++) {
-        let light_index = light_indices[light_slice.x + i];
-        let pos_reach = scene_lights[light_index].pos_reach;
+        let light = mesh_lamp(light_slice, i);
+        let pos_reach = light.pos_reach;
         let to_light = pos_reach.xyz - p;
         let d = max(length(to_light), 0.001);
         let fall = lamp_falloff(to_light, pos_reach.w);
-        let lit = blinn_phong_light(n, v, to_light / d, scene_lights[light_index].color.rgb, exponent);
+        let lit = blinn_phong_light(n, v, to_light / d, light.color.rgb, exponent);
         diffuse += fall * lit.diffuse;
         // Static1_Fast.psh works out no highlight for the lamps.
         if (!fast) {
@@ -338,9 +350,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     var dynamic_diffuse = vec3<f32>(0.0);
     var dynamic_specular = vec3<f32>(0.0);
-    let dyn_count = dynamic_lights.count.x;
-    for (var i = 0u; i < dyn_count; i++) {
-        let light = dynamic_lights.lights[i];
+    for (var i = 0u; i < dynamic_slice.y; i++) {
+        let light = dynamic_lights.lights[dynamic_slice.x + i];
         let reach = light.pos_reach.w;
         let to_light = light.pos_reach.xyz - p;
         if (reach <= 0.0 || dot(to_light, to_light) >= reach * reach) {

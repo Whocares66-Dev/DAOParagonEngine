@@ -109,13 +109,9 @@ impl MaterialObject {
             || (self.pixel_shader == "cloth1.psh" && self.state.starts_with("damshnorm"))
     }
 
-    /// Whether a mesh node drawn with it flags its object a prop (core's `create_material_instance`, 0x0055A050): its
-    /// render class has "prop", as prop.mat's semantics, Default, Punch and Blend, alone of the install's 475 materials
-    /// have (read from materials.erf, 2026-10-24). DistortionMaskDiffuse.mat draws Prop1's shaders under the class
-    /// Distortion_Diffuse, so it is not.
-    fn is_prop_class(&self) -> bool {
-        use paragon_core::rendering::material_instance::{OBJECT_PROP, create_material_instance};
-        create_material_instance(self.categories, self.pssm, 0).object & OBJECT_PROP != 0
+    /// Flags a mesh with this material sets on its owner (`CreateMaterialInstance`, 0x0055A050).
+    fn owner_flags(&self) -> u32 {
+        paragon_core::rendering::material_instance::create_material_instance(self.categories, self.pssm, 0).object
     }
 
     /// The ported static shader drawing it, if its pixel shader is one: Static1.psh and its
@@ -151,13 +147,12 @@ struct MaterialObjectCache(std::sync::Mutex<paragon_assets::cache::LruCache<Stri
 const MAX_CACHED_MATERIAL_OBJECTS: usize = 2048;
 
 impl Loader<'_> {
-    /// Whether a model's Object has the flag 0x10000: any of its mesh nodes' material is of the prop class
-    /// (`ObjectLighting::owner_prop`).
-    pub(super) fn owner_prop(&mut self, nodes: &[paragon_assets::Node]) -> bool {
-        nodes.iter().filter_map(|n| n.mesh.as_ref()).any(|mesh| {
+    /// Collect the owner flags set by the model's mesh materials.
+    pub(super) fn owner_flags(&mut self, nodes: &[paragon_assets::Node]) -> u32 {
+        nodes.iter().filter_map(|n| n.mesh.as_ref()).fold(0, |flags, mesh| {
             let lower = mesh.material.to_ascii_lowercase();
-            let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
-            self.object(&key).is_some_and(|o| o.is_prop_class())
+            let key = lower.strip_suffix(".mao").unwrap_or(&lower);
+            flags | self.object(key).map_or(0, |object| object.owner_flags())
         })
     }
 

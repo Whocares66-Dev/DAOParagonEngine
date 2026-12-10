@@ -83,6 +83,8 @@ pub const ROOT_BONE: &str = "Root";
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ObjectBounds {
     pub flags: u32,
+    /// The primary blueprint corners, before normalization or expansion by parts.
+    pub blueprint: [Vec4; 2],
     pub box_min: Vec3,
     pub box_max: Vec3,
     pub place: Vec3,
@@ -102,6 +104,7 @@ impl Default for ObjectBounds {
     fn default() -> Self {
         Self {
             flags: 0,
+            blueprint: [[0.0; 4]; 2],
             box_min: Vec3::ZERO,
             box_max: Vec3::ZERO,
             place: Vec3::ZERO,
@@ -138,10 +141,11 @@ impl ObjectBounds {
     /// `MINPS` (0x00566538) and the maximum by `MAXPS`, which keep the object's lane only where it is strictly beyond
     /// the part's, so an equal or unordered compare takes the part's. Everything else is as [`ObjectBounds::default`].
     pub fn instantiate(blueprint: [Vec4; 2], parts: impl IntoIterator<Item = [Vec4; 2]>) -> Self {
-        let [min, max] = blueprint;
+        let [box_min, box_max] = blueprint.map(corner_over_w);
         let mut bounds = Self {
-            box_min: corner_over_w(min),
-            box_max: corner_over_w(max),
+            blueprint,
+            box_min,
+            box_max,
             ..Self::default()
         };
         let times_reciprocal = |[x, y, z, w]: Vec4| {
@@ -155,6 +159,17 @@ impl ObjectBounds {
             bounds.box_max = Vec3::from_array(std::array::from_fn(|i| max_lane(held.1[i], hi[i])));
         }
         bounds
+    }
+
+    /// `Object::SetUniformScale` (0x00545330) replaces the stored corners from the primary blueprint
+    /// on a scale change. It multiplies xyz before normalizing w, and leaves the cached sphere flags alone.
+    pub fn set_uniform_scale(&mut self, scale: f32) {
+        if self.scale != scale {
+            self.scale = scale;
+            [self.box_min, self.box_max] = self
+                .blueprint
+                .map(|[x, y, z, w]| corner_over_w([x * scale, y * scale, z * scale, w]));
+        }
     }
 
     /// `GetWorldBoundingSphere` (0x00545540): the object's sphere in the world, none where its box is too small to make
