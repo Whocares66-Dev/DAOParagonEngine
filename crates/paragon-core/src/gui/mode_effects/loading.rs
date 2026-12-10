@@ -74,10 +74,24 @@ impl LoadKind {
     }
 }
 
+/// Phases of `GameModeLoading::UpdateGameLoad` (0x006C76F0) where the loading mode updates its interruptible byte
+/// (+0x148, `IsInterruptible` 0x006C58C0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum LoadPhase {
+    /// Phase 0xB: `CCPlayer::LoadFromSavegame` (0x0069DBB0 at 0x006C7F2B).
+    LoadPlayer = 0xB,
+    /// Phase 0xC: sets `LoadingFlags::interruptible` at 0x006C7F70 for a new game with no start cutscene or start
+    /// area (+0x68 and +0x149 both clear).
+    NewSave = 0xC,
+    /// Phase 0xD: clears `LoadingFlags::interruptible` at 0x006C7F9F as the area list phase begins.
+    AreaList = 0xD,
+}
+
 /// The loading mode's small answers, from its data: `IsFinished` (0x006C51E0) is the state's active byte (+0xAC +4)
-/// clear; `IsInterruptible` (0x006C58C0) is +0xC4, set in `LoadPhase::NewSave` for a new game with no start cutscene
-/// and cleared in `LoadPhase::AreaList`. `ShouldUpdateLod` (0x006C58E0) is the mode's byte +0x14B, kept as
-/// `crate::interface::Interface::loading_lod` (`GameMode::should_update_lod`).
+/// clear; `IsInterruptible` (0x006C58C0) is +0x148, set in `LoadPhase::NewSave` for a new game with no start cutscene
+/// or start arrival (0x006C7F70) and cleared in `LoadPhase::AreaList` (0x006C7F9F). `ShouldUpdateLod` (0x006C58E0) is
+/// the mode's byte +0x14B, kept as `crate::gui::Interface::loading_lod` (`GameMode::should_update_lod`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LoadingFlags {
     /// The load is under way (the state's byte set by `GameModeLoadingState::Begin` 0x006C50B0, which also clears its
@@ -96,6 +110,20 @@ impl LoadingFlags {
     /// [ECX+0x148]`).
     pub fn is_interruptible(&self) -> bool {
         self.interruptible
+    }
+
+    /// `GameModeLoading::UpdateGameLoad` (0x006C76F0): updates the interruptible byte (+0x148) for `phase`.
+    /// - `LoadPhase::NewSave` (0xC): sets `interruptible = true` at 0x006C7F70 when `!saved_game && !start_arrival`
+    ///   (a new game whose arrival point no start cutscene or start area gave: +0x68 and +0x149 both clear); leaves
+    ///   it unchanged otherwise.
+    /// - `LoadPhase::AreaList` (0xD): clears `interruptible = false` at 0x006C7F9F.
+    /// - Every other phase leaves `interruptible` unchanged.
+    pub fn update_game_load(&mut self, phase: LoadPhase, saved_game: bool, start_arrival: bool) {
+        match phase {
+            LoadPhase::NewSave if !saved_game && !start_arrival => self.interruptible = true,
+            LoadPhase::AreaList => self.interruptible = false,
+            _ => {}
+        }
     }
 }
 

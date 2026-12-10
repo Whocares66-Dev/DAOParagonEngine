@@ -60,7 +60,8 @@ impl Plugin for WalkPlugin {
                     // pass.
                     click_route.in_set(crate::frame::InputDispatchSet),
                     draw_route,
-                    crate::movement::ground::placeable_shapes,
+                    crate::movement::ground::placeable_shapes
+                        .run_if(not(resource_exists::<crate::world::transition::ActiveLoad>)),
                     keep_current,
                 ),
             )

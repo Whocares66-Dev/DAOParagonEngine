@@ -853,3 +853,41 @@ fn request_camera_reset_0x006949c0_is_asked_by_the_movie_and_cutscene_leaves_alo
         assert_eq!(leave_resets_camera(mode), matches!(mode, Movie | Cutscene), "{mode:?}");
     }
 }
+
+/// 0x006C7F61, 0x006C7F6A, 0x006C7F70: `LoadPhase::NewSave` makes a new game with no start arrival interruptible; a
+/// saved game, or one with a start cutscene or start area, leaves the byte unchanged.
+#[test]
+fn update_game_load_new_save_sets_interruptible_only_for_plain_new_game() {
+    let mut flags = LoadingFlags::default();
+    flags.update_game_load(LoadPhase::NewSave, false, false);
+    assert!(flags.is_interruptible());
+
+    for (saved_game, start_arrival) in [(true, false), (false, true), (true, true)] {
+        let mut flags = LoadingFlags::default();
+        flags.update_game_load(LoadPhase::NewSave, saved_game, start_arrival);
+        assert!(
+            !flags.is_interruptible(),
+            "saved_game={saved_game}, start_arrival={start_arrival}"
+        );
+    }
+
+    let mut already = LoadingFlags {
+        active: true,
+        interruptible: true,
+    };
+    already.update_game_load(LoadPhase::NewSave, true, false);
+    assert!(already.is_interruptible(), "NewSave leaves an already-set byte");
+}
+
+/// 0x006C7F9F: `LoadPhase::AreaList` clears the interruptible byte; `LoadPhase::LoadPlayer` leaves it.
+#[test]
+fn update_game_load_area_list_clears_interruptible() {
+    let mut flags = LoadingFlags {
+        active: true,
+        interruptible: true,
+    };
+    flags.update_game_load(LoadPhase::LoadPlayer, false, false);
+    assert!(flags.is_interruptible());
+    flags.update_game_load(LoadPhase::AreaList, false, false);
+    assert!(!flags.is_interruptible());
+}

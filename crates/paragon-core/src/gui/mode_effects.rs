@@ -27,6 +27,6 @@ pub use credits::{
 };
 pub use loading::{
     FAIL_BAD_SAVE, FAIL_CHARACTER, FAIL_LOAD_AREA, FAIL_NO_IFO, FAIL_POPUP_BUTTON, FAIL_POPUP_EVENT, FAIL_VERSION,
-    LOAD_KIND_NO_ARRIVAL, LoadFailure, LoadKind, LoadRequest, LoadingFlags, accepts_load_request, fail_load,
+    LOAD_KIND_NO_ARRIVAL, LoadFailure, LoadKind, LoadPhase, LoadRequest, LoadingFlags, accepts_load_request, fail_load,
 };
 pub use party_picker::{PICKER_COVER_WAIT, PICKER_LEVEL_LABEL, PartyPickerPhase, PickerStep};

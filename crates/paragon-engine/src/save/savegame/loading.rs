@@ -84,36 +84,19 @@ pub struct PendingLoad(pub Option<LoadedGame>);
 /// loading mode kept (step 3's `UnloadModule` at 0x006C78CB, steps 5 to 0x10), and its area built as the first was (its
 /// level, walk grid, objects and the hero: steps 0x11 to 0x17, which end in the area's load steps). A load that cannot
 /// be made fails to the front end (`FailLoad` 0x006C5A60).
+///
+/// Drives the unified phased load state machine synchronously to completion for tests; normal runtime frames step the
+/// same machine across frames from `TransitionPlugin`.
+#[cfg(test)]
 pub fn load_routine(world: &mut World) {
-    let kind = world.resource::<Interface>().loading_kind;
-    if kind == paragon_core::gui::mode_effects::LoadKind::NewGame as i32 {
-        new_game_routine(world);
-        return;
-    }
-    let Some(loaded) = world.get_resource_mut::<PendingLoad>().and_then(|mut p| p.0.take()) else {
-        let failure = world
-            .run_system_cached_with(fail_load, mode_effects::FAIL_BAD_SAVE)
-            .expect("the loading mode is installed");
-        error!("load: no save read for the loading mode ({:?})", failure.reason);
-        return;
-    };
-    #[cfg(feature = "remote")]
-    let gate = crate::remote::status::LoadGate::open(world);
-    let name = loaded.name.clone();
-    let cosave_path = crate::save::savegame::save_path(&name);
-    if let Err(e) = start_from_save(world, loaded) {
-        let failure = world
-            .run_system_cached_with(fail_load, mode_effects::FAIL_LOAD_AREA)
-            .expect("the loading mode is installed");
-        error!("load {name}: {e} ({:?})", failure.reason);
-    } else {
-        crate::mods::cosave::load_cosave(world, cosave_path.as_deref());
-        info!("loaded {name}");
-    }
-    #[cfg(feature = "remote")]
-    if let Some(gate) = gate {
-        gate.close(world);
-    }
+    crate::world::transition::run_game_load_sync(world);
+}
+
+/// Finish the loading state and queue the front end with its failure popup.
+pub(crate) fn fail_game_load(world: &mut World, code: i32) -> LoadFailure {
+    world
+        .run_system_cached_with(fail_load, code)
+        .expect("the loading mode is installed")
 }
 
 /// Finish the loading state and queue the front end with its failure popup.
@@ -126,6 +109,7 @@ fn fail_load(
     interface.loading_error = code;
     interface.loading_kind = 0;
     interface.loading.active = false;
+    interface.loading.interruptible = false;
     controller.set_game_mode(
         GameMode::Pregame,
         false,
@@ -138,34 +122,59 @@ fn fail_load(
     failure
 }
 
-/// A new game's module load (`UpdateGameLoad` 0x006C76F0 for kind 8, the save's steps passed by), from the start menu's
-/// New Game, whose stage (char_stage, the module's first area) the start-over already built with nothing told to it:
-/// the play time reset (step 1, `ResetPlayTime` at 0x006C7892), the module's load events, MODULE_START among them (step
-/// 8, `CCModule::Load` 0x00605430), the hero's ENTER to the module (step 0xB, `CCPlayer::LoadFromSavegame` 0x0069DBB0),
-/// the party placed in the area (step 0x15, `PlaceParty` 0x006C73C0), then the area's load steps asked for (step 0x17),
-/// which end the load. A hero not made fails the load (`FailLoad(0x23)`).
-fn new_game_routine(world: &mut World) {
+/// Steps 1..0xC of a new game's module load (`UpdateGameLoad` 0x006C76F0 for kind 8): reset play time (step 1),
+/// queue the module's load events (step 8), load the player (step 0xB), and apply `LoadPhase::NewSave` (step 0xC,
+/// 0x006C7F70) so a plain new game becomes interruptible before the next frame's `AreaList` phase.
+/// Returns `false` if the load failed (already recorded via `fail_load`).
+pub(crate) fn new_game_module_and_player(world: &mut World) -> bool {
     use crate::world::level::module_events::{ModuleLoaded, send_module_events};
-    let area = world.resource::<crate::world::level::ShownArea>().0;
-    {
-        let mut module = world.resource_mut::<ModuleLoaded>();
+    use paragon_core::gui::mode_effects::{FAIL_CHARACTER, LoadPhase};
+
+    if let Some(mut module) = world.get_resource_mut::<ModuleLoaded>() {
         module.held = false;
         module.sent = true;
     }
-    let entered = rules::with_scripts(world, |w, install, cache, talks| {
-        w.reset_play_time(); // step 1, CALL at 0x006C7892
-        send_module_events(w, false, install, cache, talks); // step 8, CALL 0x00605430 at 0x006C7B83
+    let step = |w: &mut RulesWorld| -> bool {
         if !paragon_core::game::party::player::load_from_savegame(w) {
             // step 0xB, CALL 0x0069DBB0 at 0x006C7F2B
-            let failure = w.fail_load(paragon_core::gui::mode_effects::FAIL_CHARACTER);
+            let failure = w.fail_load(FAIL_CHARACTER);
             warn!(
                 "new game: the party's hero is not made ({})",
                 failure.reason.unwrap_or_default()
             );
             return false;
         }
+        // Step 0xC (`LoadPhase::NewSave`, 0x006C7F70): set interruptible when no start cutscene or start area was
+        // requested (+0x149 clear) and not a saved game (+0x68 clear).
+        let start_arrival = !w.cutscenes_asked().is_empty() || w.area_transition_asked().is_some();
+        w.update_game_load_phase(LoadPhase::NewSave, start_arrival);
+        true
+    };
+    let ran = rules::with_scripts(world, |w, install, cache, talks| {
+        w.reset_play_time(); // step 1, CALL at 0x006C7892
+        send_module_events(w, false, install, cache, talks); // step 8, CALL 0x00605430 at 0x006C7B83
+        step(w)
+    });
+    if let Some(ok) = ran {
+        ok
+    } else {
+        let w = rules::rules_mut(world);
+        w.reset_play_time();
+        step(w)
+    }
+}
+
+/// Steps 0xD..0x17 of a new game's module load (`UpdateGameLoad` 0x006C76F0 for kind 8): clear the interruptible
+/// byte at `LoadPhase::AreaList` (0x006C7F9F), place the party in the shown area (step 0x15), and begin the area's
+/// load steps (step 0x17).
+pub(crate) fn new_game_area_list_and_finish(world: &mut World) {
+    use paragon_core::gui::mode_effects::{FAIL_LOAD_AREA, LoadPhase};
+
+    rules::rules_mut(world).update_game_load_phase(LoadPhase::AreaList, false);
+    let area = world.get_resource::<crate::world::level::ShownArea>().and_then(|s| s.0);
+    let entered = if let Some(fade) = rules::with_scripts(world, |w, install, cache, talks| {
         let Some(area) = area else {
-            let failure = w.fail_load(paragon_core::gui::mode_effects::FAIL_LOAD_AREA);
+            let failure = w.fail_load(FAIL_LOAD_AREA);
             warn!("new game: no area to arrive in ({:?})", failure.reason);
             return false;
         };
@@ -179,27 +188,70 @@ fn new_game_routine(world: &mut World) {
             });
         });
         fade
-    });
-    if entered == Some(true) {
+    }) {
+        fade
+    } else {
+        let w = rules::rules_mut(world);
+        let Some(area) = area else {
+            let failure = w.fail_load(FAIL_LOAD_AREA);
+            warn!("new game: no area to arrive in ({:?})", failure.reason);
+            return;
+        };
+        let fade = w.begin_area_load_steps();
+        w.place_party_after_load(area, |w| {
+            paragon_core::world::area::arrive(w, area);
+        });
+        paragon_core::world::area::area_load_steps(w, false, &mut |_, _, _| {});
+        fade
+    };
+    if entered && world.contains_resource::<Messages<crate::camera::CameraTarget>>() {
         world.write_message(crate::camera::CameraTarget::Entered);
     }
     crate::mods::cosave::load_cosave(world, None);
     info!("new game: the module loaded");
 }
 
-/// The routine's work: the game started over from `loaded` and its area built.
-fn start_from_save(world: &mut World, loaded: LoadedGame) -> Result<(), String> {
-    use crate::world::level::{AreaToShow, GameDir, Install, LevelBounds, LevelName, ModuleLoaded, StartAt};
-    let install = world.resource::<Install>().0.clone();
-    let save = &loaded.save;
-    let mut area = Area::read(&install, &save.campaign.entry_area)?;
-    // The creatures the graphics detail chooses (CCArea::ReadCreatureList 0x00683820, ClientOptions +0x4F0; #438).
+/// Phase 2 (`BackgroundPrep`) for a saved game load: read the area, apply the save overlay / graphics detail
+/// creature selection, read the area colour grade, and parse the walk grid on the compute task pool.
+pub(crate) fn spawn_save_background_prep(
+    world: &World,
+    loaded: &LoadedGame,
+) -> bevy::tasks::Task<Result<crate::world::transition::PreparedAreaLoad, String>> {
+    let install = world.resource::<crate::world::level::Install>().0.clone();
+    let save = loaded.save.clone();
     let detail = world.resource::<Interface>().graphics_detail_level;
-    if let Some(saved) = save.area(&area.tag) {
-        overlay_area(&mut area, &saved, detail);
-    } else {
-        area.select_creatures(detail);
-    }
+    bevy::tasks::ComputeTaskPool::get_or_init(Default::default).spawn(async move {
+        let mut area = Area::read(&install, &save.campaign.entry_area)?;
+        // The creatures the graphics detail chooses (CCArea::ReadCreatureList 0x00683820, ClientOptions +0x4F0; #438).
+        if let Some(saved) = save.area(&area.tag) {
+            overlay_area(&mut area, &saved, detail);
+        } else {
+            area.select_creatures(detail);
+        }
+        let grade = area
+            .area_id
+            .and_then(|id| crate::render::grade::of_area(&install, id).ok());
+        let level_lower = area.layout.to_ascii_lowercase();
+        let walk_grid = Some(crate::movement::walk::grid_overlay::prepare_grid(
+            &install,
+            &level_lower,
+        ));
+        Ok(crate::world::transition::PreparedAreaLoad { area, grade, walk_grid })
+    })
+}
+
+/// Phase 3 (`TeardownAndLevel`) for a saved game load: tear down conversations/cutscenes/level, unload the old
+/// script world and install the save's script world, populate area resources, and spawn the level.
+pub(crate) fn teardown_and_level_from_save(
+    world: &mut World,
+    loaded: LoadedGame,
+    area: Area,
+    grade: Option<crate::render::grade::AreaGrade>,
+) -> Result<(), String> {
+    use crate::world::level::{AreaToShow, Install, LevelBounds, LevelName, ModuleLoaded, StartAt};
+
+    let install = world.resource::<Install>().0.clone();
+    let save = loaded.save.clone();
     // The conversations asked and waiting go with the world (#245: Jowan's wake-up, asked in the mage origin's tower
     // behind its opening cutscene, was taken in Flemeth's hut once the save was loaded, its owner's id another object's
     // there); the conversation and the cut that were playing were left by their modes' leaves before the loading mode
@@ -217,6 +269,8 @@ fn start_from_save(world: &mut World, loaded: LoadedGame) -> Result<(), String> 
     let script = loaded.world_with_profile(game, &install, talks, (now, Some(frame_clock)), &profile);
     // The random streams and the achievements are the process's, not the save's: the unload carries them over.
     rules::unload_module(world, script); // CALL 0x005D6A50 at 0x006C78CB
+    // Step 0xD (`LoadPhase::AreaList`, 0x006C7F9F): ensure interruptible is clear as area loading begins.
+    rules::rules_mut(world).update_game_load_phase(paragon_core::gui::mode_effects::LoadPhase::AreaList, false);
     // The HUD's selection is not the save's, and a load does not clear it: the engine's target (`g_selectedTarget`) is
     // written by `GameModeExplore::SelectTarget` 0x0070D030 alone, so it lives on across a load and is looked up afresh
     // (`GetObjectById`), as `drop_stale_selection` (hud.rs) does.
@@ -227,9 +281,6 @@ fn start_from_save(world: &mut World, loaded: LoadedGame) -> Result<(), String> 
     });
     let h = &save.hero;
     let turn = hero_turn(h.orientation);
-    let grade = area
-        .area_id
-        .and_then(|id| crate::render::grade::of_area(&install, id).ok());
     world.insert_resource(crate::render::grade::AreaGradeSetting(grade));
     world.insert_resource(LevelName(area.layout.to_ascii_lowercase()));
     world.insert_resource(LevelBounds::default());
@@ -240,13 +291,31 @@ fn start_from_save(world: &mut World, loaded: LoadedGame) -> Result<(), String> 
     world.insert_resource(AreaToShow(Some(area)));
     world.insert_resource(SaveTree::of(save.clone()));
     // The rows the hero and the pool were saved looping, played when each is drawn (#571); the last game's go with it.
-    world.insert_resource(crate::scripting::performer::play_rows::LoopingRows::of_party(save));
+    world.insert_resource(crate::scripting::performer::play_rows::LoopingRows::of_party(&save));
     // The list in memory goes with the game it was built for.
     world.insert_resource(crate::world::area::KeptAreas::default());
     world.insert_resource(crate::world::area::Fixtures::default());
     world.insert_resource(crate::save::savewrite::HeroFolder::default()); // the save's own folder is the game's (0x006460E0)
     world.insert_resource(loaded);
-    spawn_scene(world, "load")
+    world
+        .run_system_cached(crate::world::level::spawn_level)
+        .map_err(|e| format!("load: level: {e}"))
+}
+
+/// Phase 6 (`SpawnHeroAndFinish`) for a saved game load: spawn the hero character and load any mod cosave.
+pub(crate) fn finish_save_load(
+    world: &mut World,
+    name: &str,
+    cosave_path: Option<&std::path::Path>,
+) -> Result<(), String> {
+    if !crate::settings::Settings::in_world(world).no_character {
+        world
+            .run_system_cached(crate::world::level::spawn_character)
+            .map_err(|e| format!("load: character: {e}"))?;
+    }
+    crate::mods::cosave::load_cosave(world, cosave_path);
+    info!("loaded {name}");
+    Ok(())
 }
 
 /// Back to the start menu (the Escape menu's Quit, `ExitToStartMenuMessage`; creation's own exit): the game let go as a
@@ -312,6 +381,7 @@ pub fn start_over(world: &mut World) -> Result<(), String> {
     spawn_scene(world, "start menu")
 }
 
+#[cfg(feature = "gui")]
 fn spawn_scene(world: &mut World, operation: &str) -> Result<(), String> {
     world
         .run_system_cached(crate::world::level::spawn_level)

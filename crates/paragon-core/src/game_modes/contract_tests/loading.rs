@@ -613,3 +613,50 @@ fn after_the_post_load_event_the_next_update_enters_what_was_queued_else_explore
         assert_eq!(mode(&w), queued.unwrap_or(GameMode::Explore), "{queued:?}");
     }
 }
+
+/// During a plain new game's `LoadPhase::NewSave` (0x006C7F70), the loading mode shall become interruptible so a
+/// request filed on the queue is taken on the next controller update, and `LoadPhase::AreaList` (0x006C7F9F) shall
+/// clear it again; a saved game or a new game with a start arrival shall not become interruptible.
+#[test]
+fn new_save_phase_interruptible_flag_controls_stacked_request_taking() {
+    use crate::gui::mode_effects::LoadPhase;
+
+    // Plain new game: NewSave sets interruptible, allowing a stacked Movie request to interrupt Loading.
+    let mut w = world_in(GameMode::Pregame);
+    w.ask_new_game();
+    update(&mut w, 1.0);
+    assert_eq!(mode(&w), GameMode::Loading);
+    assert!(!w.interface().loading.is_interruptible());
+
+    w.update_game_load_phase(LoadPhase::NewSave, false);
+    assert!(w.interface().loading.is_interruptible());
+    w.set_game_mode(GameMode::Movie, false);
+    update(&mut w, 2.0);
+    assert_eq!(mode(&w), GameMode::Movie, "queued request interrupts NewSave");
+
+    // AreaList clears interruptible before area loading so queued requests wait until load completes.
+    let mut w = world_in(GameMode::Pregame);
+    w.ask_new_game();
+    update(&mut w, 1.0);
+    w.update_game_load_phase(LoadPhase::NewSave, false);
+    assert!(w.interface().loading.is_interruptible());
+    w.update_game_load_phase(LoadPhase::AreaList, false);
+    assert!(!w.interface().loading.is_interruptible());
+    w.set_game_mode(GameMode::Movie, false);
+    update(&mut w, 2.0);
+    assert_eq!(mode(&w), GameMode::Loading, "AreaList blocks interruption");
+
+    // Saved game and new game with start arrival: NewSave does not set interruptible.
+    let mut saved = world();
+    saved.ask_game_load();
+    update(&mut saved, 1.0);
+    assert!(saved.save_marks().loaded_from_save());
+    saved.update_game_load_phase(LoadPhase::NewSave, false);
+    assert!(!saved.interface().loading.is_interruptible());
+
+    let mut with_start = world_in(GameMode::Pregame);
+    with_start.ask_new_game();
+    update(&mut with_start, 1.0);
+    with_start.update_game_load_phase(LoadPhase::NewSave, true);
+    assert!(!with_start.interface().loading.is_interruptible());
+}

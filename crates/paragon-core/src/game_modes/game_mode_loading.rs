@@ -100,6 +100,13 @@ pub struct GameModeLoading {
     save: Option<SaveWorker>,
 }
 
+impl GameModeLoading {
+    /// The accepted area transition arrival point, if any.
+    pub fn arrival(&self) -> Option<&ArrivalPoint> {
+        self.arrival.as_ref()
+    }
+}
+
 /// The routine the loading mode's update runs this frame (`GameModeLoading::Update` 0x006C9680, its switch on the
 /// kind), for the host to carry out what needs the install and the picture.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -434,6 +441,17 @@ impl World {
         let fade = self.set_load_kind(LoadKind::AreaLoadSteps as i32);
         self.set_game_mode(GameMode::Explore, true); // step 1, CALL 0x006414A0 at 0x006C8F91
         fade
+    }
+
+    /// Applies the interruptible byte transition for a `GameModeLoading::UpdateGameLoad` (0x006C76F0) phase:
+    /// `LoadPhase::NewSave` sets `Interface::loading.interruptible` at 0x006C7F70 when the load is not from a save
+    /// (`SaveMarks::loaded_from_save` clear, +0x68) and has no start cutscene or start area (`!start_arrival`, +0x149),
+    /// and `LoadPhase::AreaList` clears it at 0x006C7F9F.
+    pub fn update_game_load_phase(&mut self, phase: crate::gui::mode_effects::LoadPhase, start_arrival: bool) {
+        let saved_game = self.save_marks().loaded_from_save();
+        self.interface_mut()
+            .loading
+            .update_game_load(phase, saved_game, start_arrival);
     }
 
     /// The loading mode's LOD gate set (`GameModeLoading` +0x14B := 1): by the load's worker (0x006C65C6), by the light

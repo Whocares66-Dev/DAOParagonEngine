@@ -112,7 +112,7 @@ pub struct LoadScreenPlugin;
 
 /// The load screen's frame, before GUI systems read and update the map.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) struct LoadScreenUpdate;
+pub(crate) struct LoadScreenUpdate;
 
 impl Plugin for LoadScreenPlugin {
     fn build(&self, app: &mut App) {
@@ -161,6 +161,14 @@ impl LoadScreen {
     /// fading over it.
     pub fn world_hidden(&self) -> bool {
         self.up && paragon_core::gui::scenes::gui_scene_on_show(self.kind.b()).world_off && !(self.outro && self.movie)
+    }
+
+    /// Mark the load screen pending so the next [`LoadScreenUpdate`] brings it up using `self.next` even when
+    /// `GameMode::Loading` was re-entered from itself.
+    pub(crate) fn request_show(&mut self) {
+        if !self.up {
+            self.pending = true;
+        }
     }
 
     /// The screen is up, through its Outro until the scene is down, or a load has begun that puts it up next frame.
@@ -212,8 +220,8 @@ fn run(
     world_map: Option<ResMut<WorldMap>>,
     (generation, mut last_hold): (Option<Res<rules::RulesReplaced>>, Local<Option<(u32, bool)>>),
 ) {
-    let (Some(talks), Some(module), Some(_), Some(controller), Some(mut interface), Some(marks), Some(mut world_map)) =
-        (talks, module, object_table, controller, interface, marks, world_map)
+    let (Some(module), Some(_), Some(controller), Some(mut interface), Some(marks), Some(mut world_map)) =
+        (module, object_table, controller, interface, marks, world_map)
     else {
         return;
     };
@@ -235,7 +243,8 @@ fn run(
         screen.calm = 0;
         screen.since = Some(std::time::Instant::now());
         // SetLoadHint resolved its row when it was called (core); a text the talk table lacks leaves the earlier one.
-        if interface.load_hint.is_some()
+        if let Some(talks) = talks.as_deref()
+            && interface.load_hint.is_some()
             && let Some(text) = interface.load_hint.take().and_then(|strref| talks.string(strref))
         {
             screen.hint = text;

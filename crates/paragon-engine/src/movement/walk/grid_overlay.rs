@@ -26,6 +26,32 @@ fn bevy_space(p: Vec3) -> Vec3 {
     crate::coords::to_bevy(p)
 }
 
+/// A walk grid and its debug overlay mesh parsed off the main thread during background load preparation.
+pub(crate) struct PreparedWalkGrid {
+    pub(crate) level: String,
+    pub(crate) grid: Result<(WalkGrid, Mesh), String>,
+}
+
+/// Holds a background-parsed walk grid until the `WalkGrid` load phase installs it into ECS.
+#[derive(Resource, Default)]
+pub(crate) struct PreparsedWalkGrid(pub(crate) Option<PreparedWalkGrid>);
+
+/// Pure I/O and CPU parse of `<level>.arl` and its walkable-cell overlay mesh, safe to run on the task pool.
+pub(crate) fn prepare_grid(install: &paragon_assets::Index, level: &str) -> PreparedWalkGrid {
+    let grid = install
+        .read(&format!("{level}.arl"))
+        .and_then(|b| crate::movement::walkgrid::read(&b))
+        .map(|grid| {
+            let mesh = overlay_mesh(&grid);
+            (grid, mesh)
+        })
+        .map_err(|e| e.to_string());
+    PreparedWalkGrid {
+        level: level.to_owned(),
+        grid,
+    }
+}
+
 pub fn read_grid(
     mut commands: Commands,
     mut route: ResMut<Route>,
@@ -33,6 +59,7 @@ pub fn read_grid(
     install: Res<Install>,
     level: Res<LevelName>,
     trees: Option<Res<crate::render::trees::TreeActors>>,
+    mut preparsed: Option<ResMut<PreparsedWalkGrid>>,
     roots: Query<Entity, With<crate::world::level::LevelRoot>>,
     overlays: Query<Entity, With<Overlay>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -53,12 +80,18 @@ pub fn read_grid(
         attach_to_physics_scene(Some(&ground), &trees.0);
     }
     commands.insert_resource(ground);
-    let grid = match install
-        .0
-        .read(&format!("{}.arl", level.0))
-        .and_then(|b| crate::movement::walkgrid::read(&b))
-    {
-        Ok(grid) => grid,
+    let prepared = preparsed
+        .as_mut()
+        .and_then(|slot| {
+            slot.0
+                .as_ref()
+                .is_some_and(|p| p.level.eq_ignore_ascii_case(&level.0))
+                .then(|| slot.0.take())
+                .flatten()
+        })
+        .unwrap_or_else(|| prepare_grid(&install.0, &level.0));
+    let (grid, overlay) = match prepared.grid {
+        Ok(parsed) => parsed,
         Err(e) => {
             warn!("{}: no walk grid: {e}", level.0);
             return;
@@ -82,7 +115,7 @@ pub fn read_grid(
     };
     let overlay_bundle = (
         Name::new("walk grid overlay"),
-        Mesh3d(meshes.add(overlay_mesh(&grid))),
+        Mesh3d(meshes.add(overlay)),
         MeshMaterial3d(materials.add(StandardMaterial {
             base_color: Color::srgba(0.2, 0.9, 0.3, 0.35),
             alpha_mode: AlphaMode::Blend,

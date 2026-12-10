@@ -270,6 +270,21 @@ pub(crate) fn world_frame(world: &mut World, mut trace: Local<FrameTrace>) {
     if !world.contains_resource::<crate::world::level::Install>() || !rules::has_rules(world) {
         return;
     }
+    // While a multi-frame world load is running, never run client updates, projectiles, or event drains against a
+    // half-torn-down or half-spawned area (#93). During `LoadPhase::NewSave`, when the loading mode is interruptible
+    // (#463), still run the frame head so a queued request can switch out of `GameMode::Loading`.
+    if crate::world::transition::has_active_load(world) {
+        if world
+            .get_resource::<paragon_core::gui::Interface>()
+            .is_some_and(|ui| ui.loading.is_interruptible())
+        {
+            let run = begin(world);
+            if let Some(switch) = run.switched() {
+                crate::modes::publish_switch(world, switch);
+            }
+        }
+        return;
+    }
     let mut run = begin(world);
     if crate::settings::Settings::in_world(world).diagnostics.slice_profile {
         world.resource_mut::<SliceState>().set_profiling(true);
@@ -372,6 +387,40 @@ mod tests {
         assert!(
             app.world().get::<Marked>(creature).is_some(),
             "the part's change made before it returned"
+        );
+    }
+
+    /// While a multi-frame world load (`ActiveLoad`) is in progress, `world_frame` must not drain queued script
+    /// events even if `loading_kind` has already transitioned to `AreaLoadSteps` (Phase 5 -> Phase 6 window).
+    #[test]
+    fn world_frame_does_not_drain_events_while_active_load_is_running() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let mut made = paragon_core::world::World::default();
+        made.ask_new_game();
+        made.update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
+        made.begin_area_load_steps();
+        let mut event = paragon_core::scripting::events::EventData::new(1001);
+        event.target = made.module();
+        made.add_event_now(event.target, event);
+
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<Time<crate::frame::Frame>>()
+            .init_resource::<crate::scripting::ScriptCache>()
+            .init_resource::<crate::conversation::dialogue::open_conversation::Dialogue>()
+            .init_resource::<crate::conversation::cutscene::Cutscenes>()
+            .insert_resource(crate::world::level::Install(install));
+        rules::rules_into(app.world_mut(), made);
+        crate::world::transition::insert_test_active_load(app.world_mut());
+
+        app.add_systems(Update, world_frame);
+        app.update();
+
+        assert!(
+            rules::rules(app.world()).has_queued(1001),
+            "queued script event must wait while ActiveLoad is in progress"
         );
     }
 }
