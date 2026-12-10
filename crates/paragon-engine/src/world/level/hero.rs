@@ -63,6 +63,46 @@ pub struct StrafeClips {
 }
 
 impl Walker {
+    /// Every locomotion clip node this walker can drive (active stance walk/run/leans, combat strafe leaves, held
+    /// transition clip, and alternate stance walk/run leaves from `performer`), for `StopLeafClips` (0x00A69AA0).
+    pub(crate) fn locomotion_nodes(&self, performer: Option<&Performer>) -> Vec<AnimationNodeIndex> {
+        let mut nodes = Vec::with_capacity(14);
+        let mut push = |node: AnimationNodeIndex| {
+            if !nodes.contains(&node) {
+                nodes.push(node);
+            }
+        };
+        if let Some(node) = self.walk {
+            push(node);
+        }
+        if let Some(node) = self.run {
+            push(node);
+        }
+        if let Some((left, right)) = self.run_lean {
+            push(left);
+            push(right);
+        }
+        if let Some(strafe) = self.strafe {
+            for node in strafe.nodes {
+                push(node);
+            }
+        }
+        if let Some(held) = self.anim.held() {
+            push(held.node);
+        }
+        if let Some(performer) = performer {
+            for stance in [performer.exploring, performer.fighting].into_iter().flatten() {
+                if let Some((node, _)) = stance.walk {
+                    push(node);
+                }
+                if let Some((node, _)) = stance.run {
+                    push(node);
+                }
+            }
+        }
+        nodes
+    }
+
     /// A figure drawn again (`redraw_hero`): the new figure's cycles and their speeds, the walk under way kept (its
     /// path, its facing, its speed now); a transition clip of the old graph's is dropped.
     pub(super) fn refigure(&mut self, figure: Self) {

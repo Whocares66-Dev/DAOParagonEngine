@@ -255,5 +255,6 @@ impl<N> MovementAnimController<N> {
         self.set_mode(Mode::Idle);
         self.lean.reset();
         self.weights = None;
+        self.move_shares.clear();
     }
 }

@@ -297,8 +297,22 @@ pub(in crate::movement::walk) fn walk(
                         c.facing_asked = None;
                     }
                 }
-                if let Ok((mut walker, ..)) = params.p1().walkers.get_mut(entry.entity) {
-                    walker.bypass_change_detection().facing_asked = None;
+                if let Ok((mut walker, player, transitions)) = params.p1().walkers.get_mut(entry.entity) {
+                    let walker = walker.bypass_change_detection();
+                    walker.facing_asked = None;
+                    if walker.anim.weights().is_some()
+                        || !walker.anim.shares().is_empty()
+                        || walker.motion != Motion::Idle
+                    {
+                        walker.clear_path();
+                        walker.hard_stop();
+                    }
+                    if let (Some(mut player), Some(mut set)) = (player, transitions) {
+                        let nodes = walker.locomotion_nodes(performer);
+                        if nodes.iter().any(|&n| player.animation(n).is_some()) {
+                            set.stop_movement_leaves(&mut player, &nodes);
+                        }
+                    }
                 }
                 continue;
             }

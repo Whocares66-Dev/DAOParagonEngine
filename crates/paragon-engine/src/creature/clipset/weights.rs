@@ -28,7 +28,66 @@ impl ClipSet {
         if !self.releasing.contains(&node) {
             self.releasing.push(node);
         }
-        self.fade_to_zero(node, active.weight(), blend);
+        // Companion movement leaves can be scaled well above 1.0 by `share_weight` when the main strafe leaf's share
+        // is 0; clamp any newly seeded fade-out tween to 1.0 so a fading locomotion leaf never swamps an incoming clip.
+        self.fade_to_zero(node, active.weight().min(1.0), blend);
+    }
+
+    /// Records the locomotion loop leaves currently driven by the movement controller.
+    pub fn set_movement_leaves(&mut self, leaves: &[AnimationNodeIndex]) {
+        self.movement_leaves.clear();
+        for &node in leaves {
+            if !self.movement_leaves.contains(&node) {
+                self.movement_leaves.push(node);
+            }
+        }
+    }
+
+    /// Fades out every active companion locomotion leaf when a non-movement row or transition takes over the body.
+    pub(super) fn release_movement_leaves(
+        &mut self,
+        player: &AnimationPlayer,
+        keep: AnimationNodeIndex,
+        blend: Duration,
+    ) {
+        if !self.movement_leaves.is_empty() {
+            let leaves = std::mem::take(&mut self.movement_leaves);
+            for node in leaves {
+                if node != keep && Some(node) != self.main {
+                    self.release_active(player, node, blend);
+                }
+            }
+        }
+        self.shares.clear();
+    }
+
+    /// `MovementAnimController::StopLeafClips` (0x00A69AA0) -> `AnimBase::StopClipGroup` (0x00A60740): stops every
+    /// active locomotion leaf immediately, clears their releasing/share state, and zeros their tweens.
+    pub fn stop_movement_leaves(&mut self, player: &mut AnimationPlayer, extra: &[AnimationNodeIndex]) {
+        let mut nodes = std::mem::take(&mut self.movement_leaves);
+        for &node in extra {
+            if !nodes.contains(&node) {
+                nodes.push(node);
+            }
+        }
+        let playing: Vec<AnimationNodeIndex> = nodes
+            .iter()
+            .copied()
+            .filter(|&node| player.animation(node).is_some())
+            .collect();
+        if !playing.is_empty() {
+            self.stop_clip_group(player, &playing);
+        }
+        self.releasing.retain(|n| !nodes.contains(n));
+        for &node in &nodes {
+            if let Some(tween) = self.tweens.get_mut(&node) {
+                *tween = WeightTween::at(0.0);
+            }
+            if self.main == Some(node) {
+                self.main = None;
+            }
+        }
+        self.shares.clear();
     }
 
     /// Lets a clip played beside the main one go over `blend`, as a play lets the clip before it go: its weight fades

@@ -105,6 +105,10 @@ pub struct ClipSet {
     /// The shares of the clips played together under the main one (a walk and a run, the run's lean), by node: each is
     /// weighed relative to the main clip's share. Set every frame by the movement.
     shares: Vec<(AnimationNodeIndex, f32)>,
+    /// The locomotion loop leaves currently driven by the movement controller (walk, run, run leans, and combat strafe
+    /// leaves), so a non-movement play (`DIE`, `PAUSE`, attacks, casts) or `HardStop` (`StopLeafClips` 0x00A69AA0) can
+    /// fade or stop every active companion leaf together.
+    movement_leaves: Vec<AnimationNodeIndex>,
     /// The override rows' clips (the flinch, the equip overlays, the body overlay) and their weights this frame.
     overrides: Vec<(AnimationNodeIndex, f32)>,
     /// The main clip's end has raised its Done (0x00696C50), once a play: a clip's AnimationDone event comes once, at

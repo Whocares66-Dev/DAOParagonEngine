@@ -26,6 +26,9 @@ impl ClipSet {
         node: AnimationNodeIndex,
         blend: Duration,
     ) -> &'p mut ActiveAnimation {
+        if row != MOVEMENT_ANIMATION {
+            self.release_movement_leaves(player, node, blend);
+        }
         self.set_current_animation(rows, row); // PlayOnAnimBase's call at 0x00695932
         self.play_node(player, node, blend)
     }
@@ -42,6 +45,9 @@ impl ClipSet {
         node: AnimationNodeIndex,
         blend: Duration,
     ) -> &'p mut ActiveAnimation {
+        if row != MOVEMENT_ANIMATION {
+            self.release_movement_leaves(player, node, blend);
+        }
         rows.load_saved(row, self.table_ref());
         self.play_node(player, node, blend)
     }
@@ -83,7 +89,10 @@ impl ClipSet {
         blend: Duration,
     ) -> Option<&'p mut ActiveAnimation> {
         let idle = paragon_core::ai::movement::transition::enter_idle(rows.current())?;
-        let active = self.play(rows, player, idle.row, pause, blend);
+        // Movement's `EnterIdle` fades out only the main movement leaf here while `play_loops` stops any secondary
+        // locomotion leaves together via `StopClipGroup` (`StopLeafClips` 0x00A69AA0).
+        self.set_current_animation(rows, idle.row);
+        let active = self.play_node(player, pause, blend);
         rows.set_next(idle.next);
         Some(active)
     }
@@ -143,6 +152,7 @@ impl ClipSet {
             LeftFade::Tree => blend,
             LeftFade::Animation => Duration::from_secs_f32(1.0 / LEFT_ANIMATION_RATE),
         };
+        self.release_movement_leaves(player, node, left);
         self.next.clear();
         self.play_node_leaving(player, node, blend, left)
     }
@@ -281,6 +291,9 @@ impl ClipSet {
     pub(super) fn play_next(&mut self, rows: &mut PlayingRows, player: &mut AnimationPlayer) {
         if !self.next.is_empty() && self.done(player) {
             let next = self.next.remove(0);
+            if next.row != MOVEMENT_ANIMATION {
+                self.release_movement_leaves(player, next.node, DONE_BLEND);
+            }
             self.set_current_animation(rows, next.row);
             let active = self.play_node_leaving(player, next.node, DONE_BLEND, DONE_BLEND);
             if next.repeat {

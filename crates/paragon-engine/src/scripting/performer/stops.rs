@@ -10,8 +10,31 @@ use bevy::prelude::*;
 /// transition clip. A creature's death does the same: `SEffectsHolder_OnDeath` (0x006B3620) calls
 /// `MovementController::HardStop` at 0x006B363B.
 pub(crate) fn hard_stop(commands: &mut Commands, entity: Entity, walker: &mut crate::world::level::Walker) {
+    let held = walker.anim.held().map(|h| h.node);
     stop_controller_hard(walker);
     crate::creature::root_motion::reset_later(commands, entity);
+    // `MovementAnimController::HardStop` (0x00A6BE10) -> `StopLeafClips` (0x00A69AA0) -> `AnimBase::StopClipGroup`
+    // (0x00A60740): stop all active locomotion leaves immediately so a dead or bound creature never keeps playing a
+    // walk, run, lean, or strafe leaf underneath `DIE`/`DEAD` or a cutscene pose.
+    commands.entity(entity).queue_silenced(move |mut e: EntityWorldMut| {
+        let mut nodes = e
+            .get::<crate::world::level::Walker>()
+            .map_or_default(|w| w.locomotion_nodes(e.get::<crate::scripting::performer::Performer>()));
+        if let Some(held) = held
+            && !nodes.contains(&held)
+        {
+            nodes.push(held);
+        }
+        if let Ok((mut player, mut set)) =
+            e.get_components_mut::<(&mut AnimationPlayer, &mut crate::creature::clipset::ClipSet)>()
+        {
+            set.stop_movement_leaves(&mut player, &nodes);
+        } else if let Some(mut player) = e.get_mut::<AnimationPlayer>() {
+            for node in nodes {
+                player.stop(node);
+            }
+        }
+    });
 }
 
 /// `MovementController::SetState(0)` alone (0x00A63800): the controller idle with its target and speed zeroed, and the
@@ -56,5 +79,118 @@ mod run_tests {
         stop_controller_hard(&mut walker);
         assert!(!walker.is_walking());
         assert_eq!(walker.motion, paragon_core::ai::movement::Motion::Idle);
+    }
+
+    /// `MovementController::HardStop` (0x00A63AF0) -> `MovementAnimController::HardStop` (0x00A6BE10) ->
+    /// `StopLeafClips` (0x00A69AA0): stops active strafe/walk/run leaves on `AnimationPlayer` and clears movement
+    /// shares so a dead creature never stays stuck in a walking loop underneath `DIE`/`DEAD`.
+    #[test]
+    fn hard_stop_stops_active_locomotion_leaves_and_clears_shares() {
+        let mut app = App::new();
+        let walk = AnimationNodeIndex::new(2);
+        let strafe_f = AnimationNodeIndex::new(10);
+        let strafe_b = AnimationNodeIndex::new(13);
+        let die = AnimationNodeIndex::new(30);
+
+        let mut walker = crate::world::level::Walker {
+            walk: Some(walk),
+            strafe: Some(crate::world::level::hero::StrafeClips {
+                nodes: [
+                    strafe_f,
+                    AnimationNodeIndex::new(11),
+                    AnimationNodeIndex::new(12),
+                    strafe_b,
+                    AnimationNodeIndex::new(14),
+                    AnimationNodeIndex::new(15),
+                ],
+                speed: 2.5,
+                clip_speed: 2.5,
+            }),
+            ..Default::default()
+        };
+        walker
+            .anim
+            .add_share(walk, paragon_core::ai::movement::MoveShare::Walk { blended: false });
+
+        let mut player = AnimationPlayer::default();
+        let mut set = crate::creature::clipset::ClipSet::new();
+        let mut rows = paragon_core::animation::playing::PlayingRows::default();
+        set.play_movement(&mut rows, &mut player, strafe_f, std::time::Duration::ZERO)
+            .repeat();
+        player.play(strafe_b).repeat().set_weight(10_000.0);
+        player.play(walk).repeat().set_weight(1.0);
+        set.set_movement_leaves(&[strafe_f, strafe_b, walk]);
+        set.set_shares(&[(strafe_f, 0.0), (strafe_b, 1.0)]);
+
+        let entity = app.world_mut().spawn((walker, player, set, rows)).id();
+        app.add_systems(
+            Update,
+            move |mut commands: Commands, mut q: Query<&mut crate::world::level::Walker>| {
+                if let Ok(mut w) = q.get_mut(entity) {
+                    hard_stop(&mut commands, entity, &mut w);
+                }
+            },
+        );
+        app.update();
+
+        let walker = app.world().get::<crate::world::level::Walker>(entity).unwrap();
+        assert!(walker.anim.shares().is_empty(), "hard_stop clears movement shares");
+        let player = app.world().get::<AnimationPlayer>(entity).unwrap();
+        assert!(player.animation(strafe_f).is_none(), "strafe_f stopped");
+        assert!(player.animation(strafe_b).is_none(), "strafe_b stopped");
+        assert!(player.animation(walk).is_none(), "walk stopped");
+
+        // Now playing DIE starts cleanly with zero residual locomotion leaves.
+        let (mut player, mut set, mut rows) = app
+            .world_mut()
+            .query::<(
+                &mut AnimationPlayer,
+                &mut crate::creature::clipset::ClipSet,
+                &mut paragon_core::animation::playing::PlayingRows,
+            )>()
+            .get_mut(app.world_mut(), entity)
+            .unwrap();
+        set.play(&mut rows, &mut player, 2, die, std::time::Duration::from_millis(200));
+        assert!(player.animation(die).is_some());
+        assert!(player.animation(strafe_b).is_none());
+    }
+
+    /// Playing a non-movement row (`DIE`, `PAUSE`, etc.) while companion strafe leaves are active at share-scaled
+    /// weights (e.g. `10000.0`) releases those leaves with clamped starting weight (`<= 1.0`) and clears `shares` so
+    /// the incoming animation is never swamped.
+    #[test]
+    fn non_movement_play_fades_companion_strafe_leaves_without_share_weight_spike() {
+        let strafe_f = AnimationNodeIndex::new(10);
+        let strafe_b = AnimationNodeIndex::new(13);
+        let die = AnimationNodeIndex::new(30);
+        let mut player = AnimationPlayer::default();
+        let mut set = crate::creature::clipset::ClipSet::new();
+        let mut rows = paragon_core::animation::playing::PlayingRows::default();
+        set.play_movement(&mut rows, &mut player, strafe_f, std::time::Duration::ZERO)
+            .repeat();
+        player.play(strafe_b).repeat().set_weight(10_000.0);
+        set.set_movement_leaves(&[strafe_f, strafe_b]);
+        set.set_shares(&[(strafe_f, 0.0), (strafe_b, 1.0)]);
+
+        set.play(&mut rows, &mut player, 2, die, std::time::Duration::from_millis(200));
+        assert!(set.is_releasing(strafe_f), "main strafe leaf releasing");
+        assert!(set.is_releasing(strafe_b), "companion strafe leaf releasing");
+        assert!(set.shares().is_empty(), "movement shares cleared on non-movement play");
+
+        // Advance past the 200ms blend: both strafe leaves must reach 0 and expire cleanly.
+        let mut test_app = App::new();
+        test_app.add_systems(
+            Update,
+            (crate::creature::clipset::advance, crate::creature::clipset::expire).chain(),
+        );
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_millis(250));
+        test_app.insert_resource(time);
+        let entity = test_app.world_mut().spawn((player, set, rows)).id();
+        test_app.update();
+        let player = test_app.world().get::<AnimationPlayer>(entity).unwrap();
+        assert!(player.animation(strafe_f).is_none(), "strafe_f expired after blend");
+        assert!(player.animation(strafe_b).is_none(), "strafe_b expired after blend");
+        assert!(player.animation(die).is_some(), "DIE remains active");
     }
 }

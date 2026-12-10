@@ -404,6 +404,8 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
 
         let mut shares = [(AnimationNodeIndex::new(0), 0.0); 6];
         let mut share_count = 0;
+        let mut active_leaves = [AnimationNodeIndex::new(0); 10];
+        let mut leaf_count = 0;
         let mut phase: Option<f32> = None;
 
         // Phase 2: reconcile `ClipSet::main` against `mode` before cleaning up leaves so any
@@ -483,6 +485,10 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
                     .then(|| *phase.get_or_insert_with(|| controller.anim.restart_loops_phase()));
                 if ensure_looping(player, node, rate, seek) {
                     controller.anim.add_share(node, share);
+                    if leaf_count < active_leaves.len() && !active_leaves[..leaf_count].contains(&node) {
+                        active_leaves[leaf_count] = node;
+                        leaf_count += 1;
+                    }
                 }
             } else if player.is_playing_animation(node) && !is_releasing(transitions.as_deref(), node) {
                 match mode {
@@ -518,6 +524,10 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
                             if ensure_looping(player, node, strafe_rate, None) {
                                 shares[share_count] = (node, weight);
                                 share_count += 1;
+                                if leaf_count < active_leaves.len() && !active_leaves[..leaf_count].contains(&node) {
+                                    active_leaves[leaf_count] = node;
+                                    leaf_count += 1;
+                                }
                             }
                         } else if player.is_playing_animation(node) && !is_releasing(transitions.as_deref(), node) {
                             release_or_stop(player, transitions.as_deref_mut(), node);
@@ -567,6 +577,7 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
         }
         if let Some(set) = transitions {
             set.set_shares(&shares[..share_count]);
+            set.set_movement_leaves(&active_leaves[..leaf_count]);
         }
     }
 }
