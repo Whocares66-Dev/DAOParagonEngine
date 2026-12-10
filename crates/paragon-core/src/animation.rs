@@ -34,8 +34,6 @@ pub mod looking;
 mod looping;
 pub mod play;
 pub mod playing;
-#[cfg(test)]
-mod primitive_contract_tests;
 pub mod rows;
 pub mod sync_align;
 #[cfg(test)]

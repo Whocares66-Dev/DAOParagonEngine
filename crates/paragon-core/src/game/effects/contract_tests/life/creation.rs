@@ -356,7 +356,7 @@ fn a_new_effect_reads_its_types_row_only_for_a_scripted_type() {
     struct EffectRows;
     impl Data for EffectRows {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            if table != crate::game::effects::TABLE_EFFECTS {
+            if table != crate::tables::TABLE_EFFECTS {
                 return None;
             }
             match column {
@@ -392,7 +392,7 @@ fn a_new_effect_reads_its_types_row_only_for_a_scripted_type() {
 /// 0x00A653B0: NEG/SBB/NEG at 0x00A653BC; `GetEffectsTableInt` 0x00A65260: 0x00A6526A, 0x00A6527B, 0x00A65294]
 #[test]
 fn an_effect_type_is_hostile_when_its_row_says_so() {
-    const EFFECTS: i32 = crate::game::effects::TABLE_EFFECTS;
+    const EFFECTS: i32 = crate::tables::TABLE_EFFECTS;
     /// effects.gda's BConsiderHostile: 1, -1, 2 and 0 at rows 1058 to 1060 and 1012, row 1061 without the cell; another
     /// table holds a 1 at row 1012.
     const HOSTILE: Tables = Tables {

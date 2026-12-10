@@ -1,5 +1,6 @@
 use super::Element;
 use crate::game::abilities::held::{Abilities, AbilityType};
+use crate::tables::{TABLE_HEROIC, TABLE_HEROIC_PARTY, TABLE_PROPERTIES};
 use crate::world::game::Data;
 use crate::world::properties::{BASE, CURRENT, MODIFIER, PropertyValue, TOTAL};
 
@@ -8,11 +9,6 @@ use crate::world::properties::{BASE, CURRENT, MODIFIER, PropertyValue, TOTAL};
 pub(super) const TABLE_EXPERIENCE: i32 = 164;
 /// The experience table's column each row's threshold is read from (`PUSH 0xa0f02e99` at 0x007B92BE).
 pub(super) const XP_COLUMN: i32 = 0xA0F0_2E99_u32 as i32;
-/// properties.gda (`PUSH 0x62` at 0x007B9CE5), whose labels name the `StatList`'s elements.
-pub(super) const TABLE_PROPERTIES: i32 = 98;
-/// HeroicStats (`PUSH 0x10d` at 0x007B9E56) and HeroicPartyStats (`PUSH 0x10e` at 0x007BA070).
-pub(super) const TABLE_HEROIC: i32 = 269;
-pub(super) const TABLE_HEROIC_PARTY: i32 = 270;
 /// The label column of those three tables (`PUSH 0x1f872a59` at 0x007B9D05, 0x007B9E7B and 0x007BA095): its text is the
 /// element's name.
 pub(super) const LABEL_COLUMN: i32 = 0x1F87_2A59;

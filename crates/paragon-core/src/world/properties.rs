@@ -95,7 +95,7 @@ pub(crate) const MODIFIER: PropertyValue = PropertyValue::Modifier;
 
 /// properties.gda's table number, for the crate's test fixtures that answer its columns.
 #[cfg(test)]
-pub(crate) const PROPERTIES_TABLE: i32 = definitions::TABLE;
+pub(crate) use crate::tables::TABLE_PROPERTIES as PROPERTIES_TABLE;
 
 impl World {
     /// A property of an object as `GetCreatureProperty` answers it (its total `GetTotal` 0x006435C0, worked out on

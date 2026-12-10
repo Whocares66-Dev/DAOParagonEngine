@@ -1,10 +1,11 @@
 //! Resolve cast events and animation lengths from the creature’s clips and trees.
 
 use crate::scripting::install_data::InstallData;
-use crate::scripting::performer::{clips::TABLE_ANIMATIONS, effects::ability_impacts_of};
+use crate::scripting::performer::effects::ability_impacts_of;
 use paragon_core::game::cast::cast_command_seconds;
 use paragon_core::game::cast::use_ability::OwnCast;
 use paragon_core::game::performing::CASTS;
+use paragon_core::tables::TABLE_ANIMATIONS;
 use paragon_core::world::World;
 
 /// A cast clip's events (anim2-cast): when the projectile is made (9 Projectile Load), launched (10

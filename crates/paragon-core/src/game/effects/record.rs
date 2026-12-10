@@ -20,6 +20,7 @@
 //! (0x00A64880) and the counter `s_nextEffectId` (0x00C1CF10).
 
 use crate::game::data_arrays::DataArrays;
+use crate::tables::TABLE_EFFECTS;
 use crate::world::World;
 
 use super::visuals::Visual;
@@ -43,9 +44,6 @@ pub const DURATION_INNATE: i32 = 5;
 /// MOVEMENT_RATE 9, ALPHA 10, MOVEMENT_RATE_DEBUFF 11), which read no row of effects.gda and raise no APPLY_EFFECT
 /// event.
 pub(crate) const LAST_NATIVE: i32 = 11;
-
-/// effects.gda's number among the m2da tables.
-pub(crate) const TABLE_EFFECTS: i32 = 136;
 
 /// script.ldf's `EFFECT_FLAG_*`: what an effect disables in its holder (`GetEffectsFlags`; effects.gda's `Flags`).
 pub const FLAG_DISABLE_COMBAT: i32 = 4;

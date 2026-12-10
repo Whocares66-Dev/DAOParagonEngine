@@ -15,18 +15,12 @@
 //! as depletables from 1 and 0, every other own and heroic id an unbounded attribute, every party-wide id an unbounded
 //! simple one ([`Definitions::without_tables`]).
 
+use crate::tables::{TABLE_HEROIC, TABLE_HEROIC_PARTY, TABLE_PROPERTIES};
 use std::collections::HashMap;
 
 use super::property::{Kind, Property, Regeneration};
 use super::set::{CreatureProperties, List};
 use crate::world::game::Data;
-
-/// properties.gda's number among the m2da tables.
-pub(super) const TABLE: i32 = 98;
-/// HeroicStats, the creature's own statistics (ids 1000 and up), and HeroicPartyStats, the party-wide ones (ids 2000
-/// and up) (`LoadHeroicDefinitions` 0x007966D0, 0x00796817 to 0x00796844).
-pub(super) const TABLE_HEROIC: i32 = 269;
-pub(super) const TABLE_HEROIC_PARTY: i32 = 270;
 
 /// A row of a definitions table, as a property is made from it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -248,7 +242,7 @@ fn read_rows(data: &dyn Data, table: i32, first: i32, regenerates: bool, rows: &
 /// 0x10D loop from 0x00796720).
 pub(super) fn read_creature_rows(data: &dyn Data) -> Rows {
     let mut rows = Rows::new();
-    read_rows(data, TABLE, List::Own.first_id(), true, &mut rows);
+    read_rows(data, TABLE_PROPERTIES, List::Own.first_id(), true, &mut rows);
     read_rows(data, TABLE_HEROIC, List::Heroic.first_id(), false, &mut rows);
     rows
 }

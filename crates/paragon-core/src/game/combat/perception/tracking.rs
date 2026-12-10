@@ -3,6 +3,7 @@
 use super::SURVIVAL_ABILITY;
 use crate::game::combat;
 use crate::game::party::membership;
+use crate::tables::TABLE_RANGES;
 use crate::world::World;
 use crate::world::game::Data;
 
@@ -23,7 +24,6 @@ pub(super) fn tracked(world: &World, s: &Survival, o: u32) -> bool {
 /// survival.gda (table 112, DetectLevel and Range by the party's best Survival rank, the row) and ranges.gda (table
 /// 134) row 16, SurvivalMaxRng's PrimaryRange (0x45BD822C): the tables `0x00631F30` reads.
 const TABLE_SURVIVAL: i32 = 112;
-const TABLE_RANGES: i32 = 134;
 const SURVIVAL_MAX_RANGE_ROW: i32 = 16;
 /// Sense Darkspawn (`ABILITY_SKILL_SENSE_DARKSPAWN`).
 const SENSE_DARKSPAWN: i32 = 4050;

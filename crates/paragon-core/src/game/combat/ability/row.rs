@@ -2,16 +2,13 @@
 
 use super::TARGET_BODY;
 use crate::TABLE_ABILITIES;
+use crate::tables::{TABLE_ANIMATIONS, TABLE_RANGES};
 use crate::world::game::Data;
 
 /// The farthest an ability is used from: a ranges.gda `PrimaryRange` is capped here (`0x0069F330`).
 pub const MAX_RANGE: f32 = 60.0;
 
-/// m2da_base's numbers of the tables read (the scripts' `TABLE_*`; DAOLib dev/gda_tables.csv):
-/// ranges, spellconjuringspeeds, anim_* (Animations), prj_base (Projectiles).
-const TABLE_RANGES: i32 = 134;
 const TABLE_CONJURING_SPEEDS: i32 = 135;
-const TABLE_ANIMATIONS: i32 = 0;
 
 /// The columns of an ability's abi_* row the engine reads to carry it out.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

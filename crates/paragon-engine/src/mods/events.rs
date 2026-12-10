@@ -5,10 +5,9 @@ use std::sync::Arc;
 use bevy::prelude::*;
 use paragon_assets::Index;
 use paragon_core::modding::ModCoreEvents;
+use paragon_core::tables::TABLE_PROPERTIES;
 use paragon_core::world::game::Data;
-use paragon_plugin::combat::{
-    ClassMeta, ModTableProvider, ModTables, PropertyMeta, TABLE_PROPERTIES, TABLE_RULES_CLASSES,
-};
+use paragon_plugin::combat::{ClassMeta, ModTableProvider, ModTables, PropertyMeta, TABLE_RULES_CLASSES};
 use paragon_plugin::hooks::{
     AreaChanged, CombatStateChanged, CommandEnded, CooldownStarted, CreatureDied, DamageDealt, DialogueLine,
     EffectApplied, EffectRemoved, GameLoaded, SpellCast,

@@ -115,7 +115,7 @@ impl ClipSounds {
 
 /// A clip's events (`<stem>.evt`) put into the Bevy clip: every mark for the game's hand-out (creature/clip_events.rs),
 /// and the sound events for their sounds. A sound is a mark like any other, raised only while its clip has weight
-/// (core's [`marks_raised`](paragon_core::animation::clip_set::marks_raised): `Entry::FireEvents` 0x00811D10 gives
+/// ([`marks_raised`](crate::creature::anim::sampling::marks_raised): `Entry::FireEvents` 0x00811D10 gives
 /// `SweepEvents` `currentWeight > 0`); `PlayAnimationEventSound` (0x006B6290) itself tests no weight.
 pub fn add_events(install: &Index, file: &str, clip: &mut AnimationClip) {
     add_sound_events(install, file, clip, true, |id| SOUND_IDS.contains(&id));
@@ -136,7 +136,7 @@ fn add_sound_events(install: &Index, file: &str, clip: &mut AnimationClip, all_m
 fn add_sound_event(clip: &mut AnimationClip, clip_name: &Arc<str>, event: paragon_assets::ClipEvent) {
     let (id, text, clip_name) = (event.id, event.text, clip_name.clone());
     clip.add_event_fn(event.time as f32, move |commands, entity, _time, weight| {
-        if paragon_core::animation::clip_set::marks_raised(weight) {
+        if crate::creature::anim::sampling::marks_raised(weight) {
             commands.write_message(ClipSound {
                 entity,
                 clip: clip_name.clone(),

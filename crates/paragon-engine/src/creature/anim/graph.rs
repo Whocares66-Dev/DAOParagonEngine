@@ -1,16 +1,17 @@
+use super::sampling::{NORMAL_LAYER_WEIGHT, layer_weight};
 use bevy::prelude::*;
-use paragon_core::animation::clip_set::{NORMAL_LAYER_WEIGHT, Sampling};
+use paragon_core::animation::clip_set::Sampling;
 
 /// The three layers of a creature's animation graph, the sampler's three lists (`GraphicsStructures::Object` slot 51
 /// 0x00549E30, its rotation 0x00545020, vec3 0x00544E20 and float 0x00544F30; DAOLib dev/ANIMATION.md "Additive and
 /// override clips"), each clip on its own flags' layer ([`Sampling`]):
 ///
 /// - `base`, a blend: the normal clips as the exe's normal tree blends them, the ratio of their weights (0x00544700).
-/// - `over`, a blend of `base` (at [`NORMAL_LAYER_WEIGHT`]) and then the override clips: the exe's override pass
+/// - `over`, a blend of `base` (at `NORMAL_LAYER_WEIGHT`) and then the override clips: the exe's override pass
 ///   (0x00544510) is a running weighted mean of its entries, `W' = W + w`, `acc = slerp(acc, q, w / W')` (0x00811130),
 ///   as Bevy's blend is, and its result `Qo` of total weight `Wo` replaces the normal blend `Qn` by `Wo` (`slerp(Qn,
 ///   Qo, Wo)`, `Qo` alone at 1 or more). Bevy blends a node's children in the order of their indices, and `base` is
-///   made before any clip, so it comes first; each override clip is played at [`Sampling::layer_weight`] of its weight.
+///   made before any clip, so it comes first; each override clip is played at `layer_weight` of its weight.
 ///   An override clip replaces only the bones it keys (the equip overlays the arm chain, `mh_o.arms` the shoulders): a
 ///   bone it does not key is the normal blend's.
 /// - `add`, an additive blend of `over` and then the additive clips: the sampler puts each key on as slerp(identity,
@@ -89,9 +90,9 @@ impl ClipKinds {
             .map_or(Sampling::Normal, |i| self.entries[i].1)
     }
 
-    /// The weight Bevy plays a node at for the exe's entry weight (its list's [`Sampling::layer_weight`]).
+    /// The weight Bevy plays a node at for the exe's entry weight (its list's `layer_weight`).
     pub fn layer_weight(&self, node: AnimationNodeIndex, weight: f32) -> f32 {
-        self.of(node).layer_weight(weight)
+        layer_weight(self.of(node), weight)
     }
 }
 

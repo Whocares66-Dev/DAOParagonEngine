@@ -1,10 +1,11 @@
-use super::lists::{LABEL_COLUMN, TABLE_EXPERIENCE, TABLE_HEROIC, TABLE_HEROIC_PARTY, TABLE_PROPERTIES, XP_COLUMN};
+use super::lists::{LABEL_COLUMN, TABLE_EXPERIENCE, XP_COLUMN};
 use super::*;
 use crate::TABLE_ABILITIES;
 use crate::game::items::{ItemData, ItemTemplate};
 use crate::game::items::{SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO};
 use crate::math::Vec3;
 use crate::scripting::value::OBJECT_INVALID;
+use crate::tables::{TABLE_HEROIC, TABLE_HEROIC_PARTY, TABLE_PROPERTIES};
 use crate::test_support::{Fixture, Strings, TableRows};
 use crate::world::properties::MODIFIER;
 use crate::world::state::object::ObjectType;

@@ -2,11 +2,12 @@
 //! once, by handle, by creator, an item's visual effects), by an ability's use's end and by a holder's update.
 
 use super::*;
+use crate::game::effects::DURATION_EQUIPPED;
 use crate::game::effects::shimmer::TYPE_INTERACTIVE_MARKER;
-use crate::game::effects::{DURATION_EQUIPPED, TABLE_EFFECTS};
 use crate::scripting::commands::names::{
     REMOVE_ALL_ITEM_VISUAL_EFFECTS, REMOVE_EFFECTS_BY_CREATOR, REMOVE_ITEM_VISUAL_EFFECT,
 };
+use crate::tables::TABLE_EFFECTS;
 /// The first and last ability `EffectMatcher::AbilityIsInjury` (0x00651850) counts as an injury: above 500000 (JLE at
 /// 0x0065185C) and below 0x7A184 (JGE at 0x00651863).
 const FIRST_INJURY: i32 = 500_001;

@@ -13,8 +13,6 @@ use paragon_core::game::performing::{Tree, row_transition};
 use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::Objects;
 
-/// The animation tables' number among the m2da tables (anim_base): `TransitionTo` is a row's next.
-pub(crate) const TABLE_ANIMATIONS: i32 = 0;
 /// apr_base, the appearances.
 pub(in crate::scripting) const TABLE_APPEARANCE_ROWS: i32 = 2;
 

@@ -3,9 +3,7 @@
 use super::*;
 use crate::game::combat::deathblow::COLUMN_DWARF_OFFSET;
 use crate::game::sync::{TABLE_SYNC_ABILITIES, TYPE_OVERWHELMED, TYPE_OVERWHELMING};
-
-/// effects.gda (m2da 136).
-const TABLE_EFFECTS: i32 = 136;
+use crate::tables::TABLE_EFFECTS;
 
 /// The ogre's grab and the giant spider's overwhelm, the two sync abilities of [`PAIR_ROWS`]; an ability with a sync
 /// row and no `Distance`; an ability with no sync row.

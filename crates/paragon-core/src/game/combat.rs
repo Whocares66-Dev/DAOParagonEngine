@@ -32,9 +32,11 @@ pub(crate) mod tests;
 
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
+use crate::world::creature::group_hostility::GroupHostility;
 use crate::world::creature::life;
 use crate::world::properties;
-use crate::world::state::object::ObjectType;
+use crate::world::state::object::{Object, ObjectType};
+use crate::world::state::standing::Standing;
 
 use crate::TABLE_ABILITIES;
 use crate::game::abilities::gate;
@@ -332,20 +334,26 @@ pub(crate) fn run_object_event(
 /// answers it: never unless both are creatures; of different groups, where either has a reaction override
 /// (SetReactionOverride), hostile if either's is 1 exactly; else, and always within one group, their groups' hostility.
 pub fn hostile_to(world: &World, a: u32, b: u32) -> bool {
-    let (Some(x), Some(y)) = (world.get(a), world.get(b)) else {
+    let (Some(a), Some(b)) = (world.get(a).zip(world.standing(a)), world.get(b).zip(world.standing(b))) else {
         return false;
     };
+    hostile_to_components(world.group_hostility(), a, b)
+}
+
+/// Applies [`hostile_to`]'s rule to objects and standings fetched from ECS queries.
+pub fn hostile_to_components(
+    hostility: &GroupHostility,
+    (x, sx): (&Object, &Standing),
+    (y, sy): (&Object, &Standing),
+) -> bool {
     if x.kind != ObjectType::Creature || y.kind != ObjectType::Creature {
         return false;
     }
-    let (Some(x), Some(y)) = (world.standing(a), world.standing(b)) else {
-        return false;
-    };
-    let (x, y) = (&x.allegiance, &y.allegiance);
+    let (x, y) = (&sx.allegiance, &sy.allegiance);
     if x.group != y.group && (x.reaction_set == 1 || y.reaction_set == 1) {
         return x.reaction_value == 1 || y.reaction_value == 1;
     }
-    world.hostile(x.group, y.group)
+    hostility.hostile(x.group as u32, y.group as u32)
 }
 
 /// Whether a creature is hostile to a group, as `AIMaster::IsCreatureHostileToGroup` (0x0064B9E0) answers it: never to

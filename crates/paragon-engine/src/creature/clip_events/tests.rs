@@ -69,10 +69,10 @@ const MARK_AT: f64 = 0.15;
 /// [`ModelAnimationTree::Entry::FireEvents` 0x00811D10 hands `SweepEvents` 0x00815990 `tween.currentWeight > 0.0f`]
 #[test]
 fn a_clip_of_no_weight_raises_no_mark_through_bevys_player_and_one_of_a_trace_does() {
+    use crate::creature::anim::sampling::normal_weight;
     use bevy::animation::AnimationPlugin;
     use bevy::time::TimeUpdateStrategy;
     use paragon_core::animation::clip_end::BLEND_START_WEIGHT;
-    use paragon_core::animation::clip_set::normal_weight;
     #[derive(Resource, Default)]
     struct Heard(Vec<Entity>);
     let mut app = App::new();

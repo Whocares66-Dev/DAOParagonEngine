@@ -5,11 +5,12 @@ use crate::creature::clipset::ClipSet;
 use crate::scripting::Draws;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::Performer;
-use crate::scripting::performer::clips::{TABLE_ANIMATIONS, clip_event_ms, tree_clip, tree_file};
+use crate::scripting::performer::clips::{clip_event_ms, tree_clip, tree_file};
 use crate::scripting::performer::mode_trees::tree_has;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::game::performing::row_transition;
+use paragon_core::tables::TABLE_ANIMATIONS;
 use paragon_core::world::state::object::Object;
 use std::time::Duration;
 

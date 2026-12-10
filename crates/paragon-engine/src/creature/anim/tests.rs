@@ -195,7 +195,7 @@ fn an_additive_entry_at_no_weight_leaves_the_pose() {
     let pose = Quat::from_rotation_y(0.6);
     let key = Quat::from_rotation_x(0.8);
     assert!(near(add_layer(pose, &[(key, 0.0)]), pose));
-    let floor = paragon_core::animation::clip_set::MIN_WEIGHT;
+    let floor = super::sampling::MIN_WEIGHT;
     assert!(near(add_layer(pose, &[(key, floor)]), pose));
 }
 

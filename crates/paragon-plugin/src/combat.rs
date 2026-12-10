@@ -13,15 +13,14 @@ use paragon_core::world::properties::PropertyValue;
 use paragon_core::world::state::object::ObjectType;
 use paragon_math::math::Vec3;
 
+pub use paragon_core::tables::{TABLE_EFFECTS, TABLE_ITEMS, TABLE_PROPERTIES};
+
 /// Table IDs matching Dragon Age's `m2da_base.gda`.
 pub const TABLE_ABILITIES: i32 = 1;
 pub const TABLE_APPEARANCE: i32 = 2;
 pub const TABLE_RULES_CLASSES: i32 = 3;
-pub const TABLE_ITEMS: i32 = 6;
-pub const TABLE_PROPERTIES: i32 = 98;
 pub const TABLE_ITEMSTATS: i32 = 109;
 pub const TABLE_SPELL_CONJURE_SPEEDS: i32 = 135;
-pub const TABLE_EFFECTS: i32 = 136;
 
 /// Effect types frequently inspected by combat mods (`effect_constants_h.nss` / `effects.gda`).
 pub const EFFECT_TYPE_PARALYZE: i32 = 8;

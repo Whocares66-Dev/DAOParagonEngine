@@ -309,7 +309,7 @@ struct PauseHandsOn;
 impl Data for PauseHandsOn {
     fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {
         match (table, column, row) {
-            (crate::scripting::performer::clips::TABLE_ANIMATIONS, "TransitionTo", PAUSE_ROW) => Some(ROW_C),
+            (paragon_core::tables::TABLE_ANIMATIONS, "TransitionTo", PAUSE_ROW) => Some(ROW_C),
             _ => None,
         }
     }
@@ -433,7 +433,7 @@ fn a_play_fades_the_clip_before_it() {
     );
     assert!((wa - 0.75).abs() < 1e-5 && (wb - 0.25).abs() < 1e-5, "{wa} {wb}");
     set.advance(&mut player, 1.0);
-    assert!(player.animation(a).unwrap().weight() <= paragon_core::animation::clip_set::MIN_WEIGHT);
+    assert!(player.animation(a).unwrap().weight() <= crate::creature::anim::sampling::MIN_WEIGHT);
     assert_eq!(set.releasing, [a]);
 }
 
@@ -816,9 +816,9 @@ fn a_tween_goes_at_its_rate_from_where_it_is() {
 }
 
 /// The share an override clip played at `played` has of the pose: Bevy's blend of the normal layer (at
-/// [`paragon_core::animation::clip_set::NORMAL_LAYER_WEIGHT`]) and then the clip (`creature::anim::Layers`).
+/// [`crate::creature::anim::sampling::NORMAL_LAYER_WEIGHT`]) and then the clip (`creature::anim::Layers`).
 fn override_share(played: f32) -> f32 {
-    played / (paragon_core::animation::clip_set::NORMAL_LAYER_WEIGHT + played)
+    played / (crate::creature::anim::sampling::NORMAL_LAYER_WEIGHT + played)
 }
 
 /// An overlay clip flagged override (#473) has its weight as its share of the pose whatever the normal clips weigh
@@ -880,7 +880,7 @@ struct HeldName;
 
 impl Data for HeldName {
     fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-        (table == crate::scripting::performer::clips::TABLE_ANIMATIONS && column == "AnimName" && row == HELD_ROW)
+        (table == paragon_core::tables::TABLE_ANIMATIONS && column == "AnimName" && row == HELD_ROW)
             .then(|| HELD_NAME.to_owned())
     }
 }

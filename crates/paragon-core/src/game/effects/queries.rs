@@ -10,9 +10,10 @@
 //! `CCParty::GetCommonEffectFlags` 0x0062FFC0, `CGameEffect::ConsidersHostile` 0x00A653B0,
 //! `SEffectsHolder::HasEffectOfType` 0x0079F6C0, `EffectsHolder::WriteToSave` 0x00A64E20.
 
-use super::{EffectData, EffectList, TABLE_EFFECTS};
+use super::{EffectData, EffectList};
 use crate::TABLE_APPEARANCE;
 use crate::scripting::value::OBJECT_INVALID;
+use crate::tables::TABLE_EFFECTS;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;

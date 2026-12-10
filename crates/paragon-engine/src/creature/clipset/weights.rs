@@ -1,9 +1,10 @@
 use std::ops::DerefMut;
 use std::time::Duration;
 
+use crate::creature::anim::sampling::{layer_weight, normal_weight, share_weight};
 use bevy::animation::{AnimationPlayer, graph::AnimationNodeIndex};
 use bevy::prelude::*;
-use paragon_core::animation::clip_set::{Sampling, WeightTween, normal_weight, share_weight};
+use paragon_core::animation::clip_set::{Sampling, WeightTween};
 
 use super::ClipSet;
 use crate::creature::anim::ClipKinds;
@@ -105,7 +106,7 @@ impl ClipSet {
     }
 
     /// An override row's clip's weight for this frame (set every frame; a row of State 1 or 2, played over the main
-    /// clip), played as its clip's own list takes it ([`Sampling::layer_weight`]): a clip flagged override
+    /// clip), played as its clip's own list takes it ([`layer_weight`]): a clip flagged override
     /// (`mh_o.arms`, `mh_o.rct_odmg_v1`, the equip overlays) replaces the normal pose by its weight, the override alone
     /// at 1 or more (the sampler 0x00549E30); a clip with neither flag is a ratio of the normal tree's (0x008149D0).
     pub fn set_override(&mut self, node: AnimationNodeIndex, weight: f32) {
@@ -134,7 +135,7 @@ impl ClipSet {
 fn tween_target_weight(kinds: &ClipKinds, node: AnimationNodeIndex, weight: f32) -> f32 {
     match kinds.of(node) {
         // An additive clip of no weight is in no list (0x008149D0): no `MIN_WEIGHT` floor adds a trace of it.
-        sampling @ (Sampling::Override | Sampling::Additive) => sampling.layer_weight(weight),
+        sampling @ (Sampling::Override | Sampling::Additive) => layer_weight(sampling, weight),
         // A normal clip of no weight is played at a weight its marks are not raised at (0x00811D10).
         Sampling::Normal => normal_weight(weight),
     }
@@ -150,7 +151,7 @@ fn set_weight_if_changed<P: DerefMut<Target = AnimationPlayer>>(player: &mut P, 
 
 /// The weights of a set's clips from their tweens, advanced a frame (`WeightTween::Update`). Bevy's blend weighs by a
 /// ratio, as the exe's normal tree does, so the weights need not total anything; a clip flagged override (`kinds`, the
-/// graph's) is played at its share of the pose instead ([`Sampling::layer_weight`]), whether it is the main clip or an
+/// graph's) is played at its share of the pose instead ([`layer_weight`]), whether it is the main clip or an
 /// overlay.
 pub(super) fn advance_weights_mut(
     set: &mut Mut<'_, ClipSet>,

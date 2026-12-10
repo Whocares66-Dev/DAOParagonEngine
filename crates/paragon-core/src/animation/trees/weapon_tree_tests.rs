@@ -3,10 +3,10 @@
 //! `AddWeaponAnimationTrees` 0x006B8E70, `BuildModel` 0x006BDC70).
 
 use super::tests::{order as names, set as set_of};
-use super::weapons::TABLE_ITEMS;
 use super::*;
 use crate::TABLE_APPEARANCE;
 use crate::game::combat::combat_data::WeaponSet;
+use crate::tables::TABLE_ITEMS;
 
 /// The trees of the record of an id.
 fn weapon_set_trees(id: i32) -> (&'static str, &'static str) {

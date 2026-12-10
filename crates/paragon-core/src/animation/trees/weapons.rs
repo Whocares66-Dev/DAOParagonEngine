@@ -1,10 +1,8 @@
 use super::{APPLY, AppearanceTrees, REMOVE, TreeSet};
 use crate::game::combat::combat_data::WeaponSet;
+use crate::tables::TABLE_ITEMS;
 use crate::world::World;
 use crate::world::game::Data;
-
-/// bitm_base, table 6 (`CRules::GetString(6, base item, column, out)`).
-pub(super) const TABLE_ITEMS: i32 = 6;
 
 impl TreeSet {
     /// The trees' part of `CCCreature::UpdateWeaponTrees` (0x006A56B0), made at a draw (`equip`: the events EquipR and

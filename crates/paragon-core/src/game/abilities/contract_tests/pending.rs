@@ -15,12 +15,9 @@ use crate::scripting::commands::names::{
 };
 use crate::scripting::event_types::command_pending;
 use crate::scripting::events::EventData;
+use crate::tables::{TABLE_ANIMATIONS, TABLE_RANGES};
 
-/// m2da_base's numbers of the tables read (the scripts' `TABLE_*`; DAOLib dev/gda_tables.csv):
-/// ranges, spellconjuringspeeds, anim_* (Animations), prj_base (Projectiles).
-const TABLE_RANGES: i32 = 134;
 const TABLE_CONJURING_SPEEDS: i32 = 135;
-const TABLE_ANIMATIONS: i32 = 0;
 const TABLE_PROJECTILES: i32 = 1006;
 
 pub(super) const ARCANE_BOLT: i32 = 200254;

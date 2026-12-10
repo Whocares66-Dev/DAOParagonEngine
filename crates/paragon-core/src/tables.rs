@@ -114,6 +114,18 @@ pub mod synccreatureanimations;
 pub mod syncplaceableanimations;
 pub mod ts_material;
 
+pub use anim_base::ID as TABLE_ANIMATIONS;
+pub use bitm_base::ID as TABLE_ITEMS;
+pub use effects::ID as TABLE_EFFECTS;
+pub use properties::ID as TABLE_PROPERTIES;
+
+/// `ranges.gda`'s m2da_base id.
+pub const TABLE_RANGES: i32 = 134;
+/// `HeroicStats`'s m2da_base id (0x007B9E56).
+pub const TABLE_HEROIC: i32 = 269;
+/// `HeroicPartyStats`'s m2da_base id (0x007BA070).
+pub const TABLE_HEROIC_PARTY: i32 = 270;
+
 /// Every declared column, a table's at a time.
 pub const ALL: &[&[Column]] = &[
     abi_base::COLUMNS,

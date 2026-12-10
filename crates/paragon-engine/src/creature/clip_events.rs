@@ -83,7 +83,7 @@ impl Plugin for ClipEventsPlugin {
 
 /// Every mark of a clip's `.evt` file put into the Bevy clip, each writing a [`ClipEventCrossed`] with the clip's
 /// file as its playhead crosses it, while the clip has weight: a clip of no weight raises no mark (core's
-/// [`marks_raised`](paragon_core::animation::clip_set::marks_raised), by the weight the clip set plays it at, which
+/// [`marks_raised`](crate::creature::anim::sampling::marks_raised), by the weight the clip set plays it at, which
 /// Bevy hands the mark). A mark at the time a clip starts from is raised with the first step in the exe
 /// (`FindEventIndex` 0x00815EE0 counts only the marks before the start, so the first sweep begins at it) and here
 /// (Bevy's window starts at the last seek time, inclusive).
@@ -95,7 +95,7 @@ pub fn add_events(file: &str, events: &[paragon_assets::ClipEvent], clip: &mut A
     for e in events {
         let (id, text, raising) = (e.id, Arc::<str>::from(e.text.as_str()), raising.clone());
         clip.add_event_fn(e.time as f32, move |commands, entity, _time, weight| {
-            if !paragon_core::animation::clip_set::marks_raised(weight) {
+            if !crate::creature::anim::sampling::marks_raised(weight) {
                 return;
             }
             commands.write_message(ClipEventCrossed {

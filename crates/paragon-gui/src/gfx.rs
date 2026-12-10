@@ -123,17 +123,18 @@ fn u32_at(b: &[u8], at: usize) -> Option<u32> {
 
 /// Makes `gfx` a `.swf` (uncompressed `FWS`). `image` is asked each external image's file name (`MainMenu_I1C.dds`).
 pub fn to_swf(gfx: &[u8], image: &mut dyn FnMut(&str) -> Option<Image>) -> Result<(Vec<u8>, Report), String> {
-    let sig = gfx.get(..3).ok_or("too short")?;
-    let version = *gfx.get(3).ok_or("too short")?;
+    let (header, payload) = gfx.split_at_checked(8).ok_or("short movie header")?;
+    let sig = &header[..3];
+    let version = header[3];
     let body = match sig {
         b"CFX" | b"CWS" => {
             let mut out = Vec::new();
-            flate2::read::ZlibDecoder::new(&gfx[8..])
+            flate2::read::ZlibDecoder::new(payload)
                 .read_to_end(&mut out)
                 .map_err(|e| format!("inflate: {e}"))?;
             out
         }
-        b"GFX" | b"FWS" => gfx[8..].to_vec(),
+        b"GFX" | b"FWS" => payload.to_vec(),
         _ => return Err(format!("not a movie: {:?}", String::from_utf8_lossy(sig))),
     };
     let mut report = Report {
@@ -142,19 +143,29 @@ pub fn to_swf(gfx: &[u8], image: &mut dyn FnMut(&str) -> Option<Image>) -> Resul
         ..Report::default()
     };
     // The frame rectangle, then the frame rate (u16) and the frame count (u16).
-    let nbits = (*body.first().ok_or("empty")? >> 3) as usize;
+    let nbits = (*body.first().ok_or("missing frame rectangle")? >> 3) as usize;
     let rect = (5 + 4 * nbits).div_ceil(8);
+    if body.len() < rect {
+        return Err("cut frame rectangle".into());
+    }
     let mut at = rect + 4;
-    let mut out = body[..at].to_vec();
-    while at + 2 <= body.len() {
-        let head = u16_at(&body, at).unwrap();
+    let mut out = body.get(..at).ok_or("cut frame rate or count")?.to_vec();
+    if body.len() + header.len() < u32_at(header, 4).unwrap() as usize {
+        return Err("cut movie body".into());
+    }
+    while at < body.len() {
+        let tag = &body[at..];
+        let head = u16_at(tag, 0).ok_or("cut tag")?;
         let (code, short) = (head >> 6, (head & 63) as usize);
         let (len, hlen) = if short == 63 {
-            (u32_at(&body, at + 2).ok_or("cut tag")? as usize, 6)
+            (u32_at(tag, 2).ok_or("cut tag")? as usize, 6)
         } else {
             (short, 2)
         };
-        let data = body.get(at + hlen..at + hlen + len).ok_or("cut tag")?;
+        let data = tag
+            .get(hlen..)
+            .and_then(|payload| payload.get(..len))
+            .ok_or("cut tag")?;
         report.tags += 1;
         match code {
             1001 => {
@@ -198,7 +209,7 @@ pub fn to_swf(gfx: &[u8], image: &mut dyn FnMut(&str) -> Option<Image>) -> Resul
                 Some((_, n)) => *n += 1,
                 None => report.dropped.push((code, 1)),
             },
-            _ => out.extend_from_slice(&body[at..at + hlen + len]),
+            _ => out.extend_from_slice(&tag[..hlen + len]),
         }
         at += hlen + len;
         if code == 0 {
@@ -264,6 +275,44 @@ mod tests {
         gfx.extend_from_slice(&((body.len() + 8) as u32).to_le_bytes());
         gfx.extend_from_slice(&z.finish().unwrap());
         gfx
+    }
+
+    #[test]
+    fn short_headers_return_errors() {
+        for header in [b"GFX\x08\0\0\0\0", b"CFX\x08\0\0\0\0"] {
+            for len in 0..header.len() {
+                assert_eq!(to_swf(&header[..len], &mut |_| None).unwrap_err(), "short movie header");
+            }
+        }
+    }
+
+    #[test]
+    fn truncated_compressed_bodies_return_errors() {
+        let gfx = movie();
+        for len in 8..gfx.len() {
+            assert!(to_swf(&gfx[..len], &mut |_| None).unwrap_err().starts_with("inflate:"));
+        }
+    }
+
+    #[test]
+    fn truncated_uncompressed_body_returns_an_error_even_at_a_tag_boundary() {
+        let gfx = movie();
+        let mut raw = b"GFX".to_vec();
+        raw.extend_from_slice(&gfx[3..8]);
+        flate2::read::ZlibDecoder::new(&gfx[8..]).read_to_end(&mut raw).unwrap();
+        to_swf(&raw, &mut |_| None).unwrap();
+        raw.truncate(raw.len() - 2); // End tag
+        assert_eq!(to_swf(&raw, &mut |_| None).unwrap_err(), "cut movie body");
+    }
+
+    #[test]
+    fn truncated_frame_rectangle_and_fields_return_errors() {
+        let header = b"GFX\x08\x15\0\0\0";
+        let mut gfx = header.to_vec();
+        gfx.extend_from_slice(&[0x78, 0]); // A rectangle needing nine bytes.
+        assert_eq!(to_swf(&gfx, &mut |_| None).unwrap_err(), "cut frame rectangle");
+        gfx.resize(header.len() + 9, 0);
+        assert_eq!(to_swf(&gfx, &mut |_| None).unwrap_err(), "cut frame rate or count");
     }
 
     #[test]

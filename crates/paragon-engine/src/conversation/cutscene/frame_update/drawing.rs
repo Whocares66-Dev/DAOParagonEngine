@@ -4,6 +4,7 @@ use crate::conversation::cutscene::playing::{face_moves_head, line_text};
 use crate::conversation::cutscene::sounds::{hear_clips, stop_clip};
 use crate::conversation::cutscene::{CHANGE_VISIBILITY, CutHidden, Playing};
 use crate::conversation::dialogue::open_conversation::Dialogue;
+use crate::creature::anim::sampling::layer_weight;
 use crate::render::lights::{HeldRoom, HeldSubset};
 use crate::render::vfx::lights::CutLight;
 use crate::vector::ToGlam;
@@ -158,7 +159,7 @@ pub(super) fn draw_step(
         let acted = &mut playing.actors[i];
         // The pose machinery takes what the weights leave, overlays not counted (+0x4E4, 0x007D62A3). Each clip is
         // played at the weight Bevy takes for its list's (an override clip's share of the pose:
-        // `Sampling::layer_weight`).
+        // `layer_weight`).
         playing_now.clear();
         let mut total = 0.0;
         let mut has_additive = false;
@@ -170,7 +171,7 @@ pub(super) fn draw_step(
                 if clip.sampling == paragon_core::animation::clip_set::Sampling::Additive {
                     has_additive = true;
                 }
-                playing_now.push((clip.node, clip.sampling.layer_weight(weight), clip_time, clip.length));
+                playing_now.push((clip.node, layer_weight(clip.sampling, weight), clip_time, clip.length));
             }
         }
         // `UpdateFollowerAniHack` (0x007D6140) for an actor with a pose (+0x450): the entering clip, the transition

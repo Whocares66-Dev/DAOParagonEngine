@@ -28,6 +28,7 @@
 mod cache;
 mod clip;
 mod graph;
+pub(crate) mod sampling;
 #[cfg(test)]
 mod tests;
 

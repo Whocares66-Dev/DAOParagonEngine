@@ -4,6 +4,7 @@ use super::*;
 use crate::game::effects::{EffectData, TYPE_DEATH};
 use crate::math::{Quat, Vec3};
 use crate::scripting::value::OBJECT_INVALID;
+use crate::tables::TABLE_EFFECTS;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
@@ -34,9 +35,6 @@ fn near(a: f32, b: f32) -> bool {
 fn degrees(quarter_turns: f32) -> f32 {
     (f64::from(std::f32::consts::FRAC_PI_2 * quarter_turns) * crate::math::angle::DEGREES_PER_RADIAN) as f32
 }
-
-/// effects.gda (m2da 136).
-const TABLE_EFFECTS: i32 = 136;
 
 /// effects.gda's rows for the sync effects: each effect type's `Priority` and `Animation`.
 const ROWS_INTS: &[(i32, &str, i32, i32)] = &[

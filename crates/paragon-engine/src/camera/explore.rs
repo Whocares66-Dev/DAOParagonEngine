@@ -21,7 +21,7 @@ use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use bevy::window::{CursorOptions, PrimaryWindow};
 use paragon_core::camera::{Around, CollisionMode, Frame, Input, Member, Options, Party, Target, Told, wheel_notch};
-use paragon_core::game::combat::CreatureData;
+use paragon_core::game::combat::{CreatureData, hostile_to_components};
 use paragon_core::game::party::PartyData;
 use paragon_core::input::bindings::NO_CURSOR_POINT;
 use paragon_core::input::tables::NumberedInput;
@@ -111,25 +111,16 @@ pub(super) struct CameraRulesWorld<'w, 's> {
 impl CameraRulesWorld<'_, '_> {
     /// Whether `a` and `b` are hostile (`IsObjectHostile` 0x0064B900, core's `combat::hostile_to`).
     fn hostile_to(&self, a: u32, b: u32) -> bool {
-        use paragon_core::world::state::object::ObjectType;
-
         let (Some(ea), Some(eb)) = (self.objects.entity(a), self.objects.entity(b)) else {
             return false;
         };
         let (Ok(oa), Ok(ob)) = (self.kinds.get(ea), self.kinds.get(eb)) else {
             return false;
         };
-        if oa.kind != ObjectType::Creature || ob.kind != ObjectType::Creature {
-            return false;
-        }
         let (Ok(sa), Ok(sb)) = (self.standings.get(ea), self.standings.get(eb)) else {
             return false;
         };
-        let (x, y) = (&sa.allegiance, &sb.allegiance);
-        if x.group != y.group && (x.reaction_set == 1 || y.reaction_set == 1) {
-            return x.reaction_value == 1 || y.reaction_value == 1;
-        }
-        self.hostility.hostile(x.group as u32, y.group as u32)
+        hostile_to_components(&self.hostility, (oa, sa), (ob, sb))
     }
 }
 

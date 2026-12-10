@@ -153,7 +153,7 @@ pub fn raising_row(install: &Index, tree: ClipTree, file: &str) -> i32 {
 /// table's (`GdaStore::FindTable(0)` at 0x005CB539 of `LoadAnimNames` 0x005CB4F0: anim_base and every other part of the
 /// worksheet), its rows in the table's own order, by ID.
 pub(crate) fn row_named(install: &Index, name: &str) -> i32 {
-    use crate::scripting::performer::clips::TABLE_ANIMATIONS;
+    use paragon_core::tables::TABLE_ANIMATIONS;
     static ROWS: OnceLock<HashMap<String, i32>> = OnceLock::new();
     let load = || {
         let ids = install.worksheet_rows(TABLE_ANIMATIONS).ok()?;
