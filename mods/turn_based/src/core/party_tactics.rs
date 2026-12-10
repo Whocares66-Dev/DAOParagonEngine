@@ -2,15 +2,22 @@
 
 use std::collections::BTreeMap;
 
+use serde::{Deserialize, Serialize};
+
 use crate::core::types::PartyControl;
 
 /// Per-companion override keyed by lowercase creature tag (e.g. `"alistair"`, `"morrigan"`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PartyTactics {
+    #[serde(default)]
     overrides: BTreeMap<String, PartyControl>,
 }
 
 impl PartyTactics {
+    pub fn is_empty(&self) -> bool {
+        self.overrides.is_empty()
+    }
+
     pub fn clear(&mut self) {
         self.overrides.clear();
     }
@@ -55,43 +62,5 @@ impl PartyTactics {
             self.overrides.insert(key, next);
         }
         next
-    }
-
-    pub fn encode(&self) -> String {
-        let mut out = String::new();
-        for (tag, ctrl) in &self.overrides {
-            let val = match ctrl {
-                PartyControl::Manual => "manual",
-                PartyControl::Tactics => "tactics",
-            };
-            out.push_str(tag);
-            out.push('=');
-            out.push_str(val);
-            out.push('\n');
-        }
-        out
-    }
-
-    pub fn decode(text: &str) -> Self {
-        let mut overrides = BTreeMap::new();
-        for line in text.lines() {
-            let trimmed = line.trim();
-            if let Some((tag, val)) = trimmed.split_once('=') {
-                let key = tag.trim().to_ascii_lowercase();
-                if key.is_empty() {
-                    continue;
-                }
-                match val.trim() {
-                    "manual" => {
-                        overrides.insert(key, PartyControl::Manual);
-                    }
-                    "tactics" => {
-                        overrides.insert(key, PartyControl::Tactics);
-                    }
-                    _ => {}
-                }
-            }
-        }
-        Self { overrides }
     }
 }

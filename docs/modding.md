@@ -86,7 +86,7 @@ Where multiple mods could conflict over a shared resource, `paragon-plugin` prov
 - **Native Scaleform GUI & Options**:
   - `ModScaleform`: standalone `.swf` movies (`ModMovieSpec { name, swf, scale_mode, visible, is_hud, hide_in_screenshots }` with synchronous transitive `ImportAssets`/`ImportAssets2` inlining for Frame 1 GFx parity), child `.swf` injection (`register_child_swf` + `load_into`), prioritized bytecode patching (`paragon_gui::patch`), `ExternalInterface`/`fscommand` handlers, custom `img://` providers, and `queue_invoke`.
   - `ModOptionsRegistry`: declarative toggles, choices, and global or modal keybindings (`keybind_in_keymap` + `set_keymap_active`) patched directly into `optionsmenu.swf` and persisted to `<config>/mods/<mod_id>.ini` and `KeyBindings.ini`.
-  - `ModCoSave`: per-save mod state automatically captured and restored alongside save files.
+  - `ModCoSave`: per-save JSON mod state (`<save>.cosave.json`) automatically captured and restored alongside save files.
 
 ## 5. Inspection & Live Reload
 

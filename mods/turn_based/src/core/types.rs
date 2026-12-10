@@ -1,9 +1,11 @@
 //! Core data types shared between the pure turn-based state machine and the Bevy ECS plugin.
 
 use paragon_plugin::prelude::{CreatureSnapshot, Vec3};
+use serde::{Deserialize, Serialize};
 
 /// Whether companions follow player commands or their tactics slots during combat.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PartyControl {
     /// Player controls every party member manually on their turns.
     #[default]

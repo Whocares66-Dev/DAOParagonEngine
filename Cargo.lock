@@ -5380,6 +5380,8 @@ dependencies = [
  "paragon-rendering",
  "paragon-types",
  "paragon-video",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -6953,6 +6955,7 @@ version = "0.1.0"
 dependencies = [
  "paragon-engine",
  "paragon-plugin",
+ "serde",
 ]
 
 [[package]]

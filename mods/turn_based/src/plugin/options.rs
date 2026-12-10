@@ -125,20 +125,18 @@ fn read_settings(registry: &ModOptionsRegistry) -> ModSettings {
     }
 }
 
-/// Persists per-companion Manual/Tactics overrides into Paragon's per-save co-save sidecar.
+/// Persists per-companion Manual/Tactics overrides into Paragon's per-save JSON co-save sidecar.
 pub fn capture_cosave(state: Res<TurnBasedState>, mut cosave: ResMut<ModCoSave>) {
-    let encoded = state.machine.lock().unwrap().party_tactics.encode();
-    if !encoded.is_empty() {
-        cosave.write_text(MOD_ID, encoded);
+    let party_tactics = &state.machine.lock().unwrap().party_tactics;
+    if party_tactics.is_empty() {
+        cosave.remove(MOD_ID);
+    } else if let Err(err) = cosave.write(MOD_ID, party_tactics) {
+        warn!("turn_based cosave serialize failed: {err}");
     }
 }
 
 /// Restores per-companion Manual/Tactics overrides when a saved game finishes loading.
 pub fn restore_cosave(state: Res<TurnBasedState>, cosave: Res<ModCoSave>) {
     let mut machine = state.machine.lock().unwrap();
-    if let Some(text) = cosave.read_text(MOD_ID) {
-        machine.party_tactics = crate::core::party_tactics::PartyTactics::decode(text);
-    } else {
-        machine.party_tactics.clear();
-    }
+    machine.party_tactics = cosave.read(MOD_ID).unwrap_or_default();
 }

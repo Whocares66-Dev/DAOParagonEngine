@@ -440,18 +440,77 @@ fn mod_options_registry_roundtrips_ini_and_dirty_flag() {
 }
 
 #[test]
-fn mod_cosave_roundtrips_multiple_mods_with_newlines_and_escapes() {
+fn mod_cosave_roundtrips_arbitrary_json_values() {
     let mut cosave = ModCoSave::default();
-    cosave.write_text("turn_based", "alistair=manual\nmorrigan=tactics\\raw".into());
-    cosave.write_text("other_mod", "line1\nline2".into());
+    let nested = serde_json::json!({
+        "overrides": {
+            "alistair": "manual",
+            "morrigan": "tactics\\raw\nline2\"quoted\""
+        },
+        "counts": [1, -2, 3.5, true, false, null],
+        "nested": { "active": true, "note": "line1\nline2" }
+    });
+    cosave.write_value("turn_based", nested.clone());
+    cosave.write_value("other_mod", serde_json::json!("plain\nstring\\with\\escapes"));
+    cosave.write_value("flag_mod", serde_json::json!(null));
 
     let encoded = cosave.encode();
+    assert!(encoded.starts_with('{') && encoded.ends_with('}'));
+
     let restored = ModCoSave::decode(&encoded).unwrap();
+    assert_eq!(restored.read_value("turn_based"), Some(&nested));
     assert_eq!(
-        restored.read_text("turn_based"),
-        Some("alistair=manual\nmorrigan=tactics\\raw")
+        restored.read_value("other_mod"),
+        Some(&serde_json::json!("plain\nstring\\with\\escapes"))
     );
-    assert_eq!(restored.read_text("other_mod"), Some("line1\nline2"));
+    assert_eq!(restored.read_value("flag_mod"), Some(&serde_json::Value::Null));
+}
+
+#[test]
+fn mod_cosave_typed_write_read_and_remove() {
+    #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+    struct CustomSave {
+        round: u32,
+        notes: Vec<String>,
+        active: bool,
+        tag: Option<String>,
+    }
+
+    let payload = CustomSave {
+        round: 7,
+        notes: vec!["first\nline".into(), "second\\line".into()],
+        active: true,
+        tag: Some("alistair".into()),
+    };
+
+    let mut cosave = ModCoSave::default();
+    cosave.write("custom_mod", &payload).unwrap();
+    cosave.write("ephemeral", &42_i32).unwrap();
+    assert_eq!(cosave.remove("ephemeral"), Some(serde_json::json!(42)));
+    assert_eq!(cosave.read_value("ephemeral"), None);
+
+    let restored = ModCoSave::decode(&cosave.encode()).unwrap();
+    assert_eq!(restored.read::<CustomSave>("custom_mod"), Some(payload));
+    assert_eq!(restored.read::<Vec<u32>>("custom_mod"), None);
+    assert_eq!(restored.read::<CustomSave>("missing_mod"), None);
+}
+
+#[test]
+fn mod_cosave_decode_rejects_non_object_and_invalid_json() {
+    for invalid in [
+        "",
+        "{broken",
+        "[]",
+        "[1, 2, 3]",
+        "\"hello\"",
+        "42",
+        "true",
+        "null",
+        "paragon_cosave 1\nend\n",
+    ] {
+        assert_eq!(ModCoSave::decode(invalid), None, "expected rejection for {invalid:?}");
+    }
+    assert_eq!(ModCoSave::decode("{}"), Some(ModCoSave::default()));
 }
 
 #[test]

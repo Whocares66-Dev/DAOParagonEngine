@@ -1,6 +1,6 @@
 use paragon_plugin::combat::{AbilityInfo, MovementEffectValues};
 use paragon_plugin::hooks::{CommandDecision, CommandSource};
-use paragon_plugin::prelude::{CreatureSnapshot, Vec3};
+use paragon_plugin::prelude::{CreatureSnapshot, ModCoSave, Vec3, serde_json};
 
 use crate::core::machine::TurnMachine;
 use crate::core::party_tactics::PartyTactics;
@@ -198,8 +198,16 @@ fn party_tactics_cosave_roundtrip() {
         PartyControl::Tactics
     );
     assert_eq!(pt.toggle("player", true, PartyControl::Tactics), PartyControl::Manual);
-    let encoded = pt.encode();
-    let decoded = PartyTactics::decode(&encoded);
+
+    let mut cosave = ModCoSave::default();
+    cosave.write("turn_based", &pt).unwrap();
+    let encoded = cosave.encode();
+    let parsed: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(parsed["turn_based"]["overrides"]["alistair"], "tactics");
+
+    let restored = ModCoSave::decode(&encoded).unwrap();
+    let decoded: PartyTactics = restored.read("turn_based").unwrap();
+    assert_eq!(decoded, pt);
     assert_eq!(
         decoded.effective_control("Alistair", false, PartyControl::Manual),
         PartyControl::Tactics

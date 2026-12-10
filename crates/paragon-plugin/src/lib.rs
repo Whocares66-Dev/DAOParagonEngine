@@ -64,7 +64,7 @@ pub use {
     bevy_app, bevy_asset, bevy_camera, bevy_color, bevy_ecs, bevy_image, bevy_input, bevy_log, bevy_state, bevy_text,
     bevy_time, bevy_ui, bevy_window, paragon_anim, paragon_assets, paragon_audio, paragon_camera, paragon_core,
     paragon_gui, paragon_input, paragon_math, paragon_pathfinding, paragon_physics, paragon_rendering, paragon_types,
-    paragon_video,
+    paragon_video, serde, serde_json,
 };
 
 pub mod actions;
@@ -111,7 +111,8 @@ pub mod prelude {
     pub use crate::{
         AppModExt, ModError, ModMetadata, ModRegistry, ModStage, ParagonMod, ParagonModHostPlugin, bevy_ecs,
         paragon_anim, paragon_assets, paragon_audio, paragon_camera, paragon_core, paragon_gui, paragon_input,
-        paragon_math, paragon_pathfinding, paragon_physics, paragon_rendering, paragon_types, paragon_video,
+        paragon_math, paragon_pathfinding, paragon_physics, paragon_rendering, paragon_types, paragon_video, serde,
+        serde_json,
     };
     pub use bevy_log::{debug, error, info, trace, warn};
     /// Ergonomic shorthand for `Default::default()`, matching `bevy::prelude::default`.

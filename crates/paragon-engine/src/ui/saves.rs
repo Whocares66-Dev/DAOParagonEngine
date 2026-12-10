@@ -5,7 +5,7 @@
 //! where).
 //!
 //! A save is either one of Paragon's own (`.das` + `.das.met` + `screen.dds` in Paragon's own characters folder,
-//! with an optional `.mods.dat` co-save) or one of the original game's in the player's profile, which can be loaded
+//! with an optional `.cosave.json` co-save) or one of the original game's in the player's profile, which can be loaded
 //! and never written, changed or deleted. A character's list holds both, newest first. Paragon's own saves carry the
 //! engine's kinds (0 manual, 1 auto, 2 quick, 3 post-campaign); the original profile's carry their folder's number
 //! and a kind of 10 more (10 manual, 11 auto, 12 quick, 13 post-campaign), which is what the movie hands back with

@@ -804,89 +804,69 @@ impl ModOptionsRegistry {
     }
 }
 
-/// Per-save co-save sidecar data persisted alongside every saved game.
+/// Per-save JSON co-save sidecar data persisted alongside every saved game (`<save>.cosave.json`).
 ///
 /// Write your mod's save payload during [`crate::ModStage::OnSaveCapture`] (gated by
 /// [`crate::hooks::on_save_capture`]) and read it back during [`crate::ModStage::OnSaveRestore`]
 /// (gated by [`crate::hooks::on_save_restore`]).
 #[derive(Resource, Default, Debug, Clone, PartialEq, Eq)]
 pub struct ModCoSave {
-    entries: BTreeMap<String, String>,
+    entries: BTreeMap<String, serde_json::Value>,
 }
 
 impl ModCoSave {
-    pub fn write_text(&mut self, mod_id: impl Into<String>, payload: String) {
-        self.entries.insert(mod_id.into(), payload);
+    /// Stores a raw JSON value under `mod_id`.
+    pub fn write_value(&mut self, mod_id: impl Into<String>, value: serde_json::Value) {
+        self.entries.insert(mod_id.into(), value);
     }
 
-    pub fn read_text(&self, mod_id: &str) -> Option<&str> {
-        self.entries.get(mod_id).map(String::as_str)
+    /// Reads the raw JSON value stored under `mod_id`, if present.
+    pub fn read_value(&self, mod_id: &str) -> Option<&serde_json::Value> {
+        self.entries.get(mod_id)
+    }
+
+    /// Serializes `value` to JSON and stores it under `mod_id`.
+    pub fn write<T: serde::Serialize>(
+        &mut self,
+        mod_id: impl Into<String>,
+        value: &T,
+    ) -> Result<(), serde_json::Error> {
+        let json = serde_json::to_value(value)?;
+        self.entries.insert(mod_id.into(), json);
+        Ok(())
+    }
+
+    /// Deserializes the JSON value stored under `mod_id` into `T`.
+    pub fn read<T: serde::de::DeserializeOwned>(&self, mod_id: &str) -> Option<T> {
+        let value = self.entries.get(mod_id)?;
+        serde_json::from_value(value.clone()).ok()
+    }
+
+    /// Removes and returns the entry for `mod_id`, if present.
+    pub fn remove(&mut self, mod_id: &str) -> Option<serde_json::Value> {
+        self.entries.remove(mod_id)
     }
 
     pub fn clear(&mut self) {
         self.entries.clear();
     }
 
-    pub fn entries(&self) -> &BTreeMap<String, String> {
+    pub fn entries(&self) -> &BTreeMap<String, serde_json::Value> {
         &self.entries
     }
 
-    pub fn set_entries(&mut self, entries: BTreeMap<String, String>) {
+    pub fn set_entries(&mut self, entries: BTreeMap<String, serde_json::Value>) {
         self.entries = entries;
     }
 
-    /// Serializes all co-save entries to a deterministic line-delimited text format.
+    /// Serializes all co-save entries to a pretty-printed JSON object keyed by `mod_id`.
     pub fn encode(&self) -> String {
-        let mut out = String::from("paragon_cosave 1\n");
-        for (mod_id, payload) in &self.entries {
-            let len = payload.len();
-            out.push_str(&format!("mod {mod_id} {len}\n"));
-            out.push_str(payload);
-            out.push('\n');
-        }
-        out.push_str("end\n");
-        out
+        serde_json::to_string_pretty(&self.entries).expect("ModCoSave entries are valid JSON")
     }
 
-    /// Parses a co-save file created by [`Self::encode`].
-    pub fn decode(mut text: &str) -> Option<Self> {
-        let header = next_line(&mut text)?;
-        if header != "paragon_cosave 1" {
-            return None;
-        }
-        let mut entries = BTreeMap::new();
-        while let Some(line) = next_line(&mut text) {
-            if line == "end" {
-                return Some(Self { entries });
-            }
-            let rest = line.strip_prefix("mod ")?;
-            let (mod_id, len_str) = rest.rsplit_once(' ')?;
-            let len: usize = len_str.parse().ok()?;
-            if text.len() < len {
-                return None;
-            }
-            let payload = text[..len].to_owned();
-            text = &text[len..];
-            if text.starts_with('\r') {
-                text = &text[1..];
-            }
-            if text.starts_with('\n') {
-                text = &text[1..];
-            }
-            entries.insert(mod_id.to_owned(), payload);
-        }
-        None
+    /// Parses a co-save JSON object created by [`Self::encode`]. Rejects non-object or invalid JSON.
+    pub fn decode(text: &str) -> Option<Self> {
+        let entries: BTreeMap<String, serde_json::Value> = serde_json::from_str(text).ok()?;
+        Some(Self { entries })
     }
-}
-
-fn next_line<'a>(input: &mut &'a str) -> Option<&'a str> {
-    if input.is_empty() {
-        return None;
-    }
-    let (line, rest) = match input.find('\n') {
-        Some(idx) => (&input[..idx], &input[idx + 1..]),
-        None => (*input, ""),
-    };
-    *input = rest;
-    Some(line.strip_suffix('\r').unwrap_or(line))
 }
