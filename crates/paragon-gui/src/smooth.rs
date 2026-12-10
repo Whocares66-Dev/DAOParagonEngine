@@ -6,8 +6,14 @@
 //! other tags untouched byte-for-byte while giving scaled raster UI art smooth bilinear filtering.
 
 use flate2::read::ZlibDecoder;
-use ruffle_core::swf::{self, Compression, FillStyle, Fixed8, Header, Rectangle, Shape, ShapeRecord, Tag};
-use std::io::Read;
+use flate2::write::ZlibEncoder;
+use ruffle_core::swf::{
+    self, BitmapFormat, Compression, DefineBitsLossless, FillStyle, Fixed8, Fixed16, Header, Matrix, PlaceObject,
+    PlaceObjectAction, Point, PointDelta, Rectangle, Shape, ShapeFlag, ShapeRecord, ShapeStyles, StyleChangeData, Tag,
+    Twips,
+};
+use std::borrow::Cow;
+use std::io::{Read, Write};
 
 fn u16_at(b: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?))
@@ -151,6 +157,129 @@ pub fn smooth_bitmap_fills(swf: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Wraps a hi-res RGBA [`crate::gfx::Image`] in a 1-frame Flash 8 SWF whose logical stage dimensions are
+/// `stage_width × stage_height` pixels while keeping the full bitmap resolution inside a bilinear-smoothed fill.
+///
+/// This lets `MovieClip.loadMovie("img://...")` preserve native display resolution on HiDPI / 1440p / 4K screens
+/// without changing the clip's ActionScript `_width`/`_height` or breaking masks and layouts.
+pub fn image_as_swf(img: &crate::gfx::Image, stage_width: u32, stage_height: u32) -> Vec<u8> {
+    let (Ok(w), Ok(h)) = (u16::try_from(img.width), u16::try_from(img.height)) else {
+        return img.scaled(stage_width, stage_height).png();
+    };
+    if w == 0 || h == 0 || stage_width == 0 || stage_height == 0 {
+        return img.png();
+    }
+    let mut argb = Vec::with_capacity(img.rgba.len());
+    for p in img.rgba.as_chunks::<4>().0 {
+        let a = u32::from(p[3]);
+        let premul = |c: u8| ((u32::from(c) * a + 127) / 255) as u8;
+        argb.extend_from_slice(&[p[3], premul(p[0]), premul(p[1]), premul(p[2])]);
+    }
+    let mut z = ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    z.write_all(&argb).expect("memory");
+    let compressed = z.finish().expect("memory");
+
+    let stage_w = Twips::from_pixels(f64::from(stage_width));
+    let stage_h = Twips::from_pixels(f64::from(stage_height));
+    let bounds = Rectangle {
+        x_min: Twips::ZERO,
+        x_max: stage_w,
+        y_min: Twips::ZERO,
+        y_max: stage_h,
+    };
+    let bitmap = DefineBitsLossless {
+        version: 2,
+        id: 1,
+        format: BitmapFormat::Rgb32,
+        width: w,
+        height: h,
+        data: Cow::Borrowed(&compressed),
+    };
+    // SWF bitmap fill matrices map bitmap pixel coordinates into twips (20 twips per stage pixel).
+    let scale_x = f64::from(stage_width) * 20.0 / f64::from(img.width);
+    let scale_y = f64::from(stage_height) * 20.0 / f64::from(img.height);
+    let shape = Shape {
+        version: 3,
+        id: 2,
+        shape_bounds: bounds,
+        edge_bounds: bounds,
+        flags: ShapeFlag::empty(),
+        styles: ShapeStyles {
+            fill_styles: vec![FillStyle::Bitmap {
+                id: 1,
+                matrix: Matrix {
+                    a: Fixed16::from_f64(scale_x),
+                    d: Fixed16::from_f64(scale_y),
+                    ..Matrix::IDENTITY
+                },
+                is_smoothed: true,
+                is_repeating: false,
+            }],
+            line_styles: Vec::new(),
+        },
+        shape: vec![
+            ShapeRecord::StyleChange(Box::new(StyleChangeData {
+                move_to: Some(Point::new(Twips::ZERO, Twips::ZERO)),
+                fill_style_0: None,
+                fill_style_1: Some(1),
+                line_style: None,
+                new_styles: None,
+            })),
+            ShapeRecord::StraightEdge {
+                delta: PointDelta::new(stage_w, Twips::ZERO),
+            },
+            ShapeRecord::StraightEdge {
+                delta: PointDelta::new(Twips::ZERO, stage_h),
+            },
+            ShapeRecord::StraightEdge {
+                delta: PointDelta::new(-stage_w, Twips::ZERO),
+            },
+            ShapeRecord::StraightEdge {
+                delta: PointDelta::new(Twips::ZERO, -stage_h),
+            },
+        ],
+    };
+    let place = PlaceObject {
+        version: 2,
+        action: PlaceObjectAction::Place(2),
+        depth: 1,
+        matrix: None,
+        color_transform: None,
+        ratio: None,
+        name: None,
+        clip_depth: None,
+        class_name: None,
+        filters: None,
+        background_color: None,
+        blend_mode: None,
+        clip_actions: None,
+        has_image: false,
+        is_bitmap_cached: None,
+        is_visible: None,
+        amf_data: None,
+    };
+    let header = Header {
+        compression: Compression::None,
+        version: 8,
+        stage_size: bounds,
+        frame_rate: Fixed8::from_f32(30.0),
+        num_frames: 1,
+    };
+    let mut out = Vec::new();
+    swf::write_swf(
+        &header,
+        &[
+            Tag::DefineBitsLossless(bitmap),
+            Tag::DefineShape(Box::new(shape)),
+            Tag::PlaceObject(Box::new(place)),
+            Tag::ShowFrame,
+        ],
+        &mut out,
+    )
+    .expect("in-memory SWF write");
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,5 +360,51 @@ mod tests {
     fn leaves_already_smoothed_fws_unchanged() {
         let raw = swf_with_bitmap_shape(true);
         assert_eq!(smooth_bitmap_fills(&raw), raw);
+    }
+
+    #[test]
+    fn image_as_swf_keeps_full_bitmap_resolution_at_requested_stage_size() {
+        let img = crate::gfx::Image {
+            width: 320,
+            height: 320,
+            rgba: vec![0x80; 320 * 320 * 4],
+        };
+        let bytes = image_as_swf(&img, 80, 80);
+        let buf = swf::decompress_swf(&bytes[..]).unwrap();
+        let parsed = swf::parse_swf(&buf).unwrap();
+        assert_eq!(parsed.header.stage_size().x_max, Twips::from_pixels(80.0));
+        assert_eq!(parsed.header.stage_size().y_max, Twips::from_pixels(80.0));
+        let bitmap = parsed
+            .tags
+            .iter()
+            .find_map(|tag| match tag {
+                Tag::DefineBitsLossless(b) => Some(b),
+                _ => None,
+            })
+            .expect("DefineBitsLossless2 present");
+        assert_eq!((bitmap.width, bitmap.height), (320, 320));
+        let shape = parsed
+            .tags
+            .iter()
+            .find_map(|tag| match tag {
+                Tag::DefineShape(s) => Some(s),
+                _ => None,
+            })
+            .expect("DefineShape present");
+        match shape.styles.fill_styles.as_slice() {
+            [
+                FillStyle::Bitmap {
+                    id: 1,
+                    matrix,
+                    is_smoothed: true,
+                    is_repeating: false,
+                },
+            ] => {
+                // 80 stage px * 20 twips/px / 320 bitmap px = 5.0 twips per bitmap pixel.
+                assert!((matrix.a.to_f64() - 5.0).abs() < 1e-3);
+                assert!((matrix.d.to_f64() - 5.0).abs() < 1e-3);
+            }
+            other => panic!("unexpected fill styles: {other:?}"),
+        }
     }
 }

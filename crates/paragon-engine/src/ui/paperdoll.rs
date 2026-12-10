@@ -45,7 +45,7 @@ mod tests;
 mod view;
 
 pub(crate) use screenshot::{CharGenScreenshot, char_gen_screenshot};
-pub(crate) use target::{FigureTarget, PICTURE};
+pub(crate) use target::{FigureTarget, PICTURE, SIZE};
 
 use bevy::prelude::*;
 use bevy::render::{Render, RenderApp, RenderSystems};

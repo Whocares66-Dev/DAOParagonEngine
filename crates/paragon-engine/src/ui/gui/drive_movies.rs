@@ -457,12 +457,16 @@ fn drive_movies(
                     && ready
                     && let Some(texture) = lend
                         .with(|lent| {
+                            let desired =
+                                crate::ui::portrait::scaled_figure_size(crate::ui::paperdoll::SIZE, ui_scale_factor);
                             lent.world
                                 .ecs()
                                 .get_resource::<crate::ui::paperdoll::FigureTarget>()
                                 .and_then(|target| {
                                     let device = shared.0.device.lock().unwrap();
-                                    device.as_ref().map(|device| target.texture(&device.device))
+                                    device
+                                        .as_ref()
+                                        .map(|device| target.texture_for(&device.device, desired))
                                 })
                         })
                         .flatten()

@@ -218,21 +218,39 @@ impl Atlases {
     ///
     /// A `?Width=<w>&Height=<h>` after the name is the engine's loader scaling the picture to that size.
     pub fn picture(&mut self, name: &str) -> Option<Image> {
-        let size = |key: &str| {
-            name.split(['?', '&'])
-                .find_map(|part| part.strip_prefix(key))
-                .and_then(|n| n.trim_end_matches('/').parse::<f32>().ok())
-                .map(|n| n.round() as u32)
-        };
-        let wanted = size("Width=").zip(size("Height="));
-        let picture = self.unsized_picture(name)?;
+        let wanted = query_size(name);
+        let (picture, _) = self.unsized_picture_with_source(name)?;
         Some(match wanted {
             Some((w, h)) if w > 0 && h > 0 && (w, h) != (picture.width, picture.height) => picture.scaled(w, h),
             _ => picture,
         })
     }
 
-    fn unsized_picture(&mut self, name: &str) -> Option<Image> {
+    /// Resolves `img://<name>` for a Flash movie without downscaling hi-res images down to logical stage pixels.
+    ///
+    /// When the resolved picture has higher resolution than its logical stage size (from `?Width=<w>&Height=<h>` or
+    /// `registered_stage_size` for host-registered portraits), returns `(picture, Some((stage_w, stage_h)))` so the
+    /// caller can wrap the full-resolution bitmap in a stage-sized SWF instead of discarding pixels before UI scaling.
+    pub fn picture_for_stage(
+        &mut self,
+        name: &str,
+        registered_stage_size: Option<(u32, u32)>,
+    ) -> Option<(Image, Option<(u32, u32)>)> {
+        let wanted = query_size(name);
+        let (picture, from_registered) = self.unsized_picture_with_source(name)?;
+        let stage = wanted.or_else(|| from_registered.then_some(registered_stage_size).flatten());
+        match stage {
+            Some((w, h)) if w > 0 && h > 0 && (picture.width > w || picture.height > h) => {
+                Some((picture, Some((w, h))))
+            }
+            Some((w, h)) if w > 0 && h > 0 && (w, h) != (picture.width, picture.height) => {
+                Some((picture.scaled(w, h), None))
+            }
+            _ => Some((picture, None)),
+        }
+    }
+
+    fn unsized_picture_with_source(&mut self, name: &str) -> Option<(Image, bool)> {
         // `FILE:<path>`: a picture of a file on disk (a save's screenshot, `screen.dds`), the engine's loader reading
         // it itself.
         if let Some(path) = name
@@ -241,7 +259,10 @@ impl Atlases {
             .map(|_| &name[5..])
         {
             let path = normalize_file_picture_path(path);
-            return std::fs::read(&path).ok().and_then(|b| decode_dds(&b));
+            return std::fs::read(&path)
+                .ok()
+                .and_then(|b| decode_dds(&b))
+                .map(|img| (img, false));
         }
         let exact = name.split('?').next().unwrap_or(name);
         let name = exact.to_ascii_lowercase();
@@ -249,7 +270,7 @@ impl Atlases {
         if let Some(registered) = &self.registered {
             let bare = name.split('.').next().unwrap_or(&name);
             if let Some(picture) = registered.lock().unwrap().get(bare) {
-                return Some(picture.clone());
+                return Some((picture.clone(), true));
             }
         }
         let (exact, name) = if name.contains('.') {
@@ -270,6 +291,7 @@ impl Atlases {
                 })
             })
             .or_else(|| self.index.read("default_missing.dds").ok().and_then(|b| decode_dds(&b)))
+            .map(|img| (img, false))
     }
 
     /// A picture by the file name a movie gives it, its case exact (the table's key is the sheet's text).
@@ -435,6 +457,16 @@ pub fn decode_dds(d: &[u8]) -> Option<Image> {
     })
 }
 
+fn query_size(name: &str) -> Option<(u32, u32)> {
+    let size = |key: &str| {
+        name.split(['?', '&'])
+            .find_map(|part| part.strip_prefix(key))
+            .and_then(|n| n.trim_end_matches('/').parse::<f32>().ok())
+            .map(|n| n.round() as u32)
+    };
+    size("Width=").zip(size("Height="))
+}
+
 /// Strips Flash `?Width=...&Height=...` query suffixes from a `FILE:` image path and normalizes
 /// directory separators for the host platform.
 fn normalize_file_picture_path(raw: &str) -> String {
@@ -458,6 +490,41 @@ mod tests {
         } else {
             assert_eq!(normalized, "/tmp/saves/slot_1.dds");
         }
+    }
+
+    #[test]
+    fn picture_for_stage_preserves_hires_registered_portraits() {
+        let dir = std::env::temp_dir().join(format!("paragon_gui_atlas_reg_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let index = paragon_assets::Index::build(&dir, None, None).expect("empty index");
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut reg = HashMap::new();
+        reg.insert(
+            "portrait_player0".to_owned(),
+            Image {
+                width: 320,
+                height: 320,
+                rgba: vec![255; 320 * 320 * 4],
+            },
+        );
+        let mut atlases = Atlases {
+            index: Arc::new(index),
+            entries: Arc::default(),
+            decoded: HashMap::new(),
+            registered: Some(Arc::new(std::sync::Mutex::new(reg))),
+        };
+        let (img, stage) = atlases
+            .picture_for_stage("portrait_player0.dds?Width=76&Height=76", Some((146, 146)))
+            .expect("registered portrait");
+        assert_eq!((img.width, img.height), (320, 320));
+        assert_eq!(stage, Some((76, 76)));
+
+        // Without ?Width=&Height=, registered portraits still report their base stage size so Flash layout is unchanged.
+        let (img, stage) = atlases
+            .picture_for_stage("portrait_player0.dds", Some((146, 146)))
+            .expect("registered portrait");
+        assert_eq!((img.width, img.height), (320, 320));
+        assert_eq!(stage, Some((146, 146)));
     }
 
     #[test]

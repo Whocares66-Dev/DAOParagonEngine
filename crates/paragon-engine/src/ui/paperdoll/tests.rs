@@ -10,6 +10,10 @@ fn bind_render_target_image_0x0051a5d0_makes_the_paperdolls_target_its_size() {
     let size = FigureTarget::descriptor().size;
     assert_eq!((size.width, size.height), SIZE);
     assert_eq!(size.depth_or_array_layers, 1);
+
+    let scaled = FigureTarget::descriptor_for((608, 1033)).size;
+    assert_eq!((scaled.width, scaled.height), (608, 1033));
+    assert_eq!(scaled.depth_or_array_layers, 1);
 }
 
 /// `GUIPaperdoll::BindToMovie` 0x007BC600 binds the movie's picture named `paperdoll` (the wide string at
