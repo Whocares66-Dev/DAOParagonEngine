@@ -43,8 +43,8 @@ const LOAD_PREDEFINED: i32 = 2;
 /// item are unsigned attributes (`SmartData::Attribute<unsigned int>`, text 0x004B1BC0), so "none" reads 4294967295.
 pub fn attribute(t: &PartyTactics, rest: &[&str]) -> Option<String> {
     Some(match rest {
-        // The list's own value: the movie rebuilds its rows when the list tells it of a change.
-        [] | ["TacticsList"] => format!("{}:{}:{}", t.owner(), t.rows().len(), t.list_notices()),
+        // Both vtables (0x00B2167C and 0x00B215F4) use ReturnEmptyWString at 0x00403260.
+        [] | ["TacticsList"] => String::new(),
         ["Enabled"] => u8::from(t.party_ai()).to_string(),
         ["Dirty"] => u8::from(t.edited()).to_string(),
         ["PresetType"] => t.preset().number().to_string(),
@@ -276,8 +276,11 @@ pub fn object_name_by_id(names: &[(u32, String)], args: &str) -> String {
 mod tests {
     use super::super::contract_tests::{party, send, set_entry, tables};
     use super::super::party_tactics::PartyTactics;
-    use super::{attribute, member_count, object_name_by_id, question, set_attribute};
+    use super::{TOKEN, attribute, member_count, object_name_by_id, question, set_attribute};
     use crate::gui::panels::crafting::ItemDisplay;
+    use crate::gui::tree::{Tree, observer::TokenObserver};
+    use crate::gui::views::Member;
+    use crate::world::World;
 
     /// The questions' arguments as the exe reads them: `ListTacticActions` and `ListTacticAbilities` read the creature,
     /// the target and the base in turn, a read that finds no number ending the reading (0x00714E20, 0x00714FD0);
@@ -338,9 +341,68 @@ mod tests {
         assert!(set_attribute(&mut w, a, &["Enabled"], "0"));
         assert_eq!(read(&w, &["Enabled"]).as_deref(), Some("0"));
         assert!(!set_attribute(&mut w, a, &["Unknown"], "1"));
-        let path = format!("{}.TacticsList", super::TOKEN);
+        let path = format!("{TOKEN}.TacticsList");
         assert_eq!(member_count(PartyTactics::of(&w, a), &path), Some(4));
         assert_eq!(member_count(None, &path), Some(0));
+    }
+
+    #[test]
+    fn tactics_list_observers_follow_preset_notices_and_row_observers_follow_edits() {
+        let (mut w, _, a, b) = party();
+        let mut tree = Tree {
+            members: [a, b]
+                .into_iter()
+                .map(|id| Member {
+                    id,
+                    tactics: PartyTactics::of(&w, id).cloned(),
+                    ..Member::default()
+                })
+                .collect(),
+            ..Tree::default()
+        };
+        let mut list = TokenObserver::new(format!("{TOKEN}.TacticsList"), 0.0);
+        let mut row = TokenObserver::new(format!("{TOKEN}.TacticsList.0.Command"), 0.0);
+        let refresh = |tree: &mut Tree, world: &World| {
+            tree.members[0].tactics = PartyTactics::of(world, a).cloned();
+        };
+        let look = |tree: &Tree, obs: &mut TokenObserver| obs.update(tree.walk(obs.path()), 0.0);
+        tree.file_lists();
+        assert_eq!(tree.get(TOKEN).as_deref(), Some(""));
+        let count = tree.count(list.path());
+        assert_eq!(count, 4);
+        assert!(look(&tree, &mut list));
+        assert_eq!(list.told(), Some(""));
+        assert!(look(&tree, &mut row));
+        assert_eq!(row.told(), Some("0"));
+
+        for id in [b, a] {
+            tree.set_selected_char(Some(id));
+            assert!(look(&tree, &mut list));
+            assert_eq!(list.told(), Some(""));
+            assert!(look(&tree, &mut row));
+            assert_eq!(row.told(), Some("0"));
+        }
+
+        assert!(set_attribute(&mut w, a, &["TacticsList", "0", "Command"], "2"));
+        refresh(&mut tree, &w);
+        assert!(!look(&tree, &mut list));
+        assert!(look(&tree, &mut row));
+        assert_eq!(row.told(), Some("2"));
+
+        assert!(send(&mut w, a, "SavePreset 0"));
+        refresh(&mut tree, &w);
+        assert!(!look(&tree, &mut list));
+        assert!(!look(&tree, &mut row));
+
+        assert!(send(&mut w, a, "LoadPreset 0 1"));
+        refresh(&mut tree, &w);
+        assert_eq!(tree.count(list.path()), count);
+        assert!(look(&tree, &mut list));
+        assert_eq!(list.told(), Some(""));
+        assert!(look(&tree, &mut row));
+        assert_eq!(row.told(), Some("2"));
+        assert!(!look(&tree, &mut list));
+        assert!(!look(&tree, &mut row));
     }
 
     /// `ValidateAction` (0x007B0170) takes a command the row may no longer hold off it, the item with it; a valid one

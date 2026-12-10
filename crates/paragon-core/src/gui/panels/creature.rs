@@ -11,12 +11,14 @@ use crate::gui::tree::Tree;
 use crate::gui::views::{Member, Slot, number};
 
 impl Tree {
+    /// The member the screens read under `GUI.SelectedChar`.
+    pub(crate) fn screens_member(&self) -> Option<&Member> {
+        self.members.get(self.selected).or(self.outsider.as_ref())
+    }
+
     /// A path below the screens' creature, a member of the party or the one outside it.
     pub(crate) fn selected_member(&self, rest: &[&str]) -> Option<String> {
-        match self.members.get(self.selected) {
-            Some(_) => self.member(self.selected, rest),
-            None => self.member_fields(self.outsider.as_ref()?, true, rest),
-        }
+        self.member_fields(self.screens_member()?, true, rest)
     }
 
     /// A member's path below `Party.Members.<i>`: nothing for no such member (so the interface hides it).

@@ -10,6 +10,7 @@ impl Tree {
         self.selected_char = creature;
         let id = creature.unwrap_or(self.last_controlled);
         self.selected = self.members.iter().position(|m| m.id == id).unwrap_or(usize::MAX);
+        self.lists.set_selected_char(self.screens_creature());
         self.selected_asks.push(id);
     }
 

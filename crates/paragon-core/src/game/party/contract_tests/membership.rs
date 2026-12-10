@@ -125,7 +125,7 @@ fn a_creature_joining_the_pool_gets_a_record_tactics_and_the_partys_inventory() 
         assert_eq!(ask(&mut w, GET_FOLLOWER_STATE, c), state, "{case}");
         assert_eq!(
             PartyTactics::of(&w, c),
-            Some(&PartyTactics::new(c)),
+            Some(&PartyTactics::default()),
             "{case}: new tactics"
         );
         assert_eq!(w.pack_of(c), party, "{case}: the party's inventory");
@@ -384,7 +384,7 @@ fn leaving_takes_a_creature_out_of_the_pool_with_its_record_tactics_and_party_da
         set_state(&mut w, f, ACTIVE);
         assert_eq!(
             tactics_of(&w, f),
-            Some(PartyTactics::new(f).record()),
+            Some(PartyTactics::default().record()),
             "{case}: new tactics"
         );
         let fresh = crate::gui::quickbar::Quickbar::default().current;
@@ -460,7 +460,11 @@ fn the_sole_active_member_is_never_taken_out() {
         let (mut w, hero, f) = sole_follower();
         PartyTactics::restore(&mut w, f, &used_tactics());
         let kept = tactics_of(&w, f);
-        assert_ne!(kept, Some(PartyTactics::new(f).record()), "fixture: tactics of its own");
+        assert_ne!(
+            kept,
+            Some(PartyTactics::default().record()),
+            "fixture: tactics of its own"
+        );
         w.forget_told::<crate::gui::LevelUpNotice>();
         set_follower_state(&mut w, f, number);
         assert_eq!(lists(&w), (vec![f], vec![hero, f]), "{case}");

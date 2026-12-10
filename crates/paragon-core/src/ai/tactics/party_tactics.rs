@@ -18,6 +18,7 @@
 use super::offers::Offers;
 use super::row::{ItemTemplateDisplay, TacticRow};
 use super::saved::TacticsRecord;
+use crate::gui::tree::attribute::Notices;
 use crate::scripting::commands::Functions;
 use crate::world::World;
 use crate::world::game::Data;
@@ -64,8 +65,6 @@ impl PresetKind {
 /// A party member's tactics.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PartyTactics {
-    /// The creature it belongs to (+0x58).
-    owner: u32,
     /// `Enabled` +0x5C: the party AI switch.
     party_ai: bool,
     /// `TacticsList` +0x6C.
@@ -80,17 +79,15 @@ pub struct PartyTactics {
     preset_index: i32,
     /// `Dirty` +0xE4: the player changed the rows since the preset was taken, so the scripts no longer see the preset.
     edited: bool,
-    /// How many times the list told its observers of a change (the attribute's notice, slot +0x24): the screen's list
-    /// token, which the movie rebuilds its rows on.
-    list_notices: u32,
+    /// The list's notices, observed by every token path through it.
+    list_notices: Notices,
 }
 
-impl PartyTactics {
+impl Default for PartyTactics {
     /// A new object (0x007B1120): the party AI on, four new rows, no preset ids, three custom slots of four rows, from
     /// custom slot 0, not edited.
-    pub fn new(owner: u32) -> Self {
+    fn default() -> Self {
         Self {
-            owner,
             party_ai: true,
             rows: vec![TacticRow::default(); ROWS_AT_FIRST],
             preset_ids: Vec::new(),
@@ -98,10 +95,12 @@ impl PartyTactics {
             preset: PresetKind::Custom,
             preset_index: 0,
             edited: false,
-            list_notices: 0,
+            list_notices: Notices::default(),
         }
     }
+}
 
+impl PartyTactics {
     /// A creature's tactics (`PartyTactics::Of` 0x007AD0D0): none for an object that is not a creature
     /// (`GetCreatureById` 0x005D58C0) or a creature that has none.
     pub fn of(world: &World, creature: u32) -> Option<&Self> {
@@ -116,7 +115,7 @@ impl PartyTactics {
     /// from `CCParty::AddToPool` at 0x0063A100, and from a load that has them at 0x006BECBF).
     pub fn ensure(world: &mut World, creature: u32) -> Option<&mut Self> {
         let c = world.creature_mut(creature)?;
-        Some(c.tactics.get_or_insert_with(|| Self::new(creature)))
+        Some(c.tactics.get_or_insert_default())
     }
 
     /// A creature leaving the pool loses its tactics, rows, slots and all (`CCCreature::DestroyTactics` 0x006A3710 from
@@ -125,10 +124,6 @@ impl PartyTactics {
         if let Some(o) = world.creature_mut(creature) {
             o.tactics = None;
         }
-    }
-
-    pub fn owner(&self) -> u32 {
-        self.owner
     }
 
     pub fn party_ai(&self) -> bool {
@@ -165,7 +160,7 @@ impl PartyTactics {
         self.edited
     }
 
-    pub fn list_notices(&self) -> u32 {
+    pub(crate) fn list_notices(&self) -> Notices {
         self.list_notices
     }
 
@@ -195,7 +190,7 @@ impl PartyTactics {
         for slot in &mut self.custom_slots {
             slot.resize_with(count, TacticRow::default);
         }
-        self.list_notices += 1;
+        self.list_notices = self.list_notices.next();
     }
 
     /// The scripts' write of a row (`SetTacticEntry` 0x006615F0): on, target, condition, command and parameter. The
@@ -243,7 +238,7 @@ impl PartyTactics {
         if let Some(t) = Self::of_mut(f.game.world, creature) {
             t.preset_index = place as i32;
             t.preset = PresetKind::Predefined;
-            t.list_notices += 1;
+            t.list_notices = t.list_notices.next();
         }
     }
 
@@ -276,7 +271,7 @@ impl PartyTactics {
         copy_preset_fields(&self.custom_slots[at], &mut self.rows);
         self.preset_index = slot;
         self.preset = PresetKind::Custom;
-        self.list_notices += 1;
+        self.list_notices = self.list_notices.next();
         true
     }
 
@@ -291,7 +286,7 @@ impl PartyTactics {
             row.reset();
             row.enabled = false;
         }
-        self.list_notices += 1;
+        self.list_notices = self.list_notices.next();
     }
 
     /// The screen's `LoadPreset` of a predefined preset (0x007AE4B0, type 2), up to the load: not edited, the party AI
@@ -312,11 +307,12 @@ impl PartyTactics {
     /// command goes, as the exe reads the five fields, asks `IsCommandValid` and clears three (0x007B0170). A row past
     /// the end is left alone.
     pub fn validate_row(world: &mut World, data: &dyn Data, creature: u32, row: usize) {
-        let Some(t) = Self::of(world, creature) else { return };
-        let Some(r) = t.rows.get(row) else { return };
+        let Some(r) = Self::of(world, creature).and_then(|t| t.rows.get(row)) else {
+            return;
+        };
         let offers = Offers::new(world, data);
         let base = offers.base_of(r.condition);
-        if offers.command_valid(t.owner, r.target, base, r.command, r.command_param, r.item) {
+        if offers.command_valid(creature, r.target, base, r.command, r.command_param, r.item) {
             return;
         }
         if let Some(r) = Self::of_mut(world, creature).and_then(|t| t.rows.get_mut(row)) {
@@ -381,7 +377,7 @@ impl PartyTactics {
         }
         self.rows.clear();
         self.rows.extend(saved.rows.iter().map(TacticRow::from_record));
-        self.list_notices += 1;
+        self.list_notices = self.list_notices.next();
     }
 
     /// A creature's saved tactics put back, the object made where it has none (`CCCreature::LoadFromStruct` 0x006BE980:
@@ -420,7 +416,7 @@ mod tests {
     /// slot 0, not edited (0x007B1247).
     #[test]
     fn a_new_object_is_on_with_four_rows_from_custom_slot_0() {
-        let t = PartyTactics::new(7);
+        let t = PartyTactics::default();
         assert!(t.party_ai() && !t.edited());
         assert_eq!((t.rows().len(), t.custom_slots().len()), (ROWS_AT_FIRST, CUSTOM_SLOTS));
         assert!(t.custom_slots().iter().all(|s| s.len() == ROWS_AT_FIRST));
@@ -464,10 +460,10 @@ mod tests {
     #[test]
     fn a_load_keeps_three_slots_and_a_short_slot_does_not_load() {
         for saved_slots in [0, 2, 5] {
-            let mut t = PartyTactics::new(1);
+            let mut t = PartyTactics::default();
             t.load(&TacticsRecord {
                 custom_slots: vec![Vec::new(); saved_slots],
-                rows: PartyTactics::new(1).record().rows,
+                rows: PartyTactics::default().record().rows,
                 ..TacticsRecord::default()
             });
             assert_eq!(t.custom_slots().len(), CUSTOM_SLOTS, "{saved_slots} saved slots");

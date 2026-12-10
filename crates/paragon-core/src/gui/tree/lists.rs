@@ -28,6 +28,8 @@ use std::hash::{Hash, Hasher};
 use super::Tree;
 use super::attribute::{Attribute, Notices};
 use super::observer::Walk;
+use crate::ai::tactics::party_tactics::PartyTactics;
+use crate::gui::views::Member;
 
 /// A list of the data tree, by the path the movies read it under.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -133,7 +135,7 @@ pub(crate) fn chain_kind(name: &str) -> Option<i32> {
 impl Tree {
     /// The screens' creature (`GUI.SelectedChar`): the member selected, else the one outside the party.
     pub fn screens_creature(&self) -> Option<u32> {
-        self.members.get(self.selected).or(self.outsider.as_ref()).map(|m| m.id)
+        self.screens_member().map(|m| m.id)
     }
 
     /// Every list set to the members the views now hold, and `GUI.SelectedChar` to the screens' creature: the frame's
@@ -208,23 +210,16 @@ impl Tree {
         super::with_parts(path, |segments| {
             let l = &self.lists;
             let mut trail = Vec::new();
-            let creature_tail = |trail: &mut Vec<Notices>, creature: Option<u32>, rest: &[&str]| match rest {
-                ["EffectList", ..] => {
-                    if let Some(id) = creature {
-                        trail.push(l.notices(List::Effects(id)));
-                    }
-                }
-                ["Stats", chains, ..] => {
-                    if let Some(kind) = chain_kind(chains) {
-                        trail.push(l.notices(List::Chains(kind)));
-                    }
-                }
-                _ => {}
+            let creature_notice = |member: Option<&Member>, rest: &[&str]| match rest {
+                ["EffectList", ..] => member.map(|m| l.notices(List::Effects(m.id))),
+                ["Tactics", "TacticsList", ..] => member?.tactics.as_ref().map(PartyTactics::list_notices),
+                ["Stats", chains, ..] => chain_kind(chains).map(|kind| l.notices(List::Chains(kind))),
+                _ => None,
             };
             match segments {
                 ["GUI", "SelectedChar", rest @ ..] | ["SelectedChar", rest @ ..] => {
                     trail.push(l.selected_char_notices());
-                    creature_tail(&mut trail, self.screens_creature(), rest);
+                    trail.extend(creature_notice(self.screens_member(), rest));
                 }
                 ["Party", name @ ("Members" | "Summons" | "PoolMembers"), rest @ ..] => {
                     let list = match *name {
@@ -234,15 +229,11 @@ impl Tree {
                     };
                     trail.push(l.notices(list));
                     if let [n, tail @ ..] = rest {
-                        let creature = n
-                            .parse()
-                            .ok()
-                            .and_then(|n| self.party_list_member(name, n))
-                            .map(|m| m.id);
-                        creature_tail(&mut trail, creature, tail);
+                        let creature = n.parse().ok().and_then(|n| self.party_list_member(name, n));
+                        trail.extend(creature_notice(creature, tail));
                     }
                 }
-                ["CharGenCreature", rest @ ..] => creature_tail(&mut trail, None, rest),
+                ["CharGenCreature", rest @ ..] => trail.extend(creature_notice(None, rest)),
                 [root, list, ..] => {
                     let list = match (*root, *list) {
                         ("Journal", "PlotList") => Some(List::ActiveQuests),

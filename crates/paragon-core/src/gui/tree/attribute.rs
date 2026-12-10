@@ -15,7 +15,7 @@ pub struct Notices(u32);
 
 impl Notices {
     /// The count after one more notice.
-    fn next(self) -> Self {
+    pub(crate) fn next(self) -> Self {
         Self(self.0.wrapping_add(1))
     }
 }
