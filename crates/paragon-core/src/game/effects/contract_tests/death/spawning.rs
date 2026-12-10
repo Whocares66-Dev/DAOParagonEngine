@@ -22,6 +22,29 @@ fn a_spawn_placed_dead_dies_by_its_own_death() {
     assert!(w.creature_dead(c));
     let dying: Vec<_> = w.deaths().dying.iter().map(|d| (d.creature, d.killer)).collect();
     assert_eq!(dying, [(c, c)], "dying, its own killer");
+    w.script_state_mut(c).unwrap().script = "recorder".into();
+    declare_heard(&mut w, c);
+    crate::ai::ai_level::set_ai_level(&mut w, c, 0);
+    let mut scripts = recorder();
+    for _ in 0..6 {
+        w.clock_mut().now += STEP;
+        rule_with(&mut w, None, &mut scripts, |f| {
+            crate::frame::update_creatures(f, 500.0, false, &crate::frame::OpenHost, &mut |f, object| {
+                crate::game::effects::animation::begin_execute_effect(f.game.world, object);
+            });
+        });
+    }
+    assert_eq!(
+        w.mod_core_events_mut().take_creature_died(),
+        [crate::modding::CreatureDiedRecord { creature: c, killer: c }]
+    );
+    let locals = &w.script_state(c).unwrap().locals;
+    assert_eq!(
+        locals.ints.get("kind"),
+        Some(&crate::scripting::event_types::death::KIND)
+    );
+    assert_eq!(locals.objects.get("creator"), Some(&c));
+    assert!(crate::game::effects::animation::executing_effect(&w, c));
 }
 
 /// When CREATURE_SPAWN_DEAD is read as 2, the creature shall immediately hold one permanent SimulateDeath of its own

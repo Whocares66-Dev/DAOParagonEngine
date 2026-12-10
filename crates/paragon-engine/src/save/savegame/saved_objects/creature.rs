@@ -206,6 +206,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         &c.commands,
         c.current_subactions.as_deref(),
     );
+    paragon_core::game::effects::death::restore_pending_death(f.game.world, id);
     if let Some(t) = &c.tactics {
         crate::save::savecommand::restore_tactics(f.game.world, id, t);
     }

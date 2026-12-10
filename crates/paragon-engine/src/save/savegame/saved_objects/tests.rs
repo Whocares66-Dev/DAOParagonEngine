@@ -229,6 +229,133 @@ fn load_from_struct_0x006be980_a_death_effect_leaves_the_creature_dead() {
     assert!(world.creature_dead(id));
 }
 
+fn unfinished_death_save() -> SavedCreature {
+    use paragon_core::game::effects::death::{SPAWN_DEAD, play_death, spawn_dead};
+
+    let (mut world, id, _) = creature_in_area();
+    world
+        .script_state_mut(id)
+        .unwrap()
+        .locals
+        .ints
+        .insert(SPAWN_DEAD.into(), 1);
+    assert!(spawn_dead(&mut functions(&mut world).game, id));
+    assert!(paragon_core::game::effects::animation::begin_execute_effect(
+        &mut world, id
+    ));
+    play_death(&mut world, id, 2.0);
+    world.clock_mut().now = 0.75;
+    let live = crate::scripting::commands::live_of(world.ecs());
+    let (commands, current_command, current_subactions) = crate::save::savecommand::commands_of(&world, id, &live);
+    SavedCreature {
+        id,
+        active: true,
+        has_stats: true,
+        stats: vec![paragon_assets::save::Stat {
+            property: paragon_core::game::combat::HEALTH,
+            base: 10.0,
+            current: Some(0.0),
+            ..Default::default()
+        }],
+        effects: paragon_data::saved_effects::saved_effects(world.effects(id).unwrap()),
+        commands,
+        current_command,
+        current_subactions,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_saved_death_step_resumes_with_its_remaining_time_and_creator() {
+    use paragon_core::game::effects::death::resumes_death_step;
+
+    let mut saved = unfinished_death_save();
+    assert_eq!(saved.current_subactions.as_ref().unwrap()[0].length_ms, 1250);
+    // Vanilla uses duration minus elapsed. Preserve the same remaining time with both fields set.
+    let step = &mut saved.current_subactions.as_mut().unwrap()[0];
+    step.length_ms = 2000;
+    step.elapsed_ms = 750;
+    let killer = saved.id;
+    let (mut loaded, corpse) = creature_loaded(saved);
+    assert_eq!(loaded.health_of(corpse), 0);
+    assert!(loaded.mod_core_events_mut().take_creature_died().is_empty());
+    assert!(resumes_death_step(&loaded, corpse));
+    assert!(update_saved_death(&mut loaded, corpse, 1.0).is_empty());
+    let (_, _, steps) =
+        crate::save::savecommand::commands_of(&loaded, corpse, &crate::scripting::commands::live_of(loaded.ecs()));
+    let step = &steps.unwrap()[0];
+    assert_eq!(step.length_ms - step.elapsed_ms, 250);
+    assert_eq!(
+        update_saved_death(&mut loaded, corpse, 1.25),
+        [paragon_core::modding::CreatureDiedRecord {
+            creature: corpse,
+            killer
+        }]
+    );
+    assert!(update_saved_death(&mut loaded, corpse, 10.0).is_empty());
+    assert!(paragon_core::game::effects::animation::executing_effect(
+        &loaded, corpse
+    ));
+}
+
+#[test]
+fn a_legacy_untimed_death_runs_at_the_first_eligible_update() {
+    // Older Paragon saves synthesized the same step with no timing fields.
+    let mut saved = unfinished_death_save();
+    saved.current_subactions.as_mut().unwrap()[0].length_ms = 0;
+    let (mut loaded, corpse) = creature_loaded(saved);
+    loaded.set_loaded_active(corpse, false);
+    assert!(update_saved_death(&mut loaded, corpse, 0.1).is_empty());
+    loaded.set_loaded_active(corpse, true);
+    assert_eq!(update_saved_death(&mut loaded, corpse, 0.2).len(), 1);
+}
+
+#[test]
+fn a_saved_death_with_a_queued_command_waits_for_it_to_start() {
+    let mut saved = unfinished_death_save();
+    saved.commands = saved.current_command.take().into_iter().collect();
+    saved.current_subactions = None;
+    let (mut loaded, corpse) = creature_loaded(saved);
+    assert!(update_saved_death(&mut loaded, corpse, 10.0).is_empty());
+    assert!(paragon_core::game::effects::animation::begin_execute_effect(
+        &mut loaded,
+        corpse
+    ));
+    paragon_core::game::effects::death::play_death(&mut loaded, corpse, 0.5);
+    assert_eq!(update_saved_death(&mut loaded, corpse, 10.5).len(), 1);
+}
+
+#[test]
+fn a_saved_corpse_with_a_bag_and_a_death_mark_does_not_raise_death_again() {
+    // Vanilla mirrors the DEATH mark between the effect and the matching sub-action.
+    // Each mark on its own suppresses another DEATH when the corpse already has a bag.
+    let mut saved = unfinished_death_save();
+    saved.body_bag_id = Some(77);
+    for (effect_marked, step_marked) in [(true, false), (false, true)] {
+        saved.effects[0].engine.bools = vec![0, 0, 0, i32::from(effect_marked)];
+        saved.current_subactions.as_mut().unwrap()[0].data.bools[1] = i32::from(step_marked);
+        let (mut loaded, corpse) = creature_loaded(saved.clone());
+        assert!(update_saved_death(&mut loaded, corpse, 10.0).is_empty());
+        assert_eq!(loaded.creature(corpse).unwrap().corpse.body_bag, Some(77));
+        let effect = loaded.effects(corpse).unwrap().valid().next().unwrap();
+        assert_eq!(effect.engine.flags()[3], 1);
+        assert!(paragon_core::game::effects::animation::executing_effect(
+            &loaded, corpse
+        ));
+    }
+}
+
+fn update_saved_death(world: &mut World, id: u32, now: f64) -> Vec<paragon_core::modding::CreatureDiedRecord> {
+    use paragon_core::frame::{OpenHost, update_creatures};
+    if paragon_core::ai::ai_level::ai_level(world, id) < 0 {
+        paragon_core::ai::ai_level::set_ai_level(world, id, 0);
+    }
+    let frame_ms = ((now - world.clock().now) * 1000.0) as f32;
+    world.clock_mut().now = now;
+    update_creatures(&mut functions(world), frame_ms, false, &OpenHost, &mut |_, _| {});
+    world.mod_core_events_mut().take_creature_died()
+}
+
 /// 0x006BEC1B, 0x006BEC55 and 0x006BEC89: the saved sub-state, locked flag and follow-leader flag are the
 /// follower's, a creature its restored follower state (0x006BEAA1) put in the pool, whose follower-map entry
 /// ForScript_SetFollowerSubState (0x00632880) writes.

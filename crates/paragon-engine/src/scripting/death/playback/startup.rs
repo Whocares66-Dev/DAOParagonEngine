@@ -50,6 +50,7 @@ pub(super) fn start_death(
     // through SkipToStateLoop from the creature's current row, and how it plays; a creature dead with no
     // death effect (its health set to 0 alone) plays Die.
     let world = paragon_core::world::World::from_ecs(access.p0());
+    let resumed = death::resumes_death_step(world, object);
     let (row, play) = death_step(world, data, object, current).unwrap_or((DIE, DeathPlay::Once));
     let holder = world.entity_of(object);
     let killer = death::killer_rows(world, object);
@@ -246,8 +247,10 @@ pub(super) fn start_death(
         commands.entity(entity).insert(Dying);
         told
     };
-    if let Some(mut deaths) = access.p1().deaths
+    if !resumed
+        && let Some(mut deaths) = access.p1().deaths
         && let Some(death) = deaths.dying.iter_mut().find(|death| death.creature == object)
+        && death.due.is_some()
     {
         death.due = Some(clock.now + f64::from(told));
     }

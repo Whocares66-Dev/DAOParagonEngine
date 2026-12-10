@@ -38,11 +38,13 @@ pub use animation::{DeathPlay, death_placement, death_shown, death_step, execute
 
 use super::life::Notify;
 use super::manager::{EffectFilter, Test};
-use super::{DURATION_DEATH, DURATION_INNATE, DURATION_PERMANENT, EffectList, TYPE_DEATH, TYPE_VISUAL_EFFECT};
+use super::{
+    DURATION_DEATH, DURATION_INNATE, DURATION_PERMANENT, EffectData, EffectList, TYPE_DEATH, TYPE_VISUAL_EFFECT,
+};
 use crate::game::Game;
 use crate::game::data_arrays::{Flag, Int};
-use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
+use crate::world::state::death_effect::Dying;
 use crate::world::state::object::ObjectType;
 
 /// A creature's death hook ran ([`on_death`], `SEffectsHolder_OnDeath` 0x006B3620): told on its entity, for the host's
@@ -110,7 +112,7 @@ pub(crate) fn on_revive(world: &mut World, creature: u32) {
 }
 
 /// A death's animation begun by the host, `seconds` long: the death is finished
-/// ([`finish_death`], by `expire_effects`) when it ends instead of [`DEATH_DELAY`] after it began.
+/// ([`finish_death`], on the object's update) when it ends instead of [`DEATH_DELAY`] after it began.
 /// A creature not dying is left alone.
 pub fn play_death(world: &mut World, creature: u32, seconds: f32) {
     let now = world.clock().now;
@@ -125,6 +127,50 @@ pub fn play_death(world: &mut World, creature: u32, seconds: f32) {
 /// well on an effect whose type has effects.gda's `CameraFollow` (0x007A0ED7). The index is the `push 0x3` of
 /// `CSSubActionHandler::ExecuteEffect` (0x007AAC10).
 pub(crate) const DEATH_RAISED_MARK: Flag = Flag::at(3);
+
+/// Sub-action 51's flag 1 mirrors the effect's DEATH mark (0x007AB3BD–0x007AB404).
+pub(super) const STEP_DEATH_RAISED: Flag = Flag::at(1);
+
+/// A loaded ExecuteEffect already timed this step. Drawing the body must preserve its deadline.
+pub fn resumes_death_step(world: &World, creature: u32) -> bool {
+    world
+        .effects(creature)
+        .and_then(top_death_effect)
+        .and_then(|effect| super::animation::kept_effect_step(world.orders(creature)?, effect))
+        .is_some()
+}
+
+/// Rebuild the runtime deadline after a creature's effects and commands have been loaded.
+/// A command that has no step under way starts its timer when ExecuteEffect begins.
+pub fn restore_pending_death(world: &mut World, creature: u32) {
+    world.deaths_mut().dying.retain(|d| d.creature != creature);
+    let Some(effect) = world.effects(creature).and_then(top_death_effect) else {
+        return;
+    };
+    if effect.engine.get(DEATH_RAISED_MARK) == 1 {
+        return;
+    }
+    let orders = world.orders(creature);
+    let step = orders.and_then(|orders| super::animation::kept_effect_step(orders, effect));
+    if step.is_some_and(|s| s.data.get(STEP_DEATH_RAISED) == 1) {
+        // As ExecuteEffect does, copy the sub-action's mark back onto its effect.
+        mark_death_raised(world, creature);
+        return;
+    }
+    let now = world.clock().now;
+    let due = match step {
+        Some(step) => {
+            // RemainingMs (0x007A1AE0) gives a zero-duration step no time. Older Paragon saves
+            // used that same representation for all synthesized ExecuteEffect steps.
+            let remaining_ms = step.length_ms.saturating_sub(step.elapsed_ms.max(0)).max(0);
+            Some(now + f64::from(remaining_ms) / 1000.0)
+        }
+        None if orders.is_some_and(super::animation::effect_command_running) => Some(now + DEATH_DELAY),
+        None => None,
+    };
+    let killer = effect.creator;
+    world.deaths_mut().dying.push(Dying { creature, killer, due });
+}
 
 /// The creature's ExecuteEffect (32) ended before its step was out (any end but success: a clear that takes static
 /// commands, `ClearCurrentCommand` 0x0073C730 from `ClearAllCommands(_, 1)`, or a deactivation): its death waits for
@@ -155,32 +201,21 @@ pub(crate) fn death_command_started(world: &mut World, creature: u32) {
 /// A creature's death finished, as the exe's death sub-action does when its death animation ends: EVENT_TYPE_DEATH (4)
 /// run at once on the creature's own script, its creator the killer (the death effect's creator, as `Deaths::dying`
 /// keeps it), and its entry taken out of `Deaths::dying` ([`crate::world::state::death_effect::Deaths`]).
-/// `expire_effects` calls this when the death is due (after [`DEATH_DELAY`], or when the animation the host gave
-/// [`play_death`] ends); a creature not there is finished with no killer. Then, as sub-action 51 does after raising it
+/// The object's update calls this when the death is due (after [`DEATH_DELAY`], or when the animation the host gave
+/// [`play_death`] ends). Then, as sub-action 51 does after raising it
 /// (0x007AAC10, read): a creature in the party (`IsInParty`, +0x504) is deselected (`CCParty::Deselect` 0x00639DB0,
 /// [`crate::game::party::selection::on_death`]: control passes on where it was the only one selected), so a dying hero
 /// stays selected and controlled through the fall; and unless its decay behaviour is 2 its physics controller is
 /// destroyed (`DestroyPhysicsController`: a [`PhysicsReleased`] told for the host to take its collision body away,
 /// which from here on stops blocking rays and the projectiles' mask).
-pub(crate) fn finish_death(game: &mut Game<'_>, creature: u32) {
-    let dying = &mut game.world.deaths_mut().dying;
-    let killer = dying
-        .iter()
-        .find(|d| d.creature == creature)
-        .map_or(OBJECT_INVALID, |d| d.killer);
-    dying.retain(|d| d.creature != creature);
+fn finish_death(game: &mut Game<'_>, creature: u32, killer: u32) {
+    game.world.deaths_mut().dying.retain(|d| d.creature != creature);
     game.world
         .mod_core_events_mut()
         .push_creature_died(crate::modding::CreatureDiedRecord { creature, killer });
     // The death effect remembers that DEATH was raised (its flag 3, 0x007AB42A), so a 32 begun again over it raises
     // none.
-    if let Some(e) = game
-        .world
-        .effects_mut(creature)
-        .and_then(|o| o.valid_mut().find(|e| e.duration_type == DURATION_DEATH))
-    {
-        e.engine.set(DEATH_RAISED_MARK, 1);
-    }
+    mark_death_raised(game.world, creature);
     let event = crate::scripting::event_types::death::finished(killer);
     if let Err(error) = crate::scripting::delivery::run_on_object(game, creature, event) {
         game.note(format!("death of {creature}: {error}"));
@@ -193,17 +228,26 @@ pub(crate) fn finish_death(game: &mut Game<'_>, creature: u32) {
     }
 }
 
+fn mark_death_raised(world: &mut World, creature: u32) {
+    if let Some(effects) = world.effects_mut(creature)
+        && let Some(at) = super::animation::top_animation_index(effects)
+        && is_valid_death_effect(&effects.list[at])
+    {
+        effects.list[at].engine.set(DEATH_RAISED_MARK, 1);
+    }
+}
+
 /// A dying creature's death taken a step on at its update, after its effects' ageing: brought down to health 0
 /// ([`drop_dying_health`]) where time runs for it, and finished ([`finish_death`]) once its step is out and its
 /// own update runs.
 pub(super) fn advance_death(game: &mut Game<'_>, creature: u32) {
-    let Some(due) = game
+    let Some(death) = game
         .world
         .deaths()
         .dying
         .iter()
         .find(|d| d.creature == creature)
-        .map(|d| d.due)
+        .copied()
     else {
         return;
     };
@@ -211,8 +255,8 @@ pub(super) fn advance_death(game: &mut Game<'_>, creature: u32) {
         drop_dying_health(game, creature);
     }
     let runs = crate::game::creature_update::object_updates(game.world, creature); // the tick 0x007AB313
-    if due.is_some_and(|t| game.world.clock().now >= t) && runs {
-        finish_death(game, creature);
+    if death.due.is_some_and(|t| game.world.clock().now >= t) && runs {
+        finish_death(game, creature, death.killer);
     }
 }
 
@@ -274,9 +318,15 @@ pub(super) fn stop_innate_visuals(world: &mut World, holder: u32) {
 /// be 1 (0x0079F4CB `CDataArrays::GetFlag(+0x54, 3)`), which the death's end sets as DEATH is raised
 /// ([`DEATH_RAISED_MARK`]).
 pub(crate) fn has_top_death_effect(effects: &EffectList, require_flag3: bool) -> bool {
-    super::animation::top_animation_effect(effects).is_some_and(|t| {
-        t.duration_type == DURATION_DEATH && !t.invalid && (!require_flag3 || t.engine.get(DEATH_RAISED_MARK) == 1)
-    })
+    top_death_effect(effects).is_some_and(|e| !require_flag3 || e.engine.get(DEATH_RAISED_MARK) == 1)
+}
+
+fn top_death_effect(effects: &EffectList) -> Option<&EffectData> {
+    super::animation::top_animation_effect(effects).filter(|e| is_valid_death_effect(e))
+}
+
+fn is_valid_death_effect(effect: &EffectData) -> bool {
+    effect.duration_type == DURATION_DEATH && !effect.invalid
 }
 
 /// The death effect's removal putting a creature's crust back (`EffectsManager::RemoveDeathEffectHandler` 0x007A1410,
@@ -440,7 +490,7 @@ pub(super) fn apply_death_natively(world: &mut World, target: u32, killer: u32) 
     // 0x006B5D90 only clears +0x421), so it gets both DEATHs, the script's and the engine's. Any object: the sub-action
     // 51 raises DEATH for a placeable as for a creature (0x007AB313 on, `RunEventScript`).
     if !world.deaths().dying.iter().any(|d| d.creature == target) {
-        world.deaths_mut().dying.push(crate::world::state::death_effect::Dying {
+        world.deaths_mut().dying.push(Dying {
             creature: target,
             killer,
             due: Some(now + DEATH_DELAY),

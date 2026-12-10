@@ -34,10 +34,11 @@ pub use pose::{
 };
 pub(in crate::game::effects) use pose::{first_tick_row, shows_dead};
 
+use super::death::{DEATH_RAISED_MARK, STEP_DEATH_RAISED};
 use super::{DURATION_DEATH, DURATION_INSTANT, DURATION_TEMPORARY, EffectData, EffectList, LAST_NATIVE};
 use crate::game::Game;
 use crate::game::commands::{CommandData, EXECUTE_EFFECT, SUBACTION_EXECUTE_EFFECT, Subaction, queue::Orders};
-use crate::game::data_arrays::Lists;
+use crate::game::data_arrays::{Flag, Lists};
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::game::Data;
@@ -86,7 +87,7 @@ pub fn top_animation_effect(effects: &EffectList) -> Option<&EffectData> {
     top_animation_index(effects).map(|at| &effects.list[at])
 }
 
-fn top_animation_index(effects: &EffectList) -> Option<usize> {
+pub(super) fn top_animation_index(effects: &EffectList) -> Option<usize> {
     let mut top: Option<(usize, i32)> = None;
     for (at, e) in effects.list.iter().enumerate() {
         let p = animation_priority(e);
@@ -338,7 +339,7 @@ pub(crate) const DEATH_EFFECTS: [i32; 3] = [7, 1041, 1045];
 fn effect_subaction(shown: &EffectData) -> Subaction {
     // A save's none (the engine's invalid id), not the script world's.
     let none = u32::MAX;
-    let raised = shown.duration_type == DURATION_DEATH && shown.engine.get(super::death::DEATH_RAISED_MARK) == 1;
+    let raised = shown.duration_type == DURATION_DEATH && shown.engine.get(DEATH_RAISED_MARK) == 1;
     Subaction {
         kind: SUBACTION_EXECUTE_EFFECT,
         data: Lists {
@@ -456,9 +457,22 @@ pub fn end_execute_effect(world: &mut World, tables: &dyn Data, object: u32) -> 
     true
 }
 
+/// A loaded sub-action 51 that still describes the effect ExecuteEffect is showing. A death step
+/// with flag 0 set runs its first tick again (0x007AAC10) and has no timer or DEATH mark to carry over.
+pub(super) fn kept_effect_step<'a>(orders: &'a Orders, effect: &EffectData) -> Option<&'a Subaction> {
+    if !effect_command_running(orders) {
+        return None;
+    }
+    orders.sub_actions.kept_effect().filter(|s| {
+        s.data.ints().first() == Some(&effect.kind)
+            && (effect.duration_type != DURATION_DEATH || s.data.get(Flag::at(0)) != 1)
+    })
+}
+
 /// The sub-action 51 of a creature's ExecuteEffect under way. The handler keeps its record while the same effect shows
 /// (it writes the record only for an effect of another type than int 0: 0x007AAC10), so a record a load put back and
-/// the performer has not taken up stands; else it is made of the effect shown ([`effect_subaction`]).
+/// the performer has not taken up stands; else it is made of the effect shown ([`effect_subaction`]). A pending
+/// death's deadline is written as the step's remaining time.
 pub fn executing_effect_subactions(world: &World, object: u32) -> Option<Vec<crate::game::commands::Subaction>> {
     // An inactive creature's update and steps do not run (`CCCreature::Update` 0x006BE4B0 returns at once when +0x2C5
     // is 0, 0x006BE4D9, before the effects' update that queues ExecuteEffect, 0x006BE6FF to 0x006BE70A, and before
@@ -467,10 +481,22 @@ pub fn executing_effect_subactions(world: &World, object: u32) -> Option<Vec<cra
         return None;
     }
     let shown = top_animation_effect(world.effects(object)?)?;
-    let kept = world
-        .orders(object)?
-        .sub_actions
-        .kept_effect()
-        .filter(|s| s.kind == SUBACTION_EXECUTE_EFFECT && s.data.ints().first() == Some(&shown.kind));
-    Some(vec![kept.cloned().unwrap_or_else(|| effect_subaction(shown))])
+    let mut step = kept_effect_step(world.orders(object)?, shown)
+        .cloned()
+        .unwrap_or_else(|| effect_subaction(shown));
+    if shown.duration_type == DURATION_DEATH {
+        if shown.engine.get(DEATH_RAISED_MARK) == 1 {
+            step.data.set(STEP_DEATH_RAISED, 1);
+        } else if let Some(due) = world
+            .deaths()
+            .dying
+            .iter()
+            .find(|d| d.creature == object)
+            .and_then(|d| d.due)
+        {
+            let remaining_ms = ((due - world.clock().now).max(0.0) * 1000.0).round() as i32;
+            step.length_ms = step.elapsed_ms.saturating_add(remaining_ms);
+        }
+    }
+    Some(vec![step])
 }
