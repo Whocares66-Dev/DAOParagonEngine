@@ -26,8 +26,7 @@
 //! Departures: the effect's other events (da_copybackbuffer's copy and the two after the composite) are not driven, the
 //! frame effects keep their own `BackBufferCopy` (frame.rs); a frame with no distortion draw makes no mask and no
 //! composite (the game's composite then redraws the frame unchanged but for the resolve of the antialiased edges); cull
-//! is none (CULL_CW is not settled against Paragon's winding, #363); the weapon trail's Pass 1 and DistortionWater draw
-//! no mask (trails.rs).
+//! is none (CULL_CW is not settled against Paragon's winding, #363); DistortionWater draws no mask.
 //!
 //! The clear is 127, 127, 127, 179 of 255, not 0.5 and 0.705 rounded: `D3DGraphicsDriver::SetClearColor` (0x00868490,
 //! driver slot 12) takes each float times 255 with the x87 rounding set to truncate. So a pixel nothing drew holds 127,

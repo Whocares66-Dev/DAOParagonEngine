@@ -2,6 +2,7 @@
 
 use super::pipeline::{CompositePipelines, CompositeValues, DrawUniform, MaskKey, MaskPipeline, MaskView};
 use super::{ExtractedDraws, MASK_FORMAT};
+use crate::render::material::distortion::DistortionKind;
 use crate::render::render_path::PathCamera;
 use bevy::prelude::*;
 use bevy::render::mesh::RenderMesh;
@@ -39,7 +40,7 @@ pub(super) struct ViewMask {
     pub(super) composite: CachedRenderPipelineId,
     view_uniform: UniformBuffer<MaskView>,
     draw_buffer: Option<BufferId>,
-    groups: HashMap<[TextureViewId; 2], DrawGroup>,
+    groups: HashMap<(bool, [TextureViewId; 2]), DrawGroup>,
     pub(super) draws: Vec<PreparedDraw>,
 }
 
@@ -50,13 +51,13 @@ struct DrawGroup {
 
 impl ViewMask {
     pub(super) fn group_for(&self, draw: &PreparedDraw) -> &BindGroup {
-        &self.groups[&draw.textures].bind_group
+        &self.groups[&draw.group_key].bind_group
     }
 }
 
 pub(super) struct PreparedDraw {
     pub(super) pipeline: CachedRenderPipelineId,
-    textures: [TextureViewId; 2],
+    group_key: (bool, [TextureViewId; 2]),
     pub(super) mesh: AssetId<Mesh>,
     pub(super) offset: u32,
 }
@@ -160,7 +161,8 @@ pub(super) fn prepare_masks(
             mask.groups.clear();
             mask.draw_buffer = buffer;
         }
-        let layout = cache.get_bind_group_layout(&pipeline.layout);
+        let layout_2d = cache.get_bind_group_layout(&pipeline.layout_2d);
+        let layout_3d = cache.get_bind_group_layout(&pipeline.layout_3d);
         let (Some(view_binding), Some(draw_binding)) = (mask.view_uniform.binding(), uniforms.binding()) else {
             continue;
         };
@@ -173,8 +175,20 @@ pub(super) fn prepare_masks(
             ) else {
                 continue;
             };
+            let is_volume = draw.kind == DistortionKind::WeaponTrail;
+            let expected_dim = if is_volume {
+                TextureDimension::D3
+            } else {
+                TextureDimension::D2
+            };
+            if distortion.texture_descriptor.dimension != expected_dim
+                || modifiers.texture_descriptor.dimension != TextureDimension::D2
+            {
+                warn_once!("a distortion draw's texture dimension does not match its shader variant");
+                continue;
+            }
             let key = MaskKey {
-                geometry: draw.geometry,
+                kind: draw.kind,
                 samples,
             };
             let id = match specialised.specialize(&cache, &pipeline, key, &gpu_mesh.layout) {
@@ -184,12 +198,13 @@ pub(super) fn prepare_masks(
                     continue;
                 }
             };
-            let textures = [distortion.texture_view.id(), modifiers.texture_view.id()];
+            let group_key = (is_volume, [distortion.texture_view.id(), modifiers.texture_view.id()]);
+            let layout = if is_volume { &layout_3d } else { &layout_2d };
             // Offsets select the draw uniform independently of the bound textures.
-            let group = mask.groups.entry(textures).or_insert_with(|| DrawGroup {
+            let group = mask.groups.entry(group_key).or_insert_with(|| DrawGroup {
                 bind_group: device.create_bind_group(
                     "dao_distortion_mask_group",
-                    &layout,
+                    layout,
                     &BindGroupEntries::sequential((
                         view_binding.clone(),
                         draw_binding.clone(),
@@ -204,7 +219,7 @@ pub(super) fn prepare_masks(
             group.used = true;
             mask.draws.push(PreparedDraw {
                 pipeline: id,
-                textures,
+                group_key,
                 mesh: draw.mesh,
                 offset: offsets[i],
             });

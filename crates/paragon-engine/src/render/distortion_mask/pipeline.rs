@@ -1,11 +1,12 @@
 //! Mesh and composite pipeline layouts, specialization, and sampling state.
 
 use super::MASK_FORMAT;
+use crate::render::material::distortion::DistortionKind;
 use bevy::core_pipeline::FullscreenShader;
 use bevy::core_pipeline::core_3d::CORE_3D_DEPTH_FORMAT;
 use bevy::mesh::MeshVertexBufferLayoutRef;
 use bevy::prelude::*;
-use bevy::render::render_resource::binding_types::{sampler, texture_2d, uniform_buffer};
+use bevy::render::render_resource::binding_types::{sampler, texture_2d, texture_3d, uniform_buffer};
 use bevy::render::render_resource::{
     AddressMode, BindGroupLayoutDescriptor, BindGroupLayoutEntries, BlendComponent, BlendFactor, BlendOperation,
     BlendState, CachedRenderPipelineId, ColorTargetState, ColorWrites, CompareFunction, DepthStencilState, FilterMode,
@@ -44,17 +45,18 @@ pub(super) struct CompositeValues {
 
 #[derive(Resource)]
 pub(super) struct MaskPipeline {
-    pub(super) layout: BindGroupLayoutDescriptor,
+    pub(super) layout_2d: BindGroupLayoutDescriptor,
+    pub(super) layout_3d: BindGroupLayoutDescriptor,
     shader: Handle<Shader>,
-    /// smpDistortion (stage 1 of DistortionMask.sta: linear, mips point, wrap) and smpDistortionModifiers (stage 4:
-    /// linear, mips linear, wrap).
+    /// smpDistortion / smpDistortionVolume (stage 1 of DistortionMask.sta and Weapontrail.sta: linear, mips point,
+    /// wrap in U/V/W) and smpDistortionModifiers (stage 4: linear, mips linear, wrap).
     pub(super) distortion_sampler: Sampler,
     pub(super) modifier_sampler: Sampler,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) struct MaskKey {
-    pub(super) geometry: bool,
+    pub(super) kind: DistortionKind,
     pub(super) samples: u32,
 }
 
@@ -83,28 +85,46 @@ impl SpecializedMeshPipeline for MaskPipeline {
         layout: &MeshVertexBufferLayoutRef,
     ) -> Result<RenderPipelineDescriptor, SpecializedMeshPipelineError> {
         let mut shader_defs = Vec::new();
-        let vertex = if key.geometry {
-            shader_defs.push("DISTORTION_GEOM".into());
-            layout.0.get_layout(&[
-                Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
-                Mesh::ATTRIBUTE_UV_0.at_shader_location(1),
-                Mesh::ATTRIBUTE_NORMAL.at_shader_location(4),
-                Mesh::ATTRIBUTE_TANGENT.at_shader_location(5),
-            ])?
-        } else {
-            layout.0.get_layout(&[
-                Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
-                Mesh::ATTRIBUTE_UV_0.at_shader_location(1),
-                crate::render::material::effects::ATTRIBUTE_VFX_FRAME.at_shader_location(2),
-                Mesh::ATTRIBUTE_COLOR.at_shader_location(3),
-                Mesh::ATTRIBUTE_NORMAL.at_shader_location(4),
-                Mesh::ATTRIBUTE_TANGENT.at_shader_location(5),
-                crate::render::material::effects::ATTRIBUTE_VFX_BINORMAL.at_shader_location(6),
-            ])?
+        let (bind_layout, vertex) = match key.kind {
+            DistortionKind::Geometry => {
+                shader_defs.push("DISTORTION_GEOM".into());
+                (
+                    self.layout_2d.clone(),
+                    layout.0.get_layout(&[
+                        Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+                        Mesh::ATTRIBUTE_UV_0.at_shader_location(1),
+                        Mesh::ATTRIBUTE_NORMAL.at_shader_location(4),
+                        Mesh::ATTRIBUTE_TANGENT.at_shader_location(5),
+                    ])?,
+                )
+            }
+            DistortionKind::WeaponTrail => {
+                shader_defs.push("DISTORTION_VOLUME".into());
+                (
+                    self.layout_3d.clone(),
+                    layout.0.get_layout(&[
+                        Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+                        Mesh::ATTRIBUTE_UV_0.at_shader_location(1),
+                        Mesh::ATTRIBUTE_COLOR.at_shader_location(3),
+                    ])?,
+                )
+            }
+            DistortionKind::Particle => (
+                self.layout_2d.clone(),
+                layout.0.get_layout(&[
+                    Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+                    Mesh::ATTRIBUTE_UV_0.at_shader_location(1),
+                    crate::render::material::effects::ATTRIBUTE_VFX_FRAME.at_shader_location(2),
+                    Mesh::ATTRIBUTE_COLOR.at_shader_location(3),
+                    Mesh::ATTRIBUTE_NORMAL.at_shader_location(4),
+                    Mesh::ATTRIBUTE_TANGENT.at_shader_location(5),
+                    crate::render::material::effects::ATTRIBUTE_VFX_BINORMAL.at_shader_location(6),
+                ])?,
+            ),
         };
         Ok(RenderPipelineDescriptor {
             label: Some("dao_distortion_mask".into()),
-            layout: vec![self.layout.clone()],
+            layout: vec![bind_layout],
             vertex: VertexState {
                 shader: self.shader.clone(),
                 shader_defs: shader_defs.clone(),
@@ -160,33 +180,39 @@ pub(super) fn init_pipelines(
     fullscreen: Res<FullscreenShader>,
     mut composite: ResMut<CompositePipelines>,
 ) {
-    let colour = || texture_2d(TextureSampleType::Float { filterable: true });
-    // Linear and wrapped, the mips by `mips`.
+    let colour_2d = || texture_2d(TextureSampleType::Float { filterable: true });
+    let colour_3d = || texture_3d(TextureSampleType::Float { filterable: true });
+    // Linear and wrapped in U, V and W (Weapontrail.sta stage 1 wraps in W), the mips by `mips`.
     let linear_wrap = |mips| {
         device.create_sampler(&SamplerDescriptor {
             address_mode_u: AddressMode::Repeat,
             address_mode_v: AddressMode::Repeat,
+            address_mode_w: AddressMode::Repeat,
             mag_filter: FilterMode::Linear,
             min_filter: FilterMode::Linear,
             mipmap_filter: mips,
             ..default()
         })
     };
-    commands.insert_resource(MaskPipeline {
-        layout: BindGroupLayoutDescriptor::new(
-            "dao_distortion_mask_layout",
+    let mask_layout = |label, distortion_binding| {
+        BindGroupLayoutDescriptor::new(
+            label,
             &BindGroupLayoutEntries::sequential(
                 ShaderStages::VERTEX_FRAGMENT,
                 (
                     uniform_buffer::<MaskView>(false),
                     uniform_buffer::<DrawUniform>(true),
-                    colour(),
+                    distortion_binding,
                     sampler(SamplerBindingType::Filtering),
-                    colour(),
+                    colour_2d(),
                     sampler(SamplerBindingType::Filtering),
                 ),
             ),
-        ),
+        )
+    };
+    commands.insert_resource(MaskPipeline {
+        layout_2d: mask_layout("dao_distortion_mask_layout", colour_2d()),
+        layout_3d: mask_layout("dao_distortion_mask_volume_layout", colour_3d()),
         shader: assets.load("embedded://paragon_engine/render/shaders/dao_distortion.wesl"),
         distortion_sampler: linear_wrap(MipmapFilterMode::Nearest),
         modifier_sampler: linear_wrap(MipmapFilterMode::Linear),

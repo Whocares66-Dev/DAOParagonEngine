@@ -1,9 +1,9 @@
-// The game's distortion mask, DADistortionMask.mat's Particle and Particle_CS semantics (DistortionVFX.vsh,
-// DistortionVFX_CS.vsh) and Default (DistortionGeom.vsh) with DistortionGeom.psh under DistortionMask.sta, which draw each
-// particle's and surface's screen offset into the DistortionMask target (distortion_mask.rs: the target, its clear, the
-// state's blend and the composite, DADistortion.mat's ApplyDistortion, dao_distortion_composite.wesl); ported from the
-// listings of the game's own shaders (DAOElgaraShaders tools/shader_hlsl.py's input, fxc /dumpbin of shaders.erf:
-// distortiongeom.psh and the vertex shaders, read 2026-10-18 and 2026-10-24).
+// The game's distortion mask: DADistortionMask.mat's Particle and Particle_CS semantics (DistortionVFX.vsh,
+// DistortionVFX_CS.vsh) and Default (DistortionGeom.vsh) with DistortionGeom.psh under DistortionMask.sta, plus
+// Weapontrail.mat's Pass 1 (DistortionWpnTrl.vsh with DistortionGeomVol.psh under Weapontrail.sta), which draw each
+// particle's, surface's and weapon trail's screen offset into the DistortionMask target (distortion_mask.rs: the
+// target, its clear, the state's blend and the composite, DADistortion.mat's ApplyDistortion,
+// dao_distortion_composite.wesl); ported from the game's compiled shaders in shaders.erf.
 //
 // The target is A8R8G8B8: x and y are the offset times 0.5 plus 0.5 (a pixel nothing drew holds the clear, 0.5), z the
 // offset along the normal, and alpha 0.707107 where the pixel passed the alpha test (modifier * colour alpha * fade -
@@ -15,6 +15,10 @@
 //
 // The particle's normal, tangent and binormal are the 68-byte vertex's (0x005506B0), each as stored: its normal
 // (+0x60), axis A (+0x40) and axis B (+0x50) (vfx emitter fill.rs).
+// For Weapontrail.mat Pass 1 (DISTORTION_VOLUME), DistortionWpnTrl.vsh supplies world-space basis vectors (1,0,0),
+// (0,1,0), (0,0,1) through clip_from_local (o5 = c8, o4 = c9, o3 = c10) and passes vertex.position as o6, which
+// DistortionGeomVol.psh samples from smpDistortionVolume (3D) before running the exact same decode, modifier, fade,
+// alpha-test and projection math as DistortionGeom.psh.
 
 struct MaskView {
     clip_from_world: mat4x4<f32>,
@@ -33,13 +37,15 @@ struct DaoDistortion {
 
 @group(0) @binding(0) var<uniform> view: MaskView;
 @group(0) @binding(1) var<uniform> material: DaoDistortion;
+@if(DISTORTION_VOLUME)
+@group(0) @binding(2) var distortion_texture: texture_3d<f32>;  // smpDistortionVolume (stage 1)
+@if(!DISTORTION_VOLUME)
 @group(0) @binding(2) var distortion_texture: texture_2d<f32>;  // smpDistortion (stage 1)
 @group(0) @binding(3) var distortion_sampler: sampler;
 @group(0) @binding(4) var modifier_texture: texture_2d<f32>;    // smpDistortionModifiers (stage 4)
 @group(0) @binding(5) var modifier_sampler: sampler;
 
-// DistortionGeom.vsh (DADistortionMask.mat's Default semantic, a level's surface; DAOElgaraShaders out-asm
-// distortiongeom.vsh.fxo and distortiongeom.psh.fxo, fxc /dumpbin, read 2026-10-24): the mesh's position, uv, normal
+// DistortionGeom.vsh (DADistortionMask.mat's Default semantic, a level's surface): the mesh's position, uv, normal
 // and tangent; the colour is 1 (`mov o1, c10.x`), the uv passes unchanged, the fade and the axes are DistortionVFX.vsh's.
 // The binormal is the mesh's own (the tangent's w gives it from the normal and tangent, as the model's loader made it).
 @if(DISTORTION_GEOM)
@@ -50,7 +56,15 @@ struct Vertex {
     @location(5) tangent: vec4<f32>,
 };
 
-@if(!DISTORTION_GEOM)
+// DistortionWpnTrl.vsh (Weapontrail.mat's Pass 1): ribbon vertices carry only position, uv and vertex colour.
+@if(DISTORTION_VOLUME)
+struct Vertex {
+    @location(0) position: vec3<f32>,
+    @location(1) uv: vec2<f32>,
+    @location(3) colour: vec4<f32>,
+};
+
+@if(!DISTORTION_GEOM && !DISTORTION_VOLUME)
 struct Vertex {
     @location(0) position: vec3<f32>,
     @location(1) uv: vec2<f32>,
@@ -68,6 +82,7 @@ struct VertexOutput {
     @location(2) normal: vec4<f32>,      // o3: the normal through the world-view-projection; w the fade
     @location(3) tangent: vec3<f32>,     // o4
     @location(4) binormal: vec3<f32>,    // o5
+    @location(5) volume_coord: vec3<f32>, // o6 (DistortionWpnTrl.vsh: vertex.position)
 };
 
 @if(DISTORTION_GEOM)
@@ -81,11 +96,46 @@ fn vertex_colour(vertex: Vertex) -> vec4<f32> {
 }
 
 @if(DISTORTION_GEOM)
+fn vertex_normal(vertex: Vertex) -> vec3<f32> {
+    return vertex.normal;
+}
+
+@if(DISTORTION_GEOM)
+fn vertex_tangent(vertex: Vertex) -> vec3<f32> {
+    return vertex.tangent.xyz;
+}
+
+@if(DISTORTION_GEOM)
 fn vertex_binormal(vertex: Vertex) -> vec3<f32> {
     return cross(vertex.normal, vertex.tangent.xyz) * vertex.tangent.w;
 }
 
-@if(!DISTORTION_GEOM)
+@if(DISTORTION_VOLUME)
+fn vertex_uv(vertex: Vertex) -> vec2<f32> {
+    return vertex.uv;
+}
+
+@if(DISTORTION_VOLUME)
+fn vertex_colour(vertex: Vertex) -> vec4<f32> {
+    return vertex.colour;
+}
+
+@if(DISTORTION_VOLUME)
+fn vertex_normal(vertex: Vertex) -> vec3<f32> {
+    return vec3<f32>(0.0, 0.0, 1.0);
+}
+
+@if(DISTORTION_VOLUME)
+fn vertex_tangent(vertex: Vertex) -> vec3<f32> {
+    return vec3<f32>(0.0, 1.0, 0.0);
+}
+
+@if(DISTORTION_VOLUME)
+fn vertex_binormal(vertex: Vertex) -> vec3<f32> {
+    return vec3<f32>(1.0, 0.0, 0.0);
+}
+
+@if(!DISTORTION_GEOM && !DISTORTION_VOLUME)
 fn vertex_uv(vertex: Vertex) -> vec2<f32> {
     var uv = vertex.uv;
     if (material.contact_sheet.w > 0.0) {
@@ -98,14 +148,34 @@ fn vertex_uv(vertex: Vertex) -> vec2<f32> {
     return uv;
 }
 
-@if(!DISTORTION_GEOM)
+@if(!DISTORTION_GEOM && !DISTORTION_VOLUME)
 fn vertex_colour(vertex: Vertex) -> vec4<f32> {
     return vertex.colour;
 }
 
-@if(!DISTORTION_GEOM)
+@if(!DISTORTION_GEOM && !DISTORTION_VOLUME)
+fn vertex_normal(vertex: Vertex) -> vec3<f32> {
+    return vertex.normal;
+}
+
+@if(!DISTORTION_GEOM && !DISTORTION_VOLUME)
+fn vertex_tangent(vertex: Vertex) -> vec3<f32> {
+    return vertex.tangent.xyz;
+}
+
+@if(!DISTORTION_GEOM && !DISTORTION_VOLUME)
 fn vertex_binormal(vertex: Vertex) -> vec3<f32> {
     return vertex.binormal;
+}
+
+@if(DISTORTION_VOLUME)
+fn sample_distortion(in: VertexOutput) -> vec4<f32> {
+    return textureSample(distortion_texture, distortion_sampler, in.volume_coord);
+}
+
+@if(!DISTORTION_VOLUME)
+fn sample_distortion(in: VertexOutput) -> vec4<f32> {
+    return textureSample(distortion_texture, distortion_sampler, in.uv);
 }
 
 @vertex
@@ -115,13 +185,13 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     out.clip_position = view.clip_from_world * world;
     out.uv = vertex_uv(vertex);
     out.colour = vertex_colour(vertex);
-    // The axes through the world-view-projection's first three rows (c8 to c10): directions in
+    // The axes through the world-view-projection's first three columns (c8 to c10): directions in
     // clip space, unprojected.
     let clip_from_local = view.clip_from_world * material.world_from_local;
-    let binormal = vertex_binormal(vertex);
-    out.normal = vec4<f32>((clip_from_local * vec4<f32>(vertex.normal, 0.0)).xyz, 0.0);
-    out.tangent = (clip_from_local * vec4<f32>(vertex.tangent.xyz, 0.0)).xyz;
-    out.binormal = (clip_from_local * vec4<f32>(binormal, 0.0)).xyz;
+    out.normal = vec4<f32>((clip_from_local * vec4<f32>(vertex_normal(vertex), 0.0)).xyz, 0.0);
+    out.tangent = (clip_from_local * vec4<f32>(vertex_tangent(vertex), 0.0)).xyz;
+    out.binormal = (clip_from_local * vec4<f32>(vertex_binormal(vertex), 0.0)).xyz;
+    out.volume_coord = vertex.position;
     // The fade by the view's depth: max((distance - |z|) / distance, multiplier) (o3.w).
     let z = dot(view.view_z, world);
     out.normal.w = max((material.params.z - abs(z)) / material.params.z, material.params.w);
@@ -130,10 +200,10 @@ fn vertex(vertex: Vertex) -> VertexOutput {
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    // DistortionGeom.psh: the normal map (x in alpha, y in green, z made up to length 1), turned
-    // over by the invert, times the modifier's alpha, the vertex's alpha, the fade, the magnitude
-    // and 0.1; the offset its components along the tangent, binormal and normal.
-    let nm = textureSample(distortion_texture, distortion_sampler, in.uv);
+    // DistortionGeom.psh / DistortionGeomVol.psh: the normal map (x in alpha, y in green, z made up to length 1),
+    // turned over by the invert, times the modifier's alpha, the vertex's alpha, the fade, the magnitude and 0.1;
+    // the offset its components along the tangent, binormal and normal.
+    let nm = sample_distortion(in);
     let xy = nm.ag * 2.0 - 1.0;
     // (the z by rsq, which takes the absolute value)
     var n = vec3<f32>(xy, sqrt(abs(1.0 - xy.x * xy.x - xy.y * xy.y)));

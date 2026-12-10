@@ -1,14 +1,37 @@
 //! Sprite and distortion material variants, including trails and user colour overrides.
 
-use super::{VfxAssets, VfxMaterial, fog::fog_into, mao::load_mao_pass, rgba_in_frame_space, set_variation_tint};
+use super::{
+    VfxAssets, VfxMaterial,
+    fog::fog_into,
+    mao::{LoadedMao, load_mao_pass, load_mao_pass_at},
+    rgba_in_frame_space, set_variation_tint,
+};
 use crate::render::material::{
-    distortion::{DaoDistortion, DaoDistortionParams},
+    distortion::{DaoDistortion, DaoDistortionParams, DistortionKind},
     effects::{DaoVfx, DaoVfxParams},
 };
 use crate::render::render_path::AreaLook;
 use crate::render::vfx::asset::EffectLibrary;
 use bevy::prelude::*;
 use paragon_assets::Emitter;
+
+/// A weapon trail's resolved Pass 0 sprite material and optional Pass 1 volume distortion material.
+pub(crate) struct TrailMaterials {
+    pub(crate) sprite: Handle<DaoVfx>,
+    pub(crate) distortion: Option<Handle<DaoDistortion>>,
+}
+
+fn distortion_params(loaded: &LoadedMao, contact_sheet: Vec4) -> DaoDistortionParams {
+    DaoDistortionParams {
+        params: Vec4::new(
+            loaded.float("mml_fdistortion_magnitude", 5.0),
+            loaded.float("mml_fdistortion_invert", 1.0),
+            loaded.float("mml_fdistortion_fade_distance", 50.0).max(1e-3),
+            loaded.float("mml_fdistortion_fade_multiplier", 0.0),
+        ),
+        contact_sheet,
+    }
+}
 
 impl EffectLibrary {
     /// An emitter's material: its material object (`<MMHMaterialObject>.mao`; the library, a
@@ -68,9 +91,9 @@ impl EffectLibrary {
         made
     }
 
-    /// A weapon trail's material (trails.rs): its node's material object, drawn by its first pass, of the sprite
-    /// families (Weapontrail.mat's Pass 0: VFX0.vsh and VFX0.psh under DAEmtNorm2SC.sta, SRCALPHA and INVSRCALPHA);
-    /// none where that pass is not one of them.
+    /// A weapon trail's materials (trails.rs): Pass 0 of the sprite families (`Weapontrail.mat`'s Pass 0: `VFX0.vsh`
+    /// and `VFX0.psh` under `DAEmtNorm2SC.sta`), plus Pass 1 (`DistortionWpnTrl.vsh` and `DistortionGeomVol.psh` under
+    /// `Weapontrail.sta`) into the distortion mask when present.
     pub(crate) fn trail_material(
         &mut self,
         install: &paragon_assets::Index,
@@ -78,11 +101,52 @@ impl EffectLibrary {
         assets: &mut VfxAssets,
         look: &AreaLook,
         object: &str,
-    ) -> Option<Handle<DaoVfx>> {
-        match self.material_object(install, definitions, assets, look, object, Some(Vec3::ONE), None, false)? {
-            VfxMaterial::Sprite(handle) => Some(handle),
-            VfxMaterial::Distortion(_) | VfxMaterial::Mesh(..) => None,
+    ) -> Option<TrailMaterials> {
+        let sprite =
+            match self.material_object(install, definitions, assets, look, object, Some(Vec3::ONE), None, false)? {
+                VfxMaterial::Sprite(handle) => handle,
+                VfxMaterial::Distortion(_) | VfxMaterial::Mesh(..) => return None,
+            };
+        let distortion = self.trail_distortion(install, definitions, assets, object);
+        Some(TrailMaterials { sprite, distortion })
+    }
+
+    /// Pass 1 of a weapon trail's material (`Weapontrail.mat`: `DistortionWpnTrl.vsh` + `DistortionGeomVol.psh`),
+    /// sampling `mml_tDistortionVolume` (3D volume) and `mml_tDistortionModifiers` (2D).
+    fn trail_distortion(
+        &mut self,
+        install: &paragon_assets::Index,
+        definitions: &paragon_assets::Materials,
+        assets: &mut VfxAssets,
+        object: &str,
+    ) -> Option<Handle<DaoDistortion>> {
+        let object = object.to_ascii_lowercase();
+        let key = format!("{object}/{}", definitions.detail());
+        if let Some(found) = self.trail_distortions.get(&key) {
+            return found.clone();
         }
+        let made = load_mao_pass_at(install, definitions, &object, 1)
+            .ok()
+            .filter(|loaded| loaded.pixel == "distortiongeomvol.psh")
+            .map(|loaded| {
+                let (white_2d, white_3d) = self.blanks(&mut assets.images);
+                let volume = loaded
+                    .texture("mml_tDistortionVolume")
+                    .and_then(|name| self.image(install, &mut assets.images, &name, false))
+                    .unwrap_or(white_3d);
+                let modifiers = loaded
+                    .texture("mml_tDistortionModifiers")
+                    .and_then(|name| self.image(install, &mut assets.images, &name, false))
+                    .unwrap_or(white_2d);
+                assets.distortions.add(DaoDistortion {
+                    params: distortion_params(&loaded, Vec4::ZERO),
+                    distortion: volume,
+                    modifiers,
+                    kind: DistortionKind::WeaponTrail,
+                })
+            });
+        self.trail_distortions.insert(key, made.clone());
+        made
     }
 
     /// A material object's material, its `mml_vContactSheetParams` `sheet` (columns, rows, frames) where its node sets
@@ -137,18 +201,10 @@ impl EffectLibrary {
                     .unwrap_or(white);
                 let sheet_shader = loaded.vertex.contains("_cs");
                 return Ok(VfxMaterial::Distortion(assets.distortions.add(DaoDistortion {
-                    params: DaoDistortionParams {
-                        params: Vec4::new(
-                            loaded.float("mml_fdistortion_magnitude", 5.0),
-                            loaded.float("mml_fdistortion_invert", 1.0),
-                            loaded.float("mml_fdistortion_fade_distance", 50.0).max(1e-3),
-                            loaded.float("mml_fdistortion_fade_multiplier", 0.0),
-                        ),
-                        contact_sheet: sheet.extend(if sheet_shader { 1.0 } else { 0.0 }),
-                    },
+                    params: distortion_params(&loaded, sheet.extend(if sheet_shader { 1.0 } else { 0.0 })),
                     distortion,
                     modifiers,
-                    geometry: false,
+                    kind: DistortionKind::Particle,
                 })));
             }
             // The pixel shader's family: vfx0.psh (Blend, Blend_Atm, the _DBA's colour) or

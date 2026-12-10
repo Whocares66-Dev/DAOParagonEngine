@@ -525,6 +525,11 @@ fn read_image_sampled(install: &Index, file: &str, srgb: bool, sampler: Sampler)
     if let Some(volume) = read_volume(&bytes) {
         return Ok(volume);
     }
+    if let Ok(volume) = paragon_assets::Volume::decode(&bytes) {
+        let mut image = convert::volume_image(&volume, srgb);
+        image.sampler = picture_sampler(sampler);
+        return Ok(image);
+    }
     // A plain 16 bits a pixel (A4R4G4B4: the creatures' tint masks, the hair cards'
     // packed texture; 10,606 of the install's) through core's decoder: Bevy's DDS reading of
     // it gives the channels in another order, which turned the hair's cover (its blue) to

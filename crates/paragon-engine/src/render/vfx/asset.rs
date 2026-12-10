@@ -1,7 +1,7 @@
 //! An effect read once ([`EffectAsset`]): its row, its model's parts, its phases' clips with the channels they drive,
 //! and each emitter's material; and the library of the effects and materials read (`EffectLibrary`).
 
-use crate::render::material::{effects::DaoVfx, effects::DaoVfxMesh};
+use crate::render::material::{distortion::DaoDistortion, effects::DaoVfx, effects::DaoVfxMesh};
 use crate::render::render_path::AreaLook;
 use crate::render::vfx::materials::{VfxAssets, VfxMaterial};
 use bevy::platform::collections::HashMap;
@@ -90,6 +90,8 @@ pub struct EffectLibrary {
     pub(crate) materials: HashMap<String, Option<VfxMaterial>>,
     /// The effect meshes' materials, by material object and tint ("object/tint").
     pub(crate) mesh_materials: HashMap<String, Option<Handle<DaoVfxMesh>>>,
+    /// Weapon trails' Pass 1 distortion materials (`Weapontrail.mat`), by material object and detail level.
+    pub(crate) trail_distortions: HashMap<String, Option<Handle<DaoDistortion>>>,
     pub(crate) images: HashMap<String, Option<Handle<Image>>>,
     /// The model effects, by model in lower case.
     models: HashMap<String, Option<Arc<EffectAsset>>>,
@@ -108,6 +110,7 @@ impl EffectLibrary {
     pub(crate) fn clear_area_assets(&mut self) {
         self.materials.clear();
         self.mesh_materials.clear();
+        self.trail_distortions.clear();
         self.images.clear();
         self.models.clear();
         self.sized.clear();

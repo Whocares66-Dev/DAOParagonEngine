@@ -43,7 +43,7 @@ impl Loader<'_> {
                 },
                 distortion: normal,
                 modifiers,
-                geometry: true,
+                kind: crate::render::material::distortion::DistortionKind::Geometry,
             });
         self.cache.distortions.insert(key.to_owned(), handle.clone());
         handle

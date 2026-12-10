@@ -98,6 +98,94 @@ fn decal_and_distortion_can_sample_the_same_texture_in_different_spaces() {
     assert_eq!(srgb.data.as_deref(), Some([128, 96, 64, 255].as_slice()));
 }
 
+#[test]
+fn volume_dds_texture_loads_as_3d_image_with_mips_and_repeat_w() {
+    use bevy::image::{ImageAddressMode, ImageSampler};
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+
+    let game = std::env::temp_dir().join(format!("paragon-vfx-volume-{}", std::process::id()));
+    let folder = game.join("packages/core/override");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut dds = vec![0u8; 128];
+    dds[..4].copy_from_slice(b"DDS ");
+    for (offset, value) in [
+        (4, 124u32),
+        (12, 2),
+        (16, 4),
+        (24, 2),
+        (28, 3),
+        (76, 32),
+        (80, 0x41),
+        (88, 32),
+        (112, 0x20_0000),
+    ] {
+        dds[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    // 4x2x2 (64 B) + 2x1x1 (8 B) + 1x1x1 (4 B) = 76 bytes of BGRA8.
+    dds.extend(std::iter::repeat_n(0x80u8, 76));
+    std::fs::write(folder.join("vol_test.dds"), dds).unwrap();
+    let install = paragon_assets::Index::build(&game, None, None).unwrap();
+    let mut library = EffectLibrary::default();
+    let mut images = Assets::default();
+    let handle = library
+        .image(&install, &mut images, "vol_test", false)
+        .expect("volume texture loads");
+    std::fs::remove_dir_all(&game).unwrap();
+    let image = images.get(&handle).unwrap();
+    assert_eq!(image.texture_descriptor.dimension, TextureDimension::D3);
+    assert_eq!(image.texture_descriptor.format, TextureFormat::Rgba8Unorm);
+    assert_eq!(
+        image.texture_descriptor.size,
+        Extent3d {
+            width: 4,
+            height: 2,
+            depth_or_array_layers: 2,
+        }
+    );
+    assert_eq!(image.texture_descriptor.mip_level_count, 3);
+    let ImageSampler::Descriptor(sampler) = &image.sampler else {
+        panic!("expected explicit sampler descriptor");
+    };
+    assert_eq!(sampler.address_mode_w, ImageAddressMode::Repeat);
+}
+
+#[test]
+fn weapontrail_streaks_resolves_pass0_and_pass1_volume_distortion() {
+    use crate::render::material::distortion::DistortionKind;
+    use bevy::render::render_resource::TextureDimension;
+
+    let Ok(game) = std::env::var("PARAGON_GAME") else {
+        return;
+    };
+    let game_path = std::path::Path::new(&game);
+    let install = paragon_assets::Index::build(game_path, None, None).unwrap();
+    let definitions = paragon_assets::Materials::open(game_path).unwrap();
+    let mut app = App::new();
+    app.add_plugins(bevy::asset::AssetPlugin::default())
+        .init_asset::<crate::render::material::effects::DaoVfx>()
+        .init_asset::<crate::render::material::effects::DaoVfxMesh>()
+        .init_asset::<crate::render::material::distortion::DaoDistortion>()
+        .init_asset::<Image>()
+        .init_asset::<Mesh>();
+    let mut library = EffectLibrary::default();
+    let look = crate::render::render_path::AreaLook::default();
+    let mut system = bevy::ecs::system::SystemState::<VfxAssets>::new(app.world_mut());
+    let mut assets = system.get_mut(app.world_mut()).unwrap();
+    let trail = library
+        .trail_material(&install, &definitions, &mut assets, &look, "weapontrail_streaks")
+        .expect("weapontrail_streaks resolves");
+    let distortion_handle = trail.distortion.expect("Pass 1 distortion resolves");
+    let distortion = assets.distortions.get(&distortion_handle).unwrap();
+    assert_eq!(distortion.kind, DistortionKind::WeaponTrail);
+    assert_eq!(distortion.params.params, Vec4::new(3.0, 1.0, 25.0, 0.0));
+    let volume = assets.images.get(&distortion.distortion).unwrap();
+    assert_eq!(volume.texture_descriptor.dimension, TextureDimension::D3);
+    assert!(volume.texture_descriptor.size.depth_or_array_layers >= 16);
+    assert!(volume.texture_descriptor.mip_level_count >= 5);
+    let modifiers = assets.images.get(&distortion.modifiers).unwrap();
+    assert_eq!(modifiers.texture_descriptor.dimension, TextureDimension::D2);
+}
+
 /// SetVariationTint 0x00546700: a node whose blueprint answers UseVariationTint (0x005467CC) has the parameter set
 /// to the tint, all four components (CALL 0x005467EA), in place of its material's own value.
 #[test]

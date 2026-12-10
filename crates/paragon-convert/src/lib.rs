@@ -351,6 +351,40 @@ pub fn cube_image(cube: &paragon_assets::Cube, srgb: bool) -> Image {
     image
 }
 
+/// A volume texture (`paragon_assets::Volume`) as a 3D Bevy image with its full mip chain, largest first.
+pub fn volume_image(volume: &paragon_assets::Volume, srgb: bool) -> Image {
+    let mips = volume.mips.len().max(1) as u32;
+    let mut image = Image::new_uninit(
+        Extent3d {
+            width: volume.width.max(1),
+            height: volume.height.max(1),
+            depth_or_array_layers: volume.depth.max(1),
+        },
+        TextureDimension::D3,
+        rgba8_format(srgb),
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.texture_descriptor.mip_level_count = mips;
+    let capacity = volume.mips.iter().map(Vec::len).sum();
+    let mut data = Vec::with_capacity(capacity);
+    for level in &volume.mips {
+        data.extend_from_slice(level);
+    }
+    image.data = Some(data);
+    image.texture_view_descriptor = Some(bevy::render::render_resource::TextureViewDescriptor {
+        dimension: Some(bevy::render::render_resource::TextureViewDimension::D3),
+        ..default()
+    });
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        address_mode_w: ImageAddressMode::Repeat,
+        mipmap_filter: bevy::image::ImageFilterMode::Linear,
+        ..ImageSamplerDescriptor::linear()
+    });
+    image
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -374,6 +408,39 @@ mod tests {
             assert_eq!(
                 image.texture_view_descriptor.unwrap().dimension,
                 Some(bevy::render::render_resource::TextureViewDimension::Cube)
+            );
+        }
+    }
+
+    #[test]
+    fn volume_image_preserves_dimensions_mips_and_format() {
+        let volume = paragon_assets::Volume {
+            width: 4,
+            height: 2,
+            depth: 2,
+            mips: vec![vec![1u8; 4 * 2 * 2 * 4], vec![2u8; 2 * 4], vec![3u8; 4]],
+        };
+        let expected: Vec<_> = volume.mips.iter().flatten().copied().collect();
+        for (srgb, format) in [
+            (false, TextureFormat::Rgba8Unorm),
+            (true, TextureFormat::Rgba8UnormSrgb),
+        ] {
+            let image = volume_image(&volume, srgb);
+            assert_eq!(image.texture_descriptor.dimension, TextureDimension::D3);
+            assert_eq!(image.texture_descriptor.format, format);
+            assert_eq!(
+                image.texture_descriptor.size,
+                Extent3d {
+                    width: 4,
+                    height: 2,
+                    depth_or_array_layers: 2,
+                }
+            );
+            assert_eq!(image.texture_descriptor.mip_level_count, 3);
+            assert_eq!(image.data.as_deref(), Some(expected.as_slice()));
+            assert_eq!(
+                image.texture_view_descriptor.unwrap().dimension,
+                Some(bevy::render::render_resource::TextureViewDimension::D3)
             );
         }
     }

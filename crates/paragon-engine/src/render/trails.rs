@@ -4,10 +4,9 @@
 //! - **The ribbon**: one strip of twice the entries' vertices: the edge points in a dynamic stream (+0x1B4), and in a
 //!   static one (+0x1B8) each entry's colour white and its uv (i / (entries - 1), 0) and (i / (entries - 1), 1). The
 //!   head, entry 0, is u 0.
-//! - **Its material**: Weapontrail.mat's Pass 0, VFX0.vsh and VFX0.psh (vfx.rs's sprite family) under DAEmtNorm2SC.sta.
-//!
-//! Not yet: its Pass 1, DistortionWpnTrl.vsh and DistortionGeomVol.psh under Weapontrail.sta, which draws into the
-//! distortion mask (DAOLib dev/FRAME_EFFECTS.md).
+//! - **Its material**: Weapontrail.mat's Pass 0 (`VFX0.vsh` and `VFX0.psh` under `DAEmtNorm2SC.sta`, `vfx.rs`'s sprite
+//!   family) and Pass 1 (`DistortionWpnTrl.vsh` and `DistortionGeomVol.psh` under `Weapontrail.sta`, sampling the 3D
+//!   distortion volume into `DistortionMask` via [`crate::render::distortion_mask::DistortionDraw`]).
 
 use crate::render::dynamic_mesh::{VertexWrite, VertexWrites};
 use crate::render::render_path::AreaLook;
@@ -192,28 +191,29 @@ fn update_trails(
         );
         let ribbon_aabb = bevy::camera::primitives::Aabb::from_min_max(min, max);
         if trail.drawn.is_none() {
-            let Some(material) =
+            let Some(materials) =
                 library.trail_material(&install.0, &definitions.0, &mut assets, &look, &trail.material)
             else {
                 trail.clear();
                 continue;
             };
             let mesh = assets.meshes.add(ribbon_mesh(trail.entries().len()));
-            let ribbon = commands
-                .spawn((
-                    Name::new(format!("weapon trail {}", trail.material)),
-                    TrailRibbon(entity),
-                    Mesh3d(mesh.clone()),
-                    MeshMaterial3d(material),
-                    Transform::IDENTITY,
-                    Visibility::default(),
-                    NoFrustumCulling,
-                    ribbon_aabb,
-                    crate::render::draw_order::SortByBounds,
-                    ChildOf(root),
-                ))
-                .id();
-            trail.drawn = Some((ribbon, mesh));
+            let mut ribbon = commands.spawn((
+                Name::new(format!("weapon trail {}", trail.material)),
+                TrailRibbon(entity),
+                Mesh3d(mesh.clone()),
+                MeshMaterial3d(materials.sprite),
+                Transform::IDENTITY,
+                Visibility::default(),
+                NoFrustumCulling,
+                ribbon_aabb,
+                crate::render::draw_order::SortByBounds,
+                ChildOf(root),
+            ));
+            if let Some(distortion) = materials.distortion {
+                ribbon.insert(crate::render::distortion_mask::DistortionDraw(distortion));
+            }
+            trail.drawn = Some((ribbon.id(), mesh));
         }
         let Some((ribbon, mesh)) = trail.drawn.as_ref() else {
             continue;
@@ -376,5 +376,21 @@ mod tests {
 
         render.run_system_once(extract_ribbons).unwrap();
         assert_eq!(render.resource::<RibbonWrites>().len, 0);
+    }
+
+    #[test]
+    fn ribbon_mesh_layout_satisfies_weapon_trail_distortion_pass() {
+        let mesh = ribbon_mesh(3);
+        let mut layouts = bevy::mesh::MeshVertexBufferLayouts::default();
+        let layout = mesh.get_mesh_vertex_buffer_layout(&mut layouts);
+        let buffer = layout
+            .0
+            .get_layout(&[
+                Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+                Mesh::ATTRIBUTE_UV_0.at_shader_location(1),
+                Mesh::ATTRIBUTE_COLOR.at_shader_location(3),
+            ])
+            .expect("ribbon mesh satisfies DistortionWpnTrl.vsh vertex attributes");
+        assert_eq!(buffer.attributes.len(), 3);
     }
 }

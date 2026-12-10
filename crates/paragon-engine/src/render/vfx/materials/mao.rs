@@ -19,6 +19,7 @@ impl LoadedMao {
             .into_iter()
             .find(|t| t.slot.eq_ignore_ascii_case(slot))
             .map(|t| t.resource)
+            .or_else(|| self.values.get(&slot.to_ascii_lowercase()).cloned())
     }
 
     pub(super) fn float(&self, name: &str, default: f32) -> f32 {
@@ -37,11 +38,21 @@ impl LoadedMao {
     }
 }
 
-/// Reads `<object>.mao` and resolves its material definition pass, shader family names, and merged parameter values.
+/// Reads `<object>.mao` and resolves its material definition's pass 0, shader family names, and merged parameters.
 pub(super) fn load_mao_pass(
     install: &paragon_assets::Index,
     definitions: &paragon_assets::Materials,
     object: &str,
+) -> Result<LoadedMao, String> {
+    load_mao_pass_at(install, definitions, object, 0)
+}
+
+/// Reads `<object>.mao` and resolves its material definition pass `index`, shader family names, and merged parameters.
+pub(super) fn load_mao_pass_at(
+    install: &paragon_assets::Index,
+    definitions: &paragon_assets::Materials,
+    object: &str,
+    index: u32,
 ) -> Result<LoadedMao, String> {
     let mao = install
         .read(&format!("{object}.mao"))
@@ -49,8 +60,8 @@ pub(super) fn load_mao_pass(
         .map_err(|e| format!("{object}.mao: {e}"))?;
     let semantic = mao.semantic();
     let pass = definitions
-        .pass(&mao.material(), &semantic)
-        .map_err(|e| format!("{object}.mao's pass: {e}"))?;
+        .pass_at(&mao.material(), &semantic, index)
+        .map_err(|e| format!("{object}.mao's pass {index}: {e}"))?;
     let values = crate::render::material::parameter_values(&pass.parameters, &mao.parameters(), &[]);
     Ok(LoadedMao {
         mao,

@@ -71,6 +71,21 @@ pub struct Cube {
     pub faces: [Vec<Image>; 6],
 }
 
+/// One mip level of a volume texture: `depth` slices, each `width * height` RGBA8 pixels, laid out slice by slice.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VolumeMip {
+    pub width: u32,
+    pub height: u32,
+    pub depth: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// A three-dimensional (volume) DDS texture's mip chain, largest mip first.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Volume {
+    pub mips: Vec<VolumeMip>,
+}
+
 fn colour_565(packed: u16) -> [u8; 3] {
     let red = ((packed >> 11) & 31) as u8;
     let green = ((packed >> 5) & 63) as u8;
@@ -214,6 +229,7 @@ fn bytes_of(format: u32, plain_bytes: usize, width: u32, height: u32) -> usize {
 struct Header {
     width: u32,
     height: u32,
+    depth: u32,
     count: u32,
     more: u32,
     format: u32,
@@ -229,6 +245,7 @@ impl Header {
         }
         let height = bytes::u32_at(file, 12, "DDS height").unwrap_or(0);
         let width = bytes::u32_at(file, 16, "DDS width").unwrap_or(0);
+        let depth = bytes::u32_at(file, 24, "DDS depth").unwrap_or(0);
         let count = bytes::u32_at(file, 28, "DDS mip count").unwrap_or(0);
         let format = bytes::u32_at(file, 84, "DDS fourcc").unwrap_or(0);
         let bits = bytes::u32_at(file, 88, "DDS bpp").unwrap_or(0);
@@ -250,6 +267,7 @@ impl Header {
         Some(Self {
             width,
             height,
+            depth,
             count,
             more,
             format,
@@ -309,6 +327,14 @@ fn walk_pictures(file: &[u8], header: &Header, mut each: impl FnMut(usize, u32, 
     }
 }
 
+fn decode_slice(data: &[u8], header: &Header, image: &mut Image) -> bool {
+    if header.packed {
+        decode_blocks(data, header.format, image)
+    } else {
+        decode_plain(data, header.plain_bytes, image)
+    }
+}
+
 /// Returns a picture of a DDS file: its largest, or with `side_most` the largest that is no more than that many pixels
 /// a side.
 ///
@@ -331,13 +357,7 @@ pub fn decode(file: &[u8], side_most: u32) -> Option<Image> {
     image
         .rgba
         .resize((image.width as usize) * (image.height as usize) * 4, 0);
-    let data = &file[at..];
-    let ok = if header.packed {
-        decode_blocks(data, header.format, &mut image)
-    } else {
-        decode_plain(data, header.plain_bytes, &mut image)
-    };
-    ok.then_some(image)
+    decode_slice(&file[at..], &header, &mut image).then_some(image)
 }
 
 /// Returns every face of a cube map with each face's pictures.
@@ -383,13 +403,7 @@ pub fn decode_cube(file: &[u8]) -> Option<Cube> {
                 height: h,
                 rgba: vec![0; (w as usize) * (h as usize) * 4],
             };
-            let data = &file[at..];
-            let ok = if header.packed {
-                decode_blocks(data, header.format, &mut image)
-            } else {
-                decode_plain(data, header.plain_bytes, &mut image)
-            };
-            if !ok {
+            if !decode_slice(&file[at..], &header, &mut image) {
                 return None;
             }
             at += bytes_of(header.format, header.plain_bytes, w, h);
@@ -397,6 +411,58 @@ pub fn decode_cube(file: &[u8]) -> Option<Cube> {
         }
     }
     Some(cube)
+}
+
+/// Returns every mip level and depth slice of a volume texture, largest mip first.
+///
+/// Returns `None` for bytes that are not a volume DDS [`decode`]'s formats read, have zero depth, or stop short of
+/// the largest mip.
+pub fn decode_volume(file: &[u8]) -> Option<Volume> {
+    let header = Header::of(file)?;
+    if !header.decodes() || (header.more & VOLUME_FLAG) == 0 || header.depth == 0 || header.depth > SIDE_MOST {
+        return None;
+    }
+    let mut mips = Vec::new();
+    let mut at = PIXELS;
+    let mut width = header.width;
+    let mut height = header.height;
+    let mut depth = header.depth;
+    loop {
+        let slice_bytes = bytes_of(header.format, header.plain_bytes, width, height);
+        let Some(mip_bytes) = slice_bytes.checked_mul(depth as usize) else {
+            break;
+        };
+        if file.len() - at < mip_bytes {
+            break;
+        }
+        let slice_rgba = (width as usize) * (height as usize) * 4;
+        let mut rgba = Vec::with_capacity(slice_rgba * (depth as usize));
+        let mut slice = Image {
+            width,
+            height,
+            rgba: vec![0; slice_rgba],
+        };
+        for _ in 0..depth {
+            if !decode_slice(&file[at..], &header, &mut slice) {
+                return None;
+            }
+            rgba.extend_from_slice(&slice.rgba);
+            at += slice_bytes;
+        }
+        mips.push(VolumeMip {
+            width,
+            height,
+            depth,
+            rgba,
+        });
+        if width.max(height).max(depth) == 1 {
+            break;
+        }
+        width = (width / 2).max(1);
+        height = (height / 2).max(1);
+        depth = (depth / 2).max(1);
+    }
+    (!mips.is_empty()).then_some(Volume { mips })
 }
 
 /// Returns what a DDS file holds, without decoding its pixels.
@@ -595,5 +661,98 @@ mod tests {
         let short = header(4, 4, DXT1, 0, 0);
         assert!(decode(&short, 0).is_none());
         assert_eq!(describe(&short).unwrap().pictures, 0);
+    }
+
+    fn volume_header(width: u32, height: u32, depth: u32, mips: u32, fourcc: u32, bits: u32) -> Vec<u8> {
+        let mut out = header(width, height, fourcc, bits, VOLUME_FLAG);
+        put_u32(&mut out, 24, depth);
+        put_u32(&mut out, 28, mips);
+        out
+    }
+
+    #[test]
+    fn volume_decodes_bgra8_slices_and_mips() {
+        // 4x2x2 BGRA8 + 2x1x1 + 1x1x1 mips: tests non-cubic mip halving, BGRA->RGBA swap, and slice ordering.
+        let mut file = volume_header(4, 2, 2, 3, 0, 32);
+        // Mip 0: 2 slices of 4x2 pixels (BGRA)
+        for slice in 0..2u8 {
+            for px in 0..8u8 {
+                file.extend_from_slice(&[px, slice * 10, 100 + px, 200 + slice]);
+            }
+        }
+        // Mip 1: 1 slice of 2x1 pixels
+        file.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
+        // Mip 2: 1 slice of 1x1 pixel
+        file.extend_from_slice(&[9, 10, 11, 12]);
+
+        let desc = describe(&file).expect("volume desc");
+        assert_eq!(desc.shape, Shape::Volume);
+        assert_eq!(desc.format, "B8G8R8A8");
+
+        let vol = decode_volume(&file).expect("decode_volume");
+        assert_eq!(vol.mips.len(), 3);
+        assert_eq!((vol.mips[0].width, vol.mips[0].height, vol.mips[0].depth), (4, 2, 2));
+        assert_eq!(vol.mips[0].rgba.len(), 4 * 2 * 2 * 4);
+        assert_eq!(&vol.mips[0].rgba[0..4], &[100, 0, 0, 200]);
+        let slice1_start = 4 * 2 * 4;
+        assert_eq!(&vol.mips[0].rgba[slice1_start..slice1_start + 4], &[100, 10, 0, 201]);
+
+        assert_eq!((vol.mips[1].width, vol.mips[1].height, vol.mips[1].depth), (2, 1, 1));
+        assert_eq!(vol.mips[1].rgba, vec![3, 2, 1, 4, 7, 6, 5, 8]);
+
+        assert_eq!((vol.mips[2].width, vol.mips[2].height, vol.mips[2].depth), (1, 1, 1));
+        assert_eq!(vol.mips[2].rgba, vec![11, 10, 9, 12]);
+    }
+
+    #[test]
+    fn volume_decodes_dxt1_slices_and_single_mip_volumes() {
+        // 4x4x2 DXT1 + 2x2x1 + 1x1x1
+        let mut dxt = volume_header(4, 4, 2, 3, DXT1, 0);
+        // Mip 0 slice 0: solid red (0xF800)
+        dxt.extend_from_slice(&0xF800u16.to_le_bytes());
+        dxt.extend_from_slice(&0x001Fu16.to_le_bytes());
+        dxt.extend_from_slice(&0u32.to_le_bytes());
+        // Mip 0 slice 1: solid blue (0x001F, choices all 1 -> 0x55555555)
+        dxt.extend_from_slice(&0xF800u16.to_le_bytes());
+        dxt.extend_from_slice(&0x001Fu16.to_le_bytes());
+        dxt.extend_from_slice(&0x5555_5555u32.to_le_bytes());
+        // Mip 1 (2x2x1, 1 block): solid red
+        dxt.extend_from_slice(&0xF800u16.to_le_bytes());
+        dxt.extend_from_slice(&0x001Fu16.to_le_bytes());
+        dxt.extend_from_slice(&0u32.to_le_bytes());
+        // Mip 2 (1x1x1, 1 block): solid blue
+        dxt.extend_from_slice(&0xF800u16.to_le_bytes());
+        dxt.extend_from_slice(&0x001Fu16.to_le_bytes());
+        dxt.extend_from_slice(&0x5555_5555u32.to_le_bytes());
+
+        let vol = decode_volume(&dxt).expect("dxt volume");
+        assert_eq!(vol.mips.len(), 3);
+        assert_eq!(&vol.mips[0].rgba[0..4], &[255, 0, 0, 255]);
+        assert_eq!(&vol.mips[0].rgba[4 * 4 * 4..4 * 4 * 4 + 4], &[0, 0, 255, 255]);
+        assert_eq!(&vol.mips[1].rgba[0..4], &[255, 0, 0, 255]);
+        assert_eq!(&vol.mips[2].rgba[0..4], &[0, 0, 255, 255]);
+
+        // Single-mip volume with header mip count 0 (like aur_whitevol.dds).
+        let mut single = volume_header(2, 2, 2, 0, 0, 32);
+        single.extend(std::iter::repeat_n(0xFFu8, 2 * 2 * 2 * 4));
+        let vol = decode_volume(&single).expect("single mip volume");
+        assert_eq!(vol.mips.len(), 1);
+        assert_eq!((vol.mips[0].width, vol.mips[0].height, vol.mips[0].depth), (2, 2, 2));
+    }
+
+    #[test]
+    fn volume_rejects_non_volume_zero_depth_or_truncated() {
+        let mut flat = header(2, 2, 0, 32, 0);
+        put_u32(&mut flat, 24, 2);
+        flat.extend(std::iter::repeat_n(0u8, 2 * 2 * 2 * 4));
+        assert!(decode_volume(&flat).is_none());
+
+        let mut zero_depth = volume_header(2, 2, 0, 1, 0, 32);
+        zero_depth.extend(std::iter::repeat_n(0u8, 32));
+        assert!(decode_volume(&zero_depth).is_none());
+
+        let mut truncated = volume_header(2, 2, 2, 1, 0, 32);
+        truncated.extend(std::iter::repeat_n(0u8, 2 * 2 * 2 * 4 - 1));
+        assert!(decode_volume(&truncated).is_none());
     }
 }

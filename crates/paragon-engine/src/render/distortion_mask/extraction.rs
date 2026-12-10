@@ -1,7 +1,7 @@
 //! Snapshot visible distortion meshes and their material values for the render world.
 
 use super::{DaoDistortion, DistortionDraw};
-use crate::render::material::distortion::DaoDistortionParams;
+use crate::render::material::distortion::{DaoDistortionParams, DistortionKind};
 use bevy::camera::primitives::Aabb;
 use bevy::camera::visibility::ViewVisibility;
 use bevy::prelude::*;
@@ -16,7 +16,7 @@ pub(super) struct ExtractedDraw {
     pub(super) params: DaoDistortionParams,
     pub(super) distortion: AssetId<Image>,
     pub(super) modifiers: AssetId<Image>,
-    pub(super) geometry: bool,
+    pub(super) kind: DistortionKind,
 }
 
 #[derive(Resource, Default)]
@@ -52,7 +52,7 @@ pub(super) fn extract_draws(
             params: material.params,
             distortion: material.distortion.id(),
             modifiers: material.modifiers.id(),
-            geometry: material.geometry,
+            kind: material.kind,
         });
     }
 }
