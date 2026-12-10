@@ -5,6 +5,7 @@ use crate::vector::ToCore;
 use bevy::prelude::*;
 use paragon_core::conversation::cutscene as rules;
 use paragon_core::conversation::cutscene::letterbox;
+use paragon_plugin::gui::SharedTree;
 
 /// The fog the cut has on the atmosphere (the latest SetFog's, none once it is gone), given to the renderer as the call
 /// it is in the exe: `ActionSetFog::Update` calls `Graphics::SetFogOverride` (0x005389B0) with its record and `Reset`
@@ -81,10 +82,9 @@ pub(super) fn setup_subtitle(mut commands: Commands) {
     ));
 }
 
-/// The script cutscene's subtitle text read from the rules, where the line shown changed: the cutscene mode's subtitle
-/// (`Cutscene.SubtitleText`), shown whatever the subtitles option says, as the cutscene screen's text field shows it,
-/// the talk table's markup taken (dialogue.rs's plain_line). Some(None) where it did not change ([`show_subtitle`] puts
-/// it on screen); none where the app has no rules' world.
+/// The fallback script cutscene subtitle (`Cutscene.SubtitleText`), filtered by the player's subtitle setting,
+/// with talk table markup handled by `plain_line`. Some(None) where the text did not change ([`show_subtitle`]
+/// puts it on screen); none where the app has no rules' world.
 pub(super) fn subtitle_text(
     world: &World,
     state: Option<Res<paragon_core::conversation::state::ConversationState>>,
@@ -92,14 +92,21 @@ pub(super) fn subtitle_text(
     talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
     real: Option<Res<crate::conversation::dialogue::RealConversation>>,
     install: Res<crate::world::level::Install>,
+    tree: Option<Res<SharedTree>>,
+    mut start_level: Local<Option<i32>>,
     mut shown: Local<Option<u32>>,
     mut tags: Local<Vec<(String, String)>>,
 ) -> Option<Option<String>> {
     let state = state?;
     let script = cutscenes.playing.as_ref().filter(|p| p.line.is_none());
-    let wanted = script
-        .and_then(|_| state.cutscene_mode.subtitle().shown(1))
-        .filter(|_| real.is_none());
+    let wanted = script.filter(|_| real.is_none()).and_then(|_| {
+        let level = tree.and_then(|tree| {
+            let tree = tree.lock();
+            tree.options.loaded().then(|| tree.options.subtitles())
+        });
+        let level = level.unwrap_or_else(|| *start_level.get_or_insert_with(|| crate::ui::options::load().subtitles()));
+        state.cutscene_mode.subtitle().shown(level)
+    });
     if *shown == wanted {
         return Some(None);
     }
@@ -238,6 +245,59 @@ mod tests {
     use paragon_formats::cutscene::Cutscene;
 
     use super::*;
+
+    #[test]
+    fn fallback_subtitles_follow_the_option_and_keep_unvoiced_lines() {
+        use crate::conversation::dialogue::{open_conversation::Dialogue, talks::Talks};
+        use crate::world::level::Install;
+        use paragon_core::conversation::state::ConversationState;
+        use paragon_core::gui::panels::options::Options;
+
+        const LINE: u32 = 34700;
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let talks = Talks::new(install.clone());
+        let tree = SharedTree::default();
+        tree.lock().options = Options::from_texts(Some("[GameOptions]\nSubtitlesLevel=1\n"), None);
+
+        let mut app = App::new();
+        paragon_core::world::World::default().move_into(app.world_mut());
+        app.insert_resource(tree.clone())
+            .insert_resource(Install(install))
+            .insert_resource(talks)
+            .init_resource::<Dialogue>()
+            .init_resource::<Cutscenes>()
+            .add_systems(Startup, setup_subtitle)
+            .add_systems(Update, subtitle_text.pipe(show_subtitle));
+        app.world_mut().resource_mut::<Cutscenes>().playing = Some(play(blank_cut()));
+
+        let set_line = |app: &mut App, voiced| {
+            app.world_mut()
+                .resource_mut::<ConversationState>()
+                .cutscene_mode
+                .subtitle_mut()
+                .set(Some(LINE), voiced);
+        };
+        let shown = |app: &mut App| {
+            app.update();
+            let world = app.world_mut();
+            world
+                .query_filtered::<&Text, With<Subtitle>>()
+                .single(world)
+                .unwrap()
+                .0
+                .clone()
+        };
+
+        set_line(&mut app, true);
+        let line = shown(&mut app);
+        assert!(!line.is_empty(), "voiced text is shown at level 1");
+        tree.lock().options.set("GameOptions.SubtitlesLevel", "0");
+        assert_eq!(shown(&mut app), "", "level 0 clears the displayed voiced line");
+        set_line(&mut app, false);
+        assert_eq!(shown(&mut app), line, "unvoiced text is shown at level 0");
+    }
 
     /// A script world with an area's list current, empty.
     fn area_current() -> paragon_core::world::World {
