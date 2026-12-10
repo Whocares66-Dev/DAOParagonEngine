@@ -2,10 +2,12 @@
 //!
 //! Provides toggleable upgrades exposed natively on the Video tab of Dragon Age's Options menu
 //! (`ModOptionsTab::Video`) and via environment variables (`PARAGON_AO`, `PARAGON_AF`, `PARAGON_RELIEF`,
-//! `PARAGON_BLOOM`, `PARAGON_SHADOWS`, `PARAGON_DOF`, `PARAGON_SMAA`, `PARAGON_SHARPENING`) for live
-//! A/B comparison against the vanilla 2009 passes:
+//! `PARAGON_BLOOM`, `PARAGON_SHADOWS`, `PARAGON_DOF`, `PARAGON_SMAA`, `PARAGON_SHARPENING`,
+//! `PARAGON_SUN_SHAFTS`) for live A/B comparison against the vanilla 2009 passes:
 //! - **Ambient Occlusion (XeGTAO)**: Multi-pass cosine-weighted horizon-based ambient occlusion running
 //!   on the main 3D view's depth buffer (MSAA-compatible) prior to bloom, with emissive protection.
+//! - **Sun Shafts**: Half-resolution radial volumetric sunlight shafts with bilateral depth-aware
+//!   upsampling and Mie forward scattering in linear HDR prior to bloom (MSAA-compatible).
 //! - **Anisotropic Filtering**: Up to 16× anisotropic texture filtering across 2D mipmapped linear
 //!   world/character/terrain textures, applied live on sampler updates.
 //! - **Normal-Map Relief & Specular AA**: Shapes baked lightmaps and per-vertex ambient probes by
@@ -65,6 +67,8 @@ pub const KEY_SHADOWS: &str = "EnhancedShadows";
 pub const KEY_DOF: &str = "EnhancedDof";
 /// Option key for contrast-adaptive sharpening (CAS).
 pub const KEY_SHARPENING: &str = "EnhancedSharpening";
+/// Option key for volumetric sunlight shafts (crepuscular rays).
+pub const KEY_SUN_SHAFTS: &str = "EnhancedSunShafts";
 
 const AO_LABELS: &[&str] = &["Off", "Low", "Medium", "High"];
 const ANISOTROPY_LABELS: &[&str] = &["Off", "2x", "4x", "8x", "16x"];
@@ -72,6 +76,7 @@ const BLOOM_LABELS: &[&str] = &["Vanilla", "Natural", "Highlights"];
 const SHADOW_LABELS: &[&str] = &["Vanilla", "Enhanced (2K)", "Ultra (4K)"];
 const DOF_LABELS: &[&str] = &["Vanilla", "Bokeh", "Gaussian"];
 const SHARPENING_LABELS: &[&str] = &["Off", "Subtle", "Crisp"];
+const SUN_SHAFTS_LABELS: &[&str] = &["Off", "Subtle", "Dramatic"];
 
 /// Screen-space ambient occlusion (XeGTAO) strength and radius preset.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Reflect)]
@@ -233,6 +238,54 @@ impl SharpeningMode {
                 sharpening_strength: 0.65,
                 denoise: true,
             }),
+        }
+    }
+}
+
+/// Volumetric sunlight shafts (screen-space crepuscular rays) intensity preset.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Reflect)]
+pub enum SunShaftsMode {
+    /// Disabled (vanilla lighting without volumetric sunlight shafts).
+    Off,
+    /// Gentle atmospheric sunbeams streaming past towers, arches, and foliage.
+    #[default]
+    Subtle,
+    /// Stronger, more cinematic crepuscular rays with wider reach.
+    Dramatic,
+}
+
+impl SunShaftsMode {
+    pub fn from_choice(index: usize) -> Self {
+        match index {
+            0 => Self::Off,
+            2 => Self::Dramatic,
+            _ => Self::Subtle,
+        }
+    }
+
+    pub fn to_choice(self) -> usize {
+        match self {
+            Self::Off => 0,
+            Self::Subtle => 1,
+            Self::Dramatic => 2,
+        }
+    }
+
+    pub fn parse_env(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "0" | "off" | "false" | "vanilla" => Some(Self::Off),
+            "1" | "on" | "true" | "subtle" | "low" => Some(Self::Subtle),
+            "2" | "dramatic" | "high" => Some(Self::Dramatic),
+            _ => None,
+        }
+    }
+
+    /// `(intensity, decay, max_march_uv, steps)` for the sun shafts pass, or `None` when disabled.
+    pub fn params(self) -> Option<(f32, f32, f32, u32)> {
+        match self {
+            Self::Off => None,
+            Self::Subtle => Some((0.32, 0.955, 0.52, 32)),
+            Self::Dramatic => Some((0.62, 0.970, 0.65, 48)),
         }
     }
 }
@@ -433,6 +486,7 @@ pub struct GraphicsEnhancements {
     pub dof: DofMode,
     pub smaa: bool,
     pub sharpening: SharpeningMode,
+    pub sun_shafts: SunShaftsMode,
     /// Optional manual DoF override that takes precedence over `da_dof` when [`Self::dof`] is not [`DofMode::Vanilla`].
     pub dof_override: Option<DofOverride>,
 }
@@ -448,6 +502,7 @@ impl Default for GraphicsEnhancements {
             dof: DofMode::default(),
             smaa: true,
             sharpening: SharpeningMode::default(),
+            sun_shafts: SunShaftsMode::default(),
             dof_override: None,
         }
     }
@@ -472,6 +527,7 @@ pub(crate) struct EnvOverrides {
     dof: Option<DofMode>,
     smaa: Option<bool>,
     sharpening: Option<SharpeningMode>,
+    sun_shafts: Option<SunShaftsMode>,
 }
 
 impl EnvOverrides {
@@ -487,6 +543,7 @@ impl EnvOverrides {
             sharpening: text("PARAGON_SHARPENING")
                 .as_deref()
                 .and_then(SharpeningMode::parse_env),
+            sun_shafts: text("PARAGON_SUN_SHAFTS").as_deref().and_then(SunShaftsMode::parse_env),
         }
     }
 
@@ -515,6 +572,9 @@ impl EnvOverrides {
         if let Some(sharpening) = self.sharpening {
             target.sharpening = sharpening;
         }
+        if let Some(sun_shafts) = self.sun_shafts {
+            target.sun_shafts = sun_shafts;
+        }
     }
 }
 
@@ -532,7 +592,7 @@ impl Plugin for GraphicsEnhancementsPlugin {
         let mut initial = GraphicsEnhancements::default();
         env_overrides.apply(&mut initial);
         info!(
-            "graphics enhancements: ao={:?}, af={:?}, relief={}, bloom={:?}, shadows={:?}, dof={:?}, smaa={}, cas={:?}",
+            "graphics enhancements: ao={:?}, af={:?}, relief={}, bloom={:?}, shadows={:?}, dof={:?}, smaa={}, cas={:?}, sun_shafts={:?}",
             initial.ao,
             initial.anisotropy,
             initial.relief,
@@ -541,10 +601,12 @@ impl Plugin for GraphicsEnhancementsPlugin {
             initial.dof,
             initial.smaa,
             initial.sharpening,
+            initial.sun_shafts,
         );
         app.register_type::<AoMode>()
             .register_type::<AnisotropyMode>()
             .register_type::<SharpeningMode>()
+            .register_type::<SunShaftsMode>()
             .register_type::<BloomMode>()
             .register_type::<ShadowMode>()
             .register_type::<DofMode>()
@@ -603,6 +665,13 @@ fn register_video_options(registry: Option<ResMut<ModOptionsRegistry>>, enhancem
                 "Ground-truth screen-space ambient occlusion (XeGTAO) for contact shadows and corners.",
                 AO_LABELS.iter().map(|s| (*s).to_owned()).collect(),
                 enhancements.ao.to_choice(),
+            ),
+            ModOptionEntry::choice(
+                KEY_SUN_SHAFTS,
+                "Sun shafts",
+                "Volumetric sunlight shafts streaming through architecture, trees, and terrain in outdoor areas.",
+                SUN_SHAFTS_LABELS.iter().map(|s| (*s).to_owned()).collect(),
+                enhancements.sun_shafts.to_choice(),
             ),
             ModOptionEntry::choice(
                 KEY_ANISOTROPY,
@@ -682,6 +751,9 @@ fn sync_video_options(
     }
     if let Some(choice) = registry.get_choice(GRAPHICS_MOD_ID, KEY_SHARPENING) {
         next.sharpening = SharpeningMode::from_choice(choice);
+    }
+    if let Some(choice) = registry.get_choice(GRAPHICS_MOD_ID, KEY_SUN_SHAFTS) {
+        next.sun_shafts = SunShaftsMode::from_choice(choice);
     }
     if let Some(settings) = settings {
         settings.graphics.enhancements.apply(&mut next);
@@ -1069,6 +1141,16 @@ mod tests {
         assert_eq!(SharpeningMode::parse_env("crisp"), Some(SharpeningMode::Crisp));
         assert_eq!(SharpeningMode::parse_env("nope"), None);
 
+        assert_eq!(SunShaftsMode::parse_env("off"), Some(SunShaftsMode::Off));
+        assert_eq!(SunShaftsMode::parse_env("0"), Some(SunShaftsMode::Off));
+        assert_eq!(SunShaftsMode::parse_env("subtle"), Some(SunShaftsMode::Subtle));
+        assert_eq!(SunShaftsMode::parse_env("1"), Some(SunShaftsMode::Subtle));
+        assert_eq!(SunShaftsMode::parse_env("low"), Some(SunShaftsMode::Subtle));
+        assert_eq!(SunShaftsMode::parse_env("dramatic"), Some(SunShaftsMode::Dramatic));
+        assert_eq!(SunShaftsMode::parse_env("2"), Some(SunShaftsMode::Dramatic));
+        assert_eq!(SunShaftsMode::parse_env("high"), Some(SunShaftsMode::Dramatic));
+        assert_eq!(SunShaftsMode::parse_env("nope"), None);
+
         assert_eq!(parse_bool_env("0"), Some(false));
         assert_eq!(parse_bool_env("vanilla"), Some(false));
         assert_eq!(parse_bool_env("1"), Some(true));
@@ -1214,6 +1296,7 @@ mod tests {
             reg.set_choice(GRAPHICS_MOD_ID, KEY_AO, AoMode::High.to_choice());
             reg.set_choice(GRAPHICS_MOD_ID, KEY_ANISOTROPY, AnisotropyMode::X4.to_choice());
             reg.set_choice(GRAPHICS_MOD_ID, KEY_SHARPENING, SharpeningMode::Off.to_choice());
+            reg.set_choice(GRAPHICS_MOD_ID, KEY_SUN_SHAFTS, SunShaftsMode::Dramatic.to_choice());
             reg.set_bool(GRAPHICS_MOD_ID, KEY_RELIEF, false);
             reg.set_bool(GRAPHICS_MOD_ID, KEY_SMAA, false);
         }
@@ -1223,6 +1306,7 @@ mod tests {
         assert_eq!(enh.ao, AoMode::High);
         assert_eq!(enh.anisotropy, AnisotropyMode::X4);
         assert_eq!(enh.sharpening, SharpeningMode::Off);
+        assert_eq!(enh.sun_shafts, SunShaftsMode::Dramatic);
         assert!(!enh.relief);
         assert!(!enh.smaa);
         assert!(!app.world().entity(cam).contains::<Bloom>());

@@ -1,0 +1,153 @@
+// Volumetric Sunlight Shafts (Screen-Space Crepuscular Rays) running in Core3d after XeGTAO and
+// before HDR bloom.
+//
+// Two passes:
+// 1. `sun_shafts_march`     -> Half-res R16Float (IGN-jittered radial occlusion march toward sun UV)
+// 2. `sun_shafts_composite` -> ViewTarget HDR    (3x3 depth-aware bilateral upsample + Mie/HG phase
+//                                                 boost + additive linear HDR composite)
+
+import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
+
+struct SunShaftsUniform {
+    // x: lens_x = 2 / clip_from_view[0].x
+    // y: lens_y = 2 / clip_from_view[1].y
+    // z: proj_c22 = clip_from_view[2].z
+    // w: proj_c32 = clip_from_view[3].z
+    lens_proj: vec4<f32>,
+    // x: sun_uv.x, y: sun_uv.y, z: aspect_ratio (width / height), w: sky_depth_threshold
+    sun_screen: vec4<f32>,
+    // xyz: unit vector toward sun in +Z-forward view space, w: per-step exponential decay
+    sun_view_decay: vec4<f32>,
+    // rgb: conditioned linear HDR sun color * intensity * visibility, w: max_march_uv
+    color_reach: vec4<f32>,
+    // x: 1.0 / half_width, y: 1.0 / half_height, z: sample step count, w: unused
+    texel_steps: vec4<f32>,
+};
+
+@if(SUN_SHAFTS_MSAA)
+@group(0) @binding(0) var depth_tex: texture_depth_multisampled_2d;
+@else
+@group(0) @binding(0) var depth_tex: texture_depth_2d;
+
+@group(0) @binding(1) var<uniform> u: SunShaftsUniform;
+@group(0) @binding(2) var shaft_tex: texture_2d<f32>;
+@group(0) @binding(3) var shaft_sampler: sampler;
+
+const SHAFTS_SKY_DEPTH: f32 = 10000.0;
+const SHAFTS_HG_G: f32 = 0.72;
+const SHAFTS_BILATERAL_SHARPNESS: f32 = 4.0;
+
+fn raw_depth_at(px: vec2<i32>) -> f32 {
+    let size = vec2<i32>(textureDimensions(depth_tex));
+    let p = clamp(px, vec2<i32>(0), size - vec2<i32>(1));
+    return textureLoad(depth_tex, p, 0);
+}
+
+fn raw_depth_uv(uv: vec2<f32>) -> f32 {
+    let size = vec2<f32>(textureDimensions(depth_tex));
+    let px = vec2<i32>(floor(uv * size));
+    return raw_depth_at(px);
+}
+
+fn linear_depth_from_raw(raw: f32) -> f32 {
+    if (raw <= u.sun_screen.w) {
+        return SHAFTS_SKY_DEPTH;
+    }
+    return u.lens_proj.w / max(raw + u.lens_proj.z, 1e-6);
+}
+
+fn linear_depth_uv(uv: vec2<f32>) -> f32 {
+    return linear_depth_from_raw(raw_depth_uv(uv));
+}
+
+@fragment
+fn sun_shafts_march(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    let uv = in.uv;
+    let sun_uv = u.sun_screen.xy;
+    let aspect = u.sun_screen.z;
+    let sky_threshold = u.sun_screen.w;
+    let decay = u.sun_view_decay.w;
+    let max_march = u.color_reach.w;
+    let steps = i32(u.texel_steps.z);
+
+    let delta = sun_uv - uv;
+    let sun_dist = length(vec2<f32>(delta.x * aspect, delta.y));
+    let outer_fade = 1.0 - smoothstep(0.95, 1.85, sun_dist);
+    if (outer_fade <= 1e-4 || steps <= 0) {
+        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    }
+    let radial = outer_fade / (1.0 + sun_dist * sun_dist * 2.2);
+
+    let uv_dist = length(delta);
+    let march_len = min(uv_dist, max_march);
+    let step_vec = select(
+        vec2<f32>(0.0),
+        delta * (march_len / (uv_dist * f32(steps))),
+        uv_dist > 1e-5,
+    );
+
+    // Jimenez interleaved gradient noise jitter removes radial step banding completely.
+    let pixel = in.position.xy;
+    let jitter = fract(52.9829189 * fract(dot(pixel, vec2<f32>(0.06711056, 0.00583715))));
+
+    var accum = 0.0;
+    var weight_sum = 0.0;
+    var weight = 1.0;
+    for (var i = 0; i < steps; i += 1) {
+        let sample_uv = uv + step_vec * (f32(i) + jitter);
+        let raw = raw_depth_uv(sample_uv);
+        let sky = select(0.0, 1.0, raw <= sky_threshold);
+        accum += sky * weight;
+        weight_sum += weight;
+        weight *= decay;
+    }
+
+    let shaft = (accum / max(weight_sum, 1e-5)) * radial;
+    return vec4<f32>(shaft, 0.0, 0.0, 1.0);
+}
+
+@fragment
+fn sun_shafts_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    let uv = in.uv;
+    let half_texel = u.texel_steps.xy;
+    let center_depth = linear_depth_uv(uv);
+
+    var sum = 0.0;
+    var weight_sum = 0.0;
+    for (var dy = -1; dy <= 1; dy += 1) {
+        for (var dx = -1; dx <= 1; dx += 1) {
+            let offset = vec2<f32>(f32(dx), f32(dy));
+            let tap_uv = clamp(uv + offset * half_texel, vec2<f32>(0.0), vec2<f32>(1.0));
+            let tap_depth = linear_depth_uv(tap_uv);
+            let depth_denom = max(min(center_depth, tap_depth), 0.25);
+            let rel_diff = abs(tap_depth - center_depth) / depth_denom;
+            let spatial_w = exp(-0.5 * dot(offset, offset));
+            let depth_w = exp(-SHAFTS_BILATERAL_SHARPNESS * rel_diff);
+            let w = spatial_w * depth_w;
+            sum += textureSampleLevel(shaft_tex, shaft_sampler, tap_uv, 0.0).r * w;
+            weight_sum += w;
+        }
+    }
+    let shaft = sum / max(weight_sum, 1e-5);
+    if (shaft <= 1e-5) {
+        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    }
+
+    // Physical Mie / Henyey-Greenstein forward-scattering aureole along the true 3D view ray.
+    let view_dir = normalize(vec3<f32>(
+        (uv.x - 0.5) * u.lens_proj.x,
+        (0.5 - uv.y) * u.lens_proj.y,
+        1.0,
+    ));
+    let cos_theta = clamp(dot(view_dir, u.sun_view_decay.xyz), -1.0, 1.0);
+    let g2 = SHAFTS_HG_G * SHAFTS_HG_G;
+    let hg_denom = max(1.0 + g2 - 2.0 * SHAFTS_HG_G * cos_theta, 0.08);
+    let hg = (1.0 - g2) / (hg_denom * sqrt(hg_denom));
+    let phase = 0.45 + 0.55 * saturate(hg / 12.0);
+
+    // Gentle distance attenuation keeps close-up dialogue faces clean while giving distant
+    // architecture, foliage, and sky full atmospheric volume.
+    let depth_factor = mix(0.55, 1.0, smoothstep(1.5, 16.0, center_depth));
+    let rgb = u.color_reach.rgb * (shaft * phase * depth_factor);
+    return vec4<f32>(rgb, 0.0);
+}

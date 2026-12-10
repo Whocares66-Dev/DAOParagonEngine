@@ -27,6 +27,7 @@ mod shader_validation;
 pub mod shadow;
 pub mod sky;
 pub mod state;
+pub(crate) mod sun_shafts;
 pub mod trails;
 pub mod trees;
 pub mod vfx;

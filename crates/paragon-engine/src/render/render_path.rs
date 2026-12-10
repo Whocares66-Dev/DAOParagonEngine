@@ -14,6 +14,8 @@ use bevy::camera::{CameraMainTextureUsages, Hdr};
 use bevy::core_pipeline::prepass::DepthPrepass;
 use bevy::light::ShadowFilteringMethod;
 use bevy::prelude::*;
+use bevy::render::RenderApp;
+use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
 use bevy::render::occlusion_culling::OcclusionCulling;
 use bevy::render::render_resource::TextureUsages;
 use bevy::render::view::{DebandDither, Msaa, Tonemapping};
@@ -25,6 +27,10 @@ impl Plugin for RenderPathPlugin {
         app.add_observer(crate::world::level::live_material::rebind)
             .init_resource::<AreaLight>()
             .init_resource::<AreaLook>()
+            .add_plugins((
+                ExtractResourcePlugin::<AreaLook>::default(),
+                crate::render::sun_shafts::SunShaftsPlugin,
+            ))
             .init_resource::<FogOverride>()
             .init_resource::<AreaLayout>()
             .init_resource::<SkyRedraw>()
@@ -57,9 +63,10 @@ pub struct AreaLight {
 }
 
 /// What a level's layout (`<level>.arl`) says of its look: the sun, the fog, the
-/// sky and the water. In the game's terms: colours in its gamma space, the sun's direction the way its light
-/// travels in the level's space (Z up).
-#[derive(Resource, Clone, Copy, Default, Debug)]
+/// sky and the water. Colours are stored in working linear light (`atmosphere.rs`); the sun's
+/// direction is the way its light travels in the level's space (Z up).
+#[derive(Resource, ExtractResource, Clone, Copy, Default, Debug)]
+#[extract_app(RenderApp)]
 pub struct AreaLook {
     /// The sun on level meshes (direction, the way the light travels, and colour): a chunked area's
     /// alone (LightManager's GetSun 0x004625D0; a room level's is black, lib-agent-2, #78).
