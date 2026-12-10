@@ -557,15 +557,16 @@ fn a_creature_leaving_the_pool_loses_its_party_data() {
 fn the_hero_names_the_party_and_its_background_sets_the_surname() {
     type Stored = &'static [(i32, crate::world::properties::PropertyValue, f32)];
 
-    use crate::game::party::names::{BACKGROUND_DEFAULTS, LAST_NAME_COLUMN, set_hero};
+    use crate::game::party::names::set_hero;
+    use crate::tables::{background_defaults, column_hash};
     use crate::world::properties::definitions::Row;
     use crate::world::properties::property::Kind;
     use crate::world::properties::{BASE, MODIFIER};
     let table = |row| {
         crate::test_support::Fixture::default()
             .tables(crate::test_support::TableRows::default().int_hashed(
-                BACKGROUND_DEFAULTS,
-                LAST_NAME_COLUMN,
+                background_defaults::ID,
+                column_hash("LastName") as i32,
                 row,
                 77,
             ))

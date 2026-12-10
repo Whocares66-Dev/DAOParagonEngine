@@ -61,6 +61,8 @@
 //! `f32` (`GetFloat` over an `f32` column), [`Kind::Bool`] a `bool` (`GetBool` over a `u8` column, true where the byte
 //! is not 0, 0x004EC4D0), [`Kind::Text`] a `String` (`GetString` over a `string` column). A column the exe reads with
 //! another getter than its file's type is read in the exe before it is declared (#169).
+//! `Bool via Float` keeps a port's float lookup and tests it for nonzero. `Int via HashedInt` keeps an integer
+//! lookup by hash. The install test checks the declared storage type in both cases.
 //!
 //! **What a read answers where the cell is absent: the exe's, stated once.** A line says one of:
 //! - `absent V`: every exe reader of the column holds V where its getter answers false, by the value it stored first or
@@ -75,8 +77,8 @@
 //! `GetM2DARowIdFromRowIndex` and `GetM2DAColumns` read a column a script names at run time. They go through
 //! [`by_script`], the only module that takes a column from outside a declaration.
 //!
-//! **The trait under it.** The getters read through the [`Data`] trait's by-name readers, so every fixture that answers
-//! today answers the same; the test fixtures answer a by-name read from a row given by hash by hashing the asked name.
+//! **The trait under it.** The getters use the [`Data`] trait's by-name readers unless the declaration specifies a
+//! hashed lookup. Test fixtures that store columns by hash can also answer by-name reads by hashing the requested name.
 
 use crate::world::game::Data;
 
@@ -86,9 +88,11 @@ const _: () = assert!(column_hash("Value") == GLOBAL_VALUE_COLUMN as u32);
 
 pub mod abi_base;
 pub mod achievements;
+pub mod ambient_anim_patterns;
 pub mod anim_base;
 pub mod apr_base;
 pub mod areadata;
+pub mod background_defaults;
 pub mod bitm_base;
 pub mod by_script;
 pub mod cla_data;
@@ -103,24 +107,47 @@ pub mod item_variations;
 pub mod itemprps;
 pub mod itemstatdefines;
 pub mod itemstats;
+pub mod jobboardplots;
+pub mod jobboards;
 pub mod materialrules;
 pub mod materialtypes;
+pub mod meleering1;
+pub mod meleering2;
+pub mod meleering3;
+pub mod meleering4;
+pub mod meleering5;
+pub mod meleering6;
+pub mod meleering7;
+pub mod meleering8;
+pub mod meleering9;
+pub mod nosynccombatanims;
 pub mod passive_abilities;
 pub mod persistent;
 pub mod placeable_types;
 pub mod post_game_save;
+pub mod prj_base;
 pub mod properties;
+pub mod ranges;
+pub mod spellconjuringspeeds;
+pub mod survival;
+pub mod syncabilityanimations;
 pub mod synccreatureanimations;
+pub mod syncdeathanimations;
+pub mod synclargecreatures1;
+pub mod synclargecreatures2;
+pub mod synclargecreatures3;
+pub mod synclargecreatures4;
+pub mod synclargecreatures5;
 pub mod syncplaceableanimations;
 pub mod ts_material;
+pub mod unsyncdeathanimations;
 
 pub use anim_base::ID as TABLE_ANIMATIONS;
 pub use bitm_base::ID as TABLE_ITEMS;
 pub use effects::ID as TABLE_EFFECTS;
 pub use properties::ID as TABLE_PROPERTIES;
 
-/// `ranges.gda`'s m2da_base id.
-pub const TABLE_RANGES: i32 = 134;
+pub use ranges::ID as TABLE_RANGES;
 /// `HeroicStats`'s m2da_base id (0x007B9E56).
 pub const TABLE_HEROIC: i32 = 269;
 /// `HeroicPartyStats`'s m2da_base id (0x007BA070).
@@ -130,9 +157,11 @@ pub const TABLE_HEROIC_PARTY: i32 = 270;
 pub const ALL: &[&[Column]] = &[
     abi_base::COLUMNS,
     achievements::COLUMNS,
+    ambient_anim_patterns::COLUMNS,
     anim_base::COLUMNS,
     apr_base::COLUMNS,
     areadata::COLUMNS,
+    background_defaults::COLUMNS,
     bitm_base::COLUMNS,
     cla_data::COLUMNS,
     commands::COLUMNS,
@@ -146,16 +175,40 @@ pub const ALL: &[&[Column]] = &[
     itemprps::COLUMNS,
     itemstatdefines::COLUMNS,
     itemstats::COLUMNS,
+    jobboardplots::COLUMNS,
+    jobboards::COLUMNS,
     materialrules::COLUMNS,
     materialtypes::COLUMNS,
+    meleering1::COLUMNS,
+    meleering2::COLUMNS,
+    meleering3::COLUMNS,
+    meleering4::COLUMNS,
+    meleering5::COLUMNS,
+    meleering6::COLUMNS,
+    meleering7::COLUMNS,
+    meleering8::COLUMNS,
+    meleering9::COLUMNS,
+    nosynccombatanims::COLUMNS,
     passive_abilities::COLUMNS,
     persistent::COLUMNS,
     placeable_types::COLUMNS,
     post_game_save::COLUMNS,
+    prj_base::COLUMNS,
     properties::COLUMNS,
+    ranges::COLUMNS,
+    spellconjuringspeeds::COLUMNS,
+    survival::COLUMNS,
+    syncabilityanimations::COLUMNS,
     synccreatureanimations::COLUMNS,
+    syncdeathanimations::COLUMNS,
+    synclargecreatures1::COLUMNS,
+    synclargecreatures2::COLUMNS,
+    synclargecreatures3::COLUMNS,
+    synclargecreatures4::COLUMNS,
+    synclargecreatures5::COLUMNS,
     syncplaceableanimations::COLUMNS,
     ts_material::COLUMNS,
+    unsyncdeathanimations::COLUMNS,
 ];
 
 /// The clip columns of an interaction's table (syncplaceableanimations, synccreatureanimations), as
@@ -309,6 +362,11 @@ pub const fn column_hash(name: &str) -> u32 {
     !crc
 }
 
+/// A combat animation worksheet's row count. A missing table has no rows.
+pub(crate) fn combat_anim_row_count(data: &dyn Data, table: i32) -> i32 {
+    data.m2da_rows(table, "").unwrap_or(0)
+}
+
 /// A table's row ids in index order (`m2da_rows`, then `m2da_row_id` of each index), as the exe's loops over a table's
 /// rows walk them (slot +0x14 the count, then a row by index); none where there is no such table.
 fn row_ids(tables: &dyn Data, table: i32) -> Option<Vec<i32>> {
@@ -333,11 +391,11 @@ macro_rules! table {
         pub const COLUMNS: &[$crate::tables::Column] = &[$($done)*];
     };
     (@columns $file:ident [$($done:tt)*]
-        $(#[$doc:meta])* $getter:ident : $kind:ident $name:literal $($hash:literal)?, absent by reader
+        $(#[$doc:meta])* $getter:ident : $kind:ident $(via $reader:ident)? $name:literal $($hash:literal)?, absent by reader
         $(, not $shipped:ident)?; $($rest:tt)*) => {
         $(#[$doc])*
         pub fn $getter(tables: &dyn $crate::world::game::Data, row: i32) -> Option<$crate::tables::table!(@type $kind)> {
-            $crate::tables::table!(@read $kind tables, $name, row)
+            $crate::tables::table!(@read $kind $(via $reader)? tables, $name, row)
         }
         $(const _: () = assert!($crate::tables::column_hash($name) == $hash);)?
         $crate::tables::table!(@columns $file [$($done)* $crate::tables::Column {
@@ -352,11 +410,11 @@ macro_rules! table {
         },] $($rest)*);
     };
     (@columns $file:ident [$($done:tt)*]
-        $(#[$doc:meta])* $getter:ident : $kind:ident $name:literal $($hash:literal)?, absent $absent:expr
+        $(#[$doc:meta])* $getter:ident : $kind:ident $(via $reader:ident)? $name:literal $($hash:literal)?, absent $absent:expr
         $(, not $shipped:ident)?; $($rest:tt)*) => {
         $(#[$doc])*
         pub fn $getter(tables: &dyn $crate::world::game::Data, row: i32) -> $crate::tables::table!(@type $kind) {
-            $crate::tables::table!(@or $kind $crate::tables::table!(@read $kind tables, $name, row), $absent)
+            $crate::tables::table!(@or $kind $crate::tables::table!(@read $kind $(via $reader)? tables, $name, row), $absent)
         }
         $(const _: () = assert!($crate::tables::column_hash($name) == $hash);)?
         $crate::tables::table!(@columns $file [$($done)* $crate::tables::Column {
@@ -374,6 +432,12 @@ macro_rules! table {
     (@type Float) => { f32 };
     (@type Bool) => { bool };
     (@type Text) => { String };
+    (@read Int via HashedInt $tables:ident, $name:literal, $row:ident) => {
+        $tables.m2da_int_hashed(ID, $crate::tables::column_hash($name) as i32, $row)
+    };
+    (@read Bool via Float $tables:ident, $name:literal, $row:ident) => {
+        $tables.m2da_float(ID, $name, $row, "").map(|v| v != 0.0)
+    };
     (@read Int $tables:ident, $name:literal, $row:ident) => { $tables.m2da_int(ID, $name, $row, "") };
     (@read Float $tables:ident, $name:literal, $row:ident) => { $tables.m2da_float(ID, $name, $row, "") };
     (@read Bool $tables:ident, $name:literal, $row:ident) => { $tables.m2da_int(ID, $name, $row, "").map(|v| v != 0) };

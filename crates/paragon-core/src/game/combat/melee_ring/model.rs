@@ -1,17 +1,14 @@
 use super::{MOST_RINGS, MeleeRings, OFFSET_SHARE, Ring, RingData, rings_of_mut};
-use crate::TABLE_APPEARANCE;
 use crate::game::combat::CreatureData;
 use crate::game::combat::attack::reach;
 use crate::math::Vec3;
+use crate::tables::{apr_base, meleering1};
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::state::object::model_state::ModelState;
 use crate::world::state::object::place::Place as ObjectPlace;
 use crate::world::state::object_table::ObjectId;
 use bevy_ecs::entity::Entity;
-
-/// `meleering1` to `meleering9` are tables 125 to 133 (the dword table at `0x00B230FC`).
-const TABLE_MELEERING: i32 = 124;
 
 /// The bound `MeleeRingOffset` is clamped to, either way (`s_meleeRingOffsetLimit`, the float at `0x00C02204`;
 /// `CreateMeleeRings` 0x006AC346..0x006AC393).
@@ -46,16 +43,15 @@ pub(super) fn build_if_never_built(world: &mut World, tables: &dyn Data, creatur
 /// Ring 0's row (`CreateMeleeRings` 0x006AC2A0): the creature's personal space and its appearance row's ring columns.
 fn ring_data(world: &World, tables: &dyn Data, object: u32) -> RingData {
     let appearance = world.model_state(object).map_or(0, |o| o.appearance);
-    let float = |column: &str| tables.m2da_float(TABLE_APPEARANCE, column, appearance, "");
     // `CreateMeleeRings` (0x006AC2A0) reads ring 0's columns into zeroed locals (0x006AC2D8..0x006AC2F4), so a missing
     // one is 0; the offset is clamped to the limit either way (0x006AC346..0x006AC393), then scaled (0x006AC39E) and
     // stored at +0x24.
     RingData {
         space: reach::per_space_of(tables, appearance),
-        offset: float("MeleeRingOffset").unwrap_or(0.0).clamp(-MOST_OFFSET, MOST_OFFSET) * OFFSET_SHARE,
-        start: float("MeleeRingDisabledStart").unwrap_or(0.0),
-        end: float("MeleeRingDisabledEnd").unwrap_or(0.0),
-        always: float("MeleeRingUpdateAlways").is_some_and(|v| v != 0.0),
+        offset: apr_base::melee_ring_offset(tables, appearance).clamp(-MOST_OFFSET, MOST_OFFSET) * OFFSET_SHARE,
+        start: apr_base::melee_ring_disabled_start(tables, appearance),
+        end: apr_base::melee_ring_disabled_end(tables, appearance),
+        always: apr_base::melee_ring_update_always(tables, appearance),
         crust: 0,
     }
 }
@@ -78,24 +74,20 @@ fn build_rings(world: &World, tables: &dyn Data, object: u32) -> Vec<Ring> {
     let mut count = 1;
     let appearance = world.model_state(object).map_or(0, |o| o.appearance);
     let mut last = RingData { offset: 0.0, ..first };
-    for n in 1..=MOST_RINGS {
-        let table = TABLE_MELEERING + n;
-        if tables.m2da_rows(table, "").is_none() {
+    for (table, read) in meleering1::RINGS {
+        if !meleering1::present(tables, table) {
             continue;
         }
-        let Some(crust) = tables.m2da_int(table, "CrustID", appearance, "") else {
+        let Some(row) = read(tables, appearance) else {
             break;
         };
-        let float = |column: &str, kept: f32| tables.m2da_float(table, column, appearance, "").unwrap_or(kept);
         last = RingData {
-            space: float("Radius", last.space),
+            space: row.radius.unwrap_or(last.space),
             offset: 0.0,
-            start: float("MeleeRingDisabledStart", last.start),
-            end: float("MeleeRingDisabledEnd", last.end),
-            always: tables
-                .m2da_float(table, "MeleeRingUpdateAlways", appearance, "")
-                .map_or(last.always, |v| v != 0.0),
-            crust,
+            start: row.disabled_start.unwrap_or(last.start),
+            end: row.disabled_end.unwrap_or(last.end),
+            always: row.update_always.unwrap_or(last.always),
+            crust: row.crust,
         };
         rows[count] = last;
         count += 1;

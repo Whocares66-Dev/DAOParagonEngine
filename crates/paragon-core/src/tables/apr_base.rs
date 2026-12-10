@@ -3,9 +3,9 @@
 use super::table;
 
 table! { apr_base = 2 {
-    /// The appearance's combat animation tree; empty where absent, which names no humanoid's tree
-    /// (`CCCreature::HasRangedWeapon` 0x006A2AD0 at 0x006A2ADE, the weapon style's recompute 0x006B8D40).
-    combat_model_tree: Text "CombatModelTree" 0xDE80B418, absent "";
+    /// The appearance's combat animation tree. DeathblowStart (0x00745E10) checks the name
+    /// when present. HasRangedWeapon (0x006A2ADE) reads into an empty string.
+    combat_model_tree: Text "CombatModelTree" 0xDE80B418, absent by reader;
     /// The appearance's restriction groups, a mask an ability's `Condition_AppGroup` must share a bit with
     /// (`ForScript_CanUseConditionedAbility` 0x0071C310 through `CCCreatureAppearance::GetRestrictionGroup` 0x0071A210,
     /// the appearance cache's entry at +0x9C); 0 where absent, no group.
@@ -52,4 +52,22 @@ table! { apr_base = 2 {
     /// +0xA4 (0x0074A2F0), which `AppearanceEntry::Load` 0x00748370, the column's one exe reader, leaves where the cell
     /// is absent.
     bump_level: Int "BumpLevel" 0x744DFB70, absent 100;
+    /// The creature's own effect flags (0x006A9000), 0 where absent.
+    default_effect_flags: Int "DefaultEffectFlags" 0x88D2A3E7, absent 0;
+    /// GetSyncTreeName (0x006A51C0) lends no tree when the name is missing or empty.
+    override_tree: Text "OverrideTree" 0xD56E6E09, absent by reader;
+    /// CreateMeleeRings (0x006AC2A0) reads the first ring's offset into a zeroed local.
+    melee_ring_offset: Float "MeleeRingOffset" 0xED58B0C9, absent 0.0;
+    /// CreateMeleeRings (0x006AC2A0) starts the first ring's disabled arc at 0 where absent.
+    melee_ring_disabled_start: Float "MeleeRingDisabledStart" 0x6B668B36, absent 0.0;
+    /// CreateMeleeRings (0x006AC2A0) ends the first ring's disabled arc at 0 where absent.
+    melee_ring_disabled_end: Float "MeleeRingDisabledEnd" 0x126D9F8A, absent 0.0;
+    /// CreateMeleeRings (0x006AC2A0) starts with the first ring's update flag clear.
+    melee_ring_update_always: Bool via Float "MeleeRingUpdateAlways" 0x7ACD13EE, absent false;
+    /// DeathblowStart (0x00745E10) requires a neck model for the parts-based animation.
+    neck_model: Text "Neck_Model" 0xDC9C928D, absent "";
+    /// DeathblowStart (0x00745E10) refuses a nonhumanoid target where the cell is missing.
+    valid_death_blows: Int "ValidDeathBlows" 0x8A442AFE, absent -1;
+    /// SizeFromAprBase (0x00748A40) presets 0.6. GetBodyBagPersonalSpace (0x0074CC30) presets 0.0.
+    per_space: Float "PerSpace" 0xB04DB298, absent by reader;
 } }

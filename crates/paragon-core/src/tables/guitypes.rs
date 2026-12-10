@@ -7,4 +7,6 @@ table! { guitypes = 111 {
     /// The animation tree an ability of the kind asks for; empty where absent (`CCCreatureStats::AddAbility` 0x0071EAC0
     /// reads it into an empty string, 0x0071EBB0..0x0071EBC8).
     blend_tree: Text "BlendTree" 0x70F463FA, absent "";
+    /// GuiAbilityRecords::Find (0x0062C730) requires the cell. The availability check treats absence as false.
+    combat_training: Bool "CombatTraining" 0x9C01305E, absent by reader;
 } }

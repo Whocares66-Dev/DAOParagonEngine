@@ -11,12 +11,14 @@
 //! row's, equal it, or are set where the row's is 0; a key's rows come in the order of the rows' own packed keys, the
 //! table's order within one.
 
+use crate::tables::{combat_anim_row_count, syncdeathanimations};
 use crate::world::game::Data;
 use std::collections::BTreeMap;
 
-/// The column names of a table's three key fields, as `Load` (0x00A3B240) is handed their ids: the first, the second
+/// The column getters of a table's three key fields, as `Load` (0x00A3B240) is handed their ids: the first, the second
 /// and the third field's, each in its packing order.
-pub type Columns<'a> = [&'a [&'a str]; 3];
+pub type ReadColumn = fn(&dyn Data, i32) -> Option<i32>;
+pub type Columns<'a> = [&'a [ReadColumn]; 3];
 
 /// A combat animation table as `CombatAnimTable::Load` (0x00A3B240) leaves it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -46,10 +48,10 @@ fn column_bit_width(bits: u32) -> u32 {
 /// A column's values ORed as `GetColumnBitWidth` (0x00A3A260) gathers them: for each number from 0 up to the table's
 /// row count (the row 0 too, which `Load` files under no key), the cell of the row with that ID where the table's
 /// getter reads it (`GetIntByRowId`, the `OR` only on its true answer), whatever the row's other columns do.
-fn column_bits(data: &dyn Data, table: i32, column: &str) -> u32 {
-    let count = data.m2da_rows(table, "").unwrap_or(0);
+fn column_bits(data: &dyn Data, table: i32, column: ReadColumn) -> u32 {
+    let count = combat_anim_row_count(data, table);
     (0..count)
-        .filter_map(|row| data.m2da_int(table, column, row, ""))
+        .filter_map(|row| column(data, row))
         .fold(0, |bits, value| bits | value as u32)
 }
 
@@ -62,10 +64,10 @@ fn column_bits(data: &dyn Data, table: i32, column: &str) -> u32 {
 /// Left: the exe clears the value's slot before each call (0x00A3AF25) and appends it whatever the getter answers, so a
 /// column the getter fails adds a 0 while the function answers false; `Load` drops the row on that answer (0x00A3B3B7)
 /// before any value is used, so here there are no values at all.
-pub fn read_row_columns(data: &dyn Data, table: i32, row: i32, columns: &[&str]) -> Option<Vec<u32>> {
+pub fn read_row_columns(data: &dyn Data, row: i32, columns: &[ReadColumn]) -> Option<Vec<u32>> {
     columns
         .iter()
-        .map(|name| data.m2da_int(table, name, row, "").map(|v| v as u32))
+        .map(|column| column(data, row).map(|v| v as u32))
         .collect()
 }
 
@@ -84,12 +86,12 @@ impl CombatAnimTable {
         let widths = columns.map(|field| {
             field
                 .iter()
-                .map(|column| column_bit_width(column_bits(data, table, column)))
+                .map(|column| column_bit_width(column_bits(data, table, *column)))
                 .collect()
         });
-        let count = data.m2da_rows(table, "").unwrap_or(0);
+        let count = combat_anim_row_count(data, table);
         let rows = (1..count).filter_map(|row| {
-            let [first, second, third] = columns.map(|field| read_row_columns(data, table, row, field));
+            let [first, second, third] = columns.map(|field| read_row_columns(data, row, field));
             Some((row, [first?, second?, third?]))
         });
         Self::filed(widths, rows)
@@ -243,9 +245,13 @@ impl CombatAnimTable {
 /// that order, the third Partsbased (0x79D3E5B1). `Commands::DeathblowStart` (0x00745E10) fills its three lists the
 /// same way round.
 const DEATHBLOW_COLUMNS: Columns<'static> = [
-    &["PiercingType"],
-    &["Position", "Appearance", "WeaponWield"],
-    &["Partsbased"],
+    &[syncdeathanimations::piercing_type],
+    &[
+        syncdeathanimations::position,
+        syncdeathanimations::appearance,
+        syncdeathanimations::weapon_wield,
+    ],
+    &[syncdeathanimations::partsbased],
 ];
 
 /// The command handler's deathblow table (`CSCommandHandler`'s `combatAnimTable`, loaded by `Initialize` 0x00747480
@@ -263,15 +269,16 @@ impl crate::world::World {
 
 impl DeathblowAnimTable {
     /// The table, read from `data` the first time it is asked for.
-    pub fn table(&mut self, data: &dyn Data, table: i32) -> &CombatAnimTable {
+    pub fn table(&mut self, data: &dyn Data) -> &CombatAnimTable {
         self.0
-            .get_or_insert_with(|| CombatAnimTable::load(data, table, DEATHBLOW_COLUMNS))
+            .get_or_insert_with(|| CombatAnimTable::load(data, syncdeathanimations::ID, DEATHBLOW_COLUMNS))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tables::nosynccombatanims;
 
     /// A row of one-column first and second fields and no third, as table 104's swings: (ID, [first], [second], []).
     fn swing(id: i32, first: u32, second: u32) -> (i32, [Vec<u32>; 3]) {
@@ -315,7 +322,11 @@ mod tests {
     }
 
     /// Table 104's key columns (`CSSubActionHandler::Initialize` 0x007AB8D0): WeaponWield, AttackerResult, none.
-    const SWING: Columns<'static> = [&["WeaponWield"], &["AttackerResult"], &[]];
+    const SWING: Columns<'static> = [
+        &[nosynccombatanims::weapon_wield],
+        &[nosynccombatanims::attacker_result],
+        &[],
+    ];
     /// Fixture: the swings' table id.
     const TABLE: i32 = 104;
 
@@ -383,14 +394,25 @@ mod tests {
     #[test]
     fn read_row_columns_0x00a3aef0_reads_all_or_nothing() {
         let data = crate::test_support::TableRows::default()
-            .int(TABLE, "A", 1, 2)
-            .int(TABLE, "B", 1, -1)
+            .int(TABLE, "WeaponWield", 1, 2)
+            .int(TABLE, "AttackerResult", 1, -1)
             .ids(TABLE, &[0, 1]);
         assert_eq!(
-            read_row_columns(&data, TABLE, 1, &["B", "A"]),
+            read_row_columns(
+                &data,
+                1,
+                &[nosynccombatanims::attacker_result, nosynccombatanims::weapon_wield]
+            ),
             Some(vec![0xFFFF_FFFF, 2])
         );
-        assert_eq!(read_row_columns(&data, TABLE, 1, &["A", "C"]), None);
-        assert_eq!(read_row_columns(&data, TABLE, 1, &[]), Some(Vec::new()));
+        assert_eq!(
+            read_row_columns(
+                &data,
+                1,
+                &[nosynccombatanims::weapon_wield, syncdeathanimations::position]
+            ),
+            None
+        );
+        assert_eq!(read_row_columns(&data, 1, &[]), Some(Vec::new()));
     }
 }

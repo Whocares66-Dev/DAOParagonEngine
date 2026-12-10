@@ -20,7 +20,7 @@
 //! (0x00A64880) and the counter `s_nextEffectId` (0x00C1CF10).
 
 use crate::game::data_arrays::DataArrays;
-use crate::tables::TABLE_EFFECTS;
+use crate::tables::effects;
 use crate::world::World;
 
 use super::visuals::Visual;
@@ -259,11 +259,14 @@ pub(crate) fn new_effect(world: &mut World, tables: &dyn Data, kind: i32, creato
         running.last_id = following(running.last_id);
         running.last_id
     };
-    let row = |column: &str| tables.m2da_int(TABLE_EFFECTS, column, kind, "").unwrap_or(0);
     let (flags, animation, priority) = if kind <= LAST_NATIVE {
         (0, 0, 0)
     } else {
-        (row("Flags"), row("Animation"), row("Priority"))
+        (
+            effects::flags(tables, kind),
+            effects::animation(tables, kind),
+            effects::priority(tables, kind),
+        )
     };
     EffectData {
         id,

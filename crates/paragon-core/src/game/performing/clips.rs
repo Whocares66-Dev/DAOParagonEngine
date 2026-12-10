@@ -4,6 +4,7 @@ use super::reactions::{EVADE_V1, EVADE_V2};
 use crate::animation::trees::TreeSet;
 use crate::game::swing::{AIM, AIM_LOOP, FIRE, WITHDRAW};
 use crate::math::TOLERANCE;
+use crate::tables::anim_base;
 use crate::world::game::Data;
 use std::collections::{HashMap, HashSet};
 
@@ -193,17 +194,13 @@ impl<N: Copy> ClipCache<N> {
 /// Left: the exe reaches its table store through the global at 0x00C1D090 (0x005CA670) and `FindTable` (0x004DF580)
 /// loads the worksheet on its first use; here the tables are the host's `Data`.
 pub fn disables_look_at(data: &dyn Data, row: i32) -> bool {
-    row != 0
-        && data
-            .m2da_int(crate::tables::anim_base::ID, "DisableLookAt", row, "")
-            .is_some_and(|v| v != 0)
+    row != 0 && anim_base::disable_look_at(data, row)
 }
 
 /// A row's TransitionTo (the next clip, AnimBase +0x140 when the creature's trees have the row, 0x00A5FCC0); 0 for
 /// none.
 pub fn row_transition(data: &dyn Data, row: i32) -> i32 {
-    data.m2da_int(crate::tables::anim_base::ID, "TransitionTo", row, "")
-        .unwrap_or(0)
+    anim_base::transition_to(data, row)
 }
 
 /// The play call's blend code for a fade over a fifth of the step (the float at 0x00AFF63C).

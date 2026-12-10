@@ -8,7 +8,7 @@ use super::super::visuals::{self, VisualApplied};
 use super::super::{DURATION_DEATH, DURATION_TEMPORARY, EffectData, EffectList, TYPE_UPKEEP};
 use super::{Applied, Applying, CAMERA_FOLLOWS_MARK, EngineType, Notify, is_lone_simulated_death, raise_effect_event};
 use crate::game::Game;
-use crate::tables::TABLE_EFFECTS;
+use crate::tables::effects;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
@@ -101,9 +101,7 @@ pub(in crate::game::effects) fn apply_effect(
 /// effect is marked so that its removal takes the holder off again (0x007A0EA4 to 0x007A0EE3, before the type's own
 /// step and whether or not the holder is active).
 fn follow_with_camera(world: &mut World, tables: &dyn Data, holder: u32, e: &mut EffectData) {
-    let follows = tables
-        .m2da_int(TABLE_EFFECTS, "CameraFollow", e.kind, "")
-        .is_some_and(|f| f != 0);
+    let follows = effects::camera_follow(tables, e.kind);
     if follows {
         world.interface_mut().camera_followed.push(holder);
         e.engine.set(CAMERA_FOLLOWS_MARK, 1);

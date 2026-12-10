@@ -78,6 +78,7 @@ const SETS: i32 = 2;
 
 /// The ids of bitm_base and materialtypes by the names other areas know them: each is its declaration's
 /// ([`crate::tables`]).
+#[cfg(test)]
 pub(crate) use crate::tables::bitm_base::ID as BITM_BASE;
 pub use crate::tables::materialtypes::ID as MATERIAL_TYPES;
 

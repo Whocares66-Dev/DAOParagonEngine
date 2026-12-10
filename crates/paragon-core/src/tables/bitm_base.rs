@@ -71,4 +71,6 @@ table! { bitm_base = 6 {
     /// Whether a held item lets a mode's blend tree play, 1 where it does; 1 where absent: `Engine_SetModalAbilityGUI`
     /// 0x0071DA90 stores 1 in each hand's out before its read, and an empty hand counts as 1.
     modalability_blend_tree: Int "ModalabilityBlendTree" 0x074DC804, absent 1;
+    /// The item property VFX application permits the visual where the flag is absent.
+    suppress_property_vfx: Bool "SuppressPropertyVFX" 0x6E6F65B3, absent false;
 } }

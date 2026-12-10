@@ -1,9 +1,10 @@
 //! Projectile row data and straight-flight prediction.
 
+use crate::tables::prj_base;
 use crate::world::game::Data;
 
 /// prj_base's, which the hosts read rows of too.
-pub const TABLE_PROJECTILES: i32 = 1006;
+pub use prj_base::ID as TABLE_PROJECTILES;
 
 /// The frame the flight PREDICTIONS ([`Flight::seconds_to`]) step at, 60 Hz. The engine steps by its
 /// own frame's `dt` (`CProjectile::UpdateFlying`, 0x007E9170), and Paragon's ability projectiles do too (scripting.rs,
@@ -58,20 +59,15 @@ impl Flight {
         if projectile <= 0 {
             return None;
         }
-        let float = |c: &str| data.m2da_float(TABLE_PROJECTILES, c, projectile, "");
-        let flag = |c: &str| {
-            data.m2da_int(TABLE_PROJECTILES, c, projectile, "")
-                .is_some_and(|s| s != 0)
-        };
         Some(Self {
-            initial: float("InitialSpeed")?,
-            acceleration: float("Acceleration").unwrap_or(0.0),
-            min: float("MinSpeed").unwrap_or(0.0),
-            top: float("TopSpeed").unwrap_or(0.0),
-            simulation: flag("Simulation"),
-            mass: float("Mass").unwrap_or(0.0),
-            static_collisions: flag("StaticCollisions"),
-            dynamic_collisions: flag("DynamicCollisions"),
+            initial: prj_base::initial_speed(data, projectile)?,
+            acceleration: prj_base::acceleration(data, projectile),
+            min: prj_base::min_speed(data, projectile),
+            top: prj_base::top_speed(data, projectile),
+            simulation: prj_base::simulation(data, projectile),
+            mass: prj_base::mass(data, projectile),
+            static_collisions: prj_base::static_collisions(data, projectile),
+            dynamic_collisions: prj_base::dynamic_collisions(data, projectile),
             length: data.projectile_length(projectile).unwrap_or(0.0),
             width: data.projectile_width(projectile).unwrap_or(0.0),
         })

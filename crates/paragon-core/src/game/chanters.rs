@@ -25,9 +25,10 @@ mod operations;
 pub use board::{ChanterBoard, ChanterBoardKept, ChanterEntry};
 pub use operations::{accept_chanters_quest, build_chanter_board, clear_chanter_board, show_chanters};
 
+pub(crate) use crate::tables::jobboardplots::ID as JOB_BOARD_PLOTS;
 /// `jobboards` and `jobboardplots` (m2da_base's ids).
-const JOB_BOARDS: i32 = 115;
-pub(crate) const JOB_BOARD_PLOTS: i32 = 116;
+#[cfg(test)]
+use crate::tables::jobboards::ID as JOB_BOARDS;
 
 #[cfg(test)]
 mod build_tests;

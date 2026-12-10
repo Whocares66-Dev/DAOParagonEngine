@@ -1,12 +1,12 @@
 //! A use's target, approach, facing and weapon stance.
 
-use crate::TABLE_ABILITIES;
 use crate::game::combat::attack::line_of_sight;
 use crate::game::effects::queries;
 use crate::game::party::membership;
 use crate::game::{Game, combat, items};
 use crate::math::Vec3;
 use crate::scripting::value::OBJECT_INVALID;
+use crate::tables::abi_base;
 use crate::world::World;
 use crate::world::game::Data;
 
@@ -134,12 +134,11 @@ const STAFF: i32 = 5;
 /// whatever its row says; any other hand, or none, takes abi_base's `AutoDraw` (1 draws, 2 sheathes: `0x007A4F90`,
 /// where anything but 2 draws).
 pub fn ability_stance(world: &World, data: &dyn Data, caster: u32, ability: i32) -> Option<bool> {
-    let int = |column: &str| data.m2da_int(TABLE_ABILITIES, column, ability, "").unwrap_or(0);
     let (main, _, _) = items::hand_types(world, data, caster);
     let mode = if main == STAFF {
-        i32::from(int("AbilityType") == crate::game::abilities::held::SPELL)
+        i32::from(abi_base::ability_type(data, ability) == Some(crate::game::abilities::held::SPELL))
     } else {
-        int("AutoDraw")
+        abi_base::auto_draw(data, ability)
     };
     match mode {
         0 => None,

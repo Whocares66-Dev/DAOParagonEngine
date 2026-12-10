@@ -28,6 +28,7 @@ use super::manager::{EffectFilter, Test};
 use super::{DURATION_EQUIPPED, DURATION_PERMANENT, TYPE_VISUAL_EFFECT};
 use crate::game::Game;
 use crate::scripting::value::OBJECT_INVALID;
+use crate::tables::bitm_base;
 use crate::world::World;
 
 /// The `itemprps` id an item holds as its shown property visual when it has none (`CCItem::InitDefaults` 0x00752E90).
@@ -35,8 +36,6 @@ pub(crate) const NO_PROPERTY_VFX: i32 = 200_000;
 
 /// itemprps: the type of a property (1 passive, 2 on hit).
 const IP_ON_HIT: i32 = 2;
-/// bitm_base's `SuppressPropertyVFX` (0x6E6F65B3), the base item's.
-const COLUMN_SUPPRESS: &str = "SuppressPropertyVFX";
 
 /// `CCItem::SetPropertyVfxId` (0x007536C0): the id of a property's visual effect at its index; an index past the list
 /// writes the exe's shared default and changes nothing.
@@ -120,11 +119,7 @@ pub(crate) fn apply_property_vfx(game: &mut Game<'_>, item: u32, outer: u32, ind
         return;
     }
     let (base, shown_power) = (o.base_item, o.property_vfx.power);
-    let suppressed = game
-        .tables
-        .m2da_int(crate::game::items::BITM_BASE, COLUMN_SUPPRESS, base, "")
-        .unwrap_or(0)
-        != 0;
+    let suppressed = bitm_base::suppress_property_vfx(game.tables, base);
     if power < shown_power || suppressed {
         set_property_vfx_id(game.world, item, index, -1);
         return;

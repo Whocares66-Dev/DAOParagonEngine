@@ -1,5 +1,6 @@
-use super::{ChanterBoard, JOB_BOARD_PLOTS, JOB_BOARDS};
+use super::ChanterBoard;
 use crate::game::Game;
+use crate::tables::{jobboardplots, jobboards};
 use crate::world::World;
 use crate::world::plots::flags::set_plot_flag;
 
@@ -15,14 +16,14 @@ pub fn build_chanter_board(game: &mut Game<'_>, id: i32) -> ChanterBoard {
     };
     let data = game.tables;
     let (Some(label), Some(texture), Some(header)) = (
-        data.m2da_string(JOB_BOARDS, "Label", id, ""),
-        data.m2da_string(JOB_BOARDS, "Texture", id, ""),
-        data.m2da_int(JOB_BOARDS, "HeaderStrID", id, ""),
+        jobboards::label(data, id),
+        jobboards::texture(data, id),
+        jobboards::header_str_id(data, id),
     ) else {
         return board;
     };
     // Without `jobboardplots` the board keeps no header or texture either (0x006F47E4 jumps past both).
-    let Some(rows) = data.m2da_rows(JOB_BOARD_PLOTS, "") else {
+    let Some(rows) = jobboardplots::row_count(data) else {
         return board;
     };
     // A zero HeaderStrID: L"?" and the Label (0x004C35F0 at 0x006F4808; the concatenation is [I]).
@@ -35,14 +36,14 @@ pub fn build_chanter_board(game: &mut Game<'_>, id: i32) -> ChanterBoard {
     board.texture = texture;
     for index in 0..rows {
         // The row's ID is 0 where the table gives none (zeroed at 0x006F48E5 before the read at 0x006F48ED).
-        let row = data.m2da_row_id(JOB_BOARD_PLOTS, index, "").unwrap_or(0);
-        if data.m2da_int(JOB_BOARD_PLOTS, "BoardID", row, "") != Some(id) {
+        let row = jobboardplots::row_id(data, index);
+        if jobboardplots::board_id(data, row) != Some(id) {
             continue;
         }
         let (Some(visible), Some(accepted_flag), Some(plot_ref)) = (
-            data.m2da_int(JOB_BOARD_PLOTS, "VisibleFlag", row, ""),
-            data.m2da_int(JOB_BOARD_PLOTS, "AcceptedFlag", row, ""),
-            data.m2da_string(JOB_BOARD_PLOTS, "PlotRef", row, ""),
+            jobboardplots::visible_flag(data, row),
+            jobboardplots::accepted_flag(data, row),
+            jobboardplots::plot_ref(data, row),
         ) else {
             continue;
         };

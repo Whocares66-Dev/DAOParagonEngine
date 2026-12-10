@@ -45,7 +45,7 @@ pub(crate) const ATTACK_SWING: i32 = 107;
 pub(crate) const NO_LIST_ANSWER: i32 = 0;
 
 /// The table `CombatAnimTable::Load` is given for the swings (`CSSubActionHandler::Initialize`: `push 0x68`).
-pub(crate) const SWING_TABLE: i32 = 104;
+pub(crate) use crate::tables::nosynccombatanims::ID as SWING_TABLE;
 
 /// What every step of an attack reads of its command, as `Commands::AttackStart` (0x00742FD0) set it on each
 /// sub-action's data: the target (object 0 of each), the approach chosen once (0x00743057: the ranged one's range,

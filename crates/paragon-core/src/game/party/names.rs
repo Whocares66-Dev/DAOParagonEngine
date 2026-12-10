@@ -2,14 +2,9 @@
 //! dog's (`CCParty` +0x454, +0x470, +0x48C; `GetFirstNameString` 0x0062ECA0, `GetLastNameString` 0x0062ECB0,
 //! `GetFullNameString` 0x0062ECC0, `GetDogNameString` 0x0062ED50), set by `CCParty::SetHero` (0x00630240).
 
+use crate::tables::background_defaults;
 use crate::world::World;
 use crate::world::game::Data;
-
-/// The talk-table id of the table `background_defaults` (the scripts' 1001, DAOLib dev/script_commands/item_prop.md,
-/// `GetBackgroundDefaultsIndex`) and the hashed `LastName` column (`CRC32_UTF16LE("lastname")`) `SetHero` reads the
-/// hero's surname from (DAOLib dev/LAST_NAME_TOKEN.md, issue #328).
-pub(crate) const BACKGROUND_DEFAULTS: i32 = 1001;
-pub(crate) const LAST_NAME_COLUMN: i32 = 0x1873_D3E9;
 
 /// The party's names: the hero's first and last name (`CCParty` +0x454, +0x470) and the dog's (+0x48C).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -55,9 +50,7 @@ pub fn set_hero(world: &mut World, tables: &dyn Data, hero: u32) {
         background_defaults_index(world, hero)
     };
     // The text is assigned whatever it is, an empty one too (0x00630347).
-    let last = tables
-        .m2da_int_hashed(BACKGROUND_DEFAULTS, LAST_NAME_COLUMN, row)
-        .map(|text| tables.string(text).unwrap_or_default());
+    let last = background_defaults::last_name(tables, row).map(|text| tables.string(text).unwrap_or_default());
     let names = &mut world.party_state_mut().names;
     names.first = first;
     if let Some(last) = last {

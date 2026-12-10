@@ -44,6 +44,7 @@ use crate::game::commands::{CommandData, DEATHBLOW};
 use crate::game::effects::death;
 use crate::game::effects::sync_pair;
 use crate::game::sync;
+use crate::tables::syncabilityanimations;
 use crate::world::World;
 use crate::world::game::Data;
 
@@ -123,7 +124,7 @@ impl World {
 
 /// The column `SyncAlign::SetDwarfOffsetFromTable` (0x007C1600) reads, hash 0xE639A8C5: "DwarfOffset" of the sync
 /// tables.
-pub const COLUMN_DWARF_OFFSET: &str = "DwarfOffset";
+pub use syncabilityanimations::DWARF_OFFSET as COLUMN_DWARF_OFFSET;
 /// The appearance row id (`+0x58` of the creature's appearance record, `+0x7B0`) whose creature takes a dwarf offset
 /// (`CMP word ptr [ESI + 0x58], 0x3` at 0x007C1639).
 pub const DWARF_APPEARANCE: i32 = 3;
@@ -290,9 +291,7 @@ pub fn deathblow_bind(
     } else {
         request.table
     };
-    let value = target_appearance
-        .and_then(|row| tables.m2da_float(table, COLUMN_DWARF_OFFSET, row, ""))
-        .unwrap_or(0.0);
+    let value = target_appearance.map_or(0.0, |row| syncabilityanimations::dwarf_offset_for(tables, table, row));
     if let Some(s) = world.sync_align_mut(attacker) {
         s.set_dwarf_offset_from_table(attacker_appearance == Some(DWARF_APPEARANCE), value);
     }

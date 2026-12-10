@@ -1,5 +1,6 @@
 use crate::game::combat::CreatureData;
 use crate::math::Vec3;
+use crate::tables::ambient_anim_patterns;
 use crate::world::World;
 use crate::world::state::object::place::Place;
 use crate::world::state::object::{Object, ObjectType};
@@ -116,7 +117,8 @@ pub fn ambient(
 }
 
 /// ambient_anim_patterns' number among the m2da tables (`PUSH 0xAA` at 0x006A2748).
-pub(super) const TABLE_AMBIENT: i32 = 170;
+#[cfg(test)]
+pub(super) use ambient_anim_patterns::ID as TABLE_AMBIENT;
 
 /// `CCCreature::ChooseAmbientIdle` (0x006A26D0), run at the end of a creature's instance being read (`ReadFields`
 /// 0x006C06F0, at 0x006C0BB1, after `ApplySpawnDead` and only for the template's own pass, flag 2): a creature whose
@@ -144,7 +146,7 @@ pub fn ambient_idle_row(
     if pattern <= 0 {
         return None;
     }
-    let row = data.m2da_float(TABLE_AMBIENT, "Action0", pattern, "")? as i32;
+    let row = ambient_anim_patterns::action0(data, pattern)? as i32;
     if row < 0 {
         return None;
     }

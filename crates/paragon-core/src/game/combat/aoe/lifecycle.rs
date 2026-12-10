@@ -1,7 +1,6 @@
 use super::regions::{creatures_in, enter_regions, enter_withheld, list_in, region_event, regions_at, set_position};
 use super::{
-    AoeData, AreaOfEffectApplied, ENTER, EXIT, HEARTBEAT, TABLE_PERSISTENT, attach_to_object, owned_areas_of_effect,
-    scan_area_of_effect,
+    AoeData, AreaOfEffectApplied, ENTER, EXIT, HEARTBEAT, attach_to_object, owned_areas_of_effect, scan_area_of_effect,
 };
 use crate::game::Game;
 use crate::game::combat::run_object_event;
@@ -9,6 +8,7 @@ use crate::game::effects::life::{self, Notify};
 use crate::game::effects::{EffectData, visuals};
 use crate::math::Vec3;
 use crate::scripting::value::OBJECT_INVALID;
+use crate::tables::persistent;
 use crate::world::game::Data;
 use crate::world::state::effects_holder::Effects;
 use crate::world::state::object::ObjectType;
@@ -50,9 +50,7 @@ pub(crate) fn leave_areas_of_effect(game: &mut Game<'_>, creature: u32) {
 pub fn read_fields(world: &mut World, tables: &dyn Data, id: u32, mut saved: AoeData) {
     saved.set_shape();
     saved.heartbeat_pending = false;
-    let label = tables
-        .m2da_string(TABLE_PERSISTENT, "Label", saved.row, "")
-        .unwrap_or_default();
+    let label = persistent::label(tables, saved.row);
     if world.get(id).is_none() {
         return;
     }

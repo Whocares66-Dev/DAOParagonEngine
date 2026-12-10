@@ -9,9 +9,9 @@ pub const DEATHBLOW_SLIDE_SHARE: f32 = 0.15;
 pub const DEATHBLOW_STAND_OFF: f32 = 1.2;
 /// The first of the large creatures' sync tables (118 to 122, "Sync Large Creatures 1 to 5"): `DeathblowStart` makes a
 /// placement `p` the table `p + 0x75` (0x00746375).
-pub const TABLE_LARGE_CREATURES_BASE: i32 = 0x75;
+pub const TABLE_LARGE_CREATURES_BASE: i32 = TABLE_DEATHBLOW_DEFAULT - 1;
 /// The table `DeathblowStart` reads the dwarf offset from when the request names none (0x007463AB).
-pub const TABLE_DEATHBLOW_DEFAULT: i32 = 0x76;
+pub use crate::tables::synclargecreatures1::ID as TABLE_DEATHBLOW_DEFAULT;
 
 /// `DeathblowParams` as `Commands::DeathblowStart` (0x00745E10) fills them (0x00746325-0x0074639D): the target as the
 /// partner, the attacker byte (+4) set; with a placement above 0 and a target that has an appearance, the table

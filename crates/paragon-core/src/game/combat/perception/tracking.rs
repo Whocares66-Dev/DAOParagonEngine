@@ -3,7 +3,7 @@
 use super::SURVIVAL_ABILITY;
 use crate::game::combat;
 use crate::game::party::membership;
-use crate::tables::TABLE_RANGES;
+use crate::tables::{ranges, survival};
 use crate::world::World;
 use crate::world::game::Data;
 
@@ -23,7 +23,6 @@ pub(super) fn tracked(world: &World, s: &Survival, o: u32) -> bool {
 // The party's tracking: the numbers the party's Survival skill gives, which the leader's newcomer search consults.
 /// survival.gda (table 112, DetectLevel and Range by the party's best Survival rank, the row) and ranges.gda (table
 /// 134) row 16, SurvivalMaxRng's PrimaryRange (0x45BD822C): the tables `0x00631F30` reads.
-const TABLE_SURVIVAL: i32 = 112;
 const SURVIVAL_MAX_RANGE_ROW: i32 = 16;
 /// Sense Darkspawn (`ABILITY_SKILL_SENSE_DARKSPAWN`).
 const SENSE_DARKSPAWN: i32 = 4050;
@@ -96,15 +95,13 @@ pub fn refresh_survival(world: &mut World, data: &dyn Data) {
     let cells = (row > 0)
         .then(|| {
             Some((
-                data.m2da_int(TABLE_SURVIVAL, "Range", row, "")?,
-                data.m2da_int(TABLE_SURVIVAL, "DetectLevel", row, "")?,
-                data.m2da_int(TABLE_SURVIVAL, "Stealth", row, "").unwrap_or(0) != 0,
+                survival::range(data, row)?,
+                survival::detect_level(data, row)?,
+                survival::stealth(data, row),
             ))
         })
         .flatten();
-    let primary = data
-        .m2da_float(TABLE_RANGES, "PrimaryRange", SURVIVAL_MAX_RANGE_ROW, "")
-        .unwrap_or(0.0);
+    let primary = ranges::primary_range(data, SURVIVAL_MAX_RANGE_ROW);
     world.tracking_mut().survival = Survival {
         rank,
         detect: match cells {

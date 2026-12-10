@@ -1,6 +1,7 @@
 //! A PlayAnimation command played: its steps through the animation tables, as the host is asked to show them.
 
 use super::{CommandData, INVALID_DATA, LOOPING, SUCCESSFUL};
+use crate::tables::anim_base;
 use crate::world::game::Data;
 
 /// The blend of a play call (`CCCreature::Play`, 0x006AA7E0, its third argument; DAOLib dev/ANIMATION.md, "The play
@@ -333,16 +334,14 @@ impl PlayingAnimation {
         // GetAnimNameOrEmpty (0x005CB810): a row with no name is no row.
         let has_row = |a: i32| {
             a != 0
-                && data
-                    .m2da_string(crate::tables::anim_base::ID, "AnimName", a, "")
-                    .is_some_and(|name| {
-                        name.chars()
-                            .any(|c| !crate::animation::rows::ANIM_NAME_TRIM.contains(&c))
-                    })
+                && anim_base::anim_name(data, a).is_some_and(|name| {
+                    name.chars()
+                        .any(|c| !crate::animation::rows::ANIM_NAME_TRIM.contains(&c))
+                })
         };
         let looping = rows.loops;
         let length = rows.length;
-        let transition = |a: i32| crate::tables::anim_base::transition_to(data, a);
+        let transition = |a: i32| anim_base::transition_to(data, a);
         if !has_row(self.animation) {
             return AnimationStep::End {
                 status: INVALID_DATA,

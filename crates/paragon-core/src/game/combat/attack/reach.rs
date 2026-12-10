@@ -1,10 +1,10 @@
 //! Personal space and reach: `CCCreature::PersonalSpace`, `CCObject::PersonalSpaces`, `InStrikingReach`, a ranged
 //! attack's range and projectile row.
 
-use crate::TABLE_APPEARANCE;
 use crate::game::Game;
 use crate::game::combat::melee_ring;
 use crate::game::combat::perception;
+use crate::tables::apr_base;
 use crate::world::World;
 use crate::world::game::Data;
 
@@ -32,8 +32,7 @@ pub fn per_space(world: &World, tables: &dyn Data, object: u32) -> f32 {
 
 /// [`per_space`] of an appearance row, over the data tables alone.
 pub fn per_space_of(data: &dyn Data, appearance: i32) -> f32 {
-    data.m2da_float(TABLE_APPEARANCE, "PerSpace", appearance, "")
-        .unwrap_or(APPEARANCE_RADIUS)
+    apr_base::per_space(data, appearance).unwrap_or(APPEARANCE_RADIUS)
 }
 
 /// The distance between centres a melee attack strikes from: both personal spaces (a non-creature's 0.0) and 1.2 m.

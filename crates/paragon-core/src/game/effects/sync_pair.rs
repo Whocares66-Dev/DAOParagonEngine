@@ -58,8 +58,8 @@ use crate::animation::sync_align::{self, SyncRequest};
 use crate::game::Game;
 use crate::game::data_arrays::{Flag, Int};
 use crate::game::effects::life::Notify;
-use crate::game::sync::TABLE_SYNC_ABILITIES;
 use crate::scripting::value::OBJECT_INVALID;
+use crate::tables::{apr_base, syncabilityanimations};
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::resources::SyncRequests;
@@ -83,9 +83,7 @@ pub(crate) fn is_sync(data: &dyn Data, e: &EffectData) -> bool {
     e.ability != 0
         && animation_priority(e) > 0
         && e.animation != 0
-        && data
-            .m2da_float(TABLE_SYNC_ABILITIES, "Percentage", e.ability, "")
-            .is_some_and(|share| share > 0.0)
+        && syncabilityanimations::percentage(data, e.ability).is_some_and(|share| share > 0.0)
 }
 
 /// The other creature of a sync effect's pair (`CGameEffect::SyncPartner` 0x0079F510): the creature its object 1
@@ -140,7 +138,7 @@ fn refusal(world: &World, data: &dyn Data, holder: u32, e: &EffectData) -> Optio
     if top.is_some_and(|top| animation_priority(top) >= animation_priority(e)) {
         return Some(Refusal::Outranked);
     }
-    let reach = data.m2da_float(TABLE_SYNC_ABILITIES, "Distance", e.ability, "")?;
+    let reach = syncabilityanimations::distance(data, e.ability)?;
     let (a, b) = (world.place(holder)?, world.place(partner(holder, e))?);
     (a.position.distance(b.position) > reach + DISTANCE_SLACK).then_some(Refusal::PartnerTooFar)
 }
@@ -246,8 +244,7 @@ fn is_deathblowing(world: &World, object: u32) -> bool {
 /// (`CCCreature::GetSyncTreeName` 0x006A51C0): the appearance row's `OverrideTree`, none where it is empty. A
 /// creature with no appearance record lends none (0x006A51C8): the caller asks for none.
 pub(crate) fn sync_tree_name(data: &dyn Data, appearance: i32) -> Option<String> {
-    data.m2da_string(crate::TABLE_APPEARANCE, "OverrideTree", appearance, "")
-        .filter(|name| !name.is_empty())
+    apr_base::override_tree(data, appearance).filter(|name| !name.is_empty())
 }
 
 /// Takes the holder's body for the sync effect ([`start`]'s deed, the holder's slot 0x70:

@@ -4,6 +4,7 @@
 //! here answer from that state.
 
 use crate::math::Vec3;
+use crate::tables::{abi_base, guitypes};
 use crate::world::game::Data;
 pub mod ability;
 pub mod aoe;
@@ -38,7 +39,6 @@ use crate::world::properties;
 use crate::world::state::object::{Object, ObjectType};
 use crate::world::state::standing::Standing;
 
-use crate::TABLE_ABILITIES;
 use crate::game::abilities::gate;
 use crate::gui::chains;
 use crate::world::properties::{BASE, TOTAL};
@@ -395,10 +395,8 @@ pub(crate) fn count_abilities(world: &World, tables: &dyn Data, o: u32, kind: i3
     let Some(c) = world.abilities(o) else {
         return 0;
     };
-    let counted = |&&a: &&i32| {
-        gui == 0
-            || (gui_ability_record_exists(tables, a) && tables.m2da_int(TABLE_ABILITIES, "GUIType", a, "") == Some(gui))
-    };
+    let counted =
+        |&&a: &&i32| gui == 0 || (gui_ability_record_exists(tables, a) && abi_base::gui_type(tables, a) == Some(gui));
     let count = match AbilityType::of_number(kind) {
         None => c.iter().filter(counted).count(),
         Some(kind) => c.of_type(kind).iter().filter(counted).count(),
@@ -424,15 +422,13 @@ pub(crate) fn count_abilities(world: &World, tables: &dyn Data, o: u32, kind: i3
 /// makes no such record.
 pub(crate) fn ability_available(world: &mut World, tables: &dyn Data, o: u32, ability: i32) -> bool {
     let level = life::property(world, tables, o, LEVEL_PROPERTY, TOTAL).unwrap_or(0.0);
-    let prereq_base = tables
-        .m2da_int(TABLE_ABILITIES, "PrereqAttribute", ability, "")
-        .filter(|a| *a != 0)
-        .map(|attribute| {
-            (
-                attribute,
-                life::property(world, tables, o, attribute, BASE).unwrap_or(0.0),
-            )
-        });
+    let attribute = abi_base::prereq_attribute(tables, ability);
+    let prereq_base = (attribute != 0).then(|| {
+        (
+            attribute,
+            life::property(world, tables, o, attribute, BASE).unwrap_or(0.0),
+        )
+    });
     let world = &*world;
     ability_open(
         tables,
@@ -512,27 +508,26 @@ pub fn ability_open(
     base: impl Fn(i32) -> f32,
     ability: i32,
 ) -> bool {
-    let column = |c: &str| d.m2da_int(TABLE_ABILITIES, c, ability, "");
     if !gui_ability_record_exists(d, ability) {
         return false;
     }
-    let kind = column("AbilityType").unwrap_or(0);
+    let kind = abi_base::ability_type(d, ability).unwrap_or(0);
     // `CCCreature::GetLevel` (0x00630460) cuts the level's total to an int, which is compared with the row's int
     // (`level >= PrereqLevel`).
-    if (level as i32) < column("PrereqLevel").unwrap_or(0) {
+    if (level as i32) < abi_base::prereq_level(d, ability) {
         return false;
     }
-    let needs = column("PrereqAbility").unwrap_or(0);
+    let needs = abi_base::prereq_ability(d, ability);
     if needs != 0 && !has(needs) {
         return false;
     }
-    let attribute = column("PrereqAttribute").unwrap_or(0);
-    if attribute != 0 && base(attribute) < column("PrereqAttValue").unwrap_or(0) as f32 {
+    let attribute = abi_base::prereq_attribute(d, ability);
+    if attribute != 0 && base(attribute) < abi_base::prereq_att_value(d, ability) as f32 {
         return false;
     }
     if kind == 1 {
-        let gui = column("GUIType").unwrap_or(0);
-        if d.m2da_int(GUI_TYPES_TABLE, "CombatTraining", gui, "").unwrap_or(0) != 0 {
+        let gui = abi_base::gui_type(d, ability).unwrap_or(0);
+        if guitypes::combat_training(d, gui).unwrap_or(false) {
             let rank = (0..4).find(|i| has(100_103 - i)).map_or(0, |i| 4 - i);
             if ability_depth(d, ability) > rank {
                 return false;
@@ -551,9 +546,7 @@ pub fn ability_open(
 /// not ported.
 pub fn prereq_root(d: &dyn Data, mut ability: u32, mut steps: i32) -> u32 {
     while steps != 0 && gui_ability_record_exists(d, ability as i32) {
-        let parent = d
-            .m2da_int(TABLE_ABILITIES, "PrereqAbility", ability as i32, "")
-            .unwrap_or(0);
+        let parent = abi_base::prereq_ability(d, ability as i32);
         if parent == 0 {
             break;
         }
@@ -569,8 +562,7 @@ pub fn prereq_root(d: &dyn Data, mut ability: u32, mut steps: i32) -> u32 {
 /// (AbilityType first, 0x0062C84B) read whenever its GUIType does: the row and its GUIType's guitypes row decide it,
 /// and a row short of a column is not ported.
 pub fn gui_ability_record_exists(d: &dyn Data, ability: i32) -> bool {
-    d.m2da_int(TABLE_ABILITIES, "GUIType", ability, "")
-        .is_some_and(|gui| d.m2da_int(GUI_TYPES_TABLE, "CombatTraining", gui, "").is_some())
+    abi_base::gui_type(d, ability).is_some_and(|gui| guitypes::combat_training(d, gui).is_some())
 }
 
 /// The UseType a found record keeps (+0x78) for an ability, as `GuiAbilityRecords::Find` (0x0062C730) makes it: the
@@ -583,7 +575,7 @@ pub fn gui_ability_record_use_type(d: &dyn Data, ability: i32) -> Option<i32> {
         return None;
     }
     // `CRules::GetInt` answering false for UseType makes no record (`JZ` at 0x0062C871).
-    let use_type = d.m2da_int(TABLE_ABILITIES, "UseType", ability, "")?;
+    let use_type = abi_base::use_type(d, ability)?;
     Some(if RECORD_USE_TYPES.contains(&use_type) {
         use_type
     } else {
@@ -598,10 +590,6 @@ const RECORD_USE_TYPES: std::ops::RangeInclusive<i32> = 1..=4;
 /// The UseType a GUI ability record keeps in place of one outside [`RECORD_USE_TYPES`] (`PUSH EBX`, EBX 1, at
 /// 0x0062CC32).
 const USE_TYPE_KEPT_IN_PLACE: i32 = 1;
-
-/// guitypes, the table (0x6F) whose CombatTraining `GuiAbilityRecords::Find` reads for an ability's GUIType (`PUSH
-/// 0x6f` before its `CRules::GetBool`, 0x0062C730).
-const GUI_TYPES_TABLE: i32 = 0x6F;
 
 /// The GUIType of a hidden class ability, which `AbilityChains::AddNodeRecursive` does not count in the depth (`CMP
 /// EAX, 0xc` on the record's +0x1B8 at 0x0062DC64).
@@ -629,14 +617,14 @@ fn ability_depth(d: &dyn Data, ability: i32) -> i32 {
     let mut line = vec![ability];
     let mut at = ability;
     loop {
-        let parent = d.m2da_int(TABLE_ABILITIES, "PrereqAbility", at, "").unwrap_or(0);
+        let parent = abi_base::prereq_ability(d, at);
         if parent == 0 {
             return depth;
         }
         if !tree.contains(&parent) || line.contains(&parent) {
             return 0;
         }
-        if d.m2da_int(TABLE_ABILITIES, "GUIType", parent, "").unwrap_or(0) != GUI_TYPE_HIDDEN {
+        if abi_base::gui_type(d, parent).unwrap_or(0) != GUI_TYPE_HIDDEN {
             depth += 1;
         }
         line.push(parent);

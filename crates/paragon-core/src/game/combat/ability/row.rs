@@ -1,14 +1,11 @@
 //! Ability table rows and their range and animation data.
 
 use super::TARGET_BODY;
-use crate::TABLE_ABILITIES;
-use crate::tables::{TABLE_ANIMATIONS, TABLE_RANGES};
+use crate::tables::{abi_base, anim_base, ranges, spellconjuringspeeds};
 use crate::world::game::Data;
 
 /// The farthest an ability is used from: a ranges.gda `PrimaryRange` is capped here (`0x0069F330`).
 pub const MAX_RANGE: f32 = 60.0;
-
-const TABLE_CONJURING_SPEEDS: i32 = 135;
 
 /// The columns of an ability's abi_* row the engine reads to carry it out.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -47,16 +44,15 @@ impl AbilityRow {
     /// The ability's row; none where `AbilityType`, `TargetType` or `Range` cannot be read (the
     /// step then queues nothing and the command ends, `0x00743F50`).
     pub fn read(data: &dyn Data, ability: i32) -> Option<Self> {
-        let int = |c: &str| data.m2da_int(TABLE_ABILITIES, c, ability, "");
-        let ability_type = int("AbilityType")?;
-        let target_type = int("TargetType")?;
-        let range = int("Range")?;
-        let cost = data.m2da_float(TABLE_ABILITIES, "Cost", ability, "").unwrap_or(0.0);
-        let speed = int("Speed");
-        let conjure_anim = int("ConjureAnim");
-        let cast_anim = int("CastAnim").unwrap_or(0);
-        let projectile = int("Projectile").unwrap_or(0);
-        let conjure_vfx = int("ConjureVFX");
+        let ability_type = abi_base::ability_type(data, ability)?;
+        let target_type = abi_base::target_type(data, ability)?;
+        let range = abi_base::range(data, ability)?;
+        let cost = abi_base::cost(data, ability);
+        let speed = abi_base::speed(data, ability);
+        let conjure_anim = abi_base::conjure_anim(data, ability);
+        let cast_anim = abi_base::cast_anim(data, ability);
+        let projectile = abi_base::projectile(data, ability);
+        let conjure_vfx = abi_base::conjure_vfx(data, ability);
         Some(Self {
             id: ability,
             ability_type,
@@ -68,8 +64,8 @@ impl AbilityRow {
             cast_anim,
             projectile,
             conjure_vfx: conjure_vfx.unwrap_or(0),
-            crust: int("Crust_ID").unwrap_or(0),
-            flags: int("Flags").unwrap_or(0),
+            crust: abi_base::crust_id(data, ability),
+            flags: abi_base::flags(data, ability),
             conjure_unread: conjure_anim.is_none() || speed.is_none() || conjure_vfx.is_none(),
             approach_sight: projectile != 0,
         })
@@ -87,8 +83,7 @@ impl AbilityRow {
     /// none for `Range` 0, used from melee reach (attack.rs's `reach`).
     pub fn reach(&self, data: &dyn Data) -> Option<f32> {
         (self.range != 0).then(|| {
-            data.m2da_float(TABLE_RANGES, "PrimaryRange", self.range, "")
-                .unwrap_or(0.0)
+            ranges::primary_range(data, self.range)
                 // `ClampReach60` (0x0069F330) caps the top only: x below 60 passes whatever its sign, 60 for x >= 60 or
                 // NaN (0x0069F33F, the x87 flag test).
                 .min(MAX_RANGE)
@@ -98,17 +93,14 @@ impl AbilityRow {
     /// How many loops of its conjure's loop clip it plays: spellconjuringspeeds.gda's `Speed` of
     /// its `Speed` row (1 Instant 0, 2 Fast 1, 3 Normal 2, 4 Slow 4, 5 Ritual 6).
     pub fn conjure_loops(&self, data: &dyn Data) -> i32 {
-        data.m2da_int(TABLE_CONJURING_SPEEDS, "Speed", self.speed, "")
-            .unwrap_or(0)
-            .max(0)
+        spellconjuringspeeds::speed(data, self.speed).max(0)
     }
 
     /// The anim_* row of its conjure's loop clip: anim_*'s `TransitionTo` of `ConjureAnim`
     /// (`0x005CA6B0`); none without a conjure.
     pub fn conjure_loop_anim(&self, data: &dyn Data) -> Option<i32> {
         (self.conjure_anim > 0)
-            .then(|| data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", self.conjure_anim, ""))
-            .flatten()
+            .then(|| anim_base::transition_to(data, self.conjure_anim))
             .filter(|r| *r > 0)
     }
 }

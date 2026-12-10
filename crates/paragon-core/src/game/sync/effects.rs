@@ -2,11 +2,12 @@ use super::{ClipRequest, PlacedPlay, Placement, compute_clip_placement};
 use crate::game::effects::sync_pair::{is_sync, partner};
 use crate::game::effects::{EffectData, TYPE_DEATH};
 use crate::math::Vec3;
+use crate::tables::syncabilityanimations;
 use crate::world::World;
 use crate::world::game::Data;
 
 /// m2da_base's `Sync Ability Animations` (syncabilityanimations.gda): by ability, the pair's placement.
-pub const TABLE_SYNC_ABILITIES: i32 = 101;
+pub use syncabilityanimations::ID as TABLE_SYNC_ABILITIES;
 /// script.ldf's grab and overwhelm effects (effect_constants_h.nss).
 pub const TYPE_GRABBED: i32 = 1028;
 pub const TYPE_GRABBING: i32 = 1029;
@@ -148,14 +149,7 @@ fn set_creator_dwarf_offset(world: &mut World, data: &dyn Data, holder: u32, oth
         && world
             .model_state(other)
             .is_some_and(|m| m.appearance == crate::game::combat::deathblow::DWARF_APPEARANCE);
-    let value = data
-        .m2da_float(
-            TABLE_SYNC_ABILITIES,
-            crate::game::combat::deathblow::COLUMN_DWARF_OFFSET,
-            ability,
-            "",
-        )
-        .unwrap_or(0.0);
+    let value = syncabilityanimations::dwarf_offset(data, ability);
     if let Some(s) = world.sync_align_mut(holder) {
         s.set_dwarf_offset_from_table(kind_three, value);
     }

@@ -3,15 +3,9 @@
 use super::super::{DURATION_DEATH, EffectData, EffectList, TYPE_DEATH, animation};
 use super::{DEATH_HELD_MARK, DEATH_SYNC, DIE_ANIMATION};
 use crate::game::data_arrays::Int;
+use crate::tables::{syncdeathanimations, unsyncdeathanimations};
 use crate::world::World;
 use crate::world::game::Data;
-
-/// The column a death animation is read from without the cast byte: the dying creature's `React` (the hash 0x2855ABEC,
-/// `ADD ECX` at 0x005CA783).
-const REACT_COLUMN: &str = "React";
-/// The column with the cast byte set: the killer's `CastAnim` (the hash 0x2855ABEC + 0xD0FE5E09 = 0xF95409F5, `AND ECX`
-/// at 0x005CA77D).
-const CAST_COLUMN: &str = "CastAnim";
 
 /// `GdaTables::GetDeathAnimation` (0x005CA740): the int at `row` of table 103 `UnsyncDeathAnimations` (`unsync`) or 102
 /// `SyncDeathAnimations`, in the column `CastAnim` (`cast`, the deathblow's killer: `Commands::DeathblowStart`
@@ -28,11 +22,13 @@ pub(crate) fn get_death_animation(data: &dyn Data, row: i32, unsync: bool, cast:
     if !data.has_install() {
         return 0;
     }
-    // 102 `SyncDeathAnimations` (`ADD EAX, 0x66` at 0x005CA75F) plus the unsync byte (`SETNZ` at 0x005CA75C): 103
-    // `UnsyncDeathAnimations`.
-    let table = crate::game::combat::attack::deathblow_start::TABLE_SYNC_DEATH + i32::from(unsync);
-    let column = if cast { CAST_COLUMN } else { REACT_COLUMN };
-    match data.m2da_int(table, column, row, "").unwrap_or(0) {
+    let animation = match (unsync, cast) {
+        (false, false) => syncdeathanimations::react(data, row),
+        (false, true) => syncdeathanimations::cast_anim(data, row),
+        (true, false) => unsyncdeathanimations::react(data, row),
+        (true, true) => unsyncdeathanimations::cast_anim(data, row),
+    };
+    match animation {
         0 => DIE_ANIMATION,
         animation => animation,
     }

@@ -1,15 +1,15 @@
 //! `Commands::DeathblowStart`'s choice: the row of table 102 and whom it kills.
 
-use crate::TABLE_APPEARANCE;
 use crate::game::Game;
 use crate::game::combat::attack::combat_anim_table::CombatAnimTable;
 use crate::game::combat::attack::deathblow_sync_position;
 use crate::game::effects::death;
+use crate::tables::apr_base;
 use crate::world::World;
 use crate::world::game::Data;
 
 /// syncdeathanimations (table 102); the unsynchronized deaths (table 103).
-pub const TABLE_SYNC_DEATH: i32 = 102;
+pub use crate::tables::syncdeathanimations::ID as TABLE_SYNC_DEATH;
 /// The positional rows of table 102 a script may name (CommandDeathBlow's type 19 to 23).
 const POSITIONAL_FIRST: i32 = 19;
 const POSITIONAL_LAST: i32 = 23;
@@ -25,11 +25,7 @@ pub fn combat_humanoid(world: &World, tables: &dyn Data, creature: u32) -> bool 
 
 /// [`combat_humanoid`] of an apr_base row.
 pub fn combat_humanoid_look(tables: &dyn Data, appearance: i32) -> bool {
-    is_humanoid_tree(combat_model_tree(tables, appearance).as_deref())
-}
-
-fn combat_model_tree(tables: &dyn Data, appearance: i32) -> Option<String> {
-    tables.m2da_string(TABLE_APPEARANCE, "CombatModelTree", appearance, "")
+    is_humanoid_tree(apr_base::combat_model_tree(tables, appearance).as_deref())
 }
 
 fn is_humanoid_tree(tree: Option<&str>) -> bool {
@@ -142,18 +138,11 @@ pub fn deathblow_choice(
     // The target's apr_base row: the script world's, else the host's (a template with no Appearance field leaves the
     // world's at 0).
     let appearance = Some(o.appearance).filter(|a| *a != 0).or(target_look).unwrap_or(0);
-    let partsbased = i32::from(
-        gore && data
-            .m2da_string(TABLE_APPEARANCE, "Neck_Model", appearance, "")
-            .is_some_and(|n| !n.is_empty()),
-    );
+    let partsbased = i32::from(gore && !apr_base::neck_model(data, appearance).is_empty());
     let (mut position, mut look) = (0, 0);
-    let tree = combat_model_tree(data, appearance);
+    let tree = apr_base::combat_model_tree(data, appearance);
     if !is_humanoid_tree(tree.as_deref()) {
-        match data
-            .m2da_int(TABLE_APPEARANCE, "ValidDeathBlows", appearance, "")
-            .unwrap_or(-1)
-        {
+        match apr_base::valid_death_blows(data, appearance) {
             v if v < 0 => {
                 return choice(
                     0,
@@ -190,7 +179,7 @@ fn sync_death_match(
     wield: i32,
     rand: &mut dyn FnMut() -> u32,
 ) -> (i32, String) {
-    let table = world.deathblow_anims_mut().table(data, TABLE_SYNC_DEATH);
+    let table = world.deathblow_anims_mut().table(data);
     let first = [piercing as u32];
     let second = [position as u32, look as u32, wield as u32];
     let third = [partsbased as u32];

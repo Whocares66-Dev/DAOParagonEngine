@@ -3,27 +3,16 @@
 use crate::game::combat::attack::reach;
 use crate::math::Quat;
 use crate::math::Vec3;
+use crate::tables::synclargecreatures1;
 use crate::world::World;
 use crate::world::game::Data;
 
-/// A large creature's sync placement table row (`GdaTables::GetSyncPlacement` 0x005CA7B0, tables 118 to 122,
-/// `synclargecreatures1` to `5`, a row per apr_base ID): where an attacker stands to finish it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SyncRow {
-    /// `Percentage` (0x414A699C): the row exists for the search only above 0.
-    pub percentage: f32,
-    /// `Distance` (0x909085DA): from the target, along its orientation turned by `angle_targ`.
-    pub distance: f32,
-    /// `AngleTarg` (0x85FFD766), degrees.
-    pub angle_targ: f32,
-}
+pub use synclargecreatures1::SyncRow;
 
 /// `s_deathblowSyncMaxDistance` (0x00C02208): the most an attacker may stand from a spot, metres.
 const DEATHBLOW_SYNC_MAX_DISTANCE: f32 = 1.5;
 /// The search's first `best` (0x00B07ECC), a squared distance.
 const DEATHBLOW_SYNC_FIRST_BEST: f32 = 65505.0;
-/// Table 118, the first of the five (`GetSyncPlacement(i + 0x75)` for i = 1 to 5).
-const TABLE_SYNC_PLACEMENT: i32 = 118;
 
 /// Which of a large creature's five sync spots a deathblow's attacker stands at
 /// (`CCCreature::FindDeathblowSyncPlacement` 0x006A3780), 0 for none. In order from table 118: a row missing or with a
@@ -72,15 +61,7 @@ pub(super) fn deathblow_position_of(
     let (Some(a), Some(t), data) = (world.place(attacker), world.place(target), tables) else {
         return 0;
     };
-    let rows = std::array::from_fn(|i| {
-        let table = TABLE_SYNC_PLACEMENT + i as i32;
-        let float = |column: &str| data.m2da_float(table, column, appearance, "");
-        Some(SyncRow {
-            percentage: float("Percentage")?,
-            distance: float("Distance")?,
-            angle_targ: float("AngleTarg")?,
-        })
-    });
+    let rows = synclargecreatures1::SPOTS.map(|spot| spot(data, appearance));
     i32::from(deathblow_position(
         a.position,
         reach::per_space(world, tables, attacker),

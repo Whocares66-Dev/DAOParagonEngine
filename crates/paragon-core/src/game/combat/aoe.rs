@@ -21,12 +21,10 @@ use crate::game::party::follow;
 use crate::gui::GameMode;
 use crate::math::{Vec2, Vec3};
 use crate::scripting::value::OBJECT_INVALID;
+use crate::tables::persistent;
 use crate::world::{World, game::Data};
 #[cfg(test)]
 pub(crate) use lifecycle::update_areas_of_effect;
-
-/// m2da_base's `VFX PERSISTENT`, `persistent.gda`: an area's shape by its row.
-const TABLE_PERSISTENT: i32 = 96;
 
 /// events_h's `EVENT_TYPE_ENTER`, `EVENT_TYPE_EXIT`, `EVENT_TYPE_AOE_HEARTBEAT`.
 pub(crate) const ENTER: i32 = crate::scripting::event_types::region::ENTER;
@@ -153,22 +151,20 @@ impl AoeData {
     /// floor plate's area of effect answers AOE_PRESSURE_PLATE_SQR_DWF, row 10's Label, before and after a load.
     fn shaped(data: &dyn Data, row: i32) -> (Self, String) {
         let mut a = Self { row, ..Self::default() };
-        let d = data;
-        let float = |column| d.m2da_float(TABLE_PERSISTENT, column, row, "").unwrap_or(0.0);
-        match d.m2da_string(TABLE_PERSISTENT, "Shape", row, "").as_deref() {
+        match persistent::shape(data, row).as_deref() {
             Some("C") => {
                 a.shape = b'S';
-                a.radius = float("Radius");
+                a.radius = persistent::radius(data, row);
             }
             Some("R") => {
                 a.shape = b'R';
-                a.width = float("Width");
-                a.length = float("Length");
+                a.width = persistent::width(data, row);
+                a.length = persistent::length(data, row);
             }
             _ => {}
         }
         a.set_shape();
-        let tag = d.m2da_string(TABLE_PERSISTENT, "Label", row, "").unwrap_or_default();
+        let tag = persistent::label(data, row);
         (a, tag)
     }
 

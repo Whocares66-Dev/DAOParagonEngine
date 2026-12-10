@@ -21,9 +21,9 @@ table! { abi_base = 1 {
     /// The mode the ability needs on; 0 where absent, none (0x0071C310: an unanswered read and a 0 both
     /// pass).
     condition_mode: Int "Condition_Mode" 0x07342EA2, absent 0;
-    /// The ability's guitypes row; 0 where absent, the row whose BlendTree it then asks for
-    /// (`CCCreatureStats::AddAbility` 0x0071EAC0 stores 0 before the read, 0x0071EBB0..0x0071EBC8).
-    gui_type: Int "GUIType" 0xDE32796D, absent 0;
+    /// The ability's guitypes row. AddAbility (0x0071EBB0) uses row 0 where absent, while
+    /// GuiAbilityRecords::Find (0x0062C730) requires the cell.
+    gui_type: Int "GUIType" 0xDE32796D, absent by reader;
     /// The ability's passive_abilities row; 0 where absent, no passive (`CCCreatureStats::ApplyPassive` 0x0071B600
     /// stores 0 before the read and does nothing for 0).
     passive_id: Int "Passive_ID" 0xC4EE8EE0, absent 0;
@@ -49,4 +49,34 @@ table! { abi_base = 1 {
     /// The area of effect's radius where it has no persistent row; 0.0 where absent (0x00671980: `local_120` stored 0
     /// first, the `GetFloat` at 0x006719F9).
     aoe_param1: Float "AOE_Param1" 0x5E269FD0, absent 0.0;
+    /// UseAbilityStart (0x00743F50) ends the use when the target type cannot be read.
+    target_type: Int "TargetType" 0x0F642429, absent by reader;
+    /// UseAbilityStart (0x00743F50) ends the use when its range row cannot be read.
+    range: Int "Range" 0x81F2A384, absent by reader;
+    /// UseAbilityStart (0x00743F50) distinguishes a missing conjure speed from row 0.
+    speed: Int "Speed" 0x07F4F006, absent by reader;
+    /// UseAbilityStart (0x00743F50) distinguishes a missing conjure animation from row 0.
+    conjure_anim: Int "ConjureAnim" 0x9ABEAEF1, absent by reader;
+    /// UseAbilityStart (0x00743F50) uses no cast animation where absent.
+    cast_anim: Int "CastAnim" 0xF95409F5, absent 0;
+    /// UseAbilityStart (0x00743F50) starts with no projectile (0x0074437F).
+    projectile: Int "Projectile" 0x015032BB, absent 0;
+    /// UseAbilityStart (0x00743F50) distinguishes a missing conjure effect from row 0.
+    conjure_vfx: Int "ConjureVFX" 0x2B6BDC9F, absent by reader;
+    /// UseAbilityStart (0x00743F50) uses no crust where absent.
+    crust_id: Int "Crust_ID" 0xC4D9FED5, absent 0;
+    /// UseAbilityStart (0x00743F50) queues no aim-and-fire sequence for absent flags.
+    flags: Int "Flags" 0xD97C90C5, absent 0;
+    /// The ability stance lookup (0x00742F20) leaves the weapon stance alone where absent.
+    auto_draw: Int "AutoDraw" 0xE35112C1, absent 0;
+    /// GuiAbilityRecords::Find (0x0062C730) supplies the level requirement, 0 where absent in the port.
+    prereq_level: Int "PrereqLevel" 0xE17EF364, absent 0;
+    /// The ability tree and availability checks use 0 for no prerequisite (0x0062CD20, 0x0071BEF0).
+    prereq_ability: Int "PrereqAbility" 0x04D6C80A, absent 0;
+    /// The availability check (0x0071BEF0) has no attribute requirement where absent.
+    prereq_attribute: Int "PrereqAttribute" 0xB15C2B51, absent 0;
+    /// The availability check (0x0071BEF0) uses 0 for a missing required value.
+    prereq_att_value: Int "PrereqAttValue" 0x7CFE85D1, absent 0;
+    /// GuiAbilityRecords::Find (0x0062C871) creates no record where the read fails.
+    use_type: Int "UseType" 0xACEFC4C2, absent by reader;
 } }

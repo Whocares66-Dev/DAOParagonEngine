@@ -1,7 +1,6 @@
 //! Ability availability, item sources and quickbar orders.
 
 use super::{AbilityRow, target_valid};
-use crate::TABLE_ABILITIES;
 use crate::game::abilities::gate;
 use crate::game::combat::attack::FAILED;
 use crate::game::commands::{Location, USE_ABILITY};
@@ -10,6 +9,7 @@ use crate::game::{Game, combat};
 use crate::gui::quickbar;
 use crate::math::Vec3;
 use crate::scripting::value::OBJECT_INVALID;
+use crate::tables::abi_base;
 use crate::world::World;
 use crate::world::game::Data;
 use std::borrow::Cow;
@@ -20,7 +20,7 @@ pub const ITEM_TYPE: i32 = 4;
 /// Whether an ability is an item's: its abi_base `AbilityType` is [`ITEM_TYPE`] (`Abilities::SetItemObjectForAbility`
 /// 0x006A0DA0's test; 0x00719990).
 pub(super) fn is_item_ability(data: &dyn Data, ability: i32) -> bool {
-    data.m2da_int(TABLE_ABILITIES, "AbilityType", ability, "") == Some(ITEM_TYPE)
+    abi_base::ability_type(data, ability) == Some(ITEM_TYPE)
 }
 
 /// The item an item ability is used from (the UseAbility step, `0x00743F50`: "object 1, or found by the string 0's tag
@@ -190,7 +190,7 @@ pub fn find_instance(world: &World, data: &dyn Data, who: u32, ability: i32) -> 
 /// found is given by its `SourceItem` (+0xB8): an item instance's item, `OBJECT_INVALID` for one of the creature's own
 /// abilities.
 pub(crate) fn find_instance_for(world: &World, data: &dyn Data, who: u32, ability: i32, tag: &str) -> Option<u32> {
-    let kind = data.m2da_int(TABLE_ABILITIES, "AbilityType", ability, "").unwrap_or(0);
+    let kind = abi_base::ability_type(data, ability).unwrap_or(0);
     if kind == 0 {
         return None;
     }

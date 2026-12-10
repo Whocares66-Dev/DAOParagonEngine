@@ -32,13 +32,14 @@ pub(crate) use launch::{
 };
 
 use crate::game::combat::CastRecord;
-use crate::game::combat::ability::{Flight, TABLE_PROJECTILES};
+use crate::game::combat::ability::Flight;
 use crate::game::combat::attack::RESULT_MISS;
 use crate::game::combat::attack::attack_record::Hand;
 use crate::game::combat::projectile::{Flying, RESULT_BLOCKED};
 use crate::math::Vec3;
 use crate::scripting::events::EventData;
 use crate::scripting::value::OBJECT_INVALID;
+use crate::tables::prj_base;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
@@ -256,11 +257,8 @@ pub struct ProjectileArrival {
 /// nothing (`JZ` 0x007E9131).
 pub fn arrival_on(data: &dyn Data, world: &World, row: i32, ended_on: u32) -> Option<ProjectileArrival> {
     world.object(ended_on)?;
-    let stick = data
-        .m2da_float(TABLE_PROJECTILES, "ImpactTimeout", row, "")
-        .is_some_and(|timeout| timeout > 0.0);
-    let impact_sound = data
-        .m2da_int(TABLE_PROJECTILES, "SoundMatType", row, "")
+    let stick = prj_base::impact_timeout(data, row) > 0.0;
+    let impact_sound = prj_base::sound_mat_type(data, row)
         .and_then(|material| crate::audio::materials::play_impact_sound(data, world, ended_on, material));
     Some(ProjectileArrival { stick, impact_sound })
 }

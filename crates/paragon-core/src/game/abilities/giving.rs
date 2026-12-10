@@ -80,7 +80,7 @@ fn held_style(world: &World, creature: u32) -> passives::WeaponStyle {
 
 /// The animation tree an ability asks for: guitypes' `BlendTree` at abi_base's `GUIType` (0x0071EBB0..0x0071EBC8).
 fn ability_tree(tables: &dyn Data, ability: i32) -> String {
-    guitypes::blend_tree(tables, abi_base::gui_type(tables, ability))
+    guitypes::blend_tree(tables, abi_base::gui_type(tables, ability).unwrap_or(0))
 }
 
 /// An ability given to a creature (the module's head; `CCCreatureStats::AddAbility` 0x0071EAC0), `item` the item it

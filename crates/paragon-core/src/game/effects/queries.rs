@@ -11,9 +11,8 @@
 //! `SEffectsHolder::HasEffectOfType` 0x0079F6C0, `EffectsHolder::WriteToSave` 0x00A64E20.
 
 use super::{EffectData, EffectList};
-use crate::TABLE_APPEARANCE;
 use crate::scripting::value::OBJECT_INVALID;
-use crate::tables::TABLE_EFFECTS;
+use crate::tables::{apr_base, effects};
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
@@ -22,7 +21,7 @@ use crate::world::state::object::ObjectType;
 /// (table 0x88) `BConsiderHostile` (column hash 0x1F420294) at the type's row not 0, through `GetEffectsTableInt`
 /// (0x00A65260) with the default 0: false with no tables, no row or no cell.
 pub fn considers_hostile(data: &dyn Data, kind: i32) -> bool {
-    data.m2da_int(TABLE_EFFECTS, "BConsiderHostile", kind, "").unwrap_or(0) != 0
+    effects::b_consider_hostile(data, kind) != 0
 }
 
 /// The flags of an object's valid effects together (`EffectsHolder::GetEffectsFlags` 0x00A64740,
@@ -50,8 +49,7 @@ pub(crate) fn default_effect_flags(world: &World, data: &dyn Data, object: u32) 
         .get(object)
         .filter(|o| o.kind == ObjectType::Creature)
         .and(world.model_state(object))
-        .and_then(|m| data.m2da_int(TABLE_APPEARANCE, "DefaultEffectFlags", m.appearance, ""))
-        .unwrap_or(0)
+        .map_or(0, |m| apr_base::default_effect_flags(data, m.appearance))
 }
 
 /// `CCParty::GetCommonEffectFlags` (0x0062FFC0): the flags every selected creature has, the AND of each one's

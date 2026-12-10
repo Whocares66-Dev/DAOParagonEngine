@@ -459,6 +459,7 @@ fn a_drives_start_stores_the_movement_mode() {
 #[test]
 fn the_deathblow_table_files_a_row_only_with_its_five_columns() {
     use crate::game::combat::attack::deathblow_start::TABLE_SYNC_DEATH;
+    use crate::tables::syncdeathanimations;
     static COLUMNS: [&str; 5] = ["PiercingType", "Position", "Appearance", "WeaponWield", "Partsbased"];
     // Row 1 of the table holds 3 in each of `columns`.
     let deaths = |columns: &[&str]| {
@@ -469,7 +470,17 @@ fn the_deathblow_table_files_a_row_only_with_its_five_columns() {
             })
     };
     let read = |d: &crate::test_support::TableRows| {
-        crate::game::combat::attack::combat_anim_table::read_row_columns(d, TABLE_SYNC_DEATH, 1, &COLUMNS)
+        crate::game::combat::attack::combat_anim_table::read_row_columns(
+            d,
+            1,
+            &[
+                syncdeathanimations::piercing_type,
+                syncdeathanimations::position,
+                syncdeathanimations::appearance,
+                syncdeathanimations::weapon_wield,
+                syncdeathanimations::partsbased,
+            ],
+        )
     };
     assert_eq!(TABLE_SYNC_DEATH, 102);
     // (case, the columns the row has, what is filed)

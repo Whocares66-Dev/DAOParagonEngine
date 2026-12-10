@@ -1,4 +1,5 @@
 use crate::math::{Quat, Vec3};
+use crate::tables::syncabilityanimations;
 use crate::world::World;
 use crate::world::game::Data;
 
@@ -127,19 +128,9 @@ pub fn compute_clip_placement(world: &World, data: &dyn Data, actor: u32, req: &
         && p.id != actor
         && !req.face_point
     {
-        let float = |column: &str| data.m2da_float(req.table, column, req.row, "");
-        // `GetSyncPlacement` (0x005CA7B0) writes the share only where it answers true, and reads the three other
-        // columns into zeroes (the locals are set 0.0 before the call).
-        let row = float("Percentage").filter(|&x| x > 0.0).map(|pct| {
-            (
-                pct,
-                float("AngleATK").unwrap_or(0.0),
-                float("AngleTarg").unwrap_or(0.0),
-                float("Distance").unwrap_or(0.0),
-            )
-        });
-        if let Some((pct, atk, targ, distance)) = row {
-            percentage = pct;
+        if let Some(row) = syncabilityanimations::placement(data, req.table, req.row) {
+            let (atk, targ, distance) = (row.angle_atk, row.angle_targ, row.distance);
+            percentage = row.percentage;
             let (turn, then) = if req.initiator { (-targ, atk) } else { (atk, targ) };
             // The partner's orientation vector (+0x130) as it is, turned by `Quaternion::FromYawPitchRoll` of the row's
             // angle in degrees through `RotateVector`, times the distance, from the partner's place.
