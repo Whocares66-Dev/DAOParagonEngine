@@ -2,21 +2,21 @@
 
 use super::*;
 
-/// When an upkeep effect (1016) is applied or removed, the effects holder shall immediately give the creature the sum
-/// of its listed upkeep effects' script float 0, ended ones counted. [the apply's sum 0x007A1114..0x007A11C9,
-/// 0x007A119C; the removal's in `RemoveEffect` 0x007A08E0, its loop 0x007A09B2 asking no validity]
+fn apply_upkeep(w: &mut World, c: u32, cost: f32) {
+    let e = made(w, None, c, TYPE_UPKEEP);
+    let e = set(w, c, SET_EFFECT_FLOAT, e, 0, Value::Float(cost));
+    apply(w, None, c, c, e, DURATION_PERMANENT, 0.0);
+}
+
+/// Upkeep is the sum of script float 0 for valid effects of type 1016. Vanilla's removal loop at 0x007A09B2 counts
+/// effects already ended but still listed, which leaves a stale cost after consecutive removals (#523).
 #[test]
-fn upeffect_values_give_the_creature_the_sum_of_their_cost() {
-    let upkeep = |w: &mut World, c: u32, cost: f32| {
-        let e = made(w, None, c, TYPE_UPKEEP);
-        let e = set(w, c, SET_EFFECT_FLOAT, e, 0, Value::Float(cost));
-        apply(w, None, c, c, e, DURATION_PERMANENT, 0.0);
-    };
+fn upkeep_effects_give_the_creature_the_sum_of_their_cost() {
     let (mut w, c) = holder("");
     let cost = |w: &World| upkeep_of(w, c);
-    upkeep(&mut w, c, -20.0);
+    apply_upkeep(&mut w, c, -20.0);
     assert_eq!(cost(&w), -20.0, "the first costs its own");
-    upkeep(&mut w, c, -30.0);
+    apply_upkeep(&mut w, c, -30.0);
     assert_eq!(cost(&w), -50.0, "a second adds its own");
     apply_kind(&mut w, None, c, 1014, DURATION_PERMANENT, 0.0);
     assert_eq!(cost(&w), -50.0, "another type changes nothing");
@@ -25,25 +25,40 @@ fn upeffect_values_give_the_creature_the_sum_of_their_cost() {
     assert_eq!(cost(&w), -30.0, "the removed one's left out");
     let second = get_effects(&mut w, c).remove(0);
     remove_handle(&mut w, c, second);
-    assert_eq!(
-        cost(&w),
-        -20.0,
-        "the last removed: the first, ended but listed until the update, still costs"
-    );
+    assert_eq!(list_of(&w, c).with_invalid().iter().filter(|e| e.invalid).count(), 2);
+    assert_eq!(cost(&w), 0.0, "both ended effects stop costing before cleanup");
+    update(&mut w, None, c);
+    assert!(list_of(&w, c).with_invalid().iter().all(|e| e.kind != TYPE_UPKEEP));
+    assert_eq!(cost(&w), 0.0, "cleanup leaves the cost at zero");
 
     {
         // The applied effect's own cost first, then the listed ones in their order.
         let (mut w, c) = holder("");
-        upkeep(&mut w, c, 0.1);
-        upkeep(&mut w, c, 0.1);
-        upkeep(&mut w, c, 0.6);
+        apply_upkeep(&mut w, c, 0.1);
+        apply_upkeep(&mut w, c, 0.1);
+        apply_upkeep(&mut w, c, 0.6);
         assert_eq!(
             upkeep_of(&w, c),
             (0.6_f32 + 0.1) + 0.1,
             "the new one's own, then the listed in order"
         );
     }
+}
 
+#[test]
+fn applying_upkeep_skips_ended_effects_waiting_for_cleanup() {
+    let (mut w, c) = holder("");
+    apply_upkeep(&mut w, c, -20.0);
+    apply_upkeep(&mut w, c, -30.0);
+    let first = get_effects(&mut w, c).remove(0);
+    remove_handle(&mut w, c, first);
+    assert!(list_of(&w, c).with_invalid().iter().any(|e| e.invalid));
+    apply_upkeep(&mut w, c, -10.0);
+    assert_eq!(upkeep_of(&w, c), -40.0);
+}
+
+#[test]
+fn refused_upkeep_leaves_the_existing_cost() {
     let with_cost = |c: u32, id: i32, cost: f32| EffectData {
         script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
             floats: vec![cost],
@@ -54,17 +69,25 @@ fn upeffect_values_give_the_creature_the_sum_of_their_cost() {
     let mut w = World::default();
     let rejecter = drawn(&mut w, "rejecter");
     w.effects_mut(rejecter).unwrap().push(with_cost(rejecter, 2, -30.0));
+    applied_again(&mut w, rejecter);
+    assert_eq!(upkeep_of(&w, rejecter), -30.0, "the reapplied effect costs once");
     hand(&mut w, None, rejecter, with_cost(rejecter, 1, -20.0));
     assert!(w.effects(rejecter).unwrap().iter().find(|e| e.id == 1).unwrap().invalid);
-    assert_eq!(
-        w.creature_data(rejecter).ability_upkeep_cost,
-        -50.0,
-        "one its script refused is counted"
-    );
-    let quiet = drawn(&mut w, "keeper");
-    w.effects_mut(quiet).unwrap().push(with_cost(quiet, 3, -20.0));
-    applied_again(&mut w, quiet);
-    assert_eq!(upkeep_of(&w, quiet), -20.0, "applied again, counted once");
+    assert_eq!(upkeep_of(&w, rejecter), -30.0, "only the existing effect costs");
+    applied_again(&mut w, rejecter);
+    assert_eq!(upkeep_of(&w, rejecter), -30.0, "the listed refusal still costs nothing");
+
+    let c = drawn(&mut w, "keeper");
+    hand(&mut w, None, c, with_cost(c, 1, -30.0));
+    let instant = EffectData {
+        duration_type: DURATION_INSTANT,
+        priority: 10,
+        animation: 5,
+        ..with_cost(c, 2, -20.0)
+    };
+    hand(&mut w, None, c, instant);
+    assert!(w.effects(c).unwrap().iter().find(|e| e.id == 2).unwrap().invalid);
+    assert_eq!(upkeep_of(&w, c), -30.0, "the refused instant animation adds no cost");
 
     // A sync upkeep effect refused under a stronger top effect never reaches the sum (0x007A1103).
     let c = drawn(&mut w, "keeper");

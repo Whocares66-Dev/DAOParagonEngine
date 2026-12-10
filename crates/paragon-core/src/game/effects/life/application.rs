@@ -211,24 +211,24 @@ fn apply_paralysis(game: &mut Game<'_>, holder: u32, e: &mut EffectData) -> Appl
 }
 
 /// The apply of a type that is the scripts' (the second branch of `ApplyEffect` 0x007A0E30, from 0x007A0F21): the
-/// sync refusal; the script's event with the visual's start and, for an upkeep effect, the holder's upkeep cost;
-/// the clip's length; and, for an effect still valid, the holder's animation and a sync effect's start.
+/// sync refusal; the script's event with the visual's start; the clip's length; and, for an effect still valid,
+/// the holder's upkeep cost or death state, its animation, and a sync effect's start.
 fn apply_scripted_type(game: &mut Game<'_>, holder: u32, e: &mut EffectData, notify: Notify) -> Applied {
     if super::super::sync_pair::refused(game, holder, e) {
         e.invalid = true;
     } else {
         raise_apply_effect(game, holder, e, notify);
-        // The upkeep cost counts an effect its script has just refused too: the exe tests the invalid mark no more
-        // after the event (0x007A1114).
-        if e.kind == TYPE_UPKEEP {
-            totals::recompute(game.world, holder, e, Change::Applied);
-        }
     }
     // The clip's length is taken for an effect refused above as well (0x007A11DC comes before the test at
     // 0x007A1260); an instant effect whose type the holder already lists is refused here.
     let animated = super::super::animation::animate_effect(game.world, game.tables, holder, e);
     if e.invalid || !animated {
         return Applied::Refused;
+    }
+    // Vanilla sums upkeep at 0x007A1114 before checking script and animation refusals at 0x007A1260.
+    // Paragon adds the new effect's cost only after it passes both checks (#523).
+    if e.kind == TYPE_UPKEEP {
+        totals::recompute(game.world, holder, e, Change::Applied);
     }
     if is_lone_simulated_death(game.world, holder, e) {
         super::super::death::on_death(game.world, holder); // the holder's slot 0x78, 0x007A1226

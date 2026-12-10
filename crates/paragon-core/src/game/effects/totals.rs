@@ -6,7 +6,7 @@
 //! - what a creature's sustained abilities cost it: the sum of the costs of its upkeep effects.
 //!
 //! No effect writes its number alone. Whenever an effect of one of these kinds is applied or removed, the total is
-//! worked out again over every effect of the kind the holder lists and stored on the holder, where movement, the draw
+//! worked out again over the holder's valid effects of that kind and stored on the holder, where movement, the draw
 //! and the character's numbers read it. This module holds nothing itself: the effects are the holder's list, the totals
 //! fields of the holder.
 //!
@@ -14,7 +14,7 @@
 //! 1. the effect's type says which total it belongs to ([`Total::of`]); an effect of any other type changes none;
 //! 2. the total starts from the changed effect's own share when it is being applied, and from nothing (1 for a product,
 //!    0 for a sum) when it is being removed;
-//! 3. every other effect of the kind the holder lists adds its share. "Other" is by id: the changed effect is often
+//! 3. every other valid effect of the kind the holder lists adds its share. "Other" is by id: the changed effect is often
 //!    listed already (it is removed while listed; it is applied again when its holder is resumed), and must not count
 //!    twice or count after its removal;
 //! 4. the total is stored on the holder ([`Total`] says where, and who reads it).
@@ -48,7 +48,7 @@ pub(super) enum Total {
     /// An object's fade, the product over its valid effects of type 10. Stored as `fade_scale` on any object (the
     /// holder's slot 0x5C, `CCObject::SetFadeScale` 0x00699F60), which the draw multiplies the object's alpha by.
     Fade,
-    /// A creature's upkeep cost, the sum over its effects of type 1016. Stored as `ability_upkeep_cost` (the holder's
+    /// A creature's upkeep cost, the sum over its valid effects of type 1016. Stored as `ability_upkeep_cost` (the holder's
     /// slot 0x80), which the character's numbers and the interface read.
     UpkeepCost,
 }
@@ -80,7 +80,7 @@ pub(super) fn recompute(world: &mut World, holder: u32, changed: &EffectData, ch
     let Some(total) = Total::of(changed.kind) else { return };
     let Some(listed) = world.effects(holder) else { return };
     let applied = change == Change::Applied;
-    let others = || listed.with_invalid().iter().filter(|e| e.id != changed.id);
+    let others = || listed.valid().filter(|e| e.id != changed.id);
     match total {
         Total::MovementRate => {
             let own = if applied { multiplier(changed) } else { 1.0 };
@@ -100,10 +100,9 @@ pub(super) fn recompute(world: &mut World, holder: u32, changed: &EffectData, ch
             }
         }
         Total::UpkeepCost => {
-            // Unlike the products, the sum asks no validity (the exe's loops at 0x007A1120 and 0x007A09B2 test the type
-            // and the id alone): an upkeep effect that has ended still costs until its holder's update drops it.
-            // The sum is handed to the holder's slot +0x80, a creature's `SEffectsHolder_SetAbilityUpkeepCost`
-            // (`EffectsManager::ApplyEffect` 0x007A0E30): only a creature keeps it.
+            // Vanilla's sums at 0x007A1120 and 0x007A09B2 count invalid upkeep effects still listed after
+            // `EndEffect` (0x007A0A90). `AgeEffect` (0x007A0B10) drops them without correcting the stored sum.
+            // Paragon sums valid effects so ending an upkeep effect immediately removes its contribution (#523).
             // The apply's sum starts from the applied effect's own cost and adds the listed ones in list order, a
             // float at each step (`FADD dword; FSTP dword` at 0x007A11A8); the removal's starts from nothing.
             let own = if applied { upkeep_cost(changed) } else { 0.0 };
@@ -118,14 +117,14 @@ pub(super) fn recompute(world: &mut World, holder: u32, changed: &EffectData, ch
     }
 }
 
-/// `from` times the multiplier of each valid effect of `effect_type` among `effects`, in list order
+/// `from` times the multiplier of each effect of `effect_type` among the valid `effects`, in list order
 /// (`EffectsManager::GetEffectFloatProduct` 0x0079F910, whose matchers are the type, a clear invalid word and not the
 /// changed effect's id). The exe's function leaves no effect out when it is handed the id -1; each of its four callers
 /// hands it the changed effect's own id, and no effect has the id -1 (the game's counter passes over it), so that
 /// branch has no counterpart here.
 fn product<'a>(effects: impl Iterator<Item = &'a EffectData>, effect_type: i32, from: f32) -> f32 {
     effects
-        .filter(|e| e.kind == effect_type && !e.invalid)
+        .filter(|e| e.kind == effect_type)
         .fold(from, |product, e| product * multiplier(e))
 }
 
