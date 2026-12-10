@@ -61,7 +61,8 @@ pub mod world;
 // The numbers of the m2da tables the rules read (DAOLib dev/gda_tables.csv), once.
 
 /// abi_base (Abilities), m2da_base's table 1.
-pub(crate) const TABLE_ABILITIES: i32 = 1;
+#[cfg(test)]
+pub(crate) use crate::tables::abi_base::ID as TABLE_ABILITIES;
 /// apr_base (the appearances), table 2 (`PUSH 0x2` before `CRules::GetString` at 0x006A0990 in `SetSoundMaterials`).
 pub const TABLE_APPEARANCE: i32 = 2;
 /// The global table (`CRules::GetGlobalFloat` 0x00A2CD70 reads table 0x69, 105) as `Data` answers it.

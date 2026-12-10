@@ -163,7 +163,7 @@ pub(crate) fn alert_ability_given(world: &mut World, tables: &dyn Data, creature
     let Some(ability_type) = abi_base::ability_type(tables, ability) else {
         return;
     };
-    if abi_base::gui_type(tables, ability) == GUI_TYPE_HIDDEN {
+    if abi_base::gui_type(tables, ability).unwrap_or(0) == GUI_TYPE_HIDDEN {
         return;
     }
     let name = abi_base::name_str_ref(tables, ability);

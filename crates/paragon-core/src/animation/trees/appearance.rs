@@ -27,7 +27,7 @@ impl AppearanceTrees {
             model: apr_base::model_tree(data, appearance),
             ambient: apr_base::ambient_override(data, appearance),
             movement: apr_base::movement_tree(data, appearance).unwrap_or_default(),
-            combat_model: apr_base::combat_model_tree(data, appearance),
+            combat_model: apr_base::combat_model_tree(data, appearance).unwrap_or_default(),
             combat_move: apr_base::combat_move_tree(data, appearance).unwrap_or_default(),
             overlay: apr_base::overlay_tree(data, appearance),
             override_tree: apr_base::override_tree(data, appearance).unwrap_or_default(),

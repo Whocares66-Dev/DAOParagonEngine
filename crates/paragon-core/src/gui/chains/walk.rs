@@ -85,7 +85,7 @@ impl Walk<'_> {
         if guitypes::flags(self.tables, r.gui_type) & 1 != 0
             && !*self.humanoid.get_or_insert_with(|| {
                 let appearance = world.model_state(self.creature).map_or(0, |m| m.appearance);
-                apr_base::combat_model_tree(self.tables, appearance).contains("combat_humanoid")
+                apr_base::combat_model_tree(self.tables, appearance).is_some_and(|s| s.contains("combat_humanoid"))
             })
         {
             return false;
