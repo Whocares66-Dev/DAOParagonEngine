@@ -703,3 +703,95 @@ fn camera_controller_explore_update_0x007714b0_releases_the_block_after_the_inpu
         assert_eq!((c.setting, c.tactical_blocked), want, "{name}");
     }
 }
+
+/// The load-time placing ([`crate::settle`]: `GameModeLoading::BeginFade` 0x006C60F0) comes after the arrival
+/// hard-stopped the controlled creature (`PlaceParty` 0x006C74C9), whose `UpdateMovement` (0x006BB890) then cleared the
+/// trail: the trail a click's walk to the way out left on is gone, and the view is behind the creature at its new place
+/// (#475, #593: kept, the settle's step of 65505 s swung the view round to where the old camera stood).
+#[test]
+fn begin_fade_0x006c60f0_settles_behind_the_creature_with_no_trail() {
+    let mut c = CameraController::default();
+    let mut rig = CameraRig::default();
+    let walking = |x: f32| Stage {
+        target: Some(Target {
+            forward: Vec3::new(1.0, 0.0, 0.0),
+            ..target_at(Vec3::new(x, -20.0, 0.0))
+        }),
+        ..Stage::default()
+    };
+    crate::settle(&mut c, &mut rig, &walking(40.0).frame(), false);
+    // A click's walk to the way out: the trail armed and on (`UpdateMovement` 0x006BB890, the orbit's countdown).
+    rig.trail.arm();
+    for step in 0..40 {
+        crate::update(&mut c, &mut rig, &walking(40.0 + step as f32 * 0.2).frame(), 0.05);
+    }
+    assert!(rig.trail.following);
+    let arrived = Stage {
+        target: Some(Target {
+            forward: Vec3::new(0.0, -1.0, 0.0),
+            ..target_at(Vec3::new(-3.0, 12.0, 0.0))
+        }),
+        ..Stage::default()
+    };
+    crate::settle(&mut c, &mut rig, &arrived.frame(), false);
+    assert_eq!(rig.trail, crate::camera_rig::Trail::default());
+    let behind = crate::projection::turn_behind(Vec3::new(0.0, -1.0, 0.0));
+    assert!((rig.yaw() - behind).abs() < 1e-4, "{} against {behind}", rig.yaw());
+}
+
+/// Loading a saved game mid-walk (`CCArea::ReadFromSave` 0x006882C0 -> `GameModeLoading::BeginFade` 0x006C60F0 ->
+/// [`crate::settle`]) clears both an already-following trail and a still-armed countdown trail, settles behind the
+/// loaded creature in both outdoor and room levels, and leaves no countdown to fire on subsequent explore frames.
+#[test]
+fn read_from_save_settle_clears_armed_or_following_trail_before_framing() {
+    for (case, room_level, steps, expect_following) in [
+        ("armed countdown into room level", true, 4, false),
+        ("following trail into room level", true, 20, true),
+        ("armed countdown into outdoor level", false, 4, false),
+        ("following trail into outdoor level", false, 20, true),
+    ] {
+        let mut c = CameraController::default();
+        let mut rig = CameraRig::default();
+        let before = |x: f32| Stage {
+            target: Some(Target {
+                forward: Vec3::new(0.0, 1.0, 0.0),
+                ..target_at(Vec3::new(x, 30.0, 2.0))
+            }),
+            ..Stage::default()
+        };
+        crate::settle(&mut c, &mut rig, &before(10.0).frame(), false);
+        rig.trail.arm();
+        for step in 0..steps {
+            crate::update(&mut c, &mut rig, &before(10.0 + step as f32 * 0.25).frame(), 0.05);
+        }
+        assert_eq!(rig.trail.following, expect_following, "{case}");
+
+        let loaded_forward = Vec3::new(-1.0, 0.0, 0.0);
+        let loaded = Stage {
+            target: Some(Target {
+                forward: loaded_forward,
+                ..target_at(Vec3::new(-45.0, -15.0, 1.0))
+            }),
+            ..Stage::default()
+        };
+        crate::settle(&mut c, &mut rig, &loaded.frame(), room_level);
+        assert_eq!(rig.trail, crate::camera_rig::Trail::default(), "{case}");
+        let behind = crate::projection::turn_behind(loaded_forward);
+        assert!(
+            (rig.yaw() - behind).abs() < 1e-4,
+            "{case}: settled yaw {} against {behind}",
+            rig.yaw()
+        );
+
+        // Subsequent explore frames stay behind the loaded creature with no leftover trail countdown expiring.
+        for _ in 0..20 {
+            crate::update(&mut c, &mut rig, &loaded.frame(), 0.05);
+        }
+        assert_eq!(rig.trail, crate::camera_rig::Trail::default(), "{case} after frames");
+        assert!(
+            (rig.yaw() - behind).abs() < 1e-4,
+            "{case}: post-frame yaw {} against {behind}",
+            rig.yaw()
+        );
+    }
+}

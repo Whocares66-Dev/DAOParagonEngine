@@ -74,7 +74,13 @@ pub fn update(controller: &mut CameraController, rig: &mut CameraRig, frame: &Fr
 /// `GameModeLoading::BeginFade` 0x006C60F0, `CCArea::ReadFromSave` 0x006882C0), after the host's `SetTarget` of the
 /// controlled creature: the reset byte, `SyncZoomToScene`, then both updates once with a step of 65505 s, so the camera
 /// is behind the creature before the first frame.
+///
+/// The trail is off at that placing: the arrival hard-stops the controlled creature and clears its path (`PlaceParty`
+/// 0x006C74C9), so its `CCCreature::UpdateMovement` (0x006BB890) answers false and clears the trail before `BeginFade`
+/// runs; a trail kept from a click's walk to an exit or before a save load would swing the settled view round to where
+/// the old camera stood (#475, #593).
 pub fn settle(controller: &mut CameraController, rig: &mut CameraRig, frame: &Frame, room_level: bool) -> Told {
+    rig.trail.clear();
     controller.request_reset();
     controller.sync_zoom_to_scene(rig, room_level, frame.target.as_ref().map(|t| t.place));
     update(controller, rig, frame, SETTLE_STEP)
