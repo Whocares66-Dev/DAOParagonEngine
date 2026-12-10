@@ -5,13 +5,14 @@ use super::limits::PlaybackLimit;
 use super::spatial_gains;
 use super::{Clip, Controls, Listener, Spatial, Volumes};
 use crate::audio::reverb::{NO_SEND, ReverbBuses};
-use crate::audio::soundbank::{PcmData, Wave};
+use crate::audio::soundbank::{PcmData, Wave, envelope_value};
 use bevy::prelude::*;
 use bevy::tasks::Task;
 use paragon_core::audio::categories::ALL_CATEGORIES;
 use paragon_core::audio::occlusion::OcclusionState;
 use paragon_core::audio::reverb_groups::ReverbGroups;
 use paragon_core::audio::voice;
+use paragon_formats::fev;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -42,6 +43,9 @@ pub struct VoiceSpec {
     /// [`paragon_core::audio::reverb_groups::reverb_send`]'s.
     pub reverb_path: String,
     pub reverb_preset: String,
+    /// The layer's FMOD Reverb Level envelope (`flags & 0x0200`, `0x204`): linear wet-send scale over distance
+    /// (or constant for 2-D events); 1.0 where the layer has none.
+    pub reverb_envelope: Option<fev::Envelope>,
 }
 
 impl VoiceSpec {
@@ -61,6 +65,7 @@ impl VoiceSpec {
             fade_out: paragon_core::audio::event::fade_out_seconds(0),
             reverb_path: String::new(),
             reverb_preset: String::new(),
+            reverb_envelope: None,
         }
     }
 }
@@ -149,13 +154,19 @@ impl Entry {
         }
     }
 
-    pub(super) fn category_gain(&self, volumes: &Volumes, ducks: &HashMap<String, f32>) -> f32 {
+    pub(super) fn category_gain(
+        &self,
+        volumes: &Volumes,
+        ducks: &HashMap<String, f32>,
+        category_volumes: &HashMap<String, f32>,
+    ) -> f32 {
         let category = &self.spec.category;
         let gain = |name: &str| ducks.get(name).copied().unwrap_or(1.0);
         let duck = gain(category)
             .min(self.parent_category.map_or(1.0, gain))
             .min(gain(ALL_CATEGORIES));
-        volumes.of(self.spec.music, self.parent_category.unwrap_or(category)) * duck
+        let authored = category_volumes.get(category).copied().unwrap_or(1.0);
+        volumes.of(self.spec.music, self.parent_category.unwrap_or(category)) * authored * duck
     }
 
     pub(super) fn finish_loading(
@@ -225,11 +236,12 @@ impl Entry {
         listener: &Listener,
         volumes: &Volumes,
         ducks: &HashMap<String, f32>,
+        category_volumes: &HashMap<String, f32>,
         paused_categories: &HashSet<String>,
         groups: Option<&ReverbGroups>,
     ) -> Option<Entity> {
         // The duck's gain per category as the backend's SetCategory holds it (0x005B6224).
-        let category = self.category_gain(volumes, ducks) * self.volume;
+        let category = self.category_gain(volumes, ducks, category_volumes) * self.volume;
         let State::Live(live) = &mut self.state else {
             return None;
         };
@@ -249,13 +261,20 @@ impl Entry {
         let (mut left, mut right) = (gain, gain);
         let (mut wet_left, mut wet_right) = (gain, gain);
         if let Some(s) = &spec.spatial {
-            let (l, r, _) = spatial_gains(listener, s);
+            let (l, r, d) = spatial_gains(listener, s);
             // FMOD's dry gain under a direct occlusion (INFERRED, occlusion.rs); the reverb occlusion is always 0.
             let open = 1.0 - self.occlusion.applied();
+            let reverb = spec.reverb_envelope.as_ref().map_or(1.0, |env| {
+                envelope_value(env, d / s.reach().max(f32::EPSILON)).clamp(0.0, 1.0)
+            });
             left *= l * open;
             right *= r * open;
-            wet_left *= l;
-            wet_right *= r;
+            wet_left *= l * reverb;
+            wet_right *= r * reverb;
+        } else if let Some(env) = &spec.reverb_envelope {
+            let reverb = envelope_value(env, 0.0).clamp(0.0, 1.0);
+            wet_left *= reverb;
+            wet_right *= reverb;
         }
         live.controls.set(left, right);
         let send = groups.map_or(NO_SEND, |g| {

@@ -72,6 +72,19 @@ impl Plugin for DuckingPlugin {
     }
 }
 
+/// Collects each category's effective authored linear volume down the tree (`parent × child`), keyed in lower case.
+fn collect_category_volumes(
+    category: &paragon_formats::fev::Category,
+    inherited: f32,
+    out: &mut std::collections::HashMap<String, f32>,
+) {
+    let effective = inherited * category.volume.clamp(0.0, 1.0);
+    out.insert(category.name.to_ascii_lowercase(), effective);
+    for child in &category.children {
+        collect_category_volumes(child, effective, out);
+    }
+}
+
 /// `SoundManager::UpdateDucking` (0x005BD220), first in the manager's update: the modes' and the music's ducking events
 /// (the track the music left sounding last frame), the categories' ducking events, then every duck stepped.
 fn duck(
@@ -93,6 +106,8 @@ fn duck(
     {
         mixer.category_ducking =
             paragon_core::audio::ducking::CategoryDucking::load(fev.events.iter().map(|e| e.path.as_str()));
+        mixer.category_volumes.clear();
+        collect_category_volumes(&fev.project.categories, 1.0, &mut mixer.category_volumes);
     }
     ducking
         .0

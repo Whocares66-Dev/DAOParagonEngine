@@ -151,6 +151,7 @@ fn play_parts(
         // 0x005C1B40: `audio_cat` and the parent group).
         spec.reverb_path = event.loaded().to_owned();
         spec.reverb_preset = reverb.to_owned();
+        spec.reverb_envelope = part.reverb_level_envelope().cloned();
         spec.fade_out = fade_out;
         spec.looping = keep && part.repeat == paragon_core::audio::event::Repeat::Loop;
         spec.spatial = heard.map(|(at, scale)| Spatial {

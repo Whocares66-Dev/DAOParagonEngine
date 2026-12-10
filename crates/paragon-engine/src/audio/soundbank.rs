@@ -23,7 +23,7 @@
 
 use bevy::audio::{AudioSource, Decodable, Source};
 use paragon_core::audio::event::Repeat;
-use paragon_core::audio::event::{envelope_at, instance_plays, parameter_fraction, pick_entry};
+use paragon_core::audio::event::{envelope_at, instance_plays, pick_entry};
 use paragon_core::audio::sound_manager::{ALL_LINES_LIST, TemplateLine, resolve_voice_template};
 use paragon_data::sound_files::{Bank, Project};
 use paragon_formats::{fev, fsb};
@@ -121,7 +121,7 @@ pub struct Part {
     /// The definition's entries (waves; oscillators and silences are left out) with their weights.
     pub entries: Vec<(Wave, u32, String)>,
     pub play_mode: u32,
-    /// The event's, the definition's and the layer's own volume, multiplied (linear).
+    /// The event's and the definition's volumes, multiplied (linear).
     pub gain: f32,
     /// The definition's pitch plus the event's, in octaves.
     pub pitch: f32,
@@ -137,13 +137,22 @@ impl Part {
         pick_entry(self.play_mode, &weights, last, selected, rand)
     }
 
-    /// The envelope over the distance from the listener (flags 0xC): x the distance over the
-    /// event's farthest, y the volume; none where the layer has none.
+    /// The envelope over the distance from the listener (flags `0x0008` Volume, `0x000C` with active bit):
+    /// x the distance over the event's farthest, y the volume; none where the layer has none.
     pub fn distance_envelope(&self) -> Option<&fev::Envelope> {
         self.event().layers[self.layer]
             .envelopes
             .iter()
             .find(|e| e.flags & 0xF == 0xC)
+    }
+
+    /// The reverb wet-send envelope (`fmod_event.dll` flag `0x0200` Reverb Level, `0x0204` with active bit):
+    /// x the distance over the event's farthest (or 0 for a constant curve), y the linear reverb send level.
+    pub fn reverb_level_envelope(&self) -> Option<&fev::Envelope> {
+        self.event().layers[self.layer]
+            .envelopes
+            .iter()
+            .find(|e| e.flags & 0x0200 != 0)
     }
 
     fn event(&self) -> &fev::Event {
@@ -199,25 +208,15 @@ pub fn parts(event: &EventRef, values: &[(&str, f32)]) -> Vec<Part> {
                     fev::Sound::Oscillator { .. } | fev::Sound::Silence => None,
                 })
                 .collect();
-            // The layer's own volume: a constant envelope (flags 0x204), or over the parameter's
-            // range when it has two points.
-            let layer_volume = layer
-                .envelopes
-                .iter()
-                .find(|en| en.flags & 0xFFF == 0x204)
-                .map_or(1.0, |en| {
-                    let x = param
-                        .zip(value)
-                        .map_or(0.0, |(p, v)| parameter_fraction(p.min, p.max, v));
-                    envelope_value(en, x)
-                });
+            // Flag 0x0204 is FMOD's Reverb Level (wet send, `fmod_event.dll` 0x10017BAD / 0x10014687),
+            // exposed via `Part::reverb_level_envelope`, not a dry volume multiplier.
             out.push(Part {
                 event: event.clone(),
                 layer: li,
                 instance: ii,
                 entries,
                 play_mode: template.play_mode,
-                gain: e.volume * template.volume.max(0.0) * layer_volume,
+                gain: e.volume * template.volume.max(0.0),
                 pitch: e.pitch + template.pitch,
                 repeat: Repeat::of(
                     e.simple,
@@ -513,5 +512,36 @@ mod tests {
         let wave = &parts(&fire, &[])[0].entries[0].0;
         let pcm = bank.load(wave).expect("fire");
         assert!(pcm.seconds() > 5.0 && pcm.samples.iter().any(|&s| s.abs() > 100));
+    }
+
+    #[test]
+    fn reverb_level_envelope_does_not_attenuate_dry_gain() {
+        let Some(game) = game() else { return };
+        let bank = SoundBank::new(&game);
+        for (path, params) in [
+            ("glo_gui/gui/gui_close_book", &[][..]),
+            ("bhm100_jowan/VO/36667_m", &[("(distance)", 0.0)][..]),
+            ("glo_fly_mv/cloth_armor/smll_move", &[("(distance)", 0.0)][..]),
+        ] {
+            let ev = bank.event(path).unwrap_or_else(|| panic!("missing {path}"));
+            let ps = parts(&ev, params);
+            assert!(!ps.is_empty(), "{path} has parts");
+            for p in &ps {
+                let def = &ev.fev.project.definitions
+                    [usize::from(ev.event().layers[p.layer].instances[p.instance].definition)];
+                let expected = ev.event().volume * ev.fev.template(def).volume.max(0.0);
+                assert!(
+                    (p.gain - expected).abs() < 1e-6,
+                    "{path}: gain {} must match event * template {}",
+                    p.gain,
+                    expected
+                );
+                assert!(p.gain > 0.0, "{path} must not be muted by 0x204 reverb level");
+                assert!(
+                    p.reverb_level_envelope().is_some(),
+                    "{path} carries a 0x204 Reverb Level envelope"
+                );
+            }
+        }
     }
 }

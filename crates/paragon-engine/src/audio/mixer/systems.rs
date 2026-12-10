@@ -157,6 +157,7 @@ pub(super) fn drive(
     let Mixer {
         voices,
         ducks,
+        category_volumes,
         paused_categories,
         buses,
         ..
@@ -171,7 +172,15 @@ pub(super) fn drive(
                 continue;
             }
         }
-        if let Some(entity) = entry.step_live(dt, &listener, &volumes, ducks, paused_categories, groups) {
+        if let Some(entity) = entry.step_live(
+            dt,
+            &listener,
+            &volumes,
+            ducks,
+            category_volumes,
+            paused_categories,
+            groups,
+        ) {
             commands.entity(entity).try_despawn();
             ended.push(id);
         }

@@ -389,6 +389,7 @@ fn play(
             spec.pitch = pitch;
             spec.reverb_path = event.path().to_owned();
             spec.reverb_preset = o.reverb.clone();
+            spec.reverb_envelope = r.part.reverb_level_envelope().cloned();
             spec.category = event.event().category.to_ascii_lowercase();
             spec.fade_out = paragon_core::audio::event::fade_out_seconds(props.fade_out_ms.max(0) as u32);
             spec.looping = r.part.repeat == Repeat::Loop;

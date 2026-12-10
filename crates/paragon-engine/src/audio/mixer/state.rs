@@ -52,6 +52,9 @@ pub struct Mixer {
     /// The category ducking events and each category's count of sounds started (the manager's +0xF4), loaded once from
     /// the `audio_categories` project.
     pub category_ducking: CategoryDucking,
+    /// Authored linear base volumes from `audio_categories.fev` (parent × child, lower-case name; e.g. `voambient_ss`
+    /// at 0.708 / -3 dB).
+    pub category_volumes: HashMap<String, f32>,
 }
 
 /// The settings of an install's `sound_settings` table ([`SoundSettings`]).
@@ -93,6 +96,7 @@ impl Mixer {
             ducking: Vec::new(),
             music: Vec::new(),
             category_ducking: CategoryDucking::default(),
+            category_volumes: HashMap::new(),
         }
     }
 
@@ -204,7 +208,7 @@ impl Mixer {
     pub fn each_spatial(&mut self, volumes: &Volumes, mut f: impl FnMut(&Spatial, &mut OcclusionState, f32)) {
         for e in self.voices.values_mut() {
             if let (State::Live(l), Some(s)) = (&e.state, &e.spec.spatial) {
-                let category = e.category_gain(volumes, &self.ducks); // the gain SetCategory stores, 0x005B6224
+                let category = e.category_gain(volumes, &self.ducks, &self.category_volumes); // the gain SetCategory stores, 0x005B6224
                 f(s, &mut e.occlusion, e.spec.gain * l.fade * category);
             }
         }

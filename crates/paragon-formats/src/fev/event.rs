@@ -64,8 +64,11 @@ pub struct Envelope {
     /// `""`, `"FMOD Lowpass Simple"`, `"FMOD Echo"`.
     pub dsp: String,
     pub unknown1: u32,
-    /// What the curve drives: 0x204 the layer's volume and 0xC a 3-D rolloff by what the shipped events use them for;
-    /// 0x104, 0x14, 0x2004, 0x84, 0x44 and 0x404 are not understood.
+    /// What the curve drives (bitflags in `fmod_event.dll` 0x10017AE4..0x10017C0E & 0x100142A6..0x100147F2):
+    /// bit 0x04 is active; 0x0008 Volume (`0x000C` 3-D rolloff), 0x0010 Pitch (`0x0014`), 0x0020 Pan,
+    /// 0x0040 Time offset (`0x0044`), 0x0080 Surround pan (`0x0084`), 0x0100 3D Speaker spread (`0x0104`),
+    /// 0x0200 Reverb Level (`0x0204`), 0x0400 3D Pan Level (`0x0404`), 0x0800 Reverb Balance,
+    /// 0x1000 Spawn Intensity (`0x1004`), and 0x2000 Occlusion (`0x2004`).
     pub flags: u32,
     pub unknown2: u32,
     pub points: Vec<EnvelopePoint>,
