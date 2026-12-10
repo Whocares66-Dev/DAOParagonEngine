@@ -258,6 +258,68 @@ fn the_controls_tab_reads_the_remap() {
     assert_eq!(t.get("InputMappings.RemappingError").as_deref(), Some("Key remapped"));
 }
 
+/// `SetPerformActionKeys` (0x006E2FD0) binds `PerformPrimaryAction` and `PerformSecondaryAction` through
+/// `GroupedInputs::SetKey` (0x00893A40) and `InputWord::ToDisplayText` (0x00881090), so placeable-tooltip paths read
+/// the published localized/swapped labels in `Tree::keys` rather than fixed English literals (#474).
+#[test]
+fn perform_action_mapped_keys_read_published_display_text() {
+    use crate::input::bindings::ActionKeys;
+    use crate::input::tables::{Action, KeyRecords, SHIFT_PREFIX_TEXT};
+
+    let keys = ActionKeys::load(Vec::new(), None);
+    let records = KeyRecords::build(|row| Some(row as u32));
+    // Worksheet 0x10B rows: 1000 = Mouse::Button_Left, 1001 = Mouse::Button_Right.
+    let localized = |id: u32| match id {
+        1000 => Some("Linksklick".to_owned()),
+        1001 => Some("Rechtsklick".to_owned()),
+        SHIFT_PREFIX_TEXT => Some("Umschalt + ".to_owned()),
+        _ => None,
+    };
+
+    let mut t = tree();
+    assert_eq!(
+        t.get("InputMappings.Mappings.PerformPrimaryAction.PrimaryMappedKey")
+            .as_deref(),
+        Some("")
+    );
+    assert_eq!(
+        t.get("InputMappings.Mappings.PerformSecondaryAction.PrimaryMappedKey")
+            .as_deref(),
+        Some("")
+    );
+
+    for (swapped, primary, secondary) in [
+        (false, "Rechtsklick", "Umschalt + Rechtsklick"),
+        (true, "Linksklick", "Umschalt + Linksklick"),
+    ] {
+        for action in [Action::PerformPrimaryAction, Action::PerformSecondaryAction] {
+            let labels = [
+                keys.get(action, 0).display_text(&records, swapped, localized),
+                keys.get(action, 1).display_text(&records, swapped, localized),
+            ];
+            t.keys.insert(action.name().to_owned(), labels);
+        }
+        assert_eq!(
+            t.get("InputMappings.Mappings.PerformPrimaryAction.PrimaryMappedKey")
+                .as_deref(),
+            Some(primary),
+            "swapped={swapped}"
+        );
+        assert_eq!(
+            t.get("InputMappings.Mappings.PerformSecondaryAction.PrimaryMappedKey")
+                .as_deref(),
+            Some(secondary),
+            "swapped={swapped}"
+        );
+        assert_eq!(
+            t.get("InputMappings.Mappings.PerformPrimaryAction.SecondaryMappedKey")
+                .as_deref(),
+            Some(""),
+            "swapped={swapped}"
+        );
+    }
+}
+
 /// `GUIPopupLayer::GUIPopupLayer` (0x00709C30) sets the layer under its GUIPopupLayer token (0x0070A045): its
 /// attributes answer by that path, not by the scene's own name.
 #[test]

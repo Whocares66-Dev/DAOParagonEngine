@@ -19,12 +19,7 @@ impl crate::gui::tree::Tree {
         match rest {
             ["Mappings", name, which @ ("PrimaryMappedKey" | "SecondaryMappedKey")] => {
                 let slot = usize::from(*which == "SecondaryMappedKey");
-                Some(match (*name, slot) {
-                    // Not in keymap.gda: set in code (0x006E2FD0), not remappable.
-                    ("PerformPrimaryAction", 0) => "Right-click".to_owned(),
-                    ("PerformSecondaryAction", 0) => "Shift + Right-click".to_owned(),
-                    _ => self.keys.get(*name).map_or_default(|k| k[slot].clone()),
-                })
+                Some(self.keys.get(*name).map_or_default(|k| k[slot].clone()))
             }
             ["Mappings", name, "Description"] => Some(self.key_descriptions.get(*name).cloned().unwrap_or_default()),
             ["Mappings", name, which @ ("RemappingPrimary" | "RemappingSecondary")] => {
