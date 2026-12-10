@@ -44,6 +44,12 @@ pub enum DrawStage {
     Characters,
 }
 
+/// Marks a world-baked mesh placed at `Transform::IDENTITY` under the level root (particle emitters, splats, weapon
+/// trails) whose transparent sort origin is its world-space `Aabb` centre (`mesh_center`) rather than its node
+/// translation (`Vec3::ZERO`).
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SortByBounds;
+
 pub struct DrawOrderPlugin;
 
 impl Plugin for DrawOrderPlugin {
@@ -103,11 +109,14 @@ impl Plugin for DrawOrderPlugin {
 struct StageEntities {
     rings: MainEntityHashSet,
     characters: MainEntityHashSet,
+    bounds_sorted: MainEntityHashSet,
 }
 
 fn extract_stages(
     changed: Extract<Query<(Entity, &DrawStage), Changed<DrawStage>>>,
     mut removed: Extract<RemovedComponents<DrawStage>>,
+    added_bounds: Extract<Query<Entity, Added<SortByBounds>>>,
+    mut removed_bounds: Extract<RemovedComponents<SortByBounds>>,
     mut stages: ResMut<StageEntities>,
 ) {
     for entity in removed.read() {
@@ -127,6 +136,12 @@ fn extract_stages(
                 stages.characters.insert(entity);
             }
         }
+    }
+    for entity in removed_bounds.read() {
+        stages.bounds_sorted.remove(&MainEntity::from(entity));
+    }
+    for entity in &added_bounds {
+        stages.bounds_sorted.insert(MainEntity::from(entity));
     }
 }
 

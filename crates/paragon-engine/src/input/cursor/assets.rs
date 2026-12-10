@@ -4,7 +4,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use bevy::window::{CursorIcon, CustomCursor, CustomCursorImage, PrimaryWindow};
+use bevy::window::{CursorIcon, CustomCursor, CustomCursorImage, PrimaryWindow, SystemCursorIcon};
 use std::collections::HashMap;
 
 /// The names `LoadCursors` (0x004158C0) loads, in its order and as the exe spells them (the strings at 0x00AE0744,
@@ -85,6 +85,30 @@ pub(super) const NAMES: [&str; 69] = [
 /// name's last four characters at 0x004154FB and appended at 0x0041552E).
 pub(super) const CUR: &str = ".cur";
 
+/// State machine for forcing `winit` to refresh macOS cursor rects after the OS resets `NSCursor` behind winit's back.
+///
+/// `bevy_winit` caches `winit::window::CustomCursor` (`Retained<NSCursor>`) by image handle, and `winit`'s macOS
+/// `set_cursor` short-circuits when `view.cursor_icon() == cursor` without calling `invalidateCursorRectsForView`.
+/// Re-inserting the same `CursorIcon::Custom` is therefore a no-op on macOS whenever AppKit has already reset the
+/// displayed cursor to the system arrow (e.g. after camera-orbit ungrab/unhide, focus regain, pointer re-entry,
+/// resize, or move). Bouncing through `SystemCursorIcon::Default` for one frame changes `view.cursor_icon()`, so the
+/// next frame's `CursorIcon::Custom` write is guaranteed to invalidate cursor rects and restore the game cursor.
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+enum Reapply {
+    #[default]
+    Idle,
+    Bounce,
+    BouncedThisFrame,
+    Apply,
+}
+
+/// Cursor icon command emitted for the primary window.
+#[derive(Clone, Debug)]
+pub(super) enum CursorWrite<'a> {
+    Custom(&'a CustomCursorImage),
+    BounceSystem,
+}
+
 /// The loaded cursors by their lower-case names without the ".cur" (Windows' file names are not case-sensitive), and
 /// the one last set (the platform's +0x90, the handle `SetCursor` was last given; none at first, 0x00416969).
 #[derive(Resource, Default)]
@@ -92,10 +116,7 @@ pub(super) struct Cursors {
     pub(super) by_name: HashMap<String, CustomCursorImage>,
     current: String,
     lowercase: String,
-    /// Set when the OS window may have reset the displayed cursor behind winit's back (e.g. macOS AppKit resetting
-    /// `NSCursor` on cursor ungrab/unhide, window focus, resize, or pointer re-entry), forcing the next valid apply to
-    /// re-insert `CursorIcon` even if `current` already matches.
-    reapply: bool,
+    reapply: Reapply,
 }
 
 fn strip_cur_suffix(name: &str) -> &str {
@@ -107,8 +128,17 @@ fn strip_cur_suffix(name: &str) -> &str {
 }
 
 impl Cursors {
+    /// Advances a bounce emitted on an earlier frame so the custom cursor is restored this frame.
+    pub(super) fn begin_frame(&mut self) {
+        if self.reapply == Reapply::BouncedThisFrame {
+            self.reapply = Reapply::Apply;
+        }
+    }
+
     pub(super) fn mark_stale(&mut self) {
-        self.reapply = true;
+        if self.reapply == Reapply::Idle && !self.current.is_empty() {
+            self.reapply = Reapply::Bounce;
+        }
     }
 
     /// Whether `name` resolves to the cursor already active, avoiding mutable resource access on steady frames.
@@ -122,7 +152,7 @@ impl Cursors {
     /// "differs"), and its cursor looked up among those loaded; one not loaded is the map's default, a null handle
     /// (`NamedWStringMap`'s +0x28, 0 from the constructor at 0x00416964), which is passed over, as is the cursor last
     /// set. Any other is set and remembered: the cursor to give the window.
-    pub(super) fn set_cursor_by_name(&mut self, name: &str, in_client: bool, held: bool) -> Option<&CustomCursorImage> {
+    pub(super) fn set_cursor_by_name(&mut self, name: &str, in_client: bool, held: bool) -> Option<CursorWrite<'_>> {
         if !in_client || held {
             return None;
         }
@@ -135,16 +165,34 @@ impl Cursors {
             name
         };
         let key = name.strip_suffix(CUR).unwrap_or(name);
-        if key == self.current && !self.reapply {
-            return None;
-        }
         if !self.by_name.contains_key(key) {
             return None;
         }
-        self.reapply = false;
-        self.current.clear();
-        self.current.push_str(key);
-        self.by_name.get(&self.current)
+        let unchanged = key == self.current;
+        match (unchanged, self.reapply) {
+            (true, Reapply::Idle | Reapply::BouncedThisFrame) => None,
+            (true, Reapply::Bounce) => {
+                self.reapply = Reapply::BouncedThisFrame;
+                Some(CursorWrite::BounceSystem)
+            }
+            (true, Reapply::Apply) => {
+                self.reapply = Reapply::Idle;
+                self.by_name.get(&self.current).map(CursorWrite::Custom)
+            }
+            (false, Reapply::BouncedThisFrame) => {
+                // Keep the system bounce intact for this frame; the next frame's `Apply` will install the new cursor.
+                self.current.clear();
+                self.current.push_str(key);
+                None
+            }
+            (false, Reapply::Idle | Reapply::Bounce | Reapply::Apply) => {
+                // Switching to a different cursor changes `WinitView::cursor_icon()`, so no bounce is needed.
+                self.reapply = Reapply::Idle;
+                self.current.clear();
+                self.current.push_str(key);
+                self.by_name.get(&self.current).map(CursorWrite::Custom)
+            }
+        }
     }
 }
 
@@ -197,45 +245,52 @@ pub(super) struct CursorWindow<'w, 's> {
 }
 
 impl CursorWindow<'_, '_> {
+    pub(super) fn begin_frame(&mut self) {
+        if self.cursors.reapply == Reapply::BouncedThisFrame {
+            self.cursors.bypass_change_detection().begin_frame();
+        }
+    }
+
     pub(super) fn mark_stale(&mut self) {
-        if !self.cursors.reapply {
+        if self.cursors.reapply == Reapply::Idle && !self.cursors.current.is_empty() {
             self.cursors.bypass_change_detection().mark_stale();
         }
     }
 
-    pub(super) fn reapply_current(&mut self, in_client: bool, held: bool) {
-        if !in_client || held || !self.cursors.reapply || self.cursors.current.is_empty() {
-            return;
-        }
-        let Some(image) = self.cursors.by_name.get(&self.cursors.current).cloned() else {
-            return;
-        };
-        self.cursors.bypass_change_detection().reapply = false;
+    fn write_icon(&mut self, icon: CursorIcon) {
         for (window, _) in &self.windows {
-            self.commands
-                .entity(window)
-                .insert(CursorIcon::Custom(CustomCursor::Image(image.clone())));
+            self.commands.entity(window).insert(icon.clone());
         }
         self.cursors.set_changed();
     }
 
-    pub(super) fn apply(&mut self, name: &str, in_client: bool, held: bool) {
-        if !in_client || held || (!self.cursors.reapply && self.cursors.is_unchanged(name)) {
+    pub(super) fn reapply_current(&mut self, in_client: bool, held: bool) {
+        if !in_client || held || self.cursors.reapply == Reapply::Idle || self.cursors.current.is_empty() {
             return;
         }
-        let Some(image) = self
+        let current = self.cursors.current.clone();
+        self.apply(&current, in_client, held);
+    }
+
+    pub(super) fn apply(&mut self, name: &str, in_client: bool, held: bool) {
+        if !in_client || held || (self.cursors.reapply == Reapply::Idle && self.cursors.is_unchanged(name)) {
+            return;
+        }
+        let icon = match self
             .cursors
             .bypass_change_detection()
             .set_cursor_by_name(name, in_client, held)
-        else {
-            return;
+        {
+            Some(CursorWrite::Custom(image)) => {
+                debug!("cursor {name}");
+                CursorIcon::Custom(CustomCursor::Image(image.clone()))
+            }
+            Some(CursorWrite::BounceSystem) => {
+                debug!("cursor bounce before reapplying {name}");
+                CursorIcon::System(SystemCursorIcon::Default)
+            }
+            None => return,
         };
-        debug!("cursor {name}");
-        for (window, _) in &self.windows {
-            self.commands
-                .entity(window)
-                .insert(CursorIcon::Custom(CustomCursor::Image(image.clone())));
-        }
-        self.cursors.set_changed();
+        self.write_icon(icon);
     }
 }

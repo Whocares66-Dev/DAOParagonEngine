@@ -4,6 +4,7 @@
 
 use crate::render::dynamic_mesh::VertexWrites;
 use crate::render::material::effects::ATTRIBUTE_VFX_FRAME;
+use bevy::camera::primitives::Aabb;
 use bevy::mesh::Indices;
 use bevy::prelude::*;
 use paragon_core::rendering::emitter::blueprint::Emitter;
@@ -14,7 +15,8 @@ use paragon_core::rendering::splat_object_vertex_pool::splat_object_vertex_pool;
 /// to each live splat, its uvs and triangles as the pool lays them out ([`splat_object_vertex_pool`] 0x00562760), the
 /// frame the record's, the colour [`fill_splats`]' bytes (out of 255, as the vertex's D3DCOLOR is read). With no
 /// splats, or an age map that colours none, nothing is drawn. Written over the mesh's own buffer while the splats keep
-/// their count (`render::dynamic_mesh`, #400).
+/// their count (`render::dynamic_mesh`, #400). Returns the splats' bounding box when drawn so transparent sorting uses
+/// the splats' world centre rather than the level origin.
 pub(crate) fn draw_splats(
     records: &[SplatRecord],
     colour_multiplier: [f32; 4],
@@ -23,9 +25,9 @@ pub(crate) fn draw_splats(
     meshes: &mut Assets<Mesh>,
     writes: &mut VertexWrites,
     visibility: &mut Query<&mut Visibility>,
-) {
+) -> Option<Aabb> {
     let (Some((entity, handle)), Some(splat)) = (drawn, emitter.splat.as_ref()) else {
-        return;
+        return None;
     };
     let colours = if records.is_empty() {
         None
@@ -33,9 +35,7 @@ pub(crate) fn draw_splats(
         fill_splats(records, splat, colour_multiplier)
     };
     crate::render::vfx::emitter::show(visibility, *entity, colours.is_some());
-    let Some(colours) = colours else {
-        return;
-    };
+    let colours = colours?;
     let colours: Vec<[f32; 4]> = colours
         .into_iter()
         .map(|c| c.map(|x| f32::from(x) / f32::from(u8::MAX)))
@@ -43,9 +43,15 @@ pub(crate) fn draw_splats(
     let pool = splat_object_vertex_pool(splat.samples_width, splat.samples_height, records.len() as u32);
     let mut positions = Vec::with_capacity(colours.len());
     let mut frames = Vec::with_capacity(colours.len());
+    let mut min = Vec3::splat(f32::INFINITY);
+    let mut max = Vec3::splat(f32::NEG_INFINITY);
     for record in records {
         for (place, _) in &record.vertices {
-            positions.push(place.to_array());
+            let p = place.to_array();
+            let v = Vec3::from_array(p);
+            min = min.min(v);
+            max = max.max(v);
+            positions.push(p);
             frames.push([record.frame, 0.0]);
         }
     }
@@ -63,6 +69,7 @@ pub(crate) fn draw_splats(
         ],
         Some(Indices::U16(pool.indices)),
     );
+    (n > 0).then(|| Aabb::from_min_max(min, max))
 }
 
 #[cfg(test)]

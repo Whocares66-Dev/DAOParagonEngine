@@ -26,6 +26,8 @@ fn spawn_hidden_mesh(
         Transform::IDENTITY,
         Visibility::Hidden,
         NoFrustumCulling,
+        Aabb::default(),
+        crate::render::draw_order::SortByBounds,
         ChildOf(level_root),
     );
     if let Some(mesh) = raw_mesh {
@@ -173,9 +175,6 @@ pub(crate) fn spawn_effect(
         let target = crate::render::vfx::emitter::resolve_target(&asset.effect, emitter);
         for copy in 0..copies(i) {
             let name = format!("particles {}", item.name);
-            // Its sort centre, moved to its quads each frame (#380); `calculate_bounds` leaves out what is never
-            // culled.
-            let bounds = Aabb::default();
             let (mesh_entity, mesh) = match material {
                 VfxMaterial::Sprite(m) => spawn_hidden_mesh(
                     commands,
@@ -183,7 +182,7 @@ pub(crate) fn spawn_effect(
                     name,
                     Some(emitter_mesh()),
                     level_root,
-                    (bounds, MeshMaterial3d(m.clone())),
+                    MeshMaterial3d(m.clone()),
                 ),
                 VfxMaterial::Distortion(m) => spawn_hidden_mesh(
                     commands,
@@ -191,10 +190,10 @@ pub(crate) fn spawn_effect(
                     name,
                     Some(emitter_mesh()),
                     level_root,
-                    (bounds, crate::render::distortion_mask::DistortionDraw(m.clone())),
+                    crate::render::distortion_mask::DistortionDraw(m.clone()),
                 ),
                 // Its own entities draw it ([`crate::render::vfx::emitter::mesh_particles::draw_mesh_particles`]).
-                VfxMaterial::Mesh(..) => spawn_hidden_mesh(commands, meshes, name, None, level_root, bounds),
+                VfxMaterial::Mesh(..) => spawn_hidden_mesh(commands, meshes, name, None, level_root, ()),
             };
             let splat_mesh = asset.splat_materials.get(i).and_then(Option::as_ref).map(|material| {
                 spawn_hidden_mesh(

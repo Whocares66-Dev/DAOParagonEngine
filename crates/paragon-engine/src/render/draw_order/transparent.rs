@@ -26,6 +26,7 @@ pub(super) fn order_transparent(
     mut phases: ResMut<ViewSortedRenderPhases<Transparent3d>>,
     instances: Res<RenderMeshInstances>,
     buffers: Option<Res<BatchedInstanceBuffers<MeshUniform, MeshInputUniform>>>,
+    stages: Res<super::StageEntities>,
     draws: Res<DrawFunctions<Transparent3d>>,
     mut order: Local<Vec<((FloatOrd, FloatOrd), usize)>>,
 ) {
@@ -45,20 +46,25 @@ pub(super) fn order_transparent(
             view.world_from_view.translation(),
             &view.rangefinder3d(),
             &mut order,
-            |entity| match instances.as_ref() {
-                RenderMeshInstances::CpuBuilding(meshes) => {
-                    Some(meshes.get(&entity)?.transforms.world_from_local.translation)
+            |entity| {
+                if stages.bounds_sorted.contains(&entity) {
+                    return None;
                 }
-                RenderMeshInstances::GpuBuilding(meshes) => {
-                    let index = meshes.get(&entity)?.gpu_specific.current_uniform_index();
-                    Some(
-                        buffers
-                            .as_deref()
-                            .and_then(|buffers| buffers.current_input_buffer.get(index))
-                            .map_or(Vec3::ZERO, |input| {
-                                Affine3::from_transpose(input.world_from_local).translation
-                            }),
-                    )
+                match instances.as_ref() {
+                    RenderMeshInstances::CpuBuilding(meshes) => {
+                        Some(meshes.get(&entity)?.transforms.world_from_local.translation)
+                    }
+                    RenderMeshInstances::GpuBuilding(meshes) => {
+                        let index = meshes.get(&entity)?.gpu_specific.current_uniform_index();
+                        Some(
+                            buffers
+                                .as_deref()
+                                .and_then(|buffers| buffers.current_input_buffer.get(index))
+                                .map_or(Vec3::ZERO, |input| {
+                                    Affine3::from_transpose(input.world_from_local).translation
+                                }),
+                        )
+                    }
                 }
             },
         );

@@ -127,11 +127,12 @@ pub fn redraw_worn(
         look.equipment
             .retain(|item| now.is_none_or(|i| cut_keeps(i, item.slot)));
         info!("{} wears otherwise (cut or equipment changed): drawn again", o.tag);
-        commands
-            .entity(entity)
-            .despawn_related::<Children>()
-            .remove::<crate::creature::figure::Animation>()
-            .insert(Redress(look));
+        commands.queue(move |world: &mut World| {
+            crate::creature::figure::take_away(world, entity);
+            if let Ok(mut e) = world.get_entity_mut(entity) {
+                e.insert(Redress(look));
+            }
+        });
     }
 }
 

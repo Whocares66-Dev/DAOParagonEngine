@@ -312,3 +312,59 @@ fn the_key_orders_as_the_squared_distance() {
         }
     }
 }
+
+/// World-baked transparent meshes (`SortByBounds`, placed at `Transform::IDENTITY` under the level root with
+/// world-space vertices such as Spell Wisp particles) must sort by their world `Aabb` centre (`mesh_center`) instead
+/// of `Vec3::ZERO`, so they draw in front of transparent terrain/foliage behind them.
+#[test]
+fn sort_by_bounds_uses_mesh_center_instead_of_identity_origin() {
+    use bevy::render::render_phase::{DrawFunctionId, PhaseItemExtraIndex};
+    use bevy::render::render_resource::CachedRenderPipelineId;
+
+    let mut world = World::new();
+    let wisp = MainEntity::from(world.spawn(SortByBounds).id());
+    let foliage = MainEntity::from(world.spawn_empty().id());
+    let mut stages = StageEntities::default();
+    stages.bounds_sorted.insert(wisp);
+
+    // Camera stands far from world origin (like Korcari Wilds ~1300m away), looking along -Z.
+    let eye = Vec3::new(1100.0, 10.0, -750.0);
+    let wisp_center = Vec3::new(1100.0, 10.0, -754.0); // 4m in front of camera
+    let foliage_origin = Vec3::new(1100.0, 10.0, -762.0); // 12m in front of camera (behind wisp)
+    let rangefinder = bevy::render::render_phase::ViewRangefinder3d::from_world_from_view(
+        &bevy::math::Affine3A::from_translation(eye),
+    );
+    let mut phase = SortedRenderPhase::<Transparent3d>::default();
+    for (entity, center) in [(wisp, wisp_center), (foliage, foliage_origin)] {
+        let sorting_info = TransparentSortingInfo3d::Sorted {
+            mesh_center: center,
+            depth_bias: 0.0,
+        };
+        phase.add_retained(Transparent3d {
+            sorting_info,
+            distance: sorting_info.sort_distance(&rangefinder),
+            pipeline: CachedRenderPipelineId::new(0),
+            entity: (Entity::PLACEHOLDER, entity),
+            draw_function: DrawFunctionId(0),
+            batch_range: 0..1,
+            extra_index: PhaseItemExtraIndex::None,
+            indexed: true,
+        });
+    }
+
+    order_by_eye_distance(&mut phase, eye, &rangefinder, &mut Vec::new(), |entity| {
+        if stages.bounds_sorted.contains(&entity) {
+            None
+        } else if entity == wisp {
+            Some(Vec3::ZERO)
+        } else {
+            Some(foliage_origin)
+        }
+    });
+    let drawn: Vec<MainEntity> = phase.items.values().map(PhaseItem::main_entity).collect();
+    assert_eq!(
+        drawn,
+        [foliage, wisp],
+        "foliage behind the wisp must draw first so the nearer wisp draws on top"
+    );
+}

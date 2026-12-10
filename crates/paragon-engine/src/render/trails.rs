@@ -151,7 +151,7 @@ fn update_trails(
     mut positions_scratch: Local<Vec<[f32; 3]>>,
     mut trails: Query<(Entity, &mut WeaponTrail, &GlobalTransform)>,
     globals: Query<&GlobalTransform>,
-    mut visibility: Query<&mut Visibility, With<TrailRibbon>>,
+    mut ribbons_query: Query<(&mut Visibility, &mut bevy::camera::primitives::Aabb), With<TrailRibbon>>,
     roots: Query<(Entity, &GlobalTransform), With<LevelRoot>>,
 ) {
     ribbons.len = 0;
@@ -164,7 +164,7 @@ fn update_trails(
     for (entity, mut trail, at) in &mut trails {
         if !trail.drawn_now() {
             if let Some((ribbon, _)) = trail.drawn
-                && let Ok(mut v) = visibility.get_mut(ribbon)
+                && let Ok((mut v, _)) = ribbons_query.get_mut(ribbon)
             {
                 v.set_if_neq(Visibility::Hidden);
             }
@@ -182,6 +182,14 @@ fn update_trails(
         if trail.entries().len() < 2 {
             continue;
         }
+        let (min, max) = trail.entries().iter().flatten().fold(
+            (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
+            |(lo, hi), p| {
+                let v = Vec3::from_array(p.to_array());
+                (lo.min(v), hi.max(v))
+            },
+        );
+        let ribbon_aabb = bevy::camera::primitives::Aabb::from_min_max(min, max);
         if trail.drawn.is_none() {
             let Some(material) =
                 library.trail_material(&install.0, &definitions.0, &mut assets, &look, &trail.material)
@@ -199,6 +207,8 @@ fn update_trails(
                     Transform::IDENTITY,
                     Visibility::default(),
                     NoFrustumCulling,
+                    ribbon_aabb,
+                    crate::render::draw_order::SortByBounds,
                     ChildOf(root),
                 ))
                 .id();
@@ -207,8 +217,9 @@ fn update_trails(
         let Some((ribbon, mesh)) = trail.drawn.as_ref() else {
             continue;
         };
-        if let Ok(mut v) = visibility.get_mut(*ribbon) {
+        if let Ok((mut v, mut current_aabb)) = ribbons_query.get_mut(*ribbon) {
             v.set_if_neq(Visibility::Inherited);
+            current_aabb.set_if_neq(ribbon_aabb);
         }
         let positions = trail.entries().iter().flatten().map(|p| p.to_array());
         let count = trail.entries().len() * 2;

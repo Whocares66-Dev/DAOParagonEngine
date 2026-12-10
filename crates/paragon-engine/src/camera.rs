@@ -253,7 +253,12 @@ impl Plugin for GameCameraPlugin {
             .init_resource::<projection::PixelAspect>()
             .init_resource::<projection::SceneClip>()
             .init_resource::<projection::SplitBlend>()
-            .add_systems(PostUpdate, projection::apply_clip.before(TransformSystems::Propagate))
+            .add_systems(
+                PostUpdate,
+                projection::apply_clip
+                    .before(TransformSystems::Propagate)
+                    .before(bevy::camera::CameraUpdateSystems),
+            )
             .add_message::<CameraTarget>()
             .add_message::<RoofTest>()
             .add_message::<CameraZoomedIn>()
@@ -267,7 +272,8 @@ impl Plugin for GameCameraPlugin {
                     CameraSystems::Apply,
                 )
                     .chain()
-                    .before(TransformSystems::Propagate),
+                    .before(TransformSystems::Propagate)
+                    .before(bevy::camera::CameraUpdateSystems),
             )
             // The effects' shakes are started in the mode's update (`CCObject::ApplyCameraShake` 0x00695FE0), where the
             // player's steering runs too (`GameModeExplore::Update` 0x00712F90).
@@ -482,5 +488,39 @@ mod tests {
             shake(&mut app).update(0.1);
         }
         assert!(!shake(&mut app).running(), "the first's 1 s, not the second's 2 s");
+    }
+
+    /// Changing the camera projection inside `CameraSystems::Apply` (e.g. switching from Explore 60° FOV to a
+    /// dialog's 19.71° FOV) or `projection::apply_clip` must run before Bevy's `CameraUpdateSystems`, so
+    /// `Camera::clip_from_view()` reflects the new FOV on the very same frame rather than rendering one frame with
+    /// stale explore FOV.
+    #[test]
+    fn camera_apply_runs_before_bevy_camera_update_systems() {
+        use crate::conversation::schedule_order::{id_of, order_of};
+        fn camera_update_probe() {}
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::asset::AssetPlugin::default(),
+            bevy::transform::TransformPlugin,
+            bevy::camera::CameraPlugin,
+            GameCameraPlugin,
+        ))
+        .add_systems(
+            PostUpdate,
+            camera_update_probe.in_set(bevy::camera::CameraUpdateSystems),
+        );
+        let order = order_of(&mut app, PostUpdate);
+        let at = |id: std::any::TypeId| order.iter().position(|t| *t == id).expect("registered in PostUpdate");
+        let apply_pose = at(id_of(rig::apply_pose));
+        let apply_clip = at(id_of(projection::apply_clip));
+        let camera_update = at(id_of(camera_update_probe));
+        assert!(
+            apply_pose < camera_update,
+            "rig::apply_pose ({apply_pose}) must run before CameraUpdateSystems ({camera_update})"
+        );
+        assert!(
+            apply_clip < camera_update,
+            "projection::apply_clip ({apply_clip}) must run before CameraUpdateSystems ({camera_update})"
+        );
     }
 }

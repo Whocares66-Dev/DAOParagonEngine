@@ -55,13 +55,24 @@ impl<D: QueryData + 'static> Figured<'_, '_, D> {
     }
 }
 
-/// A creature's figure taken away: the creature's children (the figure with everything on it, what is bound to its
-/// bones) go, and the animation that played on them with them. The creature's entity stays with what it is doing.
+/// A creature's figure taken away: the figure (and any non-VFX children, such as a stand-in mesh) goes, and the
+/// animation that played on it goes with it. Owner-attached visual effects (`PartOf`) stay attached to the creature
+/// across redraws (such as cutscene helmet hiding or equipment changes).
 pub fn take_away(world: &mut World, creature: Entity) {
-    world
-        .entity_mut(creature)
-        .despawn_related::<Children>()
-        .remove::<Animation>();
+    let to_despawn: Vec<Entity> = world.get::<Children>(creature).map_or_default(|children| {
+        children
+            .iter()
+            .filter(|&child| world.get::<crate::render::vfx::playing::PartOf>(child).is_none())
+            .collect()
+    });
+    for child in to_despawn {
+        if let Ok(entity) = world.get_entity_mut(child) {
+            entity.despawn();
+        }
+    }
+    if let Ok(mut entity) = world.get_entity_mut(creature) {
+        entity.remove::<Animation>();
+    }
 }
 
 /// The app's error handler: a command queued for an entity that is gone by the time it applies is logged, and anything
@@ -457,6 +468,31 @@ mod tests {
         assert!(
             stale.is_empty(),
             "figure.rs lists components that hold no entity: {stale:?}"
+        );
+    }
+
+    /// Taking a creature's figure away for a redraw (e.g. hiding a helmet for dialog or changing equipment) despawns
+    /// the figure while preserving owner-attached visual effects (`PartOf`, such as Spell Wisp).
+    #[test]
+    fn take_away_despawns_figure_but_preserves_attached_vfx() {
+        let mut world = World::new();
+        let creature = world.spawn_empty().id();
+        let drawn = fixture::draw(&mut world, creature, false);
+        let vfx_owner = world.spawn_empty().id();
+        let vfx_root = world
+            .spawn((
+                Name::new("vfx fxa_spi_spl_wsp_c"),
+                crate::render::vfx::playing::PartOf(vfx_owner),
+                ChildOf(creature),
+            ))
+            .id();
+
+        take_away(&mut world, creature);
+
+        assert!(world.get_entity(drawn.figure).is_err(), "figure must be despawned");
+        assert!(
+            world.get_entity(vfx_root).is_ok(),
+            "owner-attached VFX child must survive figure redraw"
         );
     }
 }

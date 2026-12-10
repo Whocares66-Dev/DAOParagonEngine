@@ -38,11 +38,13 @@ impl Plugin for RenderPathPlugin {
             .add_systems(
                 Update,
                 (
-                    apply_materials,
                     set_up_cameras,
                     (atmosphere_sets.pipe(script_atmosphere), update_sky).chain(),
                 ),
-            );
+            )
+            // Attach `MeshMaterial3d` after all `Update` figure spawns/redraws (such as `CutsceneDressSet`
+            // redrawing the hero when a conversation begins) so newly spawned meshes render on the same frame.
+            .add_systems(PostUpdate, apply_materials.before(TransformSystems::Propagate));
     }
 }
 
@@ -577,5 +579,40 @@ mod tests {
         ask(&mut app, Some(next));
         assert_eq!(app.world().resource::<FogOverride>().0, Some(next));
         assert_eq!(fog_in_force(&app), Some((Vec3::ONE, 3.0, 0.2)));
+    }
+
+    /// Meshes spawned late in `Update` (e.g. `redraw_hero` inside `CutsceneDressSet`) must receive `MeshMaterial3d`
+    /// in the same frame via `PostUpdate` so they never disappear for one frame.
+    #[test]
+    fn apply_materials_attaches_mesh_material_same_frame_after_update_spawn() {
+        let mut app = App::new();
+        app.add_plugins(RenderPathPlugin)
+            .insert_resource(Assets::<DaoStatic>::default())
+            .insert_resource(Assets::<DaoTerrain>::default())
+            .insert_resource(Assets::<DaoVista>::default())
+            .insert_resource(Assets::<DaoTree>::default())
+            .insert_resource(Assets::<DaoCharacter>::default())
+            .insert_resource(Assets::<DaoSky>::default())
+            .insert_resource(Assets::<DaoClouds>::default());
+        let spawned = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let slot = spawned.clone();
+        app.add_systems(Update, move |mut commands: Commands| {
+            let mut slot = slot.lock().unwrap();
+            if slot.is_none() {
+                let entity = commands
+                    .spawn(PathMaterials {
+                        vanilla: Vanilla::Character(Handle::default()),
+                        instance: None,
+                    })
+                    .id();
+                *slot = Some(entity);
+            }
+        });
+        app.update();
+        let entity = spawned.lock().unwrap().expect("mesh spawned in Update");
+        assert!(
+            app.world().get::<MeshMaterial3d<DaoCharacter>>(entity).is_some(),
+            "MeshMaterial3d must be attached in the same frame after an Update spawn"
+        );
     }
 }

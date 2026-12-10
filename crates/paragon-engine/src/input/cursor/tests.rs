@@ -1,5 +1,5 @@
 use super::CursorPlugin;
-use super::assets::{CUR, Cursors, NAMES};
+use super::assets::{CUR, CursorWrite, Cursors, NAMES};
 use bevy::prelude::*;
 use bevy::window::CustomCursorImage;
 use paragon_core::input::cursor::{STANDARD, interface_default, set_cursor};
@@ -46,10 +46,13 @@ fn two_cursors() -> Cursors {
     cursors
 }
 
-/// The hotspot of the cursor `SetCursorByName` sets for `name` in the client area with the cursor free; None for
-/// none.
+/// The hotspot of the custom cursor `SetCursorByName` sets for `name` in the client area with the cursor free; None
+/// for none or a system bounce.
 fn set(cursors: &mut Cursors, name: &str) -> Option<(u16, u16)> {
-    cursors.set_cursor_by_name(name, true, false).map(|c| c.hotspot)
+    match cursors.set_cursor_by_name(name, true, false) {
+        Some(CursorWrite::Custom(c)) => Some(c.hotspot),
+        Some(CursorWrite::BounceSystem) | None => None,
+    }
 }
 
 /// 0x00415490: with the pointer outside the client area (+0x9C clear, 0x004154C3), or while the orbit holds the
@@ -332,27 +335,67 @@ fn load_cursors_0x004158c0_maps_its_mixed_case_names_lower_cased() {
 }
 
 /// When the platform window resets the displayed cursor behind winit's back (e.g. macOS AppKit resetting `NSCursor`
-/// on cursor ungrab/unhide, focus regain, resize, or pointer re-entry), `mark_stale` forces a single re-apply even
-/// when the requested cursor name matches the last set, then returns to skipping unchanged steady frames.
+/// on cursor ungrab/unhide, focus regain, resize, move, or pointer re-entry), `mark_stale` bounces through the system
+/// cursor for one frame when the same cursor name is requested so winit's `view.cursor_icon() == cursor` check does
+/// not short-circuit, then restores the custom cursor on the next frame and skips steady frames again.
 #[test]
-fn stale_cursor_reapplies_same_name_once_and_skips_steady_frames() {
+fn stale_cursor_bounces_then_reapplies_same_name_and_skips_steady_frames() {
     let mut cursors = two_cursors();
     assert_eq!(set(&mut cursors, STANDARD), Some((1, 1)));
     assert_eq!(set(&mut cursors, STANDARD), None);
     cursors.mark_stale();
-    assert_eq!(
-        cursors.set_cursor_by_name(STANDARD, true, true).map(|c| c.hotspot),
-        None,
-        "held orbit still suppresses cursor writes and preserves the stale flag"
+    assert!(
+        cursors.set_cursor_by_name(STANDARD, true, true).is_none(),
+        "held orbit still suppresses cursor writes and preserves the stale bounce"
     );
+    assert!(
+        matches!(
+            cursors.set_cursor_by_name(STANDARD, true, false),
+            Some(CursorWrite::BounceSystem)
+        ),
+        "first free frame emits a system bounce so winit invalidates macOS cursor rects"
+    );
+    assert!(
+        cursors.set_cursor_by_name(STANDARD, true, false).is_none(),
+        "a second apply in the same frame does not clobber the pending system bounce"
+    );
+    cursors.begin_frame();
     assert_eq!(
         set(&mut cursors, STANDARD),
         Some((1, 1)),
-        "re-applies the active cursor once the pointer is free in the client area"
+        "next frame restores the custom cursor once winit holds the bounced system icon"
     );
     assert_eq!(
         set(&mut cursors, STANDARD),
         None,
         "subsequent steady frames skip redundant writes again"
     );
+}
+
+/// If a stale cursor immediately switches to a different cursor name, winit already sees a distinct `NSCursor` so no
+/// system bounce is needed.
+#[test]
+fn stale_cursor_switching_to_different_name_applies_directly_without_bounce() {
+    let mut cursors = two_cursors();
+    assert_eq!(set(&mut cursors, STANDARD), Some((1, 1)));
+    cursors.mark_stale();
+    assert_eq!(set(&mut cursors, "hand"), Some((2, 2)));
+    assert_eq!(set(&mut cursors, "hand"), None);
+}
+
+/// If the desired cursor changes on the same frame a system bounce was already emitted, keep the bounce intact for
+/// that frame and install the newly requested cursor on the next frame.
+#[test]
+fn cursor_change_during_bounce_frame_applies_new_cursor_next_frame() {
+    let mut cursors = two_cursors();
+    assert_eq!(set(&mut cursors, STANDARD), Some((1, 1)));
+    cursors.mark_stale();
+    assert!(matches!(
+        cursors.set_cursor_by_name(STANDARD, true, false),
+        Some(CursorWrite::BounceSystem)
+    ));
+    assert!(cursors.set_cursor_by_name("hand", true, false).is_none());
+    cursors.begin_frame();
+    assert_eq!(set(&mut cursors, "hand"), Some((2, 2)));
+    assert_eq!(set(&mut cursors, "hand"), None);
 }

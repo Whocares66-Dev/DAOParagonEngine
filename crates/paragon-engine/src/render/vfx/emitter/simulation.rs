@@ -231,7 +231,7 @@ pub(crate) fn simulate_emitters(
                 .copied()
                 .unwrap_or_default();
             sim.fade_by_distance(real_seconds, eye.at, reach);
-            draw_splats(
+            if let Some(aabb) = draw_splats(
                 sim.splats(),
                 sim.live().splat_colour,
                 sim.splat_mesh.as_ref(),
@@ -239,7 +239,11 @@ pub(crate) fn simulate_emitters(
                 meshes,
                 writes,
                 &mut visibility,
-            );
+            ) && let Some((splat_entity, _)) = sim.splat_mesh.as_ref()
+                && let Ok(mut current) = bounds.get_mut(*splat_entity)
+            {
+                current.set_if_neq(aabb);
+            }
             let material = asset.materials.get(sim.item()).and_then(Option::as_ref);
             if let Some(VfxMaterial::Mesh(chunks, base)) = material {
                 draw_mesh_particles(

@@ -89,6 +89,15 @@ struct Current {
     read: bool,
 }
 
+/// Whether a creature figure rebuild should invalidate its portrait: true when the figure or its meshes changed
+/// without being triggered by a temporary cutscene/conversation `cut_worn` toggle.
+fn should_rerender_portrait(
+    before: (Entity, Option<Entity>, usize, Option<i32>),
+    now: (Entity, Option<Entity>, usize, Option<i32>),
+) -> bool {
+    (before.0, before.1, before.2) != (now.0, now.1, now.2) && before.3 == now.3
+}
+
 /// The party's members that have no portrait yet are asked for, in the party's order.
 pub(super) fn ask(
     tree: Res<crate::ui::gui::SharedTree>,
@@ -102,7 +111,7 @@ pub(super) fn ask(
     models: crate::creature::figure::Figured<&crate::creature::model_lod::ModelLods>,
     children: Query<&Children>,
     meshes: Query<(), With<Mesh3d>>,
-    mut figures: Local<HashMap<u32, (Entity, Option<Entity>, usize)>>,
+    mut figures: Local<HashMap<u32, (Entity, Option<Entity>, usize, Option<i32>)>>,
     mut last_moves: Local<Vec<(u8, f32)>>,
     mut members: Local<Vec<u32>>,
     stage: Option<ResMut<crate::ui::stage::Stage>>,
@@ -112,7 +121,8 @@ pub(super) fn ask(
     // creature has a renderer (0x006BE2A0-0x006BE2C0; DAOLib dev/GUI.md, "Triggers"). The model is known by its own
     // meshes (ModelLods, made with it): what else hangs under the creature (an effect's meshes, an arrow stuck in it, a
     // weapon's trail) comes and goes without a rebuild. Nothing else re-renders a portrait: no timer, and not a
-    // cutscene's or a conversation's end (the picture is of the renderer's own clone, which neither poses).
+    // cutscene's or a conversation's temporary `cut_worn` helmet hide or restoration (the picture is of the renderer's
+    // own clone, which neither poses).
     let subjects = objects
         .iter()
         .filter_map(|(e, d)| Some((e, rules.drawn(*d)?.id)))
@@ -133,8 +143,13 @@ pub(super) fn ask(
         if model.is_none() && count == 0 {
             continue;
         }
-        let now = (entity, model, count);
-        if figures.insert(object, now).is_some_and(|before| before != now) {
+        let cut_worn = (object != PAPERDOLL)
+            .then(|| rules.creature(object).and_then(|c| c.cut_worn))
+            .flatten();
+        let now = (entity, model, count, cut_worn);
+        if let Some(before) = figures.insert(object, now)
+            && should_rerender_portrait(before, now)
+        {
             studio.asked.remove(&object);
         }
     }
@@ -597,5 +612,25 @@ mod tests {
             }
         );
         assert_eq!(blend.color, BlendState::ALPHA_BLENDING.color);
+    }
+
+    /// Temporary cutscene/conversation `cut_worn` helmet hiding rebuilds the hero's meshes on dialog entry and
+    /// restoration on dialog exit; neither should invalidate the portrait and stall the dialog transition.
+    #[test]
+    fn temporary_cut_worn_redraw_does_not_invalidate_portrait() {
+        let mut world = World::new();
+        let creature = world.spawn_empty().id();
+        let m1 = world.spawn_empty().id();
+        let m2 = world.spawn_empty().id();
+        let m3 = world.spawn_empty().id();
+        let m4 = world.spawn_empty().id();
+        let normal = (creature, Some(m1), 0, None);
+        let in_dialog = (creature, Some(m2), 0, Some(0x37));
+        let back_from_dialog = (creature, Some(m3), 0, None);
+        let equipped_new_gear = (creature, Some(m4), 0, None);
+        assert!(!should_rerender_portrait(normal, in_dialog));
+        assert!(!should_rerender_portrait(in_dialog, back_from_dialog));
+        assert!(should_rerender_portrait(back_from_dialog, equipped_new_gear));
+        assert!(!should_rerender_portrait(normal, normal));
     }
 }
