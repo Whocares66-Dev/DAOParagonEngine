@@ -3,20 +3,7 @@
 use super::TutorialControl;
 use crate::game::Game;
 use crate::gui::views::Invoke;
-use crate::scripting::commands::Functions;
 use crate::world::World;
-
-impl Functions<'_> {
-    /// See [`send_training_event`].
-    pub fn send_training_event(&mut self, kind: i32, event: Option<u64>) -> bool {
-        send_training_event(&mut self.game, kind, event)
-    }
-
-    /// See [`user_set_paused`].
-    pub fn user_set_paused(&mut self, paused: bool) -> bool {
-        user_set_paused(&mut self.game, paused)
-    }
-}
 
 /// `TutorialControl::SendEvent(kind, event)` (0x00693290) on the module's control. Past its gates
 /// ([`TutorialControl::send_event`]) it asks for the controlled creature (0x005D5CC0) and sends nothing where there
@@ -95,7 +82,7 @@ impl TutorialControl {
     /// (None) or the one event waited for (+0xA0; 0x006932BE, 0x006932C6), a training mode is set (`mode`, the
     /// control's +0x88, not the step; 0x006932D3) and the event is the type waited for (+0x9C; 0x006932E3). The answer
     /// is the mode, the event's int; none where nothing is to be sent. The delivery is
-    /// [`Functions::send_training_event`].
+    /// [`send_training_event`].
     pub fn send_event(&self, mode: i32, kind: i32, event: Option<u64>) -> Option<i32> {
         let w = self.waiting.filter(|w| mode != 0 && w.kind == kind)?;
         (event.is_none() || event == w.event).then_some(mode)

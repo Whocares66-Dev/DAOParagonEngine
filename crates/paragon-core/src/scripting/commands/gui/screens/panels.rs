@@ -1,3 +1,4 @@
+use crate::game::chanters::show_chanters;
 use crate::game::store::visit;
 use crate::gui::full_screen::Screen;
 use crate::gui::panels::openers;
@@ -94,7 +95,7 @@ impl Functions<'_> {
     pub(crate) fn show_chanters_gui(&mut self, m: &mut Machine) -> Result<(), String> {
         // ShowChantersGUI(nBoard): the board is built for the screen (chanters.rs).
         let board = m.pop_int()?;
-        self.show_chanters(board);
+        show_chanters(&mut self.game, board);
         self.game.print(format!("gui: chanter's board {board}"));
         Ok(())
     }

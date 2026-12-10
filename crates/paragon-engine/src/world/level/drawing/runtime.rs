@@ -13,6 +13,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::prelude::*;
 use paragon_core::world::ActiveHero;
+use paragon_core::world::objects::placeables::on_model_ready;
 use paragon_core::world::state::object::ObjectType;
 use paragon_core::world::state::object_table::Objects;
 use paragon_data::tables::{Cell, Tables};
@@ -241,7 +242,7 @@ pub fn draw_made(
                 &install,
                 |f| {
                     for id in modelled {
-                        f.on_model_ready(id, false);
+                        on_model_ready(&mut f.game, id, false);
                     }
                 },
             );

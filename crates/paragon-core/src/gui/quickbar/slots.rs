@@ -1,6 +1,7 @@
 use super::{QUICKSLOTS, QuickSlot, Quickbar, rebuild_movie_quick_slots, update_quickbar_usable};
 use crate::TABLE_ABILITIES;
 use crate::game::combat::is_creature;
+use crate::gui::tutorials::send_training_event;
 use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
@@ -117,7 +118,7 @@ pub fn set_quickslot(f: &mut Functions<'_>, o: u32, slot: i32, ability: i32, tag
         slot
     };
     if !tag.is_empty() {
-        f.send_training_event(TRAINING_QUICKSLOT, None);
+        send_training_event(&mut f.game, TRAINING_QUICKSLOT, None);
     }
     let Some(bar) = f.game.world.interface_mut().quickbars.get_mut(&o) else {
         return;
@@ -226,7 +227,7 @@ fn drop_item_ability(f: &mut Functions<'_>, o: u32, ability: i32, tag: &str) {
 }
 
 /// A creature's quickbars, where it has them (`has_party_data`).
-fn party_quickbar(world: &mut World, o: u32) -> Option<&mut Quickbar> {
+pub(crate) fn party_quickbar(world: &mut World, o: u32) -> Option<&mut Quickbar> {
     if !has_party_data(world, o) {
         return None;
     }
@@ -241,11 +242,4 @@ pub fn remove_quickslots_for(world: &mut World, o: u32, ability: i32, tag: Optio
     let current = bar.current;
     bar.slots
         .retain(|&(b, _), s| b != current || s.ability != ability || tag.is_some_and(|t| s.tag != t));
-}
-
-impl Functions<'_> {
-    /// A creature's quickbars, where it has them (`has_party_data`).
-    pub(crate) fn quickbar(&mut self, o: u32) -> Option<&mut Quickbar> {
-        party_quickbar(self.game.world, o)
-    }
 }

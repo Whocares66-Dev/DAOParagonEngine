@@ -4,6 +4,7 @@ use super::{CreatureHost, HostPart, Pass, update_step};
 use crate::scripting::commands::Functions;
 use crate::scripting::events::Dispatched;
 use crate::world::World;
+use crate::world::objects::plot_actions::update_module;
 
 /// How a step of the frame is gated (the head's step 3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,12 +111,12 @@ pub fn drain(f: &mut Functions<'_>, done: &mut Dispatched) {
 
 /// Core's part of the mode's update (the mode's slot +0x20, CALL at 0x00641FEA): the explore mode lets a colour fade go
 /// (`GameModeExplore::Update` 0x00712F90, 0x0071318F; combat's update is the explore mode's), and `GameMode::Update`
-/// (0x00694640) updates the module where the mode allows (0x006946B9, [`Functions::update_module`]).
+/// (0x00694640) updates the module where the mode allows (0x006946B9, [`update_module`]).
 pub fn mode_update(f: &mut Functions<'_>, seconds: f32) {
     if f.game.world.game_mode_controller().mode().is_explore_or_combat() {
         f.game.world.frame_effects_mut().explore_colour_fade(seconds);
     }
-    f.update_module(seconds);
+    update_module(&mut f.game, seconds);
 }
 
 /// One frame as it is walked: where it stands in [`FRAME`], whether its mode runs the world, its seconds, and the

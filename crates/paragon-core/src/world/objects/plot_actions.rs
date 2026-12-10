@@ -1,7 +1,6 @@
 //! The plot actions control: the actions offered on screen, by set and state.
 
 use crate::game::Game;
-use crate::scripting::commands::Functions;
 use std::collections::HashMap;
 mod cooldowns;
 mod events;
@@ -166,11 +165,6 @@ pub(crate) fn plot_action_table(game: &mut Game<'_>) {
     }
 }
 
-impl Functions<'_> {
-    pub(crate) fn plot_action_table(&mut self) {
-        plot_action_table(&mut self.game);
-    }
-}
 #[cfg(test)]
 mod cooldown_tests;
 #[cfg(test)]

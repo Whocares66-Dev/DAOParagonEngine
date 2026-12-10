@@ -18,6 +18,7 @@ use crate::game::items::{
 };
 use crate::game::party::membership;
 use crate::gui::quickbar;
+use crate::gui::tutorials::send_training_event;
 use crate::scripting::delivery::through_functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::tables::bitm_base;
@@ -121,9 +122,7 @@ pub fn equip(game: &mut Game<'_>, creature: u32, item: u32, slot: i32, set: i32)
                 unequip(game, creature, ammo);
             }
             if membership::in_party(game.world, creature) {
-                through_functions(game, |f| {
-                    f.send_training_event(TRAINING_EQUIP, Some(u64::from(slot as u8)))
-                });
+                send_training_event(game, TRAINING_EQUIP, Some(u64::from(slot as u8)));
             }
         }
         through_functions(game, |f| quickbar::update_quickbar_usable(f, creature));
@@ -282,9 +281,7 @@ pub fn unequip(game: &mut Game<'_>, creature: u32, item: u32) -> bool {
                 make_ammo_for_main_hand(game, creature, set);
             }
             if membership::in_party(game.world, creature) {
-                through_functions(game, |f| {
-                    f.send_training_event(TRAINING_UNEQUIP, Some(u64::from(slot as u8)))
-                });
+                send_training_event(game, TRAINING_UNEQUIP, Some(u64::from(slot as u8)));
             }
         }
         through_functions(game, |f| quickbar::update_quickbar_usable(f, creature));

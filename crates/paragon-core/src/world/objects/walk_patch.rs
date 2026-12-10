@@ -7,7 +7,7 @@
 //!    [`World::add_object`]); taken out or destroyed, it is lifted (`CCPlaceable::RemoveFromArea` 0x00750A60,
 //!    [`World::remove_object`], `~CCPlaceable` 0x00751160).
 //! 2. Its model entering the scene gives a placeable that is not a door its collision mask, and stamps its patch the
-//!    first time (`AddToScene` 0x0074F7A0, [`crate::scripting::commands::Functions::on_model_ready`]).
+//!    first time (`AddToScene` 0x0074F7A0, [`crate::world::objects::placeables::on_model_ready`]).
 //! 3. A state change lifts the old state's patch and, in an area, stamps the new one's
 //!    (`ForScript_SetPlaceableState` 0x0074F9D0); an activation stamps, a deactivation lifts (`SetActive` 0x0074F200).
 //! 4. Its health set below 1, a type removed when dead lifts its patch (`SetCurrentHealth` 0x0074E8E0).

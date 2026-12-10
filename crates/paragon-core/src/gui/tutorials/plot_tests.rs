@@ -1,5 +1,6 @@
 use super::{Consume, GameMode, Tutorial};
 use crate::world::World;
+use crate::world::plots::flags::set_plot_flag;
 use crate::world::plots::plot::{PlotData, PlotFlagData};
 
 /// plottypes (worksheet 108): rows 13 and 15 are tutorials.
@@ -57,7 +58,7 @@ fn set(world: &mut World, plot: &str, flag: i32) {
     let data = tut();
     let mut f = crate::scripting::delivery::functions(world);
     f.game.tables = Some(&data);
-    f.set_plot_flag(plot, flag, true, 0, false);
+    set_plot_flag(&mut f.game, plot, flag, true, 0, false);
 }
 
 #[test]

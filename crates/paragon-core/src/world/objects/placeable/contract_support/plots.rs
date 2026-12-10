@@ -7,7 +7,10 @@ use crate::scripting::machine::{Op, Pair, Script};
 use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::World;
 use crate::world::game::Data;
+use crate::world::plots::flags::plot_flag;
+use crate::world::plots::flags::set_plot_flag;
 use crate::world::plots::plot::{PLOT_TYPES, PlotData, PlotFile, PlotFlagData};
+use crate::world::plots::saves::load_plot_resources;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -259,13 +262,16 @@ pub(crate) fn plots() -> Vec<PlotData> {
     ]
 }
 
-/// A new game: [`plots`] entered as the install's files are (`Functions::load_plot_resources`), and the scripts.
+/// A new game: [`plots`] entered as the install's files are (`load_plot_resources`), and the scripts.
 pub(crate) fn game() -> (World, Table) {
     let mut world = World::default();
-    plot_game(&mut world, None).load_plot_resources(plots().into_iter().map(|plot| PlotFile {
-        resource: format!("{}.plo", plot.resref),
-        plot: Arc::new(plot),
-    }));
+    load_plot_resources(
+        &mut plot_game(&mut world, None).game,
+        plots().into_iter().map(|plot| PlotFile {
+            resource: format!("{}.plo", plot.resref),
+            plot: Arc::new(plot),
+        }),
+    );
     let silent = Script::assemble("silent_script", vec![Op::Retn]);
     let scripts = Table(
         [
@@ -287,13 +293,26 @@ pub(crate) fn plot_game<'a>(world: &'a mut World, scripts: Option<&'a mut Table>
 /// SetPlotFlag(key, flag, value) as a rule with no script asked and no owner.
 pub(crate) fn set(world: &mut World, key: &str, flag: i32, value: bool) {
     let mut none = Table(HashMap::new());
-    plot_game(world, Some(&mut none)).set_plot_flag(key, flag, value, OBJECT_INVALID, false);
+    set_plot_flag(
+        &mut plot_game(world, Some(&mut none)).game,
+        key,
+        flag,
+        value,
+        OBJECT_INVALID,
+        false,
+    );
 }
 
 /// GetPlotFlag(key, flag) as a rule with no script asked and no owner.
 pub(crate) fn read(world: &mut World, key: &str, flag: i32) -> bool {
     let mut none = Table(HashMap::new());
-    plot_game(world, Some(&mut none)).plot_flag(key, flag, OBJECT_INVALID, false)
+    plot_flag(
+        &mut plot_game(world, Some(&mut none)).game,
+        key,
+        flag,
+        OBJECT_INVALID,
+        false,
+    )
 }
 
 /// A world whose plot manager holds `plots`, entered as a new game enters the install's files (no codex sections).
@@ -305,12 +324,19 @@ pub(crate) fn plot_world(plots: impl IntoIterator<Item = PlotData>) -> World {
 
 /// SetPlotFlag(key, flag, value) as a rule with the tables `data`, no scripts, no script asked and no owner.
 pub(crate) fn set_by(w: &mut World, data: &dyn Data, key: &str, flag: i32, value: bool) {
-    functions(w, data, None).set_plot_flag(key, flag, value, OBJECT_INVALID, false);
+    set_plot_flag(
+        &mut functions(w, data, None).game,
+        key,
+        flag,
+        value,
+        OBJECT_INVALID,
+        false,
+    );
 }
 
 /// GetPlotFlag(key, flag) as a rule with the tables `data`, no scripts, no script asked and no owner.
 pub(crate) fn read_by(w: &mut World, data: &dyn Data, key: &str, flag: i32) -> bool {
-    functions(w, data, None).plot_flag(key, flag, OBJECT_INVALID, false)
+    plot_flag(&mut functions(w, data, None).game, key, flag, OBJECT_INVALID, false)
 }
 
 /// Flag `id` of no journal text, named `F<id>`.

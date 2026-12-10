@@ -4,7 +4,7 @@
 //! In order (the module's script answers at steps 2 and 4, the movie sends steps 1, 3 and 6):
 //! 1. **The click** (`AreaTransition <area> <index>`): the movie has written the destination's index
 //!    (`LastClickedPinIndex`); BEGIN_TRAVEL (91) is delivered to the module inside the call, carrying the pin the party
-//!    starts from and the destination ([`Functions::world_map_travel`]).
+//!    starts from and the destination ([`world_map_travel`]).
 //! 2. **The script starts the travel** (`WorldMapStartTravelling(area, waypoint[, start pin])`): with both strings
 //!    given the journey goes first to a random encounter at that area and waypoint, else straight to the destination;
 //!    the route is built to the pin at `LastClickedPinIndex` and the map is asked up
@@ -12,14 +12,14 @@
 //! 3. **The pre-transition** (the movie, as its animation of the route begins): the journey's transition has begun. To
 //!    an encounter, the engine itself asks for the area transition to the stored area and waypoint, and a refused one
 //!    completes the encounter at once; to the destination, PRETRANSITION (92) is delivered to the module, whose script
-//!    makes the transition ([`Functions::world_map_pre_transition`]).
+//!    makes the transition ([`world_map_pre_transition`]).
 //! 4. **The load**: while the world map is the load's screen and the transition has begun, every area load delivers
 //!    POSTTRANSITION (103) to the module at its step 2, before the area's own load events
 //!    ([`World::world_map_post_transition`]); the load then waits on the movie ([`super::load_hold`]).
 //! 5. **After an encounter**, the script's `WorldMapCompleteRandomEncounter` sends the journey on to the destination
 //!    and asks the map up again; the movie animates the rest of the route and step 3 runs again.
 //! 6. **The close** (the movie's `WorldMapClosed`, at every take-down of its scene): the journey ends and
-//!    WORLD_MAP_CLOSED (75) is delivered to the module with the message's integer ([`Functions::world_map_closed`]).
+//!    WORLD_MAP_CLOSED (75) is delivered to the module with the message's integer ([`world_map_closed`]).
 //!
 //! The four events are delivered inside the call that raises them, as the exe's `AIMaster::DeliverNow` (0x0064AD80) and
 //! `CCModule::EventHandler` do. In the exe: `WorldMap::BeginTravelFromAreaTransition` 0x00700CA0 and
@@ -29,7 +29,6 @@
 
 use crate::game::Game;
 use crate::gui::GameMode;
-use crate::scripting::commands::Functions;
 use crate::scripting::delivery;
 use crate::scripting::events::EventData;
 use crate::scripting::value::OBJECT_INVALID;
@@ -99,7 +98,7 @@ impl WorldMap {
 }
 
 impl World {
-    /// The click: [`Functions::world_map_travel`] with the world's own script machine.
+    /// The click: [`world_map_travel`] with the world's own script machine.
     pub fn world_map_travel(&mut self, from_area: &str, index: usize) -> bool {
         world_map_travel(&mut Game::new(self, None, None), from_area, index)
     }
@@ -132,7 +131,7 @@ impl World {
         map.open_screen();
     }
 
-    /// The movie's pre-transition: [`Functions::world_map_pre_transition`] with the world's own script machine.
+    /// The movie's pre-transition: [`world_map_pre_transition`] with the world's own script machine.
     pub fn world_map_pre_transition(&mut self) -> bool {
         world_map_pre_transition(&mut Game::new(self, None, None))
     }
@@ -152,7 +151,7 @@ impl World {
         self.deliver_now(module, event, None);
     }
 
-    /// The movie's close: [`Functions::world_map_closed`] with the world's own script machine.
+    /// The movie's close: [`world_map_closed`] with the world's own script machine.
     pub fn world_map_closed(&mut self, kind: i32) {
         world_map_closed(&mut Game::new(self, None, None), kind);
     }
@@ -276,18 +275,4 @@ pub fn world_map_closed(game: &mut Game<'_>, kind: i32) {
     let event = game.world.end_journey(kind);
     let module = game.world.module();
     delivery::through_functions(game, |f| f.run_event_script(module, event));
-}
-
-impl Functions<'_> {
-    pub fn world_map_travel(&mut self, from_area: &str, index: usize) -> bool {
-        world_map_travel(&mut self.game, from_area, index)
-    }
-
-    pub fn world_map_pre_transition(&mut self) -> bool {
-        world_map_pre_transition(&mut self.game)
-    }
-
-    pub fn world_map_closed(&mut self, kind: i32) {
-        world_map_closed(&mut self.game, kind);
-    }
 }

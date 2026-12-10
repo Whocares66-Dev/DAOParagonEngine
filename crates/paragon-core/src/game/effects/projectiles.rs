@@ -6,7 +6,7 @@
 //! What happens to one, in order:
 //! 1. It is made. A script's flies at once ([`fire_projectile`]). A shooter's is made at its clip's "Projectile Load"
 //!    and held at its hand ([`load_attack_projectile`]), as a shooting placeable's is
-//!    ([`Functions::placeable_on_anim_event_projectile_load`](crate::scripting::commands::Functions::placeable_on_anim_event_projectile_load));
+//!    ([`placeable_on_anim_event_projectile_load`](crate::world::objects::placeables::placeable_on_anim_event_projectile_load));
 //!    either is queued on its maker until the launch. An ability's is made flying at its launch
 //!    ([`launch_ability_projectile`]).
 //! 2. A held one is launched at the clip's "Projectile Fire" ([`launch_projectile`]): it leaves the hand, the

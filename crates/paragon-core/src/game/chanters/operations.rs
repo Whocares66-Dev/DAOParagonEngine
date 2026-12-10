@@ -1,8 +1,7 @@
 use super::{ChanterBoard, JOB_BOARD_PLOTS, JOB_BOARDS};
 use crate::game::Game;
-use crate::scripting::commands::Functions;
-use crate::scripting::delivery::through_functions;
 use crate::world::World;
+use crate::world::plots::flags::set_plot_flag;
 
 /// `Journal::BuildChanterBoard` (0x006F46A0): the board `id`, built from the tables and the plots (each entry as
 /// `ChanterBoard::AddEntry` 0x006F3370 makes it: the plot's visible flag set, its name, the flag's journal text,
@@ -94,7 +93,7 @@ pub fn accept_chanters_quest(game: &mut Game<'_>, index: usize) -> bool {
         .map(str::to_owned);
     if let Some(guid) = guid {
         let owner = crate::game::party::selection::controlled(game.world.party_state());
-        through_functions(game, |f| f.set_plot_flag(&guid, flag, true, owner, true));
+        set_plot_flag(game, &guid, flag, true, owner, true);
     }
     true
 }
@@ -105,18 +104,4 @@ pub fn accept_chanters_quest(game: &mut Game<'_>, index: usize) -> bool {
 /// none, nothing.
 pub fn clear_chanter_board(world: &mut World) {
     *world.chanter_board_mut() = None;
-}
-
-impl Functions<'_> {
-    pub fn show_chanters(&mut self, id: i32) {
-        show_chanters(&mut self.game, id);
-    }
-
-    pub fn accept_chanters_quest(&mut self, index: usize) -> bool {
-        accept_chanters_quest(&mut self.game, index)
-    }
-
-    pub fn clear_chanter_board(&mut self) {
-        clear_chanter_board(self.game.world);
-    }
 }

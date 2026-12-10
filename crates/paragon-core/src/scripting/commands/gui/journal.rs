@@ -4,6 +4,9 @@
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::CLOSE_QUEST_GROUP;
 use crate::scripting::machine::Machine;
+use crate::world::plots::flags::plot as find_plot;
+use crate::world::plots::told::complete_plot;
+use crate::world::plots::told::complete_plot_group;
 
 impl Functions<'_> {
     pub(crate) fn log_story_event(&mut self, m: &mut Machine) -> Result<(), String> {
@@ -31,8 +34,8 @@ impl Functions<'_> {
         // `Journal::IsInPlotGroups` CALL 0x00663F84 (CloseQuestGroup), 0x00664064 (RemoveQuest).
         let group = self.game.world.plots().journal.has_group(&name); // CALL 0x00663F84
         match (command, group) {
-            (CLOSE_QUEST_GROUP, true) => self.complete_plot_group(&name, false), // CALL 0x006F5DA0 at 0x00663F96
-            (CLOSE_QUEST_GROUP, false) => self.complete_plot(&name, false),      // CALL 0x006F5380 at 0x00663FA2
+            (CLOSE_QUEST_GROUP, true) => complete_plot_group(&mut self.game, &name, false), // CALL 0x006F5DA0 at 0x00663F96
+            (CLOSE_QUEST_GROUP, false) => complete_plot(&mut self.game, &name, false), // CALL 0x006F5380 at 0x00663FA2
             (_, false) => {
                 self.game.world.plots_mut().journal.remove_plot(&name);
             }
@@ -52,7 +55,7 @@ impl Functions<'_> {
         if !self.has_party() || !self.has_module() {
             return Ok(());
         }
-        let resref = self.plot(&plot).map_or_default(|p| p.resref.clone()); // CALL 0x0075F070 at 0x00663E48
+        let resref = find_plot(self.game.world, &plot).map_or_default(|p| p.resref.clone()); // CALL 0x0075F070 at 0x00663E48
         self.game.world.plots_mut().journal.story_plot = resref;
         Ok(())
     }

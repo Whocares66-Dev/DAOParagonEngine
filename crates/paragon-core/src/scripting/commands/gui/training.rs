@@ -2,6 +2,7 @@
 //! ShowTutorial), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::gui::GUI_HIGHLIGHTS;
+use crate::gui::script_commands::set_training_mode;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::machine::helpers::opt_int;
 use crate::scripting::machine::Machine;
@@ -52,7 +53,7 @@ impl Functions<'_> {
     pub(crate) fn set_training_mode_command(&mut self, m: &mut Machine) -> Result<(), String> {
         let mode = m.pop_int()?; // StackPopInteger, CALL 0x00A2F3C0 at 0x00663703
         if self.has_module() {
-            self.set_training_mode(mode); // CALL 0x00692E90 at 0x00663751
+            set_training_mode(&mut self.game, mode); // CALL 0x00692E90 at 0x00663751
         }
         Ok(())
     }

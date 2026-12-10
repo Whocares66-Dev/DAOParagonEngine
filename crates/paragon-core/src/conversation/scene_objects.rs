@@ -22,6 +22,7 @@ use crate::scripting::delivery::through_functions;
 use crate::scripting::event_types::ambient_continue;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
+use crate::world::objects::placeable::snap_to_current_state;
 use crate::world::objects::script_commands::GET_SAFE_LOCATION_RADIUS;
 use crate::world::placement;
 use crate::world::state::object::ObjectType;
@@ -98,7 +99,7 @@ pub struct ReleaseShown {
 ///
 /// A placeable (0x007F2B2E..0x007F2B57) has its `ObjectTimer` set to now (0x007F2B50) and is snapped to the state it
 /// holds (`CCPlaceable::SnapToCurrentState` 0x0074FBC0,
-/// [`crate::scripting::commands::Functions::snap_to_current_state`]); it answers none. Left to the host: its
+/// [`crate::world::objects::placeable::snap_to_current_state`]); it answers none. Left to the host: its
 /// animation's slot 0x68 and its model put at its place and facing (0x007F2A71..0x007F2A8A), which act on the drawn
 /// model.
 ///
@@ -133,7 +134,7 @@ pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>)
     if game.world.get(creature)?.kind == ObjectType::Placeable {
         game.world.slice_mut().object_timer_update(creature); // 0x007F2B50
         game.world.update_object_timer(creature); // the same call, for the timer its effects count by
-        through_functions(game, |f| f.snap_to_current_state(creature)); // 0x007F2B57
+        snap_to_current_state(game, creature); // 0x007F2B57
         return None;
     }
     game.world.get(creature).filter(|o| o.kind == ObjectType::Creature)?;

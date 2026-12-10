@@ -8,6 +8,8 @@ use crate::vector::ToCore;
 use crate::world::area::{Area, Placed};
 use bevy::prelude::*;
 use paragon_assets::Index;
+use paragon_core::world::objects::placeables::on_model_ready;
+use paragon_core::world::objects::placeables::refresh_action_labels;
 use paragon_core::world::state::object::ObjectType;
 
 /// Each placeable's model (`placeable_model`), none for one that has none.
@@ -134,7 +136,7 @@ pub(super) fn make_placeables(
             if let Some(saved) = &placed.saved {
                 saved_objects::apply_saved(f, object, saved); // CALL 0x0074F1A3
             }
-            f.refresh_action_labels(object, true); // CALL 0x0075298B in 0x007528D0
+            refresh_action_labels(&mut f.game, object, true); // CALL 0x0075298B in 0x007528D0
         });
         // One restored gets no SPAWN; the rest get theirs, once, when the area's waiting list is entered (lib-agent-2:
         // placed objects are added from the area's waiting list before the party is placed,
@@ -155,7 +157,7 @@ pub(super) fn make_placeables(
         });
         if !bare {
             // Its model made: `CCPlaceable::OnModelReady` (0x00751FB0), which the model's load calls back.
-            with_install_data(world, install, |f| f.on_model_ready(object, false));
+            with_install_data(world, install, |f| on_model_ready(&mut f.game, object, false));
         }
     }
     count

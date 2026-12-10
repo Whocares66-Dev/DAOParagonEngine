@@ -7,6 +7,7 @@ use paragon_core::ai::movement::controller::Slide;
 use paragon_core::ai::pathfinding::Mover;
 use paragon_core::ai::pathfinding::grid::WalkGrid;
 use paragon_core::game::combat::attack::line_of_sight::DEFAULT_HEAD;
+use paragon_core::world::objects::placeables::on_model_ready;
 use paragon_core::world::placement::{Controller, SafeProbe};
 use paragon_core::world::state::object::ObjectType;
 use paragon_data::tables::Tables;
@@ -569,7 +570,9 @@ fn area_on_grid(name: &str) -> Option<(App, WalkGrid, Area, HashMap<String, u32>
         world.activity_mut(id).expect("object").active = p.active;
         world.placeable_mut(id).unwrap().load(p.state);
         world.put_in_area(id, area_object);
-        crate::scripting::install_data::with_install_data(&mut world, &install, |f| f.on_model_ready(id, false));
+        crate::scripting::install_data::with_install_data(&mut world, &install, |f| {
+            on_model_ready(&mut f.game, id, false);
+        });
         ids.insert(p.tag.clone(), id);
     }
     let mut app = App::new();

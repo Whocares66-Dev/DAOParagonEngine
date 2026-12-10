@@ -1,6 +1,7 @@
 //! The quickbar script commands' handlers (SetQuickslot, GetQuickslot, SetQuickslotBar, LockQuickslotBar), each a slot
 //! of the exe's `CVirtualMachineCommands` table.
 
+use crate::gui::quickbar::party_quickbar;
 use crate::gui::quickbar::{QUICKBARS, set_quickslot};
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::machine::helpers::opt_string;
@@ -24,8 +25,7 @@ impl Functions<'_> {
         // GetQuickslot (0x0066B800, ForScript_GetQuickslot 0x0071C620): the current bar's ability, 0 if none.
         let o = m.pop_object()?;
         let slot = m.pop_int()?;
-        let ability = self
-            .quickbar(o)
+        let ability = party_quickbar(self.game.world, o)
             .and_then(|b| b.slots.get(&(b.current, slot)).map(|v| v.ability))
             .unwrap_or(0);
         m.push(Value::Int(ability));
@@ -36,7 +36,7 @@ impl Functions<'_> {
         // SetQuickslotBar (0x0066BE50 case 0x148, 0x00719AE0): the current bar, when it differs and is below 5
         // (a signed test: a negative bar is stored).
         let (o, n) = Self::pop_object_property_value(m, args)?;
-        if let Some(b) = self.quickbar(o)
+        if let Some(b) = party_quickbar(self.game.world, o)
             && n != b.current
             && n < QUICKBARS
         {
@@ -50,7 +50,7 @@ impl Functions<'_> {
     pub(crate) fn lock_quickslot_bar(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // LockQuickslotBar (0x0066BE50 case 0x149, 0x00719AC0): locked when bLock > 0.
         let (o, lock) = Self::pop_object_property_value(m, args)?;
-        if let Some(b) = self.quickbar(o) {
+        if let Some(b) = party_quickbar(self.game.world, o) {
             b.locked = lock > 0;
         }
         Ok(())

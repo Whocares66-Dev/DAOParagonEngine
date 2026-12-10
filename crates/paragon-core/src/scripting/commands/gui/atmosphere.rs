@@ -2,6 +2,7 @@
 //! FB_SetEffectResource), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::game::party::selection;
+use crate::gui::script_commands::set_atmosphere;
 use crate::gui::script_commands::{CLOUD_COLOUR, CLOUD_COLOUR_FLOATS, FOG_COLOUR, SUN_COLOUR, SUN_COLOUR_FLOATS};
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
@@ -34,13 +35,13 @@ impl Functions<'_> {
             SUN_COLOUR => SUN_COLOUR_FLOATS,
             CLOUD_COLOUR => CLOUD_COLOUR_FLOATS,
             FOG_COLOUR => {
-                self.set_atmosphere(param, rgb);
+                set_atmosphere(self.game.world, param, rgb);
                 return Ok(());
             }
             _ => return Err(format!("SetAtmosphereRGB: parameter {param} is not a colour (-640)")), // 0x00664DF4
         };
         for (id, value) in channels.into_iter().zip(rgb) {
-            self.set_atmosphere(id, [value, 0.0, 0.0]);
+            set_atmosphere(self.game.world, id, [value, 0.0, 0.0]);
         }
         Ok(())
     }
@@ -83,7 +84,7 @@ impl Functions<'_> {
                 "SetAtmosphere: parameter {param} has no float in the sky block (-640)"
             ));
         }
-        self.set_atmosphere(param, [value, 0.0, 0.0]);
+        set_atmosphere(self.game.world, param, [value, 0.0, 0.0]);
         Ok(())
     }
 

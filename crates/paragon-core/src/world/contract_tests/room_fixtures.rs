@@ -3,6 +3,7 @@
 use super::functions;
 use crate::math::Vec3;
 use crate::world::World;
+use crate::world::objects::placeable::for_script_set_placeable_state;
 use crate::world::state::object::ObjectType;
 
 /// The layout of rooms 1, 2 and 3, each seeing the others; 1 and 2 joined, 2 and 3 joined, and with `round`, 1 and 3
@@ -80,7 +81,7 @@ pub(super) fn seen_states(rooms: &crate::world::rooms::RoomVisibility) -> [Optio
 pub(super) fn set_door_state(w: &mut World, door: u32, state: i32) {
     let mut f = functions(w);
     f.game.tables = Some(&Doors);
-    f.for_script_set_placeable_state(door, state, false);
+    for_script_set_placeable_state(&mut f.game, door, state, false);
 }
 
 /// A level's rooms as its layout gives them: each room's visibility list and its connections.

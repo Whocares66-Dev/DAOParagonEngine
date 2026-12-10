@@ -8,6 +8,7 @@
 use crate::game::items::contract_tests::{Bench, POTION_ABILITY};
 use crate::game::items::{ItemData, ItemTemplate};
 use crate::gui::quickbar::QuickSlot;
+use crate::gui::tutorials::user_set_paused;
 use crate::math::Vec3;
 use crate::scripting::commands::names::SET_QUICKSLOT_BAR;
 use crate::scripting::value::OBJECT_INVALID;
@@ -64,7 +65,7 @@ fn user_toggle_pause_0x006403c0_sends_the_waiting_step_its_unpause_event() {
     r.training(crate::world::TRAINING_UNPAUSE, None);
     r.w.set_paused(true);
     let pause = !r.w.paused();
-    assert!(r.with(|f| f.user_set_paused(pause)));
+    assert!(r.with(|f| user_set_paused(&mut f.game, pause)));
     assert!(!r.w.paused());
     assert_eq!(r.tutorial_int("kind"), Some(crate::world::TRAINING_UNPAUSE));
 }
@@ -82,7 +83,7 @@ fn send_event_0x00693290_runs_genev_tutorial_on_the_controlled_creature_at_once(
     let hero = r.training(1069, None);
     r.w.set_paused(true);
     let queued = r.w.queue_len();
-    assert!(r.with(|f| f.user_set_paused(false)));
+    assert!(r.with(|f| user_set_paused(&mut f.game, false)));
     assert!(!r.w.paused());
     assert_eq!(r.tutorial_int("kind"), Some(1069));
     assert_eq!(r.tutorial_int("int0"), Some(2), "the mode is the event's int 0");
@@ -94,7 +95,7 @@ fn send_event_0x00693290_runs_genev_tutorial_on_the_controlled_creature_at_once(
     r.training(1069, None);
     r.w.party_state_mut().selection.put(&[]);
     r.w.set_paused(true);
-    assert!(r.with(|f| f.user_set_paused(false)));
+    assert!(r.with(|f| user_set_paused(&mut f.game, false)));
     assert_eq!(
         r.tutorial_int("kind"),
         None,
@@ -106,7 +107,7 @@ fn send_event_0x00693290_runs_genev_tutorial_on_the_controlled_creature_at_once(
     r.training(1069, None);
     r.w.interface_mut().training_mode = 0;
     r.w.set_paused(true);
-    assert!(r.with(|f| f.user_set_paused(false)));
+    assert!(r.with(|f| user_set_paused(&mut f.game, false)));
     assert_eq!(r.tutorial_int("kind"), None);
     // A step awaiting another type hears nothing of an equip.
     let mut r = Bench::new();

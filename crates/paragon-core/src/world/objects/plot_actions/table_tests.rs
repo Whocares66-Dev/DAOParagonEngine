@@ -94,7 +94,7 @@ fn load_army_infos_from_gda_0x006fda30_an_action_starts_as_the_constructor_makes
     assert_eq!(a.get_plot_action_count(2), 0, "an id the list lacks answers 0");
 }
 
-/// A script's first plot-action command loads the table from the host's data (`Functions::plot_action_table`), so
+/// A script's first plot-action command loads the table from the host's data (`plot_action_table`), so
 /// GetPlotActionCount of an action no script touched answers the constructor's -1.
 #[test]
 fn load_army_infos_from_gda_0x006fda30_the_scripts_see_the_loaded_list() {

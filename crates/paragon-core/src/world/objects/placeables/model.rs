@@ -4,7 +4,6 @@ use super::collect_node_points;
 use crate::game::Game;
 use crate::game::effects::projectiles;
 use crate::math::Vec3;
-use crate::scripting::commands::Functions;
 use crate::tables::bitm_base;
 use crate::world::World;
 use crate::world::game::Data;
@@ -48,12 +47,6 @@ pub fn on_model_ready(game: &mut Game<'_>, o: u32, failed: bool) {
     // The model's entry to the scene (`AddToScene` 0x0074F7A0), which the host's drawing makes with its readiness:
     // its last act is the door's collision and fade (`UpdateDoorCollision(0)`).
     door::update_door_collision(game, o, false);
-}
-
-impl Functions<'_> {
-    pub fn on_model_ready(&mut self, o: u32, failed: bool) {
-        on_model_ready(&mut self.game, o, failed);
-    }
 }
 
 /// `GdaTables::AnimTypeHasFlag` (0x005CA610): true where the animation row is not 0 and the Animations table's `Type`
@@ -107,12 +100,6 @@ pub fn placeable_on_anim_event_projectile_load(game: &mut Game<'_>, o: u32) -> O
         p.queue.push(id);
     }
     Some(id)
-}
-
-impl Functions<'_> {
-    pub fn placeable_on_anim_event_projectile_load(&mut self, o: u32) -> Option<u32> {
-        placeable_on_anim_event_projectile_load(&mut self.game, o)
-    }
 }
 
 /// The label of a use-point node's struct in a model file (`.mmh`): `usrp`, the four bytes of 0x70727375, for which the

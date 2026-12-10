@@ -1,8 +1,5 @@
 //! The script functions of the interface, by their numbers in script.ldf.
 
-use crate::scripting::commands::Functions;
-use crate::world::state::object::ObjectType;
-
 mod achievements;
 mod atmosphere;
 mod audio;
@@ -30,23 +27,6 @@ pub(crate) const ACHIEVEMENTS: i32 = 268;
 pub(super) const MAX_ACHIEVEMENTS: i32 = 400;
 /// The target of a record whose row's `UnlockedAt` is below 0 (the dword stored at 0x0048749B).
 pub(super) const NO_ACHIEVEMENT_TARGET: i32 = -1;
-
-impl Functions<'_> {
-    /// See [`in_players_area`].
-    pub(crate) fn in_players_area(&self, kind: ObjectType, tag: &str) -> Vec<u32> {
-        in_players_area(self.game.world, kind, tag)
-    }
-
-    /// See [`set_training_mode`].
-    pub(crate) fn set_training_mode(&mut self, requested: i32) {
-        set_training_mode(&mut self.game, requested);
-    }
-
-    /// See [`set_atmosphere`].
-    pub(crate) fn set_atmosphere(&mut self, param: i32, value: [f32; 3]) {
-        set_atmosphere(self.game.world, param, value);
-    }
-}
 
 #[cfg(test)]
 mod tests;

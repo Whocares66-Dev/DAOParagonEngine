@@ -22,6 +22,8 @@
 
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
+use paragon_core::game::chanters::accept_chanters_quest;
+use paragon_core::game::chanters::clear_chanter_board;
 use paragon_core::gui::full_screen::Screen;
 
 /// The board screen's show: the journal's board, as ShowChantersGUI built it (core's `Tree::show_panel`).
@@ -44,7 +46,7 @@ pub(crate) fn on_show(cx: &mut crate::ui::gui::dispatch::Cx) {
 /// not played).
 pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
     cx.tree.lock().close_panel(Screen::Chanters);
-    paragon_core::scripting::delivery::functions(cx.world).clear_chanter_board();
+    clear_chanter_board(cx.world);
     info!("gui: chanter's board closed");
 }
 
@@ -64,7 +66,7 @@ pub(crate) fn message(
                 return true;
             };
             let done = crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
-                f.accept_chanters_quest(index)
+                accept_chanters_quest(&mut f.game, index)
             });
             let entry = world
                 .chanter_board()
@@ -75,7 +77,7 @@ pub(crate) fn message(
             tree.lock().chanters.clone_from(world.chanter_board());
         }
         "Journal.ClearChanterBoard" | "ClearChanterBoardMessage" => {
-            paragon_core::scripting::delivery::functions(world).clear_chanter_board();
+            clear_chanter_board(world);
             tree.lock().chanters = None;
         }
         _ => return false,

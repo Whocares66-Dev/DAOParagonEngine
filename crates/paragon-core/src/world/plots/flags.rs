@@ -2,7 +2,7 @@
 //! commands (`GetPartyPlotFlag`, `SetPartyPlotFlag`), conversations through a line's condition and action, the
 //! Chanter's board through an accepted quest, and the tutorial chain through itself.
 //!
-//! A set, in order ([`Functions::set_plot_flag`]):
+//! A set, in order ([`set_plot_flag`]):
 //! 1. The plot is found by GUID or resref, exactly. An unknown plot, a plot known only from a save, or a flag the
 //!    plot's file does not list: nothing at all happens.
 //! 2. The old value is read: the stored bit, false for a defined flag.
@@ -11,7 +11,7 @@
 //!    script hears the set whatever the caller asked; nothing is stored.
 //! 4. A TRUE value tells the journal (told.rs): the story text always, the rest only when the value changed.
 //!
-//! A read ([`Functions::plot_flag`]): a stored flag is its bit, read after the script when the caller asks for the
+//! A read ([`plot_flag`]): a stored flag is its bit, read after the script when the caller asks for the
 //! script; a defined flag is the script's answer, false for a plot with no script.
 //!
 //! The plot script ([`run_plot_script`]) runs at once on the controlled creature, with the event's strings
@@ -23,7 +23,6 @@
 use std::sync::Arc;
 
 use crate::game::Game;
-use crate::scripting::commands::Functions;
 use crate::scripting::events::EventData;
 use crate::scripting::machine::Machine;
 use crate::world::plots::plot::{FlagKind, PlotData};
@@ -178,18 +177,4 @@ fn run_for_answer(game: &mut Game<'_>, name: &str, caller: u32, event: EventData
     });
     result.map_err(|e| e.to_string())?;
     Ok(answer)
-}
-
-impl Functions<'_> {
-    pub(crate) fn plot(&self, key: &str) -> Option<Arc<PlotData>> {
-        plot(self.game.world, key)
-    }
-
-    pub fn plot_flag(&mut self, key: &str, flag: i32, owner: u32, run_script: bool) -> bool {
-        plot_flag(&mut self.game, key, flag, owner, run_script)
-    }
-
-    pub fn set_plot_flag(&mut self, key: &str, flag: i32, value: bool, owner: u32, call_script: bool) {
-        set_plot_flag(&mut self.game, key, flag, value, owner, call_script);
-    }
 }

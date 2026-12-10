@@ -34,11 +34,11 @@ use crate::game::party::selection;
 use crate::game::party::stored_items;
 use crate::gui::GameMode;
 use crate::scripting::delivery;
-use crate::scripting::delivery::through_functions;
 use crate::scripting::event_types::{inventory_added, inventory_removed};
 use crate::scripting::events::gated;
 use crate::world::World;
 use crate::world::creature::item_events;
+use crate::world::objects::placeables::placeable_on_item_added;
 use crate::world::state::object::ObjectType;
 
 /// Who owns the place an item arrived in or left, as the exe's possessors tell them apart.
@@ -103,7 +103,7 @@ pub(crate) fn tell_owner_added(game: &mut Game<'_>, to: u32, item: u32) {
         }
         Owner::Placeable(placeable) => {
             raise_inventory_event(game, InventoryEvent::Added, placeable, item);
-            through_functions(game, |f| f.placeable_on_item_added(placeable)); // 0x0074BE00 after the base call
+            placeable_on_item_added(game, placeable); // 0x0074BE00 after the base call
         }
         Owner::Other(owner) => raise_inventory_event(game, InventoryEvent::Added, owner, item),
     }

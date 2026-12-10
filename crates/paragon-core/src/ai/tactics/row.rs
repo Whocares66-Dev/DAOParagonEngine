@@ -119,6 +119,18 @@ impl Default for TacticRow {
 }
 
 impl TacticRow {
+    /// The fields written by SetTacticEntry. Follower and item fields keep their defaults.
+    pub(crate) fn from_script(enabled: bool, target: i32, condition: i32, command: i32, command_param: i32) -> Self {
+        Self {
+            enabled,
+            target,
+            condition,
+            command,
+            command_param,
+            ..Self::default()
+        }
+    }
+
     pub fn enabled(&self) -> bool {
         self.enabled
     }

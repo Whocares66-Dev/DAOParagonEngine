@@ -3,6 +3,8 @@
 //! (`StampPlaceablePatch` 0x00A46E60, `CCAreaOfEffectObject::SetLocation` 0x007E60D0).
 
 use super::*;
+use crate::world::objects::placeable::set_placeable_state;
+use crate::world::objects::placeable::set_trap_detected;
 
 /// The patch requirements' grid side, 10 cells of 0.5 m.
 const PATCH_SIDE: i32 = 10;
@@ -235,11 +237,11 @@ fn a_door_a_script_opens_is_open_to_the_next_question_in_the_same_step() {
     let walks = |w: &World| w.walk_grid(area).unwrap().direct(a, b, Mover::default());
     assert!(!walks(&world), "shut as it is put down");
     let mut f = crate::scripting::delivery::functions(&mut world);
-    f.set_placeable_state(door, 1);
+    set_placeable_state(&mut f.game, door, 1);
     assert!(walks(f.game.world), "opened: open before the call returns");
-    f.set_trap_detected(door, 1);
+    set_trap_detected(&mut f.game, door, 1);
     assert!(!walks(f.game.world), "a detected trap there: no straight walk");
-    f.set_trap_detected(door, 0);
-    f.set_placeable_state(door, 0);
+    set_trap_detected(&mut f.game, door, 0);
+    set_placeable_state(&mut f.game, door, 0);
     assert!(!walks(f.game.world), "shut again");
 }

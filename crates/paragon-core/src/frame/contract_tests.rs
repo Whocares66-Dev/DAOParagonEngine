@@ -4,6 +4,7 @@
 use super::*;
 use crate::game_modes::game_mode_controller::NoHost;
 use crate::gui::GameMode;
+use crate::gui::tutorials::user_set_paused;
 use crate::math::Vec3;
 use crate::world::state::object::ObjectType;
 
@@ -223,7 +224,7 @@ fn the_pause_key_holds_the_frame_it_is_pressed_in() {
     assert!(steps(&mut running, c), "fixture: unpaused, the creature's update runs");
     let mut w = World::default();
     let c = creature(&mut w, 0);
-    assert!(crate::scripting::delivery::functions(&mut w).user_set_paused(true));
+    assert!(user_set_paused(&mut crate::game::Game::new(&mut w, None, None), true));
     assert!(!steps(&mut w, c));
 }
 

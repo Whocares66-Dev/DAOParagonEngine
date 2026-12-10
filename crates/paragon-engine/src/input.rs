@@ -38,6 +38,7 @@ use crate::scripting::install_data::{InstallData, as_data};
 use crate::scripting::rules;
 use crate::world::level::Install;
 use bevy::prelude::*;
+use paragon_core::gui::tutorials::user_set_paused;
 use paragon_core::world::state::object_table::Objects;
 use paragon_core::world::state::timer::WorldClock;
 
@@ -208,7 +209,7 @@ fn user_pause(
             }
             for _ in 0..toggles {
                 let pause = !world.resource::<WorldClock>().paused();
-                rules::with_game(world, |f| f.user_set_paused(pause));
+                rules::with_game(world, |f| user_set_paused(&mut f.game, pause));
                 info!("user pause: {}", world.resource::<WorldClock>().paused());
             }
         });

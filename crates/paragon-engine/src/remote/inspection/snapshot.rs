@@ -11,6 +11,7 @@ use paragon_core::game::{
 };
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::gui::GameMode;
+use paragon_core::world::plots::flags::plot_flag;
 use paragon_core::world::{
     ActiveHero, ActiveModule,
     plots::Plots,
@@ -239,7 +240,12 @@ fn snapshot_plots<'a>(world: &mut World, names: impl Iterator<Item = &'a str>) -
             plot.flags
                 .iter()
                 .filter(|flag| !flag.name.is_empty() && flag.id < 512)
-                .map(|flag| (flag.name.clone(), json!(f.plot_flag(&plot.guid, flag.id, hero, false))))
+                .map(|flag| {
+                    (
+                        flag.name.clone(),
+                        json!(plot_flag(&mut f.game, &plot.guid, flag.id, hero, false)),
+                    )
+                })
                 .collect::<serde_json::Map<_, _>>()
         })?;
         plots.insert(name.to_owned(), Value::Object(values));

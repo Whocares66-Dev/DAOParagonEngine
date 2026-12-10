@@ -5,6 +5,7 @@ use crate::game::Game;
 use crate::game::commands::Location;
 use crate::game::party::selection::{self, controlled};
 use crate::gui::explore_actions;
+use crate::gui::tutorials::send_training_event;
 use crate::math::Vec3;
 use crate::scripting::delivery::through_functions;
 
@@ -44,7 +45,7 @@ pub fn move_click(game: &mut Game<'_>, point: Vec3, ground: Option<Ground>) {
     through_functions(game, |f| {
         explore_actions::order_received(f, leader, crate::scripting::value::OBJECT_INVALID);
     });
-    through_functions(game, |f| f.send_training_event(TRAINING_MOVE, None));
+    send_training_event(game, TRAINING_MOVE, None);
 }
 
 /// The pre-move byte `s_movePressed` (0x00C35E77), which `HandleMessage_MoveCharacterToLocationMessage` (0x0070C9A0)

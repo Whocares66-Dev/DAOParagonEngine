@@ -2,15 +2,7 @@
 
 use crate::game::Game;
 use crate::gui::RUNSCRIPT_VAR;
-use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
-
-impl Functions<'_> {
-    /// See [`console_command`].
-    pub(crate) fn console_command(&mut self, line: &str) -> Result<String, String> {
-        console_command(&mut self.game, line)
-    }
-}
 
 /// The console's Execute (slot 4, 0x008425C0, the console 0x008445D0; DAOLib dev/script_commands/actionsys.md,
 /// DEBUG_ConsoleCommand, read 2026-10-29 by lib-agent-2) with the flag 0 (0x0064E990): `console_execute`.
@@ -154,7 +146,7 @@ fn console_execute(game: &mut Game<'_>, line: &str, quiet: bool) -> Result<Strin
 
 #[cfg(test)]
 mod tests {
-    use super::RUNSCRIPT_VAR;
+    use super::{RUNSCRIPT_VAR, console_command};
     use crate::scripting::commands::names::{
         DEBUG_CONSOLE_COMMAND, GET_LOCAL_STRING, GET_MODULE, PRINT_OBJECT, PRINT_STRING,
     };
@@ -378,7 +370,7 @@ mod tests {
         let mut world = World::default();
         let mut f = crate::scripting::delivery::functions(&mut world);
         for line in [" ", " \t\n ", "\n"] {
-            assert!(f.console_command(line).is_err(), "{line:?}");
+            assert!(console_command(&mut f.game, line).is_err(), "{line:?}");
         }
         assert!(f.game.printed().is_empty(), "{:?}", f.game.take_printed());
         assert!(f.game.world.party_recipes().is_empty());
@@ -391,7 +383,10 @@ mod tests {
     fn console_execute_0x008425c0_answers_an_unknown_nested_command_with_nothing() {
         let mut world = World::default();
         let mut f = crate::scripting::delivery::functions(&mut world);
-        assert_eq!(f.console_command("addrecipe [nosuch]5").unwrap(), "Added recipe 5");
+        assert_eq!(
+            console_command(&mut f.game, "addrecipe [nosuch]5").unwrap(),
+            "Added recipe 5"
+        );
         assert_eq!(f.game.world.party_recipes(), [5]);
     }
 
@@ -403,14 +398,17 @@ mod tests {
         let mut world = World::default();
         let mut f = crate::scripting::delivery::functions(&mut world);
         let line = "refreshmoduleresources [refreshmoduleresources] [nosuch]";
-        assert_eq!(f.console_command(line).unwrap(), "Module Resources Refreshed");
+        assert_eq!(
+            console_command(&mut f.game, line).unwrap(),
+            "Module Resources Refreshed"
+        );
         assert_eq!(
             f.game.printed(),
             [format!("console: {line}: Module Resources Refreshed")]
         );
         f.game.take_printed();
         assert_eq!(
-            f.console_command("nosuch").unwrap(),
+            console_command(&mut f.game, "nosuch").unwrap(),
             "ERROR: Cannot execute function \"nosuch\""
         );
         assert_eq!(

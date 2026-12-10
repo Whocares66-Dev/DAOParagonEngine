@@ -8,6 +8,9 @@ use super::*;
 use crate::scripting::commands::names::{
     CREATE_ITEM_ON_OBJECT, OPEN_INVENTORY, STORE_FOLLOWER_INVENTORY, STORE_PARTY_INVENTORY,
 };
+use crate::world::objects::placeables::placeable_on_anim_event_projectile_load;
+use crate::world::objects::placeables::placeable_on_item_added;
+use crate::world::objects::placeables::set_placeable_current_health;
 use crate::world::objects::placeables::{
     is_inventory_empty, open_container_sound, placeable_should_show_interactive_effect, set_is_body_bag,
 };
@@ -53,12 +56,12 @@ fn an_item_added_is_held_told_and_makes_the_placeable_interactive() {
     // A container emptied and killed goes quiet, and answers to a use again once something is put in it; with items,
     // death leaves it usable.
     let (mut w, p) = made();
-    no_rules(&mut w).set_placeable_current_health(p, 0);
+    set_placeable_current_health(&mut no_rules(&mut w).game, p, 0);
     assert_eq!(interactive_byte(&w, p), 0);
-    no_rules(&mut w).placeable_on_item_added(p);
+    placeable_on_item_added(&mut no_rules(&mut w).game, p);
     assert_eq!(interactive_byte(&w, p), 1);
     held_item(&mut w, p, 1);
-    no_rules(&mut w).set_placeable_current_health(p, -3);
+    set_placeable_current_health(&mut no_rules(&mut w).game, p, -3);
     assert_eq!((Some(interactive_byte(&w, p)), w.health_of(p)), (Some(1), -3));
 }
 
@@ -355,7 +358,7 @@ fn bitm(rows: &[(i32, i32)]) -> crate::test_support::TableRows {
 fn a_projectile_load_makes_one_of_the_first_item_with_a_projectile() {
     use crate::game::effects::projectiles::Phase;
     let load = |w: &mut World, data: &crate::test_support::TableRows, p: u32| {
-        functions(w, data, None).placeable_on_anim_event_projectile_load(p)
+        placeable_on_anim_event_projectile_load(&mut functions(w, data, None).game, p)
     };
     // No item, or none with a projectile (5 has 0, 6 no row): nothing made, nothing queued.
     let (mut w, p) = made();
@@ -415,9 +418,7 @@ fn a_loaded_projectile_is_held_through_the_projectiles_updates() {
     use crate::game::effects::projectiles::{Phase, fly_projectiles};
     let (mut w, p) = made();
     held_item(&mut w, p, 9);
-    let id = functions(&mut w, &bitm(&[(9, 11)]), None)
-        .placeable_on_anim_event_projectile_load(p)
-        .unwrap();
+    let id = placeable_on_anim_event_projectile_load(&mut functions(&mut w, &bitm(&[(9, 11)]), None).game, p).unwrap();
     let at = w.place(id).unwrap().position;
     for _ in 0..3 {
         w.clock_mut().now += 0.5;

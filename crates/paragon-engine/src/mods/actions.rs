@@ -6,6 +6,7 @@ use paragon_core::game::commands::{self, COMMAND_COMPLETE, CommandData, Location
 use paragon_core::game::effects::remove_effects_where;
 use paragon_core::game::party::selection;
 use paragon_core::gui::FloatyRequest;
+use paragon_core::gui::tutorials::user_set_paused;
 use paragon_core::scripting::events::EventData;
 use paragon_core::scripting::value::OBJECT_INVALID;
 use paragon_core::world::World as RulesWorld;
@@ -158,7 +159,7 @@ fn apply_action_with_scripts(f: &mut paragon_core::scripting::commands::Function
         }
         ModAction::SetPaused { paused, by_player } => {
             if *by_player {
-                f.user_set_paused(*paused);
+                user_set_paused(&mut f.game, *paused);
             } else {
                 f.game.world.set_paused(*paused);
             }

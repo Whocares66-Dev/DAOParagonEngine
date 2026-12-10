@@ -6,6 +6,7 @@ use paragon_core::game::{combat::CreatureData, items::ItemData, party::PartyData
 use paragon_core::gui::Interface;
 use paragon_core::scripting::commands::Functions;
 use paragon_core::world::World;
+use paragon_core::world::plots::saves::load_plots_from_save;
 use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::Objects;
 
@@ -178,7 +179,7 @@ pub(super) fn read_party(
 
 fn restore_plots(f: &mut Functions<'_>, party: &SavedParty) {
     let plots: Vec<_> = party.plots.iter().map(|p| (p.guid.clone(), p.words)).collect();
-    f.load_plots_from_save(&plots, &party.unread_codex);
+    load_plots_from_save(&mut f.game, &plots, &party.unread_codex);
 }
 
 /// The hero's saved creature laid over the hero: its follower state, its record, its event script.

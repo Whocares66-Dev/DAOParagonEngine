@@ -6,16 +6,15 @@
 //! [`update_door_collision`]):
 //! 1. a state change in an area (`ForScript_SetPlaceableState` 0x0074F9D0, the placeable's state machine);
 //! 2. its model's entry to the scene (`AddToScene` 0x0074F7A0, which the host's drawing makes as the model is ready,
-//!    [`Functions::on_model_ready`]);
+//!    [`on_model_ready`](crate::world::objects::placeables::on_model_ready));
 //! 3. a conversation or a cutscene beginning or ending (`GameModeController::ShowRoofsForScene` 0x006403F0,
-//!    [`Functions::show_doors_for_scene`], which the host calls as the scene's mode comes and goes).
+//!    [`show_doors_for_scene`], which the host calls as the scene's mode comes and goes).
 //!
 //! Between them an alpha effect may write the same fade scale, and keeps it until the next. The door's physics shapes
 //! are the host's (`crates/paragon`'s `movement/ground.rs`), which follows [`door_blocks`] each frame.
 
 use crate::game::Game;
 use crate::gui::GameMode;
-use crate::scripting::commands::Functions;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::objects::placeable::{Placeable, StateRow, base_type};
@@ -109,12 +108,6 @@ pub fn show_doors_for_scene(game: &mut Game<'_>, restore: bool) {
     }
 }
 
-impl Functions<'_> {
-    pub fn show_doors_for_scene(&mut self, restore: bool) {
-        show_doors_for_scene(&mut self.game, restore);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,8 +121,8 @@ mod tests {
         OPENED_AWAY, REMOVED_DOOR, UNLOCK, action_result, destroy_due, doors, events, interactive, placeable,
         set_state, stage, standing_of, tagged_item, words,
     };
-    use crate::world::objects::placeable::{placeable_action, placeable_animation_done};
-    use crate::world::objects::placeables::can_perform_placeable_action;
+    use crate::world::objects::placeable::{placeable_action, placeable_animation_done, set_trap_detected};
+    use crate::world::objects::placeables::{can_perform_placeable_action, set_placeable_current_health};
     use crate::world::state::object::ObjectType;
 
     /// When a door's sight-blocking state is queried, it shall block only when active (`+0x2C5 == 1`, ignoring
@@ -183,7 +176,7 @@ mod tests {
         w.model_state_mut(unplaced_door).unwrap().fade_scale = 0.25;
 
         // Explore mode: open door in controlled area fades to OPEN_DOOR_ALPHA (0.6).
-        doors(&mut w).show_doors_for_scene(false);
+        show_doors_for_scene(&mut doors(&mut w).game, false);
         assert_eq!(w.model_state(door_here).unwrap().fade_scale, OPEN_DOOR_ALPHA);
         assert_eq!(w.model_state(chest).unwrap().fade_scale, 0.25, "not a door");
         assert_eq!(w.model_state(door_elsewhere).unwrap().fade_scale, 0.25, "other area");
@@ -192,9 +185,9 @@ mod tests {
         // Dialog / Cutscene mode: restore=false sets opaque 1.0, restore=true restores 0.6.
         for mode in [GameMode::Dialog, GameMode::Cutscene] {
             w.game_mode_controller_mut().set_mode_for_test(mode);
-            doors(&mut w).show_doors_for_scene(false);
+            show_doors_for_scene(&mut doors(&mut w).game, false);
             assert_eq!(w.model_state(door_here).unwrap().fade_scale, 1.0, "{mode:?} start");
-            doors(&mut w).show_doors_for_scene(true);
+            show_doors_for_scene(&mut doors(&mut w).game, true);
             assert_eq!(
                 w.model_state(door_here).unwrap().fade_scale,
                 OPEN_DOOR_ALPHA,
@@ -206,7 +199,7 @@ mod tests {
         // so even an unplaced door whose area is OBJECT_INVALID is left untouched.
         w.party_state_mut().selection.put(&[]);
         w.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
-        doors(&mut w).show_doors_for_scene(false);
+        show_doors_for_scene(&mut doors(&mut w).game, false);
         assert_eq!(w.model_state(unplaced_door).unwrap().fade_scale, 0.25);
     }
 
@@ -338,7 +331,7 @@ mod tests {
 
         // Bashing health <= 0 on a RemoveWhenDead door clears interactive and schedules 3000ms (3.0 s) destroy on anim done.
         let (mut w, removable, _) = stage(REMOVED_DOOR, CLOSED);
-        doors(&mut w).set_placeable_current_health(removable, 0);
+        set_placeable_current_health(&mut doors(&mut w).game, removable, 0);
         assert_eq!(w.health_of(removable), 0);
         assert!(!interactive(&w, removable));
         assert!(destroy_due(&w, removable).is_none());
@@ -376,7 +369,7 @@ mod tests {
 
         // SetTrapDetected sets +0x5EC, and RaiseTrapTriggeredEvent queues event 16 with object 0 + vector 0 while
         // keeping trap_detected.
-        doors(&mut w).set_trap_detected(door, 1);
+        set_trap_detected(&mut doors(&mut w).game, door, 1);
         assert_eq!(w.placeable(door).unwrap().trap_detected(), 1);
         let at = Vec3::new(2.0, 3.0, 0.0);
         raise_trap_triggered_event(&mut w, door, user, at);

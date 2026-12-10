@@ -5,6 +5,8 @@
 
 use super::*;
 use crate::world::area_objects::Entry;
+use crate::world::objects::placeables::on_model_ready;
+use crate::world::objects::placeables::set_placeable_current_health;
 use crate::world::objects::placeables::{covers, patch_covers};
 use crate::world::objects::walk_patch::PatchWrite;
 
@@ -143,9 +145,13 @@ fn a_models_entry_to_the_scene_stamps_a_placeable_that_is_no_door() {
         mask,
         removed_when_dead: false,
     };
-    functions(&mut w, &masked(Some(STAMPING_MASK)), None).on_model_ready(p, false);
+    on_model_ready(
+        &mut functions(&mut w, &masked(Some(STAMPING_MASK)), None).game,
+        p,
+        false,
+    );
     assert_eq!(cell_under(&w, area).0, SHUT_KIND);
-    functions(&mut w, &masked(Some(ITEMS_MASK)), None).on_model_ready(p, false);
+    on_model_ready(&mut functions(&mut w, &masked(Some(ITEMS_MASK)), None).game, p, false);
     assert_eq!(
         w.placeable(p).unwrap().collision_mask(),
         Some(STAMPING_MASK),
@@ -154,7 +160,7 @@ fn a_models_entry_to_the_scene_stamps_a_placeable_that_is_no_door() {
     let (mut w, area) = patched_area(false);
     let bare = unplaced(&mut w, SHUT_STATE, false);
     w.add_object(bare, area, Entry::Arrival);
-    functions(&mut w, &masked(None), None).on_model_ready(bare, false);
+    on_model_ready(&mut functions(&mut w, &masked(None), None).game, bare, false);
     assert_eq!(cell_under(&w, area).0, LEVEL_KIND, "no model: never stamped");
     assert_eq!(w.placeable(bare).unwrap().collision_mask(), None);
 }
@@ -169,15 +175,19 @@ fn a_placeable_of_a_type_removed_when_dead_loses_its_patch_as_it_dies() {
         let (mut w, area) = patched_area(removed_when_dead);
         let door = unplaced(&mut w, SHUT_STATE, true);
         w.add_object(door, area, Entry::Arrival);
-        functions(
-            &mut w,
-            &Masked {
-                mask: None,
-                removed_when_dead,
-            },
-            None,
-        )
-        .set_placeable_current_health(door, 0);
+        set_placeable_current_health(
+            &mut functions(
+                &mut w,
+                &Masked {
+                    mask: None,
+                    removed_when_dead,
+                },
+                None,
+            )
+            .game,
+            door,
+            0,
+        );
         assert_eq!(
             cell_under(&w, area).0 == SHUT_KIND,
             !removed_when_dead,
@@ -227,15 +237,19 @@ fn a_dead_placeable_loaded_before_it_enters_its_area_leaves_the_grid() {
     w.model_state_mut(loaded).unwrap().appearance = 1;
     words(&mut w, loaded).durability.health = 5;
     w.placeable_mut(loaded).unwrap().load(SHUT_STATE);
-    functions(
-        &mut w,
-        &Masked {
-            mask: None,
-            removed_when_dead: true,
-        },
-        None,
-    )
-    .set_placeable_current_health(loaded, 0);
+    set_placeable_current_health(
+        &mut functions(
+            &mut w,
+            &Masked {
+                mask: None,
+                removed_when_dead: true,
+            },
+            None,
+        )
+        .game,
+        loaded,
+        0,
+    );
     assert_eq!(cell_under(&w, area).0, SHUT_KIND, "the load lifts nothing");
     assert_eq!(
         w.placeable(loaded).unwrap().durability.health,

@@ -6,8 +6,10 @@
 use super::*;
 use crate::game::carry_out::use_object;
 use crate::scripting::commands::names::SET_PLACEABLE_ACTION_RESULT;
+use crate::world::objects::placeable::set_placeable_state;
 use crate::world::objects::placeable::{StateRow, placeable_action, state_row};
 use crate::world::objects::placeables::can_perform_placeable_action;
+use crate::world::objects::placeables::refresh_action_labels;
 
 /// placeable_interactions' Destroy row, the action `CCPlaceable::GetAction` tests (`CMP AX, 0x4` at 0x0074C744).
 const DESTROY_ACTION: i32 = 4;
@@ -381,7 +383,7 @@ fn a_door_opens_and_closes_by_its_state_table() {
         assert_eq!(answer(&mut w, action, success, 0), after, "{step}");
     }
     assert!(w.activity(door).unwrap().active);
-    functions(&mut w, &data, None).set_placeable_state(door, 3);
+    set_placeable_state(&mut functions(&mut w, &data, None).game, door, 3);
     assert!(w.activity(door).unwrap().active, "still drawn");
     assert_eq!(interactive_byte(&w, door), 0);
 }
@@ -426,7 +428,7 @@ fn the_labels_are_the_actions_texts_or_a_question_mark_and_the_label() {
         if case.plot {
             standing_of(&mut w, p).protection.plot = true;
         }
-        functions(&mut w, &Interactions, None).refresh_action_labels(p, case.enabled);
+        refresh_action_labels(&mut functions(&mut w, &Interactions, None).game, p, case.enabled);
         let [first, second] = case.labels;
         assert_eq!(
             labels(&w, p),
@@ -437,7 +439,7 @@ fn the_labels_are_the_actions_texts_or_a_question_mark_and_the_label() {
     }
     let (mut w, p) = made_of(11);
     w.placeable_mut(p).unwrap().labels.primary_action.text = Some("old".into());
-    no_rules(&mut w).refresh_action_labels(p, true);
+    refresh_action_labels(&mut no_rules(&mut w).game, p, true);
     assert_eq!(labels(&w, p), (Some("old".into()), None), "no rules: nothing written");
 }
 
@@ -452,7 +454,7 @@ fn a_loaded_placeables_labels_follow_its_own_fields() {
     let plain = made_in(&mut w, area);
     w.model_state_mut(plain).unwrap().appearance = 40;
     let refresh = |w: &mut World, p: u32| {
-        functions(w, &Interactions, None).refresh_action_labels(p, true);
+        refresh_action_labels(&mut functions(w, &Interactions, None).game, p, true);
         labels(w, p).0.unwrap()
     };
     // A refresh before the save's state labels the template's Destroy, and nothing changes it until the refresh runs

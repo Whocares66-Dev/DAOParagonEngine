@@ -3,7 +3,6 @@
 
 use super::{Look, NO_ROOM, Placeable, StateRow};
 use crate::game::Game;
-use crate::scripting::commands::Functions;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::objects::walk_patch::PatchWrite;
@@ -101,7 +100,7 @@ pub fn placeable_animation_done(world: &mut World, data: Option<&dyn Data>, o: u
 }
 
 /// SetPlaceableState as the script commands call it (SETPLACEABLESTATE 0x0065EE60): a change that is not at once.
-fn set_placeable_state(game: &mut Game<'_>, o: u32, state: i32) {
+pub(crate) fn set_placeable_state(game: &mut Game<'_>, o: u32, state: i32) {
     for_script_set_placeable_state(game, o, state, false);
 }
 
@@ -190,7 +189,7 @@ pub(crate) fn for_script_set_placeable_state(game: &mut Game<'_>, o: u32, state:
 
 /// `CCPlaceable::SnapToCurrentState` (0x0074FBC0): the state it is in applied again at once, as a conversation
 /// letting the placeable go does (`Conversation::ReleaseLookAt` 0x007F2800).
-fn snap_to_current_state(game: &mut Game<'_>, o: u32) {
+pub(crate) fn snap_to_current_state(game: &mut Game<'_>, o: u32) {
     if let Some(state) = game.world.placeable(o).map(Placeable::state) {
         for_script_set_placeable_state(game, o, state, true);
     }
@@ -200,7 +199,7 @@ fn snap_to_current_state(game: &mut Game<'_>, o: u32) {
 /// to a use. On success the state becomes the current row's result for `action` (the variation's when `variation`
 /// is set); nothing changes when the row has not that action or its result is none. The action in use is cleared in
 /// every case.
-fn placeable_action_result(game: &mut Game<'_>, o: u32, action: i32, success: bool, variation: bool) {
+pub(crate) fn placeable_action_result(game: &mut Game<'_>, o: u32, action: i32, success: bool, variation: bool) {
     let to = state_row(game.world, game.tables, o, None).and_then(|row| row.result_of(action, variation));
     if let Some(placeable) = game.world.placeable_mut(o) {
         placeable.action_in_use = 0;
@@ -212,29 +211,6 @@ fn placeable_action_result(game: &mut Game<'_>, o: u32, action: i32, success: bo
 
 /// SETTRAPDETECTED (0x0065A740 over `ForScript_SetTrapDetected(detected, 0)` 0x0074FBD0): the word stored when it
 /// changes, the glow drawn from it, and the trap's patch counted on the walk grid or the count taken off.
-fn set_trap_detected(game: &mut Game<'_>, o: u32, detected: i32) {
+pub(crate) fn set_trap_detected(game: &mut Game<'_>, o: u32, detected: i32) {
     game.world.for_script_set_trap_detected(o, detected, false);
-}
-
-impl Functions<'_> {
-    pub(crate) fn set_placeable_state(&mut self, o: u32, state: i32) {
-        set_placeable_state(&mut self.game, o, state);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn for_script_set_placeable_state(&mut self, o: u32, state: i32, at_once: bool) {
-        for_script_set_placeable_state(&mut self.game, o, state, at_once);
-    }
-
-    pub(crate) fn snap_to_current_state(&mut self, o: u32) {
-        snap_to_current_state(&mut self.game, o);
-    }
-
-    pub(crate) fn placeable_action_result(&mut self, o: u32, action: i32, success: bool, variation: bool) {
-        placeable_action_result(&mut self.game, o, action, success, variation);
-    }
-
-    pub(crate) fn set_trap_detected(&mut self, o: u32, detected: i32) {
-        set_trap_detected(&mut self.game, o, detected);
-    }
 }

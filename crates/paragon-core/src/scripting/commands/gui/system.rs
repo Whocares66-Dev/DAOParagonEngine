@@ -1,6 +1,7 @@
 //! The script commands' handlers of the game's settings and platform (ReadIniEntry, the options, the time, the add-ins,
 //! the debug console), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::gui::console::console_command;
 use crate::gui::script_commands::NOTHING_YET;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
@@ -76,7 +77,7 @@ impl Functions<'_> {
         // DEBUG_ConsoleCommand (0x0064E990): the console's Execute (slot 4, 0x008425C0) with the flag 0, its answer
         // pushed.
         let line = m.pop_string()?;
-        let answer = self.console_command(&line)?;
+        let answer = console_command(&mut self.game, &line)?;
         m.push(Value::String(Arc::from(answer)));
         Ok(())
     }

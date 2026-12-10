@@ -23,6 +23,7 @@ use bevy::window::{CursorOptions, PrimaryWindow};
 use paragon_core::camera::{Around, CollisionMode, Frame, Input, Member, Options, Party, Target, Told, wheel_notch};
 use paragon_core::game::combat::{CreatureData, hostile_to_components};
 use paragon_core::game::party::PartyData;
+use paragon_core::gui::tutorials::send_training_event;
 use paragon_core::input::bindings::NO_CURSOR_POINT;
 use paragon_core::input::tables::NumberedInput;
 use paragon_core::world::state::object::Object;
@@ -558,7 +559,7 @@ pub(super) fn switch_mode(
 pub(super) fn on_zoom_changed(mut commands: Commands, mut zoomed: MessageReader<CameraZoomedIn>) {
     if zoomed.read().count() > 0 {
         commands.queue(|world: &mut World| {
-            rules::with_game(world, |f| f.send_training_event(ZOOM_TRAINING_EVENT, None));
+            rules::with_game(world, |f| send_training_event(&mut f.game, ZOOM_TRAINING_EVENT, None));
         });
     }
 }

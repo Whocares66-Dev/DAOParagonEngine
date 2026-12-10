@@ -1,14 +1,14 @@
 //! The plots and the journal made for a new game, put back from a save, and written to one.
 //!
-//! A new game, in order ([`Functions::load_plot_resources`]):
+//! A new game, in order ([`load_plot_resources`]):
 //! 1. The module's journal is made with a codex section for each `plottypes` row that is a codex type
 //!    ([`crate::world::codex::Codex::from_plot_types`]).
 //! 2. The party's plot manager enters every plot of the install's files with its file's words.
 //! 3. Each plot taken tells the journal: a codex plot gets its locked article in its type's section, a heading plot its
 //!    heading. After the last, the heading "" (the unsorted quests) is added and the codex is sorted.
 //!
-//! A load, in the order `GameModeLoading::UpdateGameLoad` (0x006C76F0) runs it ([`Functions::read_journal_from_save`],
-//! then [`Functions::load_plots_from_save`]):
+//! A load, in the order `GameModeLoading::UpdateGameLoad` (0x006C76F0) runs it ([`read_journal_from_save`],
+//! then [`load_plots_from_save`]):
 //! 1. The journal's own read: the saved headings, the quests in progress replayed through `UpdateEntry`, the completed
 //!    ones through `UpdateEntry` then `CompletePlot` with no event, the orphans, the destinations, the conversations,
 //!    the story text, and the active quest last.
@@ -27,7 +27,6 @@
 use std::sync::Arc;
 
 use crate::game::Game;
-use crate::scripting::commands::Functions;
 use crate::world::plots::journal::{Journal, JournalEntry, UNSORTED_QUESTS_NAME};
 use crate::world::plots::plot::{FIRST_DEFINED, PlotData, PlotFile, is_codex_type};
 use crate::world::plots::told::talk;
@@ -115,20 +114,6 @@ pub fn load_plots_from_save(game: &mut Game<'_>, saved: &[(String, [u32; 4])], u
             .filter(|&flag| flags.get(flag))
             .map(|flag| (flag as usize, plot.flag(flag).map_or(u32::MAX, |f| f.journal)));
         plots.journal.codex.load_plot(&plot.resref, set, unread);
-    }
-}
-
-impl Functions<'_> {
-    pub fn load_plot_resources(&mut self, files: impl IntoIterator<Item = PlotFile>) {
-        load_plot_resources(&mut self.game, files);
-    }
-
-    pub fn read_journal_from_save(&mut self, saved: SavedJournal) {
-        read_journal_from_save(&mut self.game, saved);
-    }
-
-    pub fn load_plots_from_save(&mut self, saved: &[(String, [u32; 4])], unread: &[String]) {
-        load_plots_from_save(&mut self.game, saved, unread);
     }
 }
 

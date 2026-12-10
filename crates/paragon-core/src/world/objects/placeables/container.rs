@@ -1,15 +1,14 @@
 use super::super::walk_patch;
 use crate::game::Game;
 use crate::game::effects::shimmer;
-use crate::scripting::commands::Functions;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 
-/// `CCPlaceable::RefreshActionLabels` 0x0074C760 is [`Functions::refresh_action_labels`], run at the state change
+/// `CCPlaceable::RefreshActionLabels` 0x0074C760 is [`refresh_action_labels`](crate::world::objects::placeables::refresh_action_labels), run at the state change
 /// (0x0074FBAA), at the load's end (`FinishLoad` 0x0075298B, which the host's placeable load calls) and by the cursor's
 /// rule ([`super::can_perform_placeable_action`], 0x006A88E2). `CCPlaceable::OnAnimEventProjectileLoad` 0x00751410 is
-/// [`Functions::placeable_on_anim_event_projectile_load`].
+/// [`placeable_on_anim_event_projectile_load`](crate::world::objects::placeables::placeable_on_anim_event_projectile_load).
 ///
 /// The sound a placeable plays when its container panel opens (`CCPlaceable::PlayOpenContainerSound` 0x0074C2B0, which
 /// `GUIInventory::OnShow` 0x00731280 calls on the panel's container): placeable_types' (table 93) `OpenContainerSound`
@@ -62,12 +61,6 @@ pub fn set_placeable_current_health(game: &mut Game<'_>, o: u32, health: i32) {
 pub(crate) fn placeable_on_item_added(game: &mut Game<'_>, to: u32) {
     if game.world.get(to).is_some_and(|p| p.kind == ObjectType::Placeable) {
         shimmer::set_object_interactive(game, to, true);
-    }
-}
-
-impl Functions<'_> {
-    pub fn set_placeable_current_health(&mut self, o: u32, health: i32) {
-        set_placeable_current_health(&mut self.game, o, health);
     }
 }
 

@@ -19,6 +19,9 @@ use crate::gui::views::{Invoke, PinView};
 use crate::scripting::commands::Functions;
 use crate::world::World;
 use crate::world::worldmap::journey::TravelState;
+use crate::world::worldmap::journey::world_map_closed;
+use crate::world::worldmap::journey::world_map_pre_transition;
+use crate::world::worldmap::journey::world_map_travel;
 use crate::world::worldmap::{Pin, WorldMap};
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -123,7 +126,7 @@ pub fn message_with(message: &str, t: &mut Tree, f: &mut Functions<'_>, log: &mu
             let mut a = args.split_whitespace();
             let from = a.next().unwrap_or("");
             match a.next().and_then(index) {
-                Some(index) if f.world_map_travel(from, index) => {
+                Some(index) if world_map_travel(&mut f.game, from, index) => {
                     let tag = t.worldmap.pins.get(index).map(|p| p.tag.as_str());
                     log.push(format!("world map: travel to {tag:?} from {from}"));
                 }
@@ -132,10 +135,10 @@ pub fn message_with(message: &str, t: &mut Tree, f: &mut Functions<'_>, log: &mu
             }
         }
         // The movie's `FinishScene` sends 1 where a pin's travel closed the scene, else 0, a cancel.
-        "WorldMap.WorldMapClosed" => f.world_map_closed(i32::from(args.trim() == "1")),
+        "WorldMap.WorldMapClosed" => world_map_closed(&mut f.game, i32::from(args.trim() == "1")),
         // The movie has begun to animate the route: the leg's transition, the load waiting on the movie.
         "WorldMap.WorldMapPreTransition" => {
-            f.world_map_pre_transition();
+            world_map_pre_transition(&mut f.game);
             f.game.world.set_world_map_movie_travelling(true);
             t.map_leg = Leg::Sent;
             t.map_motion = None;
@@ -220,7 +223,7 @@ fn run_leg_without_movie(t: &mut Tree, f: &mut Functions<'_>, poll: &mut TravelP
         Leg::Sent if loading => poll.leg = Leg::Loading,
         Leg::Loading if !loading => {
             poll.leg = Leg::None;
-            f.world_map_closed(1);
+            world_map_closed(&mut f.game, 1);
         }
         _ => {}
     }
@@ -233,7 +236,7 @@ fn run_leg_without_movie(t: &mut Tree, f: &mut Functions<'_>, poll: &mut TravelP
         return;
     }
     poll.sent_in = Some(state);
-    f.world_map_pre_transition();
+    world_map_pre_transition(&mut f.game);
     poll.leg = Leg::Sent;
     t.full_screens.pop_all();
 }

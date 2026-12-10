@@ -1,3 +1,4 @@
+use crate::gui::tutorials::send_training_event;
 use crate::scripting::commands::Functions;
 use crate::scripting::events::EventData;
 
@@ -35,7 +36,7 @@ pub(in crate::gui) fn gui_opened_int(scene: i32, container: bool) -> i32 {
 /// shown; otherwise raises EVENT_TYPE_GUI_OPENED (84), `scene` its int 0 (script.ldf's `GUI_*`, 22 for the Chanter's
 /// board), delivered at once (`AIMaster::DeliverNow`, 0x0064AD80) with the module as sender and receiver and the
 /// event's field +4 the module (DAOLib dev/GUI.md, "ShowScene"), then the scene's training event through the tutorial
-/// control ([`Functions::send_training_event`]). Scene 8 (the inventory) as a container view sends int 0 = 2, not 8
+/// control ([`send_training_event`]). Scene 8 (the inventory) as a container view sends int 0 = 2, not 8
 /// ([`gui_opened_int`]). `container` says the inventory is a container's view. Returns whether it was raised.
 pub fn gui_opened(f: &mut Functions<'_>, scene: i32, container: bool) -> bool {
     if scene < 0 || !f.game.world.interface_mut().gui_shown.insert(scene) {
@@ -52,7 +53,7 @@ pub fn gui_opened(f: &mut Functions<'_>, scene: i32, container: bool) -> bool {
     // The scene's training event goes through the tutorial control (`TutorialControl::SendEvent(kind, 0)` at
     // 0x0060AEB0's tail), so only a training step waiting for it hears it, on the controlled creature.
     if let Some(kind) = super::training_event(scene, container) {
-        f.send_training_event(kind, None);
+        send_training_event(&mut f.game, kind, None);
     }
     true
 }

@@ -1,6 +1,7 @@
 //! The sound script commands' handlers (PlaySound, StopSound, the sound objects, the music's intensity and volume
 //! state, PlaySoundSet), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::gui::script_commands::in_players_area;
 use crate::gui::sound::SoundRequest;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::machine::helpers::opt_float;
@@ -81,7 +82,7 @@ impl Functions<'_> {
     pub(crate) fn activate_sound_by_tag(&mut self, m: &mut Machine) -> Result<(), String> {
         let tag = m.pop_string()?;
         let active = m.pop_int()? != 0;
-        for id in self.in_players_area(ObjectType::Sound, &tag) {
+        for id in in_players_area(self.game.world, ObjectType::Sound, &tag) {
             let Some(sound) = self.game.world.sound_mut(id) else {
                 continue;
             };
@@ -103,7 +104,7 @@ impl Functions<'_> {
     pub(crate) fn set_music_volume_state_by_tag(&mut self, m: &mut Machine) -> Result<(), String> {
         let tag = m.pop_string()?;
         let state = m.pop_int()?;
-        for id in self.in_players_area(ObjectType::Trigger, &tag) {
+        for id in in_players_area(self.game.world, ObjectType::Trigger, &tag) {
             let Some(TriggerClass::MusicVolume(music)) = self.game.world.trigger_mut(id).map(|t| &mut t.class) else {
                 continue;
             };

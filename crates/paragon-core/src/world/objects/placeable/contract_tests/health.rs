@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::scripting::commands::names::{GET_HEALTH, SET_PLACEABLE_HEALTH};
+use crate::world::objects::placeables::set_placeable_current_health;
 use crate::world::objects::placeables::{DOOR_OPEN_MASK, Shapes, placeable_shapes, set_collision_blocking, shapes_of};
 
 /// A placeable alive (health 5), active, interactive and holding nothing, at the origin of an area of its own.
@@ -70,7 +71,7 @@ fn an_empty_placeable_set_dead_is_not_interactive() {
             held_item(&mut w, p, 1);
         }
         standing_of(&mut w, p).interaction.interactive = before != 0;
-        no_rules(&mut w).set_placeable_current_health(p, health);
+        set_placeable_current_health(&mut no_rules(&mut w).game, p, health);
         assert_eq!(interactive_byte(&w, p), after, "{}", name);
     }
     // The script command does the same.
@@ -131,7 +132,7 @@ fn a_dead_placeable_of_a_removed_type_loses_its_collision_and_a_door_keeps_its_s
     for case in cases {
         let (mut w, p) = alive();
         w.activity_mut(p).unwrap().active = case.active;
-        no_rules(&mut w).set_placeable_current_health(p, case.health);
+        set_placeable_current_health(&mut no_rules(&mut w).game, p, case.health);
         assert_eq!(
             placeable_shapes(w.placeable(p), w.activity(p).unwrap(), case.door, case.blocks, || case
                 .removed),
@@ -141,7 +142,7 @@ fn a_dead_placeable_of_a_removed_type_loses_its_collision_and_a_door_keeps_its_s
         );
     }
     let (mut w, p) = alive();
-    no_rules(&mut w).set_placeable_current_health(p, 0);
+    set_placeable_current_health(&mut no_rules(&mut w).game, p, 0);
     assert!(
         !interactive(&w, p),
         "an empty dead placeable of a removed type takes both sides"

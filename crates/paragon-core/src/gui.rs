@@ -8,7 +8,7 @@
 //! What a player would read on screen goes to the log, as `DEBUG_PrintToScreen` does.
 
 pub mod chains;
-mod console;
+pub(crate) mod console;
 pub mod explore_actions;
 pub mod explore_targeting;
 pub mod floaty;

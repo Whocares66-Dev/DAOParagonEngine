@@ -1,9 +1,9 @@
 //! The script functions of objects, by their numbers in script.ldf.
 
 use crate::game::Game;
-use crate::scripting::delivery::through_functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
+use crate::world::objects::placeables::set_placeable_current_health;
 use crate::world::state::object::ObjectType;
 
 mod activity;
@@ -75,7 +75,7 @@ pub fn set_health(game: &mut Game<'_>, o: u32, value: i32) {
                 value as f32,
             );
         }
-        Some(ObjectType::Placeable) => through_functions(game, |f| f.set_placeable_current_health(o, value)),
+        Some(ObjectType::Placeable) => set_placeable_current_health(game, o, value),
         _ => {}
     }
 }

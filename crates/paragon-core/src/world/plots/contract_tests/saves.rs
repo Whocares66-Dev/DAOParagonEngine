@@ -8,6 +8,9 @@ use crate::world::plots::journal::{Journal, PLOT_GROUP_UNSET, UNSORTED_QUESTS_NA
 use crate::world::plots::manager::PlotManager;
 use crate::world::plots::plot::{FIRST_DEFINED, PLOT_GROUP_TYPE, PLOT_RESOURCE_EXTENSION};
 use crate::world::plots::saves::SavedJournal;
+use crate::world::plots::saves::load_plots_from_save;
+use crate::world::plots::saves::read_journal_from_save;
+use crate::world::plots::told::update_entry;
 use crate::world::worldmap::NO_STRING;
 use std::collections::BTreeSet;
 
@@ -216,7 +219,7 @@ fn a_load_puts_each_saved_guids_words_back() {
         (QUEST.to_owned(), [9, 8, 7, 6]),
         (CODEX.to_ascii_lowercase(), [5, 0, 0, 0]),
     ];
-    plot_game(&mut w, Some(&mut scripts)).load_plots_from_save(&saved, &[]);
+    load_plots_from_save(&mut plot_game(&mut w, Some(&mut scripts)).game, &saved, &[]);
     assert_eq!(
         flag_words(&w, QUEST),
         Some([9, 8, 7, 6]),
@@ -261,7 +264,7 @@ fn load_codex(w: &mut World, plots: Vec<PlotData>, saved: &[(&str, [u32; 4])], u
     let saved: Vec<(String, [u32; 4])> = saved.iter().map(|&(guid, words)| (guid.to_owned(), words)).collect();
     let unread: Vec<String> = unread.iter().map(|r| (*r).to_owned()).collect();
     let data = Fixture::default().tables(TableRows::default().int(PLOT_TYPES, "IsCodex", CODEX_KIND, 1));
-    functions(w, &data, None).load_plots_from_save(&saved, &unread);
+    load_plots_from_save(&mut functions(w, &data, None).game, &saved, &unread);
 }
 
 /// A codex plot of `guid` and `resref` defining flags (id, journal text).
@@ -379,7 +382,7 @@ fn read_journal(w: &mut World, lists: [Vec<JournalEntry>; 3], story_text: u32, a
         active_quest: active_quest.to_owned(),
         ..Default::default()
     };
-    functions(w, &Fixture::default(), None).read_journal_from_save(saved);
+    read_journal_from_save(&mut functions(w, &Fixture::default(), None).game, saved);
 }
 
 /// When a save's journal is read, the journal shall in this order: file each quest in progress as saved, file then
@@ -503,7 +506,10 @@ fn a_saves_headings_raise_the_heading_counter() {
         .read_plot_group_from_save("unset", PLOT_GROUP_UNSET, true, true);
     assert_eq!(w.plots().journal.plot_group_last_id, 7);
     w.plots_mut().journal.add_plot_group("new_group", 1);
-    functions(&mut w, &Install, None).update_entry(child("new_quest", "new_group"));
+    update_entry(
+        &mut functions(&mut w, &Install, None).game,
+        child("new_quest", "new_group"),
+    );
     let new = w
         .plots()
         .journal

@@ -6,6 +6,8 @@ use crate::scripting::commands::names::{
     GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_INTEGER, GET_EVENT_OBJECT, GET_EVENT_STRING, GET_EVENT_TYPE,
     INT_TO_STRING, OBJECT_TO_STRING, PRINT_STRING,
 };
+use crate::world::plots::flags::plot_flag;
+use crate::world::plots::flags::set_plot_flag;
 use crate::world::plots::flags::{GET_PLOT, SET_PLOT};
 
 const PROBE_GUID: &str = "0123456789ABCDEF0123456789ABCDEF";
@@ -82,14 +84,14 @@ fn printed_for(w: &mut World, scripts: &mut Table, owner: u32, asked: Asked) -> 
     let mut f = plot_game(w, Some(scripts));
     match asked {
         Asked::Read { key, flag, asked } => {
-            f.plot_flag(key, flag, owner, asked);
+            plot_flag(&mut f.game, key, flag, owner, asked);
         }
         Asked::Set {
             key,
             flag,
             value,
             asked,
-        } => f.set_plot_flag(key, flag, value, owner, asked),
+        } => set_plot_flag(&mut f.game, key, flag, value, owner, asked),
     }
     f.game.take_printed()
 }
@@ -165,10 +167,10 @@ fn with_no_controlled_creature_no_plot_script_runs_and_a_defined_flag_reads_true
     w.party_state_mut().selection.put(&[]);
     let mut f = plot_game(&mut w, Some(&mut scripts));
     assert!(
-        f.plot_flag("ret0", 256, owner, false),
+        plot_flag(&mut f.game, "ret0", 256, owner, false),
         "ret0 answers FALSE when it runs"
     );
-    f.plot_flag("probe", 300, owner, false);
-    f.set_plot_flag("probe", 3, false, owner, true);
+    plot_flag(&mut f.game, "probe", 300, owner, false);
+    set_plot_flag(&mut f.game, "probe", 3, false, owner, true);
     assert!(f.game.printed().is_empty(), "{:?}", f.game.printed());
 }

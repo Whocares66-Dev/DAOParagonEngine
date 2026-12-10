@@ -5,6 +5,9 @@ use crate::scripting::commands::Functions;
 use crate::scripting::commands::machine::helpers::opt_bool;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
+use crate::world::plots::flags::plot as find_plot;
+use crate::world::plots::flags::plot_flag;
+use crate::world::plots::flags::set_plot_flag;
 use std::sync::Arc;
 
 impl Functions<'_> {
@@ -14,7 +17,7 @@ impl Functions<'_> {
         // GetPlotResRef: the plot's resref; "" for a plot not known (wrappers_h then
         // names it by what it was given).
         let plot = m.pop_string()?;
-        let resref = self.plot(&plot).map_or_default(|p| p.resref.clone());
+        let resref = find_plot(self.game.world, &plot).map_or_default(|p| p.resref.clone());
         m.push(Value::String(Arc::from(resref)));
         Ok(())
     }
@@ -23,7 +26,7 @@ impl Functions<'_> {
     pub(crate) fn get_plot_entry_name(&self, m: &mut Machine) -> Result<(), String> {
         // GetPlotEntryName: the plot's name, its id in the talk table; -1 for none.
         let plot = m.pop_string()?;
-        let name = self.plot(&plot).map_or(-1, |p| p.name as i32);
+        let name = find_plot(self.game.world, &plot).map_or(-1, |p| p.name as i32);
         m.push(Value::Int(name));
         Ok(())
     }
@@ -33,8 +36,7 @@ impl Functions<'_> {
         // GetPlotFlagName: the flag's constant as the plot names it; "" for none.
         let plot = m.pop_string()?;
         let flag = m.pop_int()?;
-        let name = self
-            .plot(&plot)
+        let name = find_plot(self.game.world, &plot)
             .and_then(|p| p.flag(flag).map(|f| f.name.clone()))
             .unwrap_or_default();
         m.push(Value::String(Arc::from(name)));
@@ -57,7 +59,7 @@ impl Functions<'_> {
         let call_script = opt_bool(m, args, 4, false)?;
         let set =
             // CALL 0x0075EA60 at 0x00660337
-            self.has_party() && self.plot_flag(&plot, flag, m.caller, call_script);
+            self.has_party() && plot_flag(&mut self.game, &plot, flag, m.caller, call_script);
         m.push(Value::Int(set.into())); // CALL 0x00A2D650 at 0x00660346
         Ok(())
     }
@@ -74,7 +76,7 @@ impl Functions<'_> {
         let value = m.pop_int()? != 0;
         // SETPARTYPLOTFLAG 0x0065FB90: `0065fc74 CMP dword ptr [ESP+0x54],0x5 / JL 0x0065fc8f`.
         let call_script = opt_bool(m, args, 5, false)?;
-        self.set_plot_flag(&plot, flag, value, m.caller, call_script);
+        set_plot_flag(&mut self.game, &plot, flag, value, m.caller, call_script);
         Ok(())
     }
 }

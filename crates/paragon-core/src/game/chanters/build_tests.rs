@@ -1,5 +1,6 @@
 use super::tests::{Tables, board_world, entry, functions, journal, refs};
 use super::*;
+use crate::game::chanters::show_chanters;
 use crate::scripting::machine::{Op, Script};
 use crate::scripting::value::Value;
 use crate::world::World;
@@ -82,7 +83,7 @@ fn shown(sheet: &Sheet, completed: &[&str], active: &[&str]) -> ChanterBoard {
     w.plots_mut().journal.in_progress = journal(active);
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = Some(sheet);
-    f.show_chanters(BOARD);
+    show_chanters(&mut f.game, BOARD);
     f.game.world.chanter_board().clone().expect("a board is always kept")
 }
 
@@ -110,7 +111,7 @@ fn build_chanter_board_replaces_the_old_board_even_without_tables() {
     };
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = Some(&sheet);
-    f.show_chanters(BOARD);
+    show_chanters(&mut f.game, BOARD);
     let board = f.game.world.chanter_board().as_ref().expect("a board is kept");
     assert_eq!((board.id, shape(board)), (BOARD, ("", "", 0)));
 }

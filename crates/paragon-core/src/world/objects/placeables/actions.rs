@@ -1,7 +1,6 @@
 use super::super::placeable::{Placeable, action_unless_plot, placeable_action, state_row};
 use super::is_inventory_empty;
 use crate::game::Game;
-use crate::scripting::commands::Functions;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::interact;
@@ -45,12 +44,6 @@ fn refresh_labels(world: &mut World, data: Option<&dyn Data>, o: u32, enabled: b
     if let Some(p) = world.placeable_mut(o) {
         p.labels.primary_action.text = Some(texts.0);
         p.labels.secondary_action.text = Some(texts.1);
-    }
-}
-
-impl Functions<'_> {
-    pub fn refresh_action_labels(&mut self, o: u32, enabled: bool) {
-        refresh_action_labels(&mut self.game, o, enabled);
     }
 }
 

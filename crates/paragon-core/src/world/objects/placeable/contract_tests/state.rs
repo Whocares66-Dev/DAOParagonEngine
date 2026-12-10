@@ -5,6 +5,10 @@
 use super::*;
 use crate::conversation::scene_objects;
 use crate::scripting::commands::names::SET_PLACEABLE_STATE;
+use crate::world::objects::placeable::for_script_set_placeable_state;
+use crate::world::objects::placeable::set_placeable_state;
+use crate::world::objects::placeables::on_model_ready;
+use crate::world::objects::placeables::placeable_on_item_added;
 
 /// When a script runs SetPlaceableState(o, s), the script command shall immediately pop the object, then the state, and
 /// give the state to a placeable alone. [SETPLACEABLESTATE 0x0065EE60: 0x0065EE6D, 0x0065EE8C, 0x0065EEA6, 0x0065EEB1,
@@ -79,7 +83,7 @@ fn a_state_set_is_stored_at_once_and_one_past_the_rows_is_0() {
     for case in cases {
         let mut w = World::default();
         let p = standing(&mut w, case.appearance, case.from);
-        functions(&mut w, &FourStates, None).for_script_set_placeable_state(p, case.to, case.instant);
+        for_script_set_placeable_state(&mut functions(&mut w, &FourStates, None).game, p, case.to, case.instant);
         assert_eq!(stored(&w, p), case.stored, "{}", case.name);
     }
     // The script command answers it before it returns.
@@ -96,7 +100,8 @@ fn a_state_set_is_stored_at_once_and_one_past_the_rows_is_0() {
 fn a_state_change_asks_the_model_for_the_transition_from_the_old_state() {
     let mut w = World::default();
     let p = standing(&mut w, 1, 0);
-    let set = |w: &mut World, s: i32| functions(w, &FourStates, None).for_script_set_placeable_state(p, s, false);
+    let set =
+        |w: &mut World, s: i32| for_script_set_placeable_state(&mut functions(w, &FourStates, None).game, p, s, false);
     set(&mut w, 1);
     assert_eq!(look(&w, p), Some(Look::Transition { from: 0, to: 1 }));
     set(&mut w, 3);
@@ -110,7 +115,7 @@ fn a_state_change_asks_the_model_for_the_transition_from_the_old_state() {
 fn a_state_is_asked_by_its_low_sixteen_bits() {
     let mut w = World::default();
     let p = standing(&mut w, 1, 2);
-    functions(&mut w, &FourStates, None).for_script_set_placeable_state(p, 0x1_0002, false);
+    for_script_set_placeable_state(&mut functions(&mut w, &FourStates, None).game, p, 0x1_0002, false);
     assert_eq!(look(&w, p), None);
     assert_eq!(state(&mut w, p), Value::Int(2));
 }
@@ -123,7 +128,7 @@ fn the_same_state_set_by_a_script_changes_nothing() {
     for held in [0, 2] {
         let mut w = World::default();
         let p = standing(&mut w, 1, held);
-        functions(&mut w, &FourStates, None).for_script_set_placeable_state(p, held, false);
+        for_script_set_placeable_state(&mut functions(&mut w, &FourStates, None).game, p, held, false);
         assert_eq!(
             (look(&w, p), labels(&w, p), Some(interactive_byte(&w, p))),
             (None, (None, None), Some(1)),
@@ -192,7 +197,8 @@ fn a_placeable_is_usable_now_only_interactive_and_out_of_a_transition() {
 fn a_state_with_no_action_clears_the_interactive_byte_and_one_with_an_action_leaves_it() {
     let mut w = World::default();
     let p = standing(&mut w, 1, 0);
-    let set = |w: &mut World, s: i32| functions(w, &FourStates, None).for_script_set_placeable_state(p, s, false);
+    let set =
+        |w: &mut World, s: i32| for_script_set_placeable_state(&mut functions(w, &FourStates, None).game, p, s, false);
     set(&mut w, 1);
     assert_eq!(interactive_byte(&w, p), 1, "Action1 alone");
     set(&mut w, 2);
@@ -204,7 +210,7 @@ fn a_state_with_no_action_clears_the_interactive_byte_and_one_with_an_action_lea
     let mut w = World::default();
     let plot = standing(&mut w, 1, 0);
     standing_of(&mut w, plot).protection.plot = true;
-    functions(&mut w, &FourStates, None).for_script_set_placeable_state(plot, 3, false);
+    for_script_set_placeable_state(&mut functions(&mut w, &FourStates, None).game, plot, 3, false);
     assert_eq!(super::super::placeable_action(&w, Some(&FourStates), plot, 0), 0);
     assert_eq!(interactive_byte(&w, plot), 1);
     // The door install: a destroyed door offers nothing; a later state with actions does not give it back; an item
@@ -214,7 +220,7 @@ fn a_state_with_no_action_clears_the_interactive_byte_and_one_with_an_action_lea
     assert!(!interactive(&w, p));
     set_state(&mut w, p, CLOSED);
     assert!(!interactive(&w, p), "a later state with actions");
-    doors(&mut w).placeable_on_item_added(p);
+    placeable_on_item_added(&mut doors(&mut w).game, p);
     assert!(interactive(&w, p));
 }
 
@@ -235,7 +241,8 @@ fn a_state_with_no_action_ends_the_interactive_marker() {
 fn a_state_change_makes_the_labels_again_with_the_enabled_texts() {
     let mut w = World::default();
     let p = standing(&mut w, 1, 0);
-    let set = |w: &mut World, s: i32| functions(w, &FourStates, None).for_script_set_placeable_state(p, s, false);
+    let set =
+        |w: &mut World, s: i32| for_script_set_placeable_state(&mut functions(w, &FourStates, None).game, p, s, false);
     set(&mut w, 1);
     assert_eq!(labels(&w, p), (Some(String::new()), Some("s20".into())));
     set(&mut w, 0);
@@ -255,9 +262,9 @@ fn a_state_change_makes_the_labels_again_with_the_enabled_texts() {
         .strings(crate::test_support::Strings::default().string(555, "Unlock"))
         .placeables(door_rows());
     let (mut w, door) = made_of(1);
-    functions(&mut w, &data, None).set_placeable_state(door, 1);
+    set_placeable_state(&mut functions(&mut w, &data, None).game, door, 1);
     assert_eq!(labels(&w, door), (Some("Unlock".into()), Some(String::new())));
-    functions(&mut w, &data, None).set_placeable_state(door, 0);
+    set_placeable_state(&mut functions(&mut w, &data, None).game, door, 0);
     assert_eq!(labels(&w, door), (Some("?Open".into()), Some(String::new())));
 }
 
@@ -268,7 +275,8 @@ fn a_state_change_makes_the_labels_again_with_the_enabled_texts() {
 fn a_state_applied_at_once_plays_its_idle_and_applies_the_same_state_again() {
     let mut w = World::default();
     let p = standing(&mut w, 1, 0);
-    let apply = |w: &mut World, s: i32| functions(w, &FourStates, None).for_script_set_placeable_state(p, s, true);
+    let apply =
+        |w: &mut World, s: i32| for_script_set_placeable_state(&mut functions(w, &FourStates, None).game, p, s, true);
     apply(&mut w, 0);
     assert_eq!(
         (stored(&w, p), labels(&w, p).0.as_deref()),
@@ -322,7 +330,7 @@ fn a_dead_placeable_of_a_removed_type_applied_at_once_is_destroyed_at_once() {
         let mut w = World::default().with_clock(|c| c.now = 7.0);
         let p = standing(&mut w, case.appearance, 0);
         words(&mut w, p).durability.health = case.health;
-        functions(&mut w, &FourStates, None).for_script_set_placeable_state(p, 1, case.instant);
+        for_script_set_placeable_state(&mut functions(&mut w, &FourStates, None).game, p, 1, case.instant);
         assert_eq!(destroy_due(&w, p), case.destroyed.then_some(7.0), "{}", case.name);
     }
 }
@@ -478,7 +486,7 @@ fn a_dead_placeable_of_a_removed_type_is_destroyed_as_its_model_arrives() {
         (Value::Int(OPENED), Value::Int(0)),
         "a load clears the use"
     );
-    doors(&mut w).on_model_ready(p, false);
+    on_model_ready(&mut doors(&mut w).game, p, false);
     assert_eq!(look(&w, p), Some(Look::Idle { state: OPENED }));
     assert!(usable_now(&w, p) && !destroy_pending(&w, p));
 }
@@ -516,7 +524,7 @@ fn an_animations_end_clears_the_transition_and_removes_a_dead_placeable_3_s_on()
     let mut w = World::default().with_clock(|c| c.now = ENDED_AT);
     let p = standing(&mut w, 404, 0);
     words(&mut w, p).durability.health = 0;
-    functions(&mut w, &gate, None).set_placeable_state(p, 1);
+    set_placeable_state(&mut functions(&mut w, &gate, None).game, p, 1);
     assert!(!destroy_pending(&w, p), "not from the state's set");
     super::super::placeable_animation_done(&mut w, Some(&gate), p);
     assert_eq!(destroy_due(&w, p), due);

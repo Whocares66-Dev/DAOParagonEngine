@@ -3,7 +3,6 @@
 
 use crate::game::Game;
 use crate::math::{Mat4, Vec3};
-use crate::scripting::commands::Functions;
 use crate::world::World;
 use crate::world::game::Data;
 
@@ -36,16 +35,6 @@ pub use update::{
 
 pub(crate) fn object_field_word(world: &World, o: u32, key: &str, default: i32) -> i32 {
     world.object_field(o, key).and_then(|v| v.word()).unwrap_or(default)
-}
-
-impl Functions<'_> {
-    pub(crate) fn state_of(&self, o: u32, key: &str, default: i32) -> i32 {
-        object_field_word(self.game.world, o, key, default)
-    }
-
-    pub(crate) fn placeable_on_item_added(&mut self, to: u32) {
-        placeable_on_item_added(&mut self.game, to);
-    }
 }
 
 /// A placeable's turn rate in degrees a second (+0x63C): the constructor's 0 (`InitFields` 0x0074EA90 at 0x0074EC7C),

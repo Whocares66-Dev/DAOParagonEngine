@@ -20,8 +20,8 @@
 use super::{Container, Durability, Placeable};
 use crate::game::Game;
 use crate::save::labels;
-use crate::scripting::delivery::through_functions;
 use crate::world::World;
+use crate::world::objects::placeables::set_placeable_current_health;
 use crate::world::state::object::ObjectType;
 use crate::world::state::object::saved::{self as object, LoadLists, SaveLists};
 use crate::world::state::record::{self, Handle, Sink, Source, Width};
@@ -70,7 +70,7 @@ pub fn load_from_struct(game: &mut Game<'_>, id: u32, s: &dyn Source, lists: &mu
     // an empty placeable is made not interactive, and the walk patch's lift finds no grid, the placeable not yet in its
     // area.
     let health = Durability::HEALTH.read_save(s).unwrap_or(p.durability.health);
-    through_functions(game, |f| f.set_placeable_current_health(id, health));
+    set_placeable_current_health(game, id, health);
     let interactive = game.world.standing(id).is_some_and(|o| o.interaction.interactive);
     let useable = USEABLE.read_save(s).unwrap_or(interactive);
     crate::game::effects::shimmer::set_object_interactive(game, id, useable); // CALL 0x0069BA70 at 0x0074FEEB
@@ -177,7 +177,7 @@ pub fn read_fields(game: &mut Game<'_>, id: u32, s: &dyn Source) {
     record::read_template(&mut p.container, s);
     record::read_template(&mut p.rooms, s);
     let health = Durability::HEALTH.read_template(s).unwrap_or(p.durability.health);
-    through_functions(game, |f| f.set_placeable_current_health(id, health)); // CALL at 0x00750491
+    set_placeable_current_health(game, id, health); // CALL at 0x00750491
     let Some(p) = game.world.placeable_mut(id) else {
         return;
     };

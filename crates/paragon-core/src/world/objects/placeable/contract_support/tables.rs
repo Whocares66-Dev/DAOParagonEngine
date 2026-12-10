@@ -5,6 +5,7 @@ use super::scripting::functions;
 use crate::math::Vec3;
 use crate::world::World;
 use crate::world::game::{Data, PlaceableTransition};
+use crate::world::objects::placeables::on_model_ready;
 
 /// A placeable's state rows by appearance and state, for the tables of a test.
 pub(crate) fn rows() -> crate::test_support::Placeables {
@@ -167,7 +168,7 @@ impl Data for Arrival {
 
 /// The model of `p` arrived (or failed to), with [`Arrival`]'s install.
 pub(crate) fn arrive(w: &mut World, p: u32, failed: bool) {
-    functions(w, &Arrival, None).on_model_ready(p, failed);
+    on_model_ready(&mut functions(w, &Arrival, None).game, p, failed);
 }
 
 /// The install of the labels: appearance `a0 * 10 + a1` offers Action0 `a0` and Action1 `a1` in its one state.

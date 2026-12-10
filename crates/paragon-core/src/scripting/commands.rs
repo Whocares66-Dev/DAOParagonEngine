@@ -20,6 +20,7 @@ pub mod names;
 mod object_properties;
 pub(crate) mod party;
 pub(crate) mod table;
+pub(crate) mod tactics;
 pub(crate) mod world;
 
 pub use dispatch::is_here;

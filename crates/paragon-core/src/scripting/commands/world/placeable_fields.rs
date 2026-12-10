@@ -9,6 +9,10 @@ use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 use crate::world::World;
 use crate::world::objects::placeable::Placeable;
+use crate::world::objects::placeable::placeable_action_result;
+use crate::world::objects::placeable::set_placeable_state;
+use crate::world::objects::placeable::set_trap_detected;
+use crate::world::objects::placeables::object_field_word;
 use crate::world::objects::script_commands;
 use crate::world::objects::script_commands::{FIELDS, TEXTS};
 use crate::world::objects::script_commands::{NOT_PLACEABLE, OBJECT_ONLY, PLACEABLE_ONLY};
@@ -54,7 +58,9 @@ impl Functions<'_> {
         } else if let Some(word) = word {
             self.game.world.placeable(o).map_or(0, word)
         } else {
-            field.map_or(0, |&(_, _, key, default)| self.state_of(o, key, default))
+            field.map_or(0, |&(_, _, key, default)| {
+                object_field_word(self.game.world, o, key, default)
+            })
         };
         m.push(Value::Int(v));
         Ok(())
@@ -73,8 +79,8 @@ impl Functions<'_> {
             return Ok(());
         }
         match (command, key) {
-            (SET_PLACEABLE_STATE, _) => self.set_placeable_state(o, v),
-            (SET_TRAP_DETECTED, _) => self.set_trap_detected(o, v),
+            (SET_PLACEABLE_STATE, _) => set_placeable_state(&mut self.game, o, v),
+            (SET_TRAP_DETECTED, _) => set_trap_detected(&mut self.game, o, v),
             (_, Some(crate::world::objects::script_commands::HEALTH_PATH)) => {
                 script_commands::set_health(&mut self.game, o, v);
             }
@@ -127,7 +133,7 @@ impl Functions<'_> {
         if refused(self.game.world, command, o) {
             return Ok(());
         }
-        self.placeable_action_result(o, action, success, variation);
+        placeable_action_result(&mut self.game, o, action, success, variation);
         Ok(())
     }
 

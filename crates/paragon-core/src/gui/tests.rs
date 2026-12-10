@@ -3,6 +3,7 @@
 use super::system::{gui_closed, gui_opened, gui_opened_int, training_event};
 use super::*;
 use crate::game_modes::game_mode_controller::GAMEMODE_CHANGE;
+use crate::gui::console::console_command;
 use crate::gui::full_screen::Screen;
 use crate::math::Vec2;
 use crate::math::Vec3;
@@ -194,13 +195,22 @@ pub(super) fn s(text: &str) -> Op {
 fn addrecipe_without_an_argument_or_a_party_answers_its_usage_and_learns_nothing() {
     let mut world = World::default();
     let mut f = crate::scripting::delivery::functions(&mut world);
-    assert_eq!(f.console_command("addrecipe").unwrap(), "AddRecipe [recipe ID]");
-    assert_eq!(f.console_command("addrecipe   ").unwrap(), "AddRecipe [recipe ID]");
+    assert_eq!(
+        console_command(&mut f.game, "addrecipe").unwrap(),
+        "AddRecipe [recipe ID]"
+    );
+    assert_eq!(
+        console_command(&mut f.game, "addrecipe   ").unwrap(),
+        "AddRecipe [recipe ID]"
+    );
     assert!(f.game.world.party_recipes().is_empty());
     let party = world.party();
     world.destroy(party);
     let mut f = crate::scripting::delivery::functions(&mut world);
-    assert_eq!(f.console_command("addrecipe 12").unwrap(), "AddRecipe [recipe ID]");
+    assert_eq!(
+        console_command(&mut f.game, "addrecipe 12").unwrap(),
+        "AddRecipe [recipe ID]"
+    );
     assert!(f.game.world.party_recipes().is_empty());
 }
 
@@ -211,11 +221,17 @@ fn addrecipe_without_an_argument_or_a_party_answers_its_usage_and_learns_nothing
 fn addrecipe_learns_the_arguments_leading_int_as_wcstol_reads_it() {
     let mut world = World::default();
     let mut f = crate::scripting::delivery::functions(&mut world);
-    assert_eq!(f.console_command("addrecipe 0x10").unwrap(), "Added recipe 16");
-    assert_eq!(f.console_command("addrecipe 010").unwrap(), "Added recipe 8");
-    assert_eq!(f.console_command("addrecipe -3z").unwrap(), "Added recipe -3");
-    assert_eq!(f.console_command("addrecipe 7 9").unwrap(), "Added recipe 7");
-    assert_eq!(f.console_command("addrecipe abc").unwrap(), "Added recipe 0");
+    assert_eq!(
+        console_command(&mut f.game, "addrecipe 0x10").unwrap(),
+        "Added recipe 16"
+    );
+    assert_eq!(console_command(&mut f.game, "addrecipe 010").unwrap(), "Added recipe 8");
+    assert_eq!(
+        console_command(&mut f.game, "addrecipe -3z").unwrap(),
+        "Added recipe -3"
+    );
+    assert_eq!(console_command(&mut f.game, "addrecipe 7 9").unwrap(), "Added recipe 7");
+    assert_eq!(console_command(&mut f.game, "addrecipe abc").unwrap(), "Added recipe 0");
     assert_eq!(f.game.world.party_recipes(), [16, 8, -3, 7, 0]);
 }
 
@@ -226,9 +242,9 @@ fn addrecipe_appends_an_id_once_in_the_order_learnt_and_answers_added_regardless
     let mut world = World::default();
     *world.party_recipes_mut() = vec![5];
     let mut f = crate::scripting::delivery::functions(&mut world);
-    assert_eq!(f.console_command("addrecipe 12").unwrap(), "Added recipe 12");
-    assert_eq!(f.console_command("addrecipe 5").unwrap(), "Added recipe 5");
-    assert_eq!(f.console_command("addrecipe 12").unwrap(), "Added recipe 12");
+    assert_eq!(console_command(&mut f.game, "addrecipe 12").unwrap(), "Added recipe 12");
+    assert_eq!(console_command(&mut f.game, "addrecipe 5").unwrap(), "Added recipe 5");
+    assert_eq!(console_command(&mut f.game, "addrecipe 12").unwrap(), "Added recipe 12");
     assert_eq!(f.game.world.party_recipes(), [5, 12]);
 }
 
@@ -237,8 +253,8 @@ fn addrecipe_appends_an_id_once_in_the_order_learnt_and_answers_added_regardless
 fn addrecipe_is_reached_by_its_word_in_any_case() {
     let mut world = World::default();
     let mut f = crate::scripting::delivery::functions(&mut world);
-    assert_eq!(f.console_command("AddRecipe 12").unwrap(), "Added recipe 12");
-    assert_eq!(f.console_command("ADDRECIPE 7").unwrap(), "Added recipe 7");
+    assert_eq!(console_command(&mut f.game, "AddRecipe 12").unwrap(), "Added recipe 12");
+    assert_eq!(console_command(&mut f.game, "ADDRECIPE 7").unwrap(), "Added recipe 7");
     assert_eq!(f.game.world.party_recipes(), [12, 7]);
 }
 

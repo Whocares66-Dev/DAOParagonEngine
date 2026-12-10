@@ -9,7 +9,9 @@ use crate::scripting::commands::names::{
 };
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
+use crate::world::objects::plot_actions::plot_action_table;
 use crate::world::objects::script_commands::get_plot_summary;
+use crate::world::plots::flags::plot as find_plot;
 use std::sync::Arc;
 
 impl Functions<'_> {
@@ -30,7 +32,7 @@ impl Functions<'_> {
     pub(crate) fn set_plot_action(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let first = m.pop_int()?;
         let second = (command != SET_PLOT_ACTION_SET).then(|| m.pop_int()).transpose()?;
-        self.plot_action_table();
+        plot_action_table(&mut self.game);
         let actions = &mut self.game.world.plots_mut().actions;
         match command {
             SET_PLOT_ACTION_STATE => actions.set_state(first, second.unwrap_or(0)),
@@ -43,7 +45,7 @@ impl Functions<'_> {
     /// The handler of `GET_PLOT_ACTION_STATE | GET_PLOT_ACTION_COUNT`.
     pub(crate) fn get_plot_action(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let id = m.pop_int()?;
-        self.plot_action_table();
+        plot_action_table(&mut self.game);
         let actions = &self.game.world.plots().actions;
         let v = if command == GET_PLOT_ACTION_STATE {
             actions.get_plot_action_state(id)
@@ -72,7 +74,7 @@ impl Functions<'_> {
         // SetPlotActionCooldown 861 (0x00665B20): the script name is popped for more than 4 arguments alone
         // (`CMP argc,5 / JL` at 0x00665BBD), else it stays empty.
         let script = opt_string(m, args, crate::scripting::commands::PLOT_ACTION_COOLDOWN_SCRIPT_ARGS)?;
-        self.plot_action_table();
+        plot_action_table(&mut self.game);
         let caller = m.caller;
         self.game
             .world
@@ -88,7 +90,7 @@ impl Functions<'_> {
         // (0x00B08044) and "</summary>" (0x00B0802C); "" when the text is empty or lacks either marker.
         let plot = m.pop_string()?;
         let flag = m.pop_int()?;
-        let journal = self.plot(&plot).and_then(|p| p.flag(flag).map(|f| f.journal));
+        let journal = find_plot(self.game.world, &plot).and_then(|p| p.flag(flag).map(|f| f.journal));
         let text = journal
             .filter(|&j| j != u32::MAX)
             .and_then(|j| self.game.tables().string(j as i32))
@@ -123,7 +125,7 @@ impl Functions<'_> {
         // GetPlotFlagRewardId: the flag's reward (a row of the rewards table); 0 for none.
         let plot = m.pop_string()?;
         let flag = m.pop_int()?;
-        let reward = self.plot(&plot).and_then(|p| p.flag(flag).map(|f| f.reward));
+        let reward = find_plot(self.game.world, &plot).and_then(|p| p.flag(flag).map(|f| f.reward));
         m.push(Value::Int(reward.unwrap_or(0)));
         Ok(())
     }

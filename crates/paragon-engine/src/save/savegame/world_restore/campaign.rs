@@ -2,6 +2,7 @@ use crate::save::savegame::saved_objects::set_vars;
 use bevy::prelude::*;
 use paragon_assets::save::Save;
 use paragon_core::gui::Interface;
+use paragon_core::world::plots::saves::read_journal_from_save;
 use paragon_core::world::state::{death_effect::Deaths, timer::WorldClock};
 use paragon_core::world::{World, plots::Plots};
 
@@ -109,7 +110,7 @@ pub(super) fn read_module_state(
     {
         let mut f = paragon_core::scripting::delivery::functions(world);
         f.game.tables = Some(&data);
-        f.read_journal_from_save(journal);
+        read_journal_from_save(&mut f.game, journal);
     }
     // The world map's struct (`WorldMap::ReadFromSave` 0x00701250, called by `CCModule::ReadFromSave` 0x005FF8B0 at
     // 0x005FFB01), then `ApplyLoadedMaps`' setting of the maps again.

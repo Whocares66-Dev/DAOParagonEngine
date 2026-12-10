@@ -17,6 +17,7 @@
 use super::offers::Offers;
 use super::party_tactics::PartyTactics;
 use super::row::{ItemTemplateDisplay, NamedFollower};
+use crate::gui::tutorials::send_training_event;
 use crate::scripting::commands::Functions;
 use crate::world::World;
 use crate::world::game::Data;
@@ -177,7 +178,7 @@ fn load_preset(f: &mut Functions<'_>, creature: u32, place: i32, kind: i32) {
     let loaded = match kind {
         LOAD_PREDEFINED => match PartyTactics::of_mut(f.game.world, creature).and_then(|t| t.predefined_at(place)) {
             Some(id) => {
-                PartyTactics::load_predefined(f, creature, id);
+                PartyTactics::load_predefined(&mut f.game, creature, id);
                 true
             }
             None => false,
@@ -191,7 +192,7 @@ fn load_preset(f: &mut Functions<'_>, creature: u32, place: i32, kind: i32) {
         }
     };
     if loaded {
-        f.send_training_event(PRESET_LOADED_TUTORIAL, None);
+        send_training_event(&mut f.game, PRESET_LOADED_TUTORIAL, None);
     }
 }
 

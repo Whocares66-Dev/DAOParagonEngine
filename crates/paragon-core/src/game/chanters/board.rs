@@ -1,7 +1,7 @@
 use crate::game::Game;
-use crate::scripting::delivery::through_functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
+use crate::world::plots::flags::plot_flag;
 
 /// One quest of the board, as the movie reads it (`Journal.ChanterBoard.ChanterEntries.<i>.*`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -104,7 +104,7 @@ impl ChanterBoard {
 
 fn resolve_entry_texts(game: &mut Game<'_>, plot_ref: &str, visible_flag: i32) -> Option<(String, String)> {
     let guid = game.world.plots().manager.guid_by_resref(plot_ref)?.to_owned();
-    if !through_functions(game, |f| f.plot_flag(&guid, visible_flag, OBJECT_INVALID, false)) {
+    if !plot_flag(game, &guid, visible_flag, OBJECT_INVALID, false) {
         return None;
     }
     let (name_strref, journal_strref) = game

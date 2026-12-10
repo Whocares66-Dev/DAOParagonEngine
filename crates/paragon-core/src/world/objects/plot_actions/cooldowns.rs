@@ -1,6 +1,5 @@
 use super::PlotActions;
 use crate::game::Game;
-use crate::scripting::commands::Functions;
 
 /// An action's cooldown (`ScriptBackend::ForScript_SETPLOTACTIONCOOLDOWN` 0x006FCF40).
 #[derive(Clone, Debug, PartialEq)]
@@ -103,11 +102,5 @@ pub(super) fn update_army_cooldowns(game: &mut Game<'_>, dt: f32) {
         let target = c.target;
         // `AIMaster::DeliverNow(+0xC4, +0xC8, 10, event)` (0x006FCA11): processed before it returns, not queued.
         crate::scripting::delivery::through_functions(game, |f| f.run_event_script_with(target, e, Some(&script)));
-    }
-}
-
-impl Functions<'_> {
-    pub fn update_module(&mut self, dt: f32) {
-        update_module(&mut self.game, dt);
     }
 }

@@ -19,7 +19,6 @@
 
 use crate::game::Game;
 use crate::gui::{QuestBanner, QuestNotice};
-use crate::scripting::commands::Functions;
 use crate::scripting::events::EventData;
 use crate::world::codex;
 use crate::world::game::Data;
@@ -247,20 +246,6 @@ fn tell_module_completed(game: &mut Game<'_>, name: String) {
     event.target = module;
     event.data.set_strings(vec![name]);
     game.world.add_event_now(module, event);
-}
-
-impl Functions<'_> {
-    pub fn update_entry(&mut self, entry: JournalEntry) {
-        update_entry(&mut self.game, entry);
-    }
-
-    pub fn complete_plot(&mut self, resref: &str, fire_event: bool) {
-        complete_plot(&mut self.game, resref, fire_event);
-    }
-
-    pub fn complete_plot_group(&mut self, group: &str, fire_event: bool) {
-        complete_plot_group(&mut self.game, group, fire_event);
-    }
 }
 
 /// The entry a flag files (the arguments `SetPlotFlag` gives `UpdateEntry` and `AddEntry`): the plot's resref, name and

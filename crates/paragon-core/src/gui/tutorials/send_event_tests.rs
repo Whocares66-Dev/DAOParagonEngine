@@ -1,5 +1,6 @@
 use super::training::{POPUP_LAYER_MOVIE, REFRESH_TRAINING_TUTORIAL};
 use super::{Tutorial, TutorialControl, Waiting};
+use crate::gui::tutorials::user_set_paused;
 use crate::gui::views::Invoke;
 use crate::world::World;
 
@@ -22,7 +23,7 @@ fn a_training_mode_refuses_each_unpause_but_the_players_for_the_step_that_asks()
     let mut w = training(2, 5);
     assert!(!w.set_paused(false));
     assert!(
-        !crate::scripting::delivery::functions(&mut w).user_set_paused(false),
+        !user_set_paused(&mut crate::game::Game::new(&mut w, None, None), false),
         "the step does not wait for 1069"
     );
     assert!(w.paused());
@@ -30,7 +31,7 @@ fn a_training_mode_refuses_each_unpause_but_the_players_for_the_step_that_asks()
     let mut w = training(2, 1069);
     assert!(!w.set_paused(false), "no script, load or screen unpauses");
     assert!(w.paused());
-    assert!(crate::scripting::delivery::functions(&mut w).user_set_paused(false));
+    assert!(user_set_paused(&mut crate::game::Game::new(&mut w, None, None), false));
     assert!(!w.paused());
 }
 
@@ -39,7 +40,7 @@ fn a_training_mode_refuses_each_unpause_but_the_players_for_the_step_that_asks()
 /// Whether the world took it, the host's clock following only then.
 fn toggle(w: &mut World) -> bool {
     let pause = !w.paused();
-    crate::scripting::delivery::functions(w).user_set_paused(pause)
+    user_set_paused(&mut crate::game::Game::new(w, None, None), pause)
 }
 
 /// 0x006403D4-0x006403D6: a running game is asked to pause, and a pause is never refused (in a training mode too:
@@ -95,7 +96,7 @@ fn outside_a_training_mode_the_unpause_goes_on() {
     let mut w = training(3, 5);
     w.set_paused(true);
     assert!(w.set_paused(true));
-    crate::scripting::delivery::functions(&mut w).user_set_paused(false);
+    user_set_paused(&mut crate::game::Game::new(&mut w, None, None), false);
     assert!(w.paused());
     let mut free = World::default();
     free.interface_mut().training_mode = 3;
@@ -119,7 +120,7 @@ fn a_refused_unpause_refreshes_the_training_popup_once() {
     let mut w = training(2, 5);
     assert!(!w.set_paused(false));
     assert_eq!(w.told::<crate::gui::views::Invoke>(), [refresh_call()]);
-    assert!(!crate::scripting::delivery::functions(&mut w).user_set_paused(false));
+    assert!(!user_set_paused(&mut crate::game::Game::new(&mut w, None, None), false));
     assert_eq!(w.told::<crate::gui::views::Invoke>(), [refresh_call(), refresh_call()]);
 
     let mut w = training(2, 1069);
@@ -158,12 +159,12 @@ fn an_unpause_let_through_or_a_call_that_changes_nothing_refreshes_nothing() {
     assert!(w.told::<crate::gui::views::Invoke>().is_empty());
 
     let mut w = training(2, 1069);
-    assert!(crate::scripting::delivery::functions(&mut w).user_set_paused(false));
+    assert!(user_set_paused(&mut crate::game::Game::new(&mut w, None, None), false));
     assert!(w.told::<crate::gui::views::Invoke>().is_empty());
 
     let mut w = training(2, 5);
     assert!(w.set_paused(true), "already paused");
-    assert!(crate::scripting::delivery::functions(&mut w).user_set_paused(true));
+    assert!(user_set_paused(&mut crate::game::Game::new(&mut w, None, None), true));
     let mut free = World::default();
     free.interface_mut().training_mode = 2;
     assert!(free.set_paused(false), "already unpaused");

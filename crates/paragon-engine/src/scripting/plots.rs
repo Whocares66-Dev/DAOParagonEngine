@@ -2,6 +2,7 @@
 //! never change while the game runs) and given to core's plot manager when a world is made; and a conversation's flag
 //! read and set through core's rules with the app's scripts.
 
+use paragon_core::world::plots::saves::load_plot_resources;
 use std::sync::OnceLock;
 
 use super::ScriptCache;
@@ -33,11 +34,13 @@ fn plot_files(install: &paragon_assets::Index) -> &'static [PlotFile] {
     })
 }
 
-/// A new world's journal and plots (`Functions::load_plot_resources`): the codex's sections, every plot entered with
+/// A new world's journal and plots (`load_plot_resources`): the codex's sections, every plot entered with
 /// its file's flags, the codex articles and the quest headings.
 pub(crate) fn enter_plots(world: &mut paragon_core::world::World, install: &paragon_assets::Index) {
     let files = plot_files(install);
-    super::install_data::with_install_data(world, install, |f| f.load_plot_resources(files.iter().cloned()));
+    super::install_data::with_install_data(world, install, |f| {
+        load_plot_resources(&mut f.game, files.iter().cloned());
+    });
 }
 
 /// A plot's flag as the engine reads it for a conversation's condition (0x007F0D30, the plot's script always called).
@@ -50,7 +53,9 @@ pub fn plot_flag(
     flag: i32,
     owner: u32,
 ) -> bool {
-    crate::scripting::with_world_functions(world, install, cache, talks, |f| f.plot_flag(plot, flag, owner, true))
+    crate::scripting::with_world_functions(world, install, cache, talks, |f| {
+        paragon_core::world::plots::flags::plot_flag(&mut f.game, plot, flag, owner, true)
+    })
 }
 
 /// A plot's flag set as the engine sets it for a conversation's action (0x007F0560, the plot's script always called).
@@ -65,6 +70,6 @@ pub fn set_plot_flag(
     owner: u32,
 ) {
     crate::scripting::with_world_functions(world, install, cache, talks, |f| {
-        f.set_plot_flag(plot, flag, value, owner, true);
+        paragon_core::world::plots::flags::set_plot_flag(&mut f.game, plot, flag, value, owner, true);
     });
 }

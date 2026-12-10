@@ -28,6 +28,7 @@ use crate::game::party::membership::leader;
 use crate::game::party::membership::members;
 use crate::game::party::party_bar::party_bar;
 use crate::game::party::player::set_controlled;
+use crate::gui::tutorials::send_training_event;
 use crate::scripting::delivery::through_functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
@@ -171,7 +172,7 @@ pub fn set_selection(world: &mut World, o: u32, click: bool) -> bool {
         s.input_group_refreshes.push(o);
     }
     if o != OBJECT_INVALID && o != leader(world.party_state()) {
-        world.with_script_host(|f| f.send_training_event(SELECTED_ANOTHER, None));
+        world.with_script_host(|f| send_training_event(&mut f.game, SELECTED_ANOTHER, None));
     }
     on_selection_changed(world);
     follow::reset_catch_up(world);

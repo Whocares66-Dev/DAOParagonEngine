@@ -444,7 +444,7 @@ impl Plots {
     }
 }
 
-/// Plots entered as a new game enters the install's files (`Functions::load_plot_resources`, with no tables: no codex
+/// Plots entered as a new game enters the install's files (`load_plot_resources`, with no tables: no codex
 /// sections), each file named for its plot; the journal's headings kept.
 pub(crate) fn enter_plots(
     world: &mut crate::world::World,

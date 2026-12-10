@@ -15,11 +15,12 @@
 //!   ([`super::screen`] calls these methods);
 //! - the save ([`super::saved`]).
 
-use super::offers::Offers;
+use super::offers::{Offers, TacticsTable};
 use super::row::{ItemTemplateDisplay, TacticRow};
 use super::saved::TacticsRecord;
+use crate::game::Game;
 use crate::gui::tree::attribute::Notices;
-use crate::scripting::commands::Functions;
+use crate::scripting::delivery;
 use crate::world::World;
 use crate::world::game::Data;
 
@@ -213,12 +214,39 @@ impl PartyTactics {
         }
     }
 
+    /// Resizes the tactic rows and custom slots, optionally alerting the player about newly gained slots.
+    pub(crate) fn resize_script_rows(world: &mut World, creature: u32, count: i32, alert: bool) {
+        let (Some(t), Ok(new)) = (Self::of_mut(world, creature), usize::try_from(count)) else {
+            return;
+        };
+        let gained = new as i32 - t.rows().len() as i32;
+        t.set_row_count(new);
+        if alert && gained > 0 {
+            world.tell(crate::gui::AlertRequest::TacticsSlots { creature, gained });
+        }
+    }
+
+    /// Writes the row only if the follower AI allows its condition, target and command.
+    pub(crate) fn write_script_row(
+        world: &mut World,
+        data: Option<&dyn Data>,
+        creature: u32,
+        index: i32,
+        written: &TacticRow,
+    ) {
+        if tactic_entry_allowed(world, data, creature, written)
+            && let Some(t) = Self::of_mut(world, creature)
+        {
+            t.write_row(index, written);
+        }
+    }
+
     /// A predefined preset loaded (`PartyTactics::SetPresetId` 0x007ADB40), for a script or the screen. Nothing for an
     /// id not added. Else, in order: every row reset; event 83 run on the creature at once (`AIMaster::DeliverNow`
     /// 0x0064AD80; object 0 the creature, integer 0 the id) for its script to write the preset's rows; then the preset
     /// recorded as the id's place among the preset ids. Whether the rows were edited is left as it was.
-    pub fn load_predefined(f: &mut Functions<'_>, creature: u32, id: i32) {
-        let Some(t) = Self::of_mut(f.game.world, creature) else {
+    pub fn load_predefined(game: &mut Game<'_>, creature: u32, id: i32) {
+        let Some(t) = Self::of_mut(game.world, creature) else {
             return;
         };
         let Some(place) = t.preset_ids.iter().position(|&p| p == id) else {
@@ -232,10 +260,10 @@ impl PartyTactics {
         event.creator = creature;
         event.data.set_objects(vec![creature]);
         event.data.set_ints(vec![id]);
-        if let Err(error) = f.run_on_object(creature, event) {
-            f.game.print(format!("LOAD_TACTICS_PRESET of {creature}: {error}"));
+        if let Err(error) = delivery::run_on_object(game, creature, event) {
+            game.print(format!("LOAD_TACTICS_PRESET of {creature}: {error}"));
         }
-        if let Some(t) = Self::of_mut(f.game.world, creature) {
+        if let Some(t) = Self::of_mut(game.world, creature) {
             t.preset_index = place as i32;
             t.preset = PresetKind::Predefined;
             t.list_notices = t.list_notices.next();
@@ -406,11 +434,34 @@ fn copy_preset_fields(from: &[TacticRow], to: &mut [TacticRow]) {
     }
 }
 
+/// The tests `SetTacticEntry` makes of a row before writing it (0x00661714 to 0x006617C2). With no tables nothing
+/// is allowed: every flag stays 0.
+fn tactic_entry_allowed(world: &World, data: Option<&dyn Data>, creature: u32, written: &TacticRow) -> bool {
+    let Some(data) = data else { return false };
+    let offers = Offers::new(world, data);
+    let base = offers.base_of(written.condition);
+    // Table 139 is read only for a base of 0 or more (`JL` at 0x00661740).
+    let base_allowed = base >= 0 && offers.follower_ai(TacticsTable::BaseConditions, base);
+    offers.follower_ai(TacticsTable::Conditions, written.condition)
+        && base_allowed
+        && offers.follower_ai(TacticsTable::TargetTypes, written.target)
+        && offers.follower_ai(TacticsTable::Commands, written.command)
+        && offers.command_valid(
+            creature,
+            written.target,
+            i32::from(base_allowed),
+            written.command,
+            written.command_param,
+            None,
+        )
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::contract_tests::{party, set_entry};
     use super::super::saved::TacticsRecord;
     use super::{CUSTOM_SLOTS, PartyTactics, PresetKind, ROWS_AT_FIRST};
+    use crate::game::Game;
 
     /// A new object (0x007B1120): the AI on, four new rows, no preset ids, three custom slots of four rows, from custom
     /// slot 0, not edited (0x007B1247).
@@ -437,7 +488,7 @@ mod tests {
         }
         assert_eq!(t.preset_ids(), [4, 9], "added once");
         t.mark_edited();
-        PartyTactics::load_predefined(&mut crate::scripting::delivery::functions(&mut w), a, 9);
+        PartyTactics::load_predefined(&mut Game::new(&mut w, None, None), a, 9);
         let t = PartyTactics::of(&w, a).unwrap();
         assert_eq!(
             (t.preset(), t.preset_index(), t.edited(), t.preset_id()),

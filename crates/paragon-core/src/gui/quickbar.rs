@@ -13,6 +13,7 @@ mod tests;
 
 pub use queued::refresh_queued_abilities;
 pub use save::{SavedQuickbarState, SavedQuickslot, load_quickbars, save_quickbars, save_quickbars_state};
+pub(crate) use slots::party_quickbar;
 pub(crate) use slots::{ensure_party_data, has_party_data};
 pub use slots::{
     game_mode_explore_handle_message_set_quickslot_message, handle_message_set_quickslot_message,

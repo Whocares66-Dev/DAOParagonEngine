@@ -5,6 +5,9 @@
 use super::*;
 use crate::test_support::{Fixture, Strings};
 use crate::world::plots::journal::{Journal, PLOT_GROUP_UNSET, PlotGroup};
+use crate::world::plots::told::complete_plot;
+use crate::world::plots::told::complete_plot_group;
+use crate::world::plots::told::update_entry;
 use crate::world::worldmap::NO_STRING;
 
 /// A talk table for the names: ids 1 and 3 are both "Bandits", 2 is "Wolves", 8 is an empty string.
@@ -38,12 +41,12 @@ fn journal_world(in_progress: Vec<JournalEntry>, completed: Vec<JournalEntry>, o
 
 /// `entry` filed through UpdateEntry with the names' talk table.
 fn file(w: &mut World, entry: JournalEntry) {
-    functions(w, &names(), None).update_entry(entry);
+    update_entry(&mut functions(w, &names(), None).game, entry);
 }
 
 /// The quest of `resref` completed, the event asked or not.
 fn complete(w: &mut World, resref: &str, fire_event: bool) {
-    functions(w, &names(), None).complete_plot(resref, fire_event);
+    complete_plot(&mut functions(w, &names(), None).game, resref, fire_event);
 }
 
 /// When an entry is filed, the journal shall immediately find the first entry of its name in PlotList, names comparing
@@ -544,7 +547,7 @@ fn a_headings_quests_are_completed_in_list_order() {
     ];
     for case in cases {
         let mut w = journal_world(case.in_progress, case.completed, Vec::new());
-        functions(&mut w, &names(), None).complete_plot_group("g", case.fire);
+        complete_plot_group(&mut functions(&mut w, &names(), None).game, "g", case.fire);
         assert_eq!(
             (listed(&w), done(&w)),
             (case.left.to_vec(), case.done.to_vec()),

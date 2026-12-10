@@ -40,6 +40,7 @@ pub use transitions::{
     action_unless_plot, base_type, is_usable_now, placeable_action, placeable_animation_done, state_of,
 };
 pub(crate) use transitions::{for_script_set_placeable_state, removed_when_dead, state_row};
+pub(crate) use transitions::{placeable_action_result, set_placeable_state, set_trap_detected, snap_to_current_state};
 
 /// The run-time words of a placeable (`CCPlaceable`): its state and what follows it. Only a placeable holds one (a
 /// component of its entity, [`World::placeable`]), with its template's fields as its records (its lock, trap,
@@ -147,7 +148,7 @@ impl Placeable {
 
     /// A placeable read from its area's instance or a save (`LoadFromStruct` 0x0074FE30): its state as stored, nothing
     /// in use and no transition playing. The stored state is applied at once when the model arrives
-    /// ([`crate::scripting::commands::Functions::on_model_ready`]).
+    /// ([`crate::world::objects::placeables::on_model_ready`]).
     pub fn load(&mut self, state: i32) {
         self.state = state;
         self.action_in_use = 0;

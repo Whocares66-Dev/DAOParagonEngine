@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::world::doors::get_transition_animation;
+use crate::world::objects::door::show_doors_for_scene;
 use crate::world::objects::door::{OPEN_DOOR_ALPHA, door_blocks};
 
 /// Whenever a door's sight is asked, the door shall block exactly while it is active and its current state's BlockVis
@@ -36,9 +37,9 @@ fn a_doors_fade_is_written_at_its_state_change_and_the_scenes_edges() {
     set_state(&mut w, p, OPENED);
     w.game_mode_controller_mut()
         .set_mode_for_test(crate::gui::GameMode::Dialog);
-    doors(&mut w).show_doors_for_scene(false);
+    show_doors_for_scene(&mut doors(&mut w).game, false);
     assert_eq!(fade(&w, p), 1.0, "in the scene");
-    doors(&mut w).show_doors_for_scene(true);
+    show_doors_for_scene(&mut doors(&mut w).game, true);
     assert_eq!(fade(&w, p), OPEN_DOOR_ALPHA, "the scene's end");
     let (mut w, chest, _) = stage(CHEST, CLOSED);
     w.model_state_mut(chest).unwrap().fade_scale = EFFECT;

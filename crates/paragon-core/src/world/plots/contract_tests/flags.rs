@@ -2,6 +2,8 @@
 //! script hears a read or a set. The game is the helper file's: [`game`], its plots and its scripts.
 
 use super::*;
+use crate::world::plots::flags::plot_flag;
+use crate::world::plots::flags::set_plot_flag;
 use crate::world::plots::plot::FIRST_DEFINED;
 
 /// What `plot_script` printed of the event it heard, its first `N` lines: its type, int 1 (the flag), int 2 (the new
@@ -36,7 +38,7 @@ fn a_set_of_no_plot_or_an_unlisted_flag_changes_nothing() {
         let state = |w: &World| (w.plots().manager.write_to_save(), w.plots().journal.in_progress.clone());
         let before = state(&w);
         let mut f = plot_game(&mut w, Some(&mut scripts));
-        f.set_plot_flag(case.key, case.flag, true, OBJECT_INVALID, true);
+        set_plot_flag(&mut f.game, case.key, case.flag, true, OBJECT_INVALID, true);
         assert!(f.game.printed().is_empty(), "{}: {:?}", case.name, f.game.printed());
         assert_eq!(state(&w), before, "{}", case.name);
     }
@@ -135,7 +137,7 @@ fn a_stored_read_runs_the_script_first_only_when_asked() {
         set(&mut w, QUEST, 3, true);
         w.plots_mut().manager.load(&[("SAVED".to_owned(), [1, 0, 0, 0])]);
         let mut f = plot_game(&mut w, Some(&mut scripts));
-        f.plot_flag(case.key, case.flag, OBJECT_INVALID, case.asked);
+        plot_flag(&mut f.game, case.key, case.flag, OBJECT_INVALID, case.asked);
         assert_eq!(heard(f.game.printed()), case.heard, "{}", case.name);
     }
     // The order: a GET script that sets the flag makes the read answer TRUE.
@@ -148,7 +150,13 @@ fn a_stored_read_runs_the_script_first_only_when_asked() {
         resource: "silent.plo".into(),
         plot: Arc::new(setter),
     }]);
-    assert!(plot_game(&mut w, Some(&mut scripts)).plot_flag(SILENT, 7, OBJECT_INVALID, true));
+    assert!(plot_flag(
+        &mut plot_game(&mut w, Some(&mut scripts)).game,
+        SILENT,
+        7,
+        OBJECT_INVALID,
+        true
+    ));
 }
 
 /// When a defined flag (128 and up) is read, the plot manager shall immediately answer the integer its plot's script
@@ -205,7 +213,13 @@ fn a_defined_flag_reads_the_integer_its_script_returns() {
         .0
         .insert("ret0twice".to_owned(), Arc::new(Script::assemble("ret0twice", two)));
     for case in cases {
-        let answer = plot_game(&mut w, Some(&mut scripts)).plot_flag(case.key, case.flag, OBJECT_INVALID, case.asked);
+        let answer = plot_flag(
+            &mut plot_game(&mut w, Some(&mut scripts)).game,
+            case.key,
+            case.flag,
+            OBJECT_INVALID,
+            case.asked,
+        );
         assert_eq!(answer, case.answer, "{}", case.name);
     }
 }
@@ -235,7 +249,7 @@ fn a_stored_set_runs_the_script_first_only_when_asked() {
         let (mut w, mut scripts) = game();
         set(&mut w, case.key, case.flag, case.before);
         let mut f = plot_game(&mut w, Some(&mut scripts));
-        f.set_plot_flag(case.key, case.flag, case.value, OBJECT_INVALID, case.asked);
+        set_plot_flag(&mut f.game, case.key, case.flag, case.value, OBJECT_INVALID, case.asked);
         assert_eq!(heard(f.game.printed()), case.heard, "{}", case.name);
         assert_eq!(read(&mut w, case.key, case.flag), case.value, "{}: stored", case.name);
     }
@@ -262,7 +276,7 @@ fn a_defined_set_runs_the_script_always_and_stores_nothing() {
         let (mut w, mut scripts) = game();
         let before = w.plots().manager.write_to_save();
         let mut f = plot_game(&mut w, Some(&mut scripts));
-        f.set_plot_flag(case.key, case.flag, true, OBJECT_INVALID, case.asked);
+        set_plot_flag(&mut f.game, case.key, case.flag, true, OBJECT_INVALID, case.asked);
         assert_eq!(heard(&f.game.take_printed()), case.heard, "{}", case.name);
         assert_eq!(
             w.plots().manager.write_to_save(),
