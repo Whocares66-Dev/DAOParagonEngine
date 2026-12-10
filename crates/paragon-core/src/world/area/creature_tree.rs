@@ -310,6 +310,21 @@ impl CreatureTree {
             }
         }
     }
+
+    /// Replaces `old` with `new` in any leaf that holds it (`World::rekey`).
+    pub(crate) fn rekey(&mut self, old: u32, new: u32) {
+        match self {
+            Self::Leaf { creature, .. } => {
+                if *creature == Some(old) {
+                    *creature = Some(new);
+                }
+            }
+            Self::Branch { left, right, .. } => {
+                left.rekey(old, new);
+                right.rekey(old, new);
+            }
+        }
+    }
 }
 
 /// Each area's creatures as the frame's rebuild found them, in id order: the creatures of the area's physics scene,
@@ -330,6 +345,21 @@ impl SceneCreatures {
         let list = self.0.entry(area).or_default();
         if let Err(at) = list.binary_search(&id) {
             list.insert(at, id);
+        }
+    }
+
+    /// Follows [`World::rekey`] for both area keys and each area's sorted creature id list.
+    pub(crate) fn rekey(&mut self, old: u32, new: u32) {
+        if let Some(list) = self.0.remove(&old) {
+            self.0.insert(new, list);
+        }
+        for list in self.0.values_mut() {
+            if let Ok(at) = list.binary_search(&old) {
+                list.remove(at);
+                if let Err(insert_at) = list.binary_search(&new) {
+                    list.insert(insert_at, new);
+                }
+            }
         }
     }
 }

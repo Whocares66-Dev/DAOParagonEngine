@@ -97,7 +97,7 @@ impl Selection {
 
     /// An object given the id a save had for it (`World::rekey`).
     pub(crate) fn rekey(&mut self, old: u32, new: u32) {
-        for id in &mut self.ids {
+        for id in self.ids.iter_mut().chain(&mut self.input_group_refreshes) {
             if *id == old {
                 *id = new;
             }

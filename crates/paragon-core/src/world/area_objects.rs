@@ -168,14 +168,25 @@ impl Area {
         self.teams.members(type_byte, team)
     }
 
-    /// An id the load gave another: each list's entry follows.
+    /// An id the load gave another: each list's entry, team membership, and creature-tree leaf follow.
     fn rekey(&mut self, old: u32, new: u32) {
-        for list in [&mut self.statics, &mut self.mobiles, &mut self.by_x] {
-            for id in list.iter_mut().filter(|id| **id == old) {
-                *id = new;
+        for list in [
+            &mut self.statics,
+            &mut self.mobiles,
+            &mut self.by_x,
+            &mut self.waiting_placeables,
+            &mut self.waiting_creatures,
+        ] {
+            for id in list.iter_mut() {
+                if *id == old {
+                    *id = new;
+                }
             }
         }
         self.teams.rekey(old, new);
+        if let Some(tree) = &mut self.tree {
+            tree.rekey(old, new);
+        }
     }
 }
 

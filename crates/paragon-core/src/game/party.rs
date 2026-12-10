@@ -135,6 +135,45 @@ impl Default for PartyData {
     }
 }
 
+impl PartyData {
+    /// Moves every object-id reference in party state from `old` to `new` (`World::rekey`).
+    pub(crate) fn rekey(&mut self, old: u32, new: u32) {
+        self.membership.rekey(old, new);
+        self.selection.rekey(old, new);
+        if self.leader == old {
+            self.leader = new;
+        }
+        for record in &mut self.approval {
+            if record.follower == old {
+                record.follower = new;
+            }
+        }
+        if let Some(abilities) = self.item_abilities.remove(&old) {
+            self.item_abilities.insert(new, abilities);
+        }
+        if let Some(motion) = self.motion.remove(&old) {
+            self.motion.insert(new, motion);
+        }
+        if let Some(catch_up) = self.catch_up.remove(&old) {
+            self.catch_up.insert(new, catch_up);
+        }
+        if self.on_screen.remove(&old) {
+            self.on_screen.insert(new);
+        }
+        if self.money_changed.remove(&old) {
+            self.money_changed.insert(new);
+        }
+        if let Some(stored) = self.stored_items.remove(&old) {
+            self.stored_items.insert(new, stored);
+        }
+        for stored in self.stored_items.values_mut() {
+            if stored.owner == old {
+                stored.owner = new;
+            }
+        }
+    }
+}
+
 impl crate::world::World {
     /// The party's state ([`PartyData`]): who is in it, who is selected and controlled, who leads, and what the party
     /// keeps.

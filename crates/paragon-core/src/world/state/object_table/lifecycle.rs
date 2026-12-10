@@ -132,6 +132,14 @@ impl World {
         self.slice_mut().rekey(old, new);
         self.tag_index_mut().rekey(old, new);
         self.rekey_in_area(old, new);
+        // Keep `ClientAIMaster`'s visible list in sync in place: the object retains its scene's listed byte, so left
+        // under the old id it would never be re-added and `hand_out_clip_events` would drop all its animation events
+        // (including melee `AttackImpact`) after a load whose fresh id differs from the save's (#595).
+        self.visible_objects_mut().rekey(old, new);
+        self.scene_creatures_mut().rekey(old, new);
+        if self.module_lists().stage_area == Some(old) {
+            self.module_lists_mut().stage_area = Some(new);
+        }
         if self.hero() == old {
             self.0.resource_mut::<crate::world::ActiveHero>().0 = new;
         }
@@ -141,12 +149,7 @@ impl World {
         if self.party() == old {
             self.0.resource_mut::<crate::world::ActiveParty>().0 = new;
         }
-        let p = self.party_state_mut();
-        p.membership.rekey(old, new);
-        p.selection.rekey(old, new);
-        if p.leader == old {
-            p.leader = new;
-        }
+        self.party_state_mut().rekey(old, new);
     }
 
     /// The objects of `made` moved into this world under their ids (each one's kind, object, effects, place, activity,

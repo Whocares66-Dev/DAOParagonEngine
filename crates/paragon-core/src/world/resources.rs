@@ -84,6 +84,17 @@ pub struct DialogDeactivated(pub Vec<u32>);
 #[derive(Debug, Default, Resource)]
 pub struct VisibleOrder(pub Vec<u32>);
 
+impl VisibleOrder {
+    /// Replaces `old` with `new` in place, keeping `ClientAIMaster`'s update order (#595).
+    pub(crate) fn rekey(&mut self, old: u32, new: u32) {
+        for id in &mut self.0 {
+            if *id == old {
+                *id = new;
+            }
+        }
+    }
+}
+
 /// Objects listening to another's events: (target, listener, event type).
 #[derive(Debug, Default, Resource)]
 pub struct EventListeners(pub Vec<(u32, u32, i32)>);
