@@ -145,6 +145,11 @@ pub(super) struct StaticKey {
     pub(super) cube: String,
 }
 
+/// Bounded cross-load cache of parsed `.mao` material objects attached to an [`paragon_assets::Index`].
+struct MaterialObjectCache(std::sync::Mutex<paragon_assets::cache::LruCache<String, Option<Arc<MaterialObject>>>>);
+
+const MAX_CACHED_MATERIAL_OBJECTS: usize = 2048;
+
 impl Loader<'_> {
     /// Whether a model's Object has the flag 0x10000: any of its mesh nodes' material is of the prop class
     /// (`ObjectLighting::owner_prop`).
@@ -169,6 +174,21 @@ impl Loader<'_> {
         if self.cache.objects.contains_key(key) {
             return None;
         }
+        let shared = self.install.kept(|| {
+            MaterialObjectCache(std::sync::Mutex::new(
+                paragon_assets::cache::LruCache::with_max_entries(paragon_assets::cache::ram_scaled_entries(
+                    MAX_CACHED_MATERIAL_OBJECTS,
+                )),
+            ))
+        });
+        if let Some(hit) = shared.0.lock().ok().and_then(|mut c| c.get(key).cloned()) {
+            if let Some(obj) = &hit {
+                *self.cache.definitions.entry(obj.definition.clone()).or_default() += 1;
+                *self.cache.pixel_shaders.entry(obj.pixel_shader.clone()).or_default() += 1;
+            }
+            self.cache.objects.insert(key.to_owned(), hit.clone());
+            return hit;
+        }
         // "X.mao.xml" before "X.mao" (`MaterialObjectManager::Load` 0x004F72D0: 0x004F7470, 0x004F7485; core's
         // `material_object_resource`).
         let Some(resource) =
@@ -178,6 +198,9 @@ impl Loader<'_> {
                 .missing
                 .push(format!("{key}.mao: no resource {key}.mao ({MISSING_OBJECT}.mao drawn)"));
             self.cache.objects.insert(key.to_owned(), None);
+            if let Ok(mut c) = shared.0.lock() {
+                c.insert(key.to_owned(), None, 0);
+            }
             return None;
         };
         let bytes = self.install.read(&resource);
@@ -298,7 +321,7 @@ impl Loader<'_> {
                 } else {
                     Vec::new()
                 };
-                Some(Arc::new(MaterialObject {
+                let built = Some(Arc::new(MaterialObject {
                     definition,
                     material: mao.material(),
                     semantic,
@@ -323,7 +346,11 @@ impl Loader<'_> {
                         .collect(),
                     parameters,
                     samplers,
-                }))
+                }));
+                if let Ok(mut c) = shared.0.lock() {
+                    c.insert(key.to_owned(), built.clone(), 0);
+                }
+                built
             }
             Err(e) => {
                 // A resource that does not parse gives a null object (0x004F7574, `TakeMaterialObject`) and `GetObject`
@@ -332,6 +359,9 @@ impl Loader<'_> {
                     .missing
                     .push(format!("{key}.mao: {e} ({MISSING_OBJECT}.mao drawn)"));
                 self.cache.objects.insert(key.to_owned(), None);
+                if let Ok(mut c) = shared.0.lock() {
+                    c.insert(key.to_owned(), None, 0);
+                }
                 None
             }
         }
@@ -392,12 +422,17 @@ impl Loader<'_> {
         let materials = self.materials(&cloth.material, None, lighting);
         // Its own mesh: nothing else shares it, the simulation rewrites it.
         let mesh = self.meshes.add(crate::render::cloth::rest_mesh(cloth));
-        entity.insert((
-            Mesh3d(mesh.clone()),
+        crate::render::render_path::insert_rendered_mesh(
+            entity,
+            (
+                Mesh3d(mesh.clone()),
+                crate::render::cloth::ClothNode::new(cloth, mesh),
+                bevy::camera::visibility::NoFrustumCulling,
+            ),
             materials,
-            crate::render::cloth::ClothNode::new(cloth, mesh),
-            bevy::camera::visibility::NoFrustumCulling,
-        ));
+            None,
+            false,
+        );
         true
     }
 

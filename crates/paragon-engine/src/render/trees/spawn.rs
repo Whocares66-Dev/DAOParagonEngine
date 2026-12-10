@@ -231,20 +231,26 @@ pub fn spawn(
                     )
                 })
                 .clone();
-            commands.spawn((
-                Name::new(format!("tree {name}")),
-                transform,
-                Mesh3d(max_mesh.clone()),
+            let mut entity = commands.spawn_empty();
+            crate::render::render_path::insert_rendered_mesh(
+                &mut entity,
+                (
+                    Name::new(format!("tree {name}")),
+                    transform,
+                    Mesh3d(max_mesh.clone()),
+                    Visibility::Inherited,
+                    MeshTag::with_type::<TreeLod>(lod_tag(alpha) | wind),
+                    TreeLod {
+                        wind,
+                        slot,
+                        levels: levels.clone(),
+                    },
+                    ChildOf(root),
+                ),
                 materials,
-                Visibility::Inherited,
-                MeshTag::with_type::<TreeLod>(lod_tag(alpha) | wind),
-                TreeLod {
-                    wind,
-                    slot,
-                    levels: levels.clone(),
-                },
-                ChildOf(root),
-            ));
+                None,
+                false,
+            );
             drawn += 1;
         }
     }

@@ -3,11 +3,56 @@
 use crate::render::material::character::DaoCharacter;
 use bevy::camera::RenderTarget;
 use bevy::camera::visibility::RenderLayers;
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, PipelineCache, TextureDimension, TextureFormat, TextureUsages};
 use bevy::render::view::{DebandDither, Tonemapping};
+use bevy::window::PrimaryWindow;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// Upper clamp for scaling portrait and paperdoll render targets with the game's UI scale factor.
+const MAX_FIGURE_SCALE: f64 = 6.0;
+
+/// Scales a base stage-pixel figure target (`base`) to match the game window's physical display density
+/// (`ui_scale_factor`), clamped so it never drops below vanilla's `base` size or exceeds [`MAX_FIGURE_SCALE`].
+pub(crate) fn scaled_figure_size(base: (u32, u32), ui_scale_factor: f64) -> (u32, u32) {
+    let scale = if ui_scale_factor.is_finite() {
+        ui_scale_factor.clamp(1.0, MAX_FIGURE_SCALE)
+    } else {
+        1.0
+    };
+    (
+        ((f64::from(base.0) * scale).round() as u32).max(base.0),
+        ((f64::from(base.1) * scale).round() as u32).max(base.1),
+    )
+}
+
+/// Computes the current UI scale factor from the primary window, pillarbox, and user `UiScale`, matching the exact
+/// physical pixel density of the game's Scaleform interface (falling back to `1.0` in headless/test worlds).
+#[derive(SystemParam)]
+pub(crate) struct DisplayScale<'w, 's> {
+    window: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
+    pillarbox: Option<Res<'w, crate::render::pillarbox::Pillarbox>>,
+    ui_scale: Option<Res<'w, paragon_plugin::gui::UiScale>>,
+}
+
+impl DisplayScale<'_, '_> {
+    pub(crate) fn factor(&self) -> f64 {
+        let Ok(window) = self.window.single() else {
+            return 1.0;
+        };
+        let size = (window.physical_width(), window.physical_height());
+        if size.0 == 0 || size.1 == 0 {
+            return 1.0;
+        }
+        let (_, view) = self
+            .pillarbox
+            .as_deref()
+            .map_or((0, size), |pillarbox| pillarbox.interface(size));
+        self.ui_scale.as_deref().copied().unwrap_or_default().factor_for(view)
+    }
+}
 
 /// The engine makes a portrait at once (CCCreature::UpdatePortrait 0x006AE2D0 calls PortraitRenderer::Render 0x007F46E0
 /// and returns), so a member is never seen without one. Here the copy is drawn by Bevy, which compiles the pipelines a
@@ -136,5 +181,20 @@ mod tests {
                 .usage
                 .contains(TextureUsages::COPY_SRC | TextureUsages::RENDER_ATTACHMENT)
         );
+    }
+
+    #[test]
+    fn scaled_figure_size_matches_game_ui_scale_and_clamps_bounds() {
+        // 720p (scale 0.75) stays at vanilla floor.
+        assert_eq!(scaled_figure_size((270, 459), 0.75), (270, 459));
+        assert_eq!(scaled_figure_size((146, 146), 0.75), (146, 146));
+        // 1440p (1.5x) and 4K (2.25x) scale proportionally to physical display pixels.
+        assert_eq!(scaled_figure_size((270, 459), 1.5), (405, 689));
+        assert_eq!(scaled_figure_size((146, 146), 1.5), (219, 219));
+        assert_eq!(scaled_figure_size((270, 459), 2.25), (608, 1033));
+        assert_eq!(scaled_figure_size((146, 146), 2.25), (329, 329));
+        // Extreme / non-finite scales clamp safely.
+        assert_eq!(scaled_figure_size((270, 459), 12.0), (1620, 2754));
+        assert_eq!(scaled_figure_size((146, 146), f64::NAN), (146, 146));
     }
 }

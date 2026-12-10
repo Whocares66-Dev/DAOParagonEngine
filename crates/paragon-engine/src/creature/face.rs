@@ -224,17 +224,33 @@ pub fn reset_head_base_node_to_rest(creature: &mut EntityWorldMut) {
     });
 }
 
-type Cache<T> = OnceLock<Mutex<std::collections::HashMap<String, Option<T>>>>;
+type Cache<T> = OnceLock<Mutex<paragon_assets::cache::LruCache<String, Option<T>>>>;
 
-/// A value of the install read once a run, by a name without case.
-fn cached<T: Clone>(cache: &'static Cache<T>, name: &str, read: impl FnOnce() -> Option<T>) -> Option<T> {
-    let mut map = cache.get_or_init(Default::default).lock().ok()?;
-    if name.bytes().all(|b| !b.is_ascii_uppercase())
-        && let Some(hit) = map.get(name)
-    {
-        return hit.clone();
+/// A value of the install cached in a bounded LRU, by a name without case.
+fn cached<T: Clone>(
+    cache: &'static Cache<T>,
+    name: &str,
+    max_entries: usize,
+    read: impl FnOnce() -> Option<T>,
+) -> Option<T> {
+    let store = cache.get_or_init(|| {
+        Mutex::new(paragon_assets::cache::LruCache::with_max_entries(
+            paragon_assets::cache::ram_scaled_entries(max_entries),
+        ))
+    });
+    let key = if name.bytes().any(|b| b.is_ascii_uppercase()) {
+        std::borrow::Cow::Owned(name.to_ascii_lowercase())
+    } else {
+        std::borrow::Cow::Borrowed(name)
+    };
+    if let Some(hit) = store.lock().ok().and_then(|mut map| map.get(key.as_ref()).cloned()) {
+        return hit;
     }
-    map.entry(name.to_ascii_lowercase()).or_insert_with(read).clone()
+    let value = read();
+    if let Ok(mut map) = store.lock() {
+        map.insert(key.into_owned(), value.clone(), 0);
+    }
+    value
 }
 
 fn contains_ignore_ascii_case(haystack: &str, needle: &[u8]) -> bool {
@@ -247,7 +263,7 @@ fn contains_ignore_ascii_case(haystack: &str, needle: &[u8]) -> bool {
 /// An actor of the install by its file name.
 fn actor(install: &Index, name: &str) -> Option<Arc<FaceActor>> {
     static ACTORS: Cache<Arc<FaceActor>> = OnceLock::new();
-    cached(&ACTORS, name, || {
+    cached(&ACTORS, name, 64, || {
         let file = if name.contains('.') {
             name.to_owned()
         } else {
@@ -261,7 +277,7 @@ fn actor(install: &Index, name: &str) -> Option<Arc<FaceActor>> {
 /// The actor a head model names, where it names one.
 fn blueprint(install: &Index, model: &str) -> Option<String> {
     static NAMES: Cache<String> = OnceLock::new();
-    cached(&NAMES, model, || {
+    cached(&NAMES, model, 512, || {
         let file = Gff4::parse(&install.read(&format!("{model}.mmh")).ok()?).ok()?;
         file.root()?.string(BLUEPRINT).filter(|n| !n.is_empty())
     })
@@ -324,7 +340,7 @@ pub fn rig(
 /// A line's animation set of the install: `<line>.fxe`.
 fn set_of(install: &Index, line: &str) -> Option<Arc<FaceSet>> {
     static SETS: Cache<Arc<FaceSet>> = OnceLock::new();
-    cached(&SETS, line, || {
+    cached(&SETS, line, 256, || {
         let file = format!("{line}.fxe");
         let bytes = install.read(&file).ok()?;
         FaceSet::parse(&bytes)

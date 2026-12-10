@@ -59,7 +59,10 @@ pub(crate) use self::rig::{PortraitRig, Rig, aim, light, read_rig};
 pub(crate) use self::rows::paper_default;
 pub use self::rows::tint_of;
 pub(crate) use self::sitter::{collect_bones, copy_of, pose as pose_sitter, reset_to_rest, sitter_look};
-pub(crate) use self::target::{Compiling, drawn, figure_camera, figure_meshes, gamma_target, stand_in_light, unpadded};
+pub(crate) use self::target::{
+    Compiling, DisplayScale, drawn, figure_camera, figure_meshes, gamma_target, scaled_figure_size, stand_in_light,
+    unpadded,
+};
 
 /// The render layer the portrait camera sees (the creature is on it as well as layer 0).
 const LAYER: usize = 1;

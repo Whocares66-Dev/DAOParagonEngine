@@ -4,8 +4,8 @@ use super::rig::shoot;
 use super::rows::{override_of, row_of};
 use super::sitter::{collect_bones, pose};
 use super::{
-    Compiling, LAYER, PAPERDOLL, PortraitNames, PortraitRig, Registered, Rig, drawn, figure_camera, figure_meshes,
-    gamma_target, light, sitter_look, stand_in_light, unpadded,
+    Compiling, DisplayScale, LAYER, PAPERDOLL, PortraitNames, PortraitRig, Registered, Rig, drawn, figure_camera,
+    figure_meshes, gamma_target, light, scaled_figure_size, sitter_look, stand_in_light, unpadded,
 };
 use crate::render::material::character::DaoCharacter;
 use crate::scripting::{Draws, rules};
@@ -14,7 +14,6 @@ use bevy::camera::Hdr;
 use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
 use bevy::render::gpu_readback::{ReadbackComplete, ReadbackOnce};
-use bevy::render::view::Msaa;
 use bevy::transform::helper::TransformHelper;
 use paragon_assets::Clip;
 use paragon_core::game::combat::CreatureData;
@@ -45,6 +44,8 @@ pub struct Studio {
     current: Option<Current>,
     /// The count of the renderers set up, as the engine's (`Setup::s_counter` 0x00C3905C).
     counter: u32,
+    /// Render target edge size (in physical pixels) scaled to the current game resolution.
+    rendered_size: u32,
     /// The active portrait's pixels once the GPU readback completes.
     done: Option<Vec<u8>>,
 }
@@ -83,6 +84,8 @@ struct Current {
     /// The pose clip.
     clip: Option<Clip>,
     image: Handle<Image>,
+    /// Render target edge size (pixels) of `image`.
+    size: u32,
     frames: u32,
     /// The frames in a row no pipeline has been waiting.
     quiet: u32,
@@ -112,10 +115,16 @@ pub(super) fn ask(
     children: Query<&Children>,
     meshes: Query<(), With<Mesh3d>>,
     mut figures: Local<HashMap<u32, (Entity, Option<Entity>, usize, Option<i32>)>>,
-    mut last_moves: Local<Vec<(u8, f32)>>,
-    mut members: Local<Vec<u32>>,
+    mut live_figures: Local<HashSet<u32>>,
+    (mut last_moves, mut members): (Local<Vec<(u8, f32)>>, Local<Vec<u32>>),
     stage: Option<ResMut<crate::ui::stage::Stage>>,
+    display_scale: DisplayScale,
 ) {
+    let desired_size = scaled_figure_size((PORTRAIT_SIZE, PORTRAIT_SIZE), display_scale.factor()).0;
+    if studio.rendered_size != 0 && studio.rendered_size != desired_size {
+        studio.asked.clear();
+    }
+    studio.rendered_size = desired_size;
     // A model rebuilt (the figure made again, its meshes made again: an appearance or equipment change, a new area's
     // figure) is photographed again, as the engine's model rebuild (0x006BDC70) ends in Render(1, 1, 1) where the
     // creature has a renderer (0x006BE2A0-0x006BE2C0; DAOLib dev/GUI.md, "Triggers"). The model is known by its own
@@ -123,11 +132,13 @@ pub(super) fn ask(
     // weapon's trail) comes and goes without a rebuild. Nothing else re-renders a portrait: no timer, and not a
     // cutscene's or a conversation's temporary `cut_worn` helmet hide or restoration (the picture is of the renderer's
     // own clone, which neither poses).
+    live_figures.clear();
     let subjects = objects
         .iter()
         .filter_map(|(e, d)| Some((e, rules.drawn(*d)?.id)))
         .chain(paper.iter().map(|(e, _)| (e, PAPERDOLL)));
     for (entity, object) in subjects {
+        live_figures.insert(object);
         // A figure with no model of its own yet (or none: the paperdoll's) by the count of its meshes.
         let model = models
             .of(entity)
@@ -153,6 +164,7 @@ pub(super) fn ask(
             studio.asked.remove(&object);
         }
     }
+    figures.retain(|id, _| live_figures.contains(id));
     members.clear();
     let (paper_up, moves) = {
         let tree = tree.lock();
@@ -355,18 +367,26 @@ pub(super) fn make(
         && let Some(c) = studio.current.take()
     {
         let picture = Picture {
-            width: PORTRAIT_SIZE,
-            height: PORTRAIT_SIZE,
-            rgba: unpadded(&padded, PORTRAIT_SIZE, PORTRAIT_SIZE),
+            width: c.size,
+            height: c.size,
+            rgba: unpadded(&padded, c.size, c.size),
         };
         let name = c.name;
-        info!("portrait: {name} made");
+        info!("portrait: {name} made ({}x{})", c.size, c.size);
         // PARAGON_PORTRAIT_DUMP=<folder>: each picture as a PNG, for a look.
         if let Some(dir) = std::env::var_os("PARAGON_PORTRAIT_DUMP") {
             let _ = std::fs::write(std::path::Path::new(&dir).join(format!("{name}.png")), picture.png());
         }
-        registered.0.lock().unwrap().insert(name.to_ascii_lowercase(), picture);
-        names.0.insert(c.member, name);
+        let key = name.to_ascii_lowercase();
+        let previous = names.0.insert(c.member, name);
+        let mut reg = registered.0.lock().unwrap();
+        reg.insert(key, picture);
+        if let Some(previous) = previous
+            && !names.0.values().any(|used| used.eq_ignore_ascii_case(&previous))
+        {
+            reg.remove(&previous.to_ascii_lowercase());
+        }
+        drop(reg);
         commands.entity(c.camera).despawn();
         commands.entity(c.light).despawn();
         commands.entity(c.scene).despawn();
@@ -543,14 +563,12 @@ pub(super) fn make(
         warn!("portrait: no expression clip for {tag}: the figure keeps its bind pose");
     }
     let light = commands.spawn((stand_in_light(LAYER), Transform::default(), Rig)).id();
-    let handle = gamma_target(&mut images, PORTRAIT_SIZE, PORTRAIT_SIZE);
+    let size = studio.rendered_size.max(PORTRAIT_SIZE);
+    let handle = gamma_target(&mut images, size, size);
     let [red, green, blue, alpha] = PORTRAIT_CLEAR_COLOR;
     let camera = commands
         .spawn((
             figure_camera(&handle, PORTRAIT_FOV, PORTRAIT_NEAR, PORTRAIT_FAR),
-            // A render target made by `CreateRenderTarget` (0x00847330) is a plain texture (`CreateTexture2D`
-            // 0x00868FB0, one level, the render-target usage 8, format index 3 = A8R8G8B8): not multisampled.
-            Msaa::Off,
             Camera {
                 order: -2,
                 clear_color: Color::srgba(red, green, blue, alpha).into(),
@@ -575,6 +593,7 @@ pub(super) fn make(
         dressed: false,
         clip,
         image: handle,
+        size,
         frames: 0,
         quiet: 0,
         read: false,

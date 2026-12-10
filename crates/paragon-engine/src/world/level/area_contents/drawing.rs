@@ -60,6 +60,7 @@ impl Pen {
     ) -> Self {
         // The list's clips made anew: the cache's are let go with the areas whose figures held them.
         params.clips.cache.clear();
+        params.clips.names.retain_live(&params.clips.assets);
         let (lamps, fills_from, probes) = params.level_lights.as_ref().map_or_else(
             || (Vec::new(), 0, Vec::new()),
             |lights| {

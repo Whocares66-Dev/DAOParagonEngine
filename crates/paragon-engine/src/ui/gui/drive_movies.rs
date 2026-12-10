@@ -70,6 +70,9 @@ pub(super) struct Kept {
     event_targets: Vec<std::ops::Range<usize>>,
     targets: Vec<usize>,
     resized: Vec<(AssetId<Image>, (u32, u32))>,
+    /// Whether the current `GameMode::Loading` session started as an area transition, in which case the 7 HUD Ruffle
+    /// players are hidden rather than closed and rebuilt (DAOLib `src/perf/fastload/Hud.cpp`).
+    hud_kept_across_transition: bool,
     invokes: Vec<Invoke>,
     advances: Vec<f32>,
 }
@@ -115,6 +118,24 @@ pub(super) fn drive(
     *world.non_send_mut::<Movies>() = movies;
 }
 
+fn update_hud_kept_across_transition(
+    kept: &mut bool,
+    mode: Option<paragon_core::gui::GameMode>,
+    load_kind: Option<paragon_core::gui::mode_effects::LoadKind>,
+) {
+    use paragon_core::gui::GameMode;
+    use paragon_core::gui::mode_effects::LoadKind;
+    if mode != Some(GameMode::Loading) {
+        *kept = false;
+        return;
+    }
+    match load_kind {
+        Some(LoadKind::AreaTransition | LoadKind::AreaListSwap | LoadKind::LightLoading) => *kept = true,
+        Some(LoadKind::GameLoad | LoadKind::NewGame) => *kept = false,
+        Some(LoadKind::AreaLoadSteps | LoadKind::Save) | None => {}
+    }
+}
+
 fn drive_movies(
     world: &mut World,
     windows: &mut QueryState<&Window, With<PrimaryWindow>>,
@@ -122,7 +143,12 @@ fn drive_movies(
     keep: &mut Kept,
     movies: &mut Movies,
 ) {
-    let hud_was_closed = world.resource::<paragon_core::gui::Interface>().hud_closed;
+    let mode = world
+        .get_resource::<paragon_core::game_modes::game_mode_controller::GameModeController>()
+        .map(paragon_core::game_modes::game_mode_controller::GameModeController::mode);
+    let ui = world.resource::<paragon_core::gui::Interface>();
+    update_hud_kept_across_transition(&mut keep.hud_kept_across_transition, mode, ui.load_kind());
+    let hud_was_closed = ui.hud_closed && !keep.hud_kept_across_transition;
     // The lists and `GUI.SelectedChar` set to what the views now hold, once a frame before any movie's observers look
     // (the tree's lists.rs): what changed tells the observers on its way.
     world.resource::<SharedTree>().lock().file_lists();
@@ -331,10 +357,12 @@ fn drive_movies(
             t.drag.settle(front);
         }
     }
-    // The loading task is the loading screen up, from the load's start until its outro begins.
+    // The loading task is the loading screen up while the engine is still in `GameMode::Loading`. Once loading
+    // finishes and the load screen is only waiting out `CALM_FRAMES` behind the opaque `load_town` cover, HUD and
+    // cutscene movies wake up and settle (minimap texture swap, letterbox bars) before the cover lifts.
     let loading_task = {
         let t = tree.lock();
-        t.loading_up && !t.loading_outro
+        t.loading_up && !t.loading_outro && t.game_mode == paragon_core::gui::GameMode::Loading
     };
     let resized = &mut keep.resized;
     resized.clear();
@@ -429,12 +457,16 @@ fn drive_movies(
                     && ready
                     && let Some(texture) = lend
                         .with(|lent| {
+                            let desired =
+                                crate::ui::portrait::scaled_figure_size(crate::ui::paperdoll::SIZE, ui_scale_factor);
                             lent.world
                                 .ecs()
                                 .get_resource::<crate::ui::paperdoll::FigureTarget>()
                                 .and_then(|target| {
                                     let device = shared.0.device.lock().unwrap();
-                                    device.as_ref().map(|device| target.texture(&device.device))
+                                    device
+                                        .as_ref()
+                                        .map(|device| target.texture_for(&device.device, desired))
                                 })
                         })
                         .flatten()
@@ -783,5 +815,42 @@ mod mouse {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::update_hud_kept_across_transition;
+    use paragon_core::gui::GameMode;
+    use paragon_core::gui::mode_effects::LoadKind;
+
+    #[test]
+    fn hud_is_kept_across_area_transition_phases_and_closed_for_game_loads() {
+        let mut kept = false;
+        // Explore -> AreaTransition -> LightLoading -> AreaLoadSteps -> finishing (None) -> Explore.
+        update_hud_kept_across_transition(&mut kept, Some(GameMode::Loading), Some(LoadKind::AreaTransition));
+        assert!(kept);
+        update_hud_kept_across_transition(&mut kept, Some(GameMode::Loading), Some(LoadKind::LightLoading));
+        assert!(kept);
+        update_hud_kept_across_transition(&mut kept, Some(GameMode::Loading), Some(LoadKind::AreaLoadSteps));
+        assert!(kept);
+        update_hud_kept_across_transition(&mut kept, Some(GameMode::Loading), None);
+        assert!(kept);
+        update_hud_kept_across_transition(&mut kept, Some(GameMode::Explore), None);
+        assert!(!kept);
+
+        // Save load and new game still close and rebuild the HUD cleanly.
+        for kind in [LoadKind::GameLoad, LoadKind::NewGame] {
+            update_hud_kept_across_transition(&mut kept, Some(GameMode::Loading), Some(kind));
+            assert!(!kept, "{kind:?}");
+            update_hud_kept_across_transition(&mut kept, Some(GameMode::Loading), Some(LoadKind::AreaLoadSteps));
+            assert!(!kept, "{kind:?} load steps");
+        }
+
+        // A failed transition going to Pregame clears the flag so the HUD closes.
+        update_hud_kept_across_transition(&mut kept, Some(GameMode::Loading), Some(LoadKind::AreaListSwap));
+        assert!(kept);
+        update_hud_kept_across_transition(&mut kept, Some(GameMode::Pregame), None);
+        assert!(!kept);
     }
 }

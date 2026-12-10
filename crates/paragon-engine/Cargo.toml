@@ -38,6 +38,9 @@ naga = { version = "30.0.1", features = ["wgsl-in", "spv-out", "msl-out"] }
 # Parses the embedded shaders (render/material.rs's shader_tests): the same parser Bevy's WESL support compiles them with.
 wgsl-parse = "0.6"
 
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Graphics_Dxgi"] }
+
 [target.'cfg(windows)'.build-dependencies]
 # Finds Visual Studio's x86 compiler for tools/spt_bake (build.rs).
 cc = "1"

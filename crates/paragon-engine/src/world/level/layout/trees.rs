@@ -1,10 +1,11 @@
 //! The level's SpeedTree actors, wind table and shared textures.
 
 use crate::render::material::tree::DaoTree;
+use crate::render::state::Sampler;
 use crate::render::trees::{TreeActors, TreeAssets, WindCounter, wind_table};
 use crate::world::level::GameDir;
 use crate::world::level::loader::Loader;
-use crate::world::level::pictures::read_image;
+use crate::world::level::pictures::{TextureKey, image_bytes, read_image};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_assets::{LevelLayout, Room};
@@ -26,6 +27,7 @@ pub(super) fn spawn(
         let Loader {
             meshes,
             images,
+            picture_stats,
             defaults,
             look,
             ..
@@ -41,10 +43,20 @@ pub(super) fn spawn(
             if let Some(found) = read.get(file.as_str()) {
                 return found.clone();
             }
-            let found = read_image(install, &file, srgb)
-                .map_err(|e| warn!("tree texture {file}: {e}"))
-                .ok()
-                .map(|i| images.add(i));
+            let cache_key = TextureKey::File(file.clone(), srgb, Sampler::LINEAR_WRAP);
+            let found = if let Some(hit) = picture_stats.get_cached(&cache_key) {
+                Some(hit)
+            } else {
+                read_image(install, &file, srgb)
+                    .map_err(|e| warn!("tree texture {file}: {e}"))
+                    .ok()
+                    .map(|img| {
+                        let bytes = image_bytes(&img);
+                        let handle = images.add(img);
+                        picture_stats.insert_cached(cache_key, handle.clone(), bytes);
+                        handle
+                    })
+            };
             read.insert(file.clone(), found.clone());
             found
         };

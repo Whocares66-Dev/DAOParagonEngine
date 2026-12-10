@@ -181,7 +181,10 @@ pub fn spawn_level(
             probe: None,
             owner_prop: false,
         };
-        let mut own = Assembly::default();
+        let mut own = Assembly {
+            sky_dome: true,
+            ..Assembly::default()
+        };
         spawn_model_tree(
             &mut loader,
             &mut commands,

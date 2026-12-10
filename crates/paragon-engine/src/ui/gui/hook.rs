@@ -105,10 +105,18 @@ pub(super) struct Hook {
     pub(super) scaleform: Option<ModScaleform>,
 }
 
+/// Maximum number of diagnostic GUI call lines retained in `GuiCalls`.
+const MAX_GUI_CALLS: usize = 256;
+
 impl Hook {
     fn log(&self, line: String) {
         debug!("gui {}: {line}", self.movie);
-        self.calls.lock().unwrap().push(line);
+        let mut calls = self.calls.lock().unwrap();
+        if calls.len() >= MAX_GUI_CALLS {
+            let drop_count = calls.len() + 1 - MAX_GUI_CALLS;
+            calls.drain(..drop_count);
+        }
+        calls.push(line);
     }
 
     /// The text of the attribute a `GetValue`/`GetString`/`GetNumber` path names (`TokenManager::Find` 0x005C6E80),

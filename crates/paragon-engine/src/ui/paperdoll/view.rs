@@ -3,8 +3,8 @@ use super::target::{FigureTarget, SIZE};
 use crate::render::material::character::DaoCharacter;
 use crate::ui::gui::SharedTree;
 use crate::ui::portrait::{
-    Rig, aim, collect_bones, copy_of, figure_camera, figure_meshes, gamma_target, light, pose_sitter, reset_to_rest,
-    stand_in_light,
+    DisplayScale, Rig, aim, collect_bones, copy_of, figure_camera, figure_meshes, gamma_target, light, pose_sitter,
+    reset_to_rest, scaled_figure_size, stand_in_light,
 };
 use bevy::camera::Hdr;
 use bevy::camera::visibility::RenderLayers;
@@ -38,6 +38,7 @@ pub(super) struct View {
 struct Made {
     camera: Entity,
     light: Entity,
+    size: (u32, u32),
 }
 
 struct Copied {
@@ -77,6 +78,7 @@ pub(super) struct Figures<'w, 's> {
     rig: Option<Res<'w, crate::ui::portrait::PortraitRig>>,
     real_time: Option<Res<'w, Time<Real>>>,
     install: Res<'w, crate::world::level::Install>,
+    display_scale: DisplayScale<'w, 's>,
 }
 
 /// The page with a paperdoll up and the member it shows; the page's `OnShow` (the inventory's 0x00731280, the record's
@@ -152,10 +154,24 @@ pub(super) fn paperdoll(
         rig,
         real_time,
         install,
+        display_scale,
     } = figures;
+    // Match the bound movie texture's physical pixel size (or scale vanilla 270×459 by the current UI scale factor).
+    let desired = target
+        .bound_size()
+        .unwrap_or_else(|| scaled_figure_size(SIZE, display_scale.factor()));
     // The camera and its light, made once; the camera's image is copied into the movies' texture (`copy_figure`).
-    if view.made.is_none() {
-        let handle = gamma_target(&mut images, SIZE.0, SIZE.1);
+    if let Some(made) = view.made.as_mut() {
+        if made.size != desired {
+            let handle = gamma_target(&mut images, desired.0, desired.1);
+            target.set_figure(Some(handle.id()));
+            commands
+                .entity(made.camera)
+                .insert(bevy::camera::RenderTarget::Image(handle.into()));
+            made.size = desired;
+        }
+    } else {
+        let handle = gamma_target(&mut images, desired.0, desired.1);
         target.set_figure(Some(handle.id()));
         let camera = commands
             .spawn((
@@ -175,6 +191,7 @@ pub(super) fn paperdoll(
         view.made = Some(Made {
             camera,
             light: light_entity,
+            size: desired,
         });
     }
     let view = &mut *view;

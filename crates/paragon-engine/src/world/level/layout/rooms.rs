@@ -241,53 +241,69 @@ pub(super) fn spawn(
                     // frame: the distortion child here (the transmissive phase) comes before the blended surface (the
                     // transparent phase), as the game's.
                     let distortion = loader.distortion_over(&mesh.material);
+                    // Bevy's lightmap, for the stand-ins; the ported shader reads its own.
+                    let lightmap = {
+                        let _phase = paragon_assets::profile::phase("mesh node lightmap");
+                        part.as_ref().and_then(|part| {
+                            loader
+                                .image_or_none(&part.atlas, lightmap_srgb, Sampler::LINEAR_CLAMP)
+                                .map(|atlas| {
+                                    let [u, v, su, sv] = part.offset_scale;
+                                    Lightmap {
+                                        image: atlas,
+                                        uv_rect: Rect::new(u, v, u + su, v + sv),
+                                        bicubic_sampling: false,
+                                    }
+                                })
+                        })
+                    };
                     if is_drawn {
                         let over_mesh = distortion.as_ref().map(|_| handle.clone());
-                        entity.insert((Mesh3d(handle), materials));
-                        if paragon_core::rendering::shadow_partition::casts_into_sun_maps(
+                        let casts_shadow = paragon_core::rendering::shadow_partition::casts_into_sun_maps(
                             paragon_core::rendering::shadow_partition::CasterSource::Level,
                             mesh.casts_shadow,
-                        ) {
-                            entity.insert(crate::render::shadow::CastsShadow);
-                        }
+                        );
+                        crate::render::render_path::insert_rendered_mesh(
+                            &mut entity,
+                            Mesh3d(handle),
+                            materials,
+                            lightmap,
+                            casts_shadow,
+                        );
                         if let Some((distortion, over_mesh)) = distortion.zip(over_mesh) {
                             info!("{}: {} drawn with its distortion pass too", node.name, mesh.material);
                             let parent = entity.id();
-                            let mut over = commands.spawn((
-                                Name::new(format!("{} distortion", node.name)),
-                                Transform::default(),
-                                Visibility::default(),
-                                ChildOf(parent),
-                                Mesh3d(over_mesh),
+                            let mut over = commands.spawn_empty();
+                            crate::render::render_path::insert_rendered_mesh(
+                                &mut over,
+                                (
+                                    Name::new(format!("{} distortion", node.name)),
+                                    Transform::default(),
+                                    Visibility::default(),
+                                    ChildOf(parent),
+                                    Mesh3d(over_mesh),
+                                ),
                                 PathMaterials {
                                     vanilla: Vanilla::Distortion(distortion),
                                     instance: None,
                                 },
-                            ));
+                                None,
+                                false,
+                            );
                             // The mask is a second draw of the one mesh node, whose cut-away byte is the overridden one.
                             if cut_away {
                                 over.insert(crate::camera::cutoff::CutAway);
                             }
                             entity = commands.entity(parent);
                         }
+                    } else if let Some(lightmap) = lightmap {
+                        entity.insert(crate::render::render_path::PathLightmap(lightmap));
                     }
                     if let Some(id) = room_id {
                         entity.insert(crate::world::rooms::RoomMember(id));
                     }
                     if cut_away {
                         entity.insert(crate::camera::cutoff::CutAway);
-                    }
-                    // Bevy's lightmap, for the stand-ins; the ported shader reads its own.
-                    let _phase = paragon_assets::profile::phase("mesh node lightmap");
-                    if let Some(part) = &part
-                        && let Some(atlas) = loader.image_or_none(&part.atlas, lightmap_srgb, Sampler::LINEAR_CLAMP)
-                    {
-                        let [u, v, su, sv] = part.offset_scale;
-                        entity.insert(crate::render::render_path::PathLightmap(Lightmap {
-                            image: atlas,
-                            uv_rect: Rect::new(u, v, u + su, v + sv),
-                            bicubic_sampling: false,
-                        }));
                     }
                 } else if node.kind == "nclt"
                     && let Some(cloth) = model.source.cloth(index)

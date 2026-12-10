@@ -32,7 +32,6 @@ use bevy::prelude::*;
 use bevy::render::render_resource::PipelineCache;
 use bevy::render::{Render, RenderApp, RenderSystems};
 use paragon_core::game_modes::game_mode_controller::GameModeController;
-use paragon_core::gui::scenes::SceneLeave;
 use paragon_core::gui::{GameMode, Interface};
 use paragon_core::save::marks::SaveMarks;
 use paragon_core::world::state::object_table::Objects;
@@ -47,7 +46,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// its own threads): the most time the screen stays, in seconds (a load that never settles is shown anyway), and the
 /// frames in a row with nothing compiling before the area counts as ready to draw.
 const SHOWN_MOST: f32 = 40.0;
-const CALM_FRAMES: u32 = 10;
+const CALM_FRAMES: u32 = 3;
 
 /// Which scene: Loading 0x0E (the `load_town` movie, with the hint), LightLoading 0x21 (`load_light`, the word alone),
 /// or the world map 0x10, which a load shows in their place when the map is usable (0x006C6060, read in the GOG exe:
@@ -290,10 +289,9 @@ fn advance_outro(screen: &mut ResMut<LoadScreen>, loading: bool, compiling: &Com
             info!("load screen: the area is ready after {shown:.1} s");
         }
     }
-    // The scene's close (`GUIScene::Close` 0x00A55910): only a scene whose `b` has the outro bit waits on its movie's
-    // Outro; LightLoading and the world map are closed at once.
-    let waits = paragon_core::gui::scenes::gui_scene_close(screen.kind.b()).leave == SceneLeave::PlayOutro;
-    if screen.outro && (!screen.movie || !waits || screen.closed || shown > SHOWN_MOST + 5.0) {
+    // Skip `load_town`'s Outro fade so ready areas reveal immediately once `CALM_FRAMES` have settled (the 3D world
+    // rendered behind the cover and HUD/cutscene movies settled while `CALM_FRAMES` counted down).
+    if screen.outro {
         screen.up = false;
         screen.outro = false;
         info!("load screen: down");

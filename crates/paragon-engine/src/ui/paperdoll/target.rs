@@ -6,7 +6,7 @@ use paragon_gui::player::wgpu;
 use std::sync::{Arc, Mutex};
 
 /// The target's size in pixels, the inventory's and the record's (0x00731280 and 0x0073C1D0 push 0x10E and 0x1CB).
-pub(super) const SIZE: (u32, u32) = (270, 459);
+pub(crate) const SIZE: (u32, u32) = (270, 459);
 /// The movies' picture the target is given as (0x007BC600's name).
 pub(crate) const PICTURE: &str = "paperdoll";
 
@@ -19,29 +19,44 @@ pub(crate) struct FigureTarget(pub(super) Arc<Mutex<Target>>);
 #[derive(Default)]
 pub(super) struct Target {
     pub(super) texture: Option<wgpu::Texture>,
+    pub(super) size: (u32, u32),
     pub(super) figure: Option<AssetId<Image>>,
 }
 
 impl FigureTarget {
-    /// The texture, made on `device` the first time it is asked for (the one target serves both pages: one is up at a
+    /// The texture at `size`, made on `device` the first time it is asked for or recreated whenever a newly opened
+    /// paperdoll movie requests a different physical resolution (the one target serves both pages: one is up at a
     /// time).
-    pub(crate) fn texture(&self, device: &wgpu::Device) -> wgpu::Texture {
-        self.0
-            .lock()
-            .unwrap()
-            .texture
-            .get_or_insert_with(|| device.create_texture(&Self::descriptor()))
-            .clone()
+    pub(crate) fn texture_for(&self, device: &wgpu::Device, size: (u32, u32)) -> wgpu::Texture {
+        let size = (size.0.max(SIZE.0), size.1.max(SIZE.1));
+        let mut guard = self.0.lock().unwrap();
+        if guard.texture.is_none() || guard.size != size {
+            guard.texture = Some(device.create_texture(&Self::descriptor_for(size)));
+            guard.size = size;
+        }
+        guard.texture.clone().expect("created above")
     }
 
-    /// What the texture is made as: the paperdoll's size (+0x2D4, +0x2D8 passed to `GuiMovie::BindRenderTargetImage`
-    /// 0x0051A5D0 at 0x007BC667), Rgba8Unorm, sampled by the movie and copied into.
+    /// Physical pixel size of the currently bound movie texture, if one has been created.
+    pub(super) fn bound_size(&self) -> Option<(u32, u32)> {
+        let guard = self.0.lock().unwrap();
+        guard.texture.as_ref().map(|_| guard.size)
+    }
+
+    /// What the texture is made as at vanilla's base size (`SIZE`).
+    #[cfg(test)]
     pub(super) fn descriptor() -> wgpu::TextureDescriptor<'static> {
+        Self::descriptor_for(SIZE)
+    }
+
+    /// What the texture is made as: `size` pixels (scaled from vanilla's 270×459 to match the game's physical UI
+    /// resolution), Rgba8Unorm, sampled by the movie and copied into.
+    pub(super) fn descriptor_for(size: (u32, u32)) -> wgpu::TextureDescriptor<'static> {
         wgpu::TextureDescriptor {
             label: Some("paragon paperdoll"),
             size: wgpu::Extent3d {
-                width: SIZE.0,
-                height: SIZE.1,
+                width: size.0,
+                height: size.1,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,

@@ -29,6 +29,7 @@ use paragon_core::world::state::{object::Object, object_table::Objects};
 
 /// A weapon trail node of a model drawn: its state (core's, the instance's +0x1AC to +0x1D4) with what draws it.
 #[derive(Component, Debug)]
+#[component(storage = "SparseSet")]
 pub struct WeaponTrail {
     state: paragon_core::rendering::weapon_trail::WeaponTrail,
     material: String,

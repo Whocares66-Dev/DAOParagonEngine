@@ -114,7 +114,17 @@ impl CreateView<'_> {
                     {
                         return Some(img.png());
                     }
-                    return pictures.borrow_mut().picture(trimmed).map(|p| p.png());
+                    let portrait_stage = (
+                        paragon_core::gui::portrait::PORTRAIT_SIZE,
+                        paragon_core::gui::portrait::PORTRAIT_SIZE,
+                    );
+                    return pictures
+                        .borrow_mut()
+                        .picture_for_stage(trimmed, Some(portrait_stage))
+                        .map(|(p, stage)| match stage {
+                            Some((w, h)) => paragon_gui::smooth::image_as_swf(&p, w, h),
+                            None => p.png(),
+                        });
                 }
                 let file = url.rsplit('/').next().unwrap_or("");
                 if let Some(sf) = &files_scaleform
@@ -164,6 +174,7 @@ impl CreateView<'_> {
                 scale_mode,
                 scale_factor,
             )?;
+            gui.set_record_commands(false);
             // `minimap.gfx`'s `CameraIcon` sprite uses `Overlay` strictly inside the opaque circular minimap disc,
             // blending only with the minimap's own map texture and never with the 3D scene behind it. Keeping its own
             // texture avoids re-rendering and re-submitting `minimap` on every frame.

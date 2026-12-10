@@ -13,7 +13,7 @@ use paragon_core::ai::pathfinding::{area_grids::AreaGrids, grid::WalkGrid};
 
 /// The overlay of walkable cells.
 #[derive(Component)]
-pub(super) struct Overlay;
+pub(crate) struct Overlay;
 
 /// The clicked ends and the path between them, in the level's space.
 #[derive(Resource, Default)]
@@ -32,12 +32,17 @@ pub fn read_grid(
     install: Res<Install>,
     level: Res<LevelName>,
     trees: Option<Res<crate::render::trees::TreeActors>>,
+    roots: Query<Entity, With<crate::world::level::LevelRoot>>,
+    overlays: Query<Entity, With<Overlay>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     use crate::movement::ground::{Ground, attach_to_physics_scene};
 
     let _phase = paragon_assets::profile::phase("read_grid (self)");
+    for entity in &overlays {
+        commands.entity(entity).try_despawn();
+    }
     // The level's collision, for the ground under a creature (issue #72). The trees' actors, which vanilla makes as
     // each tree is placed (render/trees.rs), go in the area's scene unless its static physics is loaded
     // (`attach_to_physics_scene`, 0x00531E90): so not in a level's own scene.
@@ -69,7 +74,12 @@ pub fn read_grid(
             .map(|l| (l.columns, l.rows, l.blocks.iter().map(Vec::len).sum::<usize>()))
             .collect::<Vec<_>>()
     );
-    commands.spawn((
+    let visibility = if std::env::var_os("PARAGON_OVERLAY").is_some() {
+        Visibility::Visible
+    } else {
+        Visibility::Hidden
+    };
+    let overlay_bundle = (
         Name::new("walk grid overlay"),
         Mesh3d(meshes.add(overlay_mesh(&grid))),
         MeshMaterial3d(materials.add(StandardMaterial {
@@ -80,15 +90,19 @@ pub fn read_grid(
             cull_mode: None,
             ..default()
         })),
-        Transform::default(),
-        // PARAGON_OVERLAY shows it from the start.
-        if std::env::var_os("PARAGON_OVERLAY").is_some() {
-            Visibility::Visible
-        } else {
-            Visibility::Hidden
-        },
+        visibility,
         Overlay,
-    ));
+    );
+    if let Ok(level_root) = roots.single() {
+        commands.spawn((
+            overlay_bundle,
+            // Cancel `LevelRoot`'s `-FRAC_PI_2` X rotation because `overlay_mesh` writes vertices in Bevy space.
+            Transform::from_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
+            ChildOf(level_root),
+        ));
+    } else {
+        commands.spawn((overlay_bundle, Transform::default()));
+    }
     // PARAGON_ROUTE="x1,y1,x2,y2": a route between two points of the level, found at the start, for
     // a look without clicking.
     let ends: Vec<f32> = std::env::var("PARAGON_ROUTE")

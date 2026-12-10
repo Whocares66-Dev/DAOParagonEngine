@@ -58,20 +58,25 @@ pub(super) fn spawn_nodes(
         } else {
             Visibility::default()
         };
-        let mut entity = commands.spawn((Name::new(node.name.clone()), posed, visibility, ChildOf(up)));
-        if let Some(hook) = effect.and_then(|e| e.items.get(spawned.len())?.crust_hook) {
-            entity.insert(crate::creature::model_parts::CrustHook(hook));
-        }
+        let hook = effect
+            .and_then(|e| e.items.get(spawned.len())?.crust_hook)
+            .map(crate::creature::model_parts::CrustHook);
+        let animated = skeleton.then_some(animated_by).flatten().map(|player| {
+            (
+                crate::creature::anim::target_of(key),
+                bevy::animation::AnimatedBy(player),
+            )
+        });
+        let base = (Name::new(node.name.clone()), posed, visibility, ChildOf(up));
+        let mut entity = match (hook, animated) {
+            (Some(hook), Some(anim)) => commands.spawn((base, hook, anim)),
+            (Some(hook), None) => commands.spawn((base, hook)),
+            (None, Some(anim)) => commands.spawn((base, anim)),
+            (None, None) => commands.spawn(base),
+        };
         // A weapon trail node's streak (trails.rs).
         if let Some(trail) = &node.trail {
             entity.insert(crate::render::trails::WeaponTrail::new(trail, parent));
-        }
-        // A node a clip can drive: its target by its name in lower case, as the clips name nodes.
-        if skeleton && let Some(player) = animated_by {
-            entity.insert((
-                crate::creature::anim::target_of(key),
-                bevy::animation::AnimatedBy(player),
-            ));
         }
         if assembly.head_part {
             assembly.face_bones.entry_ref(key).insert(entity.id());

@@ -153,22 +153,82 @@ impl Equivalent<(String, String, bool)> for PreparedChunkKey<'_> {
 /// A model, mesh file or chunk's mesh as read on the main thread or made ready on the pool, its error as text.
 pub(super) type Made<T> = Result<T, String>;
 
-/// A model file (`<key>.mmh`) read and parsed.
+/// Bounded cross-load cache of parsed `.mmh` models attached to an [`Index`].
+struct ModelCache(std::sync::Mutex<paragon_assets::cache::LruCache<String, Made<Arc<Model>>>>);
+
+/// Bounded cross-load cache of parsed `.msh` meshes attached to an [`Index`].
+struct MeshCache(std::sync::Mutex<paragon_assets::cache::LruCache<String, Made<Arc<paragon_assets::Mesh>>>>);
+
+const MIN_MODEL_CACHE_BYTES: usize = 16 * 1024 * 1024;
+const DEFAULT_MODEL_CACHE_BYTES: usize = 32 * 1024 * 1024;
+const MAX_MODEL_CACHE_BYTES: usize = 256 * 1024 * 1024;
+const MIN_MESH_CACHE_BYTES: usize = 24 * 1024 * 1024;
+const DEFAULT_MESH_CACHE_BYTES: usize = 48 * 1024 * 1024;
+const MAX_MESH_CACHE_BYTES: usize = 512 * 1024 * 1024;
+
+/// A model file (`<key>.mmh`) read and parsed, backed by a RAM-scaled per-install LRU cache.
 pub(super) fn read_model(install: &Index, key: &str) -> Made<Arc<Model>> {
-    install
-        .read(&format!("{key}.mmh"))
-        .and_then(|bytes| Model::parse(&bytes))
-        .map(Arc::new)
-        .map_err(|e| e.to_string())
+    let cache = install.kept(|| {
+        let budget = paragon_assets::cache::ram_budget(
+            384,
+            MIN_MODEL_CACHE_BYTES,
+            DEFAULT_MODEL_CACHE_BYTES,
+            MAX_MODEL_CACHE_BYTES,
+        );
+        ModelCache(std::sync::Mutex::new(paragon_assets::cache::LruCache::with_budget(
+            usize::MAX,
+            budget,
+        )))
+    });
+    if let Some(hit) = cache.0.lock().ok().and_then(|mut c| c.get(key).cloned()) {
+        return hit;
+    }
+    let (made, bytes) = match install.read(&format!("{key}.mmh")) {
+        Ok(raw) => {
+            let len = raw.len();
+            (Model::parse(&raw).map(Arc::new).map_err(|e| e.to_string()), len)
+        }
+        Err(e) => (Err(e.to_string()), 64),
+    };
+    if let Ok(mut c) = cache.0.lock() {
+        c.insert(key.to_owned(), made.clone(), bytes);
+    }
+    made
 }
 
-/// A mesh file (its key ends in `.msh`) read and parsed.
+/// A mesh file (its key ends in `.msh`) read and parsed, backed by a RAM-scaled per-install LRU cache.
 pub(super) fn read_mesh(install: &Index, key: &str) -> Made<Arc<paragon_assets::Mesh>> {
-    install
-        .read(key)
-        .and_then(|bytes| paragon_assets::Mesh::parse(&bytes))
-        .map(Arc::new)
-        .map_err(|e| e.to_string())
+    let cache = install.kept(|| {
+        let budget = paragon_assets::cache::ram_budget(
+            256,
+            MIN_MESH_CACHE_BYTES,
+            DEFAULT_MESH_CACHE_BYTES,
+            MAX_MESH_CACHE_BYTES,
+        );
+        MeshCache(std::sync::Mutex::new(paragon_assets::cache::LruCache::with_budget(
+            usize::MAX,
+            budget,
+        )))
+    });
+    if let Some(hit) = cache.0.lock().ok().and_then(|mut c| c.get(key).cloned()) {
+        return hit;
+    }
+    let (made, bytes) = match install.read(key) {
+        Ok(raw) => {
+            let len = raw.len();
+            (
+                paragon_assets::Mesh::parse(&raw)
+                    .map(Arc::new)
+                    .map_err(|e| e.to_string()),
+                len,
+            )
+        }
+        Err(e) => (Err(e.to_string()), 64),
+    };
+    if let Ok(mut c) = cache.0.lock() {
+        c.insert(key.to_owned(), made.clone(), bytes);
+    }
+    made
 }
 
 /// A mesh file's chunk by its name, as a Bevy mesh with its box.
@@ -251,11 +311,13 @@ impl Loader<'_> {
     /// Waits for the pool's work and puts its pictures in the assets; a failed one leaves a black pixel and a warning.
     fn finish(&mut self) {
         let _phase = paragon_assets::profile::phase("waiting for the pool's pictures");
-        let mut ids = Vec::new();
-        for Pending { handles, task } in self.pending.drain(..) {
-            ids.clear();
-            ids.extend(handles.iter().map(Handle::id));
-            put_pictures(self.images, self.picture_stats, &ids, task.made());
+        for Pending {
+            handles,
+            cache_key,
+            task,
+        } in self.pending.drain(..)
+        {
+            put_pictures(self.images, self.picture_stats, &handles, cache_key, task.made());
         }
     }
 
