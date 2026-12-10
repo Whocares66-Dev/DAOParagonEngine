@@ -17,6 +17,7 @@ the two pictures side by side and differenced; it alone needs Pillow (the game's
 
 import base64
 import json
+import math
 import os
 import subprocess
 import sys
@@ -289,6 +290,13 @@ def compose(vanilla, paragon, size=None):
     return pair, difference, ImageStat.Stat(difference).mean
 
 
+def reported_fov(reply, field, tool):
+    fov = reply.get(field) if isinstance(reply, dict) else None
+    if type(fov) not in (int, float) or not 0 < fov < 180:
+        raise RuntimeError(f"{tool} did not report a valid vertical FOV in {field}: {fov!r}")
+    return fov
+
+
 def compare(args):
     """paragon_compare: the save loaded in both if given, both cameras posed (the game's coordinates, z up), both
     pictures without the interface, and the pair and their difference."""
@@ -296,7 +304,7 @@ def compare(args):
 
     g = game(args)
     port = int(args.get("eluvianPort") or ELUVIAN_PORT)
-    eye, target, fov = args.get("eye"), args.get("target"), args.get("fov")
+    eye, target = args.get("eye"), args.get("target")
     if eye is None or target is None:
         raise RuntimeError("paragon_compare wants eye and target, [x, y, z] in the game's coordinates")
     save = args.get("save")
@@ -312,9 +320,10 @@ def compare(args):
     eluvian("photocam_toggle", {"on": True}, port=port)
     try:
         pose = {"eye": eye, "lookAt": target}
-        if fov is not None:
-            pose["fovDegrees"] = fov
-        eluvian("photocam_pose", pose, port=port)
+        if args.get("fov") is not None:
+            pose["fovDegrees"] = args["fov"]
+        posed = eluvian("photocam_pose", pose, port=port)
+        fov = reported_fov(posed, "fovDegrees", "photocam_pose")
         shot = eluvian("screenshot", {"source": "game", "image": False}, port=port, timeout=60.0)
         vanilla_path = shot["file"]
     finally:
@@ -326,10 +335,11 @@ def compare(args):
     was_paused = rpc("paragon/status", port=g["port"]).get("paused")
     rpc("paragon/pause", {"paused": True}, port=g["port"])
     try:
-        camera = {"position": eye, "target": target}
-        if fov is not None:
-            camera["fov"] = fov
-        placed = rpc("paragon/camera", camera, port=g["port"])
+        placed = rpc("paragon/camera", {"position": eye, "target": target, "fov": fov}, port=g["port"])
+        paragon_fov = reported_fov(placed, "fov", "paragon/camera")
+        # Paragon stores the angle in f32 radians and converts it back to degrees for the reply.
+        if not math.isclose(paragon_fov, fov, rel_tol=2e-7):
+            raise RuntimeError(f"paragon/camera reported a vertical FOV of {paragon_fov}°, PhotoCam used {fov}°")
         paragon_path = screenshot({"instance": args.get("instance"), "path": os.path.join(folder, "paragon.png")})[
             "path"
         ]
@@ -407,8 +417,9 @@ TOOLS = {
     "paragon_compare": (
         compare,
         "Paragon and the game (Eluvian with DAOPhotoCam in it) at one camera: save ({character, kind, number}) "
-        "loaded in both first if given; eye and target ([x, y, z], the game's coordinates, z up) and fov (vertical, "
-        "degrees) posed in both; both pictures without the interface, the game's paused by photo cam and Paragon's "
+        "loaded in both first if given; eye and target ([x, y, z], the game's coordinates, z up) posed in both. "
+        "Both use the vertical FOV PhotoCam applies from fov (degrees), or its current FOV if omitted. "
+        "Both pictures without the interface, the game's paused by photo cam and Paragon's "
         "paused; answered side by side (the game's left) and differenced, at width and height (default the game's "
         "frame), with the mean difference per channel. The windows must be of one aspect (PARAGON_SIZE). eluvianPort: "
         "the game's Eluvian (default ELUVIAN_PORT or 8930). Needs Pillow.",
