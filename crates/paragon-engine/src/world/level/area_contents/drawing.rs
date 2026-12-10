@@ -9,6 +9,7 @@ use crate::world::level::creature_spawn::Creature;
 use crate::world::level::drawing::{DrawAssets, Drawing};
 use crate::world::level::lights::LevelLights;
 use crate::world::level::loader::Cache;
+use crate::world::level::prepared::ModelChunkFlags;
 use bevy::ecs::system::SystemParam;
 use bevy::ecs::world::CommandQueue;
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
@@ -31,6 +32,7 @@ pub struct AreaDraw<'w, 's> {
     bindposes: ResMut<'w, Assets<SkinnedMeshInverseBindposes>>,
     clips: crate::audio::creature_sound::NamedClips<'w>,
     graphs: ResMut<'w, Assets<AnimationGraph>>,
+    settings: Option<Res<'w, crate::settings::Settings>>,
 }
 
 /// The drawing of the area shown carried between its turns, the rules changed between them: the loader's files read and
@@ -48,12 +50,14 @@ pub(super) struct Pen {
 }
 
 impl Pen {
-    /// Prepare the level's lamps, probes, and creature files, and start a fresh clip cache for the list.
+    /// Prepare the level's lamps, probes, placeable models, and creature files, and start a fresh clip cache for the
+    /// list.
     pub(super) fn begin(
-        (In(root), InRef(area), InRef(creature_looks)): (
+        (In(root), InRef(area), InRef(creature_looks), InRef(placeable_models)): (
             In<Entity>,
             InRef<Area>,
             InRef<[Option<paragon_assets::Look>]>,
+            InRef<[Option<String>]>,
         ),
         install: Res<super::Install>,
         mut params: AreaDraw,
@@ -68,6 +72,8 @@ impl Pen {
                 (lamps, fills_from, lights.probes.clone())
             },
         );
+        let definitions = params.definitions.0.clone();
+        let load_sync = params.settings.as_ref().is_some_and(|s| s.load_sync);
         let mut pen = Self {
             root,
             queue: CommandQueue::default(),
@@ -79,7 +85,17 @@ impl Pen {
             fills_from,
         };
         pen.turn(params, &install.0, false, |d| {
-            d.loader.prepare_creatures(
+            d.loader.prepare_models_async(
+                &definitions,
+                load_sync,
+                placeable_models
+                    .iter()
+                    .flatten()
+                    .map(|model| (model.clone(), ModelChunkFlags::PLAIN)),
+            );
+            d.loader.prepare_creatures_with(
+                Some(&definitions),
+                load_sync,
                 area.creatures
                     .iter()
                     .zip(creature_looks)
@@ -118,6 +134,7 @@ impl Pen {
             mut bindposes,
             mut clips,
             mut graphs,
+            settings: _,
         } = params;
         let mut commands = commands.rebound_to(&mut self.queue);
         let (mut loader, _) = assets.loader(install, &definitions.0, &defaults, *look, None);
@@ -198,6 +215,7 @@ fn draw_area(
     creature_looks: &[Option<paragon_assets::Look>],
     object_exists: impl Fn(u32) -> bool,
 ) -> AreaDrawn {
+    d.loader.wait_prepared_models();
     let mut drawn = 0;
     let mut placeables = Vec::with_capacity(area.placeables.len());
     for (placed, model) in area.placeables.iter().zip(models) {

@@ -73,6 +73,26 @@ pub(super) struct DrawModel {
 }
 
 impl DrawModel {
+    pub(super) fn new(source: Arc<Model>) -> Arc<Self> {
+        Arc::new(Self {
+            mesh_file: source.mesh_file(),
+            source,
+            nodes: OnceLock::new(),
+            bones: OnceLock::new(),
+            owner_flags: OnceLock::new(),
+        })
+    }
+
+    pub(super) fn from_prepared(source: Arc<Model>, nodes: Vec<Node>) -> Arc<Self> {
+        Arc::new(Self {
+            mesh_file: source.mesh_file(),
+            source,
+            nodes: OnceLock::from(nodes),
+            bones: OnceLock::new(),
+            owner_flags: OnceLock::new(),
+        })
+    }
+
     pub(super) fn nodes(&self) -> &[Node] {
         self.nodes.get_or_init(|| self.source.nodes())
     }
@@ -119,17 +139,36 @@ pub(super) fn read_rooms<T: Send + 'static>(
     level: &str,
     extra: impl Fn(&[u8]) -> T + Sync,
 ) -> Vec<(String, Result<(Room, T), paragon_assets::Error>)> {
-    let extra = &extra;
+    read_rooms_with(install, level, false, |_, bytes, _| extra(bytes))
+}
+
+/// Decodes the rooms and any extra per-room data on the compute pool (or sequentially when `sync` is true).
+pub(super) fn read_rooms_with<T: Send + 'static>(
+    install: &Index,
+    level: &str,
+    sync: bool,
+    extra: impl Fn(&str, &[u8], &Room) -> T + Sync,
+) -> Vec<(String, Result<(Room, T), paragon_assets::Error>)> {
+    let names = super::room_names(install, level);
+    let read_one = |name: String| {
+        let result = install.read(&name).and_then(|bytes| {
+            let room = Room::parse(&bytes)?;
+            let extra = extra(&name, &bytes, &room);
+            Ok((room, extra))
+        });
+        (name, result)
+    };
+    if sync || names.len() <= 1 {
+        return names.into_iter().map(read_one).collect();
+    }
+    let Some(pool) = bevy::tasks::ComputeTaskPool::try_get() else {
+        return names.into_iter().map(read_one).collect();
+    };
+    let read_one = &read_one;
     // Scoped tasks spawned directly by this closure return in submission order.
-    bevy::tasks::ComputeTaskPool::get().scope(|scope| {
-        for name in super::room_names(install, level) {
-            scope.spawn(async move {
-                let result = install.read(&name).and_then(|bytes| {
-                    let extra = extra(&bytes);
-                    Room::parse(&bytes).map(|room| (room, extra))
-                });
-                (name, result)
-            });
+    pool.scope(|scope| {
+        for name in names {
+            scope.spawn(async move { read_one(name) });
         }
     })
 }
@@ -324,16 +363,7 @@ impl Loader<'_> {
                 prepared
                     .models
                     .remove(key.as_ref())
-                    .unwrap_or_else(|| read_model(self.install, &key))
-                    .map(|source| {
-                        Arc::new(DrawModel {
-                            mesh_file: source.mesh_file(),
-                            source,
-                            nodes: OnceLock::new(),
-                            bones: OnceLock::new(),
-                            owner_flags: OnceLock::new(),
-                        })
-                    })
+                    .unwrap_or_else(|| read_model(self.install, &key).map(DrawModel::new))
                     .map_err(|e| missing.push(format!("{key}.mmh: {e}")))
                     .ok()
             })

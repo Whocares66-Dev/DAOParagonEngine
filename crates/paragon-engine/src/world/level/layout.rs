@@ -8,8 +8,9 @@ use crate::world::level::lights::{
     LevelLights, ObjectLighting, RoomsLights, SceneLights, area_look, draw_lamp, light_subsets, room_lights,
     scene_layout,
 };
-use crate::world::level::loader::{ascii_lowercase, read_rooms, room_id, room_ids};
+use crate::world::level::loader::{ascii_lowercase, read_rooms_with, room_id, room_ids};
 use crate::world::level::model_tree::{Assembly, spawn_model_tree};
+use crate::world::level::prepared::ModelChunkFlags;
 use crate::world::level::{GameDir, Install, LevelBounds, LevelName, LevelRoot, MaterialDefinitions};
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::platform::collections::HashMap;
@@ -112,6 +113,72 @@ pub fn spawn_level(
         ))
         .id();
 
+    let lightmap_srgb = true;
+    let graphics = settings.as_ref().map(|s| &s.graphics);
+    let load_sync = settings.as_ref().is_some_and(|s| s.load_sync);
+    let lightmaps = graphics.is_none_or(|g| !g.no_lightmaps);
+    let chunked = level_layout.as_ref().is_some_and(|l| l.chunked);
+    // Each room's number in the layout's room list, by its definition's name (rooms.rs).
+    let rooms_phase = paragon_assets::profile::phase("rooms read");
+    let room_ids = room_ids(level_layout.as_ref());
+    let mut light_vis = HashMap::with_capacity(room_ids.len());
+    let mut shadow_rooms = HashMap::with_capacity(room_ids.len());
+    let decoded = read_rooms_with(&install.0, &level.0, load_sync, |name, bytes, room| {
+        let shadow = crate::render::shadow::dyn_shadow_of(bytes);
+        let models = room.models();
+        // In chunked exterior terrain levels (`EC::CExteriorChunk::ReadRmlHeader` 0x005CD970), `<chunk>_0.rml` and
+        // `<chunk>_1.rml` hold parallel 1-to-1 `EnvRoomModelList` arrays; a model present in detail 0 whose detail 1
+        // slot is empty (`ChunkTile::SetDetail` 0x005CCBC0) cross-fades across the 80 m +- 0.5 m tile LOD boundary.
+        let coarse_empty = chunked
+            .then(|| {
+                let lower = ascii_lowercase(name);
+                let stem = lower.strip_suffix("_0.rml")?;
+                let coarse_bytes = install.0.read(&format!("{stem}_1.rml")).ok()?;
+                let coarse = paragon_assets::Room::parse(&coarse_bytes).ok()?.models();
+                Some(coarse.into_iter().map(|m| m.file.is_empty()).collect::<Vec<bool>>())
+            })
+            .flatten();
+        (shadow, rooms::RoomModels { models, coarse_empty })
+    });
+    let mut ids = Vec::with_capacity(decoded.len());
+    let mut room_models = Vec::with_capacity(decoded.len());
+    let rooms: Vec<_> = decoded
+        .into_iter()
+        .filter_map(|(name, result)| match result {
+            Ok((room, (shadow, placed))) => {
+                let id = room_id(&room_ids, &name);
+                if let Some(id) = id {
+                    light_vis.insert(id, room.light_vis());
+                    shadow_rooms.extend(shadow.map(|s| (id, s)));
+                }
+                ids.push(id);
+                room_models.push(placed);
+                Some((name, room))
+            }
+            Err(e) => {
+                warn!("{name}: {e}");
+                None
+            }
+        })
+        .collect();
+    drop(room_ids);
+
+    drop(rooms_phase);
+    {
+        let _phase = paragon_assets::profile::phase("room models prepare");
+        let sky_dome = level_layout
+            .as_ref()
+            .map(|l| l.sky_dome.as_str())
+            .filter(|d| !d.is_empty())
+            .map(|d| (d.to_owned(), ModelChunkFlags::PLAIN));
+        let placed_models = room_models
+            .iter()
+            .flat_map(|room| room.models.iter())
+            .filter(|placed| !placed.file.is_empty())
+            .map(|placed| (placed.file.clone(), ModelChunkFlags::ROOM));
+        loader.prepare_models(load_sync, sky_dome.into_iter().chain(placed_models));
+    }
+
     // The sky dome, drawn by Sky.mat about the eye (sky.rs's follow_eye keeps it there).
     if let Some(dome) = level_layout
         .as_ref()
@@ -149,37 +216,6 @@ pub fn spawn_level(
             true,
         );
     }
-    let lightmap_srgb = true;
-    let graphics = settings.as_ref().map(|s| &s.graphics);
-    let lightmaps = graphics.is_none_or(|g| !g.no_lightmaps);
-    // Each room's number in the layout's room list, by its definition's name (rooms.rs).
-    let rooms_phase = paragon_assets::profile::phase("rooms read");
-    let room_ids = room_ids(level_layout.as_ref());
-    let mut light_vis = HashMap::with_capacity(room_ids.len());
-    let mut shadow_rooms = HashMap::with_capacity(room_ids.len());
-    let decoded = read_rooms(&install.0, &level.0, crate::render::shadow::dyn_shadow_of);
-    let mut ids = Vec::with_capacity(decoded.len());
-    let rooms: Vec<_> = decoded
-        .into_iter()
-        .filter_map(|(name, result)| match result {
-            Ok((room, shadow)) => {
-                let id = room_id(&room_ids, &name);
-                if let Some(id) = id {
-                    light_vis.insert(id, room.light_vis());
-                    shadow_rooms.extend(shadow.map(|s| (id, s)));
-                }
-                ids.push(id);
-                Some((name, room))
-            }
-            Err(e) => {
-                warn!("{name}: {e}");
-                None
-            }
-        })
-        .collect();
-    drop(room_ids);
-
-    drop(rooms_phase);
     // Every room's lamps and ambient light first: an object near a room's edge is lit by the next
     // room's lamps as well. A room whose layout has no ambient light takes the level's commonest.
     let mut fills = Vec::new();
@@ -238,7 +274,6 @@ pub fn spawn_level(
         // bits 1 and 2 of the flags at 0x00C1E7E4 (0x00453935, 0x0045393D; the options' `Quality`, shadow.rs).
         commands.spawn((crate::render::shadow::vanilla_sun(Vec3::NEG_Z), ChildOf(world)));
     }
-    let chunked = level_layout.as_ref().is_some_and(|l| l.chunked);
     let rooms::RoomDraw {
         placed_count,
         drawn,
@@ -249,12 +284,12 @@ pub fn spawn_level(
         &mut loader,
         world,
         &rooms,
+        room_models,
         &ids,
         &scene,
         override_ambient,
         lightmaps,
         lightmap_srgb,
-        chunked,
     );
 
     trees::spawn(

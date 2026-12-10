@@ -164,13 +164,14 @@ fn load_area(
             .expect("replace area trigger outlines");
         info!("area {}: entered as the list in memory keeps it", area.tag);
     } else {
-        // Each creature's looks, a save's where a save keeps it (`character::saved_look`), and its files made ready on
-        // the pool while the placeables are drawn; the list's clips made anew: the cache's are let go with the areas
-        // whose figures held them (`anim::ClipCache`).
+        // Each creature's looks, a save's where a save keeps it (`character::saved_look`), and its files alongside
+        // the area's unique placeable models made ready on the pool; the list's clips made anew: the cache's are let
+        // go with the areas whose figures held them (`anim::ClipCache`).
         let creature_looks = creature_looks_of(install, area);
+        let models = placeable_models(install, area);
         let Ok(mut pen) = world
             .ecs_mut()
-            .run_system_cached_with(Pen::begin, (root, area, creature_looks.as_slice()))
+            .run_system_cached_with(Pen::begin, (root, area, creature_looks.as_slice(), models.as_slice()))
         else {
             return;
         };
@@ -189,7 +190,6 @@ fn load_area(
                 // Drawn first, its objects made after, then the drawing given what they are: the drawing reads nothing
                 // of the rules but which saved creatures the world holds already, and the objects nothing of the
                 // drawing but each creature's appearance as drawn.
-                let models = placeable_models(install, area);
                 let Ok(drawn) = world.ecs_mut().run_system_cached_with(
                     drawing::draw,
                     (&mut pen, area, models.as_slice(), creature_looks.as_slice()),

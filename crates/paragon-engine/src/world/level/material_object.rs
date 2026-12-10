@@ -7,7 +7,7 @@ use crate::world::level::loader::Loader;
 use crate::world::level::model_tree::{MorphNodeParameters, MorphValue};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use paragon_assets::Mao;
+use paragon_assets::{Index, Mao, Materials};
 use paragon_core::rendering::material_instance::{TextureRequest, add_texture_request};
 use paragon_core::rendering::texture_manager::MISSING_TEXTURE;
 use std::sync::Arc;
@@ -123,6 +123,11 @@ impl MaterialObject {
     pub(super) fn is_cut_out(&self) -> bool {
         self.draw.alpha_test.is_some() || self.draw.blend.is_some()
     }
+
+    /// Whether this material object's shader reads the mesh's COLOR0 (`Water.mat` or `Lava.mat`).
+    pub(super) fn is_water(&self) -> bool {
+        matches!(self.definition.as_str(), "water.mat" | "lava.mat")
+    }
 }
 
 /// What makes one vanilla static material differ from another of the same material object.
@@ -135,12 +140,268 @@ pub(super) struct StaticKey {
     pub(super) cube: String,
 }
 
-/// Bounded cross-load cache of parsed `.mao` material objects attached to an [`paragon_assets::Index`].
-struct MaterialObjectCache(
-    std::sync::Mutex<paragon_assets::cache::LruCache<(i32, String), Option<Arc<MaterialObject>>>>,
-);
+/// Outcome of reading and validating one `.mao` against `Materials`, before `MISSING_OBJECT` fallback.
+#[derive(Clone)]
+enum MaterialResolution {
+    Object(Arc<MaterialObject>),
+    /// The `.mao` parsed, but its `.mat` has no valid semantic (`SetMaterialObject` takes `MISSING_OBJECT`).
+    InvalidMaterial {
+        definition: String,
+    },
+    /// No resource or `.mao` parse failure (`GetObject` takes `MISSING_OBJECT`).
+    Missing,
+}
+
+#[derive(Clone)]
+struct CachedMaterial {
+    resolution: MaterialResolution,
+    missing: Vec<String>,
+}
+
+/// Bounded cross-load cache of parsed `.mao` material objects attached to an [`Index`].
+struct MaterialObjectCache(std::sync::Mutex<paragon_assets::cache::LruCache<(i32, String), CachedMaterial>>);
 
 const MAX_CACHED_MATERIAL_OBJECTS: usize = 2048;
+
+fn shared_material_cache(install: &Index) -> Arc<MaterialObjectCache> {
+    install.kept(|| {
+        MaterialObjectCache(std::sync::Mutex::new(
+            paragon_assets::cache::LruCache::with_max_entries(paragon_assets::cache::ram_scaled_entries(
+                MAX_CACHED_MATERIAL_OBJECTS,
+            )),
+        ))
+    })
+}
+
+/// The pipeline settings of a material object's pass state (`render::state::draw`): its `.sta` over
+/// DefaultState.sta, or Direct3D's defaults where the install has no such file.
+fn pass_state(definitions: &Materials, file: &str, missing: &mut Vec<String>) -> crate::render::state::Draw {
+    let state = definitions.state(file).unwrap_or_else(|| {
+        missing.push(format!("{file}: no render state file"));
+        paragon_assets::RenderState {
+            device: [None; paragon_assets::STATE_COUNT],
+            samplers: [[None; paragon_assets::SAMPLER_STATE_COUNT]; paragon_assets::SAMPLER_STAGES],
+        }
+    });
+    crate::render::state::draw(&state)
+}
+
+/// Thread-safe `.mao` + `.mat` + `.sta` resolution, backed by the install's bounded [`MaterialObjectCache`] keyed by
+/// `(definitions.detail(), key)`.
+fn load_material_object(install: &Index, definitions: &Materials, key: &str) -> CachedMaterial {
+    let shared = shared_material_cache(install);
+    let cache_key = (definitions.detail(), key.to_owned());
+    if let Some(hit) = shared.0.lock().ok().and_then(|mut c| c.get(&cache_key).cloned()) {
+        return hit;
+    }
+    let built = build_material_object(install, definitions, key);
+    if let Ok(mut c) = shared.0.lock() {
+        c.insert(cache_key, built.clone(), 0);
+    }
+    built
+}
+
+fn build_material_object(install: &Index, definitions: &Materials, key: &str) -> CachedMaterial {
+    let mut missing = Vec::new();
+    // "X.mao.xml" before "X.mao" (`MaterialObjectManager::Load` 0x004F72D0: 0x004F7470, 0x004F7485; core's
+    // `material_object_resource`).
+    let Some(resource) = paragon_core::rendering::material_instance::material_object_resource(key, |n| install.has(n))
+    else {
+        missing.push(format!("{key}.mao: no resource {key}.mao ({MISSING_OBJECT}.mao drawn)"));
+        return CachedMaterial {
+            resolution: MaterialResolution::Missing,
+            missing,
+        };
+    };
+    let bytes = install.read(&resource);
+    let parsed = bytes
+        .as_ref()
+        .map_err(ToString::to_string)
+        .and_then(|bytes| Mao::parse(bytes).map_err(|e| e.to_string()));
+    match parsed {
+        Ok(mao) => {
+            let definition = mao.material().to_ascii_lowercase();
+            // The object's DefaultSemantic is taken where the definition has a semantic of that name, else the
+            // definition's own default (0x00507BB2 and 0x00503520; the shim's pass_at does it): Lava.mat's
+            // "Diffuse" and "Volume", which it has not, draw its first semantic, Opaque; Clouds.mat, which has
+            // no "Default", draws its first, Clouds (as elgara-agent's capture of the Fade showed).
+            let semantic = mao.semantic();
+            // A technique whose shaders the install does not have is passed over for the next block
+            // (`ValidatePasses` 0x00506E40, `LoadVertexShader` 0x004FE3D0 finding the shader's ".fxo").
+            let exists = |resource: &str| install.has(resource);
+            let loads: Option<&dyn Fn(&str) -> bool> = Some(&exists);
+            // `ApplyMaterialDefaults` 0x00502BB0 also clears the flag when `ApplyParamDefaults` 0x005028C0 returns
+            // false for a chosen pass, which it does for one case only: a Vector4f parameter of Size over 1
+            // (`GetType` 3, 0x0050F0B0) the object lacks and whose `IsLoaded` (0x004ECF60, the byte at +4) is
+            // clear. That byte is set by `MaterialArtVector4f::SetDefault` 0x0050F540 as its first statement, and
+            // `CreateArt` calls it for every parameter, with the empty text where the .mat has no Default, so no
+            // parsed material has the case: an array with no Default is zeros, and nothing here can fail.
+            // The material's validity (`Material::Validate` 0x00503240: a valid semantic, any) decides whether the
+            // instance keeps this object: `SetMaterialObject` 0x004F49B0 takes the default material object when the
+            // object's `IsValid` (0x004FE920) is clear, which `ApplyMaterialDefaults` 0x00502BB0 does for a
+            // material with no valid semantic. The object's own semantic is not tested there: one that is not valid
+            // beside another that is keeps the material and draws nothing (no technique: `pass` is an error).
+            let material_valid = definitions.valid(&mao.material(), loads);
+            let pass = definitions
+                .pass_loaded(&mao.material(), &semantic, 0, loads)
+                .map_err(|e| {
+                    if material_valid {
+                        missing.push(format!("{key}.mao's pass: {e} (drawn as nothing)"));
+                    }
+                })
+                .ok();
+            let wanted = format!("{key}.mao");
+            let taken = paragon_core::rendering::material_instance::set_material_object(&wanted, material_valid);
+            if !taken.eq_ignore_ascii_case(&wanted) {
+                missing.push(format!(
+                    "{key}.mao: its material has no valid semantic ({MISSING_OBJECT}.mao drawn)"
+                ));
+                return CachedMaterial {
+                    resolution: MaterialResolution::InvalidMaterial { definition },
+                    missing,
+                };
+            }
+            let pixel_shader = pass
+                .as_ref()
+                .map_or(String::new(), |p| p.pixel_shader.to_ascii_lowercase());
+            let pixel_shader = paragon_core::rendering::material_instance::family_shader(&pixel_shader).to_owned();
+            let vertex_shader = pass
+                .as_ref()
+                .map_or(String::new(), |p| p.vertex_shader.to_ascii_lowercase());
+            let state = pass.as_ref().map_or(String::new(), |p| p.state.to_ascii_lowercase());
+            let second = if pass.is_some() {
+                definitions.pass_loaded(&mao.material(), &semantic, 1, loads).ok()
+            } else {
+                None
+            };
+            let distortion_pass = second.as_ref().is_some_and(|p| {
+                p.vertex_shader.eq_ignore_ascii_case("distortiongeom.vsh")
+                    && p.pixel_shader.eq_ignore_ascii_case("distortiongeom.psh")
+            });
+            // Each texture's sampler in the pass that samples it: the first pass's, and for a distortion drawn over
+            // the surface, its own pass's for the textures the first does not sample (mml_tDistortion).
+            let mut samplers = texture_samplers(pass.as_ref());
+            if distortion_pass {
+                for (name, sampler) in texture_samplers(second.as_ref()) {
+                    samplers.entry(name).or_insert(sampler);
+                }
+            }
+            let parameters = crate::render::material::parameter_values(
+                pass.as_ref().map_or(&[], |p| &p.parameters),
+                &mao.parameters(),
+                &[],
+            );
+            let draw = pass_state(definitions, &state, &mut missing);
+            // The game renders here (the graphics object's slot 0xF8, as the tree level of detail starts with it),
+            // so an `lm.dds` request's substitute is the missing texture.
+            let rendering = paragon_core::rendering::tree_lod::TreeLodFactor::default().rendering_enabled;
+            let mut texture_requests = Vec::new();
+            for texture in mao.textures().iter().filter(|t| t.requires_id) {
+                add_texture_request(
+                    &mut texture_requests,
+                    &texture.slot,
+                    &texture.resource,
+                    rendering,
+                    MISSING_TEXTURE,
+                );
+            }
+            let categories = pass.as_ref().map_or(0, |p| {
+                paragon_core::rendering::material_instance::parse_material_categories(&p.render_class)
+            });
+            let pssm = definitions.semantics(&mao.material(), loads).is_ok_and(|semantics| {
+                paragon_core::rendering::material_instance::has_pssm_semantic(semantics.iter().map(|s| s.name.as_str()))
+            });
+            let later_passes = if pixel_shader == "hair0_pass1.psh" {
+                (1..4)
+                    .map_while(|at| definitions.pass_loaded(&mao.material(), &semantic, at, loads).ok())
+                    .map(|p| pass_state(definitions, &p.state.to_ascii_lowercase(), &mut missing))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let orders = {
+                use paragon_core::rendering::material_instance::order_bias;
+                use paragon_formats::submission_program::attribute;
+                let material_name = mao.material();
+                let groups = definitions.draw_groups();
+                let bias = |attrs| {
+                    order_bias(
+                        &groups,
+                        definitions.draw_group_with_attributes(&material_name, &semantic, attrs),
+                    )
+                };
+                crate::render::state::GroupOrders {
+                    base: bias(0),
+                    cutoff: bias(attribute::OCCLUDER),
+                    fadeout: bias(attribute::FADEOUT_OBJECT),
+                    pre_emitter: bias(attribute::FADEOUT_OBJECT | attribute::FADEOUT_PRE_EMITTER),
+                    lod_fade: bias(attribute::LOD_FADE),
+                }
+            };
+            CachedMaterial {
+                resolution: MaterialResolution::Object(Arc::new(MaterialObject {
+                    definition,
+                    orders,
+                    vertex_shader,
+                    pixel_shader,
+                    state,
+                    distortion_pass,
+                    categories,
+                    pssm,
+                    draw,
+                    later_passes,
+                    // The default object is bound whether or not it is valid (`SetMaterialObject` 0x004F49B0 replaces
+                    // once, and `GetObject` 0x004F78E0 does not look further), so it draws by its own semantic like any
+                    // other: where the archive lacks Default_Missing.mat too its material does not load and the
+                    // semantic is null, which `MaterialObjectInstance::Render` 0x004F5840 does not draw (0x004F58FD).
+                    drawn: paragon_core::rendering::material_instance::instance_draws(pass.is_some()),
+                    texture_requests,
+                    textures: mao
+                        .textures()
+                        .into_iter()
+                        .map(|t| (t.slot.to_ascii_lowercase(), t.resource))
+                        .collect(),
+                    parameters,
+                    samplers,
+                })),
+                missing,
+            }
+        }
+        Err(e) => {
+            // A resource that does not parse gives a null object (0x004F7574, `TakeMaterialObject`) and `GetObject`
+            // 0x004F78E0 takes the default material object, as for a missing resource.
+            missing.push(format!("{key}.mao: {e} ({MISSING_OBJECT}.mao drawn)"));
+            CachedMaterial {
+                resolution: MaterialResolution::Missing,
+                missing,
+            }
+        }
+    }
+}
+
+/// Thread-safe resolution and cache warming for a material object (`name` with or without `.mao`), preserving exact
+/// [`Loader::object`] fallback to [`MISSING_OBJECT`] when the resource is absent, unparseable, or has no valid
+/// semantic.
+pub(super) fn resolve_material_object(
+    install: &Index,
+    definitions: &Materials,
+    name: &str,
+) -> Option<Arc<MaterialObject>> {
+    let key = object_key(name);
+    match load_material_object(install, definitions, &key).resolution {
+        MaterialResolution::Object(object) => Some(object),
+        MaterialResolution::InvalidMaterial { .. } | MaterialResolution::Missing => {
+            if key == MISSING_OBJECT {
+                None
+            } else {
+                match load_material_object(install, definitions, MISSING_OBJECT).resolution {
+                    MaterialResolution::Object(fallback) => Some(fallback),
+                    MaterialResolution::InvalidMaterial { .. } | MaterialResolution::Missing => None,
+                }
+            }
+        }
+    }
+}
 
 impl Loader<'_> {
     /// Collect the owner flags set by the model's mesh materials.
@@ -165,214 +426,25 @@ impl Loader<'_> {
         if self.cache.objects.contains_key(key) {
             return None;
         }
-        let shared = self.install.kept(|| {
-            MaterialObjectCache(std::sync::Mutex::new(
-                paragon_assets::cache::LruCache::with_max_entries(paragon_assets::cache::ram_scaled_entries(
-                    MAX_CACHED_MATERIAL_OBJECTS,
-                )),
-            ))
-        });
-        let cache_key = (self.definitions.detail(), key.to_owned());
-        if let Some(hit) = shared.0.lock().ok().and_then(|mut c| c.get(&cache_key).cloned()) {
-            if let Some(obj) = &hit {
+        let cached = load_material_object(self.install, self.definitions, key);
+        self.cache.missing.extend(cached.missing);
+        match cached.resolution {
+            MaterialResolution::Object(obj) => {
                 *self.cache.definitions.entry(obj.definition.clone()).or_default() += 1;
                 *self.cache.pixel_shaders.entry(obj.pixel_shader.clone()).or_default() += 1;
+                self.cache.objects.insert(key.to_owned(), Some(obj.clone()));
+                Some(obj)
             }
-            self.cache.objects.insert(key.to_owned(), hit.clone());
-            return hit;
-        }
-        // "X.mao.xml" before "X.mao" (`MaterialObjectManager::Load` 0x004F72D0: 0x004F7470, 0x004F7485; core's
-        // `material_object_resource`).
-        let Some(resource) =
-            paragon_core::rendering::material_instance::material_object_resource(key, |n| self.install.has(n))
-        else {
-            self.cache
-                .missing
-                .push(format!("{key}.mao: no resource {key}.mao ({MISSING_OBJECT}.mao drawn)"));
-            self.cache.objects.insert(key.to_owned(), None);
-            if let Ok(mut c) = shared.0.lock() {
-                c.insert(cache_key, None, 0);
+            MaterialResolution::InvalidMaterial { definition } => {
+                *self.cache.definitions.entry(definition).or_default() += 1;
+                let fallback = self.object(MISSING_OBJECT);
+                if fallback.is_none() {
+                    self.cache.objects.insert(key.to_owned(), None);
+                }
+                fallback
             }
-            return None;
-        };
-        let bytes = self.install.read(&resource);
-        let parsed = bytes
-            .as_ref()
-            .map_err(ToString::to_string)
-            .and_then(|bytes| Mao::parse(bytes).map_err(|e| e.to_string()));
-        match parsed {
-            Ok(mao) => {
-                let definition = mao.material().to_ascii_lowercase();
-                *self.cache.definitions.entry(definition.clone()).or_default() += 1;
-                // The object's DefaultSemantic is taken where the definition has a semantic of that name, else the
-                // definition's own default (0x00507BB2 and 0x00503520; the shim's pass_at does it): Lava.mat's
-                // "Diffuse" and "Volume", which it has not, draw its first semantic, Opaque; Clouds.mat, which has
-                // no "Default", draws its first, Clouds (as elgara-agent's capture of the Fade showed).
-                let semantic = mao.semantic();
-                // A technique whose shaders the install does not have is passed over for the next block
-                // (`ValidatePasses` 0x00506E40, `LoadVertexShader` 0x004FE3D0 finding the shader's ".fxo").
-                let install = self.install;
-                let exists = |resource: &str| install.has(resource);
-                let loads: Option<&dyn Fn(&str) -> bool> = Some(&exists);
-                // `ApplyMaterialDefaults` 0x00502BB0 also clears the flag when `ApplyParamDefaults` 0x005028C0 returns
-                // false for a chosen pass, which it does for one case only: a Vector4f parameter of Size over 1
-                // (`GetType` 3, 0x0050F0B0) the object lacks and whose `IsLoaded` (0x004ECF60, the byte at +4) is
-                // clear. That byte is set by `MaterialArtVector4f::SetDefault` 0x0050F540 as its first statement, and
-                // `CreateArt` calls it for every parameter, with the empty text where the .mat has no Default, so no
-                // parsed material has the case: an array with no Default is zeros, and nothing here can fail.
-                // The material's validity (`Material::Validate` 0x00503240: a valid semantic, any) decides whether the
-                // instance keeps this object: `SetMaterialObject` 0x004F49B0 takes the default material object when the
-                // object's `IsValid` (0x004FE920) is clear, which `ApplyMaterialDefaults` 0x00502BB0 does for a
-                // material with no valid semantic. The object's own semantic is not tested there: one that is not valid
-                // beside another that is keeps the material and draws nothing (no technique: `pass` is an error).
-                let material_valid = self.definitions.valid(&mao.material(), loads);
-                let pass = self
-                    .definitions
-                    .pass_loaded(&mao.material(), &semantic, 0, loads)
-                    .map_err(|e| {
-                        if material_valid {
-                            self.cache
-                                .missing
-                                .push(format!("{key}.mao's pass: {e} (drawn as nothing)"));
-                        }
-                    })
-                    .ok();
-                let wanted = format!("{key}.mao");
-                let taken = paragon_core::rendering::material_instance::set_material_object(&wanted, material_valid);
-                if !taken.eq_ignore_ascii_case(&wanted) {
-                    self.cache.missing.push(format!(
-                        "{key}.mao: its material has no valid semantic ({MISSING_OBJECT}.mao drawn)"
-                    ));
-                    let fallback = self.object(MISSING_OBJECT);
-                    if fallback.is_none() {
-                        self.cache.objects.insert(key.to_owned(), None);
-                    }
-                    return fallback;
-                }
-                let pixel_shader = pass
-                    .as_ref()
-                    .map_or(String::new(), |p| p.pixel_shader.to_ascii_lowercase());
-                let pixel_shader = paragon_core::rendering::material_instance::family_shader(&pixel_shader).to_owned();
-                *self.cache.pixel_shaders.entry(pixel_shader.clone()).or_default() += 1;
-                let vertex_shader = pass
-                    .as_ref()
-                    .map_or(String::new(), |p| p.vertex_shader.to_ascii_lowercase());
-                let state = pass.as_ref().map_or(String::new(), |p| p.state.to_ascii_lowercase());
-                let second = if pass.is_some() {
-                    self.definitions.pass_loaded(&mao.material(), &semantic, 1, loads).ok()
-                } else {
-                    None
-                };
-                let distortion_pass = second.as_ref().is_some_and(|p| {
-                    p.vertex_shader.eq_ignore_ascii_case("distortiongeom.vsh")
-                        && p.pixel_shader.eq_ignore_ascii_case("distortiongeom.psh")
-                });
-                // Each texture's sampler in the pass that samples it: the first pass's, and for a distortion drawn over
-                // the surface, its own pass's for the textures the first does not sample (mml_tDistortion).
-                let mut samplers = texture_samplers(pass.as_ref());
-                if distortion_pass {
-                    for (name, sampler) in texture_samplers(second.as_ref()) {
-                        samplers.entry(name).or_insert(sampler);
-                    }
-                }
-                let parameters = crate::render::material::parameter_values(
-                    pass.as_ref().map_or(&[], |p| &p.parameters),
-                    &mao.parameters(),
-                    &[],
-                );
-                let draw = self.pass_state(&state);
-                // The game renders here (the graphics object's slot 0xF8, as the tree level of detail starts with it),
-                // so an `lm.dds` request's substitute is the missing texture.
-                let rendering = paragon_core::rendering::tree_lod::TreeLodFactor::default().rendering_enabled;
-                let mut texture_requests = Vec::new();
-                for texture in mao.textures().iter().filter(|t| t.requires_id) {
-                    add_texture_request(
-                        &mut texture_requests,
-                        &texture.slot,
-                        &texture.resource,
-                        rendering,
-                        MISSING_TEXTURE,
-                    );
-                }
-                let categories = pass.as_ref().map_or(0, |p| {
-                    paragon_core::rendering::material_instance::parse_material_categories(&p.render_class)
-                });
-                let pssm = self
-                    .definitions
-                    .semantics(&mao.material(), loads)
-                    .is_ok_and(|semantics| {
-                        paragon_core::rendering::material_instance::has_pssm_semantic(
-                            semantics.iter().map(|s| s.name.as_str()),
-                        )
-                    });
-                let later_passes = if pixel_shader == "hair0_pass1.psh" {
-                    (1..4)
-                        .map_while(|at| self.definitions.pass_loaded(&mao.material(), &semantic, at, loads).ok())
-                        .map(|p| self.pass_state(&p.state.to_ascii_lowercase()))
-                        .collect()
-                } else {
-                    Vec::new()
-                };
-                let orders = {
-                    use paragon_core::rendering::material_instance::order_bias;
-                    use paragon_formats::submission_program::attribute;
-                    let material_name = mao.material();
-                    let groups = self.definitions.draw_groups();
-                    let bias = |attrs| {
-                        order_bias(
-                            &groups,
-                            self.definitions
-                                .draw_group_with_attributes(&material_name, &semantic, attrs),
-                        )
-                    };
-                    crate::render::state::GroupOrders {
-                        base: bias(0),
-                        cutoff: bias(attribute::OCCLUDER),
-                        fadeout: bias(attribute::FADEOUT_OBJECT),
-                        pre_emitter: bias(attribute::FADEOUT_OBJECT | attribute::FADEOUT_PRE_EMITTER),
-                        lod_fade: bias(attribute::LOD_FADE),
-                    }
-                };
-                let built = Some(Arc::new(MaterialObject {
-                    definition,
-                    orders,
-                    vertex_shader,
-                    pixel_shader,
-                    state,
-                    distortion_pass,
-                    categories,
-                    pssm,
-                    draw,
-                    later_passes,
-                    // The default object is bound whether or not it is valid (`SetMaterialObject` 0x004F49B0 replaces
-                    // once, and `GetObject` 0x004F78E0 does not look further), so it draws by its own semantic like any
-                    // other: where the archive lacks Default_Missing.mat too its material does not load and the
-                    // semantic is null, which `MaterialObjectInstance::Render` 0x004F5840 does not draw (0x004F58FD).
-                    drawn: paragon_core::rendering::material_instance::instance_draws(pass.is_some()),
-                    texture_requests,
-                    textures: mao
-                        .textures()
-                        .into_iter()
-                        .map(|t| (t.slot.to_ascii_lowercase(), t.resource))
-                        .collect(),
-                    parameters,
-                    samplers,
-                }));
-                if let Ok(mut c) = shared.0.lock() {
-                    c.insert(cache_key, built.clone(), 0);
-                }
-                built
-            }
-            Err(e) => {
-                // A resource that does not parse gives a null object (0x004F7574, `TakeMaterialObject`) and `GetObject`
-                // 0x004F78E0 takes the default material object, as for a missing resource.
-                self.cache
-                    .missing
-                    .push(format!("{key}.mao: {e} ({MISSING_OBJECT}.mao drawn)"));
+            MaterialResolution::Missing => {
                 self.cache.objects.insert(key.to_owned(), None);
-                if let Ok(mut c) = shared.0.lock() {
-                    c.insert(cache_key, None, 0);
-                }
                 None
             }
         }
@@ -402,10 +474,8 @@ impl Loader<'_> {
     /// Whether a material object is one whose shader reads the mesh's COLOR0: Water.mat's and
     /// Lava.mat's.
     pub(super) fn is_water(&mut self, name: &str) -> bool {
-        let lower = name.to_ascii_lowercase();
-        let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
-        self.object(&key)
-            .is_some_and(|o| matches!(o.definition.as_str(), "water.mat" | "lava.mat"))
+        let key = object_key(name);
+        self.object(&key).is_some_and(|o| o.is_water())
     }
 
     /// A cloth node's draw (render/cloth.rs): its rest mesh under the material object it names, and the simulation that
@@ -445,19 +515,6 @@ impl Loader<'_> {
         object.distortion_pass.then(|| self.distortion_material(&key, &object))
     }
 
-    /// The pipeline settings of a material object's pass state (`render::state::draw`): its `.sta` over
-    /// DefaultState.sta, or Direct3D's defaults where the install has no such file.
-    fn pass_state(&mut self, file: &str) -> crate::render::state::Draw {
-        let state = self.definitions.state(file).unwrap_or_else(|| {
-            self.cache.missing.push(format!("{file}: no render state file"));
-            paragon_assets::RenderState {
-                device: [None; paragon_assets::STATE_COUNT],
-                samplers: [[None; paragon_assets::SAMPLER_STATE_COUNT]; paragon_assets::SAMPLER_STAGES],
-            }
-        });
-        crate::render::state::draw(&state)
-    }
-
     /// Whether a model mesh node's material qualifies for the draw-order program's shadow groups (`Shadow0_*` /
     /// `Shadow1_*` in `dadefaultsub.sub.xml`): its definition has a `PSSM` semantic (else `CreateMaterialInstance`
     /// 0x0055A050 sets `UnsupportedCaster`, 0x20000) and its render class does not include `eye` (`exclude class eye`).
@@ -493,7 +550,7 @@ impl Loader<'_> {
 const MISSING_OBJECT: &str = "default_miss01";
 
 /// The loader's material objects, held by their key (the name in lower case without ".mao").
-fn object_key(name: &str) -> String {
+pub(super) fn object_key(name: &str) -> String {
     let lower = name.to_ascii_lowercase();
     lower.strip_suffix(".mao").unwrap_or(&lower).to_owned()
 }
@@ -566,5 +623,188 @@ mod texture_sampler_tests {
         assert_ne!(samplers["mml_tfresnelmask"], Sampler::LINEAR_WRAP);
         assert!(!samplers.contains_key("mml_treliefmap"));
         assert!(texture_samplers(None).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod resolve_material_object_tests {
+    use super::{MISSING_OBJECT, MaterialObject, object_key, resolve_material_object, shared_material_cache};
+    use crate::render::material::{
+        DefaultTextures,
+        character::DaoCharacter,
+        distortion::DaoDistortion,
+        sky::{DaoClouds, DaoSky},
+        static_mesh::{DaoStatic, SceneLights, StaticInstances},
+        terrain::{DaoTerrain, DaoVista},
+        water::{DaoFlowingWater, DaoLava, DaoWater},
+    };
+    use crate::render::render_path::AreaLook;
+    use crate::world::level::drawing::DrawAssets;
+    use crate::world::level::{Install, MaterialDefinitions};
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::prelude::*;
+    use std::sync::Arc;
+
+    struct LoaderProbe {
+        object: Option<Arc<MaterialObject>>,
+        definitions: Vec<(String, usize)>,
+        pixel_shaders: Vec<(String, usize)>,
+        missing: Vec<String>,
+    }
+
+    fn loader_world(install: Arc<paragon_assets::Index>, definitions: Arc<paragon_assets::Materials>) -> World {
+        let mut world = World::new();
+        macro_rules! assets {
+            ($($asset:ty),+) => { $(world.init_resource::<Assets<$asset>>();)+ };
+        }
+        assets!(
+            DaoStatic,
+            DaoTerrain,
+            DaoCharacter,
+            DaoWater,
+            DaoFlowingWater,
+            DaoLava,
+            DaoSky,
+            DaoClouds,
+            DaoDistortion,
+            DaoVista,
+            StandardMaterial,
+            Image,
+            Mesh
+        );
+        world.init_resource::<StaticInstances>();
+        world.init_resource::<SceneLights>();
+        world.init_resource::<crate::world::level::pictures::PictureStats>();
+        world.insert_resource(Install(install));
+        world.insert_resource(MaterialDefinitions(definitions));
+        world.insert_resource(DefaultTextures {
+            black: default(),
+            black_zero: default(),
+            gray50: default(),
+            white: default(),
+            flat_normal: default(),
+            specular_mask: default(),
+            black_cube: default(),
+            missing: default(),
+            gore: default(),
+        });
+        world
+    }
+
+    fn probe_loader_object(
+        In(key): In<String>,
+        install: Res<Install>,
+        definitions: Res<MaterialDefinitions>,
+        defaults: Res<DefaultTextures>,
+        mut assets: DrawAssets,
+    ) -> LoaderProbe {
+        let mut loader = assets.scene_loader(&install.0, &definitions.0, &defaults, AreaLook::default());
+        let object = loader.object(&key);
+        let mut defs: Vec<_> = std::mem::take(&mut loader.cache.definitions).into_iter().collect();
+        defs.sort();
+        let mut shaders: Vec<_> = std::mem::take(&mut loader.cache.pixel_shaders).into_iter().collect();
+        shaders.sort();
+        LoaderProbe {
+            object,
+            definitions: defs,
+            pixel_shaders: shaders,
+            missing: std::mem::take(&mut loader.cache.missing),
+        }
+    }
+
+    #[test]
+    fn resolve_material_object_matches_loader_object_and_keys_by_detail() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let Some(game) = crate::test_support::game() else {
+            return;
+        };
+        let definitions = Arc::new(paragon_assets::Materials::open(&game).expect("materials.erf"));
+
+        // Valid material object parity (including case-insensitive + `.mao` suffix normalization).
+        definitions.set_detail(3);
+        let warmed = resolve_material_object(&install, &definitions, "ANVIL_01.MAO").expect("anvil_01");
+        let mut world = loader_world(install.clone(), definitions.clone());
+        let loaded = world
+            .run_system_once_with(probe_loader_object, "anvil_01".to_owned())
+            .expect("probe");
+        assert!(loaded.object.as_deref() == Some(warmed.as_ref()));
+        assert_eq!(loaded.definitions, vec![(warmed.definition.clone(), 1)]);
+        assert_eq!(loaded.pixel_shaders, vec![(warmed.pixel_shader.clone(), 1)]);
+        assert!(loaded.missing.is_empty());
+
+        // Missing `.mao` falls back to `MISSING_OBJECT` and preserves Loader's missing/definition/shader stats.
+        let missing_key = "definitely_missing_material_for_unit_test";
+        let fallback = resolve_material_object(&install, &definitions, MISSING_OBJECT).expect("default_miss01");
+        let resolved_missing = resolve_material_object(&install, &definitions, missing_key).expect("missing fallback");
+        assert!(resolved_missing.as_ref() == fallback.as_ref());
+        let loaded_missing = world
+            .run_system_once_with(probe_loader_object, missing_key.to_owned())
+            .expect("probe missing");
+        assert!(loaded_missing.object.as_deref() == Some(fallback.as_ref()));
+        assert!(
+            loaded_missing
+                .missing
+                .iter()
+                .any(|msg| msg.contains("no resource definitely_missing_material_for_unit_test.mao"))
+        );
+        assert_eq!(loaded_missing.definitions, vec![(fallback.definition.clone(), 1)]);
+        assert_eq!(loaded_missing.pixel_shaders, vec![(fallback.pixel_shader.clone(), 1)]);
+
+        // Detail-level keying: detail 0 and detail 3 occupy distinct cache entries and stay in parity with Loader.
+        definitions.set_detail(0);
+        let detail0 = resolve_material_object(&install, &definitions, "anvil_01").expect("anvil_01 detail 0");
+        let loaded_detail0 = world
+            .run_system_once_with(probe_loader_object, "anvil_01".to_owned())
+            .expect("probe detail 0");
+        assert!(loaded_detail0.object.as_deref() == Some(detail0.as_ref()));
+        let shared = shared_material_cache(&install);
+        let mut cache = shared.0.lock().expect("material cache lock");
+        assert!(cache.get(&(3, object_key("anvil_01"))).is_some());
+        assert!(cache.get(&(0, object_key("anvil_01"))).is_some());
+    }
+
+    #[test]
+    fn resolve_material_object_is_thread_safe_across_concurrent_calls() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let Some(game) = crate::test_support::game() else {
+            return;
+        };
+        let definitions = Arc::new(paragon_assets::Materials::open(&game).expect("materials.erf"));
+        definitions.set_detail(3);
+
+        let keys = [
+            "anvil_01",
+            "ANVIL_01.MAO",
+            "default_miss01",
+            "missing_concurrent_test_material",
+        ];
+        let expected: Vec<_> = keys
+            .iter()
+            .map(|k| resolve_material_object(&install, &definitions, k))
+            .collect();
+
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..4)
+                .map(|_| {
+                    let install = &install;
+                    let definitions = &definitions;
+                    scope.spawn(move || {
+                        keys.iter()
+                            .map(|k| resolve_material_object(install, definitions, k))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            for handle in handles {
+                let got = handle.join().expect("thread finished");
+                for (a, b) in got.iter().zip(&expected) {
+                    assert!(a.as_deref() == b.as_deref());
+                }
+            }
+        });
     }
 }

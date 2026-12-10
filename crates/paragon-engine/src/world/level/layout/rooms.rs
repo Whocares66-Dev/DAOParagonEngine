@@ -17,6 +17,12 @@ const ENV_MODEL_CUT_AWAY_NONE: u8 = 1;
 /// The EnvModelCutAwayOverride for which it calls it with true (0x0053A745): all of the model's meshes cut away.
 const ENV_MODEL_CUT_AWAY_ALL: u8 = 2;
 
+pub(super) struct RoomModels {
+    pub(super) models: Vec<paragon_assets::Placed>,
+    /// For chunked exterior levels, whether each parallel slot in `{stem}_1.rml` is empty.
+    pub(super) coarse_empty: Option<Vec<bool>>,
+}
+
 pub(super) struct RoomDraw {
     pub(super) placed_count: usize,
     pub(super) drawn: usize,
@@ -46,12 +52,12 @@ pub(super) fn spawn(
     loader: &mut Loader,
     world: Entity,
     rooms: &[(String, Room)],
+    room_models: Vec<RoomModels>,
     ids: &[Option<i32>],
     scene: &SceneLights,
     override_ambient: Option<Vec3>,
     lightmaps: bool,
     lightmap_srgb: bool,
-    chunked: bool,
 ) -> RoomDraw {
     let (mut placed_count, mut drawn, mut ported) = (0usize, 0usize, 0usize);
     let (mut low, mut high) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
@@ -59,7 +65,7 @@ pub(super) fn spawn(
     let mut room_trees = crate::world::room_anim::RoomTrees::default();
     // Each node's entity and place in the level, its parents' composed, for the lamps it is given.
     let mut spawned = Vec::new();
-    for ((room_name, room), &room_id) in rooms.iter().zip(ids) {
+    for (((room_name, room), placed_room), &room_id) in rooms.iter().zip(room_models).zip(ids) {
         let (at, turn) = room.transform();
         let turn = quat(turn);
         let room_matrix = Mat4::from_rotation_translation(turn, Vec3::from_array(at));
@@ -79,21 +85,7 @@ pub(super) fn spawn(
             commands.entity(room_entity).insert(crate::world::rooms::RoomNode(id));
         }
 
-        let models = {
-            let _phase = paragon_assets::profile::phase("room.models() (shim)");
-            room.models()
-        };
-        // In chunked exterior terrain levels (`EC::CExteriorChunk::ReadRmlHeader` 0x005CD970), `<chunk>_0.rml` and
-        // `<chunk>_1.rml` hold parallel 1-to-1 `EnvRoomModelList` arrays; a model present in detail 0 whose detail 1
-        // slot is empty (`ChunkTile::SetDetail` 0x005CCBC0) cross-fades across the 80 m +- 0.5 m tile LOD boundary.
-        let coarse_models = chunked
-            .then(|| {
-                let lower = room_name.to_ascii_lowercase();
-                let stem = lower.strip_suffix("_0.rml")?;
-                let bytes = loader.install.read(&format!("{stem}_1.rml")).ok()?;
-                Some(Room::parse(&bytes).ok()?.models())
-            })
-            .flatten();
+        let RoomModels { models, coarse_empty } = placed_room;
         for (model_index, mut placed) in models.into_iter().enumerate() {
             placed_count += 1;
             // As core's level::InLevel places it, then into Bevy's space: (x, y, z) is (x, z, -y).
@@ -120,10 +112,11 @@ pub(super) fn spawn(
                     ChildOf(room_entity),
                 ))
                 .id();
-            if coarse_models
-                .as_ref()
+            if coarse_empty
+                .as_deref()
                 .and_then(|coarse| coarse.get(model_index))
-                .is_some_and(|coarse| coarse.file.is_empty())
+                .copied()
+                .unwrap_or(false)
             {
                 let centre = placed.bounds_center.unwrap_or_else(|| room.bounds_center());
                 commands
