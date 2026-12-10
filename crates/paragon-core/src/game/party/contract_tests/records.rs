@@ -548,22 +548,28 @@ fn a_creature_leaving_the_pool_loses_its_party_data() {
 
 // The names, the keys, the stored items.
 
-/// When the party is given its hero, the party shall immediately take the hero's name, and the dog's name from
-/// background_defaults' row for the hero's index where there is one. [SetHero 0x00630240, 0x00630347; GetFullNameString
-/// 0x0062ECC0; GetBackgroundDefaultsIndex 0x0071BE90; GetClass 0x0071B010; GetBackground 0x0071AFB0; GetBase
-/// 0x00795A10; 0x0071B059]
+/// When the party is given its hero, the party shall immediately take the hero's first name, and the hero's surname
+/// from background_defaults' `LastName` column (`0x1873D3E9`) for the hero's background index where there is one,
+/// leaving the dog's name untouched. [SetHero 0x00630240, 0x00630347; GetFullNameString 0x0062ECC0;
+/// GetBackgroundDefaultsIndex 0x0071BE90; GetClass 0x0071B010; GetBackground 0x0071AFB0; GetBase 0x00795A10;
+/// 0x0071B059; DAOLib #328]
 #[test]
-fn the_hero_names_the_party_and_its_background_names_the_dog() {
+fn the_hero_names_the_party_and_its_background_sets_the_surname() {
     type Stored = &'static [(i32, crate::world::properties::PropertyValue, f32)];
 
-    use crate::game::party::names::{BACKGROUND_DEFAULTS, DOG_NAME_COLUMN, set_hero};
+    use crate::game::party::names::{BACKGROUND_DEFAULTS, LAST_NAME_COLUMN, set_hero};
     use crate::world::properties::definitions::Row;
     use crate::world::properties::property::Kind;
     use crate::world::properties::{BASE, MODIFIER};
     let table = |row| {
         crate::test_support::Fixture::default()
-            .tables(crate::test_support::TableRows::default().int_hashed(BACKGROUND_DEFAULTS, DOG_NAME_COLUMN, row, 77))
-            .strings(crate::test_support::Strings::default().string(77, "Barkspawn"))
+            .tables(crate::test_support::TableRows::default().int_hashed(
+                BACKGROUND_DEFAULTS,
+                LAST_NAME_COLUMN,
+                row,
+                77,
+            ))
+            .strings(crate::test_support::Strings::default().string(77, "Cousland"))
     };
     let row = |kind, min| Row {
         kind,
@@ -573,7 +579,7 @@ fn the_hero_names_the_party_and_its_background_names_the_dog() {
         regen: 0,
         regen_combat: 0,
     };
-    // (case, race, the property rows given, the values stored (property, value kind, value), the row the dog's name is
+    // (case, race, the property rows given, the values stored (property, value kind, value), the row the surname is
     // read from)
     let cases: [(&str, i32, Vec<(i32, Row)>, Stored, i32); 4] = [
         ("stored bases", 2, vec![], &[(27, BASE, 3.0), (37, BASE, 1.0)], 2_301),
@@ -607,6 +613,7 @@ fn the_hero_names_the_party_and_its_background_names_the_dog() {
     for (case, race, rows, stored, index) in cases {
         let mut w = World::default();
         let hero = w.hero();
+        w.party_state_mut().names.dog = "Barkspawn".into();
         if !rows.is_empty() {
             w.set_property_rows(rows.into_iter().collect());
         }
@@ -620,17 +627,18 @@ fn the_hero_names_the_party_and_its_background_names_the_dog() {
             }
         }
         set_hero(&mut w, &table(index), hero);
-        assert_eq!(w.party_state().names.full(), "Aldric ", "{case}");
-        assert_eq!(w.party_state().names.dog, "Barkspawn", "{case}: row {index}");
+        assert_eq!(w.party_state().names.last, "Cousland", "{case}: row {index}");
+        assert_eq!(w.party_state().names.full(), "Aldric Cousland", "{case}");
+        assert_eq!(w.party_state().names.dog, "Barkspawn", "{case}: dog name untouched");
     }
-    // A row that names no dog keeps the dog's name.
+    // A row that names no surname keeps the previous surname.
     let mut w = World::default();
     let hero = w.hero();
-    w.party_state_mut().names.dog = "Kept".into();
+    w.party_state_mut().names.last = "Kept".into();
     w.creature_data_mut(hero).identity.race = 3;
     w.properties_mut(hero).unwrap().store(27, BASE, 1.0);
     set_hero(&mut w, &table(2_301), hero);
-    assert_eq!(w.party_state().names.dog, "Kept");
+    assert_eq!(w.party_state().names.last, "Kept");
 }
 
 /// When the hold or the run/walk key's message comes, the party shall immediately flip that toggle alone and answer

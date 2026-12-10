@@ -101,8 +101,8 @@ pub enum SelectNameStep {
     /// The event, run at once on the module (`AIMaster::DeliverNow` 0x0064AD80 at 0x00737005).
     DeliverNow(Box<crate::scripting::events::EventData>),
     /// The party's hero set to the creature of that id (`GetCreatureById` 0x005D58C0 at 0x00737016, `CCParty::SetHero`
-    /// 0x00630240 at 0x00737025, core's [`crate::game::party::names::set_hero`]): its first name, and the dog's by its
-    /// background.
+    /// 0x00630240 at 0x00737025, core's [`crate::game::party::names::set_hero`]): its first name, and its surname by
+    /// its background.
     SetHero(u32),
 }
 

@@ -160,8 +160,8 @@ pub(super) fn read_party(
             .collect();
         paragon_core::game::party::approval::restore_approval(f.game.world, &approvals);
         super::restore_party_settings(f.game.world, &save.party);
-        // The party's names (`CCParty::Load` sets the hero through `SetHero` 0x00630240): the hero's first name, the
-        // dog's by its background.
+        // The party's names (`CCParty::SetHero` 0x00630240): refreshed here after the hero's saved stats are restored
+        // so the hero's first name and surname (`LastName` in `background_defaults.gda`) resolve properly (DAOLib #328).
         paragon_core::game::party::names::set_hero(f.game.world, f.game.tables(), hero);
         // The party's tracking is not saved (party +0x414/+0x428/+0x42C): a load recomputes it through the restore's
         // own path. Each creature's restore (0x006BE980) calls SetFollowerState at 0x006BEAA1, and states 1 and 7 reach
