@@ -66,38 +66,39 @@ pub(super) fn read_directory(pending: &PendingArchive, kept: &HashMap<String, Ke
 
 fn read_erf_directory(path: &Path) -> Option<erf::Directory> {
     let file = File::open(path).ok()?;
-    read_erf_directory_from_file(&file)
+    read_erf_directory_from_file(&file).ok()
 }
 
-pub(crate) fn read_erf_directory_from_file(file: &File) -> Option<erf::Directory> {
+pub(crate) fn read_erf_directory_from_file(file: &File) -> io::Result<erf::Directory> {
     let mut head_buf = [0u8; erf::HEADER_SIZE_V22];
     let mut len = 0;
     while len < head_buf.len() {
-        let read = read_some_at(file, len as u64, &mut head_buf[len..]).ok()?;
+        let read = read_some_at(file, len as u64, &mut head_buf[len..])?;
         if read == 0 {
             break;
         }
         len += read;
     }
-    let header = erf::read_header(&head_buf[..len]).ok()?;
-    let dir_size = header.directory_size()?;
+    let invalid = |e| io::Error::new(io::ErrorKind::InvalidData, e);
+    let header = erf::read_header(&head_buf[..len]).map_err(invalid)?;
+    let dir_size = header
+        .directory_size()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid archive directory size"))?;
     let mut dir_buf = vec![0u8; dir_size];
-    read_exact_at(file, 0, &mut dir_buf).ok()?;
-    erf::Directory::read(&dir_buf).ok()
+    read_exact_at(file, 0, &mut dir_buf)?;
+    erf::Directory::read(&dir_buf).map_err(invalid)
 }
 
-fn open_archive_file(path: &Path) -> Option<OpenArchive> {
-    let file = File::open(path).ok()?;
-    let dir = read_erf_directory_from_file(&file)?;
-    let entries = dir.entries.into_iter().map(|e| (e.offset, e.size)).collect();
-    Some(OpenArchive { file, entries })
+fn read_failed(path: &Path, detail: impl std::fmt::Display) -> String {
+    format!("cannot read {}: {detail}", path.display())
 }
 
-fn there_but_unread<T>(path: &Path) -> Result<Option<T>, String> {
-    if !path.exists() {
-        return Ok(None);
+fn optional_file<T>(path: &Path, result: io::Result<T>) -> Result<Option<T>, String> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(read_failed(path, e)),
     }
-    Err(format!("cannot read {}", path.display()))
 }
 
 #[cfg(unix)]
@@ -192,16 +193,12 @@ impl InstallIndex {
             return Ok(None);
         }
         if let Some(path) = self.file_of(copy) {
-            return match File::open(&path) {
-                Ok(mut file) => {
-                    let mut buf = vec![0u8; copy.size as usize];
-                    match file.read_exact(&mut buf) {
-                        Ok(()) => Ok(Some(buf)),
-                        Err(_) => there_but_unread(&path),
-                    }
-                }
-                Err(_) => there_but_unread(&path),
+            let Some(mut file) = optional_file(&path, File::open(&path))? else {
+                return Ok(None);
             };
+            let mut buf = vec![0u8; copy.size as usize];
+            file.read_exact(&mut buf).map_err(|e| read_failed(&path, e))?;
+            return Ok(Some(buf));
         }
 
         let record = &self.archives[copy.archive as usize];
@@ -209,10 +206,7 @@ impl InstallIndex {
             && let Some(copies_dir) = &record.copies
         {
             let path = copies_dir.join(plain_name);
-            return match fs::read(&path) {
-                Ok(bytes) => Ok(Some(bytes)),
-                Err(_) => there_but_unread(&path),
-            };
+            return optional_file(&path, fs::read(&path));
         }
 
         let archive_path = || {
@@ -224,12 +218,13 @@ impl InstallIndex {
             return Ok(None);
         };
         let Some(&(offset, size)) = opened.entries.get(copy.entry as usize) else {
-            return Ok(None);
+            return Err(read_failed(
+                &archive_path(),
+                format_args!("missing archive entry {}", copy.entry),
+            ));
         };
         let mut buf = vec![0u8; size as usize];
-        if read_exact_at(&opened.file, u64::from(offset), &mut buf).is_err() {
-            return there_but_unread(&archive_path());
-        }
+        read_exact_at(&opened.file, u64::from(offset), &mut buf).map_err(|e| read_failed(&archive_path(), e))?;
         Ok(Some(buf))
     }
 
@@ -250,8 +245,17 @@ impl InstallIndex {
 
         // Open and parse directory outside the lock so concurrent reads of different archives overlap.
         let path = path();
-        let Some(opened) = open_archive_file(&path) else {
-            return there_but_unread(&path);
+        let Some(file) = optional_file(&path, File::open(&path))? else {
+            return Ok(None);
+        };
+        let dir = read_erf_directory_from_file(&file).map_err(|e| read_failed(&path, e))?;
+        let opened = OpenArchive {
+            file,
+            entries: dir
+                .entries
+                .into_iter()
+                .map(|entry| (entry.offset, entry.size))
+                .collect(),
         };
         {
             let mut open = self.open.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

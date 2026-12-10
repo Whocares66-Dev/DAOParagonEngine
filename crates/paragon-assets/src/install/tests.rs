@@ -275,6 +275,29 @@ fn read_error_vs_not_found() {
 }
 
 #[test]
+fn an_indexed_archive_reports_short_reads_and_can_reopen_after_failure() {
+    let root = temp_dir("archive-errors");
+    let game = root.join("game");
+    let archive = game.join("packages/core/data/equipment.erf");
+    let bytes = make_erf(erf::Version::V20, 0, &[("equipped.uti", b"payload")]);
+    write(&archive, &bytes);
+    let index = InstallIndex::build(&game, None, None, None).unwrap();
+
+    write(&archive, b"incomplete directory");
+    let error = index.read("equipped.uti").unwrap_err();
+    assert!(error.is_read_error(), "{error}");
+
+    write(&archive, &bytes);
+    assert_eq!(index.read("equipped.uti").unwrap(), b"payload");
+    write(&archive, &bytes[..bytes.len() - 1]);
+    let error = index.read("equipped.uti").unwrap_err();
+    assert!(error.is_read_error(), "{error}");
+
+    drop(index);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn settled_languages_matches_game_rules() {
     let root = temp_dir("langs");
     let game = root.join("game");

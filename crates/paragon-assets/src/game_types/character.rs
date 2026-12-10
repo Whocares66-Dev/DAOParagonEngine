@@ -2,10 +2,10 @@
 //! the trees apr_base names and `character::Resolve` over its template and items, read over `paragon_formats`.
 
 use crate::{Index, Result, profile};
-use paragon_formats::character::{self, Item, Slot};
-use paragon_formats::{anb, gda, gff3, m2da, template};
+use paragon_formats::character::{self, Item};
+use paragon_formats::{anb, gda, gff3, m2da};
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, hash_map::Entry};
 use std::sync::{Arc, Mutex, PoisonError};
 
 // The merged tables by their numbers in m2da_base: the animations (anim_base and its kin), apr_base, bitm_base.
@@ -379,35 +379,15 @@ pub struct Resolved {
     pub tints: [String; 7],
 }
 
-/// The name the resolver is given for ammunition made for a launcher, which has no template.
-const MADE_AMMO: &str = "made ammunition";
-
-struct ItemTemplate {
-    item: Option<Item>,
-    heraldry: i32,
-}
-
-/// The launcher check, the resolver and the heraldry lookup can ask for the same template during one load.
-struct ItemTemplates<'a> {
-    index: &'a Index,
-    loaded: HashMap<String, ItemTemplate>,
-}
-
-impl ItemTemplates<'_> {
-    fn get(&mut self, name: &str) -> Option<&ItemTemplate> {
-        if !self.loaded.contains_key(name) {
-            let bytes = self.index.read(&format!("{name}.uti")).ok()?;
-            let template = template::Template::parse(&bytes).ok()?;
-            self.loaded.insert(
-                name.to_owned(),
-                ItemTemplate {
-                    item: character::item_of(template.file()),
-                    heraldry: template.item().heraldry().map_or(0, i32::from),
-                },
-            );
-        }
-        self.loaded.get(name)
-    }
+fn read_item(index: &Index, name: &str) -> Result<Option<Item>> {
+    let name = format!("{name}.uti");
+    let Some(bytes) = index.read_optional(&name)? else {
+        return Ok(None);
+    };
+    let file = gff3::File::parse(&bytes).map_err(|e| crate::Error(format!("{name}: {e}")))?;
+    character::item_of(&file)
+        .map(Some)
+        .ok_or_else(|| crate::Error(format!("{name}: expected an item template")))
 }
 
 impl Resolved {
@@ -424,9 +404,6 @@ impl Resolved {
         if look.head_morph.contains('\0') || look.equipment.iter().any(|item| item.template.contains('\0')) {
             return Err(super::error("a name with a NUL"));
         }
-        // Core asks for an item by its equipment entry's name, which is its place in `equipment`, as two entries may
-        // share a template and differ (a material scaled, CAppearance::SetSlotFromItem 0x00748DA0 takes the item
-        // object's).
         let creature = character::Template {
             appearance: look.appearance,
             gender: look.gender as u8,
@@ -439,132 +416,111 @@ impl Resolved {
             tattoo_tint: look.tattoo_tint,
             tattoo: look.tattoo,
             head_rows: look.head_rows,
-            equipment: look
-                .equipment
-                .iter()
-                .enumerate()
-                .map(|(at, item)| character::Equipped {
-                    inventory_slot: item.slot,
-                    item: at.to_string(),
-                })
-                .collect(),
+            ..character::Template::default()
         };
         Self::of(index, creature, Some(&look.equipment))
     }
 
-    /// A template's models resolved, its items read from the install and the merged tables (the shim's `ResolvedOf`).
-    /// With `looks`, one for each of the creature's equipment, each entry names its place in `looks`, whose
-    /// template is the item's and whose fields go over it.
     fn of(index: &Index, mut creature: character::Template, looks: Option<&[LookItem]>) -> Result<Self> {
         let tables = super::Tables::of(index);
-        let mut templates = ItemTemplates {
-            index,
-            loaded: HashMap::new(),
-        };
-        let look_of = |item: &str| -> Option<&LookItem> {
-            let looks = looks.filter(|_| item != MADE_AMMO)?;
-            looks.get(item.parse::<usize>().ok()?)
-        };
-        // Made ammunition is an item of a base item alone (CCItem::CCItem in MakeAmmunition 0x006A0750).
-        let can_make_ammo = |look: &LookItem| look.template.is_empty() && look.base_item > 0;
-        let item_of = |item: &str, made_ammo: Option<&Item>, templates: &mut ItemTemplates<'_>| -> Option<Item> {
-            if item == MADE_AMMO {
-                return made_ammo.cloned();
-            }
-            let look = look_of(item);
-            let made = templates
-                .get(look.map_or(item, |look| look.template.as_str()))
-                .and_then(|entry| entry.item.clone());
-            let Some(look) = look else {
-                return made;
+        let mut templates = HashMap::new();
+        let mut equipment = Vec::new();
+        let entries = looks
+            .unwrap_or_default()
+            .iter()
+            .map(|look| (look.slot, look.template.as_str(), Some(look)))
+            .chain(
+                creature
+                    .equipment
+                    .iter()
+                    .map(|entry| (entry.inventory_slot, entry.item.as_str(), None)),
+            );
+        let mut slots = entries.clone().map(|(slot, _, _)| slot);
+        let main = slots.clone().position(|slot| slot == character::INVENTORY_MAIN);
+        let has_ammo = slots.any(|slot| slot == character::INVENTORY_AMMO);
+        let mut launcher = None;
+        for (at, (slot, name, look)) in entries.enumerate() {
+            // Made ammunition has no template (CCItem::CCItem in MakeAmmunition 0x006A0750).
+            let mut item = if name.is_empty() {
+                look.filter(|look| look.base_item > 0).map(|_| Item::default())
+            } else {
+                let cached = match templates.entry(name) {
+                    Entry::Occupied(entry) => entry.into_mut(),
+                    Entry::Vacant(entry) => entry.insert(read_item(index, name)?),
+                };
+                cached.clone()
             };
-            let mut made = made.or_else(|| can_make_ammo(look).then(Item::default))?;
-            if look.base_item > 0 {
-                made.base_item = look.base_item;
+
+            if let (Some(item), Some(look)) = (&mut item, look) {
+                if look.base_item > 0 {
+                    item.base_item = look.base_item;
+                }
+                if look.variation >= 0 {
+                    item.variation = look.variation;
+                }
+                if look.material > 0 {
+                    item.material = look.material;
+                }
+                if look.heraldry >= 0 {
+                    item.heraldry = look.heraldry;
+                }
             }
-            if look.variation >= 0 {
-                made.variation = look.variation;
-            }
-            if look.material > 0 {
-                made.material = look.material;
-            }
-            Some(made)
-        };
-        let number_of = |table: i32, row: i32, column: &str| -> Option<i32> {
-            let merged = tables.worksheet(index, table)?;
-            match cell_of(merged, merged.find_row(row)?, column)? {
-                gda::Cell::Int(n) => Some(n as i32),
-                gda::Cell::Float(f) => Some(f as i32),
-                _ => None,
-            }
-        };
-        // A launcher in hand with nothing in RANGEDAMMO has ammunition made (Equipment::OnItemAdded 0x00797D10): of its
-        // bitm_base Ammo base item, and its variation row's DefaultAmmoVariation, 1 where it has none (MakeAmmunition
-        // 0x006A0750): the quiver on an archer's back.
-        let mut made_ammo = None;
-        let in_slot = |creature: &character::Template, slot: i32| {
-            creature
-                .equipment
-                .iter()
-                .position(|equipped| equipped.inventory_slot == slot)
-        };
-        if let Some(main) = in_slot(&creature, character::INVENTORY_MAIN)
-            && in_slot(&creature, character::INVENTORY_AMMO).is_none()
-            && let Some(launcher) = item_of(&creature.equipment[main].item, made_ammo.as_ref(), &mut templates)
-        {
-            let ammo = number_of(ITEMS, launcher.base_item, "Ammo").unwrap_or(0);
-            if ammo > 0 {
-                let sheet = number_of(ITEMS, launcher.base_item, "Variation_Worksheet");
-                made_ammo = Some(Item {
-                    base_item: ammo,
-                    variation: sheet
-                        .and_then(|sheet| number_of(sheet, launcher.variation, "DefaultAmmoVariation"))
-                        .unwrap_or(1),
-                    ..Item::default()
-                });
-                creature.equipment.push(character::Equipped {
-                    inventory_slot: character::INVENTORY_AMMO,
-                    item: MADE_AMMO.to_owned(),
-                });
+            if let Some(item) = item {
+                if Some(at) == main {
+                    launcher = Some(equipment.len());
+                }
+                equipment.push((slot, item));
             }
         }
-        // A weapon's heraldry (0x00748DA0 copies the item's +0x46C into the appearance's slot): of the entry core took
-        // for the slot, an off-hand item before ammunition (core's EquippedIn).
-        let resolved = character::resolve(
-            &creature,
-            |item| item_of(item, made_ammo.as_ref(), &mut templates),
-            |table| tables.worksheet(index, i32::try_from(table).ok()?),
-        )
-        .ok_or_else(|| super::error("the template's appearance has no row of apr_base"))?;
-        let mut heraldry_of = |slot: Slot| -> i32 {
-            let mut found: Option<&character::Equipped> = None;
-            for equipped in &creature.equipment {
-                if character::slot_of(equipped.inventory_slot) != Some(slot) {
-                    continue;
-                }
-                let name = equipped.item.as_str();
-                let look = look_of(name);
-                let present = if name == MADE_AMMO {
-                    made_ammo.is_some()
-                } else {
-                    templates
-                        .get(look.map_or(name, |look| look.template.as_str()))
-                        .is_some_and(|entry| entry.item.is_some())
-                        || look.is_some_and(can_make_ammo)
-                };
-                if present && (found.is_none() || equipped.inventory_slot == character::INVENTORY_OFFHAND) {
-                    found = Some(equipped);
-                }
-            }
-            let Some(found) = found else { return 0 };
-            let look = look_of(&found.item);
-            if let Some(look) = look.filter(|look| look.heraldry >= 0) {
-                return look.heraldry;
-            }
-            templates
-                .get(look.map_or(found.item.as_str(), |look| look.template.as_str()))
-                .map_or(0, |entry| entry.heraldry)
+
+        let number_of = |table: i32, row: i32, column: &str| -> Result<Option<i32>> {
+            let Some(merged) = tables.read_worksheet(index, table)? else {
+                return Ok(None);
+            };
+            Ok(
+                match merged.find_row(row).and_then(|row| cell_of(merged, row, column)) {
+                    Some(gda::Cell::Int(n)) => Some(n as i32),
+                    Some(gda::Cell::Float(f)) => Some(f as i32),
+                    _ => None,
+                },
+            )
         };
+        // A launcher in hand with nothing in RANGEDAMMO has ammunition made (Equipment::OnItemAdded 0x00797D10).
+        if !has_ammo && let Some(at) = launcher {
+            let launcher = &equipment[at].1;
+            let ammo = number_of(ITEMS, launcher.base_item, "Ammo")?.unwrap_or(0);
+            if ammo > 0 {
+                let variation = match number_of(ITEMS, launcher.base_item, "Variation_Worksheet")? {
+                    Some(sheet) => number_of(sheet, launcher.variation, "DefaultAmmoVariation")?.unwrap_or(1),
+                    None => 1,
+                };
+                equipment.push((
+                    character::INVENTORY_AMMO,
+                    Item {
+                        base_item: ammo,
+                        variation,
+                        ..Item::default()
+                    },
+                ));
+            }
+        }
+        // In a live look, CAppearance::SetSlotFromItem also copies the body tint of the last masked item.
+        if looks.is_some()
+            && let Some((_, item)) = equipment
+                .iter()
+                .filter(|(_, item)| item.body_tint_mask != 0)
+                .max_by_key(|(slot, _)| *slot)
+        {
+            creature.body_tint = item.body_tint;
+            creature.body_tint_mask = item.body_tint_mask;
+        }
+        let resolved = character::resolve_equipment(&creature, &equipment, |table| {
+            let Ok(table) = i32::try_from(table) else {
+                return Ok(None);
+            };
+            tables.read_worksheet(index, table)
+        })?
+        .ok_or_else(|| super::error("the template's appearance has no row of apr_base"))?;
         let head = resolved.head;
         let tints = resolved.tints;
         let pair = |item: &Item| (item.material, item.tint_override);
@@ -612,7 +568,7 @@ impl Resolved {
                     material: weapon.item.material,
                     tint_override: weapon.item.tint_override,
                     slot: weapon.slot as i32,
-                    heraldry: heraldry_of(weapon.slot),
+                    heraldry: weapon.item.heraldry,
                 })
                 .collect(),
         })
@@ -627,6 +583,23 @@ impl Resolved {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_chest_worksheet_reaches_the_resolver() {
+        let Some(game) = std::env::var_os("PARAGON_GAME") else {
+            return;
+        };
+        let cache = std::env::temp_dir().join("paragon-index");
+        let index = Index::build(std::path::Path::new(&game), None, Some(&cache)).unwrap();
+        let alistair = index.read("gen00fl_alistair.utc").unwrap();
+        let file = index.prefix_files("armor_medium_variation").unwrap().remove(0);
+        index.add_virtual_file("issue-525", &file, b"invalid GDA".to_vec());
+        let error = Resolved::resolve(&index, &alistair).unwrap_err();
+        assert!(error.0.contains(&file), "{error}");
+
+        assert!(index.remove_virtual_file("issue-525", &file));
+        assert_eq!(Resolved::resolve(&index, &alistair).unwrap().body[0], "hm_arm_medd");
+    }
 
     #[test]
     fn female_tree_cuts_at_the_last_dot() {

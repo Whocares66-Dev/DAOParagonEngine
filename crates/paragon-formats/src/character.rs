@@ -15,7 +15,7 @@ mod templates;
 #[cfg(test)]
 mod tests;
 
-pub use self::appearance::resolve;
+pub use self::appearance::{resolve, resolve_equipment};
 pub use self::templates::{item_of, template_of};
 
 use crate::effect;
@@ -149,6 +149,7 @@ pub struct Item {
     pub body_tint: i32,
     pub body_tint_mask: i32,
     pub tint_override: i32,
+    pub heraldry: i32,
     /// `PropertiesList`, in its order.
     pub properties: Vec<Property>,
 }

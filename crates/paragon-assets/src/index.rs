@@ -32,7 +32,7 @@ impl ModOverlays {
         self.folders.is_empty() && self.virtual_files.is_empty()
     }
 
-    fn read(&self, lower_name: &str) -> Option<Result<Vec<u8>>> {
+    fn read(&self, lower_name: &str) -> Option<std::result::Result<Vec<u8>, install::ReadFailure>> {
         for vf in self.virtual_files.iter().rev() {
             if vf.name == lower_name {
                 return Some(Ok(vf.bytes.to_vec()));
@@ -40,7 +40,10 @@ impl ModOverlays {
         }
         for folder in self.folders.iter().rev() {
             if let Some(path) = folder.files.get(lower_name) {
-                return Some(std::fs::read(path).map_err(|e| Error(format!("{}: {e}", path.display()))));
+                return Some(
+                    std::fs::read(path)
+                        .map_err(|e| install::ReadFailure::ReadError(format!("{}: {e}", path.display()))),
+                );
             }
         }
         None
@@ -337,6 +340,21 @@ impl Index {
 
     /// The bytes of the copy the game takes (a level's own copies count).
     pub fn read(&self, name: &str) -> Result<Vec<u8>> {
+        self.read_resource(name).map_err(|e| Error(e.to_string()))
+    }
+
+    /// Returns no bytes for an absent resource and a named error for a failed read.
+    pub(crate) fn read_optional(&self, name: &str) -> Result<Option<Vec<u8>>> {
+        match self.read_resource(name) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(install::ReadFailure::NotFound(_)) => Ok(None),
+            Err(install::ReadFailure::ReadError(detail)) => Err(Error(
+                install::ReadFailure::ReadError(format!("{name}: {detail}")).to_string(),
+            )),
+        }
+    }
+
+    fn read_resource(&self, name: &str) -> std::result::Result<Vec<u8>, install::ReadFailure> {
         let _phase = profile::phase("core Index::read");
         if !self.0.has_user_override(name) {
             let overlays = self.2.read().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -346,7 +364,7 @@ impl Index {
                 return res;
             }
         }
-        self.0.read(name).map_err(|e| Error(e.to_string()))
+        self.0.read(name)
     }
 
     /// The bytes of the copy the game takes with no plugin override installed.

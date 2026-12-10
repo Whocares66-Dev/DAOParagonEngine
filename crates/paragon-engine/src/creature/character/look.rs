@@ -1,5 +1,3 @@
-use std::borrow::Cow;
-
 use paragon_assets::{Index, Look, LookItem};
 use paragon_core::animation::character::{build_appearance_model_takes_player_morph, cut_keeps, hero_preset};
 use paragon_formats::template::{AppearanceData, InventoryEntry, Template};
@@ -54,40 +52,6 @@ pub fn saved_look(install: &Index, utc: &str, saved: &paragon_assets::save::Save
     (!equipment.is_empty())
         .then(|| template_look(install, utc, Some(equipment)))
         .flatten()
-}
-
-/// The look with its body tint as the worn items leave it: a worn item whose template has a `BodyTintMask` gives the
-/// creature its `BodyTint` and mask (`CAppearance::SetSlotFromItem` 0x00748DA0 at 0x00748E2C, fields +0x4B4 and +0x4B8
-/// read from the item's GFF at 0x00B1BB00 and 0x00B1BAF4), and the creature's own return when it is taken off
-/// (`ClearInventorySlot` 0x007489C0 at 0x00748A1B): here the look's own are kept for it and the items' put over them
-/// (core's `body_tint_with_items`). An item that cannot be read has none.
-pub(super) fn set_slot_from_item<'a>(install: &Index, look: &'a Look) -> Cow<'a, Look> {
-    let mut file = String::new();
-    let tint = look
-        .equipment
-        .iter()
-        .filter(|item| !item.template.is_empty())
-        .filter_map(|item| {
-            item.template.as_str().clone_into(&mut file);
-            file.push_str(".uti");
-            let bytes = install.read(&file).ok()?;
-            let template = Template::parse(&bytes).ok()?.item();
-            // A missing field has the initial value of zero. The last item with a mask in slot order wins.
-            let mask = template.body_tint_mask().unwrap_or_default();
-            (mask != 0).then(|| (item.slot, template.body_tint().unwrap_or_default(), mask))
-        })
-        .max_by_key(|&(slot, _, _)| slot);
-    if let Some((_, body_tint, body_tint_mask)) = tint
-        && (body_tint, body_tint_mask) != (look.body_tint, look.body_tint_mask)
-    {
-        Cow::Owned(Look {
-            body_tint,
-            body_tint_mask,
-            ..look.clone()
-        })
-    } else {
-        Cow::Borrowed(look)
-    }
 }
 
 /// What a creature wears of `equipment` as the cut that bound it has it (`CreatureData::cut_worn`); none for an object
@@ -188,7 +152,7 @@ pub fn template_look(install: &Index, utc: &str, equipment: Option<Vec<LookItem>
         tattoo: i32::from(look.as_ref().and_then(AppearanceData::tattoo).unwrap_or_default()),
         head_rows,
         equipment: {
-            // When live worn items are supplied (`Some`), the template's item is only a fallback for an unreadable
+            // When live worn items are supplied (`Some`), the template's item is only a fallback for an absent
             // item in the same slot; an empty list means the creature is wearing nothing. When `None` (no live
             // creature), fall back to the template's starting equipment list.
             let mut equipment = match equipment {
@@ -211,8 +175,10 @@ pub fn template_look(install: &Index, utc: &str, equipment: Option<Vec<LookItem>
                         }
                         item.template.as_str().clone_into(&mut file);
                         file.push_str(".uti");
-                        if install.read(&file).is_ok() {
-                            return true;
+                        match install.read(&file) {
+                            Ok(_) => return true,
+                            Err(e) if e.is_read_error() => return true,
+                            Err(_) => {}
                         }
                         let entries = started.get_or_insert_with(|| creature.equip_item_list());
                         let fallback = entries

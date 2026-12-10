@@ -7,7 +7,6 @@ use paragon_core::animation::character::{
 use paragon_core::rendering::model_node::{LodUndrawn, model_file_for_level};
 use paragon_data::tables::Tables;
 
-use super::look::set_slot_from_item;
 use super::morph::{made_head_morph, morph_bytes};
 use super::{CharacterParts, WeaponPart};
 use crate::scripting::install_data::InstallData;
@@ -44,10 +43,14 @@ pub fn lod_file(install: &Index, undrawn: &LodUndrawn, at_lod0: &str, lod: usize
 
 /// The models a creature's template (`.utc`, no extension) is drawn with.
 pub fn assemble(install: &Index, utc: &str) -> Result<CharacterParts, String> {
-    let bytes = install
-        .read(&format!("{utc}.utc"))
-        .map_err(|e| loud(&e, format!("{utc}.utc: {e}")))?;
-    let resolved = Resolved::resolve(install, &bytes).map_err(|e| loud(&e, format!("{utc}: {e}")))?;
+    let bytes = install.read(&format!("{utc}.utc")).map_err(|e| {
+        let message = format!("{utc}.utc: {e}");
+        if e.is_read_error() {
+            bevy::log::error!("{message}");
+        }
+        message
+    })?;
+    let resolved = Resolved::resolve(install, &bytes).map_err(|e| resolution_error(format!("{utc}.utc: {e}")))?;
     Ok(parts_of(install, resolved))
 }
 
@@ -65,13 +68,8 @@ pub fn has_template(install: &Index, utc: &str) -> bool {
     }
 }
 
-/// The message of a failed assembly, logged as an error when it is a file that could not be read (`ReadError`): the
-/// creature then has no look at all, never a quietly partial one (an item's .uti unread left a hero without his
-/// armour).
-fn loud(error: &paragon_assets::Error, message: String) -> String {
-    if error.is_read_error() {
-        bevy::log::error!("{message}");
-    }
+fn resolution_error(message: String) -> String {
+    bevy::log::error!("{message}");
     message
 }
 
@@ -79,8 +77,8 @@ fn loud(error: &paragon_assets::Error, message: String) -> String {
 /// creation). The appearance's slots are set from the worn items (`SetSlotFromItem`, as `OnItemEquipped` calls it,
 /// 0x006C1801) and cleared as an item leaves (`ClearInventorySlot`, as `ClearUnmaskedSlots` calls it, 0x007CD1D7).
 pub fn assemble_look(install: &Index, look: &Look) -> Result<CharacterParts, String> {
-    let look = set_slot_from_item(install, look);
-    let resolved = Resolved::resolve_look(install, &look).map_err(|e| loud(&e, format!("{:?}: {e}", look.as_ref())))?;
+    let resolved = Resolved::resolve_look(install, look)
+        .map_err(|e| resolution_error(format!("appearance {}: {e}", look.appearance)))?;
     Ok(parts_of(install, resolved))
 }
 

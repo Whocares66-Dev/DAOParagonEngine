@@ -29,16 +29,22 @@ fn error(e: impl std::fmt::Display) -> Error {
     Error(e.to_string())
 }
 
-type GdaFile = OnceLock<Option<Arc<gda::Table>>>;
+type GdaFile = OnceLock<crate::Result<Option<Arc<gda::Table>>>>;
+
+struct GdaStore {
+    merged: m2da::Store,
+    // A failure in m2da_base can affect every worksheet. A failed part affects only its own worksheet.
+    failures: HashMap<Option<i32>, Error>,
+}
 
 /// The data tables read of one install, kept on it ([`Index::kept`]): each table file asked for, and the game's table
 /// store (m2da_base and every worksheet it names, merged as `GdaStore::Load` 0x004E0BF0 merges them) built the first
 /// time a merged table is asked for.
 #[derive(Default)]
 pub struct GdaTables {
-    /// Each table file by its name in lower case: the copy the game takes; none where there is none or it is no table.
+    /// Each table file by its name in lower case, including absent files and errors.
     files: Mutex<HashMap<String, Arc<GdaFile>>>,
-    store: OnceLock<m2da::Store>,
+    store: OnceLock<GdaStore>,
 }
 
 pub(crate) type Tables = GdaTables;
@@ -51,6 +57,10 @@ impl GdaTables {
 
     /// A table file by its name ("apr_base.gda", any case), read the first time it is asked for.
     pub fn file(&self, index: &Index, name: &str) -> Option<Arc<gda::Table>> {
+        self.read_file(index, name).ok().flatten()
+    }
+
+    fn read_file(&self, index: &Index, name: &str) -> crate::Result<Option<Arc<gda::Table>>> {
         let key = name.to_ascii_lowercase();
         // Reserve the entry before reading: concurrent callers share one parse, including failures.
         let file = self
@@ -61,27 +71,52 @@ impl GdaTables {
             .or_default()
             .clone();
         file.get_or_init(|| {
-            index
-                .read(name)
-                .ok()
-                .and_then(|bytes| gda::Table::parse(bytes).ok())
-                .map(Arc::new)
+            let Some(bytes) = index.read_optional(name)? else {
+                return Ok(None);
+            };
+            gda::Table::parse(bytes)
+                .map(|table| Some(Arc::new(table)))
+                .map_err(|e| Error(format!("{name}: {e}")))
         })
         .clone()
     }
 
-    /// The table store, built the first time it is asked for from every `.gda` the install lists, in the game's order
-    /// (`ResMan::ListNames`, [`Index::listed_files`]).
-    pub fn store(&self, index: &Index) -> &m2da::Store {
+    fn merged(&self, index: &Index) -> &GdaStore {
         self.store.get_or_init(|| {
             let listing = index.listed_files(".gda").unwrap_or_default();
-            m2da::Store::load(&listing, |name: &str| self.file(index, name))
+            let mut failures = HashMap::new();
+            let merged = m2da::Store::load_with(&listing, |worksheet, name| match self.read_file(index, name) {
+                Ok(table) => table,
+                Err(e) => {
+                    failures.entry(worksheet).or_insert(e);
+                    None
+                }
+            });
+            GdaStore { merged, failures }
         })
+    }
+
+    /// The table store, built from every `.gda` the install lists, in the game's order.
+    pub fn store(&self, index: &Index) -> &m2da::Store {
+        &self.merged(index).merged
     }
 
     /// A merged table by its m2da_base number.
     pub fn worksheet(&self, index: &Index, worksheet: i32) -> Option<&m2da::Merged> {
         self.store(index).find_table(worksheet)
+    }
+
+    /// A worksheet used by appearance assembly, where a skipped part could silently change the model.
+    fn read_worksheet(&self, index: &Index, worksheet: i32) -> crate::Result<Option<&m2da::Merged>> {
+        let store = self.merged(index);
+        if let Some(e) = store
+            .failures
+            .get(&None)
+            .or_else(|| store.failures.get(&Some(worksheet)))
+        {
+            return Err(e.clone());
+        }
+        Ok(store.merged.find_table(worksheet))
     }
 }
 

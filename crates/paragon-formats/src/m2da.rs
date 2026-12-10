@@ -305,12 +305,20 @@ impl Store {
     /// manager's order (`ResMan::ListNames` with no exclusion) and `open`, the copy the game takes of a name in any
     /// case, read as a table (none where there is none or it fails to read). An empty listing builds nothing.
     pub fn load<S: AsRef<str>>(listing: &[S], mut open: impl FnMut(&str) -> Option<Arc<Table>>) -> Self {
+        Self::load_with(listing, |_, name| open(name))
+    }
+
+    /// Like [Self::load], passing the worksheet ID to the opener, or `None` for the table of tables.
+    pub fn load_with<S: AsRef<str>>(
+        listing: &[S],
+        mut open: impl FnMut(Option<i32>, &str) -> Option<Arc<Table>>,
+    ) -> Self {
         let mut store = Self::default();
         if listing.is_empty() {
             return store;
         }
         let mut base = Merged::new(BASE_PREFIX);
-        base.add_matching_parts(listing, &mut open);
+        base.add_matching_parts(listing, &mut |name| open(None, name));
         let worksheet_column = base.find_column(WORKSHEET);
         let id_column = base.find_column(gda::ID);
         store.slots = vec![None; base.row_count()];
@@ -326,6 +334,7 @@ impl Store {
             let Some(id) = base.int_at(slot, id_column) else {
                 continue;
             };
+            let mut open = |name: &str| open(Some(id), name);
             let table = if SINGLE_FILE_IDS.contains(&id) {
                 Self::build(&sheet, &[format!("{sheet}{EXTENSION}")], &mut open)
             } else {

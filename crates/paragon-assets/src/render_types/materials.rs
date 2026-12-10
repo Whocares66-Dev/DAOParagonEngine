@@ -99,7 +99,7 @@ impl Archive {
     /// enciphered or compressed (core's `Archive::Open` and `Readable`).
     fn open(path: &Path) -> Option<Self> {
         let file = File::open(path).ok()?;
-        let directory = read_erf_directory_from_file(&file)?;
+        let directory = read_erf_directory_from_file(&file).ok()?;
         directory.readable().then_some(Self { directory, file })
     }
 

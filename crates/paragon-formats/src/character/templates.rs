@@ -64,6 +64,7 @@ pub fn item_of(uti: &gff3::File<'_>) -> Option<Item> {
         body_tint: whole(&root, "BodyTint"),
         body_tint_mask: whole(&root, "BodyTintMask"),
         tint_override: whole(&root, "TintOverride"),
+        heraldry: root.u8("Heraldry").map_or(0, i32::from),
         properties,
     })
 }

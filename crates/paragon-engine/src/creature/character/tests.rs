@@ -1,4 +1,4 @@
-use paragon_assets::{LookItem, Morph, Resolved};
+use paragon_assets::{Index, LookItem, Morph, Resolved};
 use paragon_core::game::items::{ItemData, ItemTemplate};
 use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::scripting::value::OBJECT_INVALID;
@@ -125,6 +125,68 @@ fn alistair() {
             .any(|w| w.model == "w_lsw_ls03a_0" && w.sheathed == "prop10")
     );
     assert!(parts.head.as_ref().is_some_and(|m| !m.parts.is_empty()));
+}
+
+#[test]
+fn alistair_chest_template_failure_reaches_both_assembly_paths() {
+    const UTC: &str = "gen00fl_alistair";
+    const CHEST: &str = "gen_im_arm_cht_med_spl";
+    let (Some(game), Some(shipped)) = (crate::test_support::game(), crate::test_support::install()) else {
+        return;
+    };
+    let docs = std::env::temp_dir().join(format!("paragon-525-chest-{}", std::process::id()));
+    let overrides = docs.join("packages/core/override");
+    std::fs::create_dir_all(&overrides).unwrap();
+    let chest_file = format!("{CHEST}.uti");
+    let path = overrides.join(&chest_file);
+    let bytes = shipped.read(&chest_file).unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    let live_chest = overrides.join("live_525_chest.uti");
+    std::fs::write(&live_chest, &bytes).unwrap();
+    let install = Index::build(&game, Some(&docs), Some(&std::env::temp_dir().join("paragon-index"))).unwrap();
+    assert_eq!(
+        assemble(&install, UTC).unwrap().skeleton.as_deref(),
+        Some("hm_arm_medd_0")
+    );
+
+    // Keep an indexed override in place while making its stored extent unreadable.
+    std::fs::write(&path, []).unwrap();
+    let mut look = template_look(&install, UTC, None).unwrap();
+    for error in [
+        assemble(&install, UTC).unwrap_err(),
+        assemble_look(&install, &look).unwrap_err(),
+    ] {
+        assert!(error.contains("read error") && error.contains(&chest_file), "{error}");
+    }
+
+    std::fs::write(&live_chest, []).unwrap();
+    let live = vec![LookItem::of_template(4, "live_525_chest")];
+    let live = template_look(&install, UTC, Some(live)).unwrap();
+    let error = assemble_look(&install, &live).unwrap_err();
+    assert!(
+        error.contains("read error") && error.contains("live_525_chest.uti"),
+        "{error}"
+    );
+
+    // A complete read of corrupt bytes is a parse failure with the same resource name.
+    std::fs::write(&path, vec![0; bytes.len()]).unwrap();
+    let error = assemble(&install, UTC).unwrap_err();
+    assert!(error.contains(&chest_file) && !error.contains("read error"), "{error}");
+    let error = assemble_look(&install, &look).unwrap_err();
+    assert!(error.contains(&chest_file) && !error.contains("read error"), "{error}");
+
+    look.equipment = vec![LookItem::of_template(4, "missing_issue_525_chest")];
+    let parts = assemble_look(&install, &look).unwrap();
+    assert_eq!(parts.skeleton.as_deref(), Some("hm_arm_nuda_0"));
+    assert!(!parts.tints.iter().any(|(_, _, slot)| *slot == Some(0)));
+
+    std::fs::write(&path, bytes).unwrap();
+    assert_eq!(
+        assemble(&install, UTC).unwrap().skeleton.as_deref(),
+        Some("hm_arm_medd_0")
+    );
+
+    std::fs::remove_dir_all(docs).unwrap();
 }
 
 #[test]

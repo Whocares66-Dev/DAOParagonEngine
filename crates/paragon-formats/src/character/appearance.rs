@@ -33,9 +33,31 @@ pub fn resolve<'a>(
     mut item_of: impl FnMut(&str) -> Option<Item>,
     mut table_of: impl FnMut(i64) -> Option<&'a m2da::Merged>,
 ) -> Option<Character> {
-    let items = table_of(ITEMS);
-    let appearances = table_of(APPEARANCES);
-    let appearance = row_of(appearances, i64::from(creature.appearance))?;
+    let equipment: Vec<_> = creature
+        .equipment
+        .iter()
+        .filter_map(|entry| item_of(&entry.item).map(|item| (entry.inventory_slot, item)))
+        .collect();
+    let resolved = resolve_equipment(creature, &equipment, |id| {
+        Ok::<_, std::convert::Infallible>(table_of(id))
+    });
+    match resolved {
+        Ok(character) => character,
+        Err(never) => match never {},
+    }
+}
+
+/// Resolves a creature with its already loaded equipment, in inventory list order, and fallible worksheet lookups.
+pub fn resolve_equipment<'a, E>(
+    creature: &Template,
+    equipment: &[(i32, Item)],
+    mut table_of: impl FnMut(i64) -> Result<Option<&'a m2da::Merged>, E>,
+) -> Result<Option<Character>, E> {
+    let items = table_of(ITEMS)?;
+    let appearances = table_of(APPEARANCES)?;
+    let Some(appearance) = row_of(appearances, i64::from(creature.appearance)) else {
+        return Ok(None);
+    };
     let mut context = Context {
         table_of: &mut table_of,
         items,
@@ -44,7 +66,7 @@ pub fn resolve<'a>(
     };
     let mut character = Character {
         head_morph: creature.head_morph.clone(),
-        tints: tints_of(creature, context.table_of),
+        tints: tints_of(creature, context.table_of)?,
         ..Character::default()
     };
     let model_type = text(context.appearances, context.appearance, "ModelType");
@@ -58,19 +80,22 @@ pub fn resolve<'a>(
         character.model = lowercase(text(context.appearances, context.appearance, "ModelName"));
     }
     if character.parts || kind == 'h' {
-        character.prefix = prefix_of(&mut context, creature.gender);
-        character.head = head_of(&mut context, creature, &mut item_of, &character.prefix, character.parts);
+        character.prefix = prefix_of(&mut context, creature.gender)?;
+        character.head = head_of(&mut context, creature, equipment, &character.prefix, character.parts)?;
     }
+    let chest = equipped_in(equipment, Slot::Chest);
     if character.parts {
-        character.body = body_of(&mut context, creature, &mut item_of, &character.prefix);
+        character.body = body_of(&mut context, equipment, chest, &character.prefix)?;
     }
-    character.weapons = weapons_of(&mut context, creature, &mut item_of);
-    character.item_effects = item_effects_of(&mut context, creature, &mut item_of);
-    Some(character)
+    character.weapons = weapons_of(&mut context, equipment, chest, creature.gender)?;
+    character.item_effects = item_effects_of(&mut context, equipment)?;
+    Ok(Some(character))
 }
 
-struct Context<'a, 'b> {
-    table_of: &'b mut dyn FnMut(i64) -> Option<&'a m2da::Merged>,
+type TableLookup<'a, 'b, E> = &'b mut dyn FnMut(i64) -> Result<Option<&'a m2da::Merged>, E>;
+
+struct Context<'a, 'b, E> {
+    table_of: TableLookup<'a, 'b, E>,
     items: Option<&'a m2da::Merged>,
     appearances: Option<&'a m2da::Merged>,
     appearance: Option<usize>,
@@ -143,48 +168,41 @@ fn named(prefix: &str, name: &str) -> String {
     format!("{prefix}_{name}")
 }
 
-fn variation_of<'a>(context: &mut Context<'a, '_>, item: &Item) -> Variation<'a> {
+fn variation_of<'a, E>(context: &mut Context<'a, '_, E>, item: &Item) -> Result<Variation<'a>, E> {
     let base = row_of(context.items, i64::from(item.base_item));
     let sheet = number(context.items, base, "Variation_Worksheet") as i64;
     let worksheet = if base.is_some() && sheet != 0 {
-        (context.table_of)(sheet)
+        (context.table_of)(sheet)?
     } else {
         None
     };
     let row = row_of(worksheet, i64::from(item.variation));
-    Variation { worksheet, row }
+    Ok(Variation { worksheet, row })
 }
 
 /// The prefix of a part's name (`0x00749200`): the first letter of `apr_base`'s `ModelRace`, then the first of its
 /// `ModelGenderOverride` if it has one, else the gender's letter in `gender.gda` (`m`, `f`, `n`; `0x00749020`).
 /// `CAppearance::SetGender` (`0x00747B50`) stores gender as 1 when it is not 1 to 3.
-fn prefix_of(context: &mut Context<'_, '_>, gender: u8) -> String {
+fn prefix_of<E>(context: &mut Context<'_, '_, E>, gender: u8) -> Result<String, E> {
     let gender = if (1..=3).contains(&gender) { gender } else { 1 };
     let race = text(context.appearances, context.appearance, "ModelRace");
     let mut letter = text(context.appearances, context.appearance, "ModelGenderOverride");
     if letter.is_empty() {
-        let genders = (context.table_of)(GENDERS);
+        let genders = (context.table_of)(GENDERS)?;
         letter = text(genders, row_of(genders, i64::from(gender)), "Gender");
     }
     let (Some(r), Some(l)) = (race.chars().next(), letter.chars().next()) else {
-        return String::new();
+        return Ok(String::new());
     };
-    let mut out = String::with_capacity(r.len_utf8() + l.len_utf8());
-    out.push(r);
-    out.push(l);
-    lowercase(out)
+    Ok(lowercase(format!("{r}{l}")))
 }
 
-fn equipped_in(creature: &Template, item_of: &mut dyn FnMut(&str) -> Option<Item>, slot: Slot) -> Option<Item> {
+fn equipped_in(equipment: &[(i32, Item)], slot: Slot) -> Option<&Item> {
     // The off-hand slot is the shield's or the ammunition's (0x007480D0); an off-hand item comes first.
     let mut found = None;
-    for equipped in &creature.equipment {
-        if slot_of(equipped.inventory_slot) != Some(slot) {
-            continue;
-        }
-        let item = item_of(&equipped.item);
-        if item.is_some() && (found.is_none() || equipped.inventory_slot == INVENTORY_OFFHAND) {
-            found = item;
+    for (inventory_slot, item) in equipment {
+        if slot_of(*inventory_slot) == Some(slot) && (found.is_none() || *inventory_slot == INVENTORY_OFFHAND) {
+            found = Some(item);
         }
     }
     found
@@ -193,93 +211,90 @@ fn equipped_in(creature: &Template, item_of: &mut dyn FnMut(&str) -> Option<Item
 /// The chest, gloves and boots (`0x0074B7E0`): each its item's model, or the bare body's (`naked_variation`'s row of
 /// the slot, `0x0074AB40`) where the slot is empty or its variation has no row; Clothing draws the chest alone,
 /// Massive with no boots no boots.
-fn body_of(
-    context: &mut Context<'_, '_>,
-    creature: &Template,
-    item_of: &mut dyn FnMut(&str) -> Option<Item>,
+fn body_of<E>(
+    context: &mut Context<'_, '_, E>,
+    equipment: &[(i32, Item)],
+    chest: Option<&Item>,
     prefix: &str,
-) -> Vec<Part> {
+) -> Result<Vec<Part>, E> {
     let mut body = Vec::new();
-    let mut chest = equipped_in(creature, item_of, Slot::Chest);
-    let chest_base = chest.as_ref().map_or(0, |c| c.base_item);
-    let naked = (context.table_of)(NAKED_VARIATIONS);
-    for slot in [Slot::Chest, Slot::Gloves, Slot::Boots] {
-        if (chest_base == CLOTHING && slot != Slot::Chest) || (chest_base == MASSIVE_NO_BOOTS && slot == Slot::Boots) {
-            continue;
+    let slots = [Slot::Chest, Slot::Gloves, Slot::Boots];
+    let count = match chest.map(|item| item.base_item) {
+        Some(CLOTHING) => 1,
+        Some(MASSIVE_NO_BOOTS) => 2,
+        _ => slots.len(),
+    };
+    for &slot in &slots[..count] {
+        let mut item = if slot == Slot::Chest {
+            chest
+        } else {
+            equipped_in(equipment, slot)
+        };
+        let mut name = String::new();
+        if let Some(worn) = item {
+            let variation = variation_of(context, worn)?;
+            name = name_of(variation.worksheet, variation.row);
         }
-        let item = if slot == Slot::Chest {
-            chest.take()
-        } else {
-            equipped_in(creature, item_of, slot)
-        };
-        let variation = if let Some(it) = item.as_ref() {
-            variation_of(context, it)
-        } else {
-            Variation {
-                worksheet: None,
-                row: None,
-            }
-        };
-        let mut name = name_of(variation.worksheet, variation.row);
-        let bare = name.is_empty();
-        if bare {
+        if name.is_empty() {
+            let naked = (context.table_of)(NAKED_VARIATIONS)?;
             name = name_of(naked, row_of(naked, slot as i64));
+            item = None;
         }
         if !name.is_empty() {
             body.push(Part {
                 slot,
                 model: named(prefix, &name),
-                item: if bare { None } else { item },
+                item: item.cloned(),
             });
         }
     }
-    body
+    Ok(body)
 }
 
 /// The neck and the helmet, and what the helmet leaves (`0x0074B010`). A helmet is drawn only for a humanoid of parts
 /// (`ModelType` starting with `P`).
-fn head_of(
-    context: &mut Context<'_, '_>,
+fn head_of<E>(
+    context: &mut Context<'_, '_, E>,
     creature: &Template,
-    item_of: &mut dyn FnMut(&str) -> Option<Item>,
+    equipment: &[(i32, Item)],
     prefix: &str,
     helmeted: bool,
-) -> Head {
+) -> Result<Head, E> {
     let mut head = Head::default();
     let neck = text(context.appearances, context.appearance, "Neck_Model");
     if !neck.is_empty() {
         head.neck = named(prefix, &lowercase(neck));
     }
-    let mut part_of = |part: usize, worksheet: &str| {
+    let mut part_of = |part: usize, worksheet: &str| -> Result<String, E> {
         let row = creature.head_rows[part];
         let sheet = number(context.appearances, context.appearance, worksheet) as i64;
         let table = if row != NO_ROW && sheet != 0 {
-            (context.table_of)(sheet)
+            (context.table_of)(sheet)?
         } else {
             None
         };
         let name = name_of(table, row_of(table, i64::from(row)));
-        if name.is_empty() { name } else { named(prefix, &name) }
+        Ok(if name.is_empty() { name } else { named(prefix, &name) })
     };
-    head.face_model = part_of(0, "Head_Worksheet");
-    head.eyes_model = part_of(1, "Eyes_Worksheet");
-    head.hair_model = part_of(2, "Hair_Worksheet");
-    head.beard_model = part_of(3, "Beard_Worksheet");
+    head.face_model = part_of(0, "Head_Worksheet")?;
+    head.eyes_model = part_of(1, "Eyes_Worksheet")?;
+    head.hair_model = part_of(2, "Hair_Worksheet")?;
+    head.beard_model = part_of(3, "Beard_Worksheet")?;
 
     let helmet = if helmeted {
-        equipped_in(creature, item_of, Slot::Helmet)
+        equipped_in(equipment, Slot::Helmet)
     } else {
         None
     };
     let Some(helmet) = helmet else {
-        return head;
+        return Ok(head);
     };
-    let variation = variation_of(context, &helmet);
+    let variation = variation_of(context, helmet)?;
     let name = name_of(variation.worksheet, variation.row);
     if !name.is_empty() {
         head.helmet = named(prefix, &name);
     }
-    head.helmet_item = Some(helmet);
+    head.helmet_item = Some(helmet.clone());
     head.hair = false;
     head.full_face = number(variation.worksheet, variation.row, "FullFace") != 0.0;
     if head.full_face {
@@ -287,34 +302,34 @@ fn head_of(
         head.beard = false;
         head.lashes = false;
     }
-    head
+    Ok(head)
 }
 
 /// A weapon's node, from its base type's column naming a row of `weaponparts`.
-fn node_of(context: &mut Context<'_, '_>, base: Option<usize>, column: &str) -> (String, bool) {
-    let parts = (context.table_of)(WEAPON_PARTS);
+fn node_of<E>(context: &mut Context<'_, '_, E>, base: Option<usize>, column: &str) -> Result<(String, bool), E> {
+    let parts = (context.table_of)(WEAPON_PARTS)?;
     let id = number(context.items, base, column) as i64;
     let row = row_of(parts, id);
-    (
+    Ok((
         text(parts, row, "AttachNode"),
         number(parts, row, "WeaponOffset") != 0.0,
-    )
+    ))
 }
 
 /// The weapons and shields (`0x006A6940`, `0x00A66B70`): `"w_"` and the variation's name, hung sheathed from the
 /// right or left hand's `Wear` node and drawn to its `Wield` node.
-fn weapons_of(
-    context: &mut Context<'_, '_>,
-    creature: &Template,
-    item_of: &mut dyn FnMut(&str) -> Option<Item>,
-) -> Vec<Weapon> {
+fn weapons_of<E>(
+    context: &mut Context<'_, '_, E>,
+    equipment: &[(i32, Item)],
+    chest: Option<&Item>,
+    gender: u8,
+) -> Result<Vec<Weapon>, E> {
     let mut weapons = Vec::new();
-    let chest = equipped_in(creature, item_of, Slot::Chest);
     let mut offset = number(context.appearances, context.appearance, "WeaponOffset") as f32;
-    if creature.gender == 2 {
+    if gender == 2 {
         offset *= FEMALE_OFFSET;
     }
-    offset += chest.as_ref().map_or(NO_CHEST_OFFSET, |c| {
+    offset += chest.map_or(NO_CHEST_OFFSET, |c| {
         number(
             context.items,
             row_of(context.items, i64::from(c.base_item)),
@@ -322,18 +337,18 @@ fn weapons_of(
         ) as f32
     });
     for slot in [Slot::Main, Slot::Offhand] {
-        let Some(item) = equipped_in(creature, item_of, slot) else {
+        let Some(item) = equipped_in(equipment, slot) else {
             continue;
         };
-        let variation = variation_of(context, &item);
+        let variation = variation_of(context, item)?;
         let name = name_of(variation.worksheet, variation.row);
         if name.is_empty() {
             continue;
         }
         let base = row_of(context.items, i64::from(item.base_item));
         let right = slot == Slot::Main;
-        let (sheathed, sheathed_offset) = node_of(context, base, if right { "WearR" } else { "WearL" });
-        let (drawn, drawn_offset) = node_of(context, base, if right { "WieldR" } else { "WieldL" });
+        let (sheathed, sheathed_offset) = node_of(context, base, if right { "WearR" } else { "WearL" })?;
+        let (drawn, drawn_offset) = node_of(context, base, if right { "WieldR" } else { "WieldL" })?;
         let mut sum = offset + number(context.items, base, "WeaponOffset") as f32;
         if sum.abs() <= NO_OFFSET {
             sum = 0.0;
@@ -341,7 +356,7 @@ fn weapons_of(
         weapons.push(Weapon {
             slot,
             model: format!("w_{name}"),
-            item,
+            item: item.clone(),
             sheathed,
             drawn,
             offset: sum,
@@ -349,36 +364,32 @@ fn weapons_of(
             drawn_offset,
         });
     }
-    weapons
+    Ok(weapons)
 }
 
-fn tints_of<'a>(creature: &Template, table_of: &mut dyn FnMut(i64) -> Option<&'a m2da::Merged>) -> Tints {
-    let mut file = |table: i64, row: i32, column: &str| {
-        let rows = table_of(table);
-        text(rows, row_of(rows, i64::from(row)), column)
+fn tints_of<E>(creature: &Template, table_of: TableLookup<'_, '_, E>) -> Result<Tints, E> {
+    let mut file = |table: i64, row: i32, column: &str| -> Result<String, E> {
+        let rows = table_of(table)?;
+        Ok(text(rows, row_of(rows, i64::from(row)), column))
     };
-    Tints {
-        skin: file(SKIN_TINTS, creature.skin_tint, "TintFile"),
-        hair: file(HAIR_TINTS, creature.hair_color, "TintFile"),
-        eyes: file(EYE_TINTS, creature.eyes_color, "TintFile"),
-        tattoo: file(TATTOO_TINTS, creature.tattoo_tint, "TintFile"),
-        tattoo_mask: file(HEAD_TINT_MASKS, creature.tattoo, "MaskFile"),
-        body: file(BODY_TINTS, creature.body_tint, "TintFile"),
-        body_mask: file(BODY_TINT_MASKS, creature.body_tint_mask, "MaskFile"),
-    }
+    Ok(Tints {
+        skin: file(SKIN_TINTS, creature.skin_tint, "TintFile")?,
+        hair: file(HAIR_TINTS, creature.hair_color, "TintFile")?,
+        eyes: file(EYE_TINTS, creature.eyes_color, "TintFile")?,
+        tattoo: file(TATTOO_TINTS, creature.tattoo_tint, "TintFile")?,
+        tattoo_mask: file(HEAD_TINT_MASKS, creature.tattoo, "MaskFile")?,
+        body: file(BODY_TINTS, creature.body_tint, "TintFile")?,
+        body_mask: file(BODY_TINT_MASKS, creature.body_tint_mask, "MaskFile")?,
+    })
 }
 
 /// An equipped item's property effects (`0x00759190`, `0x00758FD0`).
-fn item_effects_of(
-    context: &mut Context<'_, '_>,
-    creature: &Template,
-    item_of: &mut dyn FnMut(&str) -> Option<Item>,
-) -> Vec<ItemEffect> {
+fn item_effects_of<E>(context: &mut Context<'_, '_, E>, equipment: &[(i32, Item)]) -> Result<Vec<ItemEffect>, E> {
     let mut found = Vec::new();
-    let properties = (context.table_of)(ITEM_PROPERTIES);
-    let effects = (context.table_of)(EFFECTS);
+    let properties = (context.table_of)(ITEM_PROPERTIES)?;
+    let effects = (context.table_of)(EFFECTS)?;
     let (Some(properties), Some(effects)) = (properties, effects) else {
-        return found;
+        return Ok(found);
     };
     let mut add = |slot: i32, property: i32, vfx: i64| {
         if let Some(row) = i32::try_from(vfx).ok().and_then(|id| effect::row_of(effects, id)) {
@@ -389,10 +400,7 @@ fn item_effects_of(
             });
         }
     };
-    for equipped in &creature.equipment {
-        let Some(item) = item_of(&equipped.item) else {
-            continue;
-        };
+    for &(inventory_slot, ref item) in equipment {
         let suppressed = number(
             context.items,
             row_of(context.items, i64::from(item.base_item)),
@@ -408,15 +416,15 @@ fn item_effects_of(
                 continue;
             }
             if ip_type == EFFECT_PROPERTY {
-                add(equipped.inventory_slot, property.id, vfx);
+                add(inventory_slot, property.id, vfx);
             } else if ip_type == VFX_PROPERTY && !suppressed && property.power >= held.map_or(0, |p| p.power) {
                 held = Some(property);
                 held_vfx = vfx;
             }
         }
         if let Some(held) = held {
-            add(equipped.inventory_slot, held.id, held_vfx);
+            add(inventory_slot, held.id, held_vfx);
         }
     }
-    found
+    Ok(found)
 }
