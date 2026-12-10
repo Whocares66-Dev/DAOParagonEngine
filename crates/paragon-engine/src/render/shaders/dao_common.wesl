@@ -28,11 +28,12 @@ fn half_lambert_squared(n_dot_l: f32) -> f32 {
 
 // n^T M n, with the rows of the red, green and blue matrices in that order.
 // The final row is added directly, matching the original homogeneous normal (n.w == 1).
+// Evaluates the baked root-irradiance quadratic form and decodes once into working linear HDR.
 fn probe_irradiance(m: array<vec4<f32>, 12>, n: vec4<f32>) -> vec3<f32> {
     let red = n.x * m[0] + n.y * m[1] + n.z * m[2] + m[3];
     let green = n.x * m[4] + n.y * m[5] + n.z * m[6] + m[7];
     let blue = n.x * m[8] + n.y * m[9] + n.z * m[10] + m[11];
-    return vec3<f32>(dot(red, n), dot(green, n), dot(blue, n));
+    return authored_to_linear_signed(vec3<f32>(dot(red, n), dot(green, n), dot(blue, n)));
 }
 
 // IEC 61966-2-1 transfer for hardware *Srgb textures and the sRGB display/swapchain boundary.
@@ -62,6 +63,31 @@ fn srgb_to_linear_extended(c: vec3<f32>) -> vec3<f32> {
 // Converts a hardware *Srgb-sampled RGB value (IEC 61966-2-1 linear) into pure γ=2.2 working linear.
 fn iec_to_working_linear(c: vec3<f32>) -> vec3<f32> {
     return srgb_to_linear_extended(iec_linear_to_srgb(c));
+}
+
+// Signed root-irradiance <-> working-linear (γ=2.2) transfers.
+// DAO's lightmapper and lighting rigs author lights, ambient, and SH probes as additive
+// root-irradiance amplitudes e = E^(1/2.2) (the domain baked into lightmaps before decoding).
+// Reconstructing composite incident irradiance E = decode(sum e_i) before linear HDR BRDF shading
+// gives multi-light figures and props radiometric parity with baked lightmaps while keeping
+// surface reflectance, specular, emissive, bloom, and AgX tonemapping in linear HDR.
+fn linear_to_authored_signed(c: vec3<f32>) -> vec3<f32> {
+    let mag = pow(max(abs(c), vec3<f32>(0.0)), vec3<f32>(INV_WORKING_GAMMA));
+    return select(sign(c) * mag, vec3<f32>(0.0), c == vec3<f32>(0.0));
+}
+
+fn authored_to_linear_signed(c: vec3<f32>) -> vec3<f32> {
+    let mag = pow(max(abs(c), vec3<f32>(0.0)), vec3<f32>(WORKING_GAMMA));
+    return select(sign(c) * mag, vec3<f32>(0.0), c == vec3<f32>(0.0));
+}
+
+@if(ENHANCED_RELIEF)
+fn authored_relief(relief: f32) -> f32 {
+    return pow(max(relief, 0.0), INV_WORKING_GAMMA);
+}
+@else
+fn authored_relief(relief: f32) -> f32 {
+    return 1.0;
 }
 
 // The game blends fog in sRGB. The transfer keeps values above white through the blend.

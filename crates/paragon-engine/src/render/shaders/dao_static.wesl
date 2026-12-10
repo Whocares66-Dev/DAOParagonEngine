@@ -45,7 +45,7 @@
 // The sun's shadow maps (smpShadowPartition1 and 2) are read as the game reads them (dao_shadow.wesl),
 // drawn from the figures alone and fitted to them as the game's are (shadow.rs). Not yet: the depth for depth of field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, blinn_phong_light, apply_fog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, iec_to_working_linear};
+import paragon_engine::render::shaders::dao_common::{game_axes, blinn_phong_light, apply_fog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, authored_relief};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_functions::get_tag;
 import bevy_pbr::render::mesh_view_bindings::view;
@@ -180,7 +180,7 @@ fn mesh_lamp(slice: vec3<u32>, i: u32) -> SceneLight {
     return scene_lights[light_indices[slice.x + i]];
 }
 
-// Static3 and SM2 use the geometric normal for their diffuse lighting.
+// Static3 and SM2 use the geometric normal for their diffuse lighting, accumulated in root-irradiance units.
 fn geometric_lamps(light_slice: vec3<u32>, p: vec3<f32>, normal: vec3<f32>, sm2: bool) -> vec3<f32> {
     var diffuse = vec3<f32>(0.0);
     for (var i = 0u; i < light_slice.y; i++) {
@@ -189,7 +189,7 @@ fn geometric_lamps(light_slice: vec3<u32>, p: vec3<f32>, normal: vec3<f32>, sm2:
         let to_light = pos_reach.xyz - p;
         let ndotl = dot(normal, normalize(to_light));
         let brightness = select(saturate(ndotl), half_lambert_squared(ndotl), sm2);
-        diffuse += brightness * lamp_falloff(to_light, pos_reach.w) * light.color.rgb;
+        diffuse += brightness * lamp_falloff(to_light, pos_reach.w) * linear_to_authored_signed(light.color.rgb);
     }
     return diffuse;
 }
@@ -206,7 +206,7 @@ fn geometric_dynamic_lights(p: vec3<f32>, normal: vec3<f32>, sm2: bool, slice: v
         let d = max(length(to_light), 0.001);
         let ndotl = dot(normal, to_light / d);
         let brightness = select(saturate(ndotl), half_lambert_squared(ndotl), sm2);
-        diffuse += brightness * lamp_falloff(to_light, reach) * light.color.rgb;
+        diffuse += brightness * lamp_falloff(to_light, reach) * linear_to_authored_signed(light.color.rgb);
     }
     return diffuse;
 }
@@ -261,18 +261,21 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let model = u32(material.variant.z);
     let sm2 = model == 2u;
     let fast = model == 1u;
+    let ambient_authored = linear_to_authored_signed(material.ambient.rgb);
+    let sun_authored = linear_to_authored_signed(material.sun_color.rgb);
     if (variant == 8u || variant == 9u) {
         // Static3.psh: lightmap, ambient, and the lamps' and sun's diffuse (Static3.vsh's COLOR0) by
         // the lightmap's alpha, times the diffuse texture; the tint is a lerp towards its colour. Static3_Alpha.psh
         // writes the texture's alpha times the opacity, not the opacity.
         let lm_raw = textureSample(lightmap_texture, lightmap_sampler, in.uv_b * instances[idx].lightmap_offset_scale.zw + instances[idx].lightmap_offset_scale.xy);
-        let lm = vec4<f32>(iec_to_working_linear(lm_raw.rgb), lm_raw.a);
+        let lm_srgb = iec_linear_to_srgb(lm_raw.rgb);
         let sun_dot = dot(geometric, -material.sun_direction.xyz);
         let sun_diffuse = select(saturate(sun_dot), half_lambert_squared(sun_dot), sm2);
         let sun_on = select(0.0, 1.0, material.sun_direction.w > 0.0);
-        let vertex = geometric_lamps(light_slice, p, geometric, sm2) + sun_diffuse * material.sun_color.rgb * sun_on;
+        let vertex = geometric_lamps(light_slice, p, geometric, sm2) + sun_diffuse * sun_authored * sun_on;
         let dynamic_diffuse = geometric_dynamic_lights(p, geometric, sm2, dynamic_slice);
-        var lit = (lm.rgb + material.ambient.rgb + dynamic_diffuse + lm.a * vertex) * decal.rgb;
+        let irradiance = srgb_to_linear_extended(lm_srgb + ambient_authored + dynamic_diffuse + lm_raw.a * vertex);
+        var lit = irradiance * decal.rgb;
         lit = mix(lit, material.tint.rgb, material.tint.a);
         let out_alpha = select(material.misc.x, alpha, variant == 9u);
         if ((alpha_blended && out_alpha <= (1.0 / 255.0)) || alpha_test_discard(out_alpha, material.alpha_test)) {
@@ -288,22 +291,23 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let power = mask.a * 255.0 + 1.0;
         var lights = geometric_lamps(light_slice, p, geometric, true);
         if (material.sun_direction.w > 0.0) {
-            lights += half_lambert_squared(dot(geometric, -material.sun_direction.xyz)) * material.sun_color.rgb;
+            lights += half_lambert_squared(dot(geometric, -material.sun_direction.xyz)) * sun_authored;
         }
         let dynamic_diffuse = geometric_dynamic_lights(p, geometric, true, dynamic_slice);
-        var lit: vec3<f32>;
+        var lit_authored: vec3<f32>;
         var emissive = vec3<f32>(0.0);
         if (prop) {
             // Prop1.vsh's COLOR (v1): the ambient and the probe's irradiance, no lightmap, the lights whole.
             let g = vec4<f32>(geometric.x, -geometric.z, geometric.y, 1.0);
             let probe = instance_irradiance(idx, g);
-            lit = lights + material.ambient.rgb + probe + dynamic_diffuse;
+            lit_authored = lights + ambient_authored + probe + dynamic_diffuse;
             emissive = iec_to_working_linear(textureSample(emissive_texture, emissive_sampler, in.uv).rgb);
         } else {
             let lm_raw = textureSample(lightmap_texture, lightmap_sampler, in.uv_b * instances[idx].lightmap_offset_scale.zw + instances[idx].lightmap_offset_scale.xy);
-            let lightmap = vec4<f32>(iec_to_working_linear(lm_raw.rgb), lm_raw.a);
-            lit = lights * lightmap.a + lightmap.rgb + material.ambient.rgb + dynamic_diffuse;
+            let lm_srgb = iec_linear_to_srgb(lm_raw.rgb);
+            lit_authored = lights * lm_raw.a + lm_srgb + ambient_authored + dynamic_diffuse;
         }
+        let lit = srgb_to_linear_extended(lit_authored);
         let rim_edge = 1.0 - dot(geometric, v);
         let rim_start = 1.0 - material.falloff.z;
         let rim_s = saturate((rim_edge - rim_start) / (1.0 - rim_start));
@@ -311,8 +315,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let n_game = game_axes(geometric);
         let v_game = game_axes(v);
         let r_game = 2.0 * dot(n_game, v_game) * n_game - v_game;
-        let cube = iec_to_working_linear(textureSampleBias(reflection_texture, reflection_sampler, r_game, 8.49435329 - log2(power)).rgb) * material.misc.y;
-        let colour_sm2 = lit * decal.rgb + emissive + mask.rgb * cube * rim_sm2 * 1.5;
+        let cube_authored = iec_linear_to_srgb(textureSampleBias(reflection_texture, reflection_sampler, r_game, 8.49435329 - log2(power)).rgb) * material.misc.y * 1.5;
+        let cube = srgb_to_linear_extended(cube_authored);
+        let colour_sm2 = lit * decal.rgb + emissive + mask.rgb * cube * rim_sm2;
         let sm2_alpha = select(alpha, material.misc.x, variant == 0u || variant == 4u || variant == 7u);
         return finish(colour_sm2, to_eye, sm2_alpha, alpha_blended);
     }
@@ -336,7 +341,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let to_light = pos_reach.xyz - p;
         let d = max(length(to_light), 0.001);
         let fall = lamp_falloff(to_light, pos_reach.w);
-        let lit = blinn_phong_light(n, v, to_light / d, light.color.rgb, exponent);
+        let lit = blinn_phong_light(n, v, to_light / d, linear_to_authored_signed(light.color.rgb), exponent);
         diffuse += fall * lit.diffuse;
         // Static1_Fast.psh works out no highlight for the lamps.
         if (!fast) {
@@ -344,7 +349,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
     }
     if (material.sun_direction.w > 0.0) {
-        let lit = blinn_phong_light(n, v, -material.sun_direction.xyz, material.sun_color.rgb, exponent);
+        let lit = blinn_phong_light(n, v, -material.sun_direction.xyz, sun_authored, exponent);
         diffuse += lit.diffuse;
         specular += lit.specular;
     }
@@ -359,7 +364,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
         let d = max(length(to_light), 0.001);
         let fall = lamp_falloff(to_light, reach);
-        let lit = blinn_phong_light(n, v, to_light / d, light.color.rgb, exponent);
+        let lit = blinn_phong_light(n, v, to_light / d, linear_to_authored_signed(light.color.rgb), exponent);
         dynamic_diffuse += fall * lit.diffuse;
         if (!fast) {
             dynamic_specular += fall * lit.specular;
@@ -379,21 +384,21 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // A prop has no lightmap: its lamps and sun count whole, as under a lightmap of alpha 1 and no
     // colour (Prop1.psh adds them to the ambient straight, and its highlight is not lowered).
     let lm_raw = select(textureSample(lightmap_texture, lightmap_sampler, lightmap_uv), vec4<f32>(0.0, 0.0, 0.0, 1.0), prop);
-    let lightmap = vec4<f32>(iec_to_working_linear(lm_raw.rgb), lm_raw.a);
+    let lm_srgb = select(iec_linear_to_srgb(lm_raw.rgb), vec3<f32>(0.0), prop);
     let darken = saturate(material.misc.w) * 0.35 + 0.15;
     let lightmap_kept = darken * (shadow - 1.0) + 1.0;
 
     // The lamps and sun count where the lightmap's alpha says the sun reached; the lightmap itself,
     // and the ambient colour, everywhere.
-    let relief = dao_relief_factor(n, geometric, material.sun_direction.xyz, material.sun_direction.w > 0.0);
-    var ambient = material.ambient.rgb + dynamic_diffuse;
+    let relief = authored_relief(dao_relief_factor(n, geometric, material.sun_direction.xyz, material.sun_direction.w > 0.0));
+    var ambient = ambient_authored + dynamic_diffuse;
     if (prop) {
         // The probe in the game's space: Bevy's (x, y, z) is the game's (x, -z, y). Prop1.vsh works
         // per vertex on the vertex's normal; per pixel on the same normal here.
         let g = vec4<f32>(geometric.x, -geometric.z, geometric.y, 1.0);
         ambient += instance_irradiance(idx, g) * relief;
     }
-    let total_diffuse = diffuse * shadow * lightmap.a + lightmap.rgb * lightmap_kept * relief + ambient;
+    let total_diffuse = srgb_to_linear_extended(diffuse * shadow * lm_raw.a + lm_srgb * lightmap_kept * relief + ambient);
 
     // The rim falloff the vertex shader works out (v4.w) from mml_vFalloffParams.
     let edge = 1.0 - dot(geometric, v);
@@ -408,8 +413,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let v_game = game_axes(v);
     let r_game = 2.0 * dot(n_game, v_game) * n_game - v_game;
     let lod = (1.0 - exponent / 255.0) * 9.0;
-    let reflection = iec_to_working_linear(textureSampleLevel(reflection_texture, reflection_sampler, r_game, lod).rgb) * material.misc.y;
-    let total_specular = (specular * shadow * max(lightmap.a, 0.2) + dynamic_specular) * 3.0 + reflection;
+    let reflection_authored = iec_linear_to_srgb(textureSampleLevel(reflection_texture, reflection_sampler, r_game, lod).rgb) * material.misc.y;
+    let total_specular = srgb_to_linear_extended((specular * shadow * max(lm_raw.a, 0.2) + dynamic_specular) * 3.0 + reflection_authored);
 
     var colour = total_specular * mask.rgb * rim + total_diffuse * decal.rgb;
     if (prop) {

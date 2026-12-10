@@ -42,7 +42,7 @@
 // drawn from the figures alone and fitted to them as the game's are (shadow.rs). Not yet: the depth for depth of
 // field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, apply_fog, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, iec_to_working_linear, lamp_falloff, blinn_phong_light};
+import paragon_engine::render::shaders::dao_common::{game_axes, apply_fog, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, authored_relief, lamp_falloff, blinn_phong_light};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
 import paragon_engine::render::shaders::dao_shadow::{sun_shadow_prefiltered, sun_shadow_to_light};
@@ -218,15 +218,16 @@ fn terrain3(in: VertexOutput, sm2: bool) -> vec4<f32> {
     var sun = vec3<f32>(0.0);
     if (material.sun_direction.w > 0.0) {
         let n_dot_l = dot(n, -material.sun_direction.xyz);
+        let sun_authored = linear_to_authored_signed(material.sun_color.rgb);
         if (sm2) {
-            sun = half_lambert_squared(n_dot_l) * material.sun_color.rgb;
+            sun = half_lambert_squared(n_dot_l) * sun_authored;
         } else {
-            sun = saturate(n_dot_l) * material.sun_color.rgb;
+            sun = saturate(n_dot_l) * sun_authored;
         }
     }
     let lightmap_uv = uv * material.lightmap_offset_scale.zw + material.lightmap_offset_scale.xy;
     let lightmap_raw = textureSample(lightmap_texture, lightmap_sampler, clamped(lightmap_uv, textureDimensions(lightmap_texture)));
-    let lightmap = vec4<f32>(iec_to_working_linear(lightmap_raw.rgb), lightmap_raw.a);
+    let lm_srgb = iec_linear_to_srgb(lightmap_raw.rgb);
     var dynamic_diffuse = vec3<f32>(0.0);
     let dyn_count = dynamic_lights.count.x;
     for (var i = 0u; i < dyn_count; i++) {
@@ -239,16 +240,16 @@ fn terrain3(in: VertexOutput, sm2: bool) -> vec4<f32> {
         let d = max(length(to_light), 0.001);
         let ndotl = dot(n, to_light / d);
         let brightness = select(saturate(ndotl), half_lambert_squared(ndotl), sm2);
-        dynamic_diffuse += brightness * lamp_falloff(to_light, reach) * light.color.rgb;
+        dynamic_diffuse += brightness * lamp_falloff(to_light, reach) * linear_to_authored_signed(light.color.rgb);
     }
-    var lit: vec3<f32>;
+    var lit_authored: vec3<f32>;
     if (sm2) {
-        lit = lightmap.rgb + lightmap.a * sun + dynamic_diffuse;
+        lit_authored = lm_srgb + lightmap_raw.a * sun + dynamic_diffuse;
     } else {
         let shadow = sun_shadow_prefiltered(p, near_cover, near_cover_sampler);
-        lit = lightmap.rgb * mix(1.0, shadow, 0.15) + sun * shadow * lightmap.a + dynamic_diffuse;
+        lit_authored = lm_srgb * mix(1.0, shadow, 0.15) + sun * shadow * lightmap_raw.a + dynamic_diffuse;
     }
-    var colour = lit * albedo;
+    var colour = srgb_to_linear_extended(lit_authored) * albedo;
     colour = apply_fog(colour, view.world_position - p, material.fog_colour, material.fog);
     return vec4<f32>(colour, 1.0);
 }
@@ -290,13 +291,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // The sun, by the lightmap's alpha squared (the shadow taken as 1), and the lightmap's colour; v0 is none (the
     // lights are taken as none), the tint (v1) is added after.
+    let sun_authored = linear_to_authored_signed(material.sun_color.rgb);
     var lit = vec3<f32>(0.0);
     if (material.sun_direction.w > 0.0) {
-        lit += max(dot(n, -material.sun_direction.xyz), 0.0) * material.sun_color.rgb;
+        lit += max(dot(n, -material.sun_direction.xyz), 0.0) * sun_authored;
     }
     let lightmap_uv = uv * material.lightmap_offset_scale.zw + material.lightmap_offset_scale.xy;
     let lightmap_raw = textureSample(lightmap_texture, lightmap_sampler, clamped(lightmap_uv, textureDimensions(lightmap_texture)));
-    let lightmap = vec4<f32>(iec_to_working_linear(lightmap_raw.rgb), lightmap_raw.a); // r3
+    let lm_srgb = iec_linear_to_srgb(lightmap_raw.rgb); // r3
     // Terrain1.psh's Sh: the maps' shadow, none on what faces away from the sun; it lowers the sun's light
     // and the bake by 15 percent of itself (0.15 + 0.35 sat(g_vCameraPosition.w), whose w is 0).
     let back_face = 1.0 - saturate(dot(n, sun_shadow_to_light()) * 10.0);
@@ -323,26 +325,32 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
         let d = max(length(to_light), 0.001);
         let fall = lamp_falloff(to_light, reach);
-        let dl = blinn_phong_light(n, to_eye_unit, to_light / d, light.color.rgb, power);
+        let dl = blinn_phong_light(n, to_eye_unit, to_light / d, linear_to_authored_signed(light.color.rgb), power);
         dynamic_diffuse += fall * dl.diffuse;
         dynamic_specular += fall * dl.specular;
     }
 
-    let lit_shadow = shadow * lightmap.a;
-    let relief = dao_relief_factor(n, geometric, material.sun_direction.xyz, material.sun_direction.w > 0.0);
-    var colour = (lit * lightmap.a * lit_shadow + lightmap.rgb * mix(1.0, shadow, 0.15) * relief + material.ambient.rgb + dynamic_diffuse) * albedo.rgb;
+    let lit_shadow = shadow * lightmap_raw.a;
+    let relief = authored_relief(dao_relief_factor(n, geometric, material.sun_direction.xyz, material.sun_direction.w > 0.0));
+    let irradiance = srgb_to_linear_extended(
+        lit * lightmap_raw.a * lit_shadow
+            + lm_srgb * mix(1.0, shadow, 0.15) * relief
+            + linear_to_authored_signed(material.ambient.rgb)
+            + dynamic_diffuse,
+    );
+    var colour = irradiance * albedo.rgb;
 
     let half_vector = normalize(to_eye_unit - material.sun_direction.xyz);
     let n_dot_l = dot(n, -material.sun_direction.xyz);
-    let lobe = select(0.0, pow(max(dot(n, half_vector), 0.0), power), n_dot_l >= 0.0);
+    let lobe = select(0.0, pow(max(dot(n, half_vector), 0.0), power), n_dot_l >= 0.0 && material.sun_direction.w > 0.0);
     // The probe's cube by the eye reflected about the normal, in the game's axes (Bevy's (x, y, z) is the game's
     // (x, -z, y)), at the lod 9 (1 - power / 255).
     let reflected = 2.0 * dot(n, to_eye_unit) * n - to_eye_unit;
     let cube_lod = 9.0 * (1.0 - power / 255.0);
-    let cube = iec_to_working_linear(textureSampleLevel(reflection_texture, reflection_sampler, game_axes(reflected), cube_lod).rgb);
+    let cube_authored = iec_linear_to_srgb(textureSampleLevel(reflection_texture, reflection_sampler, game_axes(reflected), cube_lod).rgb);
     let fade = 1.0 - saturate((distance(view.world_position, p) - 32.0) * 0.03125); // Terrain2.vsh's o8.w
-    let specular = ((lobe * 3.0 * material.sun_color.rgb + cube) * (lit_shadow * 0.75 + 0.25) + dynamic_specular * 3.0)
-        * (s.rgb * albedo.a) * fade;
+    let specular_in = srgb_to_linear_extended((lobe * 3.0 * sun_authored + cube_authored) * (lit_shadow * 0.75 + 0.25) + dynamic_specular * 3.0);
+    let specular = specular_in * (s.rgb * albedo.a) * fade;
     colour += specular;
 
     colour = apply_fog(colour, view.world_position - p, material.fog_colour, material.fog);

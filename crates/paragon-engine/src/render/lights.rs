@@ -57,8 +57,10 @@ pub(crate) fn uniform_rgba(rgba: Vec4) -> Vec4 {
     uniform_rgb(rgba.truncate()).extend(rgba.w)
 }
 
+/// Decodes a light register after applying DAO's authored scalars (`flicker * intensity * weight`
+/// or `sun_share`) in authored space (`LightState::Fill` 0x0046B504), preserving sign and alpha.
 fn light_colour(rgba: Vec4, factor: f32) -> Vec4 {
-    (uniform_rgb(rgba.truncate()) * factor).extend(rgba.w)
+    uniform_rgb(rgba.truncate() * factor).extend(rgba.w)
 }
 
 pub struct SceneLightsPlugin;

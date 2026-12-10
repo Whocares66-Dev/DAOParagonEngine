@@ -168,11 +168,17 @@ fn light_uniforms_preserve_signed_headroom() {
 }
 
 #[test]
-fn point_light_scales_the_decoded_colour_and_preserves_alpha() {
+fn point_light_decodes_the_authored_scaled_register_and_preserves_alpha() {
     let base = Vec4::new(0.5, 0.25, 2.0, 0.75);
-    let hdr = light_colour(base, 0.5);
-    let expected = (crate::render::frame_space::srgb_to_linear_rgb(base.truncate()) * 0.5).extend(0.75);
-    assert!(hdr.abs_diff_eq(expected, 1e-6));
+    let half = light_colour(base, 0.5);
+    let expected_half = crate::render::frame_space::srgb_to_linear_rgb(base.truncate() * 0.5).extend(0.75);
+    assert!(half.abs_diff_eq(expected_half, 1e-6), "{half:?} != {expected_half:?}");
+
+    let doubled = light_colour(Vec4::new(0.5, 0.5, 0.5, 1.0), 2.0);
+    assert!(
+        (doubled.x - 1.0).abs() < 1e-6,
+        "authored 0.5 at intensity 2.0 equals authored 1.0 (radiance 2^2.2x, not 2x): {doubled:?}"
+    );
 }
 
 #[test]
@@ -442,7 +448,7 @@ fn visible_character_receives_all_reaching_lights_and_clears_departed_lights() {
     assert_eq!(positions, [1.0, 2.0, 4.0, 5.0, 6.0, 3.0, 8.0]);
     assert_eq!(
         params.extra_lights.last().unwrap().color,
-        (uniform_rgb(Vec3::splat(3.0)) * 0.5).extend(1.0),
+        light_colour(Vec3::splat(3.0).extend(1.0), 0.5),
     );
 }
 

@@ -34,7 +34,7 @@
 // Not yet: the branches' fade near the eye (oC0.w), the depth for depth of field
 // (oC1), the billboards' own normals per image (g_amBBNormals), leaf meshes (spt_leafmeshes).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, apply_fog, alpha_test_discard, frame_colour, iec_to_working_linear, lamp_falloff};
+import paragon_engine::render::shaders::dao_common::{game_axes, apply_fog, alpha_test_discard, frame_colour, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, lamp_falloff};
 import bevy_pbr::render::mesh_functions::{get_world_from_local, get_tag, mesh_normal_local_to_world, mesh_tangent_local_to_world};
 @if(PREPASS_PIPELINE)
 import bevy_render::{view::View, globals::Globals};
@@ -438,7 +438,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             discard;
         }
     }
-    let sun = select(vec3<f32>(0.0), material.sun_color.rgb, material.sun_direction.w > 0.0);
+    let sun = select(vec3<f32>(0.0), linear_to_authored_signed(material.sun_color.rgb), material.sun_direction.w > 0.0);
+    let ambient = linear_to_authored_signed(material.color_multiplier.rgb);
     let l = -material.sun_direction.xyz;                                       // g_vLightDir
     // The geometric normal as the vertex shader gives it, whichever side is seen: none of the listings reads
     // the face (no vFace register), so a frond or card seen from behind is lit as from the front.
@@ -457,7 +458,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         shade_normal = n;
         let w = material.color_multiplier.w;
         let scalar = mix(material.billboard_light.x, material.billboard_light.y, material.sun_color.w);
-        lit = material.color_multiplier.rgb + max(dot(n, l), 0.0) * sun * scalar * ((w - 1.0) * 0.6 + 1.0);
+        lit = ambient + max(dot(n, l), 0.0) * sun * scalar * ((w - 1.0) * 0.6 + 1.0);
         kept = 1.0;
     } else if (part == 0u) {
         // spt_branch.psh: the normal map (x y z, * 2 - 1) in the tangent frame (v0, v1, v2), N.L at
@@ -468,7 +469,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let nm = textureSample(normal_texture, normal_sampler, in.uv).xyz * 2.0 - 1.0;
         let n = normalize(nm.x * t + nm.y * b + nm.z * geometric);
         shade_normal = n;
-        lit = material.color_multiplier.rgb + max(dot(n, l), 0.05) * sun;
+        lit = ambient + max(dot(n, l), 0.05) * sun;
         let w = material.color_multiplier.w;
         // The shadow lerped toward lit by minus the geometric normal's N.L (lrp r1.x, -r0.z, 1, r0.x),
         // and what it takes from the darkening again, half of its lack (c21.w).
@@ -486,7 +487,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     } else {
         // spt_fronds.vsh lights per vertex (o2: max(N.L, 0) by g_vLightDiffuse) and
         // spt_leafcards.psh per pixel, both on the geometric normal; the darkening alone.
-        lit = material.color_multiplier.rgb + max(dot(geometric, l), 0.0) * sun;
+        lit = ambient + max(dot(geometric, l), 0.0) * sun;
         // The fronds' shadow is the maps' alone, and takes half its lack from the darkening again.
         var sh = 1.0;
         if (material.receives_sun_shadow != 0u) {
@@ -507,10 +508,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let d = max(length(to_light), 0.001);
         let ndotl = dot(shade_normal, to_light / d);
         let diffuse_term = select(max(ndotl, 0.0), abs(ndotl), two_sided);
-        dynamic_diffuse += diffuse_term * lamp_falloff(to_light, reach) * light.color.rgb;
+        dynamic_diffuse += diffuse_term * lamp_falloff(to_light, reach) * linear_to_authored_signed(light.color.rgb);
     }
     let albedo = iec_to_working_linear(decal.rgb);
-    var colour = frame_colour(albedo * (lit * kept + dynamic_diffuse));
+    let irradiance = srgb_to_linear_extended(lit * kept + dynamic_diffuse);
+    var colour = frame_colour(albedo * irradiance);
     colour = apply_fog(colour, view.world_position - in.world_position, material.fog_colour, material.fog);
     // The branch writes g_fAlphaMultiplier as its alpha (1 but in the faded draw); fronds and cards the texture's by it.
     let alpha = select(decal.a * material.variant.w, material.variant.w, part == 0u);

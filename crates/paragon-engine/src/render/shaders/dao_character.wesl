@@ -69,7 +69,7 @@
 // light in [9]/[11] (g_bShaderControlBooleans[0]),
 // the remote material decal (g_bShaderControlBooleans[4]), the depth for depth of field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, Lit, blinn_phong_light, apply_fog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, dao_relief_factor, dao_calmed_exponent};
+import paragon_engine::render::shaders::dao_common::{game_axes, Lit, blinn_phong_light, apply_fog, lamp_falloff, alpha_test_discard, unpack_dx9_normal, tint_divide, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed, authored_to_linear_signed, authored_relief, dao_relief_factor, dao_calmed_exponent};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_functions::get_tag;
@@ -152,13 +152,17 @@ fn character_light_slice() -> vec2<u32> {
 }
 
 // Read rows directly from the uniform buffer; no 192-byte array argument or uniform pointer.
-// n^T M n, with the rows of the red, green and blue matrices in that order.
+// n^T M n, with the rows of the red, green and blue matrices in that order, in baked root-irradiance units.
 // The final row is added directly, matching the original homogeneous normal (n.w == 1).
-fn probe_irradiance(n: vec4<f32>) -> vec3<f32> {
+fn probe_authored(n: vec4<f32>) -> vec3<f32> {
     let red = n.x * material.irradiance[0] + n.y * material.irradiance[1] + n.z * material.irradiance[2] + material.irradiance[3];
     let green = n.x * material.irradiance[4] + n.y * material.irradiance[5] + n.z * material.irradiance[6] + material.irradiance[7];
     let blue = n.x * material.irradiance[8] + n.y * material.irradiance[9] + n.z * material.irradiance[10] + material.irradiance[11];
     return vec3<f32>(dot(red, n), dot(green, n), dot(blue, n));
+}
+
+fn probe_irradiance(n: vec4<f32>) -> vec3<f32> {
+    return authored_to_linear_signed(probe_authored(n));
 }
 
 // The creature's gore on this mesh (`gore::tag`): x the body's depth, y the face's, 0 for none.
@@ -272,7 +276,7 @@ fn face_lit(p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, to_eye: vec3<f32>, strengt
         let to_light = light.pos_reach.xyz - p;
         let d = max(length(to_light), 0.001);
         let f = lamp_falloff(to_light, light.pos_reach.w);
-        let lit = face_light(p, n, v, to_light / d, light.color.rgb, f, strength, rim_view, m);
+        let lit = face_light(p, n, v, to_light / d, linear_to_authored_signed(light.color.rgb), f, strength, rim_view, m);
         total.diffuse += lit.diffuse;
         total.specular += lit.specular;
     }
@@ -281,12 +285,12 @@ fn face_lit(p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, to_eye: vec3<f32>, strengt
         let to_light = material.dynamic_light[0].xyz - p;
         let d = max(length(to_light), 0.001);
         let f = lamp_falloff(to_light, material.dynamic_light[0].w);
-        let lit = face_light(p, n, v, to_light / d, material.dynamic_light[1].rgb, f, strength, rim_view, m);
+        let lit = face_light(p, n, v, to_light / d, linear_to_authored_signed(material.dynamic_light[1].rgb), f, strength, rim_view, m);
         total.diffuse += lit.diffuse;
         total.specular += lit.specular;
     }
     if (material.sun_direction.w > 0.0) {
-        let lit = face_light(p, n, v, -material.sun_direction.xyz, material.sun_color.rgb, 1.0, strength, rim_view, m);
+        let lit = face_light(p, n, v, -material.sun_direction.xyz, linear_to_authored_signed(material.sun_color.rgb), 1.0, strength, rim_view, m);
         total.diffuse += lit.diffuse;
         total.specular += lit.specular;
     }
@@ -321,9 +325,9 @@ fn hair(in: VertexOutput) -> vec4<f32> {
     let tangent = select(across, normalize(given), dot(given, given) > 1e-8);
     let shifted = n * (packed.r * 0.4 - 0.2) + tangent;
     let strand = select(tangent, normalize(shifted), dot(shifted, shifted) > 1e-8);
-    var diffuse = vec3<f32>(0.0);
-    var first = vec3<f32>(0.0);
-    var second = vec3<f32>(0.0);
+    var diffuse_authored = vec3<f32>(0.0);
+    var first_authored = vec3<f32>(0.0);
+    var second_authored = vec3<f32>(0.0);
     let light_slice = character_light_slice();
     for (var i = 0u; i < light_slice.y; i++) {
         let light = character_lights[light_slice.x + i];
@@ -331,24 +335,26 @@ fn hair(in: VertexOutput) -> vec4<f32> {
         let d = max(length(to_light), 0.001);
         let l = to_light / d;
         let fall = lamp_falloff(to_light, light.pos_reach.w);
-        let colour = light.color.rgb;
+        let colour = linear_to_authored_signed(light.color.rgb);
         let along = dot(strand, normalize(v + l));
         let s = sqrt(max(1.0 - along * along, 1e-6));
-        diffuse += fall * max(dot(n, l) * 0.75 + 0.25, 0.0) * colour;
-        first += fall * pow(s, 8.0 * material.hair.y) * colour;
-        second += fall * pow(s, material.hair.z) * colour;
+        diffuse_authored += fall * max(dot(n, l) * 0.75 + 0.25, 0.0) * colour;
+        first_authored += fall * pow(s, 8.0 * material.hair.y) * colour;
+        second_authored += fall * pow(s, material.hair.z) * colour;
     }
     if (material.sun_direction.w > 0.0) {
         let l = -material.sun_direction.xyz;
-        let colour = material.sun_color.rgb;
+        let colour = linear_to_authored_signed(material.sun_color.rgb);
         let along = dot(strand, normalize(v + l));
         let s = sqrt(max(1.0 - along * along, 1e-6));
-        diffuse += max(dot(n, l) * 0.75 + 0.25, 0.0) * colour;
-        first += pow(s, 8.0 * material.hair.y) * colour;
-        second += pow(s, material.hair.z) * colour;
+        diffuse_authored += max(dot(n, l) * 0.75 + 0.25, 0.0) * colour;
+        first_authored += pow(s, 8.0 * material.hair.y) * colour;
+        second_authored += pow(s, material.hair.z) * colour;
     }
     let g = vec4<f32>(n.x, -n.z, n.y, 1.0);
-    let ambient = probe_irradiance(g) + material.ambient.rgb;
+    let irradiance = srgb_to_linear_extended(diffuse_authored + probe_authored(g) + linear_to_authored_signed(material.ambient.rgb));
+    let first = srgb_to_linear_extended(first_authored);
+    let second = srgb_to_linear_extended(second_authored);
     let tm = material.tint_mask;
     let noise = textureSample(noise_texture, noise_sampler, in.uv * material.hair.w).r;
     let green = packed.g;
@@ -363,7 +369,7 @@ fn hair(in: VertexOutput) -> vec4<f32> {
     ));
     // The packed alpha and primary highlight strength are authored as sRGB intensities.
     let specular = srgb_to_linear_extended(vec3<f32>(packed.a, material.hair.x, 0.0));
-    var colour = (diffuse + ambient) * diffuse_of + specular.x * (first * specular.y + second * highlight_of);
+    var colour = irradiance * diffuse_of + specular.x * (first * specular.y + second * highlight_of);
     colour = tint_divide(colour, material.tint);
     colour = remote(colour, n, v, in.uv);
     colour = apply_fog(colour, to_eye, material.fog_colour, material.fog);
@@ -390,9 +396,13 @@ fn remote(colour: vec3<f32>, n: vec3<f32>, v: vec3<f32>, uv: vec2<f32>) -> vec3<
 
 // The probe's irradiance (Eye0.vsh's COLOR, as Char1.vsh's but with no rim raise) on the vertex's normal, in the
 // game's space, plus the area's ambient (g_vLightParams[4]).
-fn probe_ambient(geometric: vec3<f32>) -> vec3<f32> {
+fn probe_ambient_authored(geometric: vec3<f32>) -> vec3<f32> {
     let g = vec4<f32>(geometric.x, -geometric.z, geometric.y, 1.0);
-    return probe_irradiance(g) + material.ambient.rgb;
+    return probe_authored(g) + linear_to_authored_signed(material.ambient.rgb);
+}
+
+fn probe_ambient(geometric: vec3<f32>) -> vec3<f32> {
+    return srgb_to_linear_extended(probe_ambient_authored(geometric));
 }
 
 // Eye.mat's Default semantic (variant 6): Eye0.vsh with Eye0.psh (DAOElgaraShaders listings, eye0.vsh.asm and
@@ -417,17 +427,17 @@ fn eye(in: VertexOutput) -> vec4<f32> {
     let cm = textureSample(specular_texture, specular_sampler, in.uv).ag * 2.0 - 1.0;
     let cornea = normalize(cm.x * t + cm.y * b + sqrt(max(1.0 - dot(cm, cm), 0.0)) * geometric);
 
-    var diffuse = vec3<f32>(0.0);
+    var diffuse_authored = vec3<f32>(0.0);
     let light_slice = character_light_slice();
     for (var i = 0u; i < light_slice.y; i++) {
         let light = character_lights[light_slice.x + i];
         let to_light = light.pos_reach.xyz - p;
         let d = max(length(to_light), 0.001);
         let f = lamp_falloff(to_light, light.pos_reach.w);
-        diffuse += f * max(dot(n, to_light / d), 0.0) * light.color.rgb;
+        diffuse_authored += f * max(dot(n, to_light / d), 0.0) * linear_to_authored_signed(light.color.rgb);
     }
     if (material.sun_direction.w > 0.0) {
-        diffuse += max(dot(n, -material.sun_direction.xyz), 0.0) * material.sun_color.rgb;
+        diffuse_authored += max(dot(n, -material.sun_direction.xyz), 0.0) * linear_to_authored_signed(material.sun_color.rgb);
     }
 
     let decal = textureSample(decal_texture, decal_sampler, in.uv);
@@ -442,7 +452,8 @@ fn eye(in: VertexOutput) -> vec4<f32> {
     let fade = 1.0 - near * near * near * near;
     let sclera = pow(max(dot(n, v), 0.0), e.z) * (1.0 - decal.a) * e.w;
     let shine = pow(max(dot(cornea, v), 0.0), e.x) * decal.a * e.y;
-    let colour = colour_of * (diffuse + probe_ambient(geometric)) + (sclera + shine) * fade;
+    let irradiance = srgb_to_linear_extended(diffuse_authored + probe_ambient_authored(geometric));
+    let colour = colour_of * irradiance + (sclera + shine) * fade;
     return vec4<f32>(remote(colour, geometric, v, in.uv), saturate(material.misc.x));
 }
 
@@ -475,17 +486,17 @@ fn hair2(in: VertexOutput) -> vec4<f32> {
     let v = normalize(to_eye);
     let n = normalize(in.world_normal);
     let packed = textureSample(decal_texture, decal_sampler, in.uv);
-    var lit = vec3<f32>(0.0);
+    var lit_authored = vec3<f32>(0.0);
     let light_slice = character_light_slice();
     for (var i = 0u; i < light_slice.y; i++) {
         let light = character_lights[light_slice.x + i];
         let to_light = light.pos_reach.xyz - p;
         let d = max(length(to_light), 0.001);
         let f = lamp_falloff(to_light, light.pos_reach.w);
-        lit += f * max(dot(n, to_light / d) * 0.75 + 0.25, 0.0) * light.color.rgb;
+        lit_authored += f * max(dot(n, to_light / d) * 0.75 + 0.25, 0.0) * linear_to_authored_signed(light.color.rgb);
     }
     if (material.sun_direction.w > 0.0) {
-        lit += max(dot(n, -material.sun_direction.xyz) * 0.75 + 0.25, 0.0) * material.sun_color.rgb;
+        lit_authored += max(dot(n, -material.sun_direction.xyz) * 0.75 + 0.25, 0.0) * linear_to_authored_signed(material.sun_color.rgb);
     }
     let tm = material.tint_mask;
     let noise = textureSample(noise_texture, noise_sampler, in.uv * material.hair.w).r;
@@ -495,7 +506,8 @@ fn hair2(in: VertexOutput) -> vec4<f32> {
         vec3<f32>(0.0),
     ));
     // Hair2 has diffuse and ambient lighting only.
-    var colour = colour_of * (lit + probe_ambient(n));
+    let irradiance = srgb_to_linear_extended(lit_authored + probe_ambient_authored(n));
+    var colour = colour_of * irradiance;
     colour = tint_divide(colour, material.tint);
     colour = remote(colour, n, v, in.uv);
     colour = apply_fog(colour, to_eye, material.fog_colour, material.fog);
@@ -576,7 +588,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let to_light = light.pos_reach.xyz - p;
         let d = max(length(to_light), 0.001);
         let fall = lamp_falloff(to_light, light.pos_reach.w);
-        let lit = blinn_phong_light(n, v, to_light / d, light.color.rgb, exponent);
+        let lit = blinn_phong_light(n, v, to_light / d, linear_to_authored_signed(light.color.rgb), exponent);
         diffuse += fall * lit.diffuse;
         specular += fall * lit.specular;
     }
@@ -585,12 +597,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let to_light = material.dynamic_light[0].xyz - p;
         let d = max(length(to_light), 0.001);
         let fall = lamp_falloff(to_light, material.dynamic_light[0].w);
-        let lit = blinn_phong_light(n, v, to_light / d, material.dynamic_light[1].rgb, exponent);
+        let lit = blinn_phong_light(n, v, to_light / d, linear_to_authored_signed(material.dynamic_light[1].rgb), exponent);
         diffuse += fall * lit.diffuse;
         specular += fall * lit.specular;
     }
     if (material.sun_direction.w > 0.0) {
-        let lit = blinn_phong_light(n, v, -material.sun_direction.xyz, material.sun_color.rgb, exponent);
+        let lit = blinn_phong_light(n, v, -material.sun_direction.xyz, linear_to_authored_signed(material.sun_color.rgb), exponent);
         diffuse += lit.diffuse;
         specular += lit.specular;
     }
@@ -599,11 +611,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // game's space: Bevy's (x, y, z) is the game's (x, -z, y).
     let edge = 1.0 - dot(geometric, v);
     let g = vec4<f32>(geometric.x, -geometric.z, geometric.y, 1.0);
-    let probe = probe_irradiance(g);
+    let probe = probe_authored(g);
     let char_relief_raw = dao_relief_factor(n, geometric, vec3<f32>(0.0), false);
     let char_relief = select(char_relief_raw, mix(1.0, char_relief_raw, 0.5), face);
     let raise = rim(edge, material.falloff.x) * material.falloff.y * material.misc.w;
-    let ambient = probe * (1.0 + raise) * char_relief + material.ambient.rgb;
+    let ambient_authored = probe * (1.0 + raise) * authored_relief(char_relief) + linear_to_authored_signed(material.ambient.rgb);
     let falloff = rim(edge, material.falloff.z) * material.falloff.w;
 
     let decal = textureSample(decal_texture, decal_sampler, in.uv);
@@ -688,9 +700,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let v_game = game_axes(v);
     let r_game = 2.0 * dot(n_game, v_game) * n_game - v_game;
     let lod = (1.0 - exponent / 255.0) * 9.0;
-    let reflection = iec_to_working_linear(textureSampleLevel(reflection_texture, reflection_sampler, r_game, lod).rgb) * material.misc.y;
-    let total_specular = specular * 3.0 + reflection;
-    var colour = (ambient + diffuse) * colour_of + total_specular * highlight_of * falloff;
+    let reflection_authored = iec_linear_to_srgb(textureSampleLevel(reflection_texture, reflection_sampler, r_game, lod).rgb) * material.misc.y;
+    let total_specular = srgb_to_linear_extended(specular * 3.0 + reflection_authored);
+    let irradiance = srgb_to_linear_extended(ambient_authored + diffuse);
+    var colour = irradiance * colour_of + total_specular * highlight_of * falloff;
     if (face) {
         // Face0.psh: the baked diffuse's alpha is the highlight's strength (convert.rs).
         // The roughness (lines 154-163): each emotion mask's channel and the tint mask's red (the lips) give their
@@ -701,7 +714,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let rest = 1.0 - saturate(red + dot(mask0, vec4<f32>(1.0)) + dot(mask1, vec4<f32>(1.0)));
         let roughness = saturate(dot(mask0, se[0]) + dot(mask1, se[1]) + red * se[2].x + rest * se[2].y);
         let f = face_lit(p, n, v, to_eye, decal.a * material.face.y, roughness);
-        colour = (ambient + f.diffuse) * colour_of + f.specular;
+        let face_irradiance = srgb_to_linear_extended(ambient_authored + f.diffuse);
+        colour = face_irradiance * colour_of + srgb_to_linear_extended(f.specular);
     }
 
     // The `em` variants and Weapon1 (variant.w 1): smpEmissiveMask's rgb added as light to the diffuse term, before the

@@ -102,7 +102,8 @@ mod tests {
         assert!(hair.contains("srgb_to_linear_extended(vec3<f32>(packed.a, material.hair.x, 0.0))"));
         assert!(hair.contains("specular.x * (first * specular.y + second * highlight_of)"));
         let hair2 = crate::render::shader_fn_body(shader, "hair2");
-        assert!(hair2.contains("colour_of * (lit + probe_ambient(n))"));
+        assert!(hair2.contains("let irradiance = srgb_to_linear_extended(lit_authored + probe_ambient_authored(n));"));
+        assert!(hair2.contains("var colour = colour_of * irradiance;"));
         assert!(!hair2.contains("material.hair.x") && !hair2.contains("packed.a"));
 
         let highlight = srgb_to_linear_rgb(Vec3::new(0.4, 0.2, 0.1));
@@ -112,5 +113,201 @@ mod tests {
         assert!(result.abs_diff_eq(expected, 1e-5), "{result}");
         assert!(result.x > result.y && result.y > result.z);
         assert!(result.max_element() < (0.5 * (Vec3::splat(0.25) + highlight)).min_element());
+    }
+
+    #[test]
+    fn multi_light_figure_and_prop_irradiance_matches_baked_lightmap_and_preserves_hdr_headroom() {
+        let decode_signed = |c: Vec3| srgb_to_linear_rgb(c);
+        let to_authored_signed = |c: Vec3| {
+            c.map(|v| {
+                if v == 0.0 {
+                    0.0
+                } else {
+                    v.abs().powf(1.0 / WORKING_GAMMA).copysign(v)
+                }
+            })
+        };
+
+        // Signed negative/zero round-trip matches WGSL `linear_to_authored_signed` / `authored_to_linear_signed`.
+        for authored in [Vec3::new(-2.0, -0.0, 2.0), Vec3::new(-0.35, 0.0, 1.25)] {
+            let gpu_linear = decode_signed(authored);
+            let recovered = to_authored_signed(gpu_linear);
+            assert!(recovered.abs_diff_eq(authored, 1e-6), "{recovered:?}");
+        }
+
+        // Single-light equivalence: 1 light at weight w produces the exact same linear radiance
+        // as decoding `w * c_authored` and multiplying linear albedo.
+        let albedo = decode_signed(Vec3::new(0.55, 0.35, 0.52));
+        let single_light_gpu = decode_signed(Vec3::new(0.60, 0.45, 0.30));
+        let single_irradiance = decode_signed((0.75 * to_authored_signed(single_light_gpu)).max(Vec3::ZERO));
+        assert!((single_irradiance * albedo).abs_diff_eq(decode_signed(Vec3::new(0.45, 0.3375, 0.225)) * albedo, 1e-6));
+
+        // Multi-light parity (`lak303d` apprentice quarters rig: warm key + two cool blue fills + SH probe):
+        // a figure or prop lit by decomposed sources receives the exact same linear irradiance as a
+        // wall lightmap baked from those same sources, avoiding the ~3x convex sum shortfall and
+        // preserving the cool blue fill balance (`B > G` on the purple Apprentice Robes).
+        let probe_authored = Vec3::new(0.115, 0.099, 0.060);
+        let fill_key_gpu = decode_signed(Vec3::new(0.35, 0.215, 0.135));
+        let fill_cool_a_gpu = decode_signed(Vec3::new(0.20, 0.22, 0.26));
+        let fill_cool_b_gpu = decode_signed(Vec3::new(0.18, 0.21, 0.22));
+        let composite_authored = probe_authored
+            + 0.45 * to_authored_signed(fill_key_gpu)
+            + 0.35 * to_authored_signed(fill_cool_a_gpu)
+            + 0.25 * to_authored_signed(fill_cool_b_gpu);
+        let figure_irradiance = decode_signed(composite_authored.max(Vec3::ZERO));
+        let baked_lightmap_irradiance = decode_signed(composite_authored);
+        assert!(
+            figure_irradiance.abs_diff_eq(baked_lightmap_irradiance, 1e-6),
+            "figure {figure_irradiance} vs lightmap {baked_lightmap_irradiance}"
+        );
+        let naive_linear_sum =
+            decode_signed(probe_authored) + 0.45 * fill_key_gpu + 0.35 * fill_cool_a_gpu + 0.25 * fill_cool_b_gpu;
+        assert!(
+            figure_irradiance.x > naive_linear_sum.x * 1.75
+                && figure_irradiance.y > naive_linear_sum.y * 2.0
+                && figure_irradiance.z > naive_linear_sum.z * 1.55,
+            "reconstructed {figure_irradiance} must eliminate multi-light linear deficit vs {naive_linear_sum}"
+        );
+        // For k = 4 equal root-irradiance sources, naive term-by-term decoding loses exactly k^1.2 (~5.28x).
+        let equal_term = decode_signed(Vec3::splat(0.20));
+        let reconstructed_four = decode_signed(Vec3::splat(0.80));
+        assert!(((reconstructed_four.x / (4.0 * equal_term.x)) - 4.0_f32.powf(WORKING_GAMMA - 1.0)).abs() < 1e-5);
+        let lit_robe_srgb = encode_working(figure_irradiance * albedo);
+        assert!(
+            lit_robe_srgb.z > lit_robe_srgb.y,
+            "cool blue fill lights must preserve purple robe B > G: {lit_robe_srgb}"
+        );
+
+        // HDR headroom: bright portrait / outdoor rigs (`sum > 1.0`) retain full linear HDR radiance > 1.0.
+        let hdr_key = decode_signed(Vec3::new(1.25, 1.10, 1.00));
+        let hdr_fill = decode_signed(Vec3::new(0.60, 0.40, 0.30));
+        let hdr_irradiance = decode_signed(0.9 * to_authored_signed(hdr_key) + 0.6 * to_authored_signed(hdr_fill));
+        assert!(
+            hdr_irradiance.min_element() > 1.15 && hdr_irradiance.x > 2.3,
+            "HDR headroom preserved: {hdr_irradiance}"
+        );
+    }
+
+    #[test]
+    fn all_lit_surface_shaders_link_and_lower_to_spirv_and_metal_msl() {
+        use bevy::asset::Assets;
+        use bevy::shader::{Shader, ShaderCache, ShaderCacheSource, ShaderDefVal};
+
+        let mut cache = ShaderCache::new((), |_, source, _| match source {
+            ShaderCacheSource::Wgsl(wgsl) => Ok(wgsl),
+            _ => panic!("expected WGSL"),
+        });
+        let mut shaders = Assets::<Shader>::default();
+        for (path, source) in [
+            (
+                "embedded://bevy_pbr/render/forward_io.wesl",
+                r#"struct VertexOutput {
+                    @builtin(position) position: vec4<f32>,
+                    @location(0) world_position: vec4<f32>,
+                    @location(1) world_normal: vec3<f32>,
+                    @location(2) uv: vec2<f32>,
+                    @location(3) uv_b: vec2<f32>,
+                    @location(4) world_tangent: vec4<f32>,
+                    @location(6) @interpolate(flat) instance_index: u32,
+                };"#,
+            ),
+            (
+                "embedded://bevy_pbr/render/mesh_functions.wesl",
+                r#"fn get_tag(instance: u32) -> u32 { return instance; }
+                   fn get_world_from_local(instance: u32) -> mat4x4<f32> { return mat4x4<f32>(); }
+                   fn mesh_normal_local_to_world(n: vec3<f32>, instance: u32) -> vec3<f32> { return n; }
+                   fn mesh_tangent_local_to_world(m: mat4x4<f32>, t: vec4<f32>, instance: u32) -> vec4<f32> { return t; }"#,
+            ),
+            (
+                "embedded://bevy_pbr/render/mesh_view_bindings.wesl",
+                r#"struct View {
+                       world_position: vec3<f32>,
+                       view_from_world: mat4x4<f32>,
+                       world_from_view: mat4x4<f32>,
+                       clip_from_world: mat4x4<f32>,
+                   };
+                   struct Globals { time: f32 };
+                   @group(0) @binding(0) var<uniform> view: View;
+                   @group(0) @binding(1) var<uniform> lights: vec4<f32>;
+                   @group(0) @binding(2) var<uniform> globals: Globals;"#,
+            ),
+            (
+                "embedded://paragon_engine/render/shaders/dao_shadow.wesl",
+                r#"fn sun_shadow_taps(p: vec3<f32>, fast: bool) -> f32 { return 1.0; }
+                   fn sun_shadow_prefiltered(p: vec3<f32>, t: texture_2d<f32>, s: sampler) -> f32 { return 1.0; }
+                   fn sun_shadow_to_light() -> vec3<f32> { return vec3<f32>(0.0, 1.0, 0.0); }"#,
+            ),
+            (
+                "embedded://paragon_engine/render/shaders/dao_common.wesl",
+                include_str!("shaders/dao_common.wesl"),
+            ),
+        ] {
+            let shader = Shader::from_wesl(source, path);
+            cache.set_shader(shaders.add(shader.clone()).id(), shader);
+        }
+
+        let msl_options = naga::back::msl::Options {
+            lang_version: (2, 1),
+            ..Default::default()
+        };
+        for flag in [false, true] {
+            for (path, source, expected_entries) in [
+                (
+                    "embedded://paragon_engine/render/shaders/dao_character.wesl",
+                    include_str!("shaders/dao_character.wesl"),
+                    1usize,
+                ),
+                (
+                    "embedded://paragon_engine/render/shaders/dao_static.wesl",
+                    include_str!("shaders/dao_static.wesl"),
+                    1usize,
+                ),
+                (
+                    "embedded://paragon_engine/render/shaders/dao_terrain.wesl",
+                    include_str!("shaders/dao_terrain.wesl"),
+                    1usize,
+                ),
+                (
+                    "embedded://paragon_engine/render/shaders/dao_vista.wesl",
+                    include_str!("shaders/dao_vista.wesl"),
+                    1usize,
+                ),
+                (
+                    "embedded://paragon_engine/render/shaders/dao_tree.wesl",
+                    include_str!("shaders/dao_tree.wesl"),
+                    2usize,
+                ),
+            ] {
+                let shader = Shader::from_wesl(source, path);
+                let id = shaders.add(shader.clone()).id();
+                cache.set_shader(id, shader);
+                let wgsl = cache
+                    .get(
+                        0,
+                        id,
+                        &[
+                            ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3),
+                            ShaderDefVal::Bool("ENHANCED_RELIEF".into(), flag),
+                            ShaderDefVal::Bool("LEAF_MESH".into(), flag),
+                        ],
+                    )
+                    .unwrap();
+                let module = naga::front::wgsl::parse_str(&wgsl)
+                    .unwrap_or_else(|err| panic!("{path}: {}", err.emit_to_string(&wgsl)));
+                let info = naga::valid::Validator::new(
+                    naga::valid::ValidationFlags::all(),
+                    naga::valid::Capabilities::empty(),
+                )
+                .validate(&module)
+                .unwrap();
+                let spirv =
+                    naga::back::spv::write_vec(&module, &info, &naga::back::spv::Options::default(), None).unwrap();
+                assert_eq!(spirv[0], 0x0723_0203);
+                let (_, translation) =
+                    naga::back::msl::write_string(&module, &info, &msl_options, &Default::default()).unwrap();
+                assert_eq!(translation.entry_point_names.len(), expected_entries);
+                assert!(translation.entry_point_names.iter().all(Result::is_ok));
+            }
+        }
     }
 }

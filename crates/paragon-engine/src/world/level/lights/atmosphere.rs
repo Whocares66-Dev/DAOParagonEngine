@@ -101,7 +101,6 @@ pub(crate) fn area_look_live(layout: &LevelLayout, sets: &[(i32, [f32; 3])]) -> 
 #[cfg(test)]
 mod live_atmosphere_tests {
     use super::area_look_live;
-    use crate::world::level::lights::layout::probe_irradiance;
     use crate::world::level::surface_materials::{fog_uniforms, sun_uniforms};
     use bevy::prelude::*;
     use paragon_assets::LevelLayout;
@@ -142,20 +141,31 @@ mod live_atmosphere_tests {
     }
 
     #[test]
-    fn probe_mean_is_decoded_with_a_common_scale_for_its_signed_lobes() {
-        let mut baked = [0.0; 48];
-        baked[0] = 0.3;
-        baked[3] = -0.15;
-        baked[15] = 0.4;
-        baked[31] = 0.25;
-        let hdr = probe_irradiance(baked);
-        let mean = hdr[15] + hdr[0] / 3.0;
-        let half = crate::render::frame_space::srgb_to_linear_rgb(Vec3::splat(0.5)).x;
-        let quarter = crate::render::frame_space::srgb_to_linear_rgb(Vec3::splat(0.25)).x;
-        assert!((mean - half).abs() < 1e-6);
-        assert!((hdr[3] / hdr[0] + 0.5).abs() < 1e-6);
-        assert!((hdr[31] - quarter).abs() < 1e-6);
-        assert!(hdr[32..].iter().all(|&coefficient| coefficient == 0.0));
+    fn directional_probe_lobes_decode_per_pixel_without_mean_crushing() {
+        // Directional SH probe (like Den000d_probe_1la) with low spherical mean (0.14) and bright
+        // downward/sunward lobe (0.60): evaluating the unscaled baked quadratic form per pixel and
+        // decoding once preserves the full 0.60^2.2 radiance instead of crushing it by 0.14^1.2.
+        let mut baked = [0.0_f32; 48];
+        baked[15] = 0.14; // M_ww
+        baked[11] = 0.23; // M_zw (+ M_wz = 0.23 => +0.46 along +Z, -0.46 along -Z)
+        baked[14] = 0.23;
+        let eval_channel_0 = |n: Vec3| -> f32 {
+            let nh = n.extend(1.0);
+            let r0 = Vec4::from_slice(&baked[0..4]);
+            let r1 = Vec4::from_slice(&baked[4..8]);
+            let r2 = Vec4::from_slice(&baked[8..12]);
+            let r3 = Vec4::from_slice(&baked[12..16]);
+            (nh.x * r0 + nh.y * r1 + nh.z * r2 + r3).dot(nh)
+        };
+        let bright_authored = eval_channel_0(Vec3::Z);
+        assert!((bright_authored - 0.60).abs() < 1e-6);
+        let bright_linear = crate::render::frame_space::srgb_to_linear_rgb(Vec3::splat(bright_authored)).x;
+        let mean_scaled_bug =
+            bright_authored * crate::render::frame_space::srgb_to_linear_rgb(Vec3::splat(0.14)).x / 0.14;
+        assert!(
+            bright_linear > mean_scaled_bug * 2.5,
+            "per-pixel probe decode ({bright_linear}) must not crush bright lobe to spherical-mean scale ({mean_scaled_bug})"
+        );
     }
 
     /// The layout's fog intensity and the one a script sets.

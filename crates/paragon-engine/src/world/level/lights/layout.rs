@@ -66,30 +66,12 @@ pub(in crate::world::level) fn draw_lamp(lamp: &LevelLamp) -> crate::render::mat
     light
 }
 
-/// DAO stores one quadratic form per channel, evaluated on (normal.xyz, 1). Decode each
-/// channel's spherical mean (Mww + trace(Mxyz)/3) and preserve its relative directional lobes.
-/// The gamma-era bake has no colour-space metadata, and decoding each signed coefficient
-/// independently would change the directions and cancellation represented by the matrix.
-pub(super) fn probe_irradiance(mut coefficients: [f32; 48]) -> [f32; 48] {
-    let (rgb, _) = coefficients.as_chunks_mut::<16>();
-    let mean = Vec3::from_array(std::array::from_fn(|i| {
-        let m = &rgb[i];
-        m[15] + (m[0] + m[5] + m[10]) / 3.0
-    }));
-    let linear = uniform_rgb(mean);
-    for (m, (mean, linear)) in rgb.iter_mut().zip(mean.to_array().into_iter().zip(linear.to_array())) {
-        let scale = if mean == 0.0 { 1.0 / 12.92 } else { linear / mean };
-        for coefficient in m {
-            *coefficient *= scale;
-        }
-    }
-    coefficients
-}
-
 /// A light probe of the level, from a room's layout, in the level's space, and the room whose layout placed it.
 #[derive(Clone)]
 pub(crate) struct LevelProbe {
     pub(crate) at: Vec3,
+    /// Baked 3x(4x4) quadratic form on `(normal.xyz, 1)` in DAO's authored root-irradiance space,
+    /// evaluated per pixel before decoding into working linear HDR so directional lobes are preserved.
     pub(crate) irradiance: [f32; 48],
     /// Its reflection cube's file.
     pub(in crate::world::level) cube: String,
@@ -160,7 +142,7 @@ pub(in crate::world::level) fn room_lights(
         for probe in layout.probes {
             probes.push(LevelProbe {
                 at: matrix.transform_point3(Vec3::from_array(probe.at)),
-                irradiance: probe_irradiance(probe.irradiance),
+                irradiance: probe.irradiance,
                 cube: probe.cube,
                 room: room_id,
             });

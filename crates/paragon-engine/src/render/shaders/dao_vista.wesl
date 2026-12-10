@@ -20,7 +20,7 @@
 // Not yet: oC1, the constant (0.345, 0.996, 0.996, 1) the pixel shader writes to the second target
 // (depth of field).
 
-import paragon_engine::render::shaders::dao_common::{apply_fog, iec_to_working_linear};
+import paragon_engine::render::shaders::dao_common::{apply_fog, iec_linear_to_srgb, iec_to_working_linear, srgb_to_linear_extended, linear_to_authored_signed};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 
@@ -46,10 +46,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // o3: the sun's colour by the saturated cosine (dp3_sat against -c2, times c3).
     var sun = vec3<f32>(0.0);
     if (material.sun_direction.w > 0.0) {
-        sun = saturate(dot(n, -material.sun_direction.xyz)) * material.sun_color.rgb;
+        sun = saturate(dot(n, -material.sun_direction.xyz)) * linear_to_authored_signed(material.sun_color.rgb);
     }
     let lightmap = textureSample(lightmap_texture, lightmap_sampler, uv);   // r0
-    let lit = sun * lightmap.a + iec_to_working_linear(lightmap.rgb) + material.ambient.rgb; // mad_pp, add_pp v0
+    let lit = srgb_to_linear_extended(sun * lightmap.a + iec_linear_to_srgb(lightmap.rgb) + linear_to_authored_signed(material.ambient.rgb)); // mad_pp, add_pp v0
     let diffuse = textureSample(diffuse_texture, diffuse_sampler, uv);      // r1
     var colour = lit * iec_to_working_linear(diffuse.rgb);
     colour = apply_fog(colour, view.world_position - in.world_position.xyz, material.fog_colour, material.fog);

@@ -1,6 +1,6 @@
 //! Per-Object light selection and material bindings.
 
-use super::{FigureLit, light_colour, uniform_rgb};
+use super::{FigureLit, light_colour};
 use crate::creature::figure::FigureOf;
 use crate::render::material::character::{CharacterLightData, CharacterLights, DaoCharacter};
 use crate::render::material::static_mesh::{DaoStatic, PointLight, SceneLight, StaticInstances};
@@ -315,8 +315,7 @@ pub(super) fn fill_figures(
     let sun_direction = crate::coords::to_bevy(sun.direction.glam())
         .normalize_or_zero()
         .extend(1.0);
-    let [r, g, b, a] = sun.figure_colour;
-    let sun_rgb = uniform_rgb(Vec3::new(r, g, b));
+    let sun_authored = Vec4::from_array(sun.figure_colour);
     for figure in &visible.bodies {
         let body = &figure.body;
         let lit = states.get_mut(figure.object).ok();
@@ -332,7 +331,7 @@ pub(super) fn fill_figures(
                     .normalize_or_zero()
                     .extend(1.0),
             ),
-            None => ((sun_rgb * state.sun_share).extend(a), sun_direction),
+            None => (light_colour(sun_authored, state.sun_share), sun_direction),
         };
         let probe = state.probe.and_then(|id| scene.probe_index(id));
         let irradiance = probe
