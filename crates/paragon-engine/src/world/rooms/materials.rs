@@ -10,6 +10,7 @@ use paragon_core::world::rooms::room_shown;
 
 /// A member whose materials are its room's own copies.
 #[derive(Component)]
+#[component(storage = "SparseSet")]
 pub(super) struct RoomCloned;
 
 /// The clones of a room's materials that carry its darkness.
@@ -28,10 +29,20 @@ struct RoomMaterials {
 /// A room's own copies of the materials its meshes use (a material is shared by rooms, a darkness is a room's), and
 /// the darkness last given them.
 #[derive(Resource, Default)]
-pub(super) struct RoomLook {
+pub(crate) struct RoomLook {
     copies: HashMap<(i32, UntypedAssetId), UntypedHandle>,
     by_room: HashMap<i32, RoomMaterials>,
     level: String,
+}
+
+impl RoomLook {
+    /// Drops all room-cloned material handles so a level teardown releases its material assets even when reloading the
+    /// same level name.
+    pub(crate) fn clear(&mut self) {
+        self.copies.clear();
+        self.by_room.clear();
+        self.level.clear();
+    }
 }
 
 pub(super) fn apply_rooms(

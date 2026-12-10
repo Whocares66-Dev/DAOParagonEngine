@@ -57,7 +57,8 @@ use paragon_core::world::state::object::model_state::ModelState;
 use std::collections::VecDeque;
 use std::ops::{Deref, DerefMut};
 
-use materials::{RoomLook, apply_rooms};
+pub(crate) use materials::RoomLook;
+use materials::apply_rooms;
 use placeables::{PlaceableAlphas, placeable_ai_updates, tint_placeables};
 pub(crate) use visibility::update_rooms;
 use visibility::{hide_unseen_objects, prepare_rooms};
@@ -68,6 +69,7 @@ pub struct RoomNode(pub i32);
 
 /// A mesh of a room, which takes its darkness.
 #[derive(Component, Clone, Copy)]
+#[component(storage = "SparseSet")]
 pub struct RoomMember(pub i32);
 
 pub struct RoomsPlugin;

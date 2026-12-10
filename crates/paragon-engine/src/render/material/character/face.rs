@@ -6,6 +6,7 @@ use bevy::prelude::*;
 
 /// A face's surface, with the head bone its shader shadows about (Face0.psh's v_HeadBonePositionAndIndex).
 #[derive(Component)]
+#[component(storage = "SparseSet")]
 pub struct FaceHead {
     pub head: Entity,
     pub material: Handle<DaoCharacter>,

@@ -231,12 +231,18 @@ pub fn parts(event: &EventRef, values: &[(&str, f32)]) -> Vec<Part> {
     out
 }
 
+/// Largest decoded PCM wave kept in [`SoundBank::small`] (512 KiB: short SFX/footsteps/UI clicks stay cached, while
+/// multi-second ambient loops are dropped once their playing voices end).
+const MAX_CACHED_WAVE_BYTES: usize = 512 * 1024;
+/// Total decoded PCM bytes kept across [`SoundBank::small`].
+const MAX_SMALL_CACHE_BYTES: usize = 16 * 1024 * 1024;
+
 /// The install's sound files and what was read of them.
 pub struct SoundBank {
     folders: Vec<PathBuf>,
     projects: Mutex<HashMap<String, Option<Arc<Project>>>>,
     banks: Mutex<HashMap<String, Option<Arc<Bank>>>>,
-    small: Mutex<HashMap<Wave, Arc<PcmData>>>,
+    small: Mutex<paragon_assets::cache::LruCache<Wave, Arc<PcmData>>>,
 }
 
 impl SoundBank {
@@ -252,7 +258,10 @@ impl SoundBank {
             folders,
             projects: Mutex::default(),
             banks: Mutex::default(),
-            small: Mutex::default(),
+            small: Mutex::new(paragon_assets::cache::LruCache::with_budget(
+                usize::MAX,
+                MAX_SMALL_CACHE_BYTES,
+            )),
         }
     }
 
@@ -332,8 +341,9 @@ impl SoundBank {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(wave)
+            .cloned()
         {
-            return Ok(p.clone());
+            return Ok(p);
         }
         let bank = self.bank(&wave.bank).ok_or_else(|| format!("no bank {}", wave.bank))?;
         let index = wave.index as usize;
@@ -383,11 +393,12 @@ impl SoundBank {
             channels,
             markers,
         });
-        if keep {
+        let wave_bytes = pcm.samples.len() * std::mem::size_of::<i16>();
+        if keep && wave_bytes <= MAX_CACHED_WAVE_BYTES {
             self.small
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert(wave.clone(), pcm.clone());
+                .insert(wave.clone(), pcm.clone(), wave_bytes);
         }
         Ok(pcm)
     }

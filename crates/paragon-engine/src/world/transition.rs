@@ -113,8 +113,7 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
     load_area(world, tag, waypoint);
     if paragon_assets::profile::enabled() {
         info!(
-            "area transition took {:.2} s
-{}",
+            "area transition took {:.2} s\n{}",
             started.elapsed().as_secs_f32(),
             paragon_assets::profile::take_report()
         );
@@ -333,6 +332,37 @@ pub(crate) fn despawn_level(world: &mut World) {
     world
         .run_system_cached(despawn_entities::<With<Player>>)
         .expect("remaining hero drawings can be despawned");
+    world
+        .run_system_cached(despawn_entities::<With<crate::movement::walk::grid_overlay::Overlay>>)
+        .expect("walk grid overlays can be despawned");
+    let orphaned_effects: Vec<Entity> = {
+        let mut query = world.query::<(Entity, &crate::render::vfx::playing::VisualEffect)>();
+        query
+            .iter(world)
+            .filter_map(|(entity, effect)| world.get_entity(effect.root).is_err().then_some(entity))
+            .collect()
+    };
+    for entity in orphaned_effects {
+        if let Ok(entity_mut) = world.get_entity_mut(entity) {
+            entity_mut.despawn();
+        }
+    }
+    if let Some(mut look) = world.get_resource_mut::<crate::world::rooms::RoomLook>() {
+        look.clear();
+    }
+    if let Some(mut library) = world.get_resource_mut::<crate::render::vfx::EffectLibrary>() {
+        library.clear_area_assets();
+    }
+    if let Some(mut cache) = world.get_resource_mut::<crate::creature::anim::ClipCache>() {
+        cache.clear();
+    }
+    if world.contains_resource::<crate::audio::creature_sound::ClipNames>() {
+        world.resource_scope(|world, mut names: Mut<crate::audio::creature_sound::ClipNames>| {
+            if let Some(assets) = world.get_resource::<Assets<AnimationClip>>() {
+                names.retain_live(assets);
+            }
+        });
+    }
 }
 
 pub(crate) fn despawn_entities<F: QueryFilter + 'static>(entities: Query<Entity, F>, mut commands: Commands) {
@@ -387,13 +417,30 @@ mod tests {
         let root = world.spawn(LevelRoot).id();
         let attached_hero = world.spawn((Player, ChildOf(root))).id();
         let detached_hero = world.spawn(Player).id();
+        let overlay = world.spawn(crate::movement::walk::grid_overlay::Overlay).id();
+        let vfx_root = world.spawn(ChildOf(root)).id();
+        let orphaned_vfx = world
+            .spawn(crate::render::vfx::playing::VisualEffect::bare(
+                [None, None, None, None],
+                vfx_root,
+            ))
+            .id();
         let retained = world.spawn_empty().id();
+        let live_vfx = world
+            .spawn(crate::render::vfx::playing::VisualEffect::bare(
+                [None, None, None, None],
+                retained,
+            ))
+            .id();
 
         despawn_level(&mut world);
 
         assert!(world.get_entity(root).is_err());
         assert!(world.get_entity(attached_hero).is_err());
         assert!(world.get_entity(detached_hero).is_err());
+        assert!(world.get_entity(overlay).is_err());
+        assert!(world.get_entity(orphaned_vfx).is_err());
+        assert!(world.get_entity(live_vfx).is_ok());
         assert!(world.get_entity(retained).is_ok());
     }
 }

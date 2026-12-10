@@ -506,4 +506,13 @@ impl Gui {
     pub fn take_commands(&self) -> Vec<String> {
         std::mem::take(&mut self.shared.commands.borrow_mut())
     }
+
+    /// Enables or disables recording fscommands for [`Self::take_commands`]. When disabled, any buffered commands are
+    /// dropped and future fscommands are not retained in memory.
+    pub fn set_record_commands(&self, enabled: bool) {
+        self.shared.record_commands.set(enabled);
+        if !enabled {
+            self.shared.commands.borrow_mut().clear();
+        }
+    }
 }

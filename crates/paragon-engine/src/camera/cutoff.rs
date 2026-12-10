@@ -53,6 +53,7 @@ impl Default for SceneCutoff {
 
 /// A mesh node marked MMHMeshCutAway (level.rs): a roof or upper floor the cutoff fades.
 #[derive(Component)]
+#[component(storage = "SparseSet")]
 pub struct CutAway;
 
 /// The area's cutoff: whether the system is on, and the height above the focus past which the roofs fade.

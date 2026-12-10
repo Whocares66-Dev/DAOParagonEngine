@@ -103,6 +103,7 @@ pub(super) fn ask(
     children: Query<&Children>,
     meshes: Query<(), With<Mesh3d>>,
     mut figures: Local<HashMap<u32, (Entity, Option<Entity>, usize)>>,
+    mut live_figures: Local<HashSet<u32>>,
     mut last_moves: Local<Vec<(u8, f32)>>,
     mut members: Local<Vec<u32>>,
     stage: Option<ResMut<crate::ui::stage::Stage>>,
@@ -113,11 +114,13 @@ pub(super) fn ask(
     // meshes (ModelLods, made with it): what else hangs under the creature (an effect's meshes, an arrow stuck in it, a
     // weapon's trail) comes and goes without a rebuild. Nothing else re-renders a portrait: no timer, and not a
     // cutscene's or a conversation's end (the picture is of the renderer's own clone, which neither poses).
+    live_figures.clear();
     let subjects = objects
         .iter()
         .filter_map(|(e, d)| Some((e, rules.drawn(*d)?.id)))
         .chain(paper.iter().map(|(e, _)| (e, PAPERDOLL)));
     for (entity, object) in subjects {
+        live_figures.insert(object);
         // A figure with no model of its own yet (or none: the paperdoll's) by the count of its meshes.
         let model = models
             .of(entity)
@@ -138,6 +141,7 @@ pub(super) fn ask(
             studio.asked.remove(&object);
         }
     }
+    figures.retain(|id, _| live_figures.contains(id));
     members.clear();
     let (paper_up, moves) = {
         let tree = tree.lock();
@@ -350,8 +354,16 @@ pub(super) fn make(
         if let Some(dir) = std::env::var_os("PARAGON_PORTRAIT_DUMP") {
             let _ = std::fs::write(std::path::Path::new(&dir).join(format!("{name}.png")), picture.png());
         }
-        registered.0.lock().unwrap().insert(name.to_ascii_lowercase(), picture);
-        names.0.insert(c.member, name);
+        let key = name.to_ascii_lowercase();
+        let previous = names.0.insert(c.member, name);
+        let mut reg = registered.0.lock().unwrap();
+        reg.insert(key, picture);
+        if let Some(previous) = previous
+            && !names.0.values().any(|used| used.eq_ignore_ascii_case(&previous))
+        {
+            reg.remove(&previous.to_ascii_lowercase());
+        }
+        drop(reg);
         commands.entity(c.camera).despawn();
         commands.entity(c.light).despawn();
         commands.entity(c.scene).despawn();

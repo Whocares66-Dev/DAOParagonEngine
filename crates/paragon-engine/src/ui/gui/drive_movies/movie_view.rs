@@ -164,6 +164,7 @@ impl CreateView<'_> {
                 scale_mode,
                 scale_factor,
             )?;
+            gui.set_record_commands(false);
             // `minimap.gfx`'s `CameraIcon` sprite uses `Overlay` strictly inside the opaque circular minimap disc,
             // blending only with the minimap's own map texture and never with the 3D scene behind it. Keeping its own
             // texture avoids re-rendering and re-submitting `minimap` on every frame.

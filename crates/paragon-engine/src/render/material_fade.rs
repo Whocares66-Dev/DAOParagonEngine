@@ -11,6 +11,7 @@ use paragon_core::rendering::material_instance::{ModelOpacity, apply_model_opaci
 /// A mesh faded by the camera: the materials it had, its own copies which the fade writes, and the tint bits at the
 /// time the fade began so ending the fade never clobbers in-place tint updates (room darkness or object glow).
 #[derive(Component)]
+#[component(storage = "SparseSet")]
 pub(crate) struct CameraFaded {
     original: PathMaterials,
     own: PathMaterials,

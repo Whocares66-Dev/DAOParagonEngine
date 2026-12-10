@@ -73,6 +73,7 @@ struct Glowing(Vec3);
 
 /// A mesh whose vanilla material was made its own for the glow (a placeable's are shared by key).
 #[derive(Component)]
+#[component(storage = "SparseSet")]
 pub(crate) struct GlowOwn;
 
 pub struct GlowPlugin;

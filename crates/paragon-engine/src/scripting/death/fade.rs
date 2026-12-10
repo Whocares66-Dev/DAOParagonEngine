@@ -11,6 +11,7 @@ use std::sync::Arc;
 /// A figure's mesh while its corpse fades (`fade_corpses`): its material made its own, and the pass's own state, which
 /// the fade's end gives back (`MaterialStateOverride::End` 0x004F3200).
 #[derive(Component)]
+#[component(storage = "SparseSet")]
 pub(crate) struct Fading(crate::render::state::Draw);
 
 /// A decaying corpse's fade (decay.rs, the creature's alpha at +0x190, 1 to 0 over its last 2 s): drawn as the game's

@@ -392,12 +392,17 @@ impl Loader<'_> {
         let materials = self.materials(&cloth.material, None, lighting);
         // Its own mesh: nothing else shares it, the simulation rewrites it.
         let mesh = self.meshes.add(crate::render::cloth::rest_mesh(cloth));
-        entity.insert((
-            Mesh3d(mesh.clone()),
+        crate::render::render_path::insert_rendered_mesh(
+            entity,
+            (
+                Mesh3d(mesh.clone()),
+                crate::render::cloth::ClothNode::new(cloth, mesh),
+                bevy::camera::visibility::NoFrustumCulling,
+            ),
             materials,
-            crate::render::cloth::ClothNode::new(cloth, mesh),
-            bevy::camera::visibility::NoFrustumCulling,
-        ));
+            None,
+            false,
+        );
         true
     }
 

@@ -6,6 +6,7 @@ use bevy::prelude::*;
 /// A crust hook of a creature's model: its MMHNodeCrustHookID (crusts.gda's ids: 1 Default,
 /// 2 Right Cast, 3 Left Cast, 4 Root, 5 Head ...), set where level.rs spawns the node.
 #[derive(Component, Clone, Copy, Debug)]
+#[component(storage = "SparseSet")]
 pub struct CrustHook(pub u8);
 
 /// A model part's physics file (`<model>.phy`), where level.rs spawns the part: what an effect's emitters with an

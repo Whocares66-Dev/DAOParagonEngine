@@ -91,6 +91,8 @@ pub(super) struct Assembly<'a> {
     /// [`ROOT_BONE`](paragon_core::rendering::scene_object::ROOT_BONE), case aside (`Object::RegisterBoneNode`
     /// 0x00546D10, called for every bone node by `ObjectNodeBoneBlueprint::Instantiate` 0x005B09A0).
     pub(super) root: Option<Entity>,
+    /// True when spawning a level's sky dome, whose meshes never cast shadows into the sun maps.
+    pub(super) sky_dome: bool,
 }
 
 /// The block's appearance slot names its mesh (ApplyMaterialOverrides 0x00A5DEC0).

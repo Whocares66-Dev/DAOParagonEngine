@@ -183,11 +183,13 @@ pub struct VanillaSun {
 /// A mesh whose model node casts into the sun's maps (MMHMeshCastRuntimeShadow, the node's casts-shadow slot
 /// 0x0055B450): on the vanilla path these cast and no other mesh does. Inserted where a model's mesh is spawned.
 #[derive(Component)]
+#[component(storage = "SparseSet")]
 pub struct CastsShadow;
 
 /// A mesh already sorted (a dome or not).
 #[derive(Component)]
-struct Sorted;
+#[component(storage = "SparseSet")]
+pub(crate) struct Sorted;
 
 /// Each room's dynamic shadow (EnvRoomDynShadowEnabled, DynamicShadowVectorGame), read from its `.rml`: the focus
 /// room's is what a room level's shadows follow.
@@ -249,17 +251,19 @@ pub fn vanilla_sun(direction: Vec3) -> impl Bundle {
 /// Sorts each new mesh once, after its hierarchy is built: only flagged meshes outside the sky dome cast.
 fn classify(
     mut commands: Commands,
-    meshes: Query<(Entity, Has<CastsShadow>), (With<Mesh3d>, Without<Sorted>)>,
+    meshes: Query<(Entity, Has<CastsShadow>, Has<NotShadowCaster>), (With<Mesh3d>, Without<Sorted>)>,
     parents: Query<&ChildOf>,
     domes: Query<(), With<crate::render::sky::SkyDome>>,
 ) {
-    for (mesh, casts) in &meshes {
+    for (mesh, casts, has_not_caster) in &meshes {
         let mut entity = commands.entity(mesh);
-        entity.insert(Sorted);
         if !casts || parents.iter_ancestors(mesh).any(|a| domes.contains(a)) {
-            entity.insert(NotShadowCaster);
+            entity.insert((Sorted, NotShadowCaster));
         } else {
-            entity.remove::<NotShadowCaster>();
+            entity.insert(Sorted);
+            if has_not_caster {
+                entity.remove::<NotShadowCaster>();
+            }
         }
     }
 }

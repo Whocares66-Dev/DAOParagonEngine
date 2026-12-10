@@ -103,6 +103,16 @@ pub struct EffectLibrary {
 }
 
 impl EffectLibrary {
+    /// Releases cached area VFX assets, materials, and images so strong Bevy asset handles do not accumulate across
+    /// area transitions. Live `VisualEffect` entities keep their own `Arc<EffectAsset>` until they end.
+    pub(crate) fn clear_area_assets(&mut self) {
+        self.materials.clear();
+        self.mesh_materials.clear();
+        self.images.clear();
+        self.models.clear();
+        self.sized.clear();
+    }
+
     /// A row's effect for an owner of a size (its PerSpace; 0 for anything but a creature), and
     /// the scale it is drawn at: the model of ModelName1 to 3 whose Size is nearest, scaled by
     /// size over Size ([`sized_model`]).
@@ -204,7 +214,19 @@ impl EffectLibrary {
         if let Err(e) = &made {
             warn!("model effect {key}: {e}");
         }
-        let made = made.ok().map(Arc::new);
+        let made = made
+            .ok()
+            .filter(|asset| {
+                asset
+                    .effect
+                    .items
+                    .iter()
+                    .any(|i| i.emitter.is_some() || i.light.is_some())
+                    || !asset.meshes.is_empty()
+                    || asset.phases.iter().any(Option::is_some)
+                    || asset.effect.remote_material.is_some()
+            })
+            .map(Arc::new);
         self.models.insert(key.into_owned(), made.clone());
         made
     }

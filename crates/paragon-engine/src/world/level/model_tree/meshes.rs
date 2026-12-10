@@ -130,46 +130,65 @@ pub(super) fn spawn_meshes(
             }
         });
         let edge_mesh = (!edges.is_empty()).then(|| handle.clone());
+        let casts_shadow = !assembly.sky_dome
+            && paragon_core::rendering::shadow_partition::casts_into_sun_maps(
+                paragon_core::rendering::shadow_partition::CasterSource::Model,
+                mesh.casts_shadow,
+            );
+        // An edge pass skins by the same bones as its mesh node.
+        if let Some(edge_mesh) = edge_mesh {
+            for (at, pass) in edges.into_iter().enumerate() {
+                let mut over = commands.spawn_empty();
+                let base = (
+                    Name::new(format!("{} pass {}", node.name, at + 2)),
+                    Transform::default(),
+                    Visibility::default(),
+                    ChildOf(mesh_entity),
+                    Mesh3d(edge_mesh.clone()),
+                );
+                let pass_materials = PathMaterials {
+                    vanilla: Vanilla::Character(pass),
+                    instance: None,
+                };
+                if let Some(skin) = &skin {
+                    crate::render::render_path::insert_rendered_mesh(
+                        &mut over,
+                        (base, skin.clone(), bevy::camera::visibility::DynamicSkinnedMeshBounds),
+                        pass_materials,
+                        None,
+                        false,
+                    );
+                } else {
+                    crate::render::render_path::insert_rendered_mesh(&mut over, base, pass_materials, None, false);
+                }
+                if mesh.cut_away {
+                    over.insert(crate::camera::cutoff::CutAway);
+                }
+            }
+        }
         let mut entity = commands.entity(mesh_entity);
-        entity.insert((Mesh3d(handle), materials));
-        if paragon_core::rendering::shadow_partition::casts_into_sun_maps(
-            paragon_core::rendering::shadow_partition::CasterSource::Model,
-            mesh.casts_shadow,
-        ) {
-            entity.insert(crate::render::shadow::CastsShadow);
+        if let Some(skin) = skin {
+            crate::render::render_path::insert_rendered_mesh(
+                &mut entity,
+                (Mesh3d(handle), skin, bevy::camera::visibility::DynamicSkinnedMeshBounds),
+                materials,
+                None,
+                casts_shadow,
+            );
+        } else {
+            crate::render::render_path::insert_rendered_mesh(
+                &mut entity,
+                Mesh3d(handle),
+                materials,
+                None,
+                casts_shadow,
+            );
         }
         if mesh.cut_away {
             entity.insert(crate::camera::cutoff::CutAway);
         }
         if let Some(face_head) = face_head {
             entity.insert(face_head);
-        }
-        // An edge pass skins by the same bones as its mesh node.
-        if let Some(edge_mesh) = edge_mesh {
-            for (at, pass) in edges.into_iter().enumerate() {
-                let mut over = commands.spawn((
-                    Name::new(format!("{} pass {}", node.name, at + 2)),
-                    Transform::default(),
-                    Visibility::default(),
-                    ChildOf(mesh_entity),
-                    Mesh3d(edge_mesh.clone()),
-                    PathMaterials {
-                        vanilla: Vanilla::Character(pass),
-                        instance: None,
-                    },
-                ));
-                if mesh.cut_away {
-                    over.insert(crate::camera::cutoff::CutAway);
-                }
-                if let Some(skin) = &skin {
-                    over.insert((skin.clone(), bevy::camera::visibility::DynamicSkinnedMeshBounds));
-                }
-            }
-        }
-        if let Some(skin) = skin {
-            commands
-                .entity(mesh_entity)
-                .insert((skin, bevy::camera::visibility::DynamicSkinnedMeshBounds));
         }
     }
     drawn

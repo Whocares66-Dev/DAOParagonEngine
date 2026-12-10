@@ -323,6 +323,7 @@ pub struct PathMaterials {
 /// ported shaders bind the lightmap themselves, and Bevy makes a mesh bind group per lightmap and metadata slab every
 /// frame (`prepare_mesh_bind_groups`, 4 to 5 ms of the render thread in Eamon's hall).
 #[derive(Component, Clone)]
+#[component(storage = "SparseSet")]
 pub struct PathLightmap(pub bevy::pbr::Lightmap);
 
 /// The camera the game is drawn with (extracted: the distortion mask draws for it, distortion_mask.rs).
@@ -330,54 +331,225 @@ pub struct PathLightmap(pub bevy::pbr::Lightmap);
 #[extract_app(bevy::render::RenderApp)]
 pub struct PathCamera;
 
+/// Marks a mesh whose initial [`PathMaterials`] has already been materialized into its concrete `MeshMaterial3d`.
+#[derive(Component)]
+#[component(storage = "SparseSet")]
+struct AppliedMaterial;
+
+/// Inserts `extra`, `materials`, its concrete `MeshMaterial3d` / `MeshTag` / `Lightmap`, and its initial shadow
+/// classification (`Sorted` + `CastsShadow` or `NotShadowCaster`) in a single ECS command so newly spawned meshes
+/// land directly in their final table instead of migrating across empty intermediate tables on later frames.
+pub(crate) fn insert_rendered_mesh(
+    entity: &mut EntityCommands,
+    extra: impl Bundle,
+    materials: PathMaterials,
+    lightmap: Option<bevy::pbr::Lightmap>,
+    casts_shadow: bool,
+) {
+    let tag = materials.instance.map(bevy::mesh::MeshTag::with_type::<StaticInstance>);
+    let standard_lightmap = lightmap
+        .as_ref()
+        .filter(|_| matches!(materials.vanilla, Vanilla::Standard(_)))
+        .cloned();
+    let path_lightmap = lightmap.map(PathLightmap);
+    macro_rules! insert_one {
+        ($mat:expr) => {
+            match (tag, standard_lightmap, casts_shadow) {
+                (Some(tag), Some(lm), true) => {
+                    entity.insert((
+                        extra,
+                        materials,
+                        $mat,
+                        tag,
+                        lm,
+                        AppliedMaterial,
+                        crate::render::shadow::Sorted,
+                        crate::render::shadow::CastsShadow,
+                    ));
+                }
+                (Some(tag), Some(lm), false) => {
+                    entity.insert((
+                        extra,
+                        materials,
+                        $mat,
+                        tag,
+                        lm,
+                        AppliedMaterial,
+                        crate::render::shadow::Sorted,
+                        bevy::light::NotShadowCaster,
+                    ));
+                }
+                (Some(tag), None, true) => {
+                    entity.insert((
+                        extra,
+                        materials,
+                        $mat,
+                        tag,
+                        AppliedMaterial,
+                        crate::render::shadow::Sorted,
+                        crate::render::shadow::CastsShadow,
+                    ));
+                }
+                (Some(tag), None, false) => {
+                    entity.insert((
+                        extra,
+                        materials,
+                        $mat,
+                        tag,
+                        AppliedMaterial,
+                        crate::render::shadow::Sorted,
+                        bevy::light::NotShadowCaster,
+                    ));
+                }
+                (None, Some(lm), true) => {
+                    entity.insert((
+                        extra,
+                        materials,
+                        $mat,
+                        lm,
+                        AppliedMaterial,
+                        crate::render::shadow::Sorted,
+                        crate::render::shadow::CastsShadow,
+                    ));
+                }
+                (None, Some(lm), false) => {
+                    entity.insert((
+                        extra,
+                        materials,
+                        $mat,
+                        lm,
+                        AppliedMaterial,
+                        crate::render::shadow::Sorted,
+                        bevy::light::NotShadowCaster,
+                    ));
+                }
+                (None, None, true) => {
+                    entity.insert((
+                        extra,
+                        materials,
+                        $mat,
+                        AppliedMaterial,
+                        crate::render::shadow::Sorted,
+                        crate::render::shadow::CastsShadow,
+                    ));
+                }
+                (None, None, false) => {
+                    entity.insert((
+                        extra,
+                        materials,
+                        $mat,
+                        AppliedMaterial,
+                        crate::render::shadow::Sorted,
+                        bevy::light::NotShadowCaster,
+                    ));
+                }
+            }
+        };
+    }
+    match materials.vanilla.clone() {
+        Vanilla::Static(m) => insert_one!(MeshMaterial3d(m)),
+        Vanilla::Character(m) => insert_one!(MeshMaterial3d(m)),
+        Vanilla::Terrain(m) => insert_one!(MeshMaterial3d(m)),
+        Vanilla::Sky(m) => insert_one!(MeshMaterial3d(m)),
+        Vanilla::Clouds(m) => insert_one!(MeshMaterial3d(m)),
+        Vanilla::Vista(m) => insert_one!(MeshMaterial3d(m)),
+        Vanilla::Distortion(m) => insert_one!(crate::render::distortion_mask::DistortionDraw(m)),
+        Vanilla::Water(m) => insert_one!(MeshMaterial3d(m)),
+        Vanilla::FlowingWater(m) => insert_one!(MeshMaterial3d(m)),
+        Vanilla::Lava(m) => insert_one!(MeshMaterial3d(m)),
+        Vanilla::Tree(m) => insert_one!(MeshMaterial3d(m)),
+        Vanilla::Standard(m) => insert_one!(MeshMaterial3d(m)),
+    }
+    if let Some(lm) = path_lightmap {
+        entity.insert(lm);
+    }
+}
+
 /// Puts each mesh's material on its entity as the `MeshMaterial3d` of its kind, as it is given or changed.
+#[allow(clippy::type_complexity)]
 fn apply_materials(
     mut commands: Commands,
-    added: Query<(Entity, &PathMaterials), Changed<PathMaterials>>,
-    lightmaps: Query<&PathLightmap>,
+    added: Query<
+        (
+            Entity,
+            Ref<PathMaterials>,
+            Option<&PathLightmap>,
+            Has<AppliedMaterial>,
+            Has<bevy::pbr::Lightmap>,
+            Has<MeshMaterial3d<DaoStatic>>,
+            Has<MeshMaterial3d<DaoCharacter>>,
+            Has<MeshMaterial3d<StandardMaterial>>,
+        ),
+        Changed<PathMaterials>,
+    >,
 ) {
-    for (entity, materials) in &added {
-        let lightmap = lightmaps.get(entity).ok();
-        let mut entity = commands.entity(entity);
-        match lightmap {
-            Some(PathLightmap(lightmap)) if matches!(materials.vanilla, Vanilla::Standard(_)) => {
-                entity.insert(lightmap.clone());
-            }
-            _ => {
-                entity.remove::<bevy::pbr::Lightmap>();
-            }
+    for (entity, materials, lightmap, applied, has_lightmap, has_static, has_char, has_std) in &added {
+        if materials.is_added() && applied {
+            continue;
         }
-        entity.remove::<(
-            MeshMaterial3d<DaoStatic>,
-            MeshMaterial3d<DaoCharacter>,
-            MeshMaterial3d<DaoTerrain>,
-            MeshMaterial3d<DaoSky>,
-            MeshMaterial3d<DaoClouds>,
-            MeshMaterial3d<DaoVista>,
-            crate::render::distortion_mask::DistortionDraw,
-            MeshMaterial3d<DaoWater>,
-            MeshMaterial3d<DaoFlowingWater>,
-            MeshMaterial3d<DaoLava>,
-            MeshMaterial3d<DaoTree>,
-            MeshMaterial3d<StandardMaterial>,
-        )>();
-        if let Some(row) = materials.instance {
-            entity.insert(bevy::mesh::MeshTag::with_type::<StaticInstance>(row));
+        let mut entity = commands.entity(entity);
+        let standard_lightmap = match lightmap {
+            Some(PathLightmap(lightmap)) if matches!(materials.vanilla, Vanilla::Standard(_)) => Some(lightmap.clone()),
+            _ => {
+                if has_lightmap {
+                    entity.remove::<bevy::pbr::Lightmap>();
+                }
+                None
+            }
+        };
+        let same_family = materials.is_added()
+            || (has_static && matches!(materials.vanilla, Vanilla::Static(_)))
+            || (has_char && matches!(materials.vanilla, Vanilla::Character(_)))
+            || (has_std && matches!(materials.vanilla, Vanilla::Standard(_)));
+        if !same_family {
+            entity.remove::<(
+                MeshMaterial3d<DaoStatic>,
+                MeshMaterial3d<DaoCharacter>,
+                MeshMaterial3d<DaoTerrain>,
+                MeshMaterial3d<DaoSky>,
+                MeshMaterial3d<DaoClouds>,
+                MeshMaterial3d<DaoVista>,
+                crate::render::distortion_mask::DistortionDraw,
+                MeshMaterial3d<DaoWater>,
+                MeshMaterial3d<DaoFlowingWater>,
+                MeshMaterial3d<DaoLava>,
+                MeshMaterial3d<DaoTree>,
+                MeshMaterial3d<StandardMaterial>,
+            )>();
+        }
+        let tag = materials.instance.map(bevy::mesh::MeshTag::with_type::<StaticInstance>);
+        macro_rules! insert_mat {
+            ($mat:expr) => {
+                match (tag, standard_lightmap) {
+                    (Some(tag), Some(lm)) => {
+                        entity.insert(($mat, tag, lm, AppliedMaterial));
+                    }
+                    (Some(tag), None) => {
+                        entity.insert(($mat, tag, AppliedMaterial));
+                    }
+                    (None, Some(lm)) => {
+                        entity.insert(($mat, lm, AppliedMaterial));
+                    }
+                    (None, None) => {
+                        entity.insert(($mat, AppliedMaterial));
+                    }
+                }
+            };
         }
         match &materials.vanilla {
-            Vanilla::Static(m) => entity.insert(MeshMaterial3d(m.clone())),
-            Vanilla::Character(m) => entity.insert(MeshMaterial3d(m.clone())),
-            Vanilla::Terrain(m) => entity.insert(MeshMaterial3d(m.clone())),
-            Vanilla::Sky(m) => entity.insert(MeshMaterial3d(m.clone())),
-            Vanilla::Clouds(m) => entity.insert(MeshMaterial3d(m.clone())),
-            Vanilla::Vista(m) => entity.insert(MeshMaterial3d(m.clone())),
-            Vanilla::Distortion(m) => entity.insert(crate::render::distortion_mask::DistortionDraw(m.clone())),
-            Vanilla::Water(m) => entity.insert(MeshMaterial3d(m.clone())),
-            Vanilla::FlowingWater(m) => entity.insert(MeshMaterial3d(m.clone())),
-            Vanilla::Lava(m) => entity.insert(MeshMaterial3d(m.clone())),
-            Vanilla::Tree(m) => entity.insert(MeshMaterial3d(m.clone())),
-            Vanilla::Standard(m) => entity.insert(MeshMaterial3d(m.clone())),
-        };
+            Vanilla::Static(m) => insert_mat!(MeshMaterial3d(m.clone())),
+            Vanilla::Character(m) => insert_mat!(MeshMaterial3d(m.clone())),
+            Vanilla::Terrain(m) => insert_mat!(MeshMaterial3d(m.clone())),
+            Vanilla::Sky(m) => insert_mat!(MeshMaterial3d(m.clone())),
+            Vanilla::Clouds(m) => insert_mat!(MeshMaterial3d(m.clone())),
+            Vanilla::Vista(m) => insert_mat!(MeshMaterial3d(m.clone())),
+            Vanilla::Distortion(m) => insert_mat!(crate::render::distortion_mask::DistortionDraw(m.clone())),
+            Vanilla::Water(m) => insert_mat!(MeshMaterial3d(m.clone())),
+            Vanilla::FlowingWater(m) => insert_mat!(MeshMaterial3d(m.clone())),
+            Vanilla::Lava(m) => insert_mat!(MeshMaterial3d(m.clone())),
+            Vanilla::Tree(m) => insert_mat!(MeshMaterial3d(m.clone())),
+            Vanilla::Standard(m) => insert_mat!(MeshMaterial3d(m.clone())),
+        }
     }
 }
 

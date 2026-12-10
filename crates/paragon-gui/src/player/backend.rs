@@ -11,12 +11,11 @@ use ruffle_core::external::{ExternalInterfaceProvider, FsCommandProvider, Value}
 use ruffle_core::indexmap::IndexMap;
 use ruffle_core::loader::Error as LoadError;
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 use url::{ParseError, Url};
 
-#[derive(Default)]
 pub(super) struct Shared {
     pub(super) host: RefCell<Option<Box<dyn Host>>>,
     /// The answer to the last fscommand, read back by the script through `_root.fsc_retval` (see `bridge`).
@@ -25,6 +24,21 @@ pub(super) struct Shared {
     pub(super) observers: RefCell<Observers>,
     pub(super) traces: RefCell<Vec<String>>,
     pub(super) commands: RefCell<Vec<String>>,
+    pub(super) record_commands: Cell<bool>,
+}
+
+impl Default for Shared {
+    fn default() -> Self {
+        Self {
+            host: RefCell::default(),
+            retval: RefCell::default(),
+            retval2: RefCell::default(),
+            observers: RefCell::default(),
+            traces: RefCell::default(),
+            commands: RefCell::default(),
+            record_commands: Cell::new(true),
+        }
+    }
 }
 
 pub(super) struct Log(pub(super) Rc<Shared>);
@@ -43,7 +57,9 @@ pub(super) struct Fs(pub(super) Rc<Shared>);
 
 impl FsCommandProvider for Fs {
     fn on_fs_command(&self, command: &str, args: &str) -> bool {
-        self.0.commands.borrow_mut().push(format!("{command}({args})"));
+        if self.0.record_commands.get() {
+            self.0.commands.borrow_mut().push(format!("{command}({args})"));
+        }
         // `GuiFSCommand::RemoveTokenObserver` 0x0051B570: the movie's own, its argument the label (0x0051B59C); it
         // answers nothing, `fsc_retval` left as it is.
         if command == "RemoveTokenObserver" {

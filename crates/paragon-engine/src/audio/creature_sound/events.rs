@@ -37,6 +37,11 @@ impl ClipNames {
     pub(super) fn of(&self, id: AssetId<AnimationClip>) -> Option<(&str, f32)> {
         self.0.get(&id).map(|(name, length)| (name.as_ref(), *length))
     }
+
+    /// Drops entries whose `AnimationClip` asset is no longer loaded.
+    pub fn retain_live(&mut self, assets: &Assets<AnimationClip>) {
+        self.0.retain(|id, _| assets.contains(*id));
+    }
 }
 
 /// The animation clip assets with the names of their clips, for a system that makes clips with [`add_events`], and the

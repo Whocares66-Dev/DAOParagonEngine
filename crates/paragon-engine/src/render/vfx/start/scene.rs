@@ -34,6 +34,7 @@ pub struct PlacedEffect(pub i64);
 /// filter on the model's kind: the flames of a candle or a statue's bowl (`fxe_fire_cnd_p`, `fxe_fire_small_p`).
 /// `scale` is the record's.
 #[derive(Component, Clone, Debug)]
+#[component(storage = "SparseSet")]
 pub struct RoomEffect {
     pub model: String,
     pub scale: f32,
