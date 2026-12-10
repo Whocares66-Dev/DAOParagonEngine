@@ -6,14 +6,12 @@ use crate::render::material::{
     static_mesh::{DaoStatic, SceneLights, StaticInstances},
 };
 use crate::render::render_path::AreaLook;
-use crate::vector::ToCore;
 use crate::world::level::creature_spawn::{Creature, DrawnAs, spawn_creature};
 use crate::world::level::lights::{LevelLamp, LevelLights, LevelProbe, ObjectLighting};
-use crate::world::level::loader::{Cache, Loader, static_lamps};
+use crate::world::level::loader::{Cache, Loader};
 use crate::world::level::model_tree::{Assembly, spawn_model_tree};
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::prelude::*;
-use paragon_core::rendering::lights::node::{Body, RoomLights};
 use std::sync::Arc;
 
 mod animation;
@@ -72,7 +70,7 @@ impl Drawing<'_, '_, '_, '_> {
     /// An object's light: the lamps reaching a ball of a metre and a half about its middle (a metre
     /// above its place), its nearest probe, the area's ambient.
     fn lighting_at(&self, at: Vec3) -> ObjectLighting {
-        object_lighting(self.loader, self.lights, at, self.ambient)
+        object_lighting(self.lights, at, self.ambient)
     }
 
     /// A placeable drawn as the model named (a body bag's corpse model, `draw_made`).
@@ -182,18 +180,17 @@ impl Drawing<'_, '_, '_, '_> {
     }
 }
 
-/// Room visibility and the lamp slice of the current level, shared with models drawn after load.
+/// The first GPU `SceneLights` index of the current level's lamps, shared with models drawn after
+/// load and the flicker updater.
 #[derive(Resource)]
 pub(crate) struct StaticLevelLamps {
     pub(crate) first: u32,
-    pub(super) count: usize,
-    pub(super) rooms: RoomLights,
 }
 
-fn object_lighting(loader: &Loader<'_>, lights: Option<&LevelLights>, at: Vec3, ambient: Vec3) -> ObjectLighting {
+fn object_lighting(lights: Option<&LevelLights>, at: Vec3, ambient: Vec3) -> ObjectLighting {
     let centre = at + Vec3::Z;
     let radius = 1.5;
-    let mut lighting = lights.map_or_else(
+    lights.map_or_else(
         || ObjectLighting {
             lamps: Vec::new(),
             ambient,
@@ -201,20 +198,7 @@ fn object_lighting(loader: &Loader<'_>, lights: Option<&LevelLights>, at: Vec3, 
             owner_prop: false,
         },
         |lights| lights.for_object(centre, radius, ambient),
-    );
-    if let Some(level) = loader.level_static_lamps.filter(|_| lights.is_some()) {
-        let room = crate::movement::ground::walk_scene().map(|g| g.room_at(centre.to_array()));
-        lighting.lamps = static_lamps(
-            &loader.lamps[..level.count],
-            &level.rooms,
-            &Body {
-                centre: centre.core(),
-                radius,
-                room,
-            },
-        );
-    }
-    lighting
+    )
 }
 
 /// The asset stores a level's drawing adds to, as one system parameter.
@@ -277,7 +261,6 @@ impl DrawAssets<'_> {
             instances: &mut self.instances,
             scene_lights: &mut self.scene_lights,
             first_scene_light: self.level_static_lamps.as_deref().map(|level| level.first),
-            level_static_lamps: self.level_static_lamps.as_deref(),
             terrains: &mut self.terrains,
             skies: &mut self.skies,
             clouds: &mut self.clouds,
@@ -296,5 +279,47 @@ impl DrawAssets<'_> {
             cache: Cache::default(),
             pending: Vec::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::object_lighting;
+    use crate::world::level::lights::{LevelLamp, LevelLights};
+    use bevy::prelude::*;
+
+    fn test_lamps() -> Vec<LevelLamp> {
+        let lamp = |x: f32, colour: f32, radius: f32, is_static: bool| LevelLamp {
+            at: Vec3::new(x, 0.0, 1.0),
+            colour: Vec3::splat(colour),
+            radius,
+            version: 0,
+            is_static,
+            room: None,
+            flicker: Default::default(),
+        };
+        vec![
+            lamp(5.0, 0.2, 10.0, true),  // 0: dim & far
+            lamp(2.0, 0.7, 10.0, true),  // 1: top 3 (#3)
+            lamp(4.0, 0.3, 10.0, true),  // 2: dimmer
+            lamp(0.5, 1.0, 10.0, true),  // 3: brightest & closest (#1)
+            lamp(1.0, 0.9, 10.0, true),  // 4: second (#2)
+            lamp(20.0, 2.0, 3.0, true),  // 5: out of range
+            lamp(0.0, 2.0, 10.0, false), // 6: dynamic lamp
+        ]
+    }
+
+    #[test]
+    fn object_lighting_keeps_only_ranked_static_lamps_from_level_choice() {
+        let ambient = Vec3::splat(0.25);
+        let high = LevelLights::of_lamps(test_lamps(), Vec::new(), 2);
+        let lighting = object_lighting(Some(&high), Vec3::ZERO, ambient);
+        assert_eq!(lighting.lamps, vec![1, 3, 4]);
+        assert_eq!(lighting.ambient, ambient);
+
+        let low = LevelLights::of_lamps(test_lamps(), Vec::new(), 0);
+        let lighting = object_lighting(Some(&low), Vec3::ZERO, ambient);
+        assert_eq!(lighting.lamps, vec![3]);
+        assert_eq!(lighting.ambient, ambient);
     }
 }

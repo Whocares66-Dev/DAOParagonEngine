@@ -6,8 +6,6 @@ use crate::render::material::{
 };
 use crate::render::render_path::AreaLook;
 use crate::render::state::Sampler;
-use crate::vector::ToCore;
-use crate::world::level::drawing::StaticLevelLamps;
 use crate::world::level::lights::{LevelLamp, LevelProbe};
 use crate::world::level::material_object::{MaterialObject, StaticKey};
 use crate::world::level::mesh::build_chunk;
@@ -16,7 +14,6 @@ use crate::world::level::prepared::Prepared;
 use bevy::platform::collections::{Equivalent, HashMap};
 use bevy::prelude::*;
 use paragon_assets::{Index, LevelLayout, Materials, Model, Node, Room};
-use paragon_core::rendering::lights::node::{Body, PointLight as ScoredLight, RoomLights, point_score};
 use paragon_core::rendering::scene_object::{self, ObjectBounds};
 use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
@@ -245,23 +242,6 @@ pub(super) fn gpu_lamp(lamp: &LevelLamp) -> PointLight {
     }
 }
 
-/// All static lamps that score for the draw, in source order.
-pub(super) fn static_lamps(lamps: &[LevelLamp], rooms: &RoomLights, body: &Body) -> Vec<usize> {
-    lamps
-        .iter()
-        .enumerate()
-        .filter(|(_, lamp)| {
-            if !lamp.is_static || !rooms.passes(lamp.room, body.room) {
-                return false;
-            }
-            let color = lamp.colour.extend(1.0).to_array();
-            let light = ScoredLight::new(color, lamp.radius, lamp.is_static, lamp.version);
-            point_score(&light, color, lamp.at.core(), body) > 0.0
-        })
-        .map(|(index, _)| index)
-        .collect()
-}
-
 pub(super) struct Loader<'a> {
     pub(super) install: &'a Index,
     /// The same install, for the pool's work.
@@ -276,7 +256,6 @@ pub(super) struct Loader<'a> {
     pub(super) scene_lights: &'a mut SceneLights,
     /// GPU index of the first lamp when the loader's lamps have been registered as one scene.
     pub(super) first_scene_light: Option<u32>,
-    pub(super) level_static_lamps: Option<&'a StaticLevelLamps>,
     pub(super) terrains: &'a mut Assets<crate::render::material::terrain::DaoTerrain>,
     pub(super) skies: &'a mut Assets<crate::render::material::sky::DaoSky>,
     pub(super) clouds: &'a mut Assets<crate::render::material::sky::DaoClouds>,
@@ -460,40 +439,5 @@ mod tests {
         .collect();
         assert_eq!(prepared.remove(&PreparedChunkKey(&file, &chunk, true)), Some(3));
         assert_eq!(prepared.remove(&PreparedChunkKey(&file, &chunk, false)), Some(2));
-    }
-
-    #[test]
-    fn level_draws_keep_every_scoring_static_lamp_in_reachable_rooms() {
-        let lamp = LevelLamp {
-            at: Vec3::ZERO,
-            colour: Vec3::ONE,
-            radius: 3.0,
-            version: 0,
-            is_static: true,
-            room: Some(1),
-            flicker: Default::default(),
-        };
-        let mut lamps = vec![lamp.clone(); 64];
-        lamps.extend([
-            LevelLamp {
-                room: Some(3),
-                ..lamp.clone()
-            },
-            LevelLamp {
-                at: Vec3::splat(12.0),
-                ..lamp.clone()
-            },
-            LevelLamp {
-                is_static: false,
-                ..lamp
-            },
-        ]);
-        let rooms = RoomLights::new([(1, vec![2])].into_iter().collect());
-        let body = Body {
-            centre: Vec3::ZERO.core(),
-            radius: 1.0,
-            room: Some(2),
-        };
-        assert_eq!(static_lamps(&lamps, &rooms, &body), (0..64).collect::<Vec<_>>());
     }
 }

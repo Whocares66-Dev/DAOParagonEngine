@@ -337,7 +337,7 @@ pub fn draw_models(
     let (lamps, probes) = lighting.take();
     let mut loader = assets.loader_with_lights(&install.0, &definitions.0, &defaults, *look, lamps, probes);
     for (entity, drawn) in &added {
-        let lighting = object_lighting(&loader, level_lights.as_deref(), drawn.at, light.ambient);
+        let lighting = object_lighting(level_lights.as_deref(), drawn.at, light.ambient);
         let mut own = Assembly::default();
         spawn_model_tree(
             &mut loader,

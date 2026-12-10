@@ -17,7 +17,6 @@ use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_assets::LevelLayout;
-use paragon_core::rendering::lights::node::RoomLights;
 use std::f32::consts::FRAC_PI_2;
 use std::time::Instant;
 
@@ -82,7 +81,6 @@ pub fn spawn_level(
         instances: &mut instances,
         scene_lights: &mut scene_lights,
         first_scene_light: None,
-        level_static_lamps: None,
         terrains: &mut terrains,
         skies: &mut skies,
         clouds: &mut clouds,
@@ -247,12 +245,6 @@ pub fn spawn_level(
     // PARAGON_AMBIENT: its colour in place of the room layouts' own, the props' ambient light's too.
     let override_ambient = std::env::var_os("PARAGON_AMBIENT").is_some().then_some(area.ambient);
     // The scene's light manager, the rooms' layout models' lights joined to it.
-    let static_rooms = RoomLights::new(
-        light_vis
-            .iter()
-            .map(|(&room, visible)| (room, visible.clone()))
-            .collect(),
-    );
     let first_scene_light = loader.scene_lights.append(loader.lamps.iter().map(draw_lamp));
     loader.scene_lights.append(fills.iter().map(draw_lamp));
     loader.first_scene_light = Some(first_scene_light);
@@ -302,7 +294,6 @@ pub fn spawn_level(
         &rooms,
         &ids,
         &scene,
-        &static_rooms,
         override_ambient,
         lightmaps,
         lightmap_srgb,
@@ -338,8 +329,6 @@ pub fn spawn_level(
     let lamp_count = loader.lamps.len();
     commands.insert_resource(StaticLevelLamps {
         first: first_scene_light,
-        count: lamp_count,
-        rooms: static_rooms,
     });
     commands.insert_resource(LevelLights {
         scene,

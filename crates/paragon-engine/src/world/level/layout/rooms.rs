@@ -3,15 +3,13 @@
 use super::tells_texture_variant;
 use crate::render::render_path::{PathMaterials, Vanilla};
 use crate::render::state::Sampler;
-use crate::vector::ToCore;
 use crate::world::level::lights::{LevelBody, LevelChoice, ObjectLighting, SceneLights};
-use crate::world::level::loader::{Loader, static_lamps};
+use crate::world::level::loader::Loader;
 use crate::world::level::{LevelBounds, quat};
 use bevy::math::Rect;
 use bevy::pbr::Lightmap;
 use bevy::prelude::*;
 use paragon_assets::Room;
-use paragon_core::rendering::lights::node::{Body, RoomLights};
 
 /// The EnvModelCutAwayOverride for which a room's model creation calls `Object::SetEnvModelCutAwayOverride` with false
 /// (0x0053A73D): none of the model's meshes cut away.
@@ -26,6 +24,23 @@ pub(super) struct RoomDraw {
     pub(super) bounds: Option<LevelBounds>,
 }
 
+fn room_lighting(scene: &SceneLights, body: LevelBody, override_ambient: Option<Vec3>) -> ObjectLighting {
+    let owner_prop = body.owner_prop;
+    let LevelChoice { lamps, probe, ambient } = scene.level_choice(body);
+    ObjectLighting {
+        lamps,
+        // ChooseForLevel fills the ambient group only for the prop-class Object flag 0x10000.
+        // The whole level's ambient list is scored without a room, distance or size test.
+        ambient: if owner_prop {
+            override_ambient.unwrap_or(ambient)
+        } else {
+            Vec3::ZERO
+        },
+        probe,
+        owner_prop,
+    }
+}
+
 pub(super) fn spawn(
     commands: &mut Commands,
     loader: &mut Loader,
@@ -33,7 +48,6 @@ pub(super) fn spawn(
     rooms: &[(String, Room)],
     ids: &[Option<i32>],
     scene: &SceneLights,
-    static_rooms: &RoomLights,
     override_ambient: Option<Vec3>,
     lightmaps: bool,
     lightmap_srgb: bool,
@@ -48,36 +62,6 @@ pub(super) fn spawn(
         let (at, turn) = room.transform();
         let turn = quat(turn);
         let room_matrix = Mat4::from_rotation_translation(turn, Vec3::from_array(at));
-        let room_lighting = |loader: &Loader, body: LevelBody| {
-            let LevelBody {
-                centre,
-                radius,
-                room,
-                owner_prop,
-                ..
-            } = body;
-            let LevelChoice { probe, ambient, .. } = scene.level_choice(body);
-            ObjectLighting {
-                lamps: static_lamps(
-                    &loader.lamps,
-                    static_rooms,
-                    &Body {
-                        centre: centre.core(),
-                        radius,
-                        room,
-                    },
-                ),
-                // ChooseForLevel fills the ambient group only for the prop-class Object flag 0x10000.
-                // The whole level's ambient list is scored without a room, distance or size test.
-                ambient: if owner_prop {
-                    override_ambient.unwrap_or(ambient)
-                } else {
-                    Vec3::ZERO
-                },
-                probe,
-                owner_prop,
-            }
-        };
         let room_entity = commands
             .spawn((
                 Name::new(room_name.clone()),
@@ -213,7 +197,7 @@ pub(super) fn spawn(
                     // (`CRoom::TakeInObjects` 0x005D2970 gives each model object of its placements the room,
                     // 0x005D2A24: `Object::SetRoom`, whose nodes keep the room's id), as its layout's lamps are.
                     let lighting = room_lighting(
-                        loader,
+                        scene,
                         LevelBody {
                             centre,
                             radius,
@@ -221,6 +205,7 @@ pub(super) fn spawn(
                             kind: paragon_core::rendering::lights::manager::RENDERABLE_MESH,
                             owner_prop,
                         },
+                        override_ambient,
                     );
                     // The first record of the mesh's exact name (0x00548860 compares with 0x004C0DE0, case-sensitive,
                     // in order); a mesh with none keeps its own material. Over the install's 154499 lookups in 6027
@@ -315,7 +300,7 @@ pub(super) fn spawn(
                     let centre = matrix.transform_point3((low + high) * 0.5);
                     let radius = (high - low).length() * 0.5;
                     let lighting = room_lighting(
-                        loader,
+                        scene,
                         LevelBody {
                             centre,
                             radius,
@@ -323,6 +308,7 @@ pub(super) fn spawn(
                             kind: paragon_core::rendering::lights::manager::RENDERABLE_CLOTH,
                             owner_prop,
                         },
+                        override_ambient,
                     );
                     if loader.spawn_cloth(&mut entity, &cloth, &lighting) {
                         drawn += 1;
@@ -341,5 +327,92 @@ pub(super) fn spawn(
         drawn,
         ported,
         bounds: (placed_count > 0).then_some(LevelBounds { min: low, max: high }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::room_lighting;
+    use crate::world::level::lights::{LevelBody, LevelLamp, RoomsLights, SceneLights};
+    use bevy::platform::collections::HashMap;
+    use bevy::prelude::*;
+    use paragon_core::rendering::lights::{manager::RENDERABLE_MESH, sun::SceneLayout};
+
+    fn test_lamps() -> Vec<LevelLamp> {
+        let static_in_room = |at: Vec3, colour: f32, room: i32| LevelLamp {
+            at,
+            colour: Vec3::splat(colour),
+            radius: 10.0,
+            version: 0,
+            is_static: true,
+            room: Some(room),
+            flicker: Default::default(),
+        };
+        vec![
+            static_in_room(Vec3::new(5.0, 0.0, 0.0), 0.2, 1), // 0: dim & far
+            static_in_room(Vec3::new(2.0, 0.0, 0.0), 0.7, 1), // 1: top 3 (#3)
+            static_in_room(Vec3::new(4.0, 0.0, 0.0), 0.3, 1), // 2: dimmer
+            static_in_room(Vec3::new(0.5, 0.0, 0.0), 1.0, 1), // 3: brightest & closest (#1)
+            static_in_room(Vec3::new(1.0, 0.0, 0.0), 0.9, 1), // 4: second (#2)
+            // Brighter lamps that must still be excluded:
+            static_in_room(Vec3::ZERO, 2.0, 3), // 5: unreachable room
+            LevelLamp {
+                at: Vec3::new(20.0, 0.0, 0.0),
+                colour: Vec3::splat(2.0),
+                radius: 3.0,
+                version: 0,
+                is_static: true,
+                room: Some(1),
+                flicker: Default::default(),
+            }, // 6: out of range
+            LevelLamp {
+                at: Vec3::ZERO,
+                colour: Vec3::splat(2.0),
+                radius: 10.0,
+                version: 0,
+                is_static: false,
+                room: Some(1),
+                flicker: Default::default(),
+            }, // 7: dynamic lamp
+        ]
+    }
+
+    fn scene_at_detail(detail: i32, lamps: &[LevelLamp]) -> SceneLights {
+        let light_vis = HashMap::from([(1, vec![2])]);
+        SceneLights::new(
+            detail,
+            SceneLayout::None,
+            Vec::new(),
+            RoomsLights {
+                lamps,
+                fills: &[],
+                probes: &[],
+                ambients: &[],
+                light_vis,
+            },
+        )
+    }
+
+    #[test]
+    fn room_lighting_keeps_only_ranked_static_lamps_for_graphics_detail() {
+        let lamps = test_lamps();
+        let body = || LevelBody {
+            centre: Vec3::ZERO,
+            radius: 1.0,
+            room: Some(2),
+            kind: RENDERABLE_MESH,
+            owner_prop: false,
+        };
+
+        for detail in [1, 2, 3] {
+            let scene = scene_at_detail(detail, &lamps);
+            let lighting = room_lighting(&scene, body(), None);
+            assert_eq!(lighting.lamps, vec![1, 3, 4], "detail {detail}");
+            assert_eq!(lighting.ambient, Vec3::ZERO);
+        }
+
+        let low = scene_at_detail(0, &lamps);
+        let lighting = room_lighting(&low, body(), None);
+        assert_eq!(lighting.lamps, vec![3], "detail 0 caps static lamps to 1");
     }
 }

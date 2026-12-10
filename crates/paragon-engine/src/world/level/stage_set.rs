@@ -6,19 +6,17 @@ use crate::render::material::{
     static_mesh::{DaoStatic, SceneLights as GpuSceneLights, StaticInstances},
 };
 use crate::render::state::Sampler;
-use crate::vector::ToCore;
 use crate::world::level::layout::tells_texture_variant;
 use crate::world::level::lights::{
     LevelBody, LevelChoice, ObjectLighting, RoomsLights, SceneLights, area_look, draw_lamp, room_lights,
 };
-use crate::world::level::loader::{Cache, Loader, read_rooms, room_id, room_ids, static_lamps};
+use crate::world::level::loader::{Cache, Loader, read_rooms, room_id, room_ids};
 use crate::world::level::{Install, MaterialDefinitions, bevy_space, quat};
 use bevy::math::Rect;
 use bevy::pbr::Lightmap;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_assets::LevelLayout;
-use paragon_core::rendering::lights::node::{Body, RoomLights};
 
 /// A level drawn as a set beside the area (the party picker's stage, gui_picker_stage.rs): the figures' lights in
 /// Bevy's space (position, reach, colour) and the layout's ambient, for the figures the set is lit by; and what the
@@ -86,7 +84,6 @@ pub(crate) fn spawn_stage_set(
         instances: &mut instances,
         scene_lights: &mut scene_lights,
         first_scene_light: None,
-        level_static_lamps: None,
         terrains: &mut terrains,
         skies: &mut skies,
         clouds: &mut clouds,
@@ -160,12 +157,6 @@ pub(crate) fn spawn_stage_set(
     let lightmaps = std::env::var_os("PARAGON_NO_LIGHTMAPS").is_none();
     // The stage's light manager (its constructor 0x00464BE0), its rooms' lights joined, its lists' capacities by the
     // graphics detail (`ApplyQuality` 0x00462210). Its own sun is none: the area's shows.
-    let static_rooms = RoomLights::new(
-        light_vis
-            .iter()
-            .map(|(&room, visible)| (room, visible.clone()))
-            .collect(),
-    );
     let first_scene_light = loader.scene_lights.append(loader.lamps.iter().map(draw_lamp));
     loader.scene_lights.append(fills.iter().map(|lamp| {
         let mut light = draw_lamp(lamp);
@@ -258,7 +249,7 @@ pub(crate) fn spawn_stage_set(
                     let handle = loader.unskinned(&handle);
                     let centre = matrix.transform_point3((low + high) * 0.5);
                     let radius = (high - low).length() * 0.5;
-                    let LevelChoice { probe, .. } = scene.level_choice(LevelBody {
+                    let LevelChoice { lamps, probe, .. } = scene.level_choice(LevelBody {
                         centre,
                         radius,
                         room: room_id,
@@ -266,15 +257,7 @@ pub(crate) fn spawn_stage_set(
                         owner_prop: false,
                     });
                     let lighting = ObjectLighting {
-                        lamps: static_lamps(
-                            &loader.lamps,
-                            &static_rooms,
-                            &Body {
-                                centre: centre.core(),
-                                radius,
-                                room: room_id,
-                            },
-                        ),
+                        lamps,
                         // As the area's room meshes: no ambient (see there).
                         ambient: Vec3::ZERO,
                         probe,
