@@ -51,15 +51,26 @@ impl Plugin for TransitionPlugin {
                 Update,
                 (
                     crate::world::level::redraw::redraw_changed,
-                    crate::world::level::redraw::redraw_worn,
                     crate::world::level::drawing::draw_made,
-                    crate::world::level::figures::draw_figures,
                     crate::world::level::figures::draw_sitters,
+                )
+                    .chain()
+                    // What the world pass made or changed is drawn in its frame, before cutscenes bind.
+                    .after(crate::frame::WorldPassSet)
+                    .before(crate::conversation::cutscene::CutsceneBindSet)
+                    .before(crate::frame::ModeUpdateSet),
+            )
+            .add_systems(
+                Update,
+                (
+                    crate::world::level::redraw::redraw_worn,
+                    crate::world::level::figures::draw_figures,
                     crate::world::level::redraw::redraw_hero,
                 )
                     .chain()
-                    // What the world pass made or changed is drawn in its frame.
-                    .after(crate::frame::WorldPassSet)
+                    // Cutscene binds set `cut_worn` and spawn cutscene `Figure`s; dress and draw them before
+                    // `CutsceneStepSet` prepares clips and steps the timeline at `t = 0`.
+                    .in_set(crate::conversation::cutscene::CutsceneDressSet)
                     .before(crate::frame::ModeUpdateSet),
             );
     }

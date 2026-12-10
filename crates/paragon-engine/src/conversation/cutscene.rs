@@ -103,10 +103,10 @@ pub(crate) use actor::Released;
 use actor::{Acted, Clip};
 pub use actor::{Acting, CutHidden, Figure, Headtrack};
 pub(crate) use playing::value_at;
-pub use plugin::CutscenePlugin;
+pub use plugin::{CutsceneBindSet, CutsceneDressSet, CutscenePlugin, CutsceneStepSet};
 use state::LineKey;
-pub(crate) use state::LineStart;
 pub use state::{CutsceneSound, Cutscenes, Playing};
+pub(crate) use state::{FollowedLine, LineStart};
 
 /// The field of view of a camera with no CameraFOV, in degrees (a conversation's camera's, 0x0068D74E).
 const DEFAULT_FOV: f32 = 40.0;

@@ -1,13 +1,27 @@
-use super::{CutsceneSound, Cutscenes};
+use super::{CutsceneSound, Cutscenes, FollowedLine};
 use crate::conversation::cutscene::actor_drives::{drive_cloth_physics, drive_gore, drive_links, drive_weapons};
 use crate::conversation::cutscene::frame_update::{settle, skip, update};
-use crate::conversation::cutscene::line_following::{follow_dialogue, hold_replies};
+use crate::conversation::cutscene::line_following::{follow_dialogue, follow_dialogue_after_choice, hold_replies};
 use crate::conversation::cutscene::loading::{load, prepare};
 use crate::conversation::cutscene::picture::{
     drive_camera, drive_frame_effects, drive_render_state, set_fog_override, setup_subtitle, show_subtitle,
     subtitle_text,
 };
 use bevy::prelude::*;
+
+/// Cutscene loading and binding (`load`, `follow_dialogue`): binds actors, spawns cutscene figures, and sets
+/// `cut_worn` before `CutsceneDressSet` redraws dressed actors and figures.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CutsceneBindSet;
+
+/// Redrawing actors whose cut clothing changed (`redraw_worn`, `redraw_hero`) and spawning newly bound cutscene
+/// figures (`draw_figures`) after `CutsceneBindSet` and before `CutsceneStepSet` prepares and steps the cut.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CutsceneDressSet;
+
+/// Cutscene preparation, stepping, and actor driving after actors are bound and dressed.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CutsceneStepSet;
 
 pub struct CutscenePlugin;
 
@@ -22,17 +36,26 @@ impl Plugin for CutscenePlugin {
                     || dialogue.is_changed()
             };
         app.init_resource::<Cutscenes>()
+            .init_resource::<FollowedLine>()
             .add_message::<CutsceneSound>()
             .add_message::<crate::render::vfx::PlaceTeleport>()
+            .configure_sets(
+                Update,
+                (CutsceneBindSet, CutsceneDressSet, CutsceneStepSet)
+                    .chain()
+                    // The cutscene mode's update follows `World_Update` (`GameModeController::Update` 0x00641F90 runs
+                    // the mode's update at 0x00641FEA, after the world's frame): the cut takes the world's random
+                    // streams after the pass has drawn from them.
+                    .after(crate::frame::WorldPassSet)
+                    .before(crate::conversation::dialogue::DialogueUpdate),
+            )
             .add_systems(Startup, setup_subtitle)
+            .add_systems(Update, (load, follow_dialogue).chain().in_set(CutsceneBindSet))
             .add_systems(
                 Update,
                 (
-                    load,
-                    follow_dialogue,
                     // What a bind does to the bodies, in the frame the creature is bound (`BindLookAt` 0x007F2460).
                     crate::scripting::performer::combat_moves::bound_to_cut,
-                    drive_render_state.run_if(cutscene_active),
                     prepare.run_if(cutscene_active),
                     skip.run_if(cutscene_active),
                     update.run_if(cutscene_active),
@@ -44,14 +67,20 @@ impl Plugin for CutscenePlugin {
                     subtitle_text
                         .pipe(show_subtitle)
                         .run_if(not(resource_exists::<crate::conversation::dialogue::RealConversation>)),
+                )
+                    .chain()
+                    .in_set(CutsceneStepSet),
+            )
+            .add_systems(
+                Update,
+                (
+                    follow_dialogue_after_choice,
+                    drive_render_state.run_if(cutscene_active),
                     set_fog_override.run_if(cutscene_active),
                 )
                     .chain()
-                    // The cutscene mode's update follows `World_Update` (`GameModeController::Update` 0x00641F90 runs
-                    // the mode's update at 0x00641FEA, after the world's frame): the cut takes the world's random
-                    // streams after the pass has drawn from them.
-                    .after(crate::frame::WorldPassSet)
-                    .before(crate::conversation::dialogue::DialogueUpdate),
+                    .in_set(crate::conversation::dialogue::DialogueSystems)
+                    .after(crate::conversation::dialogue::DialogueUpdate),
             )
             // A release plays its clip inside `ReleaseLookAt` (0x007F2800), in the call that makes it, and
             // `GameModeController::Update` (0x00641F90) makes them in three places: `SwitchMode` (the dialogue's

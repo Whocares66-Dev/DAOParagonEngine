@@ -330,3 +330,43 @@ fn actor_reset_0x007d8920_stops_each_clip_the_cut_put_on_the_model() {
     assert!(!player.is_playing_animation(cuts));
     assert!(player.is_playing_animation(own));
 }
+
+#[test]
+fn flushing_release_before_next_line_bind_preserves_placeable_original_transform() {
+    let mut ecs = World::new();
+    let mut world = paragon_core::world::World::default();
+    let area = area_of(&mut world, "area");
+    let original = Transform::from_translation(BOUND_AT).with_rotation(Quat::from_rotation_z(0.0));
+    let askew = Transform::from_translation(Vec3::new(12.79, -43.96, 0.0))
+        .with_rotation(Quat::from_rotation_z(25_f32.to_radians()));
+
+    let (first, bound) = bound_cut(&mut ecs, &mut world, area, &[ObjectType::Placeable], Some(a_line()));
+    let (entity, door_id) = bound[0];
+    // Simulate Line 1's stage pose moving and rotating the door askew.
+    ecs.entity_mut(entity).insert(askew);
+
+    let mut later = bevy::ecs::world::CommandQueue::default();
+    release(&mut later, first, &mut world, None, None);
+    // Applying `later` before the next line snapshots `drawings.places()` restores `original`.
+    later.apply(&mut ecs);
+    let snap = *ecs.get::<Transform>(entity).unwrap();
+    assert_eq!(snap.translation, original.translation);
+    assert!(snap.rotation.dot(original.rotation).abs() > 0.9999);
+
+    // Bind Line 2 from the flushed transform, move askew again, and release Line 2.
+    let mut second = Playing::of_line(
+        "line2".into(),
+        cut_of(0.0, vec![blank_actor()]),
+        (Vec3::ZERO, Quat::IDENTITY),
+        Some(a_line()),
+        false,
+    );
+    second.actors[0].bind_drawing(entity, door_id, snap);
+    record_bind(&mut second.player, &second.cut.actors[0], door_id, &world);
+    ecs.entity_mut(entity).insert(askew);
+
+    release_now(&mut ecs, second, &mut world, None);
+    let final_tf = *ecs.get::<Transform>(entity).unwrap();
+    assert_eq!(final_tf.translation, original.translation);
+    assert!(final_tf.rotation.dot(original.rotation).abs() > 0.9999);
+}

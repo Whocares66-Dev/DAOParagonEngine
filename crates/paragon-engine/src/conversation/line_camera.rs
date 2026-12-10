@@ -68,6 +68,7 @@ pub(crate) fn dialogue_view(
     mut commands: Commands,
     dialogue: Res<crate::conversation::dialogue::Dialogue>,
     cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
+    followed: Option<Res<crate::conversation::cutscene::FollowedLine>>,
     objects: Query<(Entity, &Transform), Without<crate::render::render_path::PathCamera>>,
     index: crate::scripting::ObjectDrawings,
     binds: Query<&crate::world::level::EyeBind>,
@@ -87,17 +88,15 @@ pub(crate) fn dialogue_view(
             .map(|(e, t)| (e, t.translation, t.rotation * Vec3::Y))
     };
     let partner_place = |id: u32| place(id).map(|(e, at, _)| (e, at));
-    let speaking = (cutscenes.playing.is_none())
-        .then(|| dialogue.speaker())
-        .flatten()
-        .and_then(place);
+    let cut_pending = crate::conversation::cutscene::FollowedLine::cut_pending(followed.as_deref(), &dialogue);
+    let no_cut_line = cutscenes.playing.is_none() && dialogue.is_playing() && !cut_pending;
+    let speaking = no_cut_line.then(|| dialogue.speaker()).flatten().and_then(place);
     // No partner (none drawn): the close-up is 0.9 m along the speaker's facing (0x0068D4B0).
     let partner = partner_place(partner_id);
     // The partner is faded to 0 every frame of a line with no cut, before the camera is placed (`Update` 0x0068DDD0 at
     // 0x0068E0C2), whether or not the speaker is there to be shot: a speaker missing ("Missing - tag", ShowLine) leaves
     // the camera where it was and the partner still gone. The party goes back as a line with a cut gives it 1.0
     // (0x0068DE58), or as the partner changes.
-    let no_cut_line = cutscenes.playing.is_none() && dialogue.is_playing();
     if let Some(entity) = *hidden
         && (!no_cut_line || partner.is_none_or(|(p, _)| p != entity))
     {

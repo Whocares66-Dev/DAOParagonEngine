@@ -43,6 +43,34 @@ pub(crate) struct LineStart {
     pub(super) actor: usize,
 }
 
+/// Tracks which conversation line's cutscene has been started, staged, or failed to load, shared across pre- and
+/// post-`DialogueUpdate` passes so a line shown during `DialogueUpdate` binds and steps in the same frame without
+/// triggering `CameraDriver::Line` or `ShotHidden`.
+#[derive(Resource, Default)]
+pub(crate) struct FollowedLine {
+    pub(super) started: Option<LineKey>,
+    pub(super) shown_line: Option<LineKey>,
+    pub(super) failed_line: Option<LineKey>,
+}
+
+impl FollowedLine {
+    /// Whether the dialogue's current line has a cutscene that has not failed to load.
+    pub(crate) fn cut_pending(
+        followed: Option<&Self>,
+        dialogue: &crate::conversation::dialogue::open_conversation::Dialogue,
+    ) -> bool {
+        if !dialogue.mode.plays_cut() {
+            return false;
+        }
+        let Some(failed) = followed.and_then(|f| f.failed_line.as_ref()) else {
+            return true;
+        };
+        !dialogue
+            .current_line_ref()
+            .is_some_and(|(file, at, ..)| failed.0 == file && failed.1 == at)
+    }
+}
+
 /// A conversation's line a cut plays for: the conversation's file and the line's index.
 pub(super) type LineKey = (String, u32);
 

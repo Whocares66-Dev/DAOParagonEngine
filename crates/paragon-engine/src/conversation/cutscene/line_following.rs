@@ -3,7 +3,7 @@
 use crate::conversation::cutscene::binding::{Drawings, bind};
 use crate::conversation::cutscene::loading::{read_cut, read_line_cut, release_line};
 use crate::conversation::cutscene::stage::set_stage_by_tag;
-use crate::conversation::cutscene::{Cutscenes, LineKey, Playing};
+use crate::conversation::cutscene::{Cutscenes, FollowedLine, LineKey, Playing};
 use crate::conversation::dialogue::open_conversation::{Dialogue, RepliesHeld};
 use crate::conversation::dialogue::rules_host::Installed;
 use crate::scripting::{ScriptCache, rules as seam};
@@ -42,13 +42,68 @@ struct StageLine {
     stage_speakers: bool,
 }
 
+fn plan_follow(
+    followed: &mut FollowedLine,
+    dialogue: &Dialogue,
+    cutscenes: &Cutscenes,
+    has_time: bool,
+) -> (bool, bool, bool) {
+    let current = dialogue.current_line_ref();
+    let key = current.map(|(file, at, ..)| (file, at));
+    let old_line = cutscenes.playing.as_ref().and_then(|playing| playing.line.as_ref());
+    let release_old = old_line.is_some_and(|(file, at)| Some((file.as_str(), *at)) != key);
+    let vacant = cutscenes.playing.is_none() || release_old;
+    let mut try_cut = false;
+    let mut stage_new_line = false;
+    if has_time {
+        if let Some((file, at, line, _)) = current {
+            let new_line = followed.shown_line.as_ref().map(|(file, at)| (file.as_str(), *at)) != key;
+            if new_line {
+                remember_line(&mut followed.shown_line, file, at);
+                followed.failed_line = None;
+            }
+            let staged = dialogue.stages_line() && vacant;
+            try_cut = staged
+                && line.cut.is_some()
+                && line.skip.unwrap_or(0) == 0
+                && followed.started.as_ref().map(|(file, at)| (file.as_str(), *at)) != key;
+            if try_cut {
+                remember_line(&mut followed.started, file, at);
+            }
+            stage_new_line = new_line && staged;
+        } else {
+            followed.started = None;
+            followed.shown_line = None;
+            followed.failed_line = None;
+        }
+    }
+    (release_old, try_cut, stage_new_line)
+}
+
+fn apply_follow(world: &mut World, release_old: bool, try_cut: bool, stage_new_line: bool) {
+    let mut later = CommandQueue::default();
+    if release_old && let Some(old) = world.resource_mut::<Cutscenes>().playing.take() {
+        world.resource_mut::<Dialogue>().set_camera_offset(old.offset);
+        let mut participants = take_participants(world);
+        release_line(world, &mut later, old, participants.as_mut());
+        restore_participants(world, participants);
+        // Flush the previous line cut's teardown (including restored placeable transforms) before
+        // `follow_with` snapshots `drawings.places()` for the next line's `bound_at` records.
+        later.apply(world);
+    }
+    if try_cut || stage_new_line {
+        follow_with(world, &mut later, try_cut, stage_new_line);
+        later.apply(world);
+    }
+}
+
 /// A conversation line's cut: started as its line is shown, let go as the conversation goes on to another line or ends;
 /// the replies held until its timer (`GameModeDialog::Update` 0x0068DDD0 offers them once the cut is finished).
 /// Only a line change needs the legacy bind/release operations and their script callbacks.
 pub(super) fn follow_dialogue(
     mut commands: Commands,
-    mut started: Local<Option<LineKey>>,
-    mut shown_line: Local<Option<LineKey>>,
+    mut followed: Option<ResMut<FollowedLine>>,
+    mut fallback: Local<FollowedLine>,
     ready: Option<(Res<Objects>, Res<Install>, Res<ScriptCache>, Res<AreaToShow>)>,
     dialogue: Option<Res<Dialogue>>,
     cutscenes: Option<Res<Cutscenes>>,
@@ -57,48 +112,47 @@ pub(super) fn follow_dialogue(
     let (Some(_), Some(dialogue), Some(cutscenes)) = (ready, dialogue, cutscenes) else {
         return;
     };
-    let current = dialogue.current_line_ref();
-    let key = current.map(|(file, at, ..)| (file, at));
-    let old_line = cutscenes.playing.as_ref().and_then(|playing| playing.line.as_ref());
-    let release_old = old_line.is_some_and(|(file, at)| Some((file.as_str(), *at)) != key);
-    let vacant = cutscenes.playing.is_none() || release_old;
-    let mut try_cut = false;
-    let mut stage_new_line = false;
-    if time.is_some() {
-        if let Some((file, at, line, _)) = current {
-            let new_line = shown_line.as_ref().map(|(file, at)| (file.as_str(), *at)) != key;
-            if new_line {
-                remember_line(&mut shown_line, file, at);
-            }
-            let staged = dialogue.stages_line() && vacant;
-            try_cut = staged
-                && line.cut.is_some()
-                && line.skip.unwrap_or(0) == 0
-                && started.as_ref().map(|(file, at)| (file.as_str(), *at)) != key;
-            if try_cut {
-                remember_line(&mut started, file, at);
-            }
-            stage_new_line = new_line && staged;
-        } else {
-            *started = None;
-            *shown_line = None;
-        }
-    }
+    let tracker: &mut FollowedLine = followed.as_deref_mut().unwrap_or(&mut *fallback);
+    let (release_old, try_cut, stage_new_line) = plan_follow(tracker, &dialogue, &cutscenes, time.is_some());
     if release_old || try_cut || stage_new_line {
         commands.queue(move |world: &mut World| {
-            let mut later = CommandQueue::default();
-            if release_old && let Some(old) = world.resource_mut::<Cutscenes>().playing.take() {
-                world.resource_mut::<Dialogue>().set_camera_offset(old.offset);
-                let mut participants = take_participants(world);
-                release_line(world, &mut later, old, participants.as_mut());
-                restore_participants(world, participants);
-            }
-            if try_cut || stage_new_line {
-                follow_with(world, &mut later, try_cut, stage_new_line);
-            }
-            later.apply(world);
+            apply_follow(world, release_old, try_cut, stage_new_line);
         });
     }
+}
+
+/// When `DialogueUpdate` (`choose`) advances to a new line in the same frame, bind, redress, prepare, and step its
+/// cutscene immediately before `PostUpdate` renders so the player never sees a one-frame jump or fallback camera.
+pub(super) fn follow_dialogue_after_choice(
+    mut commands: Commands,
+    followed: Option<ResMut<FollowedLine>>,
+    ready: Option<(Res<Objects>, Res<Install>, Res<ScriptCache>, Res<AreaToShow>)>,
+    dialogue: Option<Res<Dialogue>>,
+    cutscenes: Option<Res<Cutscenes>>,
+    time: Option<Res<Time>>,
+) {
+    let (Some(_), Some(dialogue), Some(cutscenes), Some(mut followed)) = (ready, dialogue, cutscenes, followed) else {
+        return;
+    };
+    let (release_old, try_cut, stage_new_line) = plan_follow(&mut followed, &dialogue, &cutscenes, time.is_some());
+    if !(release_old || try_cut || stage_new_line) {
+        return;
+    }
+    commands.queue(move |world: &mut World| {
+        apply_follow(world, release_old, try_cut, stage_new_line);
+        if world.resource::<Cutscenes>().playing.is_none() {
+            return;
+        }
+        // Redress any actor whose `cut_worn` changed and spawn any new cutscene figures before `prepare` runs.
+        let _ = world.run_system_cached(crate::world::level::redraw::redraw_worn);
+        let _ = world.run_system_cached(crate::world::level::figures::draw_figures);
+        let _ = world.run_system_cached(crate::world::level::redraw::redraw_hero);
+        let _ = world.run_system_cached(crate::scripting::performer::combat_moves::bound_to_cut);
+        let _ = world.run_system_cached(crate::conversation::cutscene::loading::prepare);
+        let _ = world.run_system_cached(crate::conversation::cutscene::frame_update::update);
+        let _ = world.run_system_cached(crate::conversation::cutscene::actor_drives::drive_links);
+        let _ = world.run_system_cached(crate::conversation::cutscene::actor_drives::drive_weapons);
+    });
 }
 
 fn remember_line(key: &mut Option<LineKey>, file: &str, at: u32) {
@@ -193,6 +247,7 @@ fn stage_line(
         stage_speakers,
     }): In<StageLine>,
     mut dialogue: ResMut<Dialogue>,
+    mut followed: Option<ResMut<FollowedLine>>,
     context: StageContext,
     mut state: ResMut<ConversationState>,
     mut commands: Commands,
@@ -276,7 +331,12 @@ fn stage_line(
                     drawn: context.drawings.places(),
                 });
             }
-            Err(e) => warn!("line cut of {file} line {at}: {e}"),
+            Err(e) => {
+                warn!("line cut of {file} line {at}: {e}");
+                if let Some(followed) = followed.as_mut() {
+                    followed.failed_line = Some(key);
+                }
+            }
         }
     }
     // A line with no cut (or one that would not load, which MakeLineCutscene answers as none): ShowLine's other branch

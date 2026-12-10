@@ -44,3 +44,45 @@ fn a_cut_binds_its_actors_in_the_frame_it_starts_after_the_world_pass() {
         "their sounds stopped in the frame"
     );
 }
+
+/// Cutscene binds set `cut_worn` (hiding helmets/hoods) and spawn cutscene figures; dressing (`redraw_hero`,
+/// `redraw_worn`, `draw_figures`) shall run between `follow_dialogue` and `prepare`/`update` so actors are redrawn
+/// and positioned at `t = 0` in the very same frame before `PostUpdate` renders.
+#[test]
+fn cutscene_dressing_runs_between_bind_and_step() {
+    use crate::world::level::figures::draw_figures;
+    use crate::world::level::redraw::{redraw_hero, redraw_worn};
+    let mut app = App::new();
+    app.add_plugins((
+        bevy::time::TimePlugin,
+        crate::frame::FrameOrderPlugin,
+        crate::conversation::dialogue::DialoguePlugin,
+        crate::world::transition::TransitionPlugin,
+        CutscenePlugin,
+    ))
+    .add_systems(
+        Update,
+        crate::scripting::world_pass::world_frame.in_set(crate::frame::WorldPassSet),
+    );
+    let order = order_of(&mut app, Update);
+    let at = |id: std::any::TypeId| order.iter().position(|t| *t == id).expect("registered");
+    let follow = at(id_of(follow_dialogue));
+    let dress_worn = at(id_of(redraw_worn));
+    let dress_fig = at(id_of(draw_figures));
+    let dress_hero = at(id_of(redraw_hero));
+    let prep = at(id_of(loading::prepare));
+    let upd = at(id_of(frame_update::update));
+    assert!(
+        follow < dress_worn && dress_worn < prep,
+        "redraw_worn between bind and prepare"
+    );
+    assert!(
+        follow < dress_fig && dress_fig < prep,
+        "draw_figures between bind and prepare"
+    );
+    assert!(
+        follow < dress_hero && dress_hero < prep,
+        "redraw_hero between bind and prepare"
+    );
+    assert!(prep < upd, "prepare before step");
+}
