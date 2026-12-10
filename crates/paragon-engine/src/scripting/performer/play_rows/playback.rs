@@ -1,15 +1,17 @@
 //! Direct animation row playback (`play_rows`) and the rule state (`RowRules`) touched by a play.
 
 use crate::creature::clipset::ClipSet;
+use crate::scripting::Draws;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::Performer;
 use crate::scripting::performer::clips::{clip_event_ms, load_row, row_file};
-use crate::scripting::{Draws, rules};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::animation::body_animation_loops;
 use paragon_core::animation::playing::PlayingRows;
+use paragon_core::game::combat::CreatureData;
 use paragon_core::game::performing::row_transition;
+use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::ObjectId;
 use std::cell::OnceCell;
 use std::time::Duration;
@@ -134,7 +136,7 @@ pub(in crate::scripting) fn play_rows(
         let played = {
             // The body's trees, which `CCObject::IsAnimationLooping` (0x00695390) asks before the table.
             let trees = b.rows.of(entity).map(PlayingRows::trees);
-            let killer = rules.killer_rows(object);
+            let killer = rules.killer_rows(draws.0);
             let cached_step_events = OnceCell::new();
             let events = |r: i32, id: i32| {
                 if r == row && matches!(id, 0x1f | 0x20) {
@@ -237,7 +239,8 @@ pub(in crate::scripting) fn play_rows(
 /// The rules touched by a row play, split so playback does not borrow the whole world.
 #[derive(SystemParam)]
 pub(in crate::scripting) struct RowRules<'w, 's> {
-    rules: rules::Rules<'w, 's>,
+    objects: Query<'w, 's, &'static Object>,
+    creatures: Query<'w, 's, &'static CreatureData>,
     table: Res<'w, paragon_core::world::state::object_table::Objects>,
     effects: Query<'w, 's, &'static paragon_core::world::state::effects_holder::Effects>,
     random: ResMut<'w, paragon_core::random::Randoms>,
@@ -246,15 +249,15 @@ pub(in crate::scripting) struct RowRules<'w, 's> {
 }
 
 impl RowRules<'_, '_> {
-    fn killer_rows(&self, object: u32) -> Option<(i32, i32)> {
-        let own = self.rules.creature(object)?;
-        let effects = self.effects.get(self.table.entity(object)?).ok()?;
+    fn killer_rows(&self, entity: Entity) -> Option<(i32, i32)> {
+        let own = self.creatures.get(entity).ok()?;
+        let effects = self.effects.get(entity).ok()?;
         // EFFECT_TYPE_DEATH, including invalid entries as core's killer_rows does.
         let killer = effects
             .with_invalid()
             .iter()
             .find(|e| e.kind == 7)
-            .and_then(|e| self.rules.creature(e.creator));
+            .and_then(|e| self.creatures.get(self.table.entity(e.creator)?).ok());
         Some((
             paragon_core::animation::get_deathblow_attack_animation_id(own.combat.weapon_set()),
             killer.map_or(0, |k| {
@@ -296,10 +299,9 @@ impl RowRules<'_, '_> {
             }
             return None;
         }
-        let creature = self
-            .rules
-            .get(object)
-            .is_some_and(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature);
+        let creature = entity
+            .and_then(|entity| self.objects.get(entity).ok())
+            .is_some_and(|o| o.kind == ObjectType::Creature);
         let played = if (animation.has)(row) {
             animation.base.then(|| {
                 let speed = if row == paragon_core::game::performing::PAUSE_ROW {

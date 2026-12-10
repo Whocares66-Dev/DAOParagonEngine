@@ -34,11 +34,12 @@
 
 use crate::render::render_path::PathMaterials;
 use crate::scripting::Draws;
-use crate::scripting::rules::Rules;
 use bevy::mesh::MeshTag;
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use paragon_core::world::creature::gore::{tag, threshold};
+use paragon_core::world::state::object::model_state::ModelState;
+use paragon_core::world::state::object::{Object, ObjectType};
 
 /// The mesh tag that carries a creature's gore: the type tells it from the static materials' rows.
 pub fn mesh_tag(threshold: f32) -> MeshTag {
@@ -54,7 +55,7 @@ pub struct GoreTag;
 /// (`ReapplyGoreThreshold`).
 pub fn drive_gore(
     mut commands: Commands,
-    rules: Rules,
+    models: Query<(&Object, &ModelState)>,
     interface: Res<paragon_core::gui::Interface>,
     creatures: Query<(Entity, &Draws)>,
     fresh: Query<Entity, Added<PathMaterials>>,
@@ -75,14 +76,13 @@ pub fn drive_gore(
     }
     last.retain(|e, _| creatures.contains(*e));
     for (entity, object) in &creatures {
-        let Some(o) = rules
-            .drawn(*object)
-            .filter(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature)
-            .and(rules.drawn_model_state(*object))
-        else {
+        let Ok((o, model)) = models.get(object.0) else {
             continue;
         };
-        let wanted = threshold(show, o.gore);
+        if o.kind != ObjectType::Creature {
+            continue;
+        };
+        let wanted = threshold(show, model.gore);
         let known = last.get(&entity).copied();
         let is_dirty = !dirty.is_empty() && dirty.contains(&entity);
         // A creature never touched and clean needs no tag.

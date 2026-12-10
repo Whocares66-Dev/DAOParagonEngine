@@ -9,7 +9,7 @@
 //! command 0x29 (0x006ADE40 → 0x006A22D0).
 
 use crate::scripting::install_data::{InstallData, as_data};
-use crate::scripting::rules;
+use crate::scripting::performer::combat_moves::drive_weapon_state;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::hero::Walker;
 use bevy::ecs::system::SystemParam;
@@ -345,7 +345,7 @@ fn drive_scripted(
     if let Some(mode) = step.weapon_mode
         && let Some(stance) = stance
     {
-        rules::drive_weapon_state(world, stance, object, mode, now);
+        drive_weapon_state(world, stance, object, mode, now);
     }
     if let Some(apply) = &step.apply
         && let Some(mut walker) = world.get_mut::<Walker>(entity)

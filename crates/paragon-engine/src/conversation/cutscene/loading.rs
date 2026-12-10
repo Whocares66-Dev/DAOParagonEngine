@@ -21,10 +21,12 @@ use paragon_core::conversation::cutscene::follower_ani_hack::apply_follower_ani_
 use paragon_core::conversation::participants::Participants;
 use paragon_core::conversation::scene_objects;
 use paragon_core::conversation::state::ConversationState;
+use paragon_core::game::combat::CreatureData;
 use paragon_core::game::party::PartyData;
 use paragon_core::game_modes::game_mode_controller::{CutscenesAsked, FrameHost, GameModeController};
 use paragon_core::gui::{GameMode, ModeData};
 use paragon_core::world::World as ScriptWorld;
+use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object_table::Objects;
 use paragon_data::tables::Tables;
 use paragon_formats::cutscene::{Cutscene, Kind};
@@ -336,7 +338,10 @@ pub(super) fn prepare(
     mut commands: Commands,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut clip_assets: crate::audio::creature_sound::NamedClips,
-    world: seam::Rules,
+    table: Res<Objects>,
+    party: Res<PartyData>,
+    creatures: Query<&CreatureData>,
+    tags: Query<&Object>,
     mut dialogue: ResMut<crate::conversation::dialogue::open_conversation::Dialogue>,
     mut hacks: Local<Option<AniHacks>>,
     figures: Query<&crate::world::level::ClipTree>,
@@ -362,13 +367,13 @@ pub(super) fn prepare(
     // figure's row's at its gender.
     let height_of = |object: Option<u32>, t: &crate::world::level::ClipTree| {
         object
-            .and_then(|o| world.creature(o))
+            .and_then(|id| creatures.get(table.entity(id)?).ok())
             .and_then(|c| c.appearance_height)
             .unwrap_or_else(|| crate::world::level::appearance_height(&install.0, t.appearance, t.gender))
     };
     // AutoAdjustHeight's constructor reads the leader's height, once for the cut.
     if playing.auto_lift.is_none() {
-        let leader = paragon_core::game::party::membership::leader(world.party_state());
+        let leader = paragon_core::game::party::membership::leader(&party);
         let figure = objects.entity(leader).and_then(|e| figures.get(e).ok());
         playing.auto_lift = Some(figure.map_or(0.0, |t| height_of(Some(leader), t) - DEFAULT_HEIGHT));
     }
@@ -407,7 +412,11 @@ pub(super) fn prepare(
         let object = acted.object;
         acted.height = tree.map(|t| height_of(object, t));
         let hacks = hacks.get_or_insert_with(|| ani_hacks(&install.0));
-        let entry = hacks.find_follower_ani_hack_entry(acted.object.and_then(|o| world.get(o)).map(|o| o.tag.as_str()));
+        let tag = acted
+            .object
+            .and_then(|id| tags.get(table.entity(id)?).ok())
+            .map(|o| o.tag.as_str());
+        let entry = hacks.find_follower_ani_hack_entry(tag);
         let plays_humanoid = tree.map(|t| {
             install
                 .0

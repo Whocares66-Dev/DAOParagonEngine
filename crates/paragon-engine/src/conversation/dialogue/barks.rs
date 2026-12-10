@@ -11,6 +11,9 @@ use bevy::prelude::*;
 use paragon_core::conversation::ambient::{AmbientDialogs, BARK_RANGE, BarkEvent, BarkSave};
 use paragon_core::game::party::{PartyData, selection};
 use paragon_core::world::resources::BarkClears;
+use paragon_core::world::state::object::Object;
+use paragon_core::world::state::object::place::Place;
+use paragon_core::world::state::object_table::Objects;
 
 /// The bark manager, core's.
 #[derive(Resource, Default)]
@@ -344,29 +347,32 @@ pub(super) fn barks_near(party: Option<Res<PartyData>>) -> Option<u32> {
 /// own text, where the floaty layer's movie is not played (else its ambient message is the line's, floaty.rs).
 pub(super) fn bark_place(
     In(controlled): In<Option<u32>>,
-    world: Option<seam::Rules>,
+    table: Option<Res<Objects>>,
+    places: Query<&Place>,
+    kinds: Query<&Object>,
     floaty: Option<Res<crate::ui::FloatyLayerPlayed>>,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::render::render_path::PathCamera>>,
     speakers: Query<&GlobalTransform>,
     objects: crate::scripting::ObjectDrawings,
     mut barks: Query<(&Bark, &mut Node, &mut Visibility, &ComputedNode)>,
 ) {
-    let (Some(controlled), Some(world)) = (controlled, world) else {
+    let (Some(controlled), Some(table)) = (controlled, table) else {
         return;
     };
     let Some((camera, eye)) = cameras.iter().find(|(c, _)| c.is_active) else {
         return;
     };
-    let hero = world.place(controlled);
+    let hero = table.entity(controlled).and_then(|e| places.get(e).ok());
     for (bark, mut node, mut visibility, computed) in &mut barks {
         if floaty.is_some() {
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         }
         let near = hero.is_some_and(|hero| {
-            world
-                .object(bark.speaker)
-                .and(world.place(bark.speaker))
+            table
+                .entity(bark.speaker)
+                .filter(|&e| kinds.get(e).is_ok_and(|o| o.kind.is_object()))
+                .and_then(|e| places.get(e).ok())
                 .is_some_and(|speaker| {
                     let d = speaker.position - hero.position;
                     speaker.area == hero.area && (d.x * d.x + d.y * d.y + d.z * d.z).sqrt() <= BARK_RANGE

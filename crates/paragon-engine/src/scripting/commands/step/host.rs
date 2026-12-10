@@ -243,7 +243,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
     }
 
     fn set_weapon_state(&mut self, world: &mut RulesWorld, object: u32, mode: i32, now: f32) {
-        crate::scripting::rules::drive_weapon_state(world.ecs_mut(), self.entity, object, mode, now);
+        crate::scripting::performer::combat_moves::drive_weapon_state(world.ecs_mut(), self.entity, object, mode, now);
     }
 
     fn let_clip_run_out(&mut self, world: &mut RulesWorld, row: Option<i32>) {

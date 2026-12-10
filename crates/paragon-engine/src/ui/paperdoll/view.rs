@@ -11,8 +11,12 @@ use bevy::camera::visibility::RenderLayers;
 use bevy::mesh::skinning::SkinnedMesh;
 use bevy::prelude::*;
 use paragon_assets::Clip;
+use paragon_core::game::combat::CreatureData;
 use paragon_core::gui::full_screen::Screen;
 use paragon_core::gui::portrait::{FAR, FOV, NEAR, Pose, framing};
+use paragon_core::world::state::object::Object;
+use paragon_core::world::state::object::model_state::ModelState;
+use paragon_core::world::state::object_table::Objects;
 use paragon_data::tables::Tables;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -116,7 +120,10 @@ pub(super) fn paperdoll(
     mut characters: ResMut<Assets<DaoCharacter>>,
     target: Res<FigureTarget>,
     stage: Res<crate::ui::stage::Stage>,
-    rules: crate::scripting::rules::Rules,
+    table: Res<Objects>,
+    kinds: Query<&Object>,
+    models: Query<&ModelState>,
+    creatures: Query<&CreatureData>,
     figures: Figures,
 ) {
     let page = screen.is_some();
@@ -237,6 +244,9 @@ pub(super) fn paperdoll(
         return;
     }
     let Some(copy) = view.clone.as_mut() else { return };
+    let entity = table.entity(member);
+    let model = entity.and_then(|e| models.get(e).ok());
+    let creature = entity.and_then(|e| creatures.get(e).ok());
     // Its bones need a frame to exist before they are dressed.
     if !copy.dressed {
         if children.iter_descendants(copy.entity).count() < children.iter_descendants(root).count() {
@@ -261,8 +271,8 @@ pub(super) fn paperdoll(
         let (appearance, gender) = clip_trees.get(root).ok().map_or_else(
             || {
                 (
-                    rules.model_state(member).map_or(0, |m| m.appearance),
-                    paragon_core::world::creature::appearance::gender(rules.creature(member)),
+                    model.map_or(0, |m| m.appearance),
+                    paragon_core::world::creature::appearance::gender(creature),
                 )
             },
             |t| (t.appearance, t.gender),
@@ -307,12 +317,12 @@ pub(super) fn paperdoll(
     let origin = transforms
         .get(copy.entity)
         .map_or(Vec3::ZERO, GlobalTransform::translation);
-    let who = rules.get(member);
-    let gender = paragon_core::world::creature::appearance::gender(rules.creature(member));
-    let appearance = rules.model_state(member).map_or(0, |m| m.appearance);
+    let who = entity.and_then(|e| kinds.get(e).ok());
+    let gender = paragon_core::world::creature::appearance::gender(creature);
+    let appearance = model.map_or(0, |m| m.appearance);
     // The height the member's appearance keeps (core's `appearance::height`: what its sizing stored); a member never
     // sized reads its row's at its gender.
-    let stored = rules.creature(member).and_then(|c| c.appearance_height);
+    let stored = creature.and_then(|c| c.appearance_height);
     let apr_height = stored.unwrap_or_else(|| {
         paragon_core::world::area::height_from_apr_base(
             |column| {

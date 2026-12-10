@@ -16,7 +16,6 @@
 //! dev/ledger_notes.csv, 0x00A2C7A4).
 
 use crate::audio::mixer::{Listener, Mixer, Spatial};
-use crate::scripting::rules::Rules;
 use crate::vector::ToCore;
 use crate::world::level::Install;
 use bevy::platform::collections::HashMap;
@@ -29,6 +28,8 @@ use paragon_core::audio::occlusion::Verdict;
 use paragon_core::audio::occlusion::direct_occlusion;
 use paragon_core::audio::occlusion::occluder_reach;
 use paragon_core::audio::occlusion::occlusion_passes_gates as passes_gates;
+use paragon_core::world::state::object::model_state::ModelState;
+use paragon_core::world::state::object_table::Objects;
 use paragon_data::tables::Tables;
 
 pub struct OcclusionPlugin;
@@ -75,7 +76,8 @@ fn surface_factor(install: &paragon_assets::Index, rows: &mut HashMap<i32, Optio
 fn occlude(
     time: Res<Time<crate::frame::Frame>>,
     listener: Res<Listener>,
-    world: Rules,
+    objects: Res<Objects>,
+    models: Query<&ModelState>,
     controller: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
     install: Res<Install>,
     volumes: Res<crate::audio::mixer::Volumes>,
@@ -121,7 +123,7 @@ fn occlude(
                     .map(|(hit, owner)| match hit.bits0 {
                         b if b & 0x4 != 0 => Occluder::Placeable(
                             owner
-                                .and_then(|o| world.model_state(o))
+                                .and_then(|id| models.get(objects.entity(id)?).ok())
                                 .map_or(0.0, |o| placeable_factor(&install.0, &mut factors, o.appearance)),
                         ),
                         b if b & 0x1000 != 0 => Occluder::Tree { angle: hit.edge_angle },

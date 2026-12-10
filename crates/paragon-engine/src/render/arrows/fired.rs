@@ -1,11 +1,13 @@
 //! Models for projectiles fired by scripts and placeables.
 
 use super::{model_of, place_crust};
-use crate::scripting::rules;
 use crate::vector::ToGlam;
 use crate::world::level::{Install, LevelRoot, ShownArea, drawing::DrawModel};
 use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
+use paragon_core::game::effects::projectiles::Projectile;
+use paragon_core::world::state::object::place::Place;
+use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::Objects;
 
 /// A projectile of the script world drawn: its object, its prj_base row (+0x4A4) and its crust effect (+0x4AC); whether
@@ -30,7 +32,9 @@ pub(super) fn draw_fired(mut commands: Commands, install: Res<Install>, shown: R
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct FiredFrame<'w, 's> {
-    rules: rules::Rules<'w, 's>,
+    objects: Query<'w, 's, &'static Object>,
+    places: Query<'w, 's, &'static Place>,
+    projectiles: Query<'w, 's, &'static Projectile>,
     table: Res<'w, Objects>,
     drawn: Query<'w, 's, (Entity, &'static mut Fired, &'static mut Transform)>,
     roots: Query<'w, 's, Entity, With<LevelRoot>>,
@@ -65,7 +69,7 @@ impl FiredFrame<'_, '_> {
                 }
                 ids
             }
-            ids => ids.insert(self.rules.ids()),
+            ids => ids.insert(self.table.iter().map(|(id, _)| id).collect()),
         };
         let Ok(root) = self.roots.single() else { return };
         self.ids.clear();
@@ -74,13 +78,17 @@ impl FiredFrame<'_, '_> {
             if d.landed {
                 continue;
             }
-            if let Some(at) = self.rules.place(d.id) {
+            let object = self.table.entity(d.id);
+            if let Some(at) = object.and_then(|e| self.places.get(e).ok()) {
                 place
                     .reborrow()
                     .map_unchanged(|t| &mut t.translation)
                     .set_if_neq(at.position.glam());
             }
-            if let Some(projectile) = self.rules.projectile(d.id).filter(|p| p.in_flight()) {
+            if let Some(projectile) = object
+                .and_then(|e| self.projectiles.get(e).ok())
+                .filter(|p| p.in_flight())
+            {
                 if let Some(turn) = projectile.flying.rotation() {
                     place.map_unchanged(|t| &mut t.rotation).set_if_neq(turn.glam());
                 }
@@ -99,16 +107,20 @@ impl FiredFrame<'_, '_> {
             if self.ids.contains(&id) {
                 continue;
             }
-            let (Some(projectile), Some(place)) = (self.rules.projectile(id), self.rules.place(id)) else {
+            let Some(entity) = self.table.entity(id) else {
                 continue;
             };
-            if self.rules.get(id).is_none()
+            let (Ok(projectile), Ok(place)) = (self.projectiles.get(entity), self.places.get(entity)) else {
+                continue;
+            };
+            if !self.objects.contains(entity)
                 || !projectile.in_flight()
                 || (place.area != invalid && place.area != shown.unwrap_or(invalid))
                 || self
-                    .rules
-                    .get(projectile.owner)
-                    .is_some_and(|owner| owner.kind == paragon_core::world::state::object::ObjectType::Creature)
+                    .table
+                    .entity(projectile.owner)
+                    .and_then(|e| self.objects.get(e).ok())
+                    .is_some_and(|owner| owner.kind == ObjectType::Creature)
             {
                 continue;
             }

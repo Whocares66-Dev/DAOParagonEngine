@@ -1,104 +1,16 @@
-//! Access to the rules in the app's Bevy world. Systems can query the objects and resources directly or use
-//! [`Rules`] to look up objects by ID and read party data. Core operations that span the world use [`rules`]
-//! and [`rules_mut`]. [`with_scripts`] and [`with_game`] supply the install, shared script cache, and talk tables.
+//! Access to the rules in the app's Bevy world. Systems can query objects and resources directly. Core operations
+//! that span the world use [`rules`] and [`rules_mut`]. [`with_scripts`] and [`with_game`] supply the install,
+//! shared script cache, and talk tables.
 //! [`rules_into`] installs the initial world, and [`unload_module`] replaces it on a load or a new game.
 
 use super::{ScriptCache, with_world_functions};
 use crate::conversation::dialogue::talks::Talks;
-use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::world::ActiveModule;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object::place::Place;
 use paragon_core::world::state::object_table::Objects;
-
-/// A read view of the party's data ([`Rules::party_state`]) and the components of objects found by ID. Object IDs
-/// follow the order of the object table, which every pass over the objects uses.
-#[derive(SystemParam)]
-pub struct Rules<'w, 's> {
-    party: Res<'w, paragon_core::game::party::PartyData>,
-    table: Res<'w, Objects>,
-    objects: Query<'w, 's, &'static Object>,
-    places: Query<'w, 's, &'static Place>,
-    models: Query<'w, 's, &'static ModelState>,
-    creatures: Query<'w, 's, &'static paragon_core::game::combat::CreatureData>,
-    projectiles: Query<'w, 's, &'static paragon_core::game::effects::projectiles::Projectile>,
-    placeables: Query<'w, 's, &'static paragon_core::world::objects::placeable::Placeable>,
-}
-
-impl Rules<'_, '_> {
-    /// The object of id `id`, whatever its kind (core's `World::get`).
-    pub(crate) fn get(&self, id: u32) -> Option<&Object> {
-        self.objects.get(self.table.entity(id)?).ok()
-    }
-
-    /// The object of id `id` as `CClientExoApp::GetObjectById` (0x005D5BE0) finds it (core's `World::object`): none for
-    /// the module, an area, the party, a world map or a pin.
-    pub(crate) fn object(&self, id: u32) -> Option<&Object> {
-        self.get(id).filter(|o| o.kind.is_object())
-    }
-
-    /// The object a drawing draws, read off the object's entity its [`Draws`](super::objects::Draws) names: what a
-    /// drawing reaches its object by, with no id looked up (its id is the object's `id`).
-    pub(crate) fn drawn(&self, draws: super::objects::Draws) -> Option<&Object> {
-        self.objects.get(draws.0).ok()
-    }
-
-    /// Where the object of id `id` is, whatever its kind (core's `World::place`).
-    pub(crate) fn place(&self, id: u32) -> Option<&Place> {
-        self.places.get(self.table.entity(id)?).ok()
-    }
-
-    /// The model state of the object of id `id`, whatever its kind (core's `World::model_state`).
-    pub(crate) fn model_state(&self, id: u32) -> Option<&ModelState> {
-        self.models.get(self.table.entity(id)?).ok()
-    }
-
-    /// The model state of the object a drawing draws, read off the object's entity its
-    /// [`Draws`](super::objects::Draws) names, as [`Self::drawn`] reads the object.
-    pub(crate) fn drawn_model_state(&self, draws: super::objects::Draws) -> Option<&ModelState> {
-        self.models.get(draws.0).ok()
-    }
-
-    /// A creature's own fields by its id (core's `World::creature`).
-    pub(crate) fn creature(&self, id: u32) -> Option<&paragon_core::game::combat::CreatureData> {
-        self.creatures.get(self.table.entity(id)?).ok()
-    }
-
-    /// The creature's own fields of the object a drawing draws, read off the object's entity its
-    /// [`Draws`](super::objects::Draws) names, as [`Self::drawn`] reads the object; none for an object of another kind.
-    pub(crate) fn drawn_creature(
-        &self,
-        draws: super::objects::Draws,
-    ) -> Option<&paragon_core::game::combat::CreatureData> {
-        self.creatures.get(draws.0).ok()
-    }
-
-    /// The placeable's own fields of the object a drawing draws, read off the object's entity its
-    /// [`Draws`](super::objects::Draws) names, as [`Self::drawn`] reads the object; none for an object of another kind.
-    pub(crate) fn drawn_placeable(
-        &self,
-        draws: super::objects::Draws,
-    ) -> Option<&paragon_core::world::objects::placeable::Placeable> {
-        self.placeables.get(draws.0).ok()
-    }
-
-    /// A projectile's own values by its id (core's `World::projectile`).
-    pub(crate) fn projectile(&self, id: u32) -> Option<&paragon_core::game::effects::projectiles::Projectile> {
-        self.projectiles.get(self.table.entity(id)?).ok()
-    }
-
-    /// The party's state (core's `World::party_state`): who is selected, controlled and leads.
-    pub(crate) fn party_state(&self) -> &paragon_core::game::party::PartyData {
-        &self.party
-    }
-
-    /// Every object's id, ascending (the object table's order, never the query's).
-    pub(crate) fn ids(&self) -> Vec<u32> {
-        self.table.iter().map(|(id, _)| id).collect()
-    }
-}
 
 /// Whether the app holds a rules' world (a test's app may have none).
 pub(crate) fn has_rules(world: &World) -> bool {
@@ -180,79 +92,9 @@ pub(crate) fn with_tables<T>(world: &mut World, call: impl FnOnce(&mut paragon_c
     }
 }
 
-/// Apply the drive's weapon overlay after its rules have released the world.
-pub(crate) fn drive_weapon_state(world: &mut World, stance: Entity, object: u32, mode: i32, now: f32) {
-    use super::performer::{Performer, combat_moves::play_overlay_for_weapons};
-    use paragon_core::game::combat::combat_data::WeaponSet;
-    use paragon_core::game::performing;
-
-    let Some(wanted) = performing::weapon_state_wanted(mode) else {
-        return;
-    };
-    let Some(creature) = rules(world).creature(object) else {
-        return;
-    };
-    let combat = &creature.combat;
-    let (drawn, in_combat, has_weapon_set) = (
-        combat.weapons_drawn(),
-        combat.is_in_combat(),
-        combat.weapon_set() != WeaponSet::None,
-    );
-    let Ok(mut drawing) = world.get_entity_mut(stance) else {
-        return;
-    };
-    let Ok((mut performer, mut player)) = drawing.get_components_mut::<(&mut Performer, &mut AnimationPlayer)>() else {
-        return;
-    };
-    let trees = if drawn == wanted {
-        performing::as_asked_trees(performer.stance_wanted, wanted, has_weapon_set)
-    } else {
-        let has_clip = performer.clips.contains_key(&performing::overlay_row(wanted));
-        if has_clip {
-            play_overlay_for_weapons(&mut performer, &mut player, drawn, wanted, now);
-        }
-        performing::overlay_path_trees(has_clip, in_combat, wanted)
-    };
-    if let Some(on) = trees {
-        performer.stance_wanted = on;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paragon_core::math::Vec3;
-    use paragon_core::world::state::object::ObjectType;
-
-    /// The ids the view walked.
-    #[derive(Resource, Default)]
-    struct Walked(Vec<u32>);
-
-    /// When objects were made under ids out of order (a save's), the rules' view shall walk their ids ascending, the
-    /// order every pass over the objects takes, whatever order they were made in.
-    #[test]
-    fn the_rules_view_walks_the_objects_in_ascending_id() {
-        /// Fixture: ids a save gave, in the order its objects are read.
-        const SAVED: [u32; 3] = [900, 300, 600];
-        let mut made = paragon_core::world::World::default();
-        let area = made.module();
-        for id in SAVED {
-            let object = made.add(ObjectType::Placeable, "saved", "", area, Vec3::ZERO);
-            made.rekey(object, id);
-        }
-        let mut app = App::new();
-        rules_into(app.world_mut(), made);
-        app.init_resource::<Walked>()
-            .add_systems(Update, |rules: Rules, mut walked: ResMut<Walked>| {
-                walked.0 = rules.ids();
-            });
-        app.update();
-        let walked = &app.world().resource::<Walked>().0;
-        assert!(walked.is_sorted(), "{walked:?}");
-        for id in SAVED {
-            assert!(walked.contains(&id), "{id} walked");
-        }
-    }
 
     /// Fixture: the time the call sets.
     const SET_AT: f64 = 5.0;

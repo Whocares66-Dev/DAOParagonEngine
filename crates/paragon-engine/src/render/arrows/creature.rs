@@ -1,12 +1,15 @@
 //! Creature projectiles from the hold node through flight and arrival.
 
 use super::{ArrowPhase, ArrowSeen, PROJECTILES, model_of, place_crust};
-use crate::scripting::{ObjectDrawings, rules};
+use crate::scripting::ObjectDrawings;
 use crate::transforms::node_named;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{Install, LevelRoot, drawing::DrawModel};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use paragon_core::game::effects::projectiles::Projectile;
+use paragon_core::world::state::object::place::Place;
+use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::Objects;
 use paragon_data::tables::Tables;
 
@@ -55,7 +58,8 @@ fn along(heading: Vec3) -> Quat {
 pub(super) fn draw_arrows(
     mut commands: Commands,
     mut seen: MessageReader<ArrowSeen>,
-    rules: rules::Rules,
+    projectiles: Query<(&Projectile, &Place)>,
+    owners: Query<&Object>,
     table: Res<Objects>,
     install: Res<Install>,
     objects: ObjectDrawings,
@@ -78,7 +82,7 @@ pub(super) fn draw_arrows(
     let Ok((root, root_at)) = roots.single() else {
         return;
     };
-    let mut events = creatures_projectiles(&rules, &table)
+    let mut events = creatures_projectiles(&table, &projectiles, &owners)
         .chain(seen.read().copied())
         .peekable();
     if events.peek().is_none() {
@@ -246,16 +250,15 @@ pub(super) fn draw_arrows(
 }
 
 /// The frame of each projectile a creature owns, as its world object stands: held at its owner's hand, or in flight.
-fn creatures_projectiles<'a>(rules: &'a rules::Rules, table: &'a Objects) -> impl Iterator<Item = ArrowSeen> + 'a {
+fn creatures_projectiles<'a>(
+    table: &'a Objects,
+    projectiles: &'a Query<(&Projectile, &Place)>,
+    owners: &'a Query<&Object>,
+) -> impl Iterator<Item = ArrowSeen> + 'a {
     use paragon_core::game::effects::projectiles::{Phase, attach_to_hold_node};
-    table.iter().filter_map(|(id, _)| {
-        let (Some(p), Some(place)) = (rules.projectile(id), rules.place(id)) else {
-            return None;
-        };
-        if !rules
-            .get(p.owner)
-            .is_some_and(|w| w.kind == paragon_core::world::state::object::ObjectType::Creature)
-        {
+    table.iter().filter_map(|(id, entity)| {
+        let (p, place) = projectiles.get(entity).ok()?;
+        if owners.get(table.entity(p.owner)?).ok()?.kind != ObjectType::Creature {
             return None;
         }
         let phase = match p.phase {

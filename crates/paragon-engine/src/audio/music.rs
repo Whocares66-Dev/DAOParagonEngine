@@ -16,13 +16,15 @@
 
 use crate::audio::mixer::{Listener, Mixer, VoiceId, VoiceSpec};
 use crate::audio::soundbank::{EventRef, parts};
-use crate::scripting::rules::Rules;
 use crate::vector::ToCore;
 use bevy::prelude::*;
 use paragon_core::audio::event::{MusicOrder, Repeat};
 use paragon_core::audio::music_controller::MusicController;
 use paragon_core::audio::music_theme::{COMBAT, EventState, MAIN, MusicEvent, MusicHost};
 use paragon_core::audio::music_volume_trigger::{MusicRegion, MusicRegions, MusicStateOrder, MusicVolumeTrigger};
+use paragon_core::game::party::PartyData;
+use paragon_core::world::state::object::place::Place;
+use paragon_core::world::state::object_table::Objects;
 use std::collections::BTreeMap;
 
 /// What the rest of the game asks of the music.
@@ -204,21 +206,22 @@ fn commands(mut reader: MessageReader<MusicCommand>, mut music: ResMut<Music>, m
 fn regions(
     mut music: ResMut<Music>,
     listener: Res<Listener>,
-    world: Rules,
+    party: Res<PartyData>,
+    objects: Res<Objects>,
+    places: Query<&Place>,
     controller: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
     player: Query<Entity, With<crate::movement::follow::Controlled>>,
     transforms: bevy::transform::helper::TransformHelper,
     mut seen: Local<u64>,
 ) {
-    let w = &world;
-    let switched =
-        std::mem::replace(&mut *seen, w.party_state().selection.serial()) != w.party_state().selection.serial();
+    let serial = party.selection.serial();
+    let switched = std::mem::replace(&mut *seen, serial) != serial;
     if music.regions.is_empty() || !listener.placed {
         return;
     }
     let world_place = || {
-        w.place(paragon_core::game::party::selection::controlled(w.party_state()))
-            .map(|c| c.position)
+        let controlled = paragon_core::game::party::selection::controlled(&party);
+        places.get(objects.entity(controlled)?).ok().map(|c| c.position)
     };
     let at = if switched { world_place() } else { None }.unwrap_or_else(|| {
         player

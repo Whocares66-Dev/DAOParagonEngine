@@ -8,7 +8,7 @@ use super::{
     figure_meshes, gamma_target, light, scaled_figure_size, sitter_look, stand_in_light, unpadded,
 };
 use crate::render::material::character::DaoCharacter;
-use crate::scripting::{Draws, rules};
+use crate::scripting::Draws;
 use crate::world::level::{Install, figures::Paperdoll};
 use bevy::camera::Hdr;
 use bevy::camera::visibility::RenderLayers;
@@ -105,7 +105,11 @@ fn should_rerender_portrait(
 pub(super) fn ask(
     tree: Res<crate::ui::gui::SharedTree>,
     install: Res<Install>,
-    rules: rules::Rules,
+    (table, subject_data, model_states): (
+        Res<Objects>,
+        Query<(&Object, Option<&CreatureData>)>,
+        Query<&ModelState>,
+    ),
     mut renders: MessageReader<PortraitRender>,
     mut studio: ResMut<Studio>,
     mut names: ResMut<PortraitNames>,
@@ -135,9 +139,12 @@ pub(super) fn ask(
     live_figures.clear();
     let subjects = objects
         .iter()
-        .filter_map(|(e, d)| Some((e, rules.drawn(*d)?.id)))
-        .chain(paper.iter().map(|(e, _)| (e, PAPERDOLL)));
-    for (entity, object) in subjects {
+        .filter_map(|(e, d)| {
+            let (object, creature) = subject_data.get(d.0).ok()?;
+            Some((e, object.id, creature.and_then(|c| c.cut_worn)))
+        })
+        .chain(paper.iter().map(|(e, _)| (e, PAPERDOLL, None)));
+    for (entity, object, cut_worn) in subjects {
         live_figures.insert(object);
         // A figure with no model of its own yet (or none: the paperdoll's) by the count of its meshes.
         let model = models
@@ -154,9 +161,6 @@ pub(super) fn ask(
         if model.is_none() && count == 0 {
             continue;
         }
-        let cut_worn = (object != PAPERDOLL)
-            .then(|| rules.creature(object).and_then(|c| c.cut_worn))
-            .flatten();
         let now = (entity, model, count, cut_worn);
         if let Some(before) = figures.insert(object, now)
             && should_rerender_portrait(before, now)
@@ -224,7 +228,12 @@ pub(super) fn ask(
             continue;
         }
         let appearance = paper.iter().find(|_| id == PAPERDOLL).map_or_else(
-            || rules.model_state(id).map_or(0, |o| o.appearance),
+            || {
+                table
+                    .entity(id)
+                    .and_then(|e| model_states.get(e).ok())
+                    .map_or(0, |o| o.appearance)
+            },
             |(_, p)| p.appearance,
         );
         // A static portrait needs no render.

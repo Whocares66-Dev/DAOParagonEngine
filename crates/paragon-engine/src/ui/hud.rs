@@ -369,9 +369,9 @@ impl HudQuickbar {
 
 /// The values that need core's property evaluator, read before the UI writes.
 struct HudView {
-    hero: u32,
+    hero: Entity,
     quickbar: Option<Arc<String>>,
-    target: Option<(u32, bool)>,
+    target: Option<(Entity, bool)>,
     health: f32,
     mana: f32,
     health_fill: f32,
@@ -394,13 +394,14 @@ fn hud_view(
     if nodes.is_empty() {
         return None;
     }
-    let hero = hero.0;
-    let (_, hero_props) = objects.get(table.entity(hero)?).ok()?;
+    let hero = table.entity(hero.0)?;
+    let (_, hero_props) = objects.get(hero).ok()?;
     let (health, health_fill) = bar_value_of(hero_props, paragon_core::game::combat::HEALTH);
     let (mana, mana_fill) = bar_value_of(hero_props, paragon_core::game::combat::MANA_STAMINA);
     let target = selected
         .0
-        .and_then(|id| Some((id, objects.get(table.entity(id)?).ok()?)));
+        .and_then(|id| table.entity(id))
+        .and_then(|entity| Some((entity, objects.get(entity).ok()?)));
     let install = install?;
     let quickbar = talks
         .as_deref()
@@ -408,7 +409,7 @@ fn hud_view(
     Some(HudView {
         hero,
         quickbar,
-        target: target.map(|(id, (obj, props))| (id, is_dead_creature(obj, props))),
+        target: target.map(|(entity, (obj, props))| (entity, is_dead_creature(obj, props))),
         health,
         mana,
         health_fill,
@@ -422,7 +423,7 @@ fn hud_view(
 /// Reuse the text buffers and write components only when their displayed value changes.
 fn update(
     In(view): In<Option<HudView>>,
-    world: rules::Rules,
+    objects: Query<&Object>,
     mut shown: Local<[String; 2]>,
     mut texts: ParamSet<(
         Query<&mut Text, With<HudText>>,
@@ -434,8 +435,9 @@ fn update(
     let Some(view) = view else { return };
     if let Ok(mut text) = texts.p0().single_mut() {
         shown[0].clear();
-        let name = world
+        let name = objects
             .get(view.hero)
+            .ok()
             .and_then(|o| o.name.text.as_deref())
             .unwrap_or("Hero");
         write!(shown[0], "{name}   {:.0} health   {:.0} mana", view.health, view.mana).unwrap();
@@ -451,8 +453,8 @@ fn update(
     }
     if let Ok(mut text) = texts.p2().single_mut() {
         shown[1].clear();
-        if let Some((id, dead)) = view.target
-            && let Some(object) = world.get(id)
+        if let Some((entity, dead)) = view.target
+            && let Ok(object) = objects.get(entity)
         {
             shown[1].push_str(&object.tag);
             if dead {

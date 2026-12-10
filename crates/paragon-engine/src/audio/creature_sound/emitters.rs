@@ -5,13 +5,16 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::audio::emitters::{body_emitter_at, weapon_emitter_at};
 use paragon_core::audio::movement_sound_state::EmitterReverb;
-use paragon_core::world::state::object::ObjectType;
+use paragon_core::game::combat::CreatureData;
+use paragon_core::world::state::object::model_state::ModelState;
+use paragon_core::world::state::object::place::Place;
+use paragon_core::world::state::object::{Object, ObjectType};
 
 use crate::audio::mixer::{Mixer, VoiceId};
 use crate::coords::to_game;
+use crate::scripting::Draws;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::objects::Drawing;
-use crate::scripting::{Draws, rules};
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::Install;
 
@@ -192,7 +195,7 @@ pub(super) fn game_at(g: &GlobalTransform) -> Vec3 {
 /// model is read as the graphics last placed it (`GetPlace` 0x0054F6F0). The preset asked is of the place core's turn
 /// gave (the body's emitter as the turn found it). The asks are read every frame.
 pub(super) fn update_sound_emitters(
-    rules: Option<rules::Rules>,
+    objects: Query<(&Object, Option<&ModelState>, Option<&CreatureData>, Has<Place>)>,
     install: Option<Res<Install>>,
     mut asked: MessageReader<EmitterReverb>,
     drawings: crate::scripting::objects::ObjectDrawings,
@@ -208,26 +211,26 @@ pub(super) fn update_sound_emitters(
     voices.0.retain(|e, _| creatures.contains(*e));
     let data = install.as_ref().map(|install| InstallData::new(&install.0, None));
     for (entity, draws) in &creatures {
-        let (Some(rules), Some(data), Some(&draws)) = (&rules, &data, draws) else {
+        let (Some(data), Some(draws)) = (&data, draws) else {
             continue;
         };
-        let Some(object) = rules.drawn(draws).filter(|o| o.kind == ObjectType::Creature) else {
+        let Ok((object, model, creature, placed)) = objects.get(draws.0) else {
             continue;
         };
+        if object.kind != ObjectType::Creature {
+            continue;
+        }
         let Some(g) = crate::transforms::world_transform(&transforms, entity) else {
             continue;
         };
-        let height = match rules.drawn_model_state(draws) {
-            Some(model) if rules.place(object.id).is_some() => {
-                let creature = rules.drawn_creature(draws);
-                creature.and_then(|c| c.appearance_height).unwrap_or_else(|| {
-                    paragon_core::world::area::apr_base_height(
-                        data,
-                        model.appearance,
-                        paragon_core::world::creature::appearance::gender(creature),
-                    )
-                })
-            }
+        let height = match model {
+            Some(model) if placed => creature.and_then(|c| c.appearance_height).unwrap_or_else(|| {
+                paragon_core::world::area::apr_base_height(
+                    data,
+                    model.appearance,
+                    paragon_core::world::creature::appearance::gender(creature),
+                )
+            }),
             _ => 0.0,
         };
         let body = body_emitter_at(game_at(&g).core(), Some(height)).glam();

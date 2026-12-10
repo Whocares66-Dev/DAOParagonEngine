@@ -1,8 +1,11 @@
 use super::PlaceableRest;
-use crate::scripting::{Draws, rules};
+use crate::scripting::Draws;
 use bevy::ecs::system::{Command, SystemParam};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use paragon_core::world::objects::placeable::Placeable;
+use paragon_core::world::state::object::Object;
+use paragon_core::world::state::object::model_state::ModelState;
 use std::sync::Arc;
 
 /// The look a placeable's model plays (the count of the core's ask, `Placeable::look`), and the idle that follows a
@@ -40,7 +43,7 @@ pub(super) fn placeable_looks(
     Looks {
         mut commands,
         install,
-        rules,
+        objects,
         mut clips,
         mut graphs,
         mut placeables,
@@ -51,11 +54,7 @@ pub(super) fn placeable_looks(
     // The placeables whose animation ended this frame: `CCPlaceable::OnAnimEventAnimationDone` (0x0074D200) runs for
     // each.
     for (entity, drawn, rest, shown, player) in &mut placeables {
-        let (Some(object), Some(model), Some(placeable)) = (
-            rules.drawn(*drawn),
-            rules.drawn_model_state(*drawn),
-            rules.drawn_placeable(*drawn),
-        ) else {
+        let Ok((object, model, placeable)) = objects.get(drawn.0) else {
             continue;
         };
         let appearance = model.appearance;
@@ -178,7 +177,7 @@ impl Command for FinishedAnimations {
 pub(super) struct Looks<'w, 's> {
     commands: Commands<'w, 's>,
     install: Res<'w, crate::world::level::Install>,
-    rules: rules::Rules<'w, 's>,
+    objects: Query<'w, 's, (&'static Object, &'static ModelState, &'static Placeable)>,
     clips: ResMut<'w, Assets<AnimationClip>>,
     graphs: ResMut<'w, Assets<AnimationGraph>>,
     placeables: Query<

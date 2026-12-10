@@ -15,6 +15,10 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::conversation::Files;
 use paragon_core::conversation::dialogue_mode::{DialogueMode, SelectReplyError, VoiceNow};
+use paragon_core::game::combat::CreatureData;
+use paragon_core::game::party::PartyData;
+use paragon_core::world::state::object::Object;
+use paragon_core::world::state::object_table::Objects;
 
 /// A conversation's voice began to sound (its speaker's face started it, 0x00850FB0, or no face did): the line's voice
 /// ends its length after.
@@ -144,7 +148,10 @@ pub(crate) fn select_reply(
 pub(super) struct VoiceScene<'w, 's> {
     time: Res<'w, Time>,
     voices: Res<'w, Voices>,
-    rules: crate::scripting::rules::Rules<'w, 's>,
+    table: Res<'w, Objects>,
+    party: Res<'w, PartyData>,
+    objects: Query<'w, 's, &'static Object>,
+    creatures: Query<'w, 's, &'static CreatureData>,
     _scripts: Res<'w, ScriptCache>,
     _talks: Res<'w, Talks>,
     faces: crate::creature::face::FaceLookup<'w, 's>,
@@ -255,7 +262,7 @@ fn voice_of_line(s: &mut VoiceScene, mut dialogue: Mut<Dialogue>, out: &mut Voic
         return None;
     };
     let l = file.line(line)?;
-    let speaks = mode.stages_line() && !l.cutscene && s.rules.get(speaker).is_some();
+    let speaks = mode.stages_line() && !l.cutscene && s.table.entity(speaker).is_some_and(|e| s.objects.contains(e));
     if speaks {
         if let Some(row) = l.animation {
             out.gesture = Some(PlayRow {
@@ -273,7 +280,7 @@ fn voice_of_line(s: &mut VoiceScene, mut dialogue: Mut<Dialogue>, out: &mut Voic
             if l.no_vo_in_game {
                 return None;
             }
-            let leader = s.rules.creature(s.rules.party_state().leader);
+            let leader = s.table.entity(s.party.leader).and_then(|e| s.creatures.get(e).ok());
             let female = paragon_core::world::creature::appearance::gender(leader) == 2;
             s.voices.voice(&file.voice_bank, l.text, female)
         })

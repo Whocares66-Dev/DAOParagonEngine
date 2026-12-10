@@ -21,8 +21,14 @@ use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use bevy::window::{CursorOptions, PrimaryWindow};
 use paragon_core::camera::{Around, CollisionMode, Frame, Input, Member, Options, Party, Target, Told, wheel_notch};
+use paragon_core::game::combat::CreatureData;
+use paragon_core::game::party::PartyData;
 use paragon_core::input::bindings::NO_CURSOR_POINT;
 use paragon_core::input::tables::NumberedInput;
+use paragon_core::world::state::object::Object;
+use paragon_core::world::state::object::model_state::ModelState;
+use paragon_core::world::state::object::place::Place;
+use paragon_core::world::state::object_table::Objects;
 
 /// The input's side of a camera frame: the keys and buttons, the mouse's movement, the wheel's messages, the look latch
 /// (stepped again by the tactical step's read) and the options.
@@ -188,7 +194,7 @@ pub(super) fn camera_rules(
 /// notches are dropped.
 ///
 /// The last of three piped steps: the script's zoom taken from the world's state ([`take_script_zoom`]), the party read
-/// from the rules' world ([`camera_rules`]), then this, which reads the objects by their ids ([`rules::Rules`]).
+/// from the rules' world ([`camera_rules`]), then this, which reads the objects by their ids or through their drawings.
 pub(super) fn update_camera(
     In((script_zoom, read)): In<(Option<f32>, CameraRules)>,
     time: Res<Time<crate::frame::Frame>>,
@@ -197,7 +203,8 @@ pub(super) fn update_camera(
     mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>,
     ground: Option<Res<crate::movement::ground::Ground>>,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::render::render_path::PathCamera>>,
-    world: rules::Rules,
+    (table, party_data): (Res<Objects>, Res<PartyData>),
+    (objects, places, models, creatures): (Query<&Object>, Query<&Place>, Query<&ModelState>, Query<&CreatureData>),
     (controller, interface): (
         Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
         Res<paragon_core::gui::Interface>,
@@ -238,7 +245,6 @@ pub(super) fn update_camera(
     if let Some(zoom) = script_zoom {
         game.controller.set_script_zoom(zoom);
     }
-    let world = &world;
     let explore = controller.mode().is_explore_or_combat();
     // Direct free-camera takeover by a mod (e.g., Photo Cam): bypass explore controller, apply pose & FOV directly,
     // hold/release OS cursor as requested, and restore exact prior rig pose + FOV on release.
@@ -292,11 +298,13 @@ pub(super) fn update_camera(
         return;
     }
     let dt = time.delta_secs();
-    let find = |id: u32| {
-        world.object(id).and(world.place(id)).map(|o| {
-            let paragon_core::math::Vec3 { x, y, z } = o.position;
-            [x, y, z, 0.0]
-        })
+    let place_of = |id| places.get(table.entity(id)?).ok();
+    let find = |id| {
+        let entity = table.entity(id)?;
+        let object = objects.get(entity).ok()?;
+        let place = places.get(entity).ok()?;
+        let paragon_core::math::Vec3 { x, y, z } = place.position;
+        object.kind.is_object().then_some([x, y, z, 0.0])
     };
     let around = Around {
         scene: ground.as_deref().map(|g| g as &dyn paragon_core::camera::Sweeps),
@@ -312,14 +320,17 @@ pub(super) fn update_camera(
         return;
     }
     let game = &mut *game;
-    let controlled = paragon_core::game::party::selection::controlled(world.party_state());
+    let controlled = paragon_core::game::party::selection::controlled(&party_data);
     let install = followed.install.as_deref();
     let data = InstallData::of(install.map(|i| &*i.0));
     let space_of = |id: u32| {
         let data = as_data(data.as_ref());
         paragon_core::game::combat::attack::reach::per_space_of(
             data.unwrap_or(&paragon_core::game::NoTables),
-            world.model_state(id).map_or(0, |o| o.appearance),
+            table
+                .entity(id)
+                .and_then(|e| models.get(e).ok())
+                .map_or(0, |o| o.appearance),
         )
     };
     let mod_pan_input = explore
@@ -337,7 +348,7 @@ pub(super) fn update_camera(
         let focus = director.target()?;
         match focus {
             paragon_plugin::camera::CameraFocusTarget::Creature(id) => {
-                let place = world.place(id)?;
+                let place = place_of(id)?;
                 let rad = place.facing().to_radians();
                 Some(Target {
                     place: place.position,
@@ -360,11 +371,14 @@ pub(super) fn update_camera(
             // Its height (`UpdateTargetHeight` 0x007EEA70, core's `followed_height`): its apr_base row read from the
             // install (none before it is read), the row's height kept by row and gender, the `head` bone's height over its
             // model.
-            let o = object.and_then(|d| world.drawn(*d));
+            let o = object.and_then(|d| objects.get(d.0).ok());
             let on_list = o.is_some_and(|o| interface.camera_followed.contains(&o.id));
-            let sized = o.and_then(|o| world.creature(o.id)).and_then(|c| c.appearance_height);
+            let sized = o
+                .zip(object)
+                .and_then(|(_, d)| creatures.get(d.0).ok())
+                .and_then(|c| c.appearance_height);
             let row = install
-                .and(object.and_then(|d| world.drawn_model_state(*d)))
+                .and(object.and_then(|d| models.get(d.0).ok()))
                 .map_or(0, |m| m.appearance);
             let apr_height = || {
                 let install = install.expect("a row above 0 is read with the install");
@@ -393,7 +407,7 @@ pub(super) fn update_camera(
     party.members.clear();
     party.members.extend(collected.iter().filter_map(|&(member, selected)| {
         Some(Member {
-            place: world.place(member)?.position,
+            place: place_of(member)?.position,
             selected,
             space: space_of(member),
         })

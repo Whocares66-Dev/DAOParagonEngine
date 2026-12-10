@@ -3,11 +3,12 @@
 use super::creature::Drawn;
 use super::fired::Fired;
 use crate::render::render_path::Vanilla;
-use crate::scripting::rules;
 use crate::world::level::Install;
 use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
 use paragon_core::game::combat::projectile_manager::{ProjectilesCleared, StuckRemoval};
+use paragon_core::game::effects::projectiles::Projectile;
+use paragon_core::world::state::object_table::Objects;
 use std::collections::VecDeque;
 
 /// What becomes of an arrow's drawing whose world object went with no arrival drawn: one still in the hand was let go
@@ -34,12 +35,14 @@ pub(super) fn gone(
 /// The arrows whose world object went with no arrival drawn ([`Gone`]).
 pub(super) fn remove_projectiles(
     mut commands: Commands,
-    rules: rules::Rules,
+    table: Res<Objects>,
+    projectiles: Query<&Projectile>,
     install: Res<Install>,
     arrows: Query<(Entity, &Drawn), Without<crate::render::vfx::Landed>>,
 ) {
     for (entity, d) in &arrows {
-        match gone(rules.projectile(d.key), d) {
+        let projectile = table.entity(d.key).and_then(|entity| projectiles.get(entity).ok());
+        match gone(projectile, d) {
             Some(Gone::CutOff) => {
                 commands
                     .entity(entity)

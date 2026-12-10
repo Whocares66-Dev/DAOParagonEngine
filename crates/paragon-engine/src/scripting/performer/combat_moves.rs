@@ -52,6 +52,43 @@ pub(in crate::scripting) fn play_overlay_for_weapons(
     false
 }
 
+/// Apply the drive's weapon overlay after its rules have released the world.
+pub(crate) fn drive_weapon_state(world: &mut World, stance: Entity, object: u32, mode: i32, now: f32) {
+    use paragon_core::game::combat::combat_data::WeaponSet;
+    use paragon_core::game::performing;
+
+    let Some(wanted) = performing::weapon_state_wanted(mode) else {
+        return;
+    };
+    let Some(creature) = paragon_core::world::World::from_ecs(world).creature(object) else {
+        return;
+    };
+    let combat = &creature.combat;
+    let (drawn, in_combat, has_weapon_set) = (
+        combat.weapons_drawn(),
+        combat.is_in_combat(),
+        combat.weapon_set() != WeaponSet::None,
+    );
+    let Ok(mut drawing) = world.get_entity_mut(stance) else {
+        return;
+    };
+    let Ok((mut performer, mut player)) = drawing.get_components_mut::<(&mut Performer, &mut AnimationPlayer)>() else {
+        return;
+    };
+    let trees = if drawn == wanted {
+        performing::as_asked_trees(performer.stance_wanted, wanted, has_weapon_set)
+    } else {
+        let has_clip = performer.clips.contains_key(&performing::overlay_row(wanted));
+        if has_clip {
+            play_overlay_for_weapons(&mut performer, &mut player, drawn, wanted, now);
+        }
+        performing::overlay_path_trees(has_clip, in_combat, wanted)
+    };
+    if let Some(on) = trees {
+        performer.stance_wanted = on;
+    }
+}
+
 /// The animations the scripts asked a creature to play over what it does (`PlayAdditiveAnimation`,
 /// lib-agent-2 anim2-hits: the hit reaction, row 103, an override clip that keys only the body and
 /// face bones it moves): played once on a node of its own (the transitions leave it be), weighed in

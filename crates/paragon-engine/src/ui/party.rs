@@ -31,11 +31,14 @@ use crate::ui::gui::SharedTree;
 use crate::world::level::Install;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
+use paragon_core::game::combat::CreatureData;
 use paragon_core::game::party::{PartyData, selection::controlled};
 use paragon_core::gui::full_screen::Screen;
 use paragon_core::gui::panels::party::{PickerView, StageHit, pick_entry_under_cursor};
 use paragon_core::input::pick::SELECTION;
 use paragon_core::world::ActiveModule;
+use paragon_core::world::state::object::Object;
+use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object_table::Objects;
 use paragon_core::world::state::{object::place::Place, script_variables::ScriptState};
 use paragon_data::tables::Tables;
@@ -183,7 +186,6 @@ const PICKER_TAG_COLUMN: usize = 2;
 /// Refreshes the picker and tests its stage ray. Only a click needs to apply core's picker transition.
 pub(crate) fn pointer(
     read: PointerRead,
-    w: rules::Rules,
     interface: Res<paragon_core::gui::Interface>,
     mut input: ParamSet<(&World, PointerInput)>,
     mut scratch: Local<PointerScratch>,
@@ -191,7 +193,7 @@ pub(crate) fn pointer(
 ) {
     let (over, click, over_gui) = {
         let mut input = input.p1();
-        let Some(over) = pointer_over(&read, &w, &interface, input.remote.cursor, &mut scratch) else {
+        let Some(over) = pointer_over(&read, &interface, input.remote.cursor, &mut scratch) else {
             if input.remote.last_press.is_some() {
                 input.remote.last_press = None;
             }
@@ -337,6 +339,17 @@ pub(crate) struct PointerRead<'w, 's> {
     install: Res<'w, Install>,
     talks: Res<'w, crate::conversation::dialogue::talks::Talks>,
     portraits: Res<'w, crate::ui::portrait::PortraitNames>,
+    party: Res<'w, PartyData>,
+    table: Res<'w, Objects>,
+    objects: Query<
+        'w,
+        's,
+        (
+            &'static Object,
+            Option<&'static ModelState>,
+            Option<&'static CreatureData>,
+        ),
+    >,
     window: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
     cameras: Query<'w, 's, (&'static Camera, &'static GlobalTransform), With<crate::render::render_path::PathCamera>>,
     clones: Query<
@@ -357,7 +370,6 @@ pub(crate) struct PointerRead<'w, 's> {
 /// control's `remote_cursor`): None where no picker is up, else the one the pointer is over.
 fn pointer_over(
     read: &PointerRead,
-    w: &rules::Rules,
     interface: &paragon_core::gui::Interface,
     remote_cursor: Option<(f64, f64)>,
     scratch: &mut PointerScratch,
@@ -368,6 +380,9 @@ fn pointer_over(
         install,
         talks,
         portraits,
+        party,
+        table,
+        objects,
         window,
         cameras,
         clones,
@@ -390,18 +405,19 @@ fn pointer_over(
         scratch.install = Some(Arc::downgrade(&install.0));
         scratch.hover = None;
     }
+    let object = |id| objects.get(table.entity(id)?).ok();
     scratch.offered.clear();
     scratch.offered.extend(picker.order.iter().flat_map(|tag| {
-        w.party_state().membership.pool().iter().copied().filter(move |&id| {
+        party.membership.pool().iter().copied().filter(move |&id| {
             id != hero
                 && id != paragon_core::scripting::value::OBJECT_INVALID
-                && w.get(id).is_some_and(|o| {
+                && object(id).is_some_and(|(o, _, _)| {
                     o.kind == paragon_core::world::state::object::ObjectType::Creature && o.tag == *tag
                 })
         })
     }));
     for &o in scratch.offered.iter().chain(&picker.chosen) {
-        let Some(obj) = w.get(o) else { continue };
+        let Some((obj, _, _)) = object(o) else { continue };
         // Its `.ObjectID.Name` (`LocString::GetText` 0x004D1EB0 of the creature's +0xD4).
         let name = match (
             obj.name.text.as_deref(),
@@ -464,8 +480,8 @@ fn pointer_over(
             met.clear();
             for (clone, o, at) in clones {
                 let owner = Some(o.0);
-                if let Some((_, model)) = w.get(o.0).zip(w.model_state(o.0)) {
-                    let (ps, height) = body_size(&install.0, w.creature(o.0), model);
+                if let Some((_, Some(model), creature)) = object(o.0) {
+                    let (ps, height) = body_size(&install.0, creature, model);
                     let (a, b, r) = selection_capsule(at.translation(), ps, height);
                     if let Some(t) = body_hit(ray, a, b, r) {
                         let groups = SELECTION;

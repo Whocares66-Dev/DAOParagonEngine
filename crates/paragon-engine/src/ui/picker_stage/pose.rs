@@ -1,7 +1,6 @@
 //! Opening poses, animation transitions, and their sound and crust events.
 
 use super::{PickerClone, clones::Revealed, entries::entry_row};
-use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
 use crate::world::level::{Install, LevelRoot};
 use bevy::prelude::*;
@@ -10,6 +9,7 @@ use paragon_core::game::party::{
     picker_stage::{crust_step, event_passed},
 };
 use paragon_core::gui::{Interface, panels::party::PickerView};
+use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::{
     object::{Object, ObjectType},
     object_table::Objects,
@@ -491,7 +491,8 @@ fn crust_event_times(install: &paragon_assets::Index, file: &str) -> Vec<f32> {
 pub(super) fn crust(
     mut commands: Commands,
     tree: Res<SharedTree>,
-    rules: rules::Rules,
+    table: Res<Objects>,
+    models: Query<&ModelState>,
     install: Res<Install>,
     definitions: Res<crate::world::level::MaterialDefinitions>,
     look: Res<crate::render::render_path::AreaLook>,
@@ -526,7 +527,10 @@ pub(super) fn crust(
         );
         let mut placed = None;
         if step.place {
-            let appearance = rules.model_state(pose.id).map_or(0, |o| o.appearance);
+            let appearance = table
+                .entity(pose.id)
+                .and_then(|entity| models.get(entity).ok())
+                .map_or(0, |o| o.appearance);
             let size = if appearance > 0 {
                 library.space_of(&install.0, appearance)
             } else {
