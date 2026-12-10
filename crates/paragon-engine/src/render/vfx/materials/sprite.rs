@@ -33,6 +33,74 @@ fn distortion_params(loaded: &LoadedMao, contact_sheet: Vec4) -> DaoDistortionPa
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SpriteFamily {
+    /// `vfx0.psh`, `vfx0_atm.psh`, `vfx0_dba.psh`, `sm2_vfx0_dba.psh`, `vfx0_alt.psh`, `vfx0_volumetexture.psh`:
+    /// fogged colour * user_colour, alpha * user_colour.a.
+    Blend,
+    /// `vfx0_addv.psh`, `vfx0_addv_alt.psh`, `vfx0_vt_addv.psh`:
+    /// unfogged additive with `min(a, max(r, g, b))` and HDR radiance gain.
+    Addv,
+    /// `sm2_vfx0.psh`: unfogged colour * user_colour (graphics detail 0).
+    Unfogged,
+}
+
+impl SpriteFamily {
+    const fn shader_code(self) -> f32 {
+        match self {
+            Self::Blend => 0.0,
+            Self::Addv => 1.0,
+            Self::Unfogged => 2.0,
+        }
+    }
+}
+
+/// Decoded sprite shader capabilities for a resolved `VFX.mat` pass pixel shader.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct SpriteShader {
+    pub(super) family: SpriteFamily,
+    pub(super) volume: bool,
+    pub(super) depth_bias_alpha: bool,
+}
+
+/// Classifies a `VFX.mat` sprite pixel shader (already lowercased, with or without `sm2_` normalization).
+pub(super) fn sprite_shader(pixel: &str) -> Option<SpriteShader> {
+    let normalized = paragon_core::rendering::material_instance::family_shader(pixel);
+    match normalized {
+        "vfx0.psh" | "vfx0_atm.psh" | "vfx0_alt.psh" => Some(SpriteShader {
+            family: SpriteFamily::Blend,
+            volume: false,
+            depth_bias_alpha: false,
+        }),
+        "vfx0_dba.psh" => Some(SpriteShader {
+            family: SpriteFamily::Blend,
+            volume: false,
+            depth_bias_alpha: true,
+        }),
+        "sm2_vfx0.psh" => Some(SpriteShader {
+            family: SpriteFamily::Unfogged,
+            volume: false,
+            depth_bias_alpha: false,
+        }),
+        "vfx0_addv.psh" | "vfx0_addv_alt.psh" => Some(SpriteShader {
+            family: SpriteFamily::Addv,
+            volume: false,
+            depth_bias_alpha: false,
+        }),
+        "vfx0_volumetexture.psh" => Some(SpriteShader {
+            family: SpriteFamily::Blend,
+            volume: true,
+            depth_bias_alpha: false,
+        }),
+        "vfx0_vt_addv.psh" => Some(SpriteShader {
+            family: SpriteFamily::Addv,
+            volume: true,
+            depth_bias_alpha: false,
+        }),
+        _ => None,
+    }
+}
+
 impl EffectLibrary {
     /// An emitter's material: its material object (`<MMHMaterialObject>.mao`; the library, a
     /// `.mal`, only lists its objects' names), its definition's pass for its semantic, and the
@@ -207,38 +275,47 @@ impl EffectLibrary {
                     kind: DistortionKind::Particle,
                 })));
             }
-            // The pixel shader's family: vfx0.psh (Blend, Blend_Atm, the _DBA's colour) or
-            // vfx0_addv.psh; the alternate decals' drawn with their first decal alone.
-            let (addv, volume) = match loaded.pixel.as_str() {
-                "vfx0.psh" | "vfx0_atm.psh" | "vfx0_dba.psh" | "vfx0_alt.psh" | "sm2_vfx0.psh" => (false, false),
-                "vfx0_addv.psh" | "vfx0_addv_alt.psh" => (true, false),
-                "vfx0_volumetexture.psh" => (false, true),
-                "vfx0_vt_addv.psh" => (true, true),
-                other => return Err(format!("{object}.mao: {}'s {other} is not ported", loaded.semantic)),
+            // The pixel shader's family: vfx0.psh (Blend, Blend_Atm), vfx0_dba.psh / sm2_vfx0_dba.psh
+            // (Blend_DBA, Blend_ContactSheet_DBA, Additive_DBA, Additive_ContactSheet_DBA), vfx0_addv.psh,
+            // and their volume twins; the alternate decals draw with their first decal alone.
+            let Some(shader) = sprite_shader(loaded.pixel.as_str()) else {
+                return Err(format!(
+                    "{object}.mao: {}'s {} is not ported",
+                    loaded.semantic, loaded.pixel
+                ));
             };
             let state = crate::render::material::pass_draw(definitions, &loaded.state);
             let user_colour = rgba_in_frame_space(loaded.user_colour(tint, use_variation_tint));
             let read = self.load_mao_decal(install, &mut assets.images, &object, &loaded.mao)?;
             let (blank_2d, blank_3d) = self.blanks(&mut assets.images);
-            let (decal, volume_decal) = if volume { (blank_2d, read) } else { (read, blank_3d) };
+            let (decal, volume_decal) = if shader.volume {
+                (blank_2d, read)
+            } else {
+                (read, blank_3d)
+            };
             // The contact sheet's vertex shader takes (columns, rows, columns times rows) from
             // the emitter's blueprint where its flipbook has a type (0x00560CB7).
             let sheet_shader = loaded.vertex.contains("contactsheet") || loaded.vertex.contains("_cs");
+            let depth_alpha_bias = if shader.depth_bias_alpha {
+                loaded.float("mml_fDepthAlphaBias", 1.0)
+            } else {
+                1.0
+            };
             let mut params = DaoVfxParams {
                 user_colour,
                 contact_sheet: sheet.extend(if sheet_shader { 1.0 } else { 0.0 }),
                 misc: Vec4::new(
                     0.0,
-                    if addv {
-                        1.0
-                    } else if loaded.pixel == "sm2_vfx0.psh" {
-                        2.0
-                    } else {
-                        0.0
-                    },
-                    if volume { 1.0 } else { 0.0 },
-                    // Alpha tested above 0 (the VolTex families' states).
+                    shader.family.shader_code(),
+                    if shader.volume { 1.0 } else { 0.0 },
+                    // Alpha tested above 0 (the VolTex and _DBA families' states).
                     if state.alpha_test.is_some() { 1.0 } else { 0.0 },
+                ),
+                depth_alpha: Vec4::new(
+                    depth_alpha_bias,
+                    if shader.depth_bias_alpha { 1.0 } else { 0.0 },
+                    0.0,
+                    0.0,
                 ),
                 ..default()
             };

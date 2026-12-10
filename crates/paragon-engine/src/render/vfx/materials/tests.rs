@@ -224,3 +224,164 @@ fn set_variation_tint_0x00546700_the_tint_replaces_and_does_not_multiply() {
     assert_eq!(set_variation_tint(Some(Vec4::ZERO), true, Some(OWN)), Some(Vec4::ZERO));
     assert_ne!(set_variation_tint(Some(TINT), true, Some(OWN)), Some(TINT * OWN));
 }
+
+#[test]
+fn sprite_shader_classifies_all_vfx_and_dba_families() {
+    use sprite::{SpriteFamily, SpriteShader, sprite_shader};
+
+    assert_eq!(
+        sprite_shader("vfx0.psh"),
+        Some(SpriteShader {
+            family: SpriteFamily::Blend,
+            volume: false,
+            depth_bias_alpha: false,
+        })
+    );
+    assert_eq!(
+        sprite_shader("vfx0_atm.psh"),
+        Some(SpriteShader {
+            family: SpriteFamily::Blend,
+            volume: false,
+            depth_bias_alpha: false,
+        })
+    );
+    assert_eq!(
+        sprite_shader("vfx0_dba.psh"),
+        Some(SpriteShader {
+            family: SpriteFamily::Blend,
+            volume: false,
+            depth_bias_alpha: true,
+        })
+    );
+    assert_eq!(
+        sprite_shader("sm2_vfx0_dba.psh"),
+        Some(SpriteShader {
+            family: SpriteFamily::Blend,
+            volume: false,
+            depth_bias_alpha: true,
+        })
+    );
+    assert_eq!(
+        sprite_shader("sm2_vfx0.psh"),
+        Some(SpriteShader {
+            family: SpriteFamily::Unfogged,
+            volume: false,
+            depth_bias_alpha: false,
+        })
+    );
+    assert_eq!(
+        sprite_shader("vfx0_addv.psh"),
+        Some(SpriteShader {
+            family: SpriteFamily::Addv,
+            volume: false,
+            depth_bias_alpha: false,
+        })
+    );
+    assert_eq!(
+        sprite_shader("sm2_vfx0_addv.psh"),
+        Some(SpriteShader {
+            family: SpriteFamily::Addv,
+            volume: false,
+            depth_bias_alpha: false,
+        })
+    );
+    assert_eq!(
+        sprite_shader("vfx0_volumetexture.psh"),
+        Some(SpriteShader {
+            family: SpriteFamily::Blend,
+            volume: true,
+            depth_bias_alpha: false,
+        })
+    );
+    assert_eq!(
+        sprite_shader("vfx0_vt_addv.psh"),
+        Some(SpriteShader {
+            family: SpriteFamily::Addv,
+            volume: true,
+            depth_bias_alpha: false,
+        })
+    );
+    assert_eq!(sprite_shader("distortiongeom.psh"), None);
+}
+
+#[test]
+fn dba_materials_resolve_at_sm3_and_sm2_with_depth_bias_and_pass_blend_state() {
+    use crate::render::render_path::AreaLook;
+    use bevy::asset::AssetPlugin;
+    use bevy::ecs::system::SystemState;
+    use bevy::render::render_resource::BlendFactor;
+
+    let (Some(game), Some(install)) = (crate::test_support::game(), crate::test_support::install()) else {
+        return;
+    };
+    let definitions = paragon_assets::Materials::open(&game).expect("materials.erf");
+
+    // All four VFX.mat _DBA semantics resolve at both graphics detail 3 (SM3) and 0 (SM2),
+    // carry default mml_fDepthAlphaBias = 1.0, and distinguish blend vs additive pass states.
+    for detail in [3, 0] {
+        definitions.set_detail(detail);
+        for (semantic, expected_cs, expected_dst_blend) in [
+            ("Blend_DBA", false, BlendFactor::OneMinusSrcAlpha),
+            ("Blend_ContactSheet_DBA", true, BlendFactor::OneMinusSrcAlpha),
+            ("Additive_DBA", false, BlendFactor::One),
+            ("Additive_ContactSheet_DBA", true, BlendFactor::One),
+        ] {
+            let pass = definitions.pass("VFX.mat", semantic).expect(semantic);
+            let shader = sprite::sprite_shader(&pass.pixel_shader.to_ascii_lowercase())
+                .unwrap_or_else(|| panic!("{semantic} ({detail}): {}", pass.pixel_shader));
+            assert_eq!(shader.family, sprite::SpriteFamily::Blend);
+            assert!(shader.depth_bias_alpha, "{semantic} ({detail})");
+            assert_eq!(
+                pass.vertex_shader.to_ascii_lowercase().contains("_cs"),
+                expected_cs,
+                "{semantic} ({detail}): {}",
+                pass.vertex_shader
+            );
+            let default_bias = pass
+                .parameters
+                .iter()
+                .find(|p| p.name.eq_ignore_ascii_case("mml_fDepthAlphaBias"))
+                .expect("mml_fDepthAlphaBias default");
+            let parsed_bias: f32 = default_bias.unset.trim().trim_end_matches(['f', 'F']).parse().unwrap();
+            assert_eq!(parsed_bias, 1.0);
+
+            let state = crate::render::material::pass_draw(&definitions, &pass.state);
+            assert!(state.alpha_test.is_some(), "{semantic} ({detail}) alpha test");
+            let blend = state.blend.expect("DBA pass blend");
+            assert_eq!(blend.color.src_factor, BlendFactor::SrcAlpha);
+            assert_eq!(blend.color.dst_factor, expected_dst_blend);
+        }
+    }
+
+    // Shipped DBA material objects resolve through EffectLibrary at both SM3 and SM2 detail.
+    let mut app = App::new();
+    app.add_plugins(AssetPlugin::default())
+        .init_asset::<DaoVfx>()
+        .init_asset::<DaoVfxMesh>()
+        .init_asset::<DaoDistortion>()
+        .init_asset::<Image>()
+        .init_asset::<Mesh>();
+    let mut library = EffectLibrary::default();
+    let look = AreaLook::default();
+    let mut state: SystemState<VfxAssets> = SystemState::new(app.world_mut());
+
+    for detail in [3, 0] {
+        definitions.set_detail(detail);
+        for object in ["fx_depthbias", "smoketemp"] {
+            let resolved = {
+                let mut assets = state.get_mut(app.world_mut()).unwrap();
+                library.material_object(&install, &definitions, &mut assets, &look, object, None, None, false)
+            };
+            let Some(VfxMaterial::Sprite(handle)) = resolved else {
+                panic!("{object}.mao did not resolve to a DaoVfx sprite at detail {detail}");
+            };
+            let material = app.world().resource::<Assets<DaoVfx>>().get(&handle).unwrap();
+            assert_eq!(material.params.depth_alpha, Vec4::new(0.0, 1.0, 0.0, 0.0));
+            assert_eq!(material.params.misc.y, 0.0);
+            assert_eq!(material.params.misc.w, 1.0);
+            let blend = material.state.blend.expect("blend");
+            assert_eq!(blend.color.src_factor, BlendFactor::SrcAlpha);
+            assert_eq!(blend.color.dst_factor, BlendFactor::OneMinusSrcAlpha);
+        }
+    }
+}

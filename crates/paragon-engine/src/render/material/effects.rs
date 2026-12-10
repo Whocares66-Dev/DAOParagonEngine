@@ -32,16 +32,21 @@ pub struct DaoVfxParams {
     /// Fog floor, sprite family (0 blend, 1 additive, 2 unfogged), volume-texture flag,
     /// and alpha-test flag. Kept in this order to preserve the shader's uniform ABI.
     pub misc: Vec4,
+    /// Soft-particle depth fade (`_DBA` families: `vfx0_dba.psh` / `sm2_vfx0_dba.psh`, #225):
+    /// `x` is `mml_fDepthAlphaBias` in metres (default `1.0`), `y` is `1.0` when DBA is active
+    /// and `0.0` otherwise, `z` and `w` are unused.
+    pub depth_alpha: Vec4,
 }
 
 impl Default for DaoVfxParams {
-    /// VFX.mat's defaults: a multiplier of 1, no contact sheet, no fog.
+    /// VFX.mat's defaults: a multiplier of 1, no contact sheet, no fog, soft-particle DBA off.
     fn default() -> Self {
         Self {
             user_colour: Vec4::ONE,
             contact_sheet: Vec4::new(1.0, 1.0, 1.0, 0.0),
             fog_colour: Vec4::ZERO,
             misc: Vec4::ZERO,
+            depth_alpha: Vec4::new(1.0, 0.0, 0.0, 0.0),
         }
     }
 }

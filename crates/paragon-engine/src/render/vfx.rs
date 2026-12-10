@@ -23,9 +23,9 @@
 //!   the GPU for sprites and distortion and drawn with VFX.mat's family (material.rs's [`DaoVfx`]).
 //!   Set `PARAGON_GPU_VFX=0` to build those quads on the CPU.
 //!
-//! Not yet: the soft (_DBA depth) family. Ribbons, mesh particles, physics particles and their splats (the blood pools,
-//! grease), the emitters' targets, the spawn volumes, the effects' lights, the presimulation and the distortion family
-//! are in (below).
+//! Soft (_DBA depth-fade) particles (#225), ribbons, mesh particles, physics particles and their splats (the blood
+//! pools, grease), the emitters' targets, the spawn volumes, the effects' lights, the presimulation and the distortion
+//! family are in (below).
 //!
 //! The parts, a file each beside this one: `asset` (an effect read once, the library), `materials`, `start` (the
 //! effects begun on their owners), `playing` (the phase machine and the clips), `emitter` (the emitters, with its own

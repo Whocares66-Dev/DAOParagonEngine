@@ -607,6 +607,128 @@ fn fragment() -> @location(0) vec4<f32> {
         }
     }
 
+    /// `dao_vfx.wesl` links, validates, and translates to SPIR-V and MSL both with and without
+    /// `DEPTH_PREPASS` (single-sampled, MSAA, perspective, and orthographic), matching Bevy's
+    /// prepass bindings and `view_transformations::depth_ndc_to_view_z`.
+    #[test]
+    fn dao_vfx_shader_links_and_validates_with_and_without_depth_prepass() {
+        use bevy::asset::Assets;
+        use bevy::shader::{Shader, ShaderCache, ShaderCacheSource, ShaderDefVal};
+
+        let mut cache = ShaderCache::new((), |_, source, _| match source {
+            ShaderCacheSource::Wgsl(wgsl) => Ok(wgsl),
+            _ => panic!("expected WGSL"),
+        });
+        let mut shaders = Assets::<Shader>::default();
+        for (path, source) in [
+            (
+                "embedded://bevy_pbr/render/mesh_view_bindings.wesl",
+                r#"struct View {
+                    clip_from_view: mat4x4<f32>,
+                    view_from_clip: mat4x4<f32>,
+                    world_position: vec3<f32>,
+                };
+                @group(0) @binding(0) var<uniform> view: View;
+                @if(MULTISAMPLED && DEPTH_PREPASS)
+                @group(0) @binding(18) var depth_prepass_texture: texture_depth_multisampled_2d;
+                @if(!MULTISAMPLED && DEPTH_PREPASS)
+                @group(0) @binding(18) var depth_prepass_texture: texture_depth_2d;"#,
+            ),
+            (
+                "embedded://bevy_pbr/render/mesh_functions.wesl",
+                r#"fn get_world_from_local(instance_index: u32) -> mat4x4<f32> {
+                    return mat4x4<f32>();
+                }
+                fn mesh_position_local_to_clip(world_from_local: mat4x4<f32>, vertex_position: vec4<f32>) -> vec4<f32> {
+                    return world_from_local * vertex_position;
+                }"#,
+            ),
+            (
+                "embedded://bevy_pbr/prepass/utils.wesl",
+                r#"import bevy_pbr::render::mesh_view_bindings as view_bindings;
+                @if(DEPTH_PREPASS)
+                fn prepass_depth(frag_coord: vec4<f32>, sample_index: u32) -> f32 {
+                    @if(MULTISAMPLED)
+                    return textureLoad(view_bindings::depth_prepass_texture, vec2<i32>(frag_coord.xy), i32(sample_index));
+                    @else
+                    return textureLoad(view_bindings::depth_prepass_texture, vec2<i32>(frag_coord.xy), 0);
+                }"#,
+            ),
+            (
+                "embedded://bevy_pbr/render/view_transformations.wesl",
+                r#"import bevy_pbr::render::mesh_view_bindings as view_bindings;
+                fn perspective_camera_near() -> f32 {
+                    return view_bindings::view.clip_from_view[3][2];
+                }
+                fn depth_ndc_to_view_z(ndc_depth: f32) -> f32 {
+                @if(VIEW_PROJECTION_PERSPECTIVE)
+                    return -perspective_camera_near() / ndc_depth;
+                @elif(VIEW_PROJECTION_ORTHOGRAPHIC)
+                    return -(view_bindings::view.clip_from_view[3][2] - ndc_depth) / view_bindings::view.clip_from_view[2][2];
+                @else {
+                    let view_pos = view_bindings::view.view_from_clip * vec4(0.0, 0.0, ndc_depth, 1.0);
+                    return view_pos.z / view_pos.w;
+                }
+                }"#,
+            ),
+            (
+                "embedded://paragon_engine/render/shaders/dao_common.wesl",
+                include_str!("shaders/dao_common.wesl"),
+            ),
+        ] {
+            let shader = Shader::from_wesl(source, path);
+            cache.set_shader(shaders.add(shader.clone()).id(), shader);
+        }
+
+        let vfx = Shader::from_wesl(
+            include_str!("shaders/dao_vfx.wesl"),
+            "embedded://paragon_engine/render/shaders/dao_vfx.wesl",
+        );
+        let vfx_id = shaders.add(vfx.clone()).id();
+        cache.set_shader(vfx_id, vfx);
+
+        let configs = [
+            (false, false, true, false),
+            (true, false, true, false),
+            (true, true, true, false),
+            (true, false, false, true),
+        ];
+        for (depth_prepass, multisampled, perspective, orthographic) in configs {
+            let defs = [
+                ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3),
+                ShaderDefVal::Bool("DEPTH_PREPASS".into(), depth_prepass),
+                ShaderDefVal::Bool("MULTISAMPLED".into(), multisampled),
+                ShaderDefVal::Bool("VIEW_PROJECTION_PERSPECTIVE".into(), perspective),
+                ShaderDefVal::Bool("VIEW_PROJECTION_ORTHOGRAPHIC".into(), orthographic),
+            ];
+            let wgsl = cache.get(0, vfx_id, &defs).unwrap();
+
+            assert_eq!(
+                wgsl.contains("depth_prepass_texture"),
+                depth_prepass,
+                "depth_prepass={depth_prepass} multisampled={multisampled}"
+            );
+
+            let module =
+                naga::front::wgsl::parse_str(&wgsl).unwrap_or_else(|error| panic!("{}", error.emit_to_string(&wgsl)));
+            let info =
+                naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
+                    .validate(&module)
+                    .unwrap();
+
+            let spirv = naga::back::spv::write_vec(&module, &info, &naga::back::spv::Options::default(), None).unwrap();
+            assert_eq!(spirv[0], 0x0723_0203);
+            let msl_options = naga::back::msl::Options {
+                lang_version: (2, 1),
+                ..Default::default()
+            };
+            let (_, translation) =
+                naga::back::msl::write_string(&module, &info, &msl_options, &Default::default()).unwrap();
+            assert_eq!(translation.entry_point_names.len(), 2);
+            assert!(translation.entry_point_names.iter().all(Result::is_ok));
+        }
+    }
+
     /// A shader's `import paragon_engine::<path>::<module>::<item>` is the embedded file `src/<path>/<module>.wesl`
     /// (`embedded_asset!` keys each by its place under src/): a file moved without its importers fixed leaves the
     /// family that imports it uncompiled and its meshes undrawn (the rooms after #350's move), which nothing else

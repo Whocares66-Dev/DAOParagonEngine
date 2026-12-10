@@ -16,13 +16,18 @@
 // The blending is the game's too: the vanilla camera's target is an eight-bit gamma one (frame_space.rs),
 // added and lerped in gamma values and clamped after each blend, as the game's back buffer is.
 //
-// Not yet: the soft particles of the _DBA families (vfx0_dba.psh's alpha times the scene's depth
-// past the particle over mml_fDepthAlphaBias, which wants the depth prepass), the alternate decal
-// (vfx0_alt.psh: lerp to a second texture by TEXCOORD0.w), and the mesh particles (Chunky*).
+// Soft particles (_DBA families: Blend_DBA, Blend_ContactSheet_DBA, Additive_DBA, Additive_ContactSheet_DBA;
+// VFX0_DBA.vsh / VFX0_CS_DBA.vsh with VFX0_DBA.psh / SM2_VFX0_DBA.psh, #225): fogged colour as vfx0.psh,
+// alpha multiplied by saturate((scene_depth - particle_depth) / mml_fDepthAlphaBias) using Bevy's depth prepass
+// when DEPTH_PREPASS is active (gracefully falling back to 1.0 on cameras without a depth prepass).
+//
+// Not yet: the alternate decal (vfx0_alt.psh: lerp to a second texture by TEXCOORD0.w).
 
 import paragon_engine::render::shaders::dao_common::{frame_colour, mix_hdr_fog, srgb_to_linear_extended, iec_to_working_linear};
+import bevy_pbr::prepass::utils as prepass_utils;
 import bevy_pbr::render::mesh_functions::{get_world_from_local, mesh_position_local_to_clip};
 import bevy_pbr::render::mesh_view_bindings::view;
+import bevy_pbr::render::view_transformations::depth_ndc_to_view_z;
 
 struct DaoVfx {
     user_colour: vec4<f32>,
@@ -31,6 +36,8 @@ struct DaoVfx {
     fog_colour: vec4<f32>,    // RGB and squared fog intensity
     // Fog floor, family (0 blend, 1 additive, 2 unfogged), volume mode, alpha test.
     misc: vec4<f32>,
+    // Soft-particle depth fade (_DBA): x = mml_fDepthAlphaBias (metres), y = DBA enabled flag.
+    depth_alpha: vec4<f32>,
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoVfx;
@@ -82,6 +89,36 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     return out;
 }
 
+// vfx0_dba.psh / sm2_vfx0_dba.psh: saturate((scene_depth - particle_depth) / mml_fDepthAlphaBias).
+// When bias <= 0 (authored as 0.00 in shipped fx_depthbias.mao / smoketemp.mao), D3D9's rcp(0) collapses
+// the ramp to a hard step at depth_delta > 0 without dividing by zero.
+fn soft_particle_depth_fade(depth_delta: f32, bias: f32) -> f32 {
+    if (bias <= 0.0) {
+        return select(0.0, 1.0, depth_delta > 0.0);
+    }
+    return saturate(depth_delta / bias);
+}
+
+@if(DEPTH_PREPASS)
+fn dba_depth_factor(clip_position: vec4<f32>, depth_alpha: vec4<f32>) -> f32 {
+    if (depth_alpha.y <= 0.5) {
+        return 1.0;
+    }
+    let raw_scene_depth = prepass_utils::prepass_depth(clip_position, 0u);
+    // In Bevy's reverse-Z infinite perspective, 0.0 is the cleared far background (no opaque surface).
+    if (raw_scene_depth <= 0.0) {
+        return 1.0;
+    }
+    // View space looks down -Z, so particle_view_z - scene_view_z == scene_depth - particle_depth (metres).
+    let depth_delta = depth_ndc_to_view_z(clip_position.z) - depth_ndc_to_view_z(raw_scene_depth);
+    return soft_particle_depth_fade(depth_delta, depth_alpha.x);
+}
+
+@else
+fn dba_depth_factor(clip_position: vec4<f32>, depth_alpha: vec4<f32>) -> f32 {
+    return 1.0;
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var tex = textureSample(decal_texture, decal_sampler, in.uv.xy);
@@ -105,13 +142,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let alpha_lin = min(srgb_to_linear_extended(vec3<f32>(saturate(tinted.a))).x, peak);
         out = vec4<f32>(tinted.rgb * ADDV_HDR_GAIN, alpha_lin);
     } else {
-        // vfx0.psh: the colour times the multiplier, fogged by max(the share kept, the cap's
-        // floor), its alpha times the multiplier's; drawn SRCALPHA, INVSRCALPHA.
+        // vfx0.psh and vfx0_dba.psh: the colour times the multiplier, fogged by max(the share kept,
+        // the cap's floor), its alpha times the multiplier's; drawn under the pass's blend state.
         let kept = max(in.fog, material.misc.x);
         let fog = material.fog_colour.rgb;
         let rgb = mix_hdr_fog(tinted.rgb, fog, kept);
         out = vec4<f32>(rgb, tinted.a);
     }
+    out.a *= dba_depth_factor(in.clip_position, material.depth_alpha);
     if (material.misc.w > 0.5 && out.a <= 0.0) {
         discard;
     }
