@@ -66,7 +66,7 @@ pub const SLOT_OFFHAND: i32 = 1;
 pub const SLOT_RANGEDAMMO: i32 = 2;
 pub const SLOT_BITE: i32 = 13;
 /// script.ldf's `INVENTORY_SLOT_CHEST`.
-pub(crate) const SLOT_CHEST: i32 = 4;
+pub const SLOT_CHEST: i32 = 4;
 pub const SLOT_INVALID: i32 = 255;
 
 /// The slots each weapon set has its own of (the rest are the creature's whatever the set).

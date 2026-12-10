@@ -21,7 +21,7 @@ pub(crate) fn sitter_look(
             Some(look) => ("paperdoll".into(), Some(look)),
             None => (
                 "default_player".into(),
-                crate::creature::character::template_look(install, "default_player", Vec::new()),
+                crate::creature::character::template_look(install, "default_player", None),
             ),
         };
     }
@@ -33,11 +33,8 @@ pub(crate) fn sitter_look(
     }
     .or_else(|| {
         let o = world.get(member)?;
-        crate::creature::character::template_look(
-            install,
-            &o.resref,
-            crate::creature::character::worn_items(world, member),
-        )
+        let worn = crate::creature::character::worn_items(world, member);
+        crate::creature::character::template_look(install, &o.resref, world.holdings(member).is_some().then_some(worn))
     });
     (resref, look)
 }

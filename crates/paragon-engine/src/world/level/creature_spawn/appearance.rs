@@ -75,7 +75,7 @@ pub fn creature_look(install: &Index, world: &paragon_core::world::World, id: u3
         let mut look = crate::creature::character::template_look(
             install,
             &object.resref,
-            crate::creature::character::worn_items(world, id),
+            Some(crate::creature::character::worn_items(world, id)),
         )?;
         crate::creature::character::worn_in_cut(creature, &mut look.equipment);
         return Some(look);

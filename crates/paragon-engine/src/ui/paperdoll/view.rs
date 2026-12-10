@@ -43,8 +43,8 @@ struct Made {
 struct Copied {
     member: u32,
     source: Entity,
-    /// The figure's meshes when it was copied: another count is a figure built again.
-    meshes: usize,
+    /// The figure's mesh entities when it was copied: a different list detects any rebuild even when mesh count matches.
+    mesh_entities: Vec<Entity>,
     entity: Entity,
     dressed: bool,
     aimed: bool,
@@ -189,10 +189,14 @@ pub(super) fn paperdoll(
         return;
     };
     let (mesh_count, settled) = figure_meshes(root, &children, &meshes, &materials, &standards);
+    let mesh_entities: Vec<Entity> = children
+        .iter_descendants(root)
+        .filter(|&e| meshes.contains(e))
+        .collect();
     let stale = view
         .clone
         .as_ref()
-        .is_none_or(|c| c.member != member || c.source != root || c.meshes != mesh_count);
+        .is_none_or(|c| c.member != member || c.source != root || c.mesh_entities != mesh_entities);
     if stale && settled {
         if let Some(c) = view.clone.take() {
             commands.entity(c.entity).despawn();
@@ -202,7 +206,7 @@ pub(super) fn paperdoll(
         view.clone = Some(Copied {
             member,
             source: root,
-            meshes: mesh_count,
+            mesh_entities,
             entity,
             dressed: false,
             aimed: false,

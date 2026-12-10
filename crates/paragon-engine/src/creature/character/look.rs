@@ -52,7 +52,7 @@ pub fn saved_look(install: &Index, utc: &str, saved: &paragon_assets::save::Save
             }),
     );
     (!equipment.is_empty())
-        .then(|| template_look(install, utc, equipment))
+        .then(|| template_look(install, utc, Some(equipment)))
         .flatten()
 }
 
@@ -154,7 +154,9 @@ pub fn hero_look_from_parts(
 /// A creature template's looks as core reads them (character::TemplateOf: its `Appearance Data`, the head's
 /// rows by the part list's struct ids), with `equipment` in place of its own: a party member drawn in what the
 /// script world has it wearing (a saved game's, issue #20), not what its template starts it in.
-pub fn template_look(install: &Index, utc: &str, equipment: Vec<LookItem>) -> Option<Look> {
+/// A creature's looks from its `.utc` template: when `equipment` is `None`, uses the template's own starting
+/// equipment list; when `Some`, uses the creature's live equipped items (which may be empty when unequipped).
+pub fn template_look(install: &Index, utc: &str, equipment: Option<Vec<LookItem>>) -> Option<Look> {
     let bytes = install.read(&format!("{utc}.utc")).ok()?;
     let file = Template::parse(&bytes).ok()?;
     let creature = file.creature();
@@ -186,43 +188,48 @@ pub fn template_look(install: &Index, utc: &str, equipment: Vec<LookItem>) -> Op
         tattoo: i32::from(look.as_ref().and_then(AppearanceData::tattoo).unwrap_or_default()),
         head_rows,
         equipment: {
-            // When worn items are supplied, the template's item is only a fallback for an unreadable item in the
-            // same slot. Empty resource names can be items the game made, such as ammunition.
-            let mut equipment = equipment;
-            if equipment.is_empty() {
-                let started = creature.equip_item_list();
-                equipment.reserve(started.len());
-                equipment.extend(
-                    started
-                        .into_iter()
-                        .filter_map(|entry| Some(LookItem::of_template(entry.id() as i32, entry.resource()?))),
-                );
-            } else {
-                let mut started = None;
-                let mut file = String::new();
-                equipment.retain_mut(|item| {
-                    if item.template.is_empty() {
-                        return true;
-                    }
-                    item.template.as_str().clone_into(&mut file);
-                    file.push_str(".uti");
-                    if install.read(&file).is_ok() {
-                        return true;
-                    }
-                    let entries = started.get_or_insert_with(|| creature.equip_item_list());
-                    let fallback = entries
-                        .iter()
-                        .rev()
-                        .filter(|entry| entry.id() as i32 == item.slot)
-                        .find_map(InventoryEntry::resource);
-                    if let Some(template) = fallback {
-                        *item = LookItem::of_template(item.slot, template);
-                        true
-                    } else {
-                        false
-                    }
-                });
-            }
+            // When live worn items are supplied (`Some`), the template's item is only a fallback for an unreadable
+            // item in the same slot; an empty list means the creature is wearing nothing. When `None` (no live
+            // creature), fall back to the template's starting equipment list.
+            let mut equipment = match equipment {
+                None => {
+                    let started = creature.equip_item_list();
+                    let mut list = Vec::with_capacity(started.len());
+                    list.extend(
+                        started
+                            .into_iter()
+                            .filter_map(|entry| Some(LookItem::of_template(entry.id() as i32, entry.resource()?))),
+                    );
+                    list
+                }
+                Some(mut list) => {
+                    let mut started = None;
+                    let mut file = String::new();
+                    list.retain_mut(|item| {
+                        if item.template.is_empty() {
+                            return true;
+                        }
+                        item.template.as_str().clone_into(&mut file);
+                        file.push_str(".uti");
+                        if install.read(&file).is_ok() {
+                            return true;
+                        }
+                        let entries = started.get_or_insert_with(|| creature.equip_item_list());
+                        let fallback = entries
+                            .iter()
+                            .rev()
+                            .filter(|entry| entry.id() as i32 == item.slot)
+                            .find_map(InventoryEntry::resource);
+                        if let Some(template) = fallback {
+                            *item = LookItem::of_template(item.slot, template);
+                            true
+                        } else {
+                            false
+                        }
+                    });
+                    list
+                }
+            };
             // The last accepted entry for each slot wins, and the resolver receives slots in ascending order.
             equipment.reverse();
             equipment.sort_by_key(|item| item.slot);

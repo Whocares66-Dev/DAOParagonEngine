@@ -86,7 +86,7 @@ fn a_look_is_the_equipment_not_the_templates_beside_it() {
     let Some(install) = crate::test_support::install() else {
         return;
     };
-    let template = template_look(&install, "pre100cr_daveth", Vec::new()).expect("his template");
+    let template = template_look(&install, "pre100cr_daveth", None).expect("his template");
     assert!(
         template.equipment.iter().any(|i| i.slot == 1),
         "the template's own offhand"
@@ -98,9 +98,14 @@ fn a_look_is_the_equipment_not_the_templates_beside_it() {
             ..LookItem::of_template(2, "")
         },
     ];
-    let look = template_look(&install, "pre100cr_daveth", worn).expect("his look");
+    let look = template_look(&install, "pre100cr_daveth", Some(worn)).expect("his look");
     let slots: Vec<i32> = look.equipment.iter().map(|i| i.slot).collect();
     assert_eq!(slots, vec![0, 2]);
+    let naked = template_look(&install, "pre100cr_daveth", Some(Vec::new())).expect("naked look");
+    assert!(
+        naked.equipment.is_empty(),
+        "live empty equipment must not fall back to template starting gear"
+    );
 }
 
 #[test]

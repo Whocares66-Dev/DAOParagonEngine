@@ -65,7 +65,7 @@ pub fn draw_figures(
         // A figure of a template wears what its actor keeps on of that template's items (Actor::Bind's unmapped branch:
         // LoadFromCreatureTemplate, then ClearUnmaskedSlots, at 0x007E3928; the file's 255 keeps them all).
         let look = (figure.inventory != 255)
-            .then(|| crate::creature::character::template_look(&install.0, &figure.template, Vec::new()))
+            .then(|| crate::creature::character::template_look(&install.0, &figure.template, None))
             .flatten()
             .map(|mut look| {
                 let inventory = i32::from(figure.inventory);
