@@ -58,7 +58,7 @@ pub(crate) fn set_variation_tint(tint: Option<Vec4>, use_variation_tint: bool, o
     }
 }
 
-fn rgba_in_frame_space(colour: Vec4) -> Vec4 {
+pub(crate) fn rgba_in_frame_space(colour: Vec4) -> Vec4 {
     srgb_to_linear_rgb(colour.truncate()).extend(colour.w)
 }
 

@@ -4,6 +4,7 @@ use super::lifetime::step_effect;
 use super::{VisualEffect, end, object_delta};
 use crate::render::material::effects::DaoVfxMesh;
 use crate::render::vfx::asset::WHITE;
+use crate::render::vfx::materials::rgba_in_frame_space;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::animation::clip_set::Sampling;
@@ -38,7 +39,8 @@ fn drive_material_colour(
     drawn: &Query<&MeshMaterial3d<DaoVfxMesh>>,
     materials: &mut ResMut<Assets<DaoVfxMesh>>,
 ) -> bool {
-    let colour = Vec4::from_array(value);
+    let colour = rgba_in_frame_space(Vec4::from_array(value));
+    let colour_bits = colour.to_array().map(f32::to_bits);
     let mut bound = false;
     for node in nodes.iter_mut().filter(|n| n.item == item) {
         let Some(own) = &node.own else {
@@ -53,7 +55,9 @@ fn drive_material_colour(
             continue;
         };
         // Written only on a change: a material's every write is sent to the device again.
-        if materials.get(own).is_some_and(|m| m.params.external_colour != colour)
+        if materials
+            .get(own)
+            .is_some_and(|m| m.params.external_colour.to_array().map(f32::to_bits) != colour_bits)
             && let Some(mut m) = materials.get_mut(own)
         {
             m.params.external_colour = colour;

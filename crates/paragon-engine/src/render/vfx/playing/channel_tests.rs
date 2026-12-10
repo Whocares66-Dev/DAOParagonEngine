@@ -111,12 +111,74 @@ fn a_clips_material_colour_colours_its_vfx_mesh() {
         .clone();
     assert_ne!(own, shared, "its own material");
     let materials = ecs.resource::<Assets<DaoVfxMesh>>();
-    let keyed_colour = Vec4::new(1.0, 2.0, 3.0, 0.0);
+    let keyed_colour = crate::render::vfx::materials::rgba_in_frame_space(Vec4::new(1.0, 2.0, 3.0, 0.0));
     assert_eq!(materials.get(&own).expect("made").params.external_colour, keyed_colour);
     assert_eq!(
         materials.get(&shared).expect("kept").params.external_colour,
         Vec4::from_array(rest)
     );
+}
+
+/// Animated `MaterialColor` (`indicator_materialcolor` on `fx_aoe_radius`/`fx_cone_radius`, #342): both the initial
+/// clone and later in-place updates decode authored RGB into working linear space (`rgba_in_frame_space`, γ = 2.2)
+/// while preserving alpha verbatim, matching `EffectLibrary::mesh_material`.
+#[test]
+fn a_clips_material_colour_decodes_rgb_in_frame_space_and_preserves_alpha() {
+    use crate::render::frame_space::WORKING_GAMMA;
+    use crate::render::vfx::materials::rgba_in_frame_space;
+
+    let rest = [1.0, 1.0, 1.0, 1.0];
+    let mut materials = Assets::<DaoVfxMesh>::default();
+    let shared = materials.add(vfx_mesh_material(rest));
+    let first = [0.75, 0.75, 0.75, 0.6];
+    let second = [0.5, 0.25, 1.0, 0.4];
+    let mut duration = keyed(&[(0, tag::MATERIAL_COLOUR)]);
+    duration.channels[0].keys = vec![(0.0, first), (0.25, first), (0.5, second), (2.0, second)];
+    let mut made = asset([None, None, Some(duration), None]);
+    made.effect.items = vec![paragon_assets::EffectItem {
+        kind: "mshh".into(),
+        ..Default::default()
+    }];
+    made.meshes = vec![vfx_mesh(shared.clone(), rest)];
+    let (mut ecs, entity) = spawned(made, materials, None);
+    let drawing = effect(&mut ecs, entity).vfx_meshes[0].entity;
+
+    // Initial binding at t = 0.1 (on the flat [0.0, 0.25] segment) -> first key (0.75^2.2 ≈ 0.531 RGB, alpha 0.6).
+    run(&mut ecs, 0.1, 1);
+    let own = ecs
+        .get::<MeshMaterial3d<DaoVfxMesh>>(drawing)
+        .expect("its own material")
+        .0
+        .clone();
+    assert_ne!(own, shared);
+    let initial = ecs
+        .resource::<Assets<DaoVfxMesh>>()
+        .get(&own)
+        .unwrap()
+        .params
+        .external_colour;
+    assert_eq!(initial, rgba_in_frame_space(Vec4::from_array(first)));
+    assert!((initial.x - 0.75_f32.powf(WORKING_GAMMA)).abs() < 1e-6);
+    assert_eq!(initial.w, first[3]);
+
+    // Later update at t = 0.7 (6 x 0.1 s, on the flat [0.5, 2.0] segment) -> second key decoded in place.
+    run(&mut ecs, 0.1, 6);
+    let updated = ecs
+        .resource::<Assets<DaoVfxMesh>>()
+        .get(&own)
+        .unwrap()
+        .params
+        .external_colour;
+    assert_eq!(updated, rgba_in_frame_space(Vec4::from_array(second)));
+    assert!((updated.x - 0.5_f32.powf(WORKING_GAMMA)).abs() < 1e-6);
+    assert!((updated.y - 0.25_f32.powf(WORKING_GAMMA)).abs() < 1e-6);
+    assert_eq!(updated.z, 1.0);
+    assert_eq!(updated.w, second[3]);
+
+    // Unchanged sample on the flat segment [0.5, 2.0] does not re-dirty Assets<DaoVfxMesh>.
+    ecs.clear_trackers();
+    run(&mut ecs, 0.1, 2);
+    assert!(!ecs.resource_ref::<Assets<DaoVfxMesh>>().is_changed());
 }
 
 /// AcquireTrackRow 0x0054D380: an object with no exports (0x0054D398, 0x0054D3B5) has nothing bound; its clips
