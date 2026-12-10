@@ -2,25 +2,10 @@
 
 use super::{NEAR, assert_near};
 use crate::ai::pathfinding::contract_support::*;
-use crate::ai::pathfinding::placement::{JITTER_OFFSET, JITTER_SPAN};
 use crate::ai::pathfinding::request_path::START_REACH;
-use crate::math::angle::RADIANS_PER_DEGREE;
 
-/// The first `n` jitters FanSearch draws from a stream at 0, as the exe makes them: the seed stepped by `IMUL EAX, EAX,
-/// 0x343fd` and `ADD EAX, 0x269ec3` (0x0073E0B2, 0x0073E0B8), its bits 16 to 30 modulo 60 less 45
-/// (0x0073E0C2-0x0073E0EC).
-fn fan_jitters(n: usize) -> Vec<f64> {
-    /// The multiplier and increment of `g_randomSymmetricSeed`'s generator.
-    const MULTIPLIER: u32 = 0x343FD;
-    const INCREMENT: u32 = 0x0026_9EC3;
-    let mut seed = 0u32;
-    (0..n)
-        .map(|_| {
-            seed = seed.wrapping_mul(MULTIPLIER).wrapping_add(INCREMENT);
-            f64::from(((seed >> 16) & 0x7FFF) as i32 % JITTER_SPAN as i32 - JITTER_OFFSET)
-        })
-        .collect()
-}
+/// The first four draws from the zero-seeded stream at 0x00C36C10, reduced modulo 60 and shifted by -45.
+const INITIAL_JITTERS: [i32; 4] = [-7, -6, 13, -8];
 
 /// Every candidate FanSearch asks IsLocationSafe about, in its order, when none passes.
 fn fan_candidates(g: &WalkGrid, start: Vec2, dir: Vec2, reach: f32, rng: &mut Randoms) -> Vec<Vec2> {
@@ -41,9 +26,9 @@ fn fan_candidates(g: &WalkGrid, start: Vec2, dir: Vec2, reach: f32, rng: &mut Ra
     seen.into_inner()
 }
 
-/// The point FanSearch makes at distance `d` and turn `angle` from a unit `dir` (`Vector3::RotateAboutAxis` about Z).
-fn fan_point(start: Vec2, dir: Vec2, d: f32, angle: f64) -> Vec2 {
-    let (s, c) = f64::from(angle as f32).sin_cos();
+/// The point at distance `d` and turn `degrees` from a unit `dir`.
+fn fan_point(start: Vec2, dir: Vec2, d: f32, degrees: i32) -> Vec2 {
+    let (s, c) = f64::from(degrees).to_radians().sin_cos();
     let (x, y) = (f64::from(dir.x), f64::from(dir.y));
     start + Vec2::new((c * x - s * y) as f32, (s * x + c * y) as f32) * d
 }
@@ -98,21 +83,12 @@ fn the_fans_candidates_are_rings_a_step_apart_each_angle_before_its_mirror() {
             .count();
         assert_eq!(n, r.candidates, "{}", r.name);
     }
-    let j = fan_jitters(1)[0];
-    let k = RADIANS_PER_DEGREE;
+    let j = INITIAL_JITTERS[0];
     let held = fan_candidates(&g, start, Vec2::X, 0.05, &mut Randoms::default());
-    assert_near(held[1], fan_point(start, Vec2::X, 0.05, 120.0 * k + j));
-    assert_near(held[2], fan_point(start, Vec2::X, 0.05, j - 120.0 * k));
+    assert_near(held[1], fan_point(start, Vec2::X, 0.05, j + 120));
+    assert_near(held[2], fan_point(start, Vec2::X, 0.05, j - 120));
     let all = fan_candidates(&g, start, Vec2::X, 0.25, &mut Randoms::default());
-    let order = [
-        j,
-        j + 45.0 * k,
-        j - 45.0 * k,
-        j + 90.0 * k,
-        j - 90.0 * k,
-        j + 135.0 * k,
-        j - 135.0 * k,
-    ];
+    let order = [j, j + 45, j - 45, j + 90, j - 90, j + 135, j - 135];
     assert_eq!(all.len(), order.len());
     for (p, a) in all.iter().zip(order) {
         assert_near(*p, fan_point(start, Vec2::X, 0.25, a));
@@ -126,45 +102,40 @@ fn the_fans_candidates_are_rings_a_step_apart_each_angle_before_its_mirror() {
     );
 }
 
-/// When FanSearch starts a ring, the area shall draw one jitter from its own stream and turn the whole ring by that
-/// whole number, -45 to 14, taken as radians, the way first made a unit. [FanSearch 0x0073DF70: 0x0073DFF0,
-/// 0x0073E0AD-0x0073E0EF, FADD at 0x0073E147; g_randomSymmetricSeed 0x00C36C10; #505]
+/// Each ring draws once from the vanilla stream and centers on the normalized heading plus the jitter in degrees (#505).
 #[test]
-fn each_ring_is_turned_by_its_own_jitter_as_radians() {
+fn each_ring_is_turned_by_its_own_jitter_in_degrees() {
     let (g, start) = fan_grid();
     let mut rng = Randoms::default();
     let all = fan_candidates(&g, start, Vec2::X, 1.0, &mut rng);
     let firsts = [0usize, 7, 7 + 17, 7 + 17 + 23];
-    for ((&i, d), j) in firsts.iter().zip([0.25f32, 0.5, 0.75, 1.0]).zip(fan_jitters(4)) {
+    for ((i, d), j) in firsts.into_iter().zip([0.25, 0.5, 0.75, 1.0]).zip(INITIAL_JITTERS) {
         assert_near(all[i], fan_point(start, Vec2::X, d, j));
     }
     let mut drawn = Randoms::default();
     for _ in 0..4 {
-        drawn.symmetric_stream_below(JITTER_SPAN);
+        drawn.symmetric_stream_below(60);
     }
     assert_eq!(rng, drawn, "four rings, four draws");
-    let j = fan_jitters(1)[0];
+    let j = INITIAL_JITTERS[0];
     let first = |dir: Vec2| fan_candidates(&g, start, dir, 0.25, &mut Randoms::default())[0];
     assert_near(first(Vec2::new(0.0, 3.0)), fan_point(start, Vec2::Y, 0.25, j));
     assert_near(first(Vec2::ZERO), fan_point(start, Vec2::X, 0.25, j));
-    // Over one stream, the first candidate (a = 0, at a reach under the step) always lies a whole radian -45..14 round.
-    let g = open_of(40);
-    let centre = g.centre(20, 20).xy();
-    let mut rng = Randoms::default();
-    let mut seen = (f32::MAX, f32::MIN);
-    for i in 0..400 {
-        let start = centre + Vec2::new(i as f32 * 0.003, (i % 7) as f32 * 0.011);
-        let p = fan_search(&g, start, Vec2::X, 0.1, Mover::default(), &mut rng).expect("free ground");
-        assert!((p.distance(start) - 0.1).abs() < NEAR);
-        let angle = (p - start).y.atan2((p - start).x);
-        let off = (-45..=14)
-            .map(|j| (angle - j as f32).rem_euclid(std::f32::consts::TAU))
-            .map(|o| o.min(std::f32::consts::TAU - o))
-            .fold(f32::MAX, f32::min);
-        assert!(off < 1e-3, "{angle} is no whole number of radians from -45 to 14");
-        seen = (seen.0.min(angle), seen.1.max(angle));
+}
+
+#[test]
+fn the_fan_tries_both_jitter_limits_and_zero_at_short_reach() {
+    let (g, start) = fan_grid();
+    let reach = 0.1;
+    // Zero-based draw indices for the two endpoints and zero in the default stream.
+    for (prior_draws, degrees) in [(32, -45), (82, 14), (97, 0)] {
+        let mut rng = Randoms::default();
+        for _ in 0..prior_draws {
+            rng.symmetric_stream_below(60);
+        }
+        let first = fan_search(&g, start, Vec2::X, reach, Mover::default(), &mut rng).expect("free ground");
+        assert_near(first, fan_point(start, Vec2::X, reach, degrees));
     }
-    assert!(seen.0 < -2.0 && seen.1 > 2.0, "whole radians land all round: {seen:?}");
 }
 
 /// When FanSearch weighs a candidate, the area shall take the first that IsLocationSafe's ray and then the segment from

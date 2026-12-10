@@ -27,7 +27,7 @@ const FAN_ANGLE_MIN: i32 = 5;
 /// The greatest angle between FanSearch's candidates, whole degrees (`CMP EAX, 0x78` at 0x0073E086 and 0x0073E09A).
 const FAN_ANGLE_MAX: i32 = 120;
 /// The angle a candidate must be over for FanSearch to try its mirror on the other side (`CMP EBX, 0x5`, `JLE` at
-/// 0x0073E1E9): the candidates straight ahead and within 5 degrees of it are tried once.
+/// 0x0073E1E9): the center and candidates within 5 degrees of it are tried once.
 const FAN_MIRROR_OVER: i32 = 5;
 
 /// How far a party member's arrival is looked for a safe place (GetSafeLocation 0x0073E370 as
@@ -265,10 +265,9 @@ impl WalkGrid {
     /// `reach`) growing by step (half a cell) while d <= `reach` (the search ends when d exceeds it): the angle
     /// increment is clamp(trunc(360 step / (8 d)), 5, 120) degrees (0x0073E05F to 0x0073E0A9); the jitter, drawn once
     /// per d, is `rand % 60 - 45`, a whole number (0x0073E0E1 to 0x0073E0EC); the candidate angles are a = 0, inc, 2
-    /// inc, ... below 180 degrees, each `at + d rotate(dir, radians(a) + jitter)`, then, for a > 5 only, the mirror
-    /// `rotate(dir, jitter - radians(a))`, the jitter taken as radians though it is drawn like degrees: the + side
-    /// first. A candidate wins when it is free ([`WalkGrid::is_free`]) and passes `safe`, IsLocationSafe's ray
-    /// (0x0073DE70 step 2, called at 0x0073E1B4 and 0x0073E2A1, with the candidate at the start's grid height,
+    /// inc, ... below 180 degrees, each `at + d rotate(dir, radians(jitter + a))`, then, for a > 5 only, the mirror
+    /// with `radians(jitter - a)`. A candidate wins when it is free ([`WalkGrid::is_free`]) and passes `safe`,
+    /// IsLocationSafe's ray (0x0073DE70 step 2, called at 0x0073E1B4 and 0x0073E2A1, with the candidate at the start's grid height,
     /// 0x0073E022), and then `line`, the segment ray from the start to it (`IsSegmentClearExceptMover` with its flag
     /// set, called at 0x0073E1DC and 0x0073E2C9, both ends at their grid heights, 0x0073E1C4 and 0x0073E2B1: a wall or
     /// a shut door between the start and the candidate refuses it). The jitter is drawn inline from the engine's stream
@@ -297,22 +296,17 @@ impl WalkGrid {
             // between the two bounds (0x0073E086 to 0x0073E0A9).
             let inc = ((f64::from(step) * FAN_TURN / (f64::from(d) * FAN_DISTANCE_SCALE)) as i32)
                 .clamp(FAN_ANGLE_MIN, FAN_ANGLE_MAX);
-            // The next draw of the stream at 0x00C36C10 modulo the span, less the offset (0x0073E0AD to 0x0073E0EC),
-            // made a float as it is (`FILD`, `FSTP` at 0x0073E0F9).
-            let jitter = (rng.symmetric_stream_below(JITTER_SPAN) as i32 - JITTER_OFFSET) as f32;
+            // Vanilla FanSearch (0x0073DF70) mixes degree jitter with a radian sweep at 0x0073E147 and 0x0073E21D.
+            // Paragon combines both in degrees and converts the result to radians for RotateAboutAxis (#505).
+            let jitter = rng.symmetric_stream_below(JITTER_SPAN) as i32 - JITTER_OFFSET;
             let mut a = 0;
             while a < 180 {
-                // The candidate's angle times the double at 0x00AF14C0 is radians (`FMUL` at 0x0073E13A); the jitter is
-                // added to it, and on the mirror side has it taken off, as the whole number it was drawn (`FADD` at
-                // 0x0073E147, `FSUB` at 0x0073E21D): the exe never makes the jitter radians, so it turns the fan by
-                // that many radians (a fault of the exe's, kept as it is: #505). The direction is turned about
-                // `Vector3::UnitZ` by `Vector3::RotateAboutAxis` (the calls at 0x0073E15D and past 0x0073E242).
-                let radians = f64::from(a) * RADIANS_PER_DEGREE;
-                for (side, angle) in [(0, radians + f64::from(jitter)), (1, f64::from(jitter) - radians)] {
+                for (side, degrees) in [jitter + a, jitter - a].into_iter().enumerate() {
                     if side == 1 && a <= FAN_MIRROR_OVER {
                         continue;
                     }
-                    let p = start + dir.extend(0.0).rotate_about_axis(Vec3::Z, angle as f32).xy() * d;
+                    let radians = (f64::from(degrees) * RADIANS_PER_DEGREE) as f32;
+                    let p = start + dir.extend(0.0).rotate_about_axis(Vec3::Z, radians).xy() * d;
                     if self.is_free(p, m.stamp_radius()) && safe(p) && line(p) {
                         return Some(p);
                     }

@@ -12,8 +12,6 @@ use std::ops::Deref;
 pub use paragon_pathfinding::placement::{
     ARRIVAL_REACH, SAFE_SPHERE_MASK, SAFE_SPHERE_RADIUS, SafeLocationAsk, WALK_SEGMENT_LIFT, walk_segment,
 };
-#[cfg(test)]
-pub(crate) use paragon_pathfinding::placement::{JITTER_OFFSET, JITTER_SPAN};
 
 /// The physics scene's answers the walk grid's searches ask of the host: the level's shapes and the placeables', and
 /// the creatures' controllers for the one ray that sees them. With no scene (a grid alone), nothing is cast: every line
