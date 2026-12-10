@@ -5254,10 +5254,15 @@ dependencies = [
 name = "paragon-data"
 version = "0.1.0"
 dependencies = [
+ "bevy_ecs",
+ "chrono",
+ "glam",
  "paragon-assets",
  "paragon-core",
  "paragon-formats",
+ "serde",
  "serde_json",
+ "tracing",
 ]
 
 [[package]]

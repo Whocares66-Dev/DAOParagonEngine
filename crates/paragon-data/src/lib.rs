@@ -1,10 +1,9 @@
-//! Where the game's core meets DAOLib: the install's files read into core's plain values, with no Bevy (issue #392).
+//! The game's installation data and headless save handling (issue #392).
 //!
-//! paragon-core holds the game's rules and reads no file; DAOLib, through paragon-assets, reads the game's formats and
-//! holds no rule. Each module here reads something of the player's install and gives it as the plain value a rule of
-//! core takes, so the app, a tool and a test all get the same reading. Nothing here needs a running game: there is no
-//! Bevy type, no level being played and no log (a read that fails comes back to its caller). The app (crates/paragon)
-//! keeps the readers that make Bevy's values and the answers only a running game has.
+//! paragon-core holds the game's rules. This crate reads the install's files into the values those rules use, so the
+//! app, tools, and tests share the same readers. Save capture and restoration work with core's ECS world and
+//! snapshots supplied by the caller. The app drives loading and saving and supplies live renderer, audio, and
+//! interface state.
 //!
 //! - [`add_ins`]: the add-in manager's records, from the settings' AddIns.xml and the add-ins' folders.
 //! - [`campaign`]: a campaign's info files (the campaign's own and its add-ins') as the module's script variables.
@@ -23,6 +22,7 @@
 //! - [`plot_files`]: the install's `.plo` files as core's plot records, for the plot manager.
 //! - [`sound_files`]: a sound project (`.fev`) with its events by path, and a sample bank (`.fsb`) read from its file.
 //! - [`saved_effects`]: a holder's effects as a save holds them, and back.
+//! - [`save`]: save capture and restoration, slot writing, profiles and the save catalog.
 //! - [`savegame`]: a saved game of the original read by paragon-formats into Paragon's model of a save.
 //! - [`fields`]: core's record walkers answered from a template's fields, a save's struct and the save's editor.
 //!
@@ -40,6 +40,7 @@ pub mod install_data;
 pub mod item_views;
 pub mod placeable_types;
 pub mod plot_files;
+pub mod save;
 pub mod saved_effects;
 pub mod savegame;
 pub mod sound_files;

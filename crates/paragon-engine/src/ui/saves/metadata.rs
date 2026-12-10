@@ -7,50 +7,8 @@ use paragon_core::gui::hero_stats::BACKGROUND;
 use paragon_core::world::properties::PropertyValue;
 use paragon_core::world::state::{object::Object, object_table::Objects};
 use paragon_core::world::{ActiveHero, ActiveModule};
-use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
-
-/// What an own save's list entry shows, beside its file.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct OwnMeta {
-    pub name: String,
-    pub hero: String,
-    pub area: String,
-    pub seconds: i32,
-    /// When it was written, seconds since the epoch.
-    pub saved_at: u64,
-    pub class_id: i32,
-    pub level: i32,
-    /// The hero's race, gender and background, as the `.das.met` keeps them for the hero list (16805, 16804, 16806).
-    #[serde(default)]
-    pub race: i32,
-    #[serde(default)]
-    pub gender: i32,
-    #[serde(default)]
-    pub background: i32,
-}
-
-pub(super) fn meta_path(stem: &str) -> PathBuf {
-    crate::save::capture::saves_dir().join(format!("{stem}.meta.json"))
-}
-
-/// The stem of an own save's file by its name, cleaned as `capture::save_file` cleans it: the sidecar and the picture
-/// sit beside the file under the same stem.
-fn file_stem(name: &str) -> String {
-    crate::save::capture::save_file(name)
-        .file_stem()
-        .map_or_else(|| name.to_owned(), |s| s.to_string_lossy().into_owned())
-}
-
-/// The picture of an own save, beside it.
-pub fn picture_path(stem: &str) -> PathBuf {
-    crate::save::capture::saves_dir().join(format!("{stem}.dds"))
-}
-
-/// The creature's name as typed, which a save's sidecar keeps and the engine's folder name is made from.
-pub(super) fn hero_raw_name(w: &paragon_core::world::World) -> String {
-    raw_name(w.get(w.hero()))
-}
+use paragon_data::save::catalog::unix_of;
+pub use paragon_data::save::catalog::{OwnMeta, picture_path, write_picture, write_picture_to};
 
 fn raw_name(hero: Option<&Object>) -> String {
     hero.map_or_default(|h| h.name.text.clone().unwrap_or_else(|| h.tag.clone()))
@@ -89,9 +47,7 @@ pub fn write_meta(world: &World, name: &str, save_name: String) {
         gender: paragon_core::world::creature::appearance::gender(creature),
         background: w.property(h, BACKGROUND, PropertyValue::Total) as i32,
     };
-    if let Ok(json) = serde_json::to_vec(&meta) {
-        let _ = std::fs::write(meta_path(&file_stem(name)), json);
-    }
+    meta.write(name);
 }
 
 /// The world's picture without the interface, put into `into` when it comes (a save's, saving.rs:
@@ -99,21 +55,6 @@ pub fn write_meta(world: &World, name: &str, save_name: String) {
 pub fn shot_into(world: &World, into: std::sync::Arc<std::sync::Mutex<Option<Vec<u8>>>>) {
     if let Some(picture) = world.get_resource::<crate::ui::picture::Picture>() {
         picture.ask(into);
-    }
-}
-
-/// The picture of an own save named `name`, written beside it after the save (the engine asks for the slot's
-/// `screen.dds` right after `SaveGame::Write`, DAOLib dev/SAVES.md "A quicksave"): the old one removed, the new one
-/// written where there is one.
-pub fn write_picture(name: &str, picture: Option<Vec<u8>>) {
-    write_picture_to(&picture_path(&file_stem(name)), picture);
-}
-
-/// A save's picture put at `path`: the old one removed, the new one written where there is one.
-pub fn write_picture_to(path: &std::path::Path, picture: Option<Vec<u8>>) {
-    let _ = std::fs::remove_file(path);
-    if let Some(dds) = picture {
-        let _ = std::fs::write(path, dds);
     }
 }
 
@@ -153,9 +94,4 @@ pub(crate) fn dds_of(image: &Image) -> Option<Vec<u8>> {
         }
     }
     Some(out)
-}
-
-/// A time as seconds since the epoch (0 for one before it).
-pub(super) fn unix_of(time: std::time::SystemTime) -> u64 {
-    time.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }

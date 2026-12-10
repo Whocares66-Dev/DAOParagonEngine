@@ -2,8 +2,6 @@
 
 pub mod capture;
 pub mod profile;
-#[cfg(test)]
-mod roundtrip;
 pub mod savecommand;
 pub mod savegame;
 pub mod savewrite;

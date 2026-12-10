@@ -5,13 +5,13 @@ use super::catalog::{
     handle_message_refresh_heroes_message, hero_class_id, last_played, list_saves, loadable, playing_hero, refresh,
     refresh_saves,
 };
-use super::metadata::meta_path;
 use super::screens::close_screens;
 use super::{into_game, picture_path};
 use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::rules;
 use bevy::prelude::*;
 use paragon_core::gui::panels::saves::stem;
+use paragon_data::save::catalog::meta_path;
 
 /// What a save or a load is asked to do; the exclusive system takes it, for both need the whole world.
 #[derive(Resource, Default)]

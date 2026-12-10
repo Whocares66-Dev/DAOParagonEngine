@@ -340,11 +340,11 @@ pub fn leave_areas(world: &mut World, areas: &[u32]) -> Vec<String> {
 
     // The shown area's audio is taken while the areas kept still name its sound objects.
     let shown = world.get_resource::<crate::world::level::ShownArea>().and_then(|s| s.0);
-    let shown_audio = crate::save::capture::audio_state::AudioNow::of(world);
+    let shown_audio = crate::save::capture::audio_state::of(world);
     // Each creature's looping animation, its body's next row, as `CCArea::WriteToSave` writes it with the creature
     // (`CCObject::SaveToStruct` 0x00697EE0, 0x00697FB2): a creature seated in an area left sits when it comes back
     // (#571).
-    let looping = crate::save::capture::object_records::LoopingNow::of(world);
+    let looping = crate::save::capture::looping::snapshot(world);
     world.init_resource::<Fixtures>();
     world.init_resource::<KeptAreas>();
     world.init_resource::<SaveTree>();
@@ -376,7 +376,7 @@ pub fn leave_areas(world: &mut World, areas: &[u32]) -> Vec<String> {
                 audio.apply(&mut saved);
             }
         } else if let Some(kept) = world.resource::<KeptAreas>().0.get(&area) {
-            crate::save::capture::audio_state::AudioNow::of_kept(world, kept).apply(&mut saved);
+            crate::save::capture::audio_state::of_kept(world, kept).apply(&mut saved);
         }
         looping.apply_area(&mut saved);
         let (created, placeables) = (saved.creatures.len(), saved.placeables.len());

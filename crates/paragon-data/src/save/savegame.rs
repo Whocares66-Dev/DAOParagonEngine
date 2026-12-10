@@ -1,0 +1,215 @@
+//! Save trees, saved objects and file reading.
+use bevy_ecs::resource::Resource;
+use paragon_assets::save::{Save, SavedArea, SavedCreature, SavedPlaceable, SavedStore, SavedTrigger, SavedWaypoint};
+use std::{collections::HashMap, sync::Arc};
+
+pub mod area_overlay;
+pub mod saved_objects;
+pub mod world_restore;
+
+/// The save tree the game keeps in memory: the areas of the save it was loaded from (read when asked
+/// for) and those written since by leaving them. A tag is "visited" when the tree holds it.
+#[derive(Resource, Default, Clone)]
+pub struct SaveTree {
+    base: Option<Arc<Save>>,
+    written: HashMap<String, SavedArea>,
+}
+
+impl SaveTree {
+    /// The tree of a game loaded from a save: its areas.
+    pub fn of(save: Arc<Save>) -> Self {
+        Self {
+            base: Some(save),
+            written: HashMap::new(),
+        }
+    }
+
+    /// The struct the tree holds for an area, as last written, and the one to build it from when the party enters it.
+    /// An area left in this game was written with both command lists empty, as the engine's kept, unsaved area has them
+    /// (DAOLib dev/SAVES.md, SAVE_WRITER.md section A rows 14 and 15; `leave_areas`), so its creatures do not resume
+    /// commands from the time the party left; the commands are restored only on a saved game's load (the common object
+    /// read, 0x00698ED0).
+    pub fn area(&self, tag: &str) -> Option<SavedArea> {
+        let key = tag.to_ascii_lowercase();
+        self.written
+            .get(&key)
+            .cloned()
+            .or_else(|| self.base.as_ref().and_then(|b| b.area(tag)))
+    }
+
+    /// An area's struct written (an area left).
+    pub fn write(&mut self, mut area: SavedArea) {
+        for c in &mut area.creatures {
+            (c.commands, c.current_command, c.current_subactions) = (Vec::new(), None, None);
+        }
+        for p in &mut area.placeables {
+            (p.commands, p.current_command, p.current_subactions) = (Vec::new(), None, None);
+        }
+        for t in &mut area.triggers {
+            (t.commands, t.current_command, t.current_subactions) = (Vec::new(), None, None);
+        }
+        self.written.insert(area.tag.to_ascii_lowercase(), area);
+    }
+
+    /// The tags of every area the tree holds: those written, then the save's.
+    pub fn tags(&self) -> Vec<String> {
+        let mut tags: Vec<String> = self.written.values().map(|a| a.tag.clone()).collect();
+        tags.sort();
+        if let Some(b) = &self.base {
+            for t in b.area_tags.iter().chain(b.areas.iter().map(|a| &a.tag)) {
+                if !tags.iter().any(|x| x.eq_ignore_ascii_case(t)) {
+                    tags.push(t.clone());
+                }
+            }
+        }
+        tags
+    }
+}
+
+/// What a placed object carries of the save it was restored from.
+#[derive(Clone, Debug)]
+pub enum SavedObject {
+    Creature(Box<SavedCreature>),
+    Placeable(Box<SavedPlaceable>),
+    Trigger(Box<SavedTrigger>),
+    Waypoint(SavedWaypoint),
+    Store(Box<SavedStore>),
+}
+
+impl SavedObject {
+    /// The id the save gave the object.
+    pub fn id(&self) -> u32 {
+        match self {
+            Self::Creature(c) => c.id,
+            Self::Placeable(p) => p.id,
+            Self::Trigger(t) => t.id,
+            Self::Waypoint(w) => w.id,
+            Self::Store(s) => s.id,
+        }
+    }
+}
+
+/// The model and story read from a save file.
+pub struct SaveFile {
+    pub name: String,
+    pub save: Arc<Save>,
+    pub story: paragon_core::save::story_so_far::StorySoFar,
+}
+
+/// Resolves the on-disk file path for a save name (Paragon JSON or DAO `.das`).
+pub fn save_path(name: &str) -> Option<std::path::PathBuf> {
+    name.strip_prefix("paragon:")
+        .map(crate::save::capture::save_file)
+        .or_else(|| name.ends_with(".json").then(|| name.into()))
+        .or_else(|| paragon_assets::save::find_save(name))
+}
+
+/// The save named by PARAGON_LOAD (`<character>/<slot>`, as `Hero/Slot_4`), opened.
+pub fn open(name: &str, remember_played: impl FnOnce(&str)) -> Result<SaveFile, String> {
+    let _phase = paragon_assets::profile::phase("savegame::open");
+    // One of Paragon's own (capture.rs): `paragon:<name>` in its saves folder, or the path of a `.json`.
+    let own = name
+        .strip_prefix("paragon:")
+        .map(crate::save::capture::save_file)
+        .or_else(|| name.ends_with(".json").then(|| name.into()));
+    if let Some(path) = own {
+        let save = crate::save::capture::read(&path)?;
+        remember_played(name);
+        return Ok(SaveFile {
+            name: name.to_owned(),
+            save: Arc::new(save),
+            story: Default::default(),
+        });
+    }
+    let path = paragon_assets::save::find_save(name).ok_or_else(|| format!("no save {name} in the profile"))?;
+    // `SaveGame::Read` (0x00645650, `paragon_core::gui::panels::saves::save_game_read`): the file read whole, then
+    // taken only where it is a PC GFF V4.0 (0x00645728) of a supported version and build (0x0064573B); either refusal
+    // is a file that cannot be opened (`LoadGameFromSlot` 0x005DA500 shows strref 374423, "Unable to open file. Your
+    // file may have been corrupted."). The `PLAYERS` folder is Paragon's own characters folder, the only one it writes:
+    // a save of the player's original profile is out of it, and its profile is left as it is.
+    let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let players = format!("{}\\", paragon_assets::save::own_characters_dir().display());
+    let mut parsed = None;
+    let read = paragon_core::gui::panels::saves::save_game_read(
+        &bytes,
+        || matches!(parsed.insert(crate::savegame::parse_with_story(&bytes)), Ok((save, _)) if save.supported()),
+        &path.to_string_lossy(),
+        &players,
+    );
+    let (save, story) = match parsed {
+        None => return Err(format!("save {name}: not a PC GFF V4.0 file")),
+        Some(Err(e)) => return Err(e),
+        Some(Ok(opened)) => opened,
+    };
+    let Some(read) = read else {
+        return Err(format!(
+            "save {name}: build {} version {} is not one the game loads",
+            save.build, save.save_version
+        ));
+    };
+    // A save taken is the last played (`SetLastPlayedGame` at 0x00645799), and the hero's picture in its folder is
+    // copied to the character's, the copy's failure not looked at (0x006459A4).
+    remember_played(name);
+    if let Some((from, to)) = read.picture {
+        let _ = std::fs::copy(from, to);
+    }
+    // `LoadGameFromSlot` (0x005DA500 at 0x005DA5D6) takes a save for unreadable where its campaign resource's name is
+    // empty (`SaveGame::GetCampaignResource`): what a read that failed leaves, and what a save naming none has.
+    if save.campaign.resource.is_empty() {
+        return Err(format!("save {name}: it names no campaign"));
+    }
+    Ok(SaveFile {
+        name: name.to_owned(),
+        save: Arc::new(save),
+        story,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An area left in this game is written without its commands, as the engine's kept area has none (SAVES.md); a
+    /// store of it is let go with the rest, or it would be made again beside the saved one on each return.
+    #[test]
+    fn an_area_left_returns_without_its_commands() {
+        let command = paragon_assets::save::SavedCommand {
+            kind: 13,
+            ..Default::default()
+        };
+        let mut tree = SaveTree::default();
+        tree.write(SavedArea {
+            tag: "TST100AR".into(),
+            creatures: vec![SavedCreature {
+                commands: vec![command.clone()],
+                current_command: Some(command),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        let entered = tree.area("tst100ar").expect("written");
+        assert!(entered.creatures[0].commands.is_empty() && entered.creatures[0].current_command.is_none());
+        assert!(tree.area("other").is_none());
+    }
+
+    /// An area struct whose ObjectID is -1 is ignored whole (`CCArea::Load` 0x0068B1B0, 0x0068B350 `CMP EAX,-0x1` /
+    /// 0x0068B353 `JZ 0x0068b377`): the area is built from its .are.
+    #[test]
+    fn an_area_struct_of_no_id_is_not_taken() {
+        let area = |tag: &str, id| paragon_assets::save::SavedArea {
+            tag: tag.into(),
+            id,
+            ..Default::default()
+        };
+        let save = Save::from_parts(
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            vec![area("unused", u32::MAX), area("used", 5)],
+            Vec::new(),
+            0,
+            0,
+        );
+        assert!(save.area("unused").is_none() && save.area("used").is_some());
+    }
+}

@@ -7,6 +7,7 @@ use paragon_core::scripting::delivery::InstalledScriptHost;
 use paragon_core::world::World;
 use paragon_core::world::resources::ScriptDelivery;
 use paragon_core::world::state::timer::WorldClock;
+use paragon_data::save::campaign::load_script;
 use std::sync::Arc;
 
 /// The scripts read so far, by name, shared by the event dispatcher, the conversations and the machine installed in the
@@ -266,39 +267,6 @@ impl paragon_core::scripting::events::Scripts for InstallScripts<'_> {
     fn load_list_script(&mut self, name: &str) -> Option<Arc<paragon_core::scripting::machine::Script>> {
         self.load_reporting(name, true)
     }
-}
-
-/// A script from the install: its instructions decoded and each taken as the machine's.
-fn load_script(
-    install: &paragon_assets::Index,
-    name: &str,
-) -> Result<paragon_core::scripting::machine::Script, String> {
-    let ncs = install
-        .read(&format!("{name}.ncs"))
-        .and_then(|b| paragon_assets::Ncs::parse(&b))
-        .map_err(|e| e.to_string())?;
-    if !ncs.whole {
-        return Err(format!("decoded only to {}", ncs.stopped));
-    }
-    let code = ncs
-        .code
-        .iter()
-        .map(|i| {
-            let fields = paragon_core::scripting::decode::Fields {
-                opcode: i.opcode,
-                kind: i.kind,
-                value: i.value,
-                second: i.second,
-                third: i.third,
-                real: i.real,
-                text: &i.text,
-            };
-            paragon_core::scripting::decode::op_of(&fields)
-                .map(|op| paragon_core::scripting::machine::Instruction { offset: i.offset, op })
-                .map_err(|e| format!("at 0x{:x}: {e}", i.offset))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(paragon_core::scripting::machine::Script::new(name, code))
 }
 
 /// The party leaves its area: the controlled creature's EXIT to the area it is in, delivered at once, before the area

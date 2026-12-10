@@ -17,21 +17,4 @@ pub(super) use stance::{StanceFrame, stance};
 pub(crate) use step::{StepFrame, StepOutput, carry_out};
 pub(crate) use visibility::{active_wanted, show_active};
 
-use paragon_core::game::commands::CommandData;
-
-/// The sub-actions a save takes of an object's command under way where the list alone does not say them: an
-/// ExecuteEffect's pose, made of the effect shown (`executing_effect_subactions`); every other command's are its
-/// list's.
-pub(crate) fn live_of(
-    world: &bevy::ecs::world::World,
-) -> impl Fn(u32, &CommandData) -> Option<Vec<paragon_core::game::commands::Subaction>> + '_ {
-    let script = world
-        .contains_resource::<paragon_core::world::state::object_table::Objects>()
-        .then(|| paragon_core::world::World::from_ecs(world));
-    move |object, command| {
-        if command.kind != paragon_core::game::commands::EXECUTE_EFFECT {
-            return None;
-        }
-        paragon_core::game::effects::animation::executing_effect_subactions(script?, object) // 0x00743C70, the save's write of the sub-action
-    }
-}
+pub(crate) use paragon_data::save::savecommand::live_of;
