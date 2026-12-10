@@ -182,6 +182,25 @@ impl LightManager {
         self.store.list(kind)
     }
 
+    /// Updates `shown` on every dynamic light (`LevelDynamic`, `FigureDynamic`) owned by a room using
+    /// `room_shown(room)` (`CRoom::Show` 0x005D2360 sets or clears owner flag bit 1 on the room's scene objects;
+    /// `LightList::ChooseFor` 0x00463E40 tests that flag for dynamic lists alone, leaving static lights, probes and
+    /// ambient lights untouched). Roomless dynamic lights (`room: None`, such as attached VFX lights driven by their
+    /// owner's visibility) are left unchanged. Returns whether any light's `shown` flag changed.
+    pub fn sync_room_shown(&mut self, mut room_shown: impl FnMut(i32) -> bool) -> bool {
+        let mut changed = false;
+        self.store.for_each_dynamic_mut(|light| {
+            if let Some(room) = light.room {
+                let shown = room_shown(room);
+                if light.shown != shown {
+                    light.shown = shown;
+                    changed = true;
+                }
+            }
+        });
+        changed
+    }
+
     /// `CutscenePlayer::Update` (0x007E3D30) as a cut goes to playing: the subset switch takes the cut's
     /// `CutsceneLightOcclusion`, and the layout stamp rises.
     pub fn begin_cut(&mut self, light_occlusion: bool) {

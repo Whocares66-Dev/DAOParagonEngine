@@ -29,13 +29,15 @@ struct JoinedLights {
 
 /// The effects' lights as the scene has them this frame: an effect's lights join as it is first seen (`AddLights`
 /// 0x00464E30; their waves are made then, as `Instantiate` 0x0055FAC0 makes them with the node) and leave when it is
-/// gone (`RemoveLights` 0x00465190); in between each takes its node's place, its live colour, radius and intensity, and
-/// the priority mark once its owner is a cutscene's actor.
+/// gone (`RemoveLights` 0x00465190); in between each takes its node's place, its live colour, radius and intensity, its
+/// owner's visibility (`CRoom::Show` 0x005D2360 / `CCObject::ApplyShownInRoomFlag` 0x0069A7A0 via `InheritedVisibility`
+/// on `effect.root`), and the priority mark once its owner is a cutscene's actor.
 pub(crate) fn light_effects(
     lights: Option<ResMut<LevelLights>>,
     mut effects: Query<(Entity, &mut VisualEffect)>,
     cut: Query<&CutLight>,
     globals: Query<&GlobalTransform>,
+    visibility: Query<&InheritedVisibility>,
     roots: Query<&GlobalTransform, With<LevelRoot>>,
     mut joined: Local<EffectLights>,
 ) {
@@ -63,12 +65,14 @@ pub(crate) fn light_effects(
         });
         joined.running = true;
         let cut = cut.get(effect.owner).ok();
+        let shown = visibility.get(effect.root).map_or(true, |v| v.get());
         for (light, &id) in effect.lights.iter_mut().zip(&joined.ids) {
             if let Some(cut) = cut {
                 light.apply_cut(&cut.0, &effect.bound);
             }
             let Some(node) = manager.light_mut(id) else { continue };
             light.write_into(node, place_of(light.item, light.copy));
+            node.shown = shown;
             node.priority |= cut.is_some();
         }
     }
@@ -79,4 +83,84 @@ pub(crate) fn light_effects(
         }
         running
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::lights::light_level_meshes;
+    use crate::render::material::static_mesh::DynamicLights;
+    use crate::render::vfx::asset::EffectAsset;
+    use crate::render::vfx::playing::spawn_visual;
+    use crate::render::vfx::start::spawn_effect;
+    use paragon_core::rendering::lights::effect::LightSim;
+    use paragon_core::rendering::lights::manager::ListKind;
+    use std::sync::Arc;
+
+    #[test]
+    fn effect_lights_follow_owner_visibility() {
+        let mut app = App::new();
+        app.insert_resource(LevelLights::of_lamps(Vec::new(), Vec::new(), 3))
+            .init_resource::<DynamicLights>()
+            .add_systems(Update, (light_effects, light_level_meshes).chain());
+
+        let level_root = app.world_mut().spawn((LevelRoot, GlobalTransform::default())).id();
+        let owner = app
+            .world_mut()
+            .spawn((Transform::IDENTITY, GlobalTransform::default()))
+            .id();
+        let mut meshes = Assets::<Mesh>::default();
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let root_entity = {
+            let mut commands = Commands::new(&mut queue, app.world());
+            let mut effect = spawn_effect(
+                &mut commands,
+                &mut meshes,
+                Arc::new(EffectAsset::default()),
+                owner,
+                &[],
+                level_root,
+                None,
+                1.0,
+            );
+            let root = effect.root;
+            effect.lights.push(LightSim {
+                item: 0,
+                copy: 0,
+                colour: [1.0, 0.5, 0.25, 1.0],
+                radius: 8.0,
+                domain: 2,
+                tint: [1.0; 4],
+                wave: (0.0, 0.0, 0.0),
+                intensity: 1.0,
+            });
+            spawn_visual(&mut commands, Name::new("test vfx light"), effect);
+            root
+        };
+        queue.apply(app.world_mut());
+
+        // Hidden owner hierarchy (e.g. RoomEffect under a hidden RoomNode, or hidden creature/placeable).
+        app.world_mut()
+            .entity_mut(root_entity)
+            .insert(InheritedVisibility::HIDDEN);
+        app.update();
+        {
+            let lights = app.world().resource::<LevelLights>();
+            let id = lights.scene.manager.list(ListKind::LevelDynamic)[0];
+            assert!(!lights.scene.manager.light(id).unwrap().shown);
+            assert!(app.world().resource::<DynamicLights>().lights().is_empty());
+        }
+
+        // Becoming visible turns the dynamic light back on and collects it for level shaders.
+        app.world_mut()
+            .entity_mut(root_entity)
+            .insert(InheritedVisibility::VISIBLE);
+        app.update();
+        {
+            let lights = app.world().resource::<LevelLights>();
+            let id = lights.scene.manager.list(ListKind::LevelDynamic)[0];
+            assert!(lights.scene.manager.light(id).unwrap().shown);
+            assert_eq!(app.world().resource::<DynamicLights>().lights().len(), 1);
+        }
+    }
 }

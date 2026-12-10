@@ -697,3 +697,83 @@ fn a_figure_holds_the_nearest_probe() {
     assert_eq!(held(&figure)[PROBE], [ids[0]]);
     assert_eq!(figure.registers(|id| manager.light(id)).probe, Some(ids[0]));
 }
+
+/// `CRoom::Show` (0x005D2360) + `LightList::ChooseFor` (0x00463E40): hiding a room clears owner flag bit 1 on its
+/// dynamic lights so they drop out of both level and figure choices even when their reach crosses into a connected
+/// room, and restoring the room brings them back. Static lights (whose `ChooseFor` skips the owner flag) and roomless
+/// dynamic lights are unaffected.
+#[test]
+fn sync_room_shown_gates_dynamic_room_lights_without_affecting_static_or_roomless_lights() {
+    let mut manager = LightManager::new(HIGH_DETAIL);
+    let rooms = RoomLights::new([(2, vec![1])].into_iter().collect());
+    manager.set_layout(SceneLayout::None, rooms, Vec::new());
+
+    let mut level_dyn = point(Domain::Level, false, Vec3::new(2.0, 0.0, 0.0), 10.0);
+    level_dyn.light.room = Some(2);
+    let mut level_static = point(Domain::Level, true, Vec3::new(2.0, 0.0, 0.0), 10.0);
+    level_static.light.room = Some(2);
+    let mut fig_dyn = point(Domain::Figures, false, Vec3::new(2.0, 0.0, 0.0), 10.0);
+    fig_dyn.light.room = Some(2);
+    let mut fig_static = point(Domain::Figures, true, Vec3::new(2.0, 0.0, 0.0), 10.0);
+    fig_static.light.room = Some(2);
+    let roomless_dyn = point(Domain::Level, false, Vec3::new(4.0, 0.0, 0.0), 10.0);
+
+    let ids = manager.add_model([level_dyn, level_static, fig_dyn, fig_static, roomless_dyn]);
+    let [level_dyn_id, level_static_id, fig_dyn_id, fig_static_id, roomless_id] =
+        [ids[0], ids[1], ids[2], ids[3], ids[4]];
+
+    let in_room_1 = Body {
+        centre: Vec3::ZERO,
+        radius: 0.5,
+        room: Some(1),
+    };
+
+    // Hide room 2.
+    assert!(manager.sync_room_shown(|room| room != 2));
+    assert!(
+        !manager.sync_room_shown(|room| room != 2),
+        "repeat call reports no change"
+    );
+    assert!(!manager.light(level_dyn_id).unwrap().shown);
+    assert!(!manager.light(fig_dyn_id).unwrap().shown);
+    assert!(manager.light(level_static_id).unwrap().shown);
+    assert!(manager.light(fig_static_id).unwrap().shown);
+    assert!(manager.light(roomless_id).unwrap().shown);
+
+    frame(&mut manager);
+    let mut level_state = LightState::default();
+    let mut fig_state = LightState::default();
+    manager.choose_for_level(&mut level_state, &in_room_1, None, true, false, FRAME);
+    manager.choose_for_figure(&mut fig_state, &in_room_1, None, FRAME);
+
+    assert_eq!(
+        held(&level_state)[DYNAMIC],
+        [roomless_id],
+        "hidden room's level dynamic excluded"
+    );
+    assert_eq!(
+        held(&level_state)[STATIC],
+        [level_static_id],
+        "hidden room's static lamp stays"
+    );
+    assert!(
+        held(&fig_state)[DYNAMIC].is_empty(),
+        "hidden room's figure dynamic excluded"
+    );
+    assert_eq!(
+        held(&fig_state)[STATIC],
+        [fig_static_id],
+        "hidden room's figure static stays"
+    );
+
+    // Re-show room 2: its dynamic lights re-enter selection.
+    assert!(manager.sync_room_shown(|_| true));
+    frame(&mut manager);
+    let mut level_state_shown = LightState::default();
+    let mut fig_state_shown = LightState::default();
+    manager.choose_for_level(&mut level_state_shown, &in_room_1, None, true, false, FRAME);
+    manager.choose_for_figure(&mut fig_state_shown, &in_room_1, None, FRAME);
+
+    assert_eq!(held(&level_state_shown)[DYNAMIC], [level_dyn_id, roomless_id]);
+    assert_eq!(held(&fig_state_shown)[DYNAMIC], [fig_dyn_id]);
+}

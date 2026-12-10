@@ -108,11 +108,18 @@ impl Plugin for VfxPlugin {
             .add_systems(PostUpdate, playing::follow_owners.before(TransformSystems::Propagate))
             .add_systems(
                 PostUpdate,
-                (silent_effects.pipe(simulate_emitters), light_effects, effect_sounds)
+                (silent_effects.pipe(simulate_emitters), effect_sounds)
                     .after(TransformSystems::Propagate)
                     .after(VisibilitySystems::UpdateFrusta)
                     .after(crate::camera::CameraFadeSystems)
                     .before(bevy::asset::AssetEventSystems),
+            )
+            .add_systems(
+                PostUpdate,
+                light_effects
+                    .after(TransformSystems::Propagate)
+                    .after(VisibilitySystems::VisibilityPropagate)
+                    .before(crate::render::lights::LightApplySet),
             )
             .init_resource::<EffectSounds>()
             .init_resource::<QuadBudget>()

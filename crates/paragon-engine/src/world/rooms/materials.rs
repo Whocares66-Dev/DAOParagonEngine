@@ -3,6 +3,7 @@
 use super::{RoomMember, RoomNode, RoomVisibility};
 use crate::render::material::{character::DaoCharacter, static_mesh::DaoStatic};
 use crate::render::render_path::{PathMaterials, Vanilla};
+use crate::world::level::lights::LevelLights;
 use bevy::asset::{UntypedAssetId, UntypedHandle};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -49,6 +50,7 @@ pub(super) fn apply_rooms(
     mut commands: Commands,
     vis: Res<RoomVisibility>,
     mut look: ResMut<RoomLook>,
+    lights: Option<ResMut<LevelLights>>,
     mut nodes: Query<(&RoomNode, &mut Visibility)>,
     mut members: Query<(Entity, &RoomMember, &mut PathMaterials), Without<RoomCloned>>,
     mut statics: ResMut<Assets<DaoStatic>>,
@@ -61,7 +63,7 @@ pub(super) fn apply_rooms(
         look.by_room.clear();
     }
     // Show(darkness != 1) of each room (`CRoom::ApplyDarknessLevel` 0x005D2800 from `CRoom::UpdateDarkness`
-    // 0x005D2DF0).
+    // 0x005D2DF0): both the room's drawable hierarchy and its dynamic layout lights (`CRoom::Show` 0x005D2360).
     for (node, mut visibility) in &mut nodes {
         let wanted = if room_shown(vis.dark_of(node.0)) {
             Visibility::Inherited
@@ -71,6 +73,15 @@ pub(super) fn apply_rooms(
         if *visibility != wanted {
             *visibility = wanted;
         }
+    }
+    if let Some(mut lights) = lights
+        && lights
+            .bypass_change_detection()
+            .scene
+            .manager
+            .sync_room_shown(|room| room_shown(vis.dark_of(room)))
+    {
+        lights.set_changed();
     }
     // A room's meshes get its own copies of their materials once it is dim.
     for (entity, member, mut materials) in &mut members {
@@ -264,5 +275,90 @@ mod tests {
                 .read(app.world().resource::<Messages<AssetEvent<StandardMaterial>>>())
                 .all(|event| !matches!(event, AssetEvent::Modified { id } if *id == first_id))
         );
+    }
+
+    #[test]
+    fn apply_rooms_hides_and_restores_room_dynamic_lights_without_touching_static_lamps() {
+        use crate::render::lights::light_level_meshes;
+        use crate::render::material::static_mesh::DynamicLights;
+        use crate::world::level::LevelRoot;
+        use crate::world::level::lights::{LevelLamp, LevelLights};
+        use paragon_core::rendering::lights::manager::{Flicker, ListKind};
+        use paragon_core::rendering::lights::node::Body;
+
+        let lamp = |at: Vec3, is_static: bool, room: Option<i32>| LevelLamp {
+            at,
+            colour: Vec3::ONE,
+            radius: 10.0,
+            version: 0,
+            is_static,
+            room,
+            flicker: Flicker::default(),
+        };
+        // Room 1 has a dynamic lamp; room 2 has a dynamic level lamp, a static level lamp, and a dynamic figure lamp
+        // whose reach crosses into room 1.
+        let level_lights = LevelLights::of_lamps(
+            vec![
+                lamp(Vec3::new(1.0, 0.0, 0.0), false, Some(1)),
+                lamp(Vec3::new(2.0, 0.0, 0.0), false, Some(2)),
+                lamp(Vec3::new(3.0, 0.0, 0.0), true, Some(2)),
+            ],
+            vec![lamp(Vec3::new(4.0, 0.0, 0.0), false, Some(2))],
+            3,
+        );
+        let mut app = App::new();
+        app.add_plugins(AssetPlugin::default())
+            .init_asset::<StandardMaterial>()
+            .init_resource::<Assets<DaoStatic>>()
+            .init_resource::<Assets<DaoCharacter>>()
+            .init_resource::<RoomLook>()
+            .init_resource::<DynamicLights>()
+            .insert_resource(level_lights)
+            .insert_resource(RoomVisibility(paragon_core::world::rooms::RoomVisibility {
+                engaged: true,
+                dark: [(1, SineFade::settled(0.0)), (2, SineFade::settled(1.0))]
+                    .into_iter()
+                    .collect(),
+                ..default()
+            }))
+            .add_systems(Update, (apply_rooms, light_level_meshes).chain());
+        app.world_mut().spawn((LevelRoot, GlobalTransform::default()));
+
+        // Frame 1: room 2 is never seen (darkness 1.0) -> only room 1's dynamic lamp is collected; room 2's static
+        // lamp remains shown while its dynamic level and figure lamps are hidden.
+        app.update();
+        let collected = app.world().resource::<DynamicLights>().lights();
+        assert_eq!(collected.len(), 1);
+        assert_eq!(collected[0].pos_reach.truncate(), Vec3::new(1.0, 0.0, 0.0));
+        {
+            let lights = app.world().resource::<LevelLights>();
+            let in_room_2 = Body {
+                centre: paragon_core::math::Vec3::new(2.0, 0.0, 0.0),
+                radius: 0.5,
+                room: Some(2),
+            };
+            let reaching: Vec<_> = lights.scene.figure_points(&in_room_2, None).collect();
+            assert_eq!(reaching.len(), 1, "only room 2's static lamp reaches when hidden");
+            assert!(reaching[0].1.point().unwrap().is_static);
+            let fig_dyn = lights.scene.manager.list(ListKind::FigureDynamic)[0];
+            assert!(!lights.scene.manager.light(fig_dyn).unwrap().shown);
+        }
+
+        // Unchanged frame must not dirty LevelLights.
+        let tick = app.world().resource_ref::<LevelLights>().last_changed();
+        app.update();
+        assert_eq!(app.world().resource_ref::<LevelLights>().last_changed(), tick);
+
+        // Room 2 becomes seen-before (darkness 0.7 -> CRoom::Show(true)): its dynamic level and figure lamps return.
+        app.world_mut()
+            .resource_mut::<RoomVisibility>()
+            .0
+            .dark
+            .insert(2, SineFade::settled(0.7));
+        app.update();
+        assert_eq!(app.world().resource::<DynamicLights>().lights().len(), 3);
+        let lights = app.world().resource::<LevelLights>();
+        let fig_dyn = lights.scene.manager.list(ListKind::FigureDynamic)[0];
+        assert!(lights.scene.manager.light(fig_dyn).unwrap().shown);
     }
 }

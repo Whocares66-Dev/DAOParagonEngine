@@ -29,6 +29,9 @@ pub(crate) use level::StageLampFlicker;
 pub(super) use level::flicker_statics;
 
 use figures::{fill_figures, light_figures};
+#[cfg(test)]
+pub(crate) use level::light_level_meshes;
+#[cfg(not(test))]
 use level::light_level_meshes;
 
 /// The sun and probe state on the Object, shared by all its character materials.
@@ -61,6 +64,10 @@ fn light_colour(rgba: Vec4, factor: f32) -> Vec4 {
 
 pub struct SceneLightsPlugin;
 
+/// Ordering set for scene light selection and GPU light buffer updates in `PostUpdate`.
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct LightApplySet;
+
 impl Plugin for SceneLightsPlugin {
     fn build(&self, app: &mut App) {
         // After the cameras' culling and before the lights' (which marks visible what only a shadow sees): the meshes a
@@ -75,6 +82,7 @@ impl Plugin for SceneLightsPlugin {
             PostUpdate,
             (light_figures.pipe(fill_figures), light_level_meshes, flicker_statics)
                 .chain()
+                .in_set(LightApplySet)
                 .after(prepare_lights)
                 .after(bevy::camera::visibility::VisibilitySystems::CheckVisibility)
                 .before(bevy::light::SimulationLightSystems::CheckLightVisibility),

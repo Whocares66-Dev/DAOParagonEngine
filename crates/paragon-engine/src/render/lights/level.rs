@@ -12,7 +12,7 @@ use paragon_core::rendering::lights::manager::ListKind;
 /// Collects every active visible dynamic point light from both `LevelDynamic` and `FigureDynamic` (spells, flaming
 /// weapons, VFX) into the shared [`DynamicLights`] buffer evaluated per-pixel by `DaoStatic`, `DaoTerrain`, and
 /// `DaoTree`. This avoids per-mesh light slot limits, chunk seams where lights overlap, and unlit terrain/foliage.
-pub(super) fn light_level_meshes(
+pub(crate) fn light_level_meshes(
     lights: Option<Res<LevelLights>>,
     roots: Query<&GlobalTransform, With<LevelRoot>>,
     mut dynamic_lights: ResMut<DynamicLights>,

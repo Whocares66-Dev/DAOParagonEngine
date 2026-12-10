@@ -186,6 +186,20 @@ impl LightStore {
         &self.lists[kind.index()]
     }
 
+    pub(super) fn for_each_dynamic_mut(&mut self, mut f: impl FnMut(&mut SceneLight)) {
+        for kind in [ListKind::LevelDynamic, ListKind::FigureDynamic] {
+            for &id in &self.lists[kind.index()] {
+                let (idx, generation) = unpack_id(id);
+                if let Some(slot) = self.slots.get_mut(idx)
+                    && slot.generation == generation
+                    && let Some(live) = slot.entry.as_mut()
+                {
+                    f(&mut live.light);
+                }
+            }
+        }
+    }
+
     pub(super) fn advance_flicker(&mut self, dt: f32, seed: &mut WaveSeed) {
         for (id, wave) in &mut self.waves {
             let flicker = wave.update(dt, seed);
