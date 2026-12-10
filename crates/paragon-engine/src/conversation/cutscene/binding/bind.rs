@@ -76,13 +76,6 @@ pub(in super::super) fn bind(
                     henchman_bound = true;
                 }
             }
-            // `ForceModelLevel` (CALL 0x007CD160 at 0x007E39C6) on the model `GetEntity` gives (0x007CF410: a mapped
-            // creature's), before BindObject (at 0x007E3A00), whose `SaveLodState` therefore keeps the forced levels:
-            // the release puts them back, so the creature keeps the cut's levels after it (#467). `GetEntity` answers
-            // none for a placeable's actor (the `JZ` at 0x007E39C1).
-            if mapped && let Some(m) = world.model_state_mut(object) {
-                m.force_model_level(actor.lod);
-            }
             // BindObject (0x007CF390): through the conversation's participants for a line's cut, which bind a creature
             // the first time only (BindParticipant 0x007F1E90); BindLookAt (0x007F2460) direct for a script's. A
             // participant is frozen while it is listed (participants.rs), so only a script's cut's actor is given its
@@ -91,6 +84,14 @@ pub(in super::super) fn bind(
             let script_cut = participants.is_none();
             if bind_object(world, scripts, participants.as_deref_mut(), object) && script_cut {
                 playing.froze.push(object);
+            }
+            // `ForceModelLevel` (0x007CD160) on the model `GetEntity` gives (0x007CF410: a mapped creature's;
+            // `GetEntity` answers none for a placeable's actor, 0x007E39C1). Applied after `bind_object` — fixing a
+            // vanilla ordering bug in `Actor::Bind` (0x007E36B0), which called `ForceModelLevel` (0x007E39C6) before
+            // `BindObject` (0x007E3A00) — so `SaveLodState` (0x006952A0) captures the creature's pre-cut LOD state and
+            // `RestoreLodState` (0x006952C0) restores it on release instead of leaking the forced levels (#467).
+            if mapped && let Some(m) = world.model_state_mut(object) {
+                m.force_model_level(actor.lod);
             }
             // Whether its model is in the scene as bound: `Actor::SetVisible` tests the scene's list itself (its CALL
             // at 0x007D4358, 0x007D4363), so a creature still out of it is so here too. Read after the bind, whose

@@ -17,10 +17,14 @@ impl paragon_core::conversation::Scripts for NoScripts {
 
     fn release_look_at(
         &mut self,
-        _: &mut paragon_core::world::World,
-        _: u32,
+        world: &mut paragon_core::world::World,
+        creature: u32,
     ) -> Option<paragon_core::conversation::scene_objects::ReleaseShown> {
-        None
+        paragon_core::conversation::scene_objects::release_look_at(
+            &mut paragon_core::scripting::delivery::functions(world).game,
+            creature,
+            None,
+        )
     }
 
     fn deliver_now(
@@ -169,23 +173,150 @@ fn actor_bind_0x007e36b0_a_paired_actor_does_not_resolve_its_tag() {
     assert_eq!(playing.henchmen.bound, [guard]);
 }
 
-/// `EC::Cutscene::Actor::Bind` (0x007E36B0): the bound creature's model is forced to the actor's level
-/// (`ForceModelLevel` 0x007CD160 at 0x007E39C6) before `BindObject` (0x007E3A00), whose `SaveLodState` therefore
-/// keeps the forced levels.
+/// `EC::Cutscene::Actor::Bind` (0x007E36B0): `BindObject` (`SaveLodState` 0x006952A0) runs before `ForceModelLevel`
+/// (0x007CD160), fixing the vanilla ordering bug (#467). While bound, the creature uses the actor's forced LOD; on
+/// release (`RestoreLodState` 0x006952C0), its pre-cut LOD state is restored instead of keeping the cut's forced
+/// levels.
 #[test]
-fn actor_bind_0x007e36b0_forces_the_level_before_the_bind_saves_it() {
-    /// Fixture: the actor's model level (CutsceneActorLod).
-    const LOD: i32 = 2;
-    let (_, world, guard) = bind_tagged(ObjectType::Creature, "guard", LOD, false);
-    let o = crate::scripting::rules::rules(&world).model_state(guard).unwrap();
-    assert_eq!(
-        o.unavailable_levels,
-        paragon_core::rendering::model_lod_level::forced_unavailable_levels(LOD)
-    );
-    assert_eq!(
-        o.saved_unavailable_levels,
-        paragon_core::rendering::model_lod_level::forced_unavailable_levels(LOD)
-    );
+fn actor_bind_saves_pre_cut_lod_before_forcing_and_restores_on_release() {
+    use paragon_core::rendering::model_lod_level::{LEVEL_1_UNAVAILABLE, NO_MODEL_LEVEL, forced_unavailable_levels};
+
+    for cut_lod in [-1, 2] {
+        let (playing, mut world, guard) = bind_tagged(ObjectType::Creature, "guard", cut_lod, false);
+        {
+            let o = crate::scripting::rules::rules(&world).model_state(guard).unwrap();
+            assert_eq!(
+                o.unavailable_levels,
+                forced_unavailable_levels(cut_lod),
+                "cut lod {cut_lod} is forced while bound"
+            );
+            assert_eq!(
+                o.saved_unavailable_levels, LEVEL_1_UNAVAILABLE,
+                "pre-cut unavailable levels are saved before ForceModelLevel for cut lod {cut_lod}"
+            );
+        }
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        {
+            let rules = paragon_core::world::World::from_ecs_mut(&mut world);
+            let mut release_from_scene = |w: &mut paragon_core::world::World, object: u32, row_before: Option<i32>| {
+                paragon_core::conversation::scene_objects::release_look_at(
+                    &mut paragon_core::scripting::delivery::functions(w).game,
+                    object,
+                    row_before,
+                );
+            };
+            release(&mut queue, playing, rules, None, Some(&mut release_from_scene));
+        }
+        queue.apply(&mut world);
+        let o = crate::scripting::rules::rules(&world).model_state(guard).unwrap();
+        assert_eq!(
+            o.unavailable_levels, LEVEL_1_UNAVAILABLE,
+            "release restores pre-cut unavailable levels for cut lod {cut_lod}"
+        );
+        assert_eq!(o.saved_unavailable_levels, 0);
+        assert_eq!(o.saved_model_level, NO_MODEL_LEVEL);
+    }
+}
+
+/// Across consecutive conversation line cuts sharing a participant, the first bind saves the pre-cut LOD state before
+/// forcing line 1's LOD, the second line's bind updates the forced LOD without clobbering the saved pre-cut state,
+/// and final release restores the original pre-cut LOD state (#467).
+#[test]
+fn consecutive_line_cuts_preserve_pre_cut_lod_across_rebinds() {
+    use bevy::ecs::system::RunSystemOnce;
+    use paragon_core::conversation::participants::{Participants, release_effects};
+    use paragon_core::rendering::model_lod_level::{LEVEL_1_UNAVAILABLE, forced_unavailable_levels};
+
+    let mut ecs = World::new();
+    let mut world = paragon_core::world::World::default();
+    let area = area_of(&mut world, "area");
+    let hero = world.hero();
+    world.put_in_area(hero, area);
+    let guard = world.add(ObjectType::Creature, "guard", "guard", area, Vec3::X.core());
+    world.insert_model_level(guard, 3);
+    crate::scripting::rules::rules_into(&mut ecs, world);
+    crate::scripting::objects::spawn_drawing(&mut ecs, guard, Transform::default());
+
+    let line_cut = |lod: i32, line: u32| {
+        Playing::new(
+            format!("line {line}"),
+            cut_of(
+                1.0,
+                vec![Actor {
+                    id: 1,
+                    mapping_tag: "guard".into(),
+                    lod,
+                    scale: 1.0,
+                    ..blank_actor()
+                }],
+            ),
+            (Vec3::ZERO, Quat::IDENTITY),
+            Some(("conv".to_owned(), line)),
+        )
+    };
+
+    let mut participants = Participants::default();
+    let mut first = line_cut(2, 0);
+    let drawn = ecs.run_system_once(|drawings: Drawings| drawings.places()).unwrap();
+    let ids = ecs.entity_allocator().build_remote_allocator();
+    let mut queue = bevy::ecs::world::CommandQueue::default();
+    {
+        let rules = paragon_core::world::World::from_ecs_mut(&mut ecs);
+        bind(
+            &mut queue,
+            &ids,
+            &mut first,
+            rules,
+            &mut NoScripts,
+            &[],
+            &drawn,
+            Some(&mut participants),
+        );
+    }
+    queue.apply(&mut ecs);
+    {
+        let o = crate::scripting::rules::rules(&ecs).model_state(guard).unwrap();
+        assert_eq!(o.unavailable_levels, forced_unavailable_levels(2));
+        assert_eq!(o.saved_unavailable_levels, LEVEL_1_UNAVAILABLE);
+        assert_eq!(o.saved_model_level, 3);
+    }
+
+    let mut second = line_cut(-1, 1);
+    {
+        let rules = paragon_core::world::World::from_ecs_mut(&mut ecs);
+        release(&mut queue, first, rules, Some(&mut participants), None);
+        bind(
+            &mut queue,
+            &ids,
+            &mut second,
+            rules,
+            &mut NoScripts,
+            &[],
+            &drawn,
+            Some(&mut participants),
+        );
+    }
+    queue.apply(&mut ecs);
+    {
+        let o = crate::scripting::rules::rules(&ecs).model_state(guard).unwrap();
+        assert_eq!(o.unavailable_levels, forced_unavailable_levels(-1));
+        assert_eq!(o.saved_unavailable_levels, LEVEL_1_UNAVAILABLE);
+        assert_eq!(o.saved_model_level, 3);
+    }
+
+    // End the conversation: release all participants and verify pre-cut LOD state is restored.
+    {
+        let rules = paragon_core::world::World::from_ecs_mut(&mut ecs);
+        release(&mut queue, second, rules, Some(&mut participants), None);
+        let released = participants.release_all(false);
+        release_effects(rules, &mut NoScripts, &released);
+    }
+    queue.apply(&mut ecs);
+    let rules = crate::scripting::rules::rules(&ecs);
+    let o = rules.model_state(guard).unwrap();
+    assert_eq!(o.unavailable_levels, LEVEL_1_UNAVAILABLE);
+    assert_eq!(o.saved_unavailable_levels, 0);
+    assert_eq!(paragon_core::rendering::lod_band::band(rules, guard), Some(3));
 }
 
 /// `EC::Cutscene::Actor::Bind` (0x007E36B0): an actor bound a placeable has no model holder (`GetEntity` 0x007CF410

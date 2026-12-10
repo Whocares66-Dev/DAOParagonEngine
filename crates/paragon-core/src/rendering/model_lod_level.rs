@@ -94,26 +94,43 @@ mod lod_state_tests {
         assert_eq!(forced_unavailable_levels(LOD_2), LOD_2_MASK);
     }
 
-    /// `Actor::Bind` forces the levels (0x007E39C6) before `BindLookAt` saves them (0x007F24C9), so `ReleaseLookAt`'s
-    /// restore (0x007F2839) puts back the forced levels, not the ones from before the cut (#467), and clears what it
-    /// kept.
+    /// `SaveLodState` (0x006952A0) before `ForceModelLevel` (0x007CD160) preserves the creature's pre-cut unavailable
+    /// levels across a cutscene, so `RestoreLodState` (0x006952C0) puts the pre-cut levels back and clears the saved
+    /// fields instead of leaking the cut's forced levels past release (#467).
     #[test]
-    fn save_lod_state_0x006952a0_after_the_force_keeps_the_cuts_levels_past_the_release() {
-        let mut w = World::default();
-        let hero = w.hero();
-        let o = w.model_state_mut(hero).unwrap();
-        assert_eq!(o.unavailable_levels, 0);
-        o.force_model_level(-1);
-        o.save_lod_state(NO_MODEL_LEVEL);
-        o.restore_lod_state();
-        assert_eq!(o.unavailable_levels, MODEL_LEVELS);
-        assert_eq!(o.saved_unavailable_levels, 0);
-        // A save before any force keeps level 1's bit, as `GetUnavailableLevels` answers it (0x00A5CB10).
-        let mut fresh = w.model_state(hero).unwrap().clone();
-        fresh.unavailable_levels = 0;
-        fresh.save_lod_state(NO_MODEL_LEVEL);
-        fresh.restore_lod_state();
-        assert_eq!(fresh.unavailable_levels, LEVEL_1_UNAVAILABLE);
+    fn save_lod_state_0x006952a0_before_force_restores_pre_cut_levels_on_release() {
+        for cut_lod in [-1, 0, 2, 3] {
+            let mut w = World::default();
+            let hero = w.hero();
+            let o = w.model_state_mut(hero).unwrap();
+            assert_eq!(o.unavailable_levels, 0);
+            o.save_lod_state(2);
+            o.force_model_level(cut_lod);
+            assert_eq!(
+                o.unavailable_levels,
+                forced_unavailable_levels(cut_lod),
+                "cutscene forces actor lod {cut_lod} while bound"
+            );
+            assert_eq!(o.saved_unavailable_levels, LEVEL_1_UNAVAILABLE);
+            assert_eq!(o.restore_lod_state(), 2);
+            assert_eq!(
+                o.unavailable_levels, LEVEL_1_UNAVAILABLE,
+                "release restores pre-cut levels for cut lod {cut_lod}"
+            );
+            assert_eq!(o.saved_unavailable_levels, 0);
+            assert_eq!(o.saved_model_level, NO_MODEL_LEVEL);
+            // After release, band 1 falls back to level 0 (never level 1) and bands 0/2/3 draw their own levels.
+            assert_eq!(
+                crate::rendering::model_node::lod_of_band_unavailable(Some(1), o.unavailable_levels),
+                0
+            );
+            for band in [0, 2, 3] {
+                assert_eq!(
+                    crate::rendering::model_node::lod_of_band_unavailable(Some(band), o.unavailable_levels),
+                    band as usize
+                );
+            }
+        }
     }
 
     /// `CCObject::GetUnavailableLevels` (0x00695240) answers a model's levels as `AnimBase::UnavailableLevels`

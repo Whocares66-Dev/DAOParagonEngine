@@ -34,9 +34,10 @@ pub struct ModelState {
     /// (`CCCreature::SetAppearance` 0x006C1551).
     pub lod_class: i32,
     /// Its model holder's unavailable levels (`AnimBase` +0x15C, written by `AnimBase::SetUnavailableLevels`
-    /// 0x00A5CAE0): the levels the band's choice passes over (0x00A5D5D0). 0 as made; [`forced_unavailable_levels`] at
-    /// a cut's bind (`ForceModelLevel` 0x007CD160); 0 again where it leaves the party or the non-party followers
-    /// (`CCParty::Remove` 0x00637913, `RemoveNonPartyFollower` 0x00631E79). Not saved: a load makes the holder anew.
+    /// 0x00A5CAE0): the levels the band's choice passes over (0x00A5D5D0). 0 as made; [`forced_unavailable_levels`]
+    /// while a cut holds it (`ForceModelLevel` 0x007CD160), restored to its pre-cut state by `RestoreLodState`
+    /// (0x006952C0) on release (#467); 0 again where it leaves the party or the non-party followers (`CCParty::Remove`
+    /// 0x00637913, `RemoveNonPartyFollower` 0x00631E79). Not saved: a load makes the holder anew.
     pub unavailable_levels: u8,
     /// The unavailable levels `CCObject::SaveLodState` (0x006952A0) kept at +0x424 for `RestoreLodState` (0x006952C0):
     /// what `GetUnavailableLevels` answered, level 1 set.
