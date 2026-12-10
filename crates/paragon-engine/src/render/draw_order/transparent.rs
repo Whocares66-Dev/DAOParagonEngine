@@ -1,6 +1,6 @@
-//! Transparent distance ordering and batching boundaries for blended characters.
+//! Transparent distance ordering and batching boundaries for blended meshes.
 
-use super::{StageEntities, apply_order};
+use super::apply_order;
 use bevy::core_pipeline::core_3d::{Transparent3d, TransparentSortingInfo3d};
 use bevy::math::{Affine3, Affine3Ext, FloatOrd};
 use bevy::pbr::{DrawMaterial, MeshInputUniform, MeshUniform, RenderMeshInstances};
@@ -9,11 +9,11 @@ use bevy::render::batching::gpu_preprocessing::BatchedInstanceBuffers;
 use bevy::render::render_phase::{
     DrawFunctionId, DrawFunctions, PhaseItem, SortedRenderPhase, ViewRangefinder3d, ViewSortedRenderPhases,
 };
-use bevy::render::sync_world::{MainEntity, MainEntityHashSet};
+use bevy::render::sync_world::MainEntity;
 use bevy::render::view::ExtractedView;
 // Bevy includes the draw function ID in its batch key. These commands both delegate to DrawMaterial.
-pub(super) type DrawBlendedCharacter = (DrawMaterial,);
-pub(super) type DrawNextBlendedCharacter = (DrawBlendedCharacter,);
+pub(super) type DrawBlended = (DrawMaterial,);
+pub(super) type DrawNextBlended = (DrawBlended,);
 
 /// The game sorts its blended objects farthest first (`SODistanceSort::SortFarthestFirst` 0x00472060, `std::_Sort` by
 /// `CameraDistanceGreater`). The key is `SODistanceSort::DistanceSquaredToEye` (0x0046F470): the squared distance from
@@ -26,18 +26,14 @@ pub(super) fn order_transparent(
     mut phases: ResMut<ViewSortedRenderPhases<Transparent3d>>,
     instances: Res<RenderMeshInstances>,
     buffers: Option<Res<BatchedInstanceBuffers<MeshUniform, MeshInputUniform>>>,
-    stages: Res<StageEntities>,
     draws: Res<DrawFunctions<Transparent3d>>,
     mut order: Local<Vec<((FloatOrd, FloatOrd), usize)>>,
 ) {
-    let (draw_material, character_draws) = {
+    let (draw_material, blended_draws) = {
         let draws = draws.read();
         (
             draws.id::<DrawMaterial>(),
-            [
-                draws.id::<DrawBlendedCharacter>(),
-                draws.id::<DrawNextBlendedCharacter>(),
-            ],
+            [draws.id::<DrawBlended>(), draws.id::<DrawNextBlended>()],
         )
     };
     for view in &views {
@@ -66,25 +62,21 @@ pub(super) fn order_transparent(
                 }
             },
         );
-        keep_blended_characters_unbatched(phase, &stages.characters, draw_material, character_draws);
+        keep_blended_unbatched(phase, draw_material, blended_draws);
     }
 }
 
 /// The indirect preprocessing shader can compact instances of one draw in any order. Use distinct draw IDs on
-/// adjacent character items after sorting so each retains its own position, including characters that are fading.
-pub(super) fn keep_blended_characters_unbatched(
+/// adjacent sorted `DrawMaterial` items (blended characters, spider webs, transparent props) so indirect instance
+/// compaction never scrambles their farthest-first draw order.
+pub(super) fn keep_blended_unbatched(
     phase: &mut SortedRenderPhase<Transparent3d>,
-    characters: &MainEntityHashSet,
     draw_material: DrawFunctionId,
-    character_draws: [DrawFunctionId; 2],
+    blended_draws: [DrawFunctionId; 2],
 ) {
     for (index, item) in phase.items.values_mut().enumerate() {
-        if item.draw_function == draw_material || character_draws.contains(&item.draw_function) {
-            item.draw_function = if characters.contains(&item.main_entity()) {
-                character_draws[index % 2]
-            } else {
-                draw_material
-            };
+        if item.draw_function == draw_material || blended_draws.contains(&item.draw_function) {
+            item.draw_function = blended_draws[index % 2];
         }
     }
 }

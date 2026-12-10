@@ -169,7 +169,7 @@ fn equip_move(game: &mut Game<'_>, creature: u32, item: u32, slot: i32, set: i32
     let (from, was, was_set) = inventory::detach(game, item);
     equipment_on_item_removed(game, from, item, was, was_set);
     // Out of the party's pack: its OnItemRemoved takes the item's ability from the members.
-    inventory::forget_party_item_ability(game.world, from, item); // CALL 0x006314C4
+    inventory::forget_party_item_ability(game, from, item); // CALL 0x006314C4
     if no_slot {
         // Nothing holds the item; the add's callback still runs its ammunition step for the set (0x00797D7E).
         equipment_on_item_added_ammunition(game, creature, item, set);

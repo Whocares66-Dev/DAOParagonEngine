@@ -382,7 +382,7 @@ fn add_to_pool(game: &mut Game<'_>, o: u32, state: FollowerState) {
     crate::ai::tactics::party_tactics::PartyTactics::ensure(game.world, o); // 0x006A9030
     join_inventory(game, o); // 0x006A8C10
     quickbar::ensure_party_data(game.world, o); // CALL 0x0071CCD0 at 0x0063A11C
-    item_abilities::on_join_pool(game.world, o); // 0x00719B30
+    item_abilities::on_join_pool_in(game, o); // 0x00719B30
     if game.world.is_hero(o) {
         names::set_hero(game.world, game.tables(), o); // CALL 0x00630240 at 0x0063A159
     } else if let Some(name) = game

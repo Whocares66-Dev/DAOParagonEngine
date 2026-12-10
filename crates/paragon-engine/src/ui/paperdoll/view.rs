@@ -3,7 +3,8 @@ use super::target::{FigureTarget, SIZE};
 use crate::render::material::character::DaoCharacter;
 use crate::ui::gui::SharedTree;
 use crate::ui::portrait::{
-    Rig, aim, copy_of, figure_camera, figure_meshes, gamma_target, light, pose_sitter, reset_to_rest, stand_in_light,
+    Rig, aim, collect_bones, copy_of, figure_camera, figure_meshes, gamma_target, light, pose_sitter, reset_to_rest,
+    stand_in_light,
 };
 use bevy::camera::Hdr;
 use bevy::camera::visibility::RenderLayers;
@@ -63,6 +64,7 @@ pub(super) struct Figures<'w, 's> {
     objects: crate::scripting::ObjectDrawings<'w, 's>,
     children: Query<'w, 's, &'static Children>,
     named: Query<'w, 's, (&'static Name, &'static GlobalTransform)>,
+    bone_nodes: Query<'w, 's, (&'static Name, Has<bevy::animation::AnimationTargetId>)>,
     transforms: Query<'w, 's, &'static GlobalTransform>,
     meshes: Query<'w, 's, (), With<Mesh3d>>,
     materials: Query<'w, 's, &'static MeshMaterial3d<DaoCharacter>>,
@@ -137,6 +139,7 @@ pub(super) fn paperdoll(
         objects,
         children,
         named,
+        bone_nodes,
         transforms,
         meshes,
         materials,
@@ -232,10 +235,7 @@ pub(super) fn paperdoll(
             layer: LAYER,
         };
         (_, copy.materials) = dress(&mut commands, &parts, &mut characters, &pair, |material| material);
-        copy.bones = children
-            .iter_descendants(copy.entity)
-            .filter_map(|d| named.get(d).ok().map(|(n, _)| (n.as_str().to_ascii_lowercase(), d)))
-            .collect();
+        copy.bones = collect_bones(copy.entity, &children, &bone_nodes);
         copy.rest = rests.get(root).ok().cloned();
         let (appearance, gender) = clip_trees.get(root).ok().map_or_else(
             || {

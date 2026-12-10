@@ -116,6 +116,11 @@ struct WalkSnapshot {
     prev_move_dir: Option<CoreVec2>,
 }
 
+enum WalkRead {
+    Dead { had_facing: bool, prev_dir: bool },
+    Step(WalkSnapshot),
+}
+
 /// Each walker's frame of `CCCreature::UpdateMovement` (0x006BB890): its movement controller updated by core
 /// (`MovementController::Update` 0x00A644E0 with the anim controller, [`MovementController::update`]; DAOLib
 /// dev/ANIMATION.md, "Movement animation" and "Transition clips"), then the creature placed by the answer:
@@ -193,82 +198,111 @@ pub(in crate::movement::walk) fn walk(
             .unwrap_or((false, false, false));
 
         // Phase 1: snapshot read-only state for this walker from the current world (including prior walkers' places).
-        let snapshot = {
+        let read = {
             let world = params.p0();
             let Some(mut at) = world.get::<Transform>(entry.entity).copied() else {
                 continue;
             };
-            // The creature as the rules have it: `CCCreature::UpdateMovement` (0x006BB890) reads its +0x120 and
-            // +0x130 into the controller's frame, so its controller turns from its orientation vector as the rules
-            // last left it (a script's facing, a jump's). A walker with no creature (a level shown alone) stands
-            // where it is drawn.
-            let mut began_facing = None;
-            if let Some(place) = entry.creature.and_then(|e| world.get::<Place>(e)) {
-                at.translation = place.position.glam();
-                at.rotation = yaw_rotation(place.orientation);
-                began_facing = Some(place.orientation);
+            let w = RulesWorld::from_ecs(world);
+            // `CCCreature::UpdateMovement` (0x006BB890) is for living creatures only (`carry_out_frame` skips dead
+            // creatures too). Stepping a dead creature's movement controller can consume a stale `facing_asked` or
+            // path and overwrite its death animation (`DIE`/`DEAD`) with a standing turn or idle `PAUSE_ROW`.
+            if entry.object.is_some_and(|o| w.creature_dead(o)) {
+                let had_facing = entry
+                    .creature
+                    .and_then(|e| world.get::<CreatureData>(e))
+                    .is_some_and(|c| c.facing_asked.is_some());
+                let prev_dir = entry.creature.and_then(|e| world.get::<MoveDirection>(e)).is_some();
+                WalkRead::Dead { had_facing, prev_dir }
+            } else {
+                // The creature as the rules have it: `CCCreature::UpdateMovement` (0x006BB890) reads its +0x120 and
+                // +0x130 into the controller's frame, so its controller turns from its orientation vector as the rules
+                // last left it (a script's facing, a jump's). A walker with no creature (a level shown alone) stands
+                // where it is drawn.
+                let mut began_facing = None;
+                if let Some(place) = entry.creature.and_then(|e| world.get::<Place>(e)) {
+                    at.translation = place.position.glam();
+                    at.rotation = yaw_rotation(place.orientation);
+                    began_facing = Some(place.orientation);
+                }
+                // `CCCreature::ThrottleUpdate` (0x006A5200): a throttled frame skips the movement controller (slot
+                // 0x110 of slot 0x160), a passing one is given all the time since the last (creature/update_gate.rs).
+                let Some(gated_dt) = crate::creature::update_gate::UpdateGate::dt(gate, dt) else {
+                    if let Some(facing) = began_facing
+                        && let Ok((mut walker, ..)) = params.p1().walkers.get_mut(entry.entity)
+                    {
+                        walker.bypass_change_detection().orientation = facing;
+                    }
+                    continue;
+                };
+                let Some(walker_ro) = world.get::<Walker>(entry.entity) else {
+                    continue;
+                };
+                // The byte +0x74 (`CCCreature::SetVisible`) the controller's update tests for its anim controller.
+                let drawn = entry
+                    .object
+                    .is_some_and(|o| paragon_core::world::objects::scene::controller_drawn(w, o));
+                let in_combat = performer.is_some_and(crate::scripting::performer::Performer::in_combat);
+                // The speed wanted (`GetSpeed` 0x00A63120), core's: the apr_base column of the controller's flags, the
+                // follow's catch-up and the movement rate effects. A walker with no script object has neither: its
+                // appearance's table speed.
+                let column = walker_ro.speed_column(in_combat);
+                let pace = match entry.object {
+                    Some(o) => paragon_core::ai::movement::get_speed(w, tables, o, column),
+                    None => performer.map_or(paragon_core::ai::movement::GET_SPEED_PRESET, |p| {
+                        column.table_speed(tables, p.appearance_row)
+                    }),
+                };
+                // The ground's normal under a creature that may step this frame (the frame's +0x20, `RefreshGroundCache`).
+                let ground_normal = if walker_ro.is_walking() || walker_ro.motion == Motion::Moving {
+                    ground
+                        .and_then(|g| g.ground_height(at.translation.to_array()))
+                        .map_or(Vec3::Z, |hit| Vec3::from_array(hit.normal))
+                } else {
+                    Vec3::Z
+                };
+                // The creature's root motion record as its movement update begins (`CCCreature::UpdateMovement` 0x006BB890
+                // reads it through `IsRootMotionClipHeld` 0x00695670); a creature with no script object has none.
+                let root = entry
+                    .object
+                    .and_then(|o| w.creature(o))
+                    .map_or_else(RecordView::default, |c| RecordView::of(&c.root_motion));
+                let has_facing_asked = entry
+                    .creature
+                    .and_then(|e| world.get::<CreatureData>(e))
+                    .is_some_and(|c| c.facing_asked.is_some());
+                let prev_move_dir = entry.creature.and_then(|e| world.get::<MoveDirection>(e)).map(|d| d.0);
+                let aim_target = resolve_aim_target(w, walker_ro.move_target, at.translation.core(), &mut aim_rings);
+                WalkRead::Step(WalkSnapshot {
+                    at,
+                    began_facing,
+                    gated_dt,
+                    has_facing_asked,
+                    drawn,
+                    pace,
+                    ground_normal,
+                    root,
+                    aim_target,
+                    prev_move_dir,
+                })
             }
-            // `CCCreature::ThrottleUpdate` (0x006A5200): a throttled frame skips the movement controller (slot
-            // 0x110 of slot 0x160), a passing one is given all the time since the last (creature/update_gate.rs).
-            let Some(gated_dt) = crate::creature::update_gate::UpdateGate::dt(gate, dt) else {
-                if let Some(facing) = began_facing
-                    && let Ok((mut walker, ..)) = params.p1().walkers.get_mut(entry.entity)
-                {
-                    walker.bypass_change_detection().orientation = facing;
+        };
+        let snapshot = match read {
+            WalkRead::Dead { had_facing, prev_dir } => {
+                if let Some(creature) = entry.creature {
+                    if had_moving || prev_dir {
+                        commands.entity(creature).remove::<(Moving, MoveDirection)>();
+                    }
+                    if had_facing && let Ok((Some(mut c), _)) = params.p1().creatures.get_mut(creature) {
+                        c.facing_asked = None;
+                    }
+                }
+                if let Ok((mut walker, ..)) = params.p1().walkers.get_mut(entry.entity) {
+                    walker.bypass_change_detection().facing_asked = None;
                 }
                 continue;
-            };
-            let Some(walker_ro) = world.get::<Walker>(entry.entity) else {
-                continue;
-            };
-            let w = RulesWorld::from_ecs(world);
-            // The byte +0x74 (`CCCreature::SetVisible`) the controller's update tests for its anim controller.
-            let drawn = entry
-                .object
-                .is_some_and(|o| paragon_core::world::objects::scene::controller_drawn(w, o));
-            let in_combat = performer.is_some_and(crate::scripting::performer::Performer::in_combat);
-            // The speed wanted (`GetSpeed` 0x00A63120), core's: the apr_base column of the controller's flags, the
-            // follow's catch-up and the movement rate effects. A walker with no script object has neither: its
-            // appearance's table speed.
-            let column = walker_ro.speed_column(in_combat);
-            let pace = match entry.object {
-                Some(o) => paragon_core::ai::movement::get_speed(w, tables, o, column),
-                None => performer.map_or(paragon_core::ai::movement::GET_SPEED_PRESET, |p| {
-                    column.table_speed(tables, p.appearance_row)
-                }),
-            };
-            // The ground's normal under a creature that may step this frame (the frame's +0x20, `RefreshGroundCache`).
-            let ground_normal = if walker_ro.is_walking() || walker_ro.motion == Motion::Moving {
-                ground
-                    .and_then(|g| g.ground_height(at.translation.to_array()))
-                    .map_or(Vec3::Z, |hit| Vec3::from_array(hit.normal))
-            } else {
-                Vec3::Z
-            };
-            // The creature's root motion record as its movement update begins (`CCCreature::UpdateMovement` 0x006BB890
-            // reads it through `IsRootMotionClipHeld` 0x00695670); a creature with no script object has none.
-            let root = entry
-                .object
-                .and_then(|o| w.creature(o))
-                .map_or_else(RecordView::default, |c| RecordView::of(&c.root_motion));
-            let has_facing_asked = entry
-                .creature
-                .and_then(|e| world.get::<CreatureData>(e))
-                .is_some_and(|c| c.facing_asked.is_some());
-            let prev_move_dir = entry.creature.and_then(|e| world.get::<MoveDirection>(e)).map(|d| d.0);
-            let aim_target = resolve_aim_target(w, walker_ro.move_target, at.translation.core(), &mut aim_rings);
-            WalkSnapshot {
-                at,
-                began_facing,
-                gated_dt,
-                has_facing_asked,
-                drawn,
-                pace,
-                ground_normal,
-                root,
-                aim_target,
-                prev_move_dir,
             }
+            WalkRead::Step(snapshot) => snapshot,
         };
 
         // Phase 2: step the movement controller and animation directly on typed ECS queries, then apply facing,
@@ -670,4 +704,75 @@ fn run_controller_update(
     };
     let updated = controller.update(&mut step, Some(&mut animation));
     (updated, step.position.xy().glam())
+}
+
+#[cfg(test)]
+mod dead_creature_tests {
+    use super::walk;
+    use crate::movement::transition::ClipMotions;
+    use crate::scripting::objects::spawn_drawing;
+    use crate::world::level::Walker;
+    use bevy::prelude::*;
+    use paragon_core::ai::movement::Motion;
+    use paragon_core::animation::playing::PlayingRows;
+    use paragon_core::game::combat::CreatureData;
+    use paragon_core::game::performing::DIE;
+    use paragon_core::math::Vec3 as CoreVec3;
+    use paragon_core::world::state::movement_controller::{MoveDirection, Moving};
+    use paragon_core::world::state::object::ObjectType;
+    use paragon_core::world::state::object_table::Objects;
+
+    /// A dead creature must not be stepped by `walk`: any stale `facing_asked` and `Moving`/`MoveDirection` are
+    /// cleared while its orientation, motion state, and `DIE` row remain untouched.
+    #[test]
+    fn walk_skips_dead_creatures_and_preserves_death_row() {
+        let mut made = paragon_core::world::World::default();
+        let area = made.place(made.hero()).unwrap().area;
+        let spider = made.add(ObjectType::Creature, "spider", "", area, CoreVec3::ZERO);
+        paragon_core::world::objects::script_commands::set_health(
+            &mut paragon_core::scripting::delivery::functions(&mut made).game,
+            spider,
+            0,
+        );
+        assert!(made.creature_dead(spider));
+        made.creature_mut(spider).unwrap().facing_asked = Some(CoreVec3::X);
+
+        let mut app = App::new();
+        made.move_into(app.world_mut());
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_millis(33));
+        app.insert_resource(time);
+        app.init_resource::<ClipMotions>();
+        app.add_systems(Update, walk);
+
+        let creature_entity = app.world().resource::<Objects>().entity(spider).unwrap();
+        let mut rows = PlayingRows::default();
+        rows.play(DIE, None);
+        app.world_mut()
+            .entity_mut(creature_entity)
+            .insert((Moving, MoveDirection(paragon_core::math::Vec2::X), rows));
+
+        let walker = Walker {
+            controller: paragon_core::ai::movement::movement_controller::MovementController {
+                facing_asked: Some(CoreVec3::X),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let drawing = spawn_drawing(app.world_mut(), spider, (walker, Transform::IDENTITY));
+
+        let grid = paragon_core::ai::pathfinding::grid::WalkGrid::new(Default::default());
+        crate::movement::walk::with_test_grid(grid, || app.update());
+
+        assert_eq!(app.world().get::<PlayingRows>(creature_entity).unwrap().current(), DIE);
+        assert!(app.world().get::<Moving>(creature_entity).is_none());
+        assert!(app.world().get::<MoveDirection>(creature_entity).is_none());
+        assert_eq!(
+            app.world().get::<CreatureData>(creature_entity).unwrap().facing_asked,
+            None
+        );
+        let walker = app.world().get::<Walker>(drawing).unwrap();
+        assert_eq!(walker.facing_asked, None);
+        assert_eq!(walker.motion, Motion::Idle);
+    }
 }

@@ -13,8 +13,8 @@
 //! render pass. Bevy prepares and batches that phase normally, including on the indirect GPU path.
 //!
 //! The blended objects are drawn farthest first by the eye's distance from each one's node, not by Bevy's planar depth
-//! ([`order_transparent`], #430). Blended characters retain individual draws so indirect instance compaction preserves
-//! their sorted order.
+//! ([`order_transparent`], #430). Blended `DrawMaterial` items retain individual draws so indirect instance compaction
+//! preserves their sorted order.
 
 use crate::render::material::{character::DaoCharacter, effects::DaoVfxMesh};
 use bevy::core_pipeline::core_3d::{Opaque3d, Transparent3d};
@@ -30,7 +30,7 @@ use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderSystems};
 mod opaque;
 mod transparent;
 use opaque::{CharacterOpaque3d, DrawCharacters, order_opaque, queue_characters};
-use transparent::{DrawBlendedCharacter, DrawNextBlendedCharacter, order_transparent};
+use transparent::{DrawBlended, DrawNextBlended, order_transparent};
 
 #[cfg(test)]
 mod tests;
@@ -60,8 +60,8 @@ impl Plugin for DrawOrderPlugin {
             .init_resource::<DrawFunctions<CharacterOpaque3d>>()
             .init_resource::<StageEntities>()
             .add_render_command::<CharacterOpaque3d, DrawMaterial>()
-            .add_render_command::<Transparent3d, DrawBlendedCharacter>()
-            .add_render_command::<Transparent3d, DrawNextBlendedCharacter>()
+            .add_render_command::<Transparent3d, DrawBlended>()
+            .add_render_command::<Transparent3d, DrawNextBlended>()
             .add_systems(ExtractSchedule, extract_stages)
             .add_systems(
                 Render,

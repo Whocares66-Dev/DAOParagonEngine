@@ -99,14 +99,45 @@ pub(crate) fn spawn_body_bag(game: &mut Game<'_>, creature: u32, force: bool) {
     let (text, strref) = (o.name.text.clone(), o.name.strref);
     let (area, position, orientation) = (place.area, place.position, place.orientation);
     let bag = if recorded == OBJECT_INVALID {
-        let bag = world.add(ObjectType::Placeable, BODY_BAG, BODY_BAG, area, position);
-        if let Some(b) = world.activity_mut(bag) {
-            b.active = true;
+        let file = format!("{BODY_BAG}.utp");
+        if let Some(t) = game.tables().object_template(&file) {
+            let tag = if t.tag.is_empty() { BODY_BAG } else { t.tag.as_str() };
+            let bag = game.world.add(ObjectType::Placeable, tag, BODY_BAG, area, position);
+            if let Some(b) = game.world.activity_mut(bag) {
+                b.active = true;
+            }
+            if let Some(b) = game.world.script_state_mut(bag) {
+                b.script = if t.script.is_empty() {
+                    BODY_BAG_SCRIPT.to_owned()
+                } else {
+                    t.script
+                };
+                b.locals = t.locals;
+            }
+            if let Some(m) = game.world.model_state_mut(bag) {
+                m.appearance = t.appearance;
+            }
+            for (key, v) in t.state {
+                game.world
+                    .set_object_field(bag, key, crate::world::state::record::Value::Int(v));
+            }
+            let d = game.tables();
+            d.with_template_fields(&file, &mut |s| {
+                crate::world::objects::placeable::saved::read_fields(game, bag, s);
+            });
+            bag
+        } else {
+            let bag = game
+                .world
+                .add(ObjectType::Placeable, BODY_BAG, BODY_BAG, area, position);
+            if let Some(b) = game.world.activity_mut(bag) {
+                b.active = true;
+            }
+            if let Some(b) = game.world.script_state_mut(bag) {
+                b.script = BODY_BAG_SCRIPT.to_owned();
+            }
+            bag
         }
-        if let Some(b) = world.script_state_mut(bag) {
-            b.script = BODY_BAG_SCRIPT.to_owned();
-        }
-        bag
     } else {
         recorded
     };

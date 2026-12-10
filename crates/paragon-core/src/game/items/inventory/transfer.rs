@@ -19,7 +19,7 @@ use crate::world::game::Data;
 pub(crate) fn put_in(game: &mut Game<'_>, to: u32, item: u32) {
     // The party's OnItemAdded (0x006313A0) gives the pool the item's ability.
     if place_in(game.world, to, item) && game.world.pack_of(to) == game.world.party() {
-        item_abilities::on_item_added(game.world, item);
+        item_abilities::on_item_added_in(game, item);
     }
 }
 
@@ -360,13 +360,13 @@ fn learn_recipe(game: &mut Game<'_>, item: u32, to: u32) -> bool {
 /// The party's OnItemRemoved (0x00631470), last of it: the item's ability taken from the pool's members
 /// (`RemoveItemAbilityFromMembers` 0x0062FB40), after the INVENTORY_REMOVED events it raises; not for an item with no
 /// ability (the compare with 200000 at 0x006314B9). Nothing for an item that was not the party's.
-pub(crate) fn forget_party_item_ability(world: &mut World, owner: u32, item: u32) {
-    if owner == world.party()
-        && let Some(ability) = world.item(item).map(|i| i.ability)
+pub(crate) fn forget_party_item_ability(game: &mut Game<'_>, owner: u32, item: u32) {
+    if owner == game.world.party()
+        && let Some(ability) = game.world.item(item).map(|i| i.ability)
         && crate::game::items::can_use::has_item_ability(ability)
-        && let Some(o) = world.get(item)
+        && let Some(o) = game.world.get(item)
     {
         let tag = o.tag.clone();
-        crate::game::party::item_abilities::remove_item_ability_from_members(world, item, ability, &tag); // CALL 0x006314C4
+        crate::game::party::item_abilities::remove_item_ability_from_members_in(game, item, ability, &tag); // CALL 0x006314C4
     }
 }

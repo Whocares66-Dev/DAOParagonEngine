@@ -137,3 +137,13 @@ fn hard_stop_0x00a6be10_keeps_the_leaf_phase() {
     assert_eq!(c.anim.leaf_phase, kept);
     assert_ne!(c.anim.leaf_phase, LeafPhase::default());
 }
+
+/// Hard-stopping a creature (e.g. on death) drops any pending script-asked standing turn (`facing_asked`) so a later
+/// update cannot turn a corpse over its death animation.
+#[test]
+fn hard_stop_clears_pending_facing_asked() {
+    let mut c = running();
+    c.facing_asked = Some(Vec3::X);
+    c.hard_stop();
+    assert_eq!(c.facing_asked, None);
+}

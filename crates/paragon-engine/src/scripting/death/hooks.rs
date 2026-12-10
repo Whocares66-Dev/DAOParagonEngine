@@ -68,3 +68,38 @@ pub(in crate::scripting) fn death_hooks(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::death_hooks;
+    use crate::scripting::death::die;
+    use bevy::prelude::*;
+
+    /// `death_hooks` runs before `die` in `Update` so its `hard_stop` (which queues a root-motion reset) executes
+    /// before `start_death` queues the death clip's root motion.
+    #[test]
+    fn death_hooks_runs_before_die_in_update() {
+        let mut app = App::new();
+        app.add_plugins((crate::frame::FrameOrderPlugin, crate::scripting::ScriptPlugin));
+        let (hooks_at, die_at) = app.world_mut().schedule_scope(Update, |world, schedule| {
+            schedule.initialize(world).unwrap();
+            let only = |set| {
+                let mut keys = schedule.graph().systems_in_set(set).unwrap().iter();
+                let key = *keys.next().expect("system registered");
+                assert!(keys.next().is_none(), "system registered once");
+                key
+            };
+            let hooks = only(death_hooks.into_system_set().intern());
+            let dying = only(die.into_system_set().intern());
+            let order: Vec<_> = schedule.systems().unwrap().map(|(k, _)| k).collect();
+            (
+                order.iter().position(|&k| k == hooks).unwrap(),
+                order.iter().position(|&k| k == dying).unwrap(),
+            )
+        });
+        assert!(
+            hooks_at < die_at,
+            "death_hooks ({hooks_at}) must run before die ({die_at})"
+        );
+    }
+}

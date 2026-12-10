@@ -2,7 +2,7 @@
 
 use super::rig::shoot;
 use super::rows::{override_of, row_of};
-use super::sitter::pose;
+use super::sitter::{collect_bones, pose};
 use super::{
     Compiling, LAYER, PAPERDOLL, PortraitNames, PortraitRig, Registered, Rig, drawn, figure_camera, figure_meshes,
     gamma_target, light, sitter_look, stand_in_light, unpadded,
@@ -223,6 +223,7 @@ pub(super) fn ask(
 pub(super) struct Figures<'w, 's> {
     children: Query<'w, 's, &'static Children>,
     names: Query<'w, 's, &'static Name>,
+    bone_nodes: Query<'w, 's, (&'static Name, Has<bevy::animation::AnimationTargetId>)>,
     meshes: Query<'w, 's, (), With<Mesh3d>>,
     characters: ResMut<'w, Assets<DaoCharacter>>,
     /// The figures' local transforms (the pose written), the camera's and its light's, and the places made from the
@@ -317,6 +318,7 @@ pub(super) fn make(
     let Figures {
         children,
         names: node_names,
+        bone_nodes,
         meshes,
         mut characters,
         mut transforms,
@@ -360,10 +362,7 @@ pub(super) fn make(
     if let Some(current) = studio.current.as_mut() {
         if !current.dressed && figure_meshes(current.sitter, &children, &meshes, &materials, &standards).1 {
             current.dressed = true;
-            current.bones = children
-                .iter_descendants(current.sitter)
-                .filter_map(|d| node_names.get(d).ok().map(|n| (n.as_str().to_ascii_lowercase(), d)))
-                .collect();
+            current.bones = collect_bones(current.sitter, &children, &bone_nodes);
             // On the portrait layer alone, and each character material its own, which the rig lights.
             for d in children.iter_descendants(current.sitter) {
                 if meshes.get(d).is_err() {

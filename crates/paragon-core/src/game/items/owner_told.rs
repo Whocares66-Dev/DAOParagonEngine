@@ -116,7 +116,7 @@ pub(crate) fn tell_owner_removed(game: &mut Game<'_>, from: u32, item: u32) {
             // `CCParty::OnItemRemoved` (0x00631470): the event first (CALL 0x006314A9), then the ability taken from the
             // members (CALL 0x006314C4), so a handler run at once still sees it.
             raise_to_controlled(game, InventoryEvent::Removed, item);
-            super::inventory::forget_party_item_ability(game.world, from, item);
+            super::inventory::forget_party_item_ability(game, from, item);
         }
         Owner::Creature(creature) => {
             // `CCCreature::OnItemRemoved` 0x006A2FA0: silenced for a creature outside the party.
@@ -157,7 +157,7 @@ fn party_item_added(game: &mut Game<'_>, item: u32) {
     {
         i.newly_acquired = true;
     }
-    item_abilities::on_item_added(game.world, item);
+    item_abilities::on_item_added_in(game, item);
 }
 
 /// The party's event, which goes to the controlled creature in its place (`GetControlledCreatureId`, then

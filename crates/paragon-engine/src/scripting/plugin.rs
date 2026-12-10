@@ -136,12 +136,13 @@ impl Plugin for ScriptPlugin {
                 ),
             )
             // What the script world asked of the host: the modes' blend trees, a simulated death's hooks and the
-            // physics let go.
+            // physics let go. `death_hooks` runs before `die` so its `hard_stop` does not wipe the death clip's root
+            // motion queued by `start_death`.
             .add_systems(
                 Update,
                 (
                     apply_mode_trees.after(world_pass::world_frame).before(play_rows),
-                    death_hooks.after(die),
+                    death_hooks.after(world_pass::world_frame).before(die),
                 ),
             )
             .add_systems(

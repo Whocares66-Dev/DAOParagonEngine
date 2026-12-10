@@ -108,3 +108,52 @@ fn reset_to_rest_and_pose_clears_mid_run_bone_transforms() {
     assert_eq!(world.get::<Transform>(leg).unwrap().rotation, Quat::IDENTITY);
     assert!((world.get::<Transform>(spine).unwrap().rotation.dot(standing_rot)).abs() > 0.9999);
 }
+
+/// Worn equipment parts (`hm_arm_*`, `hm_hed_*`, `hm_ulm_*`) each spawn non-skeleton `Root`/`GOD`/`GOB` nodes without
+/// `AnimationTargetId`. `collect_bones` must keep the animated skeleton `root` so resetting and posing clears any
+/// in-world root tilt instead of updating an equipment dummy node.
+#[test]
+fn collect_bones_keeps_skeleton_root_when_equipment_parts_have_duplicate_root_nodes() {
+    use crate::ui::portrait::{Rig, collect_bones, reset_to_rest};
+    use crate::world::level::creature_spawn::ClipRest;
+    use bevy::animation::AnimationTargetId;
+    use bevy::ecs::system::RunSystemOnce;
+
+    let mut world = World::new();
+    let tilted = Quat::from_rotation_x(0.25);
+    let root = world.spawn(Transform::IDENTITY).id();
+    let skeleton_root = world
+        .spawn((
+            Name::new("Root"),
+            AnimationTargetId::from_name(&Name::new("Root")),
+            Transform::from_rotation(tilted),
+            ChildOf(root),
+        ))
+        .id();
+    let armor_dummy_root = world
+        .spawn((Name::new("root"), Transform::IDENTITY, ChildOf(root)))
+        .id();
+
+    let mut rest_r = bevy::platform::collections::HashMap::default();
+    rest_r.insert("root".to_owned(), Quat::IDENTITY);
+    let rest = ClipRest(Default::default(), Vec3::ONE, rest_r);
+
+    let bones = world
+        .run_system_once(
+            move |children: Query<&Children>, nodes: Query<(&Name, Has<AnimationTargetId>)>| {
+                collect_bones(root, &children, &nodes)
+            },
+        )
+        .unwrap();
+
+    assert_eq!(bones.get("root"), Some(&skeleton_root));
+    assert_ne!(bones.get("root"), Some(&armor_dummy_root));
+
+    world
+        .run_system_once(move |mut locals: Query<&mut Transform, Without<Rig>>| {
+            reset_to_rest(Some(&rest), &bones, &mut locals);
+        })
+        .unwrap();
+
+    assert_eq!(world.get::<Transform>(skeleton_root).unwrap().rotation, Quat::IDENTITY);
+}

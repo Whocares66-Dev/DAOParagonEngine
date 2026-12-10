@@ -121,10 +121,10 @@ fn static_sun_shadow(p: vec3<f32>, fast: bool) -> f32 {
 
 // The tint, the fog and the alpha test at the end of every listing: a divide by one less the tint's colour, then its
 // alpha takes away; the fog; the opacity or the texture's alpha as the alpha.
-fn finish(colour_in: vec3<f32>, to_eye: vec3<f32>, out_alpha: f32) -> vec4<f32> {
+fn finish(colour_in: vec3<f32>, to_eye: vec3<f32>, out_alpha: f32, alpha_blended: bool) -> vec4<f32> {
     var colour = tint_divide(colour_in, material.tint);
     colour = apply_fog(colour, to_eye, material.fog_colour, material.fog);
-    if (alpha_test_discard(out_alpha, material.alpha_test)) {
+    if ((alpha_blended && out_alpha <= (1.0 / 255.0)) || alpha_test_discard(out_alpha, material.alpha_test)) {
         discard;
     }
     return vec4<f32>(colour, saturate(out_alpha));
@@ -187,6 +187,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let idx = get_tag(in.instance_index);
     let variant = u32(material.variant.x);
     let prop = variant == 4u || variant == 5u || variant == 6u;
+    let alpha_blended = variant == 1u || variant == 5u || variant == 9u;
     if (variant == 3u) {
         if (alpha_test_discard(1.0, material.alpha_test)) {
             discard;
@@ -239,7 +240,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         var lit = (lm.rgb + material.ambient.rgb + lm.a * vertex) * decal.rgb;
         lit = mix(lit, material.tint.rgb, material.tint.a);
         let out_alpha = select(material.misc.x, alpha, variant == 9u);
-        if (alpha_test_discard(out_alpha, material.alpha_test)) {
+        if ((alpha_blended && out_alpha <= (1.0 / 255.0)) || alpha_test_discard(out_alpha, material.alpha_test)) {
             discard;
         }
         return vec4<f32>(apply_fog(lit, to_eye, material.fog_colour, material.fog), saturate(out_alpha));
@@ -277,7 +278,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let cube = iec_to_working_linear(textureSampleBias(reflection_texture, reflection_sampler, r_game, 8.49435329 - log2(power)).rgb) * material.misc.y;
         let colour_sm2 = lit * decal.rgb + emissive + mask.rgb * cube * rim_sm2 * 1.5;
         let sm2_alpha = select(alpha, material.misc.x, variant == 0u || variant == 4u || variant == 7u);
-        return finish(colour_sm2, to_eye, sm2_alpha);
+        return finish(colour_sm2, to_eye, sm2_alpha, alpha_blended);
     }
 
     // The normal map keeps x in alpha and y in green (r1.xy = r1.wy * 2 - 1), z made up to length 1;
@@ -380,8 +381,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     colour = apply_fog(colour, to_eye, material.fog_colour, material.fog);
 
     // Static1 writes the opacity multiplier as its alpha; the variants the texture's alpha by it.
+    // Discard zero-alpha fragments on alpha-blended passes (such as DAMshNorm1S.sta spider webs, which enable depth
+    // writes without an explicit alpha test) so invisible quad pixels never write depth over overlapping webs/decals.
     let out_alpha = select(alpha, material.misc.x, variant == 0u || variant == 4u || variant == 7u);
-    if (alpha_test_discard(out_alpha, material.alpha_test)) {
+    if ((alpha_blended && out_alpha <= (1.0 / 255.0)) || alpha_test_discard(out_alpha, material.alpha_test)) {
         discard;
     }
     return vec4<f32>(colour, saturate(out_alpha));

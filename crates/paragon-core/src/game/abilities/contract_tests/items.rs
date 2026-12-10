@@ -502,6 +502,40 @@ fn an_item_ability_entering_the_pack_is_every_members_and_told_once() {
     }
 }
 
+/// Restoring saved backpack consumables into a fresh [`World`] with no installed script host yet (passing live tables
+/// only through [`Game`], as save restore does) must still register the party's [`ItemInstance`]s so the items are
+/// usable from inventory and the quickbar.
+#[test]
+fn restoring_saved_pack_consumables_without_installed_script_host_registers_item_abilities() {
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let party = w.party();
+    let active = living(&mut w, area);
+    rule_with(&mut w, &use_rows(), |f| {
+        crate::game::party::membership::script_backend_set_follower_state(&mut f.game, active, 1);
+    });
+    let saved = SavedItem {
+        resref: "gen_im_qck_health_101".into(),
+        tag: POULTICE_TAG.into(),
+        stack: 3,
+        ability: POULTICE,
+        ..SavedItem::default()
+    };
+    let item = rule_with(&mut w, &item_rows(), |f| {
+        crate::game::items::saved::restore_item(&mut f.game, party, &saved, Holding::Pack).unwrap()
+    });
+    for member in [hero, active] {
+        assert!(
+            has_ability_source(&w, member, POULTICE, POULTICE_TAG, Some(item)),
+            "member {member} must receive item ability source during hostless save restore"
+        );
+    }
+    let check = rule_with(&mut w, &item_rows(), |f| {
+        check_use_why(&mut f.game, hero, POULTICE, POULTICE_TAG, item)
+    });
+    assert!(check.is_ok(), "restored poultice must be usable: {:?}", check.err());
+}
+
 /// When a creature joins the pool, the abilities shall immediately give it the party's item abilities, each told with
 /// ABILITY_ACQUIRED int 0 = 1. [AddToPool 0x0063A020; AddInstancesToStats 0x0062A8A0]
 #[test]

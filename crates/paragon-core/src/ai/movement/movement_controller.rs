@@ -325,6 +325,7 @@ impl<N> MovementController<N> {
         self.running = false;
         self.stop_pending = false;
         self.turning = None;
+        self.facing_asked = None;
         self.anim.hard_stop();
     }
 

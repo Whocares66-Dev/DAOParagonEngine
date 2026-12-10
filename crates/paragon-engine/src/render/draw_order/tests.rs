@@ -1,5 +1,5 @@
 use super::opaque::{order_by_stage, queue_character_draw, rank};
-use super::transparent::{eye_key, keep_blended_characters_unbatched, order_by_eye_distance};
+use super::transparent::{eye_key, keep_blended_unbatched, order_by_eye_distance};
 use super::*;
 use bevy::app::SubApp;
 use bevy::core_pipeline::core_3d::{Opaque3dBatchSetKey, Opaque3dBinKey, TransparentSortingInfo3d};
@@ -286,17 +286,11 @@ fn blended_objects_are_drawn_farthest_from_the_eye_first() {
     assert_eq!(order(&phase), [water, near_side, ahead, same_distance]);
 
     let material_draw = DrawFunctionId(0);
-    let character_draws = [DrawFunctionId(1), DrawFunctionId(2)];
-    let characters = [near_side, ahead, same_distance].into_iter().collect();
-    keep_blended_characters_unbatched(&mut phase, &characters, material_draw, character_draws);
+    let blended_draws = [DrawFunctionId(1), DrawFunctionId(2)];
+    keep_blended_unbatched(&mut phase, material_draw, blended_draws);
     assert_eq!(
         phase.items.values().map(PhaseItem::draw_function).collect::<Vec<_>>(),
-        [
-            material_draw,
-            character_draws[1],
-            character_draws[0],
-            character_draws[1]
-        ],
+        [blended_draws[0], blended_draws[1], blended_draws[0], blended_draws[1]],
     );
 }
 

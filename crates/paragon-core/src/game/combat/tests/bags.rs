@@ -565,3 +565,47 @@ fn for_script_spawn_body_bag_0x006a91e0_makes_the_bag_interactive_through_set_ob
         "the recorded bag's stale marker is ended"
     );
 }
+
+/// `ForScript_SpawnBodyBag` loads `gen_ip_bodybag.utp` so the spawned bag receives its template appearance (`16`) and
+/// state metadata, making `placeable_action` non-zero and `lootable_body_bag` return `Some(bag)` for looting.
+#[test]
+fn for_script_spawn_body_bag_loads_template_appearance_so_corpse_is_lootable() {
+    use crate::world::game::{Data, ObjectTemplate};
+
+    struct BodyBagTables;
+
+    impl Data for BodyBagTables {
+        fn object_template(&self, name: &str) -> Option<ObjectTemplate> {
+            (name == "gen_ip_bodybag.utp").then(|| ObjectTemplate {
+                tag: "gen_ip_bodybag".into(),
+                appearance: 16,
+                script: "placeable_core".into(),
+                state: vec![("placeable.base_type", 3)],
+                ..ObjectTemplate::default()
+            })
+        }
+
+        fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 7]> {
+            (appearance == 16 && state == 0).then_some([11, 0, 0, 0, 0, 0, 0])
+        }
+    }
+
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_dead_for_test(c, true);
+    item(&mut w, c, true);
+
+    let mut game = crate::game::Game::new(&mut w, Some(&BodyBagTables), None);
+    crate::game::combat::body_bag::spawn_body_bag(&mut game, c, false);
+
+    let bag = crate::game::combat::body_bag::body_bag(&w, c);
+    assert_eq!(w.model_state(bag).unwrap().appearance, 16);
+    assert_eq!(
+        crate::world::objects::placeable::placeable_action(&w, Some(&BodyBagTables), bag, 0),
+        11
+    );
+    assert_eq!(
+        crate::game::items::loot::lootable_body_bag(&w, &BodyBagTables, c),
+        Some(bag)
+    );
+}

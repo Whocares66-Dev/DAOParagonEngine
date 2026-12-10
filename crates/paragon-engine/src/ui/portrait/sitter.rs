@@ -52,6 +52,7 @@ pub(crate) fn copy_of(commands: &mut Commands, root: Entity, locals: &Query<&mut
                 Transform,
                 Visibility,
                 Name,
+                bevy::animation::AnimationTargetId,
                 Mesh3d,
                 bevy::mesh::skinning::SkinnedMesh,
                 MeshMaterial3d<DaoCharacter>,
@@ -71,6 +72,35 @@ pub(crate) fn copy_of(commands: &mut Commands, root: Entity, locals: &Query<&mut
         RenderLayers::layer(LAYER),
     ));
     clone
+}
+
+/// Maps lowercased node names under `root` to their cloned entities for resetting and posing.
+///
+/// Equipment parts (`hm_arm_*`, `hm_hed_*`, `hm_ulm_*`, ...) each spawn their own non-skeleton `GOB`, `GOD`, and
+/// `Root` nodes without [`bevy::animation::AnimationTargetId`]. Prefer animated skeleton nodes over duplicates, and
+/// otherwise keep the first node seen so later equipment parts never shadow the skeleton's `root`.
+pub(crate) fn collect_bones(
+    root: Entity,
+    children: &Query<&Children>,
+    nodes: &Query<(&Name, Has<bevy::animation::AnimationTargetId>)>,
+) -> HashMap<String, Entity> {
+    let mut bones: HashMap<String, (Entity, bool)> = HashMap::new();
+    for descendant in children.iter_descendants(root) {
+        let Ok((name, is_target)) = nodes.get(descendant) else {
+            continue;
+        };
+        let key = name.as_str().to_ascii_lowercase();
+        bones
+            .entry(key)
+            .and_modify(|(entity, target)| {
+                if is_target && !*target {
+                    *entity = descendant;
+                    *target = true;
+                }
+            })
+            .or_insert((descendant, is_target));
+    }
+    bones.into_iter().map(|(name, (entity, _))| (name, entity)).collect()
 }
 
 /// Resets the cloned figure's `"body"` tilt node to identity and every named bone to its skeleton rest translation and

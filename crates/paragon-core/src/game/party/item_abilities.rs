@@ -24,6 +24,7 @@
 //! items' own instances (the creature's possessor, 0x006A2EE0) do not exist: equipping makes no instance, so a worn
 //! item's ability is refused as the exe does.
 
+use crate::game::Game;
 use crate::game::abilities::giving::Removal;
 use crate::game::items::can_use::has_item_ability;
 use crate::game::party::membership::members;
@@ -117,33 +118,55 @@ fn ability_of(world: &World, item: u32) -> Option<(i32, String)> {
 }
 
 /// `CCParty::AddItemAbilityToMembers` (0x0062FA70) for an item that has entered the party's pack, to the creatures of
-/// the pool.
+/// the pool, using the caller's live [`Game`] tables (including during save restore, when the world has no installed
+/// script host yet).
+pub(crate) fn on_item_added_in(game: &mut Game<'_>, item: u32) {
+    let to = pool(game.world);
+    add_item_ability_to_members_in(game, item, &to);
+}
+
+/// `CCParty::AddItemAbilityToMembers` (0x0062FA70) for callers holding only `&mut World`.
+#[cfg(test)]
 pub(crate) fn on_item_added(world: &mut World, item: u32) {
-    let to = pool(world);
-    add_item_ability_to_members(world, item, &to);
+    world.with_script_host(|f| on_item_added_in(&mut f.game, item));
 }
 
 /// `CCCreature::AddAbility(ability, item)` (0x006A8A70): the item's ability given to a creature with the item
-/// ([`crate::game::abilities::giving`]), with the installed script machine's tables where one is installed.
-fn add_ability(world: &mut World, creature: u32, ability: i32, item: u32) {
-    world.with_script_host(|f| {
+/// ([`crate::game::abilities::giving`]), using `game`'s tables when they carry `abi_base` for `ability` (including
+/// during hostless save restore) and falling back to the world's installed script host otherwise.
+fn add_ability_in(game: &mut Game<'_>, creature: u32, ability: i32, item: u32) {
+    if crate::game::abilities::held::AbilityType::of_ability(game.tables(), ability).is_some() {
         crate::game::abilities::giving::add_ability(
-            &mut f.game,
+            game,
             creature,
             ability,
             Some(item),
             crate::game::abilities::giving::Acquisition::Live,
-        )
-    });
+        );
+    } else {
+        game.world.with_script_host(|f| {
+            crate::game::abilities::giving::add_ability(
+                &mut f.game,
+                creature,
+                ability,
+                Some(item),
+                crate::game::abilities::giving::Acquisition::Live,
+            );
+        });
+    }
 }
 
 /// `CCCreature::RemoveAbility(ability, tag, flag)` (0x006A8A40): the item ability taken in the mode `how`
 /// ([`crate::game::abilities::giving`]).
-fn remove_ability(world: &mut World, creature: u32, ability: i32, tag: &str, how: Removal) {
+fn remove_ability_in(game: &mut Game<'_>, creature: u32, ability: i32, tag: &str, how: Removal) {
     let kind = crate::game::abilities::held::AbilityType::Item;
-    world.with_script_host(|f| {
-        crate::game::abilities::giving::remove_ability(&mut f.game, creature, ability, kind, tag, how);
-    });
+    if crate::game::abilities::held::AbilityType::of_ability(game.tables(), ability).is_some() {
+        crate::game::abilities::giving::remove_ability(game, creature, ability, kind, tag, how);
+    } else {
+        game.world.with_script_host(|f| {
+            crate::game::abilities::giving::remove_ability(&mut f.game, creature, ability, kind, tag, how);
+        });
+    }
 }
 
 /// The interface's instance of an item ability made or given its item (`CreatureAbilities::AddOrUpdateInstance`
@@ -193,15 +216,17 @@ pub(crate) fn remove_instance(world: &mut World, creature: u32, ability: i32, ta
 /// (0x0062FA8C), with no hero (0x0062FAA7), or where the hero already has a source of the ability for the item's tag
 /// (`HasAbilitySource` with no item id, 0x0062FACB); else `AddAbility` on each creature of `to`
 /// (`CCCreature::AddAbility`, the call at 0x0062FB25).
-fn add_item_ability_to_members(world: &mut World, item: u32, to: &[u32]) {
-    let Some((ability, tag)) = ability_of(world, item) else {
+fn add_item_ability_to_members_in(game: &mut Game<'_>, item: u32, to: &[u32]) {
+    let Some((ability, tag)) = ability_of(game.world, item) else {
         return;
     };
-    if world.get(world.hero()).is_none() || has_ability_source(world, world.hero(), ability, &tag, None) {
+    if game.world.get(game.world.hero()).is_none()
+        || has_ability_source(game.world, game.world.hero(), ability, &tag, None)
+    {
         return;
     }
     for &m in to {
-        add_ability(world, m, ability, item);
+        add_ability_in(game, m, ability, item);
     }
 }
 
@@ -212,50 +237,60 @@ fn add_item_ability_to_members(world: &mut World, item: u32, to: &[u32]) {
 /// (`AddAbility`); with none, the ability is taken from every active member (`RemoveAbility`), the vector kept
 /// ([`Removal::KeepAbility`]) where an item of the ability with another tag is still held
 /// (`FindAbilityItem`'s fallback), else as a whole. The pool's members outside the active party keep theirs.
-pub(crate) fn remove_item_ability_from_members(world: &mut World, item: u32, ability: i32, tag: &str) {
+pub(crate) fn remove_item_ability_from_members_in(game: &mut Game<'_>, item: u32, ability: i32, tag: &str) {
     if !has_item_ability(ability) {
         return;
     }
-    let active = members(world);
+    let active = members(game.world);
     let Some(&first) = active.first() else {
         return;
     };
-    if !has_ability_source(world, first, ability, tag, Some(item)) {
+    if !has_ability_source(game.world, first, ability, tag, Some(item)) {
         return;
     }
-    let of_ability = |i: u32| i != item && world.item(i).is_some_and(|d| d.ability == ability);
-    let pack = world.backpack(first);
-    let same = pack
-        .iter()
-        .copied()
-        .find(|&i| of_ability(i) && (tag.is_empty() || world.get(i).is_some_and(|o| o.tag.eq_ignore_ascii_case(tag))));
+    let of_ability = |i: u32| i != item && game.world.item(i).is_some_and(|d| d.ability == ability);
+    let pack = game.world.backpack(first);
+    let same = pack.iter().copied().find(|&i| {
+        of_ability(i) && (tag.is_empty() || game.world.get(i).is_some_and(|o| o.tag.eq_ignore_ascii_case(tag)))
+    });
     let other = pack.iter().copied().any(of_ability);
     for m in active {
         match same {
-            Some(src) => add_ability(world, m, ability, src),
-            None if other => remove_ability(world, m, ability, tag, Removal::KeepAbility),
-            None => remove_ability(world, m, ability, tag, Removal::Whole),
+            Some(src) => add_ability_in(game, m, ability, src),
+            None if other => remove_ability_in(game, m, ability, tag, Removal::KeepAbility),
+            None => remove_ability_in(game, m, ability, tag, Removal::Whole),
         }
     }
+}
+
+/// [`remove_item_ability_from_members_in`] for callers holding only `&mut World`.
+pub(crate) fn remove_item_ability_from_members(world: &mut World, item: u32, ability: i32, tag: &str) {
+    world.with_script_host(|f| remove_item_ability_from_members_in(&mut f.game, item, ability, tag));
 }
 
 /// A creature joining the pool is given the hero's instances (`GuiAbilitiesAddIfNotOwner` 0x00719B30 ->
 /// `AddInstancesToStats` 0x0062A8A0): `AddAbility` for each instance with a source item, so the joiner's vector gains
 /// each and the new ones are announced.
-pub(crate) fn on_join_pool(world: &mut World, who: u32) {
-    let hero = world.hero();
+pub(crate) fn on_join_pool_in(game: &mut Game<'_>, who: u32) {
+    let hero = game.world.hero();
     if who == hero {
         return;
     }
-    let Some(from) = world.party_state().item_abilities.get(&hero).cloned() else {
+    let Some(from) = game.world.party_state().item_abilities.get(&hero).cloned() else {
         return;
     };
     for i in from {
         if i.item != crate::scripting::value::OBJECT_INVALID {
             // The instance's `AddAbility` (0x0062A958).
-            add_ability(world, who, i.ability, i.item);
+            add_ability_in(game, who, i.ability, i.item);
         }
     }
+}
+
+/// [`on_join_pool_in`] for callers holding only `&mut World`.
+#[cfg(test)]
+pub(crate) fn on_join_pool(world: &mut World, who: u32) {
+    world.with_script_host(|f| on_join_pool_in(&mut f.game, who));
 }
 
 /// A creature out of the pool has no party data (`CCParty::RemoveFromPartyPool` 0x0063B8B0 calls

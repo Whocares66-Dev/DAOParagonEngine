@@ -231,6 +231,19 @@ pub fn current() -> Option<Arc<WalkGrid>> {
     CURRENT.read().ok().and_then(|g| g.as_ref().map(|(_, g)| g.clone()))
 }
 
+#[cfg(test)]
+pub(crate) fn with_test_grid<R>(grid: WalkGrid, body: impl FnOnce() -> R) -> R {
+    let previous = CURRENT
+        .write()
+        .ok()
+        .map(|mut slot| slot.replace((u64::MAX, Arc::new(grid))));
+    let out = body();
+    if let (Some(previous), Ok(mut slot)) = (previous, CURRENT.write()) {
+        *slot = previous;
+    }
+    out
+}
+
 /// [`current`] kept as the world's grid of the area shown is: copied when its revision moves (a grid read, a
 /// placeable's or a trap's or an area effect's stamp), cleared when there is none. A creature's stamp moves no
 /// revision: the copy is of the level's and the placeables' ground, which the safe-place searches read. Read over the
