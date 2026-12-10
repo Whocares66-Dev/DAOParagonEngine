@@ -330,3 +330,29 @@ fn load_cursors_0x004158c0_maps_its_mixed_case_names_lower_cased() {
     assert_eq!(set(&mut cursors, "target_creatureLock_pressed"), Some((1, 0)));
     assert_eq!(set(&mut cursors, "TARGET_CREATURELOCK"), Some((1, 0)));
 }
+
+/// When the platform window resets the displayed cursor behind winit's back (e.g. macOS AppKit resetting `NSCursor`
+/// on cursor ungrab/unhide, focus regain, resize, or pointer re-entry), `mark_stale` forces a single re-apply even
+/// when the requested cursor name matches the last set, then returns to skipping unchanged steady frames.
+#[test]
+fn stale_cursor_reapplies_same_name_once_and_skips_steady_frames() {
+    let mut cursors = two_cursors();
+    assert_eq!(set(&mut cursors, STANDARD), Some((1, 1)));
+    assert_eq!(set(&mut cursors, STANDARD), None);
+    cursors.mark_stale();
+    assert_eq!(
+        cursors.set_cursor_by_name(STANDARD, true, true).map(|c| c.hotspot),
+        None,
+        "held orbit still suppresses cursor writes and preserves the stale flag"
+    );
+    assert_eq!(
+        set(&mut cursors, STANDARD),
+        Some((1, 1)),
+        "re-applies the active cursor once the pointer is free in the client area"
+    );
+    assert_eq!(
+        set(&mut cursors, STANDARD),
+        None,
+        "subsequent steady frames skip redundant writes again"
+    );
+}

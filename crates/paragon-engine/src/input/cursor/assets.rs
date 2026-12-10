@@ -92,6 +92,10 @@ pub(super) struct Cursors {
     pub(super) by_name: HashMap<String, CustomCursorImage>,
     current: String,
     lowercase: String,
+    /// Set when the OS window may have reset the displayed cursor behind winit's back (e.g. macOS AppKit resetting
+    /// `NSCursor` on cursor ungrab/unhide, window focus, resize, or pointer re-entry), forcing the next valid apply to
+    /// re-insert `CursorIcon` even if `current` already matches.
+    reapply: bool,
 }
 
 fn strip_cur_suffix(name: &str) -> &str {
@@ -103,6 +107,10 @@ fn strip_cur_suffix(name: &str) -> &str {
 }
 
 impl Cursors {
+    pub(super) fn mark_stale(&mut self) {
+        self.reapply = true;
+    }
+
     /// Whether `name` resolves to the cursor already active, avoiding mutable resource access on steady frames.
     fn is_unchanged(&self, name: &str) -> bool {
         strip_cur_suffix(name).eq_ignore_ascii_case(&self.current)
@@ -127,12 +135,13 @@ impl Cursors {
             name
         };
         let key = name.strip_suffix(CUR).unwrap_or(name);
-        if key == self.current {
+        if key == self.current && !self.reapply {
             return None;
         }
         if !self.by_name.contains_key(key) {
             return None;
         }
+        self.reapply = false;
         self.current.clear();
         self.current.push_str(key);
         self.by_name.get(&self.current)
@@ -188,8 +197,30 @@ pub(super) struct CursorWindow<'w, 's> {
 }
 
 impl CursorWindow<'_, '_> {
+    pub(super) fn mark_stale(&mut self) {
+        if !self.cursors.reapply {
+            self.cursors.bypass_change_detection().mark_stale();
+        }
+    }
+
+    pub(super) fn reapply_current(&mut self, in_client: bool, held: bool) {
+        if !in_client || held || !self.cursors.reapply || self.cursors.current.is_empty() {
+            return;
+        }
+        let Some(image) = self.cursors.by_name.get(&self.cursors.current).cloned() else {
+            return;
+        };
+        self.cursors.bypass_change_detection().reapply = false;
+        for (window, _) in &self.windows {
+            self.commands
+                .entity(window)
+                .insert(CursorIcon::Custom(CustomCursor::Image(image.clone())));
+        }
+        self.cursors.set_changed();
+    }
+
     pub(super) fn apply(&mut self, name: &str, in_client: bool, held: bool) {
-        if !in_client || held || self.cursors.is_unchanged(name) {
+        if !in_client || held || (!self.cursors.reapply && self.cursors.is_unchanged(name)) {
             return;
         }
         let Some(image) = self
