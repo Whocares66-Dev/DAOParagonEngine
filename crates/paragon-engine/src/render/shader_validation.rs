@@ -70,21 +70,8 @@ fn validate_and_lower_with_msl(name: &str, source: &str, msl_options: msl::Optio
         .unwrap_or_else(|e| panic!("{name}: Vulkan SPIR-V lowering failed: {e}"));
     assert_eq!(words.first(), Some(&0x0723_0203), "{name}: missing SPIR-V magic word");
 
-<<<<<<< HEAD
     let (metal, translation) = msl::write_string(&module, &info, &msl_options, &msl::PipelineOptions::default())
         .unwrap_or_else(|e| panic!("{name}: Metal MSL lowering failed: {e}"));
-=======
-    let (metal, translation) = msl::write_string(
-        &module,
-        &info,
-        &msl::Options {
-            lang_version: (2, 1),
-            ..msl::Options::default()
-        },
-        &msl::PipelineOptions::default(),
-    )
-    .unwrap_or_else(|e| panic!("{name}: Metal MSL lowering failed: {e}"));
->>>>>>> f05e61aa6 (feat(render): replace legacy sun shadows with unified 4-cascade texel-stabilized CSM)
     assert!(!metal.trim().is_empty(), "{name}: empty Metal MSL output");
     assert_eq!(
         translation.entry_point_names.len(),
@@ -622,14 +609,11 @@ fn mesh_tangent_local_to_world(_m: mat4x4<f32>, t: vec4<f32>, _instance: u32) ->
     );
 
     let shadow_caller = register(
-        r#"import paragon_engine::render::shaders::dao_shadow::{sun_shadow, sun_shadow_taps, sun_shadow_prefiltered, sun_shadow_to_light};
-@group(3) @binding(15) var cover_tex: texture_2d<f32>;
-@group(3) @binding(16) var cover_sampler: sampler;
+        r#"import paragon_engine::render::shaders::dao_shadow::{sun_shadow, sun_shadow_taps, sun_shadow_to_light};
 @fragment
 fn fragment(@location(0) p: vec3<f32>) -> @location(0) vec4<f32> {
     let to_light = sun_shadow_to_light();
-    return vec4<f32>(sun_shadow(p), sun_shadow_taps(p, true),
-        sun_shadow_prefiltered(p, cover_tex, cover_sampler), to_light.y);
+    return vec4<f32>(sun_shadow(p), sun_shadow_taps(p, true), to_light.x, to_light.y);
 }"#,
         "shaders/unified_shadow_caller.wesl",
     );
@@ -684,6 +668,13 @@ fn fragment(@location(0) p: vec3<f32>) -> @location(0) vec4<f32> {
         ),
     ] {
         let wgsl = cache.get(0, id, &defs).unwrap_or_else(|e| panic!("{name}: {e:?}"));
-        validate_and_lower(name, &wgsl);
+        validate_and_lower_with_msl(
+            name,
+            &wgsl,
+            msl::Options {
+                lang_version: (2, 1),
+                ..msl::Options::default()
+            },
+        );
     }
 }

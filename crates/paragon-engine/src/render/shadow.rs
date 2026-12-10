@@ -32,14 +32,11 @@ const NEAR_GRASS_DISABLE_DIST_SQ: f32 = 20.0 * 20.0;
 /// Minimum camera movement before re-evaluating near-grass shadow casters.
 const CAMERA_MOVE_THRESHOLD_SQ: f32 = 1.5 * 1.5;
 
-pub(crate) mod compute;
-
 pub struct SunShadowPlugin;
 
 impl Plugin for SunShadowPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "shaders/dao_shadow.wesl");
-        app.add_plugins(compute::ShadowBlurPlugin);
         app.add_systems(Startup, (read_quality, load_library).chain())
             .init_resource::<Reach>()
             .init_resource::<SplitBlend>()

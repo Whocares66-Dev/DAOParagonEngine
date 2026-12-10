@@ -1,7 +1,6 @@
 //! Terrain.mat's and Vista.mat's families: a terrain tile's ground and the distant scenery.
 
 use crate::render::material::static_mesh::DYNAMIC_LIGHTS;
-use crate::render::shadow::compute::NEAR_COVER_IMAGE;
 use crate::render::state::Draw;
 use bevy::ecs::system::SystemParamItem;
 use bevy::prelude::*;
@@ -75,9 +74,6 @@ pub struct DaoTerrainBindings {
     #[texture(13, dimension = "cube")]
     #[sampler(14)]
     reflection: Handle<Image>,
-    #[texture(15, visibility(fragment))]
-    #[sampler(16, visibility(fragment))]
-    near_cover: Handle<Image>,
     #[storage(17, read_only, visibility(fragment))]
     dynamic_lights: Handle<ShaderBuffer>,
 }
@@ -111,7 +107,6 @@ impl AsBindGroup for DaoTerrain {
             mask_a2: self.mask_a2.clone(),
             normal_palette: self.normal_palette.clone(),
             reflection: self.reflection.clone(),
-            near_cover: NEAR_COVER_IMAGE.clone(),
             dynamic_lights: DYNAMIC_LIGHTS,
         }
         .build_bind_group(layout, render_device, param, force_no_bindless, output)

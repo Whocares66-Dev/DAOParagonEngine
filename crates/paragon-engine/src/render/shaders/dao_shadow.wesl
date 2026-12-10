@@ -138,7 +138,3 @@ fn sun_shadow(p: vec3<f32>) -> f32 {
 fn sun_shadow_taps(p: vec3<f32>, single: bool) -> f32 {
     return sun_shadow_csm(p);
 }
-
-fn sun_shadow_prefiltered(p: vec3<f32>, cover_tex: texture_2d<f32>, cover_sampler: sampler) -> f32 {
-    return sun_shadow_csm(p);
-}

@@ -2,7 +2,7 @@
 //!
 //! Provides toggleable upgrades exposed natively on the Video tab of Dragon Age's Options menu
 //! (`ModOptionsTab::Video`) and via environment variables (`PARAGON_AO`, `PARAGON_AF`, `PARAGON_RELIEF`,
-//! `PARAGON_BLOOM`, `PARAGON_SHADOWS`, `PARAGON_DOF`, `PARAGON_SMAA`, `PARAGON_SHARPENING`,
+//! `PARAGON_BLOOM`, `PARAGON_DOF`, `PARAGON_SMAA`, `PARAGON_SHARPENING`,
 //! `PARAGON_SUN_SHAFTS`) for live A/B comparison against the vanilla 2009 passes:
 //! - **Ambient Occlusion (XeGTAO)**: Multi-pass cosine-weighted horizon-based ambient occlusion running
 //!   on the main 3D view's depth buffer (MSAA-compatible) prior to bloom, with emissive protection.
@@ -14,8 +14,6 @@
 //!   tangent-space normal-map tilt and widens grazing specular lobes (Tokuyoshi–Kaplanyan 2019).
 //! - **HDR Bloom**: Bevy's energy-conserving mipchain bloom (`Bloom`) running on linear HDR prior
 //!   to DAO's color grading, replacing DAO's 7-tap `DABloom`.
-//! - **Sun Shadows**: Higher-resolution 2K/4K shadow maps with extended cascade reaches, 16-tap
-//!   Vogel-disk bilinear PCF, and smooth cascade cross-fade in `dao_shadow.wesl`.
 //! - **Depth of Field**: Bevy's physical hexagonal `Bokeh` or separable `Gaussian` depth of field
 //!   driven by DAO's live conversation/cutscene `da_dof` focus parameters, replacing DAO's
 //!   half-resolution 7-tap `da_dof`.
@@ -61,8 +59,6 @@ pub const KEY_AO: &str = "EnhancedAo";
 pub const KEY_ANISOTROPY: &str = "EnhancedAnisotropy";
 /// Option key for HDR bloom mode.
 pub const KEY_BLOOM: &str = "EnhancedBloom";
-/// Option key for sun shadow quality mode.
-pub const KEY_SHADOWS: &str = "EnhancedShadows";
 /// Option key for depth of field mode.
 pub const KEY_DOF: &str = "EnhancedDof";
 /// Option key for contrast-adaptive sharpening (CAS).
@@ -73,7 +69,6 @@ pub const KEY_SUN_SHAFTS: &str = "EnhancedSunShafts";
 const AO_LABELS: &[&str] = &["Off", "Low", "Medium", "High"];
 const ANISOTROPY_LABELS: &[&str] = &["Off", "2x", "4x", "8x", "16x"];
 const BLOOM_LABELS: &[&str] = &["Vanilla", "Natural", "Highlights"];
-const SHADOW_LABELS: &[&str] = &["Vanilla", "Enhanced (2K)", "Ultra (4K)"];
 const DOF_LABELS: &[&str] = &["Vanilla", "Bokeh", "Gaussian"];
 const SHARPENING_LABELS: &[&str] = &["Off", "Subtle", "Crisp"];
 const SUN_SHAFTS_LABELS: &[&str] = &["Off", "Subtle", "Dramatic"];
@@ -360,63 +355,6 @@ impl BloomMode {
     }
 }
 
-/// Sun shadow map resolution, reach, and PCF filtering mode.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Reflect)]
-pub enum ShadowMode {
-    /// DAO's original 512/1024 shadow maps, fixed taps, and near-cover blur.
-    Vanilla,
-    /// 2048x2048 shadow maps, 18m/60m base reaches, and 16-tap Vogel-disk bilinear PCF.
-    #[default]
-    Enhanced2048,
-    /// 4096x4096 shadow maps, 20m/75m base reaches, and 16-tap Vogel-disk bilinear PCF.
-    Ultra4096,
-}
-
-impl ShadowMode {
-    pub fn from_choice(index: usize) -> Self {
-        match index {
-            0 => Self::Vanilla,
-            2 => Self::Ultra4096,
-            _ => Self::Enhanced2048,
-        }
-    }
-
-    pub fn to_choice(self) -> usize {
-        match self {
-            Self::Vanilla => 0,
-            Self::Enhanced2048 => 1,
-            Self::Ultra4096 => 2,
-        }
-    }
-
-    pub fn parse_env(value: &str) -> Option<Self> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "0" | "off" | "false" | "vanilla" => Some(Self::Vanilla),
-            "1" | "on" | "true" | "enhanced" | "2048" | "2k" => Some(Self::Enhanced2048),
-            "2" | "ultra" | "4096" | "4k" => Some(Self::Ultra4096),
-            _ => None,
-        }
-    }
-
-    /// Shadow map side length in texels when enhanced shadows are active.
-    pub fn map_size(self) -> Option<usize> {
-        match self {
-            Self::Vanilla => None,
-            Self::Enhanced2048 => Some(2048),
-            Self::Ultra4096 => Some(4096),
-        }
-    }
-
-    /// Near and far cascade base reaches in meters when enhanced shadows are active.
-    pub fn base_reaches(self) -> Option<(f32, f32)> {
-        match self {
-            Self::Vanilla => None,
-            Self::Enhanced2048 => Some((18.0, 60.0)),
-            Self::Ultra4096 => Some((20.0, 75.0)),
-        }
-    }
-}
-
 /// Depth of field implementation active when dialogue, cutscenes, or mods request DoF.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Reflect)]
 pub enum DofMode {
@@ -482,7 +420,6 @@ pub struct GraphicsEnhancements {
     pub anisotropy: AnisotropyMode,
     pub relief: bool,
     pub bloom: BloomMode,
-    pub shadows: ShadowMode,
     pub dof: DofMode,
     pub smaa: bool,
     pub sharpening: SharpeningMode,
@@ -498,7 +435,6 @@ impl Default for GraphicsEnhancements {
             anisotropy: AnisotropyMode::default(),
             relief: true,
             bloom: BloomMode::default(),
-            shadows: ShadowMode::default(),
             dof: DofMode::default(),
             smaa: true,
             sharpening: SharpeningMode::default(),
@@ -523,7 +459,6 @@ pub(crate) struct EnvOverrides {
     anisotropy: Option<AnisotropyMode>,
     relief: Option<bool>,
     bloom: Option<BloomMode>,
-    shadows: Option<ShadowMode>,
     dof: Option<DofMode>,
     smaa: Option<bool>,
     sharpening: Option<SharpeningMode>,
@@ -537,7 +472,6 @@ impl EnvOverrides {
             anisotropy: text("PARAGON_AF").as_deref().and_then(AnisotropyMode::parse_env),
             relief: text("PARAGON_RELIEF").as_deref().and_then(parse_bool_env),
             bloom: text("PARAGON_BLOOM").as_deref().and_then(BloomMode::parse_env),
-            shadows: text("PARAGON_SHADOWS").as_deref().and_then(ShadowMode::parse_env),
             dof: text("PARAGON_DOF").as_deref().and_then(DofMode::parse_env),
             smaa: text("PARAGON_SMAA").as_deref().and_then(parse_bool_env),
             sharpening: text("PARAGON_SHARPENING")
@@ -559,9 +493,6 @@ impl EnvOverrides {
         }
         if let Some(bloom) = self.bloom {
             target.bloom = bloom;
-        }
-        if let Some(shadows) = self.shadows {
-            target.shadows = shadows;
         }
         if let Some(dof) = self.dof {
             target.dof = dof;
@@ -592,12 +523,11 @@ impl Plugin for GraphicsEnhancementsPlugin {
         let mut initial = GraphicsEnhancements::default();
         env_overrides.apply(&mut initial);
         info!(
-            "graphics enhancements: ao={:?}, af={:?}, relief={}, bloom={:?}, shadows={:?}, dof={:?}, smaa={}, cas={:?}, sun_shafts={:?}",
+            "graphics enhancements: ao={:?}, af={:?}, relief={}, bloom={:?}, dof={:?}, smaa={}, cas={:?}, sun_shafts={:?}",
             initial.ao,
             initial.anisotropy,
             initial.relief,
             initial.bloom,
-            initial.shadows,
             initial.dof,
             initial.smaa,
             initial.sharpening,
@@ -608,7 +538,6 @@ impl Plugin for GraphicsEnhancementsPlugin {
             .register_type::<SharpeningMode>()
             .register_type::<SunShaftsMode>()
             .register_type::<BloomMode>()
-            .register_type::<ShadowMode>()
             .register_type::<DofMode>()
             .register_type::<DofOverride>()
             .register_type::<GraphicsEnhancements>()
@@ -688,13 +617,6 @@ fn register_video_options(registry: Option<ResMut<ModOptionsRegistry>>, enhancem
                 enhancements.bloom.to_choice(),
             ),
             ModOptionEntry::choice(
-                KEY_SHADOWS,
-                "Sun shadows",
-                "Higher-resolution sun shadow maps with 16-tap Vogel-disk PCF filtering.",
-                SHADOW_LABELS.iter().map(|s| (*s).to_owned()).collect(),
-                enhancements.shadows.to_choice(),
-            ),
-            ModOptionEntry::choice(
                 KEY_DOF,
                 "Depth of field",
                 "Uses Bevy's physical bokeh or Gaussian depth of field in conversations and cutscenes.",
@@ -742,9 +664,6 @@ fn sync_video_options(
     }
     if let Some(choice) = registry.get_choice(GRAPHICS_MOD_ID, KEY_BLOOM) {
         next.bloom = BloomMode::from_choice(choice);
-    }
-    if let Some(choice) = registry.get_choice(GRAPHICS_MOD_ID, KEY_SHADOWS) {
-        next.shadows = ShadowMode::from_choice(choice);
     }
     if let Some(choice) = registry.get_choice(GRAPHICS_MOD_ID, KEY_DOF) {
         next.dof = DofMode::from_choice(choice);
@@ -1162,12 +1081,6 @@ mod tests {
         assert_eq!(BloomMode::parse_env("natural"), Some(BloomMode::Natural));
         assert_eq!(BloomMode::parse_env("highlights"), Some(BloomMode::Highlights));
         assert_eq!(BloomMode::parse_env("unknown"), None);
-
-        assert_eq!(ShadowMode::parse_env("vanilla"), Some(ShadowMode::Vanilla));
-        assert_eq!(ShadowMode::parse_env("2048"), Some(ShadowMode::Enhanced2048));
-        assert_eq!(ShadowMode::parse_env("ultra"), Some(ShadowMode::Ultra4096));
-        assert_eq!(ShadowMode::parse_env("4k"), Some(ShadowMode::Ultra4096));
-        assert_eq!(ShadowMode::parse_env("nope"), None);
 
         assert_eq!(DofMode::parse_env("off"), Some(DofMode::Vanilla));
         assert_eq!(DofMode::parse_env("bokeh"), Some(DofMode::Bokeh));
