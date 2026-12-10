@@ -33,19 +33,6 @@ mod updates;
 /// step and the render thread's) is Bevy's schedule.
 const GUI_FRAME_STEP_LIMIT: f32 = 0.1;
 
-/// Playback speed multiplier applied to `load_town`'s Outro fade (mirrors DAOLib's `LoadingScreen.cpp` 5x fade
-/// speedup so ready areas reveal in ~0.25 s instead of ~1.3 s without altering SWF bytecode).
-const LOAD_OUTRO_TIME_SCALE: f32 = 5.0;
-
-fn movie_step_dt(name: &str, outro_played: bool, dt: f32, time_scale: f32) -> f32 {
-    let scale = if name == "load_town" && outro_played {
-        time_scale * LOAD_OUTRO_TIME_SCALE
-    } else {
-        time_scale
-    };
-    paragon_core::gui::system::movie_record_step_dt(dt, scale)
-}
-
 /// The drive's place in each window input stream.
 #[derive(Default)]
 pub(super) struct Raw {
@@ -370,10 +357,12 @@ fn drive_movies(
             t.drag.settle(front);
         }
     }
-    // The loading task is the loading screen up, from the load's start until its outro begins.
+    // The loading task is the loading screen up while the engine is still in `GameMode::Loading`. Once loading
+    // finishes and the load screen is only waiting out `CALM_FRAMES` behind the opaque `load_town` cover, HUD and
+    // cutscene movies wake up and settle (minimap texture swap, letterbox bars) before the cover lifts.
     let loading_task = {
         let t = tree.lock();
-        t.loading_up && !t.loading_outro
+        t.loading_up && !t.loading_outro && t.game_mode == paragon_core::gui::GameMode::Loading
     };
     let resized = &mut keep.resized;
     resized.clear();
@@ -447,8 +436,8 @@ fn drive_movies(
             if runs {
                 let _span = bevy::log::info_span!("gui tick").entered();
                 // The movie's advance is the dt times its time scale (`MovieRecord::Step`'s `FMUL` of +0x30,
-                // 0x0051AE26), accelerated during `load_town`'s Outro fade.
-                let scaled = movie_step_dt(&movie.name, movie.outro_played, dt, *movie.time_scale.lock().unwrap());
+                // 0x0051AE26).
+                let scaled = paragon_core::gui::system::movie_record_step_dt(dt, *movie.time_scale.lock().unwrap());
                 gui.tick(f64::from(scaled) * f64::from(paragon_core::ai::ai_slice::MS_PER_SECOND));
                 // The steps its `AdvanceFrame`s asked for (the view's `Advance`, 0x0051CD11), each by its own time.
                 std::mem::swap(&mut keep.advances, &mut *movie.advances.lock().unwrap());
@@ -827,16 +816,9 @@ mod mouse {
 
 #[cfg(test)]
 mod tests {
-    use super::{LOAD_OUTRO_TIME_SCALE, movie_step_dt, update_hud_kept_across_transition};
+    use super::update_hud_kept_across_transition;
     use paragon_core::gui::GameMode;
     use paragon_core::gui::mode_effects::LoadKind;
-
-    #[test]
-    fn load_town_outro_steps_at_accelerated_speed_only_during_outro() {
-        assert!((movie_step_dt("load_town", false, 0.016, 1.0) - 0.016).abs() < 1e-6);
-        assert!((movie_step_dt("load_town", true, 0.016, 1.0) - 0.016 * LOAD_OUTRO_TIME_SCALE).abs() < 1e-6);
-        assert!((movie_step_dt("savescreen", true, 0.016, 1.0) - 0.016).abs() < 1e-6);
-    }
 
     #[test]
     fn hud_is_kept_across_area_transition_phases_and_closed_for_game_loads() {
