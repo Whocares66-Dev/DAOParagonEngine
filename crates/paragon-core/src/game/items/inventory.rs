@@ -32,7 +32,7 @@ pub use loadout::load_items_from_template;
 pub(crate) use loadout::{add_listed, load_equip_item_list, read_entry_fields};
 pub(crate) use material::{notify_holder, set_material};
 pub(crate) use query::{
-    backpack_then_plot, count_of, held, held_by_tag, held_by_tag_in, is_placeable, location_items, possessor, stored_in,
+    backpack_then_plot, count_of, held, held_by_tag, is_placeable, location_items, possessor, stored_in,
 };
 pub(crate) use removal::{
     consume_one, for_script_destroy_object, for_script_remove_items_by_tag, remove_and_destroy, remove_by_tag,

@@ -122,13 +122,6 @@ pub(crate) fn held_by_tag(world: &World, o: u32, tag: &str) -> Vec<u32> {
         .collect()
 }
 
-/// The items with a tag an object holds, by `GET_ITEMS_OPTION_*`.
-pub(crate) fn held_by_tag_in(world: &World, o: u32, tag: &str, option: i32) -> Vec<u32> {
-    held_iter(world, o, option)
-        .filter(|&i| world.get(i).is_some_and(|i| i.tag.eq_ignore_ascii_case(tag)))
-        .collect()
-}
-
 pub(crate) fn is_placeable(world: &World, o: u32) -> bool {
     world.get(o).is_some_and(|o| o.kind == ObjectType::Placeable)
 }

@@ -6,9 +6,8 @@
 use std::sync::Arc;
 
 use super::{
-    ACTIVE, AMMO, BOOTS, Bench, CHEST, CHOOSE, DAGGER_BASE, DESTROYED, EQUIP, IN_PACK, LEFT, MAIN, MEMBER, NO_ITEM,
-    NO_SLOT, OFF_HAND, OUTSIDER, SAVED_GROUP, SET_0, SET_1, SLAB_BASE, STOWED, TwoSets, UNEQUIP, WORN, entry, saved,
-    two_sets,
+    ACTIVE, AMMO, BOOTS, Bench, CHEST, CHOOSE, DAGGER_BASE, EQUIP, IN_PACK, MAIN, MEMBER, NO_ITEM, NO_SLOT, OFF_HAND,
+    OUTSIDER, SAVED_GROUP, SET_0, SET_1, SLAB_BASE, STOWED, TwoSets, UNEQUIP, WORN, entry, saved, two_sets,
 };
 use crate::game::items::saved::{Holding, SavedItem};
 use crate::game::items::{
@@ -776,18 +775,17 @@ fn the_first_item_of_a_tag_is_found_in_the_backpack_then_the_live_slots_then_eac
     assert_eq!(first(&mut b), [O(packed)], "the backpack before the equipment");
 }
 
-/// When a script removes n items of a tag, the creature shall immediately take them from the backpack, then n less what
-/// it gave from the equipment. [`CCCreature::TakeItemsByTag` 0x006B3410, 0x006B34A7 and 0x006B34CF to 0x006B350F]
+/// The creature takes the equipment shortfall after the backpack and destroys both sets of matches.
+/// Vanilla `CCCreature::TakeItemsByTag` (0x006B3410) discards the backpack move on a shortfall (#534).
 #[test]
 fn a_removal_by_tag_asks_the_equipment_for_what_the_backpack_did_not_give() {
-    // Each row: how many are worn, how many are asked, whether the backpack's match is left held by no one (else
-    // destroyed), and how many worn are destroyed.
     let cases = [
-        ("the backpack fills the count", 1, 1, DESTROYED, 0),
-        ("one worn item makes up the count", 1, 2, LEFT, 1),
-        ("two worn, one of them taken", 2, 2, LEFT, 1),
+        ("the backpack fills the count", 1, 1, 0),
+        ("nothing worn and the backpack falls short", 0, 2, 0),
+        ("one worn item makes up the count", 1, 2, 1),
+        ("two worn, one of them taken", 2, 2, 1),
     ];
-    for (case, worn_count, asked, pack_left, worn_destroyed) in cases {
+    for (case, worn_count, asked, worn_destroyed) in cases {
         let mut b = Bench::new();
         let c = b.stranger();
         let tagged = |b: &mut Bench| {
@@ -814,7 +812,7 @@ fn a_removal_by_tag_asks_the_equipment_for_what_the_backpack_did_not_give() {
         b.call(c, REMOVE_ITEMS_BY_TAG, &[O(c), S(Arc::from("x")), I(asked)]);
         b.w.destroy_due();
         assert!(!b.w.backpack(c).contains(&packed), "{case}: taken out of the backpack");
-        assert_eq!(b.w.get(packed).is_some(), pack_left, "{case}");
+        assert!(b.w.get(packed).is_none(), "{case}: backpack match destroyed");
         assert_eq!(
             worn.iter().filter(|&&i| b.w.get(i).is_none()).count(),
             worn_destroyed,

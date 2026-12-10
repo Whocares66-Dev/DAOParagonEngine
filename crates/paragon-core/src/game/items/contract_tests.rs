@@ -72,14 +72,6 @@
 //!     not"; a template never repeats a property id, so the asking-side rule is reachable only by scripted
 //!     AddItemProperty. Not put exactly: the exe's walk (each of the asking item's ids looked up at its first place in
 //!     the other's list) is a statement about a function, not a behaviour at a boundary.
-//! N2. `Inventory::RemoveByTag` 0x00740430 and `CCCreature::TakeItemsByTag` 0x006B3410 leave items in a state no script
-//!     expects: with the backpack short of the count the backpack's matches are taken out of the pack and destroyed by
-//!     no one (they exist, held by no one), and only the equipment's move is destroyed; the plot items are asked for
-//!     the whole count again, not the remainder. The requirements state it
-//!     (`remove_items_by_tag_asks_the_equipment_only_for_what_the_backpack_lacks`,
-//!     `remove_items_by_tag_asks_the_plot_items_for_the_whole_count_when_the_backpack_is_short`), as the exe does and
-//!     Paragon matches; it looks like a vanilla bug (a leaked item) and is a candidate for an issue (vanilla-bugs
-//!     rule), not for a change of the requirement. Both tests cite this number in their docs.
 //! N3. The at-once delivery of INVENTORY_REMOVED/INVENTORY_ADDED under the flag 0x400 is asserted for the owner's
 //!     script hearing it inside the call; the old tests also asserted what the handler then counts (the item gone at a
 //!     departure, 0x007633D0 before 0x007633D8). The area's recorder ("rec") prints the event's numbers and the active

@@ -73,27 +73,25 @@ pub(crate) fn take_count(game: &mut Game<'_>, item: u32, n: i32) -> Option<(Opti
     Some((Some(item), stack))
 }
 
-/// `ItemLocation::RemoveByTag` (0x00761B30) over one list's items of the tag (`items`, in the list's order): each taken
-/// for what is left of the count ([`take_count`], `ItemLocation::Remove` 0x007619E0) and counted where it was taken
-/// (`m.success`), the walk ending once the count is taken (0x00761BFD). A count of -1 is all (0x00761B9D): each item
-/// whole, as the count left, 0x7FFFFFFF, asks for it; any other count not above 0 takes nothing. Answers the move: the
-/// items taken, the count taken (+0x34) and whether it succeeded, all asked or the count taken exactly. Left: for all,
-/// the exe counts an infinite item as 0x7FFFFFFF where this counts its stack; only a creature's compare with -1 reads
-/// that count, and only two such items could wrap it.
-pub(crate) fn remove_by_tag(game: &mut Game<'_>, items: &[u32], count: i32) -> (Vec<u32>, i32, bool) {
-    let all = count == -1;
-    let (mut moved, mut taken) = (Vec::new(), 0);
+/// Apply `ItemLocation::RemoveByTag` (0x00761B30) to matching items in removal order. Return the
+/// detached IDs and the remaining count. A count of -1 removes whole items, and other nonpositive
+/// counts remove nothing.
+pub(crate) fn remove_by_tag(game: &mut Game<'_>, items: &[u32], mut remaining: i32) -> (Vec<u32>, i32) {
+    let all = remaining == -1;
+    let mut moved = Vec::new();
     for &item in items {
-        if !all && taken >= count {
+        if !all && remaining <= 0 {
             break;
         }
-        let Some((Some(out), n)) = take_count(game, item, if all { -1 } else { count - taken }) else {
+        let Some((Some(out), n)) = take_count(game, item, remaining) else {
             continue;
         };
         moved.push(out);
-        taken += n;
+        if !all {
+            remaining -= n;
+        }
     }
-    (moved, taken, all || taken == count)
+    (moved, remaining)
 }
 
 /// `ScriptBackend::ForScript_RemoveItemsByTag` (0x007621E0): the items of a move (its list at +0x24..+0x28, already out

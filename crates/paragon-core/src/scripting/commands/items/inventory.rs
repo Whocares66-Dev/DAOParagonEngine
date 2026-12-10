@@ -208,44 +208,23 @@ impl Functions<'_> {
         let tag = m.pop_string()?;
         // The count is popped for 3 or more arguments alone, else it stays -1, all (`CMP argc,3 / JL` at 0x00666161).
         let n = opt_int(m, args, 3, -1)?;
-        // The tag match is exact (`std::operator==` in `ItemLocation::RemoveByTag` 0x00761B30); `held_by_tag_in`
-        // ignores case.
-        let exact = |f: &Self, option| {
-            let mut items = crate::game::items::inventory::held_by_tag_in(f.game.world, o, &tag, option);
-            items.retain(|&i| f.game.world.get(i).is_some_and(|i| *i.tag == *tag));
-            items
-        };
-        let mut matches = exact(self, OPTION_BACKPACK); // the slot-8 call at 0x006661A1
-        let moved = if self.game.world.is_inventory(o) {
-            // `Inventory::RemoveByTag` (0x00740430), a creature's or the party's: the Backpack's (+0x8) first
-            // (0x007404A1); the PlotItems' (+0x18) where that one fell short or for all (0x007404A3..0x007404BE), asked
-            // the whole count again (0x007404CF), its items appended (0x007404ED) but not its count. The Money (+0x28)
-            // is never walked.
-            let mut plot = Vec::new();
-            matches.retain(|&i| match self.game.world.item(i).map(InventoryList::of) {
-                Some(InventoryList::Backpack) => true,
-                Some(InventoryList::Money) => false,
-                _ => {
-                    plot.push(i);
-                    false
-                }
-            });
-            let (mut moved, taken, success) = inventory::remove_by_tag(&mut self.game, &matches, n);
-            if !success || n == -1 {
-                moved.extend(crate::game::items::inventory::remove_by_tag(&mut self.game, &plot, n).0);
-            }
-            // `CCCreature::TakeItemsByTag` (0x006B3410): short of `n`, the equipment's move for the rest is answered in
-            // place of the Inventory's (0x006B34CF), whose items are out of their lists and destroyed by no one.
-            if self.is_creature(o) && taken < n {
-                let worn = exact(self, OPTION_EQUIPPED);
-                moved = crate::game::items::inventory::remove_by_tag(&mut self.game, &worn, n - taken).0;
-            }
-            moved
-        } else {
-            // A placeable's or a store's one list (`ItemPossessor::TakeItemsByTag` 0x00763070).
-            crate::game::items::inventory::remove_by_tag(&mut self.game, &matches, n).0
-        };
-        crate::game::items::inventory::for_script_remove_items_by_tag(&mut self.game, moved);
+        // ItemLocation::RemoveByTag (0x00761B30) compares tags exactly.
+        let matches_tag = |world: &World, id| world.get(id).is_some_and(|item| *item.tag == *tag);
+        // Vanilla Inventory::RemoveByTag (0x00740430) restarts the count at the plot list and omits
+        // plot removals from its total. Walk both lists with one remaining count.
+        let mut carried = inventory::location_items(self.game.world, o);
+        carried.retain(|&id| matches_tag(self.game.world, id));
+        let (mut moved, remaining) = inventory::remove_by_tag(&mut self.game, &carried, n);
+
+        // Vanilla CCCreature::TakeItemsByTag (0x006B3410) replaces the inventory move with the
+        // equipment move, leaking the detached inventory items. Keep every removed ID for destruction.
+        // Equipment is only searched for an outstanding positive count.
+        if remaining > 0 && self.is_creature(o) {
+            let mut worn = inventory::held(self.game.world, o, OPTION_EQUIPPED);
+            worn.retain(|&id| matches_tag(self.game.world, id));
+            moved.extend(inventory::remove_by_tag(&mut self.game, &worn, remaining).0);
+        }
+        inventory::for_script_remove_items_by_tag(&mut self.game, moved);
         Ok(())
     }
 

@@ -507,10 +507,11 @@ fn remove_item_leaves_what_is_no_item_and_made_ammunition() {
     assert_eq!((held(&g, chest), g.stack(arrows)), (vec![arrows], 5));
 }
 
-const BY_TAG: [(&str, &str, Option<i32>, usize); 6] = [
+const BY_TAG: [(&str, &str, Option<i32>, usize); 7] = [
     ("no count is all", "sword", None, 3),
     ("-1 is all", "sword", Some(-1), 3),
     ("a count of two", "sword", Some(2), 2),
+    ("a zero count", "sword", Some(0), 0),
     ("another negative count", "sword", Some(-2), 0),
     ("a tag of another case", "SWORD", Some(-1), 0),
     ("another tag", "bolts", Some(-1), 0),
@@ -551,12 +552,10 @@ fn remove_items_by_tag_on_a_non_possessor_removes_nothing() {
     assert!(!g.gone(sword));
 }
 
-/// When RemoveItemsByTag is run on a creature, the creature shall immediately ask its worn items of the tag only for
-/// the count the backpack lacks, none for no count. [`CCCreature::TakeItemsByTag` 0x006B3410 at 0x006B348B, 0x006B34A7]
-/// The short backpack's match left destroyed by no one is open item N2 (the head's open list), asserted as the exe does
-/// it.
+/// A positive count can take worn items to fill a shortfall. Every detached item is queued for
+/// destruction, including the inventory move discarded by vanilla at 0x006B34CF (#534).
 #[test]
-fn remove_items_by_tag_asks_the_equipment_only_for_what_the_backpack_lacks() {
+fn remove_items_by_tag_destroys_backpack_matches_and_only_the_requested_worn_matches() {
     let mut g = Bench::new();
     let c = g.stranger();
     let main = g.loose("sword");
@@ -571,12 +570,10 @@ fn remove_items_by_tag_asks_the_equipment_only_for_what_the_backpack_lacks() {
     );
     let packed = g.create("sword", c, 1);
     g.call(c, REMOVE_ITEMS_BY_TAG, &[O(c), s("sword"), I(2)]);
-    assert!(
-        !g.w.holdings(c).unwrap().inventory.contains(&packed) && !g.gone(packed),
-        "the short backpack's item is taken out and destroyed by no one"
-    );
-    let worn_destroyed = [main, off].iter().filter(|&&i| g.gone(i)).count();
-    assert_eq!(worn_destroyed, 1, "the equipment is asked for 2 - 1");
+    assert_eq!(due_at(&g.w, packed), Some(g.w.world_ms()));
+    g.w.destroy_due();
+    assert!(g.w.get(packed).is_none());
+    assert_eq!([main, off].iter().filter(|&&i| g.w.get(i).is_none()).count(), 1);
 }
 
 const WALKS: [(&str, i32, bool, bool); 2] = [
@@ -802,37 +799,45 @@ const OWNERS: [Owner; 2] = [
     Owner::new("the party", |g| g.w.party()),
 ];
 
-/// When RemoveItemsByTag with a count the backpack cannot fill is run on a creature or the party, the inventory shall
-/// immediately ask the plot items for the whole count again, not what is left. [`Inventory::RemoveByTag` 0x00740430 at
-/// 0x007404B9, 0x007404CF] The backpack's match taken out and left destroyed by no one (by the party's) is open item N2
-/// (the head's open list), asserted as the exe does it.
+/// The plot list gets the remaining count on both a creature and the party. Vanilla passes the
+/// full requested count to it at 0x007404CF (#534).
 #[test]
-fn remove_items_by_tag_asks_the_plot_items_for_the_whole_count_when_the_backpack_is_short() {
+fn remove_items_by_tag_splits_only_the_remainder_from_the_plot_stack() {
     for Owner { case, of } in OWNERS {
         let mut g = Bench::new();
         let holder = of(&mut g);
-        let party = holder == g.w.party();
-        let plain = put(&mut g, "sword", 1, holder);
         let plot = loose_stack(&mut g, "arrows", 5);
         g.data(plot).plot = true;
         g.w.get_mut(plot).unwrap().tag = "sword".into();
         assert!(moved(&mut g, plot, holder, NO_CAN_ADD | NO_EVENTS | NO_MERGE), "{case}");
+        let plain = put(&mut g, "sword", 1, holder);
         let caller = g.stranger();
         g.call(caller, REMOVE_ITEMS_BY_TAG, &[O(holder), s("sword"), I(3)]);
-        assert!(
-            !held(&g, holder).contains(&plain),
-            "{case}: the backpack's match is taken out"
-        );
-        assert_eq!(
-            g.gone(plain),
-            party,
-            "{case}: destroyed only where the move is handed on whole"
-        );
-        let plot_left = g.stack(plot);
-        assert_eq!(
-            plot_left, 2,
-            "{case}: three split off the plot stack, not the 2 that were left to ask"
-        );
+        g.w.destroy_due();
+        assert!(g.w.get(plain).is_none(), "{case}: the backpack match was destroyed");
+        assert_eq!(g.stack(plot), 3, "{case}: the plot stack supplied two");
         assert!(held(&g, holder).contains(&plot), "{case}");
+    }
+}
+
+/// Plot items count toward the equipment shortfall. If all three locations run short, every
+/// match is still destroyed.
+#[test]
+fn remove_items_by_tag_counts_plot_matches_before_equipment() {
+    for (count, worn_destroyed) in [(2, false), (3, true), (4, true)] {
+        let mut g = Bench::new();
+        let holder = g.stranger();
+        let worn = g.loose("sword");
+        assert!(g.equip_item(holder, worn, MAIN, -1));
+        let plain = g.create("sword", holder, 1);
+        let plot = g.loose("sword");
+        g.data(plot).plot = true;
+        assert!(moved(&mut g, plot, holder, NO_CAN_ADD | NO_EVENTS | NO_MERGE));
+
+        g.call(holder, REMOVE_ITEMS_BY_TAG, &[O(holder), s("sword"), I(count)]);
+        g.w.destroy_due();
+        assert!(g.w.get(plain).is_none(), "count {count}: backpack match");
+        assert!(g.w.get(plot).is_none(), "count {count}: plot match");
+        assert_eq!(g.w.get(worn).is_none(), worn_destroyed, "count {count}: worn match");
     }
 }
