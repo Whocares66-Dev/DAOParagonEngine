@@ -7,13 +7,11 @@ use super::{ScriptCache, with_world_functions};
 use crate::conversation::dialogue::talks::Talks;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use paragon_core::world::state::activity::Activity;
-use paragon_core::world::state::effects_holder::Effects;
+use paragon_core::world::ActiveModule;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object::place::Place;
 use paragon_core::world::state::object_table::Objects;
-use paragon_core::world::{ActiveHero, ActiveModule, ActiveParty};
 
 /// A read view of the party's data ([`Rules::party_state`]) and the components of objects found by ID. Object IDs
 /// follow the order of the object table, which every pass over the objects uses.
@@ -105,87 +103,6 @@ impl Rules<'_, '_> {
 /// Whether the app holds a rules' world (a test's app may have none).
 pub(crate) fn has_rules(world: &World) -> bool {
     world.contains_resource::<ActiveModule>()
-}
-
-/// The components through which a system has access to the rules' world, for the frame's order check
-/// (`frame::unordered_world_writers`): the active IDs, the clock and other resources (the plots, the
-/// party, the conversation's state, the deaths, the tracking, the interface, the world map, the game mode controller,
-/// the input, the frame effects, the save marks, the module's lists, the AI slice, the swing rows, the Chanter's board,
-/// the random streams, the layout's point, the cuts asked), the object table, the objects and the components that have
-/// left them (the effects, the place, the activity, the orders,
-/// the script state, the model state, the holdings, the standing, the abilities, the properties, the sub-action
-/// progress, the loaded shots, the movement records, a walked trigger's outline, the animation and scene records, the
-/// declared variables, a creature's throttle store); none before the rules' world is registered.
-pub(crate) fn rules_components(world: &World) -> Vec<bevy::ecs::component::ComponentId> {
-    [
-        world.component_id::<ActiveModule>(),
-        world.component_id::<ActiveHero>(),
-        world.component_id::<ActiveParty>(),
-        world.component_id::<paragon_core::world::state::timer::WorldClock>(),
-        world.component_id::<paragon_core::world::plots::Plots>(),
-        world.component_id::<paragon_core::game::party::PartyData>(),
-        world.component_id::<paragon_core::conversation::state::ConversationState>(),
-        world.component_id::<paragon_core::world::state::death_effect::Deaths>(),
-        world.component_id::<paragon_core::game::combat::perception::Tracking>(),
-        world.component_id::<paragon_core::world::state::script_variables::DeclaredVars>(),
-        world.component_id::<Objects>(),
-        world.component_id::<Object>(),
-        world.component_id::<Effects>(),
-        world.component_id::<Place>(),
-        world.component_id::<Activity>(),
-        world.component_id::<paragon_core::game::commands::queue::Orders>(),
-        world.component_id::<paragon_core::world::state::script_variables::ScriptState>(),
-        world.component_id::<ModelState>(),
-        world.component_id::<paragon_core::game::items::list_item_location::Holdings>(),
-        world.component_id::<paragon_core::world::state::standing::Standing>(),
-        world.component_id::<paragon_core::game::abilities::held::Abilities>(),
-        world.component_id::<paragon_core::world::properties::set::CreatureProperties>(),
-        world.component_id::<paragon_core::game::cast::SubActionProgress>(),
-        world.component_id::<paragon_core::game::end_shared::LoadedShots>(),
-        world.component_id::<paragon_core::game::combat::CreatureData>(),
-        world.component_id::<paragon_core::game::items::ItemData>(),
-        world.component_id::<paragon_core::game::effects::projectiles::Projectile>(),
-        world.component_id::<paragon_core::game::store::Store>(),
-        world.component_id::<paragon_core::game::combat::aoe::AoeData>(),
-        world.component_id::<paragon_core::world::objects::placeable::Placeable>(),
-        world.component_id::<paragon_core::world::objects::trigger::Trigger>(),
-        world.component_id::<paragon_core::world::objects::sound::Sound>(),
-        world.component_id::<paragon_core::world::objects::waypoint::Waypoint>(),
-        world.component_id::<paragon_core::world::state::movement_controller::Moving>(),
-        world.component_id::<paragon_core::world::state::movement_controller::MovementOff>(),
-        world.component_id::<paragon_core::world::state::movement_controller::MoveDirection>(),
-        world.component_id::<paragon_core::world::state::movement_controller::PathTarget>(),
-        world.component_id::<paragon_core::world::state::movement_controller::PathBlocker>(),
-        world.component_id::<paragon_core::game::end_shared::CommandEnds>(),
-        world.component_id::<paragon_core::world::objects::trigger::TriggerOutline>(),
-        world.component_id::<paragon_core::animation::sync_align::SyncAlign>(),
-        world.component_id::<paragon_core::animation::idle_twitch::TwitchCountdown>(),
-        world.component_id::<paragon_core::animation::idle_twitch::TwitchReset>(),
-        world.component_id::<paragon_core::animation::looking::LookAtWrites>(),
-        world.component_id::<paragon_core::animation::play::Requests>(),
-        world.component_id::<paragon_core::rendering::model_lod_level::ModelLevel>(),
-        world.component_id::<paragon_core::world::creature::minimap::MapIcon>(),
-        world.component_id::<paragon_core::game::creature_throttle::ThrottleStore>(),
-        world.component_id::<paragon_core::conversation::dialog_participant::Frozen>(),
-        world.component_id::<paragon_core::conversation::dialog_participant::SceneBound>(),
-        world.component_id::<paragon_core::gui::Interface>(),
-        world.component_id::<paragon_core::world::worldmap::WorldMap>(),
-        world.component_id::<paragon_core::game_modes::game_mode_controller::GameModeController>(),
-        world.component_id::<paragon_core::input::InputState>(),
-        world.component_id::<paragon_core::rendering::frame_effects::FrameEffects>(),
-        world.component_id::<paragon_core::save::marks::SaveMarks>(),
-        world.component_id::<paragon_core::world::area_list::ModuleLists>(),
-        world.component_id::<paragon_core::ai::ai_slice::SliceState>(),
-        world.component_id::<paragon_core::game::combat::attack::swing_row::CombatAnimPicker>(),
-        world.component_id::<paragon_core::game::combat::attack::combat_anim_table::DeathblowAnimTable>(),
-        world.component_id::<paragon_core::game::chanters::ChanterBoardKept>(),
-        world.component_id::<paragon_core::random::Randoms>(),
-        world.component_id::<paragon_core::game::performing::LayoutOrigin>(),
-        world.component_id::<paragon_core::game_modes::game_mode_controller::CutscenesAsked>(),
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
 }
 
 /// Core's world, read: for a system that takes `&World` and calls core's rules over it.

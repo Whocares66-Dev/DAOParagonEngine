@@ -9,6 +9,7 @@ use crate::scripting::value::OBJECT_INVALID;
 use crate::world::state::object::ObjectType;
 use crate::world::state::object_table::Objects;
 use crate::world::state::timer::WorldClock;
+use bevy_ecs::component::ComponentId;
 use resources::*;
 
 pub mod area;
@@ -224,6 +225,7 @@ impl std::fmt::Debug for World {
 }
 
 struct Concern {
+    component_id: fn(&bevy_ecs::world::World) -> Option<ComponentId>,
     install_or_move: fn(&mut bevy_ecs::world::World, Option<&mut World>),
     replace_on_unload: bool,
 }
@@ -234,6 +236,7 @@ impl Concern {
         R: bevy_ecs::resource::Resource<Mutability = bevy_ecs::component::Mutable> + Default,
     {
         Self {
+            component_id: bevy_ecs::world::World::component_id::<R>,
             install_or_move: install_or_move::<R>,
             replace_on_unload,
         }
@@ -333,6 +336,65 @@ impl World {
         // SAFETY: as in `from_ecs`: one layout, so the exclusive borrow of the Bevy world is the exclusive borrow of
         // this.
         unsafe { &mut *std::ptr::from_mut(ecs).cast::<Self>() }
+    }
+
+    /// The registered resources and object components through which systems access the rules' world.
+    /// The frame's order check uses these IDs after initializing the schedule, which may register types of its own.
+    pub fn rules_component_ids(ecs: &bevy_ecs::world::World) -> impl Iterator<Item = ComponentId> + '_ {
+        let concerns = CONCERNS.iter().filter_map(|concern| (concern.component_id)(ecs));
+        let other = [
+            // The object table, the clock and the host's handoffs have their own lifecycles.
+            ecs.component_id::<Objects>(),
+            ecs.component_id::<WorldClock>(),
+            ecs.component_id::<crate::app::host_orders::HostOrders>(),
+            ecs.component_id::<crate::gui::panels::item_list::NewlyAcquiredShown>(),
+            // The object entity's identity, state, kind parts and optional records.
+            ecs.component_id::<state::script_variables::DeclaredVars>(),
+            ecs.component_id::<state::object_table::ObjectId>(),
+            ecs.component_id::<state::object_table::Kind>(),
+            ecs.component_id::<state::object::Object>(),
+            ecs.component_id::<state::effects_holder::Effects>(),
+            ecs.component_id::<state::object::place::Place>(),
+            ecs.component_id::<state::activity::Activity>(),
+            ecs.component_id::<crate::game::commands::queue::Orders>(),
+            ecs.component_id::<state::script_variables::ScriptState>(),
+            ecs.component_id::<state::object::model_state::ModelState>(),
+            ecs.component_id::<crate::game::items::list_item_location::Holdings>(),
+            ecs.component_id::<state::standing::Standing>(),
+            ecs.component_id::<crate::game::abilities::held::Abilities>(),
+            ecs.component_id::<properties::set::CreatureProperties>(),
+            ecs.component_id::<crate::game::cast::SubActionProgress>(),
+            ecs.component_id::<crate::game::end_shared::LoadedShots>(),
+            ecs.component_id::<crate::game::combat::CreatureData>(),
+            ecs.component_id::<crate::game::items::ItemData>(),
+            ecs.component_id::<crate::game::effects::projectiles::Projectile>(),
+            ecs.component_id::<crate::game::store::Store>(),
+            ecs.component_id::<crate::game::combat::aoe::AoeData>(),
+            ecs.component_id::<objects::placeable::Placeable>(),
+            ecs.component_id::<objects::trigger::Trigger>(),
+            ecs.component_id::<objects::sound::Sound>(),
+            ecs.component_id::<objects::waypoint::Waypoint>(),
+            ecs.component_id::<state::movement_controller::Moving>(),
+            ecs.component_id::<state::movement_controller::MovementOff>(),
+            ecs.component_id::<state::movement_controller::MoveDirection>(),
+            ecs.component_id::<state::movement_controller::PathTarget>(),
+            ecs.component_id::<state::movement_controller::PathBlocker>(),
+            ecs.component_id::<crate::game::end_shared::CommandEnds>(),
+            ecs.component_id::<objects::trigger::TriggerOutline>(),
+            ecs.component_id::<crate::animation::sync_align::SyncAlign>(),
+            ecs.component_id::<crate::animation::idle_twitch::TwitchCountdown>(),
+            ecs.component_id::<crate::animation::idle_twitch::TwitchReset>(),
+            ecs.component_id::<crate::animation::looking::LookAtWrites>(),
+            ecs.component_id::<crate::animation::play::Requests>(),
+            ecs.component_id::<crate::rendering::model_lod_level::ModelLevel>(),
+            ecs.component_id::<creature::minimap::MapIcon>(),
+            ecs.component_id::<crate::game::creature_throttle::ThrottleStore>(),
+            ecs.component_id::<crate::conversation::dialog_participant::Frozen>(),
+            ecs.component_id::<crate::conversation::dialog_participant::SceneBound>(),
+            ecs.component_id::<crate::animation::playing::PlayingRows>(),
+            ecs.component_id::<crate::audio::movement_sound_state::MovementSoundState>(),
+        ];
+        concerns.chain(other.into_iter().flatten())
     }
 
     /// Makes the rules' world in `ecs`: its object table, state and clock, then its module, the party and the hero, as
@@ -584,6 +646,17 @@ mod tests {
     struct HostOwn;
     #[derive(bevy_ecs::component::Component)]
     struct Drawing;
+
+    #[test]
+    fn every_installed_concern_has_a_rules_component_id() {
+        let world = World::default();
+        let ecs = world.ecs();
+        let ids: std::collections::HashSet<_> = World::rules_component_ids(ecs).collect();
+        for concern in CONCERNS {
+            let id = (concern.component_id)(ecs).expect("installed concern");
+            assert!(ids.contains(&id), "missing {:?}", ecs.components().get_info(id));
+        }
+    }
 
     /// When a world made beside (the campaign's at a host's start, a test's) is moved into the host's Bevy world, the
     /// rules' world there shall be the one made: its objects under their ids, its state and its random streams whole,

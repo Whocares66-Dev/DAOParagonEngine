@@ -12,41 +12,11 @@ pub fn unordered_world_writers(
     world: &mut World,
     label: impl bevy::ecs::schedule::ScheduleLabel,
 ) -> Vec<(String, String)> {
-    use paragon_core::world::resources::*;
-
     world.schedule_scope(label, |world, schedule| {
         if let Err(error) = schedule.initialize(world) {
             panic!("the schedule does not build: {error}");
         }
-        let mut rules = crate::scripting::rules::rules_components(world);
-        rules.extend(
-            [
-                world.component_id::<ClipEvents>(),
-                world.component_id::<SyncRequests>(),
-                world.component_id::<CombatBody>(),
-                world.component_id::<AreaObjects>(),
-                world.component_id::<EventQueue>(),
-                world.component_id::<CommandSequence>(),
-                world.component_id::<DialogDeactivated>(),
-                world.component_id::<VisibleOrder>(),
-                world.component_id::<EventListeners>(),
-                world.component_id::<PlotDepth>(),
-                world.component_id::<PropertyDefinitions>(),
-                world.component_id::<PartyProperties>(),
-                world.component_id::<ReleasedWalkers>(),
-                world.component_id::<OwedUpdates>(),
-                world.component_id::<BarkClears>(),
-                world.component_id::<CreaturePools>(),
-                world.component_id::<AreaListIndex>(),
-                world.component_id::<ModulePackages>(),
-                world.component_id::<InventoryFlags>(),
-                world.component_id::<ScriptDelivery>(),
-                world.component_id::<WorldNotes>(),
-                world.component_id::<PendingGameLoad>(),
-            ]
-            .into_iter()
-            .flatten(),
-        );
+        let rules: Vec<_> = paragon_core::world::World::rules_component_ids(world).collect();
         if rules.is_empty() {
             return Vec::new();
         }

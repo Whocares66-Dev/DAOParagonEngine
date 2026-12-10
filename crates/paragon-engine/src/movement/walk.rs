@@ -49,7 +49,8 @@ impl Plugin for WalkPlugin {
                 Update,
                 (
                     toggle_overlay,
-                    overlay_cells.pipe(refresh_overlay),
+                    // Show the grid after the world's door, placeable and trap updates.
+                    overlay_cells.pipe(refresh_overlay).after(crate::frame::WorldPassSet),
                     // The click's move order (`HandleMessage_MoveCharacterToLocationMessage` 0x0070C9A0 ->
                     // `GameModeExplore::MoveTo` 0x0070BE80 -> `PlayerSteering::MoveToPoint` 0x00764020) is sent in
                     // `DispatchInput` (0x00412EB0: `Messages::Send` 0x004D20C0 calls the handler at once, the input

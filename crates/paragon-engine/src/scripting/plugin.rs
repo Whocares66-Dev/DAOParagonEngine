@@ -201,7 +201,10 @@ impl Plugin for ScriptPlugin {
             .add_systems(
                 Update,
                 (
-                    test_move,
+                    // PARAGON_MOVE queues its order for the next frame's head.
+                    test_move
+                        .after(crate::frame::WorldPassSet)
+                        .before(crate::frame::ModeUpdateSet),
                     new_game.run_if(chargen::new_game_due),
                     active_wanted.pipe(show_active).in_set(ShowActiveSet),
                     // The pause's speed is drawn as the pause becomes the main clip (0x0069B478), the animation's.
@@ -233,7 +236,8 @@ impl Plugin for ScriptPlugin {
                         .after(crate::camera::CameraUpdateSet),
                     scene_model::scene_states.pipe(scene_model::scene_model),
                     #[cfg(feature = "gui")]
-                    tutorial_option,
+                    // Read back the training seen this frame and hand the option to the next world pass.
+                    tutorial_option.in_set(crate::frame::InterfaceUpdateSet),
                 ),
             )
             // A destroyed object's drawing goes at the end of the frame of its destroy, before a transition's or a

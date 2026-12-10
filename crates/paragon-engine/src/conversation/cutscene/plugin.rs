@@ -86,12 +86,18 @@ impl Plugin for CutscenePlugin {
             // `GameModeController::Update` (0x00641F90) makes them in three places: `SwitchMode` (the dialogue's
             // `Leave` and `Enter`, 0x006910D0, 0x0068FE40) first, `World_Update`'s commands (a script's participant
             // removed), then the mode's own update (`ShowLine`, an abort, the end: 0x0068DDD0). So the clips are played
-            // at the end of each of the three places, the first before the client pass.
+            // at the end of each of the three places, the first before the client pass and the update releases
+            // before the interface sees the frame.
             .add_systems(
                 Update,
                 (
-                    settle.after(crate::scripting::world_pass::world_frame).before(load),
-                    settle.after(crate::conversation::dialogue::DialogueSystems),
+                    settle
+                        .after(crate::scripting::world_pass::world_frame)
+                        .before(load)
+                        .before(crate::frame::ModeUpdateSet),
+                    settle
+                        .after(crate::conversation::dialogue::DialogueSystems)
+                        .before(crate::frame::InterfaceUpdateSet),
                 ),
             )
             .add_systems(
