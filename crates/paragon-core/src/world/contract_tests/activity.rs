@@ -152,8 +152,10 @@ struct Vfx {
 }
 
 /// When SetObjectActive is given an animation and a visual effect row, the object shall immediately add a type-4 visual
-/// effect of the row, created by itself, for the clip's whole ms. [`SETOBJECTACTIVE` 0x006618B0: the animation's test
-/// at 0x00661B52, 0x00661B42..0x00661BD6; `GetLengthMs` 0x00A38F0B]
+/// effect of the row, created by itself, for the clip's whole ms, and create its visual for both activation and
+/// deactivation (#524: fixing vanilla `SETOBJECTACTIVE` 0x006618B0 setting `deactivationPending` before `AddEffect`,
+/// which suppressed the deactivation visual in `EffectsManager::ApplyEffect` 0x007A0E30). [`SETOBJECTACTIVE`
+/// 0x006618B0: the animation's test at 0x00661B52, 0x00661B42..0x00661BD6; `GetLengthMs` 0x00A38F0B]
 #[test]
 fn set_object_active_plays_the_visual_effect_for_the_clips_length() {
     #[rustfmt::skip]
@@ -175,7 +177,109 @@ fn set_object_active_plays_the_visual_effect_for_the_clips_length() {
             .into_iter()
             .collect();
         assert_eq!(effects, expected, "{}", row.name);
+        let shown = w.visuals().shown();
+        if row.effect_ms.is_some() {
+            let effect = w.effects(c).unwrap().valid().next().expect("visual effect listed");
+            assert!(effect.visual.is_made(), "{}: visual made", row.name);
+            assert_eq!(effect.shown_row(), Some(VFX), "{}: visual row", row.name);
+            assert_eq!(shown, [(c, effect.id, VFX)], "{}: host told to show", row.name);
+        } else {
+            assert!(shown.is_empty(), "{}: no visual shown", row.name);
+        }
     }
+}
+
+/// When SetObjectActive(obj, FALSE, anim, vfx) runs on an active object, its deactivation visual shall be made and
+/// shown to the host while the object is marked deactivating, and finishing the clip shall cleanly deactivate the
+/// object and stop the visual (#524).
+#[test]
+fn set_object_active_deactivation_visual_plays_and_finishes_deactivating() {
+    use crate::animation::clip_end::{AnimationDone, EndedClip, clip_done};
+    use crate::animation::clip_set::Sampling;
+
+    let (mut w, area) = world();
+    let c = creature(&mut w, area, "c", Vec3::ZERO);
+    set_object_active(&mut w, c, false, WISPS, VFX);
+
+    // Visual is created and shown to host, and the object is pending deactivation and non-interactive.
+    let id = w.effects(c).unwrap().valid().next().expect("vfx listed").id;
+    assert_eq!(w.visuals().shown(), [(c, id, VFX)], "deactivation visual shown");
+    assert_eq!(
+        activity(&w, c),
+        (true, true, false),
+        "active, deactivating, non-interactive"
+    );
+    assert_eq!(commands(&w, c), [(PLAY_ANIMATION, true)]);
+
+    // A second deactivation call while already deactivating is a no-op (IsActive() is false).
+    w.visuals_mut().forget_shown();
+    set_object_active(&mut w, c, false, WISPS, VFX);
+    assert!(w.visuals().shown().is_empty(), "duplicate deactivation ignored");
+    assert_eq!(effects_of(&w, c).len(), 1);
+
+    // Completing the deactivation clip deactivates the object and stops its visual cleanly.
+    let done = clip_done(
+        &mut functions(&mut w).game,
+        c,
+        EndedClip {
+            row: WISPS,
+            looping: false,
+            sampling: Sampling::Normal,
+        },
+        WISPS,
+    );
+    assert_eq!(done, AnimationDone::Deactivated);
+    assert_eq!(activity(&w, c), (false, false, false), "deactivated cleanly");
+    assert!(
+        w.visuals().stops().contains(&(c, id, false)),
+        "deactivation visual stopped: {:?}",
+        w.visuals().stops()
+    );
+    assert!(!w.effects(c).unwrap().valid().next().unwrap().visual.is_made());
+}
+
+/// While a deactivation clip runs, the deactivation visual effect ages for the clip's duration and expires cleanly,
+/// so reactivating the object later does not replay the vanish visual (#524).
+#[test]
+fn set_object_active_deactivation_visual_expires_over_clip_length() {
+    use crate::animation::clip_end::{AnimationDone, EndedClip, clip_done};
+    use crate::animation::clip_set::Sampling;
+
+    let (mut w, area) = world();
+    let c = creature(&mut w, area, "c", Vec3::ZERO);
+    w.clock_mut().now = 10.0;
+    crate::game::effects::age::age_effects(&mut functions(&mut w).game, c);
+
+    set_object_active(&mut w, c, false, WISPS, VFX);
+    let id = w.effects(c).unwrap().valid().next().expect("vfx listed").id;
+    assert_eq!(w.visuals().shown(), [(c, id, VFX)]);
+
+    // First update starts the visual effect; advancing by the clip's length (3.3 s >= 3299 ms) expires it.
+    crate::game::effects::age::age_effects(&mut functions(&mut w).game, c);
+    assert_eq!(effects_of(&w, c).len(), 1, "still active while clip plays");
+    w.clock_mut().now = 13.3;
+    crate::game::effects::age::age_effects(&mut functions(&mut w).game, c);
+    assert!(effects_of(&w, c).is_empty(), "expired at clip end");
+    assert!(w.visuals().stops().contains(&(c, id, false)));
+
+    let done = clip_done(
+        &mut functions(&mut w).game,
+        c,
+        EndedClip {
+            row: WISPS,
+            looping: false,
+            sampling: Sampling::Normal,
+        },
+        WISPS,
+    );
+    assert_eq!(done, AnimationDone::Deactivated);
+    assert_eq!(activity(&w, c), (false, false, false));
+
+    // Reactivating later without a VFX shows nothing stale.
+    w.visuals_mut().forget_shown();
+    set_object_active(&mut w, c, true, 0, 0);
+    assert!(activity(&w, c).0);
+    assert!(w.visuals().shown().is_empty(), "no stale vanish VFX replayed");
 }
 
 /// When a script asks SetObjectActive, the object shall pop the object, bActive, nAnimation and nVFX and push nothing;

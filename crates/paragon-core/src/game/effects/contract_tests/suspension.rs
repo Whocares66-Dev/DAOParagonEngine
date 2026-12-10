@@ -641,9 +641,9 @@ fn applying_again_quietly_makes_the_visuals_again_with_no_event() {
     );
 }
 
-/// If an engine-type effect is applied to an inactive holder, then the effects holder shall list it and run its
-/// handler only when the holder's effects are applied again. [`ApplyEffect` 0x007A0E30: the handler only if slot 27
-/// answers active]
+/// If an engine-type effect is applied to an inactive or already-deactivating holder, then the effects holder shall
+/// list it and run its handler only when the holder's effects are applied again. [`ApplyEffect` 0x007A0E30: the
+/// handler only if slot 27 answers active]
 #[test]
 fn an_engine_effect_on_an_inactive_holder_waits_for_its_effects_applied_again() {
     let (mut w, c) = holder("");
@@ -656,6 +656,24 @@ fn an_engine_effect_on_an_inactive_holder_waits_for_its_effects_applied_again() 
     assert!(speed.is_none_or(|by| by == 1.0), "its handler has not run: {speed:?}");
     w.set_active(c, true);
     assert_eq!(speed_of(&w, c), Some(1.5), "run once active");
+
+    // An already-deactivating holder (active == true, deactivating == true) also answers IsActive() == false, so
+    // subsequent engine effects still wait rather than running immediately.
+    let (mut w, c) = holder("");
+    w.activity_mut(c).unwrap().deactivating = true;
+    let e = made(&mut w, None, c, TYPE_MOVEMENT_RATE);
+    let e = set(&mut w, c, SET_EFFECT_ENGINE_FLOAT, e, 1, Value::Float(1.5));
+    apply(&mut w, None, c, c, e, DURATION_PERMANENT, 0.0);
+    assert_eq!(
+        listed(&w, c),
+        [(TYPE_MOVEMENT_RATE, false)],
+        "deactivating: listed, valid"
+    );
+    let speed = speed_of(&w, c);
+    assert!(
+        speed.is_none_or(|by| by == 1.0),
+        "deactivating: its handler has not run: {speed:?}"
+    );
 }
 
 /// When a holder's effects are applied again, the effects holder shall never start a temporary effect's time again,

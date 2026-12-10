@@ -3,9 +3,8 @@
 //! the creature's animation events) handing an effect to a holder through the area's ordinary apply ([`super::life`]).
 
 use super::visuals::{HELD, HELD_MARK, VFX_ROW, VisualOrder};
-use super::{DURATION_INSTANT, DURATION_TEMPORARY, EffectData, TYPE_VISUAL_EFFECT};
+use super::{DURATION_INSTANT, DURATION_TEMPORARY, TYPE_VISUAL_EFFECT};
 use crate::game::Game;
-use crate::game::data_arrays::{DataArrays, Lists};
 use crate::world::World;
 use crate::world::game::Data;
 
@@ -62,8 +61,9 @@ pub fn remove_mod_visual_effect(game: &mut Game<'_>, target: u32, vfx_row: i32, 
     });
 }
 
-/// A visual effect the engine applies itself to an object, its own creator: a type-4 effect of the duration type and
-/// milliseconds given, its script int 0 the visual's row (`SetObjectActive`'s, 0x006618B0 at 0x00661B7A to 0x00661BCB).
+/// A visual effect the engine applies itself to an object, its own creator: a type-4 effect (`CGameEffect(4)`
+/// 0x00A652A0, taking the next effect id) of the duration type and milliseconds given, its script int 0 the visual's
+/// row (`SetObjectActive`'s, 0x006618B0 at 0x00661B7A to 0x00661BCB).
 pub(crate) fn apply_visual_effect(
     game: &mut Game<'_>,
     target: u32,
@@ -72,18 +72,11 @@ pub(crate) fn apply_visual_effect(
     duration_ms: i32,
     ability: i32,
 ) {
-    let e = EffectData {
-        kind: TYPE_VISUAL_EFFECT,
-        creator: target,
-        ability,
-        duration_type,
-        duration_ms,
-        script: DataArrays::from(Lists {
-            ints: vec![row],
-            ..Lists::default()
-        }),
-        ..EffectData::default()
-    };
+    let mut e = super::record::new_effect(game.world, game.tables, TYPE_VISUAL_EFFECT, target);
+    e.ability = ability;
+    e.duration_type = duration_type;
+    e.duration_ms = duration_ms;
+    e.script.set(VFX_ROW, row);
     super::life::apply_effect_on_object(game, target, e);
 }
 

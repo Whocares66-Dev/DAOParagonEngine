@@ -98,10 +98,10 @@ impl Functions<'_> {
                 return Ok(());
             }
             if animated {
-                // A command of type 0xE (PlayAnimation) with the animation, static, queued at the front; the
-                // pending-deactivation byte +0x421 set and the object made non-interactive (0x00661AA8). The
-                // object goes inactive when that command ends (`PlayAnimationEnd` 0x00746E80 calls slot 0x140(0)
-                // once +0x421 was set: `World::command_ended`).
+                // A command of type 0xE (PlayAnimation) with the animation, static, queued at the front, and the object
+                // made non-interactive (0x00661AA8). The pending-deactivation byte +0x421 is set below, after the
+                // deactivation visual effect is applied, and the object goes inactive when that command ends
+                // (`PlayAnimationEnd` 0x00746E80 calls slot 0x140(0) once +0x421 was set: `World::command_ended`).
                 let play = crate::game::commands::CommandData {
                     kind: crate::game::commands::PLAY_ANIMATION,
                     ints: vec![animation],
@@ -110,9 +110,6 @@ impl Functions<'_> {
                 };
                 // QueueCommand(play, 1, -1) called at 0x00661B16
                 queue::queue_new_command(&mut self.game, o, play, -1, true);
-                if let Some(x) = self.game.world.activity_mut(o) {
-                    x.deactivating = true;
-                }
                 shimmer::set_object_interactive(&mut self.game, o, false); // SetObjectInteractive(0), 0x0069BA70
             } else {
                 // A creature in the active party is not deactivated: CCCreature's SetActive(false) (0x006B5D90) only
@@ -125,12 +122,26 @@ impl Functions<'_> {
         // (0x00661B42): a type-4 effect for the clip's whole milliseconds (duration type 2, the ms into +0x2C at
         // 0x00661BC2), its creator the object itself (0x0079F410 at 0x00661BCB), on the object. Paragon needs the
         // clip's length from the host's tables; without it none is made.
+        //
+        // Fix for vanilla `ScriptCommand::SETACTIVE` (0x006618B0, #524): the exe sets `deactivationPending = 1`
+        // (+0x421, 0x00661B1F) before calling `AddEffect` (0x00661BD6), causing `EffectsManager::ApplyEffect`
+        // (0x007A0E30) to see `CCObject::IsActive()` (0x00699FA0: `active && !pending`) return false and skip
+        // `ApplyVisualEffect` (0x007A00A0), suppressing the deactivation VFX requested by shipped scripts (e.g.
+        // `cir300pt_fade_*.ncs`, `cir300cr_sloth_fight.ncs`). Applying the visual while the object is still active,
+        // then marking `deactivating = true`, plays the deactivation visual while keeping general inactive-holder
+        // rules in `game::effects::life::application` intact.
         if vfx != 0
             && animated
             && let Some(ms) = length_ms
         {
             // Duration type 2, 0x00661B99 in 0x006618B0, the effect type 4 made at 0x00661B7A.
             engine_adds::apply_visual_effect(&mut self.game, o, vfx, 2, ms, 0); // 0x006618B0: 0x00661B7A
+        }
+        if !active
+            && animated
+            && let Some(x) = self.game.world.activity_mut(o)
+        {
+            x.deactivating = true;
         }
         Ok(())
     }
