@@ -176,7 +176,9 @@ impl Loader<'_> {
         }
         let shared = self.install.kept(|| {
             MaterialObjectCache(std::sync::Mutex::new(
-                paragon_assets::cache::LruCache::with_max_entries(MAX_CACHED_MATERIAL_OBJECTS),
+                paragon_assets::cache::LruCache::with_max_entries(paragon_assets::cache::ram_scaled_entries(
+                    MAX_CACHED_MATERIAL_OBJECTS,
+                )),
             ))
         });
         if let Some(hit) = shared.0.lock().ok().and_then(|mut c| c.get(key).cloned()) {

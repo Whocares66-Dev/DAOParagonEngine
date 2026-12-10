@@ -234,8 +234,10 @@ pub fn parts(event: &EventRef, values: &[(&str, f32)]) -> Vec<Part> {
 /// Largest decoded PCM wave kept in [`SoundBank::small`] (512 KiB: short SFX/footsteps/UI clicks stay cached, while
 /// multi-second ambient loops are dropped once their playing voices end).
 const MAX_CACHED_WAVE_BYTES: usize = 512 * 1024;
-/// Total decoded PCM bytes kept across [`SoundBank::small`].
-const MAX_SMALL_CACHE_BYTES: usize = 16 * 1024 * 1024;
+/// Total decoded PCM bytes kept across [`SoundBank::small`], scaled with system RAM (`ram / 512`, `16 MiB – 128 MiB`).
+const MIN_SMALL_CACHE_BYTES: usize = 16 * 1024 * 1024;
+const DEFAULT_SMALL_CACHE_BYTES: usize = 32 * 1024 * 1024;
+const MAX_SMALL_CACHE_BYTES: usize = 128 * 1024 * 1024;
 
 /// The install's sound files and what was read of them.
 pub struct SoundBank {
@@ -260,7 +262,12 @@ impl SoundBank {
             banks: Mutex::default(),
             small: Mutex::new(paragon_assets::cache::LruCache::with_budget(
                 usize::MAX,
-                MAX_SMALL_CACHE_BYTES,
+                paragon_assets::cache::ram_budget(
+                    512,
+                    MIN_SMALL_CACHE_BYTES,
+                    DEFAULT_SMALL_CACHE_BYTES,
+                    MAX_SMALL_CACHE_BYTES,
+                ),
             )),
         }
     }

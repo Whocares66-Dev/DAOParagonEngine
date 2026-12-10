@@ -2,13 +2,13 @@
 //! shared by everything that plays it or asks its length.
 
 use paragon_assets::Clip;
-use paragon_assets::cache::LruCache;
+use paragon_assets::cache::{LruCache, ram_budget};
 use std::sync::{Arc, Mutex, OnceLock};
 
-/// Maximum decoded clip bytes retained across area transitions.
-const MAX_CLIP_CACHE_BYTES: usize = 16 * 1024 * 1024;
-/// Maximum total cache entries (including missing-clip errors) retained.
-const MAX_CLIP_CACHE_ENTRIES: usize = 512;
+/// Decoded clip cache bounds: scales with system RAM (`ram / 256`, clamped to `16 MiB – 256 MiB`).
+const MIN_CLIP_CACHE_BYTES: usize = 16 * 1024 * 1024;
+const DEFAULT_CLIP_CACHE_BYTES: usize = 32 * 1024 * 1024;
+const MAX_CLIP_CACHE_BYTES: usize = 256 * 1024 * 1024;
 
 fn clip_bytes(clip: &Clip) -> usize {
     std::mem::size_of::<Clip>()
@@ -28,7 +28,15 @@ fn clip_bytes(clip: &Clip) -> usize {
 pub fn read_clip(install: &paragon_assets::Index, name: &str) -> paragon_assets::Result<Arc<Clip>> {
     static CLIPS: OnceLock<Mutex<LruCache<String, paragon_assets::Result<Arc<Clip>>>>> = OnceLock::new();
     let key = name.to_ascii_lowercase();
-    let clips = CLIPS.get_or_init(|| Mutex::new(LruCache::with_budget(MAX_CLIP_CACHE_ENTRIES, MAX_CLIP_CACHE_BYTES)));
+    let clips = CLIPS.get_or_init(|| {
+        let budget = ram_budget(
+            256,
+            MIN_CLIP_CACHE_BYTES,
+            DEFAULT_CLIP_CACHE_BYTES,
+            MAX_CLIP_CACHE_BYTES,
+        );
+        Mutex::new(LruCache::with_budget(usize::MAX, budget))
+    });
     if let Some(found) = clips.lock().ok().and_then(|mut c| c.get(&key).cloned()) {
         return found;
     }

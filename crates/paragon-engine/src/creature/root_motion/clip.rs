@@ -29,7 +29,11 @@ pub fn gad(install: &Index, clip_file: &str) -> Option<Arc<Gad>> {
     } else {
         Cow::Borrowed(stem)
     };
-    let gads = GADS.get_or_init(|| Mutex::new(LruCache::with_max_entries(MAX_GADS)));
+    let gads = GADS.get_or_init(|| {
+        Mutex::new(LruCache::with_max_entries(paragon_assets::cache::ram_scaled_entries(
+            MAX_GADS,
+        )))
+    });
     if let Some(gad) = gads.lock().ok().and_then(|mut map| map.get(stem.as_ref()).cloned()) {
         return gad;
     }

@@ -159,17 +159,25 @@ struct ModelCache(std::sync::Mutex<paragon_assets::cache::LruCache<String, Made<
 /// Bounded cross-load cache of parsed `.msh` meshes attached to an [`Index`].
 struct MeshCache(std::sync::Mutex<paragon_assets::cache::LruCache<String, Made<Arc<paragon_assets::Mesh>>>>);
 
-const MAX_CACHED_MODELS: usize = 384;
-const MAX_CACHED_MODEL_BYTES: usize = 16 * 1024 * 1024;
-const MAX_CACHED_MESHES: usize = 256;
-const MAX_CACHED_MESH_BYTES: usize = 24 * 1024 * 1024;
+const MIN_MODEL_CACHE_BYTES: usize = 16 * 1024 * 1024;
+const DEFAULT_MODEL_CACHE_BYTES: usize = 32 * 1024 * 1024;
+const MAX_MODEL_CACHE_BYTES: usize = 256 * 1024 * 1024;
+const MIN_MESH_CACHE_BYTES: usize = 24 * 1024 * 1024;
+const DEFAULT_MESH_CACHE_BYTES: usize = 48 * 1024 * 1024;
+const MAX_MESH_CACHE_BYTES: usize = 512 * 1024 * 1024;
 
-/// A model file (`<key>.mmh`) read and parsed, backed by a bounded per-install LRU cache.
+/// A model file (`<key>.mmh`) read and parsed, backed by a RAM-scaled per-install LRU cache.
 pub(super) fn read_model(install: &Index, key: &str) -> Made<Arc<Model>> {
     let cache = install.kept(|| {
+        let budget = paragon_assets::cache::ram_budget(
+            384,
+            MIN_MODEL_CACHE_BYTES,
+            DEFAULT_MODEL_CACHE_BYTES,
+            MAX_MODEL_CACHE_BYTES,
+        );
         ModelCache(std::sync::Mutex::new(paragon_assets::cache::LruCache::with_budget(
-            MAX_CACHED_MODELS,
-            MAX_CACHED_MODEL_BYTES,
+            usize::MAX,
+            budget,
         )))
     });
     if let Some(hit) = cache.0.lock().ok().and_then(|mut c| c.get(key).cloned()) {
@@ -188,12 +196,18 @@ pub(super) fn read_model(install: &Index, key: &str) -> Made<Arc<Model>> {
     made
 }
 
-/// A mesh file (its key ends in `.msh`) read and parsed, backed by a bounded per-install LRU cache.
+/// A mesh file (its key ends in `.msh`) read and parsed, backed by a RAM-scaled per-install LRU cache.
 pub(super) fn read_mesh(install: &Index, key: &str) -> Made<Arc<paragon_assets::Mesh>> {
     let cache = install.kept(|| {
+        let budget = paragon_assets::cache::ram_budget(
+            256,
+            MIN_MESH_CACHE_BYTES,
+            DEFAULT_MESH_CACHE_BYTES,
+            MAX_MESH_CACHE_BYTES,
+        );
         MeshCache(std::sync::Mutex::new(paragon_assets::cache::LruCache::with_budget(
-            MAX_CACHED_MESHES,
-            MAX_CACHED_MESH_BYTES,
+            usize::MAX,
+            budget,
         )))
     });
     if let Some(hit) = cache.0.lock().ok().and_then(|mut c| c.get(key).cloned()) {

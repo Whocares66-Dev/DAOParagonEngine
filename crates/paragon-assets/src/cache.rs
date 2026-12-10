@@ -3,6 +3,118 @@
 use std::borrow::Borrow;
 use std::collections::HashMap;
 use std::hash::Hash;
+use std::sync::OnceLock;
+
+/// Total physical system RAM in bytes, queried once per process from the OS.
+pub fn system_ram_bytes() -> Option<u64> {
+    static RAM: OnceLock<Option<u64>> = OnceLock::new();
+    *RAM.get_or_init(detect_system_ram_bytes)
+}
+
+#[cfg(target_os = "macos")]
+fn detect_system_ram_bytes() -> Option<u64> {
+    unsafe extern "C" {
+        fn sysctlbyname(
+            name: *const std::ffi::c_char,
+            oldp: *mut std::ffi::c_void,
+            oldlenp: *mut usize,
+            newp: *const std::ffi::c_void,
+            newlen: usize,
+        ) -> std::ffi::c_int;
+    }
+    let mut memsize: u64 = 0;
+    let mut size = std::mem::size_of::<u64>();
+    // SAFETY: `memsize` is a valid 8-byte buffer and `"hw.memsize"` is NUL-terminated.
+    let ok = unsafe {
+        sysctlbyname(
+            c"hw.memsize".as_ptr(),
+            (&raw mut memsize).cast(),
+            &raw mut size,
+            std::ptr::null(),
+            0,
+        )
+    };
+    (ok == 0 && memsize > 0).then_some(memsize)
+}
+
+#[cfg(target_os = "windows")]
+fn detect_system_ram_bytes() -> Option<u64> {
+    #[repr(C)]
+    struct MemoryStatusEx {
+        dw_length: u32,
+        dw_memory_load: u32,
+        ull_total_phys: u64,
+        ull_avail_phys: u64,
+        ull_total_page_file: u64,
+        ull_avail_page_file: u64,
+        ull_total_virtual: u64,
+        ull_avail_virtual: u64,
+        ull_avail_extended_virtual: u64,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GlobalMemoryStatusEx(lp_buffer: *mut MemoryStatusEx) -> i32;
+    }
+    let mut status = MemoryStatusEx {
+        dw_length: std::mem::size_of::<MemoryStatusEx>() as u32,
+        dw_memory_load: 0,
+        ull_total_phys: 0,
+        ull_avail_phys: 0,
+        ull_total_page_file: 0,
+        ull_avail_page_file: 0,
+        ull_total_virtual: 0,
+        ull_avail_virtual: 0,
+        ull_avail_extended_virtual: 0,
+    };
+    // SAFETY: `status.dw_length` is initialized to the exact struct size expected by `GlobalMemoryStatusEx`.
+    let ok = unsafe { GlobalMemoryStatusEx(&raw mut status) };
+    (ok != 0 && status.ull_total_phys > 0).then_some(status.ull_total_phys)
+}
+
+#[cfg(target_os = "linux")]
+fn detect_system_ram_bytes() -> Option<u64> {
+    let meminfo = std::fs::read_to_string("/proc/meminfo").ok()?;
+    for line in meminfo.lines() {
+        if let Some(rest) = line.strip_prefix("MemTotal:") {
+            let kb: u64 = rest.split_whitespace().next()?.parse().ok()?;
+            return (kb > 0).then_some(kb.saturating_mul(1024));
+        }
+    }
+    None
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+fn detect_system_ram_bytes() -> Option<u64> {
+    None
+}
+
+/// Computes a byte budget as `bytes / divisor` clamped to `[min_bytes, max_bytes]`, falling back to `default_bytes`
+/// when total memory is unknown.
+pub fn scaled_budget(
+    total_bytes: Option<u64>,
+    divisor: u64,
+    min_bytes: usize,
+    default_bytes: usize,
+    max_bytes: usize,
+) -> usize {
+    let Some(total) = total_bytes.filter(|&v| v > 0) else {
+        return default_bytes;
+    };
+    let scaled = usize::try_from(total / divisor.max(1)).unwrap_or(max_bytes);
+    scaled.clamp(min_bytes, max_bytes)
+}
+
+/// Computes a CPU cache byte budget scaled from system RAM (`ram / divisor`, clamped to `[min_bytes, max_bytes]`).
+pub fn ram_budget(divisor: u64, min_bytes: usize, default_bytes: usize, max_bytes: usize) -> usize {
+    scaled_budget(system_ram_bytes(), divisor, min_bytes, default_bytes, max_bytes)
+}
+
+/// Scales a base entry limit by `1x..=8x` relative to an 8 GiB baseline system.
+pub fn ram_scaled_entries(base_entries: usize) -> usize {
+    const BASELINE_RAM: u64 = 8 * 1024 * 1024 * 1024;
+    let mult = system_ram_bytes().map_or(1, |ram| (ram / BASELINE_RAM).clamp(1, 8)) as usize;
+    base_entries.saturating_mul(mult)
+}
 
 struct Entry<V> {
     value: V,
@@ -141,5 +253,22 @@ mod tests {
         assert!(cache.bytes() <= 2000);
         assert_eq!(cache.get(&2), None);
         assert_eq!(cache.get(&3), Some(&"three"));
+    }
+
+    #[test]
+    fn scaled_budget_scales_with_memory_and_clamps() {
+        use super::scaled_budget;
+        const MIB: usize = 1024 * 1024;
+        const GIB: u64 = 1024 * 1024 * 1024;
+        assert_eq!(scaled_budget(None, 4, 256 * MIB, 512 * MIB, 8192 * MIB), 512 * MIB);
+        assert_eq!(scaled_budget(Some(GIB), 4, 256 * MIB, 512 * MIB, 8192 * MIB), 256 * MIB);
+        assert_eq!(
+            scaled_budget(Some(24 * GIB), 4, 256 * MIB, 512 * MIB, 8192 * MIB),
+            6144 * MIB
+        );
+        assert_eq!(
+            scaled_budget(Some(64 * GIB), 4, 256 * MIB, 512 * MIB, 8192 * MIB),
+            8192 * MIB
+        );
     }
 }

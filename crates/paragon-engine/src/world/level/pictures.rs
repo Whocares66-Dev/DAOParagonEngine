@@ -39,48 +39,45 @@ pub(crate) fn slot_is_color_texture(slot: &str) -> bool {
 }
 
 const MIN_TEXTURE_CACHE_BYTES: usize = 256 * 1024 * 1024;
-const DEFAULT_TEXTURE_CACHE_BYTES: usize = 512 * 1024 * 1024;
-const MAX_TEXTURE_CACHE_BYTES: usize = 2 * 1024 * 1024 * 1024;
+const DEFAULT_TEXTURE_CACHE_BYTES: usize = 1024 * 1024 * 1024;
+const MAX_TEXTURE_CACHE_BYTES: usize = 8 * 1024 * 1024 * 1024;
 
-/// Computes the GPU texture cache budget from detected VRAM / unified memory bytes:
-/// 12.5% of VRAM clamped to `[256 MiB, 2 GiB]` (e.g. 4 GiB → 512 MiB, 8 GiB → 1 GiB, 24 GiB → 2 GiB),
-/// or `512 MiB` if VRAM cannot be queried.
-fn budget_for_vram(vram_bytes: Option<u64>) -> usize {
-    let Some(vram) = vram_bytes.filter(|&v| v > 0) else {
-        return DEFAULT_TEXTURE_CACHE_BYTES;
+/// Whether the queried graphics memory is dedicated discrete VRAM (can use 25% of it) or unified system RAM shared
+/// with CPU/OS (use 12.5% of it).
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GpuMemory {
+    Dedicated(u64),
+    Unified(u64),
+}
+
+/// Computes the GPU texture cache budget from detected GPU memory:
+/// - Dedicated VRAM: `25%` (`vram / 4`), e.g. 4 GiB → 1 GiB, 8 GiB → 2 GiB, 24 GiB → 6 GiB, 32+ GiB → 8 GiB.
+/// - Unified RAM: `12.5%` (`ram / 8`), e.g. 8 GiB → 1 GiB, 16 GiB → 2 GiB, 64 GiB → 8 GiB.
+///
+/// Clamped to `[256 MiB, 8 GiB]`, falling back to `1 GiB` if memory cannot be queried.
+fn budget_for_gpu_memory(memory: Option<GpuMemory>) -> usize {
+    let (bytes, divisor) = match memory {
+        Some(GpuMemory::Dedicated(v)) => (Some(v), 4),
+        Some(GpuMemory::Unified(v)) => (Some(v), 8),
+        None => (None, 4),
     };
-    let scaled = usize::try_from(vram / 8).unwrap_or(MAX_TEXTURE_CACHE_BYTES);
-    scaled.clamp(MIN_TEXTURE_CACHE_BYTES, MAX_TEXTURE_CACHE_BYTES)
+    paragon_assets::cache::scaled_budget(
+        bytes,
+        divisor,
+        MIN_TEXTURE_CACHE_BYTES,
+        DEFAULT_TEXTURE_CACHE_BYTES,
+        MAX_TEXTURE_CACHE_BYTES,
+    )
 }
 
 #[cfg(target_os = "macos")]
-fn detected_vram_bytes() -> Option<u64> {
-    unsafe extern "C" {
-        fn sysctlbyname(
-            name: *const std::ffi::c_char,
-            oldp: *mut std::ffi::c_void,
-            oldlenp: *mut usize,
-            newp: *const std::ffi::c_void,
-            newlen: usize,
-        ) -> std::ffi::c_int;
-    }
-    let mut memsize: u64 = 0;
-    let mut size = std::mem::size_of::<u64>();
-    // SAFETY: `memsize` is a valid 8-byte buffer and `"hw.memsize"` is NUL-terminated.
-    let ok = unsafe {
-        sysctlbyname(
-            c"hw.memsize".as_ptr(),
-            (&raw mut memsize).cast(),
-            &raw mut size,
-            std::ptr::null(),
-            0,
-        )
-    };
-    (ok == 0 && memsize > 0).then_some(memsize)
+fn detected_gpu_memory() -> Option<GpuMemory> {
+    paragon_assets::cache::system_ram_bytes().map(GpuMemory::Unified)
 }
 
 #[cfg(target_os = "windows")]
-fn detected_vram_bytes() -> Option<u64> {
+fn detected_gpu_memory() -> Option<GpuMemory> {
     use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1};
     // SAFETY: Standard DXGI factory creation and adapter enumeration on Windows.
     let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1().ok()? };
@@ -98,16 +95,17 @@ fn detected_vram_bytes() -> Option<u64> {
         best_dedicated = best_dedicated.max(desc.DedicatedVideoMemory as u64);
         best_shared = best_shared.max(desc.SharedSystemMemory as u64);
     }
-    let bytes = if best_dedicated > 0 {
-        best_dedicated
+    if best_dedicated > 0 {
+        Some(GpuMemory::Dedicated(best_dedicated))
+    } else if best_shared > 0 {
+        Some(GpuMemory::Unified(best_shared))
     } else {
-        best_shared
-    };
-    (bytes > 0).then_some(bytes)
+        paragon_assets::cache::system_ram_bytes().map(GpuMemory::Unified)
+    }
 }
 
 #[cfg(target_os = "linux")]
-fn detected_vram_bytes() -> Option<u64> {
+fn detected_gpu_memory() -> Option<GpuMemory> {
     let mut best: u64 = 0;
     if let Ok(entries) = std::fs::read_dir("/sys/class/drm") {
         for entry in entries.flatten() {
@@ -120,21 +118,14 @@ fn detected_vram_bytes() -> Option<u64> {
         }
     }
     if best > 0 {
-        return Some(best);
+        return Some(GpuMemory::Dedicated(best));
     }
-    let meminfo = std::fs::read_to_string("/proc/meminfo").ok()?;
-    for line in meminfo.lines() {
-        if let Some(rest) = line.strip_prefix("MemTotal:") {
-            let kb: u64 = rest.split_whitespace().next()?.parse().ok()?;
-            return Some(kb.saturating_mul(1024));
-        }
-    }
-    None
+    paragon_assets::cache::system_ram_bytes().map(GpuMemory::Unified)
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-fn detected_vram_bytes() -> Option<u64> {
-    None
+fn detected_gpu_memory() -> Option<GpuMemory> {
+    paragon_assets::cache::system_ram_bytes().map(GpuMemory::Unified)
 }
 
 fn texture_cache_budget_bytes() -> usize {
@@ -143,7 +134,7 @@ fn texture_cache_budget_bytes() -> usize {
     {
         return mb.saturating_mul(1024 * 1024);
     }
-    budget_for_vram(detected_vram_bytes())
+    budget_for_gpu_memory(detected_gpu_memory())
 }
 
 /// Cache key for immutable level/figure textures retained across area loads.
@@ -687,15 +678,17 @@ mod tests {
 
     #[test]
     fn texture_cache_budget_scales_with_vram_and_clamps() {
-        use super::budget_for_vram;
+        use super::{GpuMemory, budget_for_gpu_memory};
         const MIB: usize = 1024 * 1024;
         const GIB: u64 = 1024 * 1024 * 1024;
-        assert_eq!(budget_for_vram(None), 512 * MIB);
-        assert_eq!(budget_for_vram(Some(GIB)), 256 * MIB);
-        assert_eq!(budget_for_vram(Some(4 * GIB)), 512 * MIB);
-        assert_eq!(budget_for_vram(Some(8 * GIB)), 1024 * MIB);
-        assert_eq!(budget_for_vram(Some(24 * GIB)), 2048 * MIB);
-        assert_eq!(budget_for_vram(Some(64 * GIB)), 2048 * MIB);
+        assert_eq!(budget_for_gpu_memory(None), 1024 * MIB);
+        assert_eq!(budget_for_gpu_memory(Some(GpuMemory::Dedicated(GIB))), 256 * MIB);
+        assert_eq!(budget_for_gpu_memory(Some(GpuMemory::Dedicated(4 * GIB))), 1024 * MIB);
+        assert_eq!(budget_for_gpu_memory(Some(GpuMemory::Dedicated(8 * GIB))), 2048 * MIB);
+        assert_eq!(budget_for_gpu_memory(Some(GpuMemory::Dedicated(24 * GIB))), 6144 * MIB);
+        assert_eq!(budget_for_gpu_memory(Some(GpuMemory::Dedicated(48 * GIB))), 8192 * MIB);
+        assert_eq!(budget_for_gpu_memory(Some(GpuMemory::Unified(8 * GIB))), 1024 * MIB);
+        assert_eq!(budget_for_gpu_memory(Some(GpuMemory::Unified(64 * GIB))), 8192 * MIB);
     }
 
     #[test]

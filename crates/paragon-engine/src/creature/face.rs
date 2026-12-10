@@ -233,7 +233,11 @@ fn cached<T: Clone>(
     max_entries: usize,
     read: impl FnOnce() -> Option<T>,
 ) -> Option<T> {
-    let store = cache.get_or_init(|| Mutex::new(paragon_assets::cache::LruCache::with_max_entries(max_entries)));
+    let store = cache.get_or_init(|| {
+        Mutex::new(paragon_assets::cache::LruCache::with_max_entries(
+            paragon_assets::cache::ram_scaled_entries(max_entries),
+        ))
+    });
     let key = if name.bytes().any(|b| b.is_ascii_uppercase()) {
         std::borrow::Cow::Owned(name.to_ascii_lowercase())
     } else {
