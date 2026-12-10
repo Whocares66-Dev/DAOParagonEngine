@@ -215,10 +215,11 @@ impl Draw {
         Self { blend, ..self }
     }
 
-    /// The `AlphaMode` Bevy chooses the render phase by: blended where the state blends, else opaque. A test is the
-    /// shader's, not an `AlphaMode::Mask`.
+    /// The `AlphaMode` Bevy chooses the render phase by: blended where the state blends or does not write depth/color
+    /// (keeping non-depth-writing passes out of `DepthPrepass`), else opaque. A shader-specific alpha test overrides
+    /// `Material::alpha_mode` with `AlphaMode::Mask` when it provides a discarding prepass fragment shader.
     pub fn alpha_mode(&self) -> AlphaMode {
-        if self.blend.is_some() {
+        if self.blend.is_some() || !self.depth_write || self.color_write_mask == 0 {
             AlphaMode::Blend
         } else {
             AlphaMode::Opaque

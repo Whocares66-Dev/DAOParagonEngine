@@ -7,9 +7,9 @@
 //! 2. [`light_figures`]: each Object of a figure a camera sees (the body, a held weapon: [`FigureObject`]) is chosen
 //!    for once, as one body (an Object with a mesh of class `character` has one light state, 0x00568590), from its
 //!    world bounding sphere, its figure's room and light subset; its point lights, sun and probe go into its meshes' materials;
-//! 3. [`light_level_meshes`]: while the level has dynamic lights (an effect's), each level mesh a camera sees has its
-//!    dynamic group chosen, and its dynamic register written into its [`StaticInstances`](crate::render::material::static_mesh::StaticInstances)
-//!    row;
+//! 3. [`light_level_meshes`]: collects all active dynamic point lights (`LevelDynamic` and `FigureDynamic`, such as
+//!    spells and weapon effects) into the shared [`DynamicLights`](crate::render::material::static_mesh::DynamicLights)
+//!    buffer evaluated per-pixel across static meshes, terrain, and trees;
 //! 4. [`flicker_statics`]: each flickering lamp updates its shared entry in the scene light buffer.
 
 use crate::render::frame_space::srgb_to_linear_rgb;
@@ -17,7 +17,6 @@ use crate::vector::ToCore;
 use crate::world::level::lights::LevelLights;
 use bevy::prelude::*;
 use paragon_core::rendering::lights::LightId;
-use paragon_core::rendering::lights::state::LightState;
 
 mod figures;
 mod level;
@@ -40,10 +39,6 @@ pub struct FigureLit {
     probe: Option<LightId>,
     probe_fade: Option<f32>,
 }
-
-/// A level mesh's light state, kept while effects' lights may reach it.
-#[derive(Component, Default)]
-pub struct LevelLit(LightState);
 
 /// Authored RGB decoded into linear light, preserving signed values for lights and VFX uniforms.
 pub(crate) fn uniform_rgb(rgb: Vec3) -> Vec3 {

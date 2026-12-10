@@ -1,9 +1,7 @@
 use super::figures::{AMBIENT_W, fill_figures, light_figures};
-use super::level::dynamic_register;
 use super::*;
 use crate::render::material::character::{DaoCharacter, DaoCharacterParams};
 use crate::render::render_path::{PathMaterials, Vanilla};
-use crate::vector::ToGlam;
 use crate::world::level::lights::LevelLamp;
 use crate::world::level::{LevelRoot, hero::Player};
 use paragon_core::rendering::lights::manager::{Flicker, LightManager};
@@ -188,38 +186,6 @@ fn figure_sun_share_multiplies_the_draw_space_colour() {
     assert_eq!(draw.sun.colour, expected.to_array());
 }
 
-#[test]
-fn level_dynamic_register_matches_the_first_held_point_through_its_fade() {
-    use paragon_core::rendering::lights::manager::ListKind;
-
-    let first = LevelLamp {
-        is_static: false,
-        ..lamp(1.0)
-    };
-    let mut lights = LevelLights::of_lamps(vec![first], Vec::new(), 3);
-    let manager = &mut lights.scene.manager;
-    let first_id = manager.list(ListKind::LevelDynamic)[0];
-    let root = GlobalTransform::from_translation(Vec3::new(2.0, 3.0, 4.0));
-    let body = Body {
-        centre: Vec3::ZERO.core(),
-        radius: 0.0,
-        room: None,
-    };
-    let mut state = LightState::default();
-    for (shown, dt) in [(true, 0.0), (false, 0.0), (false, 0.125), (false, 0.25)] {
-        manager.light_mut(first_id).unwrap().shown = shown;
-        manager.choose_for_level(&mut state, &body, None, true, false, dt);
-        let full = draw_registers(&state, manager, manager.sun().level_colour);
-        let expected = full.dynamic.first().map(|lit| {
-            [
-                root.transform_point(lit.place.glam()).extend(lit.reach),
-                Vec4::from_array(lit.colour),
-            ]
-        });
-        assert_eq!(dynamic_register(&state, manager, &root), expected);
-    }
-}
-
 /// `DrawVisible` (0x0045BDB0, 0x0045BE65): only a figure a camera draws is chosen for, in the very frame it comes
 /// into view (its first choice at once, in full); one out of view keeps what it held, its fades not run.
 #[test]
@@ -378,22 +344,44 @@ fn unchanged_figure_lighting_leaves_the_material_store_clean() {
 }
 
 #[test]
-fn level_dynamic_light_updates_static_instance_without_cloning_or_swapping_material() {
-    use crate::render::material::static_mesh::{DaoStatic, DaoStaticParams, StaticInstance, StaticInstances};
+fn level_dynamic_lights_collect_level_and_figure_lights_without_mutating_materials() {
+    use crate::render::material::static_mesh::{DaoStatic, DaoStaticParams, DynamicLights, SceneLight};
     use crate::render::state::Draw;
-    use bevy::camera::primitives::Aabb;
-    use bevy::mesh::MeshTag;
-    use paragon_core::rendering::lights::manager::ListKind;
+    use paragon_core::rendering::lights::manager::{ListKind, NewLight};
+    use paragon_core::rendering::lights::node::{Domain, LightKind, PointLight, SceneLight as CoreLight};
 
     let mut app = App::new();
-    let dynamic = LevelLamp {
+    let level_dynamic = LevelLamp {
         is_static: false,
         ..lamp(1.0)
     };
+    let mut level_lights = LevelLights::of_lamps(vec![level_dynamic], Vec::new(), 3);
+    let figure_ids = level_lights.scene.manager.add_model([NewLight {
+        light: CoreLight {
+            id: 0,
+            domain: Domain::Figures,
+            kind: LightKind::Point(PointLight {
+                colour: [0.5, 1.0, 2.0, 1.0],
+                radius: 6.0,
+                intensity: 1.0,
+                flicker: 1.0,
+                version: 0,
+                is_static: false,
+            }),
+            place: Vec3::new(-2.0, 1.5, 3.0).core(),
+            room: None,
+            priority: false,
+            occludable: false,
+            tint: paragon_core::rendering::lights::node::NO_TINT,
+            shown: true,
+        },
+        flicker: Flicker::default(),
+    }]);
+    let figure_id = figure_ids[0];
     app.init_resource::<Time>()
         .init_resource::<Assets<DaoStatic>>()
-        .init_resource::<StaticInstances>()
-        .insert_resource(LevelLights::of_lamps(vec![dynamic], Vec::new(), 3))
+        .init_resource::<DynamicLights>()
+        .insert_resource(level_lights)
         .add_systems(Update, (prepare_lights, light_level_meshes).chain());
     app.world_mut().spawn((LevelRoot, GlobalTransform::default()));
 
@@ -409,20 +397,7 @@ fn level_dynamic_light_updates_static_instance_without_cloning_or_swapping_mater
         relief_map: default(),
         state: Draw::opaque(),
     });
-    let tag = app
-        .world_mut()
-        .resource_mut::<StaticInstances>()
-        .add_indexed(StaticInstance::default(), []);
-    let mesh = app
-        .world_mut()
-        .spawn((
-            MeshMaterial3d(shared.clone()),
-            MeshTag::with_type::<StaticInstance>(tag),
-            GlobalTransform::default(),
-            Aabb::from_min_max(Vec3::NEG_ONE, Vec3::ONE),
-            ViewVisibility::VISIBLE,
-        ))
-        .id();
+    let mesh = app.world_mut().spawn(MeshMaterial3d(shared.clone())).id();
     let materials_tick = app.world().resource_ref::<Assets<DaoStatic>>().last_changed();
 
     frame(&mut app, 0.0);
@@ -437,30 +412,35 @@ fn level_dynamic_light_updates_static_instance_without_cloning_or_swapping_mater
         shared,
         "dynamic lighting must keep the shared DaoStatic handle intact",
     );
-    let lit = app.world().resource::<StaticInstances>().dynamic_light(tag);
-    assert_eq!(lit[0], Vec4::new(1.0, 0.0, 0.0, 10.0));
-    assert_eq!(lit[1].truncate(), uniform_rgb(Vec3::splat(3.0)));
+    assert_eq!(
+        app.world().resource::<DynamicLights>().lights(),
+        &[
+            SceneLight {
+                pos_reach: Vec4::new(1.0, 0.0, 0.0, 10.0),
+                color: uniform_rgb(Vec3::splat(3.0)).extend(1.0),
+            },
+            SceneLight {
+                pos_reach: Vec4::new(-2.0, 1.5, 3.0, 6.0),
+                color: uniform_rgb(Vec3::new(0.5, 1.0, 2.0)).extend(1.0),
+            },
+        ],
+    );
 
-    let id = app
+    let level_id = app
         .world()
         .resource::<LevelLights>()
         .scene
         .manager
         .list(ListKind::LevelDynamic)[0];
-    app.world_mut()
-        .resource_mut::<LevelLights>()
-        .scene
-        .manager
-        .light_mut(id)
-        .unwrap()
-        .shown = false;
-    // One frame begins the fade-out, the next advances past its duration and drops the held light.
+    {
+        let manager = &mut app.world_mut().resource_mut::<LevelLights>().scene.manager;
+        manager.light_mut(level_id).unwrap().shown = false;
+        manager.light_mut(figure_id).unwrap().shown = false;
+    }
     frame(&mut app, 0.0);
-    frame(&mut app, 1.0);
-    assert_eq!(
-        app.world().resource::<StaticInstances>().dynamic_light(tag),
-        [Vec4::ZERO; 2],
-        "clearing a departed dynamic light zeroes the StaticInstance slot",
+    assert!(
+        app.world().resource::<DynamicLights>().lights().is_empty(),
+        "hiding dynamic lights clears the shared DynamicLights buffer",
     );
     assert_eq!(app.world().resource::<Assets<DaoStatic>>().len(), 1);
 }

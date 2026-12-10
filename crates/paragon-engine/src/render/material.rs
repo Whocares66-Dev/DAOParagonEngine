@@ -11,7 +11,8 @@ use crate::render::material::character::{
 use crate::render::material::effects::{DaoVfx, DaoVfxMesh};
 use crate::render::material::sky::{DaoClouds, DaoSky};
 use crate::render::material::static_mesh::{
-    SceneLights, StaticInstances, upload_static_lighting, write_scene_lights, write_static_instances,
+    DynamicLights, SceneLights, StaticInstances, upload_static_lighting, write_dynamic_lights, write_scene_lights,
+    write_static_instances,
 };
 use crate::render::material::terrain::{DaoTerrain, DaoVista};
 use crate::render::material::tree::DaoTree;
@@ -126,6 +127,7 @@ impl Plugin for DaoMaterialPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "shaders/dao_common.wesl");
         embedded_asset!(app, "shaders/dao_static.wesl");
+        embedded_asset!(app, "shaders/dao_static_prepass.wesl");
         embedded_asset!(app, "shaders/dao_character.wesl");
         embedded_asset!(app, "shaders/dao_terrain.wesl");
         embedded_asset!(app, "shaders/dao_sky.wesl");
@@ -139,6 +141,7 @@ impl Plugin for DaoMaterialPlugin {
         embedded_asset!(app, "shaders/dao_tree.wesl");
         app.init_resource::<StaticInstances>()
             .init_resource::<SceneLights>()
+            .init_resource::<DynamicLights>()
             .init_resource::<CharacterLights>();
         app.add_plugins((
             MaterialPlugin::<DaoStatic>::default(),
@@ -176,7 +179,12 @@ impl Plugin for DaoMaterialPlugin {
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
             render.add_systems(
                 ExtractSchedule,
-                (write_static_instances, write_scene_lights, write_character_lights),
+                (
+                    write_static_instances,
+                    write_scene_lights,
+                    write_dynamic_lights,
+                    write_character_lights,
+                ),
             );
         }
     }
@@ -492,17 +500,32 @@ fn fragment() -> @location(0) vec4<f32> {
                 };"#,
             ),
             (
+                "embedded://bevy_pbr/prepass/io.wesl",
+                r#"struct VertexOutput {
+                    @builtin(position) position: vec4<f32>,
+                    @location(0) uv: vec2<f32>,
+                    @location(2) world_normal: vec3<f32>,
+                    @location(4) world_position: vec4<f32>,
+                    @location(6) unclipped_depth: f32,
+                };
+                struct FragmentOutput {
+                    @location(0) normal: vec4<f32>,
+                };"#,
+            ),
+            (
                 "embedded://bevy_pbr/render/mesh_functions.wesl",
                 "fn get_tag(instance: u32) -> u32 { return instance; }",
             ),
             (
                 "embedded://bevy_pbr/render/mesh_view_bindings.wesl",
                 r#"struct View { world_position: vec3<f32>, view_from_world: mat4x4<f32> };
-                   @group(0) @binding(0) var<uniform> view: View;"#,
+                   @group(0) @binding(0) var<uniform> view: View;
+                   @group(0) @binding(1) var<uniform> lights: vec4<f32>;"#,
             ),
             (
                 "embedded://paragon_engine/render/shaders/dao_shadow.wesl",
-                "fn sun_shadow_taps(p: vec3<f32>, fast: bool) -> f32 { return 1.0; }",
+                r#"fn sun_shadow_taps(p: vec3<f32>, fast: bool) -> f32 { return 1.0; }
+                   fn sun_shadow_prefiltered(p: vec3<f32>, t: texture_2d<f32>, s: sampler) -> f32 { return 1.0; }"#,
             ),
             (
                 "embedded://paragon_engine/render/shaders/dao_common.wesl",
@@ -517,12 +540,22 @@ fn fragment() -> @location(0) vec4<f32> {
                 (
                     "embedded://paragon_engine/render/shaders/dao_static.wesl",
                     include_str!("shaders/dao_static.wesl"),
-                    15..=17,
+                    &[15u32, 16, 17, 20][..],
+                ),
+                (
+                    "embedded://paragon_engine/render/shaders/dao_static_prepass.wesl",
+                    include_str!("shaders/dao_static_prepass.wesl"),
+                    &[][..],
+                ),
+                (
+                    "embedded://paragon_engine/render/shaders/dao_terrain.wesl",
+                    include_str!("shaders/dao_terrain.wesl"),
+                    &[17u32][..],
                 ),
                 (
                     "embedded://paragon_engine/render/shaders/dao_character.wesl",
                     include_str!("shaders/dao_character.wesl"),
-                    31..=31,
+                    &[31u32][..],
                 ),
             ] {
                 let shader = Shader::from_wesl(source, path);
@@ -547,7 +580,7 @@ fn fragment() -> @location(0) vec4<f32> {
                 .validate(&module)
                 .unwrap();
 
-                for binding in storage_bindings {
+                for &binding in storage_bindings {
                     assert!(module.global_variables.iter().any(|(_, var)| {
                         var.binding == Some(naga::ResourceBinding { group: 3, binding })
                             && var.space

@@ -1,9 +1,15 @@
 //! The SpeedTree materials: [`DaoTree`], its uniform block, its parts and vertex attributes.
 
 use crate::render::frame_space::srgb_to_linear_rgb;
+use crate::render::material::static_mesh::DYNAMIC_LIGHTS;
 use crate::render::shadow::compute::NEAR_COVER_IMAGE;
+use bevy::ecs::system::SystemParamItem;
 use bevy::prelude::*;
-use bevy::render::render_resource::{AsBindGroup, ShaderType};
+use bevy::render::render_resource::{
+    AsBindGroup, AsBindGroupError, BindGroupBuilder, BindGroupLayout, BindGroupLayoutEntry, ShaderType,
+};
+use bevy::render::renderer::RenderDevice;
+use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 
 /// The uniform block of [`DaoTree`], laid out as `shaders/dao_tree.wesl`'s `DaoTree`.
@@ -73,23 +79,14 @@ impl Default for DaoTreeParams {
 /// The SpeedTree materials (SPT_Branch.mat, SPT_Fronds.mat, SPT_LeafCards.mat, the billboards'), their vertex
 /// shaders' placing and pixel shaders' lighting ported (`shaders/dao_tree.wesl`). Textures are
 /// bound as stored (not sRGB).
-#[derive(Asset, TypePath, AsBindGroup, Clone, Debug, Default)]
-#[bind_group_data(DaoTreeKey)]
-#[uniform(0, DaoTreeParams)]
+#[derive(Asset, TypePath, Clone, Debug, Default)]
 pub struct DaoTree {
-    #[texture(15, visibility(fragment))]
-    #[sampler(16, visibility(fragment))]
     pub params: DaoTreeParams,
     /// smpDiffuseMap: the bark, or the level's composite map for fronds and leaves.
-    #[texture(1)]
-    #[sampler(2)]
     pub diffuse: Handle<Image>,
     /// smpNormalMap: the bark's, or the billboards' atlas of normals.
-    #[texture(3)]
-    #[sampler(4)]
     pub normal_map: Handle<Image>,
     /// The area's wind: five winds' matrices and leaf angles over a minute (trees.rs's wind table).
-    #[texture(5, dimension = "2d_array", sample_type = "float", filterable = false)]
     pub wind: Handle<Image>,
 }
 
@@ -102,10 +99,58 @@ impl From<&DaoTree> for DaoTreeParams {
     }
 }
 
-// AsBindGroup resolves the shared image without another field on every material instance.
-impl From<&DaoTreeParams> for Option<&Handle<Image>> {
-    fn from(_: &DaoTreeParams) -> Self {
-        Some(&NEAR_COVER_IMAGE)
+#[derive(AsBindGroup)]
+pub struct DaoTreeBindings {
+    #[uniform(0)]
+    params: DaoTreeParams,
+    #[texture(1)]
+    #[sampler(2)]
+    diffuse: Handle<Image>,
+    #[texture(3)]
+    #[sampler(4)]
+    normal_map: Handle<Image>,
+    #[texture(5, dimension = "2d_array", sample_type = "float", filterable = false)]
+    wind: Handle<Image>,
+    #[texture(15, visibility(fragment))]
+    #[sampler(16, visibility(fragment))]
+    near_cover: Handle<Image>,
+    #[storage(17, read_only, visibility(fragment))]
+    dynamic_lights: Handle<ShaderBuffer>,
+}
+
+impl AsBindGroup for DaoTree {
+    type Data = DaoTreeKey;
+    type Param = <DaoTreeBindings as AsBindGroup>::Param;
+
+    fn label() -> &'static str {
+        "DaoTree"
+    }
+
+    fn bind_group_data(&self) -> DaoTreeKey {
+        DaoTreeKey::from(self)
+    }
+
+    fn build_bind_group(
+        &self,
+        layout: &BindGroupLayout,
+        render_device: &RenderDevice,
+        param: &mut SystemParamItem<'_, '_, Self::Param>,
+        force_no_bindless: bool,
+        output: &mut BindGroupBuilder,
+    ) -> Result<(), AsBindGroupError> {
+        DaoTreeBindings {
+            params: DaoTreeParams::from(self),
+            diffuse: self.diffuse.clone(),
+            normal_map: self.normal_map.clone(),
+            wind: self.wind.clone(),
+            near_cover: NEAR_COVER_IMAGE.clone(),
+            dynamic_lights: DYNAMIC_LIGHTS,
+        }
+        .build_bind_group(layout, render_device, param, force_no_bindless, output)
+    }
+
+    fn bind_group_layout_entries(render_device: &RenderDevice, force_no_bindless: bool) -> Vec<BindGroupLayoutEntry> {
+        DaoTreeBindings::bind_group_layout_entries(render_device, force_no_bindless)
     }
 }
 

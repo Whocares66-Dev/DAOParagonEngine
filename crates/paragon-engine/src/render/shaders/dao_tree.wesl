@@ -34,10 +34,20 @@
 // Not yet: the branches' fade near the eye (oC0.w), the depth for depth of field
 // (oC1), the billboards' own normals per image (g_amBBNormals), leaf meshes (spt_leafmeshes).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, apply_fog, alpha_test_discard, frame_colour, iec_to_working_linear};
+import paragon_engine::render::shaders::dao_common::{game_axes, apply_fog, alpha_test_discard, frame_colour, iec_to_working_linear, lamp_falloff};
 import bevy_pbr::render::mesh_functions::{get_world_from_local, get_tag, mesh_normal_local_to_world, mesh_tangent_local_to_world};
 import bevy_pbr::render::mesh_view_bindings::{view, lights, globals};
 import paragon_engine::render::shaders::dao_shadow::sun_shadow_prefiltered;
+
+struct SceneLight {
+    pos_reach: vec4<f32>,
+    color: vec4<f32>,
+};
+
+struct DynamicLights {
+    count: vec4<u32>,
+    lights: array<SceneLight>,
+};
 
 struct DaoTree {
     color_multiplier: vec4<f32>, // g_vColorMultiplier
@@ -63,6 +73,7 @@ const TAU: f32 = 6.28318548;
 @group(constants::MATERIAL_BIND_GROUP) @binding(4) var normal_sampler: sampler;
 // The wind table: layer = which of the five winds, x = texel (24 matrix rows, 4 of leaf angles), y = sample at 30 Hz.
 @group(constants::MATERIAL_BIND_GROUP) @binding(5) var wind_table: texture_2d_array<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(17) var<storage, read> dynamic_lights: DynamicLights;
 
 const WIND_RATE: f32 = 30.0;
 
@@ -368,6 +379,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // The geometric normal as the vertex shader gives it, whichever side is seen: none of the listings reads
     // the face (no vFace register), so a frond or card seen from behind is lit as from the front.
     let geometric = normalize(in.world_normal);
+    var shade_normal = geometric;
     var lit: vec3<f32>;
     var kept: f32;
     if (part == 3u) {
@@ -378,6 +390,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let b = cross(geometric, t);
         let nm = textureSample(normal_texture, normal_sampler, uv).xyz * 2.0 - 1.0;
         let n = normalize(nm.x * t + nm.y * b + nm.z * geometric);
+        shade_normal = n;
         let w = material.color_multiplier.w;
         let scalar = mix(material.billboard_light.x, material.billboard_light.y, material.sun_color.w);
         lit = material.color_multiplier.rgb + max(dot(n, l), 0.0) * sun * scalar * ((w - 1.0) * 0.6 + 1.0);
@@ -390,6 +403,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let b = cross(geometric, t) * in.world_tangent.w;
         let nm = textureSample(normal_texture, normal_sampler, in.uv).xyz * 2.0 - 1.0;
         let n = normalize(nm.x * t + nm.y * b + nm.z * geometric);
+        shade_normal = n;
         lit = material.color_multiplier.rgb + max(dot(n, l), 0.05) * sun;
         let w = material.color_multiplier.w;
         // The shadow lerped toward lit by minus the geometric normal's N.L (lrp r1.x, -r0.z, 1, r0.x),
@@ -413,7 +427,23 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let sh = sun_shadow_prefiltered(in.world_position, near_cover, near_cover_sampler);
         kept = max(darkening(in.height, sh) - 0.5 * (1.0 - sh), 0.25);
     }
-    var colour = frame_colour(iec_to_working_linear(decal.rgb) * lit * kept);
+    var dynamic_diffuse = vec3<f32>(0.0);
+    let two_sided = part != 0u && part != 3u;
+    let dyn_count = dynamic_lights.count.x;
+    for (var i = 0u; i < dyn_count; i++) {
+        let light = dynamic_lights.lights[i];
+        let reach = light.pos_reach.w;
+        let to_light = light.pos_reach.xyz - in.world_position;
+        if (reach <= 0.0 || dot(to_light, to_light) >= reach * reach) {
+            continue;
+        }
+        let d = max(length(to_light), 0.001);
+        let ndotl = dot(shade_normal, to_light / d);
+        let diffuse_term = select(max(ndotl, 0.0), abs(ndotl), two_sided);
+        dynamic_diffuse += diffuse_term * lamp_falloff(to_light, reach) * light.color.rgb;
+    }
+    let albedo = iec_to_working_linear(decal.rgb);
+    var colour = frame_colour(albedo * (lit * kept + dynamic_diffuse));
     colour = apply_fog(colour, view.world_position - in.world_position, material.fog_colour, material.fog);
     // The branch writes g_fAlphaMultiplier as its alpha (1 but in the faded draw); fronds and cards the texture's by it.
     let alpha = select(decal.a * material.variant.w, material.variant.w, part == 0u);

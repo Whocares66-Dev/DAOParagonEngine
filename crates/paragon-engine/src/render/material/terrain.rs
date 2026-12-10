@@ -1,9 +1,15 @@
 //! Terrain.mat's and Vista.mat's families: a terrain tile's ground and the distant scenery.
 
+use crate::render::material::static_mesh::DYNAMIC_LIGHTS;
 use crate::render::shadow::compute::NEAR_COVER_IMAGE;
 use crate::render::state::Draw;
+use bevy::ecs::system::SystemParamItem;
 use bevy::prelude::*;
-use bevy::render::render_resource::{AsBindGroup, ShaderType};
+use bevy::render::render_resource::{
+    AsBindGroup, AsBindGroupError, BindGroupBuilder, BindGroupLayout, BindGroupLayoutEntry, ShaderType,
+};
+use bevy::render::renderer::RenderDevice;
+use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 
 /// The uniform block of [`DaoTerrain`], laid out as `shaders/dao_terrain.wesl`'s `DaoTerrain`.
@@ -29,43 +35,90 @@ pub struct DaoTerrainParams {
 
 /// Terrain.mat's "HighLod" semantic, Terrain1.vsh and Terrain1.psh: a terrain tile's ground,
 /// painted from the level's palette by its masks. Every texture is bound as stored (not sRGB).
-#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
-#[bind_group_data(Draw)]
+#[derive(Asset, TypePath, Clone, Debug)]
 pub struct DaoTerrain {
-    #[uniform(0)]
-    #[texture(15, visibility(fragment))]
-    #[sampler(16, visibility(fragment))]
     pub params: DaoTerrainParams,
-    #[texture(1)]
-    #[sampler(2)]
     pub palette: Handle<Image>,
-    #[texture(3)]
-    #[sampler(4)]
     pub lightmap: Handle<Image>,
-    #[texture(5)]
-    #[sampler(6)]
     pub mask_v: Handle<Image>,
-    #[texture(7)]
-    #[sampler(8)]
     pub mask_a: Handle<Image>,
-    #[texture(9)]
-    #[sampler(10)]
     pub mask_a2: Handle<Image>,
-    #[texture(11)]
-    #[sampler(12)]
     pub normal_palette: Handle<Image>,
     /// The nearest probe's reflection cube (smpCubemap0).
-    #[texture(13, dimension = "cube")]
-    #[sampler(14)]
     pub reflection: Handle<Image>,
     /// Its pass's render state (`render::state::draw`).
     pub state: Draw,
 }
 
-// AsBindGroup resolves the shared image without another field on every material instance.
-impl From<&DaoTerrainParams> for Option<&Handle<Image>> {
-    fn from(_: &DaoTerrainParams) -> Self {
-        Some(&NEAR_COVER_IMAGE)
+#[derive(AsBindGroup)]
+pub struct DaoTerrainBindings {
+    #[uniform(0)]
+    params: DaoTerrainParams,
+    #[texture(1)]
+    #[sampler(2)]
+    palette: Handle<Image>,
+    #[texture(3)]
+    #[sampler(4)]
+    lightmap: Handle<Image>,
+    #[texture(5)]
+    #[sampler(6)]
+    mask_v: Handle<Image>,
+    #[texture(7)]
+    #[sampler(8)]
+    mask_a: Handle<Image>,
+    #[texture(9)]
+    #[sampler(10)]
+    mask_a2: Handle<Image>,
+    #[texture(11)]
+    #[sampler(12)]
+    normal_palette: Handle<Image>,
+    #[texture(13, dimension = "cube")]
+    #[sampler(14)]
+    reflection: Handle<Image>,
+    #[texture(15, visibility(fragment))]
+    #[sampler(16, visibility(fragment))]
+    near_cover: Handle<Image>,
+    #[storage(17, read_only, visibility(fragment))]
+    dynamic_lights: Handle<ShaderBuffer>,
+}
+
+impl AsBindGroup for DaoTerrain {
+    type Data = Draw;
+    type Param = <DaoTerrainBindings as AsBindGroup>::Param;
+
+    fn label() -> &'static str {
+        "DaoTerrain"
+    }
+
+    fn bind_group_data(&self) -> Draw {
+        self.state
+    }
+
+    fn build_bind_group(
+        &self,
+        layout: &BindGroupLayout,
+        render_device: &RenderDevice,
+        param: &mut SystemParamItem<'_, '_, Self::Param>,
+        force_no_bindless: bool,
+        output: &mut BindGroupBuilder,
+    ) -> Result<(), AsBindGroupError> {
+        DaoTerrainBindings {
+            params: self.params.clone(),
+            palette: self.palette.clone(),
+            lightmap: self.lightmap.clone(),
+            mask_v: self.mask_v.clone(),
+            mask_a: self.mask_a.clone(),
+            mask_a2: self.mask_a2.clone(),
+            normal_palette: self.normal_palette.clone(),
+            reflection: self.reflection.clone(),
+            near_cover: NEAR_COVER_IMAGE.clone(),
+            dynamic_lights: DYNAMIC_LIGHTS,
+        }
+        .build_bind_group(layout, render_device, param, force_no_bindless, output)
+    }
+
+    fn bind_group_layout_entries(render_device: &RenderDevice, force_no_bindless: bool) -> Vec<BindGroupLayoutEntry> {
+        DaoTerrainBindings::bind_group_layout_entries(render_device, force_no_bindless)
     }
 }
 

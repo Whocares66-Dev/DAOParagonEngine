@@ -66,9 +66,9 @@ impl Default for DaoStaticParams {
 /// object drawn, not of its material object (`MaterialObjectInstance::Render` takes the drawn node, +0xE4, DAOLib
 /// SCENE.md section 7; the game-side parameter provider 0x004F8A10 reads the drawn object from it). A material here is
 /// one per material object, lightmap atlas, ambient and probe cube, so that the meshes of one object batch; each mesh's
-/// lightmap place, lamps, room probe's irradiance and effect dynamic light are a row of a storage buffer, found by its
-/// `MeshTag` (`shaders/dao_static.wesl`'s `StaticInstance`). That the engine's provider reads these from the drawn node
-/// is inferred (#169).
+/// lightmap place, lamps and room probe's irradiance are a row of a storage buffer, found by its `MeshTag`
+/// (`shaders/dao_static.wesl`'s `StaticInstance`). Dynamic effect lights live in the shared [`DYNAMIC_LIGHTS`] buffer
+/// evaluated per-pixel across static meshes, terrain, and trees.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StaticInstance {
@@ -78,10 +78,6 @@ pub struct StaticInstance {
     pub irradiance: [Vec4; 12],
     /// Offset and count in the shared light index buffer, followed by two padding words.
     pub light_slice: UVec4,
-    /// The dynamic light (g_vLightParams[9] and [11], with g_bShaderControlBooleans[0]): an effect's light (vfx.rs),
-    /// its place and reach in Bevy's space, its colour with Color's own w (`LightState::Fill`, 0x0046B4DE); both zero
-    /// with none, which the shader reads as no reach.
-    pub dynamic_light: [Vec4; 2],
 }
 
 impl Default for StaticInstance {
@@ -90,19 +86,16 @@ impl Default for StaticInstance {
             lightmap_offset_scale: Vec4::new(0.0, 0.0, 1.0, 1.0),
             irradiance: [Vec4::ZERO; 12],
             light_slice: UVec4::ZERO,
-            dynamic_light: [Vec4::ZERO; 2],
         }
     }
 }
 
 impl StaticInstance {
-    const BYTES: usize = 256;
-    const DYNAMIC_LIGHT_OFFSET: usize = 224;
+    const BYTES: usize = 224;
 
     fn to_bytes(self) -> [u8; Self::BYTES] {
         let mut bytes = [0; Self::BYTES];
-        let (vectors, rest) = bytes.split_at_mut(208);
-        let (slice, dynamic) = rest.split_at_mut(16);
+        let (vectors, slice) = bytes.split_at_mut(208);
         for (field, vector) in vectors
             .as_chunks_mut::<16>()
             .0
@@ -113,9 +106,6 @@ impl StaticInstance {
         }
         for (dst, value) in slice.as_chunks_mut::<4>().0.iter_mut().zip(self.light_slice.to_array()) {
             dst.copy_from_slice(&value.to_ne_bytes());
-        }
-        for (dst, vector) in dynamic.as_chunks_mut::<16>().0.iter_mut().zip(self.dynamic_light) {
-            dst.copy_from_slice(&vec4_bytes(vector));
         }
         bytes
     }
@@ -164,6 +154,8 @@ pub const SCENE_LIGHTS: Handle<ShaderBuffer> = bevy::asset::uuid_handle!("8b384e
 /// The flat list of indices into the scene light buffer.
 pub const STATIC_LIGHT_INDICES: Handle<ShaderBuffer> =
     bevy::asset::uuid_handle!("a61d239f-0810-4450-9a1a-cc9aa27e1041");
+/// All active dynamic point lights (spells, flaming weapons, VFX), shared by static meshes, terrain, and trees.
+pub const DYNAMIC_LIGHTS: Handle<ShaderBuffer> = bevy::asset::uuid_handle!("d4f6a218-9c3b-4e7a-8b12-5f3c8e901a4d");
 
 /// Keep a stable GPU buffer size between power-of-two growth steps.
 struct StorageRows<const STRIDE: usize> {
@@ -370,35 +362,6 @@ impl StaticInstances {
         self.add_indexed(row, start..end)
     }
 
-    /// Writes a mesh's dynamic effect light into its existing storage row without touching material assets.
-    pub fn set_dynamic_light(&mut self, index: u32, light: [Vec4; 2]) {
-        if index == 0 || index >= self.rows.len {
-            return;
-        }
-        let offset = index as usize * StaticInstance::BYTES + StaticInstance::DYNAMIC_LIGHT_OFFSET;
-        let mut bytes = [0u8; 32];
-        bytes[..16].copy_from_slice(&vec4_bytes(light[0]));
-        bytes[16..].copy_from_slice(&vec4_bytes(light[1]));
-        let dst = &mut self.rows.bytes[offset..offset + 32];
-        if dst != bytes {
-            dst.copy_from_slice(&bytes);
-            self.rows.dirty = true;
-            self.mark_dirty(offset..offset + 32);
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn dynamic_light(&self, index: u32) -> [Vec4; 2] {
-        let offset = index as usize * StaticInstance::BYTES + StaticInstance::DYNAMIC_LIGHT_OFFSET;
-        let read = |start: usize| {
-            Vec4::from_array(std::array::from_fn(|i| {
-                let at = start + i * 4;
-                f32::from_ne_bytes(self.rows.bytes[at..at + 4].try_into().unwrap())
-            }))
-        };
-        [read(offset), read(offset + 16)]
-    }
-
     /// Start a new level after the old level's meshes have been despawned.
     pub fn reset(&mut self) {
         self.rows.reset(MIN_INSTANCE_ROWS);
@@ -408,8 +371,8 @@ impl StaticInstances {
     }
 
     fn upload_rows(&mut self, buffers: &mut Assets<ShaderBuffer>) {
-        // Keep same-size per-instance updates (such as dynamic effect lights) in place and push them straight to the
-        // prepared GPU buffer during ExtractSchedule so they land on the very same frame without asset-event churn.
+        // Keep same-size per-instance updates in place and push them straight to the prepared GPU buffer during
+        // ExtractSchedule so they land on the very same frame without asset-event churn.
         if let Some(existing) = buffers.get_mut_untracked(STATIC_INSTANCES.id())
             && existing.buffer_size() == self.rows.bytes.len() as u64
         {
@@ -436,9 +399,101 @@ impl StaticInstances {
     }
 }
 
+/// Minimum capacity (number of `SceneLight` entries) in [`DynamicLights`] before growth.
+const MIN_DYNAMIC_LIGHTS: usize = 16;
+/// Byte offset of the `lights` array in the WGSL `DynamicLights` buffer (`count: vec4<u32>`).
+const DYNAMIC_LIGHTS_HEADER: usize = 16;
+
+/// All active dynamic point lights in the scene, uploaded once per frame and evaluated per-pixel by every
+/// environment shader (`DaoStatic`, `DaoTerrain`, `DaoTree`).
+#[derive(Resource)]
+pub struct DynamicLights {
+    bytes: Vec<u8>,
+    lights: Vec<SceneLight>,
+    dirty: bool,
+    resized: bool,
+    revision: u64,
+}
+
+impl Default for DynamicLights {
+    fn default() -> Self {
+        Self {
+            bytes: vec![0; DYNAMIC_LIGHTS_HEADER + MIN_DYNAMIC_LIGHTS * SceneLight::BYTES],
+            lights: Vec::new(),
+            dirty: true,
+            resized: true,
+            revision: 0,
+        }
+    }
+}
+
+impl DynamicLights {
+    /// Replaces the frame's active dynamic point lights. No-ops cleanly when identical to the last frame.
+    pub fn set(&mut self, lights: &[SceneLight]) {
+        if self.lights == lights {
+            return;
+        }
+        self.lights.clear();
+        self.lights.extend_from_slice(lights);
+        let slots = lights.len().max(MIN_DYNAMIC_LIGHTS).next_power_of_two();
+        let needed = DYNAMIC_LIGHTS_HEADER + slots * SceneLight::BYTES;
+        if self.bytes.len() < needed {
+            self.bytes.resize(needed, 0);
+            self.resized = true;
+        }
+        let count = u32::try_from(lights.len()).expect("dynamic light count fits u32");
+        self.bytes[..4].copy_from_slice(&count.to_ne_bytes());
+        self.bytes[4..DYNAMIC_LIGHTS_HEADER].fill(0);
+        for (i, &light) in lights.iter().enumerate() {
+            let start = DYNAMIC_LIGHTS_HEADER + i * SceneLight::BYTES;
+            self.bytes[start..start + SceneLight::BYTES].copy_from_slice(&light.to_bytes());
+        }
+        self.dirty = true;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn lights(&self) -> &[SceneLight] {
+        &self.lights
+    }
+
+    fn upload(&mut self, buffers: &mut Assets<ShaderBuffer>) {
+        let written = DYNAMIC_LIGHTS_HEADER + self.lights.len() * SceneLight::BYTES;
+        if !self.resized
+            && let Some(existing) = buffers.get_mut_untracked(DYNAMIC_LIGHTS.id())
+            && existing.buffer_size() == self.bytes.len() as u64
+        {
+            if let Some(dst) = existing.cast_slice_mut::<u8>()
+                && dst.len() == self.bytes.len()
+            {
+                dst[..written].copy_from_slice(&self.bytes[..written]);
+            } else {
+                existing.clear();
+                existing.extend_from_slice(&self.bytes);
+            }
+            self.dirty = false;
+            self.revision = self.revision.wrapping_add(1);
+            return;
+        }
+        if let Some(mut existing) = buffers.get_mut(DYNAMIC_LIGHTS.id()) {
+            existing.clear();
+            existing.extend_from_slice(&self.bytes);
+        } else if let Err(e) = buffers.insert(
+            DYNAMIC_LIGHTS.id(),
+            ShaderBuffer::new(self.bytes.clone(), RenderAssetUsages::default()),
+        ) {
+            error!("dynamic lighting buffer {}: {e}", DYNAMIC_LIGHTS.id());
+            return;
+        }
+        self.dirty = false;
+        self.resized = false;
+        self.revision = self.revision.wrapping_add(1);
+    }
+}
+
 pub(super) fn upload_static_lighting(
     mut instances: ResMut<StaticInstances>,
     mut scene_lights: ResMut<SceneLights>,
+    mut dynamic_lights: ResMut<DynamicLights>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
 ) {
     if instances.rows.dirty {
@@ -449,6 +504,9 @@ pub(super) fn upload_static_lighting(
     }
     if scene_lights.rows.dirty {
         scene_lights.upload(&mut buffers);
+    }
+    if dynamic_lights.dirty {
+        dynamic_lights.upload(&mut buffers);
     }
 }
 
@@ -520,6 +578,23 @@ pub(super) fn write_scene_lights(
     }
 }
 
+pub(super) fn write_dynamic_lights(
+    lights: Extract<Res<DynamicLights>>,
+    buffers: Res<RenderAssets<GpuShaderBuffer>>,
+    queue: Res<RenderQueue>,
+    mut last: Local<Option<(BufferId, u64)>>,
+) {
+    let Some(gpu) = buffers.get(DYNAMIC_LIGHTS.id()) else {
+        return;
+    };
+    let current = (gpu.buffer.id(), lights.revision);
+    if *last != Some(current) && gpu.buffer.size() == lights.bytes.len() as u64 {
+        let len = DYNAMIC_LIGHTS_HEADER + lights.lights.len() * SceneLight::BYTES;
+        queue.write_buffer(&gpu.buffer, 0, &lights.bytes[..len]);
+        *last = Some(current);
+    }
+}
+
 // Keep the material's construction API and derive the bindings from the same field list.
 macro_rules! static_material {
     ($($(#[$binding:meta])+ $field:ident: $ty:ty),+ $(,)?) => {
@@ -540,6 +615,8 @@ macro_rules! static_material {
             #[texture(18, visibility(fragment))]
             #[sampler(19, visibility(fragment))]
             near_cover: Handle<Image>,
+            #[storage(20, read_only, visibility(fragment))]
+            dynamic_lights: Handle<ShaderBuffer>,
         }
 
         impl AsBindGroup for DaoStatic {
@@ -567,6 +644,7 @@ macro_rules! static_material {
                     scene_lights: SCENE_LIGHTS,
                     light_indices: STATIC_LIGHT_INDICES,
                     near_cover: NEAR_COVER_IMAGE.clone(),
+                    dynamic_lights: DYNAMIC_LIGHTS,
                 }
                 .build_bind_group(layout, render_device, param, force_no_bindless, output)
             }
@@ -608,12 +686,36 @@ static_material! {
 
 draw_state!(DaoStatic);
 
+impl DaoStatic {
+    /// Returns the Bevy `AlphaMode` that routes this static pass through the right render phases:
+    /// blended or non-depth-writing passes skip `DepthPrepass`; punch-through (`Static1_Punch` /
+    /// `Prop1_Punch`) and alpha-tested passes use `AlphaMode::Mask` so the prepass runs
+    /// `dao_static_prepass.wesl` and discards transparent pixels instead of writing solid quad depth.
+    pub(crate) fn effective_alpha_mode(&self) -> AlphaMode {
+        if self.state.blend.is_some() || !self.state.depth_write || self.state.color_write_mask == 0 {
+            AlphaMode::Blend
+        } else if self.state.alpha_test.is_some() || matches!(self.params.variant.x as u8, 2 | 6) {
+            AlphaMode::Mask(0.3)
+        } else {
+            AlphaMode::Opaque
+        }
+    }
+}
+
 impl Material for DaoStatic {
     fn fragment_shader() -> ShaderRef {
         "embedded://paragon_engine/render/shaders/dao_static.wesl".into()
     }
 
-    state_pipeline!();
+    fn prepass_fragment_shader() -> ShaderRef {
+        "embedded://paragon_engine/render/shaders/dao_static_prepass.wesl".into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        self.effective_alpha_mode()
+    }
+
+    state_pipeline!(specialize);
 }
 
 #[cfg(test)]
@@ -652,26 +754,20 @@ mod static_instance_tests {
         };
         check_layout(
             "StaticInstance",
-            256,
-            &[
-                ("lightmap_offset_scale", 0),
-                ("irradiance", 16),
-                ("light_slice", 208),
-                ("dynamic_light", 224),
-            ],
+            224,
+            &[("lightmap_offset_scale", 0), ("irradiance", 16), ("light_slice", 208)],
         );
         check_layout("SceneLight", 32, &[("pos_reach", 0), ("color", 16)]);
-        assert_eq!(size_of::<StaticInstance>(), 256);
+        check_layout("DynamicLights", 48, &[("count", 0), ("lights", 16)]);
+        assert_eq!(size_of::<StaticInstance>(), 224);
         assert_eq!(offset_of!(StaticInstance, irradiance), 16);
         assert_eq!(offset_of!(StaticInstance, light_slice), 208);
-        assert_eq!(offset_of!(StaticInstance, dynamic_light), 224);
         assert_eq!(size_of::<SceneLight>(), 32);
         assert_eq!(offset_of!(SceneLight, color), 16);
 
         let mut row = StaticInstance {
             lightmap_offset_scale: Vec4::new(0.25, 0.5, 0.125, 0.0625),
             light_slice: UVec4::new(0x0102_0304, 513, 0, 0),
-            dynamic_light: [Vec4::new(1.0, 2.0, 3.0, 8.0), Vec4::new(0.2, 0.4, 0.8, 1.0)],
             ..default()
         };
         row.irradiance[11] = Vec4::splat(7.0);
@@ -680,8 +776,6 @@ mod static_instance_tests {
         assert_eq!(&bytes[192..208], &vec4_bytes(row.irradiance[11]));
         assert_eq!(word(&bytes, 208), 0x0102_0304);
         assert_eq!(word(&bytes, 212), 513);
-        assert_eq!(&bytes[224..240], &vec4_bytes(row.dynamic_light[0]));
-        assert_eq!(&bytes[240..256], &vec4_bytes(row.dynamic_light[1]));
     }
 
     #[test]
@@ -732,6 +826,7 @@ mod static_instance_tests {
         app.init_resource::<Assets<ShaderBuffer>>()
             .init_resource::<StaticInstances>()
             .init_resource::<SceneLights>()
+            .init_resource::<DynamicLights>()
             .add_systems(Update, upload_static_lighting);
         let lights = [PointLight {
             position: Vec3::X,
@@ -787,14 +882,14 @@ mod static_instance_tests {
     }
 
     #[test]
-    fn updating_one_dynamic_light_only_updates_its_instance_row() {
+    fn updating_dynamic_lights_only_updates_the_dynamic_buffer() {
         let mut app = App::new();
         app.init_resource::<Assets<ShaderBuffer>>()
             .init_resource::<StaticInstances>()
             .init_resource::<SceneLights>()
+            .init_resource::<DynamicLights>()
             .add_systems(Update, upload_static_lighting);
-        let tag = app
-            .world_mut()
+        app.world_mut()
             .resource_mut::<StaticInstances>()
             .add_indexed(StaticInstance::default(), []);
         app.update();
@@ -810,27 +905,73 @@ mod static_instance_tests {
         };
         let scene_before = bytes_of(&app, SCENE_LIGHTS);
         let indices_before = bytes_of(&app, STATIC_LIGHT_INDICES);
-        let mut expected_rows = bytes_of(&app, STATIC_INSTANCES);
-        let light = [Vec4::new(1.0, 2.0, 3.0, 9.0), Vec4::new(0.4, 0.6, 1.2, 1.0)];
-        let offset = tag as usize * StaticInstance::BYTES + StaticInstance::DYNAMIC_LIGHT_OFFSET;
-        expected_rows[offset..offset + 16].copy_from_slice(&vec4_bytes(light[0]));
-        expected_rows[offset + 16..offset + 32].copy_from_slice(&vec4_bytes(light[1]));
+        let rows_before = bytes_of(&app, STATIC_INSTANCES);
+        let light = SceneLight {
+            pos_reach: Vec4::new(1.0, 2.0, 3.0, 9.0),
+            color: Vec4::new(0.4, 0.6, 1.2, 1.0),
+        };
 
-        app.world_mut()
-            .resource_mut::<StaticInstances>()
-            .set_dynamic_light(tag, light);
+        app.world_mut().resource_mut::<DynamicLights>().set(&[light]);
         app.update();
 
-        assert_eq!(bytes_of(&app, STATIC_INSTANCES), expected_rows);
+        assert_eq!(bytes_of(&app, STATIC_INSTANCES), rows_before);
         assert_eq!(bytes_of(&app, STATIC_LIGHT_INDICES), indices_before);
         assert_eq!(bytes_of(&app, SCENE_LIGHTS), scene_before);
-        let res = app.world().resource::<StaticInstances>();
-        assert_eq!(res.last_upload, Some(offset..offset + 32));
-        let revision = res.revision;
-        app.world_mut()
-            .resource_mut::<StaticInstances>()
-            .set_dynamic_light(tag, light);
+        let uploaded = bytes_of(&app, DYNAMIC_LIGHTS);
+        assert_eq!(word(&uploaded, 0), 1);
+        assert_eq!(&uploaded[16..32], &vec4_bytes(light.pos_reach));
+        assert_eq!(&uploaded[32..48], &vec4_bytes(light.color));
+        let revision = app.world().resource::<DynamicLights>().revision;
+        app.world_mut().resource_mut::<DynamicLights>().set(&[light]);
         app.update();
-        assert_eq!(app.world().resource::<StaticInstances>().revision, revision);
+        assert_eq!(app.world().resource::<DynamicLights>().revision, revision);
+    }
+
+    #[test]
+    fn static_alpha_mode_routes_punch_alpha_test_and_blended_passes_for_prepass() {
+        let base = || DaoStatic {
+            params: DaoStaticParams::default(),
+            instances: STATIC_INSTANCES,
+            decal: Handle::default(),
+            lightmap: Handle::default(),
+            normal_map: Handle::default(),
+            specular_mask: Handle::default(),
+            emissive_mask: Handle::default(),
+            reflection: Handle::default(),
+            relief_map: Handle::default(),
+            state: Draw::opaque(),
+        };
+
+        // Standard opaque static mesh stays Opaque (fast depth-only prepass).
+        assert_eq!(base().effective_alpha_mode(), AlphaMode::Opaque);
+
+        // Static1_Punch (2) and Prop1_Punch (6) must use Mask so DepthPrepass discards transparent texels.
+        for variant in [2.0, 6.0] {
+            let mut punch = base();
+            punch.params.variant.x = variant;
+            assert_eq!(punch.effective_alpha_mode(), AlphaMode::Mask(0.3));
+        }
+
+        // Explicit .sta ALPHATESTENABLE without blending uses Mask so DepthPrepass discards.
+        let mut tested = base();
+        tested.state.alpha_test = Some(crate::render::state::AlphaTest {
+            function: 30,
+            reference: 128,
+        });
+        assert_eq!(tested.effective_alpha_mode(), AlphaMode::Mask(0.3));
+
+        // Blended or non-depth-writing passes skip DepthPrepass via AlphaMode::Blend.
+        let mut blended = base();
+        blended.state.blend = Some(bevy::render::render_resource::BlendState::ALPHA_BLENDING);
+        blended.params.variant.x = 2.0;
+        assert_eq!(blended.effective_alpha_mode(), AlphaMode::Blend);
+
+        let mut no_depth = base();
+        no_depth.state.depth_write = false;
+        assert_eq!(no_depth.effective_alpha_mode(), AlphaMode::Blend);
+
+        let mut no_color = base();
+        no_color.state.color_write_mask = 0;
+        assert_eq!(no_color.effective_alpha_mode(), AlphaMode::Blend);
     }
 }

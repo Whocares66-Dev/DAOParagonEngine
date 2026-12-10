@@ -42,10 +42,20 @@
 // drawn from the figures alone and fitted to them as the game's are (shadow.rs). Not yet: the depth for depth of
 // field (oC1).
 
-import paragon_engine::render::shaders::dao_common::{game_axes, apply_fog, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, iec_to_working_linear};
+import paragon_engine::render::shaders::dao_common::{game_axes, apply_fog, half_lambert_squared, dao_relief_factor, dao_calmed_exponent, iec_to_working_linear, lamp_falloff, blinn_phong_light};
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
 import paragon_engine::render::shaders::dao_shadow::sun_shadow_prefiltered;
+
+struct SceneLight {
+    pos_reach: vec4<f32>,
+    color: vec4<f32>,
+};
+
+struct DynamicLights {
+    count: vec4<u32>,
+    lights: array<SceneLight>,
+};
 
 struct DaoTerrain {
     lightmap_offset_scale: vec4<f32>, // c27, mml_vLightmapOffsetAndScale
@@ -79,6 +89,7 @@ struct DaoTerrain {
 @group(constants::MATERIAL_BIND_GROUP) @binding(12) var normal_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(13) var reflection_texture: texture_cube<f32>; // s10, smpCubemap0
 @group(constants::MATERIAL_BIND_GROUP) @binding(14) var reflection_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(17) var<storage, read> dynamic_lights: DynamicLights;
 
 // DATerrain.sta's clamp: a coordinate held half a texel in from the edge.
 fn clamped(uv: vec2<f32>, size: vec2<u32>) -> vec2<f32> {
@@ -216,12 +227,26 @@ fn terrain3(in: VertexOutput, sm2: bool) -> vec4<f32> {
     let lightmap_uv = uv * material.lightmap_offset_scale.zw + material.lightmap_offset_scale.xy;
     let lightmap_raw = textureSample(lightmap_texture, lightmap_sampler, clamped(lightmap_uv, textureDimensions(lightmap_texture)));
     let lightmap = vec4<f32>(iec_to_working_linear(lightmap_raw.rgb), lightmap_raw.a);
+    var dynamic_diffuse = vec3<f32>(0.0);
+    let dyn_count = dynamic_lights.count.x;
+    for (var i = 0u; i < dyn_count; i++) {
+        let light = dynamic_lights.lights[i];
+        let reach = light.pos_reach.w;
+        let to_light = light.pos_reach.xyz - p;
+        if (reach <= 0.0 || dot(to_light, to_light) >= reach * reach) {
+            continue;
+        }
+        let d = max(length(to_light), 0.001);
+        let ndotl = dot(n, to_light / d);
+        let brightness = select(saturate(ndotl), half_lambert_squared(ndotl), sm2);
+        dynamic_diffuse += brightness * lamp_falloff(to_light, reach) * light.color.rgb;
+    }
     var lit: vec3<f32>;
     if (sm2) {
-        lit = lightmap.rgb + lightmap.a * sun;
+        lit = lightmap.rgb + lightmap.a * sun + dynamic_diffuse;
     } else {
         let shadow = sun_shadow_prefiltered(p, near_cover, near_cover_sampler);
-        lit = lightmap.rgb * mix(1.0, shadow, 0.15) + sun * shadow * lightmap.a;
+        lit = lightmap.rgb * mix(1.0, shadow, 0.15) + sun * shadow * lightmap.a + dynamic_diffuse;
     }
     var colour = lit * albedo;
     colour = apply_fog(colour, view.world_position - p, material.fog_colour, material.fog);
@@ -279,16 +304,34 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (back_face < 1.0) {
         shadow = max(sun_shadow_prefiltered(p, near_cover, near_cover_sampler), back_face);
     }
-    let lit_shadow = shadow * lightmap.a;
-    let relief = dao_relief_factor(n, geometric, material.sun_direction.xyz, material.sun_direction.w > 0.0);
-    var colour = (lit * lightmap.a * lit_shadow + lightmap.rgb * mix(1.0, shadow, 0.15) * relief + material.ambient.rgb) * albedo.rgb;
-
     // The specular: the layers' colours by the raw masks, the power in its w.
     let s = mask_a.x * material.specular[0] + mask_a.y * material.specular[1] + mask_a.z * material.specular[2]
         + mask_a.w * material.specular[3] + mask_a2.x * material.specular[4] + mask_a2.y * material.specular[5]
         + mask_a2.z * material.specular[6] + mask_a2.w * material.specular[7];
     let power = dao_calmed_exponent(255.0 * s.w + 1.0, n);
     let to_eye_unit = normalize(view.world_position - p);        // v6 normalised
+
+    var dynamic_diffuse = vec3<f32>(0.0);
+    var dynamic_specular = vec3<f32>(0.0);
+    let dyn_count = dynamic_lights.count.x;
+    for (var i = 0u; i < dyn_count; i++) {
+        let light = dynamic_lights.lights[i];
+        let reach = light.pos_reach.w;
+        let to_light = light.pos_reach.xyz - p;
+        if (reach <= 0.0 || dot(to_light, to_light) >= reach * reach) {
+            continue;
+        }
+        let d = max(length(to_light), 0.001);
+        let fall = lamp_falloff(to_light, reach);
+        let dl = blinn_phong_light(n, to_eye_unit, to_light / d, light.color.rgb, power);
+        dynamic_diffuse += fall * dl.diffuse;
+        dynamic_specular += fall * dl.specular;
+    }
+
+    let lit_shadow = shadow * lightmap.a;
+    let relief = dao_relief_factor(n, geometric, material.sun_direction.xyz, material.sun_direction.w > 0.0);
+    var colour = (lit * lightmap.a * lit_shadow + lightmap.rgb * mix(1.0, shadow, 0.15) * relief + material.ambient.rgb + dynamic_diffuse) * albedo.rgb;
+
     let half_vector = normalize(to_eye_unit - material.sun_direction.xyz);
     let n_dot_l = dot(n, -material.sun_direction.xyz);
     let lobe = select(0.0, pow(max(dot(n, half_vector), 0.0), power), n_dot_l >= 0.0);
@@ -298,8 +341,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let cube_lod = 9.0 * (1.0 - power / 255.0);
     let cube = iec_to_working_linear(textureSampleLevel(reflection_texture, reflection_sampler, game_axes(reflected), cube_lod).rgb);
     let fade = 1.0 - saturate((distance(view.world_position, p) - 32.0) * 0.03125); // Terrain2.vsh's o8.w
-    let specular = (lobe * 3.0 * material.sun_color.rgb + cube) * (s.rgb * albedo.a)
-        * (lit_shadow * 0.75 + 0.25) * fade;
+    let specular = ((lobe * 3.0 * material.sun_color.rgb + cube) * (lit_shadow * 0.75 + 0.25) + dynamic_specular * 3.0)
+        * (s.rgb * albedo.a) * fade;
     colour += specular;
 
     colour = apply_fog(colour, view.world_position - p, material.fog_colour, material.fog);
