@@ -629,10 +629,10 @@ fn the_start_adds_the_held_conjure_effect_at_once() {
 }
 
 /// When a use's command starts at a target other than the caster, the use-ability command shall immediately write it as
-/// the caster's attack target, a use on itself keeping the last, the ground writing none. [UseAbilityStart
-/// 0x00743F50: 0x007441F8, 0x00744204]
+/// the caster's attack target; a use on itself or at the ground (e.g. a directional/AoE cast) keeps the previous attack
+/// target so follow-up auto-targeted abilities retain it.
 #[test]
-fn the_start_writes_the_attack_target_unless_on_itself() {
+fn the_start_writes_the_attack_target_unless_on_itself_or_ground() {
     struct Row {
         case: &'static str,
         target: Option<u32>,
@@ -645,9 +645,10 @@ fn the_start_writes_the_attack_target_unless_on_itself() {
     // In this order, on one caster.
     #[rustfmt::skip]
     let rows = [
+        Row { case: "ground with no prior target: stays none", target: None, attack_target: None },
         Row { case: "another creature: written", target: Some(t), attack_target: Some(t) },
         Row { case: "itself: the last kept", target: Some(c), attack_target: Some(t) },
-        Row { case: "the ground: none", target: None, attack_target: None },
+        Row { case: "the ground: the last kept", target: None, attack_target: Some(t) },
     ];
     for row in rows {
         w.creature_data_mut(c).combat.ability_target_chosen(c, row.target);

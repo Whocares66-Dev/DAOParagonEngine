@@ -165,7 +165,7 @@ fn the_attack_target_has_its_other_writers() {
         let in_party = crate::game::creature_update::party_byte(w, mage);
         w.creature_data_mut(mage).combat.ability_ended(in_party);
     };
-    // A cast replaces the target; a self-cast keeps it; a ground-target cast (no object) puts none.
+    // A cast on another object replaces the target; a self-cast or ground-target cast keeps the previous target.
     chosen(&mut world, foe);
     assert_eq!(target(&mut world), [O(foe)]);
     chosen(&mut world, mage);
@@ -173,7 +173,7 @@ fn the_attack_target_has_its_other_writers() {
     chosen(&mut world, ally);
     assert_eq!(target(&mut world), [O(ally)]);
     chosen(&mut world, OBJECT_INVALID);
-    assert_eq!(target(&mut world), [O(OBJECT_INVALID)]);
+    assert_eq!(target(&mut world), [O(ally)]);
     // A target gone or dead is cleared at the next update, not before.
     chosen(&mut world, foe);
     crate::game::combat::combat_data::clear_targets_if_gone(&mut world);

@@ -78,11 +78,14 @@ impl CombatData {
     }
 
     /// An ability's start writes its target once its checks pass (`Commands::UseAbilityStart` 0x00743F50, the store at
-    /// 0x00744204): `target`, none for the ground or for an id no object answers to (-1 at 0x007441CC), except that
-    /// a use by `user` on itself keeps the old target (the compare at 0x007441F8).
+    /// 0x00744204): `target`, except that a self-cast (`Some(user)`) or a ground-targeted cast (`None`, e.g. a
+    /// directional/AoE spell like Flame Blast) preserves the previous attack target so follow-up auto-targeted
+    /// abilities do not lose the current combat target.
     pub fn ability_target_chosen(&mut self, user: u32, target: Option<u32>) {
-        if target != Some(user) {
-            self.attack_target = target;
+        if let Some(target) = target
+            && target != user
+        {
+            self.attack_target = Some(target);
         }
     }
 
