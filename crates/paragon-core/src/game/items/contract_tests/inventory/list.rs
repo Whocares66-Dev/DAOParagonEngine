@@ -451,3 +451,32 @@ fn a_lists_save_writes_its_most_slots_as_max_items() {
         "a struct whose template lacks the field is left"
     );
 }
+
+#[test]
+fn displaced_and_unequipped_items_regroup_with_identical_backpack_entries() {
+    let mut g = Bench::new();
+    let hero = g.w.hero();
+    let first = g.loose("boots");
+    let second = g.loose("boots");
+    let filler = g.create("sword", hero, 1);
+
+    // Equip the first item directly (stacking_group == 0.0, as with initial template gear or a loaded save),
+    // then equip an identical item into the same slot to displace it, and finally unequip the second item.
+    assert!(g.equip(hero, first, 6, -1));
+    assert_eq!(g.data(first).props.stacking_group, 0.0);
+    assert!(g.equip(hero, second, 6, -1));
+    assert!(g.unequip(hero, second));
+
+    let pack = held(&g, g.w.party());
+    assert_eq!(pack, [filler, second, first]);
+    let group_first = g.data(first).props.stacking_group;
+    let group_second = g.data(second).props.stacking_group;
+    assert!(
+        group_first > 0.0,
+        "displaced item must receive a non-zero stacking group"
+    );
+    assert_eq!(
+        group_second, group_first,
+        "unequipped identical item must share the same stacking group"
+    );
+}

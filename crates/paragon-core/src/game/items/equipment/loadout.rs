@@ -293,7 +293,8 @@ pub fn unequip(game: &mut Game<'_>, creature: u32, item: u32) -> bool {
 }
 
 /// An item the move into a slot puts out (`ItemLocation::MoveItemTo`'s displaced list, 0x006BCA5D): out of its slot
-/// into its wearer's backpack, its stats off and UNEQUIP at once; made ammunition is destroyed. Not
+/// into its wearer's backpack via `Backpack::Add` (so it merges onto stacks, sits adjacent to identical items, and
+/// receives its `StackingGroupID`), its stats off and UNEQUIP at once; made ammunition is destroyed. Not
 /// `CCCreature::Unequip`: no ammunition made, no tutorial event.
 fn displace(game: &mut Game<'_>, item: u32) {
     if is_made(game.world, item) {
@@ -301,8 +302,8 @@ fn displace(game: &mut Game<'_>, item: u32) {
         return;
     }
     let (owner, slot, set) = inventory::detach(game, item);
-    inventory::put_in(game, owner, item);
     equipment_on_item_removed(game, owner, item, slot, set);
+    inventory::add_to_location(game, item, owner);
 }
 
 /// Switches a creature's weapon set (`Equipment::SwitchToSet` `0x007977D0`, DAOLib dev/ITEMS.md, "Read for

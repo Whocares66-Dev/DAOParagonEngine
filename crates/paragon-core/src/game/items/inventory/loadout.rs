@@ -1,6 +1,6 @@
 //! Load a creature or container's inventory and equipment from template lists.
 
-use super::{make_item, put_in, remove_and_destroy, with_flags};
+use super::{make_item, remove_and_destroy, transfer::put_in_list, with_flags};
 use crate::game::Game;
 use crate::game::items::equipment::{EQUIP_NO, EQUIP_OK, EQUIP_UNUSABLE};
 use crate::game::items::{self, NO_WRAPPER_CHECK, TemplateItem, TemplateItems, equipment, stacking};
@@ -22,7 +22,7 @@ pub(crate) fn add_listed(game: &mut Game<'_>, to: u32, entry: &TemplateItem) -> 
     if stacking::merge_onto_stacks(game.world, game.tables(), to, item) {
         game.world.destroy(item);
     } else {
-        put_in(game, to, item);
+        put_in_list(game, to, item);
     }
     Some(item)
 }

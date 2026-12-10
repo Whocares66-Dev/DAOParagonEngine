@@ -309,23 +309,49 @@ fn add_to_money(game: &mut Game<'_>, item: u32, to: u32) -> bool {
     true
 }
 
+/// Places an item in `to`'s list at its `FindLocationFor` position with its `StackingGroupID`, giving the party pool
+/// its ability without raising inventory events or alerts (used by silent template list loads).
+pub(super) fn put_in_list(game: &mut Game<'_>, to: u32, item: u32) {
+    let added = place_in_list(game.world, game.tables(), to, item);
+    if added && game.world.pack_of(to) == game.world.party() {
+        item_abilities::on_item_added_in(game, item);
+    }
+}
+
 /// An item put in the list of `to` where the list's `FindLocationFor` places it (`ListItemLocation::InsertItem`
 /// 0x007CAC30: the array's InsertAt at the place's index, then the item's StackingGroupID, +0x600, set to the place's
-/// second word).
-fn place_in_list(world: &mut World, tables: &dyn Data, to: u32, item: u32) {
+/// second word). Returns whether the item was newly inserted into the list.
+fn place_in_list(world: &mut World, tables: &dyn Data, to: u32, item: u32) -> bool {
     let place = ListItemLocation::of(stacking::records(world, tables), to, item).find_location_for(item);
     let held = world.backpack(to).contains(&item);
-    place_in(world, to, item);
+    let added = place_in(world, to, item);
     if !held {
         let holder = world.pack_of(to);
         if let Some(o) = world.holdings_mut(holder) {
             place.insert_item(&mut o.inventory, item);
         }
     }
-    let group = place.group(|e| world.item(e).map_or(0.0, |i| i.props.stacking_group));
+    let mut group = place.group(|e| world.item(e).map_or(0.0, |i| i.props.stacking_group));
+    // If an existing entry in the list had StackingGroupID 0 (e.g., from a legacy save), repair both entries to a
+    // fresh non-zero group so the inventory view can fold them together.
+    if group == 0.0
+        && let ListPlace::Before { entry, .. } = place
+    {
+        let fresh = world
+            .backpack(to)
+            .iter()
+            .filter_map(|&id| world.item(id).map(|i| i.props.stacking_group.trunc()))
+            .fold(0.0_f32, f32::max)
+            + 1.0;
+        if let Some(existing) = world.item_mut(entry) {
+            existing.props.stacking_group = fresh;
+        }
+        group = fresh;
+    }
     if let Some(i) = world.item_mut(item) {
         i.props.stacking_group = group;
     }
+    added
 }
 
 /// `Inventory::Add`'s recipe branch (0x00740950, 0x00740A5E to 0x00740A80; DAOLib dev/ITEMS.md): an item not plot
