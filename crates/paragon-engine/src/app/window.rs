@@ -1,16 +1,21 @@
-use crate::{camera, grab_mode, ui};
+use crate::{camera, grab_mode};
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use paragon_core::app::platform::WindowMessage;
 
-pub(super) fn add_window_systems(app: &mut App) {
-    app.insert_resource(Platform::from_options(&ui::options::load()))
+pub(super) fn add_window_systems(
+    app: &mut App,
+    options: &paragon_core::gui::panels::options::Options,
+    startup_size: UVec2,
+) {
+    app.insert_resource(Platform::from_options(options))
+        .insert_resource(StartupWindowSize(startup_size))
         .add_systems(First, ((on_window_message, pump_messages).chain(), on_activate_app))
         .add_systems(
             Update,
             (
                 make_window_position.run_if(not(resource_exists::<WindowPositioned>)),
-                start_device_window.run_if(not(resource_exists::<DeviceWindowStarted>)),
+                start_device_window.run_if(resource_exists::<StartupWindowSize>),
             )
                 .chain(),
         );
@@ -63,9 +68,10 @@ pub fn create_main_window(size: UVec2, vsync: bool) -> Window {
 #[derive(Resource)]
 struct WindowPositioned;
 
-/// Marker inserted once [`start_device_window`] has set the primary window's display mode.
-#[derive(Resource)]
-struct DeviceWindowStarted;
+/// Configured startup resolution from `PARAGON_SIZE` or `DragonAge.ini`, kept until [`start_device_window`] applies
+/// the initial display mode so DPI scaling applied when winit creates the window cannot alter the requested mode (#575).
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+struct StartupWindowSize(UVec2);
 
 /// `MakeWindow` (0x00413B10)'s place for the primary window ([`paragon_core::app::platform::make_window_position`]),
 /// set once winit has made the window: its outer size (the client and the frame and title bar winit gave it, as
@@ -96,14 +102,14 @@ fn make_window_position(
 }
 
 /// The device `EclipseGame::InitializeGraphics` (0x0040E4F0) makes once the window is:
-/// `IGraphicsInternal::StartRenderer` (0x00529C70) asks `AcquireGraphicsDriver` (0x00865860) for one at the window's
-/// size (the options' resolution, or the command line's at +0x210 and +0x214 in its place, 0x0040E5B7 to 0x0040E5CF:
-/// `window_size`'s PARAGON_SIZE), windowed unless FullScreen (+0x410, the option
-/// [`paragon_core::app::platform::Platform::full_screen`] holds), on the default adapter, the primary display. Core's
-/// `device_window` with the start's `WindowedSize::Kept` says which window that is ([`set_device_window`]): with
-/// FullScreen set, exclusive full screen at the display's mode nearest the size (#575). It waits for winit to have
-/// listed the displays, as the device waits for the window. It is the window's own, made whether or not the game's
-/// interface plays (it was the options screen's, which only the `gui` feature builds).
+/// `IGraphicsInternal::StartRenderer` (0x00529C70) asks `AcquireGraphicsDriver` (0x00865860) for one at the configured
+/// startup size (the options' resolution, or the command line's at +0x210 and +0x214 in its place, 0x0040E5B7 to
+/// 0x0040E5CF: [`StartupWindowSize`] from [`window_size`], never the DPI-scaled size winit realized for the window),
+/// windowed unless FullScreen (+0x410, the option [`paragon_core::app::platform::Platform::full_screen`] holds), on the
+/// default adapter, the primary display. Core's `device_window` with the start's `WindowedSize::Kept` says which window
+/// that is ([`set_device_window`]): with FullScreen set, exclusive full screen at the display's mode nearest the size
+/// (#575). It waits for winit to have listed the displays, as the device waits for the window. It is the window's own,
+/// made whether or not the game's interface plays (it was the options screen's, which only the `gui` feature builds).
 ///
 /// Left to winit, which makes the full-screen window as Direct3D 9's exclusive swap chain does (the display switched to
 /// the mode, `ChangeDisplaySettingsExW`, and the window over the whole display): the full-screen style
@@ -111,16 +117,17 @@ fn make_window_position(
 fn start_device_window(
     mut commands: Commands,
     platform: Res<Platform>,
+    startup_size: Res<StartupWindowSize>,
     mut primary: Query<&mut Window, With<PrimaryWindow>>,
     monitor: Query<&bevy::window::Monitor, With<bevy::window::PrimaryMonitor>>,
 ) {
     let (Ok(mut window), Ok(monitor)) = (primary.single_mut(), monitor.single()) else {
         return;
     };
-    commands.insert_resource(DeviceWindowStarted);
+    commands.remove_resource::<StartupWindowSize>();
     let asked = paragon_core::gui::panels::options::DisplayMode {
-        width: window.resolution.physical_width(),
-        height: window.resolution.physical_height(),
+        width: startup_size.0.x,
+        height: startup_size.0.y,
         windowed: !platform.0.full_screen,
     };
     let device = paragon_core::app::platform::device_window(
@@ -330,20 +337,29 @@ fn pump_messages(
     }
 }
 
+/// Parses a positive `"w,h"` override for `PARAGON_SIZE`.
+fn parse_size_override(value: &str) -> Option<UVec2> {
+    let (w, h) = value.split_once(',')?;
+    let width: u32 = w.trim().parse().ok()?;
+    let height: u32 = h.trim().parse().ok()?;
+    (width > 0 && height > 0).then_some(UVec2::new(width, height))
+}
+
+/// Startup resolution: a valid `PARAGON_SIZE` override when present, else `options.resolution()`.
+fn resolve_window_size(options: &paragon_core::gui::panels::options::Options, env_size: Option<&str>) -> UVec2 {
+    env_size
+        .and_then(parse_size_override)
+        .unwrap_or_else(|| options.resolution().into())
+}
+
 /// PARAGON_SIZE="w,h", else the game's: DragonAge.ini's resolution
 /// (paragon_core::gui::panels::options::Options::resolution, 0x00416760). The interface is drawn unscaled against the
 /// window (NoScale) from 1024 by 768 up, and scaled down below that as the engine's view is
 /// (paragon_gui::player::view_scale); measured the same as the game's at 1280 by 800 and 1920 by 1080 (the HUD and the
 /// inventory), so a window of another size than the game's shows it larger or smaller only as a picture of another size
 /// does.
-pub(super) fn window_size() -> UVec2 {
-    std::env::var("PARAGON_SIZE")
-        .ok()
-        .and_then(|s| {
-            let v: Vec<u32> = s.split(',').filter_map(|v| v.trim().parse().ok()).collect();
-            (v.len() == 2).then(|| UVec2::new(v[0], v[1]))
-        })
-        .unwrap_or_else(|| ui::options::load().resolution().into())
+pub(super) fn window_size(options: &paragon_core::gui::panels::options::Options) -> UVec2 {
+    resolve_window_size(options, std::env::var("PARAGON_SIZE").ok().as_deref())
 }
 
 #[cfg(test)]
@@ -447,5 +463,172 @@ mod tests {
         assert_eq!(w.title, MAIN_WINDOW_TITLE);
         assert_eq!(w.title, "Dragon Age");
         assert_eq!(create_main_window(UVec2::new(1600, 900), true).title, MAIN_WINDOW_TITLE);
+    }
+
+    fn test_monitor(modes: &[(u32, u32, u32)], scale_factor: f64) -> bevy::window::Monitor {
+        bevy::window::Monitor {
+            name: Some("Primary".into()),
+            physical_width: 1920,
+            physical_height: 1080,
+            physical_position: IVec2::ZERO,
+            refresh_rate_millihertz: Some(60_000),
+            scale_factor,
+            video_modes: modes
+                .iter()
+                .map(|&(width, height, hz)| bevy::window::VideoMode {
+                    physical_size: UVec2::new(width, height),
+                    bit_depth: 32,
+                    refresh_rate_millihertz: hz * 1000,
+                })
+                .collect(),
+        }
+    }
+
+    fn scaled_window(configured: UVec2, scale_factor: f32) -> Window {
+        let mut window = create_main_window(configured, true);
+        // Mirror `bevy_winit::system::create_windows`: apply the monitor's DPI scale factor to the physical size.
+        window
+            .resolution
+            .set_scale_factor_and_apply_to_physical_size(scale_factor);
+        window
+    }
+
+    /// Startup exclusive full screen (`EclipseGame::InitializeGraphics` 0x0040E4F0 -> `StartRenderer` 0x00529C70)
+    /// must request the configured startup resolution rather than the DPI-scaled physical window size winit realized:
+    /// at 125% scaling with both 1280x720 and 1600x900 listed, a 1280x720 config must pick 1280x720 (#575).
+    #[test]
+    fn start_device_window_uses_configured_size_on_dpi_scaled_display_for_fullscreen() {
+        let configured = UVec2::new(1280, 720);
+        let scaled = scaled_window(configured, 1.25);
+        assert_eq!(
+            (scaled.resolution.physical_width(), scaled.resolution.physical_height()),
+            (1600, 900)
+        );
+
+        let mut app = App::new();
+        app.insert_resource(platform(true, false))
+            .insert_resource(StartupWindowSize(configured))
+            .add_systems(Update, start_device_window.run_if(resource_exists::<StartupWindowSize>));
+        let window_entity = app.world_mut().spawn((scaled, PrimaryWindow)).id();
+        app.world_mut().spawn((
+            test_monitor(&[(1280, 720, 60), (1600, 900, 60), (1920, 1080, 60)], 1.25),
+            bevy::window::PrimaryMonitor,
+        ));
+
+        app.update();
+
+        assert_eq!(
+            app.world().get::<Window>(window_entity).unwrap().mode,
+            bevy::window::WindowMode::Fullscreen(
+                bevy::window::MonitorSelection::Primary,
+                bevy::window::VideoModeSelection::Specific(bevy::window::VideoMode {
+                    physical_size: configured,
+                    bit_depth: 32,
+                    refresh_rate_millihertz: 60_000,
+                }),
+            )
+        );
+        assert!(
+            app.world().get_resource::<StartupWindowSize>().is_none(),
+            "startup size is consumed once applied"
+        );
+
+        // Subsequent frames must not re-apply the startup mode after another system changes it.
+        app.world_mut().get_mut::<Window>(window_entity).unwrap().mode = bevy::window::WindowMode::Windowed;
+        app.update();
+        assert_eq!(
+            app.world().get::<Window>(window_entity).unwrap().mode,
+            bevy::window::WindowMode::Windowed
+        );
+    }
+
+    /// Startup windowed mode keeps the configured pixel size (`WindowedSize::Kept`) even when winit scaled the
+    /// realized window on creation.
+    #[test]
+    fn start_device_window_keeps_configured_size_when_windowed_on_dpi_scaled_display() {
+        let configured = UVec2::new(1280, 720);
+        let mut app = App::new();
+        app.insert_resource(platform(false, false))
+            .insert_resource(StartupWindowSize(configured))
+            .add_systems(Update, start_device_window.run_if(resource_exists::<StartupWindowSize>));
+        let window_entity = app
+            .world_mut()
+            .spawn((scaled_window(configured, 1.25), PrimaryWindow))
+            .id();
+        app.world_mut().spawn((
+            test_monitor(&[(1280, 720, 60), (1600, 900, 60)], 1.25),
+            bevy::window::PrimaryMonitor,
+        ));
+
+        app.update();
+
+        let window = app.world().get::<Window>(window_entity).unwrap();
+        assert_eq!(window.mode, bevy::window::WindowMode::Windowed);
+        assert_eq!(
+            (window.resolution.physical_width(), window.resolution.physical_height()),
+            (1280, 720)
+        );
+        assert!(app.world().get_resource::<StartupWindowSize>().is_none());
+    }
+
+    /// `start_device_window` must wait for winit to populate the primary monitor before consuming `StartupWindowSize`.
+    #[test]
+    fn start_device_window_waits_for_primary_monitor_before_consuming_startup_size() {
+        let configured = UVec2::new(1280, 720);
+        let mut app = App::new();
+        app.insert_resource(platform(true, false))
+            .insert_resource(StartupWindowSize(configured))
+            .add_systems(Update, start_device_window.run_if(resource_exists::<StartupWindowSize>));
+        let window_entity = app
+            .world_mut()
+            .spawn((scaled_window(configured, 1.5), PrimaryWindow))
+            .id();
+
+        app.update();
+        assert!(app.world().get_resource::<StartupWindowSize>().is_some());
+        assert_eq!(
+            app.world().get::<Window>(window_entity).unwrap().mode,
+            bevy::window::WindowMode::Windowed
+        );
+
+        app.world_mut().spawn((
+            test_monitor(&[(1280, 720, 60), (1920, 1080, 60)], 1.5),
+            bevy::window::PrimaryMonitor,
+        ));
+        app.update();
+        assert!(app.world().get_resource::<StartupWindowSize>().is_none());
+        assert_eq!(
+            app.world().get::<Window>(window_entity).unwrap().mode,
+            bevy::window::WindowMode::Fullscreen(
+                bevy::window::MonitorSelection::Primary,
+                bevy::window::VideoModeSelection::Specific(bevy::window::VideoMode {
+                    physical_size: configured,
+                    bit_depth: 32,
+                    refresh_rate_millihertz: 60_000,
+                }),
+            )
+        );
+    }
+
+    /// `PARAGON_SIZE` overrides `DragonAge.ini`'s resolution only when both dimensions parse as positive integers.
+    #[test]
+    fn resolve_window_size_prefers_valid_paragon_size_over_ini_resolution() {
+        let options = paragon_core::gui::panels::options::Options::from_texts(
+            Some("[VideoOptions]\nResolutionWidth=1920\nResolutionHeight=1080\n"),
+            None,
+        );
+        assert_eq!(resolve_window_size(&options, None), UVec2::new(1920, 1080));
+        assert_eq!(resolve_window_size(&options, Some("1280,720")), UVec2::new(1280, 720));
+        assert_eq!(
+            resolve_window_size(&options, Some(" 1280 , 800 ")),
+            UVec2::new(1280, 800)
+        );
+        for invalid in ["", "1280", "0,720", "1280,0", "1280,abc,720", "1280,720,60"] {
+            assert_eq!(
+                resolve_window_size(&options, Some(invalid)),
+                UVec2::new(1920, 1080),
+                "invalid override {invalid:?} falls back to options"
+            );
+        }
     }
 }

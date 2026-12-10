@@ -31,6 +31,8 @@ pub(super) fn add_engine_plugins(app: &mut App) {
             bevy::diagnostic::LogDiagnosticsPlugin::default(),
         ));
     }
+    let options = ui::options::load();
+    let startup_size = window_size(&options);
     app.add_plugins(
         DefaultPlugins
             .build()
@@ -66,7 +68,7 @@ pub(super) fn add_engine_plugins(app: &mut App) {
                 ..default()
             })
             .set(WindowPlugin {
-                primary_window: Some(create_main_window(window_size(), ui::options::load().vsync())),
+                primary_window: Some(create_main_window(startup_size, options.vsync())),
                 ..default()
             }),
     )
@@ -82,7 +84,7 @@ pub(super) fn add_engine_plugins(app: &mut App) {
         is_touch_enabled: false,
     })
     .insert_resource(bevy::ui::picking_backend::UiPickingSettings { require_markers: true });
-    add_window_systems(app);
+    add_window_systems(app, &options, startup_size);
 }
 
 /// The game's plugins, in the order the frame's systems are added in.
