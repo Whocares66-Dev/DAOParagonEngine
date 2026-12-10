@@ -294,8 +294,7 @@ impl Stage {
     }
 
     fn select(&mut self, index: usize) -> bool {
-        let waits = self.mode.continue_waits_for_click(false);
-        self.mode.select(&self.library, waits, index).is_some()
+        self.mode.select(&self.library, false, index).is_ok()
     }
 
     fn skip(&mut self) {

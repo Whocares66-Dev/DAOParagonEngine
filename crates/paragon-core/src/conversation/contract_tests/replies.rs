@@ -2,7 +2,7 @@
 //! (`GameModeDialog`) offers and how they read, and the player's two inputs (a reply chosen, skip).
 
 use super::*;
-use crate::conversation::dialogue_mode::handle_select_response_message;
+use crate::conversation::dialogue_mode::SelectReplyError;
 use crate::conversation::line_rules::{NO_REPLY, continue_waits_for_click, offered_replies};
 use crate::conversation::text::{plain_line, reply_icon_label, reply_text};
 use crate::conversation::voice::{
@@ -289,19 +289,18 @@ fn a_skip_offers_the_replies_at_once_and_takes_a_continue() {
 /// [HandleMessage_SelectResponseMessage 0x0068D050: +0x2BC, 0x0068D0A0]
 #[test]
 fn a_finished_dialogue_refuses_a_reply_chosen() {
-    // (case, finished, waits for a click, queued)
-    let cases = [
-        ("finished", true, false, false),
-        ("finished, the continue waiting for its click", true, true, false),
-        ("not finished", false, false, true),
-    ];
-    for (case, finished, waits, queued) in cases {
-        assert_eq!(
-            handle_select_response_message(finished, 0.0, waits, &[Some(true)], 0),
-            queued,
-            "{case}"
-        );
-    }
+    let lines = vec![Some(npc(10, &[1])), Some(reply(11, &[]))];
+    let mut s = Stage::new(file(lines, &[0]));
+    s.begin();
+    s.voice(None);
+    s.update(1.0);
+    assert!(s.select(0));
+    s.update(0.0);
+    assert!(!s.mode.is_playing());
+    assert!(matches!(
+        s.mode.select(&s.library, false, 0),
+        Err(SelectReplyError::NoConversation)
+    ));
 }
 
 // ---- How a reply reads.

@@ -268,18 +268,6 @@ impl Dialogue {
         })
     }
 
-    /// Whether the line's replies are on offer.
-    #[cfg(feature = "remote")]
-    pub fn offering(&self, held: bool) -> bool {
-        self.mode.offering(held)
-    }
-
-    /// Whether a reply chosen now is taken by the next update.
-    #[cfg(feature = "remote")]
-    pub fn accepts_reply(&self, held: bool) -> bool {
-        self.mode.accepts_reply(held)
-    }
-
     /// Who speaks, the line, and the replies offered, as shown.
     #[cfg(feature = "remote")]
     pub fn view(&self, talks: &Talks) -> Option<(String, String, Vec<String>)> {

@@ -59,6 +59,16 @@ pub enum SkipDialog {
     Passed { cut_skipped: bool, took: bool },
 }
 
+/// Why a numbered reply could not be queued.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectReplyError {
+    NoConversation,
+    NotOffered,
+    LockedOut,
+    OutOfRange,
+    AutomaticContinue,
+}
+
 impl DialogueMode {
     /// The replies offered, in the order shown.
     pub fn replies(&self) -> &[Reply] {
@@ -70,10 +80,11 @@ impl DialogueMode {
         self.screen.timer.offered()
     }
 
-    fn reply_text_state(&self, files: &dyn Files, reply: Reply) -> Option<bool> {
+    fn reply_is_empty(&self, files: &dyn Files, reply: Reply) -> bool {
         reply
             .line()
-            .map(|i| self.file().is_some_and(|f| !files.shows_no_text(f.text(i))))
+            .zip(self.file())
+            .is_none_or(|(i, file)| files.shows_no_text(file.text(i)))
     }
 
     /// Whether the first reply offered is a continue: the -1, or a reply with no text (0x0068DD25 to 0x0068DD61).
@@ -81,48 +92,37 @@ impl DialogueMode {
         self.screen
             .replies
             .first()
-            .is_some_and(|&r| !self.reply_text_state(files, r).unwrap_or(false))
-    }
-
-    /// Each offered reply's text state, as the select message tests it: none for the continue, else whether it has
-    /// text.
-    pub fn reply_texts(&self, files: &dyn Files) -> Vec<Option<bool>> {
-        self.screen
-            .replies
-            .iter()
-            .map(|&r| self.reply_text_state(files, r))
-            .collect()
-    }
-
-    /// The line's replies are on offer: past the line's time, not held back by its cut.
-    pub fn offering(&self, held: bool) -> bool {
-        !self.screen.replies.is_empty() && self.screen.timer.offered() && !held
-    }
-
-    /// A reply chosen now would be taken: on offer, and the lockout not running (0x0068D0A6).
-    pub fn accepts_reply(&self, held: bool) -> bool {
-        self.offering(held) && !self.screen.lockout.locked()
+            .is_some_and(|&r| self.reply_is_empty(files, r))
     }
 
     /// `HandleMessage_SelectResponseMessage` (0x0068D050, which the interface's model forwards to,
     /// `ConversationData::HandleMessage_SelectResponseMessage` 0x0068D260): reply `index` of those offered, chosen.
     /// Refused while the lockout runs, or where the reply is a continue and the continue does not wait for its click
-    /// (`waits_for_click`, +0x1B4); an index past the replies is refused by `QueueReply` (0x0068D020). Else it is
+    /// (+0x1B4); an index past the replies is refused by `QueueReply` (0x0068D020). Else it is
     /// queued for the next update, over any queued, and the movie is told
     /// (`Conversation.HandleResponseSelection(index)`, an `InvokeCallbackMessage` 0x0068D20D): the call to post.
     pub fn select(
         &mut self,
         files: &dyn Files,
-        waits_for_click: bool,
+        cut_runs_on: bool,
         index: usize,
-    ) -> Option<crate::gui::views::Invoke> {
-        let &reply = self.screen.replies.get(index)?;
-        let text = self.reply_text_state(files, reply);
-        if !handle_select_response_message(false, self.screen.lockout.left(), waits_for_click, &[text], 0) {
-            return None;
+    ) -> Result<crate::gui::views::Invoke, SelectReplyError> {
+        if !self.is_playing() {
+            return Err(SelectReplyError::NoConversation);
         }
+        if !self.offered() || self.screen.replies.is_empty() {
+            return Err(SelectReplyError::NotOffered);
+        }
+        if self.screen.lockout.locked() {
+            return Err(SelectReplyError::LockedOut);
+        }
+        let &reply = self.screen.replies.get(index).ok_or(SelectReplyError::OutOfRange)?;
+        if !self.continue_waits_for_click(cut_runs_on) && self.reply_is_empty(files, reply) {
+            return Err(SelectReplyError::AutomaticContinue);
+        }
+
         self.screen.queued = Some(index);
-        Some(crate::gui::views::Invoke {
+        Ok(crate::gui::views::Invoke {
             argument: Some(index.to_string()),
             ..crate::gui::views::Invoke::new(
                 crate::gui::views::CONVERSATION_MOVIE,
@@ -298,23 +298,4 @@ impl DialogueMode {
             None => self.close(talk),
         }
     }
-}
-
-/// `GameModeDialog::HandleMessage_SelectResponseMessage` (0x0068D050): whether a reply chosen (index `idx` of the
-/// offered ones) is queued. Ignored once the mode is finished (+0x2BC) or while the lockout (+0x258) runs. A reply
-/// offered with no text (or the continue) is not taken this way unless the continue waits for its click (+0x1B4): its
-/// continue is taken by skip or by the voice's end. `offered[i]` is the reply's text state (none for the continue, else
-/// whether it has text); an index past them is handed to `QueueReply`, which refuses it.
-pub fn handle_select_response_message(
-    finished: bool,
-    lockout: f32,
-    waits_for_click: bool,
-    offered: &[Option<bool>],
-    idx: usize,
-) -> bool {
-    if finished || lockout > 0.0 {
-        return false;
-    }
-    let blocked = idx < offered.len() && !waits_for_click && !offered[idx].unwrap_or(false);
-    !blocked
 }

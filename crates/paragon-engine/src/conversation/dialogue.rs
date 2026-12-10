@@ -25,7 +25,7 @@ use crate::conversation::dialogue::text::{setup_text, show, shown_text};
 use bevy::prelude::*;
 
 pub(crate) mod barks;
-mod lines;
+pub(crate) mod lines;
 pub(crate) mod open_conversation;
 pub(crate) mod rules_host;
 mod starting;
@@ -52,8 +52,7 @@ pub struct DialogueEntry;
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DialogueUpdate;
 
-/// A choice given from outside (the remote control): the reply's number from 1, or 0 to go on past
-/// a line with none; taken as the keys are.
+/// A reply from the conversation movie (from 1) or a skip from the movie or remote control (0).
 #[derive(Resource, Default)]
 pub struct DialogueInput(pub Option<usize>);
 

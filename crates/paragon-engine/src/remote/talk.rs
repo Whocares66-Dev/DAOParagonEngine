@@ -1,17 +1,21 @@
 //! The remote control's conversations, cutscenes and movies.
 
-use crate::conversation::cutscene::Cutscenes;
+use crate::conversation::cutscene::{Cutscenes, Playing};
 use crate::conversation::dialogue::{
     DialogueInput, StartConversation,
+    lines::select_reply,
     open_conversation::{Dialogue, OpenAt, RepliesHeld},
+    rules_host::InstallFiles,
     talks::Talks,
 };
 use crate::remote::inspection::object_component;
-use crate::remote::{bad, object_of, param_bool, param_str, param_u64};
+use crate::remote::{bad, object_of, param, param_bool, param_str, param_u64};
 use crate::ui::video::Movies;
+use crate::world::level::Install;
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
 use paragon_core::audio::ducking::ON_MOVIE;
+use paragon_core::conversation::dialogue_mode::SelectReplyError;
 use paragon_core::game_modes::game_mode_controller::{CutscenesAsked, GameModeController};
 use paragon_core::gui::{GameMode, Interface, sound::SoundRequest};
 use paragon_core::world::state::object::Object;
@@ -66,12 +70,7 @@ pub(super) fn dialogue(In(_): In<Option<Value>>, dialogue: Res<Dialogue>, talks:
 }
 
 /// Chooses reply `reply` (from 1), or with none goes on past a line that offers no reply.
-pub(super) fn choose(
-    In(params): In<Option<Value>>,
-    dialogue: Res<Dialogue>,
-    held: Option<Res<RepliesHeld>>,
-    mut input: ResMut<DialogueInput>,
-) -> BrpResult {
+pub(super) fn choose(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     // The parameter is `reply`; a driver that sent another name (`index`, `choice`) got `chosen: null` and the line was
     // gone past as with no reply, so any other name is refused.
     if let Some(Value::Object(map)) = &params
@@ -81,26 +80,45 @@ pub(super) fn choose(
             "unknown parameter `{other}`: the reply to choose is `reply`, from 1"
         )));
     }
-    let reply = param_u64(params.as_ref(), "reply").map(|r| r as usize);
-    if !dialogue.is_playing() {
+    if !world.resource::<Dialogue>().is_playing() {
         return Err(bad("no conversation is playing"));
     }
-    // A reply is refused, not kept, unless the next update takes it as this line's (#258): while none is on offer (the
-    // line still playing, its cut holding them) the game shows none to choose, and in the lockout after a continue was
-    // taken it ignores a reply (0x0068D0A6). A choice answered as chosen and then dropped made a driver send it again,
-    // onto the next line. Going on (no reply) is always taken.
-    if reply.is_some() {
-        let held = held.is_some_and(|h| h.0);
-        if !dialogue.offering(held) {
-            return Err(bad("the line is still playing: no reply is offered yet"));
-        }
-        if !dialogue.accepts_reply(held) {
-            return Err(bad(
-                "a continue was just taken: no reply is taken until its lockout has run out (a second)",
-            ));
-        }
-    }
-    input.0 = Some(reply.map_or(0, |r| r.max(1)));
+    let Some(value) = param(params.as_ref(), "reply").filter(|value| !value.is_null()) else {
+        world.resource_mut::<DialogueInput>().0 = Some(0);
+        return Ok(json!({ "chosen": null }));
+    };
+    let reply = value
+        .as_u64()
+        .and_then(|r| usize::try_from(r).ok())
+        .filter(|&r| r > 0)
+        .ok_or_else(|| bad("reply must be a whole number from 1"))?;
+    // Write the current line's queue before acknowledging the reply (#258).
+    world
+        .resource_scope(|world, mut dialogue: Mut<Dialogue>| {
+            if world.get_resource::<RepliesHeld>().is_some_and(|held| held.0) {
+                return Err(SelectReplyError::NotOffered);
+            }
+            let runs_on = world
+                .get_resource::<Cutscenes>()
+                .and_then(|cuts| cuts.playing.as_ref())
+                .is_some_and(Playing::runs_on_past_voice);
+            let files = InstallFiles {
+                install: &world.resource::<Install>().0,
+                talks: world.resource::<Talks>(),
+            };
+            select_reply(world, &mut dialogue.mode, &files, runs_on, reply - 1)
+        })
+        .map_err(|error| {
+            bad(match error {
+                SelectReplyError::NoConversation => "no conversation is playing",
+                SelectReplyError::NotOffered => "the line is still playing: no reply is offered yet",
+                SelectReplyError::LockedOut => {
+                    "a continue was just taken: no reply is taken until its lockout has run out (a second)"
+                }
+                SelectReplyError::OutOfRange => "reply is outside the offered range",
+                SelectReplyError::AutomaticContinue => "this continue advances automatically",
+            })
+        })?;
     Ok(json!({ "chosen": reply }))
 }
 
@@ -190,7 +208,161 @@ pub(super) fn cutscene_status(cutscenes: &Cutscenes, held: bool) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::conversation::dialogue::rules_host::Installed;
     use bevy::ecs::system::RunSystemOnce;
+    use paragon_core::conversation::Files;
+    use paragon_core::conversation::ambient::AmbientDialogs;
+    use paragon_core::conversation::file::{ConversationFile, FileLine};
+    use paragon_core::conversation::walk::Talk;
+    use paragon_core::gui::ConversationRequest;
+    use paragon_core::scripting::value::OBJECT_INVALID;
+    use paragon_core::world::state::object::ObjectType;
+    use std::path::Path;
+    use std::sync::Arc;
+
+    struct DialogueFile(Arc<ConversationFile>);
+
+    impl Files for DialogueFile {
+        fn open(&self, name: &str) -> Option<Arc<ConversationFile>> {
+            (name == self.0.name).then(|| self.0.clone())
+        }
+
+        fn text_empty(&self, _: u32) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn remote_choose_acknowledges_only_a_reply_queued_for_the_current_line() {
+        let mut world = World::new();
+        let empty = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/empty-install");
+        let install = Arc::new(paragon_assets::Index::build(&empty, None, None).unwrap());
+        let talks = Talks::default();
+        world.insert_resource(Install(install.clone()));
+        world.insert_resource(talks.clone());
+        world.init_resource::<DialogueInput>();
+        world.init_resource::<RepliesHeld>();
+
+        let mut rules = paragon_core::world::World::default();
+        let area = rules.add(ObjectType::Area, "area", "area", rules.module(), Default::default());
+        let owner = rules.add(ObjectType::Creature, "owner", "owner", area, Default::default());
+        rules.put_in_area(rules.hero(), area);
+        let mut cache = crate::scripting::ScriptCache::default();
+        let mut scripts = Installed {
+            install: &install,
+            cache: &mut cache,
+            talks: Some(&talks),
+        };
+        let npc = |text, no_vo_in_game, children| {
+            Some(FileLine {
+                text,
+                no_vo_in_game,
+                children,
+                ..FileLine::default()
+            })
+        };
+        let reply = |text, next| {
+            Some(FileLine {
+                text,
+                player: true,
+                children: vec![next],
+                ..FileLine::default()
+            })
+        };
+        let files = DialogueFile(Arc::new(ConversationFile {
+            name: "talk".into(),
+            starts: vec![0],
+            lines: vec![
+                npc(10, false, vec![1]),
+                reply(u32::MAX, 2),
+                npc(12, true, vec![3]),
+                reply(13, 4),
+                npc(14, true, vec![5]),
+                Some(FileLine {
+                    text: 15,
+                    player: true,
+                    ..FileLine::default()
+                }),
+            ],
+            ..ConversationFile::default()
+        }));
+        let mut talk = Talk {
+            world: &mut rules,
+            scripts: &mut scripts,
+            files: &files,
+        };
+        let mut barks = AmbientDialogs::default();
+        let mut dialogue = Dialogue::default();
+        assert!(dialogue.mode.accept(
+            &mut talk,
+            &mut barks,
+            ConversationRequest {
+                owner,
+                other: OBJECT_INVALID,
+                file: "talk".into(),
+                tag: "owner".into(),
+                forced: false,
+            },
+            None,
+        ));
+        dialogue.mode.enter(&mut talk, &mut barks);
+        dialogue
+            .mode
+            .line_voiced(&mut talk, Some(owner), true, Some(2.0), false, 0.0);
+        dialogue.mode.voice_began(0.0, 2.0);
+        world.insert_resource(dialogue);
+
+        let request = |world: &mut World, reply| {
+            world
+                .run_system_once_with(choose, Some(json!({ "reply": reply })))
+                .unwrap()
+        };
+        let mut update = |world: &mut World, talk: &mut Talk<'_>, dt, now| {
+            world
+                .resource_mut::<Dialogue>()
+                .mode
+                .update(talk, &mut barks, dt, now, Default::default(), false);
+        };
+        let shown_line = |world: &World| world.resource::<Dialogue>().mode.shown_line();
+
+        assert!(request(&mut world, 1).unwrap_err().message.contains("offered yet"));
+        update(&mut world, &mut talk, 1.8, 1.8);
+        assert!(request(&mut world, 1).unwrap_err().message.contains("automatically"));
+        assert!(request(&mut world, 2).unwrap_err().message.contains("offered range"));
+        assert!(request(&mut world, 0).unwrap_err().message.contains("from 1"));
+        assert_eq!(world.resource::<DialogueInput>().0, None);
+        update(&mut world, &mut talk, 0.1, 1.9);
+        assert_eq!(shown_line(&world), Some(0));
+
+        update(&mut world, &mut talk, 0.2, 2.1);
+        update(&mut world, &mut talk, 0.0, 2.1);
+        assert_eq!(shown_line(&world), Some(2));
+        world
+            .resource_mut::<Dialogue>()
+            .mode
+            .line_voiced(&mut talk, Some(owner), false, Some(0.0), false, 0.0);
+        assert!(request(&mut world, 1).unwrap_err().message.contains("lockout"));
+
+        update(&mut world, &mut talk, 1.0, 3.1);
+        world.resource_mut::<RepliesHeld>().0 = true;
+        assert!(request(&mut world, 1).unwrap_err().message.contains("offered yet"));
+        world.resource_mut::<RepliesHeld>().0 = false;
+        assert_eq!(request(&mut world, 1).unwrap(), json!({ "chosen": 1 }));
+        assert!(request(&mut world, 2).unwrap_err().message.contains("offered range"));
+        assert_eq!(world.resource::<DialogueInput>().0, None);
+        assert_eq!(shown_line(&world), Some(2));
+        update(&mut world, &mut talk, 0.0, 3.1);
+        assert_eq!(shown_line(&world), Some(4));
+        world
+            .resource_mut::<Dialogue>()
+            .mode
+            .line_voiced(&mut talk, Some(owner), false, Some(0.0), false, 0.0);
+        update(&mut world, &mut talk, 0.0, 3.1);
+        assert_eq!(shown_line(&world), Some(4));
+        let skip = world.run_system_once_with(choose, None).unwrap().unwrap();
+        assert_eq!(skip, json!({ "chosen": null }));
+        assert_eq!(world.resource::<DialogueInput>().0, Some(0));
+    }
 
     #[test]
     fn remote_movie_respects_disabled_movies_and_queues_mode_and_sound() {

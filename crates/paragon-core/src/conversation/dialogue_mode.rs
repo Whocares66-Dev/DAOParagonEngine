@@ -31,7 +31,7 @@ mod screen;
 
 pub use host::DialogueHost;
 pub use responses::{
-    RESPONSE_SELECTION_METHOD, RESPONSE_SELECTION_OBJECT, Reply, SkipDialog, VoiceNow, handle_select_response_message,
+    RESPONSE_SELECTION_METHOD, RESPONSE_SELECTION_OBJECT, Reply, SelectReplyError, SkipDialog, VoiceNow,
 };
 pub(super) use screen::{begin_conversation, show_line};
 

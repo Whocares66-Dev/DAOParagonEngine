@@ -1,4 +1,4 @@
-//! The dialogue's frame as the app runs it: the keys and the remote control read into the mode's two messages, the
+//! The dialogue's frame as the app runs it: selection and skip messages, the
 //! mode's update (core's `DialogueMode::update`), and the line shown voiced.
 
 use crate::audio::{Hush, Speak, VoiceSlot, Voices};
@@ -13,7 +13,8 @@ use crate::scripting::ScriptCache;
 use crate::scripting::performer::play_rows::PlayRow;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use paragon_core::conversation::dialogue_mode::VoiceNow;
+use paragon_core::conversation::Files;
+use paragon_core::conversation::dialogue_mode::{DialogueMode, SelectReplyError, VoiceNow};
 
 /// A conversation's voice began to sound (its speaker's face started it, 0x00850FB0, or no face did): the line's voice
 /// ends its length after.
@@ -96,20 +97,13 @@ pub(super) fn choose(keys: Option<MessageReader<KeyMessage>>, choice: Option<Cho
 
 fn advance_line(
     talk: &mut paragon_core::conversation::walk::Talk<'_>,
-    mode: &mut paragon_core::conversation::dialogue_mode::DialogueMode,
+    mode: &mut DialogueMode,
     selected: Option<usize>,
     runs_on: bool,
     skipped: bool,
 ) -> VoiceNow {
-    if let Some(index) = selected.filter(|_| mode.offered()) {
-        let waits = mode.continue_waits_for_click(runs_on);
-        let call = mode.select(talk.files, waits, index);
-        #[cfg(feature = "gui")]
-        if let (Some(call), Some(tree)) = (call, talk.world.ecs().get_resource::<crate::ui::gui::SharedTree>()) {
-            tree.lock().invokes.push(call);
-        }
-        #[cfg(not(feature = "gui"))]
-        let _ = call;
+    if let Some(index) = selected {
+        let _ = select_reply(talk.world.ecs(), mode, talk.files, runs_on, index);
     }
     if skipped {
         mode.skip(talk, None);
@@ -124,6 +118,24 @@ fn advance_line(
         face_playing,
         line_cut: mode.plays_cut(),
     }
+}
+
+/// Queue a selection on the current line and tell the conversation movie when it succeeds.
+pub(crate) fn select_reply(
+    world: &World,
+    mode: &mut DialogueMode,
+    files: &dyn Files,
+    cut_runs_on: bool,
+    index: usize,
+) -> Result<(), SelectReplyError> {
+    let call = mode.select(files, cut_runs_on, index)?;
+    #[cfg(feature = "gui")]
+    if let Some(tree) = world.get_resource::<crate::ui::gui::SharedTree>() {
+        tree.lock().invokes.push(call);
+    }
+    #[cfg(not(feature = "gui"))]
+    let _ = (world, call);
+    Ok(())
 }
 
 /// What the line's voice reads of the app: the clock, the voices, the speaker's face, and what it keeps between frames
