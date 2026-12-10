@@ -28,6 +28,9 @@ pub struct Spatial {
     pub custom_rolloff: bool,
     /// The position is already relative to the listener (the instance's +0x1C, the mode's head-relative 0x40000).
     pub relative: bool,
+    /// Directional 3D cone settings (`FMOD_EVENT_PROPERTY` 0x14–0x16) and emitter forward axis (`Set3DOrientation`
+    /// 0x005BF660).
+    pub cone: voice::Cone,
 }
 
 impl Spatial {
@@ -68,14 +71,17 @@ fn rolloff(s: &Spatial, d: f32) -> f32 {
 
 /// A voice's audibility, what `Event::getInfo` answers the occlusion test with (0x005B72F9, [`voice::audibility`]).
 pub fn audibility(s: &Spatial, listener: &Listener, gain: f32, occlusion: f32) -> f32 {
-    voice::audibility(gain, rolloff(s, s.offset(listener).length()), occlusion)
+    let to = s.offset(listener);
+    let level = rolloff(s, to.length()) * voice::cone_gain(&s.cone, to.core());
+    voice::audibility(gain, level, occlusion)
 }
 
-/// The left and right gains of a voice heard from `at`, and its distance ([`voice::pan_gains`] at its rolloff).
+/// The left and right gains of a voice heard from `at`, and its distance ([`voice::pan_gains`] at its rolloff and
+/// directional cone attenuation).
 pub fn spatial_gains(listener: &Listener, s: &Spatial) -> (f32, f32, f32) {
     let to = s.offset(listener);
     let d = to.length();
-    let level = rolloff(s, d);
+    let level = rolloff(s, d) * voice::cone_gain(&s.cone, to.core());
     let (l, r) = voice::pan_gains(to.core(), listener.right.core());
     (level * l, level * r, d)
 }

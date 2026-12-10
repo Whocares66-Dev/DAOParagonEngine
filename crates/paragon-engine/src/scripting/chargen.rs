@@ -200,6 +200,31 @@ pub(super) fn new_game_due(time: Option<Res<Time>>, mut checked: Local<bool>) ->
     std::env::var_os("PARAGON_NEW_GAME").is_some()
 }
 
+/// First player sound set matching `(race, gender)` in `playersoundsets` (worksheet 212), for `PARAGON_NEW_GAME` when
+/// no sound set is named explicitly.
+fn default_sound_set(install: &paragon_assets::Index, race: i32, gender: i32) -> String {
+    use paragon_data::tables::Tables;
+    const PLAYER_SOUNDSETS: i32 = 212;
+    let Ok(rows) = install.worksheet_rows(PLAYER_SOUNDSETS) else {
+        return String::new();
+    };
+    rows.into_iter()
+        .find_map(|row| {
+            let r = install.worksheet_cell(PLAYER_SOUNDSETS, row, "Race").ok()?.number()? as i32;
+            let g = install.worksheet_cell(PLAYER_SOUNDSETS, row, "Gender").ok()?.number()? as i32;
+            if r != race || g != gender {
+                return None;
+            }
+            install
+                .worksheet_cell(PLAYER_SOUNDSETS, row, "SoundSet")
+                .ok()?
+                .text()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        })
+        .unwrap_or_default()
+}
+
 /// Make the hero from PARAGON_NEW_GAME and run the origin's scripts.
 pub(super) fn new_game(world: &mut bevy::ecs::world::World) {
     let Ok(spec) = std::env::var("PARAGON_NEW_GAME") else {
@@ -207,23 +232,34 @@ pub(super) fn new_game(world: &mut bevy::ecs::world::World) {
     };
     let mut parts = spec.split(',').map(str::trim);
     let mut int = |default: i32| parts.next().and_then(|v| v.parse().ok()).unwrap_or(default);
-    let c = Chargen {
-        race: int(3),
-        gender: int(1),
-        class: int(2),
-        background: int(4),
-        sound_set: String::new(),
-        attributes: Vec::new(),
-        abilities: Vec::new(),
-        name: parts.next().map_or_else(String::new, str::to_owned),
-        exit: None,
-    };
+    let race = int(3);
+    let gender = int(1);
+    let class = int(2);
+    let background = int(4);
+    let name = parts.next().map_or_else(String::new, str::to_owned);
+    let explicit_sound_set = parts.next().map_or_else(String::new, str::to_owned);
     match rules::with_scripts(world, |rules, install, cache, talks| {
+        let sound_set = if explicit_sound_set.is_empty() {
+            default_sound_set(install, race, gender)
+        } else {
+            explicit_sound_set
+        };
+        let c = Chargen {
+            race,
+            gender,
+            class,
+            background,
+            sound_set,
+            attributes: Vec::new(),
+            abilities: Vec::new(),
+            name,
+            exit: None,
+        };
         make_character(rules, install, cache, talks, &c)
     }) {
         Some(Ok(_)) => info!(
             "new game: race {}, class {}, background {} made",
-            c.race, c.class, c.background
+            race, class, background
         ),
         Some(Err(e)) => warn!("new game: {e}"),
         None => {}
@@ -609,6 +645,22 @@ mod chargen_tests {
             );
             assert_eq!(h.party, [world.hero()], "{}", at("party"));
             assert_eq!(h.appearance, o.appearance, "{}", at("appearance"));
+        }
+    }
+
+    #[test]
+    fn default_sound_set_resolves_for_every_playable_race_and_gender() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        for race in 1..=3 {
+            for gender in 1..=2 {
+                let set = default_sound_set(&install, race, gender);
+                assert!(
+                    set.to_ascii_lowercase().starts_with("ss_pc_"),
+                    "race {race} gender {gender}: {set:?}"
+                );
+            }
         }
     }
 

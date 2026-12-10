@@ -51,6 +51,7 @@ fn object(tag: &str, trigger: Option<usize>) -> Object {
         region: None,
         pannable: Pannable::default(),
         heard: Vec3::ZERO,
+        direction: Vec3::NEG_Y,
         reverb: String::new(),
         voices: Vec::new(),
         trigger,
@@ -137,4 +138,16 @@ fn the_areas_own_sound_objects_follow_their_objects_in_the_script_world() {
             assert!(sound.in_world && !sound.playing && sound.active);
         })
         .unwrap();
+}
+
+/// Placed sound objects derive their cone forward axis from the Y-axis of their GFF quaternion (`CCObject::ReadFields`
+/// `placementRotation.GetYAxis()`, 0x005BF660), while invalid/zero quaternions fall back to `(0, -1, 0)`.
+#[test]
+fn sound_forward_extracts_quaternion_y_axis_and_falls_back_on_zero() {
+    use super::object::sound_forward;
+
+    assert!((sound_forward([0.0, 0.0, 0.0, 1.0]) - Vec3::Y).length() < 1e-5);
+    let q_left = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+    assert!((sound_forward(q_left.to_array()) - Vec3::NEG_X).length() < 1e-5);
+    assert_eq!(sound_forward([0.0, 0.0, 0.0, 0.0]), Vec3::NEG_Y);
 }

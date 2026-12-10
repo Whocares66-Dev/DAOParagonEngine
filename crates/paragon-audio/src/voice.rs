@@ -19,6 +19,99 @@ const PAN_FULL_AT: f32 = 2.0;
 /// The mixer's design: how far of the quarter turn between the two sides a voice wholly to one side is panned.
 const PAN_WIDTH: f32 = 0.7;
 
+/// Fallback orientation `CContent_FMOD::Set3DOrientation` (0x005BF660) uses when the given forward vector's length
+/// falls outside `[0.9999, 1.001]` (zero, non-unit, or non-finite).
+pub const DEFAULT_CONE_DIRECTION: Vec3 = Vec3::new(0.0, -1.0, 0.0);
+
+/// Normalizes an emitter's forward axis as `CContent_FMOD::Set3DOrientation` (0x005BF660) does: vectors whose length
+/// lies in `[0.9999, 1.001]` are normalized; any other vector (zero, non-unit, or NaN) falls back to `(0, -1, 0)`.
+pub fn cone_direction(forward: Vec3) -> Vec3 {
+    let len = forward.length();
+    if (0.9999..=1.001).contains(&len) {
+        forward * (1.0 / len)
+    } else {
+        DEFAULT_CONE_DIRECTION
+    }
+}
+
+/// Directional 3D cone settings (`FMOD_EVENT_PROPERTY` 0x14 `ConeInsideAngle`, 0x15 `ConeOutsideAngle`, 0x16
+/// `ConeOutsideVolume`), with the emitter's unit forward axis in game space (Z up).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cone {
+    /// Full inner cone angle in degrees (`0..=360`; `360` is omnidirectional).
+    pub inside: f32,
+    /// Full outer cone angle in degrees (`inside..=360`).
+    pub outside: f32,
+    /// Linear gain outside the outer cone (`0.0..=1.0`; `1.0` never attenuates).
+    pub outside_volume: f32,
+    /// Unit forward direction the cone points along (`CContent_FMOD::Set3DOrientation` 0x005BF660).
+    pub direction: Vec3,
+}
+
+impl Cone {
+    /// An omnidirectional cone that never attenuates (FMOD defaults: 360°, 360°, 1.0).
+    pub const OMNI: Self = Self {
+        inside: 360.0,
+        outside: 360.0,
+        outside_volume: 1.0,
+        direction: DEFAULT_CONE_DIRECTION,
+    };
+
+    /// Builds a cone from FMOD cone properties and an emitter forward vector (normalized per 0x005BF660).
+    pub fn new(inside: f32, outside: f32, outside_volume: f32, direction: Vec3) -> Self {
+        Self {
+            inside,
+            outside,
+            outside_volume,
+            direction: cone_direction(direction),
+        }
+    }
+}
+
+impl Default for Cone {
+    fn default() -> Self {
+        Self::OMNI
+    }
+}
+
+/// Directional cone attenuation in `[0.0, 1.0]` for a listener offset `to` (`emitter - listener`, as
+/// [`listener_offset`] returns).
+///
+/// Follows FMOD Ex's 3D cone model:
+/// - Omnidirectional (`inside >= 360°`), non-attenuating (`outside_volume >= 1.0`), non-finite cone fields, or a
+///   listener co-located with the emitter (`|to| <= NEAREST`) answers `1.0`.
+/// - Otherwise computes the full angle `2 * acos(dot(normalize(-to), dir))` in degrees:
+///   - `angle <= inside`: `1.0`
+///   - `angle >= outside`: `outside_volume`
+///   - `inside < angle < outside`: linear interpolation from `1.0` at `inside` to `outside_volume` at `outside`.
+pub fn cone_gain(cone: &Cone, to: Vec3) -> f32 {
+    if !cone.inside.is_finite() || !cone.outside.is_finite() || !cone.outside_volume.is_finite() {
+        return 1.0;
+    }
+    let out_vol = cone.outside_volume.clamp(0.0, 1.0);
+    let inside = cone.inside.clamp(0.0, 360.0);
+    if out_vol >= 1.0 || inside >= 360.0 {
+        return 1.0;
+    }
+    let d = to.length();
+    if d <= NEAREST || !d.is_finite() {
+        return 1.0;
+    }
+    let outside = cone.outside.clamp(inside, 360.0);
+    let dir = cone_direction(cone.direction);
+    // `to` is emitter - listener, so `-to / d` points from the emitter toward the listener.
+    let cos_half = ((-to).dot(dir) / d).clamp(-1.0, 1.0);
+    let angle_deg = 2.0 * cos_half.acos().to_degrees();
+    if angle_deg <= inside {
+        1.0
+    } else if angle_deg >= outside {
+        out_vol
+    } else {
+        let t = (angle_deg - inside) / (outside - inside);
+        1.0 + t * (out_vol - 1.0)
+    }
+}
+
 /// The distance a voice's rolloff runs out at: the max distance, widened by the scale for a custom rolloff
 /// (`ApplyMaxDistanceScale` 0x005B6AF0 sets the content's property to scale x max and answers whether that took,
 /// 0x005B6B13; without a content, 0x005B6AF7, it does nothing).
@@ -282,5 +375,64 @@ mod tests {
         assert_eq!(fade_step(0.2, 0.0, 2.0, 0.25), 0.0);
         assert_eq!(voice_seconds(4.0, 2.0, 2.0, 0.5), 3.5);
         assert_eq!(voice_seconds(4.0, 20.0, 2.0, 0.0), 0.0);
+    }
+
+    /// `CContent_FMOD::Set3DOrientation` (0x005BF660): unit vectors in `[0.9999, 1.001]` are normalized; zero,
+    /// non-unit, or NaN vectors fall back to `(0, -1, 0)`.
+    #[test]
+    fn cone_direction_normalizes_unit_vectors_and_falls_back_otherwise() {
+        let unit = cone_direction(Vec3::new(0.0, 1.0005, 0.0));
+        assert!((unit - Vec3::new(0.0, 1.0, 0.0)).length() < 1e-6);
+        assert_eq!(cone_direction(Vec3::ZERO), DEFAULT_CONE_DIRECTION);
+        assert_eq!(cone_direction(Vec3::new(0.0, 2.0, 0.0)), DEFAULT_CONE_DIRECTION);
+        assert_eq!(cone_direction(Vec3::new(f32::NAN, 0.0, 0.0)), DEFAULT_CONE_DIRECTION);
+    }
+
+    /// FMOD 3D cone attenuation: full gain inside `inside`, linear ramp across `inside..outside`, constant
+    /// `outside_volume` beyond `outside`, and `1.0` for omnidirectional / non-attenuating / co-located emitters.
+    #[test]
+    fn cone_gain_attenuates_across_inside_transition_outside_and_omni() {
+        let cone = Cone::new(60.0, 120.0, 0.2, Vec3::new(0.0, 1.0, 0.0));
+        let at_half_angle = |deg: f32| {
+            let rad = deg.to_radians();
+            // Listener at angle `deg` from +Y, so offset `to = emitter - listener` is `-dir`.
+            let from_emitter = Vec3::new(rad.sin() * 5.0, rad.cos() * 5.0, 0.0);
+            cone_gain(&cone, -from_emitter)
+        };
+        assert_eq!(at_half_angle(0.0), 1.0, "directly on axis");
+        assert!(
+            (at_half_angle(30.0) - 1.0).abs() < 1e-5,
+            "inner cone boundary (full 60 deg)"
+        );
+        assert!(
+            (at_half_angle(45.0) - 0.6).abs() < 1e-5,
+            "transition midpoint (full 90 deg)"
+        );
+        assert!(
+            (at_half_angle(60.0) - 0.2).abs() < 1e-5,
+            "outer cone boundary (full 120 deg)"
+        );
+        assert_eq!(at_half_angle(180.0), 0.2, "directly behind emitter");
+        assert_eq!(cone_gain(&cone, Vec3::ZERO), 1.0, "co-located listener");
+
+        let omni = Cone::new(360.0, 360.0, 0.0, Vec3::new(0.0, 1.0, 0.0));
+        assert_eq!(cone_gain(&omni, Vec3::new(0.0, 5.0, 0.0)), 1.0, "360 deg cone");
+
+        let no_atten = Cone::new(30.0, 60.0, 1.0, Vec3::new(0.0, 1.0, 0.0));
+        assert_eq!(
+            cone_gain(&no_atten, Vec3::new(0.0, 5.0, 0.0)),
+            1.0,
+            "outside_volume 1.0 (pannable)"
+        );
+
+        let sharp = Cone::new(60.0, 30.0, 0.25, Vec3::new(0.0, 1.0, 0.0));
+        assert_eq!(cone_gain(&sharp, Vec3::new(0.0, -5.0, 0.0)), 1.0);
+        assert_eq!(cone_gain(&sharp, Vec3::new(0.0, 5.0, 0.0)), 0.25);
+
+        let nan_cone = Cone {
+            inside: f32::NAN,
+            ..cone
+        };
+        assert_eq!(cone_gain(&nan_cone, Vec3::new(0.0, 5.0, 0.0)), 1.0);
     }
 }

@@ -167,6 +167,12 @@ fn play_parts(
             scale,
             custom_rolloff,
             relative,
+            cone: paragon_core::audio::voice::Cone::new(
+                e.cone_inside,
+                e.cone_outside,
+                e.cone_outside_volume,
+                paragon_core::audio::voice::DEFAULT_CONE_DIRECTION,
+            ),
         });
         spec
     })

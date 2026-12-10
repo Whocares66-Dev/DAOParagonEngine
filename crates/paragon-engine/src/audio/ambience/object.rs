@@ -1,11 +1,12 @@
 use crate::audio::mixer::VoiceId;
 use crate::audio::soundbank::EventRef;
-use crate::vector::ToGlam;
+use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 use paragon_assets::AreaSound;
 use paragon_core::audio::event_properties::SoundObjectFields;
 use paragon_core::audio::sound_object::SoundObjectState;
 use paragon_core::audio::sound_object_pannable::{Pannable, PannableOrder, PannableRegion};
+use paragon_core::audio::voice::cone_direction;
 use paragon_core::gui::GameMode;
 use paragon_core::math::Vec2 as CoreVec2;
 use std::sync::Arc;
@@ -31,6 +32,9 @@ pub(super) struct Object {
     /// Where its event is heard from, the game's space (Z up): its own place (`CreateEventInstance` 0x007C23D0 sets
     /// +0x120) until a pannable's tick moves it.
     pub(super) heard: Vec3,
+    /// Unit forward direction of the emitter (`CCObject::ReadFields` `placementRotation.GetYAxis()`, passed to
+    /// `CContent_FMOD::Set3DOrientation` 0x005BF660), updated when a pannable pans along its region's outline.
+    pub(super) direction: Vec3,
     /// The reverb preset of its place.
     pub(super) reverb: String,
     pub(super) voices: Vec<VoiceId>,
@@ -90,8 +94,8 @@ impl Object {
     }
 
     /// A sounds region's object's tick (`CCSoundObjectPannable::AIUpdate` 0x007C2EE0, core's `Pannable::ai_update`):
-    /// moves where its event is heard from. Its `Set3DOrientation` has nothing to turn: the pannable's cone never
-    /// attenuates (outside volume 1, 0x007C2750) and the mixer has no cones.
+    /// moves where its event is heard from and updates its 3D orientation (a pannable's cone outside volume is forced
+    /// to 1.0 by `CCSoundObjectPannable::CreateEventInstance` 0x007C2750).
     pub(super) fn pannable_ai_update(
         &mut self,
         seconds: f32,
@@ -116,8 +120,12 @@ impl Object {
             rand,
         );
         match order {
-            Some(PannableOrder::Position(at) | PannableOrder::Panned { position: at, .. }) => {
+            Some(PannableOrder::Position(at)) => {
                 self.heard = at.glam();
+            }
+            Some(PannableOrder::Panned { position, orientation }) => {
+                self.heard = position.glam();
+                self.direction = cone_direction(orientation).glam();
             }
             None => {}
         }
@@ -142,6 +150,18 @@ pub(super) fn state_of(s: &AreaSound, playing: bool, in_world: bool) -> SoundObj
         in_world,
         has_instance: in_world,
     }
+}
+
+/// Forward direction of a placed sound object from its GFF orientation quaternion (`CCObject::ReadFields`
+/// `placementRotation.GetYAxis()`, passed to `CContent_FMOD::Set3DOrientation` 0x005BF660).
+pub(super) fn sound_forward(turn: [f32; 4]) -> Vec3 {
+    let q = Quat::from_xyzw(turn[0], turn[1], turn[2], turn[3]);
+    let forward = if q.is_finite() && q.length_squared() > 0.0 {
+        q.normalize() * Vec3::Y
+    } else {
+        Vec3::ZERO
+    };
+    cone_direction(forward.core()).glam()
 }
 
 /// A sound object's fields that reach its event (0x007C21C0).

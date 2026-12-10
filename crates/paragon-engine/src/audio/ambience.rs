@@ -18,7 +18,7 @@
 //! +0x460), and is wet into the reverb that holds that preset among the area's three (reverb.rs). A voice whose object
 //! is `Occludable` is tested against the geometry (occlusion.rs).
 //!
-//! Not done: cones, the reverb's sound, priorities (the engine never gives them to FMOD).
+//! Not done: the reverb's sound, priorities (the engine never gives them to FMOD).
 
 mod object;
 mod playback;

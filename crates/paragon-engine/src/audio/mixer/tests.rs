@@ -46,6 +46,7 @@ pub(crate) fn spatial(at: Vec3) -> Spatial {
         scale: 1.0,
         custom_rolloff: true,
         relative: false,
+        cone: paragon_core::audio::voice::Cone::OMNI,
     }
 }
 
@@ -1168,4 +1169,65 @@ fn a_time_only_instance_can_be_stopped_during_its_silent_hold() {
     let second = start(&mut mixer);
     mixer.step_events(1.0, &Listener::default(), &mut ended);
     assert!(!mixer.alive(second));
+}
+
+/// Directional cone attenuation in the mixer (`spatial_gains`, `audibility`, and `Mixer::set_orientation`): full gain
+/// inside the inner cone, linear ramp in the transition zone, `outside_volume` outside the outer cone, and `1.0` for
+/// omnidirectional (360°) emitters.
+#[test]
+fn directional_cone_attenuates_spatial_gains_and_audibility() {
+    use paragon_core::audio::voice::Cone;
+
+    let mut s = Spatial {
+        min: 10.0,
+        max: 50.0,
+        custom_rolloff: false,
+        cone: Cone::new(60.0, 120.0, 0.25, paragon_core::math::Vec3::new(0.0, 1.0, 0.0)),
+        ..spatial(Vec3::ZERO)
+    };
+    let listener_at = |deg: f32| {
+        let rad = deg.to_radians();
+        Listener {
+            at: Vec3::new(rad.sin() * 5.0, rad.cos() * 5.0, 0.0),
+            right: Vec3::X,
+            placed: true,
+        }
+    };
+    // Within min distance (5 <= 10), rolloff is 1.0 so audibility reflects cone_gain directly.
+    assert!(
+        (audibility(&s, &listener_at(0.0), 1.0, 0.0) - 1.0).abs() < 1e-5,
+        "inside cone"
+    );
+    assert!(
+        (audibility(&s, &listener_at(45.0), 1.0, 0.0) - 0.625).abs() < 1e-5,
+        "transition midpoint"
+    );
+    assert!(
+        (audibility(&s, &listener_at(90.0), 1.0, 0.0) - 0.25).abs() < 1e-5,
+        "outside cone"
+    );
+    assert!(
+        (audibility(&s, &listener_at(180.0), 1.0, 0.0) - 0.25).abs() < 1e-5,
+        "behind emitter"
+    );
+
+    let (l_in, r_in, _) = spatial_gains(&listener_at(0.0), &s);
+    let (l_out, r_out, _) = spatial_gains(&listener_at(180.0), &s);
+    assert!(((l_out / l_in) - 0.25).abs() < 1e-5);
+    assert!(((r_out / r_in) - 0.25).abs() < 1e-5);
+
+    // Turning the emitter 180° via Mixer::set_orientation flips which side is inside the cone.
+    let mut m = test_mixer();
+    let id = m.play(VoiceSpec {
+        spatial: Some(s.clone()),
+        ..test_spec()
+    });
+    m.set_orientation(id, Vec3::NEG_Y);
+    let turned = m.voices[&id].spec.spatial.as_ref().unwrap();
+    assert!((audibility(turned, &listener_at(180.0), 1.0, 0.0) - 1.0).abs() < 1e-5);
+    assert!((audibility(turned, &listener_at(0.0), 1.0, 0.0) - 0.25).abs() < 1e-5);
+
+    // Omnidirectional (360°) cone never attenuates regardless of direction.
+    s.cone = Cone::OMNI;
+    assert!((audibility(&s, &listener_at(180.0), 1.0, 0.0) - 1.0).abs() < 1e-5);
 }

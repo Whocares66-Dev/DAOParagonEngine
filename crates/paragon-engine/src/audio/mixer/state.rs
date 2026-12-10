@@ -330,6 +330,16 @@ impl Mixer {
         }
     }
 
+    /// Sets the directional cone forward axis of a 3D voice (`SoundEventInstance::Set3DOrientation` 0x005B67F0,
+    /// `CContent_FMOD::Set3DOrientation` 0x005BF660).
+    pub fn set_orientation(&mut self, id: VoiceId, forward: Vec3) {
+        if let Some(e) = self.voices.get_mut(&id)
+            && let Some(s) = e.spec.spatial.as_mut()
+        {
+            s.cone.direction = paragon_core::audio::voice::cone_direction(crate::vector::ToCore::core(forward));
+        }
+    }
+
     /// `SoundEventInstance::SetReverbPresetName` (0x005B69A0): the instance keeps the name (+0x54) and hands it to its
     /// content (slot +0x8C), whose send follows it from the next frame
     /// ([`paragon_core::audio::reverb_groups::reverb_send`]).
