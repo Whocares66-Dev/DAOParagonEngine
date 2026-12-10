@@ -1107,3 +1107,50 @@ fn settled_clip_set_does_not_dirty_components() {
     let dirty = app.world().resource::<Dirty>();
     assert_eq!((dirty.sets, dirty.players, dirty.rows), (0, 0, 0));
 }
+
+/// Regression: Bevy's `AssetEventSystems` runs after `AnimationSystems`, so without priming new
+/// `AnimationGraphHandle`s before `AnimationSystems`, newly spawned or redrawn creatures render in bind T-pose
+/// for one frame. Verify the bone transform is animated on the very first `app.update()`.
+#[test]
+fn newly_spawned_animation_graph_poses_targets_on_first_frame() {
+    use bevy::animation::{AnimatedBy, AnimationPlugin, AnimationTargetId, animated_field};
+    use bevy::time::TimeUpdateStrategy;
+
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, AssetPlugin::default(), AnimationPlugin, ClipSetPlugin))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(16)));
+
+    let target = AnimationTargetId::from_name(&Name::new("ArmBone"));
+    let posed = Vec3::new(1.5, -2.0, 3.25);
+    let mut clip = AnimationClip::default();
+    clip.add_curve_to_target(
+        target,
+        AnimatableCurve::new(
+            animated_field!(Transform::translation),
+            ConstantCurve::new(Interval::EVERYWHERE, posed),
+        ),
+    );
+    clip.set_duration(1.0);
+    let clip_handle = app.world_mut().resource_mut::<Assets<AnimationClip>>().add(clip);
+    let (graph, node) = AnimationGraph::from_clip(clip_handle);
+    let graph_handle = app.world_mut().resource_mut::<Assets<AnimationGraph>>().add(graph);
+
+    let (mut set, mut player) = body();
+    set.play(&mut player, ROW_A, node, Duration::ZERO).repeat();
+    let creature = app
+        .world_mut()
+        .spawn((set.set, set.rows, player, AnimationGraphHandle(graph_handle)))
+        .id();
+    let bone = app
+        .world_mut()
+        .spawn((target, AnimatedBy(creature), Transform::default()))
+        .id();
+
+    app.update();
+
+    assert_eq!(
+        app.world().get::<Transform>(bone).unwrap().translation,
+        posed,
+        "newly spawned animation graph must pose bones on frame 0 (no 1-frame T-pose)"
+    );
+}

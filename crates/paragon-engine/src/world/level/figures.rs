@@ -32,13 +32,12 @@ pub fn draw_figures(
         ResMut<Assets<AnimationGraph>>,
     ),
     mut figures: Query<(Entity, &mut crate::conversation::cutscene::Figure)>,
-    mut paperdolls: Query<(Entity, &mut Paperdoll)>,
     redressed: Query<(Entity, &Redress, &Transform, &crate::scripting::Draws)>,
     mut doing: Query<(&mut crate::scripting::performer::Performer, &mut Walker), With<Redress>>,
     objects: Query<(&Object, Option<&Activity>)>,
 ) {
     let Ok(root) = roots.single() else { return };
-    if figures.iter().all(|(_, f)| f.drawn) && paperdolls.iter().all(|(_, p)| p.drawn) && redressed.is_empty() {
+    if figures.iter().all(|(_, f)| f.drawn) && redressed.is_empty() {
         return;
     }
     let (mut loader, fills_from) = assets.loader(&install.0, &definitions.0, &defaults, *look, level_lights.as_deref());
@@ -110,6 +109,47 @@ pub fn draw_figures(
                 .queue(move |world: &mut World| keep_through_redress(world, entity, performer, walker));
         }
     }
+}
+
+/// Draws newly spawned character creation [`Paperdoll`] figures in the same frame `StagePlugin` spawns them, so
+/// changing race/gender/class/appearance never leaves a 1-frame empty stage between despawning the old figure and
+/// building the replacement.
+pub fn draw_paperdolls(
+    mut commands: Commands,
+    install: Res<Install>,
+    definitions: Res<MaterialDefinitions>,
+    defaults: Res<DefaultTextures>,
+    light: Res<AreaLight>,
+    look: Res<AreaLook>,
+    level_lights: Option<Res<LevelLights>>,
+    roots: Query<Entity, With<LevelRoot>>,
+    mut assets: DrawAssets,
+    (mut bindposes, mut clips, mut graphs): (
+        ResMut<Assets<SkinnedMeshInverseBindposes>>,
+        crate::audio::creature_sound::NamedClips,
+        ResMut<Assets<AnimationGraph>>,
+    ),
+    mut paperdolls: Query<(Entity, &mut Paperdoll)>,
+) {
+    let Ok(root) = roots.single() else { return };
+    if paperdolls.iter().all(|(_, p)| p.drawn) {
+        return;
+    }
+    let (mut loader, fills_from) = assets.loader(&install.0, &definitions.0, &defaults, *look, level_lights.as_deref());
+    let mut d = Drawing {
+        loader: &mut loader,
+        commands: &mut commands,
+        bindposes: &mut bindposes,
+        clips: &mut clips.assets,
+        names: &mut clips.names,
+        graphs: &mut graphs,
+        cache: &mut clips.cache,
+        lights: level_lights.as_deref(),
+        ambient: light.ambient,
+        fills_from,
+        root,
+        made_clips: Vec::new(),
+    };
     // The character creation stage's paperdoll: the hero's looks as the scripts have them, standing in its pause. It
     // has no look-at (the paperdoll's own update never runs one, lib-agent-2's reading of 0x007B4BB0).
     for (entity, mut paper) in &mut paperdolls {
@@ -138,7 +178,7 @@ pub fn draw_figures(
 }
 
 /// The figure of character creation's paperdoll (GUIPaperdoll's `PaperCreature`, tag "paperdoll"): drawn by
-/// `draw_figures` from the looks it is given, a creature of its own and not the hero's model.
+/// `draw_paperdolls` from the looks it is given, a creature of its own and not the hero's model.
 #[derive(Component, Clone)]
 pub struct Paperdoll {
     /// The hero's looks; none before a race is chosen, when the figure is the default player's template (as the game

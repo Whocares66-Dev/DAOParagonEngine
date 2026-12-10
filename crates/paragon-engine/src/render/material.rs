@@ -178,7 +178,12 @@ impl Plugin for DaoMaterialPlugin {
             )
                 .before(bevy::asset::AssetEventSystems),
         )
-        .add_systems(PostUpdate, face_heads.after(TransformSystems::Propagate))
+        .add_systems(
+            PostUpdate,
+            face_heads
+                .after(TransformSystems::Propagate)
+                .before(bevy::asset::AssetEventSystems),
+        )
         // Flush same-frame in-place updates from `LightApplySet` (`flicker_statics`, `fill_figures`,
         // `light_level_meshes`) so `ExtractSchedule` uploads them via `queue.write_buffer` this frame.
         .add_systems(
@@ -187,6 +192,11 @@ impl Plugin for DaoMaterialPlugin {
                 .after(crate::render::lights::LightApplySet),
         );
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
+            // Bevy's `MaterialPlugin` registers `prepare_erased_assets::<MeshMaterial3d<M>>` without ordering it
+            // after `prepare_assets::<GpuImage>` or `prepare_assets::<GpuShaderBuffer>`, so newly created materials
+            // referencing newly inserted textures (such as character creation face bakes or armor) can randomly lose
+            // the race, return `RetryNextUpdate`, and vanish for one frame.
+            order_materials_after_textures(render);
             render.add_systems(
                 ExtractSchedule,
                 (
@@ -198,6 +208,34 @@ impl Plugin for DaoMaterialPlugin {
             );
         }
     }
+}
+
+fn wait_for_material_assets() {}
+
+fn order_materials_after_textures(render: &mut SubApp) {
+    use bevy::render::{
+        Render, RenderSystems, erased_render_asset::prepare_erased_assets, render_asset::prepare_assets,
+        storage::GpuShaderBuffer, texture::GpuImage,
+    };
+    render.add_systems(
+        Render,
+        wait_for_material_assets
+            .in_set(RenderSystems::PrepareAssets)
+            .after(prepare_assets::<GpuImage>)
+            .after(prepare_assets::<GpuShaderBuffer>)
+            .before(prepare_erased_assets::<MeshMaterial3d<DaoStatic>>)
+            .before(prepare_erased_assets::<MeshMaterial3d<DaoCharacter>>)
+            .before(prepare_erased_assets::<MeshMaterial3d<DaoTerrain>>)
+            .before(prepare_erased_assets::<MeshMaterial3d<DaoSky>>)
+            .before(prepare_erased_assets::<MeshMaterial3d<DaoClouds>>)
+            .before(prepare_erased_assets::<MeshMaterial3d<DaoVista>>)
+            .before(prepare_erased_assets::<MeshMaterial3d<DaoWater>>)
+            .before(prepare_erased_assets::<MeshMaterial3d<DaoFlowingWater>>)
+            .before(prepare_erased_assets::<MeshMaterial3d<DaoLava>>)
+            .before(prepare_erased_assets::<MeshMaterial3d<DaoVfx>>)
+            .before(prepare_erased_assets::<MeshMaterial3d<DaoVfxMesh>>)
+            .before(prepare_erased_assets::<MeshMaterial3d<DaoTree>>),
+    );
 }
 
 #[derive(Clone, Copy)]

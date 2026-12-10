@@ -161,6 +161,25 @@ impl ClipSet {
     }
 }
 
+/// Flushes `AssetEvent::Added` for newly spawned or replaced [`AnimationGraphHandle`]s before Bevy's
+/// `AnimationSystems` runs in `PostUpdate`.
+///
+/// Bevy's `AssetEventSystems` runs after `AnimationSystems`, so without priming `thread_animation_graphs` on the
+/// spawn frame, newly created or redrawn creatures (such as the character creation paperdoll, cutscene figures, and
+/// redressed heroes) render in bind T-pose for one frame before their animation graph is threaded.
+fn prime_new_animation_graphs(
+    added: Query<&AnimationGraphHandle, Changed<AnimationGraphHandle>>,
+    events: Option<ResMut<bevy::ecs::message::Messages<AssetEvent<AnimationGraph>>>>,
+) {
+    if added.is_empty() {
+        return;
+    }
+    let Some(mut events) = events else { return };
+    for handle in &added {
+        events.write(AssetEvent::Added { id: handle.id() });
+    }
+}
+
 pub struct ClipSetPlugin;
 
 impl Plugin for ClipSetPlugin {
@@ -168,6 +187,7 @@ impl Plugin for ClipSetPlugin {
         app.add_systems(
             PostUpdate,
             (
+                prime_new_animation_graphs.before(AnimationSystems),
                 advance
                     .before(bevy::animation::advance_animations)
                     .in_set(AnimationSystems),

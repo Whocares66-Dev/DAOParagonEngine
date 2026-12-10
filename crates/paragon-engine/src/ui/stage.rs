@@ -140,6 +140,10 @@ impl Plugin for StagePlugin {
                     open_creation,
                     end_intro.run_if(active),
                     keep_figure.run_if(active),
+                    crate::world::level::figures::draw_paperdolls
+                        .run_if(active)
+                        .run_if(resource_exists::<crate::world::level::Install>)
+                        .in_set(crate::frame::WorldLiveSet),
                     hide_wielded.run_if(active),
                     turn_figure.run_if(active),
                     twitch_figure.run_if(active),

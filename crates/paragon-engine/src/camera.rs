@@ -254,7 +254,7 @@ impl Plugin for GameCameraPlugin {
                 PostUpdate,
                 (
                     CameraSystems::Resolve,
-                    CameraSystems::Write,
+                    CameraSystems::Write.after(bevy::app::AnimationSystems),
                     CameraSystems::Update,
                     CameraSystems::Apply,
                 )
