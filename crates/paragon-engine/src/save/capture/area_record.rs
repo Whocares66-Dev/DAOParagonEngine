@@ -66,12 +66,21 @@ pub(crate) fn area_of(
                 let (commands, current_command, current_subactions) =
                     crate::save::savecommand::commands_of(world, id, live);
                 let shape = fixtures.triggers.get(&id).filter(|_| whole);
+                let (detect_check, disarm_check) = match world.trigger(id).map(|t| &t.class) {
+                    Some(paragon_core::world::objects::trigger::TriggerClass::Trap(trap)) => {
+                        (Some(trap.checks.detection), Some(trap.checks.disarm))
+                    }
+                    _ => (None, None),
+                };
+                let trigger_type = shape
+                    .map(|s| s.trigger_type)
+                    .or_else(|| world.trigger(id).map(|t| t.class.kind()).filter(|&k| k != 0));
                 out.triggers.push(SavedTrigger {
                     commands,
                     current_command,
                     current_subactions,
                     id,
-                    kind: paragon_core::world::area::trigger_save_label(shape.map(|s| s.trigger_type)).to_string(),
+                    kind: paragon_core::world::area::trigger_save_label(trigger_type).to_string(),
                     template: o.resref.clone(),
                     tag: o.tag.clone(),
                     position,
@@ -81,7 +90,9 @@ pub(crate) fn area_of(
                     // Each point less the trigger's place, x, y and z, as the engine's writer keeps it (0x00799E10).
                     geometry: shape.map_or_default(|s| s.geometry.clone()),
                     vars: script_variable_table_write_to_save(&state.locals),
-                    trigger_type: shape.map(|s| s.trigger_type),
+                    trigger_type,
+                    detect_check,
+                    disarm_check,
                     // The audio regions' fields are the audio host's (`AudioNow`).
                     reverb: None,
                     sounds: Vec::new(),
@@ -245,5 +256,113 @@ mod tests {
         world.interface_mut().explored.insert("tst_area".into(), bits.clone());
         let saved = area_of(&world, area, &Default::default(), &|_, _| None).unwrap();
         assert_eq!(saved.explored, bits);
+    }
+
+    /// `CCTriggerTrap::SaveToStruct` (0x00799EE0, fields 16105/16106): a trap trigger's detection and disarm checks
+    /// survive load -> live -> save -> reload across both JSON and `.das`; `Some(0)` overwrites a non-zero check,
+    /// while `None` leaves the template's checks untouched.
+    #[test]
+    fn trap_trigger_checks_survive_load_live_save_and_reload_in_json_and_das() {
+        use crate::save::savegame::{SavedObject, saved_objects::apply_saved};
+        use crate::save::test_support::{hero_save, through_json};
+        use paragon_core::scripting::delivery::functions;
+        use paragon_core::world::objects::trigger::TriggerClass;
+
+        let (mut world, area) = bare_area();
+        let trigger = world.add(ObjectType::Trigger, "trp_1", "trg_trap", area, Vec3::ZERO.core());
+
+        let loaded_trap = SavedTrigger {
+            id: trigger,
+            kind: "TRTP".into(),
+            template: "trg_trap".into(),
+            tag: "trp_1".into(),
+            active: true,
+            trigger_type: Some(2),
+            detect_check: Some(30),
+            disarm_check: Some(45),
+            ..Default::default()
+        };
+        apply_saved(
+            &mut functions(&mut world),
+            trigger,
+            &SavedObject::Trigger(Box::new(loaded_trap)),
+        );
+        let checks = |w: &World, id: u32| match &w.trigger(id).unwrap().class {
+            TriggerClass::Trap(t) => (t.checks.detection, t.checks.disarm),
+            other => panic!("expected Trap, got {other:?}"),
+        };
+        assert_eq!(checks(&world, trigger), (30, 45));
+
+        // Absent checks (`None`) preserve the live/template values.
+        let without_checks = SavedTrigger {
+            id: trigger,
+            kind: "TRTP".into(),
+            trigger_type: Some(2),
+            detect_check: None,
+            disarm_check: None,
+            ..Default::default()
+        };
+        apply_saved(
+            &mut functions(&mut world),
+            trigger,
+            &SavedObject::Trigger(Box::new(without_checks)),
+        );
+        assert_eq!(checks(&world, trigger), (30, 45));
+
+        // Explicit `Some(0)` overwrites non-zero checks.
+        let zeroed = SavedTrigger {
+            id: trigger,
+            kind: "TRTP".into(),
+            trigger_type: Some(2),
+            detect_check: Some(0),
+            disarm_check: Some(0),
+            ..Default::default()
+        };
+        apply_saved(
+            &mut functions(&mut world),
+            trigger,
+            &SavedObject::Trigger(Box::new(zeroed)),
+        );
+        assert_eq!(checks(&world, trigger), (0, 0));
+
+        // Mutate live trap checks, capture, round-trip through JSON and `.das`, and reload into a fresh world.
+        if let TriggerClass::Trap(trap) = &mut world.trigger_mut(trigger).unwrap().class {
+            trap.checks.detection = 37;
+            trap.checks.disarm = 51;
+        }
+        let captured_area = area_of(&world, area, &Default::default(), &|_, _| None).unwrap();
+        assert_eq!(captured_area.triggers[0].kind, "TRTP");
+        assert_eq!(captured_area.triggers[0].trigger_type, Some(2));
+        assert_eq!(
+            (
+                captured_area.triggers[0].detect_check,
+                captured_area.triggers[0].disarm_check
+            ),
+            (Some(37), Some(51))
+        );
+
+        let mut save = hero_save();
+        save.areas.push(captured_area);
+
+        let verify_reload = |reloaded: &paragon_assets::save::Save, label: &str| {
+            let area_saved = reloaded.area("tst_area").expect(label);
+            let trig_saved = &area_saved.triggers[0];
+            assert_eq!((trig_saved.detect_check, trig_saved.disarm_check), (Some(37), Some(51)));
+            let (mut fresh, fresh_area) = bare_area();
+            let fresh_id = fresh.add(ObjectType::Trigger, "trp_1", "trg_trap", fresh_area, Vec3::ZERO.core());
+            apply_saved(
+                &mut functions(&mut fresh),
+                fresh_id,
+                &SavedObject::Trigger(Box::new(trig_saved.clone())),
+            );
+            assert_eq!(checks(&fresh, fresh_id), (37, 51), "{label}");
+        };
+
+        verify_reload(&through_json(&save, "trap_checks"), "json");
+
+        let blank = paragon_assets::save::blank().expect("blank");
+        let written = save.write_original(&blank).expect("written");
+        let from_das = paragon_data::savegame::parse(&written.bytes).expect("parsed");
+        verify_reload(&from_das, "das");
     }
 }

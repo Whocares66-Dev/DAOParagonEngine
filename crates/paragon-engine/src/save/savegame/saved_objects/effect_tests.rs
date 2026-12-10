@@ -26,6 +26,8 @@ fn read_from_save_each_field_is_the_saves() {
     // The creator (0x40ED through `SetCreator` 0x00A65250 into +0x40, 0x00A65804) and the ability (0x40EE into
     // +0x44, 0x00A65828) are the save's.
     assert_eq!((e.creator, e.ability), (77, 10_001));
+    // The area-of-effect object id (0x40F1 / 16625 into +0x78, 0x00A65850) is the save's.
+    assert_eq!(e.aoe_object_id, Some(88));
     // The flags word is the save's (0x40F3 into +0x3C, 0x00A6587B).
     assert_eq!(e.flags, 0x30);
 }
@@ -116,4 +118,56 @@ fn write_to_save_a_flag_set_after_a_load_is_in_the_next_save() {
     e.engine.set_flag(FLAG, 1);
     let written = crate::save::capture::object_records::effects_of(&vec![e].into());
     assert_eq!(written[0].engine.bools, [1, 0, 0, 1]);
+}
+
+/// `CGameEffect::ReadFromSave` / `WriteToSave` (field 16625 `SavegameEffectResource2`): an effect's area-of-effect
+/// object id survives load -> live -> save -> reload across both JSON and `.das`, while an absent id stays `None`
+/// (including in legacy JSON that omits the field).
+#[test]
+fn aoe_object_id_survives_load_live_save_and_reload_in_json_and_das() {
+    use crate::save::test_support::{hero_save, through_json};
+    use paragon_assets::save::SavedArea;
+
+    let with_aoe = SavedEffect {
+        id: 51,
+        aoe_object_id: Some(9001),
+        ..saved_effect()
+    };
+    let without_aoe = SavedEffect {
+        id: 52,
+        aoe_object_id: None,
+        ..saved_effect()
+    };
+    let live = vec![effect_of(&with_aoe), effect_of(&without_aoe)];
+    assert_eq!(live[0].aoe_object_id, Some(9001));
+    assert_eq!(live[1].aoe_object_id, None);
+
+    let captured = crate::save::capture::object_records::effects_of(&live.into());
+    let mut save = hero_save();
+    save.areas.push(SavedArea {
+        tag: "tst100ar_aoe".into(),
+        id: 9,
+        effects: captured,
+        ..Default::default()
+    });
+
+    // JSON round-trip.
+    let from_json = through_json(&save, "aoe_object_id");
+    let json_area = from_json.area("tst100ar_aoe").expect("json area");
+    assert_eq!(effect_of(&json_area.effects[0]).aoe_object_id, Some(9001));
+    assert_eq!(effect_of(&json_area.effects[1]).aoe_object_id, None);
+
+    // Legacy JSON without the `aoe_object_id` field defaults to None (-1 in GFF4).
+    let mut legacy_value = serde_json::to_value(&with_aoe).expect("serialize");
+    legacy_value.as_object_mut().unwrap().remove("aoe_object_id");
+    let legacy: SavedEffect = serde_json::from_value(legacy_value).expect("deserialize");
+    assert_eq!(legacy.aoe_object_id, None);
+
+    // `.das` binary round-trip.
+    let blank = paragon_assets::save::blank().expect("blank");
+    let written = save.write_original(&blank).expect("written");
+    let from_das = paragon_data::savegame::parse(&written.bytes).expect("parsed");
+    let das_area = from_das.area("tst100ar_aoe").expect("das area");
+    assert_eq!(effect_of(&das_area.effects[0]).aoe_object_id, Some(9001));
+    assert_eq!(effect_of(&das_area.effects[1]).aoe_object_id, None);
 }

@@ -104,6 +104,8 @@ fn trigger(t: read::trigger::SavedTrigger) -> model::SavedTrigger {
             exit_delay_s: m.exit_delay_s.unwrap_or(0.0),
         }),
         trigger_type: Some(trigger_class(t.trigger_type)),
+        detect_check: t.detect_check,
+        disarm_check: t.disarm_check,
     }
 }
 

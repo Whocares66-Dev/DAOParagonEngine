@@ -126,6 +126,12 @@ pub struct SavedTrigger {
     /// a music region. None in a save of Paragon's from before the kinds were kept.
     #[serde(default)]
     pub trigger_type: Option<i32>,
+    /// SavegameAreaTriggerDCDetectCheck (16105) and SavegameAreaTriggerDCDisarmCheck (16106): a trap trigger's
+    /// difficulties (`TRTP`), kept where present.
+    #[serde(default)]
+    pub detect_check: Option<i32>,
+    #[serde(default)]
+    pub disarm_check: Option<i32>,
 }
 
 /// A music region's states and delays as its save holds them (`CCTriggerAudioMusicVolume` +0x510 to +0x51C: the delays

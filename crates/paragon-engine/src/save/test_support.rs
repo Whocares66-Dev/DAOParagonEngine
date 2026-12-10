@@ -207,6 +207,7 @@ pub(super) fn saved_effect() -> SavedEffect {
         priority: 981,
         creator: 77,
         ability: 10_001,
+        aoe_object_id: Some(88),
         flags: 0x30,
         engine: paragon_assets::save::DataArrays {
             ints: vec![1, 2, 3],

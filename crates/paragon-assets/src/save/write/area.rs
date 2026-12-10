@@ -119,6 +119,8 @@ fn trigger(
         sounds: sounds(&t.sounds),
         music: music(t.music.as_ref(), base.and_then(|b| b.music.as_ref())),
         trigger_type,
+        detect_check: t.detect_check,
+        disarm_check: t.disarm_check,
     }
 }
 

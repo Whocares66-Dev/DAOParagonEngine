@@ -232,13 +232,19 @@ fn an_effect_whose_area_effect_is_gone_makes_no_second_one_until_it_is_removed()
     let mut e = aoe_effect(SPHERE_ROW);
     assert_eq!(apply(&mut w, c, &mut e), AreaOfEffectApplied::Made);
     let made = e.script.objects()[0];
+    assert_eq!(e.aoe_object_id, Some(made));
     w.destroy(made);
     assert_eq!(areas_of_effect(&w), 0);
     assert_eq!(apply(&mut w, c, &mut e), AreaOfEffectApplied::MadeAlready);
-    assert_eq!((areas_of_effect(&w), e.script.objects()[0]), (0, made));
+    assert_eq!(
+        (areas_of_effect(&w), e.script.objects()[0], e.aoe_object_id),
+        (0, made, Some(made))
+    );
     crate::game::combat::aoe::remove_area_of_effect(&mut w, &mut e);
+    assert_eq!(e.aoe_object_id, None);
     assert_eq!(apply(&mut w, c, &mut e), AreaOfEffectApplied::Made);
     assert_eq!(areas_of_effect(&w), 1);
+    assert_eq!(e.aoe_object_id, Some(e.script.objects()[0]));
 }
 
 /// When an area effect is placed, the area effect shall immediately list each active living creature inside, queuing it

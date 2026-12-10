@@ -48,6 +48,7 @@ pub(super) fn effects(list: &[SavedEffect], base: &[fmt::effect::SavedEffect]) -
                 saved_priority,
                 creator: e.creator,
                 ability: e.ability,
+                aoe_object_id: e.aoe_object_id,
                 flags,
                 engine: data(&e.engine),
                 data: data(&e.data),

@@ -42,6 +42,7 @@ pub(super) fn effects(e: Vec<read::effect::SavedEffect>) -> Vec<model::SavedEffe
             animation: e.animation,
             creator: e.creator,
             ability: e.ability,
+            aoe_object_id: e.aoe_object_id,
             flags: e.flags.unwrap_or(0),
             engine: data(e.engine),
             data: data(e.data),

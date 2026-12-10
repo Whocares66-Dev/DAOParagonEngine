@@ -6,7 +6,7 @@
 //! plain; an absent one reads 0 at 0x00687B9D), not by the struct's label, and loads it from its template, then the
 //! save over it (0x0079A7E0 and its kin). The outline's points (16101) are each less the trigger's position, as the
 //! writer (0x00799E10) makes them, and the load adds the position back. The ObjectID is written and ignored on load (a
-//! trigger gets a new id at each load), nor are a trap's 16103 to 16107 or a transition's 16110. A field that is none
+//! trigger gets a new id at each load), nor are a trap's 16103, 16104, 16107 or a transition's 16110. A field that is none
 //! keeps the template's value.
 
 use super::area::SavedSound;
@@ -53,6 +53,10 @@ pub struct SavedTrigger {
     pub music: Option<SavedMusic>,
     /// SavegameAreaTriggerType (16112), the class the engine makes it by.
     pub trigger_type: Option<i32>,
+    /// SavegameAreaTriggerDCDetectCheck (16105) and SavegameAreaTriggerDCDisarmCheck (16106): a trap trigger's
+    /// difficulties (`TRTP`, `CCTriggerTrap::SaveToStruct` 0x00799EE0).
+    pub detect_check: Option<i32>,
+    pub disarm_check: Option<i32>,
 }
 
 impl SavedTrigger {
@@ -82,6 +86,8 @@ impl SavedTrigger {
             sounds: s.structs(l::TRIG_SOUNDS).iter().map(SavedSound::read).collect(),
             music: (music != SavedMusic::default()).then_some(music),
             trigger_type: fields::int(s, l::TRIG_TYPE),
+            detect_check: fields::int(s, l::TRIG_DETECT_CHECK),
+            disarm_check: fields::int(s, l::TRIG_DISARM_CHECK),
         }
     }
 }

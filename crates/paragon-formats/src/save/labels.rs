@@ -67,6 +67,7 @@ pub const EFF_PRIORITY: u32 = 16620;
 pub const EFF_CREATOR: u32 = 16621;
 pub const EFF_ABILITY: u32 = 16622;
 pub const EFF_ENGINE_DATA: u32 = 16624;
+pub const EFF_RESOURCE2: u32 = 16625;
 pub const EFF_FLAGS: u32 = 16627;
 pub const EFF_DATAARRAY: u32 = 16640;
 
@@ -221,6 +222,8 @@ pub const LOOTABLE_OBJECT: u32 = 16602;
 
 // Triggers
 pub const TRIG_GEOMETRY: u32 = 16101;
+pub const TRIG_DETECT_CHECK: u32 = 16105;
+pub const TRIG_DISARM_CHECK: u32 = 16106;
 pub const TRIG_REVERB: u32 = 16108;
 pub const TRIG_SOUNDS: u32 = 16111;
 pub const TRIG_TYPE: u32 = 16112;

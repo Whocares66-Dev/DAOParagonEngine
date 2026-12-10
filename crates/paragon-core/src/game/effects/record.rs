@@ -166,6 +166,10 @@ pub struct EffectData {
     /// Who made it (+0x40) and for which ability (+0x44).
     pub creator: u32,
     pub ability: i32,
+    /// Its area-of-effect object's id (+0x78, `SavegameEffectResource2` 16625): `None` when `-1` (`OBJECT_INVALID`,
+    /// `CGameEffect::CGameEffect` 0x00A652A0). Set beside script object 0 in `ApplyAreaOfEffect` (0x007A0230) and
+    /// cleared in `RemoveAreaOfEffect` (0x007A0520).
+    pub aoe_object_id: Option<u32>,
     /// Its `EFFECT_DURATION_TYPE_*` (+0x28).
     pub duration_type: i32,
     /// How long a temporary effect lasts, in milliseconds (+0x2C): `Prepare` makes a script's seconds whole
@@ -203,6 +207,20 @@ pub struct EffectData {
     /// visual is made and has not begun ([`super::visuals::start`]). An effect not started counts no time and, instant,
     /// is not dropped.
     pub started: bool,
+}
+
+impl EffectData {
+    /// The area-of-effect object id held by this effect (`CGameEffect +0x78`, `SavegameEffectResource2` 16625),
+    /// falling back to script object 0 for legacy JSON saves or tests that populated only the script array.
+    pub(crate) fn aoe_id(&self) -> Option<u32> {
+        self.aoe_object_id.or_else(|| {
+            self.script
+                .objects()
+                .first()
+                .copied()
+                .filter(|&id| id != crate::scripting::value::OBJECT_INVALID)
+        })
+    }
 }
 
 /// The effect counter a save keeps (`SavegameEffectStartingID` 16626, in the game's state): `s_nextEffectId`

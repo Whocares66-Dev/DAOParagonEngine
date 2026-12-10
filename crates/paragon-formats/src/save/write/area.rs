@@ -164,6 +164,12 @@ fn write_trigger(b: &mut Builder, n: Node, t: &SavedTrigger) {
     if let Some(v) = t.trigger_type {
         b.put_i32(n, l::TRIG_TYPE, v);
     }
+    if let Some(v) = t.detect_check {
+        b.put_i32(n, l::TRIG_DETECT_CHECK, v);
+    }
+    if let Some(v) = t.disarm_check {
+        b.put_i32(n, l::TRIG_DISARM_CHECK, v);
+    }
     if let Some(v) = t.active {
         b.put_bool(n, l::OBJECT_ACTIVE, v);
     }

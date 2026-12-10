@@ -126,7 +126,7 @@ fn a_loaded_area_effect_is_tagged_with_its_rows_label() {
 /// 0x007A0230 at 0x007A0360, AttachToObject 0x007E64D0 at 0x007A0370; RestoreState 0x007E6410 at 0x007E641D]
 #[test]
 fn a_loaded_ownerless_area_effect_is_attached_by_the_effect_naming_it() {
-    for named in [true, false] {
+    for mode in ["none", "aoe_field", "script_object"] {
         let (mut w, area) = scan_world();
         let c = creature_at(&mut w, area, 0.0);
         let aoe = w.add(ObjectType::AreaOfEffect, "e", "", area, Vec3::ZERO);
@@ -141,7 +141,14 @@ fn a_loaded_ownerless_area_effect_is_attached_by_the_effect_naming_it() {
                 ..AoeData::default()
             },
         );
-        if named {
+        let named = mode != "none";
+        if mode == "aoe_field" {
+            w.effects_mut(c).unwrap().push(EffectData {
+                kind: crate::game::effects::TYPE_AOE,
+                aoe_object_id: Some(aoe),
+                ..Default::default()
+            });
+        } else if mode == "script_object" {
             w.effects_mut(c).unwrap().push(EffectData {
                 kind: crate::game::effects::TYPE_AOE,
                 script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
@@ -155,15 +162,15 @@ fn a_loaded_ownerless_area_effect_is_attached_by_the_effect_naming_it() {
         update_area_of_effect(&mut crate::scripting::delivery::functions(&mut w).game, aoe, 0.0);
         let a = record(&w, aoe);
         let owner = if named { c } else { OBJECT_INVALID };
-        assert_eq!((a.owner, a.linked), (owner, false), "named {named}");
+        assert_eq!((a.owner, a.linked), (owner, false), "mode {mode}");
         assert_eq!(
             owned_areas_of_effect(&w, c),
             if named { vec![aoe] } else { Vec::new() },
-            "named {named}"
+            "mode {mode}"
         );
         assert!(
             !listed(&w, c, aoe) && w.place(aoe).unwrap().position == Vec3::ZERO,
-            "named {named}"
+            "mode {mode}"
         );
     }
 }

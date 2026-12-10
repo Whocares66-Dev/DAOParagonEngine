@@ -987,3 +987,73 @@ fn a_list_or_child_past_the_end_reads_as_nothing() {
     assert!(s.areas.is_empty());
     assert_eq!(s.campaign, campaign::SavedCampaign::default());
 }
+
+/// `CGameEffect::ReadFromSave` (0x00A656F0, field 16625 `SavegameEffectResource2`) reads the area-of-effect object id
+/// (default -1 -> None), and `CCTriggerTrap::SaveToStruct` (0x00799EE0, fields 16105/16106) stores a trap trigger's
+/// detection and disarm checks.
+#[test]
+fn gme1_aoe_object_id_and_trtp_checks_read_from_save() {
+    let gme = |extra: Vec<(u32, V)>| {
+        let mut fields = vec![(l::EFF_ID, V::U32(1)), (l::EFF_TYPE, V::S32(101))];
+        fields.extend(extra);
+        n(*b"GME1", fields)
+    };
+    let bytes = gff(
+        *b"SAVE",
+        &n(
+            *b"SAVE",
+            vec![(
+                l::AREA_LIST,
+                V::Structs(vec![n(
+                    *b"ARE1",
+                    vec![
+                        (l::TAG, V::Str("ar_checks")),
+                        (
+                            l::EFFECT_LIST,
+                            V::Structs(vec![
+                                gme(vec![]),
+                                gme(vec![(l::EFF_RESOURCE2, V::S32(-1))]),
+                                gme(vec![(l::EFF_RESOURCE2, V::S32(9001))]),
+                            ]),
+                        ),
+                        (
+                            l::AREA_TRIGGERS,
+                            V::Structs(vec![
+                                n(*b"TRTP", vec![(l::TRIG_TYPE, V::S32(2))]),
+                                n(
+                                    *b"TRTP",
+                                    vec![
+                                        (l::TRIG_TYPE, V::S32(2)),
+                                        (l::TRIG_DETECT_CHECK, V::S32(0)),
+                                        (l::TRIG_DISARM_CHECK, V::S32(0)),
+                                    ],
+                                ),
+                                n(
+                                    *b"TRTP",
+                                    vec![
+                                        (l::TRIG_TYPE, V::S32(2)),
+                                        (l::TRIG_DETECT_CHECK, V::S32(35)),
+                                        (l::TRIG_DISARM_CHECK, V::S32(42)),
+                                    ],
+                                ),
+                            ]),
+                        ),
+                    ],
+                )]),
+            )],
+        ),
+    );
+    let s = Save::parse(&bytes).expect("save");
+    let area = &s.areas[0];
+    assert_eq!(
+        area.effects.iter().map(|e| e.aoe_object_id).collect::<Vec<_>>(),
+        [None, None, Some(9001)]
+    );
+    assert_eq!(
+        area.triggers
+            .iter()
+            .map(|t| (t.detect_check, t.disarm_check))
+            .collect::<Vec<_>>(),
+        [(None, None), (Some(0), Some(0)), (Some(35), Some(42))]
+    );
+}

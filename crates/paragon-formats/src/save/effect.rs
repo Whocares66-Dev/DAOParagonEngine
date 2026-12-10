@@ -76,6 +76,9 @@ pub struct SavedEffect {
     /// The effect's creator, -1 where the struct has none (the constructor's).
     pub creator: u32,
     pub ability: i32,
+    /// SavegameEffectResource2 (16625, +0x78): the area-of-effect object's id; none where absent or `-1`
+    /// (`NO_OBJECT`, the constructor's sentinel; `CGameEffect::ReadFromSave` 0x00A656F0).
+    pub aoe_object_id: Option<u32>,
     /// SavegameEffectFlags (16627); none where the struct lacks it or leaves it unset, and the effect keeps its
     /// constructor's flags (`IsFieldUnset` at 0x00A656F0, CGameEffect.cpp:253).
     pub flags: Option<i32>,
@@ -108,6 +111,7 @@ impl SavedEffect {
             saved_priority: fields::int(s, l::EFF_PRIORITY),
             creator: fields::dword(s, l::EFF_CREATOR).unwrap_or(super::NO_OBJECT),
             ability: int(l::EFF_ABILITY),
+            aoe_object_id: fields::dword(s, l::EFF_RESOURCE2).filter(|&v| v != super::NO_OBJECT),
             flags: fields::unset_aware(s, l::EFF_FLAGS, fields::int),
             engine: DataArrays::of(s, l::EFF_ENGINE_DATA),
             data: DataArrays::of(s, l::EFF_DATAARRAY),

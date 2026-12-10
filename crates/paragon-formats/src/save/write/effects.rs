@@ -5,9 +5,6 @@ use crate::save::effect::{DataArrays, SavedCommand, SavedEffect, SavedSubaction}
 use crate::save::labels as l;
 use crate::save::variables::{Var, VarValue};
 
-/// Unmodeled `GME1` field `SavegameEffectResource2` (16625); the engine's effect constructor defaults it to `-1`.
-const EFF_RESOURCE2: u32 = 16625;
-
 pub(super) fn write_variables(b: &mut Builder, n: Node, vars: &[Var]) {
     b.write_generic_list(
         n,
@@ -59,7 +56,7 @@ pub(super) fn write_effects(b: &mut Builder, n: Node, effects: &[SavedEffect]) {
         if let Some(eng) = b.inline_child(node, l::EFF_ENGINE_DATA) {
             write_data_arrays(b, eng, &eff.engine);
         }
-        b.put_i32(node, EFF_RESOURCE2, -1);
+        b.put_i32(node, l::EFF_RESOURCE2, eff.aoe_object_id.map_or(-1, |id| id as i32));
         b.put_opt_unset_i32(node, l::EFF_FLAGS, eff.flags);
         if let Some(d) = b.inline_child(node, l::EFF_DATAARRAY) {
             write_data_arrays(b, d, &eff.data);

@@ -172,3 +172,70 @@ fn prepare_save_structs_0x006fb3a0_matches_the_whole_name() {
     assert_eq!(areas.iter().filter(|a| a.tag == "tst100ar").count(), 1);
     assert!(areas.iter().any(|a| a.tag == "tst100ar_b" && a.aoes == 7));
 }
+
+/// A loaded hero's portrait camera (`SavegamePlayerPortrait*`) rides along through `capture` into both JSON and
+/// `.das` re-saves (including subsequent re-saves over an existing `.das`), while a fresh capture without a base
+/// leaves it `None`.
+#[test]
+fn loaded_hero_portrait_camera_survives_capture_json_and_das_resave() {
+    use paragon_assets::save::SavedPortrait;
+
+    let mut world = World::default();
+    let area = add_area(&mut world);
+    membership::adopt_party(&mut world, area);
+    world.enter(area);
+
+    let fresh = capture(
+        &world,
+        None,
+        &savegame::SaveTree::default(),
+        &Default::default(),
+        &|_, _| None,
+    )
+    .expect("fresh capture");
+    assert_eq!(fresh.hero.portrait, None);
+
+    let portrait = SavedPortrait {
+        pitch: 0.15,
+        yaw: -0.25,
+        tint: 0.4,
+        expression: 0.75,
+        distance: 0.62,
+        position_h: -0.1,
+        position_v: 0.2,
+    };
+    let mut base = fresh;
+    base.hero.portrait = Some(portrait);
+
+    let again = capture(
+        &world,
+        Some(&base),
+        &savegame::SaveTree::default(),
+        &Default::default(),
+        &|_, _| None,
+    )
+    .expect("resave capture");
+    assert_eq!(again.hero.portrait, Some(portrait));
+
+    // JSON round-trip.
+    let from_json = through_json(&again, "hero_portrait");
+    assert_eq!(from_json.hero.portrait, Some(portrait));
+
+    // `.das` write over blank and subsequent re-save over that `.das`.
+    let blank = paragon_assets::save::blank().expect("blank");
+    let first = again.write_original(&blank).expect("first das");
+    let loaded_first = paragon_data::savegame::parse(&first.bytes).expect("parse first");
+    assert_eq!(loaded_first.hero.portrait, Some(portrait));
+
+    let recaptured = capture(
+        &world,
+        Some(&loaded_first),
+        &savegame::SaveTree::default(),
+        &Default::default(),
+        &|_, _| None,
+    )
+    .expect("second capture");
+    let second = recaptured.write_original(&first.bytes).expect("second das");
+    let loaded_second = paragon_data::savegame::parse(&second.bytes).expect("parse second");
+    assert_eq!(loaded_second.hero.portrait, Some(portrait));
+}

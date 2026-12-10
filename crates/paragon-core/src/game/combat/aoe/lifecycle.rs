@@ -115,7 +115,7 @@ pub(crate) fn apply_area_of_effect(
     // The test is the effect's own word alone (+0x78 not -1, `CMP EAX, -1` on `effect->aoeObjectId`): an effect whose
     // area of effect is gone (destroyed by a script, or left with its area) still holds its id, since only the remove
     // handler puts it back to -1, and makes no second one.
-    if e.script.objects().first().is_some_and(|&made| made != OBJECT_INVALID) {
+    if e.aoe_id().is_some() {
         if area.is_some() {
             visuals::make_named(world, holder, e); // CALL 0x0079FC10 at 0x007A0348
         }
@@ -150,6 +150,7 @@ pub(crate) fn apply_area_of_effect(
         state.script = s.clone();
     }
     e.script.set_object(0, id);
+    e.aoe_object_id = Some(id);
     attach_to_object(world, id, holder); // CALL 0x007E64D0 at 0x007A0430
     count_on_walk_grid(world, id); // slot 62, 0x007E6286
     // The join's ENTERs pass only with the holder's events byte set: the type is switched to it for the join and put
@@ -179,9 +180,10 @@ pub(crate) fn apply_area_of_effect(
 /// from a 1 is its callers', `EndEffect` (the CMP at 0x007A0AB9: the holder's slot 0x34 and the effect kept invalid,
 /// `end_effect`) and `RemoveEffectKeep` (the CMP at 0x007A0C64: the holder's slot 0x34), so nothing is answered here.
 pub(crate) fn remove_area_of_effect(world: &mut World, e: &mut EffectData) {
-    if let Some(o) = e.script.objects().first().copied() {
+    if let Some(o) = e.aoe_id() {
         area_of_effect_effect_ended(world, o);
     }
+    e.aoe_object_id = None;
     e.script.set_object(0, OBJECT_INVALID);
 }
 
@@ -410,7 +412,7 @@ fn attach_loaded(world: &mut World, aoe: u32) {
         .filter(|(_, effects)| {
             effects
                 .valid()
-                .any(|e| e.kind == crate::game::effects::TYPE_AOE && e.script.objects().first() == Some(&aoe))
+                .any(|e| e.kind == crate::game::effects::TYPE_AOE && e.aoe_id() == Some(aoe))
         })
         .map(|(id, _)| id.0)
         .min();

@@ -4,14 +4,11 @@
 //! A save writes each effect its holder lists and that is valid ([`queries::saved_effects`]), field by field:
 //! id 0x40E5, type 0x40E6, duration type 0x40E7, duration 0x40E8 and time elapsed 0x40EA (both milliseconds), animation
 //! 0x40EB, its animation priority 0x40EC (`GetAnimationPriority`'s answer, not the stored one), creator 0x40ED, ability
-//! 0x40EE, flags 0x40F3, the script's arguments 0x4100 and the engine's 0x40F0, each list whole
-//! (`CGameEffect::WriteToSave` 0x00A65490, `CDataArrays::WriteToSave` 0x00A5AA60). It leaves out the invalid word, the
-//! started byte and the visual's handle, which a load leaves clear: the load fills the list only, and the holder's
-//! placement applies it (`CGameEffect::ReadFromSave` 0x00A656F0, `EffectList::ReadFromSave` 0x00A64B10).
-//!
-//! Left: the area-of-effect object's id (0x40F1, +0x78), which `SavedEffect` does not carry. Paragon keeps no second
-//! copy of it: the area of effect's own rules read the script's object 0, which the exe writes beside +0x78
-//! (`ApplyAreaOfEffect` 0x007A0230 at 0x007A049A and 0x007A04A6) and which comes back with the script's arguments.
+//! 0x40EE, area-of-effect object id 0x40F1 (+0x78, `SavegameEffectResource2`), flags 0x40F3, the script's arguments
+//! 0x4100 and the engine's 0x40F0, each list whole (`CGameEffect::WriteToSave` 0x00A65490,
+//! `CDataArrays::WriteToSave` 0x00A5AA60). It leaves out the invalid word, the started byte and the visual's handle,
+//! which a load leaves clear: the load fills the list only, and the holder's placement applies it
+//! (`CGameEffect::ReadFromSave` 0x00A656F0, `EffectList::ReadFromSave` 0x00A64B10).
 
 use paragon_assets::save::{DataArrays, SavedEffect};
 use paragon_core::game::data_arrays::Lists;
@@ -35,6 +32,7 @@ pub fn saved_effect(e: &EffectData) -> SavedEffect {
         priority: animation::animation_priority(e), // the call at 0x00A6555D
         creator: e.creator,
         ability: e.ability,
+        aoe_object_id: e.aoe_object_id,
         flags: e.flags,
         engine: saved_arrays(&e.engine),
         data: saved_arrays(&e.script),
@@ -48,6 +46,9 @@ pub fn effect(e: &SavedEffect) -> EffectData {
         kind: e.kind,
         creator: e.creator,
         ability: e.ability,
+        aoe_object_id: e
+            .aoe_object_id
+            .filter(|&id| id != paragon_core::scripting::value::OBJECT_INVALID),
         duration_type: e.duration_type,
         duration_ms: e.duration_ms,
         elapsed_ms: e.elapsed_ms,
@@ -112,6 +113,7 @@ mod tests {
             kind: 1014,
             creator: 42,
             ability: 3003,
+            aoe_object_id: Some(77),
             duration_type: DURATION_TEMPORARY,
             duration_ms: 4000,
             elapsed_ms: 1250,

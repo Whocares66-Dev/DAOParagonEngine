@@ -134,11 +134,13 @@ pub(in crate::game::effects) fn remove(game: &mut Game<'_>, holder: u32, id: i32
             if let Some(e) = effect_at_mut(game.world, holder, id, at) {
                 // Ending the area of effect only queues its destroy event.
                 let mut unlinked = EffectData {
+                    aoe_object_id: e.aoe_object_id.take(),
                     script: std::mem::take(&mut e.script),
                     ..EffectData::default()
                 };
                 crate::game::combat::aoe::remove_area_of_effect(game.world, &mut unlinked);
                 if let Some(e) = effect_at_mut(game.world, holder, id, at) {
+                    e.aoe_object_id = unlinked.aoe_object_id;
                     e.script = unlinked.script;
                 }
             }

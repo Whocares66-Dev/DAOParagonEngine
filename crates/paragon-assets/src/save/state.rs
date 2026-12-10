@@ -122,6 +122,9 @@ pub struct SavedEffect {
     pub priority: i32,
     pub creator: u32,
     pub ability: i32,
+    /// SavegameEffectResource2 (16625, +0x78): the area-of-effect object's id; none where absent or `-1`.
+    #[serde(default)]
+    pub aoe_object_id: Option<u32>,
     pub flags: i32,
     pub engine: DataArrays,
     pub data: DataArrays,
