@@ -84,12 +84,22 @@ fn open(lost: &Arc<AtomicBool>) -> Option<MixerDeviceSink> {
     }
 }
 
-/// Drops a lost stream and its sinks, so each sound plays again on the stream [`reopen_output`] opens next.
-fn drop_lost_output(mut output: ResMut<AudioOutput>, sinks: Query<Entity, With<AudioSink>>, mut commands: Commands) {
+/// Drops a lost stream and its sinks, clears any buffered reverb ring audio so stale pre-loss sound never replays on
+/// reconnect, and lets each sound (including the reverb output buses) start cleanly on the stream [`reopen_output`]
+/// opens next.
+fn drop_lost_output(
+    mut output: ResMut<AudioOutput>,
+    mixer: Option<Res<crate::audio::mixer::Mixer>>,
+    sinks: Query<Entity, With<AudioSink>>,
+    mut commands: Commands,
+) {
     if output.lost.swap(false, Ordering::Relaxed) {
         info!("audio device lost: reopening the default output");
         output.stream = None;
         output.wait = 0.0;
+        if let Some(mixer) = mixer {
+            mixer.buses.clear_rings();
+        }
         for entity in &sinks {
             commands.entity(entity).remove::<AudioSink>();
         }
@@ -354,5 +364,37 @@ mod tests {
         app.update();
         assert!(app.world().get::<AudioSink>(entity).is_none());
         assert!(!app.world().resource::<AudioOutput>().lost.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn a_lost_device_clears_reverb_bus_rings_for_clean_reconnect() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        let mixer = crate::audio::mixer::tests::test_mixer();
+        let inst = mixer.buses.instances[0].clone();
+        inst.write(&[(16, [0.8, -0.8]), (17, [0.5, 0.5])]);
+        app.insert_resource(mixer);
+        app.insert_resource(AudioOutput {
+            stream: None,
+            lost: Arc::new(AtomicBool::new(false)),
+            wait: 100.0,
+        });
+        app.add_systems(PostUpdate, drop_lost_output);
+        app.world().resource::<AudioOutput>().report_lost();
+        app.update();
+        // Taking the next block from BusOut must yield silence (no stale pre-loss audio).
+        let mut bus = crate::audio::reverb::BusOut::new(inst.clone());
+        inst.set_design(paragon_core::audio::reverb::ReverbDesign::of(
+            &paragon_core::audio::reverb::ReverbProps {
+                room: 0,
+                decay_time: 1.0,
+                reflections: 0,
+                reverb: 0,
+                ..paragon_core::audio::reverb::ReverbProps::OFF
+            },
+        ));
+        for _ in 0..256 {
+            assert_eq!(bus.next_sample(), 0.0);
+        }
     }
 }

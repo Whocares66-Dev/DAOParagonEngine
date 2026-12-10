@@ -8,8 +8,10 @@
 //!
 //! FMOD turns the direct occlusion into a dry gain and, as the event system is started with software occlusion
 //! (`EventSystem::init` flags 0x88 at 0x005C54B0; 0x08 read as `FMOD_INIT_SOFTWARE_OCCLUSION` from FMOD Ex's header by
-//! memory), a low-pass. The curves are FMOD's and not reachable: the voice is given the gain 1 - occlusion and no
-//! filter (INFERRED, #169), so it is louder and brighter behind a wall than the game's.
+//! memory), a low-pass. The exact FMOD curves are closed: this mixer applies dry gain `1 - occlusion` together with a
+//! dry-only exponential one-pole low-pass (`paragon_core::audio::voice::occlusion_lowpass_hz`, combined with gentle
+//! distance air absorption `air_absorption_lowpass_hz`) after the wet reverb send, so direct sound behind walls is
+//! muffled while reverb wet sends bleed around rooms un-occluded (`set3DOcclusion(direct, 0)`).
 //!
 //! The query's cache of eight rays is not kept: the sound manager's update empties it each pass (`Invalidate`
 //! 0x00A2C560), so it only spares casting a ray already cast in the pass, and the answer is the same (a `left` row of

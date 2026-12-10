@@ -242,8 +242,10 @@ fn regions(
 }
 
 /// `MusicController::Update` (0x005BB630) with the frame's mode, then the theme's events kept to their `music_state`.
+/// Uses `Time<Frame>` (never paused by `WorldClock::paused()`) so music transitions, crossfades, and spawner waves
+/// keep advancing smoothly during tactical pause, matching `mixer::drive` and `ducking`.
 fn update(
-    time: Res<Time>,
+    time: Res<Time<crate::frame::Frame>>,
     mode: Res<State<paragon_core::gui::GameMode>>,
     mut music: ResMut<Music>,
     mut mixer: ResMut<Mixer>,

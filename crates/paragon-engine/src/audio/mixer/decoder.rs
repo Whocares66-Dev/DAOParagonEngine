@@ -14,6 +14,9 @@ pub struct Controls {
     gain: [AtomicU32; 2],
     speed: AtomicU32,
     cutoff: [AtomicU32; 2],
+    /// Dry-only low-pass cutoff in Hz (`0.0` for bypassed), applied strictly after the wet reverb send so occluded
+    /// and distant direct sound is muffled while reverb wet sends remain un-occluded.
+    dry_lowpass: AtomicU32,
     /// The gains of the wet send (the voice's volume and 3-D gain without the occlusion, which lowers the dry alone),
     /// and the reverb instance it goes to ([`NO_SEND`] for none).
     wet: [AtomicU32; 2],
@@ -30,6 +33,7 @@ impl Default for Controls {
             gain: Default::default(),
             speed: AtomicU32::new(1.0f32.to_bits()),
             cutoff: Default::default(),
+            dry_lowpass: AtomicU32::new(0.0f32.to_bits()),
             wet: Default::default(),
             send: AtomicU32::new(NO_SEND),
             paused: AtomicBool::new(false),
@@ -42,6 +46,14 @@ impl Controls {
     pub(super) fn set_modulation(&self, modulation: super::timeline::Modulation) {
         self.speed.store(modulation.speed.to_bits(), Ordering::Relaxed);
         store_pair(&self.cutoff, modulation.lowpass, modulation.highpass);
+    }
+
+    pub(super) fn set_dry_lowpass(&self, hz: f32) {
+        self.dry_lowpass.store(hz.to_bits(), Ordering::Relaxed);
+    }
+
+    pub(super) fn dry_lowpass(&self) -> f32 {
+        f32::from_bits(self.dry_lowpass.load(Ordering::Relaxed))
     }
 
     pub(super) fn set_paused(&self, paused: bool) {
@@ -107,6 +119,32 @@ pub struct Clip {
     pub(super) bus: Option<Arc<ReverbInstance>>,
 }
 
+/// One-pole low-pass filter smoothing coefficient for cutoff `hz` at sample rate `rate`.
+#[inline]
+fn lowpass_coeff(hz: f32, rate: f32) -> f32 {
+    if !hz.is_finite() || hz <= 0.0 {
+        0.0
+    } else {
+        1.0 - (-std::f32::consts::TAU * hz / rate.max(1.0)).exp()
+    }
+}
+
+/// Flushes subnormals and non-finite values in recursive filter state.
+#[inline]
+fn flush_denormal(x: f32) -> f32 {
+    if x.is_finite() && x.abs() >= 1e-30 { x } else { 0.0 }
+}
+
+/// 4-point Catmull-Rom (Hermite) cubic interpolation between `y1` (at `t = 0`) and `y2` (at `t = 1`).
+#[inline]
+fn hermite_cubic(y0: f32, y1: f32, y2: f32, y3: f32, t: f32) -> f32 {
+    let c0 = y1;
+    let c1 = 0.5 * (y2 - y0);
+    let c2 = y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3;
+    let c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2);
+    ((c3 * t + c2) * t + c1) * t + c0
+}
+
 /// [`Clip`] played: stereo out of any channels, each side times its gain.
 pub struct ClipDecoder {
     clip: Clip,
@@ -117,6 +155,9 @@ pub struct ClipDecoder {
     coefficient: [f32; 2],
     low: [f32; 2],
     high_dc: [f32; 2],
+    dry_cutoff: f32,
+    dry_coeff: f32,
+    dry_low: [f32; 2],
     lead: usize,
     phase: u8,
     pair: [f32; 2],
@@ -145,6 +186,9 @@ impl ClipDecoder {
             coefficient: [0.0; 2],
             low: [0.0; 2],
             high_dc: [0.0; 2],
+            dry_cutoff: 0.0,
+            dry_coeff: 0.0,
+            dry_low: [0.0; 2],
             lead: clip.lead,
             phase: 0,
             pair: [0.0; 2],
@@ -180,33 +224,60 @@ impl ClipDecoder {
             self.frame %= frames;
         }
         let ch = usize::from(self.clip.pcm.channels.max(1));
-        let at = self.frame * ch;
         let s = &self.clip.pcm.samples;
         let scale = 1.0 / f32::from(i16::MAX);
-        let next = if self.frame + 1 < frames {
-            at + ch
-        } else if self.clip.looping {
-            0
-        } else {
-            at
-        };
         let mut pair = [0.0; 2];
+        if self.speed == 1.0 && self.fraction == 0.0 {
+            let at = self.frame * ch;
+            for (side, sample) in pair.iter_mut().enumerate() {
+                let c = side.min(ch - 1);
+                *sample = f32::from(s[at + c]) * scale;
+            }
+            self.frame += 1;
+        } else {
+            let (i0, i1, i2, i3) = if self.clip.looping {
+                (
+                    if self.frame == 0 { frames - 1 } else { self.frame - 1 },
+                    self.frame,
+                    if self.frame + 1 < frames { self.frame + 1 } else { 0 },
+                    (self.frame + 2) % frames,
+                )
+            } else {
+                let last = frames - 1;
+                (
+                    self.frame.saturating_sub(1),
+                    self.frame,
+                    (self.frame + 1).min(last),
+                    (self.frame + 2).min(last),
+                )
+            };
+            let (b0, b1, b2, b3) = (i0 * ch, i1 * ch, i2 * ch, i3 * ch);
+            let t = self.fraction;
+            for (side, sample) in pair.iter_mut().enumerate() {
+                let c = side.min(ch - 1);
+                *sample = hermite_cubic(
+                    f32::from(s[b0 + c]),
+                    f32::from(s[b1 + c]),
+                    f32::from(s[b2 + c]),
+                    f32::from(s[b3 + c]),
+                    t,
+                ) * scale;
+            }
+            self.fraction += self.speed;
+            self.frame += self.fraction as usize;
+            self.fraction = self.fraction.fract();
+        }
         for (side, sample) in pair.iter_mut().enumerate() {
-            let c = side.min(ch - 1);
-            let from = f32::from(s[at + c]);
-            *sample = (from + (f32::from(s[next + c]) - from) * self.fraction) * scale;
             if self.cutoff[0] > 0.0 {
-                self.low[side] += self.coefficient[0] * (*sample - self.low[side]);
+                self.low[side] = flush_denormal(self.low[side] + self.coefficient[0] * (*sample - self.low[side]));
                 *sample = self.low[side];
             }
             if self.cutoff[1] > 0.0 {
-                self.high_dc[side] += self.coefficient[1] * (*sample - self.high_dc[side]);
+                self.high_dc[side] =
+                    flush_denormal(self.high_dc[side] + self.coefficient[1] * (*sample - self.high_dc[side]));
                 *sample -= self.high_dc[side];
             }
         }
-        self.fraction += self.speed;
-        self.frame += self.fraction as usize;
-        self.fraction = self.fraction.fract();
         Some(pair)
     }
 }
@@ -220,12 +291,18 @@ impl Iterator for ClipDecoder {
         }
         if self.phase == 0 {
             if self.since == 0 {
-                self.speed = f32::from_bits(self.clip.controls.speed.load(Ordering::Relaxed));
+                let speed = f32::from_bits(self.clip.controls.speed.load(Ordering::Relaxed));
+                self.speed = if speed.is_finite() { speed.max(0.0) } else { 1.0 };
+                let rate = self.clip.pcm.rate.max(1) as f32;
                 let cutoff = load_pair(&self.clip.controls.cutoff);
                 if cutoff != self.cutoff {
                     self.cutoff = cutoff;
-                    self.coefficient =
-                        cutoff.map(|hz| 1.0 - (-std::f32::consts::TAU * hz / self.clip.pcm.rate.max(1) as f32).exp());
+                    self.coefficient = cutoff.map(|hz| lowpass_coeff(hz, rate));
+                }
+                let dry_cutoff = self.clip.controls.dry_lowpass();
+                if dry_cutoff != self.dry_cutoff {
+                    self.dry_cutoff = dry_cutoff;
+                    self.dry_coeff = lowpass_coeff(dry_cutoff, rate);
                 }
                 self.target = self.clip.controls.get();
                 (self.wet_target, self.send) = self.clip.controls.wet();
@@ -234,6 +311,7 @@ impl Iterator for ClipDecoder {
                     (self.frame, self.lead, self.fraction) = (frame, 0, 0.0);
                     self.low = [0.0; 2];
                     self.high_dc = [0.0; 2];
+                    self.dry_low = [0.0; 2];
                 }
             }
             // A paused voice holds its place and sounds nothing.
@@ -246,10 +324,24 @@ impl Iterator for ClipDecoder {
             if let Some(tap) = &mut self.tap {
                 tap.push(self.send, [self.pair[0] * self.wet[0], self.pair[1] * self.wet[1]]);
             }
+            if !self.paused {
+                if self.dry_cutoff > 0.0 {
+                    for side in 0..2 {
+                        self.dry_low[side] = flush_denormal(
+                            self.dry_low[side] + self.dry_coeff * (self.pair[side] - self.dry_low[side]),
+                        );
+                        self.pair[side] = self.dry_low[side];
+                    }
+                } else {
+                    self.dry_low = self.pair;
+                }
+            }
         }
         let side = usize::from(self.phase);
         self.phase = 1 - self.phase;
-        Some(self.pair[side] * self.current[side])
+        Some(paragon_core::audio::voice::soft_limit(
+            self.pair[side] * self.current[side],
+        ))
     }
 }
 

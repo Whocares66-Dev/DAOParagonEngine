@@ -51,10 +51,17 @@ fn normalized_tap_gains() -> [f32; TAPS.len()] {
     gains
 }
 
+/// Flushes subnormal (denormal) and non-finite samples to zero to prevent CPU stalls and NaN latch-up in recursive
+/// feedback filters.
+#[inline]
+fn sanitize(x: f32) -> f32 {
+    if x.is_finite() && x.abs() >= 1e-30 { x } else { 0.0 }
+}
+
 fn step_allpass(buf: &mut [f32], pos: &mut usize, diffusion: f32, x: f32) -> f32 {
     let delayed = buf[*pos];
-    let y = delayed - diffusion * x;
-    buf[*pos] = x + diffusion * y;
+    let y = sanitize(delayed - diffusion * x);
+    buf[*pos] = sanitize(x + diffusion * y);
     *pos += 1;
     if *pos >= buf.len() {
         *pos = 0;
@@ -155,7 +162,8 @@ impl Fdn {
             self.lens[i] = ms * 0.001 * RATE * self.scale;
             let (g, h) = self.design.loop_gains(self.lens[i] / RATE);
             self.loop_gain[i] = g;
-            self.damp_k[i] = (g - h) / (g + h);
+            let denom = g + h;
+            self.damp_k[i] = if denom > 0.0 { (g - h) / denom } else { 0.0 };
         }
     }
 
@@ -179,9 +187,9 @@ impl Fdn {
             self.cached_hf_ref = d.hf_reference;
             self.shelf_a = shelf_coeff(d.hf_reference);
         }
-        let mono = 0.5 * (input[0] + input[1]);
-        self.shelf += self.shelf_a * (mono - self.shelf);
-        let wet = self.shelf + (mono - self.shelf) * d.hf_gain;
+        let mono = 0.5 * (sanitize(input[0]) + sanitize(input[1]));
+        self.shelf = sanitize(self.shelf + self.shelf_a * (mono - self.shelf));
+        let wet = sanitize(self.shelf + (mono - self.shelf) * d.hf_gain);
         self.input[self.pos & INPUT_MASK] = wet;
         let at = |delay_s: f32, pos: usize, buf: &[f32]| -> f32 {
             let n = ((delay_s * RATE) as usize).min(INPUT_MASK);
@@ -207,7 +215,7 @@ impl Fdn {
             let s1 = line[(n.wrapping_add(1) as usize) & LINE_MASK];
             let v = s0 + (s1 - s0) * frac;
             let k = self.damp_k[i];
-            self.damp[i] = self.loop_gain[i] * (1.0 - k) * v + k * self.damp[i];
+            self.damp[i] = sanitize(self.loop_gain[i] * (1.0 - k) * v + k * self.damp[i]);
             y[i] = self.damp[i];
         }
         let sum: f32 = y.iter().sum();
@@ -216,7 +224,7 @@ impl Fdn {
         let write_idx = self.pos & LINE_MASK;
         for (i, line) in self.lines.as_chunks_mut::<LINE_CAP>().0.iter_mut().enumerate() {
             let sign = if i % 2 == 0 { 1.0 } else { -1.0 };
-            line[write_idx] = y[i] - spread + feed * sign;
+            line[write_idx] = sanitize(y[i] - spread + feed * sign);
         }
         let mut late = [0.0f32; 2];
         for (i, v) in y.iter().enumerate() {
@@ -224,9 +232,14 @@ impl Fdn {
             late[i % 2] += sign * v * 0.5;
         }
         self.pos = self.pos.wrapping_add(1);
-        [
+        let out = [
             early[0] * self.early_gain + late[0] * self.late_gain,
             early[1] * self.early_gain + late[1] * self.late_gain,
-        ]
+        ];
+        if !out[0].is_finite() || !out[1].is_finite() {
+            self.clear();
+            return [0.0; 2];
+        }
+        out
     }
 }

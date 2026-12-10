@@ -12,12 +12,33 @@ pub const AMBIENT_VO: [&str; 3] = ["VOambient", "VOambient_ss", "CRambient_ss"];
 /// The mixer's design: the least distance a rolloff divides by, so a voice at the listener is at its full level.
 const NEAREST: f32 = 1e-3;
 
-/// The mixer's design: the distance to the side at which a voice is panned whole, metres; nearer, it comes to the
-/// centre.
+/// The mixer's design: the distance at which a spatial voice reaches full stereo pan width, metres; nearer, a
+/// smoothstep ramp narrows it toward the centre so voices near the listener's head do not snap across ears.
 const PAN_FULL_AT: f32 = 2.0;
 
 /// The mixer's design: how far of the quarter turn between the two sides a voice wholly to one side is panned.
 const PAN_WIDTH: f32 = 0.7;
+
+/// Open (near-unoccluded) dry low-pass cutoff in Hz (INFERRED: FMOD Ex's closed software occlusion LPF curve).
+pub const OCCLUSION_LPF_OPEN_HZ: f32 = 20_000.0;
+
+/// Fully occluded (`occlusion == 1.0`) dry low-pass cutoff in Hz.
+pub const OCCLUSION_LPF_CLOSED_HZ: f32 = 600.0;
+
+/// 3D listener-to-source distance (metres) where gentle high-frequency air absorption begins.
+pub const AIR_ABSORPTION_START_M: f32 = 12.0;
+
+/// 3D listener-to-source distance (metres) where air absorption reaches its full high-frequency rolloff.
+pub const AIR_ABSORPTION_END_M: f32 = 60.0;
+
+/// Air-absorption low-pass cutoff at [`AIR_ABSORPTION_END_M`] and beyond, in Hz.
+pub const AIR_ABSORPTION_FAR_HZ: f32 = 3_500.0;
+
+/// Amplitude knee below which [`soft_limit`] is bit-exact identity.
+pub const SOFT_LIMIT_KNEE: f32 = 0.85;
+
+/// Asymptotic ceiling of [`soft_limit`], keeping peaks strictly below unity.
+const SOFT_LIMIT_CEIL: f32 = 0.999;
 
 /// Fallback orientation `CContent_FMOD::Set3DOrientation` (0x005BF660) uses when the given forward vector's length
 /// falls outside `[0.9999, 1.001]` (zero, non-unit, or non-finite).
@@ -146,12 +167,18 @@ pub fn audibility(gain: f32, level: f32, occlusion: f32) -> f32 {
     gain * level * (1.0 - occlusion)
 }
 
-/// The left and right gains of a voice `to` from the listener, whose right is `right`: panned by the side it is on,
-/// less as it comes near (a voice at the listener is centred), at equal power. The mixer's design.
+/// The left and right gains of a voice `to` from the listener, whose right is `right`: equal-power cosine/sine
+/// panning preserving constant stereo power (`l^2 + r^2 == 2.0`, centred at `(1.0, 1.0)`), using full 3D direction
+/// and a smooth close-range spread ramp so voices near or overhead glide smoothly across the centre. The mixer's design
+/// (INFERRED).
 pub fn pan_gains(to: Vec3, right: Vec3) -> (f32, f32) {
-    let flat = Vec3::new(to.x, to.y, 0.0);
-    let side = if flat.length() > NEAREST {
-        (flat.normalized().dot(right) * (flat.length() / PAN_FULL_AT).min(1.0)).clamp(-1.0, 1.0)
+    let d = to.length();
+    let right_len = right.length();
+    let side = if d.is_finite() && d > NEAREST && right_len.is_finite() && right_len > NEAREST {
+        let t = (d / PAN_FULL_AT).clamp(0.0, 1.0);
+        let spread = t * t * (3.0 - 2.0 * t);
+        let lateral = (to.dot(right) / (d * right_len)).clamp(-1.0, 1.0);
+        (lateral * spread).clamp(-1.0, 1.0)
     } else {
         0.0
     };
@@ -160,6 +187,56 @@ pub fn pan_gains(to: Vec3, right: Vec3) -> (f32, f32) {
         angle.cos() * std::f32::consts::SQRT_2,
         angle.sin() * std::f32::consts::SQRT_2,
     )
+}
+
+/// Maps direct occlusion in `[0, 1]` to a dry-only low-pass cutoff in Hz (`0.0` when bypassed at `<= 0.0`), sweeping
+/// exponentially from [`OCCLUSION_LPF_OPEN_HZ`] down to [`OCCLUSION_LPF_CLOSED_HZ`]. The mixer's design (INFERRED).
+pub fn occlusion_lowpass_hz(occlusion: f32) -> f32 {
+    if !occlusion.is_finite() || occlusion <= 0.0 {
+        return 0.0;
+    }
+    let o = occlusion.clamp(0.0, 1.0);
+    OCCLUSION_LPF_OPEN_HZ * (OCCLUSION_LPF_CLOSED_HZ / OCCLUSION_LPF_OPEN_HZ).powf(o)
+}
+
+/// Maps 3D listener-to-source distance (metres) to a gentle air-absorption low-pass cutoff in Hz (`0.0` within
+/// [`AIR_ABSORPTION_START_M`]), sweeping exponentially from [`OCCLUSION_LPF_OPEN_HZ`] down to
+/// [`AIR_ABSORPTION_FAR_HZ`] at [`AIR_ABSORPTION_END_M`] and beyond. The mixer's design.
+pub fn air_absorption_lowpass_hz(distance: f32) -> f32 {
+    if !distance.is_finite() || distance <= AIR_ABSORPTION_START_M {
+        return 0.0;
+    }
+    let t = ((distance - AIR_ABSORPTION_START_M) / (AIR_ABSORPTION_END_M - AIR_ABSORPTION_START_M)).clamp(0.0, 1.0);
+    OCCLUSION_LPF_OPEN_HZ * (AIR_ABSORPTION_FAR_HZ / OCCLUSION_LPF_OPEN_HZ).powf(t)
+}
+
+/// Combined dry-only low-pass cutoff in Hz from direct occlusion and 3D distance air absorption (`0.0` when neither is
+/// active, otherwise the lower of the active cutoffs).
+pub fn dry_lowpass_hz(occlusion: f32, distance: f32) -> f32 {
+    let occ = occlusion_lowpass_hz(occlusion);
+    let air = air_absorption_lowpass_hz(distance);
+    match (occ > 0.0, air > 0.0) {
+        (true, true) => occ.min(air),
+        (true, false) => occ,
+        (false, true) => air,
+        (false, false) => 0.0,
+    }
+}
+
+/// Gentle C1-continuous soft limiter: exact identity for `|x| <= SOFT_LIMIT_KNEE` (`0.85`), smoothly compressing
+/// louder peaks via hyperbolic tangent so output stays strictly in `(-1.0, 1.0)`. Non-finite inputs return `0.0`.
+#[inline]
+pub fn soft_limit(x: f32) -> f32 {
+    if !x.is_finite() {
+        return 0.0;
+    }
+    let a = x.abs();
+    if a <= SOFT_LIMIT_KNEE {
+        x
+    } else {
+        let headroom = SOFT_LIMIT_CEIL - SOFT_LIMIT_KNEE;
+        x.signum() * (SOFT_LIMIT_KNEE + headroom * ((a - SOFT_LIMIT_KNEE) / headroom).tanh())
+    }
 }
 
 /// A category's gain from the options (`AudioOptions`): silent where its own sounds or all sound are disabled, else its
@@ -434,5 +511,95 @@ mod tests {
             ..cone
         };
         assert_eq!(cone_gain(&nan_cone, Vec3::new(0.0, 5.0, 0.0)), 1.0);
+    }
+
+    #[test]
+    fn equal_power_panning_conserves_stereo_energy_and_narrows_near_the_head() {
+        let right = Vec3::new(1.0, 0.0, 0.0);
+        // Across all azimuths, distances, and elevations, stereo power l^2 + r^2 stays constant at 2.0.
+        for deg in (-180..=180).step_by(15) {
+            let rad = (deg as f32).to_radians();
+            for dist in [0.0, 0.25, 0.5, 1.0, 2.0, 10.0] {
+                for z in [0.0, 1.5, 5.0] {
+                    let to = Vec3::new(rad.sin() * dist, rad.cos() * dist, z);
+                    let (l, r) = pan_gains(to, right);
+                    assert!(l.is_finite() && r.is_finite());
+                    assert!(
+                        (l * l + r * r - 2.0).abs() < 1e-5,
+                        "power drifted at deg={deg} dist={dist} z={z}: l={l}, r={r}"
+                    );
+                }
+            }
+        }
+        // Close-range spread: within 0.5 m of the listener's head, pan narrows gently toward centre.
+        let (l_near, r_near) = pan_gains(Vec3::new(0.4, 0.0, 0.0), right);
+        let (l_mid, r_mid) = pan_gains(Vec3::new(1.0, 0.0, 0.0), right);
+        let (l_far, r_far) = pan_gains(Vec3::new(2.5, 0.0, 0.0), right);
+        assert!(
+            (r_near - l_near) < 0.25,
+            "narrow pan within 0.5 m: ({l_near}, {r_near})"
+        );
+        assert!((r_near - l_near) < (r_mid - l_mid) && (r_mid - l_mid) < (r_far - l_far));
+
+        // High elevation narrows horizontal pan compared to ear-level.
+        let (l_high, r_high) = pan_gains(Vec3::new(0.5, 0.0, 5.0), right);
+        assert!((r_high - l_high) < (r_far - l_far) * 0.2);
+
+        // Non-finite or zero inputs fall back cleanly to centred unity.
+        for (to, axis) in [
+            (Vec3::ZERO, right),
+            (Vec3::new(f32::NAN, 0.0, 0.0), right),
+            (Vec3::new(5.0, 0.0, 0.0), Vec3::ZERO),
+            (Vec3::new(5.0, 0.0, 0.0), Vec3::new(f32::NAN, 0.0, 0.0)),
+        ] {
+            let (l, r) = pan_gains(to, axis);
+            assert!((l - 1.0).abs() < 1e-6 && (r - 1.0).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn dry_lowpass_combines_occlusion_and_distance_air_absorption() {
+        assert_eq!(occlusion_lowpass_hz(0.0), 0.0);
+        assert_eq!(occlusion_lowpass_hz(-0.5), 0.0);
+        assert_eq!(occlusion_lowpass_hz(f32::NAN), 0.0);
+        let mid_occ = occlusion_lowpass_hz(0.5);
+        let full_occ = occlusion_lowpass_hz(1.0);
+        assert!(mid_occ < OCCLUSION_LPF_OPEN_HZ && mid_occ > full_occ);
+        assert!((full_occ - OCCLUSION_LPF_CLOSED_HZ).abs() < 1e-3);
+        assert!((occlusion_lowpass_hz(2.0) - OCCLUSION_LPF_CLOSED_HZ).abs() < 1e-3);
+
+        assert_eq!(air_absorption_lowpass_hz(0.0), 0.0);
+        assert_eq!(air_absorption_lowpass_hz(AIR_ABSORPTION_START_M), 0.0);
+        assert_eq!(air_absorption_lowpass_hz(f32::NAN), 0.0);
+        let mid_air = air_absorption_lowpass_hz(36.0);
+        let far_air = air_absorption_lowpass_hz(60.0);
+        assert!(mid_air < OCCLUSION_LPF_OPEN_HZ && mid_air > far_air);
+        assert!((far_air - AIR_ABSORPTION_FAR_HZ).abs() < 1e-3);
+        assert!((air_absorption_lowpass_hz(200.0) - AIR_ABSORPTION_FAR_HZ).abs() < 1e-3);
+
+        // Combined cutoff takes the lower of the active cutoffs, or 0 when neither applies.
+        assert_eq!(dry_lowpass_hz(0.0, 5.0), 0.0);
+        assert_eq!(dry_lowpass_hz(0.0, 60.0), far_air);
+        assert_eq!(dry_lowpass_hz(1.0, 5.0), full_occ);
+        assert_eq!(dry_lowpass_hz(1.0, 60.0), full_occ.min(far_air));
+        assert_eq!(dry_lowpass_hz(0.1, 60.0), occlusion_lowpass_hz(0.1).min(far_air));
+    }
+
+    #[test]
+    fn soft_limiter_is_linear_below_knee_and_smoothly_bounded_above() {
+        for x in [-0.85, -0.5, -0.1, 0.0, 0.1, 0.5, 0.85] {
+            assert_eq!(soft_limit(x), x, "exact identity below knee for {x}");
+        }
+        let mut prev = soft_limit(0.85);
+        for &x in &[0.9, 1.0, 1.5, 2.0, 5.0, 50.0, 1000.0] {
+            let y = soft_limit(x);
+            assert!(y > prev || (y - prev).abs() < 1e-6, "monotonic at {x}: {prev} -> {y}");
+            assert!(y < 1.0, "strictly below 1.0 at {x}: {y}");
+            assert_eq!(soft_limit(-x), -y, "odd symmetry at {x}");
+            prev = y;
+        }
+        assert_eq!(soft_limit(f32::NAN), 0.0);
+        assert_eq!(soft_limit(f32::INFINITY), 0.0);
+        assert_eq!(soft_limit(f32::NEG_INFINITY), 0.0);
     }
 }

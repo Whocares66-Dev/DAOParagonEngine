@@ -215,20 +215,33 @@ impl Mixer {
         }
     }
 
-    /// Every sounding spatial voice with its occlusion and the gain it has before distance and occlusion: its volume,
-    /// its fade, its category's options volume and duck (occlusion.rs).
+    /// Every started spatial voice (both loading and live, skipping dormant timeline layers) with its occlusion and
+    /// the gain it has before distance and occlusion: its volume, its fade, its category's options volume and duck
+    /// (occlusion.rs). Visiting `State::Loading` voices ensures newly started spatial sounds are ray-tested on frame 1
+    /// before playback begins, preventing a 1-frame un-occluded pop.
     pub fn each_spatial(
         &mut self,
         volumes: &Volumes,
         mut f: impl FnMut(&Spatial, &mut OcclusionState, f32, &mut AudioRng),
     ) {
         for e in self.voices.values_mut() {
-            if let (State::Live(l), Some(s)) = (&e.state, &e.spec.spatial) {
+            let fade = match &e.state {
+                State::Live(l) => l.fade,
+                State::Loading(_) => {
+                    if e.spec.fade_in > 0.0 {
+                        0.0
+                    } else {
+                        1.0
+                    }
+                }
+                State::Dormant => continue,
+            };
+            if let Some(s) = &e.spec.spatial {
                 let category = e.category_gain(volumes, &self.ducks, &self.category_volumes); // the gain SetCategory stores, 0x005B6224
                 f(
                     s,
                     &mut e.occlusion,
-                    e.spec.gain * e.modulation.gain * l.fade * category,
+                    e.spec.gain * e.modulation.gain * fade * category,
                     &mut self.rng,
                 );
             }

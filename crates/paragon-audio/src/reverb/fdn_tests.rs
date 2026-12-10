@@ -123,3 +123,35 @@ fn the_tail_decays_by_about_sixty_decibels_in_the_decay_time() {
     let long = impulse_energy(4.0, 1.15, 1.25);
     assert!(long > b * 10.0);
 }
+
+#[test]
+fn fdn_survives_nan_inf_and_flushes_denormals_to_exact_zero() {
+    let mut f = Fdn::new();
+    f.set_design(room(1.5));
+    // Feed NaN, Inf, -Inf, and subnormal inputs; output must stay finite and recover cleanly.
+    for bad in [
+        [f32::NAN, 1.0],
+        [f32::INFINITY, f32::NEG_INFINITY],
+        [1e-40, -1e-40],
+        [0.5, 0.5],
+    ] {
+        let out = f.tick(bad);
+        assert!(out[0].is_finite() && out[1].is_finite(), "non-finite output: {out:?}");
+    }
+    let mut energy = 0.0;
+    for _ in 0..(RATE * 0.4) as usize {
+        let out = f.tick([0.0; 2]);
+        assert!(out[0].is_finite() && out[1].is_finite());
+        energy += out[0] * out[0] + out[1] * out[1];
+    }
+    assert!(energy > 1e-6, "reverb still rings normally after bad samples");
+
+    // After a tiny impulse with short decay, subnormals are flushed to exact 0 rather than lingering.
+    let mut g = Fdn::new();
+    g.set_design(room(0.1));
+    g.tick([1e-35, 1e-35]);
+    for _ in 0..4096 {
+        let out = g.tick([0.0; 2]);
+        assert_eq!(out, [0.0; 2]);
+    }
+}

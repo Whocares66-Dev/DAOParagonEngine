@@ -58,10 +58,11 @@ pub struct ListenerReverbState {
 /// The area's reverb each frame, after the listener is placed (`CClientExoApp::UpdateSound` 0x005D54B0 runs after
 /// `UpdateSoundListener`): an area made current gives the player its three presets and the listener its own preset at
 /// once (`CCArea::SetCurrent` 0x006880E0); then the regions at the listener's point are entered and left
-/// (`CCArea::UpdateTriggersAtListener` 0x00682020), and the groups fade (0x005C09A0).
+/// (`CCArea::UpdateTriggersAtListener` 0x00682020), and the groups fade (0x005C09A0) on `Time<Frame>` so reverb
+/// crossfades continue smoothly during tactical pause.
 pub(crate) fn listener_reverb(
     shown: Res<crate::world::level::AreaToShow>,
-    time: Res<Time>,
+    time: Res<Time<crate::frame::Frame>>,
     listener: Res<Listener>,
     state: Option<ResMut<ListenerReverbState>>,
 ) {

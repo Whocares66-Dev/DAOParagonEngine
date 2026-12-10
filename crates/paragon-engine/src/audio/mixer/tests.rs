@@ -590,28 +590,41 @@ fn every_event_started_runs_its_ducks_while_its_voice_sounds() {
     assert!(m.ducking_events().is_empty());
 }
 
-// TestOcclusion 0x005B72E8: an event that is not there has no occlusion test; here only a voice that sounds is
-// visited. And the start's distance 0x005B7273 is the position itself for a head-relative voice (`Spatial::offset`,
-// tested above).
+// TestOcclusion 0x005B72E8: a dormant layer that has not started has no event and is skipped; a loading or live
+// spatial voice is visited so newly started spatial voices receive their initial occlusion on frame 1 before playback
+// begins (preventing a 1-frame un-occluded pop).
 #[test]
 fn only_a_sounding_spatial_voice_is_visited_by_the_occlusion_pass() {
     let mut m = test_mixer();
     let id = test_voice(&mut m, "vfx");
     m.voices.get_mut(&id).unwrap().spec.spatial = Some(spatial(Vec3::ZERO));
+    m.voices.get_mut(&id).unwrap().state = State::Dormant;
     let mut seen = 0;
     m.each_spatial(&Volumes::default(), |_, _, _, _| seen += 1);
-    assert_eq!(seen, 0, "still loading: no event to test (0x005B72E8)");
+    assert_eq!(seen, 0, "dormant layer: no event to test (0x005B72E8)");
+
+    let loading_id = test_voice(&mut m, "vfx");
+    m.voices.get_mut(&loading_id).unwrap().spec.spatial = Some(spatial(Vec3::ZERO));
+    m.each_spatial(&Volumes::default(), |_, _, gain, _| {
+        seen += 1;
+        assert_eq!(gain, 1.0, "loading voice is tested on frame 1");
+    });
+    assert_eq!(seen, 1);
+
     let live = State::Live(Live {
         fade: 0.5,
         rate: 1.0,
         ..sounding(World::new().spawn_empty().id(), 4.0)
     });
     m.voices.get_mut(&id).unwrap().state = live;
+    seen = 0;
+    let mut gains_seen = Vec::new();
     m.each_spatial(&Volumes::default(), |_, _, gain, _| {
         seen += 1;
-        assert_eq!(gain, 0.5, "the volume times the fade");
+        gains_seen.push(gain);
     });
-    assert_eq!(seen, 1);
+    assert_eq!(seen, 2);
+    assert_eq!(gains_seen, [0.5, 1.0]);
 }
 
 // SoundEventInstance::Start 0x005BAC80: 0x005BACB7 and 0x005BAD27: an event that does not load starts nothing;
@@ -916,7 +929,7 @@ fn a_mono_clip_plays_to_both_sides_by_their_gains_and_ends() {
     let c = clip(vec![i16::MAX, i16::MAX], 1, 0, 0, false);
     let out: Vec<f32> = c.decoder().collect();
     assert_eq!(out.len(), 4);
-    assert!((out[0] - 1.0).abs() < 1e-3 && (out[1] - 0.5).abs() < 1e-3);
+    assert!((out[0] - voice::soft_limit(1.0)).abs() < 1e-3 && (out[1] - 0.5).abs() < 1e-3);
 }
 
 #[test]
@@ -1230,4 +1243,246 @@ fn directional_cone_attenuates_spatial_gains_and_audibility() {
     // Omnidirectional (360°) cone never attenuates regardless of direction.
     s.cone = Cone::OMNI;
     assert!((audibility(&s, &listener_at(180.0), 1.0, 0.0) - 1.0).abs() < 1e-5);
+}
+
+#[test]
+fn dry_only_occlusion_lowpass_muffles_dry_while_leaving_wet_reverb_send_unmuffled() {
+    let buses = Arc::new(crate::audio::reverb::ReverbBuses::default());
+    // High-frequency 10 kHz tone at 44.1 kHz, amplitude 0.5 (well below soft-limit knee).
+    let rate = 44_100u32;
+    let freq = 10_000.0f32;
+    let n_frames = 2048usize;
+    let samples: Vec<i16> = (0..n_frames)
+        .map(|i| ((std::f32::consts::TAU * freq * i as f32 / rate as f32).sin() * 0.5 * f32::from(i16::MAX)) as i16)
+        .collect();
+    let controls = Arc::new(Controls::default());
+    controls.set(1.0, 1.0);
+    controls.set_wet(1.0, 1.0, 0);
+    // Full occlusion low-pass (~600 Hz) on dry signal only.
+    controls.set_dry_lowpass(voice::occlusion_lowpass_hz(1.0));
+    let clip = Clip {
+        pcm: Arc::new(PcmData {
+            samples,
+            rate,
+            channels: 1,
+            markers: Vec::new(),
+        }),
+        controls,
+        start: 0,
+        lead: 0,
+        looping: false,
+        tap: Some(buses.clone()),
+        bus: None,
+    };
+    let dry: Vec<f32> = clip.decoder().collect();
+    // Skip the first 512 stereo samples (ramp/transient), measure dry RMS on left channel.
+    let dry_tail: Vec<f32> = dry.iter().skip(1024).step_by(2).copied().collect();
+    let dry_rms = (dry_tail.iter().map(|s| s * s).sum::<f32>() / dry_tail.len() as f32).sqrt();
+
+    let inst = &buses.instances[0];
+    let unoccluded_controls = Arc::new(Controls::default());
+    unoccluded_controls.set(1.0, 1.0);
+    let unoccluded_clip = Clip {
+        pcm: clip.pcm,
+        controls: unoccluded_controls,
+        start: 0,
+        lead: 0,
+        looping: false,
+        tap: None,
+        bus: None,
+    };
+    let ref_dry: Vec<f32> = unoccluded_clip.decoder().collect();
+    let ref_tail: Vec<f32> = ref_dry.iter().skip(1024).step_by(2).copied().collect();
+    let ref_rms = (ref_tail.iter().map(|s| s * s).sum::<f32>() / ref_tail.len() as f32).sqrt();
+
+    // 10 kHz tone through 600 Hz dry LPF must be heavily attenuated (>15 dB).
+    assert!(
+        dry_rms < ref_rms * 0.15,
+        "expected strong high-frequency muffling on dry: dry_rms={dry_rms}, ref_rms={ref_rms}"
+    );
+
+    // Wet send must still contain strong un-muffled high-frequency energy: configure a bright early-reflections
+    // design (RoomHF = 0) and confirm the bus outputs strong high-frequency energy compared to muffled dry output.
+    let bright_props = paragon_core::audio::reverb::ReverbProps {
+        room: 0,
+        room_hf: 0,
+        decay_time: 1.0,
+        decay_hf_ratio: 1.0,
+        reflections: 0,
+        reflect_delay: 0.0,
+        reverb: -10000,
+        reverb_delay: 0.0,
+        diffusion: 0.0,
+        density: 100.0,
+        hf_reference: 20_000.0,
+        ..paragon_core::audio::reverb::ReverbProps::OFF
+    };
+    inst.set_design(paragon_core::audio::reverb::ReverbDesign::of(&bright_props));
+    let mut bus = crate::audio::reverb::BusOut::new(inst.clone());
+    let mut wet_out = Vec::with_capacity(4096);
+    for _ in 0..4096 {
+        wet_out.push(bus.next_sample());
+    }
+    let wet_left: Vec<f32> = wet_out.iter().skip(2200).step_by(2).take(600).copied().collect();
+    let wet_rms = (wet_left.iter().map(|s| s * s).sum::<f32>() / wet_left.len() as f32).sqrt();
+    assert!(
+        wet_rms > dry_rms * 3.0,
+        "wet reverb send must remain un-muffled: wet_rms={wet_rms}, dry_rms={dry_rms}"
+    );
+}
+
+#[test]
+fn first_frame_occlusion_on_loading_spatial_voice_applies_immediately_without_pop() {
+    let mut app = driven(test_mixer());
+    let listener = Listener {
+        at: Vec3::ZERO,
+        right: Vec3::X,
+        placed: true,
+    };
+    *app.world_mut().resource_mut::<Listener>() = listener;
+
+    let id = {
+        let mut m = app.world_mut().resource_mut::<Mixer>();
+        m.play(VoiceSpec {
+            spatial: Some(Spatial {
+                min: 10.0,
+                max: 50.0,
+                custom_rolloff: false,
+                ..spatial(Vec3::new(0.0, 5.0, 0.0))
+            }),
+            ..test_spec()
+        })
+    };
+    assert!(app.world().resource::<Mixer>().is_loading(id));
+
+    // Frame 1 occlusion pass runs before `drive` finishes loading the voice.
+    {
+        let volumes = *app.world().resource::<Volumes>();
+        let mut m = app.world_mut().resource_mut::<Mixer>();
+        let mut visited = 0;
+        m.each_spatial(&volumes, |_spec, state, _gain, _rng| {
+            visited += 1;
+            state.smooth_occlusion(0.016);
+            let at_start = state.take_start();
+            assert!(at_start);
+            // Simulate a wall blocking 80% of direct sound.
+            state.store(0.8);
+        });
+        assert_eq!(visited, 1);
+    }
+
+    // Now the voice finishes loading in `drive` and steps live on the same frame.
+    {
+        let entity = app.world_mut().spawn_empty().id();
+        let mut m = app.world_mut().resource_mut::<Mixer>();
+        m.voices.get_mut(&id).unwrap().state = State::Live(sounding(entity, 5.0));
+    }
+    app.update();
+
+    let m = app.world().resource::<Mixer>();
+    let live = live(m, id);
+    let [l, r] = live.controls.get();
+    // Dry gain must already reflect 80% occlusion (0.2 open), never 1.0.
+    assert!((l - 0.2).abs() < 1e-4 && (r - 0.2).abs() < 1e-4, "got [{l}, {r}]");
+    let expected_lp = voice::dry_lowpass_hz(0.8, 5.0);
+    assert!(
+        (live.controls.dry_lowpass() - expected_lp).abs() < 1e-2,
+        "dry_lowpass={} expected={expected_lp}",
+        live.controls.dry_lowpass()
+    );
+}
+
+#[test]
+fn spatial_voice_step_live_sets_dry_lowpass_from_distance_air_absorption() {
+    let mut app = driven(test_mixer());
+    *app.world_mut().resource_mut::<Listener>() = Listener {
+        at: Vec3::ZERO,
+        right: Vec3::X,
+        placed: true,
+    };
+    let near_id = sounding_in(&mut app, "vfx", 10.0);
+    let far_id = sounding_in(&mut app, "vfx", 10.0);
+    {
+        let mut m = app.world_mut().resource_mut::<Mixer>();
+        m.voices.get_mut(&near_id).unwrap().spec.spatial = Some(Spatial {
+            min: 5.0,
+            max: 100.0,
+            custom_rolloff: false,
+            ..spatial(Vec3::new(0.0, 8.0, 0.0))
+        });
+        m.voices.get_mut(&far_id).unwrap().spec.spatial = Some(Spatial {
+            min: 5.0,
+            max: 100.0,
+            custom_rolloff: false,
+            ..spatial(Vec3::new(0.0, 45.0, 0.0))
+        });
+    }
+    app.update();
+    let m = app.world().resource::<Mixer>();
+    assert_eq!(live(m, near_id).controls.dry_lowpass(), 0.0, "no air absorption < 12 m");
+    let expected_far = voice::air_absorption_lowpass_hz(45.0);
+    assert!(expected_far > 0.0 && expected_far < 10_000.0);
+    assert!((live(m, far_id).controls.dry_lowpass() - expected_far).abs() < 1e-2);
+}
+
+#[test]
+fn hermite_cubic_resampling_reconstructs_smooth_waves_and_handles_boundaries() {
+    // Low-frequency sine wave sampled at 100 Hz, played at half speed (0.5x -> fractional midpoints t = 0.5).
+    // 4-point Catmull-Rom Hermite cubic must track the true sine much more accurately than linear interpolation.
+    let rate = 100u32;
+    let freq = 10.0f32;
+    let amp = 0.5f32;
+    let frames = 64usize;
+    let samples: Vec<i16> = (0..frames)
+        .map(|i| ((std::f32::consts::TAU * freq * i as f32 / rate as f32).sin() * amp * f32::from(i16::MAX)) as i16)
+        .collect();
+    let c = clip(samples, 1, 0, 0, false);
+    c.controls.set(1.0, 1.0);
+    c.controls.set_modulation(super::timeline::Modulation {
+        speed: 0.5,
+        ..Default::default()
+    });
+    let out: Vec<f32> = c.decoder().collect();
+    // Compare interior midpoint samples (odd output frames, t = 0.5) against exact analytic sine.
+    let mut max_err = 0.0f32;
+    for k in 6..50 {
+        let out_idx = k * 2 + 1; // fractional source position (k + 0.5)
+        let actual = out[out_idx * 2];
+        let expected = (std::f32::consts::TAU * freq * (k as f32 + 0.5) / rate as f32).sin() * amp;
+        max_err = max_err.max((actual - expected).abs());
+    }
+    // Linear interpolation error at peak for 10 Hz / 100 Hz sine (pi/5 per step) is 0.5 * (1 - cos(pi/10)) ≈ 0.0245.
+    // Hermite cubic error is ~6x smaller (< 0.005).
+    assert!(max_err < 0.006, "Hermite midpoint error too large: {max_err}");
+
+    // Edge cases: 1-frame and 2-frame clips, looping and non-looping, at non-unit speed must never panic or NaN.
+    for len in [1usize, 2, 3] {
+        for looping in [false, true] {
+            let c = clip(vec![10_000; len * 2], 2, 0, 0, looping);
+            c.controls.set(0.5, 0.5);
+            c.controls.set_modulation(super::timeline::Modulation {
+                speed: 1.37,
+                ..Default::default()
+            });
+            let out: Vec<f32> = c.decoder().take(32).collect();
+            assert!(!out.is_empty());
+            assert!(out.iter().all(|s| s.is_finite()));
+        }
+    }
+}
+
+#[test]
+fn clip_decoder_soft_limits_hot_dry_peaks_and_stays_linear_below_knee() {
+    let c = clip(vec![i16::MAX; 8], 1, 0, 0, false);
+    // Hot gain 2.0 on left (must soft-limit < 1.0), quiet gain 0.5 on right (exact 0.5).
+    c.controls.set(2.0, 0.5);
+    let out: Vec<f32> = c.decoder().collect();
+    for pair in out.as_chunks::<2>().0 {
+        assert!(pair[0] > 0.95 && pair[0] < 1.0, "hot left must soft-limit: {}", pair[0]);
+        assert!(
+            (pair[1] - 0.5).abs() < 1e-4,
+            "quiet right must stay linear: {}",
+            pair[1]
+        );
+    }
 }

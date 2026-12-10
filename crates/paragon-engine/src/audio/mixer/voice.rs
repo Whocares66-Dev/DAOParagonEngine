@@ -277,16 +277,21 @@ impl Entry {
         let (mut left, mut right) = (gain, gain);
         let wet = gain * modulation.wet;
         let (mut wet_left, mut wet_right) = (wet, wet);
+        let mut dry_lp = 0.0;
         if let Some(s) = &spec.spatial {
-            let (l, r, _) = spatial_gains(listener, s);
-            // FMOD's dry gain under a direct occlusion (INFERRED, occlusion.rs); the reverb occlusion is always 0.
-            let open = 1.0 - self.occlusion.applied();
+            let (l, r, d) = spatial_gains(listener, s);
+            // Dry gain + dry-only low-pass under direct occlusion and distance air absorption (INFERRED, occlusion.rs);
+            // the reverb occlusion is always 0 so wet sends remain un-muffled.
+            let occ = self.occlusion.applied();
+            let open = 1.0 - occ;
             left *= l * open;
             right *= r * open;
             wet_left *= l;
             wet_right *= r;
+            dry_lp = voice::dry_lowpass_hz(occ, d);
         }
         live.controls.set(left, right);
+        live.controls.set_dry_lowpass(dry_lp);
         let send = groups.map_or(NO_SEND, |g| {
             send_of(&spec.reverb_path, &spec.reverb_preset, spec.music, g)
         });
