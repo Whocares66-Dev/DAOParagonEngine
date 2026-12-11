@@ -5292,6 +5292,9 @@ dependencies = [
 [[package]]
 name = "paragon-formats"
 version = "0.1.0"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "paragon-gui"

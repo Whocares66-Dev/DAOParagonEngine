@@ -1,4 +1,4 @@
-//! Capturing the running script world into Paragon's in-memory save model (`paragon_assets::save::Save`), which
+//! Capturing the running script world into Paragon's in-memory save model (`paragon_formats::save::Save`), which
 //! `savewrite` writes as a vanilla `.das` + `.das.met` save in Paragon's own characters folder (never modifying the
 //! player's original profile) and `savegame` reads back.
 //!

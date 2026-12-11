@@ -11,7 +11,7 @@ fn main() {
     println!(
         "read in {:?}, build {}, {} s played",
         started.elapsed(),
-        save.build,
+        save.version.build,
         save.seconds_played
     );
     println!(
@@ -33,28 +33,33 @@ fn main() {
         c.journal_active.len(),
         c.journal_completed.len()
     );
-    let h = &save.hero;
+    let h = save.hero.as_ref().expect("hero");
     println!(
-        "hero {} id {} at {:?}: {} talents, {} skills, {} spells, {} stats, equipment {:?}, morph {} bytes",
-        h.template,
+        "hero {} id {:?} at {:?}: {} talents, {} skills, {} spells, {} stats, equipment {:?}, morph {} bytes",
+        h.template.as_deref().unwrap_or(""),
         h.id,
         h.position,
         h.talents.len(),
         h.skills.len(),
         h.spells.len(),
         h.stats.len(),
-        h.equipment.iter().map(|i| i.template.as_str()).collect::<Vec<_>>(),
+        h.equipment
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .map(|i| i.template.as_deref().unwrap_or(""))
+            .collect::<Vec<_>>(),
         h.morph.len()
     );
-    let p = &save.party;
+    let p = save.party.as_ref().expect("party");
     println!(
-        "party {} pool {:?}, backpack {} items, money {}, leader {}, selected {}, {} plots",
+        "party {} pool {:?}, backpack {} items, money {:?}, leader {:?}, selected {}, {} plots",
         p.id,
         p.pool
             .iter()
-            .map(|m| (m.template.as_str(), m.id, m.active, m.follower_state))
+            .map(|m| (m.template.as_deref().unwrap_or(""), m.id, m.active, m.follower_state))
             .collect::<Vec<_>>(),
-        p.backpack.len(),
+        p.backpack.as_deref().unwrap_or_default().len(),
         p.money,
         p.leader,
         p.selected,
@@ -70,7 +75,7 @@ hero heroic {:?}",
         &h.stats[..h.stats.len().min(8)],
         h.heroic_stats
     );
-    println!("{} areas kept", save.area_tags.len());
+    println!("{} areas kept", save.areas.len());
     let started = std::time::Instant::now();
     if let Some(a) = save.area(&c.entry_area) {
         println!(
@@ -81,21 +86,21 @@ hero heroic {:?}",
             a.creatures.len(),
             a.triggers.len(),
             a.waypoints.len(),
-            a.aoes,
+            a.aoe_objects.len(),
             a.stores.len(),
-            a.sounds,
+            a.sound_objects.len(),
             a.vars.len(),
             started.elapsed()
         );
     }
     // The stores of every kept area: their money, marks and stock.
-    for a in save.area_tags.iter().filter_map(|t| save.area(t)) {
+    for a in &save.areas {
         for s in &a.stores {
             println!(
                 "store {} {} ({}): gold {:?}, up {:?}, down {:?}, max buy {:?}, {} items",
                 a.tag,
-                s.tag,
-                s.template,
+                s.tag.as_deref().unwrap_or(""),
+                s.template.as_deref().unwrap_or(""),
                 s.gold,
                 s.markup,
                 s.markdown,
@@ -110,8 +115,8 @@ hero heroic {:?}",
             let worn = m.effects.iter().filter(|e| e.duration_type == 4).count();
             if worn > 0 {
                 println!(
-                    "area {} {}: {} effects, {worn} worn-item",
-                    m.template,
+                    "area {} {:?}: {} effects, {worn} worn-item",
+                    m.template.as_deref().unwrap_or(""),
                     m.id,
                     m.effects.len()
                 );
@@ -119,20 +124,22 @@ hero heroic {:?}",
         }
     }
     // The commands and tactics the save keeps: the party's, then every creature of every area.
-    let mut every: Vec<(String, &paragon_assets::save::SavedCreature)> = vec![("hero".into(), &save.hero)];
-    every.extend(save.party.pool.iter().map(|m| ("pool".to_owned(), m)));
+    let mut every: Vec<(String, &paragon_formats::save::SavedCreature)> = vec![("hero".into(), h)];
+    every.extend(p.pool.iter().map(|m| ("pool".to_owned(), m)));
     // The effects each party creature holds, and the duration-4 ones an item put on its wearer (creator, type).
     for (who, m) in &every {
         let worn: Vec<_> = m.effects.iter().filter(|e| e.duration_type == 4).collect();
         println!(
-            "{who} {} {}: {} effects, worn-item {:?}, equipment {:?}",
-            m.template,
+            "{who} {} {:?}: {} effects, worn-item {:?}, equipment {:?}",
+            m.template.as_deref().unwrap_or(""),
             m.id,
             m.effects.len(),
             worn.iter().map(|e| (e.creator, e.kind)).collect::<Vec<_>>(),
             m.equipment
+                .as_deref()
+                .unwrap_or_default()
                 .iter()
-                .map(|i| (i.id, i.template.as_str()))
+                .map(|i| (i.id, i.template.as_deref().unwrap_or("")))
                 .collect::<Vec<_>>()
         );
     }
@@ -141,53 +148,64 @@ hero heroic {:?}",
     if std::env::args().nth(2).as_deref() == Some("effects")
         && let Some(a) = save.area(&c.entry_area)
     {
-        let at = save.hero.position;
+        let at = h.position.unwrap_or([0.0; 3]);
         let mut near: Vec<_> = a
             .creatures
             .iter()
             .map(|m| {
-                (
-                    ((m.position[0] - at[0]).powi(2) + (m.position[1] - at[1]).powi(2)).sqrt(),
-                    m,
-                )
+                let pos = m.position.unwrap_or([0.0; 3]);
+                (((pos[0] - at[0]).powi(2) + (pos[1] - at[1]).powi(2)).sqrt(), m)
             })
             .collect();
         near.sort_by(|x, y| x.0.total_cmp(&y.0));
         for (d, m) in near {
             let dead = m.effects.iter().any(|e| e.duration_type == 6);
+            let active = m.active.unwrap_or(false);
             println!(
-                "near {d:6.1} {} {} group {} team {} active {} dead {dead} stealth {} at {:?}",
-                m.tag, m.id, m.group, m.team, m.active, m.stealth, m.position
+                "near {d:6.1} {} {:?} group {:?} team {:?} active {active} dead {dead} stealth {:?} at {:?}",
+                m.tag.as_deref().unwrap_or(""),
+                m.id,
+                m.group,
+                m.team,
+                m.stealth,
+                m.position
             );
-            if m.active && (m.current_command.is_some() || !m.commands.is_empty()) {
+            if active && (m.current_command.is_some() || !m.commands.is_empty()) {
                 println!("    current {:?}, queued {:?}", m.current_command, m.commands);
             }
             // The effects that would hold an ExecuteEffect (32): a priority or an animation.
             for e in m
                 .effects
                 .iter()
-                .filter(|e| m.active && (e.priority != 0 || e.animation != 0))
+                .filter(|e| active && (e.priority() != 0 || e.animation != 0))
             {
                 println!("    effect {e:?}");
             }
         }
         // The pool's members: where each is, active or not, its follower state.
-        for m in &save.party.pool {
+        for m in &p.pool {
             println!(
-                "pool {} {} at {:?} active {} follower {} group {}",
-                m.tag, m.id, m.position, m.active, m.follower_state, m.group
+                "pool {} {:?} at {:?} active {:?} follower {:?} group {:?}",
+                m.tag.as_deref().unwrap_or(""),
+                m.id,
+                m.position,
+                m.active,
+                m.follower_state,
+                m.group
             );
         }
     }
     // `-- <save> effects`: every effect of the party's creatures whole.
     if std::env::args().nth(2).as_deref() == Some("effects") {
         for (who, m) in &every {
-            println!("{who} {} stats {:?}", m.template, m.stats);
+            let tmpl = m.template.as_deref().unwrap_or("");
+            println!("{who} {tmpl} stats {:?}", m.stats);
             for e in &m.effects {
-                println!("{who} {} effect {e:?}", m.template);
+                println!("{who} {tmpl} effect {e:?}");
             }
-            for e in save.events.iter().filter(|e| e.caller == m.id || e.target == m.id) {
-                println!("{who} {} event {e:?}", m.template);
+            let mid = m.id.unwrap_or(u32::MAX);
+            for e in save.events.iter().filter(|e| e.caller == mid || e.target == mid) {
+                println!("{who} {tmpl} event {e:?}");
             }
         }
     }
@@ -195,7 +213,9 @@ hero heroic {:?}",
         if m.tactics.is_some() || !m.commands.is_empty() || m.current_command.is_some() {
             println!(
                 "{who} {} commands {:?} current {:?}",
-                m.template, m.commands, m.current_command
+                m.template.as_deref().unwrap_or(""),
+                m.commands,
+                m.current_command
             );
             if let Some(t) = &m.tactics {
                 println!("  tactics {}", t.entries.len());
@@ -204,8 +224,8 @@ hero heroic {:?}",
         }
     }
     let (mut with_commands, mut total, mut tactics) = (0, 0, 0);
-    for tag in &save.area_tags {
-        let Some(area) = save.area(tag) else { continue };
+    for area in &save.areas {
+        let tag = &area.tag;
         for c in &area.creatures {
             tactics += usize::from(c.tactics.is_some());
             if !c.commands.is_empty() || c.current_command.is_some() {
@@ -213,8 +233,11 @@ hero heroic {:?}",
                 total += c.commands.len() + usize::from(c.current_command.is_some());
                 if with_commands <= 6 {
                     println!(
-                        "{tag} {} {}: current {:?}, queued {:?}",
-                        c.template, c.id, c.current_command, c.commands
+                        "{tag} {} {:?}: current {:?}, queued {:?}",
+                        c.template.as_deref().unwrap_or(""),
+                        c.id,
+                        c.current_command,
+                        c.commands
                     );
                 }
             }
@@ -223,7 +246,9 @@ hero heroic {:?}",
             if !p.commands.is_empty() || p.current_command.is_some() {
                 println!(
                     "{tag} placeable {}: current {:?}, queued {:?}",
-                    p.template, p.current_command, p.commands
+                    p.template.as_deref().unwrap_or(""),
+                    p.current_command,
+                    p.commands
                 );
             }
         }

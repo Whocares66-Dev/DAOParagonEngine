@@ -50,8 +50,8 @@ pub(crate) fn of_kept(world: &bevy::ecs::world::World, kept: &crate::world::area
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paragon_assets::save::SavedArea;
     use paragon_core::world::state::object::ObjectType;
+    use paragon_formats::save::SavedArea;
 
     /// The area's own sound object is written as its object in the script world stands: the writer 0x007C2970 writes
     /// the object's Active as a script's `ActivateSoundByTag` left it (`CCArea::ActivateSoundByTag` 0x0067C230 over the

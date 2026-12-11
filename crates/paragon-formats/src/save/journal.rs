@@ -13,6 +13,7 @@ use crate::gff4::Struct;
 
 /// The plot manager's flags of one plot (`PLEN`): its GUID (32 hexadecimal digits) and its four words of 32 flags.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SavedPlot {
     pub guid: String,
     pub words: [u32; 4],
@@ -40,6 +41,7 @@ pub(super) fn plot_manager(s: &Struct<'_>) -> (Vec<SavedPlot>, Vec<String>) {
 
 /// A journal entry (`QEST`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SavedQuest {
     /// Its plot's resref (16510).
     pub resref: String,
@@ -82,6 +84,7 @@ impl SavedQuest {
 
 /// A group of the journal's PlotGroups (16525), added on a load by `Journal::AddPlotGroup` (0x006F7290, 0x006F73B0).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SavedJournalGroup {
     pub resref: String,
     /// The group's Priority (+0xD4, 16529).

@@ -49,16 +49,23 @@ pub fn worn_items_from_parts<'a>(
 /// set's weapons of its equipment, each with its saved material (the appearance's slots are its items', 0x00748DA0);
 /// none where it wears nothing or has no template. Anora in her disguise at den510 (`den400im_disguise`, in the save
 /// alone).
-pub fn saved_look(install: &Index, utc: &str, saved: &paragon_assets::save::SavedCreature) -> Option<Look> {
-    let mut equipment = Vec::with_capacity(saved.equipment.len());
+pub fn saved_look(install: &Index, utc: &str, saved: &paragon_formats::save::SavedCreature) -> Option<Look> {
+    let items = saved.equipment.as_deref().unwrap_or_default();
+    let active_set = saved.equipment_set.unwrap_or(0);
+    let mut equipment = Vec::with_capacity(items.len());
     equipment.extend(
-        saved
-            .equipment
+        items
             .iter()
-            .filter(|item| !matches!(item.position[0] as i32, 0..=2) || item.position[1] as i32 == saved.equipment_set)
-            .map(|item| LookItem {
-                material: item.material,
-                ..LookItem::of_template(item.position[0] as i32, item.template.clone())
+            .filter(|item| {
+                let pos = item.position.unwrap_or([0.0; 3]);
+                !matches!(pos[0] as i32, 0..=2) || pos[1] as i32 == active_set
+            })
+            .map(|item| {
+                let pos = item.position.unwrap_or([0.0; 3]);
+                LookItem {
+                    material: item.material.unwrap_or(0),
+                    ..LookItem::of_template(pos[0] as i32, item.template.clone().unwrap_or_default())
+                }
             }),
     );
     (!equipment.is_empty())

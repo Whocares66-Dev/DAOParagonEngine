@@ -23,6 +23,7 @@ use crate::gff4::Struct;
 /// A sound object (`SND1`, `CCSoundObject`), as `CCSoundObject` 0x007C2BE0 makes it from the struct alone: the three
 /// position floats override the object's Position, the sound's tag its object tag.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SavedSound {
     /// -1 where the struct has none.
     pub id: u32,
@@ -85,6 +86,7 @@ impl SavedSound {
 /// An area of effect (`AOE1`, `CCAreaOfEffectObject`), as `0x007E5060` reads it after the object's own fields; no
 /// template, so a field that is none keeps the new object's value.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SavedAoe {
     pub id: Option<u32>,
     pub position: Option<[f32; 3]>,
@@ -142,6 +144,7 @@ impl SavedAoe {
 /// A waypoint's map note, as `CCWayPoint`'s load (CCWayPoint.cpp:220) reads it where SavegameWaypointMapNote (16710)
 /// is not 0: each value the struct lacks is 0, the loader's own default.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SavedMapNote {
     /// 16711.
     pub enabled: bool,
@@ -155,6 +158,7 @@ pub struct SavedMapNote {
 
 /// A waypoint (`WPT1`, an area's 16015), read by 0x007C4520.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SavedWaypoint {
     pub id: Option<u32>,
     pub tag: Option<String>,
@@ -191,6 +195,7 @@ impl SavedWaypoint {
 /// A store (`STO1`, an area's 16017), read by 0x007EC0B0 over its template: the ObjectID is ignored (a store gets a
 /// new id at each load), the buy lists are appended to the template's, the items are its stock as left.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SavedStore {
     pub id: Option<u32>,
     pub template: Option<String>,
@@ -234,6 +239,7 @@ impl SavedStore {
 
 /// An area the save keeps (`ARE1`).
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SavedArea {
     /// Its tag (field 1).
     pub tag: String,
@@ -258,6 +264,9 @@ pub struct SavedArea {
     /// SavegameAreaMinImportance (16020): the creature filter the area was saved with; none where absent or unset,
     /// which the creature loader (0x00683820) takes as -1.
     pub min_creature_importance: Option<i32>,
+    /// Whether the struct holds every list of the area, as a `.das` save's does: the area's load then takes each
+    /// list from it and none from the `.are` (`CCArea::ReadFromSave` 0x006882C0; the creatures' importance aside).
+    pub whole: bool,
 }
 
 /// The ObjectID of an area the engine takes no struct for.
@@ -287,6 +296,7 @@ impl SavedArea {
             stores: list(l::AREA_STORES).iter().map(SavedStore::read).collect(),
             explored: fields::bytes(s, l::AREA_MAP),
             min_creature_importance: fields::unset_aware(s, l::AREA_MIN_IMPORTANCE, fields::int),
+            whole: true,
         }
     }
 }

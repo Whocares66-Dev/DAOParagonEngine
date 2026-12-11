@@ -130,12 +130,15 @@ pub struct Area {
     /// The id a save gave the area (savegame.rs).
     pub saved_id: Option<u32>,
     /// What the save tree kept of the area object itself: its variables and effects.
-    pub saved_state: Option<(Vec<paragon_assets::save::Var>, Vec<paragon_assets::save::SavedEffect>)>,
+    pub saved_state: Option<(Vec<paragon_formats::save::Var>, Vec<paragon_formats::save::SavedEffect>)>,
     /// The rooms the save tree's struct says the party had seen (SavegameAreaRoomsViewed), for the area object as it is
     /// made.
     pub saved_rooms_seen: Vec<i32>,
     /// The areas of effect the save tree kept (savegame.rs `restore_aoe`).
-    pub saved_aoes: Vec<paragon_assets::save::SavedAoe>,
+    pub saved_aoes: Vec<paragon_formats::save::SavedAoe>,
+    /// Shared parsed `.das` schema when this area was overlaid from a saved file, so placeable `Source` offsets
+    /// resolve in O(1).
+    pub saved_file: Option<crate::fields::SavedFile>,
     /// The area's minimum creature importance (`CCArea` +0x23C) once its creatures are chosen (core's
     /// `CreatureSelection`): what the save writes as `AreaMinImportance` (`CCArea::WriteToSave` 0x00683C80,
     /// 0x00684092). None before they are.
@@ -165,7 +168,7 @@ pub struct Trigger {
     pub sounds: Vec<paragon_assets::AreaSound>,
     pub music: paragon_assets::MusicRegion,
     /// A music region's states and delays as a save holds them (seconds; savegame.rs `overlay_area`), over `music`'s.
-    pub saved_music: Option<paragon_assets::save::SavedMusic>,
+    pub saved_music: Option<paragon_formats::save::SavedMusic>,
 }
 
 /// What the areas of the list in memory place that their triggers' objects in the script world do not hold, as their
@@ -316,6 +319,7 @@ impl Area {
             saved_state: None,
             saved_rooms_seen: Vec::new(),
             saved_aoes: Vec::new(),
+            saved_file: None,
             min_importance: None,
             name_strref: area.name,
         })

@@ -11,9 +11,9 @@
 
 use crate::save::capture::game_record::capture;
 use crate::save::savegame;
-use paragon_assets::save::{Save, SavedArea};
 use paragon_core::world::World;
 use paragon_core::world::state::object::ObjectType;
+use paragon_formats::save::{Save, SavedArea};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -98,7 +98,13 @@ pub fn model_diff(
 
 /// The objects of a saved area made in the script world under their ids and restored from their structs, as the area
 /// load makes them from the `.are` and lays the save over them (`apply_saved`, `restore_aoe`, `apply_area_state`).
-fn put_area(world: &mut World, saved: &SavedArea, install: &paragon_assets::Index) -> u32 {
+fn put_area(
+    world: &mut World,
+    saved: &SavedArea,
+    raw: Option<&crate::fields::SavedFile>,
+    install: &paragon_assets::Index,
+) -> u32 {
+    const IDENTITY: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
     let area = world.add_as(
         Some(saved.id),
         ObjectType::Area,
@@ -119,52 +125,55 @@ fn put_area(world: &mut World, saved: &SavedArea, install: &paragon_assets::Inde
         .explored
         .insert(saved.tag.to_ascii_lowercase(), saved.explored.clone());
     for c in &saved.creatures {
-        if world.get(c.id).is_some() {
+        let cid = c.id.unwrap_or(0);
+        if world.get(cid).is_some() {
             continue;
         }
         let id = world.add_as(
-            Some(c.id),
+            Some(cid),
             ObjectType::Creature,
-            &c.tag,
-            &c.template,
+            c.tag.as_deref().unwrap_or(""),
+            c.template.as_deref().unwrap_or(""),
             area,
-            paragon_core::math::Vec3::from_array(c.position),
+            paragon_core::math::Vec3::from_array(c.position.unwrap_or_default()),
         );
         savegame::saved_objects::apply_creature(&mut paragon_core::scripting::delivery::functions(world), id, c);
     }
     for p in &saved.placeables {
+        let p_tmpl = p.template.as_deref().unwrap_or("");
         let id = world.add_as(
-            Some(p.id),
+            Some(p.id.unwrap_or(0)),
             ObjectType::Placeable,
-            &p.tag,
-            &p.template,
+            p.tag.as_deref().unwrap_or(""),
+            p_tmpl,
             area,
-            paragon_core::math::Vec3::from_array(p.position),
+            paragon_core::math::Vec3::from_array(p.position.unwrap_or_default()),
         );
         // Its template's Appearance, which names its state table (the area's load reads the template first).
         let appearance =
-            crate::templates::template_script(install, &format!("{}.utp", p.template)).and_then(|t| t.appearance);
+            crate::templates::template_script(install, &format!("{p_tmpl}.utp")).and_then(|t| t.appearance);
         if let Some(o) = world.place_mut(id) {
-            o.load_rotation(paragon_core::math::Quat::from_array(p.orientation));
+            o.load_rotation(paragon_core::math::Quat::from_array(p.orientation.unwrap_or(IDENTITY)));
         }
         if let Some(m) = world.model_state_mut(id) {
             m.appearance = appearance.unwrap_or(0);
         }
         // With the install's tables, as the area's load restores one (area_contents.rs): the marker its state shows.
         crate::save::test_support::with_install_data(world, install, |f| {
-            savegame::saved_objects::apply_placeable(f, id, p);
+            savegame::saved_objects::apply_placeable(f, id, p, raw);
         });
     }
     for s in &saved.stores {
+        let s_tmpl = s.template.as_deref().unwrap_or("");
         let id = world.add_as(
-            Some(s.id),
+            Some(s.id.unwrap_or(0)),
             ObjectType::Store,
-            &s.tag,
-            &s.template,
+            s.tag.as_deref().unwrap_or(""),
+            s_tmpl,
             area,
-            paragon_core::math::Vec3::from_array(s.position),
+            paragon_core::math::Vec3::from_array(s.position.unwrap_or_default()),
         );
-        let template = crate::templates::store_template(install, &s.template);
+        let template = crate::templates::store_template(install, s_tmpl);
         savegame::saved_objects::apply_store(
             &mut paragon_core::scripting::delivery::functions(world),
             id,
@@ -174,38 +183,41 @@ fn put_area(world: &mut World, saved: &SavedArea, install: &paragon_assets::Inde
     }
     for t in &saved.triggers {
         let id = world.add_as(
-            Some(t.id),
+            Some(t.id.unwrap_or(0)),
             ObjectType::Trigger,
-            &t.tag,
-            &t.template,
+            t.tag.as_deref().unwrap_or(""),
+            t.template.as_deref().unwrap_or(""),
             area,
-            paragon_core::math::Vec3::from_array(t.position),
+            paragon_core::math::Vec3::from_array(t.position.unwrap_or_default()),
         );
         if let Some(o) = world.place_mut(id) {
-            o.load_rotation(paragon_core::math::Quat::from_array(t.orientation));
+            o.load_rotation(paragon_core::math::Quat::from_array(t.orientation.unwrap_or(IDENTITY)));
         }
         savegame::saved_objects::apply_saved(
             &mut paragon_core::scripting::delivery::functions(world),
             id,
             &savegame::SavedObject::Trigger(Box::new(t.clone())),
+            None,
         );
     }
     for w in &saved.waypoints {
+        let w_tag = w.tag.as_deref().unwrap_or("");
         let id = world.add_as(
-            Some(w.id),
+            Some(w.id.unwrap_or(0)),
             ObjectType::Waypoint,
-            &w.tag,
-            &w.tag,
+            w_tag,
+            w_tag,
             area,
-            paragon_core::math::Vec3::from_array(w.position),
+            paragon_core::math::Vec3::from_array(w.position.unwrap_or_default()),
         );
         if let Some(o) = world.place_mut(id) {
-            o.load_rotation(paragon_core::math::Quat::from_array(w.orientation));
+            o.load_rotation(paragon_core::math::Quat::from_array(w.orientation.unwrap_or(IDENTITY)));
         }
         savegame::saved_objects::apply_saved(
             &mut paragon_core::scripting::delivery::functions(world),
             id,
             &savegame::SavedObject::Waypoint(w.clone()),
+            None,
         );
     }
     for a in &saved.aoe_objects {
@@ -232,23 +244,26 @@ fn captured(name: &str) -> Option<(Save, Vec<u8>, World)> {
     let mut world = crate::save::test_support::world_from_save(&game, &install, &talks, &save);
     world.interface_mut().story_so_far = loaded.story;
     let saved_area = save.area(&save.campaign.entry_area).expect("the entry area");
-    let area = put_area(&mut world, &saved_area, &install);
+    let area = put_area(&mut world, saved_area, Some(&loaded.raw), &install);
     paragon_core::game::party::membership::adopt_party(&mut world, area);
     // The load's later steps: the saved events taken back, the saved selection applied (core's `save::game_load`).
     world.place_party_after_load(area, |_| {});
     let known = |id: u32| if world.get(id).is_some() { id } else { world.hero() };
-    let (selected, leader) = (known(save.party.selected), known(save.party.leader));
+    let party = save.party.as_ref();
+    let (selected, leader) = (
+        known(party.map_or(0, |p| p.selected)),
+        known(party.and_then(|p| p.leader).unwrap_or(0)),
+    );
     paragon_core::game::party::selection::restore_selected(&mut world, selected, leader);
     let mut again = capture(
         &world,
         Some(&save),
-        &savegame::SaveTree::of(save.clone()),
+        &savegame::SaveTree::of_file(save.clone(), loaded.raw.clone()),
         &Default::default(),
         &|_, _| None,
     )
     .expect("capture");
-    // Laid over a file as a write over a base is (savewrite.rs: the areas held, the engine's quirks).
-    crate::save::savewrite::with_areas(&mut again);
+    // Laid over a file as a write over a base is (savewrite.rs: the engine's quirks).
     crate::save::savewrite::quirks(&mut again, &|_| false);
     let original = std::fs::read(paragon_assets::save::find_save(name)?).expect("read");
     Some((again, original, world))
@@ -327,7 +342,7 @@ fn a_save_written_over_the_blank_is_listed_against_the_save() {
         let Some((again, original, world)) = captured(&name) else {
             continue;
         };
-        let written = written(&again, &world, &paragon_assets::save::blank().expect("blank"));
+        let written = written(&again, &world, &paragon_formats::save::blank());
         keep("blank.das", &written);
         eprintln!("{name}");
         report(
@@ -364,7 +379,7 @@ fn a_das_over_blank_reloads_with_every_captured_list() {
         let Some((again, _, world)) = captured(&name) else {
             continue;
         };
-        let written = written(&again, &world, &paragon_assets::save::blank().expect("blank"));
+        let written = written(&again, &world, &paragon_formats::save::blank());
         eprintln!("{name}");
         let out = report(&again, &crate::savegame::parse(&written).expect("reads"));
         lost.extend(
@@ -388,10 +403,10 @@ const KNOWN: &[&str] = &[
 ];
 
 fn whole(save: &Save) -> serde_json::Value {
-    let areas: Vec<_> = save.area_tags.iter().filter_map(|t| save.area(t)).collect();
+    let areas: Vec<_> = save.areas.iter().filter(|a| a.used()).collect();
     serde_json::json!({
         "campaign": save.campaign, "hero": save.hero, "party": save.party, "areas": areas,
         "events": save.events, "seconds": save.seconds_played, "timer": save.world_timer,
-        "effect": save.next_effect_id,
+        "effect": save.next_effect_id_or_default(),
     })
 }

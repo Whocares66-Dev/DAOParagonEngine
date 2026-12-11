@@ -94,7 +94,7 @@ fn read_from_save_a_saved_engine_flag_is_the_one_the_rules_read() {
     let bools = crate::saved_effects::saved_arrays(&held).bools;
     let saved = SavedEffect {
         kind: TYPE_VISUAL_EFFECT,
-        engine: paragon_assets::save::DataArrays {
+        engine: paragon_formats::save::DataArrays {
             bools,
             ..saved_effect().engine
         },
@@ -125,7 +125,7 @@ fn write_to_save_a_flag_set_after_a_load_is_in_the_next_save() {
 #[test]
 fn aoe_object_id_survives_load_live_save_and_reload_in_das() {
     use crate::save::test_support::{hero_save, through_das};
-    use paragon_assets::save::SavedArea;
+    use paragon_formats::save::SavedArea;
 
     let with_aoe = SavedEffect {
         id: 51,

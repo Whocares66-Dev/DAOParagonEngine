@@ -1,37 +1,37 @@
 use super::slot::next_slot;
 use super::{Made, Target, make_new_hero_folder_name, quirks, write_slot};
-use paragon_assets::save::{Meta, Save, SavedCreature};
+use paragon_formats::save::{Meta, Save, SavedCreature};
 use std::path::{Path, PathBuf};
 
 use crate::save::test_support::{empty_save, hero_save, saved_hero};
-use paragon_assets::save::{SavedArea, SavedMusic, SavedPlaceable, SavedSound, SavedTrigger};
+use paragon_formats::save::{SavedArea, SavedMusic, SavedPlaceable, SavedSound, SavedTrigger};
 
 #[test]
 fn a_deactivating_object_is_saved_inactive_and_an_equal_tag_empty() {
     let mut save = empty_save();
-    save.hero = saved_hero(1);
+    save.hero = Some(saved_hero(1));
     let mut area = SavedArea::default();
     area.placeables.push(SavedPlaceable {
-        id: 2,
-        template: "plc_a".into(),
-        tag: "plc_a".into(),
-        active: true,
+        id: Some(2),
+        template: Some("plc_a".into()),
+        tag: Some("plc_a".into()),
+        active: Some(true),
         ..Default::default()
     });
     area.placeables.push(SavedPlaceable {
-        id: 3,
-        template: "plc_b".into(),
-        tag: "door".into(),
-        active: true,
+        id: Some(3),
+        template: Some("plc_b".into()),
+        tag: Some("door".into()),
+        active: Some(true),
         ..Default::default()
     });
     save.areas.push(area);
     quirks(&mut save, &|id| id == 3);
-    assert_eq!(save.hero.tag, "player");
-    assert!(save.hero.active);
+    assert_eq!(save.hero.as_ref().unwrap().tag.as_deref(), Some("player"));
+    assert_eq!(save.hero.as_ref().unwrap().active, Some(true));
     let p = &save.areas[0].placeables;
-    assert_eq!((p[0].tag.as_str(), p[0].active), ("", true));
-    assert_eq!((p[1].tag.as_str(), p[1].active), ("door", false));
+    assert_eq!((p[0].tag.as_deref(), p[0].active), (Some(""), Some(true)));
+    assert_eq!((p[1].tag.as_deref(), p[1].active), (Some("door"), Some(false)));
 }
 
 /// `CCObject::SaveToStruct` (0x00697EE0) compares the tag with the resref by `std::operator==` (0x004C0DE0 at
@@ -39,31 +39,31 @@ fn a_deactivating_object_is_saved_inactive_and_an_equal_tag_empty() {
 #[test]
 fn save_to_struct_0x00697ee0_writes_a_tag_differing_from_the_template_in_case() {
     let mut save = empty_save();
-    save.hero = SavedCreature {
-        id: 1,
-        template: "gen00fl_alistair".into(),
-        tag: "GEN00FL_Alistair".into(),
+    save.hero = Some(SavedCreature {
+        id: Some(1),
+        template: Some("gen00fl_alistair".into()),
+        tag: Some("GEN00FL_Alistair".into()),
         ..Default::default()
-    };
+    });
     let mut area = SavedArea::default();
     area.placeables.push(SavedPlaceable {
-        id: 2,
-        template: "plc_a".into(),
-        tag: "PLC_A".into(),
+        id: Some(2),
+        template: Some("plc_a".into()),
+        tag: Some("PLC_A".into()),
         ..Default::default()
     });
     save.areas.push(area);
     quirks(&mut save, &|_| false);
-    assert_eq!(save.hero.tag, "GEN00FL_Alistair");
-    assert_eq!(save.areas[0].placeables[0].tag, "PLC_A");
+    assert_eq!(save.hero.as_ref().unwrap().tag.as_deref(), Some("GEN00FL_Alistair"));
+    assert_eq!(save.areas[0].placeables[0].tag.as_deref(), Some("PLC_A"));
 }
 
 /// A save written over core's blank holds the hero, the party's id and an area as given, and reads back.
 #[test]
 fn a_save_over_the_blank_reads_back() {
     let mut save = hero_save();
-    save.hero.name = Some("Lyna".into());
-    save.party.id = 3;
+    save.hero.as_mut().unwrap().name = Some("Lyna".into());
+    save.party.as_mut().unwrap().id = 3;
     let area = SavedArea {
         tag: "bhn100ar_castle_cousland".into(),
         id: 9,
@@ -71,10 +71,10 @@ fn a_save_over_the_blank_reads_back() {
     };
     save.areas.push(area);
     let (_, back) = over_blank(&save);
-    assert_eq!(back.hero.template, "default_player");
-    assert_eq!(back.hero.name.as_deref(), Some("Lyna"));
-    assert_eq!(back.party.id, 3);
-    assert_eq!(back.area_tags, vec!["bhn100ar_castle_cousland".to_owned()]);
+    assert_eq!(back.hero.as_ref().unwrap().template.as_deref(), Some("default_player"));
+    assert_eq!(back.hero.as_ref().unwrap().name.as_deref(), Some("Lyna"));
+    assert_eq!(back.party.as_ref().unwrap().id, 3);
+    assert_eq!(back.area_tags().collect::<Vec<_>>(), vec!["bhn100ar_castle_cousland"]);
 }
 
 /// The cheat byte of the version struct (16007, SetCheatUsedFlag 0x00643570) is written into the original's format
@@ -82,17 +82,17 @@ fn a_save_over_the_blank_reads_back() {
 #[test]
 fn the_cheat_flag_is_written_into_the_saved_game_and_read_back() {
     let mut save = hero_save();
-    let blank = paragon_assets::save::blank().expect("core makes a blank");
+    let blank = paragon_formats::save::blank();
     let plain = save.write_original(&blank).expect("written");
-    assert!(!crate::savegame::parse(&plain.bytes).expect("reads").cheat_used);
-    save.cheat_used = true;
+    assert!(!crate::savegame::parse(&plain.bytes).expect("reads").version.cheat_used);
+    save.version.cheat_used = true;
     let cheated = save.write_original(&blank).expect("written");
     let back = crate::savegame::parse(&cheated.bytes).expect("reads");
-    assert!(back.cheat_used);
+    assert!(back.version.cheat_used);
     // Written again over the file that has it, the model read from it still has it: a load then a save keeps the
     // flag.
     let again = back.write_original(&cheated.bytes).expect("written");
-    assert!(crate::savegame::parse(&again.bytes).expect("reads").cheat_used);
+    assert!(crate::savegame::parse(&again.bytes).expect("reads").version.cheat_used);
 }
 
 /// The player's map zoom and legend (PLYR's 16295 and 16296, which `LoadFromSavegame` 0x0069DBB0 reads at
@@ -100,10 +100,10 @@ fn the_cheat_flag_is_written_into_the_saved_game_and_read_back() {
 #[test]
 fn the_players_map_settings_are_written_into_the_saved_game_and_read_back() {
     let mut save = hero_save();
-    save.map_zoom = 0.25;
-    save.map_legend = true;
+    save.map_zoom = Some(0.25);
+    save.map_legend = Some(true);
     let (_, back) = over_blank(&save);
-    assert_eq!((back.map_zoom, back.map_legend), (0.25, true));
+    assert_eq!((back.map_zoom, back.map_legend), (Some(0.25), Some(true)));
 }
 
 /// A save written with no cheat used, read and written again over itself, is the same bytes: the cheat byte adds
@@ -113,14 +113,14 @@ fn the_players_map_settings_are_written_into_the_saved_game_and_read_back() {
 #[test]
 fn a_save_without_a_cheat_used_is_rewritten_byte_for_byte() {
     let (first, back) = over_blank(&hero_save());
-    assert!(!back.cheat_used);
+    assert!(!back.version.cheat_used);
     let second = back.write_original(&first).expect("written");
     assert!(first == second.bytes, "the rewrite changed the file");
 }
 
 /// `save` written over core's blank: the file's bytes, and the save read back from them.
 fn over_blank(save: &Save) -> (Vec<u8>, Save) {
-    let blank = paragon_assets::save::blank().expect("core makes a blank");
+    let blank = paragon_formats::save::blank();
     let bytes = save.write_original(&blank).expect("written").bytes;
     let back = crate::savegame::parse(&bytes).expect("reads");
     (bytes, back)
@@ -371,26 +371,25 @@ fn audio_save() -> Save {
     save.areas.push(SavedArea {
         tag: "tst100ar_audio".into(),
         id: 9,
-        sounds: 2,
         sound_objects: vec![sound("amb_a", true), sound("amb_b", false)],
         triggers: vec![
             SavedTrigger {
-                id: 0x7F00_0001,
+                id: Some(0x7F00_0001),
                 kind: "TRAV".into(),
-                tag: "sounds_region".into(),
+                tag: Some("sounds_region".into()),
                 reverb: Some("cave".into()),
                 sounds: vec![sound("in_region", true)],
                 ..Default::default()
             },
             SavedTrigger {
-                id: 0x7F00_0002,
+                id: Some(0x7F00_0002),
                 kind: "TRAM".into(),
-                tag: "music_region".into(),
+                tag: Some("music_region".into()),
                 music: Some(SavedMusic {
-                    enter_state: 3,
-                    exit_state: 1,
-                    enter_delay_s: 0.5,
-                    exit_delay_s: 2.0,
+                    enter_state: Some(3),
+                    exit_state: Some(1),
+                    enter_delay_s: Some(0.5),
+                    exit_delay_s: Some(2.0),
                 }),
                 ..Default::default()
             },
@@ -414,22 +413,25 @@ fn a_sound_objects_active_flag_and_the_audio_regions_survive_a_das() {
     let region = area
         .triggers
         .iter()
-        .find(|t| t.tag == "sounds_region")
+        .find(|t| t.tag.as_deref() == Some("sounds_region"))
         .expect("sounds region");
     assert_eq!((region.kind.as_str(), region.reverb.as_deref()), ("TRAV", Some("cave")));
     assert_eq!(region.sounds.len(), 1);
     let music = area
         .triggers
         .iter()
-        .find(|t| t.tag == "music_region")
+        .find(|t| t.tag.as_deref() == Some("music_region"))
         .expect("music region");
-    assert_eq!(music.music.map(|m| (m.enter_state, m.exit_state)), Some((3, 1)));
-    assert_eq!(music.music.map(|m| m.enter_delay_s), Some(0.5));
+    assert_eq!(
+        music.music.map(|m| (m.enter_state, m.exit_state)),
+        Some((Some(3), Some(1)))
+    );
+    assert_eq!(music.music.and_then(|m| m.enter_delay_s), Some(0.5));
     // Nothing changed: the same bytes.
     let same = back.write_original(&first).expect("written");
     assert!(same.bytes == first, "an unchanged rewrite changed the file");
     // A script's ActivateSoundByTag and a changed preset.
-    let mut area = back.area("tst100ar_audio").expect("area");
+    let mut area = back.area("tst100ar_audio").expect("area").clone();
     area.sound_objects[1].active = true;
     area.triggers[0].reverb = Some("hall".into());
     let mut changed = back;
@@ -440,15 +442,13 @@ fn a_sound_objects_active_flag_and_the_audio_regions_survive_a_das() {
         .expect("the area is held");
     *held = area;
     let second = changed.write_original(&first).expect("written");
-    let area = crate::savegame::parse(&second.bytes)
-        .expect("reads")
-        .area("tst100ar_audio")
-        .expect("area");
+    let parsed = crate::savegame::parse(&second.bytes).expect("reads");
+    let area = parsed.area("tst100ar_audio").expect("area");
     assert!(area.sound_objects.iter().all(|s| s.active));
     let region = area
         .triggers
         .iter()
-        .find(|t| t.tag == "sounds_region")
+        .find(|t| t.tag.as_deref() == Some("sounds_region"))
         .expect("sounds region");
     assert_eq!(region.reverb.as_deref(), Some("hall"));
     assert_eq!(area.sound_objects.len(), 2, "no sound was made or lost by the change");
@@ -461,14 +461,13 @@ fn sound_back(s: SavedSound) -> SavedSound {
     save.areas.push(SavedArea {
         tag: "tst200ar_sound".into(),
         id: 9,
-        sounds: 1,
         sound_objects: vec![s],
         ..Default::default()
     });
     let (_, back) = over_blank(&save);
-    let mut area = back.area("tst200ar_sound").expect("the area");
+    let area = back.area("tst200ar_sound").expect("the area");
     assert_eq!(area.sound_objects.len(), 1);
-    area.sound_objects.remove(0)
+    area.sound_objects[0].clone()
 }
 
 /// The SND1 writer (0x007C2970) writes each of a sound object's fields so that it reads back, one row a field and a
@@ -736,7 +735,7 @@ fn recover_saves_dir_restores_valid_backup_over_truncated_live_and_cleans_dead_p
     let dir = scratch("safe-recovery");
     let saves = dir.join("TestHero").join("Saves");
     let staging = saves.join(".staging");
-    let valid_das = paragon_assets::save::blank().expect("blank");
+    let valid_das = paragon_formats::save::blank();
 
     // 1. Live slot has a truncated/corrupt `.das`, backup has a valid GFF4 `SAVE` -> backup must replace live!
     let live_corrupt = saves.join("Slot_1");
@@ -787,7 +786,7 @@ fn recover_saves_dir_restores_valid_backup_over_truncated_live_and_cleans_dead_p
 #[test]
 fn write_slot_preserves_meta_story_inactive_placeable_inline_name_and_id_pools() {
     let dir = scratch("story-pools-name");
-    let blank = paragon_assets::save::blank().expect("blank");
+    let blank = paragon_formats::save::blank();
 
     // First save: an inactive area with a placeable carrying an inline display name, plus all 3 ID pools.
     let mut base_save = hero_save();
@@ -797,9 +796,9 @@ fn write_slot_preserves_meta_story_inactive_placeable_inline_name_and_id_pools()
         id: 10,
         whole: true,
         placeables: vec![SavedPlaceable {
-            id: 50,
-            template: "plc_chest".into(),
-            tag: "chest_custom".into(),
+            id: Some(50),
+            template: Some("plc_chest".into()),
+            tag: Some("chest_custom".into()),
             name_strref: None,
             name_text: Some("Ornate Relic Chest".into()),
             ..Default::default()
@@ -812,7 +811,6 @@ fn write_slot_preserves_meta_story_inactive_placeable_inline_name_and_id_pools()
     let mut resaved = crate::savegame::parse(&first_bytes).expect("parse first");
     resaved.seconds_played = 42;
     resaved.id_pools = vec![(0, 105), (1, 250), (2, 390)];
-    resaved.last_object_id = 105;
     let second_bytes = resaved.write_original(&first_bytes).expect("resave").bytes;
     let back = crate::savegame::parse(&second_bytes).expect("parse second");
 

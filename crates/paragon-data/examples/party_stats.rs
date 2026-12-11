@@ -38,14 +38,18 @@ fn main() {
             continue;
         };
         let mut line = String::new();
-        let all: Vec<_> = std::iter::once(&save.hero).chain(save.party.pool.iter()).collect();
+        let all: Vec<_> = save
+            .hero
+            .iter()
+            .chain(save.party.iter().flat_map(|p| p.pool.iter()))
+            .collect();
         for m in all {
             if verbose {
                 println!(
                     "{name} {} state {} auto {} stats {:?}",
-                    m.template,
-                    m.follower_state,
-                    m.auto_level_up,
+                    m.template.as_deref().unwrap_or(""),
+                    m.follower_state.unwrap_or(0),
+                    m.auto_level_up.unwrap_or(0),
                     m.stats
                         .iter()
                         .map(|s| (s.property, s.base, s.modifier, s.current))
@@ -56,7 +60,11 @@ fn main() {
                     m.talents, m.skills, m.spells, m.class_ranks
                 );
             } else {
-                line += &format!(" {}:{}", m.template, m.follower_state);
+                line += &format!(
+                    " {}:{}",
+                    m.template.as_deref().unwrap_or(""),
+                    m.follower_state.unwrap_or(0)
+                );
             }
         }
         if !verbose {

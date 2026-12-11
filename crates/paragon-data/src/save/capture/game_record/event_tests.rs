@@ -1,13 +1,13 @@
 use super::events_of;
 use crate::save::savegame;
 use crate::save::test_support::{PARTY_AREA, add_area, area_in, captured, through_das};
-use paragon_assets::save::{SavedEvent, SavedScriptEvent};
 use paragon_core::game::party::membership;
 use paragon_core::math::Vec3;
 use paragon_core::scripting::events::{EventData, Queued};
 use paragon_core::world::World;
 use paragon_core::world::state::ai_master::{LOCATION_EVENT, SCRIPT_EVENT};
 use paragon_core::world::state::object::ObjectType;
+use paragon_formats::save::{SavedEvent, SavedScriptEvent};
 
 fn world_at(day: i32, ms: i32, played: f64, now: f64) -> World {
     let mut world = World::default();
@@ -116,11 +116,11 @@ fn commands_tactics_events_and_clocks_round_trip() {
     // The hero joins the pool at a new game, which gives it its tactics (`EnsurePartyTactics` 0x006A9030).
     paragon_core::ai::tactics::party_tactics::PartyTactics::ensure(&mut world, hero);
     let tactics = crate::save::savecommand::tactics_of(&world, hero).expect("the hero has tactics");
-    let tactics = paragon_assets::save::SavedTactics {
+    let tactics = paragon_formats::save::SavedTactics {
         enabled: false,
         preset_type: 2,
         preset_list: vec![4],
-        entries: vec![paragon_assets::save::SavedTacticEntry {
+        entries: vec![paragon_formats::save::SavedTacticEntry {
             enabled: true,
             target: 1,
             condition: 2,
@@ -144,14 +144,15 @@ fn commands_tactics_events_and_clocks_round_trip() {
         script: Some("gen00pt_test".into()),
     });
     let first = captured(&world);
+    let first_hero = first.hero.as_ref().expect("first hero");
     assert_eq!(first.world_timer, (450_280, 5_620_030));
     assert_eq!(first.seconds_played, 4_251);
     // The move under way is saved under way with its list (`CCObject::SaveToStruct` 0x00697EE0 writes the action
     // queue whole), the queue behind it.
-    assert_eq!(first.hero.commands.len(), 2, "the queue behind the move");
-    assert!(first.hero.current_command.is_some());
-    assert!(first.hero.current_subactions.as_ref().is_some_and(|l| !l.is_empty()));
-    assert_eq!(first.hero.tactics.as_ref(), Some(&tactics));
+    assert_eq!(first_hero.commands.len(), 2, "the queue behind the move");
+    assert!(first_hero.current_command.is_some());
+    assert!(first_hero.current_subactions.as_ref().is_some_and(|l| !l.is_empty()));
+    assert_eq!(first_hero.tactics.as_ref(), Some(&tactics));
     assert_eq!(first.events.len(), 1);
     assert_eq!((first.events[0].day, first.events[0].time), (450_280, 5_623_530));
     let placed = area_in(&first, PARTY_AREA);
@@ -159,7 +160,8 @@ fn commands_tactics_events_and_clocks_round_trip() {
 
     // Through `.das`, then into a world with another clock: the same save again.
     let read = through_das(&first);
-    assert_eq!(read.hero.commands, first.hero.commands);
+    let read_hero = read.hero.as_ref().expect("read hero");
+    assert_eq!(read_hero.commands, first_hero.commands);
     let mut again = World::default();
     again.clock_mut().now = 900.0;
     again.set_clocks(read.world_timer.0, read.world_timer.1, f64::from(read.seconds_played));
@@ -169,14 +171,15 @@ fn commands_tactics_events_and_clocks_round_trip() {
     crate::save::savecommand::restore_commands(
         &mut again,
         hero2,
-        read.hero.current_command.as_ref(),
-        &read.hero.commands,
-        read.hero.current_subactions.as_deref(),
+        read_hero.current_command.as_ref(),
+        &read_hero.commands,
+        read_hero.current_subactions.as_deref(),
     );
-    crate::save::savecommand::restore_tactics(&mut again, hero2, read.hero.tactics.as_ref().unwrap());
+    crate::save::savecommand::restore_tactics(&mut again, hero2, read_hero.tactics.as_ref().unwrap());
     savegame::world_restore::restore_events(&mut again, &read);
     again.clock_mut().now = 905.0;
     let second = captured(&again);
+    let second_hero = second.hero.as_ref().expect("second hero");
     assert_eq!(
         second.world_timer,
         (450_280, 5_625_030),
@@ -184,15 +187,15 @@ fn commands_tactics_events_and_clocks_round_trip() {
     );
     assert_eq!(second.seconds_played, 4_256);
     // The command under way came back under way; nothing else changed.
-    let kinds = |c: &paragon_assets::save::SavedCreature| {
+    let kinds = |c: &paragon_formats::save::SavedCreature| {
         c.current_command
             .iter()
             .chain(&c.commands)
             .map(|c| (c.kind, c.data.clone()))
             .collect::<Vec<_>>()
     };
-    assert_eq!(kinds(&second.hero), kinds(&first.hero));
-    assert_eq!(second.hero.tactics, first.hero.tactics);
+    assert_eq!(kinds(second_hero), kinds(first_hero));
+    assert_eq!(second_hero.tactics, first_hero.tactics);
     assert_eq!(second.events.len(), 1);
     assert_eq!(second.events[0].script, first.events[0].script);
     // Due 3.5 s after the first capture; 5 s on in the second world it is overdue and not yet delivered, and keeps

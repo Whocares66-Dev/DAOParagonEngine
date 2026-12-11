@@ -2,13 +2,13 @@ use super::creature_of;
 use super::item_tests::plain_item;
 use crate::save::savegame;
 use crate::save::test_support::{party_area, party_world};
-use paragon_assets::save::{SavedAppearance, SavedCreature};
 use paragon_core::game::party::membership;
 use paragon_core::game::party::selection;
 use paragon_core::math::Vec3;
 use paragon_core::scripting::delivery::functions;
 use paragon_core::world::World;
 use paragon_core::world::state::object::ObjectType;
+use paragon_formats::save::{SavedAppearance, SavedCreature};
 
 /// A follower's locked flag, sub-state and follow flag come back from its record, after the follower state's
 /// restore has cleared them.
@@ -18,10 +18,10 @@ fn a_followers_locked_substate_and_follow_flags_come_back() {
     let id = world.add(ObjectType::Creature, "sten", "sten", area, Vec3::new(1.0, 2.0, 0.0));
     membership::set_follower_state(&mut world, id, 1);
     let saved = SavedCreature {
-        follower_state: 1,
-        follower_locked: true,
-        follower_substate: 3,
-        follower_follow: false,
+        follower_state: Some(1),
+        follower_locked: Some(true),
+        follower_substate: Some(3),
+        follower_follow: Some(false),
         ..Default::default()
     };
     {
@@ -29,8 +29,9 @@ fn a_followers_locked_substate_and_follow_flags_come_back() {
         savegame::saved_objects::apply_creature(&mut f, id, &saved);
     }
     let again = creature_of(&world, id, false, &|_, _| None).expect("captured");
-    assert!(again.follower_locked && !again.follower_follow);
-    assert_eq!(again.follower_substate, 3);
+    assert_eq!(again.follower_locked, Some(true));
+    assert_eq!(again.follower_follow, Some(false));
+    assert_eq!(again.follower_substate, Some(3));
 }
 
 /// A creature alone in an empty world, changed by `set`, as `creature_of` saves its appearance.
@@ -78,7 +79,7 @@ fn appearance_save_to_struct_0x00748e90_writes_each_field() {
                 w.interface_mut().show_gore = true;
                 w.set_gore(c, 0.5);
             },
-            |s| s.gore == 0.5,
+            |s| s.gore == Some(0.5),
         ),
         (
             "the gore (0x3FC4): 0 with the client's gore option off",
@@ -86,14 +87,18 @@ fn appearance_save_to_struct_0x00748e90_writes_each_field() {
                 w.interface_mut().show_gore = false;
                 w.set_gore(c, 0.5);
             },
-            |s| s.gore == 0.0,
+            |s| s.gore == Some(0.0),
         ),
         (
             "the decapitated byte (0x3FC5) is the appearance's (+0x5D, 0x00748F52): set",
             |w, c| w.creature_mut(c).unwrap().decapitated = true,
-            |s| s.decapitated,
+            |s| s.decapitated == Some(true),
         ),
-        ("the decapitated byte (0x3FC5): unset", |_, _| (), |s| !s.decapitated),
+        (
+            "the decapitated byte (0x3FC5): unset",
+            |_, _| (),
+            |s| s.decapitated == Some(false),
+        ),
         (
             "the heraldry list (0x3FC6) is resized to 7 (0x00748F99) and element `i` is slot `i`'s `GetSlotHeraldry` byte (0x00748FA6 to 0x00748FD2), a slot nothing wrote holding 0xFF",
             |w, c| {
@@ -101,27 +106,27 @@ fn appearance_save_to_struct_0x00748e90_writes_each_field() {
                 looks.set_slot_heraldry(0, 9);
                 looks.set_slot_heraldry(6, 4);
             },
-            |s| s.heraldry == [9, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 4],
+            |s| s.heraldry.as_deref() == Some(&[9, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 4][..]),
         ),
         (
             "the head-morph name (0x3FC8) is the appearance's (+0x1C8, 0x00749003) where it is not exactly \"Head_Morph\": an empty one",
             |w, c| w.creature_mut(c).unwrap().morph_name = String::new(),
-            |s| s.morph_name.is_empty(),
+            |s| s.morph_name.as_deref().unwrap_or("").is_empty(),
         ),
         (
             "the head-morph name (0x3FC8): a template's",
             |w, c| w.creature_mut(c).unwrap().morph_name = "dm_camp_bodahn".into(),
-            |s| s.morph_name == "dm_camp_bodahn",
+            |s| s.morph_name.as_deref() == Some("dm_camp_bodahn"),
         ),
         (
             "the head-morph name (0x3FC8): one that only begins with it",
             |w, c| w.creature_mut(c).unwrap().morph_name = "Head_Morph3".into(),
-            |s| s.morph_name == "Head_Morph3",
+            |s| s.morph_name.as_deref() == Some("Head_Morph3"),
         ),
         (
             "the head-morph name (0x3FC8): one in another case",
             |w, c| w.creature_mut(c).unwrap().morph_name = "head_morph".into(),
-            |s| s.morph_name == "head_morph",
+            |s| s.morph_name.as_deref() == Some("head_morph"),
         ),
         (
             "a head-morph name of exactly \"Head_Morph\" is not written (0x00748FF2 to 0x00748FF9), so the field is the empty one the save was made with",
@@ -129,7 +134,7 @@ fn appearance_save_to_struct_0x00748e90_writes_each_field() {
                 w.creature_mut(c).unwrap().morph_name =
                     paragon_core::animation::character::UNSAVED_MORPH_NAME.to_owned();
             },
-            |s| s.morph_name.is_empty(),
+            |s| s.morph_name.as_deref().unwrap_or("").is_empty(),
         ),
     ];
     for (case, set, check) in rows {
@@ -163,8 +168,8 @@ fn save_to_struct_0x006b2470_writes_the_objects_own_fields() {
         w.place_mut(c).unwrap().position = paragon_core::math::Vec3::new(1.0, 2.0, 3.0);
     });
     assert_eq!(
-        (saved.id, saved.tag.as_str(), saved.position),
-        (id, "c", [1.0, 2.0, 3.0])
+        (saved.id, saved.tag.as_deref(), saved.position),
+        (Some(id), Some("c"), Some([1.0, 2.0, 3.0]))
     );
 }
 
@@ -177,23 +182,27 @@ fn save_to_struct_0x006b2470_writes_each_field_as_it_stands() {
         (
             "0x006B24CB: the importance (+0xCF8) as it stands",
             |w, c| w.creature_mut(c).unwrap().profile.importance = 1,
-            |s| s.importance == 1,
+            |s| s.importance == Some(1),
         ),
-        ("0x006B24CB: an importance of 0 as 0", |_, _| (), |s| s.importance == 0),
+        (
+            "0x006B24CB: an importance of 0 as 0",
+            |_, _| (),
+            |s| s.importance == Some(0),
+        ),
         (
             "0x006B25CF: the non-party byte is `IsNonPartyFollower`'s answer: no",
             |_, _| (),
-            |s| !s.non_party,
+            |s| s.non_party == Some(false),
         ),
         (
             "0x006B25CF: the non-party byte is `IsNonPartyFollower`'s answer: yes",
             |w, c| assert!(membership::add_non_party_follower(&mut functions(w).game, c)),
-            |s| s.non_party,
+            |s| s.non_party == Some(true),
         ),
         (
             "0x006B268C to 0x006B26BB: with no follower entry the sub-state is 0, locked 0 and follow 1",
             |_, _| (),
-            |s| (s.follower_substate, s.follower_locked, s.follower_follow) == (0, false, true),
+            |s| (s.follower_substate, s.follower_locked, s.follower_follow) == (Some(0), Some(false), Some(true)),
         ),
         (
             "0x006B275A, 0x006B276D: the group (+0x3C0) and team (+0x3C4) as they stand",
@@ -201,27 +210,27 @@ fn save_to_struct_0x006b2470_writes_each_field_as_it_stands() {
                 let s = w.standing_mut(c).unwrap();
                 (s.allegiance.group, s.allegiance.team) = (5, 9);
             },
-            |s| (s.group, s.team) == (5, 9),
+            |s| (s.group, s.team) == (Some(5), Some(9)),
         ),
         (
             "0x006B2F23: NoPermDeath (+0xBD8) is the creature's own byte: unset",
             |_, _| (),
-            |s| !s.no_perm_death,
+            |s| s.no_perm_death == Some(false),
         ),
         (
             "0x006B2F23: NoPermDeath (+0xBD8) is the creature's own byte: set",
             |w, c| w.creature_mut(c).unwrap().profile.no_permanent_death = true,
-            |s| s.no_perm_death,
+            |s| s.no_perm_death == Some(true),
         ),
         (
             "0x006B28BC: the controllable byte (+0x7F9): a creature never set is controllable",
             |_, _| (),
-            |s| s.controllable,
+            |s| s.controllable == Some(true),
         ),
         (
             "0x006B28BC: the controllable byte (+0x7F9) as `ForScript_SetControllable` left it",
             |w, c| selection::for_script_set_controllable(w, c, false),
-            |s| !s.controllable,
+            |s| s.controllable == Some(false),
         ),
         (
             "0x006B2926 to 0x006B29CA: one element per class of the list, in its order, with its class and rank",
@@ -229,7 +238,7 @@ fn save_to_struct_0x006b2470_writes_each_field_as_it_stands() {
                 paragon_core::world::creature::setters::set_class_rank(w, c, 4, 2);
                 paragon_core::world::creature::setters::set_class_rank(w, c, 1, 7);
             },
-            |s| s.class_ranks == [(4, 2), (1, 7)],
+            |s| s.class_ranks.as_deref() == Some(&[(4, 2), (1, 7)][..]),
         ),
         (
             "0x006B2A20, 0x006B2F46: the corpse's bag (+0x790) and its time since death (+0xC88)",
@@ -238,7 +247,7 @@ fn save_to_struct_0x006b2470_writes_each_field_as_it_stands() {
                 creature.corpse.body_bag = Some(42_u32);
                 creature.decay.dead_ms = 1500.0;
             },
-            |s| (s.body_bag_id, s.time_since_death) == (Some(42), 1500),
+            |s| (s.body_bag_id, s.time_since_death) == (Some(42), Some(1500)),
         ),
         (
             "0x006B2E3C, 0x006B2E5F: the roam radius and centre",
@@ -252,7 +261,7 @@ fn save_to_struct_0x006b2470_writes_each_field_as_it_stands() {
                     orientation: None,
                 });
             },
-            |s| (s.roam_radius, s.roam_center) == (6.0, [4.0, 5.0, 0.0]),
+            |s| (s.roam_radius, s.roam_center) == (Some(6.0), Some([4.0, 5.0, 0.0])),
         ),
         (
             "0x006B2EB7, 0x006B2EF8: the pool reference's name and its available byte",
@@ -260,12 +269,12 @@ fn save_to_struct_0x006b2470_writes_each_field_as_it_stands() {
                 w.ensure_pool_ref(c, "wolf.utc");
                 w.set_pool_available(c, false);
             },
-            |s| (s.pool_name.as_str(), s.pool_available) == ("wolf.utc", Some(false)),
+            |s| (s.pool_name.as_deref(), s.pool_available) == (Some("wolf.utc"), Some(false)),
         ),
         (
             "0x006B2ADC: the player sound set (+0x96C)",
             |w, c| paragon_core::world::creature::set_sound_set::set_sound_set(w, c, "ss_test", false),
-            |s| s.sound_set == "ss_test",
+            |s| s.sound_set.as_deref() == Some("ss_test"),
         ),
         (
             "0x006B285A, 0x006B283F: stealth (+0xB94) and ItemsScaled (+0xCC4)",
@@ -274,7 +283,7 @@ fn save_to_struct_0x006b2470_writes_each_field_as_it_stands() {
                 creature.concealment.stealth_mode = 1;
                 creature.items_scaled = true;
             },
-            |s| (s.stealth, s.items_scaled) == (1, true),
+            |s| (s.stealth, s.items_scaled) == (Some(1), Some(true)),
         ),
     ];
     for (case, set, check) in rows {
@@ -285,10 +294,10 @@ fn save_to_struct_0x006b2470_writes_each_field_as_it_stands() {
 /// 0x006B25AE: a creature outside the party pool writes follower state 0, whatever a pool member writes.
 #[test]
 fn save_to_struct_0x006b2470_writes_follower_state_0_outside_the_pool() {
-    assert_eq!(written(|_, _| {}).follower_state, 0);
+    assert_eq!(written(|_, _| {}).follower_state, Some(0));
     let (world, ids) = party_world(&[("sten", 2)]);
     let member = creature_of(&world, ids[0], false, &|_, _| None).expect("sten");
-    assert_eq!(member.follower_state, 2);
+    assert_eq!(member.follower_state, Some(2));
 }
 
 /// 0x006B29F6: the backpack is written for a creature whose follower state is 0; a pool member's is the party's.
@@ -298,10 +307,10 @@ fn save_to_struct_0x006b2470_writes_the_backpack_only_outside_the_pool() {
         let i = plain_item(w);
         w.holdings_mut(c).unwrap().inventory = vec![i];
     });
-    assert_eq!(saved.backpack.len(), 1);
+    assert_eq!(saved.backpack.as_deref().unwrap_or_default().len(), 1);
     let (mut world, ids) = party_world(&[("sten", 1)]);
     let i = plain_item(&mut world);
     world.holdings_mut(ids[0]).unwrap().inventory = vec![i];
     let member = creature_of(&world, ids[0], false, &|_, _| None).expect("sten");
-    assert!(member.backpack.is_empty());
+    assert!(member.backpack.as_deref().unwrap_or_default().is_empty());
 }

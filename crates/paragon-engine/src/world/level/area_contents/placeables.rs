@@ -28,6 +28,7 @@ pub(super) fn make_placeables(
     env: &ContentsEnv<'_>,
     placeables: &[Placed],
     models: &[Option<String>],
+    saved_file: Option<&paragon_data::fields::SavedFile>,
     drawn: Option<&AreaDrawn>,
     finish: &mut Vec<Finish>,
 ) -> usize {
@@ -134,7 +135,7 @@ pub(super) fn make_placeables(
         // (0x0075298B).
         with_install_data(world, install, |f| {
             if let Some(saved) = &placed.saved {
-                saved_objects::apply_saved(f, object, saved); // CALL 0x0074F1A3
+                saved_objects::apply_saved(f, object, saved, saved_file); // CALL 0x0074F1A3
             }
             refresh_action_labels(&mut f.game, object, true); // CALL 0x0075298B in 0x007528D0
         });

@@ -1,8 +1,6 @@
 use super::*;
 
 use crate::save::test_support::saved_effect;
-use paragon_assets::save::{SavedAppearance, SavedWaypoint};
-use paragon_assets::save::{SavedCreature, SavedEffect, SavedItem, SavedPlaceable, Var, VarValue};
 use paragon_core::game::effects::{DURATION_INNATE, DURATION_TEMPORARY, Visual};
 use paragon_core::game::party::follower_info;
 use paragon_core::game::party::membership;
@@ -15,6 +13,9 @@ use paragon_core::world::doors::BODY_BAG_APPEARANCE;
 use paragon_core::world::objects::placeables;
 use paragon_core::world::objects::scene;
 use paragon_core::world::state::object::ObjectType;
+use paragon_formats::save::{
+    SavedAppearance, SavedCreature, SavedEffect, SavedItem, SavedPlaceable, SavedWaypoint, Var, VarValue,
+};
 
 #[path = "effect_tests.rs"]
 mod effect_tests;
@@ -42,7 +43,7 @@ fn items_scaled_comes_back() {
     let (mut world, id) = creature_alone();
     for scaled in [true, false] {
         let saved = SavedCreature {
-            items_scaled: scaled,
+            items_scaled: Some(scaled),
             ..Default::default()
         };
         apply_creature(&mut functions(&mut world), id, &saved);
@@ -78,9 +79,9 @@ fn creature_loaded_over(before: impl FnOnce(&mut World, u32), saved: SavedCreatu
 #[test]
 fn load_from_struct_0x006be980_reads_the_common_fields_first() {
     let (world, id) = creature_loaded(SavedCreature {
-        position: [1.0, 2.0, 3.0],
-        plot: true,
-        team: 5,
+        position: Some([1.0, 2.0, 3.0]),
+        plot: Some(true),
+        team: Some(5),
         vars: vec![Var {
             name: "SAVED".into(),
             value: VarValue::Int(4),
@@ -100,14 +101,14 @@ fn load_from_struct_0x006be980_reads_the_common_fields_first() {
 fn load_from_struct_0x006be980_an_active_follower_comes_back_active() {
     for (state, active) in [(1, true), (7, true), (2, false), (0, false)] {
         let (world, id) = creature_loaded(SavedCreature {
-            active: false,
-            follower_state: state,
+            active: Some(false),
+            follower_state: Some(state),
             ..Default::default()
         });
         assert_eq!(world.activity(id).unwrap().active, active, "state {state}");
     }
     let (world, id) = creature_loaded(SavedCreature {
-        active: true,
+        active: Some(true),
         ..Default::default()
     });
     assert!(world.activity(id).unwrap().active, "a saved Active stays");
@@ -117,8 +118,8 @@ fn load_from_struct_0x006be980_an_active_follower_comes_back_active() {
 #[test]
 fn load_from_struct_0x006be980_a_non_party_byte_lists_the_creature() {
     let (world, id) = creature_loaded(SavedCreature {
-        active: true,
-        non_party: true,
+        active: Some(true),
+        non_party: Some(true),
         ..Default::default()
     });
     assert!(membership::is_non_party_follower(&world, id));
@@ -129,7 +130,7 @@ fn load_from_struct_0x006be980_a_non_party_byte_lists_the_creature() {
 #[test]
 fn load_from_struct_0x006be980_class_ranks_go_through_set_class_rank_in_order() {
     let (world, id) = creature_loaded(SavedCreature {
-        class_ranks: vec![(1, 3), (2, 4), (1, 0)],
+        class_ranks: Some(vec![(1, 3), (2, 4), (1, 0)]),
         ..Default::default()
     });
     assert_eq!(world.creature(id).unwrap().class_ranks, [(2, 4)]);
@@ -140,7 +141,7 @@ fn load_from_struct_0x006be980_class_ranks_go_through_set_class_rank_in_order() 
 #[test]
 fn load_from_struct_0x006be980_a_pool_name_makes_the_reference_and_its_byte_sets_it() {
     let (world, id) = creature_loaded(SavedCreature {
-        pool_name: "pool_a".into(),
+        pool_name: Some("pool_a".into()),
         pool_available: Some(false),
         ..Default::default()
     });
@@ -153,8 +154,8 @@ fn load_from_struct_0x006be980_a_pool_name_makes_the_reference_and_its_byte_sets
 #[test]
 fn load_from_struct_0x006be980_items_scaled_and_time_since_death_come_back() {
     let (world, id) = creature_loaded(SavedCreature {
-        items_scaled: true,
-        time_since_death: 1500,
+        items_scaled: Some(true),
+        time_since_death: Some(1500),
         ..Default::default()
     });
     assert!(world.creature(id).unwrap().items_scaled);
@@ -170,7 +171,7 @@ fn load_from_struct_0x006be980_the_saved_sound_set_is_set_without_the_default() 
             set_sound_set::load_sound_set(world, id, "template_set");
         },
         SavedCreature {
-            sound_set: "saved_set".into(),
+            sound_set: Some("saved_set".into()),
             ..Default::default()
         },
     );
@@ -184,9 +185,9 @@ fn load_from_struct_0x006be980_the_saved_sound_set_is_set_without_the_default() 
 fn load_from_struct_0x006be980_the_stats_load_then_update_can_level_up() {
     let (world, id) = creature_loaded(SavedCreature {
         has_stats: true,
-        stats: vec![paragon_assets::save::Stat {
+        stats: vec![paragon_formats::save::Stat {
             property: 34,
-            base: 2.0,
+            base: Some(2.0),
             ..Default::default()
         }],
         ..Default::default()
@@ -198,8 +199,8 @@ fn load_from_struct_0x006be980_the_stats_load_then_update_can_level_up() {
 #[test]
 fn load_from_struct_0x006be980_race_and_interactive_come_back() {
     let (world, id) = creature_loaded(SavedCreature {
-        race: 3,
-        interactive: true,
+        race: Some(3),
+        interactive: Some(true),
         ..Default::default()
     });
     assert_eq!(
@@ -248,12 +249,12 @@ fn unfinished_death_save() -> SavedCreature {
     let live = crate::save::savecommand::live_of(world.ecs());
     let (commands, current_command, current_subactions) = crate::save::savecommand::commands_of(&world, id, &live);
     SavedCreature {
-        id,
-        active: true,
+        id: Some(id),
+        active: Some(true),
         has_stats: true,
-        stats: vec![paragon_assets::save::Stat {
+        stats: vec![paragon_formats::save::Stat {
             property: paragon_core::game::combat::HEALTH,
-            base: 10.0,
+            base: Some(10.0),
             current: Some(0.0),
             ..Default::default()
         }],
@@ -275,7 +276,7 @@ fn a_saved_death_step_resumes_with_its_remaining_time_and_creator() {
     let step = &mut saved.current_subactions.as_mut().unwrap()[0];
     step.length_ms = 2000;
     step.elapsed_ms = 750;
-    let killer = saved.id;
+    let killer = saved.id.unwrap();
     let (mut loaded, corpse) = creature_loaded(saved);
     assert_eq!(loaded.health_of(corpse), 0);
     assert!(loaded.mod_core_events_mut().take_creature_died().is_empty());
@@ -366,9 +367,9 @@ fn load_from_struct_0x006be980_the_follower_sub_state_locked_and_follow_come_bac
             membership::set_follower_state(world, id, 2); // AVAILABLE, as the caller restores it first
         },
         SavedCreature {
-            follower_substate: 4,
-            follower_locked: true,
-            follower_follow: false, // a fresh entry's is 1 (0x0063A0D5): the saved 0 is what shows the write
+            follower_substate: Some(4),
+            follower_locked: Some(true),
+            follower_follow: Some(false), // a fresh entry's is 1 (0x0063A0D5): the saved 0 is what shows the write
             ..Default::default()
         },
     );
@@ -383,9 +384,9 @@ fn load_from_struct_0x006be980_the_follower_sub_state_locked_and_follow_come_bac
 #[test]
 fn load_from_struct_0x006be980_a_creature_outside_the_pool_keeps_no_sub_state() {
     let (world, id) = creature_loaded(SavedCreature {
-        follower_substate: 4,
-        follower_locked: true,
-        follower_follow: false,
+        follower_substate: Some(4),
+        follower_locked: Some(true),
+        follower_follow: Some(false),
         ..Default::default()
     });
     assert_eq!(follower_info::record(&world, id), None);
@@ -399,7 +400,7 @@ fn load_from_struct_0x006be980_controllable_goes_through_set_controllable() {
     let (mut world, id, area) = creature_in_area();
     for (saved, state) in [(true, 1), (false, 0)] {
         let saved = SavedCreature {
-            controllable: saved,
+            controllable: Some(saved),
             ..Default::default()
         };
         apply_creature(&mut functions(&mut world), id, &saved);
@@ -410,7 +411,14 @@ fn load_from_struct_0x006be980_controllable_goes_through_set_controllable() {
     membership::set_follower_state(&mut world, member, 1);
     selection::set_selection(&mut world, hero, false);
     assert_eq!(selection::controlled(world.party_state()), hero);
-    apply_creature(&mut functions(&mut world), hero, &SavedCreature::default());
+    apply_creature(
+        &mut functions(&mut world),
+        hero,
+        &SavedCreature {
+            controllable: Some(false),
+            ..Default::default()
+        },
+    );
     assert_eq!(selection::controlled(world.party_state()), member);
 }
 
@@ -423,7 +431,7 @@ fn a_loaded_creature_keeps_its_templates_no_perm_death_where_the_save_has_none()
     for saved in [true, false] {
         let (mut world, id, _) = creature_in_area();
         let record = SavedCreature {
-            no_perm_death: saved,
+            no_perm_death: Some(saved),
             ..Default::default()
         };
         apply_creature(&mut functions(&mut world), id, &record);
@@ -431,16 +439,14 @@ fn a_loaded_creature_keeps_its_templates_no_perm_death_where_the_save_has_none()
     }
     let (mut world, id, _) = creature_in_area();
     let with_template = SavedCreature {
-        no_perm_death: true,
-        time_since_death: 1500,
+        no_perm_death: Some(true),
+        time_since_death: Some(1500),
         ..Default::default()
     };
     apply_creature(&mut functions(&mut world), id, &with_template);
     let absent = SavedCreature {
-        no_perm_death: false,
-        no_perm_death_absent: true,
-        time_since_death: 0,
-        time_since_death_absent: true,
+        no_perm_death: None,
+        time_since_death: None,
         ..Default::default()
     };
     apply_creature(&mut functions(&mut world), id, &absent);
@@ -553,7 +559,7 @@ fn load_from_struct_0x0074a890_sizes_before_the_gender() {
     let (mut world, id) = creature_alone();
     world.creature_mut(id).unwrap().identity.gender = 1;
     let saved = SavedCreature {
-        appearance: paragon_assets::save::SavedAppearance {
+        appearance: paragon_formats::save::SavedAppearance {
             kind: Some(ROW),
             gender: Some(2),
             ..Default::default()
@@ -585,7 +591,7 @@ fn load_from_struct_0x0074a890_gore_goes_through_set_gore() {
     for (saved_gore, kept) in [(0.5, 0.5), (2.0, 1.0), (-1.0, 0.0), (f32::NAN, 1.0)] {
         let (world, id) = appearance_loaded(&SavedCreature {
             appearance: SavedAppearance {
-                gore: saved_gore,
+                gore: Some(saved_gore),
                 ..Default::default()
             },
             ..Default::default()
@@ -600,7 +606,7 @@ fn load_from_struct_0x0074a890_keeps_the_decapitated_byte() {
     for decapitated in [false, true] {
         let (world, id) = appearance_loaded(&SavedCreature {
             appearance: SavedAppearance {
-                decapitated,
+                decapitated: Some(decapitated),
                 ..Default::default()
             },
             ..Default::default()
@@ -616,7 +622,7 @@ fn appearance_save_to_struct_0x00748e90_a_saved_head_morph_name_is_the_creatures
     for (written, kept) in [("dm_saved", "dm_saved"), ("dm_saved.mor", "dm_saved")] {
         let (world, id) = appearance_loaded(&SavedCreature {
             appearance: SavedAppearance {
-                morph_name: written.into(),
+                morph_name: Some(written.into()),
                 ..Default::default()
             },
             ..Default::default()
@@ -643,7 +649,7 @@ fn appearance_save_to_struct_0x00748e90_an_empty_saved_name_leaves_the_templates
 fn load_from_struct_0x0074a890_restores_the_heraldry_list() {
     let (world, id) = appearance_loaded(&SavedCreature {
         appearance: SavedAppearance {
-            heraldry: vec![1, 2, 3, 4, 5, 6, 7],
+            heraldry: Some(vec![1, 2, 3, 4, 5, 6, 7]),
             ..Default::default()
         },
         ..Default::default()
@@ -660,14 +666,14 @@ fn load_from_struct_0x0074a890_restores_the_heraldry_list() {
 #[test]
 fn load_from_struct_0x0074a890_heraldry_list_comes_after_the_equips() {
     let chest = SavedItem {
-        template: "chest".into(),
-        position: [4.0, 0.0, 0.0],
+        template: Some("chest".into()),
+        position: Some([4.0, 0.0, 0.0]),
         heraldry: Some(9),
-        stack: 1,
+        stack: Some(1),
         ..Default::default()
     };
     let without_list = SavedCreature {
-        equipment: vec![chest.clone()],
+        equipment: Some(vec![chest.clone()]),
         ..Default::default()
     };
     let (world, id) = appearance_loaded(&without_list);
@@ -677,9 +683,9 @@ fn load_from_struct_0x0074a890_heraldry_list_comes_after_the_equips() {
         "the equip writes the slot"
     );
     let with_list = SavedCreature {
-        equipment: vec![chest],
-        appearance: paragon_assets::save::SavedAppearance {
-            heraldry: vec![1, 2, 3, 4, 5, 6, 7],
+        equipment: Some(vec![chest]),
+        appearance: paragon_formats::save::SavedAppearance {
+            heraldry: Some(vec![1, 2, 3, 4, 5, 6, 7]),
             ..Default::default()
         },
         ..Default::default()
@@ -703,7 +709,7 @@ fn the_quick_bars_come_back_by_bar_and_number() {
         OBJECT_INVALID,
         paragon_core::math::Vec3::ZERO,
     );
-    let slot = |bar, number, ability, tag: &str| paragon_assets::save::Quickslot {
+    let slot = |bar, number, ability, tag: &str| paragon_formats::save::Quickslot {
         ability,
         item_tag: tag.into(),
         template: String::new(),
@@ -712,8 +718,8 @@ fn the_quick_bars_come_back_by_bar_and_number() {
     };
     let saved = SavedCreature {
         has_quickbar: true,
-        current_quickbar: 1,
-        quickbar_locked: true,
+        current_quickbar: Some(1),
+        quickbar_locked: Some(true),
         quickslots: vec![
             slot(0, 4, 11, ""),
             slot(0, 4, 12, ""),
@@ -782,16 +788,17 @@ fn a_saved_dual_wielder_has_its_conditional_passives() {
         paragon_assets::Index::build_with_copies(&game, documents.as_deref(), Some(&cache), copies.as_deref())
             .expect("index");
     let mut world = World::default();
+    let hero_rec = save.hero.as_ref().expect("hero");
     let hero = world.add_as(
-        Some(save.hero.id),
+        hero_rec.id,
         ObjectType::Creature,
         "player",
-        &save.hero.template,
+        hero_rec.template.as_deref().unwrap_or(""),
         OBJECT_INVALID,
-        paragon_core::math::Vec3::from_array(save.hero.position),
+        paragon_core::math::Vec3::from_array(hero_rec.position.unwrap_or([0.0; 3])),
     );
     crate::save::test_support::with_install_data(&mut world, &install, |f| {
-        apply_creature(f, hero, &save.hero);
+        apply_creature(f, hero, hero_rec);
     });
     let (attack, defense) = (
         world.property(hero, 9, paragon_core::world::properties::PropertyValue::Total),
@@ -866,17 +873,14 @@ fn legacy_zero_object_links_heal_on_load_and_allow_body_bag_spawning() {
     assert_eq!(raw.areas[0].placeables[0].lootable_object, Some(0));
     assert_eq!(raw.areas[0].aoe_objects[0].creator, Some(0));
 
-    // Parsing through savegame heals 0 -> None / OBJECT_INVALID.
-    let parsed = crate::savegame::parse(&bytes).expect("savegame parse");
-    assert_eq!(parsed.hero.body_bag_id, None);
+    // Parsing through savegame keeps raw 0 in fields; restore and write_original heal 0 -> None / OBJECT_INVALID / NO_OBJECT.
+    let (parsed, _, raw_file) =
+        crate::savegame::parse_with_file(std::sync::Arc::from(bytes.as_slice())).expect("savegame parse");
     let area_rec = parsed.area("test_area").expect("area");
-    assert_eq!(area_rec.creatures[0].body_bag_id, None);
-    assert_eq!(area_rec.placeables[0].lootable_object, None);
-    assert!(
-        area_rec.placeables[0].fields.is_some(),
-        "placeable keeps raw GFF4 struct"
+    assert_ne!(
+        area_rec.placeables[0].source.offset, 0,
+        "placeable keeps raw GFF4 struct offset"
     );
-    assert_eq!(area_rec.aoe_objects[0].creator, OBJECT_INVALID);
 
     // Restoring into the world leaves all links unlinked, even through raw GFF4 placeable loading.
     let mut world = World::default();
@@ -910,7 +914,7 @@ fn legacy_zero_object_links_heal_on_load_and_allow_body_bag_spawning() {
     {
         let mut f = functions(&mut world);
         apply_creature(&mut f, enemy, &area_rec.creatures[0]);
-        apply_placeable(&mut f, chest, &area_rec.placeables[0]);
+        apply_placeable(&mut f, chest, &area_rec.placeables[0], Some(&raw_file));
         crate::save::savegame::area_overlay::restore_aoe(&mut f, area, &area_rec.aoe_objects[0]);
     }
     assert_eq!(world.creature(enemy).unwrap().corpse.body_bag, None);

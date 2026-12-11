@@ -19,6 +19,7 @@ const DEFAULT_ENTRY_ORIENTATION: [f32; 3] = [1.0, 0.0, 0.0];
 /// A bark of the campaign's ambient dialogue manager, as a save keeps it (16530: 16531 to 16534;
 /// `CAmbientDialogManager::ReadFromSave` 0x006FED90).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SavedBark {
     pub owner: u32,
     pub speaker: u32,
@@ -29,6 +30,7 @@ pub struct SavedBark {
 
 /// The module and its state (`MODU`).
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SavedCampaign {
     /// The module's ObjectID as written (-1 where absent); the engine's load ignores it.
     pub id: u32,

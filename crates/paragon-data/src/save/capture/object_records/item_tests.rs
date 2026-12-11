@@ -1,9 +1,9 @@
 use super::items::item_of;
 use super::{creature_of, items_of, partition_items_of};
-use paragon_assets::save::SavedItem;
 use paragon_core::game::items::{ItemData, ItemTemplate};
 use paragon_core::world::World;
 use paragon_core::world::state::object::ObjectType;
+use paragon_formats::save::SavedItem;
 
 /// The engine's made ammunition is never written (item +0x5D0), a real item in the same slot is.
 #[test]
@@ -15,8 +15,9 @@ fn made_ammunition_is_not_saved() {
         world.holdings_mut(c).unwrap().equipped.insert(slot, id);
     }
     let saved = creature_of(&world, c, false, &|_, _| None).expect("creature");
-    assert_eq!(saved.equipment.len(), 1);
-    assert_eq!(saved.equipment[0].position[0], 0.0);
+    let equipment = saved.equipment.as_deref().unwrap_or_default();
+    assert_eq!(equipment.len(), 1);
+    assert_eq!(equipment[0].position.unwrap()[0], 0.0);
 }
 
 /// A creature with an item in `slot` of the active set (the creature's `weapon_set` `active`) and one in
@@ -31,11 +32,16 @@ fn saved_equipment(active: i32, slot: i32, stowed_slot: i32) -> (u32, u32, Vec<S
     o.equipped.insert(slot, worn);
     o.weapon_sets.insert((1 - active, stowed_slot), stowed);
     let saved = creature_of(&world, c, false, &|_, _| None).expect("creature");
-    (worn, stowed, saved.equipment)
+    (worn, stowed, saved.equipment.unwrap_or_default())
 }
 
 fn position_of(equipment: &[SavedItem], id: u32) -> [f32; 3] {
-    equipment.iter().find(|i| i.id == id).expect("saved").position
+    equipment
+        .iter()
+        .find(|i| i.id == Some(id))
+        .expect("saved")
+        .position
+        .expect("position")
 }
 
 /// 0x00797497, 0x007974B1: an equipped item's Position x is its slot.
@@ -91,7 +97,7 @@ fn a_backpacks_items_are_saved_at_their_index_in_the_list() {
     let ids: Vec<u32> = (0..3).map(|_| plain_item(&mut world)).collect();
     world.holdings_mut(c).unwrap().inventory = ids.clone();
     let saved = items_of(&world, &ids);
-    let xs: Vec<f32> = saved.iter().map(|i| i.position[0]).collect();
+    let xs: Vec<f32> = saved.iter().map(|i| i.position.unwrap()[0]).collect();
     let indices: Vec<f32> = (0..ids.len()).map(|i| i as f32).collect();
     assert_eq!(xs, indices);
 }
@@ -111,7 +117,7 @@ fn a_lists_items_are_saved_in_the_locations_order() {
     let mut world = World::default();
     let mut ids = list_items(&mut world, &[(false, 0.0); 3]);
     ids.reverse();
-    let saved: Vec<u32> = items_of(&world, &ids).iter().map(|i| i.id).collect();
+    let saved: Vec<u32> = items_of(&world, &ids).iter().filter_map(|i| i.id).collect();
     assert_eq!(saved, ids);
 }
 
@@ -120,7 +126,7 @@ fn a_lists_items_are_saved_in_the_locations_order() {
 fn a_made_item_is_left_out_of_the_list() {
     let mut world = World::default();
     let ids = list_items(&mut world, &[(false, 0.0), (true, 0.0), (false, 0.0)]);
-    let saved: Vec<u32> = items_of(&world, &ids).iter().map(|i| i.id).collect();
+    let saved: Vec<u32> = items_of(&world, &ids).iter().filter_map(|i| i.id).collect();
     assert_eq!(saved, [ids[0], ids[2]]);
 }
 
@@ -130,7 +136,7 @@ fn a_made_item_is_left_out_of_the_list() {
 fn the_position_index_counts_the_made_items_before_it() {
     let mut world = World::default();
     let ids = list_items(&mut world, &[(false, 0.0), (true, 0.0), (false, 0.0)]);
-    let xs: Vec<f32> = items_of(&world, &ids).iter().map(|i| i.position[0]).collect();
+    let xs: Vec<f32> = items_of(&world, &ids).iter().map(|i| i.position.unwrap()[0]).collect();
     assert_eq!(xs, [0.0, 2.0]);
 }
 
@@ -147,8 +153,14 @@ fn partitioned_inventory_keeps_each_lists_positions_when_entries_are_skipped() {
     let (plot_items, plain_items) = partition_items_of(&world, &[made_plot, missing, plot, plain]);
     assert_eq!(plot_items.len(), 1);
     assert_eq!(plain_items.len(), 1);
-    assert_eq!((plot_items[0].id, plot_items[0].position), (plot, [1.0, 3.0, 0.0]));
-    assert_eq!((plain_items[0].id, plain_items[0].position), (plain, [1.0, 5.0, 0.0]));
+    assert_eq!(
+        (plot_items[0].id, plot_items[0].position),
+        (Some(plot), Some([1.0, 3.0, 0.0]))
+    );
+    assert_eq!(
+        (plain_items[0].id, plain_items[0].position),
+        (Some(plain), Some([1.0, 5.0, 0.0]))
+    );
 }
 
 /// A list location's Position is (index, stacking group, 0) (0x007CA730), set over the item's own (0x00761E90).
@@ -156,7 +168,7 @@ fn partitioned_inventory_keeps_each_lists_positions_when_entries_are_skipped() {
 fn the_position_is_the_index_the_stacking_group_and_zero() {
     let mut world = World::default();
     let ids = list_items(&mut world, &[(false, 7.0), (false, 3.0)]);
-    let positions: Vec<[f32; 3]> = items_of(&world, &ids).iter().map(|i| i.position).collect();
+    let positions: Vec<[f32; 3]> = items_of(&world, &ids).iter().filter_map(|i| i.position).collect();
     assert_eq!(positions, [[0.0, 7.0, 0.0], [1.0, 3.0, 0.0]]);
 }
 
@@ -218,7 +230,7 @@ fn save_to_struct_0x00754020_writes_the_heraldry_low_byte() {
 /// `CCItem::SaveToStruct` (0x00754020): the stack size (0x3EA) is the item's current stack (+0x5F0, 0x007540DA).
 #[test]
 fn save_to_struct_0x00754020_writes_the_current_stack() {
-    assert_eq!(item_written(|d| d.stack = 4).stack, 4);
+    assert_eq!(item_written(|d| d.stack = 4).stack, Some(4));
 }
 
 fn add_item(world: &mut World, made: bool, stacking_group: f32, stack: i32) -> u32 {

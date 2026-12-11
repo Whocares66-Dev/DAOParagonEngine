@@ -33,6 +33,7 @@ pub const ADD_IN_LANGUAGES: usize = 10;
 
 /// The save's version (`VERS`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Version {
     /// SavegameVersion's BuildNumber (16770); -1 where absent.
     pub build: i32,
@@ -71,6 +72,7 @@ impl Version {
 /// An add-in a save was made with: its uid and its name in each language, in the order English, French, Italian,
 /// German, Spanish, Polish, Russian, Pseudo, Czech, Hungarian (the fields' order).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SavedAddIn {
     pub uid: String,
     pub names: Vec<String>,
@@ -118,6 +120,7 @@ pub(super) fn id_pools(top: &Struct<'_>) -> Vec<(u32, u32)> {
 
 /// A save's metadata (`.das.met`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Meta {
     /// The area's name where it was saved (16800).
     pub area: String,

@@ -5,11 +5,11 @@ use crate::save::capture::game_record::capture_of_kind;
 use crate::save::savegame;
 use crate::scripting::install_data::{InstallData, as_data};
 use bevy::prelude::*;
-use paragon_assets::save::Save;
 use paragon_core::gui::Interface;
 use paragon_core::gui::panels::saves::{autosave_name, autosave_slot_of, post_campaign_name, slot_prefix};
 use paragon_core::world::World as RulesWorld;
 pub use paragon_data::save::capture::save_slots::{last_played_file, set_last_played_game};
+use paragon_formats::save::Save;
 
 /// The running game as a save (the model), with the save it was loaded from if there was one.
 /// Whether a save may be taken is not asked here but where it is asked for (`saving::ask`, core's
@@ -74,9 +74,11 @@ pub fn capture_any(world: &World, save_kind: i32) -> Result<(Save, Option<std::s
 pub fn capture_saving(world: &mut World, save_kind: i32) -> Result<(Save, Option<std::sync::Arc<Save>>), String> {
     let place = worker_hero_place(world, save_kind);
     let (mut save, base) = capture_any(world, save_kind)?;
-    if let Some((position, orientation)) = place {
-        save.hero.position = position;
-        save.hero.orientation = orientation;
+    if let Some((position, orientation)) = place
+        && let Some(hero) = save.hero.as_mut()
+    {
+        hero.position = Some(position);
+        hero.orientation = Some(orientation);
     }
     Ok((save, base))
 }

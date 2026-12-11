@@ -538,7 +538,10 @@ pub(super) fn make(
     // its clips are found.
     let setup = paragon_core::gui::portrait::setup(&mut studio.counter, &tag, appearance, gender);
     let female = setup.gender == GENDER_FEMALE;
-    let record = loaded.as_ref().and_then(|l| l.save.hero.portrait);
+    let record = loaded
+        .as_ref()
+        .and_then(|l| l.save.hero.as_ref())
+        .and_then(|h| h.portrait);
     // The appearance's original type (+0x5A), which PlaceCamera compares with the type: none kept is the type itself
     // (`SetAppearanceType` records one when it first changes the type).
     let original = original.unwrap_or(appearance);

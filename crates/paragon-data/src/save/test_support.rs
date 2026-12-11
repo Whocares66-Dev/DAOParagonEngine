@@ -4,9 +4,9 @@
 use crate::save::capture::game_record::capture;
 use crate::save::savegame;
 use glam::{Vec2, Vec3};
-use paragon_assets::save::{Save, SavedArea, SavedCreature, SavedEffect};
 use paragon_core::world::World;
 use paragon_core::world::state::object::ObjectType;
+use paragon_formats::save::{DataArrays, Save, SavedArea, SavedCreature, SavedEffect};
 
 /// The area the party stands in in [`party_area`].
 pub(super) const PARTY_AREA: &str = "tst100ar";
@@ -71,7 +71,7 @@ pub(super) fn captured(world: &World) -> Save {
 
 /// `save` written as a `.das` over a blank save (`Save::write_original`) and read back (`savegame::parse`).
 pub(super) fn through_das(save: &Save) -> Save {
-    let blank = paragon_assets::save::blank().expect("blank");
+    let blank = paragon_formats::save::blank();
     let written = save.write_original(&blank).expect("write .das");
     crate::savegame::parse(&written.bytes).expect("parse .das")
 }
@@ -84,10 +84,10 @@ pub(super) fn area_in<'a>(save: &'a Save, tag: &str) -> &'a SavedArea {
 /// The hero's record: `id`, the player's template and tag, active.
 pub(super) fn saved_hero(id: u32) -> SavedCreature {
     SavedCreature {
-        id,
-        template: "default_player".into(),
-        tag: "player".into(),
-        active: true,
+        id: Some(id),
+        template: Some("default_player".into()),
+        tag: Some("player".into()),
+        active: Some(true),
         ..Default::default()
     }
 }
@@ -95,7 +95,7 @@ pub(super) fn saved_hero(id: u32) -> SavedCreature {
 /// An [`empty_save`] holding the hero [`saved_hero`] 4.
 pub(super) fn hero_save() -> Save {
     let mut save = empty_save();
-    save.hero = saved_hero(4);
+    save.hero = Some(saved_hero(4));
     save
 }
 
@@ -105,7 +105,6 @@ pub(super) fn empty_save() -> Save {
         Default::default(),
         Default::default(),
         Default::default(),
-        Vec::new(),
         Vec::new(),
         0,
         0,
@@ -201,12 +200,12 @@ pub(super) fn saved_effect() -> SavedEffect {
         duration_ms: 12_000,
         elapsed_ms: 5000,
         animation: 148,
-        priority: 981,
+        saved_priority: Some(981),
         creator: 77,
         ability: 10_001,
         aoe_object_id: Some(88),
-        flags: 0x30,
-        engine: paragon_assets::save::DataArrays {
+        flags: Some(0x30),
+        engine: DataArrays {
             ints: vec![1, 2, 3],
             floats: vec![0.5],
             bools: vec![1],
@@ -215,7 +214,7 @@ pub(super) fn saved_effect() -> SavedEffect {
             vectors: vec![[1.0, 2.0, 3.0]],
             quaternions: vec![[0.0, 0.0, 0.0, 1.0]],
         },
-        data: paragon_assets::save::DataArrays {
+        data: DataArrays {
             ints: vec![7, 8],
             floats: vec![1.5, 2.5],
             bools: vec![0, 1],

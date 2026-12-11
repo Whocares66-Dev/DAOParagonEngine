@@ -4,32 +4,34 @@ use super::placed::placed_of;
 use crate::save::area::Trigger;
 use crate::save::savegame::{SavedObject, saved_objects::turn_of};
 use glam::Vec2;
-use paragon_assets::{
-    AreaSound,
-    save::{SavedSound, SavedTrigger},
-};
+use paragon_assets::AreaSound;
 use paragon_core::world::area as area_rules;
+use paragon_formats::save::{SavedSound, SavedTrigger};
+
+const IDENTITY: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 
 /// A trigger as a whole save keeps it: its kind by its class, its template and tag (a tag saved "" is the template's),
 /// its outline (each saved point, x, y and z, plus its place: `CCTrigger::LoadFromStruct` 0x0079A7E0) and its region's
 /// preset, sounds and music.
 pub(super) fn saved_trigger(s: &SavedTrigger) -> Trigger {
-    let (template, tag) = area_rules::names(&s.template, &s.tag);
-    let [x, y, _] = s.position;
+    let (template, tag) = area_rules::names(s.template.as_deref().unwrap_or(""), s.tag.as_deref().unwrap_or(""));
+    let pos = s.position.unwrap_or_default();
+    let [x, y, _] = pos;
     let geometry = s.geometry.clone();
-    let kind = area_rules::trigger_kind(s.trigger_type);
+    let class = s.trigger_class();
+    let kind = area_rules::trigger_kind(Some(class));
     Trigger {
         placed: placed_of(
             template,
             tag,
-            s.position,
-            turn_of(s.orientation),
-            s.active,
+            pos,
+            turn_of(s.orientation.unwrap_or(IDENTITY)),
+            s.active.unwrap_or(false),
             SavedObject::Trigger(Box::new(s.clone())),
         ),
         kind,
         // A save's without one reads 0 (0x00687B9D), as an older save of Paragon's, which kept none.
-        class: s.trigger_type.unwrap_or(0),
+        class,
         // A region's script is its event script, which the save's restore sets (`apply_saved`).
         script: String::new(),
         outline: geometry.iter().map(|p| Vec2::new(x + p[0], y + p[1])).collect(),
@@ -42,7 +44,7 @@ pub(super) fn saved_trigger(s: &SavedTrigger) -> Trigger {
         // 0x0079ab65` at 0x0079AB4B); a whole save makes a trigger only from a struct it holds, so there is none to
         // refuse here.
         sounds: if kind == area_rules::SOUNDS_REGION {
-            s.sounds.iter().map(|x| area_sound(x, Some(s.position))).collect()
+            s.sounds.iter().map(|x| area_sound(x, Some(pos))).collect()
         } else {
             Vec::new()
         },
@@ -64,11 +66,16 @@ pub(super) fn overlay_older_triggers(file: &mut Vec<Trigger>, saved: &[SavedTrig
         let at = t.placed.at.to_array();
         if let Some((i, s)) = saved.iter().enumerate().find(|&(i, s)| {
             !taken[i]
-                && s.position == at
-                && (s.template.eq_ignore_ascii_case(&t.placed.template) || s.tag.eq_ignore_ascii_case(&t.placed.tag))
+                && s.position.unwrap_or_default() == at
+                && (s
+                    .template
+                    .as_deref()
+                    .unwrap_or("")
+                    .eq_ignore_ascii_case(&t.placed.template)
+                    || s.tag.as_deref().unwrap_or("").eq_ignore_ascii_case(&t.placed.tag))
         }) {
             taken[i] = true;
-            t.placed.active = s.active;
+            t.placed.active = s.active.unwrap_or(false);
             t.placed.saved = Some(SavedObject::Trigger(Box::new(s.clone())));
             overlay_audio_trigger(t, s);
             true

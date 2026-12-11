@@ -1,13 +1,13 @@
 use super::{aoe_of, apply_area_state};
 use crate::save::savegame::SaveTree;
 use crate::save::test_support::saved_effect;
-use paragon_assets::save::SavedEffect;
-use paragon_assets::save::{SavedAoe, find_save};
+use paragon_assets::save::find_save;
 use paragon_core::game::combat::aoe::AoeData;
 use paragon_core::game::effects::DURATION_TEMPORARY;
 use paragon_core::scripting::value::OBJECT_INVALID;
 use paragon_core::world::World;
 use paragon_core::world::state::object::ObjectType;
+use paragon_formats::save::{SavedAoe, SavedEffect};
 
 /// An area with an area of effect at (1, 2, 3) facing 90, its script "plate" and tag "t", its own fields `a`:
 /// (world, area of effect).
@@ -46,10 +46,13 @@ fn save_to_struct_0x007e4c70_writes_the_objects_own_fields() {
     let (w, id) = aoe_world(AoeData::default());
     let (o, place) = (w.get(id).unwrap(), w.place(id).unwrap());
     let s = aoe_of(o, w.aoe(id), place, w.script_state(id).unwrap()).unwrap();
-    assert_eq!(s.id, id);
-    assert_eq!(s.position, [1.0, 2.0, 3.0]);
-    assert_eq!(s.orientation, place.saved_rotation(o, None).to_array());
-    assert_eq!((s.event_script.as_str(), s.tag.as_str()), ("plate", "t"));
+    assert_eq!(s.id, Some(id));
+    assert_eq!(s.position, Some([1.0, 2.0, 3.0]));
+    assert_eq!(s.orientation, Some(place.saved_rotation(o, None).to_array()));
+    assert_eq!(
+        (s.event_script.as_deref(), s.tag.as_deref()),
+        (Some("plate"), Some("t"))
+    );
 }
 
 /// `CCAreaOfEffectObject::SaveToStruct` (0x007E4C70) writes each of the area of effect's own fields as it stands,
@@ -61,57 +64,61 @@ fn save_to_struct_0x007e4c70_writes_each_field_as_it_stands() {
         (
             "16603 (`SetInt32` at 0x007E4C8C): the row, +0x4CC",
             |a| a.row = 10,
-            |s| s.row == 10,
+            |s| s.row == Some(10),
         ),
         (
             "16604 (`SetUInt8` at 0x007E4CA7): the shape byte, +0x483: S",
             |a| a.shape = b'S',
-            |s| s.shape == b'S',
+            |s| s.shape == Some(b'S'),
         ),
-        ("16604: the shape byte R", |a| a.shape = b'R', |s| s.shape == b'R'),
-        ("16604: the shape byte 0", |a| a.shape = 0, |s| s.shape == 0),
+        ("16604: the shape byte R", |a| a.shape = b'R', |s| s.shape == Some(b'R')),
+        ("16604: the shape byte 0", |a| a.shape = 0, |s| s.shape == Some(0)),
         (
             "16605-16607 (`SetFloat` at 0x007E4CBA, 0x007E4CCD, 0x007E4CE0): radius, width and length (+0x468, +0x46C, +0x470), each its own and unchanged",
             |a| (a.radius, a.width, a.length) = (0.25, 1.5, 2.75),
-            |s| (s.radius, s.width, s.length) == (0.25, 1.5, 2.75),
+            |s| (s.radius, s.width, s.length) == (Some(0.25), Some(1.5), Some(2.75)),
         ),
         (
             "16608 (`SetInt32` at 0x007E4CFB): the creator's id, +0x4AC",
             |a| a.creator = 7,
-            |s| s.creator == 7,
+            |s| s.creator == Some(7),
         ),
         (
             "16608: an invalid creator is -1 as an Int32",
             |a| a.creator = OBJECT_INVALID,
-            |s| s.creator == OBJECT_INVALID && s.creator as i32 == -1,
+            |s| s.creator == Some(OBJECT_INVALID) && s.creator.unwrap() as i32 == -1,
         ),
         (
             "16609 (`SetUInt32` at 0x007E4D16): the milliseconds left, +0x4B8, as the countdown left them",
             |a| (a.duration_ms, a.duration_type) = (70, DURATION_TEMPORARY),
-            |s| s.duration_ms == 70,
+            |s| s.duration_ms == Some(70),
         ),
         (
             "16610 (`SetUInt8` at 0x007E4D29): the duration type, +0x4BC",
             |a| a.duration_type = DURATION_TEMPORARY,
-            |s| s.duration_type == DURATION_TEMPORARY,
+            |s| s.duration_type == Some(DURATION_TEMPORARY),
         ),
         (
             "16611 (`SetUInt8` at 0x007E4D44): whether its placing at its owner is pending, +0x4C4: pending",
             |a| a.linked = true,
-            |s| s.linked,
+            |s| s.linked == Some(true),
         ),
-        ("16611: not pending", |a| a.linked = false, |s| !s.linked),
+        ("16611: not pending", |a| a.linked = false, |s| s.linked == Some(false)),
         (
             "16750 and 16751 (`SetInt32` at 0x007E4D57 and 0x007E4D6A): its ability (+0x4D4) and its flags (+0x4DC)",
             |a| (a.ability, a.flags) = (12, 5),
-            |s| (s.ability, s.flags) == (12, 5),
+            |s| (s.ability, s.flags) == (Some(12), Some(5)),
         ),
         (
             "16752 (`SetUInt8` at 0x007E4D95): whether it was applied at a location, +0x4A4: stationary",
             |a| a.stationary = true,
-            |s| s.stationary,
+            |s| s.stationary == Some(true),
         ),
-        ("16752: not stationary", |a| a.stationary = false, |s| !s.stationary),
+        (
+            "16752: not stationary",
+            |a| a.stationary = false,
+            |s| s.stationary == Some(false),
+        ),
     ];
     for (case, set, written) in rows {
         let mut data = AoeData::default();
@@ -149,22 +156,27 @@ fn the_party_wide_properties_come_from_the_heroes_record() {
         return;
     };
     let save = crate::savegame::open(&path).expect("save");
-    let saved = save
-        .hero
+    let save_hero = save.hero.as_ref().expect("hero");
+    let saved = save_hero
         .heroic_party_stats
         .iter()
         .find(|s| s.property == 1)
         .expect("index 1 (2001) in the hero's record");
-    assert_eq!(saved.base, 1589.0);
+    assert_eq!(saved.base, Some(1589.0));
     assert!(
-        save.party.pool.iter().all(|m| m.heroic_party_stats.is_empty()),
+        save.party
+            .as_ref()
+            .unwrap()
+            .pool
+            .iter()
+            .all(|m| m.heroic_party_stats.is_empty()),
         "no other record holds it"
     );
     let mut world = World::default();
-    for s in &save.hero.heroic_party_stats {
+    for s in &save_hero.heroic_party_stats {
         let saved = paragon_core::world::properties::property::SavedProperty {
             index: s.property,
-            base: s.base,
+            base: s.base.unwrap_or(0.0),
             ..Default::default()
         };
         paragon_core::world::properties::save::restore_party_property(&mut world, &saved);
@@ -180,11 +192,21 @@ fn the_party_wide_properties_come_from_the_heroes_record() {
     assert!(
         again
             .hero
+            .as_ref()
+            .unwrap()
             .heroic_party_stats
             .iter()
-            .any(|s| s.property == 1 && s.base == 1589.0)
+            .any(|s| s.property == 1 && s.base == Some(1589.0))
     );
-    assert!(again.party.pool.iter().all(|m| m.heroic_party_stats.is_empty()));
+    assert!(
+        again
+            .party
+            .as_ref()
+            .unwrap()
+            .pool
+            .iter()
+            .all(|m| m.heroic_party_stats.is_empty())
+    );
 }
 
 /// The saved effects `ids` with the priorities `priorities`, read back onto a new area as the load does it, the
@@ -195,7 +217,7 @@ fn read_effect_list(ids: &[i32], priorities: &[i32]) -> (World, u32) {
         .zip(priorities)
         .map(|(&id, &priority)| SavedEffect {
             id,
-            priority,
+            saved_priority: Some(priority),
             ..saved_effect()
         })
         .collect();

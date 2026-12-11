@@ -91,7 +91,7 @@ pub(super) struct ContentsEnv<'a> {
 
 /// Applies a saved object's state over `id` inside the install's data context.
 fn apply_saved_data(world: &mut paragon_core::world::World, install: &Arc<Index>, id: u32, saved: &SavedObject) {
-    with_install_data(world, install, |f| saved_objects::apply_saved(f, id, saved));
+    with_install_data(world, install, |f| saved_objects::apply_saved(f, id, saved, None));
 }
 
 /// Loads a template's script and declared locals when `file` exists.
@@ -148,7 +148,15 @@ pub(super) fn make_area_contents(
     };
     let mut finish = Vec::new();
     make_waypoints(world, env, &area.waypoints);
-    made.placeables = make_placeables(world, env, &area.placeables, models, drawn, &mut finish);
+    made.placeables = make_placeables(
+        world,
+        env,
+        &area.placeables,
+        models,
+        area.saved_file.as_ref(),
+        drawn,
+        &mut finish,
+    );
     make_triggers(world, env, &area.triggers, &mut made);
     info!("area {}: {} script triggers", area.tag, made.outlines.len());
     make_creatures(

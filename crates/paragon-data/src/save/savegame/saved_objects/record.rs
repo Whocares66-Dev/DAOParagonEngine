@@ -2,13 +2,13 @@
 
 use super::effect_of;
 use glam::Quat;
-use paragon_assets::save::{SavedEffect, SavedItem, Var, VarValue};
 use paragon_core::game::{
     Game,
     items::saved::{self, Holding},
 };
 use paragon_core::world::World;
 use paragon_core::world::state::script_variables::{Locals, SavedVar};
+use paragon_formats::save::{SavedEffect, SavedItem, Var, VarValue};
 
 pub fn turn_of(q: [f32; 4]) -> Quat {
     Quat::from_array(q).normalize()
@@ -52,33 +52,31 @@ pub fn item_of(i: &SavedItem) -> saved::SavedItem {
     let mut locals = Locals::default();
     set_vars(&mut locals, &i.vars);
     saved::SavedItem {
-        id: i.id,
-        resref: i.template.clone(),
-        tag: i.tag.clone(),
-        stack: i.stack,
-        droppable: i.droppable,
-        damaged: i.damaged,
-        irremovable: i.irremovable,
-        indestructible: i.indestructible,
-        stealable: i.stealable,
-        plot: i.plot,
+        id: i.id.unwrap_or(0),
+        resref: i.template.clone().unwrap_or_default(),
+        tag: i.tag.clone().unwrap_or_default(),
+        stack: i.stack.unwrap_or(1),
+        droppable: i.droppable.unwrap_or(false),
+        damaged: i.damaged.unwrap_or(false),
+        irremovable: i.irremovable.unwrap_or(false),
+        indestructible: i.indestructible.unwrap_or(false),
+        stealable: i.stealable.unwrap_or(false),
+        plot: i.plot.unwrap_or(false),
         // The save's schema declares SavegameItemMaterialType for every item (`CCItem::SaveSchema`), so the field is
-        // there in every item a save holds; the shim's 0 for an absent one would be a material of 0 all the same.
-        material: Some(i.material),
-        ability: i.ability,
-        value: i.cost,
-        // The shim gives the field as 0 where the save lacks it, so a 0 is taken as absent (no presence flag crosses
-        // it).
-        base_cost: (i.base_cost != 0).then_some(i.base_cost),
+        // there in every item a save holds; an absent one defaults to 0.
+        material: Some(i.material.unwrap_or(0)),
+        ability: i.ability.unwrap_or(0),
+        value: i.cost.unwrap_or(0),
+        base_cost: i.base_cost.filter(|&c| c != 0),
         subitems: i.subitems.clone(),
         locals,
         props: paragon_core::game::items::ItemProps {
             properties: i.properties.clone(),
             powers: i.powers.clone(),
             property_effects: i.property_effects.clone(),
-            crafting_recipe: i.crafting_recipe,
-            infinite: i.infinite,
-            stacking_group: i.position[1],
+            crafting_recipe: i.crafting_recipe.unwrap_or(0),
+            infinite: i.infinite.unwrap_or(false),
+            stacking_group: i.position.unwrap_or_default()[1],
         },
         // The item loader's base (0x00758340 -> 0x00698ED0) reads SavegameEffectList back (0x0079F220 -> 0x00A64B10):
         // the effects made with their saved ids and put in the record (0x00A64900), not applied (#318).

@@ -1,8 +1,8 @@
 //! The pending event queue and the stored times and script fields it can keep.
 
-use paragon_assets::save::{Save, SavedEvent, SavedScriptEvent};
 use paragon_core::world::World;
 use paragon_core::world::state::timer::DAY_MS;
+use paragon_formats::save::{Save, SavedEvent, SavedScriptEvent};
 
 /// The events waiting in the world's queue as the save keeps them: [`World::write_event_queue`]
 /// (`AIMaster::WriteEventQueue` 0x0064A9D0) put in the save's records, a script event's seven lists whole

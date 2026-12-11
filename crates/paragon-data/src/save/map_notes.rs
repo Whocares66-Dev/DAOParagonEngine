@@ -30,6 +30,20 @@ pub fn set_map_note(waypoint: Option<&mut Waypoint>, note: Option<paragon_assets
     }
 }
 
+/// Converts a saved waypoint's [`paragon_formats::save::SavedMapNote`] to the area's [`paragon_assets::MapNote`].
+pub fn to_area_map_note(note: &paragon_formats::save::SavedMapNote) -> paragon_assets::MapNote {
+    paragon_assets::MapNote {
+        enabled: note.enabled,
+        kind: note.kind as i32,
+        text: note.text.unwrap_or(NO_TEXT),
+    }
+}
+
+/// Sets a waypoint's map note from a save's [`paragon_formats::save::SavedMapNote`].
+pub fn set_saved_map_note(waypoint: Option<&mut Waypoint>, note: Option<&paragon_formats::save::SavedMapNote>) {
+    set_map_note(waypoint, note.map(to_area_map_note));
+}
+
 /// A waypoint's map note as its object holds it (SetMapPinState having changed the enabled state); none for one without
 /// a note and for anything not a waypoint (`waypoint` its waypoint part, core's `World::waypoint`).
 pub fn map_note_of(waypoint: Option<&Waypoint>) -> Option<paragon_assets::MapNote> {
@@ -38,5 +52,16 @@ pub fn map_note_of(waypoint: Option<&Waypoint>) -> Option<paragon_assets::MapNot
         enabled: n.enabled,
         kind: n.kind,
         text: n.text.map_or(NO_TEXT, |t| t as u32),
+    })
+}
+
+/// A waypoint's map note as a save keeps it.
+pub fn saved_map_note_of(waypoint: Option<&Waypoint>) -> Option<paragon_formats::save::SavedMapNote> {
+    let n = &waypoint?.map_note;
+    n.has.then(|| paragon_formats::save::SavedMapNote {
+        enabled: n.enabled,
+        kind: n.kind as u32,
+        text: n.text.map(|t| t as u32).filter(|&sr| sr != NO_TEXT),
+        text_string: String::new(),
     })
 }

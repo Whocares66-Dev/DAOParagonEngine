@@ -227,7 +227,7 @@ fn draw_area(
     let mut creatures = Vec::with_capacity(area.creatures.len());
     for (placed, look) in area.creatures.iter().zip(creature_looks) {
         // A saved creature already in the world (such as a party member) needs no duplicate drawing.
-        let skip = matches!(&placed.saved, Some(SavedObject::Creature(c)) if object_exists(c.id));
+        let skip = matches!(&placed.saved, Some(SavedObject::Creature(c)) if c.id.is_some_and(&object_exists));
         creatures.push((!skip).then(|| {
             let (entity, built) = d.draw_creature(placed, look.as_ref());
             drawn += built.drawn;

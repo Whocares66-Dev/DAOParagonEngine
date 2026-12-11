@@ -484,13 +484,15 @@ pub(crate) fn spawn_save_background_prep(
 ) -> bevy::tasks::Task<Result<crate::world::transition::PreparedAreaLoad, String>> {
     let install = world.resource::<crate::world::level::Install>().0.clone();
     let save = loaded.save.clone();
+    let raw = loaded.raw.clone();
     let detail = world.resource::<Interface>().graphics_detail_level;
     let collision_enabled = !crate::settings::Settings::in_world(world).no_ground;
     bevy::tasks::ComputeTaskPool::get_or_init(Default::default).spawn(async move {
         let mut area = Area::read(&install, &save.campaign.entry_area)?;
         // The creatures the graphics detail chooses (CCArea::ReadCreatureList 0x00683820, ClientOptions +0x4F0; #438).
         if let Some(saved) = save.area(&area.tag) {
-            overlay_area(&mut area, &saved, detail);
+            overlay_area(&mut area, saved, detail);
+            area.saved_file = raw;
         } else {
             area.select_creatures(detail);
         }
@@ -575,17 +577,26 @@ pub(crate) fn teardown_and_level_from_save(
         sent: false,
         held: false,
     });
-    let h = &save.hero;
-    let turn = hero_turn(h.orientation);
+    let h_pos = save.hero.as_ref().and_then(|h| h.position).unwrap_or([0.0; 3]);
+    let h_ori = save
+        .hero
+        .as_ref()
+        .and_then(|h| h.orientation)
+        .unwrap_or([0.0, 0.0, 0.0, 1.0]);
+    let turn = hero_turn(h_ori);
     world.insert_resource(crate::render::grade::AreaGradeSetting(grade));
     world.insert_resource(LevelName(area.layout.to_ascii_lowercase()));
     world.insert_resource(LevelBounds::default());
-    world.insert_resource(StartAt(Some(Vec2::new(h.position[0], h.position[1])), Some(turn)));
+    world.insert_resource(StartAt(Some(Vec2::new(h_pos[0], h_pos[1])), Some(turn)));
     // The game loaded is played through its explore camera, behind the hero (#180): a load into the level viewer's
     // free camera left it where the viewer had it, over the level's middle.
     world.resource_mut::<crate::camera::GameCamera>().set_on(true);
     world.insert_resource(AreaToShow(Some(area)));
-    world.insert_resource(SaveTree::of(save.clone()));
+    let tree = match loaded.raw.clone() {
+        Some(raw) => SaveTree::of_file(save.clone(), raw),
+        None => SaveTree::of(save.clone()),
+    };
+    world.insert_resource(tree);
     // The rows the hero and the pool were saved looping, played when each is drawn (#571); the last game's go with it.
     world.insert_resource(crate::scripting::performer::play_rows::LoopingRows::of_party(&save));
     // The list in memory goes with the game it was built for.
@@ -773,8 +784,8 @@ pub fn leave_areas(world: &mut World, areas: &[u32]) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::vector::ToCore;
-    use paragon_assets::save::Save;
     use paragon_core::world::ActiveHero;
+    use paragon_formats::save::Save;
     use std::sync::Arc;
 
     /// A new game's first transition leaves no area (the hero is in none): the save tree must still be there for the
@@ -846,13 +857,12 @@ mod tests {
         let hero = world.resource::<ActiveHero>().0;
         let level = world.spawn(crate::world::level::LevelRoot).id();
         let save = Save::from_parts(
-            paragon_assets::save::SavedCampaign {
+            paragon_formats::save::SavedCampaign {
                 entry_area: NO_SUCH_AREA.into(),
                 ..Default::default()
             },
             Default::default(),
             Default::default(),
-            Vec::new(),
             Vec::new(),
             0,
             0,
@@ -861,7 +871,7 @@ mod tests {
             name: "refused".into(),
             save: Arc::new(save),
             story: Default::default(),
-            base_das: None,
+            raw: None,
         })));
         load_routine(&mut world);
         assert_eq!(world.resource::<Objects>().iter().collect::<Vec<_>>(), objects);
@@ -924,7 +934,7 @@ mod tests {
         assert!(crate::movement::walkgrid::read_optional(b"NOT_A_GFF4").is_err());
 
         // A valid GFF4 file without PATHFIND_EXPORT/GRID_AREA (such as a gridless cinematic layout) is `Ok(None)`.
-        let valid_gff_without_grid = paragon_assets::save::blank().expect("blank gff4");
+        let valid_gff_without_grid = paragon_formats::save::blank();
         assert!(
             crate::movement::walkgrid::read_optional(&valid_gff_without_grid)
                 .expect("valid GFF4 without walk grid should be Ok(None)")
@@ -968,13 +978,12 @@ mod tests {
         rules::rules_into(&mut world, paragon_core::world::World::default());
         let level = world.spawn(crate::world::level::LevelRoot).id();
         let save = Save::from_parts(
-            paragon_assets::save::SavedCampaign {
+            paragon_formats::save::SavedCampaign {
                 entry_area: "lot100ar_lothering".into(),
                 ..Default::default()
             },
             Default::default(),
             Default::default(),
-            Vec::new(),
             Vec::new(),
             0,
             0,
@@ -986,7 +995,7 @@ mod tests {
             name: "corrupt_grid".into(),
             save: Arc::new(save),
             story: Default::default(),
-            base_das: None,
+            raw: None,
         })));
         load_routine(&mut world);
 

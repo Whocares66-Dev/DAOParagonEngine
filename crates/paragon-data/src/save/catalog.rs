@@ -82,7 +82,7 @@ struct ScannedSlot {
     at: u64,
 }
 
-fn read_slot_meta(das: &Path) -> paragon_assets::save::Meta {
+fn read_slot_meta(das: &Path) -> paragon_formats::save::Meta {
     let met = PathBuf::from(format!("{}.met", das.display()));
     // A folder with a `.das` is listed whether or not its `.met` reads: with empty metadata then, and dated by
     // the `.das`'s own write time (`GatherSaves` 0x006D0A50, `AddSaveFileInfo` called at 0x006D0F2C regardless).

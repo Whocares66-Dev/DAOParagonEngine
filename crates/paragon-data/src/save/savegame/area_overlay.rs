@@ -14,7 +14,7 @@ pub use aoe::{aoe_of, restore_aoe};
 
 use crate::save::area::Area;
 use crate::save::savegame::saved_objects::{apply_effects, apply_script_state};
-use paragon_assets::save::{SavedEffect, Var};
+use paragon_formats::save::{SavedArea, SavedEffect, Var};
 use triggers::{area_sound, overlay_older_triggers, saved_trigger};
 
 /// The area the save was made in, read from the install and made the area the save left. With a saved struct the
@@ -39,7 +39,7 @@ use triggers::{area_sound, overlay_older_triggers, saved_trigger};
 /// from adf4a692 its sound objects and its regions' audio: the file's triggers are kept where the save kept them, with
 /// their audio laid over, so that one destroyed is not made again here either (`overlay_older_triggers`); its sound objects
 /// where it has some.
-pub fn overlay_area(area: &mut Area, saved: &paragon_assets::save::SavedArea, detail: i32) {
+pub fn overlay_area(area: &mut Area, saved: &SavedArea, detail: i32) {
     let sel = paragon_core::world::area_index::CreatureSelection::of(detail, Some(saved.min_creature_importance));
     area.saved_id = Some(saved.id);
     area.min_importance = Some(sel.area_min);

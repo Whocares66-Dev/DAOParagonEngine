@@ -427,13 +427,13 @@ fn emitter_app(install: Arc<Index>, controlled: bool) -> (App, Entity) {
         Transform::from_translation(crate::coords::to_bevy(Vec3::new(10.0, 20.0, 0.0))),
     );
     // The reverb region as a whole save gives it (class 3, its points less its place at (10, 20)).
-    let saved = paragon_assets::save::SavedArea {
+    let saved = paragon_formats::save::SavedArea {
         whole: true,
-        triggers: vec![paragon_assets::save::SavedTrigger {
-            tag: "reverb_region".into(),
-            position: [10.0, 20.0, 0.0],
-            orientation: [0.0, 0.0, 0.0, 1.0],
-            active: true,
+        triggers: vec![paragon_formats::save::SavedTrigger {
+            tag: Some("reverb_region".into()),
+            position: Some([10.0, 20.0, 0.0]),
+            orientation: Some([0.0, 0.0, 0.0, 1.0]),
+            active: Some(true),
             trigger_type: Some(paragon_core::audio::reverb_regions::TRIGGER_AUDIO_REVERB),
             geometry: vec![[-5.0, -5.0, 0.0], [5.0, -5.0, 0.0], [5.0, 5.0, 0.0], [-5.0, 5.0, 0.0]],
             reverb: Some("cave".into()),

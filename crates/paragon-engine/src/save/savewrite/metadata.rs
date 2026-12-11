@@ -1,7 +1,7 @@
 use bevy::ecs::world::World;
-use paragon_assets::save::{Meta, Save};
 use paragon_core::world::World as RulesWorld;
 use paragon_core::world::area_list::ModuleLists;
+use paragon_formats::save::{Meta, Save};
 
 pub(super) fn prepare(world: &World, save: &mut Save) -> Meta {
     let current = current_module(world);

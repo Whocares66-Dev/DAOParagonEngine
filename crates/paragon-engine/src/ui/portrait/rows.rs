@@ -50,7 +50,7 @@ pub(super) fn row_of(
     tag: &str,
     appearance: i32,
     original: i32,
-    record: Option<paragon_assets::save::SavedPortrait>,
+    record: Option<paragon_formats::save::SavedPortrait>,
 ) -> Pose {
     let rows = install.worksheet_rows(PORTRAITS_TABLE).unwrap_or_default();
     Pose::of_rows(
@@ -81,8 +81,8 @@ mod tests {
     #[test]
     fn the_move_left_right_slider_reads_the_record_not_the_camera() {
         for h in [0.007, 0.0, -0.02, 65505.0] {
-            let record = paragon_assets::save::SavedPortrait {
-                position_h: h,
+            let record = paragon_formats::save::SavedPortrait {
+                position_h: Some(h),
                 ..Default::default()
             };
             let mut pose = Pose::DEFAULT;
@@ -97,8 +97,8 @@ mod tests {
     #[test]
     fn the_move_up_down_slider_reads_the_record_as_stored() {
         for v in [0.038, 0.0, -0.02, 65505.0] {
-            let record = paragon_assets::save::SavedPortrait {
-                position_v: v,
+            let record = paragon_formats::save::SavedPortrait {
+                position_v: Some(v),
                 ..Default::default()
             };
             let mut pose = Pose::DEFAULT;
@@ -112,14 +112,14 @@ mod tests {
     /// times -1.0 (0x007F499E-0x007F4A14), in PlaceCamera's order.
     #[test]
     fn the_record_camera_turns_the_sideways_move_round() {
-        let r = paragon_assets::save::SavedPortrait {
-            pitch: 1.0,
-            yaw: 2.0,
-            tint: 3.0,
-            expression: 4.0,
-            distance: 5.0,
-            position_h: 6.0,
-            position_v: 7.0,
+        let r = paragon_formats::save::SavedPortrait {
+            pitch: Some(1.0),
+            yaw: Some(2.0),
+            tint: Some(3.0),
+            expression: Some(4.0),
+            distance: Some(5.0),
+            position_h: Some(6.0),
+            position_v: Some(7.0),
         };
         assert_eq!(record_camera(&r), (1.0, 2.0, 5.0, 7.0, -6.0));
     }

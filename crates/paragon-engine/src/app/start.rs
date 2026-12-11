@@ -188,8 +188,9 @@ pub(super) fn read_area(
     };
     // The creatures the graphics detail chooses (VideoOptions.GraphicsDetailLevel, ClientOptions +0x4F0; #438).
     let detail = render::shadow::graphics_detail_from(settings.options_file.as_deref());
-    if let Some(saved) = loaded.and_then(|l| l.save.area(&area.tag)) {
-        save::savegame::area_overlay::overlay_area(&mut area, &saved, detail);
+    if let Some((saved, raw)) = loaded.and_then(|l| l.save.area(&area.tag).map(|s| (s, l.raw.clone()))) {
+        save::savegame::area_overlay::overlay_area(&mut area, saved, detail);
+        area.saved_file = raw;
     } else {
         area.select_creatures(detail);
     }

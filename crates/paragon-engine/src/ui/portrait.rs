@@ -79,8 +79,15 @@ pub use paragon_plugin::gui::PortraitNames;
 
 /// The camera Render (0x007F46E0) gives PlaceCamera from a creature's record (0x007F499E-0x007F4A14): (pitch +0x58,
 /// turn +0x5C, distance +0x60, up / down +0x68, left / right +0x64 times -1.0, the double at 0x00AF0E48).
-pub(crate) fn record_camera(r: &paragon_assets::save::SavedPortrait) -> (f32, f32, f32, f32, f32) {
-    (r.pitch, r.yaw, r.distance, r.position_v, -r.position_h)
+pub(crate) fn record_camera(r: &paragon_formats::save::SavedPortrait) -> (f32, f32, f32, f32, f32) {
+    use paragon_core::gui::portrait::UNSET;
+    (
+        r.pitch.unwrap_or(UNSET),
+        r.yaw.unwrap_or(UNSET),
+        r.distance.unwrap_or(UNSET),
+        r.position_v.unwrap_or(UNSET),
+        r.position_h.map_or(UNSET, |h| -h),
+    )
 }
 
 /// Where the paperdoll's camera and its light go for a figure (paperdoll.rs, which frames it from it): the direction

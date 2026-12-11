@@ -26,7 +26,7 @@ pub(super) fn loaded_name(world: &World) -> Option<&str> {
 pub(super) fn loaded_base_bytes(world: &World) -> Option<&[u8]> {
     world
         .get_resource::<crate::save::savegame::LoadedGame>()
-        .and_then(|l| l.base_das.as_deref())
+        .and_then(|l| l.raw.as_ref().map(|r| r.bytes.as_ref()))
 }
 
 /// The running game's assigned hero folder name, if any: `HeroFolder` once assigned (by saving or hero import),

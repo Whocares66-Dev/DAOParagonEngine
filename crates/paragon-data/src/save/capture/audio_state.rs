@@ -1,5 +1,5 @@
 use glam::Vec3;
-use paragon_assets::save::{SavedArea, SavedMusic, SavedSound, SavedTrigger};
+use paragon_formats::save::{SavedArea, SavedMusic, SavedSound, SavedTrigger};
 pub type AmbienceSnapshot = (
     Vec<paragon_assets::AreaSound>,
     Vec<(usize, Vec<paragon_assets::AreaSound>)>,
@@ -11,7 +11,6 @@ pub type AmbienceSnapshot = (
 /// laid over from the host and the area's sound objects in the script world.
 pub fn keep_audio(saved: &mut SavedArea, before: &SavedArea) {
     saved.sound_objects.clone_from(&before.sound_objects);
-    saved.sounds = saved.sound_objects.len();
     for t in &mut saved.triggers {
         if let Some(b) = before.triggers.iter().find(|b| b.id == t.id) {
             t.kind.clone_from(&b.kind);
@@ -139,18 +138,18 @@ impl AudioNow {
                                     t.music.exit_delay_ms,
                                 );
                                 SavedMusic {
-                                    enter_state: m.enter_state,
-                                    exit_state: m.exit_state,
-                                    enter_delay_s: m.enter_delay_s,
-                                    exit_delay_s: m.exit_delay_s,
+                                    enter_state: Some(m.enter_state),
+                                    exit_state: Some(m.exit_state),
+                                    enter_delay_s: Some(m.enter_delay_s),
+                                    exit_delay_s: Some(m.exit_delay_s),
                                 }
                             })
                         },
                         |(_, m)| SavedMusic {
-                            enter_state: m.enter_state,
-                            exit_state: m.exit_state,
-                            enter_delay_s: m.enter_delay_s,
-                            exit_delay_s: m.exit_delay_s,
+                            enter_state: Some(m.enter_state),
+                            exit_state: Some(m.exit_state),
+                            enter_delay_s: Some(m.enter_delay_s),
+                            exit_delay_s: Some(m.exit_delay_s),
                         },
                     )
                 });
@@ -184,7 +183,6 @@ impl AudioNow {
             return;
         }
         if let Some(sounds) = self.sounds.as_ref().or(saved.whole.then_some(&self.own_sounds)) {
-            saved.sounds = sounds.len();
             saved.sound_objects.clone_from(sounds);
         }
         for t in &self.triggers {
@@ -193,8 +191,16 @@ impl AudioNow {
                 .triggers
                 .iter()
                 .enumerate()
-                .filter(|(_, s)| s.tag.eq_ignore_ascii_case(&t.tag) || s.template.eq_ignore_ascii_case(&t.template))
-                .map(|(i, s)| (i, Vec3::from_array(s.position).distance(Vec3::from_array(t.at))))
+                .filter(|(_, s)| {
+                    s.tag.as_deref().unwrap_or("").eq_ignore_ascii_case(&t.tag)
+                        || s.template.as_deref().unwrap_or("").eq_ignore_ascii_case(&t.template)
+                })
+                .map(|(i, s)| {
+                    (
+                        i,
+                        Vec3::from_array(s.position.unwrap_or_default()).distance(Vec3::from_array(t.at)),
+                    )
+                })
                 .filter(|(_, d)| *d < 1.0)
                 .min_by(|a, b| a.1.total_cmp(&b.1))
                 .map(|(i, _)| i);
@@ -204,12 +210,12 @@ impl AudioNow {
                 // (a new game): else the file's own record of it stays as it is.
                 None if t.kind != 5 && (t.saved_id.is_some() || self.unsaved) => {
                     saved.triggers.push(SavedTrigger {
-                        id: t.saved_id.unwrap_or(0),
-                        template: t.template.clone(),
-                        tag: t.tag.clone(),
-                        position: t.at,
-                        orientation: t.turn,
-                        active: t.active,
+                        id: Some(t.saved_id.unwrap_or(0)),
+                        template: Some(t.template.clone()),
+                        tag: Some(t.tag.clone()),
+                        position: Some(t.at),
+                        orientation: Some(t.turn),
+                        active: Some(t.active),
                         geometry: t.geometry.clone(),
                         ..SavedTrigger::default()
                     });
@@ -258,10 +264,10 @@ mod tests {
             id: 9,
             whole: true,
             triggers: vec![SavedTrigger {
-                id: 0x7F00_0002,
+                id: Some(0x7F00_0002),
                 kind: "TRGR".into(),
-                tag: "music_region".into(),
-                position: [30.0, 10.0, 0.0],
+                tag: Some("music_region".into()),
+                position: Some([30.0, 10.0, 0.0]),
                 ..Default::default()
             }],
             ..Default::default()
@@ -275,7 +281,7 @@ mod tests {
         let saved = from_das.area("tst100ar_audio").expect("das area");
         let mut again = audio_area();
         again.triggers.iter_mut().for_each(|t| t.reverb.clear());
-        savegame::area_overlay::overlay_area(&mut again, &saved, 1);
+        savegame::area_overlay::overlay_area(&mut again, saved, 1);
         let sounds_region = again
             .triggers
             .iter()
@@ -289,7 +295,10 @@ mod tests {
         assert_eq!(sounds_region.reverb, "cave");
         assert_eq!(sounds_region.sounds.len(), 1);
         let music = music_region.saved_music.expect("the music region's states");
-        assert_eq!((music.enter_state, music.exit_state, music.enter_delay_s), (3, 1, 0.5));
+        assert_eq!(
+            (music.enter_state, music.exit_state, music.enter_delay_s),
+            (Some(3), Some(1), Some(0.5))
+        );
         assert!(!again.sounds[0].active, "the object a script switched off stays off");
     }
 
@@ -350,7 +359,7 @@ mod tests {
         let region = saved_sounds_region(vec![s]);
         assert_eq!(
             region.sounds,
-            [paragon_assets::save::SavedSound {
+            [paragon_formats::save::SavedSound {
                 id: 7,
                 tag: "drip".into(),
                 event: "amb/cave/drip".into(),
@@ -399,12 +408,12 @@ mod tests {
         let triggers = saved_reverb_region("cave", Vec::new());
         let t = triggers
             .iter()
-            .find(|t| t.tag == "sounds_region")
+            .find(|t| t.tag.as_deref() == Some("sounds_region"))
             .expect("the reverb region is saved");
         assert_eq!(t.kind, "TRAR");
-        assert_eq!(t.position, [10.0, 10.0, 0.0]);
-        assert_eq!(t.orientation, [0.0, 0.0, 0.0, 1.0]);
-        assert!(!t.active);
+        assert_eq!(t.position, Some([10.0, 10.0, 0.0]));
+        assert_eq!(t.orientation, Some([0.0, 0.0, 0.0, 1.0]));
+        assert_eq!(t.active, Some(false));
         assert_eq!(t.geometry, [[0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [0.0, 4.0, 0.0]]);
         assert_eq!(t.reverb.as_deref(), Some("cave"));
     }
@@ -414,12 +423,12 @@ mod tests {
     #[test]
     fn a_reverb_regions_current_preset_is_written_over_its_trigger_struct() {
         let before = SavedTrigger {
-            id: 0x7F00_0001,
+            id: Some(0x7F00_0001),
             kind: "TRGR".into(),
-            tag: "sounds_region".into(),
-            position: [10.0, 10.0, 0.0],
-            event_script: "trg_region".into(),
-            active: true,
+            tag: Some("sounds_region".into()),
+            position: Some([10.0, 10.0, 0.0]),
+            event_script: Some("trg_region".into()),
+            active: Some(true),
             reverb: Some("cave".into()),
             ..Default::default()
         };
@@ -427,8 +436,8 @@ mod tests {
         assert_eq!(triggers.len(), 1, "the region is the trigger already saved");
         let t = &triggers[0];
         assert_eq!(
-            (t.id, t.event_script.as_str(), t.active),
-            (0x7F00_0001, "trg_region", true)
+            (t.id, t.event_script.as_deref(), t.active),
+            (Some(0x7F00_0001), Some("trg_region"), Some(true))
         );
         assert_eq!(t.kind, "TRAR");
         assert_eq!(t.reverb.as_deref(), Some("hall"));
@@ -453,10 +462,10 @@ mod tests {
     fn a_sounds_region_saves_a_triggers_fields_and_its_preset() {
         let region = saved_sounds_region(Vec::new());
         assert_eq!(region.kind, "TRAV");
-        assert_eq!(region.tag, "sounds_region");
-        assert_eq!(region.position, [10.0, 10.0, 0.0]);
-        assert_eq!(region.orientation, [0.0, 0.0, 0.0, 1.0]);
-        assert!(region.active);
+        assert_eq!(region.tag.as_deref(), Some("sounds_region"));
+        assert_eq!(region.position, Some([10.0, 10.0, 0.0]));
+        assert_eq!(region.orientation, Some([0.0, 0.0, 0.0, 1.0]));
+        assert_eq!(region.active, Some(true));
         assert_eq!(region.reverb.as_deref(), Some("cave"));
     }
 
@@ -480,12 +489,12 @@ mod tests {
         let saved = SavedArea {
             tag: "tst100ar_audio".into(),
             triggers: vec![SavedTrigger {
-                id: 0x7F00_0001,
+                id: Some(0x7F00_0001),
                 kind: "TRGR".into(),
-                tag: "sounds_region".into(),
-                position: [10.0, 10.0, 0.0],
-                event_script: "trg_region".into(),
-                active: true,
+                tag: Some("sounds_region".into()),
+                position: Some([10.0, 10.0, 0.0]),
+                event_script: Some("trg_region".into()),
+                active: Some(true),
                 ..Default::default()
             }],
             ..Default::default()
@@ -493,7 +502,10 @@ mod tests {
         let saved = laid_over(area, saved);
         assert_eq!(saved.triggers.len(), 1, "one struct for the region");
         let t = &saved.triggers[0];
-        assert_eq!((t.id, t.event_script.as_str()), (0x7F00_0001, "trg_region"));
+        assert_eq!(
+            (t.id, t.event_script.as_deref()),
+            (Some(0x7F00_0001), Some("trg_region"))
+        );
         assert_eq!(t.kind, "TRAV");
         assert_eq!(t.reverb.as_deref(), Some("cave"));
         let tags: Vec<&str> = t.sounds.iter().map(|s| s.tag.as_str()).collect();

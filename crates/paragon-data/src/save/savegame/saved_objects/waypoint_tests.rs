@@ -9,23 +9,24 @@ fn waypoint_loaded(saved: SavedWaypoint) -> (World, u32) {
     let id = paragon_core::world::area::add_waypoint(
         &mut world,
         area,
-        Some(saved.id),
-        &saved.tag,
+        saved.id,
+        saved.tag.as_deref().unwrap_or(""),
         "",
-        paragon_core::math::Vec3::from_array(saved.position),
-        saved.active,
+        paragon_core::math::Vec3::from_array(saved.position.unwrap_or([0.0; 3])),
+        saved.active.unwrap_or(false),
         paragon_core::math::Quat::IDENTITY,
     );
-    crate::save::map_notes::set_map_note(world.waypoint_mut(id), saved.map_note);
-    apply_saved(&mut functions(&mut world), id, &SavedObject::Waypoint(saved));
+    crate::save::map_notes::set_saved_map_note(world.waypoint_mut(id), saved.map_note.as_ref());
+    apply_saved(&mut functions(&mut world), id, &SavedObject::Waypoint(saved), None);
     (world, id)
 }
 
-fn note(enabled: bool) -> paragon_assets::MapNote {
-    paragon_assets::MapNote {
+fn note(enabled: bool) -> paragon_formats::save::SavedMapNote {
+    paragon_formats::save::SavedMapNote {
         enabled,
         kind: 4,
-        text: 1234,
+        text: Some(1234),
+        text_string: String::new(),
     }
 }
 
@@ -34,9 +35,9 @@ fn note(enabled: bool) -> paragon_assets::MapNote {
 #[test]
 fn load_0x007c4520_a_saved_map_note_is_the_waypoints() {
     let (world, id) = waypoint_loaded(SavedWaypoint {
-        id: 300,
-        tag: "wp".into(),
-        active: true,
+        id: Some(300),
+        tag: Some("wp".into()),
+        active: Some(true),
         map_note: Some(note(true)),
         ..Default::default()
     });
@@ -48,15 +49,15 @@ fn load_0x007c4520_a_saved_map_note_is_the_waypoints() {
 #[test]
 fn load_0x007c4520_a_note_saved_disabled_stays_disabled() {
     let (world, id) = waypoint_loaded(SavedWaypoint {
-        id: 300,
-        tag: "wp".into(),
+        id: Some(300),
+        tag: Some("wp".into()),
         map_note: Some(note(false)),
         ..Default::default()
     });
     let n = &world.waypoint(id).unwrap().map_note;
     assert_eq!((n.has, n.enabled), (true, false));
     assert_eq!(
-        crate::save::map_notes::map_note_of(world.waypoint(id)),
+        crate::save::map_notes::saved_map_note_of(world.waypoint(id)),
         Some(note(false))
     );
 }
@@ -65,12 +66,12 @@ fn load_0x007c4520_a_note_saved_disabled_stays_disabled() {
 #[test]
 fn load_0x007c4520_no_map_note_leaves_none() {
     let (world, id) = waypoint_loaded(SavedWaypoint {
-        id: 300,
-        tag: "wp".into(),
+        id: Some(300),
+        tag: Some("wp".into()),
         map_note: None,
         ..Default::default()
     });
-    assert_eq!(crate::save::map_notes::map_note_of(world.waypoint(id)), None);
+    assert_eq!(crate::save::map_notes::saved_map_note_of(world.waypoint(id)), None);
     assert_eq!(
         world.waypoint(id).unwrap().map_note,
         paragon_core::world::objects::waypoint::MapNote::default(),
@@ -83,23 +84,23 @@ fn load_0x007c4520_no_map_note_leaves_none() {
 #[test]
 fn load_0x007c4520_a_note_comes_back_as_it_was_left() {
     let (mut world, id) = waypoint_loaded(SavedWaypoint {
-        id: 300,
-        tag: "wp".into(),
+        id: Some(300),
+        tag: Some("wp".into()),
         map_note: Some(note(true)),
         ..Default::default()
     });
     // SetMapPinState's change of the enabled flag (+0x444).
     world.waypoint_mut(id).unwrap().map_note.enabled = false;
-    let kept = crate::save::map_notes::map_note_of(world.waypoint(id));
+    let kept = crate::save::map_notes::saved_map_note_of(world.waypoint(id));
     assert_eq!(kept, Some(note(false)));
     let (world, id) = waypoint_loaded(SavedWaypoint {
-        id: 300,
-        tag: "wp".into(),
+        id: Some(300),
+        tag: Some("wp".into()),
         map_note: kept,
         ..Default::default()
     });
     assert_eq!(
-        crate::save::map_notes::map_note_of(world.waypoint(id)),
+        crate::save::map_notes::saved_map_note_of(world.waypoint(id)),
         Some(note(false))
     );
 }
@@ -109,8 +110,8 @@ fn load_0x007c4520_a_note_comes_back_as_it_was_left() {
 fn load_0x007c4520_the_waypoint_is_found_by_its_tag() {
     for map_note in [None, Some(note(true))] {
         let (world, id) = waypoint_loaded(SavedWaypoint {
-            id: 300,
-            tag: "wp_dest".into(),
+            id: Some(300),
+            tag: Some("wp_dest".into()),
             map_note,
             ..Default::default()
         });

@@ -1,6 +1,6 @@
-use paragon_assets::save::{Save, SavedCreature};
 use paragon_core::game::combat::CreatureData;
 use paragon_core::world::state::object_table::Objects;
+use paragon_formats::save::{Save, SavedArea, SavedCreature};
 
 /// Each live creature's looping animation as a save writes it (SavegameObjectLoopingAnimation, `CCObject::SaveToStruct`
 /// 0x00697EE0, 0x00697FB2 to 0x00697FF2: its animation base's next row, +0x140), by object, as core's
@@ -30,20 +30,26 @@ impl LoopingNow {
 
     /// A creature's record given its row, where it is a creature of the world.
     pub fn apply(&self, c: &mut SavedCreature) {
-        if let Some(&row) = self.0.get(&c.id) {
+        if let Some(id) = c.id
+            && let Some(&row) = self.0.get(&id)
+        {
             c.looping_animation = Some(row as u32);
         }
     }
 
     /// Each creature of an area's record given its row.
-    pub fn apply_area(&self, area: &mut paragon_assets::save::SavedArea) {
+    pub fn apply_area(&self, area: &mut SavedArea) {
         area.creatures.iter_mut().for_each(|c| self.apply(c));
     }
 
     /// The hero's, the pool's and every area's creatures given their rows.
     pub fn apply_save(&self, save: &mut Save) {
-        self.apply(&mut save.hero);
-        save.party.pool.iter_mut().for_each(|c| self.apply(c));
+        if let Some(hero) = &mut save.hero {
+            self.apply(hero);
+        }
+        if let Some(party) = &mut save.party {
+            party.pool.iter_mut().for_each(|c| self.apply(c));
+        }
         save.areas.iter_mut().for_each(|a| self.apply_area(a));
     }
 }

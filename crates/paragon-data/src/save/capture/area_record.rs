@@ -4,9 +4,9 @@ use crate::save::capture::object_records::{
     creature_of, effects_of, is_active, object_pose, placeable_of, script_variable_table_write_to_save, store_of,
 };
 use crate::save::savecommand::Live;
-use paragon_assets::save::{SavedArea, SavedTrigger, SavedWaypoint};
 use paragon_core::world::World;
 use paragon_core::world::state::object::ObjectType;
+use paragon_formats::save::{SavedArea, SavedTrigger, SavedWaypoint};
 
 /// The area object's saved struct: what the script world holds in it, and from `fixtures` what its load made that the
 /// script world does not hold (the triggers' classes and points). The struct holds every list of the area (`whole`), as
@@ -73,14 +73,14 @@ pub fn area_of(world: &World, area: u32, fixtures: &crate::save::area::Fixtures,
                     commands,
                     current_command,
                     current_subactions,
-                    id,
+                    id: Some(id),
                     kind: paragon_core::world::area::trigger_save_label(trigger_type).to_string(),
-                    template: o.resref.clone(),
-                    tag: o.tag.clone(),
-                    position,
-                    orientation,
-                    active: is_active(world, id),
-                    event_script: state.script.clone(),
+                    template: Some(o.resref.clone()),
+                    tag: Some(o.tag.clone()),
+                    position: Some(position),
+                    orientation: Some(orientation),
+                    active: Some(is_active(world, id)),
+                    event_script: Some(state.script.clone()),
                     // Each point less the trigger's place, x, y and z, as the engine's writer keeps it (0x00799E10).
                     geometry: shape.map_or_default(|s| s.geometry.clone()),
                     vars: script_variable_table_write_to_save(&state.locals),
@@ -102,12 +102,12 @@ pub fn area_of(world: &World, area: u32, fixtures: &crate::save::area::Fixtures,
             ObjectType::Waypoint => {
                 let (position, orientation) = object_pose(world, id, o, place);
                 out.waypoints.push(SavedWaypoint {
-                    id,
-                    tag: o.tag.clone(),
-                    position,
-                    orientation,
-                    active: is_active(world, id),
-                    map_note: crate::save::map_notes::map_note_of(world.waypoint(id)),
+                    id: Some(id),
+                    tag: Some(o.tag.clone()),
+                    position: Some(position),
+                    orientation: Some(orientation),
+                    active: Some(is_active(world, id)),
+                    map_note: crate::save::map_notes::saved_map_note_of(world.waypoint(id)),
                 });
             }
             _ => {}
@@ -141,7 +141,7 @@ mod tests {
         );
         assert_eq!(
             saved.creatures.iter().map(|c| c.id).collect::<Vec<_>>(),
-            [second, first]
+            [Some(second), Some(first)]
         );
         world.set_min_importance(area, FIXTURE_MIN);
         let saved = area_of(&world, area, &fixtures, &|_, _| None).unwrap();
@@ -184,7 +184,7 @@ mod tests {
         let saved = area_of(&world, area, &Default::default(), &|_, _| None).unwrap();
         assert_eq!(
             saved.creatures.iter().map(|c| c.id).collect::<Vec<_>>(),
-            [follower, stranger]
+            [Some(follower), Some(stranger)]
         );
     }
 
@@ -206,9 +206,15 @@ mod tests {
         let waypoint = world.add(ObjectType::Waypoint, "w", "tst_w", area, at(3.0));
         world.add(ObjectType::Placeable, "elsewhere", "tst_p", other, at(4.0));
         let saved = area_of(&world, area, &Default::default(), &|_, _| None).unwrap();
-        assert_eq!(saved.placeables.iter().map(|p| p.id).collect::<Vec<_>>(), [placeable]);
-        assert_eq!(saved.triggers.iter().map(|t| t.id).collect::<Vec<_>>(), [trigger]);
-        assert_eq!(saved.waypoints.iter().map(|w| w.id).collect::<Vec<_>>(), [waypoint]);
+        assert_eq!(
+            saved.placeables.iter().map(|p| p.id).collect::<Vec<_>>(),
+            [Some(placeable)]
+        );
+        assert_eq!(saved.triggers.iter().map(|t| t.id).collect::<Vec<_>>(), [Some(trigger)]);
+        assert_eq!(
+            saved.waypoints.iter().map(|w| w.id).collect::<Vec<_>>(),
+            [Some(waypoint)]
+        );
         assert!(saved.creatures.is_empty());
     }
 
@@ -265,11 +271,11 @@ mod tests {
         let trigger = world.add(ObjectType::Trigger, "trp_1", "trg_trap", area, Vec3::ZERO);
 
         let loaded_trap = SavedTrigger {
-            id: trigger,
+            id: Some(trigger),
             kind: "TRTP".into(),
-            template: "trg_trap".into(),
-            tag: "trp_1".into(),
-            active: true,
+            template: Some("trg_trap".into()),
+            tag: Some("trp_1".into()),
+            active: Some(true),
             trigger_type: Some(2),
             detect_check: Some(30),
             disarm_check: Some(45),
@@ -279,6 +285,7 @@ mod tests {
             &mut functions(&mut world),
             trigger,
             &SavedObject::Trigger(Box::new(loaded_trap)),
+            None,
         );
         let checks = |w: &World, id: u32| match &w.trigger(id).unwrap().class {
             TriggerClass::Trap(t) => (t.checks.detection, t.checks.disarm),
@@ -288,7 +295,7 @@ mod tests {
 
         // Absent checks (`None`) preserve the live/template values.
         let without_checks = SavedTrigger {
-            id: trigger,
+            id: Some(trigger),
             kind: "TRTP".into(),
             trigger_type: Some(2),
             detect_check: None,
@@ -299,12 +306,13 @@ mod tests {
             &mut functions(&mut world),
             trigger,
             &SavedObject::Trigger(Box::new(without_checks)),
+            None,
         );
         assert_eq!(checks(&world, trigger), (30, 45));
 
         // Explicit `Some(0)` overwrites non-zero checks.
         let zeroed = SavedTrigger {
-            id: trigger,
+            id: Some(trigger),
             kind: "TRTP".into(),
             trigger_type: Some(2),
             detect_check: Some(0),
@@ -315,6 +323,7 @@ mod tests {
             &mut functions(&mut world),
             trigger,
             &SavedObject::Trigger(Box::new(zeroed)),
+            None,
         );
         assert_eq!(checks(&world, trigger), (0, 0));
 
@@ -337,7 +346,7 @@ mod tests {
         let mut save = hero_save();
         save.areas.push(captured_area);
 
-        let verify_reload = |reloaded: &paragon_assets::save::Save, label: &str| {
+        let verify_reload = |reloaded: &paragon_formats::save::Save, label: &str| {
             let area_saved = reloaded.area("tst_area").expect(label);
             let trig_saved = &area_saved.triggers[0];
             assert_eq!((trig_saved.detect_check, trig_saved.disarm_check), (Some(37), Some(51)));
@@ -347,6 +356,7 @@ mod tests {
                 &mut functions(&mut fresh),
                 fresh_id,
                 &SavedObject::Trigger(Box::new(trig_saved.clone())),
+                None,
             );
             assert_eq!(checks(&fresh, fresh_id), (37, 51), "{label}");
         };

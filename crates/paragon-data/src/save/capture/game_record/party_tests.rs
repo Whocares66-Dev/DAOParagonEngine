@@ -1,7 +1,6 @@
 use super::object_tests::saved_item;
 use crate::save::savegame;
 use crate::save::test_support::{captured, party_area, party_world, through_das};
-use paragon_assets::save::Save;
 use paragon_core::game::items::saved::{Holding, restore_item};
 use paragon_core::game::party::approval;
 use paragon_core::game::party::membership;
@@ -12,6 +11,7 @@ use paragon_core::scripting::value::OBJECT_INVALID;
 use paragon_core::world::World;
 use paragon_core::world::plots::journal;
 use paragon_core::world::state::object::ObjectType;
+use paragon_formats::save::Save;
 
 /// The world's approval records, not the base save's, go into a `.das` save and come back (#161).
 #[test]
@@ -34,11 +34,13 @@ fn approval_round_trips() {
         }],
     );
     let first = captured(&world);
-    assert_eq!(first.party.approval, vec![(id as i32, 37)]);
-    assert_eq!(first.party.approval_desc, vec![(id as i32, 555)]);
+    let first_party = first.party.as_ref().expect("first party");
+    assert_eq!(first_party.approval, vec![(id as i32, 37)]);
+    assert_eq!(first_party.approval_desc, vec![(id as i32, 555)]);
     let read = through_das(&first);
-    assert_eq!(read.party.approval, first.party.approval);
-    assert_eq!(read.party.approval_desc, first.party.approval_desc);
+    let read_party = read.party.as_ref().expect("read party");
+    assert_eq!(read_party.approval, first_party.approval);
+    assert_eq!(read_party.approval_desc, first_party.approval_desc);
     let (mut again, area2) = party_area();
     let id2 = again.add(
         ObjectType::Creature,
@@ -48,14 +50,13 @@ fn approval_round_trips() {
         Vec3::new(1.0, 2.0, 0.0),
     );
     assert_eq!(id2, id);
-    let records: Vec<approval::ApprovalRecord> = read
-        .party
+    let records: Vec<approval::ApprovalRecord> = read_party
         .approval
         .iter()
         .map(|&(i, l)| approval::ApprovalRecord {
             follower: i as u32,
             approval: l,
-            description: read.party.approval_desc.iter().find(|d| d.0 == i).map(|d| d.1),
+            description: read_party.approval_desc.iter().find(|d| d.0 == i).map(|d| d.1),
         })
         .collect();
     approval::restore_approval(&mut again, &records);
@@ -76,28 +77,37 @@ fn follower_states_and_modes_round_trip() {
         }
     }
     let first = captured(&world);
-    let of = |s: &Save, tag: &str| s.party.pool.iter().find(|m| m.tag == tag).cloned().expect(tag);
+    let of = |s: &Save, tag: &str| {
+        s.party
+            .as_ref()
+            .unwrap()
+            .pool
+            .iter()
+            .find(|m| m.tag.as_deref() == Some(tag))
+            .cloned()
+            .expect(tag)
+    };
     for (tag, state) in states {
-        assert_eq!(of(&first, tag).follower_state, state, "{tag}");
+        assert_eq!(of(&first, tag).follower_state, Some(state), "{tag}");
     }
     assert_eq!(of(&first, "sten").modal_abilities, vec![200, 201]);
     assert!(of(&first, "morrigan").modal_abilities.is_empty());
     assert!(of(&first, "wynne").in_party() && !of(&first, "morrigan").in_party());
-    assert_eq!(first.hero.follower_state, 1);
+    assert_eq!(first.hero.as_ref().unwrap().follower_state, Some(1));
 
     let read = through_das(&first);
 
     // Loaded as savegame.rs loads a member: the state and the modes, in a world of its own.
     let (mut again, area2) = party_area();
-    for m in &read.party.pool {
+    for m in &read.party.as_ref().unwrap().pool {
         let id = again.add(
             ObjectType::Creature,
-            &m.template,
-            &m.tag,
+            m.template.as_deref().unwrap_or(""),
+            m.tag.as_deref().unwrap_or(""),
             area2,
-            paragon_core::math::Vec3::from_array(m.position),
+            paragon_core::math::Vec3::from_array(m.position.unwrap_or([0.0; 3])),
         );
-        membership::set_follower_state(&mut again, id, m.follower_state);
+        membership::set_follower_state(&mut again, id, m.follower_state.unwrap_or(0));
         again
             .creature_mut(id)
             .unwrap()
@@ -106,7 +116,7 @@ fn follower_states_and_modes_round_trip() {
     }
     let second = captured(&again);
     for (tag, state) in states {
-        assert_eq!(of(&second, tag).follower_state, state, "{tag} again");
+        assert_eq!(of(&second, tag).follower_state, Some(state), "{tag} again");
         assert_eq!(
             of(&second, tag).modal_abilities,
             of(&first, tag).modal_abilities,
@@ -149,8 +159,12 @@ fn the_partys_settings_round_trip() {
         .insert(hero, paragon_core::gui::quickbar::Quickbar::default());
     world.interface_mut().auto_level_up.insert(hero, 2);
     let first = captured(&world);
-    assert_eq!(first.party.new_items, vec![new], "only the item marked new");
-    assert_eq!(first.hero.auto_level_up, 2);
+    assert_eq!(
+        first.party.as_ref().unwrap().new_items,
+        vec![new],
+        "only the item marked new"
+    );
+    assert_eq!(first.hero.as_ref().unwrap().auto_level_up, Some(2));
 
     let read = through_das(&first);
     let (mut again, _) = party_area();
@@ -162,10 +176,10 @@ fn the_partys_settings_round_trip() {
         }
     }
     let hero = again.hero();
-    savegame::saved_objects::restore_quickbars(&mut again, hero, &read.hero);
-    savegame::world_restore::restore_party_settings(&mut again, &read.party);
+    savegame::saved_objects::restore_quickbars(&mut again, hero, read.hero.as_ref().unwrap());
+    savegame::world_restore::restore_party_settings(&mut again, read.party.as_ref().unwrap());
     let second = captured(&again);
-    let settings = |p: &paragon_assets::save::SavedParty| {
+    let settings = |p: &paragon_formats::save::SavedParty| {
         (
             p.quickbar_locked,
             p.quickbar_expand,
@@ -175,8 +189,11 @@ fn the_partys_settings_round_trip() {
             p.new_items.clone(),
         )
     };
-    assert_eq!(settings(&second.party), settings(&first.party));
-    assert_eq!(second.hero.auto_level_up, 2);
+    assert_eq!(
+        settings(second.party.as_ref().unwrap()),
+        settings(first.party.as_ref().unwrap())
+    );
+    assert_eq!(second.hero.as_ref().unwrap().auto_level_up, Some(2));
 }
 
 /// The saved selection (0x3F8E) is the controlled creature (`GetControlledCreatureId` at 0x0063463A), not the hero.
@@ -184,7 +201,7 @@ fn the_partys_settings_round_trip() {
 fn the_saved_selection_is_the_controlled_creature() {
     let (mut world, ids) = party_world(&[("sten", 1)]);
     selection::set_selection(&mut world, ids[0], false);
-    assert_eq!(captured(&world).party.selected, ids[0]);
+    assert_eq!(captured(&world).party.unwrap().selected, ids[0]);
 }
 
 /// With none ever controlled (a party a load has just made) the saved selection is -1 (0x0063462D), never the hero
@@ -194,8 +211,9 @@ fn no_controlled_creature_saves_an_invalid_selection() {
     let (mut world, _) = party_world(&[("sten", 1)]);
     membership::empty_for_load(&mut world);
     let saved = captured(&world);
-    assert_eq!(saved.party.selected, OBJECT_INVALID);
-    assert_ne!(saved.party.selected, world.hero());
+    let party = saved.party.as_ref().unwrap();
+    assert_eq!(party.selected, OBJECT_INVALID);
+    assert_ne!(party.selected, world.hero());
 }
 
 /// The pool list: the active party in its order (the leader moved to its head), the hero left out, then the pool's
@@ -206,7 +224,14 @@ fn the_pool_is_the_active_party_in_order_then_the_rest() {
     // The leader set, the selection left (`restore_selected` with a saved -1).
     selection::restore_selected(&mut world, OBJECT_INVALID, ids[2]);
     let saved = captured(&world);
-    let tags: Vec<&str> = saved.party.pool.iter().map(|m| m.tag.as_str()).collect();
+    let tags: Vec<&str> = saved
+        .party
+        .as_ref()
+        .unwrap()
+        .pool
+        .iter()
+        .map(|m| m.tag.as_deref().unwrap_or(""))
+        .collect();
     assert_eq!(tags, ["wynne", "sten", "morrigan"]);
 }
 
@@ -215,7 +240,7 @@ fn the_pool_is_the_active_party_in_order_then_the_rest() {
 fn the_saved_leader_is_the_partys() {
     let (mut world, ids) = party_world(&[("sten", 1), ("wynne", 1)]);
     selection::restore_selected(&mut world, OBJECT_INVALID, ids[1]);
-    assert_eq!(captured(&world).party.leader, ids[1]);
+    assert_eq!(captured(&world).party.unwrap().leader, Some(ids[1]));
 }
 
 /// The stored items (0x3FA0) in the map's key order, each with its owner, slot and weapon set.
@@ -234,6 +259,8 @@ fn stored_items_are_written_in_item_order() {
     let saved = captured(&world);
     let got: Vec<(u32, u32, u32, u32)> = saved
         .party
+        .as_ref()
+        .unwrap()
         .stored_items
         .iter()
         .map(|s| (s.item, s.owner, s.slot, s.weapon_set))
@@ -256,7 +283,7 @@ fn new_items_are_the_backpacks_then_the_plot_items() {
         data.plot = is_plot;
         data.newly_acquired = new;
     }
-    assert_eq!(captured(&world).party.new_items, vec![pack, plot]);
+    assert_eq!(captured(&world).party.unwrap().new_items, vec![pack, plot]);
 }
 
 /// The party's settings are saved as they stand.
@@ -270,14 +297,14 @@ fn the_partys_settings_are_saved_as_they_stand() {
     world.party_state_mut().hold = true;
     world.party_state_mut().run = true;
     world.party_state_mut().quickbar_expand = 40.0;
-    let p = captured(&world).party;
+    let p = captured(&world).party.unwrap();
     assert_eq!(p.picker_gui_status, 1);
-    assert_eq!(p.backpack_sort, 2);
+    assert_eq!(p.backpack_sort, Some(2));
     assert_eq!(p.auto_level_default, Some(true));
     assert_eq!(p.quickbar_locked, Some(true));
     assert_eq!(p.hold_positions, Some(true));
     assert_eq!(p.run_in_drive_mode, Some(true));
-    assert_eq!(p.quickbar_expand, 40.0);
+    assert_eq!(p.quickbar_expand, Some(40.0));
 }
 
 /// The save's journal lists (`Journal::WriteToSave` 0x006ED770): the active entries keep Updated and the offer, the
@@ -295,10 +322,10 @@ fn only_active_journal_entries_save_updated_and_the_offer() {
     world.plots_mut().journal.completed = vec![entry("c")];
     world.plots_mut().journal.orphans = vec![entry("b")];
     let c = captured(&world).campaign;
-    assert_eq!(c.journal_active[0].updated, Some(true));
+    assert!(c.journal_active[0].updated);
     assert_eq!(c.journal_active[0].offer_id.as_deref(), Some("offer"));
     for q in [&c.journal_completed[0], &c.journal_bare[0]] {
-        assert_eq!(q.updated, None, "{}", q.resref);
+        assert!(!q.updated, "{}", q.resref);
         assert_eq!(q.offer_id, None, "{}", q.resref);
     }
 }
@@ -390,7 +417,7 @@ fn approval_records_keep_id_value_and_description() {
             description: Some(371),
         }],
     );
-    let p = captured(&world).party;
+    let p = captured(&world).party.unwrap();
     assert!(p.approval.contains(&(ids[0] as i32, -12)));
     assert!(p.approval_desc.contains(&(ids[0] as i32, 371)));
 }

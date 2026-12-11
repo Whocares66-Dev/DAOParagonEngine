@@ -20,6 +20,7 @@ use crate::gff4::{File, LIST, NULL, STRUCT, Struct, Template, Type};
 
 /// An event of the story (`SSFE`), as `ForScript_LogStoryEvent` (0x00643BF0) sets it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct StoryEvent {
     /// SavegameStorySoFarEventID (16971).
     pub id: u32,
@@ -33,6 +34,7 @@ pub struct StoryEvent {
 
 /// An item of a level-up's equipment (`SEQP`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct StoryItem {
     /// SavegameStorySoFarEquipmentSlotID (16991).
     pub slot: u32,
@@ -46,6 +48,7 @@ pub struct StoryItem {
 
 /// A level-up of the hero (`SSFL`), as `RecordStorySoFarLevelUp` (0x00646740) sets it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct StoryLevelUp {
     /// SavegameStorySoFarEventID (16971), GameTime (16972) and UTC (16973), as an event's.
     pub id: u32,
@@ -74,6 +77,7 @@ pub struct StoryLevelUp {
 
 /// The story so far of a save (16008).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct StorySoFar {
     pub events: Vec<StoryEvent>,
     pub level_ups: Vec<StoryLevelUp>,

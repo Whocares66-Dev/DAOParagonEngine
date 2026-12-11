@@ -2,11 +2,11 @@ use super::capture;
 use crate::save::savegame;
 use crate::save::test_support::{add_area, through_das};
 use glam::Vec3;
-use paragon_assets::save::{Save, SavedArea};
 use paragon_core::game::party::membership;
 use paragon_core::game::party::selection;
 use paragon_core::world::World;
 use paragon_core::world::state::object::ObjectType;
+use paragon_formats::save::{Save, SavedArea};
 
 /// A save of the original loaded into the script world and captured again keeps its hero, its party,
 /// its backpack and purse, its plots and what the area held (PARAGON_TEST_SAVE names the save).
@@ -39,7 +39,8 @@ fn a_loaded_save_is_captured_again() {
     world.place_party_after_load(area, |_| {});
     // The selection and the leader, as the host restores them (savegame.rs).
     let known = |id: u32| if world.get(id).is_some() { id } else { world.hero() };
-    let (selected, leader) = (known(save.party.selected), known(save.party.leader));
+    let save_party = save.party.as_ref().expect("party");
+    let (selected, leader) = (known(save_party.selected), known(save_party.leader.unwrap_or(u32::MAX)));
     selection::restore_selected(&mut world, selected, leader);
     let again = capture(
         &world,
@@ -49,20 +50,36 @@ fn a_loaded_save_is_captured_again() {
         &|_, _| None,
     )
     .expect("capture");
-    assert_eq!(again.hero.id, save.hero.id);
-    assert_eq!(again.hero.equipment.len(), save.hero.equipment.len());
-    assert_eq!(again.hero.stats.len(), save.hero.stats.len());
-    let ids = |s: &Save| s.party.pool.iter().map(|m| m.id).collect::<Vec<_>>();
+    let again_hero = again.hero.as_ref().expect("again hero");
+    let save_hero = save.hero.as_ref().expect("save hero");
+    let again_party = again.party.as_ref().expect("again party");
+    assert_eq!(again_hero.id, save_hero.id);
+    assert_eq!(
+        again_hero.equipment.as_deref().unwrap_or_default().len(),
+        save_hero.equipment.as_deref().unwrap_or_default().len()
+    );
+    assert_eq!(again_hero.stats.len(), save_hero.stats.len());
+    let ids = |s: &Save| {
+        s.party
+            .as_ref()
+            .map_or_default(|p| p.pool.iter().filter_map(|m| m.id).collect::<Vec<_>>())
+    };
     let (mut a, mut b) = (ids(&again), ids(&save));
     a.sort_unstable();
     b.sort_unstable();
     assert_eq!(a, b);
     assert_eq!(
-        again.party.backpack.len() + again.party.plot_items.len(),
-        save.party.backpack.len() + save.party.plot_items.len()
+        again_party.backpack.as_deref().unwrap_or_default().len()
+            + again_party.plot_items.as_deref().unwrap_or_default().len(),
+        save_party.backpack.as_deref().unwrap_or_default().len()
+            + save_party.plot_items.as_deref().unwrap_or_default().len()
     );
-    assert_eq!(again.party.money, save.party.money);
-    let lit = |s: &Save| s.party.plots.iter().filter(|p| p.words != [0; 4]).count();
+    assert_eq!(again_party.money, save_party.money);
+    let lit = |s: &Save| {
+        s.party
+            .as_ref()
+            .map_or(0, |p| p.plots.iter().filter(|pl| pl.words != [0; 4]).count())
+    };
     assert_eq!(lit(&again), lit(&save));
     assert_eq!(again.campaign.entry_area, save.campaign.entry_area);
     // The hero stands where the save left them, in the campaign's entry and the hero's own record.
@@ -74,10 +91,13 @@ fn a_loaded_save_is_captured_again() {
         again.campaign.entry_position
     );
     assert!(
-        apart(again.hero.position, save.hero.position) < 0.01,
+        apart(
+            again_hero.position.unwrap_or([0.0; 3]),
+            save_hero.position.unwrap_or([0.0; 3])
+        ) < 0.01,
         "hero {:?} captured as {:?}",
-        save.hero.position,
-        again.hero.position
+        save_hero.position,
+        again_hero.position
     );
     // And through `.das`.
     assert_eq!(through_das(&again).hero, again.hero);
@@ -99,12 +119,12 @@ fn captured_areas(tree: &savegame::SaveTree) -> Vec<SavedArea> {
         .areas
 }
 
-/// A struct the tree held for an area, told from a fresh one by its count of areas of effect (a fresh one of an
-/// empty area has none).
+/// A struct the tree held for an area, told from a fresh one by a sentinel room index (a fresh one of an empty area
+/// has none).
 fn stale(tag: &str) -> SavedArea {
     SavedArea {
         tag: tag.into(),
-        aoes: 7,
+        rooms_viewed: vec![7],
         ..Default::default()
     }
 }
@@ -122,7 +142,7 @@ fn prepare_save_structs_0x006fb3a0_replaces_a_loaded_areas_old_struct() {
         .filter(|a| a.tag.eq_ignore_ascii_case("tst100ar"))
         .collect();
     assert_eq!(of_name.len(), 1);
-    assert_eq!(of_name[0].aoes, 0);
+    assert!(of_name[0].rooms_viewed.is_empty());
 }
 
 /// `CSAreaList::PrepareSaveStructs` (0x006FB3A0): a loaded area the save does not hold yet gets a struct of its own
@@ -150,7 +170,7 @@ fn prepare_save_structs_0x006fb3a0_keeps_an_unloaded_areas_struct() {
         .filter(|a| a.tag.eq_ignore_ascii_case("tst300ar"))
         .collect();
     assert_eq!(kept.len(), 1);
-    assert_eq!(kept[0].aoes, 7);
+    assert_eq!(kept[0].rooms_viewed, [7]);
 }
 
 /// `CSAreaList::PrepareSaveStructs` (0x006FB3A0): an entry of the list whose area is not loaded (`GetAreaById`
@@ -169,7 +189,7 @@ fn prepare_save_structs_0x006fb3a0_matches_the_whole_name() {
     tree.write(stale("tst100ar_b"));
     let areas = captured_areas(&tree);
     assert_eq!(areas.iter().filter(|a| a.tag == "tst100ar").count(), 1);
-    assert!(areas.iter().any(|a| a.tag == "tst100ar_b" && a.aoes == 7));
+    assert!(areas.iter().any(|a| a.tag == "tst100ar_b" && a.rooms_viewed == [7]));
 }
 
 /// A loaded hero's portrait camera (`SavegamePlayerPortrait*`) rides along through `capture` into `.das`
@@ -177,7 +197,7 @@ fn prepare_save_structs_0x006fb3a0_matches_the_whole_name() {
 /// leaves it `None`.
 #[test]
 fn loaded_hero_portrait_camera_survives_capture_and_das_resave() {
-    use paragon_assets::save::SavedPortrait;
+    use paragon_formats::save::SavedPortrait;
 
     let mut world = World::default();
     let area = add_area(&mut world);
@@ -192,19 +212,19 @@ fn loaded_hero_portrait_camera_survives_capture_and_das_resave() {
         &|_, _| None,
     )
     .expect("fresh capture");
-    assert_eq!(fresh.hero.portrait, None);
+    assert_eq!(fresh.hero.as_ref().unwrap().portrait, None);
 
     let portrait = SavedPortrait {
-        pitch: 0.15,
-        yaw: -0.25,
-        tint: 0.4,
-        expression: 0.75,
-        distance: 0.62,
-        position_h: -0.1,
-        position_v: 0.2,
+        pitch: Some(0.15),
+        yaw: Some(-0.25),
+        tint: Some(0.4),
+        expression: Some(0.75),
+        distance: Some(0.62),
+        position_h: Some(-0.1),
+        position_v: Some(0.2),
     };
     let mut base = fresh;
-    base.hero.portrait = Some(portrait);
+    base.hero.as_mut().unwrap().portrait = Some(portrait);
 
     let again = capture(
         &world,
@@ -214,13 +234,13 @@ fn loaded_hero_portrait_camera_survives_capture_and_das_resave() {
         &|_, _| None,
     )
     .expect("resave capture");
-    assert_eq!(again.hero.portrait, Some(portrait));
+    assert_eq!(again.hero.as_ref().unwrap().portrait, Some(portrait));
 
     // `.das` write over blank and subsequent re-save over that `.das`.
-    let blank = paragon_assets::save::blank().expect("blank");
+    let blank = paragon_formats::save::blank();
     let first = again.write_original(&blank).expect("first das");
     let loaded_first = crate::savegame::parse(&first.bytes).expect("parse first");
-    assert_eq!(loaded_first.hero.portrait, Some(portrait));
+    assert_eq!(loaded_first.hero.as_ref().unwrap().portrait, Some(portrait));
 
     let recaptured = capture(
         &world,
@@ -232,7 +252,7 @@ fn loaded_hero_portrait_camera_survives_capture_and_das_resave() {
     .expect("second capture");
     let second = recaptured.write_original(&first.bytes).expect("second das");
     let loaded_second = crate::savegame::parse(&second.bytes).expect("parse second");
-    assert_eq!(loaded_second.hero.portrait, Some(portrait));
+    assert_eq!(loaded_second.hero.as_ref().unwrap().portrait, Some(portrait));
 }
 
 /// A fresh New Game save (no prior `base` save) must write `campaign.resource` from `ModuleLists::module_name`
@@ -258,7 +278,7 @@ fn new_game_capture_without_base_writes_campaign_resource_and_area_list() {
     assert_eq!(captured.campaign.resource, crate::save::campaign::SINGLE_PLAYER_MODULE);
     assert_eq!(captured.campaign.entry_area_list, "bhm01al_tower");
 
-    let blank = paragon_assets::save::blank().expect("blank");
+    let blank = paragon_formats::save::blank();
     let written = captured.write_original(&blank).expect("das write");
     let parsed = crate::savegame::parse(&written.bytes).expect("das parse");
     assert_eq!(parsed.campaign.resource, crate::save::campaign::SINGLE_PLAYER_MODULE);

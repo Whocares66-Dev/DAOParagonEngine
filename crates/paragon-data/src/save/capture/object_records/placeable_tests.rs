@@ -1,11 +1,11 @@
 use super::{creature_of, placeable_of};
 use crate::save::savegame;
 use crate::save::test_support::bare_area;
-use paragon_assets::save::SavedPlaceable;
 use paragon_core::math::Vec3;
 use paragon_core::scripting::delivery::functions;
 use paragon_core::world::World;
 use paragon_core::world::state::object::ObjectType;
+use paragon_formats::save::SavedPlaceable;
 
 /// The placeable `tag` in an area of a world of its own: (world, placeable).
 fn placeable_world(tag: &str) -> (World, u32) {
@@ -34,7 +34,7 @@ fn loaded_placeable(id: u32, tag: &str, saved: &SavedPlaceable, before: impl FnO
         paragon_core::math::Vec3::ZERO,
     );
     before(&mut world, id);
-    savegame::saved_objects::apply_placeable(&mut functions(&mut world), id, saved);
+    savegame::saved_objects::apply_placeable(&mut functions(&mut world), id, saved, None);
     (world, id)
 }
 
@@ -67,9 +67,12 @@ fn a_body_bag_its_corpse_and_the_groups_round_trip() {
     world.set_group_hostility(18, 4, 1);
 
     let creature = creature_of(&world, corpse, false, &|_, _| None).unwrap();
-    assert_eq!((creature.body_bag_id, creature.time_since_death), (Some(bag), 45_000));
+    assert_eq!(
+        (creature.body_bag_id, creature.time_since_death),
+        (Some(bag), Some(45_000))
+    );
     let placeable = saved_placeable(&world, bag);
-    assert!(placeable.body_bag);
+    assert_eq!(placeable.body_bag, Some(true));
     assert_eq!(placeable.lootable_object, Some(corpse));
 
     let (mut fresh, area) = bare_area();
@@ -92,7 +95,7 @@ fn a_body_bag_its_corpse_and_the_groups_round_trip() {
     {
         let mut f = functions(&mut fresh);
         savegame::saved_objects::apply_creature(&mut f, corpse, &creature);
-        savegame::saved_objects::apply_placeable(&mut f, bag, &placeable);
+        savegame::saved_objects::apply_placeable(&mut f, bag, &placeable, None);
     }
     assert_eq!(fresh.creature(corpse).unwrap().corpse.body_bag, Some(bag));
     assert_eq!(fresh.creature(corpse).unwrap().decay.dead_ms, 45_000.0);
@@ -145,10 +148,10 @@ fn a_placeable_with_no_trap_still_writes_its_traps_checks() {
 #[test]
 fn a_detected_trap_survives_a_save() {
     let (mut world, chest) = placeable_world("chest");
-    assert!(!saved_placeable(&world, chest).trap_detected);
+    assert_eq!(saved_placeable(&world, chest).trap_detected, Some(false));
     world.placeable_mut(chest).unwrap().load_trap_detected(1);
     let placeable = saved_placeable(&world, chest);
-    assert!(placeable.trap_detected);
+    assert_eq!(placeable.trap_detected, Some(true));
 
     let (fresh, chest) = loaded_placeable(chest, "chest", &placeable, |_, _| ());
     assert_eq!(fresh.placeable(chest).unwrap().trap_detected(), 1);

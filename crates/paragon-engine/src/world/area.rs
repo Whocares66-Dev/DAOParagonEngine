@@ -37,6 +37,7 @@ pub(super) fn prepare_arrival(
     let detail = interface.graphics_detail_level;
     if let Some(saved) = saves.area(&area.tag) {
         crate::save::savegame::area_overlay::overlay_area(&mut area, &saved, detail);
+        area.saved_file = saves.raw_file().cloned();
         info!("area {} built from the save tree", area.tag);
     } else {
         area.select_creatures(detail);

@@ -102,20 +102,20 @@ fn an_areas_doors_and_its_restored_doors_hold_their_base_type_byte() {
         .find(|p| p.tag == KITCHEN_DOOR)
         .expect("the kitchen door");
     let mut restored = area.clone();
-    let saved = paragon_assets::save::SavedArea {
+    let saved = paragon_formats::save::SavedArea {
         tag: area.tag.clone(),
-        placeables: vec![paragon_assets::save::SavedPlaceable {
-            id: SAVED_DOOR_ID,
-            template: format!("{}.utp", door.template),
-            tag: door.tag.clone(),
-            position: door.at.to_array(),
-            orientation: door.turn.to_array(),
-            state: DOOR_OPEN,
-            useable: true,
-            active: true,
-            health: DOOR_HEALTH,
-            max_health: DOOR_HEALTH,
-            event_script: "placeable_core".to_owned(),
+        placeables: vec![paragon_formats::save::SavedPlaceable {
+            id: Some(SAVED_DOOR_ID),
+            template: Some(format!("{}.utp", door.template)),
+            tag: Some(door.tag.clone()),
+            position: Some(door.at.to_array()),
+            orientation: Some(door.turn.to_array()),
+            state: Some(DOOR_OPEN),
+            useable: Some(true),
+            active: Some(true),
+            health: Some(DOOR_HEALTH as i32),
+            max_health: Some(DOOR_HEALTH as i32),
+            event_script: Some("placeable_core".to_owned()),
             ..Default::default()
         }],
         ..Default::default()

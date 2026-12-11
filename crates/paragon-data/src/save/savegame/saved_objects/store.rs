@@ -1,8 +1,8 @@
 //! Store records adapted to core's store loader.
 
 use super::item_of;
-use paragon_assets::save::SavedStore;
 use paragon_core::scripting::commands::Functions;
+use paragon_formats::save::SavedStore;
 
 /// A store the save kept, loaded over its template: the record handed to core's store load (`Store::LoadFromAreaStruct`
 /// 0x007EB7F0, the save's branch), which has the rule. False where the store has no template.
@@ -35,7 +35,7 @@ pub fn apply_store(
     let items: Vec<_> = items.iter().map(item_of).collect();
     let rows = |list: &[u32]| list.iter().map(|r| *r as i32).collect();
     let saved = paragon_core::game::store::load::SavedStore {
-        event_script,
+        event_script: event_script.as_deref().unwrap_or(""),
         fields: paragon_core::game::store::StoreFields {
             markup: *markup,
             markdown: *markdown,

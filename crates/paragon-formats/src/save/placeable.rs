@@ -17,6 +17,7 @@ use crate::gff4::Struct;
 
 /// A placeable (`PLC1`).
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SavedPlaceable {
     /// SavegameIsPlotGiver (16455).
     pub plot_giver: Option<bool>,
@@ -65,6 +66,7 @@ pub struct SavedPlaceable {
     pub current_command: Option<SavedCommand>,
     pub current_subactions: Option<Vec<SavedSubaction>>,
     /// The struct it was read from, for a caller that reads the fields a load takes by their labels.
+    #[cfg_attr(feature = "serde", serde(skip))]
     pub source: Source,
 }
 

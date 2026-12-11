@@ -39,7 +39,7 @@ fn blank_save_has_valid_header_and_supported_version() {
     assert!(parsed.areas.is_empty());
     assert!(parsed.events.is_empty());
     assert!(parsed.add_ins.is_empty());
-    assert_eq!(parsed.story, StorySoFar::default());
+    assert_eq!(parsed.story, Some(StorySoFar::default()));
 }
 
 #[test]
@@ -567,6 +567,7 @@ fn full_save_round_trips() {
             }],
             explored: vec![0xFF, 0x0F],
             min_creature_importance: None,
+            whole: true,
         }],
         seconds_played: 3600,
         version: Version {
@@ -609,7 +610,7 @@ fn full_save_round_trips() {
                 }),
             },
         ],
-        story: StorySoFar {
+        story: Some(StorySoFar {
             events: vec![StoryEvent {
                 id: 1,
                 play_time: 100,
@@ -639,7 +640,7 @@ fn full_save_round_trips() {
                     properties: vec![(1001, 5)],
                 }],
             }],
-        },
+        }),
     };
 
     let bytes = write_save(&save);

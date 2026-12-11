@@ -20,7 +20,7 @@
 //! heroic list and an item's properties are kept as saved, not interpreted.
 
 use bevy::prelude::*;
-use paragon_assets::save::Save;
+use paragon_formats::save::Save;
 use std::sync::Arc;
 
 pub use paragon_data::save::savegame::{SaveTree, SavedObject, area_overlay, saved_objects};
@@ -34,8 +34,8 @@ pub struct LoadedGame {
     pub save: Arc<Save>,
     /// The save's story so far (16008), which Paragon's model of a save carries separately from `Save`.
     pub story: paragon_core::save::story_so_far::StorySoFar,
-    /// Cached raw `.das` bytes of the loaded save so subsequent saves can lay over it without re-reading disk.
-    pub base_das: Option<Arc<[u8]>>,
+    /// Shared raw `.das` bytes and parsed GFF4 schema for subsequent saves and O(1) placeable struct reads.
+    pub raw: Option<paragon_data::fields::SavedFile>,
 }
 
 impl LoadedGame {
@@ -79,7 +79,7 @@ pub fn open(name: &str) -> Result<LoadedGame, String> {
     let file = paragon_data::save::savegame::open(name, super::capture::save_slots::remember_played)?;
     info!(
         "save {name}: {} kept areas, in {} at {:?}, read in {:?}",
-        file.save.area_tags.len(),
+        file.save.area_tags().count(),
         file.save.campaign.entry_area,
         file.save.campaign.entry_position,
         started.elapsed()
@@ -88,7 +88,7 @@ pub fn open(name: &str) -> Result<LoadedGame, String> {
         name: file.name,
         save: file.save,
         story: file.story,
-        base_das: Some(file.base_das),
+        raw: Some(file.raw),
     })
 }
 

@@ -22,6 +22,7 @@ use crate::gff4::Struct;
 /// A data array (`DTA1`): the typed lists an effect, a command or a script event keeps its arguments in. What a slot
 /// means is the owner's type's.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct DataArrays {
     pub ints: Vec<i32>,
     pub floats: Vec<f32>,
@@ -60,6 +61,7 @@ const PERMANENT_PRIORITY: i32 = 999;
 
 /// An effect on an object (`GME1`).
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SavedEffect {
     /// SavegameEffectID (16613).
     pub id: i32,
@@ -126,6 +128,7 @@ pub(super) fn effects(s: &Struct<'_>) -> Vec<SavedEffect> {
 
 /// A command of an object's queue, or the one its action queue has under way (`CMD1`).
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SavedCommand {
     /// SavegameCommandCommandID (16722): commands.gda's row (`COMMAND_TYPE_*`).
     pub kind: u8,
@@ -148,6 +151,7 @@ impl SavedCommand {
 
 /// A sub-action of the command under way (`SAC1`), as the engine puts it back on a load, raw.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SavedSubaction {
     /// SavegameSubactionID (16731): its type.
     pub kind: u32,

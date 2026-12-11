@@ -20,9 +20,12 @@ mod creature;
 mod effects;
 mod events;
 mod item;
+mod overlay;
 mod party;
 mod story;
 mod templates;
+
+pub use overlay::{Written, write_original};
 
 #[cfg(test)]
 mod tests;
@@ -133,8 +136,10 @@ fn write_top(b: &mut Builder, top: Node, save: &Save) {
         }
     }
     write_add_ins(b, top, &save.add_ins);
-    if let Some(ssf) = b.inline_child(top, l::STORY_SO_FAR) {
-        write_story(b, ssf, &save.story);
+    if let Some(ssf) = b.inline_child(top, l::STORY_SO_FAR)
+        && let Some(story) = &save.story
+    {
+        write_story(b, ssf, story);
     }
     let pool_nodes = b.alloc_struct_list(top, l::WORLD_DATABASE, save.id_pools.len());
     for (node, &(group, last_id)) in pool_nodes.zip(&save.id_pools) {

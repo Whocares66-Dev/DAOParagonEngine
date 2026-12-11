@@ -5,11 +5,11 @@ use crate::save::capture::object_records::{
 };
 use crate::save::savecommand::Live;
 use glam::{Quat, Vec3};
-use paragon_assets::save::{Save, SavedCampaign, SavedParty, SavedPlot};
 use paragon_core::world::World;
 use paragon_core::world::plots::Plots;
 use paragon_core::world::state::object::place::Place;
 use paragon_core::world::transition::SavedEntry;
+use paragon_formats::save::{Save, SavedCampaign, SavedJournalGroup, SavedParty, SavedPlot, SavedStoredItem};
 
 pub(super) fn campaign_of(
     world: &World,
@@ -70,7 +70,7 @@ pub(super) fn campaign_of(
         journal_groups: journal
             .groups
             .iter()
-            .map(|g| paragon_assets::save::SavedJournalGroup {
+            .map(|g| SavedJournalGroup {
                 resref: g.resref.clone(),
                 priority: g.priority,
                 open_in_current: g.open_in_current,
@@ -80,7 +80,7 @@ pub(super) fn campaign_of(
         // Every action of the list in its order (`ArmyControl::WriteToSave` 0x006FCAE0).
         plot_actions: actions.saved_army_infos(),
         plot_actions_enabled: actions.enabled,
-        plot_actions_set: Some(actions.set),
+        plot_actions_set: actions.set,
         plot_destinations: journal.destinations.clone(),
         journal_marked: journal.active_quest.clone(),
         // The journal's story text (+0x1A4), written as 0x407F by `Journal::WriteToSave` (0x006ED770: `LEA
@@ -111,13 +111,13 @@ pub(super) fn party_of(world: &World, hero: u32, live: Live<'_>) -> SavedParty {
             .iter()
             .filter_map(|&m| creature_of(world, m, false, live))
             .collect(),
-        backpack,
-        plot_items,
-        money: world.holdings(party_id).map_or(0, |p| p.purse.money),
+        backpack: Some(backpack),
+        plot_items: Some(plot_items),
+        money: Some(world.holdings(party_id).map_or(0, |p| p.purse.money)),
         max_items: Some(world.max_slots(hero)), // CALL 0x007CA82B
-        recipes: world.party_recipes().to_vec(),
+        recipes: Some(world.party_recipes().to_vec()),
         selected: written.selected,
-        leader: written.leader,
+        leader: Some(written.leader),
         approval: written
             .approval
             .iter()
@@ -133,12 +133,12 @@ pub(super) fn party_of(world: &World, hero: u32, live: Live<'_>) -> SavedParty {
         run_in_drive_mode: Some(written.run),
         quickbar_locked: Some(written.quickbar_locked),
         auto_level_default: Some(written.auto_level_default),
-        backpack_sort: written.backpack_sort,
-        quickbar_expand: written.quickbar_expand,
+        backpack_sort: Some(written.backpack_sort),
+        quickbar_expand: Some(written.quickbar_expand),
         stored_items: written
             .stored_items
             .iter()
-            .map(|&(item, s)| paragon_assets::save::SavedStoredItem {
+            .map(|&(item, s)| SavedStoredItem {
                 item,
                 owner: s.owner,
                 slot: s.slot,

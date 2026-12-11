@@ -17,12 +17,12 @@ pub(crate) use creatures::quickslots_of;
 pub(super) use items::{items_of, partition_items_of, store_of};
 pub(super) use placeables::placeable_of;
 
-use paragon_assets::save::{Save, SavedEffect, SavedItem, SavedQuest, Var, VarValue};
 use paragon_core::world::World;
 use paragon_core::world::state::death_effect::Deaths;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object::place::Place;
 use paragon_core::world::state::script_variables::{Locals, SavedVar};
+use paragon_formats::save::{Save, SavedEffect, SavedItem, SavedQuest, Var, VarValue};
 
 /// The corpse decay's total time to keep (field 16499, `Decays::saved_total`): kept where the save it came from had
 /// one.
@@ -65,7 +65,7 @@ pub(super) fn quest_of(w: &paragon_core::world::plots::journal::JournalWritten<'
         completed: e.completed,
         title: e.title,
         text: e.text,
-        updated: w.updated,
+        updated: w.updated.unwrap_or(false),
         area: (!e.area.is_empty()).then(|| e.area.clone()),
         offer_id: w.offer_id.filter(|s| !s.is_empty()).map(str::to_owned),
     }

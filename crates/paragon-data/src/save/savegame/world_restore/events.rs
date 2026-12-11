@@ -1,6 +1,6 @@
-use paragon_assets::save::Save;
 #[cfg(test)]
 use paragon_core::world::World;
+use paragon_formats::save::Save;
 
 /// The AI master's queue as the save keeps it (SavegameEventQueue), as core's [`World::load`] (`AIMaster::Load`
 /// 0x0064AAD0), which keeps or deletes each record and queues it at its own due moment. An

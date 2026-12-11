@@ -19,6 +19,7 @@ use crate::gff4::Struct;
 /// A music region's states and delays as its save holds them (16113 to 16116; `CCTriggerAudioMusicVolume` +0x510 to
 /// +0x51C, the delays seconds as 0x0079AAA0 reads them).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SavedMusic {
     pub enter_state: Option<i32>,
     pub exit_state: Option<i32>,
@@ -28,6 +29,7 @@ pub struct SavedMusic {
 
 /// A trigger (`TRGR` and its kinds).
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SavedTrigger {
     /// The ObjectID as written; the engine's load ignores it.
     pub id: Option<u32>,
@@ -60,6 +62,15 @@ pub struct SavedTrigger {
 }
 
 impl SavedTrigger {
+    /// The class `CCTrigger::Create` (0x0067A690) makes for a trigger's type: 0 a plain trigger to 5 a music region as
+    /// they are, any other (and an absent one, 0x00687B9D) a plain trigger.
+    pub fn trigger_class(&self) -> i32 {
+        const MUSIC_REGION: i32 = 5;
+        self.trigger_type
+            .filter(|t| (0..=MUSIC_REGION).contains(t))
+            .unwrap_or(0)
+    }
+
     pub(super) fn read(s: &Struct<'_>) -> Self {
         let (current_command, current_subactions) = action_queue(s);
         let music = SavedMusic {

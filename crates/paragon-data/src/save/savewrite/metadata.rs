@@ -1,10 +1,10 @@
-use paragon_assets::save::{Meta, Save};
 use paragon_core::game::abilities::gate::CURRENT_CLASS;
 use paragon_core::game::creature_update::LEVEL;
 use paragon_core::gui::hero_stats::BACKGROUND;
 use paragon_core::world::World;
 use paragon_core::world::plots::Plots;
 use paragon_core::world::properties::PropertyValue;
+use paragon_formats::save::{Meta, Save};
 
 pub fn prepare(
     world: &World,
@@ -82,12 +82,13 @@ fn module_lists(save: &Save, module: Option<(&str, &str)>) -> (String, String) {
     let Some((module, tag)) = module else {
         return Default::default();
     };
-    paragon_core::gui::panels::saves::save_quickbars_module_lists(
-        &save.hero.module_names,
-        &save.hero.module_overrides,
-        module,
-        tag,
-    )
+    let names = save.hero.as_ref().and_then(|h| h.module_names.as_deref()).unwrap_or("");
+    let overrides = save
+        .hero
+        .as_ref()
+        .and_then(|h| h.module_overrides.as_deref())
+        .unwrap_or("");
+    paragon_core::gui::panels::saves::save_quickbars_module_lists(names, overrides, module, tag)
 }
 
 /// The lists `CreatureAbilities::SaveQuickbars` (0x0062B1E0) writes for a creature with party data (its quick bars
@@ -98,14 +99,17 @@ fn with_current_module(save: &mut Save, module: Option<(&str, &str)>) {
     let Some((module, tag)) = module else {
         return;
     };
-    for c in std::iter::once(&mut save.hero).chain(save.party.pool.iter_mut()) {
+    let party_pool = save.party.iter_mut().flat_map(|p| p.pool.iter_mut());
+    for c in save.hero.iter_mut().chain(party_pool) {
         if c.has_quickbar {
-            (c.module_names, c.module_overrides) = paragon_core::gui::panels::saves::save_quickbars_module_lists(
-                &c.module_names,
-                &c.module_overrides,
+            let (names, overrides) = paragon_core::gui::panels::saves::save_quickbars_module_lists(
+                c.module_names.as_deref().unwrap_or(""),
+                c.module_overrides.as_deref().unwrap_or(""),
                 module,
                 tag,
             );
+            c.module_names = Some(names);
+            c.module_overrides = Some(overrides);
         }
     }
 }

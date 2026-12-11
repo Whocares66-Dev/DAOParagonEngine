@@ -3,26 +3,33 @@
 use crate::save::area::{Area, Placed};
 use crate::save::savegame::{SavedObject, saved_objects::turn_of};
 use glam::{Quat, Vec3};
-use paragon_assets::save::{SavedArea, SavedWaypoint};
 use paragon_core::world::area::template_name;
 use paragon_core::world::area_index::CreatureSelection;
+use paragon_formats::save::{SavedArea, SavedWaypoint};
+
+const IDENTITY: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
+const LOADER_IMPORTANCE: i32 = -1;
 
 pub(super) fn overlay_placed(area: &mut Area, saved: &SavedArea, sel: CreatureSelection) {
     // Keep saved creatures in order, then add the file's at the current detail.
     let saved_creatures = saved
         .creatures
         .iter()
-        .filter(|c| sel.keeps_saved(Some(c.importance)))
-        .map(|c| Placed {
-            importance: Some(c.importance),
-            ..placed_of(
-                template_name(&c.template).to_owned(),
-                restored_tag(&c.template, &c.tag),
-                c.position,
-                turn_of(c.orientation),
-                c.active,
-                SavedObject::Creature(Box::new(c.clone())),
-            )
+        .filter(|c| sel.keeps_saved(Some(c.importance.unwrap_or(LOADER_IMPORTANCE))))
+        .map(|c| {
+            let template = c.template.as_deref().unwrap_or("");
+            let tag = c.tag.as_deref().unwrap_or("");
+            Placed {
+                importance: Some(c.importance.unwrap_or(LOADER_IMPORTANCE)),
+                ..placed_of(
+                    template_name(template).to_owned(),
+                    restored_tag(template, tag),
+                    c.position.unwrap_or_default(),
+                    turn_of(c.orientation.unwrap_or(IDENTITY)),
+                    c.active.unwrap_or(false),
+                    SavedObject::Creature(Box::new(c.clone())),
+                )
+            }
         });
     let file_creatures = std::mem::take(&mut area.creatures);
     area.creatures = saved_creatures
@@ -32,29 +39,34 @@ pub(super) fn overlay_placed(area: &mut Area, saved: &SavedArea, sel: CreatureSe
     area.placeables = saved
         .placeables
         .iter()
-        .map(|p| Placed {
-            state: p.state.max(0),
-            // A save keeps no RoomIDs: the file's placeable at its X and Y gives them (core's `saved_placeable_rooms`).
-            rooms: paragon_core::world::area::saved_placeable_rooms(
-                paragon_core::math::Vec2::new(p.position[0], p.position[1]),
-                area.placeables
-                    .iter()
-                    .map(|f| (paragon_core::math::Vec2::new(f.at.x, f.at.y), f.rooms)),
-            ),
-            // Its InteractRadius as saved (`CCObject::LoadFromStruct` 0x00698ED0 reads 0x3F86 where the record has it,
-            // 0x006993D5), over its template's as the area's instances are.
-            fields: paragon_assets::InstanceFields {
-                interact_radius: p.interaction_radius,
-                ..Default::default()
-            },
-            ..placed_of(
-                template_name(&p.template).to_owned(),
-                restored_tag(&p.template, &p.tag),
-                p.position,
-                turn_of(p.orientation),
-                p.active,
-                SavedObject::Placeable(Box::new(p.clone())),
-            )
+        .map(|p| {
+            let template = p.template.as_deref().unwrap_or("");
+            let tag = p.tag.as_deref().unwrap_or("");
+            let pos = p.position.unwrap_or_default();
+            Placed {
+                state: p.state.unwrap_or(0).max(0),
+                // A save keeps no RoomIDs: the file's placeable at its X and Y gives them (core's `saved_placeable_rooms`).
+                rooms: paragon_core::world::area::saved_placeable_rooms(
+                    paragon_core::math::Vec2::new(pos[0], pos[1]),
+                    area.placeables
+                        .iter()
+                        .map(|f| (paragon_core::math::Vec2::new(f.at.x, f.at.y), f.rooms)),
+                ),
+                // Its InteractRadius as saved (`CCObject::LoadFromStruct` 0x00698ED0 reads 0x3F86 where the record has it,
+                // 0x006993D5), over its template's as the area's instances are.
+                fields: paragon_assets::InstanceFields {
+                    interact_radius: p.interaction_radius,
+                    ..Default::default()
+                },
+                ..placed_of(
+                    template_name(template).to_owned(),
+                    restored_tag(template, tag),
+                    pos,
+                    turn_of(p.orientation.unwrap_or(IDENTITY)),
+                    p.active.unwrap_or(false),
+                    SavedObject::Placeable(Box::new(p.clone())),
+                )
+            }
         })
         .collect();
     // The stores as saved (the area's load takes the save's list, 0x0067AC00), each built from its template and then
@@ -66,14 +78,13 @@ pub(super) fn overlay_placed(area: &mut Area, saved: &SavedArea, sel: CreatureSe
             .stores
             .iter()
             .map(|s| {
-                let file = area
-                    .stores
-                    .iter()
-                    .find(|f| f.template.eq_ignore_ascii_case(&s.template));
+                let template = s.template.as_deref().unwrap_or("");
+                let tag = s.tag.as_deref().unwrap_or("");
+                let file = area.stores.iter().find(|f| f.template.eq_ignore_ascii_case(template));
                 placed_of(
-                    s.template.clone(),
-                    restored_tag(&s.template, &s.tag),
-                    s.position,
+                    template.to_owned(),
+                    restored_tag(template, tag),
+                    s.position.unwrap_or_default(),
                     Quat::IDENTITY,
                     file.is_none_or(|f| f.active),
                     SavedObject::Store(Box::new(s.clone())),
@@ -126,15 +137,15 @@ pub(super) fn placed_of(
 /// A waypoint as the save keeps it: WPT1 has no TemplateResRef (its writer 0x007C3C30 writes the base's ObjectID,
 /// Position, Orientation, Active and Tag alone), so a restored one has no resref.
 fn saved_waypoint(s: &SavedWaypoint) -> Placed {
-    let (template, tag) = (String::new(), s.tag.clone());
+    let (template, tag) = (String::new(), s.tag.clone().unwrap_or_default());
     Placed {
-        map_note: s.map_note,
+        map_note: s.map_note.as_ref().map(crate::save::map_notes::to_area_map_note),
         ..placed_of(
             template,
             tag,
-            s.position,
-            turn_of(s.orientation),
-            s.active,
+            s.position.unwrap_or_default(),
+            turn_of(s.orientation.unwrap_or(IDENTITY)),
+            s.active.unwrap_or(false),
             SavedObject::Waypoint(s.clone()),
         )
     }

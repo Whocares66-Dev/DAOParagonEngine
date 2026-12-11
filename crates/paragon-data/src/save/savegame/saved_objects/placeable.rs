@@ -1,21 +1,21 @@
 //! Placeable records adapted to core's struct and list loaders.
 
 use super::{PlaceableLists, PlaceableRecord, apply_effects, apply_script_state, restore_item};
-use paragon_assets::save::SavedPlaceable;
 use paragon_core::game::items::saved::Holding;
 use paragon_core::scripting::commands::Functions;
+use paragon_formats::save::{NO_OBJECT, NO_STRREF, SavedPlaceable};
 
 /// A placeable's saved struct over the object its template and its instance made: its class's load
 /// (`CCPlaceable::LoadFromStruct` 0x0074FE30, core's `placeable::saved::load_from_struct`) over the struct the record
 /// was read from where it was read from an original's file, else over the record by label ([`PlaceableRecord`]:
 /// Paragon's own saves and the areas left in this game); its lists (effects, variables, commands, items) from the
 /// record, at their places ([`PlaceableLists`]).
-pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
+pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable, raw: Option<&crate::fields::SavedFile>) {
     use paragon_core::world::objects::placeable::saved::load_from_struct;
     let queued = f.game.world.queue_len();
     let mut lists = PlaceableLists(p);
-    let loaded = p.fields.as_ref().and_then(|saved| {
-        crate::fields::with_saved_struct(saved, |fields| {
+    let loaded = raw.and_then(|file| {
+        crate::fields::with_saved_struct(file, p.source, |fields| {
             load_from_struct(&mut f.game, id, fields, &mut lists);
         })
     });
@@ -37,40 +37,44 @@ impl paragon_core::world::state::record::Source for PlaceableRecord<'_> {
         let p = self.0;
         let Label::Number(label) = label else { return None };
         let int = match label {
-            l::POSITION => return Some(Value::Floats(p.position.to_vec())),
-            l::ORIENTATION => return Some(Value::Floats(p.orientation.to_vec())),
-            l::TEMPLATE_RES_REF => return Some(Value::Text(p.template.clone())),
-            l::OBJECT_TAG => return Some(Value::Text(p.tag.clone())),
-            l::OBJECT_EVENT_SCRIPT => return Some(Value::Text(p.event_script.clone())),
+            l::POSITION => return p.position.map(|v| Value::Floats(v.to_vec())),
+            l::ORIENTATION => return p.orientation.map(|v| Value::Floats(v.to_vec())),
+            l::TEMPLATE_RES_REF => return p.template.clone().map(Value::Text),
+            l::OBJECT_TAG => return p.tag.clone().map(Value::Text),
+            l::OBJECT_EVENT_SCRIPT => return p.event_script.clone().map(Value::Text),
             l::OBJECT_INTERACTION_RADIUS => return p.interaction_radius.map(Value::Float),
             l::OBJECT_NAME => {
-                if p.name_strref.is_none() && p.name_text.is_none() {
+                let strref = p.name_strref.filter(|&s| s != NO_STRREF);
+                let text = p.name_text.as_ref().filter(|t| !t.is_empty()).cloned();
+                if strref.is_none() && text.is_none() {
                     return None;
                 }
                 return Some(Value::Tlk(TlkString {
-                    strref: p.name_strref.map(|s| s as i32),
-                    text: p.name_text.clone(),
+                    strref: strref.map(|s| s as i32),
+                    text,
                 }));
             }
-            l::OBJECT_ID => Some(p.id as i32),
-            l::AREA_PLACEABLE_STATE => Some(p.state.max(0)),
-            l::AREA_PLACEABLE_USEABLE => Some(i32::from(p.useable)),
-            l::OBJECT_ACTIVE => Some(i32::from(p.active)),
-            l::OBJECT_IMMORTAL => Some(i32::from(p.immortal)),
-            l::OBJECT_PLOT => Some(i32::from(p.plot)),
-            l::OBJECT_HEALTH => Some(p.health as i32),
-            l::OBJECT_MAX_HEALTH => Some(p.max_health as i32),
-            l::OBJECT_TREASURE_GROUP => Some(p.treasure_group),
-            l::OBJECT_RANK => Some(p.rank),
-            l::TEAM_ID => Some(p.team),
-            l::OBJECT_PICK_LOCK => Some(p.pick_lock),
-            l::OBJECT_TRAP_DETECTED => Some(i32::from(p.trap_detected)),
+            l::OBJECT_ID => p.id.map(|v| v as i32),
+            l::AREA_PLACEABLE_STATE => p.state.map(|s| s.max(0)),
+            l::AREA_PLACEABLE_USEABLE => p.useable.map(i32::from),
+            l::OBJECT_ACTIVE => p.active.map(i32::from),
+            l::OBJECT_IMMORTAL => p.immortal.map(i32::from),
+            l::OBJECT_PLOT => p.plot.map(i32::from),
+            l::OBJECT_HEALTH => p.health,
+            l::OBJECT_MAX_HEALTH => p.max_health,
+            l::OBJECT_TREASURE_GROUP => p.treasure_group,
+            l::OBJECT_RANK => p.rank,
+            l::TEAM_ID => p.team,
+            l::OBJECT_PICK_LOCK => p.pick_lock,
+            l::OBJECT_TRAP_DETECTED => p.trap_detected.map(i32::from),
             l::OBJECT_DC_DETECT_CHECK => p.detect_check,
             l::OBJECT_DC_DISARM_CHECK => p.disarm_check,
-            l::IS_BODYBAG => Some(i32::from(p.body_bag)),
-            l::LOOTABLE_OBJECT_ID => p.lootable_object.map(|o| o as i32),
+            l::IS_BODYBAG => p.body_bag.map(i32::from),
+            l::LOOTABLE_OBJECT_ID => p
+                .lootable_object
+                .map(|o| if o == 0 { NO_OBJECT as i32 } else { o as i32 }),
             l::OBJECT_LOOTABLE_CREATURE_APPEARANCE_TYPE => p.lootable_appearance.map(i32::from),
-            l::IS_PLOT_GIVER => Some(i32::from(p.plot_giver)),
+            l::IS_PLOT_GIVER => p.plot_giver.map(i32::from),
             _ => None,
         };
         int.map(|v| Value::Int(width.narrow(i64::from(v))))

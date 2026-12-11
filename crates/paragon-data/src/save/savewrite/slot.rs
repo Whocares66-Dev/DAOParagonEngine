@@ -1,7 +1,8 @@
-use super::{quirks, with_areas};
-use paragon_assets::save::{Meta, Save, find_save};
+use super::quirks;
+use paragon_assets::save::find_save;
 use paragon_core::gui::Interface;
 use paragon_core::gui::panels::saves::{hero_folder, save_file_stem};
+use paragon_formats::save::{Meta, Save, Written};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -198,7 +199,7 @@ pub struct Made {
     pub folder: PathBuf,
     pub das: PathBuf,
     pub bytes: usize,
-    pub written: paragon_assets::save::Written,
+    pub written: Written,
 }
 
 /// Where a write goes, when not into the profile of its base.
@@ -321,11 +322,10 @@ pub fn write_slot(
     } else {
         owned_original = match &base_das {
             Some(das) => std::fs::read(das).map_err(|e| format!("{}: {e}", das.display()))?,
-            None => paragon_assets::save::blank().map_err(|e| e.to_string())?,
+            None => paragon_formats::save::blank(),
         };
         &owned_original
     };
-    with_areas(&mut save);
     quirks(&mut save, deactivating);
     if save.story.is_none()
         && let Some(world) = target.objects
@@ -334,12 +334,12 @@ pub fn write_slot(
             &world.ecs().resource::<Interface>().story_so_far,
         ));
     }
-    let written = save.write_original(original).map_err(|e| e.to_string())?;
+    let written = save.write_original(original)?;
     // The metadata, made fresh for every save as `WriteMetadata` (0x00648110) makes it, its `CreateMetaFile`
     // (0x00648050) first: core's blank metadata with this one's fields set, nothing of the base's `.das.met` taken.
     meta.seconds_played = save.seconds_played;
     meta.name = name.to_owned();
-    let met = meta.write(None).map_err(|e| e.to_string())?;
+    let met = meta.write(None)?;
     // In debug builds, read back before anything is touched to verify round-trip integrity.
     #[cfg(debug_assertions)]
     verify(&save, &written.bytes, &met)?;
@@ -491,14 +491,18 @@ fn write_synced(path: &Path, bytes: &[u8]) -> Result<(), String> {
 #[cfg(debug_assertions)]
 fn verify(expected: &Save, bytes: &[u8], met: &[u8]) -> Result<(), String> {
     let back = crate::savegame::parse(bytes).map_err(|e| format!("the written save fails to read back: {e}"))?;
-    if !back.hero.template.eq_ignore_ascii_case(&expected.hero.template) {
+    let back_template = back.hero.as_ref().and_then(|h| h.template.as_deref()).unwrap_or("");
+    let exp_template = expected.hero.as_ref().and_then(|h| h.template.as_deref()).unwrap_or("");
+    if !back_template.eq_ignore_ascii_case(exp_template) {
         return Err("the written save's hero is not the one given".into());
     }
-    if back.party.pool.len() != expected.party.pool.len() {
+    let back_pool = back.party.as_ref().map_or(0, |p| p.pool.len());
+    let exp_pool = expected.party.as_ref().map_or(0, |p| p.pool.len());
+    if back_pool != exp_pool {
         return Err("the written save's pool is not the one given".into());
     }
     for a in &expected.areas {
-        if !back.area_tags.iter().any(|t| t.eq_ignore_ascii_case(&a.tag)) {
+        if !back.area_tags().any(|t| t.eq_ignore_ascii_case(&a.tag)) {
             return Err(format!("the written save lacks the area {}", a.tag));
         }
     }

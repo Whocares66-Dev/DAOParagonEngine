@@ -1,12 +1,12 @@
 //! Preserve the stored values of records that still represent the same state.
 
 use crate::save::savecommand;
-use paragon_assets::save::{DataArrays, Save, SavedArea, SavedCommand, SavedCreature, SavedPlaceable, SavedSubaction};
+use paragon_formats::save::{DataArrays, Save, SavedArea, SavedCommand, SavedCreature, SavedPlaceable, SavedSubaction};
 
-fn keep_by_id<T>(items: &mut [T], before: &[T], id: fn(&T) -> u32, mut apply: impl FnMut(&mut T, &T)) {
+fn keep_by_id<T>(items: &mut [T], before: &[T], id: fn(&T) -> Option<u32>, mut apply: impl FnMut(&mut T, &T)) {
     for item in items {
-        let item_id = id(item);
-        if let Some(b) = before.iter().find(|b| id(b) == item_id) {
+        let Some(item_id) = id(item) else { continue };
+        if let Some(b) = before.iter().find(|b| id(b) == Some(item_id)) {
             apply(item, b);
         }
     }
@@ -25,15 +25,25 @@ fn keep_near<const N: usize>(value: &mut [f32; N], before: [f32; N]) {
     }
 }
 
+fn keep_opt_near<const N: usize>(value: &mut Option<[f32; N]>, before: Option<[f32; N]>) {
+    if let (Some(v), Some(b)) = (value.as_mut(), before) {
+        keep_near(v, b);
+    }
+}
+
 fn near<const N: usize>(a: &[f32; N], b: &[f32; N]) -> bool {
     a.iter().zip(b).all(|(x, y)| (x - y).abs() < POSE_EPSILON)
 }
 
-fn keep_pose(position: &mut [f32; 3], orientation: &mut [f32; 4], before: ([f32; 3], [f32; 4])) {
-    keep_near(position, before.0);
+fn keep_pose(
+    position: &mut Option<[f32; 3]>,
+    orientation: &mut Option<[f32; 4]>,
+    before: (Option<[f32; 3]>, Option<[f32; 4]>),
+) {
+    keep_opt_near(position, before.0);
     // The quaternion is the exe's own rule (`Place::saved_rotation`, `CCObject::SaveToStruct` 0x00697EE0), its tilt and
     // a placeable's roll included: only its rounding is put back.
-    keep_near(orientation, before.1);
+    keep_opt_near(orientation, before.1);
 }
 
 /// The vectors of a command's data (a move's target, a turn's direction) are made again from the script world's place
@@ -98,8 +108,12 @@ fn keep_placeable(p: &mut SavedPlaceable, b: &SavedPlaceable) {
 }
 
 pub(super) fn keep_game_records(save: &mut Save, base: &Save) {
-    keep_party_creature(&mut save.hero, &base.hero);
-    keep_by_id(&mut save.party.pool, &base.party.pool, |c| c.id, keep_party_creature);
+    if let (Some(h), Some(bh)) = (&mut save.hero, &base.hero) {
+        keep_party_creature(h, bh);
+    }
+    if let (Some(p), Some(bp)) = (&mut save.party, &base.party) {
+        keep_by_id(&mut p.pool, &bp.pool, |c| c.id, keep_party_creature);
+    }
     let entry = &mut save.campaign;
     let before = &base.campaign;
     if entry.entry_area.eq_ignore_ascii_case(&before.entry_area) {
@@ -126,7 +140,7 @@ pub(super) fn keep_area_poses(a: &mut SavedArea, b: &SavedArea) {
         &mut a.stores,
         &b.stores,
         |s| s.id,
-        |s, b| keep_near(&mut s.position, b.position),
+        |s, b| keep_opt_near(&mut s.position, b.position),
     );
     keep_by_id(
         &mut a.waypoints,

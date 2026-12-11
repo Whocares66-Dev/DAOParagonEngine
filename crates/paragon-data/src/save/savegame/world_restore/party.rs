@@ -1,5 +1,4 @@
 use crate::save::savegame::saved_objects::{apply_creature, item_of, restore_quickbars};
-use paragon_assets::save::{Save, SavedCreature, SavedParty};
 use paragon_core::game::{combat::CreatureData, items::ItemData, party::PartyData};
 use paragon_core::gui::Interface;
 use paragon_core::scripting::commands::Functions;
@@ -7,6 +6,7 @@ use paragon_core::world::World;
 use paragon_core::world::plots::saves::load_plots_from_save;
 use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::Objects;
+use paragon_formats::save::{NO_STRREF, Save, SavedCreature, SavedParty};
 
 /// The player's map settings from the save's PlayerChar (`CCPlayer::LoadFromSavegame` 0x0069DBB0): with its MapZoom
 /// (16295, `HasField` at 0x0069DC4C, 0x0069DC53 not taken) the zoom is set (0x0069DC81) and the legend from 16296 read
@@ -14,15 +14,15 @@ use paragon_core::world::state::object_table::Objects;
 /// the original always has them; one of Paragon's own from before carries a new party's, which the load's own
 /// `CreateParty` (0x0069D200) left.
 pub(super) fn restore_map_settings(interface: &mut Interface, save: &Save) {
-    interface.map_zoom = save.map_zoom;
-    interface.legend_visible = save.map_legend;
+    interface.map_zoom = save.map_zoom_or_default();
+    interface.legend_visible = save.map_legend_or_default();
 }
 
 /// Step 0xA: the party object made under its saved id (`CreateParty`), empty: each creature the load reads joins it by
 /// its saved state, the hero first.
 pub(super) fn make_party(world: &mut World, save: &Save) {
     let party = world.party();
-    world.rekey(party, save.party.id);
+    world.rekey(party, save.party.as_ref().map_or(0, |p| p.id));
     paragon_core::game::party::membership::empty_for_load(world);
 }
 
@@ -31,21 +31,26 @@ pub(super) fn make_party(world: &mut World, save: &Save) {
 /// settings and names.
 pub(super) fn read_party(f: &mut Functions<'_>, install: &paragon_assets::Index, save: &Save) {
     let (hero, party) = (f.game.world.hero(), f.game.world.party());
-    let h = &save.hero;
+    let default_hero = SavedCreature::default();
+    let h = save.hero.as_ref().unwrap_or(&default_hero);
+    let default_party = SavedParty::default();
+    let saved_party = save.party.as_ref().unwrap_or(&default_party);
     // The pool: each member where it was, in the party or out of it.
-    let mut barred = Vec::with_capacity(save.party.pool.len() + 1);
+    let mut barred = Vec::with_capacity(saved_party.pool.len() + 1);
     barred.push((hero, h));
-    for m in &save.party.pool {
-        let tag = if m.tag.is_empty() { &m.template } else { &m.tag };
+    for m in &saved_party.pool {
+        let m_template = m.template.as_deref().unwrap_or("");
+        let m_tag = m.tag.as_deref().unwrap_or("");
+        let tag = if m_tag.is_empty() { m_template } else { m_tag };
         let id = f.game.world.add_as(
-            Some(m.id),
+            Some(m.id.unwrap_or(0)),
             ObjectType::Creature,
             tag,
-            &m.template,
+            m_template,
             paragon_core::scripting::value::OBJECT_INVALID,
-            paragon_core::math::Vec3::from_array(m.position),
+            paragon_core::math::Vec3::from_array(m.position.unwrap_or_default()),
         );
-        let utc = format!("{}.utc", m.template);
+        let utc = format!("{m_template}.utc");
         let template = crate::templates::template_script(install, &utc);
         // CCObject's part of the template's read (`CCObject::ReadFields` 0x0069AAD0, from `CCCreature::ReadFields`
         // 0x006C06F0 in the template's load before the save's struct): GroupId, TeamId, Plot, Immortal, the name.
@@ -84,7 +89,8 @@ pub(super) fn read_party(f: &mut Functions<'_>, install: &paragon_assets::Index,
         }
         // Joining the pool first, so that its items go where a pool member's go.
         // The state as saved (SavegamePartyMembers); a record without one is the camp's, AVAILABLE.
-        let state = if m.follower_state == 0 { 2 } else { m.follower_state };
+        let fs = m.follower_state.unwrap_or(0);
+        let state = if fs == 0 { 2 } else { fs };
         paragon_core::game::party::membership::set_follower_state(f.game.world, id, state);
         apply_creature(f, id, m);
         // The end of the member's `CCCreature::Load` (0x006ABDC0, from `CCParty::Load` at 0x00637E8E): `OnCreated`
@@ -96,8 +102,9 @@ pub(super) fn read_party(f: &mut Functions<'_>, install: &paragon_assets::Index,
     // lacks is no change, the field's default being the current leader, 0x00637ED3). The selection
     // (`controlledIdAcrossLoad`, +0x208, -1 where the save has none) is kept aside until the party is placed
     // (core's `save::game_load`).
-    let leader = if f.game.world.get(save.party.leader).is_some() {
-        save.party.leader
+    let saved_leader = saved_party.leader.unwrap_or(0);
+    let leader = if f.game.world.get(saved_leader).is_some() {
+        saved_leader
     } else {
         f.game.world.ecs().resource::<PartyData>().leader
     };
@@ -106,26 +113,29 @@ pub(super) fn read_party(f: &mut Functions<'_>, install: &paragon_assets::Index,
         paragon_core::scripting::value::OBJECT_INVALID,
         leader,
     );
-    restore_plots(f, &save.party);
-    restore_inventory(f, party, &save.party);
+    restore_plots(f, saved_party);
+    restore_inventory(f, party, saved_party);
     // The quick bars, once the backpack their items are used from is back.
     for (id, c) in barred {
         restore_quickbars(f.game.world, id, c);
     }
     // The approvals (PRTY's APRV list), after the pool is placed: the follower's state in the world is the one
     // copy.
-    let approvals: Vec<paragon_core::game::party::approval::ApprovalRecord> = save
-        .party
+    let approvals: Vec<paragon_core::game::party::approval::ApprovalRecord> = saved_party
         .approval
         .iter()
         .map(|&(id, level)| paragon_core::game::party::approval::ApprovalRecord {
             follower: id as u32,
             approval: level,
-            description: save.party.approval_desc.iter().find(|d| d.0 == id).map(|d| d.1),
+            description: saved_party
+                .approval_desc
+                .iter()
+                .find(|d| d.0 == id && d.1 != NO_STRREF)
+                .map(|d| d.1),
         })
         .collect();
     paragon_core::game::party::approval::restore_approval(f.game.world, &approvals);
-    super::restore_party_settings(f.game.world, &save.party);
+    super::restore_party_settings(f.game.world, saved_party);
     // The party's names (`CCParty::SetHero` 0x00630240): refreshed here after the hero's saved stats are restored
     // so the hero's first name and surname (`LastName` in `background_defaults.gda`) resolve properly (DAOLib #328).
     paragon_core::game::party::names::set_hero(f.game.world, f.game.tables, hero);
@@ -152,7 +162,7 @@ pub fn restore_hero(f: &mut Functions<'_>, hero: u32, h: &SavedCreature) {
     // calls SetFollowerState at 0x006BEAA1): UNAVAILABLE keeps it out of the active party, as Fort Drakon's rescue
     // and the Fade leave it (#240). A save without one leaves it outside the pool, which its `RestoreState`
     // (0x006A8AC0) then joins ACTIVE.
-    let state = match h.follower_state {
+    let state = match h.follower_state.unwrap_or(0) {
         0 => paragon_core::game::party::membership::ACTIVE,
         saved => saved,
     };
@@ -163,10 +173,10 @@ pub fn restore_hero(f: &mut Functions<'_>, hero: u32, h: &SavedCreature) {
     // saved ACTIVE or LOCKED_ACTIVE, which the creature's read puts back in play (`load_from_struct_active`,
     // 0x006BEA6D).
     apply_creature(f, hero, h);
-    if !h.event_script.is_empty()
+    if let Some(script) = h.event_script.as_deref().filter(|s| !s.is_empty())
         && let Some(o) = f.game.world.script_state_mut(hero)
     {
-        o.script.clone_from(&h.event_script);
+        o.script = script.to_owned();
     }
     // The end of the hero's `CCCreature::Load` (0x006ABDC0, from `LoadCreatureFromTemplate` at 0x0069D834) over the
     // saved record: `OnCreated` (0x006C2010, slot 0x1D8 at 0x006AC060), its melee rings built for the appearance the
@@ -177,17 +187,15 @@ pub fn restore_hero(f: &mut Functions<'_>, hero: u32, h: &SavedCreature) {
 /// The party's inventory (`Inventory::Load` 0x00740790, the inventory's slot 0x70), handed to core's `inventory_load`:
 /// the backpack, the plot items, the purse and the recipes.
 pub fn restore_inventory(f: &mut Functions<'_>, party: u32, saved: &SavedParty) {
-    let backpack: Vec<_> = saved.backpack.iter().map(item_of).collect();
-    let plot_items: Vec<_> = saved.plot_items.iter().map(item_of).collect();
-    // DAOLib's record does not say whether the recipe list was there; each caller loads into a new party, whose list is
-    // empty (`World::create_party`), so a list read as present leaves what an absent one would.
+    let backpack: Vec<_> = saved.backpack.as_deref().unwrap_or(&[]).iter().map(item_of).collect();
+    let plot_items: Vec<_> = saved.plot_items.as_deref().unwrap_or(&[]).iter().map(item_of).collect();
     paragon_core::game::items::saved::inventory_load(
         &mut f.game,
         party,
         &paragon_core::game::items::saved::SavedInventory {
-            money: saved.money,
+            money: saved.money.unwrap_or(0),
             max_items: saved.max_items,
-            recipes: Some(&saved.recipes),
+            recipes: saved.recipes.as_deref(),
             backpack: &backpack,
             plot_items: &plot_items,
         },
@@ -196,7 +204,7 @@ pub fn restore_inventory(f: &mut Functions<'_>, party: u32, saved: &SavedParty) 
 
 /// The party's own settings, its stored items and its newly acquired items, as `CCParty::Load` (0x00637D50) reads them
 /// once the pool and the backpack are back.
-pub fn restore_party_settings(world: &mut World, p: &paragon_assets::save::SavedParty) {
+pub fn restore_party_settings(world: &mut World, p: &SavedParty) {
     let ecs = world.ecs_mut();
     ecs.resource_mut::<Interface>().party_picker = p.picker_gui_status;
     let party = ecs.resource_mut::<PartyData>().into_inner();
@@ -218,12 +226,12 @@ pub fn restore_party_settings(world: &mut World, p: &paragon_assets::save::Saved
     if let Some(v) = p.run_in_drive_mode {
         party.run = v;
     }
-    // `CCParty::Load` (0x00637D50) sets the quickbar's expand value only where the save has the field set (`HasField`
-    // and not `IsFieldUnset` of 0x3FB6) and the backpack's sort mode only where its field is not unset (0x3FAB), else
-    // the party keeps what it has. The record carries neither field's presence, so both are assigned: the same result,
-    // since a load reads into a party just made, whose values are the 0 an absent field gives here.
-    party.quickbar_expand = p.quickbar_expand;
-    party.backpack_sort = p.backpack_sort;
+    if let Some(v) = p.quickbar_expand {
+        party.quickbar_expand = v;
+    }
+    if let Some(v) = p.backpack_sort {
+        party.backpack_sort = v;
+    }
     for s in &p.stored_items {
         let at = paragon_core::game::party::stored_items::StoredItem {
             owner: s.owner,

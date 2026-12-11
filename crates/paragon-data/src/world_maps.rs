@@ -7,11 +7,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use paragon_assets::save::{SavedCampaign, SavedWorldMapMap};
 use paragon_core::world::worldmap::maps::{MapDef, PinDef, TrailDef};
 use paragon_core::world::worldmap::saved::{SavedMap, SavedPin, SavedWorldMap};
 use paragon_core::world::worldmap::{NO_STRING, PinStatus};
 use paragon_formats::gff4;
+use paragon_formats::save::{SavedCampaign, SavedWorldMapMap};
 
 /// A map's fields (DAOLib dev/gff4_fields.csv).
 mod field {
@@ -131,10 +131,11 @@ pub fn saved_world_map(c: &SavedCampaign) -> SavedWorldMap {
         .iter()
         .map(|(m, t)| (m.as_str(), t.as_str()))
         .collect();
-    let activated: Option<HashSet<_>> = c
+    let activated: HashSet<_> = c
         .world_map_activated
-        .as_ref()
-        .map(|list| list.iter().map(|(m, t)| (m.as_str(), t.as_str())).collect());
+        .iter()
+        .map(|(m, t)| (m.as_str(), t.as_str()))
+        .collect();
     let pins_of = |map: &str| -> Vec<SavedPin> {
         c.world_map_pins
             .iter()
@@ -144,10 +145,7 @@ pub fn saved_world_map(c: &SavedCampaign) -> SavedWorldMap {
                 status: PinStatus(*status),
                 last_state: PinStatus(*last_states.get(&(map, tag.as_str())).unwrap_or(&0)),
                 recently_activated: flashing.contains(&(map, tag.as_str())),
-                activated_once: Some(match &activated {
-                    Some(list) => list.contains(&(map, tag.as_str())),
-                    None => PinStatus(*status) != PinStatus::NOT_ACTIVE,
-                }),
+                activated_once: Some(activated.contains(&(map, tag.as_str()))),
                 name: names.get(&(map, tag.as_str())).copied(),
             })
             .collect()
@@ -195,12 +193,10 @@ pub fn write_saved_world_map(saved: &SavedWorldMap, c: &mut SavedCampaign) {
             .flat_map(|m| m.pins.iter().map(move |p| (m.tag.clone(), p)))
     };
     c.world_map_pins = pins().map(|(m, p)| (m, p.tag.clone(), p.status.0)).collect();
-    c.world_map_activated = Some(
-        pins()
-            .filter(|(_, p)| p.activated_once == Some(true))
-            .map(|(m, p)| (m, p.tag.clone()))
-            .collect(),
-    );
+    c.world_map_activated = pins()
+        .filter(|(_, p)| p.activated_once == Some(true))
+        .map(|(m, p)| (m, p.tag.clone()))
+        .collect();
     c.world_map_flashing = pins()
         .filter(|(_, p)| p.recently_activated)
         .map(|(m, p)| (m, p.tag.clone()))
@@ -227,8 +223,8 @@ pub fn write_saved_world_map(saved: &SavedWorldMap, c: &mut SavedCampaign) {
 #[cfg(test)]
 mod tests {
     use super::{saved_world_map, write_saved_world_map};
-    use paragon_assets::save::SavedCampaign;
     use paragon_core::world::worldmap::PinStatus;
+    use paragon_formats::save::{SavedCampaign, SavedWorldMapMap};
 
     #[test]
     fn duplicate_pin_values_keep_the_first_and_membership_uses_any_match() {
@@ -237,7 +233,7 @@ mod tests {
             world_map_pin_last_states: vec![("m".into(), "p".into(), 3), ("m".into(), "p".into(), 5)],
             world_map_pin_names: vec![("m".into(), "p".into(), 7), ("m".into(), "p".into(), 8)],
             world_map_flashing: vec![("m".into(), "p".into()), ("m".into(), "p".into())],
-            world_map_activated: Some(vec![("m".into(), "p".into()), ("m".into(), "p".into())]),
+            world_map_activated: vec![("m".into(), "p".into()), ("m".into(), "p".into())],
             ..Default::default()
         };
         let saved = saved_world_map(&campaign);
@@ -253,12 +249,12 @@ mod tests {
         assert_eq!(other.activated_once, Some(false));
     }
 
-    /// A Paragon save of the older JSON form kept no list of the pins active once: a pin not "not active" is taken as
-    /// having been active, so it does not flash again; a save with the list takes it as it is.
+    /// A pin's `activated_once` flag follows `world_map_activated` directly.
     #[test]
-    fn an_older_json_save_takes_a_pin_not_inactive_as_active_once() {
+    fn pins_activated_once_reads_from_activated_list() {
         let mut c = SavedCampaign {
             world_map_pins: vec![("m".into(), "on".into(), 2), ("m".into(), "off".into(), 1)],
+            world_map_activated: vec![("m".into(), "on".into())],
             ..Default::default()
         };
         let once = |c: &SavedCampaign| -> Vec<Option<bool>> {
@@ -269,7 +265,7 @@ mod tests {
                 .collect()
         };
         assert_eq!(once(&c), [Some(true), Some(false)]);
-        c.world_map_activated = Some(Vec::new());
+        c.world_map_activated.clear();
         assert_eq!(once(&c), [Some(false), Some(false)]);
     }
 
@@ -281,11 +277,11 @@ mod tests {
             world_map_gui: 2,
             world_map_last_pin: 1,
             world_map_pins: vec![("m".into(), "a".into(), 2), ("m".into(), "b".into(), 5)],
-            world_map_activated: Some(vec![("m".into(), "a".into())]),
+            world_map_activated: vec![("m".into(), "a".into())],
             world_map_flashing: vec![("m".into(), "b".into())],
             world_map_pin_names: vec![("m".into(), "a".into(), 7), ("m".into(), "b".into(), 8)],
             world_map_pin_last_states: vec![("m".into(), "b".into(), 3)],
-            world_map_maps: vec![paragon_assets::save::SavedWorldMapMap {
+            world_map_maps: vec![SavedWorldMapMap {
                 tag: "m".into(),
                 player: "area_a".into(),
                 before: vec![(1.0, 2.0)],

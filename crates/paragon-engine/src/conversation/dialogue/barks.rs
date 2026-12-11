@@ -291,7 +291,7 @@ fn bark_text(text: String) -> impl Bundle {
 }
 
 /// The barks under way as a save keeps them (`CAmbientDialogManager::WriteToSave` 0x006FE900, list 16530).
-pub(crate) fn saved_barks(world: &bevy::ecs::world::World) -> Vec<paragon_assets::save::SavedBark> {
+pub(crate) fn saved_barks(world: &bevy::ecs::world::World) -> Vec<paragon_formats::save::SavedBark> {
     let Some(barks) = world.get_resource::<Barks>() else {
         return Vec::new();
     };
@@ -299,7 +299,7 @@ pub(crate) fn saved_barks(world: &bevy::ecs::world::World) -> Vec<paragon_assets
         .0
         .write_to_save()
         .into_iter()
-        .map(|b| paragon_assets::save::SavedBark {
+        .map(|b| paragon_formats::save::SavedBark {
             owner: b.owner,
             speaker: b.speaker,
             conversation: b.conversation,

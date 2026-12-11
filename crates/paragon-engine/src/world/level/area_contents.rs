@@ -329,8 +329,11 @@ fn read_unshown_area(
     };
     let detail = interface.graphics_detail_level;
     match saves.area(&area.tag) {
-        Some(saved) => area_overlay::overlay_area(&mut area, &saved, detail), // CALL 0x0068B383
-        None => area.select_creatures(detail),                                // CALL 0x00688691
+        Some(saved) => {
+            area_overlay::overlay_area(&mut area, &saved, detail); // CALL 0x0068B383
+            area.saved_file = saves.raw_file().cloned();
+        }
+        None => area.select_creatures(detail), // CALL 0x00688691
     }
     Some(area)
 }

@@ -1,5 +1,5 @@
 //! Paragon's game written as a saved game of the original (issue #20): capture.rs's model laid over the file of a save
-//! of the original (`paragon_assets::save::Save::write_original`, DAOLib's core `savegame::Write`, #221), into a new slot
+//! of the original (`paragon_formats::save::Save::write_original`, DAOLib's core `savegame::Write`, #221), into a new slot
 //! folder of the same character in the profile, with its metadata and picture, so the game loads it. Never over a
 //! slot that exists: the slot is made new or the write is refused.
 //!
@@ -19,5 +19,4 @@ mod slot;
 mod tests;
 
 pub use model::quirks;
-pub(crate) use model::with_areas;
 pub use slot::{Made, Target, make_new_hero_folder_name, recover_saves_dir, write_slot};

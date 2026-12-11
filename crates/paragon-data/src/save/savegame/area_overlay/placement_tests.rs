@@ -3,7 +3,7 @@ use super::placed::placed_of;
 use crate::save::area::{Area, Placed};
 use crate::save::savegame::SavedObject;
 use glam::{Quat, Vec3};
-use paragon_assets::save::{SavedArea, SavedCreature, SavedStore, SavedWaypoint};
+use paragon_formats::save::{SavedArea, SavedCreature, SavedStore, SavedWaypoint};
 
 fn file_placed(template: &str, tag: &str, at: [f32; 3]) -> Placed {
     let mut p = placed_of(
@@ -63,8 +63,8 @@ fn a_saved_areas_creatures_are_the_saves_tagged_by_their_template() {
         ..Area::default()
     };
     let saved_creature = |template: &str, importance| SavedCreature {
-        template: template.into(),
-        importance,
+        template: Some(template.into()),
+        importance: Some(importance),
         ..Default::default()
     };
     let saved = SavedArea {
@@ -101,11 +101,11 @@ fn the_waypoints_are_the_saves() {
     let saved = SavedArea {
         whole: true,
         waypoints: vec![SavedWaypoint {
-            id: 7,
-            tag: "wp_kept".into(),
-            position: [9.0, 9.0, 0.0],
-            orientation: [0.0, 0.0, 0.0, 1.0],
-            active: true,
+            id: Some(7),
+            tag: Some("wp_kept".into()),
+            position: Some([9.0, 9.0, 0.0]),
+            orientation: Some([0.0, 0.0, 0.0, 1.0]),
+            active: Some(true),
             map_note: None,
         }],
         ..Default::default()
@@ -134,14 +134,14 @@ fn read_store_list_0x0067ac00_a_saved_area_takes_the_saves_stores_alone() {
         whole: true,
         stores: vec![
             SavedStore {
-                template: "store_b".into(),
-                tag: "store_b".into(),
-                position: [4.0, 5.0, 0.0],
+                template: Some("store_b".into()),
+                tag: Some("store_b".into()),
+                position: Some([4.0, 5.0, 0.0]),
                 ..Default::default()
             },
             SavedStore {
-                template: "store_c".into(),
-                tag: "store_c".into(),
+                template: Some("store_c".into()),
+                tag: Some("store_c".into()),
                 ..Default::default()
             },
         ],

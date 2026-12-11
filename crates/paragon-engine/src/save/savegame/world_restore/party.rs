@@ -1,6 +1,6 @@
-use paragon_assets::save::Save;
 use paragon_core::world::World;
 use paragon_data::save::savegame::world_restore::{restore_hero, restore_inventory, restore_plots};
+use paragon_formats::save::Save;
 
 /// A saved hero put in creation's place (`CCPlayer::CreateHeroFromChargen` 0x0069DF10, core's
 /// `create_hero_from_chargen`): its template (the record's resref, `CreateHero` 0x0069D910) and its record laid over a
@@ -16,28 +16,35 @@ pub fn import_hero(
     // A save read has the hero's record (`paragon_data::savegame` refuses one without SavegamePlayerCharChar); its
     // party list (16003, `GetPartyListStruct` 0x00642F60) it may lack.
     let saved = paragon_core::game_modes::chargen::cc_player::SavedHero {
-        has_hero: true,
-        has_party: save.has_party,
+        has_hero: save.hero.is_some(),
+        has_party: save.party.is_some(),
     };
     let cache = crate::scripting::ScriptCache::default();
     let load_hero = |w: &mut World, hero: u32| {
+        let Some(hero_rec) = save.hero.as_ref() else {
+            return false;
+        };
         // The record's template (`CreateHero` 0x0069D910 with the record), empty included.
-        let template = paragon_core::game::party::player::hero_template(Some(&save.hero.template));
+        let template =
+            paragon_core::game::party::player::hero_template(Some(hero_rec.template.as_deref().unwrap_or("")));
         if !crate::scripting::hero_template_script(w, install, hero, &template) {
             return false;
         }
         crate::scripting::with_world_functions(w, install, &cache, Some(talks), |f| {
-            restore_hero(f, hero, &save.hero);
+            restore_hero(f, hero, hero_rec);
         });
         true
     };
     let load_party = |w: &mut World| {
+        let Some(party_rec) = save.party.as_ref() else {
+            return;
+        };
         crate::scripting::install_data::with_install_data(w, install, |f| {
-            restore_plots(f, &save.party);
+            restore_plots(f, party_rec);
         });
         let party = w.party();
         crate::scripting::with_world_functions(w, install, &cache, Some(talks), |f| {
-            restore_inventory(f, party, &save.party);
+            restore_inventory(f, party, party_rec);
         });
     };
     paragon_core::game_modes::chargen::cc_player::create_hero_from_chargen(

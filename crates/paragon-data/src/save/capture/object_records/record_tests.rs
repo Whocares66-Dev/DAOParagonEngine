@@ -1,9 +1,8 @@
 use super::{decay_total, script_variable_table_write_to_save};
 use crate::save::test_support::{empty_save, hero_save};
-use paragon_assets::save::SavedArea;
-use paragon_assets::save::{SavedCreature, SavedPlaceable};
 use paragon_core::world::World;
 use paragon_core::world::state::script_variables::Locals;
+use paragon_formats::save::{SavedArea, SavedCreature, SavedPlaceable};
 
 /// `ScriptVariableTable::WriteToSave` (0x00705A70) writes a variable only when its changed byte is set, and only
 /// the five types of `GetSaveLabelForType` (0x007024A0), bucket by bucket (int, float, string, object, resource): a
@@ -34,21 +33,21 @@ fn only_changed_variables_of_the_five_types_are_written() {
         tag: "bhn100ar_castle_cousland".into(),
         id: 9,
         creatures: vec![SavedCreature {
-            id: 11,
-            template: "gen00fl_alistair".into(),
+            id: Some(11),
+            template: Some("gen00fl_alistair".into()),
             vars: vars.clone(),
             ..Default::default()
         }],
         placeables: vec![SavedPlaceable {
-            id: 12,
-            template: "plc_x".into(),
+            id: Some(12),
+            template: Some("plc_x".into()),
             vars: vars.clone(),
             ..Default::default()
         }],
         vars: vars.clone(),
         ..Default::default()
     });
-    let blank = paragon_assets::save::blank().expect("core makes a blank");
+    let blank = paragon_formats::save::blank();
     let written = save.write_original(&blank).expect("written");
     let back = crate::savegame::parse(&written.bytes).expect("reads");
     let area = back.area("bhn100ar_castle_cousland").expect("the area reads back");
@@ -75,10 +74,10 @@ fn the_decay_total_is_kept_where_the_base_save_had_one() {
 fn the_looping_animation_is_written_and_read_back_for_the_hero_the_pool_and_an_area() {
     const SITTING: u32 = 912;
     let mut save = hero_save();
-    save.hero.looping_animation = Some(SITTING);
-    save.party.pool.push(SavedCreature {
-        id: 5,
-        template: "gen00fl_alistair".into(),
+    save.hero.as_mut().unwrap().looping_animation = Some(SITTING);
+    save.party.as_mut().unwrap().pool.push(SavedCreature {
+        id: Some(5),
+        template: Some("gen00fl_alistair".into()),
         looping_animation: Some(SITTING),
         ..Default::default()
     });
@@ -86,20 +85,26 @@ fn the_looping_animation_is_written_and_read_back_for_the_hero_the_pool_and_an_a
         tag: "bhn100ar_castle_cousland".into(),
         id: 9,
         creatures: vec![SavedCreature {
-            id: 11,
-            template: "gen00fl_dog".into(),
+            id: Some(11),
+            template: Some("gen00fl_dog".into()),
             looping_animation: Some(SITTING),
             ..Default::default()
         }],
         ..Default::default()
     });
-    let blank = paragon_assets::save::blank().expect("core makes a blank");
+    let blank = paragon_formats::save::blank();
     let written = save.write_original(&blank).expect("written");
     let back = crate::savegame::parse(&written.bytes).expect("reads");
     let area = back.area("bhn100ar_castle_cousland").expect("the area reads back");
-    assert_eq!(back.hero.looping_animation, Some(SITTING), "the hero");
+    assert_eq!(back.hero.as_ref().unwrap().looping_animation, Some(SITTING), "the hero");
     assert_eq!(
-        back.party.pool.iter().map(|c| c.looping_animation).collect::<Vec<_>>(),
+        back.party
+            .as_ref()
+            .unwrap()
+            .pool
+            .iter()
+            .map(|c| c.looping_animation)
+            .collect::<Vec<_>>(),
         [Some(SITTING)],
         "the pool"
     );

@@ -26,6 +26,7 @@ use crate::gff4::Struct;
 /// it into the property of that row (0x00795E30), whose class decides which fields are read, the struct's label never
 /// consulted. A field the struct lacks keeps the property's value.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Stat {
     /// SavegameStatIndex (16353): the row of properties.gda; in the heroic party list (16352) the id less 2000.
     pub property: i32,
@@ -53,6 +54,7 @@ impl Stat {
 
 /// A quick bar's slot (`CQS1`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Quickslot {
     pub ability: i32,
     /// The item it is used from, by tag and template; empty for none.
@@ -77,6 +79,7 @@ const QUICKBARS: [u32; 5] = [
 /// A creature's appearance (`APP1` the hero's, `APL1` a pool member's, `APC1` an area's), read by 0x0074A890: whatever
 /// fields the struct has; all none where the creature has no appearance struct.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SavedAppearance {
     /// Its row of apr_base (16321).
     pub kind: Option<i32>,
@@ -110,6 +113,7 @@ impl SavedAppearance {
 /// the portrait is framed by. `CCCreature::ApplySavedPortraitSettings` (0x006ADA50) reads each from the hero's struct
 /// only where present and not unset; a field that is none keeps its value.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SavedPortrait {
     pub pitch: Option<f32>,
     pub yaw: Option<f32>,
@@ -139,7 +143,8 @@ impl SavedPortrait {
 
 /// One row of a party member's tactics (`PTE1`), read by 0x007ADD20. A value the row lacks is the row's default:
 /// -1 for the objects, 0 or empty for the rest (DAOLib `TacticEntry`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SavedTacticEntry {
     pub target_object: u32,
     pub condition_object: u32,
@@ -174,6 +179,7 @@ impl SavedTacticEntry {
 
 /// A party member's tactics (`PTT1`, 16822), read by 0x007AFBF0: the rows, the preset in use and the custom presets.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SavedTactics {
     pub enabled: bool,
     pub dirty: bool,
@@ -207,6 +213,7 @@ impl SavedTactics {
 
 /// A creature: the hero, a pool member or one an area keeps.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SavedCreature {
     /// SavegameIsPlotGiver (16455): SetPlotGiver's flag, which the map points to.
     pub plot_giver: Option<bool>,

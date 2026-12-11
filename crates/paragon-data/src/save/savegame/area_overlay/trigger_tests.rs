@@ -2,17 +2,16 @@ use super::overlay_area;
 use super::placement_tests::file_area;
 use crate::save::area::Area;
 use glam::{Vec2, Vec3};
-use paragon_assets::save::SavedTrigger;
-use paragon_assets::save::{SavedArea, SavedMusic, SavedSound};
 use paragon_core::world::state::object::ObjectType;
+use paragon_formats::save::{SavedArea, SavedMusic, SavedSound, SavedTrigger};
 
 fn saved_trigger_of(tag: &str, at: [f32; 3]) -> SavedTrigger {
     SavedTrigger {
-        tag: tag.into(),
-        template: tag.into(),
-        position: at,
-        orientation: [0.0, 0.0, 0.0, 1.0],
-        active: true,
+        tag: Some(tag.into()),
+        template: Some(tag.into()),
+        position: Some(at),
+        orientation: Some([0.0, 0.0, 0.0, 1.0]),
+        active: Some(true),
         ..Default::default()
     }
 }
@@ -46,10 +45,10 @@ fn a_trigger_destroyed_before_the_save_stays_destroyed() {
 fn a_saved_region_keeps_its_kind_and_shape() {
     let mut area = file_area();
     let music = SavedMusic {
-        enter_state: 4,
-        exit_state: 2,
-        enter_delay_s: 1.5,
-        exit_delay_s: 0.0,
+        enter_state: Some(4),
+        exit_state: Some(2),
+        enter_delay_s: Some(1.5),
+        exit_delay_s: Some(0.0),
     };
     let saved = SavedArea {
         whole: true,
@@ -114,8 +113,8 @@ fn reverb_region_loaded(region: SavedTrigger) -> crate::save::area::Trigger {
 #[test]
 fn a_saved_reverb_region_takes_a_triggers_fields_from_its_struct() {
     let t = reverb_region_loaded(SavedTrigger {
-        orientation: [0.0, 0.0, 1.0, 0.0],
-        active: false,
+        orientation: Some([0.0, 0.0, 1.0, 0.0]),
+        active: Some(false),
         geometry: vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]],
         reverb: Some("cave".into()),
         ..saved_trigger_of("reverb_hall", [5.0, 6.0, 0.0])
@@ -177,7 +176,7 @@ fn saved_sound(event: &str, at: [f32; 3]) -> SavedSound {
 #[test]
 fn a_saved_sounds_region_takes_a_triggers_fields_from_its_struct() {
     let t = sounds_region_loaded(SavedTrigger {
-        active: false,
+        active: Some(false),
         geometry: vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]],
         ..saved_trigger_of("sounds_room", [5.0, 6.0, 0.0])
     });

@@ -64,16 +64,34 @@ pub mod write;
 #[cfg(test)]
 mod tests;
 
+pub use area::{SavedAoe, SavedArea, SavedMapNote, SavedSound, SavedStore, SavedWaypoint};
+pub use campaign::{SavedBark, SavedCampaign};
+pub use creature::{Quickslot, SavedAppearance, SavedCreature, SavedPortrait, SavedTacticEntry, SavedTactics, Stat};
+pub use effect::{DataArrays, SavedCommand, SavedEffect, SavedSubaction};
+pub use events::{SavedEvent, SavedScriptEvent};
+pub use item::SavedItem;
+pub use journal::{SavedJournalGroup, SavedPlot, SavedQuest};
+pub use meta::{Meta, SavedAddIn, Version};
+pub use party::{SavedParty, SavedStoredItem};
+pub use placeable::SavedPlaceable;
+pub use story::{StoryEvent, StoryItem, StoryLevelUp, StorySoFar};
+pub use trigger::{SavedMusic, SavedTrigger};
+pub use variables::{Var, VarValue};
+pub use world_map::SavedWorldMapMap;
+pub use write::{Written, blank};
+
 use crate::bytes::ReadError;
 use crate::gff4::{File, Struct};
 
 /// The engine's id of no object.
 pub const NO_OBJECT: u32 = u32::MAX;
+/// The talk tables' id of no string, as a field holds it (`kNoStrref`).
+pub const NO_STRREF: u32 = crate::gff4::NULL;
 /// The world database's group whose last id is the objects' (`last_object_id`).
-const OBJECT_GROUP: u32 = 0;
+pub(crate) const OBJECT_GROUP: u32 = 0;
 /// The ids an entry of the objects' pool is taken in (`IdPool::Load` 0x004D5CD0: `v >= first && v < last`): the pool
 /// `CreateIdPools` (0x004D59A0) makes from 1 to 0x3FFFFFFF.
-const OBJECT_IDS: std::ops::Range<u32> = 1..0x3FFF_FFFF;
+pub(crate) const OBJECT_IDS: std::ops::Range<u32> = 1..0x3FFF_FFFF;
 
 /// Where a record was read from: a struct of a template at a place in the file's bytes, which
 /// [`crate::gff4::File::struct_at`] gives back, for a caller that reads the fields a load takes by their labels.
@@ -94,6 +112,7 @@ impl Source {
 
 /// A saved game, read whole.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Save {
     /// The campaign; the record's default where the save has no campaign struct.
     pub campaign: campaign::SavedCampaign,
@@ -122,11 +141,66 @@ pub struct Save {
     pub id_pools: Vec<(u32, u32)>,
     /// The AI master's queue: the events still to come.
     pub events: Vec<events::SavedEvent>,
-    /// The story so far (16008), which the game goes on appending to after the load (the tree is the save's own).
-    pub story: story::StorySoFar,
+    /// The story so far (16008), which the game goes on appending to after the load; `None` preserves the base file's
+    /// story when overlaying in [`Save::write_original`].
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub story: Option<story::StorySoFar>,
 }
 
 impl Save {
+    /// A save made of its parts, with no file behind it (Paragon's own saves).
+    pub fn from_parts(
+        campaign: campaign::SavedCampaign,
+        hero: creature::SavedCreature,
+        party: party::SavedParty,
+        areas: Vec<area::SavedArea>,
+        seconds_played: i32,
+        last_object_id: u32,
+    ) -> Self {
+        let id_pools = if OBJECT_IDS.contains(&last_object_id) {
+            vec![(OBJECT_GROUP, last_object_id)]
+        } else {
+            Vec::new()
+        };
+        Self {
+            campaign,
+            hero: Some(hero),
+            party: Some(party),
+            areas,
+            seconds_played,
+            version: meta::Version::default(),
+            map_zoom: None,
+            map_legend: None,
+            add_ins: Vec::new(),
+            world_timer: (0, 0),
+            next_effect_id: None,
+            id_pools,
+            events: Vec::new(),
+            story: None,
+        }
+    }
+
+    /// Whether the engine's load takes the save (`SaveGame::IsSupportedVersion` 0x00645510).
+    pub fn supported(&self) -> bool {
+        self.version.supported()
+    }
+
+    /// The player's area-map zoom, defaulting to a new party's 1.0 (`CreateParty` 0x0069D200).
+    pub fn map_zoom_or_default(&self) -> f32 {
+        self.map_zoom.unwrap_or(1.0)
+    }
+
+    /// The player's area-map legend flag, read only when `map_zoom` is present (`CCPlayer::LoadFromSavegame`
+    /// 0x0069DBB0).
+    pub fn map_legend_or_default(&self) -> bool {
+        self.map_zoom.and(self.map_legend).unwrap_or(false)
+    }
+
+    /// The effect counter, defaulting to the loader's 1 (`UpdateGameLoad` 0x006C76F0).
+    pub fn next_effect_id_or_default(&self) -> i32 {
+        self.next_effect_id.unwrap_or(1)
+    }
+
     /// The save in a `.das`'s bytes: an error for bytes that are no GFF4, of another type than `SAVE`, or with no
     /// struct.
     pub fn parse(bytes: &[u8]) -> Result<Self, ReadError> {
@@ -169,7 +243,7 @@ impl Save {
             next_effect_id: state.next_effect_id,
             id_pools: meta::id_pools(&top),
             events: state.events,
-            story: story::StorySoFar::read(&top),
+            story: Some(story::StorySoFar::read(&top)),
         })
     }
 

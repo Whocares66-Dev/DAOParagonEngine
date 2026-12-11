@@ -17,10 +17,10 @@ pub(crate) use events::events_of;
 
 use crate::save::capture::object_records::creature_of;
 use crate::save::{savecommand::Live, savegame};
-use paragon_assets::save::Save;
 use paragon_core::game::party::PartyData;
 use paragon_core::gui::Interface;
 use paragon_core::world::World;
+use paragon_formats::save::Save;
 
 /// The tests' [`capture_of_kind`]: a manual save's, with no tables.
 #[cfg(test)]
@@ -39,7 +39,8 @@ pub fn capture(
         live,
         paragon_core::save::ask::SaveKind::Manual.number(),
         None,
-        base.map_or(&[], |save| save.hero.morph.as_slice()),
+        base.and_then(|save| save.hero.as_ref())
+            .map_or(&[], |hero| hero.morph.as_slice()),
     )
 }
 
@@ -82,30 +83,23 @@ pub fn capture_of_kind(
     // The hero's own save carries its record's state as any member's does (0x006B2470).
     let mut hero_saved = creature_of(world, hero, true, live).ok_or("no hero")?;
     hero_saved.morph = hero_morph.to_vec();
-    let area_tags = areas.iter().map(|a| a.tag.clone()).collect();
     // The first id pool's cursor: the last object id the world handed out (`WorldDatabase::WriteToSave` 0x004D5AD0).
-    let next = world.id_cursors()[0].max(base.map_or(0, |b| b.last_object_id));
-    let mut save = Save::from_parts(
-        campaign,
-        hero_saved,
-        party,
-        areas,
-        area_tags,
-        world.play_time() as i32,
-        next,
-    );
-    // The id pool list, all three pools (`WorldDatabase::WriteToSave` 0x004D5AD0): a load puts each back. The `.das`
-    // writer (native `save_write.inc`) does not take it from the model: it keeps its original's list and raises pool
-    // 0's last id.
-    save.id_pools = world.world_database_write_to_save().to_vec();
+    let next = world.id_cursors()[0].max(base.map_or(0, Save::last_object_id));
+    let mut save = Save::from_parts(campaign, hero_saved, party, areas, world.play_time() as i32, next);
+    // The id pool list, all three pools (`WorldDatabase::WriteToSave` 0x004D5AD0): a load puts each back.
+    let mut id_pools = world.world_database_write_to_save().to_vec();
+    if let Some(entry) = id_pools.iter_mut().find(|(g, _)| *g == 0) {
+        entry.1 = entry.1.max(next);
+    }
+    save.id_pools = id_pools;
     save.world_timer = world.world_timer();
-    save.next_effect_id = paragon_core::game::effects::effect_counter(world);
+    save.next_effect_id = Some(paragon_core::game::effects::effect_counter(world));
     // The version struct's cheat byte (16007), which SetCheatUsedFlag (0x00643570) sets on the game's save.
     let interface = world.ecs().resource::<Interface>();
-    save.cheat_used = interface.cheat_used;
+    save.version.cheat_used = interface.cheat_used;
     // The player's map settings, PLYR's 16295 and 16296.
-    save.map_zoom = interface.map_zoom;
-    save.map_legend = interface.legend_visible;
+    save.map_zoom = Some(interface.map_zoom);
+    save.map_legend = Some(interface.legend_visible);
     save.story = Some(crate::savegame::story_for_file(&interface.story_so_far));
     save.events = events_of(world);
     if let Some(base) = base {

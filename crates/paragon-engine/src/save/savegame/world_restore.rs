@@ -6,8 +6,8 @@ mod party;
 mod tests;
 
 use crate::scripting::install_data::InstallData;
-use paragon_assets::save::Save;
 use paragon_core::world::World;
+use paragon_formats::save::Save;
 
 #[cfg(feature = "gui")]
 pub use party::import_hero;
@@ -47,7 +47,7 @@ fn world_from_save_running(
     world
         .ecs_mut()
         .get_resource_or_init::<crate::creature::character::HeroMorphs>()
-        .embed_morph(save.hero.morph.clone());
+        .embed_morph(save.hero.as_ref().map_or_default(|h| h.morph.clone()));
     let data = InstallData::new(install, Some(talks));
     paragon_data::save::savegame::world_restore::restore_world(
         &mut world,

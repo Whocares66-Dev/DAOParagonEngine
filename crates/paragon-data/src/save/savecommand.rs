@@ -3,7 +3,6 @@
 //! (`paragon_core::game::commands::saved`); here the shim's records are copied into core's plain ones and back, and the
 //! tactics' rows likewise.
 
-use paragon_assets::save::{DataArrays, SavedCommand, SavedSubaction, SavedTacticEntry, SavedTactics};
 use paragon_core::ai::tactics::party_tactics::PartyTactics;
 use paragon_core::ai::tactics::saved::{TacticRowRecord, TacticsRecord};
 use paragon_core::game::data_arrays::Lists;
@@ -11,6 +10,7 @@ use paragon_core::{
     game::commands::{CommandData, Subaction},
     world::World,
 };
+use paragon_formats::save::{DataArrays, SavedCommand, SavedSubaction, SavedTacticEntry, SavedTactics};
 
 /// The shim's record as core's.
 fn record(c: &SavedCommand) -> paragon_core::game::commands::saved::SavedCommand {

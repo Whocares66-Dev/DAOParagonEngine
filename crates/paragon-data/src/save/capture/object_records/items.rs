@@ -1,11 +1,11 @@
 //! Item, inventory, and store records.
 
 use super::{effects_of, inventory_items_of, script_variable_table_write_to_save};
-use paragon_assets::save::{SavedItem, SavedStore};
 use paragon_core::game::items::ItemData;
 use paragon_core::world::World;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object::place::Place;
+use paragon_formats::save::{SavedItem, SavedStore};
 
 /// An item as the save keeps it, at `position` (a slot and a weapon set in equipment).
 pub(super) fn item_of(world: &World, id: u32, i: &ItemData, position: [f32; 3]) -> Option<SavedItem> {
@@ -17,28 +17,28 @@ pub(super) fn item_of(world: &World, id: u32, i: &ItemData, position: [f32; 3]) 
     let locals = &world.script_state(id)?.locals;
     let effects = world.effects(id)?;
     Some(SavedItem {
-        id,
-        template: o.resref.clone(),
-        tag: o.tag.clone(),
-        position,
-        cost: i.value,
-        base_cost: i.base_cost,
-        stack: i.stack,
-        ability: i.ability,
+        id: Some(id),
+        template: Some(o.resref.clone()),
+        tag: Some(o.tag.clone()),
+        position: Some(position),
+        cost: Some(i.value),
+        base_cost: Some(i.base_cost),
+        stack: Some(i.stack),
+        ability: Some(i.ability),
         properties: i.props.properties.clone(),
         powers: i.props.powers.clone(),
         property_effects: i.props.property_effects.clone(),
         // ItemSubitemsResRefs from the rune slots (the writer 0x00754020).
         subitems: paragon_core::game::items::saved::saved_subitems(world, &i.runes),
-        crafting_recipe: i.props.crafting_recipe,
-        droppable: i.droppable,
-        damaged: i.damaged,
-        irremovable: i.irremovable,
-        indestructible: i.indestructible,
-        stealable: i.stealable,
-        infinite: i.props.infinite,
-        plot: i.plot,
-        material: i.material,
+        crafting_recipe: Some(i.props.crafting_recipe),
+        droppable: Some(i.droppable),
+        damaged: Some(i.damaged),
+        irremovable: Some(i.irremovable),
+        indestructible: Some(i.indestructible),
+        stealable: Some(i.stealable),
+        infinite: Some(i.props.infinite),
+        plot: Some(i.plot),
+        material: Some(i.material),
         vars: script_variable_table_write_to_save(locals), // CALL 0x006980E8
         // The item's effect record (+0x158): the base writer 0x00697EE0 writes SavegameEffectList (16623) from the
         // holder's slot 2 as a creature's (DAOLib dev/SAVE_WRITER.md; #318).
@@ -105,11 +105,11 @@ pub(in crate::save::capture) fn store_of(world: &World, id: u32, o: &Object, pla
     let d = world.store(id).map_or_default(paragon_core::game::store::Store::fields);
     let rows = |list: Vec<i32>| list.into_iter().map(|row| row as u32).collect();
     SavedStore {
-        id,
-        template: o.resref.clone(),
-        tag: o.tag.clone(),
-        position: place.position.to_array(),
-        event_script: world.script_state(id).map_or_default(|s| s.script.clone()),
+        id: Some(id),
+        template: Some(o.resref.clone()),
+        tag: Some(o.tag.clone()),
+        position: Some(place.position.to_array()),
+        event_script: Some(world.script_state(id).map_or_default(|s| s.script.clone())),
         markup: d.markup,
         markdown: d.markdown,
         gold: d.money,

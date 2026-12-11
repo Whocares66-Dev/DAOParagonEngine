@@ -9,6 +9,7 @@ use crate::gff4::Struct;
 
 /// A map's own saved state: its tag, where the party is on it and the route being travelled.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SavedWorldMapMap {
     /// SavegameWorldmapMapTag (16784).
     pub tag: String,

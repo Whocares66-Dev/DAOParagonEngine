@@ -1,7 +1,5 @@
 use crate::save::savegame;
 use crate::save::test_support::{PARTY_AREA, area_in, captured, party_area, through_das};
-use paragon_assets::save::SavedPlaceable;
-use paragon_assets::save::SavedStore;
 use paragon_core::game::effects::visuals;
 use paragon_core::game::items::saved::{Holding, SavedItem, restore_item};
 use paragon_core::game::store::{Store, StoreFields, StoreTemplate};
@@ -9,6 +7,7 @@ use paragon_core::math::Vec3;
 use paragon_core::scripting::delivery::functions;
 use paragon_core::world::World;
 use paragon_core::world::state::object::ObjectType;
+use paragon_formats::save::{SavedPlaceable, SavedStore};
 
 fn add_store(world: &mut World, area: u32, position: Vec3, fields: StoreFields) -> u32 {
     let store = world.add(ObjectType::Store, "store_tst", "store_tst", area, position);
@@ -40,7 +39,7 @@ fn captured_placed(set: impl Fn(&mut World, u32)) -> SavedPlaceable {
     area_in(&captured(&world), PARTY_AREA)
         .placeables
         .iter()
-        .find(|p| p.tag == "door")
+        .find(|p| p.tag.as_deref() == Some("door"))
         .cloned()
         .expect("the placeable")
 }
@@ -52,7 +51,7 @@ fn save_to_struct_0x00697ee0_writes_the_position_as_it_stands() {
     let saved = captured_placed(|w, door| {
         w.place_mut(door).unwrap().position = paragon_core::math::Vec3::new(4.0, -5.0, 6.0);
     });
-    assert_eq!(saved.position, [4.0, -5.0, 6.0]);
+    assert_eq!(saved.position, Some([4.0, -5.0, 6.0]));
 }
 
 /// `CCObject::SaveToStruct` (0x00697EE0): the immortal byte (+0x2C0, field 0x3F5C at 0x0069805A) and the plot byte
@@ -62,17 +61,17 @@ fn save_to_struct_0x00697ee0_writes_the_position_as_it_stands() {
 fn save_to_struct_0x00697ee0_writes_the_immortal_and_plot_bytes_and_the_resref() {
     let plain = captured_placed(|_, _| {});
     assert_eq!(
-        (plain.immortal, plain.plot, plain.template.as_str()),
-        (false, false, "plc_x")
+        (plain.immortal, plain.plot, plain.template.as_deref()),
+        (Some(false), Some(false), Some("plc_x"))
     );
     let immortal = captured_placed(|w, door| {
         w.standing_mut(door).unwrap().protection.immortal = 1;
     });
-    assert_eq!((immortal.immortal, immortal.plot), (true, false));
+    assert_eq!((immortal.immortal, immortal.plot), (Some(true), Some(false)));
     let plot = captured_placed(|w, door| {
         w.standing_mut(door).unwrap().protection.plot = true;
     });
-    assert_eq!((plot.immortal, plot.plot), (false, true));
+    assert_eq!((plot.immortal, plot.plot), (Some(false), Some(true)));
 }
 
 /// A store goes into a save of Paragon's own and comes back as the engine's load gives it (#154): its money, marks
@@ -111,12 +110,12 @@ fn a_store_round_trips() {
     assert_eq!(placed.stores.len(), 1);
     let s = &placed.stores[0];
     assert_eq!(
-        (s.tag.as_str(), s.markup, s.markdown, s.gold, s.max_buy_price),
-        ("store_tst", Some(150), Some(50), Some(400), Some(900))
+        (s.tag.as_deref(), s.markup, s.markdown, s.gold, s.max_buy_price),
+        (Some("store_tst"), Some(150), Some(50), Some(400), Some(900))
     );
     assert_eq!(s.will_not_buy, [5, 7]);
     assert_eq!(s.items.len(), 2);
-    assert!(s.items[1].infinite && s.items[1].stack == 3);
+    assert!(s.items[1].infinite == Some(true) && s.items[1].stack == Some(3));
 
     let read = through_das(&first);
     let saved = area_in(&read, PARTY_AREA).stores[0].clone();
@@ -129,7 +128,7 @@ fn a_store_round_trips() {
         "store_tst",
         "store_tst",
         area2,
-        paragon_core::math::Vec3::from_array(saved.position),
+        paragon_core::math::Vec3::from_array(saved.position.unwrap_or([0.0; 3])),
     );
     let template = StoreTemplate {
         fields: StoreFields {
@@ -303,9 +302,17 @@ fn an_area_of_effect_round_trips() {
             s.creator,
             s.flags,
             s.duration_type,
-            s.event_script.as_str()
+            s.event_script.as_deref()
         ),
-        (aoe, 10, b'R', pad, 1, 3, "bdn200ip_floor_pad")
+        (
+            Some(aoe),
+            Some(10),
+            Some(b'R'),
+            Some(pad),
+            Some(1),
+            Some(3),
+            Some("bdn200ip_floor_pad")
+        )
     );
 
     let read = through_das(&first);
@@ -344,7 +351,7 @@ fn an_area_of_effect_round_trips() {
     let second = captured(&again);
     let s2 = &area_in(&second, PARTY_AREA).aoe_objects[0];
     // The facing through a quaternion and back: the same to a rounding.
-    let unturned = paragon_assets::save::SavedAoe {
+    let unturned = paragon_formats::save::SavedAoe {
         orientation: s.orientation,
         ..s2.clone()
     };
@@ -400,7 +407,7 @@ fn an_items_effect_record_round_trips() {
         "store_tst",
         "store_tst",
         area2,
-        paragon_core::math::Vec3::from_array(saved.position),
+        paragon_core::math::Vec3::from_array(saved.position.unwrap_or([0.0; 3])),
     );
     savegame::saved_objects::apply_store(
         &mut functions(&mut again),
@@ -408,7 +415,9 @@ fn an_items_effect_record_round_trips() {
         Some(&StoreTemplate::default()),
         &saved,
     );
-    let item = again.effects(saved.items[0].id).expect("the item under its id");
+    let item = again
+        .effects(saved.items[0].id.unwrap())
+        .expect("the item under its id");
     assert_eq!(item.with_invalid().len(), 1);
     assert_eq!(
         (item.with_invalid()[0].id, item.with_invalid()[0].script.ints().to_vec()),

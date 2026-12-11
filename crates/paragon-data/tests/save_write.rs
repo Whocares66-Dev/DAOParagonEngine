@@ -3,15 +3,16 @@
 //! (`<character>/<slot>`); skipped where it is not set or there is no such save. Moved from paragon-assets's tests when the
 //! reading left it (#565): the writer's tests read back what it wrote.
 
-use paragon_assets::save::{Meta, Save, find_save};
+use paragon_assets::save::find_save;
 use paragon_data::savegame;
+use paragon_formats::save::{Meta, Save};
 
 fn the_save() -> Option<std::path::PathBuf> {
     std::env::var("PARAGON_TEST_SAVE").ok().and_then(|n| find_save(&n))
 }
 
 /// The save's area of the same tag replaced by `area`: a save read holds every area it keeps.
-fn put_area(save: &mut Save, area: paragon_assets::save::SavedArea) {
+fn put_area(save: &mut Save, area: paragon_formats::save::SavedArea) {
     let held = save
         .areas
         .iter_mut()
@@ -28,20 +29,19 @@ fn a_save_of_the_original_reads() {
     let save = savegame::open(&path).expect("save");
     assert!(!save.campaign.entry_area.is_empty());
     assert!(
-        save.area_tags
-            .iter()
+        save.area_tags()
             .any(|t| t.eq_ignore_ascii_case(&save.campaign.entry_area))
     );
-    let hero = &save.hero;
-    assert_eq!(hero.template, "default_player");
-    assert_eq!(hero.tag, "player");
-    assert!(!hero.equipment.is_empty());
+    let hero = save.hero.as_ref().expect("hero");
+    assert_eq!(hero.template.as_deref(), Some("default_player"));
+    assert_eq!(hero.tag.as_deref(), Some("player"));
+    assert!(!hero.equipment.as_deref().unwrap_or_default().is_empty());
     assert!(!hero.stats.is_empty());
     assert!(!hero.morph.is_empty());
-    assert!(!save.party.plots.is_empty());
+    assert!(!save.party.as_ref().expect("party").plots.is_empty());
     let area = save.area(&save.campaign.entry_area).expect("area");
     assert!(!area.creatures.is_empty());
-    assert!(area.creatures.iter().all(|c| c.id != 0));
+    assert!(area.creatures.iter().all(|c| c.id.unwrap_or(0) != 0));
 }
 
 /// What core's reader gives beyond the first test: the hero's own name, the area looked up whatever its case, the
@@ -52,28 +52,33 @@ fn the_typed_reader_gives_the_rest_of_the_save() {
         return;
     };
     let save = savegame::open(&path).expect("save");
+    let hero = save.hero.as_ref().expect("hero");
+    let party = save.party.as_ref().expect("party");
     // The hero's name is the save's own text (the player typed it): core keeps the string reference only.
-    assert!(save.hero.name.as_ref().is_some_and(|n| !n.is_empty()));
-    assert!(save.hero.has_stats);
+    assert!(hero.name.as_ref().is_some_and(|n| !n.is_empty()));
+    assert!(hero.has_stats);
     assert!(
-        save.hero.stats.iter().any(|s| s.current.is_some()),
+        hero.stats.iter().any(|s| s.current.is_some()),
         "a depletable's current value"
     );
-    assert!(save.party.pool.iter().all(|m| m.id != 0));
+    assert!(party.pool.iter().all(|m| m.id.unwrap_or(0) != 0));
     // The hero's portrait camera (SavegamePlayerPortrait*): a distance in the range of creation's slider, 0.5 to 0.72,
     // and only the hero's.
-    let portrait = save.hero.portrait.expect("the hero's portrait camera");
-    assert!((0.5..=0.72).contains(&portrait.distance), "{portrait:?}");
-    assert!(save.party.pool.iter().all(|m| m.portrait.is_none()));
-    assert!(save.last_object_id > 0);
-    assert!(save.next_effect_id > 0);
+    let portrait = hero.portrait.expect("the hero's portrait camera");
+    assert!(
+        portrait.distance.is_some_and(|d| (0.5..=0.72).contains(&d)),
+        "{portrait:?}"
+    );
+    assert!(party.pool.iter().all(|m| m.portrait.is_none()));
+    assert!(save.last_object_id() > 0);
+    assert!(save.next_effect_id_or_default() > 0);
     let tag = save.campaign.entry_area.to_ascii_uppercase();
     let area = save.area(&tag).expect("an area is found whatever the case of its tag");
     assert!(area.id != u32::MAX && area.id != 0);
     // The kept areas all read, and the explored grid is in bytes where the save has one.
     let mut explored = 0;
-    for t in &save.area_tags {
-        if let Some(a) = save.area(t) {
+    for a in &save.areas {
+        if a.used() {
             explored += usize::from(!a.explored.is_empty());
         }
     }
@@ -99,13 +104,13 @@ fn the_save_carries_commands_tactics_and_the_clock() {
     for e in &save.events {
         assert!(e.day >= save.world_timer.0 - 1 && e.id != 0, "{e:?}");
     }
-    let party: Vec<_> = std::iter::once(&save.hero).chain(&save.party.pool).collect();
+    let party_rec = save.party.as_ref().expect("party");
+    let party: Vec<_> = save.hero.iter().chain(&party_rec.pool).collect();
     let with_tactics: Vec<_> = party.iter().filter_map(|c| c.tactics.as_ref()).collect();
-    if save
-        .party
+    if party_rec
         .pool
         .iter()
-        .any(paragon_assets::save::SavedCreature::in_party)
+        .any(paragon_formats::save::SavedCreature::in_party)
     {
         assert!(!with_tactics.is_empty(), "a party member has a tactics table");
     }
@@ -180,11 +185,18 @@ fn a_save_written_unchanged_reads_the_same() {
     std::fs::write(&out, &written.bytes).expect("write");
     let again = savegame::open(&out).expect("the written save reads");
     assert_eq!(again.campaign.entry_area, save.campaign.entry_area);
-    assert_eq!(again.hero.id, save.hero.id);
-    assert_eq!(again.hero.position, save.hero.position);
-    assert_eq!(again.hero.portrait, save.hero.portrait);
-    assert_eq!(again.party.pool.len(), save.party.pool.len());
-    assert_eq!(again.area_tags, save.area_tags);
+    let (again_hero, save_hero) = (again.hero.as_ref().unwrap(), save.hero.as_ref().unwrap());
+    assert_eq!(again_hero.id, save_hero.id);
+    assert_eq!(again_hero.position, save_hero.position);
+    assert_eq!(again_hero.portrait, save_hero.portrait);
+    assert_eq!(
+        again.party.as_ref().unwrap().pool.len(),
+        save.party.as_ref().unwrap().pool.len()
+    );
+    assert_eq!(
+        again.area_tags().collect::<Vec<_>>(),
+        save.area_tags().collect::<Vec<_>>()
+    );
     assert_eq!(written.created, 0);
     assert_eq!(written.removed, 0);
     assert!(
@@ -206,20 +218,30 @@ fn a_changed_model_is_written() {
     };
     let original = std::fs::read(&path).expect("read");
     let mut save = savegame::parse(&original).expect("save");
-    save.hero.position[0] += 3.0;
-    if let Some(p) = save.party.plots.first_mut() {
+    let hero = save.hero.as_mut().expect("hero");
+    if let Some(pos) = hero.position.as_mut() {
+        pos[0] += 3.0;
+    }
+    if let Some(p) = save.party.as_mut().and_then(|p| p.plots.first_mut()) {
         p.words[0] ^= 1;
     }
-    let mut item = save.hero.backpack.first().cloned().unwrap_or_default();
-    item.id = 0;
-    item.template = "gen_im_misc_deed".into();
-    item.tag = "gen_im_misc_deed".into();
-    item.stack = 1;
-    save.hero.backpack.push(item);
+    let bp = hero.backpack.get_or_insert_with(Vec::new);
+    let mut item = bp.first().cloned().unwrap_or_default();
+    item.id = Some(0);
+    item.template = Some("gen_im_misc_deed".into());
+    item.tag = Some("gen_im_misc_deed".into());
+    item.stack = Some(1);
+    bp.push(item);
     let written = save.write_original(&original).expect("written");
     let again = savegame::parse(&written.bytes).expect("reads");
-    assert!((again.hero.position[0] - (save.hero.position[0])).abs() < 1e-4);
-    assert_eq!(again.party.plots[0].words[0], save.party.plots[0].words[0]);
+    assert!(
+        (again.hero.as_ref().unwrap().position.unwrap()[0] - save.hero.as_ref().unwrap().position.unwrap()[0]).abs()
+            < 1e-4
+    );
+    assert_eq!(
+        again.party.as_ref().unwrap().plots[0].words[0],
+        save.party.as_ref().unwrap().plots[0].words[0]
+    );
     eprintln!("changed: {}\n{}", written.report, written.duplicate_ids.len());
 }
 
@@ -232,17 +254,16 @@ fn the_approval_list_is_written_as_given() {
     };
     let original = std::fs::read(&path).expect("read");
     let mut save = savegame::parse(&original).expect("save");
-    eprintln!(
-        "approvals read: {:?} {:?}",
-        save.party.approval, save.party.approval_desc
-    );
-    let first = save.party.approval.first().map(|a| a.0);
-    save.party.approval = vec![(0x1234, 42), (0x5678, -17)];
-    save.party.approval_desc = vec![(0x5678, 99)];
+    let party = save.party.as_mut().expect("party");
+    eprintln!("approvals read: {:?} {:?}", party.approval, party.approval_desc);
+    let first = party.approval.first().map(|a| a.0);
+    party.approval = vec![(0x1234, 42), (0x5678, -17)];
+    party.approval_desc = vec![(0x5678, 99)];
     let written = save.write_original(&original).expect("written");
     let again = savegame::parse(&written.bytes).expect("reads");
-    assert_eq!(again.party.approval, vec![(0x1234, 42), (0x5678, -17)]);
-    assert_eq!(again.party.approval_desc, vec![(0x5678, 99)]);
+    let again_party = again.party.as_ref().expect("party");
+    assert_eq!(again_party.approval, vec![(0x1234, 42), (0x5678, -17)]);
+    assert_eq!(again_party.approval_desc, vec![(0x5678, 99)]);
     let _ = first;
 }
 
@@ -316,11 +337,11 @@ fn model_diff(
 }
 
 fn whole(save: &Save) -> serde_json::Value {
-    let areas: Vec<_> = save.area_tags.iter().filter_map(|t| save.area(t)).collect();
+    let areas: Vec<_> = save.areas.iter().filter(|a| a.used()).collect();
     serde_json::json!({
         "campaign": save.campaign, "hero": save.hero, "party": save.party, "areas": areas,
         "events": save.events, "seconds": save.seconds_played, "timer": save.world_timer,
-        "effect": save.next_effect_id, "last": save.last_object_id,
+        "effect": save.next_effect_id_or_default(), "last": save.last_object_id(),
     })
 }
 
@@ -414,27 +435,28 @@ fn the_event_queue_written_is_the_models() {
     let original = std::fs::read(&path).expect("read");
     let mut save = savegame::parse(&original).expect("save");
     eprintln!("events in the file: {}", save.events.len());
+    let hero_id = save.hero.as_ref().and_then(|h| h.id).unwrap_or(0);
     save.events.clear();
-    save.events.push(paragon_assets::save::SavedEvent {
+    save.events.push(paragon_formats::save::SavedEvent {
         kind: "EBAS".into(),
         day: 450_280,
         time: 7_199_000,
-        caller: save.hero.id,
-        target: save.hero.id,
+        caller: hero_id,
+        target: hero_id,
         id: 7,
         script: None,
     });
-    save.events.push(paragon_assets::save::SavedEvent {
+    save.events.push(paragon_formats::save::SavedEvent {
         kind: "ESCR".into(),
         day: 450_281,
         time: 12_000,
-        caller: save.hero.id,
-        target: save.hero.id,
+        caller: hero_id,
+        target: hero_id,
         id: 10,
-        script: Some(paragon_assets::save::SavedScriptEvent {
+        script: Some(paragon_formats::save::SavedScriptEvent {
             kind: 1001,
-            creator: save.hero.id,
-            target: save.hero.id,
+            creator: hero_id,
+            target: hero_id,
             script: "my_script".into(),
             data: Default::default(),
         }),
@@ -460,7 +482,7 @@ fn a_made_creatures_stats_are_written_in_full() {
     let original = std::fs::read(&path).expect("read");
     let mut save = savegame::parse(&original).expect("save");
     let tag = save.campaign.entry_area.clone();
-    let mut area = save.area(&tag).expect("area");
+    let mut area = save.area(&tag).expect("area").clone();
     let Some(mut made) = area
         .creatures
         .iter()
@@ -469,9 +491,9 @@ fn a_made_creatures_stats_are_written_in_full() {
     else {
         return;
     };
-    let old = area.creatures.iter().map(|c| c.id).max().unwrap();
-    made.id = 0;
-    made.tag = "made_for_the_test".into();
+    let old = area.creatures.iter().filter_map(|c| c.id).max().unwrap();
+    made.id = Some(0);
+    made.tag = Some("made_for_the_test".into());
     let health = made.stats.iter().position(|s| s.current.is_some()).unwrap();
     made.stats[health].current = Some(7.0);
     let property = made.stats[health].property;
@@ -484,9 +506,9 @@ fn a_made_creatures_stats_are_written_in_full() {
     let c = area
         .creatures
         .iter()
-        .find(|c| c.tag == "made_for_the_test")
+        .find(|c| c.tag.as_deref() == Some("made_for_the_test"))
         .expect("made");
-    assert!(c.id > old.min(1) && c.has_stats);
+    assert!(c.id.unwrap_or(0) > old.min(1) && c.has_stats);
     let s = c.stats.iter().find(|s| s.property == property).expect("the property");
     assert_eq!(s.current, Some(7.0));
     assert!(c.stats.len() > 1);
@@ -502,11 +524,11 @@ fn a_changed_store_is_written() {
     let original = std::fs::read(&path).expect("read");
     let mut save = savegame::parse(&original).expect("save");
     let Some(mut area) = save
-        .area_tags
-        .clone()
+        .areas
         .iter()
-        .filter_map(|t| save.area(t))
+        .filter(|a| a.used())
         .find(|a| a.stores.iter().any(|s| !s.items.is_empty()))
+        .cloned()
     else {
         eprintln!("no store with items in this save");
         return;
@@ -514,10 +536,9 @@ fn a_changed_store_is_written() {
     let tag = area.tag.clone();
     let stores = area.stores.len();
     let s = area.stores.iter_mut().find(|s| !s.items.is_empty()).unwrap();
-    let store_tag = if s.tag.is_empty() {
-        s.template.clone()
-    } else {
-        s.tag.clone()
+    let store_tag = match s.tag.as_deref() {
+        Some(t) if !t.is_empty() => t.to_owned(),
+        _ => s.template.clone().unwrap_or_default(),
     };
     eprintln!(
         "{tag}: {stores} stores; {store_tag} gold {:?} up {:?} down {:?}, {} items",
@@ -528,10 +549,10 @@ fn a_changed_store_is_written() {
     );
     let gone = s.items.remove(0).id;
     let mut sold = s.items[0].clone();
-    sold.id = 0;
-    sold.template = "gen_im_misc_deed".into();
-    sold.tag = "store_test_sold".into();
-    sold.stack = 1;
+    sold.id = Some(0);
+    sold.template = Some("gen_im_misc_deed".into());
+    sold.tag = Some("store_test_sold".into());
+    sold.stack = Some(1);
     s.items.push(sold);
     s.gold = Some(12_345);
     s.markup = Some(150);
@@ -546,13 +567,22 @@ fn a_changed_store_is_written() {
     let s = area
         .stores
         .iter()
-        .find(|s| s.tag.eq_ignore_ascii_case(&store_tag) || s.template.eq_ignore_ascii_case(&store_tag))
+        .find(|s| {
+            s.tag.as_deref().is_some_and(|t| t.eq_ignore_ascii_case(&store_tag))
+                || s.template
+                    .as_deref()
+                    .is_some_and(|t| t.eq_ignore_ascii_case(&store_tag))
+        })
         .expect("the store");
     assert_eq!((s.gold, s.markup, s.markdown), (Some(12_345), Some(150), Some(50)));
     assert_eq!(s.will_not_buy, [3, 4]);
     assert_eq!(s.items.len(), left);
     assert!(s.items.iter().all(|i| i.id != gone));
-    assert!(s.items.iter().any(|i| i.tag == "store_test_sold" && i.id != 0));
+    assert!(
+        s.items
+            .iter()
+            .any(|i| i.tag.as_deref() == Some("store_test_sold") && i.id.unwrap_or(0) != 0)
+    );
 }
 
 /// A pin's "activated once" flag (field 16792, the pin's +0x1B8) is read, and written back as changed: flipped on the first pin,
@@ -564,25 +594,21 @@ fn a_pins_activated_flag_round_trips() {
     };
     let original = std::fs::read(&path).expect("read");
     let mut save = savegame::parse(&original).expect("save");
-    let before = save
-        .campaign
-        .world_map_activated
-        .clone()
-        .expect("the reader gives the list");
+    let before = save.campaign.world_map_activated.clone();
     let Some((map, tag, _)) = save.campaign.world_map_pins.first().cloned() else {
         return;
     };
     // Unchanged it reads back the same.
     let same = savegame::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
-    assert_eq!(same.campaign.world_map_activated.as_ref(), Some(&before));
+    assert_eq!(same.campaign.world_map_activated, before);
     let mut flipped = before;
     match flipped.iter().position(|(m, t)| *m == map && *t == tag) {
         Some(at) => _ = flipped.remove(at),
         None => flipped.push((map, tag)),
     }
-    save.campaign.world_map_activated = Some(flipped.clone());
+    save.campaign.world_map_activated = flipped.clone();
     let again = savegame::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
-    let mut got = again.campaign.world_map_activated.expect("list");
+    let mut got = again.campaign.world_map_activated;
     let mut want = flipped;
     got.sort();
     want.sort();
@@ -604,7 +630,7 @@ fn a_maps_route_round_trips() {
     };
     let same = savegame::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
     assert_eq!(same.campaign.world_map_maps, before);
-    let changed = paragon_assets::save::SavedWorldMapMap {
+    let changed = paragon_formats::save::SavedWorldMapMap {
         tag: first.tag.clone(),
         player: "lot100ar_lothering".into(),
         before: vec![(1.0, 2.0), (3.5, 4.0)],
@@ -640,34 +666,33 @@ fn the_world_maps_secondary_map_round_trips() {
 #[test]
 fn a_pins_activated_flag_round_trips_in_das() {
     let mut save = Save::from_parts(
-        paragon_assets::save::SavedCampaign {
+        paragon_formats::save::SavedCampaign {
             world_map: "wm_wow".into(),
-            world_map_maps: vec![paragon_assets::save::SavedWorldMapMap {
+            world_map_maps: vec![paragon_formats::save::SavedWorldMapMap {
                 tag: "wm_wow".into(),
                 ..Default::default()
             }],
             world_map_pins: vec![("wm_wow".into(), "wml_wow_camp".into(), 2)],
-            world_map_activated: Some(vec![("wm_wow".into(), "wml_wow_camp".into())]),
+            world_map_activated: vec![("wm_wow".into(), "wml_wow_camp".into())],
             ..Default::default()
         },
         Default::default(),
         Default::default(),
         Vec::new(),
-        Vec::new(),
         0,
         0,
     );
-    let blank = paragon_assets::save::blank().expect("blank");
+    let blank = paragon_formats::save::blank();
     let written = save.write_original(&blank).expect("written");
     let back = savegame::parse(&written.bytes).expect("reads");
     assert_eq!(
         back.campaign.world_map_activated,
-        Some(vec![("wm_wow".into(), "wml_wow_camp".into())])
+        vec![("wm_wow".into(), "wml_wow_camp".into())]
     );
-    save.campaign.world_map_activated = Some(Vec::new());
+    save.campaign.world_map_activated = Vec::new();
     let cleared = save.write_original(&blank).expect("written");
     let back = savegame::parse(&cleared.bytes).expect("reads");
-    assert_eq!(back.campaign.world_map_activated, Some(Vec::new()));
+    assert_eq!(back.campaign.world_map_activated, Vec::<(String, String)>::new());
 }
 
 /// With no original, the metadata is written over core's blank one and every field the load list shows is set.
@@ -722,7 +747,7 @@ fn every_save_in_a_folder_is_written_back_byte_for_byte() {
         // As a save's write writes it (savewrite.rs's `write_slot`): single-pass write with story carried directly.
         let written = savegame::parse_with_story(&original).and_then(|(mut s, story)| {
             s.story = Some(savegame::story_for_file(&story));
-            s.write_original(&original).map_err(|e| e.to_string())
+            s.write_original(&original)
         });
         match written {
             Ok(w) if w.bytes == original => {}
@@ -866,8 +891,8 @@ fn every_variable_list_the_exe_wrote_whole_writes_back_in_its_order() {
         }
     }
 
-    use paragon_assets::save::{Var, VarValue};
     use paragon_core::world::state::script_variables::{Locals, SavedVar};
+    use paragon_formats::save::{Var, VarValue};
     let Some(root) = std::env::var_os("PARAGON_TEST_SAVES") else {
         return;
     };
@@ -878,7 +903,7 @@ fn every_variable_list_the_exe_wrote_whole_writes_back_in_its_order() {
     for path in &saves {
         let save = savegame::open(path).expect("save");
         let mut lists: Vec<&[Var]> = vec![save.campaign.vars.as_slice()];
-        let creatures = std::iter::once(&save.hero).chain(&save.party.pool);
+        let creatures = save.hero.iter().chain(save.party.iter().flat_map(|p| p.pool.iter()));
         lists.extend(creatures.map(|c| c.vars.as_slice()));
         for area in &save.areas {
             lists.push(&area.vars);
@@ -956,15 +981,19 @@ fn the_heros_module_history_round_trips() {
     };
     let original = std::fs::read(&path).expect("read");
     let mut save = savegame::parse(&original).expect("save");
-    let (names, overrides) = (save.hero.module_names.clone(), save.hero.module_overrides.clone());
+    let hero = save.hero.as_mut().expect("hero");
+    let (names, overrides) = (hero.module_names.clone(), hero.module_overrides.clone());
     eprintln!("module lists: {names:?} {overrides:?}");
     let same = savegame::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
-    assert_eq!(same.hero.module_names, names);
-    assert_eq!(same.hero.module_overrides, overrides);
-    save.hero.module_names = format!("{names}an_addin;");
+    assert_eq!(same.hero.as_ref().unwrap().module_names, names);
+    assert_eq!(same.hero.as_ref().unwrap().module_overrides, overrides);
+    save.hero.as_mut().unwrap().module_names = Some(format!("{}an_addin;", names.as_deref().unwrap_or("")));
     let again = savegame::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
-    assert_eq!(again.hero.module_names, format!("{names}an_addin;"));
-    assert_eq!(again.hero.module_overrides, overrides);
+    assert_eq!(
+        again.hero.as_ref().unwrap().module_names.as_deref(),
+        Some(format!("{}an_addin;", names.as_deref().unwrap_or("")).as_str())
+    );
+    assert_eq!(again.hero.as_ref().unwrap().module_overrides, overrides);
 }
 
 /// A trigger's outline, class and region fields go into a `.das` and come back as the file keeps them (SavegameAreaTrigger-
@@ -972,19 +1001,19 @@ fn the_heros_module_history_round_trips() {
 /// install: written over core's blank save and read again.
 #[test]
 fn a_triggers_outline_and_class_round_trip_through_a_das() {
-    use paragon_assets::save::{SavedArea, SavedTrigger};
-    let music = paragon_assets::save::SavedMusic {
-        enter_state: 4,
-        exit_state: 2,
-        enter_delay_s: 1.5,
-        exit_delay_s: 0.25,
+    use paragon_formats::save::{SavedArea, SavedTrigger};
+    let music = paragon_formats::save::SavedMusic {
+        enter_state: Some(4),
+        exit_state: Some(2),
+        enter_delay_s: Some(1.5),
+        exit_delay_s: Some(0.25),
     };
     let trigger = SavedTrigger {
-        id: 4001,
+        id: Some(4001),
         kind: "TRAM".into(),
-        position: [10.0, 20.0, 1.5],
-        orientation: [0.0, 0.0, 0.0, 1.0],
-        active: true,
+        position: Some([10.0, 20.0, 1.5]),
+        orientation: Some([0.0, 0.0, 0.0, 1.0]),
+        active: Some(true),
         geometry: vec![[-1.0, -1.0, 0.25], [1.0, -1.0, 0.5], [0.0, 1.0, -0.75]],
         trigger_type: Some(5),
         music: Some(music),
@@ -1002,13 +1031,10 @@ fn a_triggers_outline_and_class_round_trip_through_a_das() {
         Default::default(),
         Default::default(),
         vec![area],
-        vec!["tst100ar".into()],
         0,
         4001,
     );
-    let written = save
-        .write_original(&paragon_assets::save::blank().expect("blank"))
-        .expect("written");
+    let written = save.write_original(&paragon_formats::save::blank()).expect("written");
     let again = savegame::parse(&written.bytes).expect("reads");
     let back = &again.area("tst100ar").expect("area").triggers[0];
     assert_eq!(back.geometry, trigger.geometry);
@@ -1021,7 +1047,7 @@ fn a_triggers_outline_and_class_round_trip_through_a_das() {
 /// the save written again over itself is the same bytes (#542). With no install: over a save written on core's blank.
 #[test]
 fn prepare_save_structs_0x006fb3a0_adds_an_area_the_save_laid_over_lacks() {
-    use paragon_assets::save::{SavedArea, SavedTrigger};
+    use paragon_formats::save::{SavedArea, SavedTrigger};
     let mut save = Save::from_parts(
         Default::default(),
         Default::default(),
@@ -1032,24 +1058,22 @@ fn prepare_save_structs_0x006fb3a0_adds_an_area_the_save_laid_over_lacks() {
             whole: true,
             ..Default::default()
         }],
-        vec!["tst100ar".into()],
         0,
         4000,
     );
-    save.hero.id = 4;
-    save.hero.template = "default_player".into();
-    save.hero.tag = "player".into();
-    let first = save
-        .write_original(&paragon_assets::save::blank().expect("blank"))
-        .expect("written");
+    let hero = save.hero.as_mut().unwrap();
+    hero.id = Some(4);
+    hero.template = Some("default_player".into());
+    hero.tag = Some("player".into());
+    let first = save.write_original(&paragon_formats::save::blank()).expect("written");
     let mut travelled = savegame::parse(&first.bytes).expect("reads");
-    let before = travelled.area("tst100ar").expect("the file's area");
+    let before = travelled.area("tst100ar").expect("the file's area").clone();
     let trigger = SavedTrigger {
-        id: 4101,
+        id: Some(4101),
         kind: "TRGR".into(),
-        position: [5.0, 6.0, 0.0],
-        orientation: [0.0, 0.0, 0.0, 1.0],
-        active: true,
+        position: Some([5.0, 6.0, 0.0]),
+        orientation: Some([0.0, 0.0, 0.0, 1.0]),
+        active: Some(true),
         geometry: vec![[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 0.0]],
         trigger_type: Some(0),
         ..Default::default()
@@ -1063,8 +1087,8 @@ fn prepare_save_structs_0x006fb3a0_adds_an_area_the_save_laid_over_lacks() {
     });
     let second = travelled.write_original(&first.bytes).expect("written");
     let back = savegame::parse(&second.bytes).expect("reads");
-    assert_eq!(back.area_tags, vec!["tst100ar".to_owned(), "tst200ar".to_owned()]);
-    assert_eq!(back.area("tst100ar"), Some(before), "the file's area is as it was");
+    assert_eq!(back.area_tags().collect::<Vec<_>>(), vec!["tst100ar", "tst200ar"]);
+    assert_eq!(back.area("tst100ar"), Some(&before), "the file's area is as it was");
     let added = back.area("tst200ar").expect("the area travelled to is held");
     assert_eq!(added.id, 4100);
     assert_eq!(added.triggers.len(), 1);
@@ -1079,13 +1103,13 @@ fn prepare_save_structs_0x006fb3a0_adds_an_area_the_save_laid_over_lacks() {
 /// save written on core's blank.
 #[test]
 fn journal_write_to_save_0x006ee250_keeps_two_entries_of_one_resref_apart() {
-    use paragon_assets::save::SavedQuest;
+    use paragon_formats::save::SavedQuest;
     let quest = |text| SavedQuest {
         resref: "tst100pt_sub".into(),
         parent: "tst100pt".into(),
         title: Some(100),
         text: Some(text),
-        updated: Some(true),
+        updated: true,
         ..Default::default()
     };
     let mut save = Save::from_parts(
@@ -1093,17 +1117,15 @@ fn journal_write_to_save_0x006ee250_keeps_two_entries_of_one_resref_apart() {
         Default::default(),
         Default::default(),
         Vec::new(),
-        Vec::new(),
         0,
         0,
     );
-    save.hero.id = 4;
-    save.hero.template = "default_player".into();
-    save.hero.tag = "player".into();
+    let hero = save.hero.as_mut().unwrap();
+    hero.id = Some(4);
+    hero.template = Some("default_player".into());
+    hero.tag = Some("player".into());
     save.campaign.journal_bare = vec![quest(101), quest(102)];
-    let first = save
-        .write_original(&paragon_assets::save::blank().expect("blank"))
-        .expect("written");
+    let first = save.write_original(&paragon_formats::save::blank()).expect("written");
     let back = savegame::parse(&first.bytes).expect("reads");
     let texts = |s: &Save| s.campaign.journal_bare.iter().map(|q| q.text).collect::<Vec<_>>();
     assert_eq!(texts(&back), vec![Some(101), Some(102)]);
@@ -1127,22 +1149,23 @@ fn load_from_savegame_0x0069dbb0_keeps_the_maps_zoom_and_legend() {
             Default::default(),
             Default::default(),
             Vec::new(),
-            Vec::new(),
             0,
             1,
         );
-        assert_eq!((save.map_zoom, save.map_legend), (1.0, false), "a new party's settings");
-        save.map_zoom = zoom;
-        save.map_legend = legend;
-        let written = save
-            .write_original(&paragon_assets::save::blank().expect("blank"))
-            .expect("written");
+        assert_eq!(
+            (save.map_zoom_or_default(), save.map_legend_or_default()),
+            (1.0, false),
+            "a new party's settings"
+        );
+        save.map_zoom = Some(zoom);
+        save.map_legend = Some(legend);
+        let written = save.write_original(&paragon_formats::save::blank()).expect("written");
         savegame::parse(&written.bytes).expect("reads")
     };
     let back = write(0.5, true);
-    assert_eq!((back.map_zoom, back.map_legend), (0.5, true));
+    assert_eq!((back.map_zoom, back.map_legend), (Some(0.5), Some(true)));
     let back = write(2.25, false);
-    assert_eq!((back.map_zoom, back.map_legend), (2.25, false));
+    assert_eq!((back.map_zoom, back.map_legend), (Some(2.25), Some(false)));
 }
 
 /// `GetPartyListStruct` (0x00642F60, the PartyList's 16003 pushed at 0x00642F7B): a save with a PartyList, even an empty
@@ -1151,23 +1174,23 @@ fn load_from_savegame_0x0069dbb0_keeps_the_maps_zoom_and_legend() {
 /// has, so a save without one is not made here). No install or profile is read.
 #[test]
 fn party_list_0x00642f60_an_empty_party_list_reads_as_present() {
-    let blank = paragon_assets::save::blank().expect("blank");
+    let blank = paragon_formats::save::blank();
     let mut save = Save::from_parts(
         Default::default(),
         Default::default(),
         Default::default(),
         Vec::new(),
-        Vec::new(),
         0,
         0,
     );
-    save.hero.id = 4;
-    save.hero.template = "default_player".into();
-    save.hero.tag = "player".into();
-    assert!(save.has_party, "a save of Paragon's own has its party");
+    let hero = save.hero.as_mut().unwrap();
+    hero.id = Some(4);
+    hero.template = Some("default_player".into());
+    hero.tag = Some("player".into());
+    assert!(save.party.is_some(), "a save of Paragon's own has its party");
     let written = save.write_original(&blank).expect("written");
     let back = savegame::parse(&written.bytes).expect("reads");
-    assert!(back.has_party && back.party.pool.is_empty());
+    assert!(back.party.as_ref().is_some_and(|p| p.pool.is_empty()));
 }
 
 /// `SaveLoadProxy::RefreshHeroes` (0x006CFB60) reads a save's module list (16809 at 0x006CFD27) and its overrides (16810,
@@ -1353,19 +1376,19 @@ fn write_metadata_0x00648110_writes_the_module_lists_given() {
 /// blank save (no install or profile).
 #[test]
 fn world_map_write_to_save_0x00700fe0_writes_the_last_pin_clicked() {
-    let blank = paragon_assets::save::blank().expect("blank");
+    let blank = paragon_formats::save::blank();
     let mut save = Save::from_parts(
         Default::default(),
         Default::default(),
         Default::default(),
         Vec::new(),
-        Vec::new(),
         0,
         0,
     );
-    save.hero.id = 4;
-    save.hero.template = "default_player".into();
-    save.hero.tag = "player".into();
+    let hero = save.hero.as_mut().unwrap();
+    hero.id = Some(4);
+    hero.template = Some("default_player".into());
+    hero.tag = Some("player".into());
     save.campaign.world_map_last_pin = 7;
     let written = save.write_original(&blank).expect("written");
     let back = savegame::parse(&written.bytes).expect("reads");
@@ -1376,57 +1399,60 @@ fn world_map_write_to_save_0x00700fe0_writes_the_last_pin_clicked() {
 /// all; a plot the model lacks is not kept from the original.
 #[test]
 fn plot_manager_write_to_save_0x0075ce00_writes_the_models_list_in_its_order() {
-    use paragon_assets::save::SavedPlot;
-    let blank = paragon_assets::save::blank().expect("blank");
+    use paragon_formats::save::SavedPlot;
+    let blank = paragon_formats::save::blank();
     let mut save = Save::from_parts(
         Default::default(),
         Default::default(),
         Default::default(),
         Vec::new(),
-        Vec::new(),
         0,
         0,
     );
-    save.hero.id = 4;
-    save.hero.template = "default_player".into();
-    save.hero.tag = "player".into();
+    let hero = save.hero.as_mut().unwrap();
+    hero.id = Some(4);
+    hero.template = Some("default_player".into());
+    hero.tag = Some("player".into());
     let plot = |guid: &str, word: u32| SavedPlot {
         guid: guid.into(),
         words: [word, 0, 0, 0],
     };
-    save.party.plots = vec![plot("B-PLOT", 2), plot("A-PLOT", 0), plot("C-PLOT", 4)];
+    save.party.as_mut().unwrap().plots = vec![plot("B-PLOT", 2), plot("A-PLOT", 0), plot("C-PLOT", 4)];
     let first = save.write_original(&blank).expect("written");
     let back = savegame::parse(&first.bytes).expect("reads");
-    assert_eq!(back.party.plots, save.party.plots);
+    assert_eq!(back.party.as_ref().unwrap().plots, save.party.as_ref().unwrap().plots);
     // Written over that file, a shorter and reordered list is the list: the plot left out is gone.
     let mut again = savegame::parse(&first.bytes).expect("reads");
-    again.party.plots = vec![plot("C-PLOT", 4), plot("A-PLOT", 1)];
+    again.party.as_mut().unwrap().plots = vec![plot("C-PLOT", 4), plot("A-PLOT", 1)];
     let second = again.write_original(&first.bytes).expect("written");
     let back = savegame::parse(&second.bytes).expect("reads");
-    assert_eq!(back.party.plots, again.party.plots);
+    assert_eq!(back.party.as_ref().unwrap().plots, again.party.as_ref().unwrap().plots);
 }
 
 /// `CAppearance::SaveToStruct` (0x00748E90): the heraldry list (16326) is resized to 7 and each slot's byte written
 /// (`GetSlotHeraldry` 0x00747D70), read back as written, over core's blank save.
 #[test]
 fn appearance_save_to_struct_0x00748e90_writes_the_seven_heraldry_slots() {
-    let blank = paragon_assets::save::blank().expect("blank");
+    let blank = paragon_formats::save::blank();
     let mut save = Save::from_parts(
         Default::default(),
         Default::default(),
         Default::default(),
         Vec::new(),
-        Vec::new(),
         0,
         0,
     );
-    save.hero.id = 4;
-    save.hero.template = "default_player".into();
-    save.hero.tag = "player".into();
-    save.hero.appearance.heraldry = vec![1, 0, 2, 0, 0, 0, 3];
+    let hero = save.hero.as_mut().unwrap();
+    hero.id = Some(4);
+    hero.template = Some("default_player".into());
+    hero.tag = Some("player".into());
+    hero.appearance.heraldry = Some(vec![1, 0, 2, 0, 0, 0, 3]);
     let written = save.write_original(&blank).expect("written");
     let back = savegame::parse(&written.bytes).expect("reads");
-    assert_eq!(back.hero.appearance.heraldry, vec![1, 0, 2, 0, 0, 0, 3]);
+    assert_eq!(
+        back.hero.as_ref().unwrap().appearance.heraldry,
+        Some(vec![1, 0, 2, 0, 0, 0, 3])
+    );
 }
 
 /// The PLC1 fields `CCPlaceable::SaveToStruct` (0x0074D600) and its bases write on every save, each where the struct has
@@ -1497,10 +1523,11 @@ fn a_placeables_changed_fields_are_written_over_its_struct() {
     let original = std::fs::read(&path).expect("read");
     let save = savegame::parse(&original).expect("save");
     let Some(area) = save
-        .area_tags
+        .areas
         .iter()
-        .filter_map(|t| save.area(t))
+        .filter(|a| a.used())
         .find(|a| a.placeables.len() >= 2)
+        .cloned()
     else {
         eprintln!("no area with placeables in this save");
         return;
@@ -1519,20 +1546,20 @@ fn a_placeables_changed_fields_are_written_over_its_struct() {
     let mut changed_area = area;
     let before = changed_area.placeables[0].clone();
     let p = &mut changed_area.placeables[0];
-    p.max_health += 7.0;
+    p.max_health = Some(p.max_health.unwrap_or(0) + 7);
     p.max_items = p.max_items.map(|m| m + 2);
-    p.treasure_group += 1;
-    p.rank += 1;
-    p.pick_lock += 5;
-    p.trap_detected = !p.trap_detected;
+    p.treasure_group = Some(p.treasure_group.unwrap_or(0) + 1);
+    p.rank = Some(p.rank.unwrap_or(0) + 1);
+    p.pick_lock = Some(p.pick_lock.unwrap_or(0) + 5);
+    p.trap_detected = Some(!p.trap_detected.unwrap_or(false));
     p.detect_check = p.detect_check.map(|c| c + 3);
     p.disarm_check = p.disarm_check.map(|c| c + 4);
-    p.body_bag = !p.body_bag;
-    p.lootable_object = match p.lootable_object {
+    p.body_bag = Some(!p.body_bag.unwrap_or(false));
+    p.lootable_object = match p.lootable_object.filter(|&id| id != 0 && id != u32::MAX) {
         Some(_) => None,
-        None => Some(save.hero.id),
+        None => save.hero.as_ref().and_then(|h| h.id),
     };
-    p.event_script = "paragon_test_script".into();
+    p.event_script = Some("paragon_test_script".into());
     let wanted = p.clone();
     let mut changed = savegame::parse(&original).expect("save");
     put_area(&mut changed, changed_area);
@@ -1555,8 +1582,8 @@ fn a_placeables_changed_fields_are_written_over_its_struct() {
             got.detect_check,
             got.disarm_check,
             got.body_bag,
-            got.lootable_object,
-            got.event_script.as_str(),
+            got.lootable_object.filter(|&id| id != 0 && id != u32::MAX),
+            got.event_script.as_deref(),
         ),
         (
             wanted.max_health,
@@ -1569,13 +1596,13 @@ fn a_placeables_changed_fields_are_written_over_its_struct() {
             wanted.disarm_check,
             wanted.body_bag,
             wanted.lootable_object,
-            wanted.event_script.as_str(),
+            wanted.event_script.as_deref(),
         ),
         "the changed placeable's fields are the model's"
     );
     let others = |b: &[u8]| {
         let mut f = placeable_saved_fields(b, &tag);
-        f.remove(&i64::from(before.id));
+        f.remove(&i64::from(before.id.unwrap_or(0)));
         f
     };
     assert_eq!(
@@ -1587,31 +1614,30 @@ fn a_placeables_changed_fields_are_written_over_its_struct() {
 
 #[test]
 fn round_trip_preserves_placeable_inline_name_id_pools_meta_story_and_looping_animation() {
-    let blank = paragon_assets::save::blank().expect("blank");
-    let mut save = paragon_assets::save::Save::from_parts(
-        paragon_assets::save::SavedCampaign::default(),
-        paragon_assets::save::SavedCreature {
-            id: 1,
-            template: "default_player".into(),
-            tag: "player".into(),
+    let blank = paragon_formats::save::blank();
+    let mut save = paragon_formats::save::Save::from_parts(
+        paragon_formats::save::SavedCampaign::default(),
+        paragon_formats::save::SavedCreature {
+            id: Some(1),
+            template: Some("default_player".into()),
+            tag: Some("player".into()),
             looping_animation: Some(912),
             ..Default::default()
         },
-        paragon_assets::save::SavedParty::default(),
-        vec![paragon_assets::save::SavedArea {
+        paragon_formats::save::SavedParty::default(),
+        vec![paragon_formats::save::SavedArea {
             tag: "camp_area".into(),
             id: 10,
             whole: true,
-            placeables: vec![paragon_assets::save::SavedPlaceable {
-                id: 20,
-                template: "plc_chest".into(),
-                tag: "party_chest".into(),
+            placeables: vec![paragon_formats::save::SavedPlaceable {
+                id: Some(20),
+                template: Some("plc_chest".into()),
+                tag: Some("party_chest".into()),
                 name_text: Some("Party Storage Chest".into()),
                 ..Default::default()
             }],
             ..Default::default()
         }],
-        vec!["camp_area".into()],
         10,
         20,
     );
@@ -1621,18 +1647,17 @@ fn round_trip_preserves_placeable_inline_name_id_pools_meta_story_and_looping_an
     let mut parsed = savegame::parse(&first).expect("parse first");
     parsed.seconds_played = 99;
     parsed.id_pools = vec![(0, 25), (1, 140), (2, 260)];
-    parsed.last_object_id = 25;
     let second = parsed.write_original(&first).expect("write second").bytes;
     let back = savegame::parse(&second).expect("parse second");
 
-    assert_eq!(back.hero.looping_animation, Some(912));
+    assert_eq!(back.hero.as_ref().unwrap().looping_animation, Some(912));
     assert_eq!(
         back.area("camp_area").unwrap().placeables[0].name_text.as_deref(),
         Some("Party Storage Chest")
     );
     assert_eq!(back.id_pools, vec![(0, 25), (1, 140), (2, 260)]);
 
-    let meta = paragon_assets::save::Meta {
+    let meta = paragon_formats::save::Meta {
         area: "Party Camp".into(),
         character: "Warden".into(),
         name: "Camp Save".into(),

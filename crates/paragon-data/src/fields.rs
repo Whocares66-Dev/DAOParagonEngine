@@ -115,13 +115,50 @@ impl Source for SaveFields<'_> {
     }
 }
 
-/// The struct a placeable's record was read from ([`paragon_assets::save::SavedPlaceable::fields`]), its fields given to
-/// `then` in O(1) via the shared GFF4 schema: none where the file names no such template (then the record stands for it).
+/// A parsed `.das` file's raw bytes and shared GFF4 schema (`file.over(&[])`), stored once per opened save so any
+/// [`paragon_formats::save::Source`] resolves in O(1) without cloning an `Arc` per placeable.
+#[derive(Clone)]
+pub struct SavedFile {
+    pub bytes: std::sync::Arc<[u8]>,
+    pub schema: gff4::File<'static>,
+}
+
+impl std::fmt::Debug for SavedFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SavedFile")
+            .field("bytes_len", &self.bytes.len())
+            .finish()
+    }
+}
+
+impl SavedFile {
+    /// Parses `bytes` once and retains the header/templates schema alongside the shared buffer.
+    pub fn parse(bytes: std::sync::Arc<[u8]>) -> Result<Self, String> {
+        let schema = gff4::File::parse(&bytes).map_err(|e| e.to_string())?.over(&[]);
+        Ok(Self { bytes, schema })
+    }
+
+    /// Resolves `source` in O(1) against this file's shared schema and passes its [`SaveFields`] to `then`.
+    pub fn with_struct<R>(
+        &self,
+        source: paragon_formats::save::Source,
+        then: impl FnOnce(&SaveFields<'_>) -> R,
+    ) -> Option<R> {
+        if source.offset == 0 {
+            return None;
+        }
+        let file = self.schema.over(&self.bytes);
+        let at = file.struct_at(source.template, source.offset)?;
+        Some(then(&SaveFields(at)))
+    }
+}
+
+/// The struct a placeable's record was read from ([`paragon_formats::save::SavedPlaceable::source`]), its fields given
+/// to `then` in O(1) via the shared GFF4 schema: none where the source is unset or the file names no such template.
 pub fn with_saved_struct<R>(
-    saved: &paragon_assets::save::SavedStruct,
+    file: &SavedFile,
+    source: paragon_formats::save::Source,
     then: impl FnOnce(&SaveFields<'_>) -> R,
 ) -> Option<R> {
-    let file = saved.schema.over(&saved.file);
-    let at = file.struct_at(saved.template, saved.offset)?;
-    Some(then(&SaveFields(at)))
+    file.with_struct(source, then)
 }

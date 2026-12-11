@@ -9,7 +9,7 @@ rust-version.workspace = true
 [dependencies]
 paragon-assets = { workspace = true, default-features = false }
 paragon-core.workspace = true
-paragon-formats.workspace = true
+paragon-formats = { workspace = true, features = ["serde"] }
 bevy_ecs = { version = "=0.20.0", default-features = false, features = ["std"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 glam = "0.33"

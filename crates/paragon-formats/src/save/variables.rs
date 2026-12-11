@@ -18,6 +18,7 @@ use crate::gff4::Struct;
 
 /// A script variable's value, by its element's template.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub enum VarValue {
     Int(i32),
     Float(f32),
@@ -28,6 +29,7 @@ pub enum VarValue {
 
 /// A script variable: its name and its value.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Var {
     pub name: String,
     pub value: VarValue,

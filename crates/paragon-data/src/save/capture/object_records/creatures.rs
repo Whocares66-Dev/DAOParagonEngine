@@ -3,16 +3,16 @@
 use super::items::item_of;
 use super::{effects_of, is_active, object_pose, partition_items_of, script_variable_table_write_to_save};
 use crate::save::savecommand::Live;
-use paragon_assets::save::{Quickslot, SavedAppearance, SavedCreature, SavedItem, Stat};
 use paragon_core::world::World;
+use paragon_formats::save::{Quickslot, SavedAppearance, SavedCreature, SavedItem, Stat};
 
 /// A save element as the record keeps it: what the property's `WriteToSave` wrote (core's
 /// `world::properties::save::write_to_save`), its index the list's.
 fn stat_of(saved: paragon_core::world::properties::property::SavedProperty) -> Stat {
     Stat {
         property: saved.index,
-        base: saved.base,
-        modifier: saved.modifier,
+        base: Some(saved.base),
+        modifier: Some(saved.modifier),
         current: saved.current,
         regen: saved.regen,
         combat_regen: saved.combat_regen,
@@ -88,52 +88,49 @@ pub(in crate::save::capture) fn creature_of(
     let (position, orientation) = object_pose(world, id, o, place);
     let appearance_kind = (appearance > 0).then_some(appearance);
     Some(SavedCreature {
-        plot_giver: standing.map_marker.plot_giver,
-        id,
-        template: c.pool.as_ref().map_or_else(|| o.resref.clone(), |p| p.name.clone()),
-        tag: o.tag.clone(),
-        position,
-        orientation,
-        active: is_active(world, id),
-        follower_state: membership::follower_state(world, id),
-        event_script: state.script.clone(),
+        plot_giver: Some(standing.map_marker.plot_giver),
+        id: Some(id),
+        template: Some(c.pool.as_ref().map_or_else(|| o.resref.clone(), |p| p.name.clone())),
+        tag: Some(o.tag.clone()),
+        position: Some(position),
+        orientation: Some(orientation),
+        active: Some(is_active(world, id)),
+        follower_state: Some(membership::follower_state(world, id)),
+        event_script: Some(state.script.clone()),
         name_strref: None,
         name: o.name.text.clone(),
-        immortal: standing.protection.immortal != 0,
-        plot: standing.protection.plot,
+        immortal: Some(standing.protection.immortal != 0),
+        plot: Some(standing.protection.plot),
         // A group not given is the constructor's -1 (0x00699670, +0x3C0), as the core reads it.
-        group: standing.allegiance.group,
-        team: standing.allegiance.team,
-        race: c.identity.race,
-        rank: c.profile.rank,
+        group: Some(standing.allegiance.group),
+        team: Some(standing.allegiance.team),
+        race: Some(c.identity.race),
+        rank: Some(c.profile.rank),
         // `CCCreature::SaveToStruct` (0x006B2470): the importance +0xCF8 as 0x3F87 (0x006B24CB), NoPermDeath +0xBD8 as
         // 0x4060 (0x006B2F23).
-        importance: c.profile.importance,
-        no_perm_death: c.profile.no_permanent_death,
+        importance: Some(c.profile.importance),
+        no_perm_death: Some(c.profile.no_permanent_death),
         // The corpse's clock (+0xC88, ms) and its body bag (+0x790), kept as the engine saves them (SAVES.md "Dead
         // creatures").
-        time_since_death: c.decay.dead_ms as i32,
-        // `CCCreature::SaveToStruct` writes both fields for every creature (0x006B2F23 and the clock's beside it).
-        no_perm_death_absent: false,
-        time_since_death_absent: false,
+        time_since_death: Some(c.decay.dead_ms as i32),
         body_bag_id: c.corpse.body_bag,
-        stealth: c.concealment.stealth_mode,
-        items_scaled: c.items_scaled,
-        can_level_up: 0,
+        stealth: Some(c.concealment.stealth_mode),
+        items_scaled: Some(c.items_scaled),
+        can_level_up: Some(0),
         // The controllable byte +0x7F9 as 0x404A (0x006B28BC), as `ForScript_SetControllable` left it.
-        controllable: c.control.controllable,
-        interactive: paragon_core::world::interact::interactive(standing),
-        trackable: c.concealment.trackable != 0,
-        non_party: membership::is_non_party_follower(world, id),
+        controllable: Some(c.control.controllable),
+        interactive: Some(paragon_core::world::interact::interactive(standing)),
+        trackable: Some(c.concealment.trackable != 0),
+        non_party: Some(membership::is_non_party_follower(world, id)),
         // The record's fields, 0, 0 and 1 for a creature with none (0x006B2470).
-        follower_substate: follower_info::for_script_get_follower_sub_state(world, id),
-        follower_locked: follower_info::for_script_is_follower_locked(world, id),
-        follower_follow: follower_info::for_script_get_follow_party_leader(world, id),
-        roam_radius: c.roam_radius,
-        roam_center: c.roam.as_ref().map_or([0.0; 3], |r| r.position.to_array()),
+        follower_substate: Some(follower_info::for_script_get_follower_sub_state(world, id)),
+        follower_locked: Some(follower_info::for_script_is_follower_locked(world, id)),
+        follower_follow: Some(follower_info::for_script_get_follow_party_leader(world, id)),
+        roam_radius: Some(c.roam_radius),
+        roam_center: Some(c.roam.as_ref().map_or([0.0; 3], |r| r.position.to_array())),
         // The pool reference (+0xB60): the name (0x405E) is the resource's, with its extension, as the exe's CreatePool
         // keeps it.
-        pool_name: c.pool.as_ref().map_or_default(|p| p.name.clone()),
+        pool_name: Some(c.pool.as_ref().map_or_default(|p| p.name.clone())),
         pool_available: c.pool.as_ref().map(|p| p.available),
         has_stats: !own_properties.is_empty(),
         spells,
@@ -147,11 +144,11 @@ pub(in crate::save::capture) fn creature_of(
         heroic_party_stats: stats_of(properties.party),
         quickslots: super::quickslots_of(world, id),
         has_quickbar: quickbar.is_some(),
-        current_quickbar: quickbar.map_or(0, |q| q.current),
-        quickbar_locked: quickbar.is_some_and(|q| q.locked),
-        auto_level_up: quickbar.map_or(0, |q| q.auto_level_up),
-        module_names: String::new(),
-        module_overrides: String::new(),
+        current_quickbar: Some(quickbar.map_or(0, |q| q.current)),
+        quickbar_locked: Some(quickbar.is_some_and(|q| q.locked)),
+        auto_level_up: Some(quickbar.map_or(0, |q| q.auto_level_up)),
+        module_names: Some(String::new()),
+        module_overrides: Some(String::new()),
         appearance: SavedAppearance {
             kind: appearance_kind,
             gender: Some(c.identity.gender),
@@ -160,32 +157,34 @@ pub(in crate::save::capture) fn creature_of(
             // template's row (the template load's write of it is not read).
             original: c.original_appearance.or(appearance_kind),
             // `GetCreatureGoreLevel` (0x00748F24): 0 with the client's gore option off.
-            gore: world.gore_level(id),
+            gore: Some(world.gore_level(id)),
             // 0x00748F50: the appearance's +0x5D byte.
-            decapitated: c.decapitated,
+            decapitated: Some(c.decapitated),
             // 0x00748FD2: `GetSlotHeraldry(0..6)` into a list resized to 7.
-            heraldry: c.slot_looks.saved_heraldry().iter().map(|&h| i32::from(h)).collect(),
+            heraldry: Some(c.slot_looks.saved_heraldry().iter().map(|&h| i32::from(h)).collect()),
             // 0x00748FD5 to 0x00749003: the head-morph name (+0x1C8), not written where it is "Head_Morph"; the
             // record's "" is the field as the save's making left it.
-            morph_name: paragon_core::animation::character::saved_morph_name(&c.morph_name)
-                .unwrap_or_default()
-                .to_owned(),
+            morph_name: Some(
+                paragon_core::animation::character::saved_morph_name(&c.morph_name)
+                    .unwrap_or_default()
+                    .to_owned(),
+            ),
         },
-        equipment_set: set,
-        equipment,
+        equipment_set: Some(set),
+        equipment: Some(equipment),
         // A pool member's backpack is the party's: kept once, with the party.
-        backpack,
+        backpack: Some(backpack),
         // A plot item of a creature (a key it carries) is in its plot list, as the party's are.
-        plot_items,
-        money: 0,
+        plot_items: Some(plot_items),
+        money: Some(0),
         effects: effects_of(effects),
         vars: script_variable_table_write_to_save(&state.locals), // CALL 0x006980E8
         morph: Vec::new(),
         // SavegamePlayerSoundSet (16951): the creature's set (+0x96C).
-        sound_set: paragon_core::world::creature::set_sound_set::sound_set(world, id).to_owned(),
+        sound_set: Some(paragon_core::world::creature::set_sound_set::sound_set(world, id).to_owned()),
         // SavegameCreatureClassRankList (16464): the class list (+0x544) in its order, class and rank
         // (`SaveSchema::AddCreatureCommonFields` 0x006B7A30).
-        class_ranks: c.class_ranks.clone(),
+        class_ranks: Some(c.class_ranks.clone()),
         commands,
         current_command,
         current_subactions,

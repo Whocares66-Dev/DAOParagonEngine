@@ -18,8 +18,11 @@ fn placeable_loaded(saved: SavedPlaceable) -> (World, u32) {
 fn placeable_loaded_over(before: impl FnOnce(&mut World, u32), saved: SavedPlaceable) -> (World, u32) {
     let (mut world, id) = placeable_in_world();
     before(&mut world, id);
-    let saved = SavedPlaceable { active: true, ..saved };
-    apply_placeable(&mut functions(&mut world), id, &saved);
+    let saved = SavedPlaceable {
+        active: Some(true),
+        ..saved
+    };
+    apply_placeable(&mut functions(&mut world), id, &saved, None);
     (world, id)
 }
 
@@ -32,7 +35,7 @@ fn state_of(world: &World, id: u32, key: &str) -> Option<i32> {
 #[test]
 fn load_from_struct_0x0074fe30_a_saved_body_bag_is_flagged_and_hidden() {
     let (world, id) = placeable_loaded(SavedPlaceable {
-        body_bag: true,
+        body_bag: Some(true),
         ..Default::default()
     });
     assert_eq!(state_of(&world, id, placeables::IS_BODY_BAG), Some(1));
@@ -49,7 +52,7 @@ fn load_from_struct_0x0074fe30_a_clear_body_bag_flag_shows_the_placeable() {
             placeables::set_is_body_bag(world, id, 1);
         },
         SavedPlaceable {
-            body_bag: false,
+            body_bag: Some(false),
             ..Default::default()
         },
     );
@@ -63,7 +66,7 @@ fn load_from_struct_0x0074fe30_a_clear_body_bag_flag_shows_the_placeable() {
 #[test]
 fn load_from_struct_0x0074fe30_the_state_is_stored_without_a_transition() {
     let (world, id) = placeable_loaded(SavedPlaceable {
-        state: 2,
+        state: Some(2),
         ..Default::default()
     });
     let placeable = world.placeable(id).unwrap();
@@ -76,8 +79,8 @@ fn load_from_struct_0x0074fe30_the_state_is_stored_without_a_transition() {
 #[test]
 fn load_from_struct_0x0074fe30_the_saved_health_and_maximum_come_back() {
     let (world, id) = placeable_loaded(SavedPlaceable {
-        health: 20.0,
-        max_health: 50.0,
+        health: Some(20),
+        max_health: Some(50),
         ..Default::default()
     });
     assert_eq!(state_of(&world, id, "placeable.durability.health"), Some(20));
@@ -90,8 +93,8 @@ fn load_from_struct_0x0074fe30_the_saved_health_and_maximum_come_back() {
 fn load_from_struct_0x0074fe30_interactive_is_the_saved_useable_after_the_health() {
     for useable in [true, false] {
         let (world, id) = placeable_loaded(SavedPlaceable {
-            health: 0.0,
-            useable,
+            health: Some(0),
+            useable: Some(useable),
             ..Default::default()
         });
         assert_eq!(
@@ -107,10 +110,10 @@ fn load_from_struct_0x0074fe30_interactive_is_the_saved_useable_after_the_health
 #[test]
 fn load_from_struct_0x0074fe30_the_items_leave_the_interactive_flag_as_saved() {
     let (world, id) = placeable_loaded(SavedPlaceable {
-        useable: false,
+        useable: Some(false),
         items: vec![SavedItem {
-            template: "x".into(),
-            stack: 1,
+            template: Some("x".into()),
+            stack: Some(1),
             ..Default::default()
         }],
         ..Default::default()
@@ -124,7 +127,7 @@ fn load_from_struct_0x0074fe30_the_items_leave_the_interactive_flag_as_saved() {
 #[test]
 fn load_from_struct_0x0074fe30_the_lootable_object_is_kept_without_the_flag() {
     let (world, id) = placeable_loaded(SavedPlaceable {
-        body_bag: false,
+        body_bag: Some(false),
         lootable_object: Some(7),
         ..Default::default()
     });
@@ -141,9 +144,9 @@ fn load_from_struct_0x0074fe30_rank_lock_and_treasure_are_the_saves() {
             }
         },
         SavedPlaceable {
-            rank: 3,
-            pick_lock: 40,
-            treasure_group: 6,
+            rank: Some(3),
+            pick_lock: Some(40),
+            treasure_group: Some(6),
             ..Default::default()
         },
     );
@@ -167,7 +170,7 @@ fn load_from_struct_0x0074fe30_the_lootable_appearance_is_kept() {
 fn load_from_struct_0x0074fe30_the_plot_giver_flag_comes_back() {
     for giver in [true, false] {
         let (world, id) = placeable_loaded(SavedPlaceable {
-            plot_giver: giver,
+            plot_giver: Some(giver),
             ..Default::default()
         });
         assert_eq!(state_of(&world, id, "map_marker.plot_giver"), Some(giver.into()));
@@ -178,7 +181,7 @@ fn load_from_struct_0x0074fe30_the_plot_giver_flag_comes_back() {
 #[test]
 fn load_from_struct_0x0074fe30_the_trap_detected_flag_comes_back() {
     let (world, id) = placeable_loaded(SavedPlaceable {
-        trap_detected: true,
+        trap_detected: Some(true),
         ..Default::default()
     });
     assert_eq!(world.placeable(id).unwrap().trap_detected(), 1);
@@ -209,13 +212,13 @@ fn load_from_struct_0x0074fe30_trap_difficulties_only_where_saved() {
 #[test]
 fn load_from_struct_0x0074fe30_the_saved_items_are_held() {
     let item = |id: u32| SavedItem {
-        id,
-        template: "x".into(),
-        stack: 1,
+        id: Some(id),
+        template: Some("x".into()),
+        stack: Some(1),
         ..Default::default()
     };
     let (world, id) = placeable_loaded(SavedPlaceable {
-        useable: true,
+        useable: Some(true),
         items: vec![item(500), item(501)],
         ..Default::default()
     });
@@ -244,9 +247,9 @@ fn load_from_struct_0x0074fe30_a_loaded_placeable_sends_no_spawn_and_a_fresh_one
 #[test]
 fn load_from_struct_0x0074fe30_the_saved_health_is_not_clamped_to_the_maximum() {
     let (world, id) = placeable_loaded(SavedPlaceable {
-        health: 30.0,
-        max_health: 10.0,
-        useable: true,
+        health: Some(30),
+        max_health: Some(10),
+        useable: Some(true),
         ..Default::default()
     });
     assert_eq!(state_of(&world, id, "placeable.durability.health"), Some(30));
@@ -259,8 +262,8 @@ fn load_from_struct_0x0074fe30_the_saved_health_is_not_clamped_to_the_maximum() 
 #[test]
 fn load_from_struct_0x0074fe30_a_saved_dead_placeable_of_a_removed_type_has_no_collision() {
     let (world, id) = placeable_loaded(SavedPlaceable {
-        health: 0.0,
-        useable: true,
+        health: Some(0),
+        useable: Some(true),
         ..Default::default()
     });
     let activity = world.activity(id).unwrap();
@@ -273,8 +276,8 @@ fn load_from_struct_0x0074fe30_a_saved_dead_placeable_of_a_removed_type_has_no_c
         placeables::Shapes::Own
     );
     let (world, id) = placeable_loaded(SavedPlaceable {
-        health: 5.0,
-        useable: true,
+        health: Some(5),
+        useable: Some(true),
         ..Default::default()
     });
     let activity = world.activity(id).unwrap();
@@ -327,7 +330,7 @@ fn load_from_struct_0x0074fe30_a_saved_undetected_trap_is_undetected() {
             world.placeable_mut(id).unwrap().load_trap_detected(1);
         },
         SavedPlaceable {
-            trap_detected: false,
+            trap_detected: Some(false),
             ..Default::default()
         },
     );
@@ -339,8 +342,8 @@ fn load_from_struct_0x0074fe30_a_saved_undetected_trap_is_undetected() {
 #[test]
 fn load_from_struct_0x0074fe30_a_usable_body_bag_stays_usable() {
     let (world, id) = placeable_loaded(SavedPlaceable {
-        body_bag: true,
-        useable: true,
+        body_bag: Some(true),
+        useable: Some(true),
         ..Default::default()
     });
     assert_eq!(state_of(&world, id, placeables::IS_BODY_BAG), Some(1));
@@ -372,13 +375,13 @@ fn a_loaded_placeables_interaction_radius_is_the_saves() {
 fn a_placeable_loaded_not_useable_loses_its_marker() {
     /// The saved marker: an innate effect of the marker's type (2).
     const MARKER_TYPE: i32 = 2;
-    let marker = paragon_assets::save::SavedEffect {
+    let marker = paragon_formats::save::SavedEffect {
         kind: MARKER_TYPE,
         duration_type: DURATION_INNATE,
         ..saved_effect()
     };
     let (world, id) = placeable_loaded(SavedPlaceable {
-        useable: false,
+        useable: Some(false),
         effects: vec![marker],
         ..Default::default()
     });

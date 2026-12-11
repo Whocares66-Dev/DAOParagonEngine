@@ -1,5 +1,5 @@
 use super::world_from_save_running;
-use paragon_assets::save::{Save, SavedCreature};
+use paragon_formats::save::{Save, SavedCreature};
 
 /// The game load's steps in order (`GameModeLoading::UpdateGameLoad` 0x006C76F0): the hero is read at step 0xB, its
 /// equipment's EQUIP delivered at once to its script there (`OnItemEquipped` 0x006C16E0), and the party's plots
@@ -71,31 +71,31 @@ fn the_heros_equip_runs_before_the_partys_plots_are_read() {
     let cache = crate::scripting::ScriptCache::holding(Script::assemble(SCRIPT, ops));
     // The smallest save that shows the order: a hero wearing a chest piece (inventory slot 4), its script the
     // test's, and a party whose plot manager holds the plot with the flag set.
-    let chest = paragon_assets::save::SavedItem {
-        template: "chest".into(),
-        position: [4.0, 0.0, 0.0],
-        stack: 1,
+    let chest = paragon_formats::save::SavedItem {
+        template: Some("chest".into()),
+        position: Some([4.0, 0.0, 0.0]),
+        stack: Some(1),
         ..Default::default()
     };
     let hero = SavedCreature {
-        id: HERO,
-        event_script: SCRIPT.into(),
-        equipment: vec![chest],
+        id: Some(HERO),
+        event_script: Some(SCRIPT.into()),
+        equipment: Some(vec![chest]),
         ..Default::default()
     };
-    let party = paragon_assets::save::SavedParty {
+    let party = paragon_formats::save::SavedParty {
         id: PARTY,
-        plots: vec![paragon_assets::save::SavedPlot {
+        plots: vec![paragon_formats::save::SavedPlot {
             guid: PLOT.into(),
             words: [1 << FLAG, 0, 0, 0],
         }],
         ..Default::default()
     };
-    let campaign = paragon_assets::save::SavedCampaign {
+    let campaign = paragon_formats::save::SavedCampaign {
         id: MODULE,
         ..Default::default()
     };
-    let save = Save::from_parts(campaign, hero, party, Vec::new(), Vec::new(), 0, 0);
+    let save = Save::from_parts(campaign, hero, party, Vec::new(), 0, 0);
     let talks = crate::conversation::dialogue::talks::Talks::new(install.clone());
     let world = world_from_save_running(
         &game,
@@ -144,25 +144,25 @@ fn a_loaded_hero_and_its_party_have_melee_rings() {
         std::path::PathBuf::from,
     );
     let hero = SavedCreature {
-        id: HERO,
+        id: Some(HERO),
         ..Default::default()
     };
     let member = SavedCreature {
-        id: MEMBER,
-        template: MEMBER_TEMPLATE.into(),
-        tag: MEMBER_TEMPLATE.into(),
+        id: Some(MEMBER),
+        template: Some(MEMBER_TEMPLATE.into()),
+        tag: Some(MEMBER_TEMPLATE.into()),
         ..Default::default()
     };
-    let party = paragon_assets::save::SavedParty {
+    let party = paragon_formats::save::SavedParty {
         id: PARTY,
         pool: vec![member],
         ..Default::default()
     };
-    let campaign = paragon_assets::save::SavedCampaign {
+    let campaign = paragon_formats::save::SavedCampaign {
         id: MODULE,
         ..Default::default()
     };
-    let save = Save::from_parts(campaign, hero, party, Vec::new(), Vec::new(), 0, 0);
+    let save = Save::from_parts(campaign, hero, party, Vec::new(), 0, 0);
     let talks = crate::conversation::dialogue::talks::Talks::new(install.clone());
     let cache = crate::scripting::ScriptCache::default();
     let world = world_from_save_running(

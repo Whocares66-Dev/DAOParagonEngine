@@ -161,16 +161,26 @@ fn insert_start(app: &mut App, loaded: Option<save::savegame::LoadedGame>, start
     if let Some(l) = loaded {
         // The hero starts where the save left it, facing as it did.
         info!("loaded game {}", l.name);
-        let h = &l.save.hero;
+        let h_pos = l.save.hero.as_ref().and_then(|h| h.position).unwrap_or([0.0; 3]);
+        let h_ori = l
+            .save
+            .hero
+            .as_ref()
+            .and_then(|h| h.orientation)
+            .unwrap_or([0.0, 0.0, 0.0, 1.0]);
         app.insert_resource(world::level::StartAt(
-            Some(Vec2::new(h.position[0], h.position[1])),
-            Some(save::savegame::saved_objects::hero_turn(h.orientation)),
+            Some(Vec2::new(h_pos[0], h_pos[1])),
+            Some(save::savegame::saved_objects::hero_turn(h_ori)),
         ));
         app.insert_resource(world::level::module_events::ModuleLoaded {
             sent: false,
             held: false,
         });
-        app.insert_resource(save::savegame::SaveTree::of(l.save.clone()));
+        let tree = match l.raw.clone() {
+            Some(raw) => save::savegame::SaveTree::of_file(l.save.clone(), raw),
+            None => save::savegame::SaveTree::of(l.save.clone()),
+        };
+        app.insert_resource(tree);
         app.insert_resource(l);
     } else if start_menu {
         // No module is loaded under the start menu: New Game's LoadModule sends its events (gui.rs), and the game's

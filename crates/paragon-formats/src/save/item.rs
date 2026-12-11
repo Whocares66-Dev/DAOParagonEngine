@@ -33,6 +33,7 @@ use crate::gff4::Struct;
 
 /// An item (`ITL1`).
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SavedItem {
     pub id: Option<u32>,
     pub template: Option<String>,

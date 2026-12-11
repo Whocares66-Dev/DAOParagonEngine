@@ -54,7 +54,7 @@ pub(super) fn make_creatures(
             Some(None) => continue,
             None => {
                 if let Some(SavedObject::Creature(c)) = &placed.saved
-                    && !paragon_core::world::area_index::saved_creature_is_made(world, c.id)
+                    && !paragon_core::world::area_index::saved_creature_is_made(world, c.id.unwrap_or(0))
                 {
                     continue;
                 }
@@ -181,7 +181,7 @@ pub(super) fn make_creatures(
             // Equipment loader does (0x00797D10 -> 0x006C16E0), and player_core's handler puts a worn item set's bonus
             // on it (#422).
             with_world_functions(world, install, script_cache, None, |f| {
-                saved_objects::apply_saved(f, object, saved);
+                saved_objects::apply_saved(f, object, saved, None);
             });
             // The row it was saved looping (`CCObject::LoadFromStruct` 0x00698ED0, 0x00698F90 to 0x00699045), where the
             // save has one, played again in place of the pause its drawing stood it in: a creature saved sitting sits

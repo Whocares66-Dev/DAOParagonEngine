@@ -3,10 +3,10 @@
 use super::retained::keep_area_poses;
 use crate::save::capture::{area_record::area_of, audio_state::keep_audio};
 use crate::save::{savecommand::Live, savegame::SaveTree};
-use paragon_assets::save::SavedArea;
 use paragon_core::world::World;
 use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::Objects;
+use paragon_formats::save::SavedArea;
 
 pub(super) fn capture_areas(
     world: &World,

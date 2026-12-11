@@ -1,13 +1,13 @@
 use crate::save::savegame::saved_objects::set_vars;
-use paragon_assets::save::Save;
 use paragon_core::gui::Interface;
 use paragon_core::world::plots::saves::read_journal_from_save;
 use paragon_core::world::state::{death_effect::Deaths, timer::WorldClock};
 use paragon_core::world::{World, plots::Plots};
+use paragon_formats::save::{NO_STRREF, Save, SavedQuest};
 
 /// The save's version struct carries the cheat flag (16007), which SetCheatUsedFlag (0x00643570) sets.
 pub(super) fn restore_cheat(interface: &mut Interface, save: &Save) {
-    interface.cheat_used = save.cheat_used;
+    interface.cheat_used = save.version.cheat_used;
 }
 
 /// The corpse decay's total time as the save kept it (SavegameCreatureTimeBeforeDecay, ms; what script command 702
@@ -38,13 +38,13 @@ pub(super) fn read_counters(world: &mut World, save: &Save) {
     // the pool 0, 1 or 2 chosen at 0x004D5D88, 0x004D5D91 and 0x004D5DA0). A save without the list (a Paragon save from
     // before it was kept) has only pool 0's last id.
     if save.id_pools.is_empty() {
-        world.number_from(save.last_object_id + 1); // IdPool::Load, CALL 0x004D5DA8
+        world.number_from(save.last_object_id() + 1); // IdPool::Load, CALL 0x004D5DA8
     }
     for &(group, last_id) in &save.id_pools {
         world.load_id_pool(group, last_id); // ReadFromSave, CALL 0x006C7971 in the load
     }
     // The effect counter (SavegameEffectStartingID 16626), so new effects number on from the restored ones.
-    paragon_core::game::effects::restore_effect_counter(world, save.next_effect_id);
+    paragon_core::game::effects::restore_effect_counter(world, save.next_effect_id_or_default());
     restore_cheat(&mut world.ecs_mut().resource_mut::<Interface>(), save);
 }
 
@@ -58,14 +58,14 @@ pub(super) fn read_module_state(world: &mut World, data: &dyn paragon_core::worl
     // The journal, and the plot actions' states and counts. Every saved quest is filed as the save lists it, its
     // Updated false where the save lacks the field (`Journal::ReadFromSave` 0x006F7290: `bool updated = false`, read
     // only where `HasField(0x409C)`); the read tests no plot's flags.
-    let entry = |q: &paragon_assets::save::SavedQuest| paragon_core::world::plots::journal::JournalEntry {
+    let entry = |q: &SavedQuest| paragon_core::world::plots::journal::JournalEntry {
         resref: q.resref.clone(),
         parent: q.parent.clone(),
         group: q.group.clone(),
         completed: q.completed,
-        title: q.title,
-        text: q.text,
-        updated: q.updated.unwrap_or(false),
+        title: q.title.filter(|&s| s != NO_STRREF),
+        text: q.text.filter(|&s| s != NO_STRREF),
+        updated: q.updated,
         area: q.area.clone().unwrap_or_default(),
         offer_id: q.offer_id.clone().unwrap_or_default(),
     };
@@ -89,7 +89,11 @@ pub(super) fn read_module_state(world: &mut World, data: &dyn paragon_core::worl
         orphans: save.campaign.journal_bare.iter().map(entry).collect(),
         destinations: save.campaign.plot_destinations.clone(),
         conversations: save.campaign.journal_conversations.clone(),
-        story_text: save.campaign.journal_story_text.unwrap_or(u32::MAX),
+        story_text: save
+            .campaign
+            .journal_story_text
+            .filter(|&s| s != NO_STRREF)
+            .unwrap_or(u32::MAX),
         active_quest: save.campaign.journal_marked.clone(),
     };
     {
@@ -101,19 +105,15 @@ pub(super) fn read_module_state(world: &mut World, data: &dyn paragon_core::worl
     // 0x005FFB01), then `ApplyLoadedMaps`' setting of the maps again.
     world.read_world_map_from_save(&crate::world_maps::saved_world_map(&save.campaign));
     restore_decay(&mut world.ecs_mut().resource_mut::<Deaths>(), save);
-    // A Paragon save from before the bar (no set saved) kept that build's default, false, not a script's choice: it
-    // takes ArmyControl's constructor default instead (enabled, 0x006FD5C2).
-    let set = save.campaign.plot_actions_set;
     // The plot actions' load (`ArmyControl::ReadFromSave` 0x006FDCF0) over the action list the control was made with
     // (`LoadArmyInfosFromGda` 0x006FDA30), so a saved action the list lacks is passed by and SetPlotActionSet builds
-    // the shown list at once. DAOLib's record carries Updated as a byte with no word of its presence: it is read as
-    // present.
+    // the shown list at once.
     let actions = &mut world.ecs_mut().resource_mut::<Plots>().into_inner().actions;
     actions.load_army_infos_from_gda(data);
     actions.army_control_read_from_save(
         &save.campaign.plot_actions,
-        set.is_none() || save.campaign.plot_actions_enabled,
-        set.unwrap_or(0),
+        save.campaign.plot_actions_enabled,
+        save.campaign.plot_actions_set,
     ); // CALL 0x005FF8B0 -> 0x006FDCF0
     // Which groups are hostile to which (`GroupHostility::Load` 0x0064C310). The exe clears the table only where the
     // save has the list (`GetStructListField` 0x4042 gives a block), a save without it keeping the module's own rows.

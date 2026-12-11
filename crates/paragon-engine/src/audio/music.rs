@@ -144,10 +144,10 @@ pub(super) fn area_theme(
                         )
                     },
                     |m| MusicVolumeTrigger {
-                        enter_state: m.enter_state,
-                        exit_state: m.exit_state,
-                        enter_delay_s: m.enter_delay_s,
-                        exit_delay_s: m.exit_delay_s,
+                        enter_state: m.enter_state.unwrap_or(0),
+                        exit_state: m.exit_state.unwrap_or(0),
+                        enter_delay_s: m.enter_delay_s.unwrap_or(0.0),
+                        exit_delay_s: m.exit_delay_s.unwrap_or(0.0),
                         inside: false,
                     },
                 ),
@@ -521,15 +521,15 @@ mod tests {
 
     /// The music regions of an area made from a whole save holding one music region (class 5) with the given music
     /// fields, as the area shown gives them to the music: the save's load (`overlay_area`) and then `area_theme`.
-    fn regions_loaded(music: Option<paragon_assets::save::SavedMusic>) -> Vec<(usize, MusicVolumeTrigger)> {
+    fn regions_loaded(music: Option<paragon_formats::save::SavedMusic>) -> Vec<(usize, MusicVolumeTrigger)> {
         use bevy::ecs::system::RunSystemOnce;
-        let saved = paragon_assets::save::SavedArea {
+        let saved = paragon_formats::save::SavedArea {
             whole: true,
-            triggers: vec![paragon_assets::save::SavedTrigger {
-                tag: "music_region".into(),
-                position: [10.0, 20.0, 0.0],
-                orientation: [0.0, 0.0, 0.0, 1.0],
-                active: true,
+            triggers: vec![paragon_formats::save::SavedTrigger {
+                tag: Some("music_region".into()),
+                position: Some([10.0, 20.0, 0.0]),
+                orientation: Some([0.0, 0.0, 0.0, 1.0]),
+                active: Some(true),
                 trigger_type: Some(5),
                 geometry: vec![[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 0.0]],
                 music,
@@ -555,19 +555,19 @@ mod tests {
     fn a_saved_music_region_takes_each_field_from_its_own_and_zero_where_the_save_lacks_it() {
         let cases = [
             (
-                Some(paragon_assets::save::SavedMusic {
-                    enter_state: 4,
-                    exit_state: 2,
-                    enter_delay_s: 1.5,
-                    exit_delay_s: 0.000_25,
+                Some(paragon_formats::save::SavedMusic {
+                    enter_state: Some(4),
+                    exit_state: Some(2),
+                    enter_delay_s: Some(1.5),
+                    exit_delay_s: Some(0.000_25),
                 }),
                 (4, 2, 1.5, 0.000_25),
                 "all four",
             ),
             (None, (0, 0, 0.0, 0.0), "none"),
             (
-                Some(paragon_assets::save::SavedMusic {
-                    exit_state: 6,
+                Some(paragon_formats::save::SavedMusic {
+                    exit_state: Some(6),
                     ..Default::default()
                 }),
                 (0, 6, 0.0, 0.0),

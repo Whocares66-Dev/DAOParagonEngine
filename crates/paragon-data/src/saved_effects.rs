@@ -10,10 +10,10 @@
 //! which a load leaves clear: the load fills the list only, and the holder's placement applies it
 //! (`CGameEffect::ReadFromSave` 0x00A656F0, `EffectList::ReadFromSave` 0x00A64B10).
 
-use paragon_assets::save::{DataArrays, SavedEffect};
 use paragon_core::game::data_arrays::Lists;
 use paragon_core::game::effects::{EffectData, EffectList, animation, queries};
 use paragon_core::math::{Quat, Vec3};
+use paragon_formats::save::{DataArrays, SavedEffect};
 
 /// The effects a save writes for a holder, in its list's order.
 pub fn saved_effects(effects: &EffectList) -> Vec<SavedEffect> {
@@ -29,11 +29,11 @@ pub fn saved_effect(e: &EffectData) -> SavedEffect {
         duration_ms: e.duration_ms,
         elapsed_ms: e.elapsed_ms,
         animation: e.animation,
-        priority: animation::animation_priority(e), // the call at 0x00A6555D
+        saved_priority: Some(animation::animation_priority(e)), // the call at 0x00A6555D
         creator: e.creator,
         ability: e.ability,
         aoe_object_id: e.aoe_object_id,
-        flags: e.flags,
+        flags: Some(e.flags),
         engine: saved_arrays(&e.engine),
         data: saved_arrays(&e.script),
     }
@@ -52,9 +52,9 @@ pub fn effect(e: &SavedEffect) -> EffectData {
         duration_type: e.duration_type,
         duration_ms: e.duration_ms,
         elapsed_ms: e.elapsed_ms,
-        flags: e.flags,
+        flags: e.flags.unwrap_or(0),
         animation: e.animation,
-        priority: e.priority, // 0x40EC into +0x38
+        priority: e.priority(), // 0x40EC into +0x38
         script: core_arrays(&e.data),
         engine: core_arrays(&e.engine),
         ..EffectData::default()
@@ -170,7 +170,7 @@ mod tests {
                 999,
             ),
         ] {
-            assert_eq!(saved_effect(&effect).priority, written, "{case}");
+            assert_eq!(saved_effect(&effect).priority(), written, "{case}");
         }
     }
 

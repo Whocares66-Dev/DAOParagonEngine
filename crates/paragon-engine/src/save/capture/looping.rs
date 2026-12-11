@@ -13,7 +13,7 @@ pub(crate) fn snapshot(world: &bevy::ecs::world::World) -> LoopingNow {
 mod tests {
     use super::*;
     use crate::save::test_support::party_world;
-    use paragon_assets::save::{SavedArea, SavedCreature};
+    use paragon_formats::save::{SavedArea, SavedCreature};
     /// A save writes each creature's looping animation, its animation base's next row (`CCObject::SaveToStruct`
     /// 0x00697EE0, 0x00697FB2, #571): a drawn creature's from its body, one not drawn from the row kept for it (a pool
     /// member out of the party, given its row back by the load), one with neither the pause a base starts with
@@ -38,7 +38,7 @@ mod tests {
         set.load_saved(&mut recorded, &mut player, SITTING, node, std::time::Duration::ZERO);
         crate::scripting::objects::spawn_drawing(&mut ecs, drawn, (set, recorded));
         let record = |id| SavedCreature {
-            id,
+            id: Some(id),
             looping_animation: Some(SAVED_BEFORE),
             ..Default::default()
         };

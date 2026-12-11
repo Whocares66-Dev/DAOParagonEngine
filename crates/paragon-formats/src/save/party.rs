@@ -26,6 +26,7 @@ const FLAG_TRUE: u8 = 1;
 /// An item the party took from a member or from its backpack (`StoreFollowerInventory`, `StorePartyInventory`) and
 /// where it goes back (`PTIT` of 16288: item 16284, owner 16285, slot 16286, weapon set 16287).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SavedStoredItem {
     pub item: u32,
     pub owner: u32,
@@ -35,6 +36,7 @@ pub struct SavedStoredItem {
 
 /// The party (`PRTY`).
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SavedParty {
     /// Its ObjectID, which `CreateParty` makes the party with (0 where absent, `UpdateGameLoad` 0x006C76F0).
     pub id: u32,

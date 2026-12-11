@@ -1,14 +1,13 @@
 use super::campaign::{restore_cheat, restore_decay};
 use super::{RACES_TABLE, restore_events, restore_party_settings};
 use crate::save::savegame::saved_objects::apply_creature;
-use paragon_assets::save::SavedCreature;
 use paragon_core::gui::Interface;
 use paragon_core::world::World;
 use paragon_core::world::state::{death_effect::Deaths, object::ObjectType, timer::WorldClock};
+use paragon_formats::save::{DataArrays, SavedCreature, SavedEvent, SavedParty, SavedScriptEvent, SavedStoredItem};
 
 use crate::save::capture::game_record::events_of;
 use crate::save::test_support::empty_save;
-use paragon_assets::save::{DataArrays, SavedEvent, SavedScriptEvent};
 use paragon_core::game::party::stored_items::StoredItem;
 
 /// `CAppearance::LoadFromStruct` (0x0074A890): a save with the appearance type and no original type has the
@@ -43,8 +42,8 @@ fn the_original_appearance_is_derived_from_the_race_when_the_save_has_none() {
             paragon_core::math::Vec3::ZERO,
         );
         let saved = SavedCreature {
-            race,
-            appearance: paragon_assets::save::SavedAppearance {
+            race: Some(race),
+            appearance: paragon_formats::save::SavedAppearance {
                 kind: Some(TYPE),
                 original,
                 ..Default::default()
@@ -195,13 +194,13 @@ fn the_cheat_flag_survives_a_save_and_a_load() {
     restore_cheat(&mut world.ecs_mut().resource_mut::<Interface>(), &save);
     assert!(!world.interface().cheat_used);
     world.interface_mut().cheat_used = true;
-    save.cheat_used = world.interface().cheat_used;
+    save.version.cheat_used = world.interface().cheat_used;
     let read = crate::save::test_support::through_das(&save);
     let mut again = World::default();
     restore_cheat(&mut again.ecs_mut().resource_mut::<Interface>(), &read);
     assert!(again.interface().cheat_used);
     let clean = crate::save::test_support::through_das(&crate::save::test_support::hero_save());
-    assert!(!clean.cheat_used);
+    assert!(!clean.version.cheat_used);
 }
 
 /// The corpse decay's total time is the save's (command 702's value, 16499), the default where the save has none.
@@ -224,7 +223,7 @@ fn party_load_applies_a_flag_only_where_the_save_has_it() {
     world.party_state_mut().hold = true;
     world.party_state_mut().run = true;
     world.party_state_mut().quickbar_locked = true;
-    let saved = paragon_assets::save::SavedParty {
+    let saved = SavedParty {
         hold_positions: Some(false),
         run_in_drive_mode: None,
         quickbar_locked: None,
@@ -247,7 +246,7 @@ fn ccparty_load_0x00637d50_a_present_run_flag_sets_the_party_either_way() {
     world.party_state_mut().hold = true;
     world.party_state_mut().quickbar_locked = true;
     world.party_state_mut().auto_level_default = true;
-    let saved = paragon_assets::save::SavedParty {
+    let saved = SavedParty {
         run_in_drive_mode: Some(false),
         hold_positions: Some(false),
         quickbar_locked: Some(false),
@@ -259,7 +258,7 @@ fn ccparty_load_0x00637d50_a_present_run_flag_sets_the_party_either_way() {
     assert!(!world.party_state().hold);
     assert!(!world.party_state().quickbar_locked);
     assert!(!world.party_state().auto_level_default);
-    let saved = paragon_assets::save::SavedParty {
+    let saved = SavedParty {
         run_in_drive_mode: Some(true),
         ..Default::default()
     };
@@ -273,7 +272,7 @@ fn ccparty_load_0x00637d50_the_pickers_status_is_always_taken() {
     let mut world = World::default();
     for status in [0, 1, 2] {
         world.interface_mut().party_picker = 5;
-        let saved = paragon_assets::save::SavedParty {
+        let saved = SavedParty {
             picker_gui_status: status,
             ..Default::default()
         };
@@ -294,13 +293,13 @@ fn ccparty_load_0x00637d50_a_stored_item_record_is_put_or_replaced() {
     };
     world.party_state_mut().stored_items.insert(10, old);
     world.party_state_mut().stored_items.insert(11, old);
-    let record = |item, owner, slot, weapon_set| paragon_assets::save::SavedStoredItem {
+    let record = |item, owner, slot, weapon_set| SavedStoredItem {
         item,
         owner,
         slot,
         weapon_set,
     };
-    let saved = paragon_assets::save::SavedParty {
+    let saved = SavedParty {
         stored_items: vec![record(10, 7, 3, 1), record(12, 8, 4, 0)],
         ..Default::default()
     };
@@ -340,7 +339,7 @@ fn ccparty_load_0x00637d50_marks_the_listed_items_newly_acquired() {
     };
     let (listed, unlisted) = (item(&mut world), item(&mut world));
     let creature = world.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
-    let saved = paragon_assets::save::SavedParty {
+    let saved = SavedParty {
         new_items: vec![listed, creature, 0x7fff_0000],
         ..Default::default()
     };

@@ -12,6 +12,7 @@ use crate::gff4::Struct;
 
 /// A script event in the queue (`SCE1`, an entry's 16650).
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SavedScriptEvent {
     /// SavegameScriptEventType (16670).
     pub kind: i32,
@@ -26,6 +27,7 @@ pub struct SavedScriptEvent {
 /// An event waiting in the AI master's queue (`EBAS`, or `ESCR` for a script's), due at a day and milliseconds of the
 /// world timer.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SavedEvent {
     /// Its template: "EBAS" or "ESCR".
     pub kind: String,
