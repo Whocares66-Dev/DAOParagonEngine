@@ -21,7 +21,7 @@ use crate::world::level::Install;
 use crate::world::level::pictures::PictureStats;
 use metrics::{MetricsSnapshot, SystemMetricsSampler};
 
-/// Mod ID used to register and persist Paragon's built-in Debug options (`mods/paragon_debug.ini`).
+/// Mod ID used to register and persist Paragon's built-in Debug options (`[Debug]` in `paragon.ini`).
 pub const DEBUG_MOD_ID: &str = "paragon_debug";
 /// Option key for toggling the performance stats overlay HUD.
 pub const KEY_SHOW_STATS: &str = "ShowStats";

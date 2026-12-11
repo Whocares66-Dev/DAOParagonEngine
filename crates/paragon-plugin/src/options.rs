@@ -441,13 +441,13 @@ pub struct ModOptionSection {
     pub entries: Vec<ModOptionEntry>,
 }
 
-/// Global registry of declarative mod options, rendered automatically by Paragon's built-in Mod
-/// Settings overlay (`F9`) and persisted per-mod to INI files.
+/// Global registry of declarative mod options, patched natively into `optionsmenu.swf` and persisted
+/// to INI files (`paragon.ini` for built-in Paragon sections, `mods/<mod_id>.ini` for third-party mods).
 #[derive(Resource, Default, Debug)]
 pub struct ModOptionsRegistry {
     sections: Vec<ModOptionSection>,
     active_keymaps: BTreeSet<String>,
-    dirty: bool,
+    dirty_mods: BTreeSet<String>,
     version: u64,
 }
 
@@ -531,7 +531,7 @@ impl ModOptionsRegistry {
             && *v != value
         {
             *v = value;
-            self.dirty = true;
+            self.dirty_mods.insert(mod_id.to_owned());
             self.version = self.version.wrapping_add(1);
             return true;
         }
@@ -546,7 +546,7 @@ impl ModOptionsRegistry {
             && *selected != index
         {
             *selected = index;
-            self.dirty = true;
+            self.dirty_mods.insert(mod_id.to_owned());
             self.version = self.version.wrapping_add(1);
             return true;
         }
@@ -560,7 +560,7 @@ impl ModOptionsRegistry {
             && *k != chord
         {
             *k = chord;
-            self.dirty = true;
+            self.dirty_mods.insert(mod_id.to_owned());
             self.version = self.version.wrapping_add(1);
             return true;
         }
@@ -568,7 +568,12 @@ impl ModOptionsRegistry {
     }
 
     pub fn take_dirty(&mut self) -> bool {
-        std::mem::replace(&mut self.dirty, false)
+        !self.take_dirty_mods().is_empty()
+    }
+
+    /// Returns and clears the set of `mod_id`s whose option values changed since the last drain.
+    pub fn take_dirty_mods(&mut self) -> BTreeSet<String> {
+        std::mem::take(&mut self.dirty_mods)
     }
 
     /// Builds native `optionsmenu.swf` tab sections (`Tab::Game`, `Tab::Video`, `Tab::Paragon`) from all registered mod
@@ -677,12 +682,13 @@ impl ModOptionsRegistry {
             if entry.out_of_combat_only && in_combat {
                 return entry.client_option_string();
             }
+            let mod_id = section.mod_id.clone();
             match &mut entry.value {
                 ModOptionValue::Toggle(v) => {
                     let wanted = raw_value.trim() == "1" || raw_value.trim().eq_ignore_ascii_case("true");
                     if *v != wanted {
                         *v = wanted;
-                        self.dirty = true;
+                        self.dirty_mods.insert(mod_id);
                         self.version = self.version.wrapping_add(1);
                     }
                     return entry.client_option_string();
@@ -692,7 +698,7 @@ impl ModOptionsRegistry {
                         let idx = (parsed.round() as isize).clamp(0, labels.len().saturating_sub(1) as isize) as usize;
                         if idx < labels.len() && *selected != idx {
                             *selected = idx;
-                            self.dirty = true;
+                            self.dirty_mods.insert(mod_id);
                             self.version = self.version.wrapping_add(1);
                         }
                     }
@@ -715,6 +721,7 @@ impl ModOptionsRegistry {
             if section.tab != tab {
                 continue;
             }
+            let mut section_changed = false;
             for entry in &mut section.entries {
                 if matches!(entry.value, ModOptionValue::Keybind(_)) {
                     continue;
@@ -727,12 +734,15 @@ impl ModOptionsRegistry {
                 }
                 if entry.value != entry.default_value {
                     entry.value = entry.default_value.clone();
-                    changed = true;
+                    section_changed = true;
                 }
+            }
+            if section_changed {
+                self.dirty_mods.insert(section.mod_id.clone());
+                changed = true;
             }
         }
         if changed {
-            self.dirty = true;
             self.version = self.version.wrapping_add(1);
         }
         retained
@@ -741,81 +751,154 @@ impl ModOptionsRegistry {
     /// Serializes one mod's section into a clean human-readable INI string.
     pub fn serialize_ini(&self, mod_id: &str) -> Option<String> {
         let section = self.sections.iter().find(|s| s.mod_id == mod_id)?;
-        let mut out = format!("# {} settings\n[{}]\n", section.title, section.mod_id);
-        for entry in &section.entries {
-            if !entry.description.is_empty() {
-                out.push_str(&format!("# {}\n", entry.description));
-            }
-            let val = match &entry.value {
-                ModOptionValue::Toggle(v) => if *v { "true" } else { "false" }.to_owned(),
-                ModOptionValue::Choice { selected, labels } => {
-                    labels.get(*selected).cloned().unwrap_or_else(|| selected.to_string())
-                }
-                ModOptionValue::Keybind(chord) => chord.display(),
-            };
-            out.push_str(&format!("{} = {}\n", entry.key, val));
-        }
+        let mut out = format!("# {} settings\n", section.title);
+        write_ini_section(&mut out, &section.mod_id, section);
         Some(out)
     }
 
-    /// Loads key=value pairs from an INI string into a registered mod's section.
+    /// Serializes multiple registered sections into a single multi-section INI string using the given
+    /// `(mod_id, section_header)` pairs in order.
+    ///
+    /// Returns `None` if none of the requested `mod_id`s are registered.
+    pub fn serialize_ini_sections(&self, sections: &[(&str, &str)]) -> Option<String> {
+        let mut out = String::new();
+        for &(mod_id, header) in sections {
+            let Some(section) = self.sections.iter().find(|s| s.mod_id == mod_id) else {
+                continue;
+            };
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            write_ini_section(&mut out, header, section);
+        }
+        (!out.is_empty()).then_some(out)
+    }
+
+    /// Loads `key = value` pairs from a single-mod INI string into a registered mod's section, ignoring section
+    /// headers.
     pub fn apply_ini(&mut self, mod_id: &str, ini: &str) {
         let Some(section) = self.sections.iter_mut().find(|s| s.mod_id == mod_id) else {
             return;
         };
         let mut changed = false;
-        for raw_line in ini.lines() {
+        for raw_line in ini.trim_start_matches('\u{feff}').lines() {
             let line = raw_line.trim();
             if line.is_empty() || line.starts_with('#') || line.starts_with(';') || line.starts_with('[') {
                 continue;
             }
-            let Some((k, v)) = line.split_once('=') else {
-                continue;
-            };
-            let key = k.trim();
-            let val = v.trim();
-            let Some(entry) = section.entries.iter_mut().find(|e| e.key == key) else {
-                continue;
-            };
-            match &mut entry.value {
-                ModOptionValue::Toggle(b) => {
-                    let parsed = match val.to_ascii_lowercase().as_str() {
-                        "1" | "true" | "yes" | "on" => Some(true),
-                        "0" | "false" | "no" | "off" => Some(false),
-                        _ => None,
-                    };
-                    if let Some(p) = parsed
-                        && *b != p
-                    {
-                        *b = p;
-                        changed = true;
-                    }
-                }
-                ModOptionValue::Choice { selected, labels } => {
-                    let found = labels
-                        .iter()
-                        .position(|l| l.eq_ignore_ascii_case(val))
-                        .or_else(|| val.parse::<usize>().ok().filter(|&i| i < labels.len()));
-                    if let Some(idx) = found
-                        && *selected != idx
-                    {
-                        *selected = idx;
-                        changed = true;
-                    }
-                }
-                ModOptionValue::Keybind(chord) => {
-                    let parsed = KeyChord::parse(val);
-                    if *chord != parsed {
-                        *chord = parsed;
-                        changed = true;
-                    }
-                }
+            if apply_ini_kv_line(section, line) {
+                changed = true;
             }
         }
         if changed {
             self.version = self.version.wrapping_add(1);
         }
     }
+
+    /// Loads `key = value` pairs belonging to `[<section_name>]` (matched ASCII case-insensitively) from a
+    /// multi-section INI string into the registered mod `mod_id`.
+    ///
+    /// Returns `true` if a matching `[<section_name>]` header was present in `ini`, or `false` if the section
+    /// was absent (or `mod_id` is not registered).
+    pub fn apply_ini_section(&mut self, mod_id: &str, section_name: &str, ini: &str) -> bool {
+        let Some(section) = self.sections.iter_mut().find(|s| s.mod_id == mod_id) else {
+            return false;
+        };
+        let mut in_target_section = false;
+        let mut found_section = false;
+        let mut changed = false;
+        for raw_line in ini.trim_start_matches('\u{feff}').lines() {
+            let line = raw_line.trim();
+            if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+                continue;
+            }
+            if let Some(header) = parse_ini_section_header(line) {
+                in_target_section = header.eq_ignore_ascii_case(section_name);
+                if in_target_section {
+                    found_section = true;
+                }
+                continue;
+            }
+            if !in_target_section {
+                continue;
+            }
+            if apply_ini_kv_line(section, line) {
+                changed = true;
+            }
+        }
+        if changed {
+            self.version = self.version.wrapping_add(1);
+        }
+        found_section
+    }
+}
+
+fn write_ini_section(out: &mut String, header: &str, section: &ModOptionSection) {
+    out.push_str(&format!("[{header}]\n"));
+    for entry in &section.entries {
+        if !entry.description.is_empty() {
+            out.push_str(&format!("# {}\n", entry.description));
+        }
+        let val = match &entry.value {
+            ModOptionValue::Toggle(v) => if *v { "true" } else { "false" }.to_owned(),
+            ModOptionValue::Choice { selected, labels } => {
+                labels.get(*selected).cloned().unwrap_or_else(|| selected.to_string())
+            }
+            ModOptionValue::Keybind(chord) => chord.display(),
+        };
+        out.push_str(&format!("{} = {}\n", entry.key, val));
+    }
+}
+
+fn parse_ini_section_header(line: &str) -> Option<&str> {
+    let header = line.strip_prefix('[')?.strip_suffix(']')?.trim();
+    (!header.is_empty()).then_some(header)
+}
+
+fn apply_ini_kv_line(section: &mut ModOptionSection, line: &str) -> bool {
+    let Some((k, v)) = line.split_once('=') else {
+        return false;
+    };
+    let key = k.trim();
+    let val = v.trim();
+    let Some(entry) = section.entries.iter_mut().find(|e| e.key == key) else {
+        return false;
+    };
+    match &mut entry.value {
+        ModOptionValue::Toggle(b) => {
+            let parsed = match val.to_ascii_lowercase().as_str() {
+                "1" | "true" | "yes" | "on" => Some(true),
+                "0" | "false" | "no" | "off" => Some(false),
+                _ => None,
+            };
+            if let Some(p) = parsed
+                && *b != p
+            {
+                *b = p;
+                return true;
+            }
+        }
+        ModOptionValue::Choice { selected, labels } => {
+            let found = labels
+                .iter()
+                .position(|l| l.eq_ignore_ascii_case(val))
+                .or_else(|| val.parse::<usize>().ok().filter(|&i| i < labels.len()));
+            if let Some(idx) = found
+                && *selected != idx
+            {
+                *selected = idx;
+                return true;
+            }
+        }
+        ModOptionValue::Keybind(chord) => {
+            let parsed = KeyChord::parse(val);
+            if *chord != parsed {
+                *chord = parsed;
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Per-save JSON co-save sidecar data persisted alongside every saved game (`<save>.cosave.json`).

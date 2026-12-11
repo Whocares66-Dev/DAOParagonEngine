@@ -440,6 +440,85 @@ fn mod_options_registry_roundtrips_ini_and_dirty_flag() {
 }
 
 #[test]
+fn mod_options_registry_multi_section_ini_isolates_sections_and_tracks_dirty_mods() {
+    let mut reg = ModOptionsRegistry::default();
+    reg.register_section(ModOptionSection {
+        mod_id: "paragon_gameplay".into(),
+        title: "Gameplay".into(),
+        entries: vec![ModOptionEntry::toggle("Enabled", "Enabled", "Gameplay toggle.", false)],
+        ..Default::default()
+    });
+    reg.register_section(ModOptionSection {
+        mod_id: "paragon_debug".into(),
+        title: "Debug".into(),
+        entries: vec![ModOptionEntry::toggle("Enabled", "Enabled", "Debug toggle.", false)],
+        ..Default::default()
+    });
+    reg.register_section(ModOptionSection {
+        mod_id: "turn_based".into(),
+        title: "Turn-Based".into(),
+        entries: vec![ModOptionEntry::toggle("Enabled", "Enabled", "Mod toggle.", false)],
+        ..Default::default()
+    });
+
+    assert!(reg.set_bool("paragon_gameplay", "Enabled", true));
+    let dirty = reg.take_dirty_mods();
+    assert_eq!(dirty.into_iter().collect::<Vec<_>>(), vec!["paragon_gameplay"]);
+    assert!(reg.take_dirty_mods().is_empty());
+
+    let ini = reg
+        .serialize_ini_sections(&[
+            ("paragon_gameplay", "Gameplay"),
+            ("paragon_debug", "Debug"),
+            ("unregistered_section", "Missing"),
+        ])
+        .expect("serialized multi-section INI");
+    assert_eq!(
+        ini,
+        "\
+[Gameplay]
+# Gameplay toggle.
+Enabled = true
+
+[Debug]
+# Debug toggle.
+Enabled = false
+"
+    );
+
+    let mut reg2 = ModOptionsRegistry::default();
+    reg2.register_section(ModOptionSection {
+        mod_id: "paragon_gameplay".into(),
+        title: "Gameplay".into(),
+        entries: vec![ModOptionEntry::toggle("Enabled", "Enabled", "", false)],
+        ..Default::default()
+    });
+    reg2.register_section(ModOptionSection {
+        mod_id: "paragon_debug".into(),
+        title: "Debug".into(),
+        entries: vec![ModOptionEntry::toggle("Enabled", "Enabled", "", true)],
+        ..Default::default()
+    });
+    reg2.register_section(ModOptionSection {
+        mod_id: "paragon_ui".into(),
+        title: "Interface".into(),
+        entries: vec![ModOptionEntry::toggle("Enabled", "Enabled", "", false)],
+        ..Default::default()
+    });
+
+    let with_bom = format!("\u{feff}{ini}");
+    assert!(reg2.apply_ini_section("paragon_gameplay", "gameplay", &with_bom));
+    assert!(reg2.apply_ini_section("paragon_debug", "DEBUG", &with_bom));
+    assert!(!reg2.apply_ini_section("paragon_ui", "UI", &with_bom));
+
+    // Shared key name "Enabled" stayed strictly isolated per section.
+    assert_eq!(reg2.get_bool("paragon_gameplay", "Enabled"), Some(true));
+    assert_eq!(reg2.get_bool("paragon_debug", "Enabled"), Some(false));
+    assert_eq!(reg2.get_bool("paragon_ui", "Enabled"), Some(false));
+    assert!(!reg2.take_dirty());
+}
+
+#[test]
 fn restore_tab_defaults_respects_out_of_combat_restriction() {
     let mut reg = ModOptionsRegistry::default();
     reg.register_section(ModOptionSection {

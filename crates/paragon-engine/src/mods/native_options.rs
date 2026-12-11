@@ -1,11 +1,15 @@
-//! Native `optionsmenu.swf` patching, `KeyBindings.ini` registration, and INI persistence for mod options.
+//! Native `optionsmenu.swf` patching, `KeyBindings.ini` registration, and INI persistence for options.
 //!
 //! Replaces hand-drawn Bevy overlays by injecting every registered [`ModOptionSection`] directly into Dragon Age's
 //! `optionsmenu` movie via [`paragon_plugin::paragon_gui::options_movie`] and wiring custom keybindings directly into
 //! `ActionKeys` and `InputModes`.
+//!
+//! Built-in Paragon sections (`[Gameplay]`, `[Graphics]`, `[Debug]`, `[UI]`) persist to a single `paragon.ini`
+//! alongside `options.ini` (with one-time fallback loading from legacy `mods/paragon_*.ini` files when `paragon.ini`
+//! is absent or missing a section). Third-party mods continue persisting to `mods/<mod_id>.ini`.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use bevy::prelude::*;
@@ -16,7 +20,17 @@ use paragon_plugin::gui::{ModScaleform, SharedTree};
 use paragon_plugin::options::ModOptionsRegistry;
 use paragon_plugin::paragon_gui::options_movie::{self, KeySection, Section, Tab};
 
-/// Tracks which mod option INI files, SWF patch snapshots, and custom actions have already been synced.
+const PARAGON_INI_FILE: &str = "paragon.ini";
+
+/// Built-in Paragon option `mod_id`s mapped to their canonical `[Section]` headers in `paragon.ini`.
+const BUILTIN_PARAGON_SECTIONS: [(&str, &str); 4] = [
+    (crate::mods::gameplay_options::GAMEPLAY_MOD_ID, "Gameplay"),
+    (crate::render::enhancements::GRAPHICS_MOD_ID, "Graphics"),
+    (crate::ui::stats_overlay::DEBUG_MOD_ID, "Debug"),
+    (crate::ui::ui_scale::UI_MOD_ID, "UI"),
+];
+
+/// Tracks which option INI files, SWF patch snapshots, and custom actions have already been synced.
 #[derive(Resource, Default)]
 pub(crate) struct NativeOptionsHostState {
     loaded_mods: HashSet<String>,
@@ -25,14 +39,78 @@ pub(crate) struct NativeOptionsHostState {
     last_registry_version: u64,
 }
 
-fn mod_ini_path(mod_id: &str, options_file: Option<&std::path::Path>) -> Option<PathBuf> {
-    let base = crate::ui::options::own_settings_file_at("DragonAge.ini", options_file)?
-        .parent()?
-        .to_path_buf();
+fn builtin_paragon_section_name(mod_id: &str) -> Option<&'static str> {
+    BUILTIN_PARAGON_SECTIONS
+        .iter()
+        .find_map(|&(id, section)| (id == mod_id).then_some(section))
+}
+
+fn paragon_ini_path(options_file: Option<&Path>) -> Option<PathBuf> {
+    crate::ui::options::own_settings_file_at(PARAGON_INI_FILE, options_file)
+}
+
+fn mod_ini_path(mod_id: &str, options_file: Option<&Path>) -> Option<PathBuf> {
+    let base = paragon_ini_path(options_file)?.parent()?.to_path_buf();
     Some(base.join("mods").join(format!("{mod_id}.ini")))
 }
 
-/// Loads per-mod INI files once per registered mod and persists dirty changes automatically.
+fn serialize_paragon_ini(registry: &ModOptionsRegistry, existing_ini: Option<&str>) -> Option<String> {
+    let mut out = registry.serialize_ini_sections(&BUILTIN_PARAGON_SECTIONS)?;
+    let Some(existing) = existing_ini else {
+        return Some(out);
+    };
+    let registered_headers: Vec<&str> = BUILTIN_PARAGON_SECTIONS
+        .iter()
+        .filter_map(|&(mod_id, header)| registry.sections().iter().any(|s| s.mod_id == mod_id).then_some(header))
+        .collect();
+    for block in unregistered_ini_blocks(existing, &registered_headers) {
+        out.push('\n');
+        out.push_str(&block);
+        out.push('\n');
+    }
+    Some(out)
+}
+
+fn unregistered_ini_blocks(existing: &str, registered_headers: &[&str]) -> Vec<String> {
+    let mut preserved = Vec::new();
+    let mut current_lines: Vec<&str> = Vec::new();
+    let mut keep_current = false;
+
+    let flush = |lines: &mut Vec<&str>, keep: bool, out: &mut Vec<String>| {
+        if keep {
+            while lines.last().is_some_and(|l| l.trim().is_empty()) {
+                lines.pop();
+            }
+            if !lines.is_empty() {
+                out.push(lines.join("\n"));
+            }
+        }
+        lines.clear();
+    };
+
+    for raw_line in existing.trim_start_matches('\u{feff}').lines() {
+        let trimmed = raw_line.trim();
+        if let Some(header) = trimmed
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+            .map(str::trim)
+            .filter(|h| !h.is_empty())
+        {
+            flush(&mut current_lines, keep_current, &mut preserved);
+            keep_current = !registered_headers.iter().any(|h| h.eq_ignore_ascii_case(header));
+            if keep_current {
+                current_lines.push(raw_line);
+            }
+        } else if keep_current {
+            current_lines.push(raw_line);
+        }
+    }
+    flush(&mut current_lines, keep_current, &mut preserved);
+    preserved
+}
+
+/// Loads built-in Paragon options from `paragon.ini` (migrating missing sections from legacy `mods/paragon_*.ini`
+/// files on load), loads third-party mod INI files from `mods/<mod_id>.ini`, and persists dirty changes automatically.
 pub(crate) fn load_and_persist_mod_options(
     mut registry: ResMut<ModOptionsRegistry>,
     mut state: ResMut<NativeOptionsHostState>,
@@ -40,21 +118,51 @@ pub(crate) fn load_and_persist_mod_options(
 ) {
     let options_file = settings.as_ref().and_then(|s| s.options_file.as_deref());
     let mod_ids: Vec<String> = registry.sections().iter().map(|s| s.mod_id.clone()).collect();
+    let mut paragon_text_cache: Option<Option<String>> = None;
+
     for mod_id in &mod_ids {
-        if state.loaded_mods.insert(mod_id.clone())
-            && let Some(path) = mod_ini_path(mod_id, options_file)
+        if !state.loaded_mods.insert(mod_id.clone()) {
+            continue;
+        }
+        if let Some(section_name) = builtin_paragon_section_name(mod_id) {
+            let paragon_text = paragon_text_cache.get_or_insert_with(|| {
+                let path = paragon_ini_path(options_file)?;
+                std::fs::read_to_string(path).ok()
+            });
+            let loaded_from_paragon = paragon_text
+                .as_deref()
+                .is_some_and(|text| registry.apply_ini_section(mod_id, section_name, text));
+            if !loaded_from_paragon
+                && let Some(legacy_path) = mod_ini_path(mod_id, options_file)
+                && let Ok(legacy_text) = std::fs::read_to_string(&legacy_path)
+            {
+                registry.apply_ini(mod_id, &legacy_text);
+            }
+        } else if let Some(path) = mod_ini_path(mod_id, options_file)
             && let Ok(text) = std::fs::read_to_string(&path)
         {
             registry.apply_ini(mod_id, &text);
         }
     }
-    if registry.take_dirty() {
-        for mod_id in &mod_ids {
-            if let Some(path) = mod_ini_path(mod_id, options_file)
-                && let Some(ini) = registry.serialize_ini(mod_id)
-            {
-                crate::ui::options::write_file(&path, &ini);
-            }
+
+    let dirty_mods = registry.take_dirty_mods();
+    if dirty_mods.iter().any(|id| builtin_paragon_section_name(id).is_some())
+        && let Some(path) = paragon_ini_path(options_file)
+    {
+        let existing = match paragon_text_cache {
+            Some(cached) => cached,
+            None => std::fs::read_to_string(&path).ok(),
+        };
+        if let Some(ini) = serialize_paragon_ini(&registry, existing.as_deref()) {
+            crate::ui::options::write_file(&path, &ini);
+        }
+    }
+    for mod_id in &dirty_mods {
+        if builtin_paragon_section_name(mod_id).is_none()
+            && let Some(path) = mod_ini_path(mod_id, options_file)
+            && let Some(ini) = registry.serialize_ini(mod_id)
+        {
+            crate::ui::options::write_file(&path, &ini);
         }
     }
 }
@@ -182,5 +290,326 @@ pub(crate) fn sync_native_options_and_keys(
         for (key, value) in snap_back {
             t.mod_options.insert(key, value);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mods::gameplay_options::{self, GAMEPLAY_MOD_ID, KEY_CONTROLLED_TACTICS};
+    use crate::render::enhancements::{
+        self, AoMode, BloomMode, DofMode, GRAPHICS_MOD_ID, GraphicsEnhancements, KEY_AO, KEY_BLOOM, KEY_DOF,
+        KEY_LOD_DISTANCE, KEY_SMAA, LodDistanceMode,
+    };
+    use crate::ui::stats_overlay::{self, DEBUG_MOD_ID, KEY_SHOW_STATS};
+    use crate::ui::ui_scale::{self, KEY_UI_SCALE, UI_MOD_ID};
+    use paragon_plugin::options::{ModOptionEntry, ModOptionSection, ModOptionsTab};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    struct TempSettingsDir(PathBuf);
+
+    impl TempSettingsDir {
+        fn new(label: &str) -> Self {
+            static SEQ: AtomicU64 = AtomicU64::new(0);
+            let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!("paragon-ini-test-{label}-{}-{seq}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("create temp settings dir");
+            Self(dir)
+        }
+
+        fn options_file(&self) -> PathBuf {
+            self.0.join("options.ini")
+        }
+
+        fn paragon_ini(&self) -> PathBuf {
+            self.0.join("paragon.ini")
+        }
+
+        fn mod_ini(&self, mod_id: &str) -> PathBuf {
+            self.0.join("mods").join(format!("{mod_id}.ini"))
+        }
+    }
+
+    impl Drop for TempSettingsDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn test_app_with_all_builtins(dir: &TempSettingsDir) -> App {
+        let mut app = App::new();
+        app.init_resource::<ModOptionsRegistry>()
+            .init_resource::<NativeOptionsHostState>()
+            .init_resource::<GraphicsEnhancements>()
+            .insert_resource(crate::settings::Settings {
+                options_file: Some(dir.options_file()),
+                ..Default::default()
+            })
+            .add_systems(
+                Startup,
+                (
+                    gameplay_options::register_options,
+                    enhancements::register_graphics_options,
+                    stats_overlay::register_options,
+                    ui_scale::register_options,
+                )
+                    .chain(),
+            )
+            .add_systems(Update, load_and_persist_mod_options);
+        app
+    }
+
+    #[test]
+    fn paragon_ini_roundtrips_all_four_builtin_sections() {
+        let dir = TempSettingsDir::new("roundtrip");
+
+        let mut app = test_app_with_all_builtins(&dir);
+        app.update();
+        assert!(
+            !dir.paragon_ini().exists(),
+            "clean defaults should not write paragon.ini"
+        );
+
+        {
+            let mut reg = app.world_mut().resource_mut::<ModOptionsRegistry>();
+            assert!(reg.set_bool(GAMEPLAY_MOD_ID, KEY_CONTROLLED_TACTICS, true));
+            assert!(reg.set_bool(GRAPHICS_MOD_ID, KEY_SMAA, false));
+            assert!(reg.set_choice(GRAPHICS_MOD_ID, KEY_LOD_DISTANCE, LodDistanceMode::Max.to_choice()));
+            assert!(reg.set_choice(GRAPHICS_MOD_ID, KEY_AO, AoMode::High.to_choice()));
+            assert!(reg.set_choice(GRAPHICS_MOD_ID, KEY_BLOOM, BloomMode::Highlights.to_choice()));
+            assert!(reg.set_choice(GRAPHICS_MOD_ID, KEY_DOF, DofMode::Gaussian.to_choice()));
+            assert!(reg.set_bool(DEBUG_MOD_ID, KEY_SHOW_STATS, true));
+            assert!(reg.set_choice(UI_MOD_ID, KEY_UI_SCALE, 3)); // Large (115%)
+        }
+        app.update();
+
+        assert!(dir.paragon_ini().is_file(), "paragon.ini must sit beside options.ini");
+        for &(mod_id, _) in &BUILTIN_PARAGON_SECTIONS {
+            assert!(
+                !dir.mod_ini(mod_id).exists(),
+                "built-in section {mod_id} must never write mods/{mod_id}.ini"
+            );
+        }
+
+        let written = std::fs::read_to_string(dir.paragon_ini()).expect("read paragon.ini");
+        assert_eq!(
+            written,
+            "\
+[Gameplay]
+# Run tactics automatically for the controlled character.
+ControlledCharacterTactics = true
+
+[Graphics]
+# Smooths jagged edges on foliage and geometry.
+EnhancedSmaa = false
+# Draw distance for full-detail models and trees.
+LodDistance = Max
+# Contact shadows in corners and crevices.
+EnhancedAo = High
+# Glow around bright lights and effects.
+EnhancedBloom = Highlights
+# Background blur in conversations and cutscenes.
+EnhancedDof = Gaussian
+
+[Debug]
+# Show performance stats, e.g. FPS
+ShowStats = true
+
+[UI]
+# Keep the interface the same visual size regardless of game resolution.
+ui_scale = Large (115%)
+"
+        );
+
+        let mut app2 = test_app_with_all_builtins(&dir);
+        app2.update();
+        let reg2 = app2.world().resource::<ModOptionsRegistry>();
+        assert_eq!(reg2.get_bool(GAMEPLAY_MOD_ID, KEY_CONTROLLED_TACTICS), Some(true));
+        assert_eq!(reg2.get_bool(GRAPHICS_MOD_ID, KEY_SMAA), Some(false));
+        assert_eq!(
+            reg2.get_choice(GRAPHICS_MOD_ID, KEY_LOD_DISTANCE),
+            Some(LodDistanceMode::Max.to_choice())
+        );
+        assert_eq!(reg2.get_choice(GRAPHICS_MOD_ID, KEY_AO), Some(AoMode::High.to_choice()));
+        assert_eq!(
+            reg2.get_choice(GRAPHICS_MOD_ID, KEY_BLOOM),
+            Some(BloomMode::Highlights.to_choice())
+        );
+        assert_eq!(
+            reg2.get_choice(GRAPHICS_MOD_ID, KEY_DOF),
+            Some(DofMode::Gaussian.to_choice())
+        );
+        assert_eq!(reg2.get_bool(DEBUG_MOD_ID, KEY_SHOW_STATS), Some(true));
+        assert_eq!(reg2.get_choice(UI_MOD_ID, KEY_UI_SCALE), Some(3));
+    }
+
+    #[test]
+    fn legacy_mods_paragon_ini_files_migrate_on_load_and_save_into_paragon_ini() {
+        let dir = TempSettingsDir::new("legacy-migration");
+        std::fs::create_dir_all(dir.0.join("mods")).unwrap();
+        std::fs::write(
+            dir.mod_ini(GAMEPLAY_MOD_ID),
+            "[paragon_gameplay]\nControlledCharacterTactics = true\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.mod_ini(GRAPHICS_MOD_ID),
+            "[paragon_graphics]\nEnhancedSmaa = false\nLodDistance = 8x\nEnhancedAo = Low\n",
+        )
+        .unwrap();
+        std::fs::write(dir.mod_ini(DEBUG_MOD_ID), "[paragon_debug]\nShowStats = true\n").unwrap();
+        std::fs::write(dir.mod_ini(UI_MOD_ID), "[paragon_ui]\nui_scale = Compact (85%)\n").unwrap();
+
+        let mut app = test_app_with_all_builtins(&dir);
+        app.update();
+
+        {
+            let reg = app.world().resource::<ModOptionsRegistry>();
+            assert_eq!(reg.get_bool(GAMEPLAY_MOD_ID, KEY_CONTROLLED_TACTICS), Some(true));
+            assert_eq!(reg.get_bool(GRAPHICS_MOD_ID, KEY_SMAA), Some(false));
+            assert_eq!(
+                reg.get_choice(GRAPHICS_MOD_ID, KEY_LOD_DISTANCE),
+                Some(LodDistanceMode::X8.to_choice())
+            );
+            assert_eq!(reg.get_choice(GRAPHICS_MOD_ID, KEY_AO), Some(AoMode::Low.to_choice()));
+            assert_eq!(reg.get_bool(DEBUG_MOD_ID, KEY_SHOW_STATS), Some(true));
+            assert_eq!(reg.get_choice(UI_MOD_ID, KEY_UI_SCALE), Some(2));
+        }
+
+        // Changing any built-in option writes all migrated settings into paragon.ini.
+        assert!(
+            app.world_mut()
+                .resource_mut::<ModOptionsRegistry>()
+                .set_bool(DEBUG_MOD_ID, KEY_SHOW_STATS, false)
+        );
+        app.update();
+
+        assert!(dir.paragon_ini().is_file());
+        let saved = std::fs::read_to_string(dir.paragon_ini()).unwrap();
+        assert!(saved.contains("[Gameplay]\n"));
+        assert!(saved.contains("ControlledCharacterTactics = true\n"));
+        assert!(saved.contains("[Graphics]\n"));
+        assert!(saved.contains("LodDistance = 8x\n"));
+        assert!(saved.contains("[Debug]\n"));
+        assert!(saved.contains("ShowStats = false\n"));
+        assert!(saved.contains("[UI]\n"));
+        assert!(saved.contains("ui_scale = Compact (85%)\n"));
+
+        // Legacy file still says ShowStats = true, but next load must prefer paragon.ini (ShowStats = false).
+        let mut app2 = test_app_with_all_builtins(&dir);
+        app2.update();
+        let reg2 = app2.world().resource::<ModOptionsRegistry>();
+        assert_eq!(reg2.get_bool(GAMEPLAY_MOD_ID, KEY_CONTROLLED_TACTICS), Some(true));
+        assert_eq!(reg2.get_bool(DEBUG_MOD_ID, KEY_SHOW_STATS), Some(false));
+        assert_eq!(reg2.get_choice(UI_MOD_ID, KEY_UI_SCALE), Some(2));
+    }
+
+    #[test]
+    fn partial_paragon_ini_migrates_only_missing_sections_from_legacy() {
+        let dir = TempSettingsDir::new("partial-migration");
+        std::fs::create_dir_all(dir.0.join("mods")).unwrap();
+        // paragon.ini already defines [Gameplay] = false, while legacy has true; [Debug] is missing from paragon.ini.
+        std::fs::write(dir.paragon_ini(), "[Gameplay]\nControlledCharacterTactics = false\n").unwrap();
+        std::fs::write(
+            dir.mod_ini(GAMEPLAY_MOD_ID),
+            "[paragon_gameplay]\nControlledCharacterTactics = true\n",
+        )
+        .unwrap();
+        std::fs::write(dir.mod_ini(DEBUG_MOD_ID), "[paragon_debug]\nShowStats = true\n").unwrap();
+
+        let mut app = test_app_with_all_builtins(&dir);
+        app.update();
+        let reg = app.world().resource::<ModOptionsRegistry>();
+        assert_eq!(reg.get_bool(GAMEPLAY_MOD_ID, KEY_CONTROLLED_TACTICS), Some(false));
+        assert_eq!(reg.get_bool(DEBUG_MOD_ID, KEY_SHOW_STATS), Some(true));
+    }
+
+    #[test]
+    fn third_party_mods_stay_in_mods_dir_and_never_leak_into_paragon_ini() {
+        let dir = TempSettingsDir::new("third-party");
+
+        let register_third_party = |mut reg: ResMut<ModOptionsRegistry>| {
+            reg.register_section(ModOptionSection {
+                mod_id: "turn_based".to_owned(),
+                title: "Turn-Based Combat".to_owned(),
+                tab: ModOptionsTab::Game,
+                column: None,
+                entries: vec![ModOptionEntry::toggle(
+                    "TurnBasedCombat",
+                    "Turn-based combat",
+                    "Enable turn-based combat.",
+                    true,
+                )],
+            });
+        };
+
+        let mut app = test_app_with_all_builtins(&dir);
+        app.add_systems(Startup, register_third_party);
+        app.update();
+
+        // Changing a third-party mod writes only mods/turn_based.ini, not paragon.ini.
+        assert!(
+            app.world_mut()
+                .resource_mut::<ModOptionsRegistry>()
+                .set_bool("turn_based", "TurnBasedCombat", false)
+        );
+        app.update();
+        assert!(dir.mod_ini("turn_based").is_file());
+        assert!(!dir.paragon_ini().exists());
+
+        // Changing a built-in Paragon option writes paragon.ini without leaking turn_based into it.
+        assert!(app.world_mut().resource_mut::<ModOptionsRegistry>().set_bool(
+            GAMEPLAY_MOD_ID,
+            KEY_CONTROLLED_TACTICS,
+            true
+        ));
+        app.update();
+        let paragon_text = std::fs::read_to_string(dir.paragon_ini()).unwrap();
+        assert!(!paragon_text.contains("turn_based"));
+        assert!(!paragon_text.contains("TurnBasedCombat"));
+        assert!(paragon_text.contains("[Gameplay]"));
+
+        // Reload in a fresh app: both sources load cleanly and independently.
+        let mut app2 = test_app_with_all_builtins(&dir);
+        app2.add_systems(Startup, register_third_party);
+        app2.update();
+        let reg2 = app2.world().resource::<ModOptionsRegistry>();
+        assert_eq!(reg2.get_bool("turn_based", "TurnBasedCombat"), Some(false));
+        assert_eq!(reg2.get_bool(GAMEPLAY_MOD_ID, KEY_CONTROLLED_TACTICS), Some(true));
+    }
+
+    #[test]
+    fn saving_partial_builtin_sections_preserves_unregistered_paragon_ini_sections() {
+        let dir = TempSettingsDir::new("preserve-unregistered");
+        std::fs::write(
+            dir.paragon_ini(),
+            "[Gameplay]\nControlledCharacterTactics = false\n\n[UI]\nui_scale = Compact (85%)\n",
+        )
+        .unwrap();
+
+        // Simulate a headless/no-GUI app where only Gameplay is registered (UI is not).
+        let mut app = App::new();
+        app.init_resource::<ModOptionsRegistry>()
+            .init_resource::<NativeOptionsHostState>()
+            .insert_resource(crate::settings::Settings {
+                options_file: Some(dir.options_file()),
+                ..Default::default()
+            })
+            .add_systems(Startup, gameplay_options::register_options)
+            .add_systems(Update, load_and_persist_mod_options);
+        app.update();
+
+        assert!(app.world_mut().resource_mut::<ModOptionsRegistry>().set_bool(
+            GAMEPLAY_MOD_ID,
+            KEY_CONTROLLED_TACTICS,
+            true
+        ));
+        app.update();
+
+        let saved = std::fs::read_to_string(dir.paragon_ini()).unwrap();
+        assert!(saved.contains("[Gameplay]\n"));
+        assert!(saved.contains("ControlledCharacterTactics = true\n"));
+        assert!(saved.contains("[UI]\nui_scale = Compact (85%)\n"));
     }
 }

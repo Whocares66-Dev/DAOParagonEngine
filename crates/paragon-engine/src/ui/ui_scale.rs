@@ -4,8 +4,10 @@ use bevy::prelude::*;
 use paragon_plugin::gui::UiScale;
 use paragon_plugin::options::{ModOptionEntry, ModOptionSection, ModOptionsRegistry, ModOptionsTab};
 
-const SECTION_ID: &str = "paragon_ui";
-const KEY_UI_SCALE: &str = "ui_scale";
+/// Mod ID used to register and persist Paragon's built-in UI options (`[UI]` in `paragon.ini`).
+pub const UI_MOD_ID: &str = "paragon_ui";
+/// Option key for the resolution-independent UI scale preset.
+pub const KEY_UI_SCALE: &str = "ui_scale";
 
 const PRESETS: [(&str, UiScale); 6] = [
     (
@@ -59,7 +61,7 @@ pub(crate) fn register_options(registry: Option<ResMut<ModOptionsRegistry>>) {
     };
     let labels = PRESETS.iter().map(|(label, _)| (*label).to_owned()).collect();
     registry.register_section(ModOptionSection {
-        mod_id: SECTION_ID.to_owned(),
+        mod_id: UI_MOD_ID.to_owned(),
         title: "Interface".to_owned(),
         tab: ModOptionsTab::Video,
         column: None,
@@ -86,7 +88,7 @@ pub(crate) fn sync_ui_scale(
     let Some(registry) = registry else {
         return;
     };
-    let Some(selected) = registry.get_choice(SECTION_ID, KEY_UI_SCALE) else {
+    let Some(selected) = registry.get_choice(UI_MOD_ID, KEY_UI_SCALE) else {
         return;
     };
     if last_choice.is_none() {
@@ -129,7 +131,7 @@ mod tests {
 
         app.world_mut()
             .resource_mut::<ModOptionsRegistry>()
-            .set_choice(SECTION_ID, KEY_UI_SCALE, 3);
+            .set_choice(UI_MOD_ID, KEY_UI_SCALE, 3);
         app.update();
         assert_eq!(
             *app.world().resource::<UiScale>(),
@@ -141,7 +143,7 @@ mod tests {
 
         app.world_mut()
             .resource_mut::<ModOptionsRegistry>()
-            .set_choice(SECTION_ID, KEY_UI_SCALE, 5);
+            .set_choice(UI_MOD_ID, KEY_UI_SCALE, 5);
         app.update();
         assert_eq!(
             *app.world().resource::<UiScale>(),

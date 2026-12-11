@@ -5,7 +5,7 @@ use bevy::prelude::*;
 use paragon_core::ai::tactics::controlled::ControlledTactics;
 use paragon_plugin::options::{ModOptionEntry, ModOptionSection, ModOptionsColumn, ModOptionsRegistry, ModOptionsTab};
 
-/// Mod ID used to register and persist Paragon's built-in Gameplay options (`mods/paragon_gameplay.ini`).
+/// Mod ID used to register and persist Paragon's built-in Gameplay options (`[Gameplay]` in `paragon.ini`).
 pub const GAMEPLAY_MOD_ID: &str = "paragon_gameplay";
 /// Option key for automatic combat tactics on the controlled character.
 pub const KEY_CONTROLLED_TACTICS: &str = "ControlledCharacterTactics";

@@ -49,7 +49,7 @@ use paragon_core::rendering::frame_effects::{FrameEffects, PlannedStep, PlannedV
 use paragon_plugin::options::{ModOptionEntry, ModOptionSection, ModOptionsColumn, ModOptionsRegistry, ModOptionsTab};
 use std::collections::HashMap;
 
-/// Mod ID used to register and persist graphics enhancements (`mods/paragon_graphics.ini`).
+/// Mod ID used to register and persist graphics enhancements (`[Graphics]` in `paragon.ini`).
 pub const GRAPHICS_MOD_ID: &str = "paragon_graphics";
 /// Option key for post-process SMAA anti-aliasing.
 pub const KEY_SMAA: &str = "EnhancedSmaa";
