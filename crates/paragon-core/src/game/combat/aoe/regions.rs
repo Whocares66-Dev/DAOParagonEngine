@@ -1,12 +1,14 @@
 use super::{AoeData, ENTER, EXIT, scan_area_of_effect};
+use crate::game::combat::CreatureData;
 use crate::gui::GameMode;
 use crate::math::{Vec2, Vec3};
 use crate::scripting::events::{self, EventData};
+use crate::world::World;
 use crate::world::objects::trigger::TriggerOutline;
 use crate::world::state::object::place::Place;
 use crate::world::state::object::{Object, ObjectType};
 use crate::world::state::object_table::ObjectId;
-use crate::world::{World, interact};
+use bevy_ecs::query::With;
 
 /// Whether the creature is listed in the area of effect or trigger (IsInAOE, 0x006AE2B0 on its +0xBA8).
 pub(crate) fn listed(world: &World, creature: u32, region: u32) -> bool {
@@ -132,7 +134,7 @@ fn fill_regions_at(world: &World, creature: u32, set: &mut Vec<u32>) {
                 object.kind == ObjectType::Trigger
                     && entity
                         .get::<TriggerOutline>()
-                        .is_some_and(|outline| interact::contains_point(Vec2::new(at.x, at.y), &outline.0))
+                        .is_some_and(|outline| outline.contains_point(Vec2::new(at.x, at.y)))
             }
         };
         if contains {
@@ -321,7 +323,7 @@ pub fn creatures_moved(world: &mut World) {
     let ecs = world.ecs_mut();
     ecs.init_resource::<RegionScratch>();
     ecs.resource_scope(|ecs, mut scratch: bevy_ecs::change_detection::Mut<RegionScratch>| {
-        if let Some(mut query) = ecs.try_query::<(&ObjectId, &Object)>() {
+        if let Some(mut query) = ecs.try_query_filtered::<(&ObjectId, &Object), With<CreatureData>>() {
             scratch.creatures.extend(
                 query
                     .iter(ecs)
@@ -329,6 +331,22 @@ pub fn creatures_moved(world: &mut World) {
                     .map(|(id, _)| id.0),
             );
         }
+        refresh_regions(World::from_ecs_mut(ecs), &mut scratch);
+        scratch.creatures.clear();
+    });
+}
+
+/// Like [`creatures_moved`], but only refreshes the given subset of creature IDs (used when no
+/// trigger or area-of-effect changed this frame).
+pub fn creatures_moved_subset(world: &mut World, creatures: &[u32]) {
+    if creatures.is_empty() {
+        return;
+    }
+    let ecs = world.ecs_mut();
+    ecs.init_resource::<RegionScratch>();
+    ecs.resource_scope(|ecs, mut scratch: bevy_ecs::change_detection::Mut<RegionScratch>| {
+        scratch.creatures.clear();
+        scratch.creatures.extend_from_slice(creatures);
         refresh_regions(World::from_ecs_mut(ecs), &mut scratch);
         scratch.creatures.clear();
     });

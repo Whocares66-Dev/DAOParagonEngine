@@ -677,13 +677,16 @@ type PlaceableRow<'a> = (
     Option<&'a Placeable>,
 );
 
-type PlaceableChangeFilter = Or<(
-    Changed<Activity>,
-    Changed<Placeable>,
-    Changed<ModelState>,
-    Changed<Place>,
-    Added<Object>,
-)>;
+type PlaceableChangeFilter = (
+    With<Placeable>,
+    Or<(
+        Changed<Activity>,
+        Changed<Placeable>,
+        Changed<ModelState>,
+        Changed<Place>,
+        Added<Object>,
+    )>,
+);
 
 /// Each placeable's shapes in the scene, a door's switched by its state. All again where the scene is new (an area
 /// entered) or the hero changes areas; otherwise driven by ECS change detection on placeable components.
@@ -696,6 +699,7 @@ pub(crate) fn placeable_shapes(
     all_placeables: Query<PlaceableRow<'static>>,
     changed_placeables: Query<Entity, PlaceableChangeFilter>,
     mut removed_objects: RemovedComponents<Object>,
+    mut removed_placeables: RemovedComponents<Placeable>,
     install: Res<crate::world::level::Install>,
     ground: Option<Res<Ground>>,
     mut state: Local<PlaceableSyncState>,
@@ -720,7 +724,7 @@ pub(crate) fn placeable_shapes(
     let area_changed = hero_area != state.last_hero_area;
     state.last_hero_area = hero_area;
     let rules_changed = rules_replaced.is_some_and(|r| r.is_changed());
-    let has_removed = removed_objects.read().count() > 0;
+    let has_removed = removed_objects.read().count() > 0 || removed_placeables.read().count() > 0;
     let full_pass = replaced || area_changed || rules_changed || install_changed;
     if !full_pass && !has_removed && changed_placeables.is_empty() {
         return;

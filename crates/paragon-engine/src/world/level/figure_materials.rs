@@ -369,7 +369,7 @@ impl Loader<'_> {
                 // (the shader works in the game's gamma space).
                 let key = format!("{kind:?} {look:?}");
                 let made = if let Some(made) = self.cache.bakes.get(&key) {
-                    if paragon_assets::profile::enabled() {
+                    if paragon_assets::profile::enabled() && self.picture_stats.record_reused_bakes {
                         self.picture_stats.reused_bakes.push(made.id());
                     }
                     made.clone()

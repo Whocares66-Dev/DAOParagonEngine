@@ -96,14 +96,15 @@ impl World {
         if initial_kind == ObjectType::Placeable {
             self.apply_current_walk_patch(id, crate::world::objects::walk_patch::PatchWrite::Lift);
         }
-        // Out of the module's tag index and its area's lists (`~CCObject` 0x0069A140: 0x00600270, `RemoveFromArea`).
-        self.unregister(id);
-        self.forget_in_area(id);
+        if initial_kind == ObjectType::Area {
+            self.creature_pools_mut().pools.retain(|p| p.area != id);
+        }
         // What it holds, taken before its entity goes, for its items to go with it below, and the parts of its kind the
         // steps below read: an item's values, a creature's own fields.
         let holdings = self.holdings_mut(id).map_or_default(std::mem::take);
         let item = self.remove_part::<crate::game::items::ItemData>(id);
         let mut creature = self.remove_part::<crate::game::combat::CreatureData>(id);
+        // `despawn_object` removes the object from the tag index, area lists, and `visible_objects`.
         let o = self.despawn_object(id)?;
         // ~CCObject (0x0069A140) ends every bark the object owns or takes part in, its voice's fade cut (`Clear(id, 0,
         // 1)`).
@@ -127,7 +128,6 @@ impl World {
             let set = std::mem::take(&mut c.voice.sound_set);
             self.tell(crate::audio::sound_set::ProjectStep::Unload(set));
         }
-        self.visible_objects_mut().0.retain(|&v| v != id);
         // ~CCObject (0x0069A140): each object attached to it (the +0x108 list, an area of effect an effect of another
         // made) has its link to its owner (+0x118) set to -1; it is taken off its own owner's list, which is derived
         // from the links here (`carry_attached`) and so needs no step. Each object is changed alone, so the pass takes

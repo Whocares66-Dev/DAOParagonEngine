@@ -45,7 +45,7 @@ use bevy::render::render_resource::TextureDimension;
 use bevy::render::renderer::RenderDevice;
 use bevy::render::texture::GpuImage;
 use bevy::render::{Render, RenderApp, RenderSystems};
-use paragon_core::rendering::frame_effects::{FrameEffects, PlannedStep, PlannedValue};
+use paragon_core::rendering::frame_effects::FrameEffects;
 use paragon_plugin::options::{ModOptionEntry, ModOptionSection, ModOptionsColumn, ModOptionsRegistry, ModOptionsTab};
 use std::collections::HashMap;
 
@@ -910,28 +910,6 @@ pub struct DaoDofParams {
     pub max_blur: f32,
 }
 
-fn active_dao_dof_in_steps(steps: &[PlannedStep]) -> Option<DaoDofParams> {
-    let literal = |values: &[PlannedValue], index: usize| match values.get(index) {
-        Some(PlannedValue::Literal(v)) => Some(*v),
-        _ => None,
-    };
-    steps.iter().rev().find_map(|step| {
-        let PlannedStep::Draw(draw) = step else {
-            return None;
-        };
-        if SEMANTICS.get(draw.semantic)?.entry != "dof_compose" {
-            return None;
-        }
-        Some(DaoDofParams {
-            far_fade: literal(&draw.values, 0)?,
-            focus_distance: literal(&draw.values, 1)?,
-            focal_radius: literal(&draw.values, 2)?,
-            focal_plane: literal(&draw.values, 3)?,
-            max_blur: literal(&draw.values, 4)?,
-        })
-    })
-}
-
 /// Converts DAO's authored `da_dof` focus parameters into Bevy's physical [`DepthOfField`] lens model,
 /// using the active camera's vertical `fov_radians` so telephoto cutscene lenses match DAO's sharp zone.
 pub fn dof_from_dao_params(params: DaoDofParams, mode: DepthOfFieldMode, fov_radians: f32) -> Option<DepthOfField> {
@@ -1046,8 +1024,17 @@ fn sync_bevy_dof(
                 max_depth: ov.max_depth.max(1.0),
             })
         } else {
-            let plan = effects.as_ref()?.plan();
-            let params = active_dao_dof_in_steps(&plan.steps)?;
+            let [far_fade, focus_distance, focal_radius, focal_plane, max_blur] =
+                effects.as_ref()?.active_semantic_literals::<5>(|semantic| {
+                    SEMANTICS.get(semantic).is_some_and(|s| s.entry == "dof_compose")
+                })?;
+            let params = DaoDofParams {
+                far_fade,
+                focus_distance,
+                focal_radius,
+                focal_plane,
+                max_blur,
+            };
             dof_from_dao_params(params, mode, fov_radians)
         }
     });

@@ -16,6 +16,13 @@ use self::ini::load_group_from_ini;
 use crate::scripting::event_types::options_changed;
 use crate::world::World;
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static KEPT_GENERATION: AtomicU64 = AtomicU64::new(1);
+
+fn next_kept_generation() -> u64 {
+    KEPT_GENERATION.fetch_add(1, Ordering::Relaxed)
+}
 
 /// The values of every option as `Section.Key`.
 pub type Values = BTreeMap<String, String>;
@@ -120,6 +127,8 @@ pub struct Options {
     display_change: Option<DisplayChange>,
     /// An OK was given and the module has not yet been told ([`Options::take_options_changed`]).
     options_changed: bool,
+    /// Monotonic token bumped whenever [`Self::kept`] changes, so callers can cache [`Self::saved`].
+    kept_generation: u64,
 }
 
 /// script.ldf's `EVENT_TYPE_OPTIONS_CHANGED`: `HandleMessage_CommitOptionsMessage` builds it with 0x60 (the store into
@@ -178,11 +187,17 @@ impl Options {
             kept: values.clone(),
             values,
             loaded: true,
+            kept_generation: next_kept_generation(),
             ..Self::default()
         };
         // `LoadFromDragonAgeIni` sets the global from the option read (0x005E66A1).
         options.use_vsync = options.use_vsync_option();
         options
+    }
+
+    /// Monotonic generation bumped whenever the kept options (`saved()`) change.
+    pub fn kept_generation(&self) -> u64 {
+        self.kept_generation
     }
 
     /// The values are kept, and Paragon's file's text is what is to be written: the keys that differ from the game's.
@@ -193,6 +208,7 @@ impl Options {
         self.apply_video_selections();
         let text = self.ini_text();
         self.kept = self.values.clone();
+        self.kept_generation = next_kept_generation();
         text
     }
 
@@ -224,6 +240,7 @@ impl Options {
         // ([`Self::take_options_changed`], [`raise_options_changed`]).
         self.options_changed = true;
         self.kept = self.values.clone();
+        self.kept_generation = next_kept_generation();
         text
     }
 
@@ -274,6 +291,7 @@ impl Options {
     pub fn backup(&mut self) {
         self.build_resolution_choices();
         self.kept = self.values.clone();
+        self.kept_generation = next_kept_generation();
     }
 
     /// Cancel: the kept values are put back.

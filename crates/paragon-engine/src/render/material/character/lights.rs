@@ -303,12 +303,21 @@ fn upload_storage_rows<const N: usize>(
 }
 
 pub(in crate::render::material) fn sync_character_lights(
+    materials: ResMut<Assets<DaoCharacter>>,
+    lights: ResMut<CharacterLights>,
+    buffers: ResMut<Assets<ShaderBuffer>>,
+) {
+    sync_character_lights_inner(materials, lights, buffers, true);
+}
+
+fn sync_character_lights_inner(
     mut materials: ResMut<Assets<DaoCharacter>>,
     mut lights: ResMut<CharacterLights>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
+    check_materials_changed: bool,
 ) {
     let both_exist = buffers.get(&CHARACTER_LIGHTS).is_some() && buffers.get(&CHARACTER_LIGHT_SLICES).is_some();
-    let materials_changed = materials.is_changed();
+    let materials_changed = check_materials_changed && materials.is_changed();
     if !materials_changed && !lights.dirty && !lights.face_dirty && both_exist {
         return;
     }
@@ -375,12 +384,17 @@ pub(in crate::render::material) fn sync_character_lights(
 
 /// Separate system identity for flushing same-frame `LightApplySet` and `face_heads` updates after `AssetEventSystems`
 /// without creating a `SystemTypeSet` ordering cycle with the pre-`AssetEventSystems` upload.
+///
+/// Only checks explicit `lights.dirty`/`face_dirty` flags rather than `materials.is_changed()`, because
+/// `AssetEventSystems::track_assets` drains `AssetEvent<DaoCharacter>` by mutably borrowing `Assets<DaoCharacter>`,
+/// which would otherwise re-trigger a full rebuild of every character material in the same frame after
+/// `sync_character_lights` already synced it.
 pub(in crate::render::material) fn flush_character_lights_after_lights(
     materials: ResMut<Assets<DaoCharacter>>,
     lights: ResMut<CharacterLights>,
     buffers: ResMut<Assets<ShaderBuffer>>,
 ) {
-    sync_character_lights(materials, lights, buffers);
+    sync_character_lights_inner(materials, lights, buffers, false);
 }
 
 pub(in crate::render::material) fn write_character_lights(

@@ -126,7 +126,12 @@ fn sync_dormant_animations(
 
 fn gate_poses(
     mut commands: Commands,
-    mut figures: Query<(Entity, &FigureOf, Option<&mut PoseGate>)>,
+    mut figures: Query<(
+        Entity,
+        &FigureOf,
+        Option<&mut PoseGate>,
+        Option<&crate::creature::model_lod::ModelLods>,
+    )>,
     players: Query<
         (
             Has<crate::conversation::cutscene::Acting>,
@@ -140,7 +145,7 @@ fn gate_poses(
     targets: Query<&AnimatedBy>,
     mut pending: Local<VecDeque<Entity>>,
 ) {
-    for (figure, of, gate) in &mut figures {
+    for (figure, of, gate, lods) in &mut figures {
         // The creature's player poses the bones of its figure.
         let player = of.0;
         let Ok((acting, dormant, visibility)) = players.get(player) else {
@@ -164,7 +169,10 @@ fn gate_poses(
                     age: 0,
                 });
             } else {
-                commands.entity(figure).insert(PoseGate::default());
+                commands.entity(figure).insert(PoseGate {
+                    age: (figure.index_u32() % u32::from(REFRESH)) as u8,
+                    ..PoseGate::default()
+                });
             }
             continue;
         };
@@ -195,29 +203,36 @@ fn gate_poses(
             }
             continue;
         }
-        gate.age = gate.age.saturating_add(1);
         let mut seen = acting;
-        let mut stale = !acting && (gate.meshes.is_empty() || gate.age >= REFRESH);
-        if !acting && !stale {
-            for &e in &gate.meshes {
-                if let Ok(v) = meshes.get(e) {
-                    seen |= v.get();
-                } else {
-                    stale = true;
-                    break;
+        if !acting {
+            if let Some(lods) = lods {
+                seen = lods.mesh_entities().any(|e| meshes.get(e).is_ok_and(|v| v.get()));
+            } else {
+                let gate_mut = gate.bypass_change_detection();
+                gate_mut.age = gate_mut.age.saturating_add(1);
+                let mut stale = gate_mut.meshes.is_empty() || gate_mut.age >= REFRESH;
+                if !stale {
+                    for &e in &gate_mut.meshes {
+                        if let Ok(v) = meshes.get(e) {
+                            seen |= v.get();
+                        } else {
+                            stale = true;
+                            break;
+                        }
+                    }
+                }
+                if stale {
+                    gate_mut.meshes.clear();
+                    seen = false;
+                    for e in descendants(&children, &mut pending, figure) {
+                        if let Ok(v) = meshes.get(e) {
+                            seen |= v.get();
+                            gate_mut.meshes.push(e);
+                        }
+                    }
+                    gate_mut.age = 0;
                 }
             }
-        }
-        if stale {
-            gate.meshes.clear();
-            seen = false;
-            for e in descendants(&children, &mut pending, figure) {
-                if let Ok(v) = meshes.get(e) {
-                    seen |= v.get();
-                    gate.meshes.push(e);
-                }
-            }
-            gate.age = 0;
         }
         let held = !gate.held.is_empty();
         let (unseen, change) = pose_gate_step(gate.unseen, seen, held);

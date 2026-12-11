@@ -40,7 +40,7 @@ pub(crate) fn settle(
                 &crate::world::level::ClipTree,
             )>,
         ),
-        Without<Acting>,
+        (Without<Acting>, Or<(With<Draws>, With<Released>)>),
     >,
     ids: Query<&paragon_core::world::state::object_table::ObjectId>,
     mut bodies: crate::creature::clipset::RowsMut,

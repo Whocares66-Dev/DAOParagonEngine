@@ -117,19 +117,24 @@ pub struct Fog {
 impl Fog {
     /// Drops cached exploration state when the rules world has been replaced (save load, new game,
     /// or character switch), so an earlier save in the same area never inherits later exploration.
-    fn sync_rules_generation(&mut self, rules_generation: u32) {
+    fn sync_rules_generation(&mut self, rules_generation: u32) -> bool {
         if self.rules_generation != rules_generation {
             self.grid = None;
             self.tag.clear();
             self.layout.clear();
+            self.painted = None;
+            self.picture = None;
+            self.fogged = false;
             self.rules_generation = rules_generation;
             self.version += 1;
+            return true;
         }
+        false
     }
 
     /// Ensures the cached explored grid belongs to `(tag, layout)` and records
     /// any newly revealed or visited cells into `told`. Call [`Self::sync_rules_generation`]
-    /// first whenever `RulesReplaced` may have advanced.
+    /// first whenever `RulesReplaced` may have advanced. Returns `true` when the area or layout changed.
     fn update_area(
         &mut self,
         world: &paragon_core::world::World,
@@ -138,10 +143,20 @@ impl Fog {
         map: &AreaMap,
         saved: impl Fn(&str) -> Option<Vec<u8>>,
         told: &mut MapViewTold,
-    ) {
-        if !tag.is_empty()
-            && (self.tag != tag || self.layout != layout || self.grid.is_none() && !map.texture.is_empty())
-        {
+    ) -> bool {
+        if tag.is_empty() {
+            return false;
+        }
+        let mut area_switched = false;
+        if self.tag != tag || self.layout != layout || self.grid.is_none() && !map.texture.is_empty() {
+            if self.tag != tag || self.layout != layout {
+                self.painted = None;
+                self.fogged = false;
+                if self.picture.as_ref().is_some_and(|(t, _)| *t != map.texture) {
+                    self.picture = None;
+                }
+                area_switched = true;
+            }
             self.grid = Grid::of_area(world, saved, tag, map);
             tag.clone_into(&mut self.tag);
             layout.clone_into(&mut self.layout);
@@ -168,6 +183,7 @@ impl Fog {
                 self.version += 1;
             }
         }
+        area_switched
     }
 }
 
@@ -184,6 +200,10 @@ pub struct Batch {
     map_was_up: bool,
     /// Cached localized race names (`RACES_TABLE`) for `Objects.<id>.Stats.RaceName` map tooltips.
     races: HashMap<i32, String>,
+    /// Cached `waypointtypes` (table 106) `Icon` strings by waypoint type ID.
+    waypoint_icons: std::cell::RefCell<HashMap<i32, String>>,
+    /// Last area & plot-assist parameters for which pins were built.
+    pins_key: Option<(Option<u32>, bool, i32)>,
 }
 
 /// What [`map_view`] read for the rules, which [`world_map_view`] writes: the area whose map a script revealed, the
@@ -218,7 +238,10 @@ pub fn map_view(
 ) -> MapViewTold {
     let settings = crate::settings::Settings::in_world(world);
     let rules_generation = world.get_resource::<rules::RulesReplaced>().map_or(0, |r| r.0);
-    fog.sync_rules_generation(rules_generation);
+    let mut fog_reset = fog.sync_rules_generation(rules_generation);
+    if talks.is_changed() {
+        batch.races.clear();
+    }
     let world = rules::rules(world);
     let mut told = MapViewTold::default();
     let (screens_up, map_up, front_end, plot_assist, plot_assist_level) = {
@@ -233,20 +256,23 @@ pub fn map_view(
         )
     };
     if front_end != 2 {
+        if fog_reset {
+            registered.0.lock().unwrap().remove("mapmask");
+        }
         return told;
     }
     let layout = level.as_deref().map_or("", |l| l.0.as_str());
     if layout.is_empty() {
+        if fog_reset {
+            registered.0.lock().unwrap().remove("mapmask");
+        }
         return told;
     }
     let hero = world.place(world.hero());
     let hero_area = hero.and_then(|h| world.get(h.area));
     // The area's resref (+0x80), which names the map's picture where the level has no `_mmi.gff`.
     let resref = hero_area.map_or("", |a| a.resref.as_str());
-    if cache
-        .as_ref()
-        .is_none_or(|(l, r, m)| *l != layout || *r != resref || m.is_none())
-    {
+    if cache.as_ref().is_none_or(|(l, r, _)| *l != layout || *r != resref) {
         let map = area_map(&install.0, layout, resref);
         *cache = Some((layout.to_owned(), resref.to_owned(), map));
     }
@@ -255,9 +281,15 @@ pub fn map_view(
     // The fog: the grid of the player's area, the cell of the controlled creature marked as it changes (0x007C9D20).
     let tag = hero_area.map_or_default(|a| a.tag.to_ascii_lowercase());
     let area = hero.map(|h| h.area);
-    // The save tree's record of an area is what it kept before this session.
-    let saved = |tag: &str| saves.as_deref().and_then(|t| t.area(tag)).map(|a| a.explored);
-    fog.update_area(world, &tag, layout, map, saved, &mut told);
+    // Skip fog marking while a level transition is still loading so transient coordinates never mark the map.
+    if world.game_mode_controller().mode() != paragon_core::gui::GameMode::Loading {
+        // The save tree's record of an area is what it kept before this session.
+        let saved = |tag: &str| saves.as_deref().and_then(|t| t.area(tag)).map(|a| a.explored);
+        fog_reset |= fog.update_area(world, &tag, layout, map, saved, &mut told);
+    }
+    if fog_reset {
+        registered.0.lock().unwrap().remove("mapmask");
+    }
     let mut fogged = fog.fogged;
     // The mask, painted again while the full map is up and what it is made of has changed (the exe does it at each
     // update).
@@ -426,28 +458,43 @@ pub fn map_view(
         creatures = Some(info);
     }
     let Fog { grid, .. } = &mut *fog;
-    // A pin's name its object's `.Name` (`LocString::GetText` 0x004D1EB0 of its +0xD4), as each list's movie reads
-    // it; a map note's picture the Icon column of waypointtypes (table 106), a type with none drawing nothing.
-    let mut name = |o: &paragon_core::world::state::object::Object| o.name.get_text(|id| talks.string(id));
-    let icon = |kind: i32| {
-        install
-            .0
-            .worksheet_cell(106, kind, "Icon")
-            .ok()
-            .and_then(|c| c.text().map(str::to_owned))
-            .unwrap_or_default()
+    let pins_key = (area, plot_assist, plot_assist_level);
+    let pins_due = minimap_batch.is_some() || shown_now || batch.pins_key != Some(pins_key);
+    let built_pins = if pins_due {
+        batch.pins_key = Some(pins_key);
+        // A pin's name its object's `.Name` (`LocString::GetText` 0x004D1EB0 of its +0xD4), as each list's movie reads
+        // it; a map note's picture the Icon column of waypointtypes (table 106), a type with none drawing nothing.
+        let mut name = |o: &paragon_core::world::state::object::Object| o.name.get_text(|id| talks.string(id));
+        let icon = |kind: i32| {
+            batch
+                .waypoint_icons
+                .borrow_mut()
+                .entry(kind)
+                .or_insert_with(|| {
+                    install
+                        .0
+                        .worksheet_cell(106, kind, "Icon")
+                        .ok()
+                        .and_then(|c| c.text().map(str::to_owned))
+                        .unwrap_or_default()
+                })
+                .clone()
+        };
+        let text = |id: u32| talks.string(id).unwrap_or_default();
+        let (lists, notes_visible) = pins(
+            world,
+            area,
+            (plot_assist, plot_assist_level),
+            grid.as_ref().filter(|_| shown_now),
+            &mut name,
+            &icon,
+            &text,
+        );
+        told.notes_visible = notes_visible;
+        Some(lists)
+    } else {
+        None
     };
-    let text = |id: u32| talks.string(id).unwrap_or_default();
-    let ((givers, destinations, notes), notes_visible) = pins(
-        world,
-        area,
-        (plot_assist, plot_assist_level),
-        grid.as_ref().filter(|_| shown_now),
-        &mut name,
-        &icon,
-        &text,
-    );
-    told.notes_visible = notes_visible;
     let mut t = tree.lock();
     let view = &mut t.mapview;
     if view.map != *map {
@@ -464,9 +511,11 @@ pub fn map_view(
     if let Some(info) = creatures {
         view.creatures = info;
     }
-    view.givers = givers;
-    view.destinations = destinations;
-    view.notes = notes;
+    if let Some((givers, destinations, notes)) = built_pins {
+        view.givers = givers;
+        view.destinations = destinations;
+        view.notes = notes;
+    }
     view.fogged = fog.fogged;
     told.screens_up = screens_up;
     told
@@ -501,14 +550,18 @@ pub fn world_map_view(
     // The minimap's own state, kept on the creatures.
     if let Some(icons) = told.icons {
         for (id, at) in icons {
-            if let Some(mut icon) = objects.entity(id).and_then(|e| map_icons.get_mut(e).ok()) {
+            if let Some(mut icon) = objects.entity(id).and_then(|e| map_icons.get_mut(e).ok())
+                && icon.0 != at
+            {
                 icon.0 = at;
             }
         }
     }
     // `SetMapNoteVisible` (0x00697970) on each pinned object, as the full map's show worked it out.
     for (id, visible) in told.notes_visible.into_iter().flatten() {
-        if let Some(mut s) = objects.entity(id).and_then(|e| standing.get_mut(e).ok()) {
+        if let Some(mut s) = objects.entity(id).and_then(|e| standing.get_mut(e).ok())
+            && s.map_marker.map_note_visible != visible
+        {
             s.map_marker.map_note_visible = visible;
         }
     }

@@ -55,6 +55,8 @@ struct ThemeEvent {
     playing: bool,
     paused: bool,
     music_state: f32,
+    /// Last `music_state` whose `parts()` were evaluated while `voice` was live, avoiding per-frame `parts()` allocs.
+    evaluated_state: Option<f32>,
     volume: f32,
     /// The voice of the piece sounding, and which piece (layer, instance) it is; none where the value lays none.
     voice: Option<VoiceId>,
@@ -288,11 +290,14 @@ impl<'a> ThemePlayer<'a> {
         if !e.playing {
             return;
         }
+        let voice_alive = e.voice.is_some_and(|v| mixer.alive(v));
+        if voice_alive && e.next_wave.is_none() && e.evaluated_state == Some(e.music_state) {
+            return;
+        }
         let pieces = parts(&e.event, &[("music_state", e.music_state)]);
+        e.evaluated_state = Some(e.music_state);
         let piece = pieces.first();
-        if let Some(v) = e.voice
-            && !mixer.alive(v)
-        {
+        if e.voice.is_some() && !voice_alive {
             e.voice = None;
             match piece.map(|p| p.repeat) {
                 Some(Repeat::Spawn { min_ms, max_ms }) => {
@@ -302,6 +307,7 @@ impl<'a> ThemePlayer<'a> {
                 Some(Repeat::Loop) => {}
                 _ => {
                     e.playing = false;
+                    e.evaluated_state = None;
                     return;
                 }
             }
@@ -399,6 +405,7 @@ impl MusicHost for ThemePlayer<'_> {
                 playing: false,
                 paused: false,
                 music_state: 0.0,
+                evaluated_state: None,
                 volume: 1.0,
                 voice: None,
                 piece: None,
@@ -431,7 +438,7 @@ impl MusicHost for ThemePlayer<'_> {
         if let Some(v) = e.voice.take() {
             mixer.stop(v);
         }
-        (e.playing, e.piece, e.next_wave) = (true, None, None);
+        (e.playing, e.piece, e.next_wave, e.evaluated_state) = (true, None, None, None);
         self.follow(event);
     }
 
@@ -451,6 +458,7 @@ impl MusicHost for ThemePlayer<'_> {
             return;
         };
         e.playing = false;
+        e.evaluated_state = None;
         if let Some(v) = e.voice.take() {
             if immediate {
                 mixer.stop(v);

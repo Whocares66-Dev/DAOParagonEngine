@@ -405,6 +405,7 @@ fn prepare_sun_shafts_resources(
     area_look: Option<Res<AreaLook>>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
+    pipelines: Res<SunShaftsPipelines>,
     mut scratch: ResMut<SunShaftsScratch>,
     views: Query<(&ViewTarget, &ExtractedView), With<GameFrameEffects>>,
 ) {
@@ -417,6 +418,7 @@ fn prepare_sun_shafts_resources(
     else {
         scratch.shaft_tex = None;
         scratch.half_size = None;
+        *pipelines.depth_cache.lock().unwrap() = None;
         return;
     };
     let size = target.main_texture().size();

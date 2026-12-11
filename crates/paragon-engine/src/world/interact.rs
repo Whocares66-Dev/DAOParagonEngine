@@ -410,9 +410,9 @@ fn cross_triggers(
     mut commands: Commands,
     object_table: Option<Res<Objects>>,
     changed_creatures: Query<
-        &Object,
+        (&paragon_core::world::state::object_table::ObjectId, &Object),
         (
-            With<paragon_core::world::state::object_table::ObjectId>,
+            With<CreatureData>,
             Or<(
                 Changed<Place>,
                 Changed<paragon_core::world::state::activity::Activity>,
@@ -439,13 +439,21 @@ fn cross_triggers(
     if object_table.is_none() {
         return;
     }
-    let dirty = !changed_regions.is_empty()
-        || !removed_aoes.is_empty()
-        || !removed_triggers.is_empty()
-        || changed_creatures.iter().any(|o| o.kind == ObjectType::Creature);
-    if dirty {
+    let regions_dirty = !changed_regions.is_empty() || !removed_aoes.is_empty() || !removed_triggers.is_empty();
+    if regions_dirty {
         commands.queue(|world: &mut World| {
             paragon_core::game::combat::aoe::creatures_moved(rules::rules_mut(world));
+        });
+        return;
+    }
+    let changed_ids: Vec<u32> = changed_creatures
+        .iter()
+        .filter(|(_, o)| o.kind == ObjectType::Creature)
+        .map(|(id, _)| id.0)
+        .collect();
+    if !changed_ids.is_empty() {
+        commands.queue(move |world: &mut World| {
+            paragon_core::game::combat::aoe::creatures_moved_subset(rules::rules_mut(world), &changed_ids);
         });
     }
 }

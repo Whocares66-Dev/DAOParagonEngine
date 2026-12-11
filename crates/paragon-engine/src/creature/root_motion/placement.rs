@@ -93,17 +93,36 @@ pub(super) struct CapsuleReaders<'w, 's> {
 pub(super) fn read_capsules(
     readers: CapsuleReaders,
     stepped: Res<SteppedRecords>,
-    aligns: Query<&SyncAlign>,
+    aligns: Query<(&SyncAlign, Option<&Place>)>,
     clock: Res<WorldClock>,
     install: Option<Res<crate::world::level::Install>>,
     mut bodies: ResMut<CapsuleBodies>,
+    mut active_areas: Local<Vec<u32>>,
 ) {
-    if clock.world_held() || (!stepped.has_pose() && !aligns.iter().any(sync_running)) {
+    let any_sync = aligns.iter().any(|(a, _)| sync_running(a));
+    if clock.world_held() || (!stepped.has_pose() && !any_sync) {
         if !bodies.in_order.is_empty() {
             bodies.by_id.clear();
             bodies.in_order.clear();
         }
         return;
+    }
+    active_areas.clear();
+    for (c, step) in &stepped.creatures {
+        if step.is_some()
+            && let Ok((_, Some(place), ..)) = readers.parts.get(c.held)
+            && !active_areas.contains(&place.area)
+        {
+            active_areas.push(place.area);
+        }
+    }
+    for (align, place) in &aligns {
+        if sync_running(align)
+            && let Some(place) = place
+            && !active_areas.contains(&place.area)
+        {
+            active_areas.push(place.area);
+        }
     }
     bodies.by_id.clear();
     bodies.in_order.clear();
@@ -120,6 +139,9 @@ pub(super) fn read_capsules(
             continue;
         };
         if object.kind != ObjectType::Creature {
+            continue;
+        }
+        if !active_areas.is_empty() && !place.is_some_and(|p| active_areas.contains(&p.area)) {
             continue;
         }
         let area = place.map(|p| p.area).filter(|&a| {

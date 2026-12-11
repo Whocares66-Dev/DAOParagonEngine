@@ -169,11 +169,14 @@ struct PendingCopy {
     mesh_id: AssetId<Mesh>,
     quad_offset: u32,
     quad_count: u32,
+    mesh_quads: u32,
+    drawn: u32,
 }
 
 #[derive(Resource, Default)]
 pub(super) struct RenderVfx {
     updates: HashMap<AssetId<Mesh>, Update>,
+    last_drawn: HashMap<AssetId<Mesh>, u32>,
     buffers: Option<SharedBuffers>,
     batch_upload: Vec<u8>,
     input_upload: Vec<u8>,
@@ -189,6 +192,7 @@ pub(super) fn extract_updates(mut main: ResMut<MainWorld>, mut gpu: ResMut<Rende
         update.inputs.clear();
         frames.emitters.contains_key(mesh)
     });
+    gpu.last_drawn.retain(|mesh, _| frames.emitters.contains_key(mesh));
     std::mem::swap(&mut gpu.updates, &mut frames.updates);
 }
 
@@ -207,6 +211,7 @@ pub(super) fn dispatch(
     let Some(expand) = expand else { return };
     let RenderVfx {
         updates,
+        last_drawn,
         buffers,
         batch_upload,
         input_upload,
@@ -234,38 +239,46 @@ pub(super) fn dispatch(
     let mut input_bytes = [0u8; INPUT_BYTES];
 
     for (&mesh_id, update) in updates {
-        let drawn = u32::try_from(update.inputs.len()).expect("emitter quads fit u32");
         let mesh_quads = update.frame.counts.y;
+        let drawn = u32::try_from(update.inputs.len())
+            .expect("emitter quads fit u32")
+            .min(mesh_quads);
         if drawn == 0 || mesh_quads == 0 {
             update.inputs.clear();
             continue;
         }
+        // Only expand/zero up to `drawn.max(prev_drawn)` instead of peak power-of-two capacity:
+        // quads beyond `prev_drawn` are already degenerate zeros from allocation or an earlier shrink.
+        let prev_drawn = last_drawn.get(&mesh_id).copied().unwrap_or(0);
+        let active_quads = drawn.max(prev_drawn).min(mesh_quads);
         let input_offset = total_inputs;
         let vertex_quad_offset = total_expands;
         let frame = GpuFrame {
-            counts: UVec4::new(drawn.min(mesh_quads), mesh_quads, input_offset, vertex_quad_offset),
+            counts: UVec4::new(drawn, active_quads, input_offset, vertex_quad_offset),
         };
 
         encase::StorageBuffer::new(&mut frame_bytes).write(&frame).unwrap();
         batch_upload.extend_from_slice(&frame_bytes);
 
-        for input in &update.inputs {
+        for input in &update.inputs[..drawn as usize] {
             encase::StorageBuffer::new(&mut input_bytes).write(input).unwrap();
             input_upload.extend_from_slice(&input_bytes);
         }
         update.inputs.clear();
         total_inputs += drawn;
 
-        for local_q in 0..mesh_quads {
+        for local_q in 0..active_quads {
             expand_upload.extend_from_slice(&frame_index.to_ne_bytes());
             expand_upload.extend_from_slice(&local_q.to_ne_bytes());
         }
         pending_copies.push(PendingCopy {
             mesh_id,
             quad_offset: vertex_quad_offset,
-            quad_count: mesh_quads,
+            quad_count: active_quads,
+            mesh_quads,
+            drawn,
         });
-        total_expands += mesh_quads;
+        total_expands += active_quads;
         frame_index += 1;
     }
 
@@ -306,10 +319,12 @@ pub(super) fn dispatch(
 
     for copy in pending_copies.drain(..) {
         let vertices = copy.quad_count * VERTICES_PER_QUAD;
+        let expected_mesh_vertices = copy.mesh_quads * VERTICES_PER_QUAD;
         let src_offset = u64::from(copy.quad_offset) * u64::from(VERTICES_PER_QUAD) * STRIDE;
         if vertices > 0
             && let Some(mesh) = meshes.get(copy.mesh_id)
-            && mesh.vertex_count == vertices
+            && mesh.vertex_count == expected_mesh_vertices
+            && mesh.vertex_count >= vertices
             && let Some(slice) = allocator.mesh_vertex_slice(&copy.mesh_id)
             && slice.buffer.usage().contains(BufferUsages::COPY_DST)
             && let Some((dst_offset, size)) = copy_region(&mesh.layout.0, vertices, slice.range)
@@ -317,6 +332,7 @@ pub(super) fn dispatch(
             && dst_offset + size <= slice.buffer.size()
         {
             encoder.copy_buffer_to_buffer(&shared.vertices, src_offset, slice.buffer, dst_offset, size);
+            last_drawn.insert(copy.mesh_id, copy.drawn);
         }
     }
 

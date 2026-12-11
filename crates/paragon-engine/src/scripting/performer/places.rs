@@ -111,6 +111,9 @@ fn draw_at(mut at: Mut<Transform>, place: &Place, kind: ObjectType) {
 pub(in crate::scripting) struct PlacesScratch {
     nodes: EntityHashMap<ModelPlaces>,
     owners: EntityHashMap<Option<Entity>>,
+    node_poses: EntityHashMap<(Vec3, Quat)>,
+    cached_heads: EntityHashMap<Vec3>,
+    last_to_level: Option<bevy::math::Affine3A>,
 }
 
 /// What the models' poses hand the rules each frame: each creature's movement controller's state, and the nodes the
@@ -135,13 +138,20 @@ pub(in crate::scripting) fn places_to_world(
     let Places {
         creatures,
         added_creatures,
+        pose_gates,
         parents,
         changed_parents,
         hooks,
         named,
         roots,
     } = places;
-    let PlacesScratch { nodes, owners } = &mut *scratch;
+    let PlacesScratch {
+        nodes,
+        owners,
+        node_poses,
+        cached_heads,
+        last_to_level,
+    } = &mut *scratch;
     if !changed_parents.is_empty() || !added_creatures.is_empty() {
         owners.clear();
     }
@@ -151,6 +161,10 @@ pub(in crate::scripting) fn places_to_world(
     let to_level = roots
         .single()
         .map_or(bevy::math::Affine3A::IDENTITY, |r| r.affine().inverse());
+    let to_level_changed = *last_to_level != Some(to_level);
+    if to_level_changed {
+        *last_to_level = Some(to_level);
+    }
     let mut owner_of = |node: Entity| -> Option<Entity> {
         if let Some(&cached) = owners.get(&node)
             && cached.is_none_or(|e| creatures.contains(e))
@@ -162,10 +176,21 @@ pub(in crate::scripting) fn places_to_world(
         owners.insert(node, found);
         found
     };
+    let mut node_pose = |node: Entity, global: Ref<GlobalTransform>| -> (Vec3, Quat) {
+        if !to_level_changed
+            && !global.is_changed()
+            && let Some(&cached) = node_poses.get(&node)
+        {
+            return cached;
+        }
+        let at = to_level.transform_point3(global.translation());
+        let (_, turn, _) = (to_level * global.affine()).to_scale_rotation_translation();
+        node_poses.insert(node, (at, turn));
+        (at, turn)
+    };
     for (node, hook, global) in &hooks {
         if let Some(object) = owner_of(node) {
-            let at = to_level.transform_point3(global.translation());
-            let (_, turn, _) = (to_level * global.affine()).to_scale_rotation_translation();
+            let (at, turn) = node_pose(node, global);
             nodes
                 .entry(object)
                 .or_default()
@@ -176,32 +201,41 @@ pub(in crate::scripting) fn places_to_world(
     for (node, name, global) in &named {
         if let Some(object) = owner_of(node) {
             let places = nodes.entry(object).or_default();
-            if matches!(name, NamedNode::Root) {
-                let (_, turn, _) = (to_level * global.affine()).to_scale_rotation_translation();
-                places
-                    .root
-                    .get_or_insert((to_level.transform_point3(global.translation()), turn));
-                continue;
-            }
-            let at = to_level.transform_point3(global.translation());
             match name {
+                NamedNode::Root => {
+                    let (at, turn) = node_pose(node, global);
+                    places.root.get_or_insert((at, turn));
+                }
                 NamedNode::Head => _ = places.head_node.get_or_insert(node),
                 NamedNode::Prop01 => {
-                    let (_, turn, _) = (to_level * global.affine()).to_scale_rotation_translation();
+                    let (at, turn) = node_pose(node, global);
                     places.prop01.get_or_insert((at, turn));
                 }
-                NamedNode::Root => continue,
             }
         }
     }
     // Each head's place in the level, its transforms brought up to date (`GetHeight` 0x006A1A30 calls
     // `EnsureTransformsUpdated` before `GetWorldTranslation`): a model drawn or a creature moved this frame gives its
-    // head where it stands, not at the origin or a frame behind its body.
-    for places in nodes.values_mut() {
-        places.head = places
-            .head_node
-            .and_then(|node| crate::transforms::world_transform(&heads, node))
-            .map(|global| to_level.transform_point3(global.translation()));
+    // head where it stands, not at the origin or a frame behind its body. Stationary pose-gated creatures reuse their
+    // cached head position to avoid redundant bone-chain traversals.
+    for (&owner, places) in nodes.iter_mut() {
+        let Some(node) = places.head_node else {
+            continue;
+        };
+        let can_reuse = !to_level_changed
+            && pose_gates
+                .of(owner)
+                .is_some_and(crate::creature::pose_gate::PoseGate::is_held)
+            && creatures.get(owner).is_ok_and(|(_, _, at, _)| !at.is_changed());
+        if can_reuse && let Some(&cached) = cached_heads.get(&owner) {
+            places.head = Some(cached);
+        } else if let Some(global) = crate::transforms::world_transform(&heads, node) {
+            let at = to_level.transform_point3(global.translation());
+            cached_heads.insert(owner, at);
+            places.head = Some(at);
+        } else {
+            cached_heads.remove(&owner);
+        }
     }
     for (entity, draws, at, walker) in &creatures {
         let Ok((_, creature, model)) = objects.get_mut(draws.0) else {
@@ -249,6 +283,14 @@ pub(in crate::scripting) fn places_to_world(
         }
     }
     nodes.retain(|entity, _| creatures.contains(*entity));
+    cached_heads.retain(|entity, _| creatures.contains(*entity));
+    let expected_nodes = hooks.iter().len() + named.iter().len();
+    if node_poses.len() > expected_nodes.saturating_mul(2).max(256) {
+        node_poses.retain(|node, _| hooks.contains(*node) || named.contains(*node));
+    }
+    if owners.len() > expected_nodes.saturating_mul(2).max(256) {
+        owners.retain(|node, _| hooks.contains(*node) || named.contains(*node));
+    }
 }
 
 /// What [`places_to_world`] reads of the app: the bodies, their models' nodes and the level's root.
@@ -260,23 +302,36 @@ pub(in crate::scripting) struct Places<'w, 's> {
         (
             Entity,
             &'static Draws,
-            &'static Transform,
+            Ref<'static, Transform>,
             Option<&'static crate::world::level::Walker>,
         ),
     >,
     added_creatures: Query<'w, 's, (), Added<Draws>>,
+    pose_gates: crate::creature::figure::Figured<'w, 's, &'static crate::creature::pose_gate::PoseGate>,
     parents: Query<'w, 's, &'static ChildOf>,
-    changed_parents: Query<'w, 's, (), Changed<ChildOf>>,
+    changed_parents: Query<
+        'w,
+        's,
+        (),
+        (
+            Changed<ChildOf>,
+            Or<(
+                With<crate::creature::model_parts::CrustHook>,
+                With<NamedNode>,
+                With<Draws>,
+            )>,
+        ),
+    >,
     hooks: Query<
         'w,
         's,
         (
             Entity,
             &'static crate::creature::model_parts::CrustHook,
-            &'static GlobalTransform,
+            Ref<'static, GlobalTransform>,
         ),
     >,
-    named: Query<'w, 's, (Entity, &'static NamedNode, &'static GlobalTransform)>,
+    named: Query<'w, 's, (Entity, &'static NamedNode, Ref<'static, GlobalTransform>)>,
     roots: Query<'w, 's, &'static GlobalTransform, With<crate::world::level::LevelRoot>>,
 }
 

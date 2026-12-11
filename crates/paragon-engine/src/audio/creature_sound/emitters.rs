@@ -84,6 +84,13 @@ impl Voice {
     /// is the voice leaving the [`Mixer`] ([`Mixer::alive`]). The movement slots' instances are replaced where they are
     /// kept, and one that has ended is no longer in the mixer, so nothing reaches it.
     pub(crate) fn unregister_ended(&mut self, mixer: &Mixer) {
+        for slot in &mut self.feet {
+            slot.retain(|&v| mixer.alive(v));
+        }
+        for slot in &mut self.foley {
+            slot.retain(|&v| mixer.alive(v));
+        }
+        self.attached.retain(|&(_, v)| mixer.alive(v));
         self.body.retain(|&v| mixer.alive(v));
         self.weapon.retain(|&v| mixer.alive(v));
     }

@@ -340,6 +340,80 @@ impl FrameEffects {
         out.push(PlannedValue::Literal(literal));
     }
 
+    /// Evaluates the last running draw step whose semantic matches `semantic_matches` into up to `N`
+    /// scalar literal values without allocating a [`FramePlan`]. Returns `None` if no matching step
+    /// runs or if any of the first `N` expanded values is not a scalar literal.
+    pub fn active_semantic_literals<const N: usize>(
+        &self,
+        semantic_matches: impl Fn(usize) -> bool,
+    ) -> Option<[f32; N]> {
+        let mut found = None;
+        for effect in self.running() {
+            let program = effect.program();
+            for step in &program.steps {
+                let Step::Draw(draw) = step else { continue };
+                if !semantic_matches(draw.semantic) {
+                    continue;
+                }
+                let mut out = [0.0f32; N];
+                let mut idx = 0usize;
+                let mut ok = true;
+                for source in &draw.values {
+                    if idx >= N {
+                        break;
+                    }
+                    match source {
+                        Source::Literal(v) => {
+                            out[idx] = *v;
+                            idx += 1;
+                        }
+                        Source::Float(at) => {
+                            out[idx] = effect.float_value(*at);
+                            idx += 1;
+                        }
+                        Source::Vector(at) => {
+                            for v in effect.vector_value(*at) {
+                                if idx < N {
+                                    out[idx] = v;
+                                    idx += 1;
+                                }
+                            }
+                        }
+                        Source::Runtime(Runtime::EffectTime) => {
+                            out[idx] = effect.time();
+                            idx += 1;
+                        }
+                        Source::Runtime(Runtime::FocalPlane) => {
+                            out[idx] = self.engine.focal_plane;
+                            idx += 1;
+                        }
+                        Source::Runtime(Runtime::ApplicationTime) => {
+                            out[idx] = self.engine.application_time as f32;
+                            idx += 1;
+                        }
+                        Source::Runtime(Runtime::FrameTime) => {
+                            out[idx] = self.engine.frame_time;
+                            idx += 1;
+                        }
+                        Source::Runtime(Runtime::CameraNear) => {
+                            out[idx] = self.engine.near;
+                            idx += 1;
+                        }
+                        Source::TargetSize(..)
+                        | Source::Runtime(Runtime::BackBufferWidth | Runtime::BackBufferHeight) => {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                if ok && idx == N {
+                    found = Some(out);
+                }
+            }
+        }
+        found
+    }
+
     /// The frame's steps: those of every effect that runs, in the order they run, with their values now; and the
     /// targets they name. An unshared target is its instance's own texture, made at its load (`Create` 0x00461C00 at
     /// 0x00461D03) and kept as long as the instance is, running or not, so every live effect's unshared targets are
@@ -472,5 +546,7 @@ mod tests {
         e.begin_frame(0.25, true);
         e.cache_camera(0.1, 300.0);
         assert_eq!(values(&e), [literal(0.75), literal(300.0), literal(0.5)]);
+        assert_eq!(e.active_semantic_literals::<3>(|s| s == 0), Some([0.75, 300.0, 0.5]));
+        assert_eq!(e.active_semantic_literals::<3>(|s| s == 1), None);
     }
 }

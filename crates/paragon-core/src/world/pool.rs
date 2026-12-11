@@ -39,7 +39,7 @@ pub struct PoolRef {
 /// One area's pool of a template (`CCArea` +0x1D0's map entry).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct AreaPool {
-    area: u32,
+    pub(crate) area: u32,
     /// The pool's key ([`pool_key`]): the map's text, which `CreatePoolCreatures` (0x00687570) makes its creatures
     /// from, names their pool references with and cuts their tags from.
     name: String,

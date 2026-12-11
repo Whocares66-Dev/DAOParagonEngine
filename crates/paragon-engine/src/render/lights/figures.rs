@@ -121,6 +121,45 @@ pub(super) struct RoomLookup<'w, 's> {
     >,
 }
 
+/// Cached `(owner, figure, mesh)` topology for [`light_figures`] so steady-state frames do not traverse
+/// tens of thousands of skeleton bone entities every frame.
+#[derive(Default)]
+pub(super) struct FigureMeshCache {
+    valid: bool,
+    entries: Vec<(Entity, Entity, Entity)>,
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct FigureTopologyChanges<'w, 's> {
+    added_figures: Query<'w, 's, (), Or<(Added<DrawnAs>, Added<Player>)>>,
+    added_meshes: Query<'w, 's, (), Added<PathMaterials>>,
+    changed_parents: Query<'w, 's, (), (Changed<ChildOf>, Or<(With<PathMaterials>, With<DrawnAs>, With<Player>)>)>,
+    removed_meshes: RemovedComponents<'w, 's, PathMaterials>,
+    removed_objects: RemovedComponents<'w, 's, FigureObject>,
+    removed_figures: RemovedComponents<'w, 's, DrawnAs>,
+    removed_players: RemovedComponents<'w, 's, Player>,
+}
+
+impl FigureTopologyChanges<'_, '_> {
+    fn is_dirty(&mut self) -> bool {
+        let mut dirty =
+            !self.added_figures.is_empty() || !self.added_meshes.is_empty() || !self.changed_parents.is_empty();
+        if self.removed_meshes.read().next().is_some() {
+            dirty = true;
+        }
+        if self.removed_objects.read().next().is_some() {
+            dirty = true;
+        }
+        if self.removed_figures.read().next().is_some() {
+            dirty = true;
+        }
+        if self.removed_players.read().next().is_some() {
+            dirty = true;
+        }
+        dirty
+    }
+}
+
 /// Gather the visible figure Objects and the bounds, room and subset their light selection uses.
 /// A mesh shares the state of its nearest [`FigureObject`] when that Object has the character flag.
 /// An attached Object uses its figure's room and subset. Hidden Objects retain their material lighting.
@@ -144,6 +183,8 @@ pub(super) fn light_figures(
     mut objects: Query<(&mut FigureObject, Option<&FigureOf>)>,
     nodes: Query<&GlobalTransform>,
     meshes: Query<(&PathMaterials, &ViewVisibility, Option<&Aabb>)>,
+    mut topology: FigureTopologyChanges,
+    mut mesh_cache: Local<FigureMeshCache>,
     mut scratch: Local<Arc<VisibleFigures>>,
     mut descendants: Local<Vec<(Entity, Option<Entity>)>>,
     mut locations: Local<EntityHashMap<(Option<i32>, Option<usize>)>>,
@@ -153,46 +194,81 @@ pub(super) fn light_figures(
     parts.clear();
     bodies.clear();
     locations.clear();
+    let mut topology_dirty = topology.is_dirty();
     let (Some(_), Ok(root)) = (lights, roots.single()) else {
+        mesh_cache.valid = false;
+        mesh_cache.entries.clear();
         return Arc::clone(&scratch);
     };
-    for (figure, transform, ..) in &figures {
-        descendants.push((figure, None));
-        while let Some((mesh, inherited_owner)) = descendants.pop() {
-            if mesh != figure && figures.contains(mesh) {
-                continue;
-            }
-            let owner = objects.get_mut(mesh).map_or(inherited_owner, |(mut object, model_of)| {
-                // Actor::Bind sets the main model's scale (0x007E3B5F).
-                // Attached weapons keep their own scale.
-                if model_of.is_some_and(|model| model.0 == figure) && object.bounds.scale != transform.scale.x {
-                    object.bounds.set_uniform_scale(transform.scale.x);
-                }
-                (object.bounds.flags & OBJECT_CHARACTER != 0).then_some(mesh)
-            });
-            if let Ok(children) = children.get(mesh) {
-                descendants.extend(children.iter().map(|entity| (entity, owner)));
-            }
-            let Ok((path, seen, _)) = meshes.get(mesh) else {
-                continue;
-            };
-            let owner = match owner {
-                Some(owner) => owner,
-                None if matches!(path.vanilla, Vanilla::Character(_)) => mesh,
-                None => continue,
-            };
-            parts.push(FigureMesh {
-                owner,
-                figure,
-                mesh,
-                seen: seen.get(),
-            });
+    // Actor::Bind sets the main model's scale (0x007E3B5F). Attached weapons keep their own scale.
+    for (mut object, model_of) in &mut objects {
+        if object.is_added() {
+            topology_dirty = true;
         }
+        if let Some(model) = model_of
+            && let Ok((_, transform, ..)) = figures.get(model.0)
+            && object.bounds.scale != transform.scale.x
+        {
+            object.bounds.set_uniform_scale(transform.scale.x);
+        }
+    }
+    let mut needs_rebuild = !mesh_cache.valid || topology_dirty;
+    if !needs_rebuild {
+        parts.reserve(mesh_cache.entries.len());
+        for &(owner, figure, mesh) in &mesh_cache.entries {
+            if let Ok((_, seen, _)) = meshes.get(mesh) {
+                parts.push(FigureMesh {
+                    owner,
+                    figure,
+                    mesh,
+                    seen: seen.get(),
+                });
+            } else {
+                needs_rebuild = true;
+                break;
+            }
+        }
+    }
+    if needs_rebuild {
+        parts.clear();
+        mesh_cache.entries.clear();
+        for (figure, ..) in &figures {
+            descendants.push((figure, None));
+            while let Some((mesh, inherited_owner)) = descendants.pop() {
+                if mesh != figure && figures.contains(mesh) {
+                    continue;
+                }
+                let owner = objects.get(mesh).map_or(inherited_owner, |(object, _)| {
+                    (object.bounds.flags & OBJECT_CHARACTER != 0).then_some(mesh)
+                });
+                if let Ok(children) = children.get(mesh) {
+                    descendants.extend(children.iter().map(|entity| (entity, owner)));
+                }
+                let Ok((path, seen, _)) = meshes.get(mesh) else {
+                    continue;
+                };
+                let owner = match owner {
+                    Some(owner) => owner,
+                    None if matches!(path.vanilla, Vanilla::Character(_)) => mesh,
+                    None => continue,
+                };
+                parts.push(FigureMesh {
+                    owner,
+                    figure,
+                    mesh,
+                    seen: seen.get(),
+                });
+            }
+        }
+        parts.sort_unstable_by_key(|part| part.owner);
+        mesh_cache
+            .entries
+            .extend(parts.iter().map(|p| (p.owner, p.figure, p.mesh)));
+        mesh_cache.valid = true;
     }
     if parts.is_empty() {
         return Arc::clone(&scratch);
     }
-    parts.sort_unstable_by_key(|part| part.owner);
     let ground = crate::movement::ground::walk_scene();
     let area = shown
         .and_then(|shown| shown.0)
@@ -458,6 +534,9 @@ fn fill_figure(
             params.ambient = ambient;
             if points_changed {
                 params.set_character_lights(points);
+                if let Some(character_lights) = character_lights {
+                    character_lights.mark_dirty();
+                }
             }
             params.dynamic_light = [Vec4::ZERO; 2];
             params.sun_color = sun_colour;

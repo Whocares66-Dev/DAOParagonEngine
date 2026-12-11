@@ -37,6 +37,16 @@ thread_local! {
 /// at nesting level -1, 0x00A31EDB and 0x00A31EDE); a nested one goes on with the outer run's. When a run ends, the
 /// return stack is as deep as when it began (a balanced end, or `RunLoadedScript`'s restore at 0x00A31E12).
 fn nested(script: &str, run: impl FnOnce() -> Result<(), Error>) -> Result<(), Error> {
+    struct Guard {
+        depth: u32,
+        returns: usize,
+    }
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            NESTED.set(self.depth);
+            RETURNS.set(self.returns);
+        }
+    }
     let depth = NESTED.get();
     if depth >= MAX_NESTED {
         return Err(Error {
@@ -51,10 +61,8 @@ fn nested(script: &str, run: impl FnOnce() -> Result<(), Error>) -> Result<(), E
     }
     let returns = RETURNS.get();
     NESTED.set(depth + 1);
-    let result = run();
-    NESTED.set(depth);
-    RETURNS.set(returns);
-    result
+    let _guard = Guard { depth, returns };
+    run()
 }
 
 /// The highest array index the exe's element reads and writes take (an unsigned `cmp 0x400`,

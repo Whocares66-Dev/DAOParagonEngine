@@ -188,10 +188,18 @@ impl DialogueMode {
         continue_waits_for_click(no_vo, cut_runs_on.then_some(false))
     }
 
+    pub fn has_entry_acts(&self) -> bool {
+        !self.screen.entry_acts.is_empty()
+    }
+
     /// The steps of `BeginConversation` (0x006913E0) the host carries out on the creatures: the controlled creature's
     /// controller to state 0, the owner's pause, hard stop and turn.
     pub fn take_entry_acts(&mut self) -> Vec<(u32, EntryStep)> {
         std::mem::take(&mut self.screen.entry_acts)
+    }
+
+    pub fn has_line_to_voice(&self) -> bool {
+        self.screen.unvoiced
     }
 
     /// A line shown that the host is to voice now (the rest of `ShowLine`: the last line's voice stopped and its revert

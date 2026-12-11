@@ -319,6 +319,9 @@ fn take_requests(
 ) -> Option<Vec<paragon_core::gui::FloatyRequest>> {
     let camera = cameras.iter().find(|c| c.is_active)?;
     camera.physical_viewport_size()?;
+    if interface.floaties.is_empty() {
+        return Some(Vec::new());
+    }
     Some(std::mem::take(&mut interface.floaties))
 }
 

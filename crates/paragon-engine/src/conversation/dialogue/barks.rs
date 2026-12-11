@@ -81,33 +81,40 @@ pub(super) fn bark_on(
     mut commands: Commands,
 ) {
     let Some(frame) = frame else { return };
-    // Keep the voice state from before any entry runs its line actions this frame.
-    let done: Vec<_> = frame
-        .barks
-        .0
-        .entries()
-        .iter()
-        .filter(|entry| entry.voiced())
-        .filter_map(|entry| {
-            let (entity, _) = shown.iter().find(|(_, bark)| bark.owner == entry.owner())?;
-            let speaking = speaking.iter().any(|sp| sp.0 == VoiceSlot::Bark(entity));
-            Some((entry.owner(), !speaking))
-        })
-        .collect();
     let clear = frame.clears.is_some_and(|clears| !clears.0.is_empty());
-    let dt = frame.time.delta_secs();
-    commands.queue(move |world: &mut World| {
-        let mut ambient = std::mem::take(&mut world.resource_mut::<Barks>().0);
-        talk(world, |talk| {
-            if clear {
-                ambient.clear_asked(talk);
-            }
-            ambient.update(talk, dt, &|owner| {
-                done.iter().find(|(o, _)| *o == owner).map(|(_, d)| *d)
+    let has_entries = !frame.barks.0.entries().is_empty();
+    let has_events = frame.barks.0.has_events();
+    if !has_entries && !clear && !has_events {
+        return;
+    }
+    if has_entries || clear {
+        // Keep the voice state from before any entry runs its line actions this frame.
+        let done: Vec<_> = frame
+            .barks
+            .0
+            .entries()
+            .iter()
+            .filter(|entry| entry.voiced())
+            .filter_map(|entry| {
+                let (entity, _) = shown.iter().find(|(_, bark)| bark.owner == entry.owner())?;
+                let speaking = speaking.iter().any(|sp| sp.0 == VoiceSlot::Bark(entity));
+                Some((entry.owner(), !speaking))
+            })
+            .collect();
+        let dt = frame.time.delta_secs();
+        commands.queue(move |world: &mut World| {
+            let mut ambient = std::mem::take(&mut world.resource_mut::<Barks>().0);
+            talk(world, |talk| {
+                if clear {
+                    ambient.clear_asked(talk);
+                }
+                ambient.update(talk, dt, &|owner| {
+                    done.iter().find(|(o, _)| *o == owner).map(|(_, d)| *d)
+                });
             });
+            world.resource_mut::<Barks>().0 = ambient;
         });
-        world.resource_mut::<Barks>().0 = ambient;
-    });
+    }
     commands.run_system_cached(draw_events);
 }
 

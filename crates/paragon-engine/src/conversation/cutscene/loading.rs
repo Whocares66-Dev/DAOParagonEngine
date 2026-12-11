@@ -333,7 +333,10 @@ pub(super) fn prepare(
     )>,
     bodies: crate::creature::clipset::Rows,
 ) {
-    let Some(playing) = cutscenes.playing.as_mut() else {
+    if cutscenes.playing.is_none() {
+        return;
+    }
+    let Some(playing) = cutscenes.bypass_change_detection().playing.as_mut() else {
         return;
     };
     let tree_name = &playing.cut.blend_tree;

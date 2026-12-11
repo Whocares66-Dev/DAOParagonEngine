@@ -89,9 +89,13 @@ struct Current {
     /// Render target edge size (pixels) of `image`.
     size: u32,
     frames: u32,
+    /// Total frames elapsed since this portrait was started, used to time out stalled renders.
+    age: u32,
     /// The frames in a row no pipeline has been waiting.
     quiet: u32,
     read: bool,
+    /// Last rig lights applied to `materials`, to avoid dirtying `Assets<DaoCharacter>` every frame.
+    lit: Option<[(Vec3, f32, Vec3); 3]>,
 }
 
 /// Whether a creature figure rebuild should invalidate its portrait: true when the figure or its meshes changed
@@ -131,46 +135,6 @@ pub(super) fn ask(
         studio.asked.clear();
     }
     studio.rendered_size = desired_size;
-    // A model rebuilt (the figure made again, its meshes made again: an appearance or equipment change, a new area's
-    // figure) is photographed again, as the engine's model rebuild (0x006BDC70) ends in Render(1, 1, 1) where the
-    // creature has a renderer (0x006BE2A0-0x006BE2C0; DAOLib dev/GUI.md, "Triggers"). The model is known by its own
-    // meshes (ModelLods, made with it): what else hangs under the creature (an effect's meshes, an arrow stuck in it, a
-    // weapon's trail) comes and goes without a rebuild. Nothing else re-renders a portrait: no timer, and not a
-    // cutscene's or a conversation's temporary `cut_worn` helmet hide or restoration (the picture is of the renderer's
-    // own clone, which neither poses).
-    live_figures.clear();
-    let subjects = objects
-        .iter()
-        .filter_map(|(e, d)| {
-            let (object, creature) = subject_data.get(d.0).ok()?;
-            Some((e, object.id, creature.and_then(|c| c.cut_worn)))
-        })
-        .chain(paper.iter().map(|(e, _)| (e, PAPERDOLL, None)));
-    for (entity, object, cut_worn) in subjects {
-        live_figures.insert(object);
-        // A figure with no model of its own yet (or none: the paperdoll's) by the count of its meshes.
-        let model = models
-            .of(entity)
-            .and_then(crate::creature::model_lod::ModelLods::first_mesh);
-        let count = if model.is_some() {
-            0
-        } else {
-            children
-                .iter_descendants(entity)
-                .filter(|d| meshes.get(*d).is_ok())
-                .count()
-        };
-        if model.is_none() && count == 0 {
-            continue;
-        }
-        let now = (entity, model, count, cut_worn);
-        if let Some(before) = figures.insert(object, now)
-            && should_rerender_portrait(before, now)
-        {
-            studio.asked.remove(&object);
-        }
-    }
-    figures.retain(|id, _| live_figures.contains(id));
     members.clear();
     let (paper_up, moves) = {
         let tree = tree.lock();
@@ -208,6 +172,50 @@ pub(super) fn ask(
             members.push(id);
         }
     }
+    // A model rebuilt (the figure made again, its meshes made again: an appearance or equipment change, a new area's
+    // figure) is photographed again, as the engine's model rebuild (0x006BDC70) ends in Render(1, 1, 1) where the
+    // creature has a renderer (0x006BE2A0-0x006BE2C0; DAOLib dev/GUI.md, "Triggers"). The model is known by its own
+    // meshes (ModelLods, made with it): what else hangs under the creature (an effect's meshes, an arrow stuck in it, a
+    // weapon's trail) comes and goes without a rebuild. Nothing else re-renders a portrait: no timer, and not a
+    // cutscene's or a conversation's temporary `cut_worn` helmet hide or restoration (the picture is of the renderer's
+    // own clone, which neither poses).
+    live_figures.clear();
+    let subjects = objects
+        .iter()
+        .filter_map(|(e, d)| {
+            let (object, creature) = subject_data.get(d.0).ok()?;
+            Some((e, object.id, creature.and_then(|c| c.cut_worn)))
+        })
+        .chain(paper.iter().map(|(e, _)| (e, PAPERDOLL, None)));
+    for (entity, object, cut_worn) in subjects {
+        // Only inspect figures that are portrait candidates or already tracked; skips all placeables and ambient NPCs.
+        if !members.contains(&object) && !studio.asked.contains(&object) {
+            continue;
+        }
+        live_figures.insert(object);
+        // A figure with no model of its own yet (or none: the paperdoll's) by the count of its meshes.
+        let model = models
+            .of(entity)
+            .and_then(crate::creature::model_lod::ModelLods::first_mesh);
+        let count = if model.is_some() {
+            0
+        } else {
+            children
+                .iter_descendants(entity)
+                .filter(|d| meshes.get(*d).is_ok())
+                .count()
+        };
+        if model.is_none() && count == 0 {
+            continue;
+        }
+        let now = (entity, model, count, cut_worn);
+        if let Some(before) = figures.insert(object, now)
+            && should_rerender_portrait(before, now)
+        {
+            studio.asked.remove(&object);
+        }
+    }
+    figures.retain(|id, _| live_figures.contains(id));
     // `Paperdoll.UpdatePortrait` (0x007BC6C0): the paper creature's portrait is rendered again, where there is one.
     if let Some(mut stage) = stage
         && stage.reportrait
@@ -304,6 +312,7 @@ pub(super) struct Subject {
 pub(super) fn subject(
     install: Res<Install>,
     studio: Res<Studio>,
+    drawings: crate::scripting::objects::ObjectDrawings,
     paper: Query<(Entity, &Paperdoll)>,
     hero: Res<ActiveHero>,
     table: Res<Objects>,
@@ -317,7 +326,19 @@ pub(super) fn subject(
     hero_morphs: Option<Res<crate::creature::character::HeroMorphs>>,
 ) -> Option<Subject> {
     let begins = studio.current.is_none() || studio.done.is_some();
-    let member = studio.queue.first().copied().filter(|_| begins)?;
+    if !begins {
+        return None;
+    }
+    let has_paper = paper.iter().next().is_some();
+    // Pick the first queued subject whose figure is actually present in the scene so absent
+    // members never trigger per-frame `.utc` disk parses or starve queued live figures.
+    let member = studio.queue.iter().copied().find(|&m| {
+        if m == PAPERDOLL {
+            has_paper
+        } else {
+            drawings.entity(m).is_some()
+        }
+    })?;
     let subject = table.entity(member).and_then(|entity| objects.get(entity).ok());
     let creature = subject.and_then(|(_, _, creature, _, _)| creature);
     let holdings = subject.and_then(|(_, _, _, holdings, _)| holdings);
@@ -439,6 +460,18 @@ pub(super) fn make(
     // compiling), then the readback.
     let studio = &mut *studio;
     if let Some(current) = studio.current.as_mut() {
+        current.age += 1;
+        if current.age >= 300 {
+            let c = studio.current.take().expect("checked Some above");
+            warn!(
+                "portrait: timed out waiting for {} after {} frames (dressed={}, read={})",
+                c.name, c.age, c.dressed, c.read
+            );
+            commands.entity(c.camera).try_despawn();
+            commands.entity(c.light).try_despawn();
+            commands.entity(c.scene).try_despawn();
+            return;
+        }
         if !current.dressed && figure_meshes(current.sitter, &children, &meshes, &materials, &standards).1 {
             current.dressed = true;
             current.bones = collect_bones(current.sitter, &children, &bone_nodes);
@@ -483,15 +516,22 @@ pub(super) fn make(
             );
             if let Some(shot) = shot {
                 let mut rigs = transforms.p1();
-                if let Ok(mut t) = rigs.get_mut(current.camera) {
+                if let Ok(mut t) = rigs.get_mut(current.camera)
+                    && *t != shot.camera
+                {
                     *t = shot.camera;
                 }
-                if let Ok(mut t) = rigs.get_mut(current.light) {
+                if let Ok(mut t) = rigs.get_mut(current.light)
+                    && *t != shot.camera
+                {
                     *t = shot.camera;
                 }
-                for handle in &current.materials {
-                    if let Some(mut material) = characters.get_mut(handle) {
-                        light(&mut material.params, &shot.lights);
+                if current.lit != Some(shot.lights) {
+                    current.lit = Some(shot.lights);
+                    for handle in &current.materials {
+                        if let Some(mut material) = characters.get_mut(handle) {
+                            light(&mut material.params, &shot.lights);
+                        }
                     }
                 }
             }
@@ -508,27 +548,27 @@ pub(super) fn make(
             );
             current.read = true;
             commands.spawn(ReadbackOnce::texture(current.image.clone())).observe(
-                |mut event: On<ReadbackComplete>, mut studio: ResMut<Studio>| {
+                |mut event: On<ReadbackComplete>, mut studio: ResMut<Studio>, mut commands: Commands| {
                     studio.done = Some(std::mem::take(&mut event.data));
+                    commands.entity(event.entity).try_despawn();
                 },
             );
         }
         return;
     }
-    let Some(member) = studio.queue.first().copied() else {
-        return;
-    };
-    // Read for this member by [`subject`], which saw the same queue and the same picture finished.
+    // Read for this member by [`subject`], which picked the first queued subject present in the scene.
     let Some(Subject {
+        member,
         who: (tag, appearance, gender),
         original,
         looks: (file, mut look),
-        ..
-    }) = subject.filter(|s| s.member == member)
+    }) = subject
     else {
         return;
     };
-    studio.queue.remove(0);
+    if let Some(pos) = studio.queue.iter().position(|&q| q == member) {
+        studio.queue.remove(pos);
+    }
     if !in_scene(member) {
         // Not in the scene (yet): asked again later.
         studio.asked.remove(&member);
@@ -644,8 +684,10 @@ pub(super) fn make(
         image: handle,
         size,
         frames: 0,
+        age: 0,
         quiet: 0,
         read: false,
+        lit: None,
     });
 }
 

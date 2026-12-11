@@ -644,12 +644,18 @@ fn restore(mut rigs: Query<&mut FaceRig>, mut bones: Query<&mut Transform, Witho
 /// Each node's FaceFX turn and move put on its bone (`ObjectNode::UpdateWorldTransform` 0x0055E9D0): rotation = FaceFX
 /// x animated, translation = animated + FaceFX. A node keeps what it was handed, so this goes on every frame, a face
 /// playing or not; a bone with none (never handed a face, or put at rest since: no turn, no move) is left as it is.
-fn apply(mut rigs: Query<&mut FaceRig>, mut bones: Query<&mut Transform, Without<FaceRig>>) {
-    for mut rig in &mut rigs {
+fn apply(
+    mut rigs: Query<(&mut FaceRig, Option<&crate::creature::pose_gate::PoseGate>)>,
+    mut bones: Query<&mut Transform, Without<FaceRig>>,
+) {
+    for (mut rig, gate) in &mut rigs {
+        if gate.is_some_and(crate::creature::pose_gate::PoseGate::is_held) {
+            continue;
+        }
         let rig = rig.bypass_change_detection();
         for (bone, entry) in rig.bones.iter().zip(rig.pose.bones()) {
             let Some(bone) = *bone else { continue };
-            if entry.node == HandedBone::UNSET {
+            if entry.node == HandedBone::UNSET || entry.node == HandedBone::REST {
                 continue;
             }
             let Ok(mut t) = bones.get_mut(bone) else { continue };
@@ -658,13 +664,14 @@ fn apply(mut rigs: Query<&mut FaceRig>, mut bones: Query<&mut Transform, Without
             // take it as they are. The turn in the actor's own axes (`rotation_delta`) turned the head about the
             // wrong axis when tried (Jowan's head swung sideways, its mouth hardly opened).
             let out = (base.0 + entry.node.moved.glam(), entry.node.turn.glam() * base.1);
-            if out == base {
+            let same_rot = out.1 == base.1 || out.1 == -base.1;
+            if out.0 == base.0 && same_rot {
                 continue;
             }
             if out.0 != base.0 {
                 t.translation = out.0;
             }
-            if out.1 != base.1 {
+            if !same_rot {
                 t.rotation = out.1;
             }
             rig.applied.push((bone, Applied { base, out }));

@@ -2,6 +2,7 @@
 //! clock's reading and setting, the stop of the clocks and the pause, held in [`WorldClock`], a resource of its own.
 
 use crate::world::World;
+use bevy_ecs::change_detection::DetectChangesMut;
 
 /// The real minutes a game hour lasts, the only count the world timer is ever given: the constructor's argument to
 /// `SetMinutesPerHour` (`PUSH 0x5` at 0x00A35F5D in `EC::WorldTimer::WorldTimer` 0x00A35F30).
@@ -569,8 +570,10 @@ impl World {
     /// an object spent inactive or held is not in the step of its next update.
     pub(crate) fn update_object_timer(&mut self, object: u32) {
         let now = self.world_timer();
-        if let Some(o) = self.activity_mut(object) {
-            o.timer.update(now);
+        if let Some(entity) = self.entity_of(object)
+            && let Some(mut o) = self.0.get_mut::<crate::world::state::activity::Activity>(entity)
+        {
+            o.bypass_change_detection().timer.update(now);
         }
     }
 

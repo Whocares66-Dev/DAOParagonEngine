@@ -400,7 +400,7 @@ fn install_outlines(
     }
     for (id, outline) in &kept.0[&area].outlines {
         if let Some(entity) = objects.entity(*id) {
-            commands.entity(entity).insert(TriggerOutline(outline.clone()));
+            commands.entity(entity).insert(TriggerOutline::new(outline.clone()));
         }
     }
 }

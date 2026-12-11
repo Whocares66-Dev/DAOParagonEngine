@@ -46,12 +46,18 @@ pub(super) fn lighting(
         let tint = entry_tint(state);
         for part in children.iter_descendants(figure) {
             if let Ok(handle) = materials.get(part)
-                && let Some(mut material) = characters.get_mut(&handle.0)
+                && let Some(existing) = characters.get(&handle.0)
             {
-                crate::ui::portrait::light(&mut material.params, &lights);
-                material.params.ambient = set.ambient.extend(material.params.ambient.w);
-                material.params.tint = tint;
-                material.params.fog_scene = fog_scene;
+                let mut next = existing.params.clone();
+                crate::ui::portrait::light(&mut next, &lights);
+                next.ambient = set.ambient.extend(next.ambient.w);
+                next.tint = tint;
+                next.fog_scene = fog_scene;
+                if next != existing.params
+                    && let Some(mut material) = characters.get_mut(&handle.0)
+                {
+                    material.params = next;
+                }
             }
             if let Ok(handle) = static_materials.get(part)
                 && let Some(material) = statics.get(&handle.0)

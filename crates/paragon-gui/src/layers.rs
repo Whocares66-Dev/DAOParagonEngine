@@ -377,10 +377,28 @@ impl Blend {
             return;
         }
         let view = picture.create_view(&Default::default());
+        self.lay_many(encoder, picture.size(), &view, std::iter::once(layer));
+    }
+
+    /// Lays multiple consecutive kept pictures over `target_view` inside a single `RenderPass`.
+    pub fn lay_many<'a>(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        picture_size: wgpu::Extent3d,
+        target_view: &wgpu::TextureView,
+        layers: impl IntoIterator<Item = &'a Kept>,
+    ) {
+        let mut iter = layers
+            .into_iter()
+            .filter(|layer| layer.texture.size() == picture_size)
+            .peekable();
+        if iter.peek().is_none() {
+            return;
+        }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("paragon interface: a kept picture"),
+            label: Some("paragon interface: kept pictures"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &view,
+                view: target_view,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -391,8 +409,10 @@ impl Blend {
             ..Default::default()
         });
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &layer.group, &[]);
-        pass.draw(0..3, 0..1);
+        for layer in iter {
+            pass.set_bind_group(0, &layer.group, &[]);
+            pass.draw(0..3, 0..1);
+        }
     }
 }
 

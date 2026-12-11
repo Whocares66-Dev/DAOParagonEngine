@@ -24,19 +24,22 @@ pub struct PerceptionFrame {
 
 #[derive(bevy_ecs::resource::Resource)]
 struct CandidateCache {
-    query: QueryState<(
-        &'static ObjectId,
-        &'static Object,
-        &'static Activity,
-        &'static CreatureProperties,
-    )>,
+    query: QueryState<
+        (
+            &'static ObjectId,
+            &'static Object,
+            &'static Activity,
+            &'static CreatureProperties,
+        ),
+        bevy_ecs::query::With<crate::game::combat::CreatureData>,
+    >,
     ids: Arc<Vec<u32>>,
 }
 
 impl bevy_ecs::world::FromWorld for CandidateCache {
     fn from_world(ecs: &mut bevy_ecs::world::World) -> Self {
         Self {
-            query: ecs.query(),
+            query: ecs.query_filtered(),
             ids: Arc::default(),
         }
     }

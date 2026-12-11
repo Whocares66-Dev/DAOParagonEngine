@@ -5,6 +5,7 @@ use crate::world::resources::VisibleOrder;
 use crate::world::state::object::model_state::ModelState;
 use crate::world::state::object::{Object, ObjectType};
 use crate::world::state::object_table::ObjectId;
+use bevy_ecs::change_detection::DetectChangesMut;
 use bevy_ecs::prelude::Mut;
 
 /// The half-second of a fade (`CCObject::UpdateFade` 0x00695A90: the frame's milliseconds over 500 each update).
@@ -143,7 +144,15 @@ pub fn step_scene_fades<'a>(
         }
         let relist = scene.relist();
         if scene != model.scene {
-            model.scene = scene;
+            let only_away = scene.alpha == model.scene.alpha
+                && scene.shown == model.scene.shown
+                && scene.settled == model.scene.settled
+                && scene.listed == model.scene.listed;
+            if only_away {
+                model.bypass_change_detection().scene.away = scene.away;
+            } else {
+                model.scene = scene;
+            }
         }
         relist.map(|on| (id.0, on))
     }));

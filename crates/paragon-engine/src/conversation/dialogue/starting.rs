@@ -84,13 +84,17 @@ pub(super) fn start(
         file: s.file.clone(),
         forced: s.forced,
     });
-    let slideshow = interface.slideshow.take().map(|file| ConversationRequest {
-        owner: OBJECT_INVALID,
-        other: OBJECT_INVALID,
-        tag: String::new(),
-        file,
-        forced: true,
-    });
+    let slideshow = if interface.slideshow.is_some() {
+        interface.slideshow.take().map(|file| ConversationRequest {
+            owner: OBJECT_INVALID,
+            other: OBJECT_INVALID,
+            tag: String::new(),
+            file,
+            forced: true,
+        })
+    } else {
+        None
+    };
     for request in asked.chain(slideshow) {
         controller.set_game_mode(GameMode::Dialog, true, Some(ModeData::Conversation(request)));
     }
@@ -101,6 +105,9 @@ pub(super) fn start(
 /// client pass moves anyone (`ClientAIMaster::Update` at 0x00641FC0): the owner's `HardStop` and turn come before its
 /// walker steps.
 pub(super) fn pass_on_entry_acts(mut dialogue: ResMut<Dialogue>, mut entry: MessageWriter<EntryAct>) {
+    if !dialogue.mode.has_entry_acts() {
+        return;
+    }
     for (object, step) in dialogue.mode.take_entry_acts() {
         entry.write(EntryAct { object, step });
     }

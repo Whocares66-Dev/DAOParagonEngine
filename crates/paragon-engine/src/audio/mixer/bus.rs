@@ -28,7 +28,11 @@ pub(super) fn reverb_buses(
     mut presets: ResMut<ReverbPresets>,
     mut clips: ResMut<Assets<Clip>>,
     mut commands: Commands,
-    mut started: Local<(bool, paragon_core::audio::reverb::GroupProps)>,
+    mut started: Local<(
+        bool,
+        paragon_core::audio::reverb::GroupProps,
+        Option<[paragon_core::audio::reverb::ReverbProps; paragon_core::audio::reverb::INSTANCES]>,
+    )>,
 ) {
     if mixer.off {
         return;
@@ -65,7 +69,11 @@ pub(super) fn reverb_buses(
     }
     let Some(reverb) = reverb else { return };
     let props = started.1.step(&reverb.groups, &presets);
-    for (instance, p) in mixer.buses.instances.iter().zip(props) {
-        instance.set_design(paragon_core::audio::reverb::ReverbDesign::of(&p));
+    let prev = started.2.as_ref();
+    for (i, (instance, p)) in mixer.buses.instances.iter().zip(props).enumerate() {
+        if prev.is_none_or(|last| last[i] != p) {
+            instance.set_design(paragon_core::audio::reverb::ReverbDesign::of(&p));
+        }
     }
+    started.2 = Some(props);
 }

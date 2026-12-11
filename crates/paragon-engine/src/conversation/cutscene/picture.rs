@@ -214,7 +214,7 @@ pub(super) fn drive_render_state(
             lights.scene.manager.end_cut();
         }
     }
-    if let Some(playing) = cutscenes.playing.as_mut().filter(|p| !p.render_loaded) {
+    if new && let Some(playing) = cutscenes.playing.as_mut() {
         playing.render_loaded = true;
         *kept = Some(reach.0.begin_cut(playing.cut.shadow_radius));
         effects.set_level_effects(playing.cut.enable_level_fbes);

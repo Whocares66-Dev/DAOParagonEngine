@@ -23,7 +23,7 @@ fn spawning_without_load_resources_is_a_noop() {
 fn installing_outlines_replaces_the_walked_triggers_immediately() {
     let mut world = World::new();
     world.init_resource::<Objects>();
-    let old = world.spawn(TriggerOutline(Vec::new())).id();
+    let old = world.spawn(TriggerOutline::new(Vec::new())).id();
     let new = world
         .spawn(paragon_core::world::state::object_table::ObjectId(400))
         .id();
@@ -43,7 +43,7 @@ fn installing_outlines_replaces_the_walked_triggers_immediately() {
     world.run_system_cached_with(install_outlines, area).unwrap();
 
     assert!(world.get::<TriggerOutline>(old).is_none());
-    assert_eq!(world.get::<TriggerOutline>(new).unwrap().0, outline);
+    assert_eq!(world.get::<TriggerOutline>(new).unwrap().points(), outline.as_slice());
 }
 
 /// The ids of `area`'s placeables, made in a world of their own as the area's load makes them

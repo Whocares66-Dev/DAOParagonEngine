@@ -45,7 +45,7 @@ pub(super) fn spawn_meshes(
             continue;
         }
         let Some(mesh) = &node.mesh else { continue };
-        let Some((mut handle, _, _)) = loader.chunk(&model.mesh_file, &mesh.chunk, false) else {
+        let Some((mut handle, _, _)) = loader.chunk_retained(&model.mesh_file, &mesh.chunk, false) else {
             continue;
         };
         // The morph put on the mesh node (`apply_morph`, ObjectNodeMesh::ApplyMorph 0x0055B540, in its mode 0: a figure

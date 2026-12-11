@@ -61,6 +61,8 @@ struct Copied {
     /// Standard standing idle clip (`PAUSE_ROW`, `anim_base` row 1), played on the real clock.
     idle_clip: Option<Arc<Clip>>,
     idle_time: f32,
+    /// Last rig lights applied to `materials`, to avoid dirtying `Assets<DaoCharacter>` every frame.
+    lit: Option<[(Vec3, f32, Vec3); 3]>,
 }
 
 /// What the view reads of the figures (a system takes sixteen parameters).
@@ -241,6 +243,7 @@ pub(super) fn paperdoll(
             rest: None,
             idle_clip: None,
             idle_time: 0.0,
+            lit: None,
         });
         info!("paperdoll: copy of {member}'s figure, {mesh_count} meshes");
         return;
@@ -361,9 +364,12 @@ pub(super) fn paperdoll(
     {
         *t = light_transform;
     }
-    for handle in &copy.materials {
-        if let Some(mut material) = characters.get_mut(handle) {
-            light(&mut material.params, &a.lights);
+    if copy.lit != Some(a.lights) {
+        copy.lit = Some(a.lights);
+        for handle in &copy.materials {
+            if let Some(mut material) = characters.get_mut(handle) {
+                light(&mut material.params, &a.lights);
+            }
         }
     }
 }

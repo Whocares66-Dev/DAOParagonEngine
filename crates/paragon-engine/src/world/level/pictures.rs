@@ -146,6 +146,8 @@ pub(super) fn image_bytes(image: &Image) -> usize {
 #[derive(Resource)]
 pub struct PictureStats {
     pub reused_bakes: Vec<AssetId<Image>>,
+    /// Keeps recording `reused_bakes` until the first-frame profile report drains it.
+    pub record_reused_bakes: bool,
     /// Completed pictures and their hash sum, recorded when each load puts work into assets.
     /// Independent of which first-frame systems ran before the profile report.
     made: (usize, u64),
@@ -168,6 +170,7 @@ impl PictureStats {
         info!("texture cache budget: {} MiB", budget / (1024 * 1024));
         Self {
             reused_bakes: Vec::new(),
+            record_reused_bakes: true,
             made: (0, 0),
             load_sync,
             cache: paragon_assets::cache::LruCache::with_budget(usize::MAX, budget),
@@ -670,8 +673,9 @@ fn read_volume(bytes: &[u8]) -> Option<Image> {
     if word(80)? & 0x0002_0000 == 0 || word(88)? != 8 {
         return None;
     }
-    let size = usize::try_from(width * height * depth).ok()?;
-    let data = bytes.get(128..128 + size)?.to_vec();
+    let size = usize::try_from(width.checked_mul(height)?.checked_mul(depth)?).ok()?;
+    let end = 128usize.checked_add(size)?;
+    let data = bytes.get(128..end)?.to_vec();
     let mut image = Image::new(
         Extent3d {
             width,

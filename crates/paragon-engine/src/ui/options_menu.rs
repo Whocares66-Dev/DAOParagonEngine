@@ -160,14 +160,13 @@ pub struct ApplyFrame<'w, 's> {
 }
 
 /// What the options tell the rules ([`apply`]): the difficulty, an OK's OPTIONS_CHANGED, the gore and the loot's
-/// shimmer, the creatures' show distance, and the options as last kept for the frame effects.
+/// shimmer, and the creatures' show distance.
 struct OptionsTold {
     difficulty: i32,
     options_changed: bool,
     show_gore: bool,
     loot_shimmer: bool,
     creature_show_distance: f32,
-    saved: paragon_core::gui::panels::options::Options,
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
@@ -225,8 +224,9 @@ pub fn apply(
     mut interface: ResMut<paragon_core::gui::Interface>,
     mut effects: ResMut<paragon_core::rendering::frame_effects::FrameEffects>,
     mut module_events: Option<ModuleEvents>,
+    mut saved_cache: Local<Option<(u64, Options)>>,
 ) {
-    let told = apply_options(frame);
+    let told = apply_options(frame, &mut saved_cache);
     if interface.game_difficulty != told.difficulty {
         interface.game_difficulty = told.difficulty;
     }
@@ -244,14 +244,16 @@ pub fn apply(
     if interface.creature_show_distance != told.creature_show_distance {
         interface.creature_show_distance = told.creature_show_distance;
     }
-    if crate::render::frame::apply_changed_options(effects.bypass_change_detection(), &told.saved) {
+    if let Some((_, saved)) = saved_cache.as_ref()
+        && crate::render::frame::apply_changed_options(effects.bypass_change_detection(), saved)
+    {
         effects.set_changed();
     }
 }
 
 /// [`apply`]'s side of the app: the options read, the volumes, the gamma, the display, the shadows, the lights and the
 /// materials' detail; what the rules are told is answered.
-fn apply_options(frame: ApplyFrame) -> OptionsTold {
+fn apply_options(frame: ApplyFrame, saved_cache: &mut Option<(u64, Options)>) -> OptionsTold {
     let ApplyFrame {
         mut commands,
         tree,
@@ -295,8 +297,12 @@ fn apply_options(frame: ApplyFrame) -> OptionsTold {
     // after a restart. The video options below are the ones only an OK applies (`ApplyChangedOptions` from the commit,
     // 0x005E6B90; a value set on the screen applies the audio options only, 0x005DE283): read from the options as last
     // kept, not the live ones.
-    let saved = t.options.saved();
-    if let Some(quality) = apply_changed_texture_pack(&saved) {
+    let kept_gen = t.options.kept_generation();
+    if saved_cache.as_ref().is_none_or(|(g, _)| *g != kept_gen) {
+        *saved_cache = Some((kept_gen, t.options.saved()));
+    }
+    let saved = &saved_cache.as_ref().expect("populated above").1;
+    if let Some(quality) = apply_changed_texture_pack(saved) {
         info!("texture quality {quality}: mips follow now, the texture folder at the next start");
     }
     // The display: what an OK or Alt+Enter asked of it (`ApplyChangedOptions` 0x005E1370, core's
@@ -311,14 +317,14 @@ fn apply_options(frame: ApplyFrame) -> OptionsTold {
     // The sun's shadow maps' flag and level, from the changed options (`ApplyChangedOptions` 0x005E1370:
     // `EnableShadows` -> `ShadowMaps::SetEnabled` 0x00451800, then the level -> `SetGraphicsDetailLevel` 0x00458EB0).
     let mut next = *shadows;
-    next.0.apply_changed_options(&saved);
+    next.0.apply_changed_options(saved);
     if next != *shadows {
         *shadows = next;
     }
     // `g_creatureShowDistance`, written by `SetGraphicsDetailLevel` (0x00459042) for the level it applied (a new world,
     // a load, takes it again).
     let creature_show_distance = paragon_core::world::objects::scene::creature_show_distance(shadows.0.detail());
-    let detail = paragon_core::rendering::shadow_maps::graphics_detail_of(&saved);
+    let detail = paragon_core::rendering::shadow_maps::graphics_detail_of(saved);
     definitions.set_detail(detail, &mut commands);
     OptionsTold {
         difficulty,
@@ -326,7 +332,6 @@ fn apply_options(frame: ApplyFrame) -> OptionsTold {
         show_gore,
         loot_shimmer,
         creature_show_distance,
-        saved,
     }
 }
 

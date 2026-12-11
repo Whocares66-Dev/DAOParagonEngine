@@ -20,7 +20,8 @@ impl Loader<'_> {
         let Some(mut copy) = self.meshes.get(mesh).cloned() else {
             return mesh.clone();
         };
-        let Some(bevy::mesh::VertexAttributeValues::Float32x3(places)) = copy.attribute(Mesh::ATTRIBUTE_POSITION)
+        let Ok(Some(bevy::mesh::VertexAttributeValues::Float32x3(places))) =
+            copy.try_attribute_option(Mesh::ATTRIBUTE_POSITION)
         else {
             return mesh.clone();
         };
@@ -41,8 +42,8 @@ impl Loader<'_> {
         let Some(mut copy) = self.meshes.get(mesh).cloned() else {
             return mesh.clone();
         };
-        if let Some(bevy::mesh::VertexAttributeValues::Float32x4(weights)) =
-            copy.attribute_mut(Mesh::ATTRIBUTE_JOINT_WEIGHT)
+        if let Ok(Some(bevy::mesh::VertexAttributeValues::Float32x4(weights))) =
+            copy.try_attribute_mut_option(Mesh::ATTRIBUTE_JOINT_WEIGHT)
         {
             for w in weights.iter_mut() {
                 let sum = w[0] + w[1];
@@ -72,9 +73,12 @@ impl Loader<'_> {
         let Some(original) = self.meshes.get(mesh) else {
             return mesh.clone();
         };
-        if !original.contains_attribute(Mesh::ATTRIBUTE_JOINT_INDEX)
-            && !original.contains_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT)
-        {
+        let has_index = original.try_contains_attribute(Mesh::ATTRIBUTE_JOINT_INDEX);
+        let has_weight = original.try_contains_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT);
+        let (Ok(has_index), Ok(has_weight)) = (has_index, has_weight) else {
+            return mesh.clone();
+        };
+        if !has_index && !has_weight {
             self.cache.unskinned.insert(mesh.id(), mesh.clone());
             return mesh.clone();
         }
@@ -118,12 +122,13 @@ pub(crate) fn build_chunk(file: &paragon_assets::Mesh, chunk: u32, colours: bool
     if positions.is_empty() || indices.is_empty() {
         return None;
     }
+    let vertex_count = positions.len();
     let (low, high) = positions.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| {
         let p = Vec3::from_array(*p);
         (l.min(p), h.max(p))
     });
     let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions.clone())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
         .with_inserted_indices(Indices::U32(indices));
 
     let normals = directions(file, chunk, Usage::Normal);
@@ -154,7 +159,7 @@ pub(crate) fn build_chunk(file: &paragon_assets::Mesh, chunk: u32, colours: bool
         }
         // No tangent frame: any tangent at right angles to the normal, the flat normal map
         // making the choice not matter.
-        (normals, _) => (0..positions.len())
+        (normals, _) => (0..vertex_count)
             .map(|i| {
                 let n = normals.as_ref().map_or(Vec3::Z, |n| n[i]);
                 n.any_orthonormal_vector().extend(1.0).to_array()
@@ -200,11 +205,11 @@ pub(crate) fn build_chunk(file: &paragon_assets::Mesh, chunk: u32, colours: bool
     let light = uv(1).or_else(|| paint.clone());
     mesh.insert_attribute(
         Mesh::ATTRIBUTE_UV_0,
-        paint.unwrap_or_else(|| vec![[0.0, 0.0]; positions.len()]),
+        paint.unwrap_or_else(|| vec![[0.0, 0.0]; vertex_count]),
     );
     mesh.insert_attribute(
         Mesh::ATTRIBUTE_UV_1,
-        light.unwrap_or_else(|| vec![[0.0, 0.0]; positions.len()]),
+        light.unwrap_or_else(|| vec![[0.0, 0.0]; vertex_count]),
     );
     Some((mesh, low, high))
 }
@@ -221,7 +226,11 @@ pub(crate) fn build_chunk(file: &paragon_assets::Mesh, chunk: u32, colours: bool
 /// +0x16C (0x0057D6EB, 0x0057D702).
 pub fn apply_morph_vertices(places: &HashMap<String, Vec<[f32; 4]>>, node: &str, original: &Mesh) -> Option<Mesh> {
     let places = places.get(&node.to_ascii_lowercase()).filter(|p| !p.is_empty())?;
-    if original.count_vertices() != places.len() {
+    let vertex_count = match original.try_attribute_option(Mesh::ATTRIBUTE_POSITION) {
+        Ok(Some(values)) => values.len(),
+        _ => return None,
+    };
+    if vertex_count != places.len() {
         return None;
     }
     let _phase = paragon_assets::profile::phase("morph mesh copy");

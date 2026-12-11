@@ -574,25 +574,25 @@ fn prepare_light_halos_uniform(
     extracted: Res<ExtractedPracticalLights>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
+    pipelines: Res<LightHalosPipelines>,
     mut scratch: ResMut<LightHalosScratch>,
     views: Query<(&ViewTarget, &ExtractedView), With<GameFrameEffects>>,
 ) {
     scratch.active_count = 0;
-    if !light_halos_env_enabled() {
+    if !light_halos_env_enabled() || extracted.lights.is_empty() {
         scratch.half_res.release();
+        *pipelines.depth_cache.lock().unwrap() = None;
         return;
     }
     let Some((target, view)) = views.iter().next() else {
         scratch.half_res.release();
+        *pipelines.depth_cache.lock().unwrap() = None;
         return;
     };
     let desired_scratch = halo_scratch_extent(target.main_texture().size());
     scratch
         .half_res
         .sync(desired_scratch, |extent| create_scratch_target(&device, extent));
-    if extracted.lights.is_empty() {
-        return;
-    }
     let view_from_world = view.world_from_view.to_matrix().inverse();
     let uniform = build_light_halos_uniform(view.clip_from_view, view_from_world, &extracted.lights);
     scratch.active_count = uniform.params.x as u32;

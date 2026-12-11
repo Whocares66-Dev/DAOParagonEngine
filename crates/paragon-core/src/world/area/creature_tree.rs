@@ -105,11 +105,16 @@ struct TreeBuild {
 }
 
 #[derive(bevy_ecs::resource::Resource)]
-struct SceneCreaturesQuery(QueryState<(&'static ObjectId, &'static Object, &'static Place)>);
+struct SceneCreaturesQuery(
+    QueryState<
+        (&'static ObjectId, &'static Object, &'static Place),
+        bevy_ecs::query::With<crate::game::combat::CreatureData>,
+    >,
+);
 
 impl FromWorld for SceneCreaturesQuery {
     fn from_world(ecs: &mut bevy_ecs::world::World) -> Self {
-        Self(ecs.query())
+        Self(ecs.query_filtered())
     }
 }
 

@@ -41,6 +41,7 @@ pub(crate) fn remote_materials(
     let RemoteState {
         laid,
         wanted,
+        decals,
         descendants,
     } = &mut *state;
     // Whether any material of the owner takes a remote material's decal (`mml_tRMPDecal`, 0x004FF330): every character
@@ -117,18 +118,24 @@ pub(crate) fn remote_materials(
             continue;
         };
         let file = asset.remote_decal_file();
-        let decal = match picture_stats.load_image(
-            &install.0,
-            &mut images,
-            file,
-            true,
-            crate::render::state::Sampler::LINEAR_WRAP,
-        ) {
-            Ok(decal) => decal,
-            Err(e) => {
-                warn!("remote material decal {file}: {e}");
-                defaults.white.clone()
-            }
+        let decal = if let Some(cached) = decals.get(file) {
+            cached.clone()
+        } else {
+            let loaded = match picture_stats.load_image(
+                &install.0,
+                &mut images,
+                file,
+                true,
+                crate::render::state::Sampler::LINEAR_WRAP,
+            ) {
+                Ok(decal) => decal,
+                Err(e) => {
+                    warn!("remote material decal {file}: {e}");
+                    defaults.white.clone()
+                }
+            };
+            decals.insert(file.to_owned(), loaded.clone());
+            loaded
         };
         // The effect's own colour (RM.owner + 0x2D4) is taken as white, its default.
         let rmp = crate::render::material::character::provide_remote_material_params(Some(&remote), None);
@@ -181,6 +188,7 @@ pub(crate) fn remote_materials(
 pub(crate) struct RemoteState {
     laid: HashMap<Entity, Entity>,
     wanted: HashMap<Entity, ([Vec4; 2], Handle<Image>)>,
+    decals: HashMap<String, Handle<Image>>,
     descendants: VecDeque<Entity>,
 }
 

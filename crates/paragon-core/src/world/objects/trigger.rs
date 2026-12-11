@@ -33,7 +33,42 @@ pub struct Trigger {
 /// (`RefreshTriggerMembership` 0x006B2F70). The host gives the area's as it is entered, and a trigger of another area
 /// has none ([`World::set_trigger_outlines`](crate::world::World::set_trigger_outlines)).
 #[derive(Clone, Debug, PartialEq, bevy_ecs::component::Component)]
-pub struct TriggerOutline(pub Vec<Vec2>);
+pub struct TriggerOutline {
+    points: Vec<Vec2>,
+    bounds: [f32; 4],
+}
+
+impl TriggerOutline {
+    pub fn new(points: Vec<Vec2>) -> Self {
+        let mut min_x = f32::INFINITY;
+        let mut min_y = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        let mut max_y = f32::NEG_INFINITY;
+        for &p in &points {
+            min_x = min_x.min(p.x);
+            min_y = min_y.min(p.y);
+            max_x = max_x.max(p.x);
+            max_y = max_y.max(p.y);
+        }
+        Self {
+            points,
+            bounds: [min_x, min_y, max_x, max_y],
+        }
+    }
+
+    pub fn points(&self) -> &[Vec2] {
+        &self.points
+    }
+
+    /// O(1) AABB reject before the exact even-odd polygon test (`contains_point`).
+    pub fn contains_point(&self, point: Vec2) -> bool {
+        let [min_x, min_y, max_x, max_y] = self.bounds;
+        if point.x < min_x || point.x > max_x || point.y < min_y || point.y > max_y {
+            return false;
+        }
+        crate::world::interact::contains_point(point, &self.points)
+    }
+}
 
 /// The class `CCTrigger::Create` (0x0067A690) makes a trigger as, by the type an area's list or a save gives (the
 /// .are's Type, a save's SavegameAreaTriggerType 16112), with the fields that class adds where this port keeps them.
@@ -210,12 +245,12 @@ impl crate::world::World {
     /// The outline of a trigger the host walks ([`TriggerOutline`]): none for any other trigger, and for an id naming
     /// no object.
     pub fn trigger_outline(&self, id: u32) -> Option<&[Vec2]> {
-        self.part::<TriggerOutline>(id).map(|o| o.0.as_slice())
+        self.part::<TriggerOutline>(id).map(TriggerOutline::points)
     }
 
     /// The trigger of id `id` walked with `outline`; nothing for an id naming no object.
     pub fn insert_trigger_outline(&mut self, id: u32, outline: Vec<Vec2>) {
-        self.insert_part(id, TriggerOutline(outline));
+        self.insert_part(id, TriggerOutline::new(outline));
     }
 
     /// The triggers the host walks, each with its outline, in place of those it walked: the outlines of an area
@@ -551,5 +586,12 @@ mod tests {
         assert_eq!(regions_at(&w, c), [trig]);
         w.place_mut(c).unwrap().position = Vec3::new(1.5, 1.5, 0.0);
         assert!(regions_at(&w, c).is_empty());
+
+        // TriggerOutline::contains_point matches polygon containment with AABB rejection.
+        let outline = TriggerOutline::new(diamond);
+        assert!(outline.contains_point(Vec2::new(10.0, 1.0)));
+        assert!(!outline.contains_point(Vec2::new(11.8, 1.8)));
+        assert!(!outline.contains_point(Vec2::new(100.0, 100.0)));
+        assert!(!TriggerOutline::new(Vec::new()).contains_point(Vec2::ZERO));
     }
 }

@@ -378,7 +378,9 @@ impl Mixer {
                 .map(|s| s.offset(listener).length() / s.scale.max(f32::EPSILON));
             let held = first.paused
                 || first.limited
-                || self.paused_categories.contains(&first.spec.category)
+                || self
+                    .paused_categories
+                    .contains(first.pause_key.as_deref().unwrap_or(&first.spec.category))
                 || first
                     .parent_category
                     .is_some_and(|c| self.paused_categories.contains(c));

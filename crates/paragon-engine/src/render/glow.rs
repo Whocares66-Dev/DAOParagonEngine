@@ -394,6 +394,7 @@ fn draw(
     children: Query<&Children>,
     mut access: ParamSet<(
         &World,
+        Query<(), Added<PathMaterials>>,
         (
             Query<(&mut PathMaterials, Option<&mut GlowOwn>)>,
             ResMut<StaticInstances>,
@@ -410,15 +411,23 @@ fn draw(
     if !glow.key && glow.hover.is_none() && drag.is_empty() && aimed.is_empty() && glowing.is_empty() {
         return;
     }
+    let has_added_meshes = !access.p1().is_empty();
     let data = crate::scripting::install_data::InstallData::new(&install.0, None);
     let world = access.p0();
     let w = rules::rules(world);
     colours.extend(objects.iter().filter_map(|(entity, object, glowing)| {
         let colour = colour_of(w, &data, &glow, drag, aimed, object.id(world)?);
-        (colour != Vec3::ZERO || glowing.is_some()).then_some((entity, colour, glowing.map(|g| g.0)))
+        let prev = glowing.map(|g| g.0);
+        if !has_added_meshes && prev == Some(colour) {
+            return None;
+        }
+        (colour != Vec3::ZERO || prev.is_some()).then_some((entity, colour, prev))
     }));
+    if colours.is_empty() {
+        return;
+    }
 
-    let (mut meshes, mut instances, mut statics, mut characters) = access.p1();
+    let (mut meshes, mut instances, mut statics, mut characters) = access.p2();
     for (entity, colour, glowing) in colours.drain(..) {
         descendants.extend(children.get(entity).into_iter().flatten());
         while let Some(part) = descendants.pop_front() {

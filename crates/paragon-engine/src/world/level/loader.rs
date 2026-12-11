@@ -408,8 +408,32 @@ impl Loader<'_> {
     }
 
     /// One chunk of a mesh file as a Bevy mesh (positions, normals, tangents, both texture
-    /// coordinates), with its box.
+    /// coordinates), with its box. Static level geometry leaves `MAIN_WORLD` off so Bevy can release
+    /// CPU buffers after GPU upload.
     pub(super) fn chunk(&mut self, mesh_file: &str, chunk: &str, colours: bool) -> Option<(Handle<Mesh>, Vec3, Vec3)> {
+        self.chunk_with_usage(mesh_file, chunk, colours, false)
+    }
+
+    /// Like [`Self::chunk`], but retains `MAIN_WORLD` CPU vertex data on the cached mesh so later
+    /// frames (morphs, portrait sitters, redresses, `unskinned`/`two_bone`/`gore_coordinates`) can
+    /// read or clone its attributes without hitting `ExtractedToRenderWorld`.
+    pub(super) fn chunk_retained(
+        &mut self,
+        mesh_file: &str,
+        chunk: &str,
+        colours: bool,
+    ) -> Option<(Handle<Mesh>, Vec3, Vec3)> {
+        self.chunk_with_usage(mesh_file, chunk, colours, true)
+    }
+
+    fn chunk_with_usage(
+        &mut self,
+        mesh_file: &str,
+        chunk: &str,
+        colours: bool,
+        keep_main_world: bool,
+    ) -> Option<(Handle<Mesh>, Vec3, Vec3)> {
+        use bevy::asset::RenderAssetUsages;
         use bevy::platform::collections::hash_map::EntryRef;
 
         let file = ascii_lowercase(mesh_file);
@@ -422,9 +446,29 @@ impl Loader<'_> {
             missing,
             ..
         } = &mut *self.cache;
-        let entry = match chunks.entry_ref(&key) {
-            EntryRef::Occupied(entry) => return entry.get().clone(),
-            EntryRef::Vacant(entry) => entry,
+        let needs_rebuild = match chunks.entry_ref(&key) {
+            EntryRef::Occupied(entry) => {
+                if !keep_main_world {
+                    return entry.get().clone();
+                }
+                match entry.get() {
+                    Some((handle, low, high)) => {
+                        if let Some(existing) = self.meshes.get(handle)
+                            && existing.try_attribute(Mesh::ATTRIBUTE_POSITION).is_ok()
+                        {
+                            if !existing.asset_usage.contains(RenderAssetUsages::MAIN_WORLD)
+                                && let Some(mut mesh) = self.meshes.get_mut(handle)
+                            {
+                                mesh.asset_usage = RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD;
+                            }
+                            return Some((handle.clone(), *low, *high));
+                        }
+                        true
+                    }
+                    None => return None,
+                }
+            }
+            EntryRef::Vacant(_) => false,
         };
         let resource = if file.ends_with(".msh") {
             Cow::Borrowed(file.as_ref())
@@ -440,11 +484,18 @@ impl Loader<'_> {
                 .ok()
         });
         let built = mesh.as_deref().and_then(|mesh| {
-            let made = match prepared.chunks.remove(&key) {
-                Some(made) => made,
-                None => build_named_chunk(mesh, chunk, colours),
+            let made = if needs_rebuild {
+                build_named_chunk(mesh, chunk, colours)
+            } else {
+                match prepared.chunks.remove(&key) {
+                    Some(made) => made,
+                    None => build_named_chunk(mesh, chunk, colours),
+                }
             };
-            made.map(|(mesh, low, high)| {
+            made.map(|(mut mesh, low, high)| {
+                if keep_main_world {
+                    mesh.asset_usage = RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD;
+                }
                 let _phase = paragon_assets::profile::phase("meshes.add");
                 (self.meshes.add(mesh), low, high)
             })
@@ -452,7 +503,7 @@ impl Loader<'_> {
         if built.is_none() {
             missing.push(format!("{mesh_file}: chunk {chunk}"));
         }
-        entry.insert_with_key((key.0.to_owned(), key.1.to_owned(), colours), built.clone());
+        chunks.insert((key.0.to_owned(), key.1.to_owned(), colours), built.clone());
         built
     }
 }

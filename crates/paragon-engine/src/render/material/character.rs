@@ -35,7 +35,7 @@ pub const REMOTE_SECOND_W: f32 = 1.0;
 macro_rules! character_params {
     ($($(#[$doc:meta])* $field:ident: $ty:ty,)+) => {
         /// Character parameters and CPU-side point light inputs.
-        #[derive(Clone, Debug)]
+        #[derive(Clone, Debug, PartialEq)]
         pub struct DaoCharacterParams {
             $($(#[$doc])* pub $field: $ty,)+
             /// CPU inputs for callers that assign the original light registers directly.

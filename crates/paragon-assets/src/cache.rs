@@ -200,10 +200,10 @@ impl<K: Eq + Hash + Clone, V> LruCache<K, V> {
             self.bytes = self.bytes.saturating_sub(old.bytes);
         }
         self.bytes = self.bytes.saturating_add(bytes);
-        self.evict_if_needed();
+        self.evict_if_needed(bytes);
     }
 
-    fn evict_if_needed(&mut self) {
+    fn evict_if_needed(&mut self, keep_bytes: usize) {
         if self.entries.len() <= self.max_entries && self.bytes <= self.max_bytes {
             return;
         }
@@ -215,12 +215,15 @@ impl<K: Eq + Hash + Clone, V> LruCache<K, V> {
         let target_bytes = if self.max_bytes == usize::MAX {
             usize::MAX
         } else {
-            three_quarters(self.max_bytes)
+            three_quarters(self.max_bytes).max(keep_bytes)
         };
         let mut order: Vec<(u64, K)> = self.entries.iter().map(|(k, v)| (v.last_used, k.clone())).collect();
         order.sort_unstable_by_key(|(used, _)| *used);
         for (_, key) in order {
             if self.entries.len() <= target_entries && self.bytes <= target_bytes {
+                break;
+            }
+            if self.entries.len() <= 1 && self.bytes <= self.max_bytes {
                 break;
             }
             if let Some(removed) = self.entries.remove(&key) {
@@ -299,5 +302,16 @@ mod tests {
         assert_eq!(super::three_quarters(usize::MAX - 1), (usize::MAX / 4) * 3 + 1);
         assert_eq!(super::three_quarters(10), 7);
         assert_eq!(super::three_quarters(0), 0);
+    }
+
+    #[test]
+    fn large_entry_above_three_quarters_budget_is_not_self_evicted() {
+        let mut cache = LruCache::with_budget(usize::MAX, 1000);
+        cache.insert("small", 1, 300);
+        // Inserting an 850-byte entry (> 75% of 1000) evicts "small" but must retain "big".
+        cache.insert("big", 2, 850);
+        assert_eq!(cache.get(&"small"), None);
+        assert_eq!(cache.get(&"big"), Some(&2));
+        assert_eq!(cache.bytes(), 850);
     }
 }

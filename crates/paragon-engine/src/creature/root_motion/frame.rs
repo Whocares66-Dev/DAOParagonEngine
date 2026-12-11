@@ -153,11 +153,11 @@ pub(super) fn step_records(
         has_pose |= stepped.is_some();
         stepped_records.creatures.push((creature, stepped));
     }
-    // Deterministic sequential collision order independent of ECS archetype layout.
-    stepped_records
-        .creatures
-        .sort_unstable_by_key(|(c, _)| (c.object, c.entity));
     if has_pose {
+        // Deterministic sequential collision order independent of ECS archetype layout.
+        stepped_records
+            .creatures
+            .sort_unstable_by_key(|(c, _)| (c.object, c.entity));
         stepped_records.has_pose = true;
     }
     requests.clear();

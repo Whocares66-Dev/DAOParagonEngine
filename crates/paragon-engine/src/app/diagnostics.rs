@@ -30,6 +30,7 @@ pub(super) fn load_report(
         let sum = images
             .iter()
             .fold(0u64, |sum, (_, image)| sum.wrapping_add(picture_hash(image)));
+        picture_stats.record_reused_bakes = false;
         let (reused, sum) = std::mem::take(&mut picture_stats.reused_bakes)
             .into_iter()
             .filter_map(|id| images.get(id))

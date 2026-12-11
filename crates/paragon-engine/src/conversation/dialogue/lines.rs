@@ -253,6 +253,9 @@ fn voice_of_line(s: &mut VoiceScene, mut dialogue: Mut<Dialogue>, out: &mut Voic
         return None;
     }
     *s.was_playing = true;
+    if !dialogue.mode.has_line_to_voice() {
+        return None;
+    }
     let mode = &mut dialogue.mode;
     if !mode.take_line_to_voice() {
         return None;

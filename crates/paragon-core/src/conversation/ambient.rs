@@ -64,6 +64,11 @@ impl AmbientDialogs {
         &self.entries
     }
 
+    /// Whether any bark events are queued for the host to drain.
+    pub fn has_events(&self) -> bool {
+        !self.events.is_empty()
+    }
+
     pub fn entry(&self, owner: u32) -> Option<&BarkEntry> {
         self.entries.iter().find(|e| e.owner == owner)
     }

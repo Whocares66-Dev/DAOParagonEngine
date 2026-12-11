@@ -61,9 +61,12 @@ impl CharGenScreenshot {
         let Some(made) = &self.made else {
             return false;
         };
-        commands
-            .spawn(ReadbackOnce::texture(made.image.clone()))
-            .observe(move |event: On<ReadbackComplete>| write_surface(&event.data, &request.path));
+        commands.spawn(ReadbackOnce::texture(made.image.clone())).observe(
+            move |event: On<ReadbackComplete>, mut commands: Commands| {
+                write_surface(&event.data, &request.path);
+                commands.entity(event.entity).try_despawn();
+            },
+        );
         true
     }
 }

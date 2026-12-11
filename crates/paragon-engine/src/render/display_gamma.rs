@@ -93,10 +93,14 @@ impl Plugin for DisplayGammaPlugin {
 pub fn give_cameras_the_ramp(
     option: Res<GammaOption>,
     cameras: Query<(Entity, Option<&DisplayGamma>), With<PathCamera>>,
+    added_cameras: Query<(), Added<PathCamera>>,
     mut commands: Commands,
 ) {
+    if !option.is_changed() && added_cameras.is_empty() {
+        return;
+    }
+    let want = ((option.0 - 1.0).abs() > 1e-6 && option.0 > 0.0).then(|| DisplayGamma::of_gamma(option.0));
     for (camera, have) in &cameras {
-        let want = ((option.0 - 1.0).abs() > 1e-6 && option.0 > 0.0).then(|| DisplayGamma::of_gamma(option.0));
         match (want, have.copied()) {
             (Some(want), have) if have != Some(want) => {
                 commands.entity(camera).insert(want);

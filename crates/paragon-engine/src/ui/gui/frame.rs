@@ -206,11 +206,24 @@ pub(crate) fn interface_over_frame(
             }
         }
     }
+    let picture_size = over.picture.size();
+    let mut kept_run = Vec::new();
     for (_, layer) in over.buffers {
         match layer {
-            Layer::Replay(buffer) => ctx.add_command_buffer(buffer),
-            Layer::Kept { picture, .. } => over.blend.lay(ctx.command_encoder(), &over.picture, &picture),
+            Layer::Replay(buffer) => {
+                if !kept_run.is_empty() {
+                    over.blend
+                        .lay_many(ctx.command_encoder(), picture_size, cached_picture_view, &kept_run);
+                    kept_run.clear();
+                }
+                ctx.add_command_buffer(buffer);
+            }
+            Layer::Kept { picture, .. } => kept_run.push(picture),
         }
+    }
+    if !kept_run.is_empty() {
+        over.blend
+            .lay_many(ctx.command_encoder(), picture_size, cached_picture_view, &kept_run);
     }
     match encoding {
         FrameEncoding::SrgbBytes => {
