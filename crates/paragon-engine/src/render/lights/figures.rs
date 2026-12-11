@@ -1,9 +1,9 @@
 //! Per-Object light selection and material bindings.
 
-use super::{FigureLit, light_colour};
+use super::{FigureLit, figure_light_colour, light_colour};
 use crate::creature::figure::FigureOf;
 use crate::render::material::character::{CharacterLightData, CharacterLights, DaoCharacter};
-use crate::render::material::static_mesh::{DaoStatic, PointLight, SceneLight, StaticInstances};
+use crate::render::material::static_mesh::{DaoStatic, SceneLight, StaticInstances};
 use crate::render::render_path::{PathMaterials, Vanilla};
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::lights::{LevelLights, SceneLights};
@@ -303,7 +303,7 @@ pub(super) fn fill_figures(
     mut materials: ResMut<Assets<DaoCharacter>>,
     mut statics: ResMut<Assets<DaoStatic>>,
     mut instances: ResMut<StaticInstances>,
-    mut points: Local<Vec<PointLight>>,
+    mut points: Local<Vec<CharacterLightData>>,
 ) -> Vec<SceneLight> {
     let mut moving_lights = Vec::new();
     let (Some(lights), Ok(root)) = (lights, roots.single()) else {
@@ -348,13 +348,13 @@ pub(super) fn fill_figures(
 
         points.clear();
         let mut static_count = 0;
-        points.extend(scene.figure_points(body, subset).filter_map(|(_, light)| {
+        points.extend(scene.figure_points_ranked(body, subset).filter_map(|(_, light, role)| {
             let point = light.point()?;
             static_count += u32::from(point.is_static);
-            Some(PointLight {
-                position: root.transform_point(light.place.glam()),
-                reach: point.radius,
-                colour: light_colour(Vec4::from_array(light.colour()), point.flicker * point.intensity).truncate(),
+            let factor = point.flicker * point.intensity;
+            Some(CharacterLightData {
+                pos_reach: root.transform_point(light.place.glam()).extend(point.radius),
+                color: figure_light_colour(Vec4::from_array(light.colour()).truncate(), factor, role),
             })
         }));
         let mut static_slice = None;
@@ -382,7 +382,10 @@ pub(super) fn fill_figures(
                     let slice = *static_slice.get_or_insert_with(|| {
                         let offset = u32::try_from(moving_lights.len()).expect("figure light offset fits u32");
                         let count = u32::try_from(points.len()).expect("figure light count fits u32");
-                        moving_lights.extend(points.iter().copied().map(SceneLight::from));
+                        moving_lights.extend(points.iter().map(|light| SceneLight {
+                            pos_reach: light.pos_reach,
+                            color: light.color,
+                        }));
                         (offset, count)
                     });
                     instances.set_object_lighting(tag, slice, static_count, &irradiance);
@@ -425,7 +428,7 @@ fn fill_figure(
     materials: &mut ResMut<Assets<DaoCharacter>>,
     character_lights: Option<&mut CharacterLights>,
     handle: &Handle<DaoCharacter>,
-    points: &[PointLight],
+    points: &[CharacterLightData],
     sun_colour: Vec4,
     sun_direction: Vec4,
     irradiance: &[Vec4; 12],
@@ -440,14 +443,9 @@ fn fill_figure(
         || !points[..inline_count]
             .iter()
             .copied()
-            .map(CharacterLightData::from)
             .zip(params.light_position_reach.into_iter().zip(params.light_color))
             .all(|(light, (position, colour))| light.pos_reach == position && light.color == colour)
-        || !points[inline_count..]
-            .iter()
-            .copied()
-            .map(CharacterLightData::from)
-            .eq(params.extra_lights.iter().copied());
+        || &points[inline_count..] != params.extra_lights.as_slice();
     let uniforms_changed = ambient != params.ambient
         || params.dynamic_light != [Vec4::ZERO; 2]
         || sun_colour != params.sun_color
@@ -459,7 +457,7 @@ fn fill_figure(
             let params = &mut material.params;
             params.ambient = ambient;
             if points_changed {
-                params.set_lights(points);
+                params.set_character_lights(points);
             }
             params.dynamic_light = [Vec4::ZERO; 2];
             params.sun_color = sun_colour;
@@ -474,7 +472,7 @@ fn fill_figure(
         // material uniform block. Keep the material untracked on flicker updates so Bevy does not
         // rebuild its bind group unless `sync_character_lights` changes `light_slice`.
         if let Some(material) = materials.get_mut_untracked(handle) {
-            material.params.set_lights(points);
+            material.params.set_character_lights(points);
             if let Some(character_lights) = character_lights {
                 character_lights.mark_dirty();
             }

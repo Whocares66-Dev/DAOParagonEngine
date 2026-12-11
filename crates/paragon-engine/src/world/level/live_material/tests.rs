@@ -36,6 +36,7 @@ fn draw(
         lamps: lights
             .as_ref()
             .map_or_default(|lights| lights.scene.level_choice(body).lamps),
+        figure_roles: Vec::new(),
         ambient: Vec3::ZERO,
         probe: None,
         owner_prop: false,

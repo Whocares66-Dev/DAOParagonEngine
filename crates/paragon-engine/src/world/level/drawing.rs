@@ -193,6 +193,7 @@ fn object_lighting(lights: Option<&LevelLights>, at: Vec3, ambient: Vec3) -> Obj
     lights.map_or_else(
         || ObjectLighting {
             lamps: Vec::new(),
+            figure_roles: Vec::new(),
             ambient,
             probe: None,
             owner_prop: false,

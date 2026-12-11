@@ -23,7 +23,8 @@ impl From<PointLight> for CharacterLightData {
     fn from(light: PointLight) -> Self {
         Self {
             pos_reach: light.position.extend(light.reach),
-            color: light.colour.extend(1.0),
+            // `color.w = 0.0` selects base authored accumulation (portraits, stage rigs, top-3 static fills).
+            color: light.colour.extend(0.0),
         }
     }
 }
@@ -57,7 +58,22 @@ fn slice_bytes(start: u32, count: u32) -> [u8; SLICE_BYTES] {
 }
 
 impl DaoCharacterParams {
-    /// Gives the figure all of its point lights.
+    /// Gives the figure all of its pre-encoded point lights, preserving `color.w`
+    /// (`0.0` = base authored accumulation, `1.0` = direct linear HDR accumulation).
+    pub fn set_character_lights(&mut self, lights: &[CharacterLightData]) {
+        let inline_count = lights.len().min(self.light_position_reach.len());
+        self.light_position_reach.fill(Vec4::ZERO);
+        self.light_color.fill(Vec4::ZERO);
+        for (i, &light) in lights[..inline_count].iter().enumerate() {
+            self.light_position_reach[i] = light.pos_reach;
+            self.light_color[i] = light.color;
+        }
+        self.extra_lights.clear();
+        self.extra_lights.extend_from_slice(&lights[inline_count..]);
+        self.misc.z = lights.len() as f32;
+    }
+
+    /// Gives the figure all of its point lights as base authored lights (`color.w = 0.0`).
     pub fn set_lights(&mut self, lights: &[PointLight]) {
         let inline_count = lights.len().min(self.light_position_reach.len());
         self.light_position_reach.fill(Vec4::ZERO);
@@ -443,12 +459,45 @@ mod light_tests {
         let rows = (0..bytes.len()).map(row_at).collect::<Vec<_>>();
         for (row, light) in rows[many_slice[0] as usize..][..128].iter().zip(&inputs) {
             assert_eq!(row[..4], light.position.extend(light.reach).to_array());
-            assert_eq!(row[4..], light.colour.extend(1.0).to_array());
+            assert_eq!(row[4..], light.colour.extend(0.0).to_array());
         }
         assert_eq!(
             rows[few_slice[0] as usize..][..4],
             [[5.0, 0.0, 0.0, 10.0, 1.0, 1.0, 1.0, 1.0]; 4]
         );
+
+        // `set_character_lights` preserves `color.w` (0.0 base authored vs 1.0 linear extra)
+        // across inline and overflow slots in the GPU buffer.
+        let mixed: Vec<_> = (0..6)
+            .map(|i| CharacterLightData {
+                pos_reach: Vec4::new(i as f32, 1.0, 2.0, 8.0),
+                color: Vec4::new(0.5, 0.25, 0.1, if i < 3 { 0.0 } else { 1.0 }),
+            })
+            .collect();
+        app.world_mut()
+            .resource_mut::<Assets<DaoCharacter>>()
+            .get_mut(&many)
+            .unwrap()
+            .params
+            .set_character_lights(&mixed);
+        app.update();
+        let buffers = app.world().resource::<Assets<ShaderBuffer>>();
+        let mixed_slice = read_slice(buffers, many_slot);
+        assert_eq!(mixed_slice[1], 6);
+        let bytes = buffers
+            .get(&CHARACTER_LIGHTS)
+            .unwrap()
+            .cast_slice::<[u8; 32]>()
+            .unwrap();
+        let row_at = |i: usize| {
+            let chunks = bytes[i].as_chunks::<4>().0;
+            std::array::from_fn::<_, 8, _>(|component| f32::from_ne_bytes(chunks[component]))
+        };
+        for (idx, expected) in mixed.iter().enumerate() {
+            let row = row_at(mixed_slice[0] as usize + idx);
+            assert_eq!(row[..4], expected.pos_reach.to_array());
+            assert_eq!(row[4..], expected.color.to_array());
+        }
 
         // Changing light counts on `many` updates the GPU slice table without mutating `few`'s
         // material uniform slot, preventing 1-frame uniform/buffer desync flicker.

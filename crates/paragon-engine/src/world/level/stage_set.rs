@@ -212,6 +212,7 @@ pub(crate) fn spawn_stage_set(
                     let LevelChoice { lamps, probe, .. } = scene.level_choice(body);
                     let lighting = ObjectLighting {
                         lamps,
+                        figure_roles: Vec::new(),
                         // As the area's room meshes: no ambient (see there).
                         ambient: Vec3::ZERO,
                         probe,

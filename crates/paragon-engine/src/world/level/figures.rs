@@ -235,6 +235,7 @@ pub fn draw_sitters(
     });
     let lighting = ObjectLighting {
         lamps: Vec::new(),
+        figure_roles: Vec::new(),
         ambient: Vec3::ZERO,
         probe: Some(0),
         owner_prop: false,

@@ -1,12 +1,12 @@
 //! The materials of a figure's parts: the character shader's, the eye's, the tinted bakes and the hair's passes.
 
 use crate::convert;
-use crate::render::lights::uniform_rgba;
+use crate::render::lights::{figure_light_colour, uniform_rgba};
 use crate::render::material::{
-    character::{DaoCharacter, DaoCharacterParams, FaceMaps},
+    character::{CharacterLightData, DaoCharacter, DaoCharacterParams, FaceMaps},
     vector,
 };
-use crate::world::level::lights::{LevelLamp, ObjectLighting, draw_lamp};
+use crate::world::level::lights::{FigureLightRole, LevelLamp, ObjectLighting};
 use crate::world::level::loader::Loader;
 use crate::world::level::material_object::MaterialObject;
 use crate::world::level::model_tree::{MorphNodeParameters, MorphValue};
@@ -42,8 +42,28 @@ pub(super) fn tint_mask_uniforms(tint: [Vec4; 10]) -> [Vec4; 10] {
 }
 
 pub(super) fn set_character_lamps(params: &mut DaoCharacterParams, lamps: &[LevelLamp], lighting: &ObjectLighting) {
-    let points: Vec<_> = lighting.lamps.iter().map(|&i| draw_lamp(&lamps[i])).collect();
-    params.set_lights(&points);
+    let points: Vec<_> = lighting
+        .lamps
+        .iter()
+        .enumerate()
+        .map(|(slot, &i)| {
+            let lamp = &lamps[i];
+            let role = lighting
+                .figure_roles
+                .get(slot)
+                .copied()
+                .unwrap_or(if lamp.is_static && slot < 3 {
+                    FigureLightRole::BaseAuthored
+                } else {
+                    FigureLightRole::LinearExtra
+                });
+            CharacterLightData {
+                pos_reach: crate::world::level::bevy_space(lamp.at).extend(lamp.radius),
+                color: figure_light_colour(lamp.colour, 1.0, role),
+            }
+        })
+        .collect();
+    params.set_character_lights(&points);
 }
 
 impl Loader<'_> {

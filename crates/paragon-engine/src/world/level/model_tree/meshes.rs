@@ -25,6 +25,7 @@ pub(super) fn spawn_meshes(
     let shared_lighting = assembly.owner_flags.is_some() && owner_flags & OBJECT_CHARACTER != 0;
     let flagged = (lighting.owner_prop != owner_prop).then(|| ObjectLighting {
         lamps: lighting.lamps.clone(),
+        figure_roles: lighting.figure_roles.clone(),
         ambient: lighting.ambient,
         probe: lighting.probe,
         owner_prop,

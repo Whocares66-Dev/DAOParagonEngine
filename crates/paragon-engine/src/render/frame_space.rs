@@ -102,7 +102,9 @@ mod tests {
         assert!(hair.contains("srgb_to_linear_extended(vec3<f32>(packed.a, material.hair.x, 0.0))"));
         assert!(hair.contains("specular.x * (first * specular.y + second * highlight_of)"));
         let hair2 = crate::render::shader_fn_body(shader, "hair2");
-        assert!(hair2.contains("let irradiance = srgb_to_linear_extended(lit_authored + probe_ambient_authored(n));"));
+        assert!(
+            hair2.contains("let irradiance = max(srgb_to_linear_extended(lit_authored + probe_ambient_authored(n)) + lit_linear, vec3<f32>(0.0));")
+        );
         assert!(hair2.contains("var colour = colour_of * irradiance;"));
         assert!(!hair2.contains("material.hair.x") && !hair2.contains("packed.a"));
 

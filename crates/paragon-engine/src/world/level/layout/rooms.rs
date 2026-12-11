@@ -35,6 +35,7 @@ fn room_lighting(scene: &SceneLights, body: LevelBody, override_ambient: Option<
     let LevelChoice { lamps, probe, ambient } = scene.level_choice(body);
     ObjectLighting {
         lamps,
+        figure_roles: Vec::new(),
         // ChooseForLevel fills the ambient group only for the prop-class Object flag 0x10000.
         // The whole level's ambient list is scored without a room, distance or size test.
         ambient: if owner_prop {

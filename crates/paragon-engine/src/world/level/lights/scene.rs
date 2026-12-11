@@ -9,6 +9,17 @@ use paragon_core::rendering::lights::node::{Body, Domain, LightKind, RoomLights,
 use paragon_core::rendering::lights::state::{LightState, SunRegister};
 use paragon_core::rendering::lights::sun::SceneLayout;
 
+/// How a reaching figure-domain point light is accumulated in character/moving-object shaders.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FigureLightRole {
+    /// Vanilla top-3 reaching `FigureStatic` light (ranked by `(priority, version, score)`):
+    /// accumulated in authored root-irradiance space to match BioWare's authored rigs.
+    BaseAuthored,
+    /// Rank 4+ `FigureStatic` light or any `FigureDynamic` light: soft-compressed and accumulated
+    /// directly in working linear HDR so uncapped local fires and VFX never super-linearly blow out.
+    LinearExtra,
+}
+
 /// The scene's light manager for a level, and which of its lights each of the level's lamps, figure lamps and probes
 /// is, by the index the draw binds it by.
 pub(crate) struct SceneLights {
@@ -146,29 +157,77 @@ impl SceneLights {
     }
 
     /// All figure-domain point lights (`FigureStatic` and `FigureDynamic`, matching vanilla
+    /// `ChooseForMoving`) that reach the figure, in list order, tagged with whether each is in the
+    /// vanilla top-3 `FigureStatic` set (`BaseAuthored`, ranked by `ranks_before`) or an extra /
+    /// dynamic light (`LinearExtra`).
+    pub(crate) fn figure_points_ranked<'a>(
+        &'a self,
+        body: &'a Body,
+        subset: Option<&'a [i32]>,
+    ) -> impl Iterator<Item = (LightId, &'a SceneLight, FigureLightRole)> + 'a {
+        let mut top3: [Option<Candidate>; 3] = [None; 3];
+        for &id in self.manager.list(ListKind::FigureStatic) {
+            let Some(light) = self.manager.light(id) else {
+                continue;
+            };
+            let reaches = !light.occludable || subset.is_none_or(|ids| ids.contains(&light.id));
+            if !reaches {
+                continue;
+            }
+            let score = light.score(body, &self.rooms);
+            if score <= 0.0 {
+                continue;
+            }
+            let candidate = Candidate {
+                light: id,
+                priority: light.priority,
+                version: light.point().map_or(0, |point| point.version),
+                score,
+            };
+            if let Some(pos) = top3
+                .iter()
+                .position(|slot| slot.is_none_or(|other| ranks_before(&candidate, &other)))
+            {
+                top3[pos..].rotate_right(1);
+                top3[pos] = Some(candidate);
+            }
+        }
+        let base_ids = top3.map(|slot| slot.map(|c| c.light));
+
+        [(ListKind::FigureStatic, false), (ListKind::FigureDynamic, true)]
+            .into_iter()
+            .flat_map(move |(list, dynamic)| {
+                self.manager.list(list).iter().filter_map(move |&id| {
+                    let light = self.manager.light(id)?;
+                    let reaches = if dynamic {
+                        light.shown
+                    } else {
+                        !light.occludable || subset.is_none_or(|ids| ids.contains(&light.id))
+                    };
+                    if !reaches || light.score(body, &self.rooms) <= 0.0 {
+                        return None;
+                    }
+                    let role = if !dynamic && base_ids.contains(&Some(id)) {
+                        FigureLightRole::BaseAuthored
+                    } else {
+                        FigureLightRole::LinearExtra
+                    };
+                    Some((id, light, role))
+                })
+            })
+    }
+
+    /// All figure-domain point lights (`FigureStatic` and `FigureDynamic`, matching vanilla
     /// `ChooseForMoving`) that reach the figure, in list order. Apply room, range, visibility and
     /// subset tests before passing lights to the character material.
+    #[cfg(test)]
     pub(crate) fn figure_points<'a>(
         &'a self,
         body: &'a Body,
         subset: Option<&'a [i32]>,
     ) -> impl Iterator<Item = (LightId, &'a SceneLight)> + 'a {
-        [
-            (ListKind::FigureStatic, false),
-            (ListKind::FigureDynamic, true),
-        ]
-        .into_iter()
-        .flat_map(move |(list, dynamic)| {
-            self.manager.list(list).iter().filter_map(move |&id| {
-                let light = self.manager.light(id)?;
-                let reaches = if dynamic {
-                    light.shown
-                } else {
-                    !light.occludable || subset.is_none_or(|ids| ids.contains(&light.id))
-                };
-                (reaches && light.score(body, &self.rooms) > 0.0).then_some((id, light))
-            })
-        })
+        self.figure_points_ranked(body, subset)
+            .map(|(id, light, _)| (id, light))
     }
 
     /// At the lowest detail, DAO uses the second-ranked figure lamp as a directional fill
@@ -226,19 +285,28 @@ impl SceneLights {
             .map(|(id, _, _)| id)
     }
 
-    /// The figure layout lamps and probe a figure starts with before its mesh bounds are known.
-    pub(super) fn figure_choice(&self, at: Vec3, room: Option<i32>, fills_from: usize) -> (Vec<usize>, Option<usize>) {
+    /// The figure layout lamps (with base-vs-extra roles) and probe a figure starts with before its mesh bounds are known.
+    pub(super) fn figure_choice(
+        &self,
+        at: Vec3,
+        room: Option<i32>,
+        fills_from: usize,
+    ) -> (Vec<usize>, Vec<FigureLightRole>, Option<usize>) {
         let body = Body {
             centre: at.core(),
             radius: FIGURE_RADIUS,
             room,
         };
-        let lamps = self
-            .figure_points(&body, None)
-            .filter_map(|(id, _)| self.fill_ids.binary_search(&id).ok().map(|i| fills_from + i))
-            .collect();
+        let mut lamps = Vec::new();
+        let mut roles = Vec::new();
+        for (id, _, role) in self.figure_points_ranked(&body, None) {
+            if let Ok(i) = self.fill_ids.binary_search(&id) {
+                lamps.push(fills_from + i);
+                roles.push(role);
+            }
+        }
         let probe = self.figure_probe(&body).and_then(|id| self.probe_index(id));
-        (lamps, probe)
+        (lamps, roles, probe)
     }
 }
 

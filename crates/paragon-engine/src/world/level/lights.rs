@@ -15,7 +15,7 @@ pub(crate) use atmosphere::area_look_live;
 pub(super) use atmosphere::{area_look, scene_layout};
 pub(crate) use layout::{LevelLamp, LevelProbe};
 pub(super) use layout::{draw_lamp, light_subsets, room_lights};
-pub(crate) use scene::SceneLights;
+pub(crate) use scene::{FigureLightRole, SceneLights};
 pub(super) use scene::{LevelBody, LevelChoice, RoomsLights};
 
 use bevy::platform::collections::HashMap;
@@ -109,9 +109,10 @@ impl LevelLights {
     /// Figure lamp indices start at `fills_from` in the loader's lamps.
     pub(super) fn for_figure(&self, at: Vec3, ambient: Vec3, fills_from: usize) -> ObjectLighting {
         let room = crate::movement::ground::walk_scene().map(|g| g.room_at(at.to_array()));
-        let (lamps, probe) = self.scene.figure_choice(at, room, fills_from);
+        let (lamps, figure_roles, probe) = self.scene.figure_choice(at, room, fills_from);
         ObjectLighting {
             lamps,
+            figure_roles,
             ambient,
             probe,
             owner_prop: false,
@@ -132,6 +133,7 @@ impl LevelLights {
         });
         ObjectLighting {
             lamps,
+            figure_roles: Vec::new(),
             ambient,
             probe,
             owner_prop: false,
@@ -140,9 +142,11 @@ impl LevelLights {
 }
 
 /// A renderable's layout lamp indices, ambient colour and probe.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(super) struct ObjectLighting {
     pub(super) lamps: Vec<usize>,
+    /// Per-lamp base-vs-extra split for figure materials (`for_figure`); empty for static level meshes.
+    pub(super) figure_roles: Vec<FigureLightRole>,
     pub(super) ambient: Vec3,
     pub(super) probe: Option<usize>,
     /// The owner object's flag 0x10000 (ChooseLightsOf 0x004654E0 hands ChooseForLevel the ambient group only for an
@@ -195,13 +199,14 @@ mod lamp_tests {
             3,
         );
         let (lamps, fills_from) = lights.lamps_and_fills();
-        let (chosen, probe) = lights.scene.figure_choice(Vec3::ZERO, Some(1), fills_from);
+        let (chosen, figure_roles, probe) = lights.scene.figure_choice(Vec3::ZERO, Some(1), fills_from);
         assert!(
             chosen.iter().all(|&index| index >= fills_from),
             "level lamps must not be double-applied to figures: {chosen:?} (fills_from={fills_from})",
         );
         let lighting = super::ObjectLighting {
             lamps: chosen,
+            figure_roles,
             ambient: Vec3::ZERO,
             probe,
             owner_prop: false,
@@ -209,11 +214,20 @@ mod lamp_tests {
         let mut params = DaoCharacterParams::default();
         set_character_lamps(&mut params, &lamps, &lighting);
         assert_eq!(params.misc.z, 5.0);
+        // Top-3 FigureStatic lamps stay base-authored (`w == 0.0`); rank 4 static and dynamic are linear-extra (`w == 1.0`).
+        assert_eq!(params.light_color[0].w, 0.0);
+        assert_eq!(params.light_color[1].w, 0.0);
+        assert_eq!(params.light_color[2].w, 0.0);
+        assert_eq!(params.light_color[3].w, 1.0);
         assert_eq!(params.extra_lights.len(), 1);
         assert_eq!(params.extra_lights[0].pos_reach, Vec4::new(6.0, 0.0, 0.0, 10.0));
         assert_eq!(
             params.extra_lights[0].color,
-            super::draw_lamp(&lamps[fills_from + 5]).colour.extend(1.0)
+            crate::render::lights::figure_light_colour(
+                lamps[fills_from + 5].colour,
+                1.0,
+                super::FigureLightRole::LinearExtra,
+            )
         );
     }
 

@@ -458,7 +458,7 @@ fn visible_character_receives_all_reaching_figure_lights_and_clears_departed_lig
     assert_eq!(positions, [1.0, 2.0, 3.0, 4.0, 5.0, 7.0]);
     assert_eq!(
         params.extra_lights.last().unwrap().color,
-        light_colour(Vec3::splat(3.0).extend(1.0), 0.5),
+        figure_light_colour(Vec3::splat(3.0), 0.5, FigureLightRole::LinearExtra),
     );
 }
 
@@ -480,7 +480,10 @@ fn a_figures_registers_go_into_its_material() {
     let material = app.world().resource::<Assets<DaoCharacter>>().get(handle).unwrap();
     let params = &material.params;
     assert_eq!(params.light_position_reach[0], Vec4::new(1.0, 0.0, 0.0, 10.0));
-    assert_eq!(params.light_color[0].truncate(), uniform_rgb(Vec3::splat(3.0)));
+    assert_eq!(
+        params.light_color[0],
+        figure_light_colour(Vec3::splat(3.0), 1.0, FigureLightRole::BaseAuthored),
+    );
     assert_eq!(params.light_position_reach[1], Vec4::ZERO);
     assert!(params.irradiance.iter().all(|row| *row == Vec4::ZERO));
     assert_eq!(params.ambient.w, AMBIENT_W);
@@ -625,4 +628,290 @@ fn post_update_asset_mutating_sets_schedule_without_cycles() {
             .initialize(world)
             .expect("PostUpdate schedule must initialize cleanly without cycles");
     });
+}
+
+#[test]
+fn soft_compress_authored_is_identity_c1_monotonic_hue_preserving_and_bounded() {
+    for &(knee, ceiling) in &[
+        (FIGURE_BASE_KNEE, FIGURE_BASE_CEILING),
+        (FIGURE_EXTRA_KNEE, FIGURE_EXTRA_CEILING),
+    ] {
+        // Exact bit-for-bit identity at and below knee, including signed darkening lights.
+        for rgb in [
+            Vec3::ZERO,
+            Vec3::new(0.25, 0.5, 0.75),
+            Vec3::new(knee, knee * 0.5, -knee * 0.25),
+            Vec3::new(-knee, -0.2, 0.4),
+        ] {
+            let out = soft_compress_authored(rgb, knee, ceiling);
+            assert_eq!(out.to_array().map(f32::to_bits), rgb.to_array().map(f32::to_bits));
+        }
+
+        // C¹ continuity across knee: left and right slopes both equal 1.0.
+        let eps = 1e-4_f32;
+        let at_knee = soft_compress_authored(Vec3::new(knee, 0.0, 0.0), knee, ceiling).x;
+        let above = soft_compress_authored(Vec3::new(knee + eps, 0.0, 0.0), knee, ceiling).x;
+        let right_slope = (above - at_knee) / eps;
+        assert!(
+            (right_slope - 1.0).abs() < 1e-3,
+            "slope at knee {knee}->{ceiling}: {right_slope}"
+        );
+
+        // Strictly monotonic, hue-preserving, sign-preserving, and bounded strictly < ceiling.
+        let direction = Vec3::new(1.0, 0.375, 0.125);
+        let mut prev_peak = 0.0_f32;
+        for scale in [0.5, knee, knee + 0.2, 2.4, 10.8, 19.8, 1_000.0] {
+            let input = direction * scale;
+            let out = soft_compress_authored(input, knee, ceiling);
+            let peak = out.abs().max_element();
+            assert!(
+                peak > prev_peak,
+                "non-monotonic at scale {scale}: {peak} <= {prev_peak}"
+            );
+            assert!(peak < ceiling, "exceeded ceiling {ceiling} at scale {scale}: {peak}");
+            assert!((out.y / out.x - 0.375).abs() < 1e-6);
+            assert!((out.z / out.x - 0.125).abs() < 1e-6);
+            assert_eq!(soft_compress_authored(-input, knee, ceiling), -out);
+            prev_peak = peak;
+        }
+    }
+
+    let sanitized = soft_compress_authored(Vec3::new(f32::NAN, f32::INFINITY, 0.5), 0.8, 1.2);
+    assert_eq!(sanitized, Vec3::new(0.0, 0.0, 0.5));
+}
+
+#[test]
+fn chroma_preserving_linear_keeps_exact_authored_firelight_hue() {
+    assert_eq!(chroma_preserving_linear(Vec3::ZERO), Vec3::ZERO);
+    let unit_fire = Vec3::new(1.0, 0.375, 0.125);
+    assert_eq!(chroma_preserving_linear(unit_fire), unit_fire);
+
+    for scale in [0.25_f32, 0.5, 1.12, -0.6] {
+        let input = unit_fire * scale;
+        let out = chroma_preserving_linear(input);
+        let expected_peak = scale.abs().powf(WORKING_GAMMA).copysign(scale);
+        assert!((out.x - expected_peak).abs() < 1e-6, "scale {scale}: {out:?}");
+        assert!((out.y / out.x - 0.375).abs() < 1e-6);
+        assert!((out.z / out.x - 0.125).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn indoor_and_portrait_rigs_below_knee_remain_bit_for_bit_identical() {
+    let mut app = level();
+    let fills = vec![
+        LevelLamp {
+            colour: Vec3::new(1.25, 1.05, 0.85),
+            ..lamp(2.0)
+        },
+        LevelLamp {
+            colour: Vec3::new(0.35, 0.42, 0.55),
+            ..lamp(-2.5)
+        },
+        LevelLamp {
+            colour: Vec3::new(-0.30, -0.25, -0.20),
+            ..lamp(3.0)
+        },
+    ];
+    let expected: Vec<_> = fills.iter().map(|l| uniform_rgb(l.colour).extend(0.0)).collect();
+    app.insert_resource(LevelLights::of_fills(fills, 3));
+    let entity = figure(&mut app, ViewVisibility::VISIBLE);
+
+    frame(&mut app, 0.0);
+    let params = character_params(&app, entity);
+    assert_eq!(params.misc.z, 3.0);
+    for (slot, want) in expected.iter().enumerate() {
+        assert_eq!(
+            params.light_color[slot].to_array().map(f32::to_bits),
+            want.to_array().map(f32::to_bits),
+            "slot {slot} must be bit-for-bit identical"
+        );
+    }
+}
+
+#[test]
+fn ostagar_campfire_and_flaming_daggers_split_linear_without_blowout_or_pink_shift() {
+    let mut app = level();
+    // 3 huge r=10,000 Ostagar moonlight playerlights (version 0 -> vanilla top-3 BaseAuthored)
+    // + Duncan's campfire light_12320 (2.4, 0.9, 0.3) and ost000c bonfire light_13261 (19.8, 7.92, 2.2)
+    //   at version 1 (rank 4+ FigureStatic -> LinearExtra)
+    // + 2 Flaming Daggers (1.6, 0.6, 0.2) (FigureDynamic -> LinearExtra).
+    let moon_key = Vec3::new(0.35, 0.42, 0.60);
+    let moon_fill = Vec3::new(0.22, 0.28, 0.40);
+    let moon_rim = Vec3::new(0.15, 0.18, 0.25);
+    let campfire = Vec3::new(2.40, 0.90, 0.30);
+    let extreme_bonfire = Vec3::new(19.80, 7.92, 2.20);
+    let flaming_dagger = Vec3::new(1.60, 0.60, 0.20);
+
+    let fills = vec![
+        LevelLamp {
+            at: Vec3::new(50.0, 0.0, 50.0),
+            colour: moon_key,
+            radius: 10_000.0,
+            version: 0,
+            is_static: true,
+            room: None,
+            flicker: Flicker::default(),
+        },
+        LevelLamp {
+            at: Vec3::new(-50.0, 0.0, 50.0),
+            colour: moon_fill,
+            radius: 10_000.0,
+            version: 0,
+            is_static: true,
+            room: None,
+            flicker: Flicker::default(),
+        },
+        LevelLamp {
+            at: Vec3::new(0.0, 50.0, 50.0),
+            colour: moon_rim,
+            radius: 10_000.0,
+            version: 0,
+            is_static: true,
+            room: None,
+            flicker: Flicker::default(),
+        },
+        LevelLamp {
+            at: Vec3::new(2.0, 0.0, 0.0),
+            colour: campfire,
+            radius: 12.0,
+            version: 1,
+            is_static: true,
+            room: None,
+            flicker: Flicker::default(),
+        },
+        LevelLamp {
+            at: Vec3::new(-2.0, 0.0, 0.0),
+            colour: extreme_bonfire,
+            radius: 15.0,
+            version: 1,
+            is_static: true,
+            room: None,
+            flicker: Flicker::default(),
+        },
+        LevelLamp {
+            at: Vec3::new(0.5, 0.0, 0.0),
+            colour: flaming_dagger,
+            radius: 6.0,
+            version: 0,
+            is_static: false,
+            room: None,
+            flicker: Flicker::default(),
+        },
+        LevelLamp {
+            at: Vec3::new(-0.5, 0.0, 0.0),
+            colour: flaming_dagger,
+            radius: 6.0,
+            version: 0,
+            is_static: false,
+            room: None,
+            flicker: Flicker::default(),
+        },
+    ];
+    app.insert_resource(LevelLights::of_fills(fills, 3));
+    let entity = figure(&mut app, ViewVisibility::VISIBLE);
+
+    frame(&mut app, 0.0);
+    let params = character_params(&app, entity);
+    assert_eq!(params.misc.z, 7.0, "all 7 lights must still reach the character");
+
+    // Top-3 playerlights stay base-authored (`w == 0.0`) with exact bit-for-bit unchanged linear colours.
+    for (slot, authored) in [moon_key, moon_fill, moon_rim].iter().enumerate() {
+        assert_eq!(params.light_color[slot], uniform_rgb(*authored).extend(0.0));
+    }
+
+    // Rank 4+ campfire, extreme bonfire, and both Flaming Daggers are linear-extra (`w == 1.0`).
+    let campfire_gpu = params.light_color[3];
+    let bonfire_gpu = params.extra_lights[0].color;
+    let dagger1_gpu = params.extra_lights[1].color;
+    let dagger2_gpu = params.extra_lights[2].color;
+    for extra in [campfire_gpu, bonfire_gpu, dagger1_gpu, dagger2_gpu] {
+        assert_eq!(extra.w, 1.0);
+    }
+    assert!((campfire_gpu.y / campfire_gpu.x - 0.375).abs() < 1e-6);
+    assert!((campfire_gpu.z / campfire_gpu.x - 0.125).abs() < 1e-6);
+    assert!((bonfire_gpu.y / bonfire_gpu.x - 0.4).abs() < 1e-6);
+    assert!((bonfire_gpu.z / bonfire_gpu.x - (2.2 / 19.8)).abs() < 1e-6);
+    assert!(bonfire_gpu.x < FIGURE_EXTRA_CEILING.powf(WORKING_GAMMA));
+
+    // Simulate dao_character.wesl split-linear shading at Duncan's campfire + 2 Flaming Daggers:
+    // base moonlight stays in gamma-sum, extra fire + daggers add linearly in working HDR.
+    let to_authored = |c: Vec3| c.map(|v| v.abs().powf(1.0 / WORKING_GAMMA).copysign(v));
+    let ambient_authored = Vec3::new(0.10, 0.12, 0.16);
+    let diffuse_authored = 0.50 * to_authored(params.light_color[0].truncate())
+        + 0.35 * to_authored(params.light_color[1].truncate())
+        + 0.25 * to_authored(params.light_color[2].truncate());
+    let base_irradiance = srgb_to_linear_rgb((ambient_authored + diffuse_authored).max(Vec3::ZERO));
+    let duncan_irradiance = base_irradiance
+        + 0.35 * campfire_gpu.truncate()
+        + 0.20 * dagger1_gpu.truncate()
+        + 0.20 * dagger2_gpu.truncate();
+    assert!(
+        duncan_irradiance.x < 1.2,
+        "Duncan campfire + 2 flaming daggers must not blow out: {duncan_irradiance:?}"
+    );
+    assert!(
+        duncan_irradiance.x > duncan_irradiance.y && duncan_irradiance.y > duncan_irradiance.z,
+        "must preserve warm golden-orange firelight (R > G > B, zero pink shift): {duncan_irradiance:?}"
+    );
+
+    // Even standing beside ost000c's 19.8 bonfire, linear irradiance stays bounded and warm.
+    let ost000c_irradiance = base_irradiance + 0.50 * bonfire_gpu.truncate();
+    assert!(
+        ost000c_irradiance.x < 1.2,
+        "ost000c 19.8 bonfire as rank 4+ must stay bounded: {ost000c_irradiance:?}"
+    );
+    assert!(
+        ost000c_irradiance.x > ost000c_irradiance.y && ost000c_irradiance.y > ost000c_irradiance.z,
+        "ost000c bonfire must preserve warm hue: {ost000c_irradiance:?}"
+    );
+
+    // When a 19.8 bonfire IS selected in the top-3 base slots, base shoulder tames it < 2.2 authored.
+    let slot3_bonfire = figure_light_colour(extreme_bonfire, 1.0, FigureLightRole::BaseAuthored);
+    assert_eq!(slot3_bonfire.w, 0.0);
+    let slot3_authored = to_authored(slot3_bonfire.truncate());
+    assert!(
+        slot3_authored.x < FIGURE_BASE_CEILING && slot3_authored.x > 2.0,
+        "slot-3 extreme bonfire tamed into shoulder: {slot3_authored:?}"
+    );
+}
+
+#[test]
+fn figure_light_role_flip_updates_material_and_marks_character_lights_dirty() {
+    use crate::render::material::character::CharacterLights;
+
+    let mut app = level();
+    app.init_resource::<CharacterLights>();
+    // 4 static lamps: indices 0, 1, 2 are closer (top-3 BaseAuthored, w = 0.0);
+    // index 3 is further (rank 4 LinearExtra, w = 1.0).
+    let fills = vec![
+        LevelLamp {
+            colour: Vec3::splat(0.5),
+            ..lamp(1.0)
+        },
+        LevelLamp {
+            colour: Vec3::splat(0.5),
+            ..lamp(2.0)
+        },
+        LevelLamp {
+            colour: Vec3::splat(0.5),
+            ..lamp(3.0)
+        },
+        LevelLamp {
+            colour: Vec3::splat(0.5),
+            ..lamp(4.0)
+        },
+    ];
+    app.insert_resource(LevelLights::of_fills(fills, 3));
+    let entity = figure(&mut app, ViewVisibility::VISIBLE);
+
+    frame(&mut app, 0.0);
+    let params = character_params(&app, entity);
+    assert_eq!(params.light_color.map(|c| c.w), [0.0, 0.0, 0.0, 1.0]);
+
+    // Move the figure to x = 4.0 so lamp at 4.0 enters top-3 and lamp at 1.0 drops to rank 4.
+    app.world_mut().get_mut::<Transform>(entity).unwrap().translation.x = 4.0;
+    frame(&mut app, 0.0);
+    let params = character_params(&app, entity);
+    assert_eq!(params.light_color.map(|c| c.w), [1.0, 0.0, 0.0, 0.0]);
 }

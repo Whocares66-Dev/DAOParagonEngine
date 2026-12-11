@@ -199,6 +199,7 @@ pub fn spawn_level(
             .id();
         let lighting = ObjectLighting {
             lamps: Vec::new(),
+            figure_roles: Vec::new(),
             ambient: Vec3::ZERO,
             probe: None,
             owner_prop: false,
@@ -314,6 +315,7 @@ pub fn spawn_level(
         .map(|i| {
             loader.probe_cube(&ObjectLighting {
                 lamps: Vec::new(),
+                figure_roles: Vec::new(),
                 ambient: Vec3::ZERO,
                 probe: Some(i),
                 owner_prop: false,
