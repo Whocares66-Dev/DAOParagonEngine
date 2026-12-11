@@ -430,13 +430,14 @@ pub(super) fn update_camera(
             pan_left: input.inputs.is_down(NumberedInput::ControlCameraLeft),
             pan_right: input.inputs.is_down(NumberedInput::ControlCameraRight),
             cursor: ([x, y] != <[i32; 2]>::from(NO_CURSOR_POINT)).then_some([x, y]),
-            // The cursor against the client rectangle, in the window's physical pixels as the game's.
-            edge: input.pointer.position().zip(window).map(|(at, window)| {
-                (
-                    (at * window.scale_factor()).into(),
-                    window.physical_size().as_vec2().into(),
-                )
-            }),
+            // The cursor against the client rectangle in logical pixels so `EDGE_PIXELS` works identically on HiDPI
+            // displays (on 2x Retina, the rightmost logical cursor `width - 1` maps to `physical_width - 2`, which
+            // missed `edge_pan`'s `> max - EDGE_PIXELS - 1` check when scaled to physical pixels).
+            edge: input
+                .pointer
+                .position()
+                .zip(window)
+                .map(|(at, window)| (at.into(), [window.width(), window.height()])),
         },
         options: Options {
             sensitivity: input.options.sensitivity,
