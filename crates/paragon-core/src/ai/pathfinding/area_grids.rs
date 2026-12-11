@@ -20,6 +20,11 @@ use crate::random::Randoms;
 use crate::world::World;
 use crate::world::objects::walk_patch::PlaceableTypes;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Monotonic identity assigned to each [`AreaGrids`] instance so process-wide caches never confuse two worlds at the
+/// same numeric revision (e.g. both at revision 1 after a save load or new game).
+static NEXT_GRID_INSTANCE: AtomicU64 = AtomicU64::new(1);
 
 /// The clearance `Pathfinding::World::GetClearance` (0x00A46830) answers for an area with no grid, or one of no columns
 /// or rows: the `1.0f` it starts its answer with.
@@ -39,15 +44,29 @@ pub struct PathfinderMover {
 }
 
 /// The loaded area's walk grid and what the install says of the placeable types that stamp it.
-#[derive(Default, bevy_ecs::resource::Resource)]
+#[derive(bevy_ecs::resource::Resource)]
 pub struct AreaGrids {
     grid: Option<(u32, WalkGrid)>,
     /// The placeable types' patches and removal at death, as the host read them with the grid.
     types: Option<Arc<dyn PlaceableTypes>>,
+    /// Process-unique identity of this world's grid map.
+    instance_id: u64,
     /// How many times a stamp the grid's copies follow has been written.
     revision: u64,
     /// The pathfinder's mover as the last search left it.
     mover: PathfinderMover,
+}
+
+impl Default for AreaGrids {
+    fn default() -> Self {
+        Self {
+            grid: None,
+            types: None,
+            instance_id: NEXT_GRID_INSTANCE.fetch_add(1, Ordering::Relaxed),
+            revision: 0,
+            mover: PathfinderMover::default(),
+        }
+    }
 }
 
 impl std::fmt::Debug for AreaGrids {
@@ -89,6 +108,11 @@ impl AreaGrids {
     /// A stamp the grid's copies follow was written.
     pub(crate) fn changed(&mut self) {
         self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Process-unique identity of this [`AreaGrids`] instance.
+    pub fn instance_id(&self) -> u64 {
+        self.instance_id
     }
 
     /// The count of stamps the grid's copies follow: a reader that keeps a copy takes it again when this moves.

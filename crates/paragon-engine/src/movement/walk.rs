@@ -65,7 +65,6 @@ impl Plugin for WalkPlugin {
                         .after(crate::frame::WorldPassSet)
                         .before(crate::frame::ModeUpdateSet),
                     keep_current
-                        .in_set(crate::frame::WorldLiveSet)
                         .after(crate::frame::WorldPassSet)
                         .before(crate::frame::ModeUpdateSet),
                 ),
@@ -133,11 +132,9 @@ pub fn install_level_grid(
     let types = std::sync::Arc::new(paragon_data::placeable_types::InstallPlaceableTypes::new(
         install.clone(),
     ));
-    world.set_walk_grid(
-        area.unwrap_or(paragon_core::scripting::value::OBJECT_INVALID),
-        grid,
-        types,
-    );
+    let area_id = area.unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
+    world.set_walk_grid(area_id, grid, types);
+    sync_current(Some(world.area_grids()), Some(&ShownArea(area)));
 }
 
 fn grid_for_area<'w>(grids: &'w AreaGrids, shown: Option<&ShownArea>) -> Option<&'w WalkGrid> {
@@ -229,21 +226,82 @@ pub fn shown_grid_in(world: &World) -> Option<&WalkGrid> {
     grid_for_area(world.get_resource::<AreaGrids>()?, world.get_resource::<ShownArea>())
 }
 
+/// Key uniquely identifying a cached walk grid across world replacements, area switches, and stamp revisions.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct GridKey {
+    instance_id: u64,
+    revision: u64,
+    area: u32,
+}
+
 /// The walk grid of the area shown, for the script host and the readers of the layout's static cells (a `Data` is made
 /// in many places): the world's as it was when a placeable's, a trap's or an area effect's stamp last changed it.
-static CURRENT: RwLock<Option<(u64, Arc<WalkGrid>)>> = RwLock::new(None);
+static CURRENT: RwLock<Option<(GridKey, Arc<WalkGrid>)>> = RwLock::new(None);
 
 /// The walk grid of the area shown, where it has one.
 pub fn current() -> Option<Arc<WalkGrid>> {
     CURRENT.read().ok().and_then(|g| g.as_ref().map(|(_, g)| g.clone()))
 }
 
+/// Drops the process-wide cached walk grid (e.g. during level teardown).
+pub(crate) fn clear_current() {
+    if let Ok(mut current) = CURRENT.write() {
+        *current = None;
+    }
+}
+
+/// Synchronizes [`current`] with `grids` and `shown`, clearing the cache whenever no grid exists.
+pub(crate) fn sync_current(grids: Option<&AreaGrids>, shown: Option<&ShownArea>) {
+    let Some(grids) = grids else {
+        if CURRENT.read().ok().is_some_and(|c| c.is_some()) {
+            clear_current();
+        }
+        return;
+    };
+    let area = shown
+        .and_then(|s| s.0)
+        .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
+    let key = GridKey {
+        instance_id: grids.instance_id(),
+        revision: grids.revision(),
+        area,
+    };
+    let grid = grids.get(area);
+    if let Ok(current) = CURRENT.read() {
+        match (&*current, grid) {
+            (Some((k, _)), Some(_)) if *k == key => return,
+            (None, None) => return,
+            _ => {}
+        }
+    }
+    let Ok(mut current) = CURRENT.write() else { return };
+    match grid {
+        Some(grid) if current.as_ref().is_none_or(|(k, _)| *k != key) => {
+            *current = Some((key, Arc::new(grid.clone())));
+        }
+        Some(_) => {}
+        None => *current = None,
+    }
+}
+
+#[cfg(test)]
+static CURRENT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 pub(crate) fn with_test_grid<R>(grid: WalkGrid, body: impl FnOnce() -> R) -> R {
-    let previous = CURRENT
-        .write()
-        .ok()
-        .map(|mut slot| slot.replace((u64::MAX, Arc::new(grid))));
+    let _guard = CURRENT_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let previous = CURRENT.write().ok().map(|mut slot| {
+        slot.replace((
+            GridKey {
+                instance_id: u64::MAX,
+                revision: u64::MAX,
+                area: u32::MAX,
+            },
+            Arc::new(grid),
+        ))
+    });
     let out = body();
     if let (Some(previous), Ok(mut slot)) = (previous, CURRENT.write()) {
         *slot = previous;
@@ -251,29 +309,12 @@ pub(crate) fn with_test_grid<R>(grid: WalkGrid, body: impl FnOnce() -> R) -> R {
     out
 }
 
-/// [`current`] kept as the world's grid of the area shown is: copied when its revision moves (a grid read, a
-/// placeable's or a trap's or an area effect's stamp), cleared when there is none. A creature's stamp moves no
-/// revision: the copy is of the level's and the placeables' ground, which the safe-place searches read. Read over the
-/// rules (the grids are the world's).
+/// [`current`] kept as the world's grid of the area shown is: copied when its world identity, area, or revision moves
+/// (a grid read, a placeable's or a trap's or an area effect's stamp), and cleared when `AreaGrids` or the shown
+/// area's grid is absent. A creature's stamp moves no revision: the copy is of the level's and the placeables' ground,
+/// which the safe-place searches read. Read over the rules (the grids are the world's).
 fn keep_current(grids: Option<Res<AreaGrids>>, shown: Option<Res<ShownArea>>) {
-    let Some(grids) = grids else { return };
-    let revision = grids.revision();
-    let grid = grid_for_area(&grids, shown.as_deref());
-    if let Ok(current) = CURRENT.read() {
-        match (&*current, grid) {
-            (Some((r, _)), Some(_)) if *r == revision => return,
-            (None, None) => return,
-            _ => {}
-        }
-    }
-    let Ok(mut current) = CURRENT.write() else { return };
-    match grid {
-        Some(grid) if current.as_ref().is_none_or(|(r, _)| *r != revision) => {
-            *current = Some((revision, Arc::new(grid.clone())));
-        }
-        Some(_) => {}
-        None => *current = None,
-    }
+    sync_current(grids.as_deref(), shown.as_deref());
 }
 
 #[cfg(test)]
@@ -347,5 +388,79 @@ mod order_tests {
             tick_at < walk_at,
             "the in-the-way tick runs before the walk: {tick_at} against {walk_at}"
         );
+    }
+
+    struct NoPlaceableTypes;
+    impl paragon_core::world::objects::walk_patch::PlaceableTypes for NoPlaceableTypes {
+        fn walk_patches(
+            &self,
+            _appearance: i32,
+        ) -> Option<Arc<Vec<paragon_core::ai::pathfinding::patch_stamp::WalkPatch>>> {
+            None
+        }
+
+        fn removed_when_dead(&self, _appearance: i32) -> bool {
+            false
+        }
+    }
+
+    /// Two successive rules worlds can both have `AreaGrids::revision() == 1` with different walk grids.
+    /// `keep_current` must distinguish them by world-unique grid identity and clear the cache when
+    /// `AreaGrids` is absent.
+    #[test]
+    fn keep_current_distinguishes_equal_revision_worlds_and_clears_when_absent() {
+        let _guard = CURRENT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let saved = CURRENT.write().unwrap().take();
+
+        let area = 42u32;
+        let spot = paragon_core::math::Vec3::new(16.0, 16.0, 0.0);
+        let toward = paragon_core::math::Vec3::new(15.0, 15.0, 0.0);
+
+        let mut app_world = World::new();
+        let mut schedule = Schedule::new(Update);
+        schedule.add_systems(keep_current);
+
+        // World 1: all cells walkable (kind 1), revision 1.
+        let mut world1 = paragon_core::world::World::default();
+        let open_grid = crate::movement::walkgrid::tests::test_grid(vec![1; 64 * 64], 64);
+        world1.set_walk_grid(area, open_grid, Arc::new(NoPlaceableTypes));
+        assert_eq!(world1.area_grids().revision(), 1);
+        let id1 = world1.area_grids().instance_id();
+        crate::scripting::rules::rules_into(&mut app_world, world1);
+        app_world.insert_resource(ShownArea(Some(area)));
+        schedule.run(&mut app_world);
+
+        let grid1 = current().expect("world 1 grid cached");
+        assert_eq!(grid1.bytes[0], 1);
+        assert!(
+            crate::movement::follow::free_toward(&grid1, spot, toward).is_some(),
+            "world 1 open grid allows formation spot"
+        );
+
+        // World 2: brand-new rules world, ALL cells blocked (kind 8), ALSO at revision 1!
+        let mut world2 = paragon_core::world::World::default();
+        let blocked_grid = crate::movement::walkgrid::tests::test_grid(vec![8; 64 * 64], 64);
+        world2.set_walk_grid(area, blocked_grid, Arc::new(NoPlaceableTypes));
+        assert_eq!(world2.area_grids().revision(), 1);
+        let id2 = world2.area_grids().instance_id();
+        assert_ne!(id1, id2, "distinct worlds must have distinct AreaGrids identities");
+        crate::scripting::rules::unload_module(&mut app_world, world2);
+        schedule.run(&mut app_world);
+
+        let grid2 = current().expect("world 2 grid cached");
+        assert_eq!(grid2.bytes[0], 8);
+        assert!(
+            crate::movement::follow::free_toward(&grid2, spot, toward).is_none(),
+            "world 2 blocked grid must replace world 1's cached grid even at the same revision"
+        );
+
+        // World with no AreaGrids resource must clear the cached grid instead of keeping stale data.
+        app_world.remove_resource::<AreaGrids>();
+        schedule.run(&mut app_world);
+        assert!(current().is_none(), "absent AreaGrids must clear walk::current()");
+
+        *CURRENT.write().unwrap() = saved;
     }
 }

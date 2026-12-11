@@ -139,45 +139,58 @@ pub(super) fn sync_providers(
     *installed = true;
 }
 
+/// Bevy message writers for all bridged [`ModCoreEvents`] channels.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct CoreEventWriters<'w> {
+    cmd_ended: MessageWriter<'w, CommandEnded>,
+    cd_started: MessageWriter<'w, CooldownStarted>,
+    damage_dealt: MessageWriter<'w, DamageDealt>,
+    spell_cast: MessageWriter<'w, SpellCast>,
+    effect_applied: MessageWriter<'w, EffectApplied>,
+    effect_removed: MessageWriter<'w, EffectRemoved>,
+    creature_died: MessageWriter<'w, CreatureDied>,
+    game_loaded: MessageWriter<'w, GameLoaded>,
+}
+
+/// Drains [`ModCoreEvents`] before [`paragon_plugin::ModStage::PreWorldTick`].
+pub(super) fn drain_pre_tick_core_events(events: Option<ResMut<ModCoreEvents>>, writers: CoreEventWriters) {
+    drain_core_events(events, writers);
+}
+
+/// Drains [`ModCoreEvents`] after [`paragon_plugin::ModStage::WorldTick`] and before
+/// [`paragon_plugin::ModStage::PostWorldTick`].
+pub(super) fn drain_post_tick_core_events(events: Option<ResMut<ModCoreEvents>>, writers: CoreEventWriters) {
+    drain_core_events(events, writers);
+}
+
 /// Drains [`ModCoreEvents`] from `paragon-core` into typed Bevy messages for mods.
-#[expect(clippy::too_many_arguments, reason = "drains all core event channels in one system")]
-pub(super) fn drain_core_events(
-    events: Option<ResMut<ModCoreEvents>>,
-    mut cmd_ended: MessageWriter<CommandEnded>,
-    mut cd_started: MessageWriter<CooldownStarted>,
-    mut damage_dealt: MessageWriter<DamageDealt>,
-    mut spell_cast: MessageWriter<SpellCast>,
-    mut effect_applied: MessageWriter<EffectApplied>,
-    mut effect_removed: MessageWriter<EffectRemoved>,
-    mut creature_died: MessageWriter<CreatureDied>,
-    mut game_loaded: MessageWriter<GameLoaded>,
-) {
+fn drain_core_events(events: Option<ResMut<ModCoreEvents>>, mut writers: CoreEventWriters) {
     let Some(mut events) = events else {
         return;
     };
     for rec in events.take_command_ended() {
-        cmd_ended.write(CommandEnded::from(rec));
+        writers.cmd_ended.write(CommandEnded::from(rec));
     }
     for rec in events.take_cooldown_set() {
-        cd_started.write(CooldownStarted::from(rec));
+        writers.cd_started.write(CooldownStarted::from(rec));
     }
     for rec in events.take_damage_dealt() {
-        damage_dealt.write(DamageDealt::from(rec));
+        writers.damage_dealt.write(DamageDealt::from(rec));
     }
     for rec in events.take_spell_cast() {
-        spell_cast.write(SpellCast::from(rec));
+        writers.spell_cast.write(SpellCast::from(rec));
     }
     for rec in events.take_effect_applied() {
-        effect_applied.write(EffectApplied::from(rec));
+        writers.effect_applied.write(EffectApplied::from(rec));
     }
     for rec in events.take_effect_removed() {
-        effect_removed.write(EffectRemoved::from(rec));
+        writers.effect_removed.write(EffectRemoved::from(rec));
     }
     for rec in events.take_creature_died() {
-        creature_died.write(CreatureDied::from(rec));
+        writers.creature_died.write(CreatureDied::from(rec));
     }
     if events.take_game_loaded() {
-        game_loaded.write(GameLoaded);
+        writers.game_loaded.write(GameLoaded);
     }
 }
 

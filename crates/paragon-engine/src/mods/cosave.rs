@@ -29,6 +29,7 @@ pub(crate) fn encode_cosave(world: &World) -> Option<String> {
 }
 
 /// Begins a save capture cycle by clearing stale mod entries and raising [`ModSaveLifecycle::capturing`].
+#[cfg(any(feature = "remote", test))]
 pub(crate) fn begin_save_capture(world: &mut World) {
     if let Some(mut cosave) = world.get_resource_mut::<ModCoSave>() {
         cosave.clear();
@@ -82,6 +83,7 @@ impl SystemExecutor for CaptureOnlyExecutor {
 ///
 /// Direct remote saves use this so mod co-save payloads reflect live mod state rather than stale entries left over
 /// from a prior load or menu save.
+#[cfg(any(feature = "remote", test))]
 pub(crate) fn capture_cosave_now(world: &mut World) {
     begin_save_capture(world);
     run_capture_stage(world);

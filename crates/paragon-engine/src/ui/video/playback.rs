@@ -187,9 +187,9 @@ fn stop(commands: &mut Commands, done: Active) -> String {
         stream.cancelled.store(true, Ordering::Relaxed);
     }
     if let Some(sound) = done.sound {
-        commands.entity(sound).despawn();
+        commands.entity(sound).try_despawn();
     }
-    commands.entity(done.node).despawn();
+    commands.entity(done.node).try_despawn();
     done.request.name
 }
 

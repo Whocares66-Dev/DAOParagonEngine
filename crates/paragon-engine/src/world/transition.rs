@@ -376,7 +376,14 @@ fn advance_load_step(world: &mut World, job: &mut LoadJob, step: &mut LoadStep, 
                     name,
                     cosave_path,
                     loaded,
-                } => finish_save_load_job(world, *request_id, name, cosave_path.as_deref(), loaded.take(), prepared),
+                } => finish_save_load_job(
+                    world,
+                    *request_id,
+                    name,
+                    cosave_path.as_deref(),
+                    loaded.take(),
+                    prepared,
+                ),
                 LoadJob::NewGame => {}
             }
             StepOutcome::Finished
@@ -527,7 +534,11 @@ fn finish_save_load_job(
                 .is_some()
         });
         if !grid_installed {
-            fail(world, FAIL_LOAD_AREA, "playable area walk grid failed to install".into());
+            fail(
+                world,
+                FAIL_LOAD_AREA,
+                "playable area walk grid failed to install".into(),
+            );
             return;
         }
     }
@@ -720,13 +731,9 @@ fn despawn_matching<F: QueryFilter>(world: &mut World) {
 /// Tear down the current level and reset all per-area ECS caches and room state before spawning the next scene.
 pub(crate) fn despawn_level(world: &mut World) {
     despawn_matching::<With<LevelRoot>>(world);
-    despawn_matching::<
-        Or<(
-            With<Player>,
-            With<crate::world::level::Paperdoll>,
-            With<crate::movement::walk::grid_overlay::Overlay>,
-        )>,
-    >(world);
+    despawn_matching::<Or<(With<Player>, With<crate::movement::walk::grid_overlay::Overlay>)>>(world);
+    #[cfg(feature = "gui")]
+    despawn_matching::<With<crate::world::level::Paperdoll>>(world);
     let orphaned_effects: Vec<Entity> = {
         let mut query = world.query::<(Entity, &crate::render::vfx::playing::VisualEffect)>();
         query
@@ -740,6 +747,7 @@ pub(crate) fn despawn_level(world: &mut World) {
         }
     }
     crate::world::rooms::reset_area_rooms(world);
+    crate::movement::walk::clear_current();
     if let Some(mut orders) = world.get_resource_mut::<paragon_core::app::host_orders::HostOrders>() {
         orders.clear_hero_placement();
     }

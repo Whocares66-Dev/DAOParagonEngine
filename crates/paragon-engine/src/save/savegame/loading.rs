@@ -106,12 +106,14 @@ impl LoadTracker {
         }
     }
 
+    #[cfg(any(feature = "remote", test))]
     pub fn is_pending(&self) -> bool {
         self.current
             .as_ref()
             .is_some_and(|r| matches!(r.outcome, LoadOutcome::Queued | LoadOutcome::InProgress))
     }
 
+    #[cfg(any(feature = "remote", test))]
     pub fn latest(&self) -> Option<&LoadRecord> {
         self.current.as_ref().or(self.last.as_ref())
     }

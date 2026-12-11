@@ -58,6 +58,7 @@ pub fn save_own_with_screenshot(
 
 /// The running game saved as Paragon's own `.das` save into [`paragon_assets::save::own_characters_dir`], into
 /// `slot` (or the next free manual slot when `None`, always with create-only publication).
+#[cfg(feature = "remote")]
 pub fn save_own_slot(
     world: &mut World,
     slot: Option<&str>,

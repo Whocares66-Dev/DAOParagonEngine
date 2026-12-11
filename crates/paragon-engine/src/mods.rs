@@ -31,26 +31,27 @@ impl Plugin for ModsHostPlugin {
             )
             .add_systems(
                 Update,
-                (events::sync_providers, events::drain_core_events)
+                (events::sync_providers, events::drain_pre_tick_core_events)
                     .chain()
                     .after(ModStage::InputDispatch)
                     .before(ModStage::PreWorldTick),
             )
             .add_systems(
                 Update,
-                actions::flush_mod_actions
+                actions::flush_pre_tick_mod_actions
                     .after(ModStage::PreWorldTick)
                     .before(ModStage::WorldTick),
             )
             .add_systems(
                 Update,
-                (events::drain_core_events, events::emit_world_state_events)
+                (events::drain_post_tick_core_events, events::emit_world_state_events)
+                    .chain()
                     .after(ModStage::WorldTick)
                     .before(ModStage::PostWorldTick),
             )
             .add_systems(
                 Update,
-                actions::flush_mod_actions
+                actions::flush_post_tick_mod_actions
                     .after(ModStage::PostWorldTick)
                     .before(ModStage::ModeUpdate),
             )
@@ -80,59 +81,109 @@ impl Plugin for ModsHostPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paragon_core::world::World as RulesWorld;
+    use paragon_core::modding::ModCoreEvents;
     use paragon_core::world::state::timer::WorldClock;
-    use paragon_plugin::actions::ModActions;
+    use paragon_plugin::actions::{ModAction, ModActions};
+    use paragon_plugin::hooks::GameLoaded;
 
+    #[derive(Resource, Default)]
+    struct Trace(Vec<&'static str>);
+
+    /// Regression test for mod stage synchronization:
+    /// - Host core-event drains must run strictly BEFORE any mod system in `PreWorldTick` / `PostWorldTick`.
+    /// - Host `ModActions` flushes must run strictly AFTER the whole `PreWorldTick` / `PostWorldTick` stage
+    ///   and BEFORE the following stage (`WorldTick` / `ModeUpdate`), with no private barrier required on mods.
     #[test]
-    fn mod_actions_flush_after_producing_stage_and_before_next_stage() {
-        #[derive(Resource, Default)]
-        struct Observed {
-            world_tick_saw_paused: Option<bool>,
-            world_tick_queue_empty: Option<bool>,
-            mode_update_saw_paused: Option<bool>,
-            mode_update_queue_empty: Option<bool>,
-        }
-
+    fn mod_actions_and_core_events_sync_at_stage_boundaries() {
         let mut app = App::new();
-        RulesWorld::install(app.world_mut());
-        app.init_resource::<Observed>()
-            .init_resource::<Assets<Mesh>>()
-            .init_resource::<Assets<Image>>()
-            .init_resource::<Assets<StandardMaterial>>()
-            .init_resource::<GizmoConfigStore>()
-            .init_gizmo_group::<DefaultGizmoConfigGroup>()
-            .add_plugins(ModsHostPlugin)
-            .add_systems(
-                Update,
-                (
-                    (|mut actions: ResMut<ModActions>| {
-                        actions.set_paused(true, false);
-                    })
-                    .in_set(ModStage::PreWorldTick),
-                    (|clock: Res<WorldClock>, actions: Res<ModActions>, mut obs: ResMut<Observed>| {
-                        obs.world_tick_saw_paused = Some(clock.paused());
-                        obs.world_tick_queue_empty = Some(actions.is_empty());
-                    })
-                    .in_set(ModStage::WorldTick),
-                    (|mut actions: ResMut<ModActions>| {
-                        actions.set_paused(false, false);
-                    })
-                    .in_set(ModStage::PostWorldTick),
-                    (|clock: Res<WorldClock>, actions: Res<ModActions>, mut obs: ResMut<Observed>| {
-                        obs.mode_update_saw_paused = Some(clock.paused());
-                        obs.mode_update_queue_empty = Some(actions.is_empty());
-                    })
-                    .in_set(ModStage::ModeUpdate),
-                ),
-            );
+        app.add_plugins((
+            AssetPlugin::default(),
+            bevy::gizmos::GizmoPlugin,
+            crate::frame::FrameOrderPlugin,
+            ModsHostPlugin,
+        ))
+        .init_resource::<ButtonInput<MouseButton>>()
+        .init_asset::<Mesh>()
+        .init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>()
+        .init_asset::<Image>()
+        .init_asset::<StandardMaterial>();
+        paragon_core::world::World::install(app.world_mut());
+        app.init_resource::<Trace>();
 
-        app.world_mut().run_schedule(Update);
+        // Seed a core event before the frame (e.g. from `Last`) and register mod systems using ONLY public `ModStage`s.
+        app.world_mut().resource_mut::<ModCoreEvents>().mark_game_loaded();
 
-        let obs = app.world().resource::<Observed>();
-        assert_eq!(obs.world_tick_saw_paused, Some(true));
-        assert_eq!(obs.world_tick_queue_empty, Some(true));
-        assert_eq!(obs.mode_update_saw_paused, Some(false));
-        assert_eq!(obs.mode_update_queue_empty, Some(true));
+        app.add_systems(
+            Update,
+            (
+                // PreWorldTick mod system: observes pre-drained GameLoaded and queues pause before WorldTick.
+                (|mut loaded: MessageReader<GameLoaded>, mut actions: ResMut<ModActions>, mut trace: ResMut<Trace>| {
+                    if loaded.read().next().is_some() {
+                        trace.0.push("pre_saw_loaded");
+                    }
+                    actions.push(ModAction::SetPaused {
+                        paused: true,
+                        by_player: false,
+                    });
+                    trace.0.push("pre_queued_pause");
+                })
+                .in_set(ModStage::PreWorldTick),
+                // WorldTick: must see the pause already flushed, and emits a new core event for PostWorldTick.
+                (|clock: Res<WorldClock>,
+                  actions: Res<ModActions>,
+                  mut events: ResMut<ModCoreEvents>,
+                  mut trace: ResMut<Trace>| {
+                    assert!(
+                        actions.is_empty(),
+                        "PreWorldTick actions must be flushed before WorldTick"
+                    );
+                    assert!(
+                        clock.paused(),
+                        "PreWorldTick SetPaused(true) must apply before WorldTick"
+                    );
+                    trace.0.push("world_tick_saw_pause");
+                    events.mark_game_loaded();
+                })
+                .in_set(ModStage::WorldTick),
+                // PostWorldTick mod system: observes WorldTick's event and queues unpause before ModeUpdate.
+                (|mut loaded: MessageReader<GameLoaded>, mut actions: ResMut<ModActions>, mut trace: ResMut<Trace>| {
+                    if loaded.read().next().is_some() {
+                        trace.0.push("post_saw_loaded");
+                    }
+                    actions.push(ModAction::SetPaused {
+                        paused: false,
+                        by_player: false,
+                    });
+                    trace.0.push("post_queued_unpause");
+                })
+                .in_set(ModStage::PostWorldTick),
+                // ModeUpdate: must see the unpause already flushed.
+                (|clock: Res<WorldClock>, actions: Res<ModActions>, mut trace: ResMut<Trace>| {
+                    assert!(
+                        actions.is_empty(),
+                        "PostWorldTick actions must be flushed before ModeUpdate"
+                    );
+                    assert!(
+                        !clock.paused(),
+                        "PostWorldTick SetPaused(false) must apply before ModeUpdate"
+                    );
+                    trace.0.push("mode_update_saw_unpause");
+                })
+                .in_set(ModStage::ModeUpdate),
+            ),
+        );
+
+        app.update();
+        assert_eq!(
+            app.world().resource::<Trace>().0,
+            vec![
+                "pre_saw_loaded",
+                "pre_queued_pause",
+                "world_tick_saw_pause",
+                "post_saw_loaded",
+                "post_queued_unpause",
+                "mode_update_saw_unpause",
+            ]
+        );
     }
 }

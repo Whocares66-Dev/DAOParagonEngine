@@ -99,6 +99,8 @@ fn area_map(install: &paragon_assets::Index, layout: &str, resref: &str) -> Opti
 pub struct Fog {
     tag: String,
     layout: String,
+    /// Generation of [`rules::RulesReplaced`] the cached [`Self::grid`] belongs to.
+    rules_generation: u32,
     grid: Option<Grid>,
     /// Counts the grid's changes (and its being made anew), which the mask is painted again for.
     version: u64,
@@ -109,6 +111,63 @@ pub struct Fog {
     brush: Option<Option<(Vec<u8>, usize, usize)>>,
     /// The map's picture, decoded once for the texture it was read for.
     picture: Option<(String, Option<Image>)>,
+}
+
+impl Fog {
+    /// Drops cached exploration state when the rules world has been replaced (save load, new game,
+    /// or character switch), so an earlier save in the same area never inherits later exploration.
+    fn sync_rules_generation(&mut self, rules_generation: u32) {
+        if self.rules_generation != rules_generation {
+            self.grid = None;
+            self.tag.clear();
+            self.layout.clear();
+            self.rules_generation = rules_generation;
+            self.version += 1;
+        }
+    }
+
+    /// Ensures the cached explored grid belongs to `(tag, layout)` and records
+    /// any newly revealed or visited cells into `told`. Call [`Self::sync_rules_generation`]
+    /// first whenever `RulesReplaced` may have advanced.
+    fn update_area(
+        &mut self,
+        world: &paragon_core::world::World,
+        tag: &str,
+        layout: &str,
+        map: &AreaMap,
+        saved: impl Fn(&str) -> Option<Vec<u8>>,
+        told: &mut MapViewTold,
+    ) {
+        if !tag.is_empty()
+            && (self.tag != tag || self.layout != layout || self.grid.is_none() && !map.texture.is_empty())
+        {
+            self.grid = Grid::of_area(world, saved, tag, map);
+            tag.clone_into(&mut self.tag);
+            layout.clone_into(&mut self.layout);
+            self.version += 1;
+        }
+        let area = world.place(world.hero()).map(|h| h.area);
+        if let Some(grid) = self.grid.as_mut() {
+            // Only the controlled creature marks, and only its own area's map (core's `marking_place`).
+            let place = area.and_then(|a| paragon_core::gui::panels::fog::marking_place(world, a));
+            // RevealCurrentMap (0x00665030) asked for the area: every byte of its grid 0xFF. The ask is taken by
+            // [`world_map_view`].
+            let revealed = area.filter(|a| world.interface().revealed_maps.contains(a));
+            if revealed.is_some() {
+                told.revealed = revealed;
+                grid.set_all(true);
+            }
+            // The cell the creature stands in as the area becomes the current one, and as it changes: kept by
+            // [`world_map_view`].
+            if revealed.is_some()
+                || place.is_some_and(|(x, y)| grid.mark_position(x, y))
+                || !world.interface().explored.contains_key(tag) && grid.any()
+            {
+                told.explored = Some((tag.to_owned(), grid.bytes().to_vec()));
+                self.version += 1;
+            }
+        }
+    }
 }
 
 /// What the batch builder keeps between frames.
@@ -157,6 +216,8 @@ pub fn map_view(
     (camera, time, mut batch): (Option<Res<crate::camera::GameCamera>>, Res<Time<Real>>, Local<Batch>),
 ) -> MapViewTold {
     let settings = crate::settings::Settings::in_world(world);
+    let rules_generation = world.get_resource::<rules::RulesReplaced>().map_or(0, |r| r.0);
+    fog.sync_rules_generation(rules_generation);
     let world = rules::rules(world);
     let mut told = MapViewTold::default();
     let (screens_up, map_up, front_end, plot_assist, plot_assist_level) = {
@@ -192,35 +253,10 @@ pub fn map_view(
     let map = cache.as_ref().and_then(|(_, _, m)| m.as_ref()).unwrap_or(&empty_map);
     // The fog: the grid of the player's area, the cell of the controlled creature marked as it changes (0x007C9D20).
     let tag = hero_area.map_or_default(|a| a.tag.to_ascii_lowercase());
-    if !tag.is_empty() && (fog.tag != tag || fog.layout != layout || fog.grid.is_none() && !map.texture.is_empty()) {
-        // The save tree's record of an area is what it kept before this session.
-        let saved = |tag: &str| saves.as_deref().and_then(|t| t.area(tag)).map(|a| a.explored);
-        fog.grid = Grid::of_area(world, saved, &tag, map);
-        fog.tag = tag.clone();
-        layout.clone_into(&mut fog.layout);
-        fog.version += 1;
-    }
     let area = hero.map(|h| h.area);
-    if let Some(grid) = fog.grid.as_mut() {
-        // Only the controlled creature marks, and only its own area's map (core's `marking_place`).
-        let place = area.and_then(|a| paragon_core::gui::panels::fog::marking_place(world, a));
-        // RevealCurrentMap (0x00665030) asked for the area: every byte of its grid 0xFF. The ask is taken by
-        // [`world_map_view`].
-        let revealed = area.filter(|a| world.interface().revealed_maps.contains(a));
-        if revealed.is_some() {
-            told.revealed = revealed;
-            grid.set_all(true);
-        }
-        // The cell the creature stands in as the area becomes the current one, and as it changes: kept by
-        // [`world_map_view`].
-        if revealed.is_some()
-            || place.is_some_and(|(x, y)| grid.mark_position(x, y))
-            || !world.interface().explored.contains_key(&tag) && grid.any()
-        {
-            told.explored = Some((tag.clone(), grid.bytes().to_vec()));
-            fog.version += 1;
-        }
-    }
+    // The save tree's record of an area is what it kept before this session.
+    let saved = |tag: &str| saves.as_deref().and_then(|t| t.area(tag)).map(|a| a.explored);
+    fog.update_area(world, &tag, layout, map, saved, &mut told);
     let mut fogged = fog.fogged;
     // The mask, painted again while the full map is up and what it is made of has changed (the exe does it at each
     // update).
@@ -655,5 +691,86 @@ pub fn script_open(
         if t.front_end == 2 && t.up(Screen::WorldMap) {
             t.full_screens.hide_and_unstack(Screen::WorldMap);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paragon_core::math::Vec3 as CoreVec3;
+    use paragon_core::world::state::object::ObjectType;
+
+    fn world_with_hero_at(area_tag: &str, x: f32, y: f32) -> paragon_core::world::World {
+        let mut w = paragon_core::world::World::default();
+        let area = w.add(ObjectType::Area, area_tag, area_tag, w.module(), CoreVec3::ZERO);
+        let hero = w.hero();
+        w.put_in_area(hero, area);
+        w.place_mut(hero).unwrap().position = CoreVec3::new(x, y, 0.0);
+        paragon_core::game::party::selection::restore_selected(&mut w, hero, hero);
+        w
+    }
+
+    /// Reloading an earlier save in the same area and layout replaces the rules world (`RulesReplaced`);
+    /// cached fog cells from the later session must not leak into the newly loaded world's `Interface.explored`.
+    #[test]
+    fn reloading_same_area_save_does_not_leak_previous_session_fog() {
+        let map = AreaMap {
+            texture: "ost100d_mmap".into(),
+            left: 0.0,
+            bottom: 0.0,
+            right: 64.0,
+            top: 64.0,
+            width: 1.0,
+            height: 1.0,
+            pixels: (256.0, 256.0),
+            ..AreaMap::default()
+        };
+        let mut app_world = World::new();
+        let mut fog = Fog::default();
+
+        // Session 1: explore a distant branch at (50, 50) in area "ost100ar" / layout "ost100d".
+        let session1 = world_with_hero_at("ost100ar", 50.0, 50.0);
+        rules::rules_into(&mut app_world, session1);
+        let gen1 = app_world.resource::<rules::RulesReplaced>().0;
+        let mut told1 = MapViewTold::default();
+        fog.sync_rules_generation(gen1);
+        fog.update_area(
+            rules::rules(&app_world),
+            "ost100ar",
+            "ost100d",
+            &map,
+            |_| None,
+            &mut told1,
+        );
+        let (_, explored1) = told1.explored.expect("session 1 marked (50, 50)");
+        let mut expected1 = Grid::new(map.left, map.bottom, map.right, map.top);
+        assert!(expected1.mark_position(50.0, 50.0));
+        assert_eq!(explored1, expected1.bytes());
+
+        // Reload an earlier save in the EXACT SAME area & layout, where hero is back at (4, 4) with empty explored map.
+        let earlier_save = world_with_hero_at("ost100ar", 4.0, 4.0);
+        rules::unload_module(&mut app_world, earlier_save);
+        let gen2 = app_world.resource::<rules::RulesReplaced>().0;
+        assert_ne!(gen1, gen2, "unload_module must bump RulesReplaced");
+
+        let mut told2 = MapViewTold::default();
+        fog.sync_rules_generation(gen2);
+        fog.update_area(
+            rules::rules(&app_world),
+            "ost100ar",
+            "ost100d",
+            &map,
+            |_| None,
+            &mut told2,
+        );
+        let (_, explored2) = told2.explored.expect("reloaded save marked hero's fresh cell (4, 4)");
+        let mut expected2 = Grid::new(map.left, map.bottom, map.right, map.top);
+        assert!(expected2.mark_position(4.0, 4.0));
+        assert_eq!(
+            explored2,
+            expected2.bytes(),
+            "reloaded same-area save must contain only its own explored cells, with zero leak from the later session"
+        );
+        assert_ne!(explored2, explored1);
     }
 }

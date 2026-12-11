@@ -169,7 +169,7 @@ impl Plugin for DaoMaterialPlugin {
         // `AssetEventSystems` flushes `AssetEvent<ShaderBuffer>` and `AssetEvent<DaoStatic>` /
         // `AssetEvent<DaoCharacter>`, so materials whose textures are already GPU-cached never draw
         // Frame 1 against the previous level's smaller storage buffers (which caused Apple Silicon Metal
-        // MMU page faults and permanent device blacklisting on Resume).
+        // MMU page faults and permanent device blacklisting on Resume / level transitions).
         .add_systems(
             PostUpdate,
             (

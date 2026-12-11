@@ -15,8 +15,18 @@ use paragon_plugin::actions::{ModAction, ModActions};
 
 use crate::scripting::rules;
 
-/// Flushes all pending [`ModAction`]s queued by mods during this stage.
-pub(super) fn flush_mod_actions(world: &mut World) {
+/// Flushes all pending [`ModAction`]s queued during [`paragon_plugin::ModStage::PreWorldTick`].
+pub(super) fn flush_pre_tick_mod_actions(world: &mut World) {
+    flush_mod_actions(world);
+}
+
+/// Flushes all pending [`ModAction`]s queued during [`paragon_plugin::ModStage::PostWorldTick`].
+pub(super) fn flush_post_tick_mod_actions(world: &mut World) {
+    flush_mod_actions(world);
+}
+
+/// Flushes all pending [`ModAction`]s queued by mods during the preceding stage.
+fn flush_mod_actions(world: &mut World) {
     let actions: Vec<ModAction> = {
         let Some(mut queue) = world.get_resource_mut::<ModActions>() else {
             return;
