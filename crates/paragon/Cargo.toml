@@ -1,6 +1,6 @@
 [package]
 name = "paragon"
-description = "Paragon launcher binary wiring paragon-engine with built-in mods"
+description = "Paragon launcher binary running paragon-engine"
 edition.workspace = true
 license.workspace = true
 version.workspace = true
@@ -12,15 +12,13 @@ default = ["gui"]
 # The remote control server (issue #16): listening only when PARAGON_REMOTE is set.
 remote = ["paragon-engine/remote"]
 # The game's own Flash interface on Ruffle (issue #19).
-gui = ["paragon-engine/gui", "turn-based/gui"]
+gui = ["paragon-engine/gui"]
 # Emit Bevy tracing spans for per-system CPU profiling (with PARAGON_TRACE_SPANS=1).
 trace = ["paragon-engine/trace"]
 
 [dependencies]
 bevy.workspace = true
 paragon-engine = { workspace = true, default-features = false }
-photo-cam = { workspace = true, default-features = false }
-turn-based = { workspace = true, default-features = false }
 
 [lints]
 workspace = true
