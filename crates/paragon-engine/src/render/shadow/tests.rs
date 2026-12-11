@@ -1,4 +1,7 @@
-use super::fitting::{MIN_SUN_ELEVATION_RAD, frustum_bounding_sphere, light_frame, stable_cascade};
+use super::fitting::{
+    MAX_UP_SUN_PULLBACK, MIN_SUN_ELEVATION_RAD, MIN_UP_SUN_PULLBACK, frustum_bounding_sphere, light_frame,
+    stable_cascade, up_sun_pullback,
+};
 use super::*;
 use crate::render::material::static_mesh::DaoStaticParams;
 use crate::render::state::Draw;
@@ -31,7 +34,7 @@ fn static_material(variant: f32, opacity: f32, state: Draw) -> DaoStatic {
 }
 
 #[test]
-fn unified_shadow_maps_use_four_2048_cascades_and_respect_detail_zero() {
+fn unified_shadow_maps_use_three_2048_cascades_and_respect_detail_zero() {
     let mut app = App::new();
     app.insert_resource(Quality(ShadowMaps::default()))
         .insert_resource(DirectionalLightShadowMap { size: SIDE })
@@ -57,7 +60,7 @@ fn unified_shadow_maps_use_four_2048_cascades_and_respect_detail_zero() {
     assert!(!app.world().get::<DirectionalLight>(sun).unwrap().shadow_maps_enabled);
     assert_eq!(app.world().resource::<DirectionalLightShadowMap>().size, SIDE);
 
-    // Re-enabling at any non-zero detail restores the full 4-cascade 2048 configuration.
+    // Re-enabling at any non-zero detail restores the full 3-cascade 2048 configuration.
     for detail in [1, 2, 3] {
         app.world_mut()
             .resource_mut::<Quality>()
@@ -76,7 +79,7 @@ fn unified_shadow_maps_use_four_2048_cascades_and_respect_detail_zero() {
 }
 
 #[test]
-fn tactical_zoom_expands_all_four_cascades_and_returns_on_close_view() {
+fn tactical_zoom_expands_all_three_cascades_and_returns_on_close_view() {
     let mut app = App::new();
     app.insert_resource(Quality(ShadowMaps::default()))
         .init_resource::<Reach>()
@@ -204,7 +207,7 @@ fn stable_cascade_encloses_frustum_and_snaps_texels_invariantly() {
 }
 
 #[test]
-fn fit_builds_four_cascades_and_skips_when_shadows_disabled() {
+fn fit_builds_three_cascades_and_skips_when_shadows_disabled() {
     let mut app = App::new();
     app.add_systems(Update, fit);
     app.insert_resource(DirectionalLightShadowMap { size: SHADOW_MAP_SIZE });
@@ -250,11 +253,11 @@ fn fit_builds_four_cascades_and_skips_when_shadows_disabled() {
     app.update();
 
     let fitted = &app.world().get::<Cascades>(sun).unwrap().cascades[&view];
-    assert_eq!(fitted.len(), 4);
+    assert_eq!(fitted.len(), CASCADE_BOUNDS.len());
     for pair in fitted.windows(2) {
         assert!(pair[0].texel_size < pair[1].texel_size);
     }
-    // Near cascade texel size is crisp (~1-2 cm/texel at 2048x2048).
+    // Near cascade texel size is crisp (~1.6 cm/texel at 2048x2048).
     assert!(fitted[0].texel_size < 0.025, "near texel_size={}", fitted[0].texel_size);
 }
 
@@ -332,7 +335,7 @@ fn enhanced_architecture_and_foliage_casters_toggle_cleanly() {
         .id();
     let tree = app
         .world_mut()
-        .spawn((Mesh3d::default(), Sorted, NotShadowCaster, EnhancedShadowCaster))
+        .spawn((Mesh3d::default(), Sorted, NotShadowCaster, EnhancedShadowCaster::FULL))
         .id();
 
     app.update();
@@ -431,7 +434,7 @@ fn fadeout_object_excludes_all_caster_kinds_and_restores_on_end() {
             Mesh3d::default(),
             Sorted,
             NotShadowCaster,
-            EnhancedShadowCaster,
+            EnhancedShadowCaster::FULL,
             FadeoutObject,
         ))
         .id();
@@ -546,4 +549,101 @@ fn receivers_use_unified_shadow_path_without_double_darkening() {
     assert!(prepass.contains("alpha_passes(decal.a, in.alpha.x)"));
     let tree_vert = crate::render::shader_fn_body(tree_src, "vertex");
     assert!(tree_vert.contains("wind_move("));
+}
+
+#[test]
+fn up_sun_pullback_scales_with_elevation_and_stays_bounded() {
+    // Overhead sun hits the minimum pullback floor instead of pulling hundreds of metres.
+    let overhead = up_sun_pullback(Vec3::Z);
+    assert_eq!(overhead, MIN_UP_SUN_PULLBACK);
+
+    // Mid-low 25-degree sun expands pullback smoothly above floor to capture tall up-sun towers.
+    let elev_25 = 25.0_f32.to_radians();
+    let mid_low = up_sun_pullback(Vec3::new(elev_25.cos(), 0.0, elev_25.sin()));
+    assert!(mid_low > MIN_UP_SUN_PULLBACK && mid_low < MAX_UP_SUN_PULLBACK);
+
+    // Horizon-clamped 12-degree sun caps cleanly at MAX_UP_SUN_PULLBACK.
+    let elev_12 = MIN_SUN_ELEVATION_RAD;
+    let low = up_sun_pullback(Vec3::new(elev_12.cos(), 0.0, elev_12.sin()));
+    assert_eq!(low, MAX_UP_SUN_PULLBACK);
+}
+
+#[test]
+fn enhanced_casters_distance_cull_by_tier_and_aabb_with_hysteresis() {
+    let mut app = App::new();
+    app.insert_resource(Quality(ShadowMaps::default()))
+        .add_systems(Update, sync_enhanced_casters);
+
+    let cam = app
+        .world_mut()
+        .spawn((PathCamera, GlobalTransform::from_translation(Vec3::ZERO)))
+        .id();
+    let sun = app.world_mut().spawn(vanilla_sun(Vec3::NEG_Z)).id();
+
+    let near_tree = app
+        .world_mut()
+        .spawn((
+            EnhancedShadowCaster::FULL,
+            NotShadowCaster,
+            GlobalTransform::from_translation(Vec3::new(80.0, 0.0, 0.0)),
+        ))
+        .id();
+    let far_tree = app
+        .world_mut()
+        .spawn((
+            EnhancedShadowCaster::FULL,
+            NotShadowCaster,
+            GlobalTransform::from_translation(Vec3::new(200.0, 0.0, 0.0)),
+        ))
+        .id();
+    // Large architectural bridge centered at 140 m with half-extents (40, 10, 10) -> nearest bound ~98 m (in range!).
+    let big_bridge = app
+        .world_mut()
+        .spawn((
+            EnhancedShadowCaster::FULL,
+            NotShadowCaster,
+            GlobalTransform::from_translation(Vec3::new(140.0, 0.0, 0.0)),
+            Aabb::from_min_max(Vec3::new(-40.0, -10.0, -10.0), Vec3::new(40.0, 10.0, 10.0)),
+        ))
+        .id();
+    let near_bush = app
+        .world_mut()
+        .spawn((
+            EnhancedShadowCaster::BUSH,
+            NotShadowCaster,
+            GlobalTransform::from_translation(Vec3::new(35.0, 0.0, 0.0)),
+        ))
+        .id();
+    let far_bush = app
+        .world_mut()
+        .spawn((
+            EnhancedShadowCaster::BUSH,
+            NotShadowCaster,
+            GlobalTransform::from_translation(Vec3::new(75.0, 0.0, 0.0)),
+        ))
+        .id();
+
+    app.update();
+    assert!(app.world().get::<NotShadowCaster>(near_tree).is_none());
+    assert!(app.world().get::<NotShadowCaster>(far_tree).is_some());
+    assert!(app.world().get::<NotShadowCaster>(big_bridge).is_none());
+    assert!(app.world().get::<NotShadowCaster>(near_bush).is_none());
+    assert!(app.world().get::<NotShadowCaster>(far_bush).is_some());
+
+    // Move camera so near_bush is at 52 m (inside 48..58 m hysteresis band): stays enabled.
+    *app.world_mut().get_mut::<GlobalTransform>(cam).unwrap() =
+        GlobalTransform::from_translation(Vec3::new(-17.0, 0.0, 0.0));
+    app.update();
+    assert!(app.world().get::<NotShadowCaster>(near_bush).is_none());
+
+    // Move camera so near_bush is at 65 m (> 58 m disable threshold): disabled.
+    *app.world_mut().get_mut::<GlobalTransform>(cam).unwrap() =
+        GlobalTransform::from_translation(Vec3::new(-30.0, 0.0, 0.0));
+    app.update();
+    assert!(app.world().get::<NotShadowCaster>(near_bush).is_some());
+
+    // Cutscene expands outer cascade reach to 250 m: far_tree (at 230 m) immediately re-enables.
+    app.world_mut().get_mut::<CascadeShadowConfig>(sun).unwrap().bounds[2] = 250.0;
+    app.update();
+    assert!(app.world().get::<NotShadowCaster>(far_tree).is_none());
 }

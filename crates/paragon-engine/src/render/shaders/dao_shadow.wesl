@@ -1,5 +1,5 @@
 // Unified multi-cascade directional sun shadows for Paragon:
-// - 4 texel-stabilized frustum cascades fitted in `render/shadow/fitting.rs` (2048x2048 each,
+// - 3 texel-stabilized frustum cascades fitted in `render/shadow/fitting.rs` (2048x2048 each,
 //   reverse-Z: 1 at the sun's near plane, 0 at the far plane / clear value);
 // - 16-tap Vogel-disk hardware 2x2 PCF (`textureSampleCompareLevel`) rotated per-pixel with
 //   Jimenez Interleaved Gradient Noise for velvety, banding-free shadow penumbrae;

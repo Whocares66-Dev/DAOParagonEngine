@@ -14,12 +14,15 @@ use bevy::asset::embedded_asset;
 use bevy::core_pipeline::FullscreenShader;
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::prelude::*;
-use bevy::render::render_resource::binding_types::{texture_depth_2d, texture_depth_2d_multisampled, uniform_buffer};
+use bevy::render::render_resource::binding_types::{
+    texture_2d, texture_depth_2d, texture_depth_2d_multisampled, uniform_buffer,
+};
 use bevy::render::render_resource::{
     BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, BlendComponent, BlendFactor, BlendOperation,
-    BlendState, CachedRenderPipelineId, ColorTargetState, ColorWrites, FragmentState, LoadOp, Operations,
+    BlendState, CachedRenderPipelineId, ColorTargetState, ColorWrites, Extent3d, FragmentState, LoadOp, Operations,
     PipelineCache, RenderPassColorAttachment, RenderPassDescriptor, RenderPipelineDescriptor, ShaderStages, ShaderType,
-    StoreOp, TextureAspect, TextureFormat, TextureId, TextureUsages, TextureView, TextureViewDescriptor, UniformBuffer,
+    StoreOp, Texture, TextureAspect, TextureDescriptor, TextureDimension, TextureFormat, TextureId, TextureSampleType,
+    TextureUsages, TextureView, TextureViewDescriptor, UniformBuffer,
 };
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
 use bevy::render::view::{ExtractedView, Msaa, ViewDepthStencilTexture, ViewTarget};
@@ -292,19 +295,78 @@ fn extract_practical_lights(
     }
 }
 
+/// `Rgba16Float` half-res scratch format: `.rgb` = linear HDR scatter, `.a` = linear depth for bilateral upsample.
+const HALO_SCRATCH_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
+
+/// Returns `Some(half_res_extent)` when `size` exceeds 1080p and light halos should evaluate
+/// into a half-res scratch texture, or `None` at `<= 1080p` (direct single-pass rendering).
+pub(crate) fn halo_scratch_extent(size: Extent3d) -> Option<Extent3d> {
+    let viewport = UVec2::new(size.width, size.height);
+    crate::render::should_half_res(viewport).then(|| crate::render::post_scratch_extent(size))
+}
+
+struct LightHalosLayoutSet {
+    scatter: BindGroupLayoutDescriptor,
+    upsample: BindGroupLayoutDescriptor,
+}
+
+#[derive(Clone, Copy)]
+struct LightHalosPipelineIds {
+    direct: CachedRenderPipelineId,
+    half_res: CachedRenderPipelineId,
+    upsample: CachedRenderPipelineId,
+}
+
 #[derive(Resource)]
 struct LightHalosPipelines {
-    single_layout: BindGroupLayoutDescriptor,
-    msaa_layout: BindGroupLayoutDescriptor,
+    single: LightHalosLayoutSet,
+    msaa: LightHalosLayoutSet,
     shader: Handle<Shader>,
     vertex: bevy::render::render_resource::VertexState,
-    variants: HashMap<(TextureFormat, bool), CachedRenderPipelineId>,
+    variants: HashMap<(TextureFormat, bool), LightHalosPipelineIds>,
     depth_cache: Mutex<Option<(TextureId, TextureView)>>,
 }
 
 impl LightHalosPipelines {
-    fn layout(&self, msaa: bool) -> &BindGroupLayoutDescriptor {
-        if msaa { &self.msaa_layout } else { &self.single_layout }
+    fn layouts(&self, msaa: bool) -> &LightHalosLayoutSet {
+        if msaa { &self.msaa } else { &self.single }
+    }
+}
+
+struct ScratchTarget {
+    _texture: Texture,
+    view: TextureView,
+}
+
+struct HalfResSlot<T> {
+    size: Option<Extent3d>,
+    target: Option<T>,
+}
+
+impl<T> Default for HalfResSlot<T> {
+    fn default() -> Self {
+        Self {
+            size: None,
+            target: None,
+        }
+    }
+}
+
+impl<T> HalfResSlot<T> {
+    fn release(&mut self) {
+        self.size = None;
+        self.target = None;
+    }
+
+    fn sync(&mut self, desired_size: Option<Extent3d>, mut create: impl FnMut(Extent3d) -> T) {
+        let Some(size) = desired_size else {
+            self.release();
+            return;
+        };
+        if self.size != Some(size) || self.target.is_none() {
+            self.target = Some(create(size));
+            self.size = Some(size);
+        }
     }
 }
 
@@ -312,25 +374,35 @@ impl LightHalosPipelines {
 struct LightHalosScratch {
     uniform: UniformBuffer<LightHalosUniform>,
     active_count: u32,
+    half_res: HalfResSlot<ScratchTarget>,
 }
 
-fn make_layout(
-    label: &'static str,
+fn make_layout_set(
+    label_suffix: &str,
     depth: bevy::render::render_resource::BindGroupLayoutEntryBuilder,
-) -> BindGroupLayoutDescriptor {
-    BindGroupLayoutDescriptor::new(
-        label,
+) -> LightHalosLayoutSet {
+    let float_tex = texture_2d(TextureSampleType::Float { filterable: true });
+    let scatter = BindGroupLayoutDescriptor::new(
+        format!("dao_light_halos_{label_suffix}"),
         &BindGroupLayoutEntries::sequential(
             ShaderStages::FRAGMENT,
             (depth, uniform_buffer::<LightHalosUniform>(false)),
         ),
-    )
+    );
+    let upsample = BindGroupLayoutDescriptor::new(
+        format!("dao_light_halos_upsample_{label_suffix}"),
+        &BindGroupLayoutEntries::sequential(
+            ShaderStages::FRAGMENT,
+            (depth, uniform_buffer::<LightHalosUniform>(false), float_tex),
+        ),
+    );
+    LightHalosLayoutSet { scatter, upsample }
 }
 
 fn init_light_halos_pipelines(mut commands: Commands, assets: Res<AssetServer>, fullscreen: Res<FullscreenShader>) {
     commands.insert_resource(LightHalosPipelines {
-        single_layout: make_layout("dao_light_halos_single", texture_depth_2d()),
-        msaa_layout: make_layout("dao_light_halos_msaa", texture_depth_2d_multisampled()),
+        single: make_layout_set("single", texture_depth_2d()),
+        msaa: make_layout_set("msaa", texture_depth_2d_multisampled()),
         shader: assets.load("embedded://paragon_engine/render/shaders/dao_light_halos.wesl"),
         vertex: fullscreen.to_vertex_state(),
         variants: HashMap::new(),
@@ -365,14 +437,15 @@ fn prepare_light_halos_pipelines(
         if pipelines.variants.contains_key(&key) {
             continue;
         }
-        let layout = pipelines.layout(multisampled).clone();
-        let id = cache.queue_render_pipeline(RenderPipelineDescriptor {
+        let layouts = pipelines.layouts(multisampled);
+        let shader_defs = vec![ShaderDefVal::Bool("HALOS_MSAA".into(), multisampled)];
+        let direct = cache.queue_render_pipeline(RenderPipelineDescriptor {
             label: Some("dao_light_halos".into()),
-            layout: vec![layout],
+            layout: vec![layouts.scatter.clone()],
             vertex: pipelines.vertex.clone(),
             fragment: Some(FragmentState {
                 shader: pipelines.shader.clone(),
-                shader_defs: vec![ShaderDefVal::Bool("HALOS_MSAA".into(), multisampled)],
+                shader_defs: shader_defs.clone(),
                 entry_point: Some("light_halos".into()),
                 targets: vec![Some(ColorTargetState {
                     format,
@@ -383,7 +456,66 @@ fn prepare_light_halos_pipelines(
             }),
             ..default()
         });
-        pipelines.variants.insert(key, id);
+        let half_res = cache.queue_render_pipeline(RenderPipelineDescriptor {
+            label: Some("dao_light_halos_half_res".into()),
+            layout: vec![layouts.scatter.clone()],
+            vertex: pipelines.vertex.clone(),
+            fragment: Some(FragmentState {
+                shader: pipelines.shader.clone(),
+                shader_defs: shader_defs.clone(),
+                entry_point: Some("light_halos".into()),
+                targets: vec![Some(ColorTargetState {
+                    format: HALO_SCRATCH_FORMAT,
+                    blend: None,
+                    write_mask: ColorWrites::ALL,
+                })],
+                ..default()
+            }),
+            ..default()
+        });
+        let upsample = cache.queue_render_pipeline(RenderPipelineDescriptor {
+            label: Some("dao_light_halos_upsample".into()),
+            layout: vec![layouts.upsample.clone()],
+            vertex: pipelines.vertex.clone(),
+            fragment: Some(FragmentState {
+                shader: pipelines.shader.clone(),
+                shader_defs,
+                entry_point: Some("light_halos_upsample".into()),
+                targets: vec![Some(ColorTargetState {
+                    format,
+                    blend: Some(ADDITIVE_RGB),
+                    write_mask: ColorWrites::COLOR,
+                })],
+                ..default()
+            }),
+            ..default()
+        });
+        pipelines.variants.insert(
+            key,
+            LightHalosPipelineIds {
+                direct,
+                half_res,
+                upsample,
+            },
+        );
+    }
+}
+
+fn create_scratch_target(device: &RenderDevice, size: Extent3d) -> ScratchTarget {
+    let texture = device.create_texture(&TextureDescriptor {
+        label: Some("dao_light_halos_half"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: HALO_SCRATCH_FORMAT,
+        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&TextureViewDescriptor::default());
+    ScratchTarget {
+        _texture: texture,
+        view,
     }
 }
 
@@ -392,15 +524,24 @@ fn prepare_light_halos_uniform(
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
     mut scratch: ResMut<LightHalosScratch>,
-    views: Query<&ExtractedView, With<GameFrameEffects>>,
+    views: Query<(&ViewTarget, &ExtractedView), With<GameFrameEffects>>,
 ) {
     scratch.active_count = 0;
-    if !light_halos_env_enabled() || extracted.lights.is_empty() {
+    if !light_halos_env_enabled() {
+        scratch.half_res.release();
         return;
     }
-    let Some(view) = views.iter().next() else {
+    let Some((target, view)) = views.iter().next() else {
+        scratch.half_res.release();
         return;
     };
+    let desired_scratch = halo_scratch_extent(target.main_texture().size());
+    scratch
+        .half_res
+        .sync(desired_scratch, |extent| create_scratch_target(&device, extent));
+    if extracted.lights.is_empty() {
+        return;
+    }
     let view_from_world = view.world_from_view.to_matrix().inverse();
     let uniform = build_light_halos_uniform(view.clip_from_view, view_from_world, &extracted.lights);
     scratch.active_count = uniform.params.x as u32;
@@ -429,11 +570,10 @@ fn light_halos_pass(
         return;
     }
     let multisampled = depth_tex.sample_count() > 1;
-    let Some(&pipeline_id) = pipelines.variants.get(&(target.main_texture_format(), multisampled)) else {
+    let Some(ids) = pipelines.variants.get(&(target.main_texture_format(), multisampled)) else {
         return;
     };
-    let (Some(pipeline), Some(uniform_binding)) = (cache.get_render_pipeline(pipeline_id), scratch.uniform.binding())
-    else {
+    let Some(uniform_binding) = scratch.uniform.binding() else {
         return;
     };
 
@@ -451,9 +591,74 @@ fn light_halos_pass(
         guard.as_ref().expect("light halos depth view cached").1.clone()
     };
 
+    let layouts = pipelines.layouts(multisampled);
+    let use_half_res = halo_scratch_extent(target.main_texture().size()).is_some();
+
+    if use_half_res {
+        let (Some(half_pipe), Some(upsample_pipe), Some(half_target)) = (
+            cache.get_render_pipeline(ids.half_res),
+            cache.get_render_pipeline(ids.upsample),
+            scratch.half_res.target.as_ref(),
+        ) else {
+            return;
+        };
+        let device = ctx.render_device();
+        let scatter_bg = device.create_bind_group(
+            "dao_light_halos_half_bg",
+            &cache.get_bind_group_layout(&layouts.scatter),
+            &BindGroupEntries::sequential((&depth_view, uniform_binding.clone())),
+        );
+        let upsample_bg = device.create_bind_group(
+            "dao_light_halos_upsample_bg",
+            &cache.get_bind_group_layout(&layouts.upsample),
+            &BindGroupEntries::sequential((&depth_view, uniform_binding, &half_target.view)),
+        );
+        let encoder = ctx.command_encoder();
+        {
+            let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                label: Some("dao_light_halos_half"),
+                color_attachments: &[Some(RenderPassColorAttachment {
+                    view: &half_target.view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: Operations {
+                        load: LoadOp::Clear(default()),
+                        store: StoreOp::Store,
+                    },
+                })],
+                ..default()
+            });
+            pass.set_pipeline(half_pipe);
+            pass.set_bind_group(0, &scatter_bg, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        {
+            let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                label: Some("dao_light_halos_upsample"),
+                color_attachments: &[Some(RenderPassColorAttachment {
+                    view: target.main_texture_view(),
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: Operations {
+                        load: LoadOp::Load,
+                        store: StoreOp::Store,
+                    },
+                })],
+                ..default()
+            });
+            pass.set_pipeline(upsample_pipe);
+            pass.set_bind_group(0, &upsample_bg, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        return;
+    }
+
+    let Some(pipeline) = cache.get_render_pipeline(ids.direct) else {
+        return;
+    };
     let bind_group = ctx.render_device().create_bind_group(
         "dao_light_halos_bg",
-        &cache.get_bind_group_layout(pipelines.layout(multisampled)),
+        &cache.get_bind_group_layout(&layouts.scatter),
         &BindGroupEntries::sequential((&depth_view, uniform_binding)),
     );
 
@@ -608,5 +813,73 @@ mod tests {
         assert!(!parse_light_halos_env(Some("off")));
         assert!(!parse_light_halos_env(Some("false")));
         assert!(!parse_light_halos_env(Some("vanilla")));
+    }
+
+    #[test]
+    fn light_halos_scratch_allocates_only_above_1080p_and_releases_on_downsize() {
+        use std::cell::Cell;
+
+        let hd = Extent3d {
+            width: 1920,
+            height: 1080,
+            depth_or_array_layers: 1,
+        };
+        let qhd = Extent3d {
+            width: 2560,
+            height: 1440,
+            depth_or_array_layers: 1,
+        };
+        let uhd = Extent3d {
+            width: 3840,
+            height: 2160,
+            depth_or_array_layers: 1,
+        };
+
+        assert_eq!(halo_scratch_extent(hd), None);
+        assert_eq!(
+            halo_scratch_extent(qhd),
+            Some(Extent3d {
+                width: 1280,
+                height: 720,
+                depth_or_array_layers: 1,
+            })
+        );
+        assert_eq!(
+            halo_scratch_extent(uhd),
+            Some(Extent3d {
+                width: 1920,
+                height: 1080,
+                depth_or_array_layers: 1,
+            })
+        );
+
+        let created = Cell::new(0usize);
+        let mut slot = HalfResSlot::<Extent3d>::default();
+        let make = |size: Extent3d| {
+            created.set(created.get() + 1);
+            size
+        };
+
+        // 1080p -> direct pass, zero scratch allocation.
+        slot.sync(halo_scratch_extent(hd), make);
+        assert!(slot.target.is_none());
+        assert_eq!(created.get(), 0);
+
+        // 4K -> allocates 1080p half-res scratch once and reuses across frames.
+        slot.sync(halo_scratch_extent(uhd), make);
+        assert_eq!(slot.target, halo_scratch_extent(uhd));
+        assert_eq!(created.get(), 1);
+        slot.sync(halo_scratch_extent(uhd), make);
+        assert_eq!(created.get(), 1);
+
+        // Resize to 1440p -> reallocates to 720p half-res scratch.
+        slot.sync(halo_scratch_extent(qhd), make);
+        assert_eq!(slot.target, halo_scratch_extent(qhd));
+        assert_eq!(created.get(), 2);
+
+        // Resize back to 1080p -> releases half-res scratch cleanly.
+        slot.sync(halo_scratch_extent(hd), make);
+        assert!(slot.target.is_none());
+        assert_eq!(slot.size, None);
     }
 }

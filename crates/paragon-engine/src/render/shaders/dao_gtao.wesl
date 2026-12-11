@@ -4,12 +4,12 @@
 // color-tinted indirect bounce (lightweight SSGI).
 //
 // Three passes:
-// 1. `gtao_trace`             -> Rgba16Float scratch A
+// 1. `gtao_trace`             -> Rgba16Float scratch A (full-res <= 1080p, half-res > 1080p)
 //                                (.rgb = subtle multi-bounce indirect radiance,
 //                                 .a   = combined XeGTAO * contact shadow visibility)
 // 2. `gtao_blur_h`            -> Rgba16Float scratch B (9-tap depth-aware horizontal bilateral blur)
-// 3. `gtao_blur_v_composite`  -> ViewTarget HDR        (9-tap vertical bilateral blur +
-//                                emissive-safe AO/contact multiply + subtle indirect bounce add)
+// 3. `gtao_blur_v_composite`  -> ViewTarget HDR        (full-res vertical bilateral blur / depth-aware
+//                                upsample + emissive-safe AO/contact multiply + subtle indirect bounce add)
 
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 
@@ -21,8 +21,8 @@ struct GtaoUniform {
     lens_proj: vec4<f32>,
     // x: strength exponent
     // y: world-space search radius in meters
-    // z: 1.0 / width
-    // w: 1.0 / height
+    // z: 1.0 / ao_scratch_width
+    // w: 1.0 / ao_scratch_height
     params: vec4<f32>,
     // xyz: unit direction pointing toward the outdoor sun in GTAO view space (+X right, +Y up, +Z into screen)
     // w:   > 0.0 when an outdoor directional sun is active; 0.0 indoors
@@ -80,10 +80,31 @@ fn linear_depth_from_raw(raw: f32) -> f32 {
     return u.lens_proj.w / max(raw + u.lens_proj.z, 1e-6);
 }
 
+fn linear_depth_px(px: vec2<i32>) -> f32 {
+    return linear_depth_from_raw(raw_depth_at(px));
+}
+
 fn linear_depth_uv(uv: vec2<f32>) -> f32 {
     let size = vec2<f32>(textureDimensions(depth_tex));
     let px = vec2<i32>(floor(uv * size));
-    return linear_depth_from_raw(raw_depth_at(px));
+    return linear_depth_px(px);
+}
+
+// Deterministic mapping from an AO scratch texel to its corresponding full-res depth pixel.
+// Exact 1:1 identity when `ao_size == depth_size`, and shared across trace, blur_h, and
+// blur_v_composite so bilateral depth comparisons never drift across half-res texel boundaries.
+fn depth_px_for_ao(ao_px: vec2<i32>, ao_size: vec2<i32>, depth_size: vec2<i32>) -> vec2<i32> {
+    let clamped = clamp(ao_px, vec2<i32>(0), ao_size - vec2<i32>(1));
+    let mapped = ((clamped * 2 + vec2<i32>(1)) * depth_size) / (ao_size * 2);
+    return clamp(mapped, vec2<i32>(0), depth_size - vec2<i32>(1));
+}
+
+// View-space point at exact depth pixel center: x right, y up, z into the screen, in meters.
+fn view_point_px(px: vec2<i32>, depth_size: vec2<i32>) -> vec3<f32> {
+    let p = clamp(px, vec2<i32>(0), depth_size - vec2<i32>(1));
+    let depth = linear_depth_from_raw(textureLoad(depth_tex, p, 0));
+    let uv = (vec2<f32>(p) + vec2<f32>(0.5)) / vec2<f32>(depth_size);
+    return vec3<f32>((uv.x - 0.5) * u.lens_proj.x, (0.5 - uv.y) * u.lens_proj.y, 1.0) * depth;
 }
 
 // View-space point: x right, y up, z into the screen, in meters.
@@ -207,17 +228,27 @@ fn contact_shadow(here: vec3<f32>, normal: vec3<f32>, jitter: f32) -> f32 {
 
 @fragment
 fn gtao_trace(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    let uv = in.uv;
-    let texel = u.params.zw;
-    let here = view_point(uv);
+    let depth_size = vec2<i32>(textureDimensions(depth_tex));
+    let ao_size = max(vec2<i32>(round(vec2<f32>(1.0) / max(u.params.zw, vec2<f32>(1e-6)))), vec2<i32>(1));
+    let ao_px = vec2<i32>(in.position.xy);
+    let depth_px = depth_px_for_ao(ao_px, ao_size, depth_size);
+    let uv = (vec2<f32>(depth_px) + vec2<f32>(0.5)) / vec2<f32>(depth_size);
+    let depth_texel = vec2<f32>(1.0) / vec2<f32>(depth_size);
+    let here = view_point_px(depth_px, depth_size);
     if (here.z >= GTAO_FAR) {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
 
-    let across = vec2<f32>(texel.x, 0.0);
-    let down = vec2<f32>(0.0, texel.y);
-    let dx = surface_along(here, view_point(uv - across), view_point(uv + across));
-    let dy = surface_along(here, view_point(uv - down), view_point(uv + down));
+    let dx = surface_along(
+        here,
+        view_point_px(depth_px - vec2<i32>(1, 0), depth_size),
+        view_point_px(depth_px + vec2<i32>(1, 0), depth_size),
+    );
+    let dy = surface_along(
+        here,
+        view_point_px(depth_px - vec2<i32>(0, 1), depth_size),
+        view_point_px(depth_px + vec2<i32>(0, 1), depth_size),
+    );
     let raw_n = cross(dx, dy);
     let n_len = length(raw_n);
     if (n_len < 1e-6) {
@@ -233,7 +264,7 @@ fn gtao_trace(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let lens_y = u.lens_proj.y;
     let radius = min(u.params.y, GTAO_MOST_OF_SCREEN * lens_y * here.z);
     let reach = radius / max(lens_y * here.z, 1e-5);
-    if (reach < 2.0 * texel.y) {
+    if (reach < 2.0 * depth_texel.y) {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
 
@@ -268,7 +299,7 @@ fn gtao_trace(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 
         for (var step = 0; step < GTAO_STEPS; step += 1) {
             let part = (f32(step) + shift) / f32(GTAO_STEPS);
-            let offset = along * max(part * part, 1.5 * texel.y / max(reach, 1e-5));
+            let offset = along * max(part * part, 1.5 * depth_texel.y / max(reach, 1e-5));
             let uv_on = uv + offset;
             let uv_back = uv - offset;
             let pos_on = view_point(uv_on);
@@ -300,32 +331,85 @@ fn gtao_trace(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     return vec4<f32>(bounce_rgb, vis);
 }
 
-fn bilateral_blur(uv: vec2<f32>, step_uv: vec2<f32>) -> vec4<f32> {
-    let center_depth = linear_depth_uv(uv);
+@fragment
+fn gtao_blur_h(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    let ao_size = vec2<i32>(textureDimensions(ao_tex));
+    let depth_size = vec2<i32>(textureDimensions(depth_tex));
+    let ao_px = clamp(vec2<i32>(in.position.xy), vec2<i32>(0), ao_size - vec2<i32>(1));
+    let center_depth = linear_depth_px(depth_px_for_ao(ao_px, ao_size, depth_size));
     if (center_depth >= GTAO_FAR) {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
     var sum = vec4<f32>(0.0);
     var weights = 0.0;
     for (var i = -GTAO_BLUR_REACH; i <= GTAO_BLUR_REACH; i += 1) {
+        let tap_px = clamp(ao_px + vec2<i32>(i, 0), vec2<i32>(0), ao_size - vec2<i32>(1));
+        let tap_depth = linear_depth_px(depth_px_for_ao(tap_px, ao_size, depth_size));
+        let apart = abs(tap_depth - center_depth) / max(center_depth, 1e-4);
         let fi = f32(i);
-        let at = uv + step_uv * fi;
-        let apart = abs(linear_depth_uv(at) - center_depth) / max(center_depth, 1e-4);
         let weight = exp(-0.18 * fi * fi - GTAO_BLUR_SHARPNESS * apart);
-        sum += textureSampleLevel(ao_tex, ao_sampler, at, 0.0) * weight;
+        sum += textureLoad(ao_tex, tap_px, 0) * weight;
         weights += weight;
     }
     return sum / max(weights, 1e-5);
 }
 
-@fragment
-fn gtao_blur_h(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    return bilateral_blur(in.uv, vec2<f32>(u.params.z, 0.0));
+fn bilateral_blur_v(full_px: vec2<i32>, ao_size: vec2<i32>, depth_size: vec2<i32>) -> vec4<f32> {
+    let center_depth = linear_depth_px(full_px);
+    if (center_depth >= GTAO_FAR) {
+        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    }
+    if (all(ao_size == depth_size)) {
+        var sum = vec4<f32>(0.0);
+        var weights = 0.0;
+        for (var i = -GTAO_BLUR_REACH; i <= GTAO_BLUR_REACH; i += 1) {
+            let tap_px = clamp(full_px + vec2<i32>(0, i), vec2<i32>(0), ao_size - vec2<i32>(1));
+            let tap_depth = linear_depth_px(tap_px);
+            let apart = abs(tap_depth - center_depth) / max(center_depth, 1e-4);
+            let fi = f32(i);
+            let weight = exp(-0.18 * fi * fi - GTAO_BLUR_SHARPNESS * apart);
+            sum += textureLoad(ao_tex, tap_px, 0) * weight;
+            weights += weight;
+        }
+        return sum / max(weights, 1e-5);
+    }
+
+    // Half-res path (> 1080p): depth-aware joint bilateral vertical blur + 2-column upsample.
+    let ao_over_depth = vec2<f32>(ao_size) / vec2<f32>(depth_size);
+    let base_ao = vec2<i32>(floor(vec2<f32>(full_px) * ao_over_depth - vec2<f32>(0.5)));
+    var sum = vec4<f32>(0.0);
+    var weights = 0.0;
+    var best_sample = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    var best_apart = 1e9;
+    for (var dx = 0; dx <= 1; dx += 1) {
+        let tap_x = clamp(base_ao.x + dx, 0, ao_size.x - 1);
+        for (var dy = -3; dy <= 4; dy += 1) {
+            let tap_y = clamp(base_ao.y + dy, 0, ao_size.y - 1);
+            let tap_ao = vec2<i32>(tap_x, tap_y);
+            let tap_depth_px = depth_px_for_ao(tap_ao, ao_size, depth_size);
+            let tap_depth = linear_depth_px(tap_depth_px);
+            let apart = abs(tap_depth - center_depth) / max(center_depth, 1e-4);
+            let delta = vec2<f32>(tap_depth_px - full_px) * ao_over_depth;
+            let wx = saturate(1.0 - abs(delta.x));
+            let sample_ao = textureLoad(ao_tex, tap_ao, 0);
+            if (apart < best_apart) {
+                best_apart = apart;
+                best_sample = sample_ao;
+            }
+            let weight = wx * exp(-0.18 * delta.y * delta.y - GTAO_BLUR_SHARPNESS * apart);
+            sum += sample_ao * weight;
+            weights += weight;
+        }
+    }
+    return select(best_sample, sum / max(weights, 1e-5), weights > 1e-5);
 }
 
 @fragment
 fn gtao_blur_v_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    let blurred = bilateral_blur(in.uv, vec2<f32>(0.0, u.params.w));
+    let ao_size = vec2<i32>(textureDimensions(ao_tex));
+    let depth_size = vec2<i32>(textureDimensions(depth_tex));
+    let full_px = clamp(vec2<i32>(in.position.xy), vec2<i32>(0), depth_size - vec2<i32>(1));
+    let blurred = bilateral_blur_v(full_px, ao_size, depth_size);
     let color = textureSampleLevel(scene_tex, ao_sampler, in.uv, 0.0);
     // Protect bright emissive/HDR pixels (magic flames, spells, sky glow) from AO/contact darkening,
     // and use a tone-compressed reflectance proxy so pure black voids never lift and highlights never blow out.

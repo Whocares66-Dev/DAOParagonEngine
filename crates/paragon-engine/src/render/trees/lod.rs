@@ -191,32 +191,92 @@ impl TreeLevels {
     }
 }
 
-/// A tree's part of an instance, locked to maximum detail (`level = 1.0`) by [`tree_levels`].
+/// Minimum camera translation (metres, squared) before re-evaluating all SpeedTree LODs.
+const TREE_LOD_MOVE_THRESHOLD_SQ: f32 = 0.25 * 0.25;
+
+/// A tree's part of an instance, kept at the instance's level of detail by [`tree_levels`]: its
+/// near and far squared (0x0052E260) and its tree's levels.
 #[derive(Component)]
 pub struct TreeLod {
+    pub(super) near2: f32,
+    pub(super) far2: f32,
     /// The instance's wind in the MeshTag's high bits ([`wind_tag`]).
     pub(super) wind: u32,
     pub(super) slot: LodSlot,
     pub(super) levels: Arc<TreeLevels>,
 }
 
-/// Locks newly spawned tree parts to maximum detail (`level = 1.0`) with zero distance-based LOD
-/// swapping, leaf fade-out, or billboard transitions.
-pub(super) fn tree_levels(mut parts: Query<(&TreeLod, &mut Mesh3d, &mut Visibility, &mut MeshTag), Added<TreeLod>>) {
-    for (lod, mut mesh, mut visibility, mut tag) in &mut parts {
-        match lod.levels.part(lod.slot, 1.0) {
-            Some((handle, value)) => {
-                if mesh.0 != *handle {
-                    mesh.0 = handle.clone();
-                }
-                visibility.set_if_neq(Visibility::Inherited);
-                let packed = lod_tag(value) | lod.wind;
-                if tag.value != packed {
-                    tag.value = packed;
-                }
+/// Evaluates one tree part's LOD level for camera position `eye` and squared LOD factor `scale`,
+/// updating mesh, visibility, and alpha/wind tag only when changed (avoiding spurious change detection).
+fn update_tree_part(
+    lod: &TreeLod,
+    at: &GlobalTransform,
+    eye: Vec3,
+    scale: f32,
+    mut mesh: Mut<Mesh3d>,
+    mut visibility: Mut<Visibility>,
+    mut tag: Mut<MeshTag>,
+) {
+    let d2 = at.translation().distance_squared(eye);
+    let (near2, far2) = (lod.near2 * scale, lod.far2 * scale);
+    let level = if far2 > near2 {
+        1.0 - ((d2 - near2) / (far2 - near2)).clamp(0.0, 1.0)
+    } else if d2 <= near2 {
+        1.0
+    } else {
+        0.0
+    };
+    match lod.levels.part(lod.slot, level) {
+        Some((handle, value)) => {
+            if mesh.0 != *handle {
+                mesh.0 = handle.clone();
             }
-            None => {
-                visibility.set_if_neq(Visibility::Hidden);
+            visibility.set_if_neq(Visibility::Inherited);
+            let packed = lod_tag(value) | lod.wind;
+            if tag.value != packed {
+                tag.value = packed;
+            }
+        }
+        None => {
+            visibility.set_if_neq(Visibility::Hidden);
+        }
+    }
+}
+
+/// Each instance's level of detail as the engine takes it each frame (0x00536010): 1 within near, 0 past far,
+/// between them `1 - (d² - near²)/(far² - near²)`, `d` the eye's distance from the tree's foot. `near²` and `far²`
+/// are multiplied by the squared factor [`apply_tree_camera`] keeps (0x00BF73F8, 0x0052E8F0). Each part then shows
+/// the mesh of its level, or hides itself (`Visibility::Hidden`, skipping both main and shadow passes), and gives the
+/// shader its alpha reference or billboard fade via `MeshTag` (`dao_tree.wesl`). Skips steady frames in O(0) when the
+/// camera and LOD factor have not changed and no new trees were spawned.
+pub(super) fn tree_levels(
+    cameras: Query<&GlobalTransform, With<PathCamera>>,
+    factor: Res<TreeLodFactor>,
+    mut parts: Query<(&TreeLod, &GlobalTransform, &mut Mesh3d, &mut Visibility, &mut MeshTag)>,
+    added: Query<Entity, Added<TreeLod>>,
+    mut last_eye: Local<Option<Vec3>>,
+    mut last_scale_bits: Local<Option<u32>>,
+) {
+    let Some(eye) = cameras.iter().next() else {
+        return;
+    };
+    let eye = eye.translation();
+    let scale = factor.squared;
+    let scale_bits = scale.to_bits();
+    let camera_moved = last_eye.is_none_or(|prev| prev.distance_squared(eye) >= TREE_LOD_MOVE_THRESHOLD_SQ);
+    let factor_changed = *last_scale_bits != Some(scale_bits);
+
+    if camera_moved || factor_changed {
+        *last_eye = Some(eye);
+        *last_scale_bits = Some(scale_bits);
+        // Camera/LOD reads are shared; each part writes only its own components.
+        parts.par_iter_mut().for_each(|(lod, at, mesh, visibility, tag)| {
+            update_tree_part(lod, at, eye, scale, mesh, visibility, tag);
+        });
+    } else if !added.is_empty() {
+        for entity in &added {
+            if let Ok((lod, at, mesh, visibility, tag)) = parts.get_mut(entity) {
+                update_tree_part(lod, at, eye, scale, mesh, visibility, tag);
             }
         }
     }

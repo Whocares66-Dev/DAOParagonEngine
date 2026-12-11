@@ -1,7 +1,23 @@
-use super::Assembly;
+use super::{Assembly, SharedNode};
 use crate::world::level::quat;
 use bevy::prelude::*;
 use paragon_core::animation::character::is_stump;
+
+/// Tolerance for matching local translation and scale across merged parts' structural nodes.
+const STRUCTURAL_EPS: f32 = 1e-4;
+
+/// Returns `true` when `node` is a pure structural transform `'node'` (no mesh, cloth, crust hook,
+/// weapon trail, or hidden neck stump) eligible for sharing across merged creature parts.
+fn is_structural_node(node: &paragon_assets::Node, has_hook: bool) -> bool {
+    node.kind == "node" && node.mesh.is_none() && node.trail.is_none() && !has_hook && !is_stump(&node.name)
+}
+
+/// Returns `true` when two local transforms represent the same pose (invariant to quaternion sign).
+fn transforms_match(a: Transform, b: Transform) -> bool {
+    a.translation.abs_diff_eq(b.translation, STRUCTURAL_EPS)
+        && a.rotation.dot(b.rotation).abs() >= 1.0 - STRUCTURAL_EPS
+        && a.scale.abs_diff_eq(b.scale, STRUCTURAL_EPS)
+}
 
 pub(super) fn spawn_nodes(
     commands: &mut Commands,
@@ -36,6 +52,10 @@ pub(super) fn spawn_nodes(
             ..local
         };
         let rest = node.parent.map_or(Mat4::IDENTITY, |p| spawned[p].1) * posed.to_matrix();
+        let up = node
+            .parent
+            .and_then(|p| spawned.get(p))
+            .map_or(parent, |&(entity, _)| entity);
         if !skeleton
             && node.bone.is_some()
             && let Some(&shared) = assembly.bones.get(key)
@@ -45,22 +65,33 @@ pub(super) fn spawn_nodes(
                 commands.entity(shared).insert(posed);
                 assembly.translations.entry_ref(key).insert(posed.translation);
                 assembly.rotations.entry_ref(key).insert(posed.rotation);
+                if let Some(entry) = assembly.shared_nodes.get_mut(key)
+                    && entry.entity == shared
+                {
+                    entry.transform = posed;
+                }
             }
             spawned.push((shared, rest));
             continue;
         }
-        let up = node
-            .parent
-            .and_then(|p| spawned.get(p))
-            .map_or(parent, |&(entity, _)| entity);
+        let hook = effect
+            .and_then(|e| e.items.get(spawned.len())?.crust_hook)
+            .map(crate::creature::model_parts::CrustHook);
+        let structural = is_structural_node(node, hook.is_some());
+        if !skeleton
+            && structural
+            && let Some(&shared) = assembly.shared_nodes.get(key)
+            && shared.parent == up
+            && transforms_match(shared.transform, posed)
+        {
+            spawned.push((shared.entity, rest));
+            continue;
+        }
         let visibility = if is_stump(&node.name) {
             Visibility::Hidden
         } else {
             Visibility::default()
         };
-        let hook = effect
-            .and_then(|e| e.items.get(spawned.len())?.crust_hook)
-            .map(crate::creature::model_parts::CrustHook);
         let animated = skeleton.then_some(animated_by).flatten().map(|player| {
             (
                 crate::creature::anim::target_of(key),
@@ -77,6 +108,13 @@ pub(super) fn spawn_nodes(
         // A weapon trail node's streak (trails.rs).
         if let Some(trail) = &node.trail {
             entity.insert(crate::render::trails::WeaponTrail::new(trail, parent));
+        }
+        if structural {
+            assembly.shared_nodes.entry_ref(key).or_insert(SharedNode {
+                entity: entity.id(),
+                parent: up,
+                transform: posed,
+            });
         }
         if assembly.head_part {
             assembly.face_bones.entry_ref(key).insert(entity.id());
@@ -99,4 +137,242 @@ pub(super) fn spawn_nodes(
     }
 
     spawned
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paragon_assets::{MeshRef, Node, WeaponTrail};
+
+    fn structural_node(name: &str, parent: Option<usize>, translation: [f32; 3], bone: Option<u32>) -> Node {
+        Node {
+            name: name.to_owned(),
+            kind: "node".to_owned(),
+            parent,
+            translation,
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: 1.0,
+            bone,
+            mesh: None,
+            trail: None,
+        }
+    }
+
+    fn mesh_node(name: &str, parent: Option<usize>) -> Node {
+        Node {
+            name: name.to_owned(),
+            kind: "mshh".to_owned(),
+            parent,
+            translation: [0.0; 3],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: 1.0,
+            bone: None,
+            mesh: Some(MeshRef {
+                chunk: "chunk".to_owned(),
+                material: "mat".to_owned(),
+                part: String::new(),
+                bones_used: Vec::new(),
+                cut_away: false,
+                use_variation_tint: false,
+                casts_shadow: true,
+            }),
+            trail: None,
+        }
+    }
+
+    #[test]
+    fn merged_parts_share_identical_non_bone_structural_nodes_without_spawning_duplicates() {
+        let mut world = World::new();
+        let body_root = world.spawn_empty().id();
+        let mut assembly = Assembly::default();
+
+        // Skeleton model: GOB -> GOD -> Root (non-bone) -> Head (bone 0) -> eyeLookAt / Prop01 (non-bone) + body mesh.
+        let skeleton_nodes = vec![
+            structural_node("GOB", None, [0.0, 0.0, 0.0], None),
+            structural_node("GOD", Some(0), [0.0, 0.0, 0.0], None),
+            structural_node("Root", Some(1), [0.0, 0.0, 1.0], None),
+            structural_node("Head", Some(2), [0.0, 0.0, 0.6], Some(0)),
+            structural_node("eyeLookAt", Some(3), [0.0, 0.2, 0.1], None),
+            structural_node("Prop01", Some(2), [0.2, 0.0, 0.3], None),
+            structural_node("LeftSpawn", Some(2), [-0.3, 0.0, 0.2], None),
+            structural_node("RightSpawn", Some(2), [0.3, 0.0, 0.2], None),
+            mesh_node("BodyM1", Some(0)),
+        ];
+
+        let skel_spawned = {
+            let mut commands = world.commands();
+            let spawned = spawn_nodes(
+                &mut commands,
+                body_root,
+                None,
+                &mut assembly,
+                true,
+                &skeleton_nodes,
+                None,
+            );
+            world.flush();
+            spawned
+        };
+        let count_after_skeleton = world.query::<&Name>().iter(&world).count();
+        assert_eq!(count_after_skeleton, skeleton_nodes.len());
+
+        // Merged part (e.g. gloves/helm): same structural hierarchy + its own mesh node.
+        let part_nodes = vec![
+            structural_node("GOB", None, [0.0, 0.0, 0.0], None),
+            structural_node("GOD", Some(0), [0.0, 0.0, 0.0], None),
+            structural_node("Root", Some(1), [0.0, 0.0, 1.0], None),
+            structural_node("Head", Some(2), [0.0, 0.0, 0.6], Some(0)),
+            structural_node("eyeLookAt", Some(3), [0.0, 0.2, 0.1], None),
+            structural_node("Prop01", Some(2), [0.2, 0.0, 0.3], None),
+            structural_node("LeftSpawn", Some(2), [-0.3, 0.0, 0.2], None),
+            structural_node("RightSpawn", Some(2), [0.3, 0.0, 0.2], None),
+            mesh_node("GlovesM1", Some(0)),
+        ];
+
+        let part_spawned = {
+            let mut commands = world.commands();
+            let spawned = spawn_nodes(&mut commands, body_root, None, &mut assembly, false, &part_nodes, None);
+            world.flush();
+            spawned
+        };
+
+        // Only the 1 new mesh entity should have been spawned; all 8 structural nodes are reused!
+        assert_eq!(world.query::<&Name>().iter(&world).count(), count_after_skeleton + 1);
+        for i in 0..8 {
+            assert_eq!(
+                part_spawned[i].0, skel_spawned[i].0,
+                "structural node {} should be shared",
+                part_nodes[i].name
+            );
+        }
+        assert_ne!(part_spawned[8].0, skel_spawned[8].0, "mesh nodes must remain distinct");
+        assert_eq!(
+            world.get::<ChildOf>(part_spawned[8].0).unwrap().parent(),
+            skel_spawned[0].0,
+            "merged mesh must parent under shared GOB"
+        );
+    }
+
+    #[test]
+    fn non_matching_transforms_parents_meshes_trails_and_hooks_stay_distinct() {
+        let mut world = World::new();
+        let body_root = world.spawn_empty().id();
+        let mut assembly = Assembly::default();
+
+        let skeleton_nodes = vec![
+            structural_node("GOB", None, [0.0, 0.0, 0.0], None),
+            structural_node("Head", Some(0), [0.0, 0.0, 1.6], Some(0)),
+            structural_node("eyeLookAt", Some(1), [0.0, 0.2, 0.1], None),
+            structural_node("Prop01", Some(0), [0.1, 0.0, 0.0], None),
+            mesh_node("SharedName", Some(0)),
+            Node {
+                name: "TrailNode".to_owned(),
+                kind: "node".to_owned(),
+                parent: Some(0),
+                translation: [0.0; 3],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale: 1.0,
+                bone: None,
+                mesh: None,
+                trail: Some(WeaponTrail {
+                    material: "trail".to_owned(),
+                    segment_length: 0.5,
+                    duration: 0.2,
+                    use_variation_tint: false,
+                }),
+            },
+            Node {
+                name: "ClothNode".to_owned(),
+                kind: "nclt".to_owned(),
+                parent: Some(0),
+                translation: [0.0; 3],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale: 1.0,
+                bone: None,
+                mesh: None,
+                trail: None,
+            },
+        ];
+
+        let skel_spawned = {
+            let mut commands = world.commands();
+            let spawned = spawn_nodes(
+                &mut commands,
+                body_root,
+                None,
+                &mut assembly,
+                true,
+                &skeleton_nodes,
+                None,
+            );
+            world.flush();
+            spawned
+        };
+        let count_after_skeleton = world.query::<&Name>().iter(&world).count();
+
+        // Head part with:
+        // - morphed eyeLookAt (offset transform -> must NOT share)
+        // - Prop01 under Head instead of GOB (different parent -> must NOT share)
+        // - mesh node with same name as skeleton's mesh -> must NOT share
+        // - weapon trail node -> must NOT share
+        // - cloth node -> must NOT share
+        assembly.head_part = true;
+        assembly
+            .offsets
+            .insert("eyelookat".to_owned(), Vec3::new(0.0, 0.05, 0.0));
+        let part_nodes = vec![
+            structural_node("GOB", None, [0.0, 0.0, 0.0], None),
+            structural_node("Head", Some(0), [0.0, 0.0, 1.6], Some(0)),
+            structural_node("eyeLookAt", Some(1), [0.0, 0.2, 0.1], None),
+            structural_node("Prop01", Some(1), [0.1, 0.0, 0.0], None),
+            mesh_node("SharedName", Some(0)),
+            Node {
+                name: "TrailNode".to_owned(),
+                kind: "node".to_owned(),
+                parent: Some(0),
+                translation: [0.0; 3],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale: 1.0,
+                bone: None,
+                mesh: None,
+                trail: Some(WeaponTrail {
+                    material: "trail".to_owned(),
+                    segment_length: 0.5,
+                    duration: 0.2,
+                    use_variation_tint: false,
+                }),
+            },
+            Node {
+                name: "ClothNode".to_owned(),
+                kind: "nclt".to_owned(),
+                parent: Some(0),
+                translation: [0.0; 3],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale: 1.0,
+                bone: None,
+                mesh: None,
+                trail: None,
+            },
+        ];
+
+        let part_spawned = {
+            let mut commands = world.commands();
+            let spawned = spawn_nodes(&mut commands, body_root, None, &mut assembly, false, &part_nodes, None);
+            world.flush();
+            spawned
+        };
+
+        // GOB and Head shared; the other 5 must spawn distinct entities.
+        assert_eq!(part_spawned[0].0, skel_spawned[0].0);
+        assert_eq!(part_spawned[1].0, skel_spawned[1].0);
+        for i in 2..part_nodes.len() {
+            assert_ne!(
+                part_spawned[i].0, skel_spawned[i].0,
+                "node {} must stay distinct",
+                part_nodes[i].name
+            );
+        }
+        assert_eq!(world.query::<&Name>().iter(&world).count(), count_after_skeleton + 5);
+        assert_eq!(assembly.face_bones.get("eyelookat").copied(), Some(part_spawned[2].0));
+    }
 }

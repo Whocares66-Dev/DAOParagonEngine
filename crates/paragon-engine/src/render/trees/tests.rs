@@ -563,6 +563,8 @@ fn cut_tree(cutoff: f32, cut_away: bool, slots: &[LodSlot]) -> (World, Vec<Entit
             world
                 .spawn((
                     TreeLod {
+                        near2: 0.0,
+                        far2: 0.0,
                         wind: 0,
                         slot,
                         levels: levels.clone(),
@@ -1400,27 +1402,51 @@ fn cache_hashes_keep_existing_geometry_and_wind_keys() {
 }
 
 #[test]
-fn tree_levels_locks_new_trees_to_max_lod() {
-    use super::lod::TreeLod;
+fn tree_levels_transitions_geometry_to_billboard_with_distance() {
+    use super::lod::{TreeLod, TreeLodFactor};
+    use super::spawn::{TREE_LOD_DISTANCE_SCALE, scaled_lod_distances};
+    use crate::render::render_path::PathCamera;
     use bevy::mesh::MeshTag;
+    use paragon_core::rendering::tree_lod::lod_distances;
+
+    let (vanilla_near, vanilla_far) = lod_distances(10.0, 0);
+    let (near, far) = scaled_lod_distances(10.0, 0);
+    assert!((near - vanilla_near * TREE_LOD_DISTANCE_SCALE).abs() < 1e-4);
+    assert!((far - vanilla_far * TREE_LOD_DISTANCE_SCALE).abs() < 1e-4);
 
     let mut app = App::new();
-    app.add_systems(Update, super::lod::tree_levels);
+    let factor = TreeLodFactor(paragon_core::rendering::tree_lod::TreeLodFactor {
+        squared: 1.0,
+        ..Default::default()
+    });
+    app.insert_resource(factor).add_systems(Update, super::lod::tree_levels);
+    let camera = app
+        .world_mut()
+        .spawn((PathCamera, GlobalTransform::from_translation(Vec3::ZERO)))
+        .id();
+
     let (mut tree, _assets) = levels(LodValues::default());
     tree.lods = vec![
         sample(2, 200.0, 1.0), // far: low-detail branch + full billboard
         sample(0, 84.0, 0.0),  // near / max LOD: LOD0 branch + no billboard
     ];
-    let expected_branch = tree.branches[0].clone().unwrap();
-    let placeholder = tree.branches[2].clone().unwrap();
+    let lod0_branch = tree.branches[0].clone().unwrap();
+    let lod2_branch = tree.branches[2].clone().unwrap();
+    let billboard_mesh = tree.billboard.clone().unwrap();
     let shared = std::sync::Arc::new(tree);
+
+    let (near_d, far_d) = (20.0_f32, 80.0_f32);
+    let tree_at = GlobalTransform::from_translation(Vec3::new(10.0, 0.0, 0.0));
     let branch = app
         .world_mut()
         .spawn((
-            Mesh3d(placeholder.clone()),
+            tree_at,
+            Mesh3d(lod2_branch.clone()),
             Visibility::Hidden,
             MeshTag::with_type::<TreeLod>(0),
             TreeLod {
+                near2: near_d * near_d,
+                far2: far_d * far_d,
                 wind: 0x1234_0000,
                 slot: LodSlot::Branch,
                 levels: shared.clone(),
@@ -1430,27 +1456,58 @@ fn tree_levels_locks_new_trees_to_max_lod() {
     let billboard = app
         .world_mut()
         .spawn((
-            Mesh3d(placeholder),
-            Visibility::Inherited,
+            tree_at,
+            Mesh3d(billboard_mesh.clone()),
+            Visibility::Hidden,
             MeshTag::with_type::<TreeLod>(0),
             TreeLod {
+                near2: near_d * near_d,
+                far2: far_d * far_d,
                 wind: 0,
                 slot: LodSlot::Billboard,
                 levels: shared,
             },
         ))
         .id();
+
+    // Near (10 m <= 20 m): LOD0 branch visible, billboard hidden.
     app.update();
-    assert_eq!(app.world().get::<Mesh3d>(branch).unwrap().0, expected_branch);
+    assert_eq!(app.world().get::<Mesh3d>(branch).unwrap().0, lod0_branch);
+    assert_eq!(app.world().get::<Visibility>(branch), Some(&Visibility::Inherited));
+    assert_eq!(app.world().get::<Visibility>(billboard), Some(&Visibility::Hidden));
+
+    // Mid-far transition (70 m in 20..80 m): drops to lower-LOD branch and fades billboard in.
+    *app.world_mut().get_mut::<GlobalTransform>(camera).unwrap() =
+        GlobalTransform::from_translation(Vec3::new(-60.0, 0.0, 0.0));
+    app.update();
+    assert_eq!(app.world().get::<Mesh3d>(branch).unwrap().0, lod2_branch);
+    assert_eq!(app.world().get::<Visibility>(branch), Some(&Visibility::Inherited));
+    assert_eq!(app.world().get::<Visibility>(billboard), Some(&Visibility::Inherited));
+
+    // Beyond far (100 m >= 80 m): branch hidden (skipped in main & shadow passes), billboard visible.
+    *app.world_mut().get_mut::<GlobalTransform>(camera).unwrap() =
+        GlobalTransform::from_translation(Vec3::new(-90.0, 0.0, 0.0));
+    app.update();
+    assert_eq!(app.world().get::<Visibility>(branch), Some(&Visibility::Hidden));
+    assert_eq!(app.world().get::<Visibility>(billboard), Some(&Visibility::Inherited));
+    assert_eq!(app.world().get::<Mesh3d>(billboard).unwrap().0, billboard_mesh);
+
+    // Move back near: LOD0 branch restored, billboard hidden.
+    *app.world_mut().get_mut::<GlobalTransform>(camera).unwrap() = GlobalTransform::from_translation(Vec3::ZERO);
+    app.update();
+    assert_eq!(app.world().get::<Mesh3d>(branch).unwrap().0, lod0_branch);
     assert_eq!(app.world().get::<Visibility>(branch), Some(&Visibility::Inherited));
     assert_eq!(app.world().get::<Visibility>(billboard), Some(&Visibility::Hidden));
 }
 
 #[test]
-fn tree_shadow_kind_classifies_foliage_near_grass_and_skips_billboards() {
+fn tree_shadow_kind_classifies_tree_bush_near_grass_and_skips_billboards() {
     use super::spawn::{TreeShadowKind, tree_shadow_kind};
 
-    for name in ["tr_pine_01.spt", "f_bsh_fern_01.spt"] {
+    for (name, expected) in [
+        ("tr_pine_01.spt", TreeShadowKind::Tree),
+        ("f_bsh_fern_01.spt", TreeShadowKind::Bush),
+    ] {
         for slot in [
             LodSlot::Branch,
             LodSlot::Frond,
@@ -1459,7 +1516,7 @@ fn tree_shadow_kind_classifies_foliage_near_grass_and_skips_billboards() {
             LodSlot::LeafMesh(0),
             LodSlot::LeafMesh(1),
         ] {
-            assert_eq!(tree_shadow_kind(name, slot), TreeShadowKind::Foliage, "{name} {slot:?}");
+            assert_eq!(tree_shadow_kind(name, slot), expected, "{name} {slot:?}");
         }
         assert_eq!(tree_shadow_kind(name, LodSlot::Billboard), TreeShadowKind::None);
     }

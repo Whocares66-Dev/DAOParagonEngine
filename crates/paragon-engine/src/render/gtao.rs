@@ -127,6 +127,9 @@ pub(crate) struct GtaoUniform {
 }
 
 /// Computes `dao_gtao.wesl`'s projection, sun direction, and quality uniform from the camera and [`GtaoQuality`].
+///
+/// `params.zw` encodes the inverse dimensions of the resolution-adaptive AO scratch buffer
+/// (full-res at `<= 1080p`, half-res above `1080p`).
 pub(crate) fn gtao_uniform(
     clip_from_view: Mat4,
     world_from_view: Mat4,
@@ -140,8 +143,9 @@ pub(crate) fn gtao_uniform(
     let lens_y = 2.0 / m11;
     let proj_c22 = clip_from_view.z_axis.z;
     let proj_c32 = clip_from_view.w_axis.z;
-    let inv_w = 1.0 / (size.width.max(1) as f32);
-    let inv_h = 1.0 / (size.height.max(1) as f32);
+    let scratch_size = crate::render::post_scratch_extent(size);
+    let inv_w = 1.0 / (scratch_size.width.max(1) as f32);
+    let inv_h = 1.0 / (scratch_size.height.max(1) as f32);
     GtaoUniform {
         lens_proj: Vec4::new(lens_x, lens_y, proj_c22, proj_c32),
         params: Vec4::new(quality.ao_strength, quality.ao_radius, inv_w, inv_h),
@@ -291,12 +295,7 @@ fn make_layout_set(
         format!("dao_gtao_blur_h_{label_suffix}"),
         &BindGroupLayoutEntries::sequential(
             ShaderStages::FRAGMENT,
-            (
-                depth,
-                uniform_buffer::<GtaoUniform>(false),
-                float_tex(),
-                sampler(SamplerBindingType::Filtering),
-            ),
+            (depth, uniform_buffer::<GtaoUniform>(false), float_tex()),
         ),
     );
     let composite = BindGroupLayoutDescriptor::new(
@@ -432,7 +431,8 @@ fn prepare_gtao_resources(
         return;
     };
     let size = target.main_texture().size();
-    scratch.targets.sync(Some(size), |extent, label| {
+    let scratch_size = crate::render::post_scratch_extent(size);
+    scratch.targets.sync(Some(scratch_size), |extent, label| {
         create_scratch_target(&device, extent, label)
     });
     let to_sun_world = sun.as_deref().and_then(|s| s.to_sun_world);
@@ -515,12 +515,7 @@ pub(crate) fn gtao_pass(
     let blur_h_bg = device.create_bind_group(
         "dao_gtao_blur_h_bg",
         &cache.get_bind_group_layout(&layouts.blur_h),
-        &BindGroupEntries::sequential((
-            &depth_view,
-            uniform_binding.clone(),
-            &ao_a.view,
-            &pipelines.linear_sampler,
-        )),
+        &BindGroupEntries::sequential((&depth_view, uniform_binding.clone(), &ao_a.view)),
     );
     let composite_bg = device.create_bind_group(
         "dao_gtao_composite_bg",
@@ -867,5 +862,47 @@ mod tests {
             assert_eq!(translation.entry_point_names.len(), 3);
             assert!(translation.entry_point_names.iter().all(Result::is_ok));
         }
+    }
+
+    #[test]
+    fn gtao_uniform_uses_full_res_up_to_1080p_and_half_res_above_1080p() {
+        let proj = PerspectiveProjection::default().get_clip_from_view();
+        let quality = gtao_quality(AoMode::Medium).expect("medium quality");
+
+        let hd = Extent3d {
+            width: 1920,
+            height: 1080,
+            depth_or_array_layers: 1,
+        };
+        let u_hd = gtao_uniform(proj, Mat4::IDENTITY, None, quality, hd);
+        assert!((u_hd.params.z - 1.0 / 1920.0).abs() < 1e-7);
+        assert!((u_hd.params.w - 1.0 / 1080.0).abs() < 1e-7);
+
+        let qhd = Extent3d {
+            width: 2560,
+            height: 1440,
+            depth_or_array_layers: 1,
+        };
+        let u_qhd = gtao_uniform(proj, Mat4::IDENTITY, None, quality, qhd);
+        assert!((u_qhd.params.z - 1.0 / 1280.0).abs() < 1e-7);
+        assert!((u_qhd.params.w - 1.0 / 720.0).abs() < 1e-7);
+
+        let uhd = Extent3d {
+            width: 3840,
+            height: 2160,
+            depth_or_array_layers: 1,
+        };
+        let u_uhd = gtao_uniform(proj, Mat4::IDENTITY, None, quality, uhd);
+        assert!((u_uhd.params.z - 1.0 / 1920.0).abs() < 1e-7);
+        assert!((u_uhd.params.w - 1.0 / 1080.0).abs() < 1e-7);
+
+        let odd_hi = Extent3d {
+            width: 2561,
+            height: 1441,
+            depth_or_array_layers: 1,
+        };
+        let u_odd = gtao_uniform(proj, Mat4::IDENTITY, None, quality, odd_hi);
+        assert!((u_odd.params.z - 1.0 / 1281.0).abs() < 1e-7);
+        assert!((u_odd.params.w - 1.0 / 721.0).abs() < 1e-7);
     }
 }

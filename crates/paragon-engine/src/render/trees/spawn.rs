@@ -10,11 +10,21 @@ use crate::render::{
     material::tree::{BILLBOARD_IMAGES, DaoTree, DaoTreeParams, TreePart},
     render_path::{AreaLook, PathMaterials, Vanilla},
 };
-use crate::vector::ToGlam;
+use crate::vector::{ToCore, ToGlam};
 use bevy::{mesh::MeshTag, platform::collections::HashMap, prelude::*};
 use paragon_assets::{Index, LevelLayout, Room};
-use paragon_core::rendering::tree_lod::{build_tree_forests, lod_tag, wind_offset, wind_tag};
+use paragon_core::rendering::tree_lod::{build_tree_forests, lod_distances, lod_size, wind_offset, wind_tag};
 use std::{path::Path, sync::Arc};
+
+/// Distance multiplier applied on top of vanilla SpeedTree LOD distances so close/midground
+/// trees stay at full detail while far Ostagar forest trees collapse cleanly to 2-triangle billboards.
+pub(super) const TREE_LOD_DISTANCE_SCALE: f32 = 1.35;
+
+/// Computes the `(near, far)` LOD transition distances (metres) for a SpeedTree instance.
+pub(super) fn scaled_lod_distances(size: f32, draw_distance: i32) -> (f32, f32) {
+    let (near, far) = lod_distances(size, draw_distance);
+    (near * TREE_LOD_DISTANCE_SCALE, far * TREE_LOD_DISTANCE_SCALE)
+}
 
 /// The alpha reference of a tree's fronds and leaves at full detail, 84 of 255 (the model's +0x4C, set in
 /// the SpeedTree model's constructor), and the billboards' (SPT_Billboards.sta). The vanilla path takes each
@@ -37,9 +47,10 @@ pub struct TreeAssets<'a> {
 
 /// A tree's parts, with what each is drawn from.
 struct Parts {
-    /// Each instance's max-LOD slots, their meshes, and their alpha tag value.
-    slots: Vec<(LodSlot, Handle<Mesh>, f32)>,
+    /// Each instance's LOD slots and their initial meshes.
+    slots: Vec<(LodSlot, Handle<Mesh>)>,
     levels: Arc<TreeLevels>,
+    half_extent: Vec3,
     bark: String,
     bark_normal: String,
     composite: String,
@@ -148,8 +159,8 @@ pub(crate) fn spawn_with_baker(
             cut_away: !tree.collision.is_empty(),
             lods: tree.lods,
         };
-        // Only spawn slots drawn at maximum detail (level = 1.0): skips billboards and lower-LOD-only
-        // leaf slots so trees stay at full detail at every distance without LOD swapping.
+        // Two independently faded slots for both leaf cards and solid leaves; branches and fronds
+        // keep the DLL's alpha references, while the billboard uses its fade.
         let slots = [
             LodSlot::Branch,
             LodSlot::Frond,
@@ -161,8 +172,8 @@ pub(crate) fn spawn_with_baker(
         ]
         .into_iter()
         .filter_map(|slot| {
-            let (mesh, alpha) = levels.part(slot, 1.0)?;
-            Some((slot, mesh.clone(), alpha))
+            let first = levels.meshes(slot).iter().flatten().next()?;
+            Some((slot, first.clone()))
         })
         .collect();
         parts.insert(
@@ -170,6 +181,7 @@ pub(crate) fn spawn_with_baker(
             Parts {
                 slots,
                 levels: Arc::new(levels),
+                half_extent: tree.half_extent,
                 bark: texture_stem(&tree.bark),
                 bark_normal: texture_stem(&tree.bark_normal),
                 composite: texture_stem(&tree.composite),
@@ -226,9 +238,10 @@ pub(crate) fn spawn_with_baker(
         }
         let tint = Vec4::from_array(tree.tint);
         let tint_key = tree.tint.map(f32::to_bits);
+        let (near, far) = scaled_lod_distances(lod_size(tree_parts.half_extent.core(), tree.scale), tree.draw_distance);
         let levels = &tree_parts.levels;
         let wind = wind_tag(assets.counter.next(), offset);
-        for &(slot, ref max_mesh, alpha) in &tree_parts.slots {
+        for &(slot, ref first) in &tree_parts.slots {
             let part = slot.part();
             let key = (part, tint_key);
             let materials = tree_parts
@@ -256,16 +269,19 @@ pub(crate) fn spawn_with_baker(
                     )
                 })
                 .clone();
+            // Hidden until tree_levels assigns its distance-based LOD mesh and alpha in PostUpdate.
             let mut entity = commands.spawn_empty();
             crate::render::render_path::insert_rendered_mesh(
                 &mut entity,
                 (
                     Name::new(format!("tree {name}")),
                     transform,
-                    Mesh3d(max_mesh.clone()),
-                    Visibility::Inherited,
-                    MeshTag::with_type::<TreeLod>(lod_tag(alpha) | wind),
+                    Mesh3d(first.clone()),
+                    Visibility::Hidden,
+                    MeshTag::with_type::<TreeLod>(0),
                     TreeLod {
+                        near2: near * near,
+                        far2: far * far,
                         wind,
                         slot,
                         levels: levels.clone(),
@@ -277,8 +293,11 @@ pub(crate) fn spawn_with_baker(
                 false,
             );
             match tree_shadow_kind(name, slot) {
-                TreeShadowKind::Foliage => {
-                    entity.insert(crate::render::shadow::EnhancedShadowCaster);
+                TreeShadowKind::Tree => {
+                    entity.insert(crate::render::shadow::EnhancedShadowCaster::FULL);
+                }
+                TreeShadowKind::Bush => {
+                    entity.insert(crate::render::shadow::EnhancedShadowCaster::BUSH);
                 }
                 TreeShadowKind::NearGrass => {
                     entity.insert(crate::render::shadow::NearGrassShadowCaster);
@@ -354,13 +373,14 @@ pub(super) fn tree_materials(
     }
 }
 
-/// Classifies which shadow caster marker a SpeedTree part receives: trees and bushes cast from
-/// branches, fronds, leaf cards, and leaf meshes; grass casts in cascade 0 near the camera; and
-/// 360° billboards never cast boxy flat shadows.
+/// Classifies which shadow caster marker a SpeedTree part receives: trees cast across the full
+/// outdoor shadow reach; bushes cast across near/mid cascades; grass casts in cascade 0 near the
+/// camera; and 360° billboards never cast boxy flat shadows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TreeShadowKind {
     None,
-    Foliage,
+    Tree,
+    Bush,
     NearGrass,
 }
 
@@ -369,8 +389,10 @@ pub(super) fn tree_shadow_kind(name: &str, slot: LodSlot) -> TreeShadowKind {
         TreeShadowKind::None
     } else if name.contains("_gra_") {
         TreeShadowKind::NearGrass
+    } else if name.contains("_bsh_") {
+        TreeShadowKind::Bush
     } else {
-        TreeShadowKind::Foliage
+        TreeShadowKind::Tree
     }
 }
 

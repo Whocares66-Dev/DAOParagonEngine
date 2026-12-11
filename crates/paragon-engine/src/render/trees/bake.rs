@@ -292,8 +292,8 @@ pub(super) struct Card {
 
 /// A tree as tools/spt_bake made it.
 pub(super) struct Baked {
-    /// Half the bounding box's size (GetBoundingBox after Compute), decoded from the baked PTRE header.
-    #[cfg(test)]
+    /// Half the bounding box's size (GetBoundingBox after Compute), whose scaled length is the instance's radius,
+    /// which its levels of detail go by (UpdateBoundingSphere 0x0052E360; DAOLib dev/TREES.md).
     pub(super) half_extent: Vec3,
     /// The branches' diffuse and normal maps, the composite's (fronds' and leaves') diffuse, the
     /// billboards' diffuse and normal atlases.
@@ -441,10 +441,7 @@ impl Baked {
             return Err("not a baked tree of this version".into());
         }
         let [min, max] = r.floats::<3>(2)?.try_into().map_err(|_| "the box")?;
-        #[cfg(test)]
         let half_extent = (Vec3::from_array(max) - Vec3::from_array(min)) * 0.5;
-        #[cfg(not(test))]
-        let _ = (min, max);
         r.f32()?; // the size (GetTreeSize): not what the levels of detail go by
         r.f32()?; // the size's variance
         let bark = r.string()?;
@@ -563,7 +560,6 @@ impl Baked {
         }
         let collision = Arc::new(collision);
         Ok(Self {
-            #[cfg(test)]
             half_extent,
             bark,
             bark_normal,

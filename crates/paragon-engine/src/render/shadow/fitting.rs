@@ -13,6 +13,21 @@ use paragon_core::rendering::shadow_partition::ViewCamera;
 /// keeping near-horizon directions artifact-free.
 pub(super) const MIN_SUN_ELEVATION_RAD: f32 = 12.0 * std::f32::consts::PI / 180.0;
 
+/// Maximum vertical caster height (metres) above a cascade slice used to size up-sun pullback.
+const MAX_CASTER_HEIGHT: f32 = 35.0;
+/// Floor on up-sun pullback (metres) so steep overhead suns still capture tall towers and bridges.
+pub(super) const MIN_UP_SUN_PULLBACK: f32 = 65.0;
+/// Cap on up-sun pullback (metres) so low suns do not pull in distant out-of-range forests.
+pub(super) const MAX_UP_SUN_PULLBACK: f32 = 150.0;
+
+/// Elevation-derived up-sun pullback (metres) beyond the cascade bounding sphere's sun-facing side:
+/// `MAX_CASTER_HEIGHT / sin(elevation)` clamped to `[MIN_UP_SUN_PULLBACK, MAX_UP_SUN_PULLBACK]`.
+/// Constant across camera rotation and translation so cascade depth precision stays tight and stable.
+pub(super) fn up_sun_pullback(toward_sun: Vec3) -> f32 {
+    let sin_elev = toward_sun.z.abs().max(MIN_SUN_ELEVATION_RAD.sin());
+    (MAX_CASTER_HEIGHT / sin_elev).clamp(MIN_UP_SUN_PULLBACK, MAX_UP_SUN_PULLBACK)
+}
+
 /// Builds a right-handed orthonormal light frame `[right, up, toward_sun]` in game space (Z-up)
 /// from light travel direction `going`, clamped only gently at [`MIN_SUN_ELEVATION_RAD`] above the
 /// horizon.
@@ -86,7 +101,7 @@ pub(super) fn stable_cascade(
     let y0 = snapped_y - half;
     let y1 = snapped_y + half;
     let z_back = cz - radius - 25.0;
-    let z_front = cz + radius + (160.0_f32).max(radius * 2.5);
+    let z_front = cz + radius + up_sun_pullback(axes[2]);
     let depth_span = (z_front - z_back).max(1.0);
 
     let level_from_light = Mat4::from_cols(axes[0].extend(0.0), axes[1].extend(0.0), axes[2].extend(0.0), Vec4::W);

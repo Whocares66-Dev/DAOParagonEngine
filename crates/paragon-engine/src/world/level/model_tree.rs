@@ -14,11 +14,23 @@ use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 
+/// A structural non-mesh, non-hook `'node'` already spawned on this figure, keyed by lowercase name
+/// so merged equipment and head parts reuse identical hierarchy/prop/spawn nodes instead of
+/// duplicating ~29 entities per part.
+#[derive(Clone, Copy)]
+pub(super) struct SharedNode {
+    pub(super) entity: Entity,
+    pub(super) parent: Entity,
+    pub(super) transform: Transform,
+}
+
 /// The bones of a character's skeleton by name in lower case: what its other parts are skinned
 /// to; and the vertices a head's morph places again, by mesh node name in lower case.
 #[derive(Default)]
 pub(super) struct Assembly<'a> {
     pub(super) bones: HashMap<String, Entity>,
+    /// Structural `'node'` entities already spawned (skeleton or earlier part), by lowercase name.
+    pub(super) shared_nodes: HashMap<String, SharedNode>,
     pub(super) places: HashMap<String, Vec<[f32; 4]>>,
     /// The tints by the part they colour, the model's name in lower case: the morph's tint files,
     /// for a mesh the morph gives no tint of its own.

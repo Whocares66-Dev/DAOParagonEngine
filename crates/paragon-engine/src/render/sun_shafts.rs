@@ -66,13 +66,10 @@ fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Half-resolution extent for the radial march scratch target (at least 1×1).
-pub(crate) fn half_extent(size: Extent3d) -> Extent3d {
-    Extent3d {
-        width: size.width.div_ceil(2).max(1),
-        height: size.height.div_ceil(2).max(1),
-        depth_or_array_layers: 1,
-    }
+/// Resolution-adaptive extent for the radial march scratch target:
+/// full-resolution up to 1080p (`<= 1920x1080`), half-resolution above 1080p.
+pub(crate) fn march_extent(size: Extent3d) -> Extent3d {
+    crate::render::post_scratch_extent(size)
 }
 
 /// Reversed-Z depth threshold at or below which a sample is treated as unoccluded sky.
@@ -175,7 +172,7 @@ pub(crate) fn sun_shafts_uniform(
     let proj_c22 = clip_from_view.z_axis.z;
     let proj_c32 = clip_from_view.w_axis.z;
 
-    let half = half_extent(size);
+    let march = march_extent(size);
     let aspect = (size.width.max(1) as f32) / (size.height.max(1) as f32);
     let scaled_color = tint * (intensity * visibility);
 
@@ -184,7 +181,12 @@ pub(crate) fn sun_shafts_uniform(
         sun_screen: Vec4::new(sun_uv.x, sun_uv.y, aspect, sky_depth_threshold(clip_from_view)),
         sun_view_decay: sun_view_dir.extend(decay),
         color_reach: scaled_color.extend(max_march_uv),
-        texel_steps: Vec4::new(1.0 / (half.width as f32), 1.0 / (half.height as f32), steps as f32, 0.0),
+        texel_steps: Vec4::new(
+            1.0 / (march.width as f32),
+            1.0 / (march.height as f32),
+            steps as f32,
+            0.0,
+        ),
     })
 }
 
@@ -423,10 +425,10 @@ fn prepare_sun_shafts_resources(
     ) else {
         return;
     };
-    let half = half_extent(size);
-    if scratch.half_size != Some(half) {
-        scratch.shaft_tex = Some(create_scratch_target(&device, half));
-        scratch.half_size = Some(half);
+    let march = march_extent(size);
+    if scratch.half_size != Some(march) {
+        scratch.shaft_tex = Some(create_scratch_target(&device, march));
+        scratch.half_size = Some(march);
     }
     scratch.uniform.set(uniform);
     scratch.uniform.write_buffer(&device, &queue);
@@ -754,13 +756,33 @@ mod tests {
     }
 
     #[test]
-    fn uniform_packing_reflects_half_res_size_and_mode_presets() {
+    fn uniform_packing_reflects_resolution_adaptive_march_size_and_mode_presets() {
         let (_, clip_from_view) = test_proj(0.1);
         let cam = GlobalTransform::IDENTITY;
         let center_dir_game = crate::coords::to_game(Vec3::Z);
-        let odd_size = Extent3d {
-            width: 1281,
-            height: 721,
+
+        // <= 1080p stays 1:1 full-res for crisp sun shafts.
+        let hd = Extent3d {
+            width: 1920,
+            height: 1080,
+            depth_or_array_layers: 1,
+        };
+        let subtle_hd = sun_shafts_uniform(
+            cam,
+            clip_from_view,
+            None,
+            Some((center_dir_game, Vec3::new(0.9, 0.75, 0.5))),
+            SunShaftsMode::Subtle,
+            hd,
+        )
+        .expect("subtle 1080p uniform");
+        assert!((subtle_hd.texel_steps.x - 1.0 / 1920.0).abs() < 1e-7);
+        assert!((subtle_hd.texel_steps.y - 1.0 / 1080.0).abs() < 1e-7);
+
+        // > 1080p switches to half-res (rounding up for odd dimensions: 2561 -> 1281, 1441 -> 721).
+        let odd_hi = Extent3d {
+            width: 2561,
+            height: 1441,
             depth_or_array_layers: 1,
         };
         let subtle = sun_shafts_uniform(
@@ -769,7 +791,7 @@ mod tests {
             None,
             Some((center_dir_game, Vec3::new(0.9, 0.75, 0.5))),
             SunShaftsMode::Subtle,
-            odd_size,
+            odd_hi,
         )
         .expect("subtle uniform");
         let dramatic = sun_shafts_uniform(
@@ -778,18 +800,17 @@ mod tests {
             None,
             Some((center_dir_game, Vec3::new(0.9, 0.75, 0.5))),
             SunShaftsMode::Dramatic,
-            odd_size,
+            odd_hi,
         )
         .expect("dramatic uniform");
 
-        // Half-res rounds up for odd viewport dimensions (1281 -> 641, 721 -> 361).
-        assert!((subtle.texel_steps.x - 1.0 / 641.0).abs() < 1e-6);
-        assert!((subtle.texel_steps.y - 1.0 / 361.0).abs() < 1e-6);
+        assert!((subtle.texel_steps.x - 1.0 / 1281.0).abs() < 1e-6);
+        assert!((subtle.texel_steps.y - 1.0 / 721.0).abs() < 1e-6);
         assert_eq!(subtle.texel_steps.z, 32.0);
         assert_eq!(dramatic.texel_steps.z, 48.0);
         assert!(dramatic.color_reach.x > subtle.color_reach.x);
         assert!(dramatic.color_reach.w > subtle.color_reach.w);
         assert!(dramatic.sun_view_decay.w > subtle.sun_view_decay.w);
-        assert!((subtle.sun_screen.z - 1281.0 / 721.0).abs() < 1e-5);
+        assert!((subtle.sun_screen.z - 2561.0 / 1441.0).abs() < 1e-5);
     }
 }

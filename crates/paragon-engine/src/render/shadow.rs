@@ -1,12 +1,14 @@
-//! Dynamic directional sun shadows: 4 texel-stabilized cascades (2048×2048) with 16-tap Vogel-disk
-//! hardware PCF, true outdoor sun direction (lifted 50° vanilla clamp), and dynamic shadow casting
-//! from characters, alpha-tested SpeedTree foliage, near grass, and opaque outdoor architecture.
+//! Dynamic directional sun shadows: 3 texel-stabilized cascades (2048×2048) with 16-tap Vogel-disk
+//! hardware PCF, true outdoor sun direction (lifted 50° vanilla clamp), and distance-culled dynamic
+//! shadow casting from characters, alpha-tested SpeedTree foliage, near grass, and opaque outdoor
+//! architecture.
 
 use crate::camera::projection::SplitBlend;
 use crate::render::material::static_mesh::DaoStatic;
 use crate::render::render_path::PathCamera;
 use crate::vector::ToGlam;
 use bevy::asset::embedded_asset;
+use bevy::camera::primitives::Aabb;
 use bevy::light::{CascadeShadowConfig, DirectionalLightShadowMap, NotShadowCaster, SimulationLightSystems};
 use bevy::prelude::*;
 use paragon_core::rendering::shadow_maps::{SPLIT_BLEND_FROM, ShadowMaps, ShadowReach};
@@ -20,8 +22,8 @@ use fitting::fit;
 
 /// Unified shadow map side length in texels per cascade.
 pub const SHADOW_MAP_SIZE: usize = 2048;
-/// Unified 4-cascade reaches in metres (~1.4 cm/texel near up to 150 m outdoor coverage).
-pub const CASCADE_BOUNDS: [f32; 4] = [12.0, 32.0, 75.0, 150.0];
+/// Unified 3-cascade reaches in metres (~1.6 cm/texel near, ~4.8 cm/texel mid, up to 105 m outdoor coverage).
+pub const CASCADE_BOUNDS: [f32; 3] = [14.0, 42.0, 105.0];
 /// Overlap fraction between adjacent cascades for smooth cross-fade in `dao_shadow.wesl`.
 pub const CASCADE_OVERLAP: f32 = 0.15;
 /// Maximum cascade shift (metres) when zoomed out into tactical camera (`SplitBlend`).
@@ -29,8 +31,17 @@ const TACTICAL_SHIFT_MAX: f32 = 10.0;
 /// Hysteresis distances (metres) for near-grass shadow casting into cascade 0.
 const NEAR_GRASS_ENABLE_DIST_SQ: f32 = 16.0 * 16.0;
 const NEAR_GRASS_DISABLE_DIST_SQ: f32 = 20.0 * 20.0;
+/// Hysteresis margins (metres) beyond the furthest cascade reach for full-tier enhanced shadow casters
+/// (trees and opaque outdoor architecture), preventing both shadow popping and distant-map shadow overhead.
+const ENHANCED_ENABLE_MARGIN: f32 = 12.0;
+const ENHANCED_DISABLE_MARGIN: f32 = 24.0;
+/// Hysteresis distances (metres) for SpeedTree bush/shrub shadow casters (covers cascades 0 and 1).
+const BUSH_ENABLE_DIST: f32 = 48.0;
+const BUSH_DISABLE_DIST: f32 = 58.0;
 /// Minimum camera movement before re-evaluating near-grass shadow casters.
 const CAMERA_MOVE_THRESHOLD_SQ: f32 = 1.5 * 1.5;
+/// Minimum camera movement before re-evaluating full/bush enhanced shadow casters.
+const ENHANCED_CAMERA_MOVE_THRESHOLD_SQ: f32 = 3.0 * 3.0;
 
 pub(crate) fn register(app: &mut App) {
     if app
@@ -47,10 +58,10 @@ pub(crate) fn register(app: &mut App) {
             (
                 classify,
                 classify_enhanced_architecture,
-                sync_enhanced_casters,
-                sync_near_grass_casters.after(TransformSystems::Propagate),
                 apply,
                 far_reach.after(crate::camera::CameraSystems::Apply),
+                sync_enhanced_casters.after(TransformSystems::Propagate),
+                sync_near_grass_casters.after(TransformSystems::Propagate),
             )
                 .chain(),
         )
@@ -106,8 +117,9 @@ fn read_quality(mut commands: Commands, settings: Option<Res<crate::settings::Se
     let options = crate::ui::options::load_from(settings.as_ref().and_then(|s| s.options_file.as_deref()));
     let quality = Quality(ShadowMaps::at_start(&options));
     info!(
-        "sun shadow maps: enabled={} (4 cascades @ {}x{})",
+        "sun shadow maps: enabled={} ({} cascades @ {}x{})",
         quality.0.maps().is_some(),
+        CASCADE_BOUNDS.len(),
         SHADOW_MAP_SIZE,
         SHADOW_MAP_SIZE,
     );
@@ -127,11 +139,62 @@ pub struct VanillaSun {
 #[component(storage = "SparseSet")]
 pub struct CastsShadow;
 
+/// Distance-culling tier for [`EnhancedShadowCaster`] meshes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ShadowCullTier {
+    /// Full outdoor shadow reach (trees and opaque/alpha-tested level architecture):
+    /// culled only safely beyond the furthest cascade reach.
+    #[default]
+    Full,
+    /// Mid-range foliage (SpeedTree bushes/shrubs): casts across near and mid cascades
+    /// (`<= 48 m` enable / `> 58 m` disable) without flooding distant shadow passes.
+    Bush,
+}
+
 /// A mesh that casts outdoor sun shadows (SpeedTree branches/fronds/leaf cards/leaf meshes and
-/// opaque/alpha-tested level architecture) whenever shadows are enabled on an outdoor sun level.
-#[derive(Component)]
+/// opaque/alpha-tested level architecture) whenever shadows are enabled on an outdoor sun level
+/// and the mesh is within its [`ShadowCullTier`]'s shadow reach.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[component(storage = "SparseSet")]
-pub struct EnhancedShadowCaster;
+pub struct EnhancedShadowCaster {
+    pub tier: ShadowCullTier,
+}
+
+impl EnhancedShadowCaster {
+    pub const FULL: Self = Self {
+        tier: ShadowCullTier::Full,
+    };
+    pub const BUSH: Self = Self {
+        tier: ShadowCullTier::Bush,
+    };
+}
+
+/// Hysteresis distances `(enable, disable)` in metres for an [`EnhancedShadowCaster`] tier,
+/// given the active furthest cascade reach `max_reach`.
+pub(crate) fn enhanced_cull_distances(tier: ShadowCullTier, max_reach: f32) -> (f32, f32) {
+    match tier {
+        ShadowCullTier::Full => (max_reach + ENHANCED_ENABLE_MARGIN, max_reach + ENHANCED_DISABLE_MARGIN),
+        ShadowCullTier::Bush => (BUSH_ENABLE_DIST.min(max_reach), BUSH_DISABLE_DIST.min(max_reach + 10.0)),
+    }
+}
+
+/// Distance in metres from `eye` to the nearest point on a mesh's world-space bounding sphere
+/// (derived from its local [`Aabb`] and [`GlobalTransform`]), or transform origin distance when no
+/// `Aabb` is present.
+pub(crate) fn caster_distance(eye: Vec3, transform: &GlobalTransform, aabb: Option<&Aabb>) -> f32 {
+    let Some(aabb) = aabb else {
+        return transform.translation().distance(eye);
+    };
+    let center = transform.transform_point(Vec3::from(aabb.center));
+    let m = transform.affine().matrix3;
+    let max_scale_sq = m
+        .x_axis
+        .length_squared()
+        .max(m.y_axis.length_squared())
+        .max(m.z_axis.length_squared());
+    let radius = Vec3::from(aabb.half_extents).length() * max_scale_sq.sqrt();
+    (center.distance(eye) - radius).max(0.0)
+}
 
 /// A SpeedTree grass mesh that casts shadows into cascade 0 when within near-camera range.
 #[derive(Component)]
@@ -222,7 +285,7 @@ fn steer_sun(
     }
 }
 
-/// Spawns the shadow-casting directional sun along `direction` (game axes, Z-up) with 4 cascades.
+/// Spawns the shadow-casting directional sun along `direction` (game axes, Z-up) with 3 cascades.
 pub fn vanilla_sun(direction: Vec3) -> impl Bundle {
     (
         Name::new("sun (shadows)"),
@@ -291,48 +354,113 @@ fn classify_enhanced_architecture(
             && is_opaque_architecture(material)
             && !parents.iter_ancestors(mesh).any(|a| domes.contains(a))
         {
-            entity.insert(EnhancedShadowCaster);
+            entity.insert(EnhancedShadowCaster::FULL);
         }
     }
 }
 
+/// Active furthest shadow cascade reach (metres), falling back to `CASCADE_BOUNDS`'s outer bound.
+fn active_max_shadow_reach(suns: &Query<&CascadeShadowConfig, With<VanillaSun>>) -> f32 {
+    suns.iter()
+        .next()
+        .and_then(|config| config.bounds.last().copied())
+        .unwrap_or(CASCADE_BOUNDS[CASCADE_BOUNDS.len() - 1])
+}
+
 /// Keeps `NotShadowCaster` synchronized on [`EnhancedShadowCaster`] meshes (trees, bushes, and
-/// outdoor architecture), running in O(0) when steady and updating immediately on newly spawned
-/// meshes or outdoor-sun/shadow-enablement changes.
+/// outdoor architecture), distance-culling casters beyond their [`ShadowCullTier`]'s shadow reach
+/// with hysteresis. Runs in O(0) on steady frames and re-evaluates on camera movement (`>= 3 m`),
+/// cascade reach changes, outdoor-sun/shadow-enablement changes, or newly spawned/bounded meshes.
 fn sync_enhanced_casters(
     mut commands: Commands,
     quality: Option<Res<Quality>>,
     lights: Option<Res<crate::world::level::lights::LevelLights>>,
-    all: Query<(Entity, Has<NotShadowCaster>, Has<FadeoutObject>), (With<EnhancedShadowCaster>, Without<CastsShadow>)>,
+    cameras: Query<&GlobalTransform, With<PathCamera>>,
+    suns: Query<&CascadeShadowConfig, With<VanillaSun>>,
+    all: Query<
+        (
+            Entity,
+            &EnhancedShadowCaster,
+            Option<&GlobalTransform>,
+            Option<&Aabb>,
+            Has<NotShadowCaster>,
+            Has<FadeoutObject>,
+        ),
+        Without<CastsShadow>,
+    >,
     added: Query<
-        (Entity, Has<NotShadowCaster>, Has<FadeoutObject>),
-        (Added<EnhancedShadowCaster>, Without<CastsShadow>),
+        (
+            Entity,
+            &EnhancedShadowCaster,
+            Option<&GlobalTransform>,
+            Option<&Aabb>,
+            Has<NotShadowCaster>,
+            Has<FadeoutObject>,
+        ),
+        (Or<(Added<EnhancedShadowCaster>, Added<Aabb>)>, Without<CastsShadow>),
     >,
     parents: Query<&ChildOf>,
     domes: Query<(), With<crate::render::sky::SkyDome>>,
     mut last_active: Local<Option<bool>>,
+    mut last_camera: Local<Option<Vec3>>,
+    mut last_reach: Local<Option<f32>>,
 ) {
     let shadows_on = quality.as_ref().is_none_or(|q| q.0.maps().is_some());
     let active = shadows_on && has_outdoor_sun(lights.as_deref());
-    let changed = *last_active != Some(active);
+    let camera_pos = cameras.iter().next().map(GlobalTransform::translation);
+    let max_reach = active_max_shadow_reach(&suns);
+
+    let active_changed = *last_active != Some(active);
     *last_active = Some(active);
 
-    let mut apply_one = |mesh: Entity, has_not_caster: bool, fadeout: bool| {
-        let should_cast = active && !fadeout && !parents.iter_ancestors(mesh).any(|a| domes.contains(a));
-        if should_cast && has_not_caster {
+    let reach_changed = last_reach.is_none_or(|prev| (prev - max_reach).abs() >= 1.0);
+    if reach_changed {
+        *last_reach = Some(max_reach);
+    }
+
+    let camera_moved = match (*last_camera, camera_pos) {
+        (Some(prev), Some(now)) => prev.distance_squared(now) >= ENHANCED_CAMERA_MOVE_THRESHOLD_SQ,
+        (None, Some(_)) => true,
+        _ => false,
+    };
+    if camera_moved || active_changed || reach_changed {
+        *last_camera = camera_pos;
+    }
+
+    let mut apply_one = |mesh: Entity,
+                         caster: &EnhancedShadowCaster,
+                         transform: Option<&GlobalTransform>,
+                         aabb: Option<&Aabb>,
+                         has_not_caster: bool,
+                         fadeout: bool| {
+        if !active || fadeout || parents.iter_ancestors(mesh).any(|a| domes.contains(a)) {
+            if !has_not_caster {
+                commands.entity(mesh).try_insert(NotShadowCaster);
+            }
+            return;
+        }
+        let Some((eye, transform)) = camera_pos.zip(transform) else {
+            if has_not_caster {
+                commands.entity(mesh).try_remove::<NotShadowCaster>();
+            }
+            return;
+        };
+        let (enable_dist, disable_dist) = enhanced_cull_distances(caster.tier, max_reach);
+        let dist = caster_distance(eye, transform, aabb);
+        if has_not_caster && dist <= enable_dist {
             commands.entity(mesh).try_remove::<NotShadowCaster>();
-        } else if !should_cast && !has_not_caster {
+        } else if !has_not_caster && dist > disable_dist {
             commands.entity(mesh).try_insert(NotShadowCaster);
         }
     };
 
-    if changed {
-        for (mesh, has_not_caster, fadeout) in &all {
-            apply_one(mesh, has_not_caster, fadeout);
+    if active_changed || reach_changed || camera_moved {
+        for (mesh, caster, transform, aabb, has_not_caster, fadeout) in &all {
+            apply_one(mesh, caster, transform, aabb, has_not_caster, fadeout);
         }
     } else {
-        for (mesh, has_not_caster, fadeout) in &added {
-            apply_one(mesh, has_not_caster, fadeout);
+        for (mesh, caster, transform, aabb, has_not_caster, fadeout) in &added {
+            apply_one(mesh, caster, transform, aabb, has_not_caster, fadeout);
         }
     }
 }
@@ -409,6 +537,7 @@ fn sync_fadeout_casters(
     quality: Option<Res<Quality>>,
     lights: Option<Res<crate::world::level::lights::LevelLights>>,
     cameras: Query<&GlobalTransform, With<PathCamera>>,
+    suns: Query<&CascadeShadowConfig, With<VanillaSun>>,
     added: Query<
         (Entity, Has<NotShadowCaster>),
         (
@@ -424,9 +553,10 @@ fn sync_fadeout_casters(
     mut removed: RemovedComponents<FadeoutObject>,
     casters: Query<(
         Has<CastsShadow>,
-        Has<EnhancedShadowCaster>,
+        Option<&EnhancedShadowCaster>,
         Has<NearGrassShadowCaster>,
         Option<&GlobalTransform>,
+        Option<&Aabb>,
         Has<Sorted>,
         Has<FadeoutObject>,
         Has<NotShadowCaster>,
@@ -442,19 +572,27 @@ fn sync_fadeout_casters(
     let shadows_on = quality.as_ref().is_none_or(|q| q.0.maps().is_some());
     let outdoor_active = shadows_on && has_outdoor_sun(lights.as_deref());
     let camera_pos = cameras.iter().next().map(GlobalTransform::translation);
+    let max_reach = active_max_shadow_reach(&suns);
     for mesh in removed.read() {
-        let Ok((vanilla, enhanced, grass, transform, sorted, fadeout, has_not_caster)) = casters.get(mesh) else {
+        let Ok((vanilla, enhanced, grass, transform, aabb, sorted, fadeout, has_not_caster)) = casters.get(mesh) else {
             continue;
         };
         if !sorted || fadeout || !has_not_caster || parents.iter_ancestors(mesh).any(|a| domes.contains(a)) {
             continue;
         }
+        let enhanced_in_range = enhanced.is_some_and(|caster| {
+            outdoor_active
+                && camera_pos.zip(transform).is_none_or(|(eye, t)| {
+                    let (enable_dist, _) = enhanced_cull_distances(caster.tier, max_reach);
+                    caster_distance(eye, t, aabb) <= enable_dist
+                })
+        });
         let near_grass = grass
             && outdoor_active
             && transform
                 .zip(camera_pos)
                 .is_some_and(|(t, eye)| t.translation().distance_squared(eye) <= NEAR_GRASS_ENABLE_DIST_SQ);
-        if vanilla || (enhanced && outdoor_active) || near_grass {
+        if vanilla || enhanced_in_range || near_grass {
             commands.entity(mesh).try_remove::<NotShadowCaster>();
         }
     }
@@ -464,9 +602,9 @@ fn sync_fadeout_casters(
 #[derive(Resource, Default)]
 pub struct Reach(pub ShadowReach);
 
-/// Computes the 4 cascade far bounds in metres, expanding smoothly when zoomed out into tactical
+/// Computes the 3 cascade far bounds in metres, expanding smoothly when zoomed out into tactical
 /// view (`blend > SPLIT_BLEND_FROM`) and honoring any larger cutscene range override `override_far`.
-pub(crate) fn cascade_bounds_for(blend: f32, override_far: f32) -> [f32; 4] {
+pub(crate) fn cascade_bounds_for(blend: f32, override_far: f32) -> [f32; 3] {
     let from = SPLIT_BLEND_FROM as f32;
     let shift = if blend > from {
         ((blend - from) / (1.0 - from)).clamp(0.0, 1.0) * TACTICAL_SHIFT_MAX
@@ -474,11 +612,12 @@ pub(crate) fn cascade_bounds_for(blend: f32, override_far: f32) -> [f32; 4] {
         0.0
     };
     let mut bounds = CASCADE_BOUNDS.map(|b| b + shift);
-    bounds[3] = bounds[3].max(override_far);
+    let last = bounds.len() - 1;
+    bounds[last] = bounds[last].max(override_far);
     bounds
 }
 
-/// Updates the 4 cascade bounds each frame for tactical camera zoom (`SplitBlend`) and cutscene
+/// Updates the 3 cascade bounds each frame for tactical camera zoom (`SplitBlend`) and cutscene
 /// range overrides (`Reach`).
 fn far_reach(
     quality: Res<Quality>,
@@ -510,7 +649,7 @@ fn far_reach(
     }
 }
 
-/// Applies shadow enablement, 2048×2048 map size, and 4-cascade configuration to the sun.
+/// Applies shadow enablement, 2048×2048 map size, and 3-cascade configuration to the sun.
 fn apply(
     quality: Res<Quality>,
     mut map: ResMut<DirectionalLightShadowMap>,

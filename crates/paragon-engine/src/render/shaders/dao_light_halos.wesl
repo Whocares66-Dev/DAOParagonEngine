@@ -36,17 +36,24 @@ struct LightHalosUniform {
 @group(0) @binding(0) var depth_tex: texture_depth_2d;
 
 @group(0) @binding(1) var<uniform> u: LightHalosUniform;
+@group(0) @binding(2) var halo_tex: texture_2d<f32>;
 
 const MAX_HALO_LIGHTS: u32 = 32u;
+const HALO_BILATERAL_SHARPNESS: f32 = 4.0;
 
-fn linear_depth_uv(uv: vec2<f32>) -> f32 {
+fn linear_depth_px(px: vec2<i32>) -> f32 {
     let size = vec2<i32>(textureDimensions(depth_tex));
-    let px = clamp(vec2<i32>(floor(uv * vec2<f32>(size))), vec2<i32>(0), size - vec2<i32>(1));
-    let raw = textureLoad(depth_tex, px, 0);
+    let clamped = clamp(px, vec2<i32>(0), size - vec2<i32>(1));
+    let raw = textureLoad(depth_tex, clamped, 0);
     if (raw <= 1e-6) {
         return u.params.z;
     }
     return u.lens_proj.w / max(raw + u.lens_proj.z, 1e-6);
+}
+
+fn linear_depth_uv(uv: vec2<f32>) -> f32 {
+    let size = vec2<f32>(textureDimensions(depth_tex));
+    return linear_depth_px(vec2<i32>(floor(uv * size)));
 }
 
 // Closed-form windowed volumetric scattering integral along the ray segment [0, t_max] inside
@@ -75,14 +82,15 @@ fn point_light_scatter(light_pos: vec3<f32>, radius: f32, core: f32, ray_dir: ve
 @fragment
 fn light_halos(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let count = min(u32(u.params.x), MAX_HALO_LIGHTS);
+    let scene_depth = linear_depth_uv(in.uv);
     if (count == 0u) {
-        return vec4<f32>(0.0);
+        return vec4<f32>(0.0, 0.0, 0.0, scene_depth);
     }
 
     let ray_unnorm = vec3<f32>((in.uv.x - 0.5) * u.lens_proj.x, (0.5 - in.uv.y) * u.lens_proj.y, 1.0);
     let ray_len = length(ray_unnorm);
     let ray_dir = ray_unnorm / ray_len;
-    let t_max = linear_depth_uv(in.uv) * ray_len;
+    let t_max = scene_depth * ray_len;
 
     var accum = vec3<f32>(0.0);
     for (var i = 0u; i < count; i += 1u) {
@@ -94,5 +102,44 @@ fn light_halos(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let scaled = accum * u.params.y;
     // Soft roll-off on overlapping intense halos so clustered torches stay rich without blowing out.
     let halo = scaled / (vec3<f32>(1.0) + scaled * 0.45);
-    return vec4<f32>(halo, 0.0);
+    // `.a` stores linear depth for bilateral upsampling on the >1080p half-res path;
+    // the direct <=1080p path masks writes to ColorWrites::COLOR so ViewTarget alpha is untouched.
+    return vec4<f32>(halo, scene_depth);
+}
+
+@fragment
+fn light_halos_upsample(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    let depth_size = vec2<i32>(textureDimensions(depth_tex));
+    let full_px = clamp(vec2<i32>(in.position.xy), vec2<i32>(0), depth_size - vec2<i32>(1));
+    let center_depth = linear_depth_px(full_px);
+
+    let halo_size = vec2<i32>(textureDimensions(halo_tex));
+    let coord = in.uv * vec2<f32>(halo_size) - vec2<f32>(0.5);
+    let base = vec2<i32>(floor(coord));
+    let f = clamp(coord - vec2<f32>(base), vec2<f32>(0.0), vec2<f32>(1.0));
+
+    var sum = vec3<f32>(0.0);
+    var weight_sum = 0.0;
+    var best_rgb = vec3<f32>(0.0);
+    var best_diff = 1e9;
+    for (var dy = 0; dy <= 1; dy += 1) {
+        let wy = select(1.0 - f.y, f.y, dy == 1);
+        for (var dx = 0; dx <= 1; dx += 1) {
+            let wx = select(1.0 - f.x, f.x, dx == 1);
+            let tap_px = clamp(base + vec2<i32>(dx, dy), vec2<i32>(0), halo_size - vec2<i32>(1));
+            let sample_val = textureLoad(halo_tex, tap_px, 0);
+            let tap_depth = sample_val.a;
+            let depth_denom = max(min(center_depth, tap_depth), 0.25);
+            let rel_diff = abs(tap_depth - center_depth) / depth_denom;
+            if (rel_diff < best_diff) {
+                best_diff = rel_diff;
+                best_rgb = sample_val.rgb;
+            }
+            let w = wx * wy * exp(-HALO_BILATERAL_SHARPNESS * rel_diff);
+            sum += sample_val.rgb * w;
+            weight_sum += w;
+        }
+    }
+    let rgb = select(best_rgb, sum / max(weight_sum, 1e-5), weight_sum > 1e-5);
+    return vec4<f32>(rgb, 0.0);
 }

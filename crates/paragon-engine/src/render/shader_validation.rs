@@ -313,6 +313,9 @@ fn light_halos_shader_validates_for_single_and_msaa_depth() {
             .get(0, halos_id, &[ShaderDefVal::Bool("HALOS_MSAA".into(), msaa)])
             .unwrap();
         validate_and_lower(&format!("dao_light_halos.wesl (msaa={msaa})"), &wgsl);
+        let module = naga::front::wgsl::parse_str(&wgsl).unwrap();
+        let entries: Vec<_> = module.entry_points.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(entries, vec!["light_halos", "light_halos_upsample"]);
     }
 }
 
