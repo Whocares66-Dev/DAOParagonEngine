@@ -33,26 +33,26 @@ impl Plugin for ModsHostPlugin {
                 Update,
                 (events::sync_providers, events::drain_core_events)
                     .chain()
-                    .in_set(ModStage::PreWorldTick)
-                    .before(actions::PreTickActionsBarrier),
+                    .after(ModStage::InputDispatch)
+                    .before(ModStage::PreWorldTick),
             )
             .add_systems(
                 Update,
                 actions::flush_mod_actions
-                    .in_set(ModStage::PreWorldTick)
-                    .after(actions::PreTickActionsBarrier),
+                    .after(ModStage::PreWorldTick)
+                    .before(ModStage::WorldTick),
             )
             .add_systems(
                 Update,
                 (events::drain_core_events, events::emit_world_state_events)
-                    .in_set(ModStage::PostWorldTick)
-                    .before(actions::PostTickActionsBarrier),
+                    .after(ModStage::WorldTick)
+                    .before(ModStage::PostWorldTick),
             )
             .add_systems(
                 Update,
                 actions::flush_mod_actions
-                    .in_set(ModStage::PostWorldTick)
-                    .after(actions::PostTickActionsBarrier),
+                    .after(ModStage::PostWorldTick)
+                    .before(ModStage::ModeUpdate),
             )
             .add_systems(
                 Update,
@@ -74,5 +74,65 @@ impl Plugin for ModsHostPlugin {
                 Update,
                 world_draw::draw_mod_world_overlays.after(crate::frame::ModeUpdateSet),
             );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paragon_core::world::World as RulesWorld;
+    use paragon_core::world::state::timer::WorldClock;
+    use paragon_plugin::actions::ModActions;
+
+    #[test]
+    fn mod_actions_flush_after_producing_stage_and_before_next_stage() {
+        #[derive(Resource, Default)]
+        struct Observed {
+            world_tick_saw_paused: Option<bool>,
+            world_tick_queue_empty: Option<bool>,
+            mode_update_saw_paused: Option<bool>,
+            mode_update_queue_empty: Option<bool>,
+        }
+
+        let mut app = App::new();
+        RulesWorld::install(app.world_mut());
+        app.init_resource::<Observed>()
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<GizmoConfigStore>()
+            .init_gizmo_group::<DefaultGizmoConfigGroup>()
+            .add_plugins(ModsHostPlugin)
+            .add_systems(
+                Update,
+                (
+                    (|mut actions: ResMut<ModActions>| {
+                        actions.set_paused(true, false);
+                    })
+                    .in_set(ModStage::PreWorldTick),
+                    (|clock: Res<WorldClock>, actions: Res<ModActions>, mut obs: ResMut<Observed>| {
+                        obs.world_tick_saw_paused = Some(clock.paused());
+                        obs.world_tick_queue_empty = Some(actions.is_empty());
+                    })
+                    .in_set(ModStage::WorldTick),
+                    (|mut actions: ResMut<ModActions>| {
+                        actions.set_paused(false, false);
+                    })
+                    .in_set(ModStage::PostWorldTick),
+                    (|clock: Res<WorldClock>, actions: Res<ModActions>, mut obs: ResMut<Observed>| {
+                        obs.mode_update_saw_paused = Some(clock.paused());
+                        obs.mode_update_queue_empty = Some(actions.is_empty());
+                    })
+                    .in_set(ModStage::ModeUpdate),
+                ),
+            );
+
+        app.world_mut().run_schedule(Update);
+
+        let obs = app.world().resource::<Observed>();
+        assert_eq!(obs.world_tick_saw_paused, Some(true));
+        assert_eq!(obs.world_tick_queue_empty, Some(true));
+        assert_eq!(obs.mode_update_saw_paused, Some(false));
+        assert_eq!(obs.mode_update_queue_empty, Some(true));
     }
 }

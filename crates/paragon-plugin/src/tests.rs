@@ -440,6 +440,47 @@ fn mod_options_registry_roundtrips_ini_and_dirty_flag() {
 }
 
 #[test]
+fn restore_tab_defaults_respects_out_of_combat_restriction() {
+    let mut reg = ModOptionsRegistry::default();
+    reg.register_section(ModOptionSection {
+        mod_id: "turn_based".into(),
+        title: "Turn-based".into(),
+        tab: ModOptionsTab::Game,
+        entries: vec![
+            ModOptionEntry::toggle("TurnBasedCombat", "Turn-based combat", "", true).out_of_combat_only(),
+            ModOptionEntry::choice(
+                "TurnBasedSpeed",
+                "Fight speed",
+                "",
+                vec!["0.5x".into(), "1x".into(), "2x".into()],
+                1,
+            ),
+            ModOptionEntry::keybind("TurnBasedEndTurn", "End turn", "", KeyChord::key(KeyCode::Enter)),
+        ],
+        ..Default::default()
+    });
+    assert!(reg.set_bool("turn_based", "TurnBasedCombat", false));
+    assert!(reg.set_choice("turn_based", "TurnBasedSpeed", 2));
+    assert!(reg.set_keybind("turn_based", "TurnBasedEndTurn", KeyChord::key(KeyCode::KeyE)));
+
+    // Restoring Game tab defaults during combat resets unlocked options, keeps keybinds, and refuses
+    // out_of_combat_only toggles (returning their retained token so the UI snaps the control back).
+    let retained = reg.restore_tab_defaults(ModOptionsTab::Game, true);
+    assert_eq!(retained, vec![("TurnBasedCombat".to_owned(), "0".to_owned())]);
+    assert_eq!(reg.get_bool("turn_based", "TurnBasedCombat"), Some(false));
+    assert_eq!(reg.get_choice("turn_based", "TurnBasedSpeed"), Some(1));
+    assert_eq!(
+        reg.get_keybind("turn_based", "TurnBasedEndTurn"),
+        Some(KeyChord::key(KeyCode::KeyE))
+    );
+
+    // Out of combat, restoring defaults also resets out_of_combat_only options.
+    let retained_ooc = reg.restore_tab_defaults(ModOptionsTab::Game, false);
+    assert!(retained_ooc.is_empty());
+    assert_eq!(reg.get_bool("turn_based", "TurnBasedCombat"), Some(true));
+}
+
+#[test]
 fn mod_cosave_roundtrips_arbitrary_json_values() {
     let mut cosave = ModCoSave::default();
     let nested = serde_json::json!({

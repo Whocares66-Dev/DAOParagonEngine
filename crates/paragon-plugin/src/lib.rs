@@ -101,7 +101,10 @@ pub mod prelude {
         ModCoreEvents, ModHooks, ModHudOverrides, ModKeyActionFired, ModPauseGate, ModSaveLifecycle, ModSpeedOverride,
         PauseKeyPressed, ScriptCallDecision, ScriptCommandInterceptor, SpellCast, on_save_capture, on_save_restore,
     };
-    pub use crate::manifest::{DiscoveredMod, ManifestError, ModManifest, discover_mod_manifests};
+    pub use crate::manifest::{
+        DiscoveredMod, ManifestDiscovery, ManifestError, ModManifest, discover_mod_manifests,
+        discover_mod_manifests_with_errors,
+    };
     pub use crate::options::{
         KeyChord, ModCoSave, ModOptionEntry, ModOptionSection, ModOptionValue, ModOptionsColumn, ModOptionsRegistry,
         ModOptionsTab,

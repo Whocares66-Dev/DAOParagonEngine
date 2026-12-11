@@ -68,6 +68,11 @@ pub enum CommandDecision {
 
 /// Synchronous command-queue interceptor called before a command is added to an object's queue.
 pub trait CommandGate: Send + Sync {
+    /// Evaluates whether `command` may enter `object`'s queue.
+    ///
+    /// Implementations should avoid committing irreversible gameplay state here because a later
+    /// gate may still veto the command with [`CommandDecision::Block`]; commit accepted state in
+    /// [`Self::on_command_accepted`] instead.
     fn on_command(
         &self,
         world: &World,
@@ -76,6 +81,19 @@ pub trait CommandGate: Send + Sync {
         command: &CommandData,
         source: CommandSource,
     ) -> CommandDecision;
+
+    /// Called once all registered gates have accepted `command` (none returned
+    /// [`CommandDecision::Block`]).
+    fn on_command_accepted(
+        &self,
+        _world: &World,
+        _tables: &dyn Data,
+        _object: u32,
+        _command: &CommandData,
+        _source: CommandSource,
+        _decision: CommandDecision,
+    ) {
+    }
 }
 
 /// Keyed, prioritized command-gate entry for multi-mod composition.
@@ -592,7 +610,8 @@ impl World {
         self.ecs_mut().resource_mut::<EffectClockControl>().into_inner()
     }
 
-    /// Evaluates all registered command gates for an incoming command.
+    /// Evaluates all registered command gates for an incoming command, then notifies every gate
+    /// via [`CommandGate::on_command_accepted`] only if no gate vetoed the command.
     pub(crate) fn evaluate_command_gates(
         &self,
         tables: &dyn Data,
@@ -604,13 +623,18 @@ impl World {
             return CommandDecision::Allow;
         }
         let gates = self.mod_hooks().gates_snapshot();
-        for gate in gates {
+        let mut decision = CommandDecision::Allow;
+        for gate in &gates {
             match gate.on_command(self, tables, object, command, source) {
                 CommandDecision::Allow => {}
-                decision => return decision,
+                CommandDecision::Block => return CommandDecision::Block,
+                CommandDecision::HoldConjure => decision = CommandDecision::HoldConjure,
             }
         }
-        CommandDecision::Allow
+        for gate in &gates {
+            gate.on_command_accepted(self, tables, object, command, source, decision);
+        }
+        decision
     }
 }
 
@@ -685,6 +709,81 @@ mod tests {
         assert!(!world.add_command(hero, cmd));
         assert_eq!(calls.load(Ordering::Relaxed), 1);
         assert!(world.idle(hero));
+    }
+
+    struct RecordingGate {
+        decision: CommandDecision,
+        evaluated: Arc<AtomicUsize>,
+        accepted: Arc<AtomicUsize>,
+    }
+
+    impl CommandGate for RecordingGate {
+        fn on_command(
+            &self,
+            _world: &World,
+            _tables: &dyn Data,
+            _object: u32,
+            _command: &CommandData,
+            _source: CommandSource,
+        ) -> CommandDecision {
+            self.evaluated.fetch_add(1, Ordering::Relaxed);
+            self.decision
+        }
+
+        fn on_command_accepted(
+            &self,
+            _world: &World,
+            _tables: &dyn Data,
+            _object: u32,
+            _command: &CommandData,
+            _source: CommandSource,
+            _decision: CommandDecision,
+        ) {
+            self.accepted.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    #[test]
+    fn later_gate_veto_prevents_earlier_gate_commit_and_conjure_hold() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let first_eval = Arc::new(AtomicUsize::new(0));
+        let first_acc = Arc::new(AtomicUsize::new(0));
+        let veto_calls = Arc::new(AtomicUsize::new(0));
+
+        world.mod_hooks_mut().add_command_gate_keyed(
+            "first",
+            0,
+            Arc::new(RecordingGate {
+                decision: CommandDecision::HoldConjure,
+                evaluated: first_eval.clone(),
+                accepted: first_acc.clone(),
+            }),
+        );
+        world
+            .mod_hooks_mut()
+            .add_command_gate_keyed("veto", 10, Arc::new(BlockAll(veto_calls.clone())));
+
+        let cmd = CommandData {
+            kind: crate::game::commands::ATTACK,
+            ..CommandData::default()
+        };
+        assert!(!world.add_command(hero, cmd));
+        assert_eq!(first_eval.load(Ordering::Relaxed), 1);
+        assert_eq!(veto_calls.load(Ordering::Relaxed), 1);
+        assert_eq!(first_acc.load(Ordering::Relaxed), 0);
+        assert!(!world.effect_clock().is_conjure_held(hero));
+        assert!(world.idle(hero));
+
+        // Removing the vetoing gate lets the earlier gate commit normally.
+        world.mod_hooks_mut().remove_command_gate("veto");
+        let cmd2 = CommandData {
+            kind: crate::game::commands::ATTACK,
+            ..CommandData::default()
+        };
+        assert!(world.add_command(hero, cmd2));
+        assert_eq!(first_acc.load(Ordering::Relaxed), 1);
+        assert!(world.effect_clock().is_conjure_held(hero));
     }
 
     struct InterceptCmd {

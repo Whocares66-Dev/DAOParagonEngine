@@ -5382,6 +5382,7 @@ dependencies = [
  "paragon-video",
  "serde",
  "serde_json",
+ "toml",
 ]
 
 [[package]]

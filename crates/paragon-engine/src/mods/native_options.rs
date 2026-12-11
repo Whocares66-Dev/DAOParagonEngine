@@ -1,8 +1,8 @@
 //! Native `optionsmenu.swf` patching, `KeyBindings.ini` registration, and INI persistence for mod options.
 //!
 //! Replaces hand-drawn Bevy overlays by injecting every registered [`ModOptionSection`] directly into Dragon Age's
-//! `optionsmenu` movie via [`paragon_gui::options_movie`] and wiring custom keybindings directly into `ActionKeys`
-//! and `InputModes`.
+//! `optionsmenu` movie via [`paragon_plugin::paragon_gui::options_movie`] and wiring custom keybindings directly into
+//! `ActionKeys` and `InputModes`.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -12,9 +12,9 @@ use bevy::prelude::*;
 use paragon_core::gui::GameMode;
 use paragon_core::input::InputState;
 use paragon_core::input::bindings::MOD_ACTION_PREFIX;
-use paragon_gui::options_movie::{self, KeySection, Section, Tab};
 use paragon_plugin::gui::{ModScaleform, SharedTree};
 use paragon_plugin::options::ModOptionsRegistry;
+use paragon_plugin::paragon_gui::options_movie::{self, KeySection, Section, Tab};
 
 /// Tracks which mod option INI files, SWF patch snapshots, and custom actions have already been synced.
 #[derive(Resource, Default)]
@@ -164,7 +164,7 @@ pub(crate) fn sync_native_options_and_keys(
             _ => None,
         };
         if let Some(tab) = tab {
-            registry.restore_tab_defaults(tab);
+            snap_back.extend(registry.restore_tab_defaults(tab, in_combat));
         }
     }
     let current_version = registry.version();

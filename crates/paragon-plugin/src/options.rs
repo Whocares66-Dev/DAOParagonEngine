@@ -705,14 +705,27 @@ impl ModOptionsRegistry {
     }
 
     /// Restores default values for all mod options on `tab` (matching `ClientOptions.RestoreDefaults <group>`).
-    pub fn restore_tab_defaults(&mut self, tab: OptionsTab) {
+    ///
+    /// Entries marked [`ModOptionEntry::out_of_combat_only`] are preserved while `in_combat` is `true`, and
+    /// their retained `(key, value)` client tokens are returned so the UI can snap those controls back.
+    pub fn restore_tab_defaults(&mut self, tab: OptionsTab, in_combat: bool) -> Vec<(String, String)> {
         let mut changed = false;
+        let mut retained = Vec::new();
         for section in &mut self.sections {
             if section.tab != tab {
                 continue;
             }
             for entry in &mut section.entries {
-                if !matches!(entry.value, ModOptionValue::Keybind(_)) && entry.value != entry.default_value {
+                if matches!(entry.value, ModOptionValue::Keybind(_)) {
+                    continue;
+                }
+                if entry.out_of_combat_only && in_combat {
+                    if let Some(val) = entry.client_option_string() {
+                        retained.push((entry.key.clone(), val));
+                    }
+                    continue;
+                }
+                if entry.value != entry.default_value {
                     entry.value = entry.default_value.clone();
                     changed = true;
                 }
@@ -722,6 +735,7 @@ impl ModOptionsRegistry {
             self.dirty = true;
             self.version = self.version.wrapping_add(1);
         }
+        retained
     }
 
     /// Serializes one mod's section into a clean human-readable INI string.

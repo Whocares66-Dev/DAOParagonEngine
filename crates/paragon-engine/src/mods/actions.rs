@@ -15,14 +15,6 @@ use paragon_plugin::actions::{ModAction, ModActions};
 
 use crate::scripting::rules;
 
-/// Ordering marker separating mod pre-tick systems from host action flushing.
-#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) struct PreTickActionsBarrier;
-
-/// Ordering marker separating mod post-tick systems from host action flushing.
-#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) struct PostTickActionsBarrier;
-
 /// Flushes all pending [`ModAction`]s queued by mods during this stage.
 pub(super) fn flush_mod_actions(world: &mut World) {
     let actions: Vec<ModAction> = {
