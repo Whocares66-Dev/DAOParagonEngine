@@ -145,7 +145,8 @@ impl SceneLights {
         Some(self.subsets.get(index).map_or(&[], Vec::as_slice))
     }
 
-    /// All point lights that reach the figure, in list order. Apply room, range, visibility and
+    /// All figure-domain point lights (`FigureStatic` and `FigureDynamic`, matching vanilla
+    /// `ChooseForMoving`) that reach the figure, in list order. Apply room, range, visibility and
     /// subset tests before passing lights to the character material.
     pub(crate) fn figure_points<'a>(
         &'a self,
@@ -154,9 +155,7 @@ impl SceneLights {
     ) -> impl Iterator<Item = (LightId, &'a SceneLight)> + 'a {
         [
             (ListKind::FigureStatic, false),
-            (ListKind::LevelStatic, false),
             (ListKind::FigureDynamic, true),
-            (ListKind::LevelDynamic, true),
         ]
         .into_iter()
         .flat_map(move |(list, dynamic)| {
@@ -227,7 +226,7 @@ impl SceneLights {
             .map(|(id, _, _)| id)
     }
 
-    /// The layout lamps and probe a figure starts with before its mesh bounds are known.
+    /// The figure layout lamps and probe a figure starts with before its mesh bounds are known.
     pub(super) fn figure_choice(&self, at: Vec3, room: Option<i32>, fills_from: usize) -> (Vec<usize>, Option<usize>) {
         let body = Body {
             centre: at.core(),
@@ -236,10 +235,7 @@ impl SceneLights {
         };
         let lamps = self
             .figure_points(&body, None)
-            .filter_map(|(id, _)| {
-                self.lamp_index(id)
-                    .or_else(|| self.fill_ids.binary_search(&id).ok().map(|i| fills_from + i))
-            })
+            .filter_map(|(id, _)| self.fill_ids.binary_search(&id).ok().map(|i| fills_from + i))
             .collect();
         let probe = self.figure_probe(&body).and_then(|id| self.probe_index(id));
         (lamps, probe)

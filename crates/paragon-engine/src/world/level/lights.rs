@@ -175,12 +175,18 @@ mod lamp_tests {
             flicker: Flicker::default(),
         };
         let lights = LevelLights::of_lamps(
+            // Level-domain lamps (including exact twins at the same positions) must NOT be applied to figures.
             vec![
                 lamp(1.0, Some(1), true),
                 lamp(2.0, Some(1), false),
-                lamp(3.0, Some(2), true),
+                lamp(4.0, None, true),
+                lamp(5.0, None, false),
             ],
+            // >4 reaching figure-domain lamps (static + dynamic), plus one wrong-room and one out-of-range lamp.
             vec![
+                lamp(1.0, Some(1), true),
+                lamp(2.0, Some(1), true),
+                lamp(3.0, Some(2), true),
                 lamp(4.0, None, true),
                 lamp(5.0, None, true),
                 lamp(6.0, None, false),
@@ -190,6 +196,10 @@ mod lamp_tests {
         );
         let (lamps, fills_from) = lights.lamps_and_fills();
         let (chosen, probe) = lights.scene.figure_choice(Vec3::ZERO, Some(1), fills_from);
+        assert!(
+            chosen.iter().all(|&index| index >= fills_from),
+            "level lamps must not be double-applied to figures: {chosen:?} (fills_from={fills_from})",
+        );
         let lighting = super::ObjectLighting {
             lamps: chosen,
             ambient: Vec3::ZERO,
@@ -200,10 +210,10 @@ mod lamp_tests {
         set_character_lamps(&mut params, &lamps, &lighting);
         assert_eq!(params.misc.z, 5.0);
         assert_eq!(params.extra_lights.len(), 1);
-        assert_eq!(params.extra_lights[0].pos_reach, Vec4::new(2.0, 0.0, 0.0, 10.0));
+        assert_eq!(params.extra_lights[0].pos_reach, Vec4::new(6.0, 0.0, 0.0, 10.0));
         assert_eq!(
             params.extra_lights[0].color,
-            super::draw_lamp(&lamps[1]).colour.extend(1.0)
+            super::draw_lamp(&lamps[fills_from + 5]).colour.extend(1.0)
         );
     }
 

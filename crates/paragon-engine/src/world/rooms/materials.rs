@@ -295,15 +295,18 @@ mod tests {
             room,
             flicker: Flicker::default(),
         };
-        // Room 1 has a dynamic lamp; room 2 has a dynamic level lamp, a static level lamp, and a dynamic figure lamp
-        // whose reach crosses into room 1.
+        // Room 1 has a dynamic level lamp; room 2 has dynamic and static level lamps plus dynamic and static figure
+        // lamps whose reach crosses into room 1.
         let level_lights = LevelLights::of_lamps(
             vec![
                 lamp(Vec3::new(1.0, 0.0, 0.0), false, Some(1)),
                 lamp(Vec3::new(2.0, 0.0, 0.0), false, Some(2)),
                 lamp(Vec3::new(3.0, 0.0, 0.0), true, Some(2)),
             ],
-            vec![lamp(Vec3::new(4.0, 0.0, 0.0), false, Some(2))],
+            vec![
+                lamp(Vec3::new(4.0, 0.0, 0.0), false, Some(2)),
+                lamp(Vec3::new(5.0, 0.0, 0.0), true, Some(2)),
+            ],
             3,
         );
         let mut app = App::new();
@@ -338,8 +341,10 @@ mod tests {
                 room: Some(2),
             };
             let reaching: Vec<_> = lights.scene.figure_points(&in_room_2, None).collect();
-            assert_eq!(reaching.len(), 1, "only room 2's static lamp reaches when hidden");
+            assert_eq!(reaching.len(), 1, "only room 2's static figure lamp reaches when hidden");
             assert!(reaching[0].1.point().unwrap().is_static);
+            let lvl_static = lights.scene.manager.list(ListKind::LevelStatic)[0];
+            assert!(lights.scene.manager.light(lvl_static).unwrap().shown);
             let fig_dyn = lights.scene.manager.list(ListKind::FigureDynamic)[0];
             assert!(!lights.scene.manager.light(fig_dyn).unwrap().shown);
         }
@@ -356,9 +361,15 @@ mod tests {
             .dark
             .insert(2, SineFade::settled(0.7));
         app.update();
-        assert_eq!(app.world().resource::<DynamicLights>().lights().len(), 3);
+        assert_eq!(app.world().resource::<DynamicLights>().lights().len(), 2);
         let lights = app.world().resource::<LevelLights>();
         let fig_dyn = lights.scene.manager.list(ListKind::FigureDynamic)[0];
         assert!(lights.scene.manager.light(fig_dyn).unwrap().shown);
+        let in_room_2 = Body {
+            centre: paragon_core::math::Vec3::new(2.0, 0.0, 0.0),
+            radius: 0.5,
+            room: Some(2),
+        };
+        assert_eq!(lights.scene.figure_points(&in_room_2, None).count(), 2);
     }
 }

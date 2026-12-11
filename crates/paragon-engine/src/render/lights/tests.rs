@@ -304,11 +304,20 @@ fn scaled_body_uses_its_rebuilt_sphere_while_its_weapon_keeps_its_own_scale() {
 fn a_visible_static_mesh_uses_its_character_owners_lamps_and_probe() {
     let mut app = level();
     let cube = bevy::asset::uuid_handle!("3fd133a2-ced1-4035-b6db-c73b184c96f5");
-    let dynamic = LevelLamp {
+    let level_dynamic = LevelLamp {
+        is_static: false,
+        ..lamp(3.0)
+    };
+    let figure_dynamic = LevelLamp {
         is_static: false,
         ..lamp(2.0)
     };
-    let mut lights = LevelLights::of_lamps_and_probes(vec![dynamic], vec![lamp(1.0)], [(Vec3::Z, [0.25; 48])], 3);
+    let mut lights = LevelLights::of_lamps_and_probes(
+        vec![level_dynamic],
+        vec![lamp(1.0), figure_dynamic],
+        [(Vec3::Z, [0.25; 48])],
+        3,
+    );
     lights.probe_cubes = vec![cube.clone()];
     app.insert_resource(lights);
     let figure = app.world_mut().spawn((Player, Transform::default())).id();
@@ -391,53 +400,54 @@ fn character_params(app: &App, entity: Entity) -> &DaoCharacterParams {
 }
 
 #[test]
-fn visible_character_receives_all_reaching_lights_and_clears_departed_lights() {
+fn visible_character_receives_all_reaching_figure_lights_and_clears_departed_lights() {
     use paragon_core::rendering::lights::manager::ListKind;
 
     let mut app = level();
-    let mut level_lamps: Vec<_> = (4..10)
-        .map(|x| LevelLamp {
-            is_static: x < 7,
-            ..lamp(x as f32)
-        })
-        .collect();
-    level_lamps.push(lamp(20.0));
-    let fills = vec![
+    // Level-domain lamps (including exact twins of the figure lamps) must not be applied to figures.
+    let level_lamps = vec![
         lamp(1.0),
         lamp(2.0),
         LevelLamp {
             is_static: false,
-            ..lamp(3.0)
+            ..lamp(6.0)
         },
     ];
+    let mut fills: Vec<_> = (1..=8)
+        .map(|x| LevelLamp {
+            is_static: x <= 5,
+            ..lamp(x as f32)
+        })
+        .collect();
+    fills.push(lamp(20.0));
     app.insert_resource(LevelLights::of_lamps(level_lamps, fills, 3));
     let entity = figure(&mut app, ViewVisibility::VISIBLE);
 
     frame(&mut app, 0.0);
     let params = character_params(&app, entity);
-    assert_eq!(params.misc.z, 9.0);
+    assert_eq!(params.misc.z, 8.0);
     assert_eq!(params.dynamic_light, [Vec4::ZERO; 2]);
-    assert_eq!(params.extra_lights.len(), 5);
+    assert_eq!(params.extra_lights.len(), 4);
     let capacity = params.extra_lights.capacity();
-    let level_dynamic = {
+    let figure_dynamic = {
         let lights = app.world().resource::<LevelLights>();
-        lights.scene.manager.list(ListKind::LevelDynamic).to_vec()
+        lights.scene.manager.list(ListKind::FigureDynamic).to_vec()
     };
     {
         let mut lights = app.world_mut().resource_mut::<LevelLights>();
         let manager = &mut lights.scene.manager;
-        manager.light_mut(level_dynamic[0]).unwrap().shown = false;
+        manager.light_mut(figure_dynamic[0]).unwrap().shown = false;
         manager
-            .light_mut(level_dynamic[1])
+            .light_mut(figure_dynamic[1])
             .unwrap()
             .point_mut()
             .unwrap()
             .intensity = 0.5;
-        manager.remove_model(&level_dynamic[2..]);
+        manager.remove_model(&figure_dynamic[2..]);
     }
     frame(&mut app, 0.0);
     let params = character_params(&app, entity);
-    assert_eq!(params.misc.z, 7.0);
+    assert_eq!(params.misc.z, 6.0);
     assert_eq!(params.extra_lights.capacity(), capacity);
     let positions: Vec<_> = params
         .light_position_reach
@@ -445,7 +455,7 @@ fn visible_character_receives_all_reaching_lights_and_clears_departed_lights() {
         .map(|p| p.x)
         .chain(params.extra_lights.iter().map(|light| light.pos_reach.x))
         .collect();
-    assert_eq!(positions, [1.0, 2.0, 4.0, 5.0, 6.0, 3.0, 8.0]);
+    assert_eq!(positions, [1.0, 2.0, 3.0, 4.0, 5.0, 7.0]);
     assert_eq!(
         params.extra_lights.last().unwrap().color,
         light_colour(Vec3::splat(3.0).extend(1.0), 0.5),
@@ -512,7 +522,7 @@ fn static_material() -> DaoStatic {
 }
 
 #[test]
-fn level_dynamic_lights_collect_level_and_figure_lights_without_mutating_materials() {
+fn level_dynamic_lights_collect_only_level_domain_without_mutating_materials() {
     use paragon_core::rendering::lights::manager::{ListKind, NewLight};
     use paragon_core::rendering::lights::node::{Domain, LightKind, PointLight, SceneLight as CoreLight};
 
@@ -522,7 +532,9 @@ fn level_dynamic_lights_collect_level_and_figure_lights_without_mutating_materia
         ..lamp(1.0)
     };
     let mut level_lights = LevelLights::of_lamps(vec![level_dynamic], Vec::new(), 3);
-    let figure_ids = level_lights.scene.manager.add_model([NewLight {
+    // A `FigureDynamic` light must NOT be collected into global level `DynamicLights` so
+    // dual-domain VFX lights (which author both `*_l` and `*_c`) do not double-light terrain/meshes.
+    level_lights.scene.manager.add_model([NewLight {
         light: CoreLight {
             id: 0,
             domain: Domain::Figures,
@@ -543,7 +555,6 @@ fn level_dynamic_lights_collect_level_and_figure_lights_without_mutating_materia
         },
         flicker: Flicker::default(),
     }]);
-    let figure_id = figure_ids[0];
     app.init_resource::<Time>()
         .init_resource::<Assets<DaoStatic>>()
         .init_resource::<DynamicLights>()
@@ -572,16 +583,10 @@ fn level_dynamic_lights_collect_level_and_figure_lights_without_mutating_materia
     );
     assert_eq!(
         app.world().resource::<DynamicLights>().lights(),
-        &[
-            SceneLight {
-                pos_reach: Vec4::new(1.0, 0.0, 0.0, 10.0),
-                color: uniform_rgb(Vec3::splat(3.0)).extend(1.0),
-            },
-            SceneLight {
-                pos_reach: Vec4::new(-2.0, 1.5, 3.0, 6.0),
-                color: uniform_rgb(Vec3::new(0.5, 1.0, 2.0)).extend(1.0),
-            },
-        ],
+        &[SceneLight {
+            pos_reach: Vec4::new(1.0, 0.0, 0.0, 10.0),
+            color: uniform_rgb(Vec3::splat(3.0)).extend(1.0),
+        }],
     );
 
     let level_id = app
@@ -593,12 +598,11 @@ fn level_dynamic_lights_collect_level_and_figure_lights_without_mutating_materia
     {
         let manager = &mut app.world_mut().resource_mut::<LevelLights>().scene.manager;
         manager.light_mut(level_id).unwrap().shown = false;
-        manager.light_mut(figure_id).unwrap().shown = false;
     }
     frame(&mut app, 0.0);
     assert!(
         app.world().resource::<DynamicLights>().lights().is_empty(),
-        "hiding dynamic lights clears the shared DynamicLights buffer",
+        "hiding level dynamic lights clears the shared DynamicLights buffer",
     );
     assert_eq!(app.world().resource::<Assets<DaoStatic>>().len(), 1);
 }

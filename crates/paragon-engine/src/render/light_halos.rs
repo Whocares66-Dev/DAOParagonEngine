@@ -47,7 +47,16 @@ const FADE_START_DISTANCE: f32 = 38.0;
 /// Fallback ray length (metres) when depth buffer holds reverse-Z sky (`0.0`).
 const SKY_FALLBACK_DEPTH: f32 = 120.0;
 /// Subtle linear HDR atmospheric scattering gain calibrated for DAO's dark fantasy contrast.
-const SCATTER_STRENGTH: f32 = 0.008;
+const SCATTER_STRENGTH: f32 = 0.006;
+/// Halo sphere radius as a fraction of the light's authored reach.
+const HALO_RADIUS_SCALE: f32 = 0.14;
+/// Minimum atmospheric halo radius (metres).
+const MIN_HALO_RADIUS: f32 = 0.25;
+/// Maximum atmospheric halo radius (metres) to avoid room-filling fog orbs around braziers.
+const MAX_HALO_RADIUS: f32 = 1.35;
+/// Squared world distance threshold (5 cm) below which a `FigureDynamic` light is treated as
+/// the dual-domain twin of an already-collected `LevelDynamic` VFX light.
+const DUAL_DOMAIN_DEDUP_DIST_SQ: f32 = 0.05 * 0.05;
 
 /// Parses `PARAGON_LIGHT_HALOS` (default enabled; `0`/`off`/`false`/`vanilla` disables).
 pub(crate) fn parse_light_halos_env(value: Option<&str>) -> bool {
@@ -136,7 +145,7 @@ pub(crate) fn select_halo_lights(
         let view_pos = view_from_world.transform_point3(light.position);
         // Camera-forward frame (+X right, +Y up, +Z into screen), matching `dao_light_halos.wesl`.
         let pos_fwd = Vec3::new(view_pos.x, view_pos.y, -view_pos.z);
-        let halo_radius = (light.reach * 0.22).clamp(0.30, 2.5);
+        let halo_radius = (light.reach * HALO_RADIUS_SCALE).clamp(MIN_HALO_RADIUS, MAX_HALO_RADIUS);
         if pos_fwd.z + halo_radius <= 0.05 {
             continue;
         }
@@ -239,6 +248,89 @@ struct ExtractedPracticalLights {
     lights: Vec<PracticalLight>,
 }
 
+/// Decodes a practical light's chromaticity into linear HDR and soft-compresses its total
+/// authored intensity (`peak * gain`) so high-intensity DAO lights (which bake authored
+/// intensity directly into `node.colour()`) do not blow out via `intensity^2.2` into opaque fog orbs.
+pub(crate) fn practical_halo_color(base: Vec3, gain: f32) -> Option<Vec3> {
+    if gain <= 0.0 {
+        return None;
+    }
+    let clamped = base.max(Vec3::ZERO);
+    let peak = clamped.max_element();
+    if peak <= 0.0 {
+        return None;
+    }
+    let chromaticity = clamped / peak;
+    let total_gain = peak * gain;
+    let compressed_gain = total_gain / (1.0 + total_gain * 0.65);
+    Some(uniform_rgb(chromaticity) * compressed_gain)
+}
+
+fn extract_node_light(
+    node: &paragon_core::rendering::lights::node::SceneLight,
+    root: &GlobalTransform,
+) -> Option<PracticalLight> {
+    if !node.shown {
+        return None;
+    }
+    let point = node.point()?;
+    if !(MIN_LIGHT_REACH..=MAX_LIGHT_REACH).contains(&point.radius) {
+        return None;
+    }
+    let base = Vec4::from_array(node.colour()).truncate();
+    let gain = point.flicker * point.intensity;
+    let color = practical_halo_color(base, gain)?;
+    if luminance(color) < MIN_LIGHT_LUMA {
+        return None;
+    }
+    Some(PracticalLight {
+        position: root.transform_point(node.place.glam()),
+        reach: point.radius,
+        color,
+    })
+}
+
+fn collect_practical_lights(
+    manager: &paragon_core::rendering::lights::manager::LightManager,
+    root: &GlobalTransform,
+    out: &mut Vec<PracticalLight>,
+) {
+    // Practical lights only: flickering static flame lamps (`LevelStatic`) and dynamic VFX lights
+    // (`LevelDynamic`, plus standalone `FigureDynamic`). Excludes steady baked `LevelStatic`
+    // architectural/studio fill lights (e.g. `char_stage`'s backdrop lights), `FigureStatic` fills,
+    // probes, and ambient lights so invisible room fills never cast glowing fog blobs in mid-air.
+    for &id in manager.list(ListKind::LevelStatic) {
+        if manager.is_flickering(id)
+            && let Some(light) = manager.light(id).and_then(|node| extract_node_light(node, root))
+        {
+            out.push(light);
+        }
+    }
+    let level_dyn_start = out.len();
+    for &id in manager.list(ListKind::LevelDynamic) {
+        if let Some(light) = manager.light(id).and_then(|node| extract_node_light(node, root)) {
+            out.push(light);
+        }
+    }
+    let level_dyn_end = out.len();
+    // Dual-domain VFX (e.g. Flaming Weapons `fxa_fire_swrd_c`, Firewall) author both a
+    // `LevelDynamic` (`*_l`) and a `FigureDynamic` (`*_c`) light at the same node. Skip
+    // `FigureDynamic` twins co-located with an already-collected `LevelDynamic` light while
+    // keeping standalone single-domain `FigureDynamic` VFX lights.
+    for &id in manager.list(ListKind::FigureDynamic) {
+        let Some(light) = manager.light(id).and_then(|node| extract_node_light(node, root)) else {
+            continue;
+        };
+        if out[level_dyn_start..level_dyn_end]
+            .iter()
+            .any(|existing| existing.position.distance_squared(light.position) < DUAL_DOMAIN_DEDUP_DIST_SQ)
+        {
+            continue;
+        }
+        out.push(light);
+    }
+}
+
 fn extract_practical_lights(
     lights: Extract<Option<Res<LevelLights>>>,
     roots: Extract<Query<&GlobalTransform, With<LevelRoot>>>,
@@ -251,48 +343,7 @@ fn extract_practical_lights(
     let (Some(lights), Ok(root)) = (lights.as_ref(), roots.single()) else {
         return;
     };
-    let manager = &lights.scene.manager;
-    // Practical lights only: dynamic level/figure lights (torches, braziers, lyrium, fireballs,
-    // flaming weapons) and flickering static flame lamps. Excludes steady baked `LevelStatic`
-    // architectural/studio fill lights (e.g. `char_stage`'s backdrop lights), `FigureStatic` fills,
-    // probes, and ambient lights so invisible room fills never cast glowing fog blobs in mid-air.
-    for kind in [ListKind::LevelStatic, ListKind::LevelDynamic, ListKind::FigureDynamic] {
-        for &id in manager.list(kind) {
-            if kind == ListKind::LevelStatic && !manager.is_flickering(id) {
-                continue;
-            }
-            let Some(node) = manager.light(id) else {
-                continue;
-            };
-            if !node.shown {
-                continue;
-            }
-            let Some(point) = node.point() else {
-                continue;
-            };
-            if !(MIN_LIGHT_REACH..=MAX_LIGHT_REACH).contains(&point.radius) {
-                continue;
-            }
-            let base = Vec4::from_array(node.colour()).truncate();
-            let gain = point.flicker * point.intensity;
-            // Skip DAO negative darkening lights.
-            if gain <= 0.0 || (base.x <= 0.0 && base.y <= 0.0 && base.z <= 0.0) {
-                continue;
-            }
-            // Decode base chromaticity in linear space and soft-compress intensity linearly so
-            // high-intensity point lights don't blow out via intensity^2.2 into opaque fog orbs.
-            let compressed_gain = gain / (1.0 + gain * 0.45);
-            let color = uniform_rgb(base.max(Vec3::ZERO)) * compressed_gain;
-            if luminance(color) < MIN_LIGHT_LUMA {
-                continue;
-            }
-            out.lights.push(PracticalLight {
-                position: root.transform_point(node.place.glam()),
-                reach: point.radius,
-                color,
-            });
-        }
-    }
+    collect_practical_lights(&lights.scene.manager, root, &mut out.lights);
 }
 
 /// `Rgba16Float` half-res scratch format: `.rgb` = linear HDR scatter, `.a` = linear depth for bilateral upsample.
@@ -881,5 +932,105 @@ mod tests {
         slot.sync(halo_scratch_extent(hd), make);
         assert!(slot.target.is_none());
         assert_eq!(slot.size, None);
+    }
+
+    #[test]
+    fn practical_halo_color_compresses_baked_intensity_and_preserves_chromaticity() {
+        assert_eq!(practical_halo_color(Vec3::new(-1.0, -0.5, 0.0), 1.0), None);
+        assert_eq!(practical_halo_color(Vec3::new(2.0, 1.0, 0.5), 0.0), None);
+        assert_eq!(practical_halo_color(Vec3::new(2.0, 1.0, 0.5), -0.5), None);
+
+        let sword = practical_halo_color(Vec3::new(1.6, 0.6, 0.2), 1.0).unwrap();
+        let campfire = practical_halo_color(Vec3::new(2.4, 0.9, 0.3), 1.0).unwrap();
+        let bright_fire = practical_halo_color(Vec3::new(3.2, 1.2, 0.4), 1.0).unwrap();
+        let extreme = practical_halo_color(Vec3::new(19.8, 7.425, 2.475), 1.0).unwrap();
+
+        // Chromaticity ratios match pure linearised `(1.0, 0.375, 0.125)` across all intensities.
+        let expected_chroma = uniform_rgb(Vec3::new(1.0, 0.375, 0.125));
+        for c in [sword, campfire, bright_fire, extreme] {
+            assert!((c.y / c.x - expected_chroma.y).abs() < 1e-5);
+            assert!((c.z / c.x - expected_chroma.z).abs() < 1e-5);
+            assert!(luminance(c) >= MIN_LIGHT_LUMA);
+        }
+        // Monotonic and bounded below 1 / 0.65 (~1.54), preventing intensity^2.2 blowout.
+        assert!(sword.x < campfire.x && campfire.x < bright_fire.x && bright_fire.x < extreme.x);
+        assert!(extreme.x < 1.0 / 0.65);
+    }
+
+    #[test]
+    fn collect_practical_lights_deduplicates_dual_domain_vfx_and_keeps_figure_only_vfx() {
+        use paragon_core::rendering::lights::manager::{Flicker, LightManager, NewLight};
+        use paragon_core::rendering::lights::node::{Domain, LightKind, PointLight, SceneLight};
+
+        let point = |at: [f32; 3], domain: Domain, is_static: bool, variation: f32| NewLight {
+            light: SceneLight::new(
+                LightKind::Point(PointLight::new([2.4, 0.9, 0.3, 1.0], 8.0, is_static, 0)),
+                paragon_core::math::Vec3::new(at[0], at[1], at[2]),
+                domain,
+                None,
+            ),
+            flicker: Flicker {
+                variation,
+                period: 0.1,
+                period_delta: 0.0,
+            },
+        };
+
+        let mut manager = LightManager::new(3);
+        manager.add_model([
+            // Flickering static campfire -> included.
+            point([0.0, 0.0, 0.0], Domain::Level, true, 0.25),
+            // Steady static room fill -> excluded.
+            point([1.0, 0.0, 0.0], Domain::Level, true, 0.0),
+            // Flickering figure static fill -> excluded.
+            point([0.0, 0.0, 0.0], Domain::Figures, true, 0.25),
+            // Dual-domain VFX pair (e.g. Flaming Weapons) at identical node -> deduplicated to 1.
+            point([3.0, 0.0, 0.0], Domain::Level, false, 0.0),
+            point([3.01, 0.0, 0.0], Domain::Figures, false, 0.0),
+            // Standalone FigureDynamic VFX at distinct position -> kept.
+            point([6.0, 0.0, 0.0], Domain::Figures, false, 0.0),
+        ]);
+
+        let mut collected = Vec::new();
+        collect_practical_lights(&manager, &GlobalTransform::IDENTITY, &mut collected);
+        assert_eq!(collected.len(), 3);
+        let xs: Vec<f32> = collected.iter().map(|l| l.position.x).collect();
+        assert_eq!(xs, [0.0, 3.0, 6.0]);
+    }
+
+    #[test]
+    fn select_halo_lights_clamps_halo_radius_within_tight_bounds() {
+        let proj = PerspectiveProjection {
+            fov: std::f32::consts::FRAC_PI_3,
+            aspect_ratio: 16.0 / 9.0,
+            near: 0.1,
+            far: 500.0,
+            ..default()
+        };
+        let clip_from_view = proj.get_clip_from_view();
+        let candidates = [
+            PracticalLight {
+                position: Vec3::new(-1.0, 0.0, -6.0),
+                reach: 0.5,
+                color: Vec3::new(0.9, 0.1, 0.01),
+            },
+            PracticalLight {
+                position: Vec3::new(0.0, 0.0, -6.0),
+                reach: 5.0,
+                color: Vec3::new(0.9, 0.1, 0.01),
+            },
+            PracticalLight {
+                position: Vec3::new(1.0, 0.0, -6.0),
+                reach: 15.0,
+                color: Vec3::new(0.9, 0.1, 0.01),
+            },
+        ];
+        let selected = select_halo_lights(&candidates, Mat4::IDENTITY, clip_from_view);
+        assert_eq!(selected.len(), 3);
+        let mut by_x: Vec<(f32, f32)> = selected.iter().map(|h| (h.pos_radius.x, h.pos_radius.w)).collect();
+        by_x.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert!((by_x[0].1 - MIN_HALO_RADIUS).abs() < 1e-5);
+        assert!((by_x[1].1 - 5.0 * HALO_RADIUS_SCALE).abs() < 1e-5);
+        assert!((by_x[2].1 - MAX_HALO_RADIUS).abs() < 1e-5);
     }
 }

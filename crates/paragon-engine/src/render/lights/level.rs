@@ -9,9 +9,10 @@ use crate::world::level::lights::{LevelLights, SceneLights};
 use bevy::prelude::*;
 use paragon_core::rendering::lights::manager::ListKind;
 
-/// Collects every active visible dynamic point light from both `LevelDynamic` and `FigureDynamic` (spells, flaming
-/// weapons, VFX) into the shared [`DynamicLights`] buffer evaluated per-pixel by `DaoStatic`, `DaoTerrain`, and
-/// `DaoTree`. This avoids per-mesh light slot limits, chunk seams where lights overlap, and unlit terrain/foliage.
+/// Collects every active visible `LevelDynamic` point light (spells, flaming weapons, VFX authored for the level
+/// domain, matching vanilla `ChooseForLevel`) into the shared [`DynamicLights`] buffer evaluated per-pixel by
+/// `DaoStatic`, `DaoTerrain`, and `DaoTree`. Excludes `FigureDynamic` lights so dual-domain VFX do not double-light
+/// environment geometry, while avoiding per-mesh light slot limits, chunk seams, and unlit terrain/foliage.
 pub(crate) fn light_level_meshes(
     In(figure_lights): In<Vec<GpuSceneLight>>,
     lights: Option<Res<LevelLights>>,
@@ -22,31 +23,29 @@ pub(crate) fn light_level_meshes(
     collected.clear();
     if let (Some(lights), Ok(root)) = (lights, roots.single()) {
         let manager = &lights.scene.manager;
-        for kind in [ListKind::LevelDynamic, ListKind::FigureDynamic] {
-            for &id in manager.list(kind) {
-                let Some(node) = manager.light(id) else {
-                    continue;
-                };
-                if !node.shown {
-                    continue;
-                }
-                let Some(point) = node.point() else {
-                    continue;
-                };
-                if point.radius <= 0.0 {
-                    continue;
-                }
-                let factor = point.flicker * point.intensity;
-                let colour = light_colour(Vec4::from_array(node.colour()), factor);
-                if colour.truncate() == Vec3::ZERO {
-                    continue;
-                }
-                let position = root.transform_point(node.place.glam());
-                collected.push(GpuSceneLight {
-                    pos_reach: position.extend(point.radius),
-                    color: colour.truncate().extend(1.0),
-                });
+        for &id in manager.list(ListKind::LevelDynamic) {
+            let Some(node) = manager.light(id) else {
+                continue;
+            };
+            if !node.shown {
+                continue;
             }
+            let Some(point) = node.point() else {
+                continue;
+            };
+            if point.radius <= 0.0 {
+                continue;
+            }
+            let factor = point.flicker * point.intensity;
+            let colour = light_colour(Vec4::from_array(node.colour()), factor);
+            if colour.truncate() == Vec3::ZERO {
+                continue;
+            }
+            let position = root.transform_point(node.place.glam());
+            collected.push(GpuSceneLight {
+                pos_reach: position.extend(point.radius),
+                color: colour.truncate().extend(1.0),
+            });
         }
     }
     dynamic_lights.set(&collected, &figure_lights);

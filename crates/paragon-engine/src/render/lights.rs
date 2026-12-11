@@ -7,8 +7,8 @@
 //! 2. [`light_figures`]: each Object of a figure a camera sees (the body, a held weapon: [`FigureObject`]) is chosen
 //!    for once, as one body (an Object with a mesh of class `character` has one light state, 0x00568590), from its
 //!    world bounding sphere, its figure's room and light subset; its point lights, sun and probe go into its meshes' materials;
-//! 3. [`light_level_meshes`]: collects all active dynamic point lights (`LevelDynamic` and `FigureDynamic`, such as
-//!    spells and weapon effects) into the shared [`DynamicLights`](crate::render::material::static_mesh::DynamicLights)
+//! 3. [`light_level_meshes`]: collects all active `LevelDynamic` point lights (spells and weapon effects authored for
+//!    the level domain) into the shared [`DynamicLights`](crate::render::material::static_mesh::DynamicLights)
 //!    buffer evaluated per-pixel across static meshes, terrain, and trees;
 //! 4. [`flicker_statics`]: each flickering lamp updates its shared entry in the scene light buffer.
 

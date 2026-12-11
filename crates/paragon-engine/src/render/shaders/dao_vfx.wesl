@@ -196,12 +196,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // vfx0_addv.psh: the colour times the multiplier, its alpha no more than its brightest
         // channel (min(a, max(r, g, b))); drawn SRCALPHA, ONE. In the linear HDR frame, decode
         // the authored opacity directly in linear light (since srgb_to_linear is monotonic,
-        // srgb_to_linear(min(a, max(rgb_srgb))) == min(srgb_to_linear(a), max(rgb_lin))) and
-        // scale additive emissives into linear HDR radiance headroom.
-        const ADDV_HDR_GAIN: f32 = 4.0;
+        // srgb_to_linear(min(a, max(rgb_srgb))) == min(srgb_to_linear(a), max(rgb_lin))).
+        // Because `tex`, `in.colour`, `material.user_colour`, and `alpha_lin` are already in
+        // working linear light, unscaled emission preserves exact radiometric parity for single
+        // sprites while stacked fire/spell sprites still naturally accumulate > 1.0 HDR for bloom
+        // and AgX without turning stacked `dotblur_add` glow billboards into milky orange clouds.
         let peak = max(max(tinted.r, tinted.g), tinted.b);
         let alpha_lin = min(srgb_to_linear_extended(vec3<f32>(saturate(tinted.a))).x, peak);
-        out = vec4<f32>(tinted.rgb * ADDV_HDR_GAIN, alpha_lin);
+        out = vec4<f32>(tinted.rgb, alpha_lin);
     } else {
         // vfx0.psh and vfx0_dba.psh: the colour times the multiplier, fogged by max(the share kept,
         // the cap's floor), its alpha times the multiplier's; drawn under the pass's blend state.
