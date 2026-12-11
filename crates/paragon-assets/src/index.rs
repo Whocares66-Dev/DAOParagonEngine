@@ -311,6 +311,28 @@ impl Index {
         Self::build_with_copies(game, documents, cache, None)
     }
 
+    /// Reads an install for an explicit campaign name (e.g. `"Single Player"`, `"DAO_PRC_EP_1"`, `"DAO_PRC_LEL"`),
+    /// without mutating the process-global campaign setting.
+    pub fn build_for_campaign(
+        game: &Path,
+        documents: Option<&Path>,
+        cache: Option<&Path>,
+        campaign_name: &str,
+    ) -> Result<Self> {
+        let _phase = profile::phase("core Index::build_for_campaign");
+        let options = install::Options {
+            campaign: campaign_name.to_owned(),
+            language: language(),
+            voice: voice(),
+            textures: texture_folder().to_owned(),
+            plugins: None,
+            cache: cache.map(Path::to_path_buf),
+            archive_copies: None,
+        };
+        let inner = install::InstallIndex::build_with_options(game, documents, options).map_err(Error)?;
+        Ok(Self(inner, Kept::default(), RwLock::new(ModOverlays::default())))
+    }
+
     /// [`Index::build`] with a local folder of plain copies of encrypted/compressed archives.
     pub fn build_with_copies(
         game: &Path,
@@ -330,6 +352,11 @@ impl Index {
         };
         let inner = install::InstallIndex::build_with_options(game, documents, options).map_err(Error)?;
         Ok(Self(inner, Kept::default(), RwLock::new(ModOverlays::default())))
+    }
+
+    /// The package names mounted for the active campaign (e.g. `["core_ep1"]` for Awakening).
+    pub fn packages(&self) -> &[String] {
+        self.0.packages()
     }
 
     /// Whether an add-in is installed, enabled in AddIns.xml and wholly readable:

@@ -29,9 +29,11 @@ pub(crate) fn start(
     let release_date =
         |date: &str| paragon_core::gui::panels::datetime::parse_release_date(date, &dates, &date_pattern);
     let records = paragon_data::add_ins::records(&install.0, &game.0, release_date).unwrap_or_default();
-    let offers = paragon_assets::profile_folder().map_or_else(Vec::new, |profile| {
-        paragon_data::add_ins::load_offers(&profile, &locale, release_date, separators, |name| install.0.has(name))
-    });
+    let profile = paragon_assets::profile_folder();
+    let offers =
+        paragon_data::add_ins::load_offers(profile.as_deref(), &game.0, &locale, release_date, separators, |name| {
+            install.0.has(name)
+        });
     tree.lock().content.refresh_offline(&records, &offers);
 }
 

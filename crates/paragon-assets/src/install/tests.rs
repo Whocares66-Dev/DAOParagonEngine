@@ -419,3 +419,177 @@ fn strings_load_uses_exe_locale_fallback_and_reorders_on_every_set_gender() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+fn synthetic_gog_exe(slots: &[(usize, &[u8; 8])]) -> Vec<u8> {
+    const IMAGE_BASE: u32 = 0x0040_0000;
+    const RDATA_RVA: u32 = 0x006E_B000;
+    const RDATA_RAW_PTR: u32 = 0x200;
+    const RDATA_SIZE: u32 = 0x1000;
+    const BASE_VA: u32 = 0x00AE_B320;
+    const STRIDE: u32 = 0x0C;
+
+    let mut pe = vec![0u8; (RDATA_RAW_PTR + RDATA_SIZE) as usize];
+    pe[0..2].copy_from_slice(b"MZ");
+    pe[0x3C..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+
+    let at = 0x80usize;
+    pe[at..at + 4].copy_from_slice(b"PE\0\0");
+    let coff = at + 4;
+    pe[coff..coff + 2].copy_from_slice(&0x014Cu16.to_le_bytes());
+    pe[coff + 2..coff + 4].copy_from_slice(&1u16.to_le_bytes());
+    let opt_size = 0xE0u16;
+    pe[coff + 16..coff + 18].copy_from_slice(&opt_size.to_le_bytes());
+
+    let opt = coff + 20;
+    pe[opt..opt + 2].copy_from_slice(&0x010Bu16.to_le_bytes());
+    pe[opt + 28..opt + 32].copy_from_slice(&IMAGE_BASE.to_le_bytes());
+
+    let sec = opt + opt_size as usize;
+    pe[sec..sec + 6].copy_from_slice(b".rdata");
+    pe[sec + 8..sec + 12].copy_from_slice(&RDATA_SIZE.to_le_bytes());
+    pe[sec + 12..sec + 16].copy_from_slice(&RDATA_RVA.to_le_bytes());
+    pe[sec + 16..sec + 20].copy_from_slice(&RDATA_SIZE.to_le_bytes());
+    pe[sec + 20..sec + 24].copy_from_slice(&RDATA_RAW_PTR.to_le_bytes());
+
+    for &(idx, digits) in slots {
+        let va = BASE_VA - (idx as u32) * STRIDE;
+        let file_off = (RDATA_RAW_PTR + (va - IMAGE_BASE - RDATA_RVA)) as usize;
+        for (i, &d) in digits.iter().enumerate() {
+            pe[file_off + i] = b'A' + (d - b'0') * 2;
+        }
+        pe[file_off + 8] = 0;
+    }
+    pe
+}
+
+fn make_encrypted_erf(module_id: u32, password_ascii: &[u8], files: &[(&str, &[u8])]) -> Vec<u8> {
+    let digest = erf::md5(password_ascii);
+    let key = erf::parse_wcstoui64_base0(password_ascii);
+    let bf = erf::Blowfish::new(&key.to_le_bytes());
+
+    let header_size = erf::HEADER_SIZE_V22;
+    let entry_size = erf::ENTRY_SIZE_V22;
+    let mut out = vec![0u8; header_size + entry_size * files.len()];
+    for (i, &b) in b"ERF V2.2".iter().enumerate() {
+        out[i * 2] = b;
+    }
+    out[16..20].copy_from_slice(&(files.len() as u32).to_le_bytes());
+    out[32..36].copy_from_slice(&(2u32 << 4).to_le_bytes());
+    out[36..40].copy_from_slice(&module_id.to_le_bytes());
+    out[40..56].copy_from_slice(&digest);
+
+    for (i, (name, plain)) in files.iter().enumerate() {
+        let at = header_size + i * entry_size;
+        for (u, ch) in name.encode_utf16().enumerate() {
+            out[at + u * 2..at + u * 2 + 2].copy_from_slice(&ch.to_le_bytes());
+        }
+        let packed_len = plain.len().div_ceil(8) * 8;
+        let mut payload = vec![0u8; packed_len];
+        payload[..plain.len()].copy_from_slice(plain);
+        bf.encrypt_in_place(&mut payload).unwrap();
+
+        let numbers = at + 64;
+        let offset = out.len() as u32;
+        out[numbers..numbers + 4].copy_from_slice(&offset.to_le_bytes());
+        out[numbers + 4..numbers + 8].copy_from_slice(&(packed_len as u32).to_le_bytes());
+        out[numbers + 8..numbers + 12].copy_from_slice(&(plain.len() as u32).to_le_bytes());
+        out.extend_from_slice(&payload);
+    }
+    out
+}
+
+#[test]
+fn keyring_decrypts_v22_archive_and_cache_v3_preserves_header_fields() {
+    let root = temp_dir("keyring_cache_v3");
+    let game = root.join("game");
+    let cache = root.join("cache");
+
+    // Slot 0 -> module_id 100, synthetic password "12345678".
+    write(
+        &game.join("bin_ship/DAOrigins.exe"),
+        &synthetic_gog_exe(&[(0, b"12345678")]),
+    );
+
+    let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<AddInsList>
+  <AddInItem UID="DAO_TEST_DLC" Name="TestDlc" ExtendedModuleUID="Single Player" Priority="200" Enabled="1" State="2" BioWare="1">
+    <Title DefaultText="Test DLC"><en-us>Test DLC</en-us></Title>
+    <Type>2</Type>
+  </AddInItem>
+</AddInsList>"#;
+    write(&game.join("__support/userdocs/AddIns.xml"), xml.as_bytes());
+
+    let plain = b"NCS V1.0 synthetic script!"; // 26 bytes -> 32 packed
+    let enc = make_encrypted_erf(100, b"12345678", &[("test_dlc.ncs", plain)]);
+    write(&game.join("Addins/dao_test_dlc/module/data/test_dlc.erf"), &enc);
+
+    // First build: cold scan populates cache V3.
+    let idx1 = InstallIndex::build(&game, None, Some(&cache), None).unwrap();
+    assert!(idx1.whole("DAO_TEST_DLC"));
+    assert_eq!(idx1.addins().len(), 1);
+    assert_eq!(idx1.addins()[0].kind, 2);
+    assert!(idx1.has("test_dlc.ncs"));
+    assert_eq!(idx1.read("test_dlc.ncs").unwrap(), plain);
+    assert!(cache.join(CACHE_FILE).is_file());
+
+    // Second build: reads header (including module_id + password_digest) from cache V3.
+    let idx2 = InstallIndex::build(&game, None, Some(&cache), None).unwrap();
+    assert!(idx2.whole("DAO_TEST_DLC"));
+    assert!(idx2.has("test_dlc.ncs"));
+    assert_eq!(idx2.read("test_dlc.ncs").unwrap(), plain);
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn addins_fallback_uses_userdocs_then_manifest_xml() {
+    let root = temp_dir("addins_fallback");
+    let game = root.join("game");
+    let docs = root.join("docs");
+
+    let manifest = r#"<?xml version="1.0" encoding="utf-8"?>
+<Manifest Type="AddIn">
+  <AddInsList>
+    <AddInItem UID="DAO_MAN_DLC" Name="ManifestDlc" ExtendedModuleUID="Single Player" Priority="150" Enabled="1" State="2">
+      <Title DefaultText="From Manifest"><en-us>From Manifest</en-us></Title>
+      <Type>1</Type>
+    </AddInItem>
+  </AddInsList>
+</Manifest>"#;
+    write(&game.join("Addins/dao_man_dlc/manifest.xml"), manifest.as_bytes());
+    write(&game.join("Addins/dao_man_dlc/module/data/item.gda"), b"gda");
+
+    // Neither docs/Settings/AddIns.xml nor __support/userdocs/AddIns.xml -> falls back to manifest.xml.
+    let idx_man = InstallIndex::build(&game, Some(&docs), None, None).unwrap();
+    assert_eq!(idx_man.addins().len(), 1);
+    assert_eq!(idx_man.addins()[0].uid, "DAO_MAN_DLC");
+    assert_eq!(idx_man.addins()[0].kind, 1);
+    assert!(idx_man.whole("DAO_MAN_DLC"));
+
+    // Adding __support/userdocs/AddIns.xml takes precedence over manifest scan.
+    let userdocs_xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<AddInsList>
+  <AddInItem UID="DAO_MAN_DLC" Name="UserdocsDlc" ExtendedModuleUID="Single Player" Priority="150" Enabled="1" State="2">
+    <Title DefaultText="From Userdocs"><en-us>From Userdocs</en-us></Title>
+    <Type>2</Type>
+  </AddInItem>
+</AddInsList>"#;
+    write(&game.join("__support/userdocs/AddIns.xml"), userdocs_xml.as_bytes());
+    let idx_ud = InstallIndex::build(&game, Some(&docs), None, None).unwrap();
+    assert_eq!(idx_ud.addins()[0].name, "UserdocsDlc");
+    assert_eq!(idx_ud.addins()[0].kind, 2);
+
+    // Adding docs/Settings/AddIns.xml takes precedence over __support/userdocs/AddIns.xml.
+    let docs_xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<AddInsList>
+  <AddInItem UID="DAO_MAN_DLC" Name="DocsDlc" ExtendedModuleUID="Single Player" Priority="150" Enabled="1" State="2">
+    <Title DefaultText="From Docs"><en-us>From Docs</en-us></Title>
+    <Type>2</Type>
+  </AddInItem>
+</AddInsList>"#;
+    write(&docs.join("Settings/AddIns.xml"), docs_xml.as_bytes());
+    let idx_docs = InstallIndex::build(&game, Some(&docs), None, None).unwrap();
+    assert_eq!(idx_docs.addins()[0].name, "DocsDlc");
+
+    let _ = fs::remove_dir_all(&root);
+}

@@ -74,16 +74,8 @@ pub fn to_add_in_record(item: &AddInItem, release_date: impl Fn(&str) -> Option<
 pub fn find_add_in_folder(profile_add_ins: Option<&Path>, install_add_ins: &Path, uid: &str) -> AddInFolder {
     let mut found = AddInFolder::Missing;
     for root in profile_add_ins.into_iter().chain([install_add_ins]) {
-        let direct = root.join(uid);
-        let folder = if direct.is_dir() {
-            direct
-        } else {
-            let lower = root.join(uid.to_ascii_lowercase());
-            if lower.is_dir() {
-                lower
-            } else {
-                continue;
-            }
+        let Some(folder) = find_dir_ci(root, uid) else {
+            continue;
         };
         if std::fs::read_dir(&folder).is_ok_and(|mut entries| entries.next().is_some()) {
             return AddInFolder::HasFiles;
@@ -138,7 +130,7 @@ fn load_items(
 }
 
 /// Find a directory matching `name` case-insensitively inside `parent` (GOG ships `Addins/`, Windows creates `AddIns/`).
-fn find_dir_ci(parent: &Path, name: &str) -> Option<std::path::PathBuf> {
+pub(crate) fn find_dir_ci(parent: &Path, name: &str) -> Option<std::path::PathBuf> {
     let direct = parent.join(name);
     if direct.is_dir() {
         return Some(direct);
@@ -153,6 +145,31 @@ fn find_dir_ci(parent: &Path, name: &str) -> Option<std::path::PathBuf> {
                     .and_then(|n| n.to_str())
                     .is_some_and(|n| n.eq_ignore_ascii_case(name))
         })
+}
+
+/// Find a regular file matching `name` case-insensitively inside `parent`.
+pub(crate) fn find_file_ci(parent: &Path, name: &str) -> Option<std::path::PathBuf> {
+    let direct = parent.join(name);
+    if direct.is_file() {
+        return Some(direct);
+    }
+    std::fs::read_dir(parent)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .find(|p| {
+            p.is_file()
+                && p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.eq_ignore_ascii_case(name))
+        })
+}
+
+/// Find `<game>/__support/userdocs/<file_name>` case-insensitively (GOG Ultimate Edition default userdocs).
+pub(crate) fn find_userdocs_file(game: &Path, file_name: &str) -> Option<std::path::PathBuf> {
+    let support = find_dir_ci(game, "__support")?;
+    let userdocs = find_dir_ci(&support, "userdocs")?;
+    find_file_ci(&userdocs, file_name)
 }
 
 /// Scan `<root>/*/manifest.xml` under the given add-in roots, deduplicating by lowercased UID (earlier roots win).
@@ -170,7 +187,9 @@ fn scan_manifests(roots: &[std::path::PathBuf], locale: &str) -> Vec<AddInItem> 
             .collect();
         dirs.sort();
         for dir in dirs {
-            let manifest = dir.join("manifest.xml");
+            let Some(manifest) = find_file_ci(&dir, "manifest.xml") else {
+                continue;
+            };
             let Ok(bytes) = std::fs::read(&manifest) else {
                 continue;
             };
@@ -188,29 +207,46 @@ fn scan_manifests(roots: &[std::path::PathBuf], locale: &str) -> Vec<AddInItem> 
     items
 }
 
-/// The add-in manager's records as `LoadAddIns` (0x005FA760) loads them at the start: the player's settings' AddIns.xml
-/// (the profile's `Settings\`, [`paragon_assets::profile_folder`]) in the game's language, falling back to scanning
-/// each installed add-in folder's `manifest.xml` when no `AddIns.xml` exists yet (e.g. a fresh non-Windows profile).
+/// The add-in manager's records as `LoadAddIns` (0x005FA760) loads them at the start:
+/// 1. `<profile>/Settings/AddIns.xml` (if present),
+/// 2. `<game>/__support/userdocs/AddIns.xml` (GOG Ultimate Edition default),
+/// 3. scanning each installed add-in folder's `manifest.xml` (`<profile>/AddIns` then `<game>/Addins`).
+///
 /// Each item's folder is looked for under the profile's `AddIns\` and the install's (`EclipseGame` 0x0040F000's
-/// `ADDINS` and `BUILD_ADDINS`), authorized where the install reads the add-in whole, its release date made by
-/// `release_date`.
+/// `ADDINS` and `BUILD_ADDINS`), authorized where the install reads the add-in whole (`install.whole(uid)`), its
+/// release date made by `release_date`.
 pub fn records(
     install: &paragon_assets::Index,
     game: &Path,
     release_date: impl Fn(&str) -> Option<String>,
 ) -> Option<Vec<AddInRecord>> {
     let profile = paragon_assets::profile_folder();
-    let profile_add_ins = profile.as_deref().and_then(|p| find_dir_ci(p, ADD_INS_FOLDER));
+    records_with_profile(profile.as_deref(), install, game, release_date)
+}
+
+/// Like [`records`], with an explicit Documents profile directory (or `None` when none exists).
+pub fn records_with_profile(
+    profile: Option<&Path>,
+    install: &paragon_assets::Index,
+    game: &Path,
+    release_date: impl Fn(&str) -> Option<String>,
+) -> Option<Vec<AddInRecord>> {
+    let profile_add_ins = profile.and_then(|p| find_dir_ci(p, ADD_INS_FOLDER));
     let install_add_ins = find_dir_ci(game, ADD_INS_FOLDER).unwrap_or_else(|| game.join(ADD_INS_FOLDER));
     let language = paragon_assets::language();
     let folder = |uid: &str| find_add_in_folder(profile_add_ins.as_deref(), &install_add_ins, uid);
     let authorized = |uid: &str| install.whole(uid);
     let has_resource = |name: &str| install.has(name);
 
-    if let Some(xml) = profile
-        .as_ref()
-        .and_then(|p| std::fs::read(p.join(SETTINGS_FOLDER).join(ADD_INS_XML)).ok())
-    {
+    let profile_xml = profile
+        .and_then(|p| find_dir_ci(p, SETTINGS_FOLDER))
+        .and_then(|settings| find_file_ci(&settings, ADD_INS_XML))
+        .and_then(|path| std::fs::read(path).ok());
+    if let Some(xml) = profile_xml {
+        return load_add_ins(&xml, &language, release_date, folder, authorized, has_resource);
+    }
+
+    if let Some(xml) = find_userdocs_file(game, ADD_INS_XML).and_then(|path| std::fs::read(path).ok()) {
         return load_add_ins(&xml, &language, release_date, folder, authorized, has_resource);
     }
 
@@ -265,5 +301,57 @@ mod tests {
         );
         assert_eq!((b.kind, b.enabled, b.requires_authorization), (1, true, true));
         assert_eq!(records[0].image, "a_img");
+    }
+
+    #[test]
+    fn records_falls_back_to_userdocs_and_sets_authorized_when_whole() {
+        let root = std::env::temp_dir().join(format!("paragon-addins-fallback-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let game = root.join("game");
+        let profile = root.join("profile");
+
+        let addin_dir = game.join("Addins/dao_test_x/module/data");
+        std::fs::create_dir_all(&addin_dir).unwrap();
+        std::fs::write(addin_dir.join("test.gda"), b"gda").unwrap();
+
+        let userdocs = game.join("__support/userdocs");
+        std::fs::create_dir_all(&userdocs).unwrap();
+        std::fs::write(
+            userdocs.join("AddIns.xml"),
+            r#"<AddInsList>
+<AddInItem UID="DAO_TEST_X" Name="UserdocsX" ExtendedModuleUID="Single Player" Priority="100" Enabled="1" Format="1" RequiresAuthorization="1">
+  <Title DefaultText="From Userdocs"/><Type>2</Type>
+</AddInItem>
+</AddInsList>"#,
+        )
+        .unwrap();
+
+        let install = paragon_assets::Index::build(&game, None, None).unwrap();
+        assert!(install.whole("DAO_TEST_X"));
+
+        // Profile lacks Settings/AddIns.xml -> falls back to __support/userdocs/AddIns.xml.
+        let recs = records_with_profile(Some(&profile), &install, &game, |_| None).unwrap();
+        assert_eq!(recs.len(), 1);
+        assert_eq!(recs[0].uid, "DAO_TEST_X");
+        assert_eq!(recs[0].title, "From Userdocs");
+        assert!(recs[0].authorized);
+
+        // Profile Settings/AddIns.xml takes precedence over __support/userdocs/AddIns.xml.
+        std::fs::create_dir_all(profile.join("Settings")).unwrap();
+        std::fs::write(
+            profile.join("Settings/AddIns.xml"),
+            r#"<AddInsList>
+<AddInItem UID="DAO_TEST_X" Name="ProfileX" ExtendedModuleUID="Single Player" Priority="100" Enabled="1" Format="1" RequiresAuthorization="1">
+  <Title DefaultText="From Profile"/><Type>2</Type>
+</AddInItem>
+</AddInsList>"#,
+        )
+        .unwrap();
+        let recs = records_with_profile(Some(&profile), &install, &game, |_| None).unwrap();
+        assert_eq!(recs.len(), 1);
+        assert_eq!(recs[0].title, "From Profile");
+        assert!(recs[0].authorized);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

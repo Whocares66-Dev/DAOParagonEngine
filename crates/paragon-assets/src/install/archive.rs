@@ -18,7 +18,9 @@ const OPEN_KEPT: usize = 32;
 /// require no lock once the `Arc<OpenArchive>` is cloned out of the cache.
 pub(super) struct OpenArchive {
     pub(super) file: File,
-    pub(super) entries: Vec<(u32, u32)>,
+    pub(super) header: erf::Header,
+    /// `(offset, packed, size)` for each entry in directory order.
+    pub(super) entries: Vec<(u32, u32, u32)>,
 }
 
 pub(super) fn read_directory(pending: &PendingArchive, kept: &HashMap<String, KeptDirectory>) -> DirectoryRead {
@@ -159,7 +161,7 @@ impl InstallIndex {
             return true;
         }
         let archive = &self.archives[copy.archive as usize];
-        archive.header.readable()
+        self.can_read_header(&archive.header)
             || archive
                 .copied
                 .get(copy.entry as usize)
@@ -217,15 +219,33 @@ impl InstallIndex {
         let Some(opened) = opened else {
             return Ok(None);
         };
-        let Some(&(offset, size)) = opened.entries.get(copy.entry as usize) else {
+        let Some(&(offset, packed, size)) = opened.entries.get(copy.entry as usize) else {
             return Err(read_failed(
                 &archive_path(),
                 format_args!("missing archive entry {}", copy.entry),
             ));
         };
-        let mut buf = vec![0u8; size as usize];
-        read_exact_at(&opened.file, u64::from(offset), &mut buf).map_err(|e| read_failed(&archive_path(), e))?;
-        Ok(Some(buf))
+        if opened.header.readable() {
+            let mut buf = vec![0u8; size as usize];
+            read_exact_at(&opened.file, u64::from(offset), &mut buf).map_err(|e| read_failed(&archive_path(), e))?;
+            Ok(Some(buf))
+        } else if let Some(cipher) = self.keys.cipher_for(&opened.header) {
+            if !packed.is_multiple_of(8) || size > packed {
+                return Err(read_failed(
+                    &archive_path(),
+                    format_args!("invalid encrypted entry sizes: size={size}, packed={packed}"),
+                ));
+            }
+            let mut buf = vec![0u8; packed as usize];
+            read_exact_at(&opened.file, u64::from(offset), &mut buf).map_err(|e| read_failed(&archive_path(), e))?;
+            cipher
+                .decrypt_in_place(&mut buf)
+                .map_err(|e| read_failed(&archive_path(), e))?;
+            buf.truncate(size as usize);
+            Ok(Some(buf))
+        } else {
+            Ok(None)
+        }
     }
 
     fn get_or_open_archive(
@@ -251,10 +271,11 @@ impl InstallIndex {
         let dir = read_erf_directory_from_file(&file).map_err(|e| read_failed(&path, e))?;
         let opened = OpenArchive {
             file,
+            header: dir.header,
             entries: dir
                 .entries
                 .into_iter()
-                .map(|entry| (entry.offset, entry.size))
+                .map(|entry| (entry.offset, entry.packed, entry.size))
                 .collect(),
         };
         {

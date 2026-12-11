@@ -8,17 +8,23 @@ use paragon_core::gui::panels::datetime::format_localized_number;
 use paragon_core::scripting::strings::wcstol;
 use paragon_formats::{addins::read_localized_text, xml};
 
-use super::{SETTINGS_FOLDER, TRIM};
+use super::{SETTINGS_FOLDER, TRIM, find_dir_ci, find_file_ci, find_userdocs_file};
 
-/// The profile's local offers in priority order.
+/// The profile's local offers in priority order, falling back to `<game>/__support/userdocs/offers.xml`
+/// when `<profile>/Settings/offers.xml` is absent.
 pub fn load_offers(
-    profile: &Path,
+    profile: Option<&Path>,
+    game: &Path,
     locale: &str,
     release_date: impl Fn(&str) -> Option<String>,
     number_separators: [char; 2],
     has_resource: impl Fn(&str) -> bool,
 ) -> Vec<Offer> {
-    let Ok(bytes) = std::fs::read(profile.join(SETTINGS_FOLDER).join("offers.xml")) else {
+    let path = profile
+        .and_then(|p| find_dir_ci(p, SETTINGS_FOLDER))
+        .and_then(|settings| find_file_ci(&settings, "offers.xml"))
+        .or_else(|| find_userdocs_file(game, "offers.xml"));
+    let Some(bytes) = path.and_then(|p| std::fs::read(p).ok()) else {
         return Vec::new();
     };
     let Some(root) = xml::read(&bytes).filter(|root| root.name == "OfferList") else {
@@ -130,13 +136,17 @@ mod tests {
 
     #[test]
     fn the_journal_reads_eligible_offers_from_profile_settings() {
-        let profile = std::env::temp_dir().join(format!("paragon-journal-offers-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("paragon-journal-offers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let profile = root.join("profile");
+        let game = root.join("game");
         let settings = profile.join(SETTINGS_FOLDER);
         std::fs::create_dir_all(&settings).unwrap();
         let xml = settings.join("offers.xml");
         let load = || {
             load_offers(
-                &profile,
+                Some(&profile),
+                &game,
                 "FR-FR",
                 |date| (date == "03/11/2009").then(|| "3/11/2009".to_owned()),
                 [' ', ','],
@@ -152,7 +162,23 @@ mod tests {
         assert!(load().is_empty());
         std::fs::write(&xml, OFFERS).unwrap();
         let offers = load();
-        std::fs::remove_dir_all(&profile).unwrap();
+
+        // Fallback to `<game>/__support/userdocs/offers.xml` when profile has no `Settings/offers.xml`.
+        std::fs::remove_file(&xml).unwrap();
+        let userdocs = game.join("__support/userdocs");
+        std::fs::create_dir_all(&userdocs).unwrap();
+        std::fs::write(userdocs.join("offers.xml"), OFFERS).unwrap();
+        let fallback_offers = load_offers(
+            None,
+            &game,
+            "FR-FR",
+            |date| (date == "03/11/2009").then(|| "3/11/2009".to_owned()),
+            [' ', ','],
+            |name| name == "offer_image.png",
+        );
+        assert_eq!(fallback_offers.len(), offers.len());
+
+        std::fs::remove_dir_all(&root).unwrap();
 
         let mut records = [
             AddInRecord {

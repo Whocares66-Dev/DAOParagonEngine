@@ -2,9 +2,10 @@
 //!
 //! The base game's packages (`packages\core\data\*.erf`, the campaign's) and the `.rim` files a level's rooms come in
 //! are version 2.0: a `.rim` is the same file under another extension, and what tells them apart to the resource
-//! manager is the extension alone ([`crate::resources::Kind`]). The add-ins' archives are version 2.2, whose entries
-//! are enciphered: their directory is plain and is read here, their entries' bytes are refused
-//! ([`Directory::readable`]). No decipher code or key is in this crate.
+//! manager is the extension alone ([`crate::resources::Kind`]). The add-ins' archives are version 2.2, whose directory
+//! is plain and whose entries may be Blowfish-ECB enciphered: [`Directory::bytes_of`] refuses enciphered archives,
+//! while [`crypto`] provides pure-Rust MD5, Blowfish ECB, and runtime GOG executable key extraction ([`KeyRing`]) with
+//! no keys embedded in the crate.
 //!
 //! Version 2.0 (read from the install's own files and DAOLib's `Erf.cpp`):
 //!
@@ -15,19 +16,25 @@
 //! | 20 | 12 | a year, a day and a word, which the reader skips |
 //! | 32 | 72 each | the entries: the name as 32 UTF-16LE units, NUL-padded, then the offset (u32) and the size (u32) |
 //!
-//! Version 2.2 (as DAOLib reads it, after xoreos's `erffile.cpp`):
+//! Version 2.2 (as DAOLib reads it, after xoreos's `erffile.cpp`, and `ErfSource.cpp`):
 //!
 //! | offset | size | what |
 //! |---|---|---|
 //! | 0 | 16 | the magic, `ERF V2.2` |
 //! | 16 | 4 | the number of entries |
-//! | 32 | 4 | flags: bits 4 to 7 how the entries are enciphered (0 not), bits 29 to 31 how compressed (0 not) |
-//! | 36 | 4 | a module id, which the reader skips |
-//! | 40 | 16 | a password's digest, which the reader skips |
+//! | 32 | 4 | flags: bits 4 to 7 how the entries are enciphered (0 not, 2 Blowfish), bits 29 to 31 how compressed (0 not) |
+//! | 36 | 4 | module id |
+//! | 40 | 16 | password MD5 digest |
 //! | 56 | 76 each | the entries: the name, the offset, the packed size, the size |
 //!
 //! An archive is large (the largest of the install is 425 MiB), so the reader takes the directory's bytes alone
 //! ([`Header::directory_size`] says how many) and gives each entry's place; the caller reads those bytes from the file.
+
+pub mod crypto;
+
+pub use crypto::{Blowfish, KeyRing, decrypt_entry_in_place, md5, parse_wcstoui64_base0};
+
+use std::fmt;
 
 use crate::bytes::{self, ReadError};
 
@@ -37,6 +44,10 @@ const MAGIC_SIZE: usize = 16;
 const COUNT_AT: usize = 16;
 /// Where version 2.2 keeps its flags.
 const FLAGS_AT: usize = 32;
+/// Where version 2.2 keeps its module id.
+const MODULE_ID_AT: usize = 36;
+/// Where version 2.2 keeps its password MD5 digest (16 bytes).
+const PASSWORD_DIGEST_AT: usize = 40;
 /// Version 2.0's header size and entry size.
 pub const HEADER_SIZE_V20: usize = 32;
 pub const ENTRY_SIZE_V20: usize = 72;
@@ -68,17 +79,33 @@ pub enum Version {
 }
 
 /// What an archive's header says.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Header {
     pub version: Version,
     /// How many entries the directory has.
     pub count: u32,
     /// Version 2.2's flags; 0 for 2.0.
     pub flags: u32,
+    /// Version 2.2's module id (offset 36); 0 for 2.0.
+    pub module_id: u32,
+    /// Version 2.2's password MD5 digest (offset 40..56); `[0; 16]` for 2.0.
+    pub password_digest: [u8; 16],
+}
+
+impl fmt::Debug for Header {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Header")
+            .field("version", &self.version)
+            .field("count", &self.count)
+            .field("flags", &self.flags)
+            .field("module_id", &self.module_id)
+            .field("has_password_digest", &(self.password_digest != [0; 16]))
+            .finish()
+    }
 }
 
 impl Header {
-    /// How the entries are enciphered (flags bits 4 to 7): 0 not at all.
+    /// How the entries are enciphered (flags bits 4 to 7): 0 not at all, 2 Blowfish ECB.
     pub fn encryption(&self) -> u32 {
         (self.flags >> 4) & 0xF
     }
@@ -91,6 +118,11 @@ impl Header {
     /// Whether the entries' bytes are as the archive holds them: neither enciphered nor compressed.
     pub fn readable(&self) -> bool {
         self.encryption() == 0 && self.compression() == 0
+    }
+
+    /// Whether this is an uncompressed Dragon Age: Origins ERF V2.2 archive encrypted with Blowfish ECB.
+    pub fn is_blowfish_dao(&self) -> bool {
+        self.version == Version::V22 && self.encryption() == 2 && self.compression() == 0
     }
 
     fn sizes(&self) -> (usize, usize) {
@@ -126,11 +158,24 @@ pub fn read_header(start: &[u8]) -> Result<Header, ReadError> {
     };
     bytes::slice(start, 0, size, "an archive's header")?;
     let count = bytes::u32_at(start, COUNT_AT, "an archive's entry count")?;
-    let flags = match version {
-        Version::V20 => 0,
-        Version::V22 => bytes::u32_at(start, FLAGS_AT, "an archive's flags")?,
+    let (flags, module_id, password_digest) = match version {
+        Version::V20 => (0, 0, [0; 16]),
+        Version::V22 => {
+            let flags = bytes::u32_at(start, FLAGS_AT, "an archive's flags")?;
+            let module_id = bytes::u32_at(start, MODULE_ID_AT, "an archive's module id")?;
+            let digest_bytes = bytes::slice(start, PASSWORD_DIGEST_AT, 16, "an archive's password digest")?;
+            let mut password_digest = [0u8; 16];
+            password_digest.copy_from_slice(digest_bytes);
+            (flags, module_id, password_digest)
+        }
     };
-    Ok(Header { version, count, flags })
+    Ok(Header {
+        version,
+        count,
+        flags,
+        module_id,
+        password_digest,
+    })
 }
 
 /// One entry of an archive's directory.
@@ -142,15 +187,21 @@ pub struct Entry {
     pub offset: u32,
     /// How many bytes it is.
     pub size: u32,
-    /// How many bytes it takes in the archive: `size`, but in a compressed archive.
+    /// How many bytes it takes in the archive: `size`, or the block-aligned / compressed size in V2.2.
     pub packed: u32,
 }
 
 impl Entry {
-    /// The entry's bytes' place in the archive's file.
+    /// The entry's unencrypted bytes' place in the archive's file.
     pub fn range(&self) -> std::ops::Range<u64> {
         let start = u64::from(self.offset);
         start..start + u64::from(self.size)
+    }
+
+    /// The entry's on-disk (packed / block-aligned) bytes' place in the archive's file.
+    pub fn packed_range(&self) -> std::ops::Range<u64> {
+        let start = u64::from(self.offset);
+        start..start + u64::from(self.packed)
     }
 }
 

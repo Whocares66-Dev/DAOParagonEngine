@@ -1,4 +1,7 @@
 //! Initialize the campaign and the hero template before restoring a save.
+use std::path::{Path, PathBuf};
+
+use crate::add_ins::{find_dir_ci, find_file_ci};
 use crate::tables::Tables;
 use paragon_core::gui::Interface;
 use paragon_core::world::World;
@@ -97,13 +100,28 @@ pub fn lay_template_looks(
     paragon_core::world::creature::appearance::size_from_apr_base(world, data, creature);
 }
 
-/// The script world of a new game: its module takes the campaign's script and variables (the single player campaign's
-/// `modules/single player/singleplayer.cif`, read by paragon-formats' `campaign`, and the enabled add-ins' files that
-/// extend it): sp_module, which MODULE_LOAD and MODULE_START go to.
+/// The script world of a new single-player game: its module takes the campaign's script and variables
+/// (`modules/single player/singleplayer.cif`, read by paragon-formats' `campaign`, and the enabled add-ins' files
+/// that extend it): `sp_module`, which `MODULE_LOAD` and `MODULE_START` go to.
 pub fn world_of_campaign(
-    game: &std::path::Path,
+    game: &Path,
     install: &paragon_assets::Index,
-    profile: &std::path::Path,
+    profile: &Path,
+    data: &dyn paragon_core::world::game::Data,
+    enter_plots: impl FnOnce(&mut World),
+) -> World {
+    world_of_module(game, install, profile, SINGLE_PLAYER_MODULE, data, enter_plots)
+}
+
+/// The script world of any campaign module (e.g. `"single player"`, `"DAO_PRC_EP_1"`, `"DAO_PRC_LEL"`,
+/// `"DAO_PRC_DRK"`, `"DAO_PRC_GIB"`, `"DAO_PRC_STR"`, `"PC_GAMER_TALE"`): locates its `.cif` via
+/// [`module_cif_path`], mounts its script, variables, extending add-in variables, packages, area lists, world maps,
+/// achievements, property tables, and plots.
+pub fn world_of_module(
+    game: &Path,
+    install: &paragon_assets::Index,
+    profile: &Path,
+    module_name: &str,
     data: &dyn paragon_core::world::game::Data,
     enter_plots: impl FnOnce(&mut World),
 ) -> World {
@@ -113,10 +131,18 @@ pub fn world_of_campaign(
     // player_core and its variables), which character creation then changes in place.
     let hero = world.hero();
     hero_template_script(&mut world, install, hero, "default_player", data);
-    let file = single_player_cif(game);
-    let campaign = std::fs::read(&file)
-        .map_err(|e| e.to_string())
-        .and_then(|b| paragon_formats::campaign::Campaign::parse(&b).map_err(|e| e.to_string()));
+    let profile_dir = paragon_assets::profile_folder();
+    let file = module_cif_path(game, profile_dir.as_deref(), module_name);
+    let campaign = file
+        .as_ref()
+        .ok_or_else(|| format!("no campaign .cif found for module {module_name:?}"))
+        .and_then(|path| {
+            std::fs::read(path)
+                .map_err(|e| format!("{}: {e}", path.display()))
+                .and_then(|b| {
+                    paragon_formats::campaign::Campaign::parse(&b).map_err(|e| format!("{}: {e}", path.display()))
+                })
+        });
     match campaign {
         Ok(campaign) => {
             // The module's name (module +0x230, `CCModule::ForScript_GetName`): the constructor's argument (CCModule
@@ -125,7 +151,7 @@ pub fn world_of_campaign(
             // u"single player", 0x0051B97D). That the request carries LoadModule's argument unchanged is inferred [I]:
             // character creation's backgrounds box, which vanilla shows, needs this name with its case (CharGen.as: `==
             // "single player"`). The list scripts' runner compares it without case (0x006FBC58 → 0x004C0350).
-            world.module_lists_mut().module_name = SINGLE_PLAYER_MODULE.into();
+            world.module_lists_mut().module_name = module_name.into();
             let module = world.module();
             if let Some(m) = world.script_state_mut(module) {
                 m.script = campaign.script.clone();
@@ -133,7 +159,7 @@ pub fn world_of_campaign(
             // The module's variables (`LoadCampaignCif` 0x00604E30): the enabled add-ins' files that extend the
             // campaign, then its own.
             let records = crate::add_ins::records(install, game, |_| None).unwrap_or_default();
-            let add_ins = crate::campaign::add_in_variables(install, &records, SINGLE_PLAYER_MODULE);
+            let add_ins = crate::campaign::add_in_variables(install, &records, module_name);
             paragon_core::world::campaign::declare_module_variables(
                 &mut world,
                 &add_ins,
@@ -197,11 +223,11 @@ pub fn world_of_campaign(
                 Err(why) => warn!("no world maps: {why}"),
             }
             info!(
-                "campaign: module script {}, starts in {}, {lists} areas in lists",
+                "campaign ({module_name}): module script {}, starts in {}, {lists} areas in lists",
                 campaign.script, campaign.entry_area
             );
         }
-        Err(e) => warn!("{}: {e}", file.display()),
+        Err(e) => warn!("{e}"),
     }
     seed_achievements(world.interface_mut(), install, profile);
     // The property definitions (CreatureProperties::LoadDefinitions 0x007964F0) are read when the engine starts.
@@ -234,20 +260,48 @@ fn area_list_elements(install: &paragon_assets::Index, list: &str) -> Option<Vec
     )
 }
 
-/// The single player campaign's file, `modules/single player/singleplayer.cif` (the module's own `.cif`, its name with
-/// the space taken out).
-fn single_player_cif(game: &std::path::Path) -> std::path::PathBuf {
-    let folder = game.join("modules").join(SINGLE_PLAYER_MODULE);
-    folder.join("singleplayer.cif")
+/// Finds the `.cif` file for `module` (matching `CClientExoApp::BuildModulePath`, `0x005D4550`):
+/// 1. `<profile>/AddIns/<module>/module/{<stripped>.cif, campaign.cif}`
+/// 2. `<game>/Addins/<module>/module/{<stripped>.cif, campaign.cif}`
+/// 3. `<profile>/modules/<module>/{<stripped>.cif, campaign.cif}`
+/// 4. `<game>/modules/<module>/{<stripped>.cif, campaign.cif}`
+///
+/// All directory and file lookups are ASCII case-insensitive, and `stripped` removes spaces
+/// (e.g. `"single player"` -> `"singleplayer.cif"`).
+pub fn module_cif_path(game: &Path, profile: Option<&Path>, module: &str) -> Option<PathBuf> {
+    let trimmed = module.trim();
+    if trimmed.is_empty() || trimmed.contains(['/', '\\']) || trimmed == "." || trimmed == ".." {
+        return None;
+    }
+    let stripped: String = trimmed.chars().filter(|&c| c != ' ').collect();
+    let named_cif = format!("{stripped}.cif");
+    let find_cif_in = |dir: &Path| find_file_ci(dir, &named_cif).or_else(|| find_file_ci(dir, "campaign.cif"));
+
+    for root in profile.into_iter().chain([game]) {
+        if let Some(addins) = find_dir_ci(root, "AddIns")
+            && let Some(mod_dir) = find_dir_ci(&addins, trimmed)
+            && let Some(sub) = find_dir_ci(&mod_dir, "module")
+            && let Some(cif) = find_cif_in(&sub)
+        {
+            return Some(cif);
+        }
+    }
+    for root in profile.into_iter().chain([game]) {
+        if let Some(modules) = find_dir_ci(root, "modules")
+            && let Some(mod_dir) = find_dir_ci(&modules, trimmed)
+            && let Some(cif) = find_cif_in(&mod_dir)
+        {
+            return Some(cif);
+        }
+    }
+    None
 }
 
-/// Whether `LoadModule` (0x005D95C0) opens a file for `module`, a save's campaign (the jumps to its missing module box
-/// at 0x005D9A5F and 0x005D9A69 not taken): the module's file, found by `Resources::BuildModulePath` (replaced by the
-/// install's index, as the ledger notes). Paragon's module load is the single player campaign's alone
-/// ([`world_of_campaign`]), so that campaign's file is the one a module can open, and another module, an add-in's
-/// campaign, has none. The name is compared without case, as a file's name is found on Windows.
-pub fn module_file_opens(game: &std::path::Path, module: &str) -> bool {
-    module.eq_ignore_ascii_case(SINGLE_PLAYER_MODULE) && single_player_cif(game).is_file()
+/// Whether `LoadModule` (0x005D95C0) opens a campaign `.cif` file for `module`, a save's campaign (matching
+/// `CClientExoApp::BuildModulePath`, `0x005D4550`: checks both standalone add-in campaigns under `AddIns/` and
+/// base modules under `modules/`).
+pub fn module_file_opens(game: &Path, module: &str) -> bool {
+    module_cif_path(game, paragon_assets::profile_folder().as_deref(), module).is_some()
 }
 
 /// The Achievements table (m2da_base 268): `ID` is the row, `AchievementID` the name the profile keeps.
@@ -329,25 +383,72 @@ pub fn load_script(
 
 #[cfg(test)]
 mod module_file_tests {
-    use super::{SINGLE_PLAYER_MODULE, module_file_opens, single_player_cif};
+    use super::{SINGLE_PLAYER_MODULE, module_cif_path, module_file_opens};
 
-    /// `LoadModule` (0x005D95C0, the jumps at 0x005D9A5F and 0x005D9A69): a save's module opens where its campaign file
-    /// is there, the single player campaign's, its name in any case; without the file it does not, and an add-in's
-    /// campaign (Leliana's Song's uid) never does, Paragon's module load being the single player campaign's alone.
+    /// `LoadModule` (0x005D95C0) / `BuildModulePath` (0x005D4550): finds campaign `.cif` files for both the base
+    /// `modules/single player/` campaign and standalone add-in campaigns (`Addins/<uid>/module/<uid>.cif` or
+    /// `campaign.cif`), preferring profile over game and matching case-insensitively.
     #[test]
     fn a_saves_module_opens_only_where_its_campaign_file_is() {
-        let game = std::env::temp_dir().join(format!("paragon-module-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&game);
-        let without = module_file_opens(&game, SINGLE_PLAYER_MODULE);
-        let cif = single_player_cif(&game);
-        std::fs::create_dir_all(cif.parent().unwrap()).unwrap();
-        std::fs::write(&cif, b"GFF ").unwrap();
-        let with = module_file_opens(&game, SINGLE_PLAYER_MODULE);
-        let other_case = module_file_opens(&game, "Single Player");
-        let add_in = module_file_opens(&game, "DAO_PRC_LEL");
-        let _ = std::fs::remove_dir_all(&game);
-        assert!(!without, "no campaign file: the module cannot be opened");
-        assert!(with && other_case);
-        assert!(!add_in, "an add-in's campaign is not one Paragon's module load opens");
+        let root = std::env::temp_dir().join(format!("paragon-module-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let game = root.join("game");
+        let profile = root.join("profile");
+
+        assert!(module_cif_path(&game, Some(&profile), SINGLE_PLAYER_MODULE).is_none());
+        assert!(!module_file_opens(&game, SINGLE_PLAYER_MODULE));
+
+        // Base single player campaign
+        let same_file = |found: Option<std::path::PathBuf>, expected: &std::path::Path| {
+            found
+                .and_then(|p| std::fs::canonicalize(p).ok())
+                .zip(std::fs::canonicalize(expected).ok())
+                .is_some_and(|(a, b)| a == b)
+        };
+        let sp_cif = game.join("modules/single player/singleplayer.cif");
+        std::fs::create_dir_all(sp_cif.parent().unwrap()).unwrap();
+        std::fs::write(&sp_cif, b"GFF ").unwrap();
+        assert!(same_file(
+            module_cif_path(&game, Some(&profile), SINGLE_PLAYER_MODULE),
+            &sp_cif
+        ));
+        assert!(same_file(
+            module_cif_path(&game, Some(&profile), "Single Player"),
+            &sp_cif
+        ));
+        assert!(module_file_opens(&game, "Single Player"));
+
+        // Add-in campaign absent -> None
+        assert!(module_cif_path(&game, Some(&profile), "DAO_PRC_LEL").is_none());
+        assert!(!module_file_opens(&game, "DAO_PRC_LEL"));
+
+        // Awakening + Leliana's Song under game/Addins/<lower>/module/<lower>.cif
+        let ep1_cif = game.join("Addins/dao_prc_ep_1/module/dao_prc_ep_1.cif");
+        std::fs::create_dir_all(ep1_cif.parent().unwrap()).unwrap();
+        std::fs::write(&ep1_cif, b"GFF ").unwrap();
+        assert!(same_file(
+            module_cif_path(&game, Some(&profile), "DAO_PRC_EP_1"),
+            &ep1_cif
+        ));
+        assert!(module_file_opens(&game, "DAO_PRC_EP_1"));
+
+        let lel_cif = game.join("Addins/dao_prc_lel/module/campaign.cif");
+        std::fs::create_dir_all(lel_cif.parent().unwrap()).unwrap();
+        std::fs::write(&lel_cif, b"GFF ").unwrap();
+        assert!(same_file(
+            module_cif_path(&game, Some(&profile), "DAO_PRC_LEL"),
+            &lel_cif
+        ));
+
+        // Profile AddIns takes precedence over game Addins
+        let prof_lel_cif = profile.join("AddIns/DAO_PRC_LEL/module/dao_prc_lel.cif");
+        std::fs::create_dir_all(prof_lel_cif.parent().unwrap()).unwrap();
+        std::fs::write(&prof_lel_cif, b"GFF ").unwrap();
+        assert!(same_file(
+            module_cif_path(&game, Some(&profile), "DAO_PRC_LEL"),
+            &prof_lel_cif
+        ));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

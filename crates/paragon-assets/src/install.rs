@@ -209,6 +209,7 @@ pub(crate) struct InstallIndex {
     documents: Option<PathBuf>,
     plugins: PathBuf,
     options: Options,
+    keys: Arc<erf::KeyRing>,
     addins: Vec<AddInEntry>,
     offers: Vec<AddInEntry>,
     sources: Vec<Source>,
@@ -226,6 +227,16 @@ const _: fn() = || {
 };
 
 impl InstallIndex {
+    /// Returns whether an archive with `header` can be read (either plain or decryptable with the loaded [`KeyRing`]).
+    pub(super) fn can_read_header(&self, header: &erf::Header) -> bool {
+        header.readable() || self.keys.cipher_for(header).is_some()
+    }
+
+    /// Returns the package names mounted for the active campaign (e.g. `["core_ep1"]` for Awakening).
+    pub(crate) fn packages(&self) -> &[String] {
+        &self.packages
+    }
+
     /// Returns whether an add-in is installed, enabled in `AddIns.xml`, and has every copy readable.
     pub(crate) fn whole(&self, uid: &str) -> bool {
         self.sources

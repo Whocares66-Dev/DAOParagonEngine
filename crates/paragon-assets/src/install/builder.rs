@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use paragon_formats::gff4;
+use paragon_formats::{erf, gff4};
 
-use super::addins::parse_addins_xml;
+use super::addins::{parse_addins_xml, scan_manifests};
 use super::archive::read_directory;
 use super::cache::{keep_directories, load_kept, system_time_to_i64};
 use super::paths::{extension, folders_sorted, path_to_slash, relative_slash};
@@ -60,23 +60,17 @@ impl InstallIndex {
         }
         options.textures.make_ascii_lowercase();
 
-        let (addins_list, offers_list) = if let Some(docs) = documents {
-            let settings = find_ci(docs, "Settings");
-            let addins_xml = fs::read(find_ci(&settings, "AddIns.xml")).unwrap_or_default();
-            let offers_xml = fs::read(find_ci(&settings, "offers.xml")).unwrap_or_default();
-            (
-                parse_addins_xml(&addins_xml, "AddInItem"),
-                parse_addins_xml(&offers_xml, "OfferItem"),
-            )
-        } else {
-            (Vec::new(), Vec::new())
-        };
+        let exe_path = find_ci(&find_ci(game, "bin_ship"), "DAOrigins.exe");
+        let keys = Arc::new(erf::KeyRing::from_gog_exe(&exe_path).unwrap_or_default());
+
+        let (addins_list, offers_list) = load_addins_and_offers(game, documents);
 
         let mut builder = IndexBuilder {
             game: game.to_path_buf(),
             documents: documents.map(Path::to_path_buf),
             plugins,
             options,
+            keys,
             addins: addins_list,
             offers: offers_list,
             sources: Vec::new(),
@@ -126,6 +120,7 @@ impl InstallIndex {
             documents: builder.documents,
             plugins: builder.plugins,
             options: builder.options,
+            keys: builder.keys,
             addins: builder.addins,
             offers: builder.offers,
             sources: builder.sources,
@@ -170,12 +165,66 @@ impl InstallIndex {
     }
 }
 
+/// Loads `AddIns.xml` and `offers.xml` using the fallback chain:
+/// 1. `<documents>/Settings/<file>`
+/// 2. `<game>/__support/userdocs/<file>` (GOG Ultimate Edition default userdocs)
+/// 3. Synthesize from `AddIns/*/manifest.xml` (Documents then Game) or `Offers/*/manifest.xml` (Game).
+fn load_addins_and_offers(game: &Path, documents: Option<&Path>) -> (Vec<AddInEntry>, Vec<AddInEntry>) {
+    let docs_settings = documents.map(|docs| find_ci(docs, "Settings"));
+    let userdocs = find_ci(&find_ci(game, "__support"), "userdocs");
+
+    let read_from_settings_or_userdocs = |file_name: &str| -> Option<Vec<u8>> {
+        if let Some(ref settings) = docs_settings {
+            let path = find_ci(settings, file_name);
+            if path.is_file() {
+                return fs::read(&path).ok();
+            }
+        }
+        let fallback = find_ci(&userdocs, file_name);
+        if fallback.is_file() {
+            return fs::read(&fallback).ok();
+        }
+        None
+    };
+
+    let addins_list = if let Some(bytes) = read_from_settings_or_userdocs("AddIns.xml") {
+        parse_addins_xml(&bytes, "AddInItem")
+    } else {
+        let mut roots = Vec::new();
+        if let Some(docs) = documents {
+            let dir = find_ci(docs, "AddIns");
+            if dir.is_dir() {
+                roots.push(dir);
+            }
+        }
+        let game_addins = find_ci(game, "Addins");
+        if game_addins.is_dir() {
+            roots.push(game_addins);
+        }
+        scan_manifests(&roots, "AddInsList", "AddInItem")
+    };
+
+    let offers_list = if let Some(bytes) = read_from_settings_or_userdocs("offers.xml") {
+        parse_addins_xml(&bytes, "OfferItem")
+    } else {
+        let game_offers = find_ci(game, "Offers");
+        if game_offers.is_dir() {
+            scan_manifests(&[game_offers], "OfferList", "OfferItem")
+        } else {
+            Vec::new()
+        }
+    };
+
+    (addins_list, offers_list)
+}
+
 /// Builder state used only during [`InstallIndex::build_with_options`].
 struct IndexBuilder {
     game: PathBuf,
     documents: Option<PathBuf>,
     plugins: PathBuf,
     options: Options,
+    keys: Arc<erf::KeyRing>,
     addins: Vec<AddInEntry>,
     offers: Vec<AddInEntry>,
     sources: Vec<Source>,
@@ -423,7 +472,7 @@ impl IndexBuilder {
     fn add_archive(&mut self, pending: PendingArchive, directory: DirectoryData) {
         let DirectoryData { header, files } = directory;
         let source = &mut self.sources[pending.source as usize];
-        let readable = header.readable();
+        let readable = header.readable() || self.keys.cipher_for(&header).is_some();
         let archive_idx = self.archives.len() as u32;
 
         let mut plain: HashMap<String, String> = HashMap::new();

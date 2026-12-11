@@ -1,7 +1,10 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::fs;
 use std::path::PathBuf;
 
 use paragon_formats::{addins, xml};
+
+use super::paths::{find_ci, folders_sorted};
 
 /// An add-in or offer record parsed from `AddIns.xml` or `offers.xml`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -16,6 +19,8 @@ pub(crate) struct AddInEntry {
     pub titles: [String; 10],
     /// Module extended (`ExtendedModuleUID`, e.g. `"Single Player"`).
     pub extends: String,
+    /// `<Type>` element value (0 when absent: 1 = standalone campaign, 2 = content add-in).
+    pub kind: i32,
     /// `Priority` attribute, if present.
     pub priority: Option<i32>,
     /// `Enabled` attribute, if present (`None` for offers).
@@ -225,50 +230,92 @@ pub(super) fn parse_addins_xml(bytes: &[u8], tag: &str) -> Vec<AddInEntry> {
     let Some(root) = xml::read(bytes) else {
         return Vec::new();
     };
-    root.child_elements(tag)
-        .filter_map(|e| {
-            let uid = e.attribute("UID").unwrap_or_default().to_owned();
-            if uid.is_empty() {
-                return None;
-            }
-            let name = e.attribute("Name").unwrap_or_default().to_owned();
-            let extends = e.attribute("ExtendedModuleUID").unwrap_or_default().to_owned();
-            let priority = e.attribute("Priority").and_then(|s| s.parse::<i32>().ok());
-            let state = e.attribute("State").and_then(|s| s.parse::<i32>().ok());
-            let enabled = e
-                .attribute("Enabled")
-                .and_then(|s| s.parse::<i32>().ok())
-                .map(|v| v != 0);
-            let bioware = e
-                .attribute("BioWare")
-                .and_then(|s| s.parse::<i32>().ok())
-                .is_some_and(|v| v != 0);
+    root.child_elements(tag).filter_map(parse_addin_element).collect()
+}
 
-            let mut title = String::new();
-            let mut titles: [String; 10] = Default::default();
-            if let Some(title_el) = e.first_child_element("Title") {
-                title = title_el.attribute("DefaultText").unwrap_or_default().to_owned();
-                for (slot, lang) in titles.iter_mut().zip(addins::TITLE_LANGUAGES) {
-                    if let Some(child) = title_el.first_child_element(lang)
-                        && let Some(text) = child.text()
-                    {
-                        *slot = text.to_owned();
-                    }
+pub(super) fn parse_manifest_xml(bytes: &[u8], list_tag: &str, item_tag: &str) -> Vec<AddInEntry> {
+    if bytes.is_empty() {
+        return Vec::new();
+    }
+    let Some(root) = xml::read(bytes) else {
+        return Vec::new();
+    };
+    if root.name != "Manifest" {
+        return Vec::new();
+    }
+    let Some(list) = root.child_elements(list_tag).next() else {
+        return Vec::new();
+    };
+    list.child_elements(item_tag).filter_map(parse_addin_element).collect()
+}
+
+pub(super) fn scan_manifests(roots: &[PathBuf], list_tag: &str, item_tag: &str) -> Vec<AddInEntry> {
+    let mut seen = HashSet::new();
+    let mut entries = Vec::new();
+    for root in roots {
+        for (_, folder) in folders_sorted(root) {
+            let manifest = find_ci(&folder, "manifest.xml");
+            let Ok(bytes) = fs::read(&manifest) else {
+                continue;
+            };
+            for item in parse_manifest_xml(&bytes, list_tag, item_tag) {
+                let key = item.uid.to_ascii_lowercase();
+                if !key.is_empty() && seen.insert(key) {
+                    entries.push(item);
                 }
             }
+        }
+    }
+    entries
+}
 
-            Some(AddInEntry {
-                uid,
-                name,
-                title,
-                titles,
-                extends,
-                priority,
-                enabled,
-                state,
-                bioware,
-                folder: None,
-            })
-        })
-        .collect()
+fn parse_addin_element(e: &xml::Element) -> Option<AddInEntry> {
+    let uid = e.attribute("UID").unwrap_or_default().to_owned();
+    if uid.is_empty() {
+        return None;
+    }
+    let name = e.attribute("Name").unwrap_or_default().to_owned();
+    let extends = e.attribute("ExtendedModuleUID").unwrap_or_default().to_owned();
+    let kind = e
+        .first_child_element("Type")
+        .and_then(xml::Element::text)
+        .and_then(|s| s.trim().parse::<i32>().ok())
+        .unwrap_or(0);
+    let priority = e.attribute("Priority").and_then(|s| s.parse::<i32>().ok());
+    let state = e.attribute("State").and_then(|s| s.parse::<i32>().ok());
+    let enabled = e
+        .attribute("Enabled")
+        .and_then(|s| s.parse::<i32>().ok())
+        .map(|v| v != 0);
+    let bioware = e
+        .attribute("BioWare")
+        .and_then(|s| s.parse::<i32>().ok())
+        .is_some_and(|v| v != 0);
+
+    let mut title = String::new();
+    let mut titles: [String; 10] = Default::default();
+    if let Some(title_el) = e.first_child_element("Title") {
+        title = title_el.attribute("DefaultText").unwrap_or_default().to_owned();
+        for (slot, lang) in titles.iter_mut().zip(addins::TITLE_LANGUAGES) {
+            if let Some(child) = title_el.first_child_element(lang)
+                && let Some(text) = child.text()
+            {
+                *slot = text.to_owned();
+            }
+        }
+    }
+
+    Some(AddInEntry {
+        uid,
+        name,
+        title,
+        titles,
+        extends,
+        kind,
+        priority,
+        enabled,
+        state,
+        bioware,
+        folder: None,
+    })
 }

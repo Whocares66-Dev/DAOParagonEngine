@@ -11,8 +11,9 @@ use super::{DirectoryData, DirectoryRead, KeptDirectory};
 /// Binary archive directory cache magic and format version.
 /// Version 2 stores mtime as nanoseconds since `UNIX_EPOCH` (distinguishing it from DAOLib C++'s version 1
 /// which used MSVC `file_time_type` ticks).
+/// Version 3 additionally persists ERF V2.2 `module_id` and `password_digest` on each archive header.
 const CACHE_MAGIC: &[u8; 8] = b"DAOLIBAC";
-const CACHE_VERSION: u32 = 2;
+const CACHE_VERSION: u32 = 3;
 pub(super) const CACHE_FILE: &str = "archives.bin";
 
 pub(super) fn load_kept(folder: &Path) -> HashMap<String, KeptDirectory> {
@@ -56,6 +57,8 @@ pub(super) fn keep_directories(folder: &Path, reads: &[DirectoryRead], kept_befo
         bytes.extend_from_slice(&ver.to_le_bytes());
         bytes.extend_from_slice(&header.count.to_le_bytes());
         bytes.extend_from_slice(&header.flags.to_le_bytes());
+        bytes.extend_from_slice(&header.module_id.to_le_bytes());
+        bytes.extend_from_slice(&header.password_digest);
         bytes.extend_from_slice(&(directory.files.len() as u32).to_le_bytes());
         for (name, size) in &directory.files {
             write_str(&mut bytes, name);
@@ -88,7 +91,7 @@ fn read_kept(bytes: &[u8]) -> Option<HashMap<String, KeptDirectory>> {
     let mut at = 8usize;
     let version = read_u32(bytes, &mut at)?;
     let count = read_u32(bytes, &mut at)? as usize;
-    if version != CACHE_VERSION || count > (bytes.len() - at) / 36 {
+    if version != CACHE_VERSION || count > (bytes.len() - at) / 56 {
         return None;
     }
     let mut dirs = HashMap::with_capacity(count);
@@ -99,6 +102,11 @@ fn read_kept(bytes: &[u8]) -> Option<HashMap<String, KeptDirectory>> {
         let ver = read_u32(bytes, &mut at)?;
         let entry_count = read_u32(bytes, &mut at)?;
         let flags = read_u32(bytes, &mut at)?;
+        let module_id = read_u32(bytes, &mut at)?;
+        let digest_slice = bytes.get(at..at + 16)?;
+        at += 16;
+        let mut password_digest = [0u8; 16];
+        password_digest.copy_from_slice(digest_slice);
         let file_count = read_u32(bytes, &mut at)? as usize;
         let version = match ver {
             0 => erf::Version::V20,
@@ -118,6 +126,8 @@ fn read_kept(bytes: &[u8]) -> Option<HashMap<String, KeptDirectory>> {
             version,
             count: entry_count,
             flags,
+            module_id,
+            password_digest,
         };
         dirs.insert(
             path,
