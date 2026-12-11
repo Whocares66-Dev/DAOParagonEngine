@@ -62,6 +62,7 @@ pub mod saves;
 pub mod scenes;
 #[cfg(feature = "gui")]
 pub mod stage;
+pub mod stats_overlay;
 #[cfg(feature = "gui")]
 pub mod store;
 #[cfg(feature = "gui")]
@@ -82,7 +83,11 @@ pub struct UiPlugin;
 impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
         hud::register(app);
-        app.add_plugins((video::VideoPlugin, loadscreen::LoadScreenPlugin));
+        app.add_plugins((
+            video::VideoPlugin,
+            loadscreen::LoadScreenPlugin,
+            stats_overlay::StatsOverlayPlugin,
+        ));
     }
 }
 

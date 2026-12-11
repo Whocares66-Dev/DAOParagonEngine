@@ -163,6 +163,10 @@ impl<K: Eq + Hash + Clone, V> LruCache<K, V> {
         self.bytes
     }
 
+    pub fn max_bytes(&self) -> usize {
+        self.max_bytes
+    }
+
     pub fn clear(&mut self) {
         self.entries.clear();
         self.bytes = 0;

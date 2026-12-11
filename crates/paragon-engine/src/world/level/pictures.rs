@@ -186,6 +186,11 @@ impl PictureStats {
     pub(super) fn insert_cached(&mut self, key: TextureKey, handle: Handle<Image>, bytes: usize) {
         self.cache.insert(key, handle, bytes);
     }
+
+    /// Current GPU texture cache usage `(used_bytes, budget_bytes)`.
+    pub(crate) fn cache_usage(&self) -> (usize, usize) {
+        (self.cache.bytes(), self.cache.max_bytes())
+    }
 }
 
 /// What a figure's face is baked from: the files of its textures.
